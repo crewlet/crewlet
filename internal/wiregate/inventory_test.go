@@ -123,7 +123,6 @@ var omittedInventory = map[string][]string{
 		"AgentPhaseCompleted.delivered_refs_elided", "AgentPhaseCompleted.empty_answer_rounds",
 		"AgentPhaseCompleted.max_rounds",
 		"AgentPhaseCompleted.pushed_refs_elided", "AgentPhaseCompleted.rounds_elided",
-		"AgentPhaseCompleted.tool_catalogue_elided",
 		"AgentPhaseCompleted.tools_available_elided", "AgentTurnCompleted.cache_read_tokens",
 		"AgentTurnCompleted.cache_write_tokens", "AgentTurnCompleted.calls_elided",
 		"AgentTurnCompleted.stopped", "AgentTurnCompleted.suspended",

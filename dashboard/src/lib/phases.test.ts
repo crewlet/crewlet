@@ -883,13 +883,11 @@ describe("what a collected run's record did not keep", () => {
       phaseEvent({
         rounds_elided: 12,
         tools_available_elided: 41,
-        tool_catalogue_elided: 7,
         calls_elided: 30,
       }),
     )!;
     expect(record.roundsElided).toBe(12);
     expect(record.toolsAvailableElided).toBe(41);
-    expect(record.toolCatalogueElided).toBe(7);
     expect(record.callsElided).toBe(30);
   });
 

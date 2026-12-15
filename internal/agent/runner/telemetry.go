@@ -760,11 +760,8 @@ type phaseRecord struct {
 	// missing tools.
 	Notes string
 
-	// Available is the tools whose schemas were passed in the call;
-	// Catalogue the rest it could reach by discovery, without schemas
-	// (every server's definitions would make a turn expensive). Disjoint.
+	// Available is the tools whose schemas were passed in the call.
 	Available []string
-	Catalogue []string
 
 	// Run says which run and box this phase was, where that is not this
 	// process. The zero value is a phase that ran on this host, which is
@@ -798,7 +795,6 @@ func (e emitter) completed(ctx context.Context, rec phaseRecord) {
 	}
 	system, user := recordedPrompt(rec.System), recordedPrompt(rec.User)
 	available, availableElided := keptNames(rec.Available)
-	catalogue, catalogueElided := keptNames(rec.Catalogue)
 	ev := types.AgentPhaseCompleted{
 		Agent:            e.turn.AgentID,
 		RoleName:         e.role,
@@ -846,8 +842,6 @@ func (e emitter) completed(ctx context.Context, rec phaseRecord) {
 		Notes:                recordedText(rec.Notes, notesBytes),
 		ToolsAvailable:       available,
 		ToolsAvailableElided: availableElided,
-		ToolCatalogue:        catalogue,
-		ToolCatalogueElided:  catalogueElided,
 		ConversationKey:      e.turn.ConversationKey,
 		Failed:               rec.Failed,
 	}

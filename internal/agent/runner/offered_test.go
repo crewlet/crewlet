@@ -78,14 +78,10 @@ func TestTheExecutorsPromptListsNothingItHolds(t *testing.T) {
 		}
 	}
 
-	// AND THE RECORD SAYS THE SAME: every tool held, nothing left to discover.
+	// AND THE RECORD SAYS THE SAME: every tool held.
 	done := completedPhase(t, pub, "execute")
 	if !slices.Contains(done.ToolsAvailable, "slack_post") {
 		t.Errorf("the record's tools held = %v, want the MCP tool among them", done.ToolsAvailable)
-	}
-	if len(done.ToolCatalogue) != 0 {
-		t.Errorf("the record lists %v as still to discover, on a run that held every tool",
-			done.ToolCatalogue)
 	}
 }
 

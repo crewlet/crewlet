@@ -65,7 +65,6 @@ function phase(over: Partial<PhaseRecord> = {}): PhaseRecord {
     notes: "",
     conversationKey: "",
     toolsAvailable: [],
-    toolCatalogue: [],
     harness: "",
     sandboxId: "",
     launchId: "",
@@ -78,7 +77,6 @@ function phase(over: Partial<PhaseRecord> = {}): PhaseRecord {
     callsElided: 0,
     roundsElided: 0,
     toolsAvailableElided: 0,
-    toolCatalogueElided: 0,
     elidedCalls: [],
     pushedRefs: [],
     pushedRefsElided: 0,
@@ -393,7 +391,6 @@ describe("the phase body reads in the order the phase happened", () => {
     systemPrompt: "## Your turn\nDecide and act.",
     userPrompt: "## Task\npost the summary",
     toolsAvailable: ["submit_work"],
-    toolCatalogue: ["slack"],
   });
 
   test("the prompt and the tool surface come before the rounds", () => {

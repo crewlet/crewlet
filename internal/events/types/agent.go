@@ -908,27 +908,15 @@ type AgentPhaseCompleted struct {
 	// missing tool names from Execute.
 	Notes string `json:"notes"`
 	// ToolsAvailable is the tools whose JSON schemas were actually passed in
-	// the call — what the model could invoke this round. The executor starts
-	// with every first-party tool and NO MCP tool, because sending full
-	// schemas for every server's catalogue is what made a turn expensive; a
-	// tool it activates through discovery joins the list from that round on.
-	// On the execute phase that collects its executor it is what the run held
-	// when it ended: a tool it activated over the bridge is here, and not in
-	// ToolCatalogue.
+	// the call: what the model could invoke. On the execute phase that
+	// collects its executor it is what the run held: every tool its seat
+	// does, MCP servers' included.
 	ToolsAvailable []string `json:"tools_available,omitempty"`
 	// ToolsAvailableElided is how many more names the list held than
-	// ToolsAvailable carries, and ToolCatalogueElided the same of
-	// ToolCatalogue: each list is held to its share of this one message, its
-	// names in order while they fit (internal/agent/runner's recordbytes.go).
-	// Absent on a record that carries every name.
+	// ToolsAvailable carries: the list is held to its share of this one
+	// message, its names in order while they fit (internal/agent/runner's
+	// recordbytes.go). Absent on a record that carries every name.
 	ToolsAvailableElided int `json:"tools_available_elided,omitempty"`
-	ToolCatalogueElided  int `json:"tool_catalogue_elided,omitempty"`
-	// ToolCatalogue is the rest of what the executor could reach, by
-	// discovery and with no schema: the tools of its universe it did not
-	// hold by the phase's end — an MCP server's tools, by name, which its
-	// prompt names only by server. Disjoint from ToolsAvailable. Empty for
-	// every phase other than execute.
-	ToolCatalogue []string `json:"tool_catalogue,omitempty"`
 	// Harness is the harness an executor ran as, and SandboxID the box it ran
 	// in: on the execute record that collected a run, and empty on every
 	// other — a phase that ran on this host, and an executor whose launch

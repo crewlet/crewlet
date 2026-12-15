@@ -288,7 +288,6 @@ export interface PhaseRecord {
   notes: string;
   conversationKey: string;
   toolsAvailable: string[];
-  toolCatalogue: string[];
   /** The harness an executor ran as, on the record that collected its run and on
    *  each launch's; empty on every phase that ran on the engine host. Where a
    *  phase ran is which phase it is, so nothing else says so. */
@@ -323,11 +322,10 @@ export interface PhaseRecord {
    */
   roundsElided: number;
   /**
-   * How many more tool names `toolsAvailable` and `toolCatalogue` held than
-   * they list: each list is held to its share of the record's one message.
+   * How many more tool names `toolsAvailable` held than it lists: the list
+   * is held to its share of the record's one message.
    */
   toolsAvailableElided: number;
-  toolCatalogueElided: number;
   /**
    * The refs a launch moved on Gitlet, as ITS PUSH RECORD
    * says — the engine's account, where `deliveredRefs` are the launch's own —
@@ -824,7 +822,6 @@ export function fromLiveCall(call: LiveCall, role: string, turn?: LiveTurn | nul
     notes: "",
     conversationKey: "",
     toolsAvailable: [],
-    toolCatalogue: [],
     harness: "",
     // A RUNNING phase has neither yet: the box id is stamped when the run is
     // registered, and the refs are what it REPORTS back.
@@ -837,7 +834,6 @@ export function fromLiveCall(call: LiveCall, role: string, turn?: LiveTurn | nul
     elidedCalls: droppedCalls(call.elided_calls),
     roundsElided: num(call.rounds_elided),
     toolsAvailableElided: 0,
-    toolCatalogueElided: 0,
     pushedRefs: [],
     pushedRefsElided: 0,
     pushedRefsUnread: "",
@@ -927,7 +923,6 @@ export function fromPhaseEvent(ev: EventRecord): PhaseRecord | null {
     notes: String(p.notes ?? ""),
     conversationKey: String(p.conversation_key ?? ""),
     toolsAvailable: Array.isArray(p.tools_available) ? (p.tools_available as string[]) : [],
-    toolCatalogue: Array.isArray(p.tool_catalogue) ? (p.tool_catalogue as string[]) : [],
     harness: String(p.harness ?? ""),
     // WHAT A COLLECTED RUN LEAVES ON THE EXECUTOR'S RECORD: which box ran it
     // (so the badge naming the harness can reach the run) and the
@@ -944,7 +939,6 @@ export function fromPhaseEvent(ev: EventRecord): PhaseRecord | null {
     elidedCalls: droppedCalls(p.elided_calls),
     roundsElided: num(p.rounds_elided),
     toolsAvailableElided: num(p.tools_available_elided),
-    toolCatalogueElided: num(p.tool_catalogue_elided),
     pushedRefs: pushedRefs(p.pushed_refs),
     pushedRefsElided: num(p.pushed_refs_elided),
     pushedRefsUnread: String(p.pushed_refs_unread ?? ""),
@@ -1041,7 +1035,6 @@ function fromLaunchEvent(ev: EventRecord, p: Record<string, unknown>): PhaseReco
     notes: String(p.notes ?? ""),
     conversationKey: String(p.conversation_key ?? ""),
     toolsAvailable: [],
-    toolCatalogue: [],
     harness: String(p.harness ?? ""),
     sandboxId: String(p.sandbox_id ?? ""),
     deliveredRefs: Array.isArray(p.delivered_refs) ? (p.delivered_refs as string[]) : [],
@@ -1052,7 +1045,6 @@ function fromLaunchEvent(ev: EventRecord, p: Record<string, unknown>): PhaseReco
     elidedCalls: [],
     roundsElided: 0,
     toolsAvailableElided: 0,
-    toolCatalogueElided: 0,
     // THE LAUNCH'S PUSHES ARE ON ITS OWN RECORD: one that parks on a question
     // is resumed by an answer, which collects nothing, so they are here or
     // nowhere.

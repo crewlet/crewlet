@@ -108,7 +108,6 @@ func worstRecord(run bool) phaseRecord {
 	for i := range 4096 {
 		// The longest name an MCP server's tool may have; no escape grows it.
 		rec.Available = append(rec.Available, fmt.Sprintf("%0128d", i))
-		rec.Catalogue = append(rec.Catalogue, fmt.Sprintf("%0128d", i))
 	}
 	if run {
 		// The push record's reason, whose worst is past the pushed refs'
@@ -184,10 +183,10 @@ func TestAPhaseRecordAtEveryBoundFitsOneMessage(t *testing.T) {
 			t.Logf("the record weighs %d bytes, %d short of the queue's ceiling", size, queue.MaxPayloadBytes-size)
 			rec := *ev.Data.(*types.AgentPhaseCompleted)
 			if rec.CallsElided == 0 || len(rec.ElidedCalls) != maxTallyNames+1 || rec.RoundsElided != maxRecordRounds ||
-				rec.ToolsAvailableElided == 0 || rec.ToolCatalogueElided == 0 {
-				t.Errorf("the record says it left out %d calls (%d tallies), %d rounds and %d+%d names; want each "+
+				rec.ToolsAvailableElided == 0 {
+				t.Errorf("the record says it left out %d calls (%d tallies), %d rounds and %d names; want each "+
 					"count, the tally at its census", rec.CallsElided, len(rec.ElidedCalls), rec.RoundsElided,
-					rec.ToolsAvailableElided, rec.ToolCatalogueElided)
+					rec.ToolsAvailableElided)
 			}
 		})
 	}

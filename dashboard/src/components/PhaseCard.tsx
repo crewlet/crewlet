@@ -1141,68 +1141,31 @@ export function PhaseCard({
             </Disclosure>
           )}
 
-          {(record.toolsAvailable.length > 0 || record.toolCatalogue.length > 0) && (
+          {record.toolsAvailable.length > 0 && (
             <Disclosure
               title="Tool surface"
-              count={
-                record.toolsAvailable.length +
-                record.toolCatalogue.length +
-                record.toolsAvailableElided +
-                record.toolCatalogueElided
-              }
+              count={record.toolsAvailable.length + record.toolsAvailableElided}
               lazy
             >
-              <div className="col gap-2">
-                {record.toolsAvailable.length > 0 && (
-                  <div className="col gap-1">
-                    <div className="t-label">
-                      Callable this round
-                      <span className="muted"> · full JSON schemas were sent</span>
-                    </div>
-                    <div className="row wrap gap-1">
-                      {/* A TOOL NAME IS AN IDENTITY, so it stays neutral —
-                          uilet's tone doc names a tool among the four things
-                          that must. */}
-                      {record.toolsAvailable.map((t) => (
-                        <Tag key={t} monospace appearance="outline">
-                          {t}
-                        </Tag>
-                      ))}
-                    </div>
-                    {record.toolsAvailableElided > 0 && (
-                      <span className="t-caption muted">
-                        and {plural(record.toolsAvailableElided, "more tool")} the record doesn’t
-                        name
-                      </span>
-                    )}
-                  </div>
-                )}
-                {/* WHAT THE PHASE NEVER HELD, not what its prompt said: the
-                    record's catalogue is its universe less the tools above,
-                    and its prompt names an MCP server's tools only by the
-                    server. "Offered as prose" was true while that prompt
-                    listed every builtin it already held, and false for every
-                    name here once it stopped. */}
-                {record.toolCatalogue.length > 0 && (
-                  <div className="col gap-1">
-                    <div className="t-label">
-                      Reachable by discovery
-                      <span className="muted"> · not activated this phase</span>
-                    </div>
-                    <div className="row wrap gap-1">
-                      {record.toolCatalogue.map((t) => (
-                        <Tag key={t} monospace appearance="outline">
-                          {t}
-                        </Tag>
-                      ))}
-                    </div>
-                    {record.toolCatalogueElided > 0 && (
-                      <span className="t-caption muted">
-                        and {plural(record.toolCatalogueElided, "more tool")} the record doesn’t
-                        name
-                      </span>
-                    )}
-                  </div>
+              <div className="col gap-1">
+                <div className="t-label">
+                  Callable this round
+                  <span className="muted"> · full JSON schemas were sent</span>
+                </div>
+                <div className="row wrap gap-1">
+                  {/* A TOOL NAME IS AN IDENTITY, so it stays neutral —
+                      uilet's tone doc names a tool among the four things
+                      that must. */}
+                  {record.toolsAvailable.map((t) => (
+                    <Tag key={t} monospace appearance="outline">
+                      {t}
+                    </Tag>
+                  ))}
+                </div>
+                {record.toolsAvailableElided > 0 && (
+                  <span className="t-caption muted">
+                    and {plural(record.toolsAvailableElided, "more tool")} the record doesn’t name
+                  </span>
                 )}
               </div>
             </Disclosure>

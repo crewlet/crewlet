@@ -306,7 +306,7 @@ const (
 	// ([reviewProseBytes]), and every other phase's verdict text to the same.
 	notesBytes = reviewProseBytes
 
-	// namesBytes is each of a record's two tool-name lists: five hundred names
+	// namesBytes is a record's tool-name list: five hundred names
 	// at coord.MaxMCPToolNameBytes, several times any one listing; past it the
 	// list keeps its first names and counts the rest.
 	namesBytes = 64 << 10

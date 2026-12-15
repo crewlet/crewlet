@@ -660,14 +660,12 @@ func TestAResumedAgentRunPublishesWhatTheRunDid(t *testing.T) {
 // before its first push.
 const zeroOID = "0000000000000000000000000000000000000000"
 
-// A COLLECTED RUN LISTS EVERY TOOL IT HELD, AND NOTHING LEFT TO DISCOVER. The
-// round's record states what the run held (tools_available): every tool its
-// launch recorded, MCP servers' included. It carries no tool_catalogue: the
-// harness defers a large server's tools by itself, so nothing is left to
-// discover, and such a list would read as tools the run never had.
+// A COLLECTED RUN LISTS EVERY TOOL IT HELD. The round's record states what the
+// run held (tools_available): every tool its launch recorded, MCP servers'
+// included.
 //
-// Mutation: put a catalogue back on the executor's record, or rebuild the
-// collection's surface without the launch's record, and this goes red.
+// Mutation: rebuild the collection's surface without the launch's record, and
+// this goes red.
 func TestACollectedRunListsEveryToolItHeld(t *testing.T) {
 	t.Parallel()
 	pub := newCapture()
@@ -698,10 +696,6 @@ func TestACollectedRunListsEveryToolItHeld(t *testing.T) {
 			t.Errorf("tools_available = %v, want every tool the launch recorded, %s among them",
 				done.ToolsAvailable, tool)
 		}
-	}
-	if len(done.ToolCatalogue) != 0 {
-		t.Errorf("tool_catalogue = %v, on a run that held every tool it could reach",
-			done.ToolCatalogue)
 	}
 }
 
