@@ -75,9 +75,8 @@ import (
 // fails the apply, because the alternative publishes a company whose seats
 // cannot run a single turn.
 //
-// fake is the engine's double ([fakeCell]): what a `providers.sandbox.fake` company's runs do and
-// the boxes they run in; owner names this node's off-host boxes ([fleetBoxOwner]); uses keeps what
-// kubernetes boxes used.
+// fake is the engine's double ([fakeCell]); owner names this node's off-host
+// boxes ([fleetBoxOwner]); uses keeps what kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
 	fake fakeCell, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
