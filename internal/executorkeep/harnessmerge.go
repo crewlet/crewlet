@@ -63,7 +63,8 @@ func (wholeFile) Refers(string, Entry) (string, bool) { return "", false }
 // by name: the whole file, and each runner's own (internal/sandbox/executor's
 // memory table names which file of which runner is in which).
 func BuiltinFormats() Formats {
-	return Formats{WholeFile.Name(): WholeFile, ClaudeMemoryIndex.Name(): ClaudeMemoryIndex}
+	return Formats{WholeFile.Name(): WholeFile, ClaudeMemoryIndex.Name(): ClaudeMemoryIndex,
+		QwenMemoryIndex.Name(): QwenMemoryIndex}
 }
 
 // MergedEntry is one entry of a merged file: its key, and whether the turn
