@@ -278,22 +278,6 @@ func accessSection(access string) []string {
 	return []string{"\n" + access}
 }
 
-// KeyDiscoverableTools is the outline key of the tools a phase can reach but
-// does not hold yet.
-const KeyDiscoverableTools = "discoverable_tools"
-
-// discoverableSection is the heading and list of what a phase can still
-// discover, or nil when there is nothing (no heading over "(none)").
-//
-// Not "Available tools": that tells the model it may call what it must first
-// discover, a call the session refuses.
-func discoverableSection(list string) []string {
-	if strings.TrimSpace(list) == "" {
-		return nil
-	}
-	return []string{"\n## Tools to discover", list}
-}
-
 // The keys of the executor's prefetched blocks: the prefixes of the
 // [github.com/crewlet/crewlet/internal/events/types.PrefetchSummary] fields
 // measuring each (`thread_context_hit`, …), so a reader joins the two records

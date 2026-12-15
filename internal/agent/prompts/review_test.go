@@ -16,7 +16,7 @@ func TestReviewPromptDescribesTheDecisionEnum(t *testing.T) {
 	// The colleague handoff is the next round's outreach, not a decision.
 	excludes(t, p, "ask_colleague")
 	// No catalogue, no policies, no org context, no identity block.
-	excludes(t, p, "## Available tools", "## Tools to discover", "Company Policies", "Company policies",
+	excludes(t, p, "## Available tools", "Company Policies", "Company policies",
 		"Respect teammates.", "Build great things.", "## Your Identity")
 }
 

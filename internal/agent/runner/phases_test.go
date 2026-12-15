@@ -518,7 +518,7 @@ func TestTheExecutorHoldsEveryToolItsSeatDoes(t *testing.T) {
 	if !slices.Equal(offered, want) {
 		t.Errorf("offered %v, want %v", offered, want)
 	}
-	if strings.Contains(req.System, "slack_post") || strings.Contains(req.System, "## Tools to discover") {
+	if strings.Contains(req.System, "slack_post") {
 		t.Errorf("the prompt lists what the surface already offers:\n%s", req.System)
 	}
 }

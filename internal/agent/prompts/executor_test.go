@@ -55,8 +55,7 @@ func TestExecutorPromptListsNoToolAndCarriesItsIdentity(t *testing.T) {
 		AvailableTools: []string{"submit_work", "post_message", "create_issue"},
 	}).Text
 	contains(t, p, "## Your turn", "Engineer", "Acme")
-	excludes(t, p, "## Tools to discover", "## Available tools", "MCP server `github`",
-		"create_issue")
+	excludes(t, p, "## Available tools", "MCP server `github`", "create_issue")
 }
 
 // THE ACT RULE: the failure it prevents is a turn ending on a composed reply

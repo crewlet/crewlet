@@ -37,9 +37,8 @@
 // action is a tool call and prose performs nothing — is stated here, once.
 // Generic agent behaviour, worked examples and restated emphasis are
 // not: a second copy of a rule is two texts that drift, and a model reads
-// whichever it saw last. No tool the phase already holds is listed again:
-// "## Tools to discover" names only what a phase that discovers can still
-// reach, and the executor lists none.
+// whichever it saw last. No tool a phase holds is listed: each reaches the
+// harness defined in full over the tool bridge.
 //
 // Two prompts, not three: the frame that decides is the frame that acts, so
 // the identity scaffold is sent once and not twice with one thrown away

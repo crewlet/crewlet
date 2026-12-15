@@ -72,8 +72,7 @@ func TestTheExecutorsPromptListsNothingItHolds(t *testing.T) {
 			t.Errorf("the system prompt repeats %s's description: %q", def.Name, first)
 		}
 	}
-	for _, unwanted := range []string{"## Tools to discover", "MCP server `slack`",
-		"MCP server `jira`", "## Available tools"} {
+	for _, unwanted := range []string{"MCP server `slack`", "MCP server `jira`", "## Available tools"} {
 		if strings.Contains(system, unwanted) {
 			t.Errorf("the system prompt carries %q, which the request already defines", unwanted)
 		}
