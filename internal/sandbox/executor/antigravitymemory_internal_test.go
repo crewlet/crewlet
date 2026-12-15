@@ -133,6 +133,44 @@ func TestASkillComesBackWithoutWhatItsRowNeverCarriesAndTheTakeSaysSo(t *testing
 	}
 }
 
+// AN AGY SKILL IS TAKEN AS ONE ENTRY, WHICH A DELETE REMOVES WHOLE (#2612):
+// the log's writer and delete_seat_memory know a skill by its kind and its
+// SKILL.md alone ([executorkeep.SkillDir]), so every file agy's take hands
+// back from skills/<name>/ is a skill file under that directory: deleting
+// skills/<name> removes them all, and deleting one of them alone is refused.
+//
+// Mutation, red: take agy's skills scope as instructions.
+func TestAnAgySkillIsTakenAsOneEntryADeleteRemovesWhole(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	r, ctx, paths := NewAntigravityCLI(), t.Context(), PathsFor(box)
+	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}}
+	if err := r.clearMemory(ctx, box, paths, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.restoreMemory(ctx, box, paths, req); err != nil {
+		t.Fatal(err)
+	}
+	skill := []string{"skills/deploy/SKILL.md", "skills/deploy/scripts/go.sh", "skills/deploy/ref/notes.md"}
+	put(t, paths.AgyCustomizations(), skill[0], "---\nname: deploy\ndescription: how to deploy\n---\nRun it.\n")
+	for _, rel := range skill[1:] {
+		put(t, paths.AgyCustomizations(), rel, "part of the skill\n")
+	}
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := changesByPath(take)
+	holds := func(p string) bool { c, ok := changes[p]; return ok && c.Kind == executorkeep.FileSkill }
+	for _, rel := range skill {
+		c, ok := changes[rel]
+		if dir, in := executorkeep.SkillDir(rel, holds); !ok || c.Kind != executorkeep.FileSkill || !in ||
+			dir != "skills/deploy" {
+			t.Errorf("the take handed back %s as %+v, under skill %q; want a skill file of skills/deploy", rel, c, dir)
+		}
+	}
+}
+
 // A SHARED SKILL SCOPE NAMES ITS SKILLS AS ITS HARNESS DOES: a row names a
 // skill's name rule exactly where one of its scopes is a shared skill scope,
 // since a take refuses a seat's skill under a launched skill's name; and agy's
