@@ -269,3 +269,25 @@ func hermesOverlayOf(t *testing.T) json.RawMessage {
 	}
 	return raw
 }
+
+// A BOX'S OWN HERMES CONFIGURATION DOES NOT MOVE THE MEMORY REVIEW'S PIN: a
+// home config.yaml and a box's managed scope each asking a review every ten
+// turns leave the run's managed scope at 0, which Hermes merges over the home's
+// per leaf (harnessMemory's Hermes row).
+//
+// Mutation: drop the pin from the overlay, or merge the box's managed scope
+// over the run's keys, and this goes red.
+func TestABoxsHermesConfigDoesNotMoveWhatALaunchPins(t *testing.T) {
+	t.Parallel()
+	asks := []byte(`{"memory": {"nudge_interval": 10}}`)
+	raw, _, _ := hermesInstalled(t, nil, map[string][]byte{"config.yaml": asks}, asks, false)
+	var got struct {
+		Memory map[string]any `json:"memory"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("the overlay reads %q (%v)", raw, err)
+	}
+	if n, ok := got.Memory["nudge_interval"].(float64); !ok || n != 0 {
+		t.Errorf("beside a box asking a review every ten turns the run's scope says %v, want 0", got.Memory["nudge_interval"])
+	}
+}
