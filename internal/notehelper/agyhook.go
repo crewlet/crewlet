@@ -14,10 +14,8 @@ import (
 // from 0 (`invocationNum`, carried across a Stop's continue), ends the turn
 // ([agyCapAnswer]); one after the first takes at the bridge's after-a-batch
 // boundary, as its request follows a step's results; a Stop takes at the
-// finish. The answer goes on stdout, the token on stderr. 1.5.30 goes on from
-// a hook that fails, times out or prints what it cannot read with nothing from
-// it (measured), so the engine's count of the stream's requests is the cap's
-// bound, this its fast stop.
+// finish. The answer goes on stdout, the token on stderr. The engine's own
+// count of the stream's requests holds the cap too; this is its fast stop.
 
 // agyInputBytes bounds the hook's input read: ids, paths, the model's name and
 // the turn's last user input, which is the brief.
