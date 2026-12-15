@@ -5,7 +5,8 @@
 // the executor's prompt from the in-memory org chart — no DB seed step, no
 // per-turn knowledge round-trip. Static org config is in the prompt, and the
 // team knowledge base is the executor's to search; the harness's own memory is
-// the seat's only memory.
+// the seat's only memory, which the executor's `## Your memory` says what to
+// save in (ADR-0211).
 //
 //   - Executor — identity + role profile + unit context + org mission/vision +
 //     full policies + roster (team-member profiles for leads, for as many

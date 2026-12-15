@@ -55,9 +55,9 @@ be put around it. What stands in the fence's place:
   bound past which the count says "more than"), whether any is
   outside the company, and whether the run called its harness's own web tool;
   a shell's own network calls cannot be seen and are not claimed;
-- **the prompt's rule** (`## Your memory`): save only what an authorized
-  person said or decided or the seat's own work, never fenced or outside
-  words, and no private details;
+- **the prompt's rule** (`## Your memory`): the harness's own memory is the
+  seat's only memory; save only what an authorized person said or decided or
+  the seat's own work, never fenced or outside words, and no private details;
 - **a person's delete**, of a file or one entry, which every later merge
   keeps;
 - **the never-carried list**: no scope holds a session's record, a plan, the
