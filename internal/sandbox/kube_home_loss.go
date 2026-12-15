@@ -65,12 +65,12 @@ func (s *kubeClaims) noteLoss(ctx context.Context, turn string, loss executorkee
 	s.noteLossOver(ctx, kubeCallBudget, retry.DefaultBackoff, turn, loss, byTaker)
 }
 
-// kubeTookRetry is how often a teardown writes a taken home's record while the
+// kubeTookRetry is how often a taker's end writes its home's record while the
 // store refuses it, and kubeTookBudget how long it goes on: past one election
-// of the store's leader ([jsprovision.Election]), which nothing here waits on a
-// launch to outlast as the take's own write would, and two seconds for the
-// write to reach the leader elected. Under half of [discardGrace], so the pod's
-// delete keeps the longer part of a teardown's time.
+// of the store's leader ([jsprovision.Election]), which the take's own write
+// would hold its launch to outlast, and two seconds for the write to reach the
+// leader elected. Under half of [discardGrace], so the delete after it keeps
+// the longer part of a teardown's time.
 const (
 	kubeTookRetry  = time.Second
 	kubeTookBudget = jsprovision.Election + 2*time.Second
@@ -78,20 +78,26 @@ const (
 
 // noteTook records, as pod's box is torn down, that the home it took was taken:
 // the claim that said so goes with the pod. Already written, at the take or
-// with the taker's own reason, it stays. At most half of what ctx has left, so
-// a store that is away delays the pod's delete and never costs it.
+// with the taker's own reason, it stays.
 func (k *KubeBoxes) noteTook(ctx context.Context, pod *corev1.Pod) {
-	turn := pod.Annotations[kubeAnnotateTook]
-	if turn == "" {
-		return
+	if turn := pod.Annotations[kubeAnnotateTook]; turn != "" {
+		(&kubeClaims{boxes: k}).noteEnd(ctx, turn, executorkeep.BoxTaken)
 	}
+}
+
+// noteEnd is [kubeClaims.noteLoss] of the home turn left, by the turn that took
+// it as its box or its take ends: the last write of it, so it outwaits an
+// election of the store's leader ([kubeTookBudget]). At most half of what ctx
+// has left, so a store that is away delays the delete after it and never costs
+// it.
+func (s *kubeClaims) noteEnd(ctx context.Context, turn string, loss executorkeep.BoxLoss) {
 	within := kubeTookBudget
 	if deadline, ok := ctx.Deadline(); ok {
 		within = min(within, time.Until(deadline)/2)
 	}
-	(&kubeClaims{boxes: k}).noteLossOver(ctx, within,
-		wait.Backoff{Duration: k.homeWaits.took, Steps: int(kubeTookBudget / kubeTookRetry)},
-		turn, executorkeep.BoxTaken, true)
+	s.noteLossOver(ctx, within,
+		wait.Backoff{Duration: s.boxes.homeWaits.took, Steps: int(kubeTookBudget / kubeTookRetry)},
+		turn, loss, true)
 }
 
 // noteLossOver is [kubeClaims.noteLoss] tried as tries says, within within.
@@ -116,36 +122,50 @@ func (s *kubeClaims) noteLossOver(ctx context.Context, within time.Duration, tri
 // writeLoss writes loss as turn's record where it has none, or over what it
 // holds where replaces says so, at the version read and judged again as read
 // afresh. Not ctx's to cancel: a take or a drop has changed the claim by then.
-// All but a teardown's ([KubeBoxes.noteTook]) are four tries over a third of a
+// All but a taker's end ([kubeClaims.noteEnd]) are four tries over a third of a
 // second ([retry.DefaultBackoff]), within one API call's budget: they outlast
 // the few writers of one record (its keep, its taker, the watches that judged
 // it) and a connection's blip, not an outage, which would hold a launch and
-// which the taker's teardown makes good.
+// which the taker's end makes good. The wait between two ends with within too,
+// as [retry.OnError]'s would not.
 func (s *kubeClaims) writeLoss(ctx context.Context, within time.Duration, tries wait.Backoff, turn string,
 	loss executorkeep.BoxLoss, replaces func(held executorkeep.BoxLoss) bool) error {
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), within)
 	defer cancel()
-	return retry.OnError(tries, func(error) bool { return ctx.Err() == nil }, func() error {
-		held, found, err := s.boxes.uses.KeptHome(ctx, turn)
-		if err != nil {
-			return err
-		}
-		var wrote bool
-		next := coord.KeptHome{Turn: turn, Loss: string(loss), Version: held.Version}
-		switch {
-		case !found:
-			wrote, err = s.boxes.uses.CreateKeptHome(ctx, next)
-		case held.Loss == next.Loss || !replaces(executorkeep.BoxLoss(held.Loss)):
-			return nil
-		default:
-			wrote, err = s.boxes.uses.UpdateKeptHome(ctx, next)
-		}
-		if err == nil && !wrote {
-			err = errLossRaced
-		}
-		return err
+	var refused error
+	err := wait.ExponentialBackoffWithContext(ctx, tries, func(ctx context.Context) (bool, error) {
+		refused = s.tryLoss(ctx, turn, loss, replaces)
+		return refused == nil, nil
 	})
+	if err != nil && refused != nil {
+		return refused // WHY THE LAST TRY FAILED, not that the tries ran out
+	}
+	return err
+}
+
+// tryLoss is one try of [kubeClaims.writeLoss].
+func (s *kubeClaims) tryLoss(ctx context.Context, turn string, loss executorkeep.BoxLoss,
+	replaces func(held executorkeep.BoxLoss) bool) error {
+
+	held, found, err := s.boxes.uses.KeptHome(ctx, turn)
+	if err != nil {
+		return err
+	}
+	var wrote bool
+	next := coord.KeptHome{Turn: turn, Loss: string(loss), Version: held.Version}
+	switch {
+	case !found:
+		wrote, err = s.boxes.uses.CreateKeptHome(ctx, next)
+	case held.Loss == next.Loss || !replaces(executorkeep.BoxLoss(held.Loss)):
+		return nil
+	default:
+		wrote, err = s.boxes.uses.UpdateKeptHome(ctx, next)
+	}
+	if err == nil && !wrote {
+		err = errLossRaced
+	}
+	return err
 }
 
 // keptHomeMemory keeps the records in this backend's memory, for a node with

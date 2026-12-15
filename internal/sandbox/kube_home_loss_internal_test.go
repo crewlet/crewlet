@@ -1,9 +1,16 @@
 package sandbox
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
@@ -21,5 +28,54 @@ func TestATeardownOutlastsAnElectionAndKeepsTimeForItsDelete(t *testing.T) {
 	}
 	if kubeTookBudget >= discardGrace/2 {
 		t.Errorf("the writes may take %v of a teardown's %v, want less than half", kubeTookBudget, discardGrace)
+	}
+}
+
+// awayUses is a fleet's store with no leader: it refuses each read of a kept
+// home at once, or answers none until its context ends.
+type awayUses struct {
+	KubeUses
+	silent bool
+}
+
+func (u awayUses) KeptHome(ctx context.Context, _ string) (coord.KeptHome, bool, error) {
+	if u.silent {
+		<-ctx.Done()
+		return coord.KeptHome{}, false, ctx.Err()
+	}
+	return coord.KeptHome{}, false, errors.New("no leader")
+}
+
+// A STORE THAT IS AWAY NEVER COSTS A TEARDOWN ITS DELETE: the note of a taken
+// home gives back at least half of what the teardown had left, whether the
+// store refuses it at once or answers nothing, and with no deadline it goes on
+// past an election and no longer than its budget.
+//
+// Mutation: drop the halving, sleep between tries past the budget, or bound the
+// note by one API call's budget, and a case goes red.
+func TestANoteOfATakenHomeLeavesTheDeleteHalfTheTeardown(t *testing.T) {
+	t.Parallel()
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{kubeAnnotateTook: "t1"}}}
+	for name, silent := range map[string]bool{"refusing at once": false, "answering nothing": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				k := &KubeBoxes{uses: awayUses{silent: silent}, homeWaits: kubeHomeWaitsOf}
+				for _, given := range []time.Duration{time.Second, 3 * time.Second, discardGrace} {
+					ctx, cancel := context.WithTimeout(t.Context(), given)
+					k.noteTook(ctx, pod)
+					deadline, _ := ctx.Deadline()
+					if left := time.Until(deadline); left < given/2 {
+						t.Errorf("of a teardown's %v the note left %v, want at least half", given, left)
+					}
+					cancel()
+				}
+				start := time.Now()
+				k.noteTook(t.Context(), pod)
+				if took := time.Since(start); took < jsprovision.Election || took > kubeTookBudget {
+					t.Errorf("with no deadline the note took %v, want %v to %v", took, jsprovision.Election, kubeTookBudget)
+				}
+			})
+		})
 	}
 }

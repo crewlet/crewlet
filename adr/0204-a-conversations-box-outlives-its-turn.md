@@ -71,6 +71,7 @@
   - `internal/sandbox.TestATakenHomeIsRecordedTakenHoweverItsTakeEnds`
   - `internal/sandbox.TestATakenHomeIsRecordedTakenByWhateverEndsItsBox`
   - `internal/sandbox.TestABoxesEndOutwaitsAStoreThatIsAway`
+  - `internal/sandbox.TestANoteOfATakenHomeLeavesTheDeleteHalfTheTeardown`
   - `internal/sandbox.TestABoxWaitingOnThisNodeIsLetGoWhenItsConversationMovesToTheCluster`
   - `internal/sandbox.TestABoxKeptOnANodesDiskIsNotAskedOfTheCell`
   - `internal/maintenance.TestWhyAKeptHomeWentIsSweptAtTheAgeItsBoxIsContinuedIn`
@@ -120,10 +121,10 @@ each the fallback for the one before:
    blocks neither the keep, the take nor the delete: a keep's counts an
    outside deletion as `not_kept`, a reason's leaves `gone`, and so does
    `taken` where the store refused it at the take and at every write after
-   (the box's end tries past an election of the store's leader), or at the
-   take alone and the pod was then deleted outside the engine. The maintenance
-   sweep, not the cell, removes a record seven days after its last write, so
-   a company that drops the cell keeps none. The engine's account gets, lists,
+   (its taker's drop and its box's end try past an election of the store's
+   leader), or at the take alone and the pod was then deleted outside the
+   engine. The maintenance sweep, not the cell, removes a record seven days
+   after its last write, so a company that drops the cell keeps none. The engine's account gets, lists,
    creates, updates and deletes claims in the boxes namespace, and nothing more (no
    watch or patch); it reads the StorageClass only where granted and leaves
    it unchecked where refused. `crewlet-operator` grants those verbs and no

@@ -774,11 +774,27 @@ func TestATakenHomeIsRecordedTakenByWhateverEndsItsBox(t *testing.T) {
 	}
 }
 
+// backPastATake has uses, which is down, answer again once it refused as many
+// reads as a take makes.
+func backPastATake(uses *lossUses) {
+	reads := 0
+	var read func()
+	read = func() {
+		if reads++; reads > retry.DefaultBackoff.Steps {
+			uses.down.Store(false)
+			return
+		}
+		uses.beforeRead = read
+	}
+	uses.beforeRead = read
+}
+
 // A BOX'S END WAITS FOR A STORE THAT COMES BACK, LONGER THAN A TAKE DOES, AND
 // ENDS ALL THE SAME FOR ONE THAT DOES NOT: that one leaves the record as it
-// was, and says so. A reason the taker gave already stays.
+// was, and says so. The drop of a take that failed waits as long, its home going
+// with it. A reason the taker gave already stays.
 //
-// Mutation: try it as often as a take does, keep the pod where the write
+// Mutation: try either as often as a take does, keep the pod where the write
 // failed, or write taken over claim_unreachable, and this goes red.
 //
 // Not parallel: it captures the process-wide logger ([sandbox.CapturedLogs]).
@@ -801,17 +817,25 @@ func TestABoxesEndOutwaitsAStoreThatIsAway(t *testing.T) {
 		f := newKeptKube(t)
 		homes, uses, box := tookWhileAway(t, f)
 		uses.down.Store(true)
-		reads := 0
-		var read func()
-		read = func() {
-			if reads++; reads > retry.DefaultBackoff.Steps {
-				uses.down.Store(false) // PAST A TAKE'S LAST TRY
-				return
-			}
-			uses.beforeRead = read
-		}
-		uses.beforeRead = read
+		backPastATake(uses)
 		ended(t, f, homes, box, executorkeep.BoxTaken)
+	})
+	t.Run("back within it, for a take that failed", func(t *testing.T) {
+		f := newKeptKube(t)
+		uses := &lossUses{KubeUses: f.uses}
+		homes := f.homesOver(t, "f1eet/node-1", time.Time{}, uses)
+		sandbox.RetryKubeTooksEvery(homes.KubeBoxes, time.Millisecond)
+		_, read := keepOne(t, f, homes)
+		uses.down.Store(true)
+		takenBy(t, homes, read, "t2")
+		backPastATake(uses)
+		read.TakenBy = "t2"
+		if err := homes.KeptRecords().Forget(t.Context(), read); err != nil || len(f.cluster.Claims()) != 0 {
+			t.Fatalf("the taker's drop = %v, claims %v; want the home gone", err, f.cluster.Claims())
+		}
+		if got := lossOf(t, f, "t1"); got != executorkeep.BoxTaken {
+			t.Errorf("the record says the home went as %q, want taken", got)
+		}
 	})
 	t.Run("never back", func(t *testing.T) {
 		f := newKeptKube(t)
