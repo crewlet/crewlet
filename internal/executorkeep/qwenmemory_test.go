@@ -14,7 +14,8 @@ import (
 // and a line naming another note stays. Two turns' new notes both land.
 //
 // Mutation: answer no target from Refers, and the deleted note's line stays
-// in the catalogue Qwen sends with every request.
+// in the catalogue Qwen sends with every request; end a name at its first
+// bracket, and that note's line is taken as its neighbour's text.
 func TestAQwenNotesDeleteTakesItsIndexLine(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "memory", "MEMORY.measured"))
@@ -47,6 +48,19 @@ func TestAQwenNotesDeleteTakesItsIndexLine(t *testing.T) {
 	}
 	if want := index + "\n- [a](project/a.md) — a\n- [b](feedback/b.md) — b"; shown(second) != want {
 		t.Errorf("two turns' notes merged into %q, want %q", shown(second), want)
+	}
+	// A NAME HOLDS ANY BRACKET, as Qwen writes it from the note's own words.
+	for _, name := range []string{"plan] b", "a [draft", "[x] done", "arr[0] (old)"} {
+		line := "- [" + name + "](project/n.md) — odd\n"
+		around := "- [a](project/a.md) — a\n" + line + "- [b](user/b.md) — b"
+		m, err := Unlink(QwenMemoryIndex, "MEMORY.md", around, func(p string) bool { return p == "project/n.md" })
+		if err != nil || shown(m) != "- [a](project/a.md) — a\n- [b](user/b.md) — b" {
+			t.Errorf("the index without the note named %q is %q (%v)", name, shown(m), err)
+		}
+		m, err = Unlink(QwenMemoryIndex, "MEMORY.md", around, func(p string) bool { return p == "project/a.md" })
+		if err != nil || shown(m) != line+"- [b](user/b.md) — b" {
+			t.Errorf("the index without the note before the one named %q is %q (%v)", name, shown(m), err)
+		}
 	}
 	if QwenMemoryIndex.Name() == ClaudeMemoryIndex.Name() {
 		t.Error("Qwen's index shares Claude Code's format name, so no reader tells their files apart")
