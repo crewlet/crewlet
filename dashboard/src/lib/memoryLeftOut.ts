@@ -21,6 +21,7 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   unkeyed: "its harness names it after the box's path in a way not measured for that path",
   other_key: "its harness kept it for another working directory, not the box's",
   in_checkout: "inside a repository's checkout, which keeps it",
+  never_carried: "its harness's own state or configuration, never carried with the seat",
 };
 
 /** A reason in words, or as it came where a newer build named it. */

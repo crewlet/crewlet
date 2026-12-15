@@ -91,6 +91,10 @@ type memoryRead struct {
 	// box, beside a keyed scope's own ([executorkeep.LeftOtherKey]).
 	inCheckout []string
 	otherKeys  []string
+
+	// never is each path a scope holds that its row never carries
+	// ([executorkeep.LeftNeverCarried] where it lies in a carried entry).
+	never []string
 }
 
 // listed is every path the listing named.
@@ -278,6 +282,9 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 			content = string(buf)
 		}
 		if _, in := row.scopeOf(paths, rel); !in {
+			if row.inScope(rel) {
+				read.never = append(read.never, rel)
+			}
 			continue
 		}
 		switch {
@@ -571,6 +578,33 @@ func (row memoryStore) recordedKeys(recorded map[string]string) map[string]strin
 // [executorkeep.LeftOutNamedMax] it names.
 const memoryOtherKeysNamedMax = 4
 
+// memoryNeverNamedMax bounds the never-carried paths one take names, the rest
+// counted, as [memoryOtherKeysNamedMax] does: a skill's .git or dependency
+// tree is one path each ([memoryStore.neverInEntries]), and a few show what
+// the entries came back without.
+const memoryNeverNamedMax = 4
+
+// neverInEntries is each never-carried path of read that lies in an entry the
+// take carries, a skill whose SKILL.md own reports the seat's, each named once
+// by its outermost never-carried directory, sorted.
+func (row memoryStore) neverInEntries(paths Paths, read memoryRead, own func(string) bool) []string {
+	holds := func(p string) bool { _, ok := read.files[p]; return ok && own(p) }
+	named := map[string]bool{}
+	for _, p := range read.never {
+		if _, ok := executorkeep.SkillDir(p, holds); !ok {
+			continue
+		}
+		top := p
+		for at := path.Dir(p); at != "."; at = path.Dir(at) {
+			if row.neverCarried(strings.TrimPrefix(path.Join(row.Root(paths), at), paths.Home+"/")) {
+				top = at
+			}
+		}
+		named[top] = true
+	}
+	return slices.Sorted(maps.Keys(named))
+}
+
 // memoryLaunchDigest is a launch record's digest, as the run's record holds it.
 func memoryLaunchDigest(raw []byte) string {
 	sum := sha256.Sum256(raw)
@@ -686,6 +720,18 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		if _, ok := rec.Delivered[p]; !ok && !seeded[p] && !installedIn(rec.Installed, p) {
 			take.LeftOut.Add(p, executorkeep.LeftBadPath)
 		}
+	}
+	own := func(p string) bool {
+		_, delivered := rec.Delivered[p]
+		return !delivered && !installedIn(rec.Installed, p) && !seeded[p] && !shadowing[p]
+	}
+	never := row.neverInEntries(paths, read, own)
+	for i, p := range never {
+		if i == memoryNeverNamedMax {
+			take.LeftOut.Count(len(never) - i)
+			break
+		}
+		take.LeftOut.Add(p, executorkeep.LeftNeverCarried)
 	}
 	if !read.complete {
 		return take, nil

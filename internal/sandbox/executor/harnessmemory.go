@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -527,6 +528,12 @@ func (row memoryStore) formatOf(rel string) string {
 		return f
 	}
 	return executorkeep.WholeFile.Name()
+}
+
+// inScope reports whether a stored file under Root lies in one of row's
+// scopes, carried or not.
+func (row memoryStore) inScope(rel string) bool {
+	return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return within(rel, s.stored()) })
 }
 
 // scopeOf is the scope a stored file under Root lies in, and false for one

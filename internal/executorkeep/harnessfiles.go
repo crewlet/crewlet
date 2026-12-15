@@ -383,12 +383,18 @@ const (
 	// LeftInCheckout is a memory directory inside a repository's checkout:
 	// the repository's to keep, not the seat's, so neither restored nor taken.
 	LeftInCheckout LeftOutReason = "in_checkout"
+
+	// LeftNeverCarried is a path inside an entry the take carries (a skill's
+	// directory) that its harness's row never carries: a lock, its own state,
+	// or a file it would load code or configuration from. The entry comes
+	// back without it.
+	LeftNeverCarried LeftOutReason = "never_carried"
 )
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout}
+	LeftInCheckout, LeftNeverCarried}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

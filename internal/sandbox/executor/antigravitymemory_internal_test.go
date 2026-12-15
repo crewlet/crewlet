@@ -3,6 +3,7 @@ package executor
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -76,5 +77,57 @@ func TestAgysSetupRulesStayTheSetupsAndOnlyTheSeatsAreTaken(t *testing.T) {
 		if _, ok := changes[rel]; !ok {
 			t.Errorf("the take did not hand back the seat's %s (took %v)", rel, take.Changes)
 		}
+	}
+}
+
+// A SKILL COMES BACK WITHOUT WHAT ITS ROW NEVER CARRIES, AND THE TAKE SAYS SO
+// (#2612): a seat skill holding a discovery index and an agent-definition
+// directory is taken without them, each named never_carried once, by its
+// outermost never-carried path; a never-carried file that is no carried
+// entry's (an index beside the rules) is skipped without a word.
+//
+// Mutation, red: skip a never-carried path without recording it.
+func TestASkillComesBackWithoutWhatItsRowNeverCarriesAndTheTakeSaysSo(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	r, ctx, paths := NewAntigravityCLI(), t.Context(), PathsFor(box)
+	root := paths.AgyCustomizations()
+	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}}
+	if err := r.clearMemory(ctx, box, paths, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.restoreMemory(ctx, box, paths, req); err != nil {
+		t.Fatal(err)
+	}
+	for rel, content := range map[string]string{
+		"skills/lint/SKILL.md":            "---\nname: lint\ndescription: how to lint\n---\nRun make lint.\n",
+		"skills/lint/checks.md":           "gofmt, vet\n",
+		"skills/lint/rules.json":          `{"rules": []}`,
+		"skills/lint/.agents/agents/a.md": "an agent\n",
+		"skills/lint/.agents/rules/r.md":  "a rule\n",
+		"rules/rules.json":                `{"rules": []}`,
+		"rules/style.md":                  "---\ntrigger: always_on\n---\nShort names.\n",
+	} {
+		put(t, root, rel, content)
+	}
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := changesByPath(take)
+	for _, rel := range []string{"skills/lint/SKILL.md", "skills/lint/checks.md", "rules/style.md"} {
+		if _, ok := changes[rel]; !ok {
+			t.Errorf("the take did not hand back the seat's %s", rel)
+		}
+	}
+	for p := range changes {
+		if strings.HasSuffix(p, ".json") || strings.Contains(p, "/.agents/") {
+			t.Errorf("the take handed back %s, which agy's row never carries", p)
+		}
+	}
+	want := []executorkeep.LeftOut{{Path: "skills/lint/.agents", Why: executorkeep.LeftNeverCarried},
+		{Path: "skills/lint/rules.json", Why: executorkeep.LeftNeverCarried}}
+	if !reflect.DeepEqual(take.LeftOut.Files, want) || take.LeftOut.More != 0 {
+		t.Errorf("the take left out %+v and %d more, want %+v", take.LeftOut.Files, take.LeftOut.More, want)
 	}
 }
