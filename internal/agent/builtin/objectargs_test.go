@@ -153,6 +153,8 @@ func operatorArguments(t *testing.T) map[string]map[string]any {
 		Steer: builtin.SteerDeps{Asker: &fleetAsker{}, Wire: steerWire, Actor: actor},
 		PlanResets: builtin.SessionPlanResetDeps{Resetter: &resetter{},
 			Org: func() *org.Organization { return company }, Actor: builtin.PrincipalActor},
+		SeatMemory: builtin.SeatMemoryDeleteDeps{Remover: &remover{},
+			Org: func() *org.Organization { return company }, Actor: builtin.PrincipalActor},
 
 		// AND THE ARTIFACTS' TOOLS, which name what they write by `artifact`.
 		Artifacts: full.Artifacts, ArtifactData: full.ArtifactData,

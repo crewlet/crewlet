@@ -95,11 +95,18 @@ func (e *Engine) announcePlansReset(ctx context.Context, by iam.Actor, handle st
 
 // planResetReaders is why a plan reset may not be recorded yet, "" once every
 // node the executor log counts reads its record
-// ([executordomain.PlanResetRecordVersion]): an older applier would defer it
-// and hold the log back behind it. Read as the media gate reads the log's
-// readers ([Engine.readMediaReaders]); a node that has not said is unknown,
-// never past it.
+// ([executordomain.PlanResetRecordVersion], [Engine.executorRecordReaders]).
 func (e *Engine) planResetReaders(ctx context.Context) string {
+	return e.executorRecordReaders(ctx, executordomain.PlanResetRecordVersion, "a plan reset")
+}
+
+// executorRecordReaders is why a record stamped want may not be written to the
+// executor log yet, "" once every node the log counts reads it: an older
+// applier would defer it and hold the log back behind it. record names it
+// in the answer. Read as the media gate reads the log's readers
+// ([Engine.readMediaReaders]); a node that has not said is unknown, never past
+// it.
+func (e *Engine) executorRecordReaders(ctx context.Context, want int, record string) string {
 	if e.backends == nil || e.backends.Fleet == nil || e.backends.Coord == nil {
 		return "this node has no coordination store to read the executor log's readers from"
 	}
@@ -110,13 +117,12 @@ func (e *Engine) planResetReaders(ctx context.Context) string {
 		return mediaReadersUnread(ctx, room, what, err)
 	}
 	readers := executorLogReaders(read)
-	want := executordomain.PlanResetRecordVersion
 	if len(readers) == 0 {
 		return "no node the executor log counts has said which record version it reads"
 	}
 	if node, version, ok := firstBelow(readers, 1, want); ok {
-		return fmt.Sprintf("node %s reads the executor log to record version %d, below the %d a plan "+
-			"reset is recorded at", node, version, want)
+		return fmt.Sprintf("node %s reads the executor log to record version %d, below the %d %s is "+
+			"recorded at", node, version, want, record)
 	}
 	if node, _, ok := firstBelow(readers, 0, 1); ok {
 		return fmt.Sprintf("node %s has not said which record version it reads on the executor log", node)

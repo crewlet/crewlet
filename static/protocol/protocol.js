@@ -4542,6 +4542,18 @@ var ACTIONS = {
 		reask: false,
 		scope: "person"
 	},
+	delete_seat_memory: {
+		args: [
+			"handle",
+			"harness",
+			"path",
+			"entry"
+		],
+		domain: null,
+		apps: [],
+		refreshes: ["seat_harness_memory", "seat_harness_file"],
+		scope: "person"
+	},
 	run_schedule: {
 		args: [
 			"scope_type",

@@ -84,6 +84,7 @@ var toolExposures = []Exposure{
 	proposed(authz.ActionSeatResume, "resume_agent"),
 	proposed(authz.ActionTurnSteer, steerTurnTool),
 	proposed(authz.ActionSessionPlansReset, "reset_agent_plans"),
+	proposed(authz.ActionSeatMemoryDelete, "delete_agent_memory"),
 	proposed(authz.ActionArtifactShare, shareArtifactTool),
 	proposed(authz.ActionArtifactUnshare, unshareArtifactTool),
 	proposed(authz.ActionChatPost, "post_chat_message"),

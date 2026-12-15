@@ -210,6 +210,8 @@ var categories = map[string]placement{
 	// A person resetting a seat's conversation's plans, published once its
 	// record lands, at the pace of a person's hand.
 	"session_plans_reset": {"lifecycle", RateAuthenticated},
+	// A person deleting what a seat's harness keeps, likewise.
+	"seat_memory_deleted": {"lifecycle", RateAuthenticated},
 	// An access sync putting back a seat's level or scope that somebody
 	// changed at a vendor. The ENGINE authors it, once per restore, on the
 	// integration loop's own cadence: a person at the vendor can cause one,
