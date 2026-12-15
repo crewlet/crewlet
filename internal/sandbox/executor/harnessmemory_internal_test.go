@@ -270,25 +270,49 @@ func hermesOverlayOf(t *testing.T) json.RawMessage {
 	return raw
 }
 
-// A BOX'S OWN HERMES CONFIGURATION DOES NOT MOVE THE REVIEWS' PINS: a home
-// config.yaml and a box's managed scope each asking a memory and a skill
-// review every ten turns leave both at 0 in the run's managed scope, which
+// A BOX'S OWN HERMES CONFIGURATION DOES NOT MOVE WHAT A LAUNCH PINS: a home
+// config.yaml and a box's managed scope each setting every key the Hermes row
+// pins the other way (a review every ten turns, the review fork and the
+// curator on) leave each at the row's value in the run's managed scope, which
 // Hermes merges over the home's per leaf (harnessMemory's Hermes row).
 //
-// Mutation: drop the pin from the overlay, or merge the box's managed scope
-// over the run's keys, and this goes red.
+// Mutation: drop a pin from the overlay, or merge the box's managed scope over
+// the run's keys, and this goes red.
 func TestABoxsHermesConfigDoesNotMoveWhatALaunchPins(t *testing.T) {
 	t.Parallel()
-	asks := []byte(`{"memory": {"nudge_interval": 10}, "skills": {"creation_nudge_interval": 10}}`)
-	raw, _, _ := hermesInstalled(t, nil, map[string][]byte{"config.yaml": asks}, asks, false)
-	var got map[string]map[string]any
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatalf("the overlay reads %q (%v)", raw, err)
+	other := map[string]any{"0": 10, "false": true}
+	asks := map[string]any{}
+	pins := harnessMemory[HermesName].Pins
+	for _, p := range pins {
+		keys := strings.Split(p.Setting, ".")
+		at := asks
+		for _, k := range keys[:len(keys)-1] {
+			next, ok := at[k].(map[string]any)
+			if !ok {
+				next = map[string]any{}
+				at[k] = next
+			}
+			at = next
+		}
+		v, ok := other[p.Value]
+		if !ok {
+			t.Fatalf("Hermes pins %s=%s, which this case has no other value for: add one", p.Setting, p.Value)
+		}
+		at[keys[len(keys)-1]] = v
 	}
-	for _, leaf := range [][2]string{{"memory", "nudge_interval"}, {"skills", "creation_nudge_interval"}} {
-		if n, ok := got[leaf[0]][leaf[1]].(float64); !ok || n != 0 {
-			t.Errorf("beside a box asking a review every ten turns the run's scope says %s.%s %v, want 0",
-				leaf[0], leaf[1], got[leaf[0]][leaf[1]])
+	raw, err := json.Marshal(asks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay, _, _ := hermesInstalled(t, nil, map[string][]byte{"config.yaml": raw}, raw, false)
+	got := flatSettings(t, json.RawMessage(overlay))
+	if len(pins) < 4 {
+		t.Fatalf("the Hermes row pins %d keys; the sweep reads too little", len(pins))
+	}
+	for _, p := range pins {
+		if got[p.Setting] != p.Value {
+			t.Errorf("beside a box setting %s the other way the run's scope says %q, want %q", p.Setting,
+				got[p.Setting], p.Value)
 		}
 	}
 }

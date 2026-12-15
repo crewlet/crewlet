@@ -176,7 +176,7 @@ const qwenSystemAbove = "the run's settings are the system tier, read after the 
 // hermesManagedAbove is why nothing flips a switch a Hermes run's overlay pins.
 const hermesManagedAbove = "the run's managed scope (HERMES_MANAGED_DIR, hermesOverlay), the top layer: Hermes " +
 	"merges it over the home's config.yaml per leaf (measured on 0.23.3; read, hermes_cli/config.py:2072-2081 at " +
-	"v0.23.3, which agent/agent_init.py reads both intervals from), the box's own managed scope goes under the " +
+	"v0.23.3, which agent/agent_init.py and agent/curator.py read each pinned key from), the box's own managed scope goes under the " +
 	"run's keys (hermesInstallOverlay), and a checkout names no configuration"
 
 // claudeMemoryIndex is Claude Code's memory index, under its memory directory.
@@ -243,12 +243,18 @@ var harnessMemory = map[string]memoryStore{
 		Pins: []memoryPin{
 			{Setting: "memory.nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
 			{Setting: "skills.creation_nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
+			{Setting: "auxiliary.background_review.enabled", Value: "false", Layer: layerManaged,
+				Above: hermesManagedAbove},
+			{Setting: "curator.enabled", Value: "false", Layer: layerManaged, Above: hermesManagedAbove},
 		},
-		// The memory and skill reviews, each a fork of its own every tenth turn.
+		// The memory and skill reviews, each a fork of its own every tenth turn,
+		// and the curator's idle pass over the skills.
 		Background: backgroundOff,
 		Why: "turned on in #2612 P2b: 0.23.3 writes ~/.hermes/memories/MEMORY.md and USER.md, entries joined " +
 			"by \\n§\\n, which no format here keys yet (read, tools/memory_tool.py at v0.23.3); its memory and skill " +
-			"reviews (agent/turn_context.py, agent_init.py:1177 and 1221, background_review.py at v0.23.3, read)"},
+			"reviews (agent/turn_context.py, agent_init.py:1177 and 1221, background_review.py at v0.23.3, read), " +
+			"each off at its interval 0 or at auxiliary.background_review.enabled false (measured), and its " +
+			"curator (agent/curator.py:105-115 at v0.23.3, read)"},
 	KimiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why: "2.7.2 offers no memory tool (measured, testdata/kimi/2.7.2/plans) and its bundle holds no " +
