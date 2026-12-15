@@ -34,7 +34,7 @@ func TestTheExecutorStatementsArePlanned(t *testing.T) {
 	covered := []string{"executor_sessions", "executor_session_tombs", "executor_seat_removals",
 		"executor_session_serves", "executor_session_media", "executor_session_summaries",
 		"executor_box_archives", "executor_harness_files", "executor_harness_entries",
-		"executor_harness_turns", "executor_harness_left_out"}
+		"executor_harness_turns", "executor_harness_left_out", "executor_plan_resets"}
 
 	used := map[string]bool{}
 	var planned []string
@@ -242,6 +242,12 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a seat's box archives by size":   inOrder(archiveMadeIdx, seatArchivesOldestStatement, seat),
 		"the box archives past their age": inOrder(archiveAgedIdx, agedBoxArchivesStatement, 1, 10),
 
+		// A CONVERSATION'S PLAN RESET, by its key: read with each row, dropped
+		// with its last row, which the conversation's index answers.
+		"a conversation's plan reset":         seek(planResetKey, planResetStatement, seat, key),
+		"a conversation's plan reset dropped": seek(planResetKey, dropPlanResetStatement, seat, key),
+		"a conversation's row held":           seek(conversationIdx, conversationRowStatement, seat, key),
+
 		// WHETHER A MINTED SESSION IS FRESH: any row naming its id.
 		"whether a session is held": seek(sessionIdx, sessionHeldStatement, "s-1"),
 
@@ -362,6 +368,7 @@ func executorCensuses() map[string]executorPlanned {
 		"a removed seat's harness turns":       {seatHarnessTurnsStatement, []any{"ana"}},
 		"a removed seat's harness left-out":    {seatHarnessLeftOutStatement, []any{"ana"}},
 		"a removed seat's box archives":        {seatArchivesStatement, []any{"ana"}},
+		"a removed seat's plan resets":         {seatPlanResetsStatement, []any{"ana"}},
 	}
 }
 

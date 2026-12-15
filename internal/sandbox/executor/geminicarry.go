@@ -142,6 +142,7 @@ func geminiGate(paths Paths, fresh []freshCopy) chatGate {
 		`mv "$rf" ` + chats + `/"${rf##*/}"`,
 	}, " && ")
 	return chatGate{
+		runner:  GeminiCLIName,
 		harness: "Gemini CLI",
 		locate:  geminiLocate(paths),
 		restore: restore,

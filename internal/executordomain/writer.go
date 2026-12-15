@@ -35,7 +35,9 @@ import (
 // Call is one write's caller: who is writing and under which operation.
 type Call struct {
 	// By is the author as iam.ActorFor records a principal: the engine, as
-	// `system`, for every record here.
+	// `system`, for the record of its own runs; the person, for a change a
+	// person asked of a seat's state, which the engine writes for them
+	// through a port (ADR-0073's amendment).
 	By iam.Actor
 
 	// OpID is the operation the record is published under, held to the

@@ -1531,7 +1531,11 @@ type continuedLaunch struct {
 	// refuses a session at its script ([RunRequest.RefusedBrief]).
 	refused string
 	carried *CarriedSession
-	kind    BriefKind
+	// plansReset says a person reset the plans of the session continued since
+	// its turn read the conversation ([RunRequest.PlansReset]): the turn's own
+	// row's word for its own session, the base's row's for the base.
+	plansReset bool
+	kind       BriefKind
 	// told is what brief told of the round the launch carries on
 	// ([BriefTold]): the fresh brief's where it continues no session.
 	told BriefTold
@@ -1712,7 +1716,7 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 			// it ([PriorBox.Context]).
 			launch = continuedLaunch{brief: continued.Brief, fresh: req.Brief, session: continued.SessionID,
 				kind: BriefContinued, told: continued.Told, measure: opened.Prior.Context,
-				restart: opened.Prior.Restart, release: func() {}}
+				restart: opened.Prior.Restart, plansReset: c.ownPlansReset(ctx, req), release: func() {}}
 			// AN OPENCODE COPY'S FIRST REQUEST, judged in this box where the
 			// caller handed the summarized telling beside the held one (the
 			// package doc's "first request is judged in its box"): the point is
@@ -1737,6 +1741,31 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 		c.exactUnused(ctx, req, copyWentPastUnused)
 	}
 	return launch.toldFresh(req, opened, runner)
+}
+
+// ownPlansReset is whether a person reset the plans of the conversation req's
+// turn continues since the turn read it, off the turn's own row: the one row
+// an in-place continuation reads, its copy holding what the turn's jobs wrote
+// whatever was captured of it. False on a node built with no log to read, for
+// a turn the log holds no row of, which no reset can be past, and for a row
+// the estate does not answer now: the copy continues with its plans, as one
+// needing no read does, said once. The reset is not lost: the session's
+// ReadThrough stays the turn's read, before it, so the next launch that reads
+// the row drops them.
+func (c *Coordinator) ownPlansReset(ctx context.Context, req LaunchRequest) bool {
+	if c.restore == nil {
+		return false
+	}
+	row, err := c.restore.Session(ctx, req.Turn.AgentHandle, req.Turn.TurnID)
+	switch {
+	case errors.Is(err, ErrTurnRowNotFound):
+		return false
+	case err != nil:
+		log.WarnContext(ctx, "executor_session_plans_reset_unread", "turn_id", req.Turn.TurnID,
+			"agent", req.Turn.AgentHandle, "err", err)
+		return false
+	}
+	return row.PlansReset
 }
 
 // toldFresh is l with its fresh brief told under the verdict a run reading it
@@ -1952,7 +1981,7 @@ func (c *Coordinator) continueKept(ctx context.Context, req LaunchRequest, opene
 	if own {
 		return continuedLaunch{brief: brief, fresh: req.Brief, session: row.SessionID, kind: kind,
 			kept: true, unheld: unheld, summarized: summarized, measure: measure, restart: restart,
-			point: point, release: func() {}}, "", ""
+			point: point, plansReset: row.PlansReset, release: func() {}}, "", ""
 	}
 	fetched, err := c.fetchSession(ctx, row)
 	if err != nil {
@@ -1972,7 +2001,8 @@ func (c *Coordinator) continueKept(ctx context.Context, req LaunchRequest, opene
 	carried := &CarriedSession{Archive: archive, Body: body, Replace: kept.Interrupted}
 	return continuedLaunch{brief: brief, fresh: req.Brief, session: row.SessionID, kind: kind,
 		kept: true, exact: exact != "", unheld: unheld, summarized: summarized, carried: carried,
-		measure: measure, restart: restart, point: point, release: func() { _ = body.Close() }}, "", ""
+		measure: measure, restart: restart, point: point, plansReset: row.PlansReset,
+		release: func() { _ = body.Close() }}, "", ""
 }
 
 // continuedPoint is the save point of kept, the capture launch req hands its
@@ -2210,7 +2240,10 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 		recreated: recreated, restored: restored, moved: moved,
 		kind: BriefContinuedConversation, kept: true, carried: carried,
 		measure: carriedMeasure(base.ContextTokens, MeasureBase, ""),
-		release: func() { _ = body.Close() }}, "", ""
+		// THE BASE'S ROW AS READ NOW, never as frozen: a reset since the
+		// turn's first read is past the base's read too.
+		plansReset: row.PlansReset,
+		release:    func() { _ = body.Close() }}, "", ""
 }
 
 // notContinued is the verdict of a launch that starts a session of its own

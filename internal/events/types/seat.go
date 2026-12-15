@@ -27,6 +27,46 @@ func init() {
 	events.Register[AgentTurnJoined]()
 	events.Register[SeatPlaced]()
 	events.Register[SeatReleased]()
+	events.Register[SessionPlansReset]()
+}
+
+// SessionPlansReset records that a person reset the plans and task lists a
+// seat's conversation carries: every later launch continuing it, on any node,
+// starts without them. Published once the executor log's record lands, by the
+// node that wrote it.
+type SessionPlansReset struct {
+	Agent       string `json:"agent_id"`
+	AgentHandle string `json:"agent_handle"`
+	RoleName    string `json:"role"`
+
+	// ConversationKey is the conversation reset, Turn the turn it was named
+	// by: never `turn_id`, since the reset is no event of that turn's, and the
+	// Turn screen draws every event carrying one as the turn's.
+	ConversationKey string `json:"conversation_key"`
+	Turn            string `json:"named_turn"`
+
+	// By, ByKind and OperatorID are who reset it — see the file's doc for
+	// the three halves.
+	By         string `json:"reset_by"`
+	ByKind     string `json:"reset_by_kind"`
+	OperatorID string `json:"operator_id,omitempty"`
+
+	// Position is the executor log's record of it.
+	Position string `json:"position"`
+}
+
+// EventType is the "session_plans_reset" wire type.
+func (SessionPlansReset) EventType() string { return "session_plans_reset" }
+
+// Role is the seat whose conversation it is.
+func (e SessionPlansReset) Role() string { return e.RoleName }
+
+// AgentID is that seat's instance.
+func (e SessionPlansReset) AgentID() string { return e.Agent }
+
+// SummaryFor names who reset the plans.
+func (e SessionPlansReset) SummaryFor(actor string) string {
+	return lead(actor, "had a conversation's plans reset by "+e.By)
 }
 
 // SeatPaused records that a person paused a seat: it takes no new work until
