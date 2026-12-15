@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -1713,10 +1714,10 @@ func TestEveryCopilotCompactionIsChargedAndCountedOnce(t *testing.T) {
 
 // A compaction the stream started whose usage no line states, as a run killed
 // mid-compaction leaves, still counts one request; one whose usage is stated
-// counts the requests it states, never one more.
+// counts the requests it states, never one more, and marks the run's spend cut.
 //
 // Mutation: count compactions by their starts alone, or by their stated
-// requests alone — the case fails.
+// requests alone, or leave the unstated one unmarked — the case fails.
 func TestACopilotCompactionWithNoStatedUsageStillCountsOneRequest(t *testing.T) {
 	lines := strings.Join([]string{
 		`{"type":"session.compaction_start","data":{}}`,
@@ -1730,5 +1731,16 @@ func TestACopilotCompactionWithNoStatedUsageStillCountsOneRequest(t *testing.T) 
 	}
 	if got := dec.Requests(); got != 3 {
 		t.Errorf("requests = %d, want the stated compaction's 2 and 1 for the one no line states", got)
+	}
+	// ITS TOKENS ARE UNREAD, so the run's figure is a lower bound; with every
+	// compaction stated, it is whole.
+	if gap, why := dec.spendGap(); gap != types.SpendCut || why != types.SpendWhyCompactionUnread {
+		t.Errorf("a compaction no line states marks (%q, %q), want cut (%q)", gap, why,
+			types.SpendWhyCompactionUnread)
+	}
+	stated := &copilotEvents{}
+	_ = eachLine(strings.NewReader(lines[strings.Index(lines, "\n")+1:]), stated, maxLineBytes)
+	if gap, why := stated.spendGap(); gap != "" {
+		t.Errorf("every compaction stated marks (%q, %q), want unmarked", gap, why)
 	}
 }

@@ -90,10 +90,12 @@ const (
 // candidate's [museSummaryMetrics] diagnostic states its requests and their
 // usage, whole prompts with the cache inside; the installed event's
 // summarizer_usage repeats the same request without its cache, so only
-// candidates are read, one a compaction.
+// candidates are read, one a compaction. unread says a candidate's metrics did
+// not read, so its requests and usage are neither counted nor charged.
 type museCompactions struct {
-	calls int
-	spent museUsage
+	calls  int
+	spent  museUsage
+	unread bool
 }
 
 // line reads line, a line of a session.jsonl: a compaction's candidate adds its
@@ -125,8 +127,9 @@ func (c *museCompactions) line(line []byte) {
 		}
 		c.calls += m.ProviderCalls
 		c.spent.add(m.museUsage)
-		break
+		return
 	}
+	c.unread = true
 }
 
 // museTraceLine reports whether line, a line of a session's session.jsonl,

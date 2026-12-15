@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -494,6 +495,13 @@ func grokDaemonCharged(t *testing.T, stream string, added []byte) (sandbox.Resul
 	return dec.Result(), dec.Requests()
 }
 
+// grokDaemonGap is the gap a run whose stream is stream, with added after it,
+// states ([spendGapper]).
+func grokDaemonGap(t *testing.T, stream string, added []byte) (types.SpendGap, types.SpendGapWhy) {
+	t.Helper()
+	return gapOf(&grokEvents{}, stream+string(added))
+}
+
 // grokStream is a run's stream as 2.0.15 prints it, its one turn's `usage`
 // short of what its requests spent: no title's, no compaction's.
 const grokStream = `{"type":"usage","usage":{"input_tokens":601,"output_tokens":8,"cache_read_input_tokens":400}}
@@ -592,18 +600,29 @@ func TestAGrokDaemonLogIsReadAsPinnedOrNotAtAll(t *testing.T) {
 		t.Fatalf("a whole line charged %d (%d), %d over %d, want 1000 (400), 7 over 1", res.InputTokens,
 			res.CacheReadTokens, res.OutputTokens, n)
 	}
-	for _, tc := range []struct{ name, added string }{
-		{"no lines added", ""},
-		{"a renamed field", whole + grokUsagePrefix + `{"usage":{"invocationId":"i2","usage":{"promptTokens":5,"outputTokens":1}}}` + "\n"},
-		{"a line cut short", whole + grokUsagePrefix + `{"conversationId":"c","usage":{"invoc` + "\n"},
-		{"cached past the prompt", whole + grokUsagePrefix + `{"usage":{"invocationId":"i2","usage":{"inputTokens":5,"outputTokens":1,"inputTokensDetails":{"cachedTokens":6}}}}` + "\n"},
-		{"another line after the mark", whole + "listening unix:///home/user/.grok/agent-host/daemon-105.sock\n"},
-		{"no request where the stream shows one", `{"type":"` + grokUsageMark + `"}` + "\n"},
+	if gap, why := grokDaemonGap(t, grokStream, []byte(whole)); gap != "" {
+		t.Errorf("a whole log marks its run (%q, %q), want unmarked", gap, why)
+	}
+	for _, tc := range []struct {
+		name, added string
+		why         types.SpendGapWhy
+	}{
+		{"no lines added", "", types.SpendWhyRequestLogsUnread},
+		{"a renamed field", whole + grokUsagePrefix + `{"usage":{"invocationId":"i2","usage":{"promptTokens":5,"outputTokens":1}}}` + "\n", types.SpendWhyRequestLogPartial},
+		{"a line cut short", whole + grokUsagePrefix + `{"conversationId":"c","usage":{"invoc` + "\n", types.SpendWhyRequestLogPartial},
+		{"cached past the prompt", whole + grokUsagePrefix + `{"usage":{"invocationId":"i2","usage":{"inputTokens":5,"outputTokens":1,"inputTokensDetails":{"cachedTokens":6}}}}` + "\n", types.SpendWhyRequestLogPartial},
+		{"another line after the mark", whole + "listening unix:///home/user/.grok/agent-host/daemon-105.sock\n", types.SpendWhyRequestLogPartial},
+		{"no request where the stream shows one", `{"type":"` + grokUsageMark + `"}` + "\n", types.SpendWhyRequestLogsUnread},
 	} {
+		// THE STREAM'S FIGURE IS A LOWER BOUND, marked cut: its `usage` lines
+		// leave out the title's and each compaction's requests.
 		res, n := grokDaemonCharged(t, grokStream, []byte(tc.added))
-		if res.InputTokens != 1001 || res.CacheReadTokens != 400 || res.OutputTokens != 8 || n != 1 {
-			t.Errorf("%s: charged %d (%d), %d over %d; want the stream's 1001 (400), 8 over its end's 1", tc.name,
-				res.InputTokens, res.CacheReadTokens, res.OutputTokens, n)
+		gap, why := grokDaemonGap(t, grokStream, []byte(tc.added))
+		if res.InputTokens != 1001 || res.CacheReadTokens != 400 || res.OutputTokens != 8 || n != 1 ||
+			gap != types.SpendCut || why != tc.why {
+			t.Errorf("%s: charged %d (%d), %d over %d, marked (%q, %q); want the stream's 1001 (400), 8 over "+
+				"its end's 1, cut (%q)", tc.name, res.InputTokens, res.CacheReadTokens, res.OutputTokens, n,
+				gap, why, tc.why)
 		}
 	}
 	dec := &grokEvents{}

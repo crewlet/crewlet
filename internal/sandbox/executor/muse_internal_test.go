@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -997,5 +998,37 @@ func TestEveryMuseCompactionSummaryIsChargedAndCountedOnce(t *testing.T) {
 	}
 	if live.requests() != 3 {
 		t.Errorf("the live count read %d requests, want the 3 summaries", live.requests())
+	}
+	if gap, why := dec.spendGap(); gap != "" {
+		t.Errorf("every summary read marks the run (%q, %q), want unmarked", gap, why)
+	}
+}
+
+// A COMPACTION WHOSE METRICS DID NOT READ MARKS THE RUN'S SPEND SHORT: its
+// candidate names a summary no figure states, so it is neither charged nor
+// counted, and the run says its figure is a lower bound.
+//
+// Mutation: leave such a candidate unmarked, or mark a candidate whose metrics
+// read — the case fails.
+func TestAMuseCompactionWithNoMetricsMarksItsRun(t *testing.T) {
+	t.Parallel()
+	candidate := func(diagnostics string) []byte {
+		return []byte(`{"payload_type":"runtime.session","payload":{"event":{"kind":"` + museCandidateKind +
+			`","diagnostics":[` + diagnostics + `]}}}`)
+	}
+	var read museCompactions
+	read.line(candidate(`{"reason":"` + museSummaryMetrics + `","message":"{\"provider_calls\":1,\"input_tokens\":5}"}`))
+	if read.unread || read.calls != 1 {
+		t.Fatalf("a candidate whose metrics read left (unread %v, calls %d), want read, 1 call", read.unread, read.calls)
+	}
+	var none museCompactions
+	none.line(candidate(`{"reason":"other","message":"x"}`))
+	if !none.unread || none.calls != 0 {
+		t.Fatalf("a candidate with no metrics left (unread %v, calls %d), want unread, no call", none.unread, none.calls)
+	}
+	dec := &museEvents{compactions: none}
+	if gap, why := dec.spendGap(); gap != types.SpendUnknown || why != types.SpendWhyCompactionUnread {
+		t.Errorf("a run with an unread compaction and no spend marks (%q, %q), want unknown (%q)", gap, why,
+			types.SpendWhyCompactionUnread)
 	}
 }
