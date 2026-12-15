@@ -60,24 +60,29 @@ type SpendGapWhy string
 
 // The reasons this build writes, each set by one reader of a run's spend.
 const (
-	SpendWhyNoResult         SpendGapWhy = "result line missing"
-	SpendWhyModelUsageUnread SpendGapWhy = "per-model usage unread"
-	SpendWhySubagentsUnsaid  SpendGapWhy = "sub-agents' usage unstated"
-	SpendWhyRolloutUnread    SpendGapWhy = "rollout line past the read bound"
-	SpendWhyNoResponse       SpendGapWhy = "completed turn states no response"
-	SpendWhyResponsesUnread  SpendGapWhy = "responses past the read bound"
-	SpendWhyReportBefore     SpendGapWhy = "opening report missing"
-	SpendWhyReportsMissing   SpendGapWhy = "opening and closing reports missing"
-	SpendWhyReportAfter      SpendGapWhy = "closing report missing"
-	SpendWhyResultUnread     SpendGapWhy = "result totals unread"
-	SpendWhyStreamUnended    SpendGapWhy = "event stream still being written"
-	SpendWhyStreamChanged    SpendGapWhy = "event stream changed while read"
-	SpendWhyNothingStated    SpendGapWhy = "requests made, no spend stated"
-	SpendWhyRecordMissing    SpendGapWhy = "request record missing"
-	SpendWhyRecordBehind     SpendGapWhy = "request record behind its stream"
-	SpendWhyRecordUnread     SpendGapWhy = "request record line unread"
-	SpendWhyBoxLost          SpendGapWhy = "box lost before it was read"
-	SpendWhyStopUnread       SpendGapWhy = "stopped run's box unread"
+	SpendWhyNoResult           SpendGapWhy = "result line missing"
+	SpendWhyModelUsageUnread   SpendGapWhy = "per-model usage unread"
+	SpendWhySubagentsUnsaid    SpendGapWhy = "sub-agents' usage unstated"
+	SpendWhyRolloutUnread      SpendGapWhy = "rollout line past the read bound"
+	SpendWhyNoResponse         SpendGapWhy = "completed turn states no response"
+	SpendWhyResponsesUnread    SpendGapWhy = "responses past the read bound"
+	SpendWhyReportBefore       SpendGapWhy = "opening report missing"
+	SpendWhyReportsMissing     SpendGapWhy = "opening and closing reports missing"
+	SpendWhyReportAfter        SpendGapWhy = "closing report missing"
+	SpendWhyResultUnread       SpendGapWhy = "result totals unread"
+	SpendWhyStreamUnended      SpendGapWhy = "event stream still being written"
+	SpendWhyStreamChanged      SpendGapWhy = "event stream changed while read"
+	SpendWhyNothingStated      SpendGapWhy = "requests made, no spend stated"
+	SpendWhyRecordMissing      SpendGapWhy = "request record missing"
+	SpendWhyRecordBehind       SpendGapWhy = "request record behind its stream"
+	SpendWhyRecordChanged      SpendGapWhy = "request record changed while read"
+	SpendWhyRecordLineUnread   SpendGapWhy = "request record line unread"
+	SpendWhyRecordTokensUnread SpendGapWhy = "request's tokens unread in its record"
+	SpendWhyUsageLineUnread    SpendGapWhy = "usage line past the read bound"
+	SpendWhyEndedUnsaid        SpendGapWhy = "stream ended with no result"
+	SpendWhyStreamMissing      SpendGapWhy = "event stream holds no event"
+	SpendWhyBoxLost            SpendGapWhy = "box lost before it was read"
+	SpendWhyStopUnread         SpendGapWhy = "stopped run's box unread"
 )
 
 // SpendGapWhys is the closed set.
@@ -85,7 +90,8 @@ var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, Spe
 	SpendWhyRolloutUnread, SpendWhyNoResponse, SpendWhyResponsesUnread, SpendWhyReportBefore,
 	SpendWhyReportsMissing, SpendWhyReportAfter, SpendWhyResultUnread, SpendWhyStreamUnended,
 	SpendWhyStreamChanged, SpendWhyNothingStated, SpendWhyRecordMissing, SpendWhyRecordBehind,
-	SpendWhyRecordUnread, SpendWhyBoxLost, SpendWhyStopUnread}
+	SpendWhyRecordChanged, SpendWhyRecordLineUnread, SpendWhyRecordTokensUnread,
+	SpendWhyUsageLineUnread, SpendWhyEndedUnsaid, SpendWhyStreamMissing, SpendWhyBoxLost, SpendWhyStopUnread}
 
 // Valid reports whether w is one of [SpendGapWhys]: a reason a newer build
 // writes is a value this one shows as it stands, never a panic.

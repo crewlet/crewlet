@@ -219,13 +219,13 @@ func TestAnUnendedStreamAndASilentZeroAreNeverWhole(t *testing.T) {
 }
 
 // A RUN CHARGED OFF ITS REQUEST RECORD IS MARKED WHERE THE RECORD FALLS SHORT
-// (Qwen Code's chat file): none found or one behind the stream leaves the
-// stream's figure, cut, or unknown where that is nothing; a record with a line
-// or tokens it could not read is cut; one charged whole clears the stream's
-// own gap, its figure replacing the stream's.
+// (Qwen Code's chat file), each case under its own reason: one changed while
+// read, none found or one behind the stream leaves the stream's figure, cut,
+// or unknown where that is nothing; a record with a line or tokens it could
+// not read is cut; one charged whole clears the stream's own gap.
 //
-// Mutation: drop a case of mark, or keep the stream's gap under a whole
-// record, and a row here goes red.
+// Mutation: drop a case of mark, swap two cases' reasons, or keep the
+// stream's gap under a whole record, and a row here goes red.
 func TestARecordChargedRunIsMarkedWhereItsRecordFallsShort(t *testing.T) {
 	t.Parallel()
 	some := &runSpend{input: 100, output: 10}
@@ -234,35 +234,237 @@ func TestARecordChargedRunIsMarkedWhereItsRecordFallsShort(t *testing.T) {
 		streamed  *runSpend
 		requests  int
 		record    *recordSpend
+		changed   bool
 		streamGap types.SpendGap
 		want      types.SpendGap
 		why       types.SpendGapWhy
 	}{
-		{"no record, the stream stated some", some, 3, &recordSpend{}, "", types.SpendCut,
+		{"no record, the stream stated some", some, 3, &recordSpend{}, false, "", types.SpendCut,
 			types.SpendWhyRecordMissing},
-		{"no record, the stream stated nothing", nil, 3, &recordSpend{}, "", types.SpendUnknown,
+		{"no record, the stream stated nothing", nil, 3, &recordSpend{}, false, "", types.SpendUnknown,
 			types.SpendWhyRecordMissing},
-		{"a record behind its stream", some, 3, &recordSpend{spend: *some, requests: 2}, "", types.SpendCut,
-			types.SpendWhyRecordBehind},
-		{"a record behind a stream that stated nothing", nil, 3, &recordSpend{spend: *some, requests: 2}, "",
-			types.SpendUnknown, types.SpendWhyRecordBehind},
-		{"a record with a line unread", nil, 2, &recordSpend{spend: *some, requests: 3, unread: 1}, "",
-			types.SpendCut, types.SpendWhyRecordUnread},
-		{"a record with tokens unread", nil, 2, &recordSpend{spend: *some, requests: 3, uncharged: 1}, "",
-			types.SpendCut, types.SpendWhyRecordUnread},
-		{"a whole record over an unended stream", some, 2, &recordSpend{spend: *some, requests: 3},
+		{"a record changed while read", some, 3, &recordSpend{}, true, "", types.SpendCut,
+			types.SpendWhyRecordChanged},
+		{"a record changed under a stream that stated nothing", nil, 3, &recordSpend{}, true, "",
+			types.SpendUnknown, types.SpendWhyRecordChanged},
+		{"a record behind its stream", some, 3, &recordSpend{spend: *some, requests: 2}, false, "",
+			types.SpendCut, types.SpendWhyRecordBehind},
+		{"a record behind a stream that stated nothing", nil, 3, &recordSpend{spend: *some, requests: 2}, false,
+			"", types.SpendUnknown, types.SpendWhyRecordBehind},
+		{"a record with a line unread", nil, 2, &recordSpend{spend: *some, requests: 3, unread: 1}, false, "",
+			types.SpendCut, types.SpendWhyRecordLineUnread},
+		{"a record with tokens unread", nil, 2, &recordSpend{spend: *some, requests: 3, uncharged: 1}, false,
+			"", types.SpendCut, types.SpendWhyRecordTokensUnread},
+		{"a record whose read tokens are none", nil, 2, &recordSpend{requests: 3, uncharged: 3}, false, "",
+			types.SpendUnknown, types.SpendWhyRecordTokensUnread},
+		{"a whole record over an unended stream", some, 2, &recordSpend{spend: *some, requests: 3}, false,
 			types.SpendCut, "", ""},
-		{"no record behind an unknown stream", nil, 3, &recordSpend{}, types.SpendUnknown, types.SpendUnknown,
-			types.SpendWhyStreamUnended},
+		{"no record behind an unknown stream", nil, 3, &recordSpend{}, false, types.SpendUnknown,
+			types.SpendUnknown, types.SpendWhyStreamUnended},
 	} {
 		spent, charge := chargedSpend(c.streamed, c.requests, c.record)
 		streamWhy := types.SpendGapWhy("")
 		if c.streamGap != "" {
 			streamWhy = types.SpendWhyStreamUnended
 		}
-		got, why := charge.mark(spent, c.streamGap, streamWhy)
+		got, why := charge.mark(spent, c.changed, c.streamGap, streamWhy)
 		if got != c.want || why != c.why {
 			t.Errorf("%s: marked %q (%q), want %q (%q)", c.name, got, why, c.want, c.why)
 		}
+	}
+}
+
+// spendGapRow is what a runner's spend read can miss: the reasons its own
+// decoder or request record names ([spendGapper], [spendGap.mark]), or None,
+// why it can miss nothing the shared marks do not ([sharedSpendGaps]).
+type spendGapRow struct {
+	Cases  []types.SpendGapWhy
+	Record bool
+	None   string
+}
+
+// sharedSpendGaps are the reasons every runner's collection names, whatever
+// its harness: a stream changed or still being written, requests made with no
+// spend stated, a box lost or stopped before it was read.
+var sharedSpendGaps = []types.SpendGapWhy{types.SpendWhyStreamChanged, types.SpendWhyStreamUnended,
+	types.SpendWhyNothingStated, types.SpendWhyBoxLost, types.SpendWhyStopUnread}
+
+var usageLines = []types.SpendGapWhy{types.SpendWhyUsageLineUnread}
+
+// spendGapRows is every registered runner's row.
+var spendGapRows = map[string]spendGapRow{
+	ClaudeCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyNoResult, types.SpendWhyModelUsageUnread,
+		types.SpendWhySubagentsUnsaid}},
+	CodexName: {Cases: []types.SpendGapWhy{types.SpendWhyRolloutUnread, types.SpendWhyNoResponse,
+		types.SpendWhyResponsesUnread}},
+	GeminiCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyResultUnread}},
+	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
+		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordLineUnread,
+		types.SpendWhyRecordTokensUnread}},
+	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
+		types.SpendWhyReportAfter}},
+	CopilotName: {Cases: usageLines},
+	GrokName:    {Cases: usageLines},
+	MuseName:    {Cases: usageLines},
+	KimiName:    {Cases: usageLines},
+	HermesName:  {Cases: usageLines},
+	PiName:      {Cases: usageLines},
+	AntigravityCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyStreamMissing, types.SpendWhyUsageLineUnread,
+		types.SpendWhyEndedUnsaid}},
+}
+
+// EVERY REGISTERED RUNNER DECLARES WHAT ITS SPEND READ CAN MISS: the reasons
+// its decoder names, which it then states ([spendGapper]), or its request
+// record's, which its collection charges off ([countedBeside]), or none and
+// why. Every reason a build writes is a runner's or one every runner shares,
+// so a new runner cannot land with its gaps unmarked, nor a reason unused.
+//
+// Mutation: register a runner with no row, drop a decoder's spendGap, or add
+// a reason no row names, and this goes red.
+func TestEveryRegisteredRunnerDeclaresWhatItsSpendReadCanMiss(t *testing.T) {
+	t.Parallel()
+	named := map[types.SpendGapWhy]bool{}
+	for _, why := range sharedSpendGaps {
+		named[why] = true
+	}
+	seen := map[string]bool{}
+	for _, h := range Registered() {
+		name := h.Name()
+		seen[name] = true
+		row, ok := spendGapRows[name]
+		_, gapper := h.Events().(spendGapper)
+		switch {
+		case !ok:
+			t.Errorf("%s declares nothing of what its spend read can miss: add its row to spendGapRows, "+
+				"its cases or none and why", name)
+			continue
+		case (len(row.Cases) == 0) == (row.None == ""):
+			t.Errorf("%s's row names %d cases and none %q: want cases or none, one of them", name,
+				len(row.Cases), row.None)
+		case row.None != "" && !strings.Contains(row.None, "because"):
+			t.Errorf("%s's row says none without saying why: %q", name, row.None)
+		case row.None != "" && (gapper || countedBeside(h)):
+			t.Errorf("%s's row says none, and its decoder or request record states gaps", name)
+		case row.Record && !countedBeside(h):
+			t.Errorf("%s's row names its request record's cases, and its runner charges off no record", name)
+		case len(row.Cases) > 0 && !row.Record && !gapper:
+			t.Errorf("%s's row names %v, and its decoder states no gap ([spendGapper])", name, row.Cases)
+		}
+		for _, why := range row.Cases {
+			if !why.Valid() {
+				t.Errorf("%s's row names %q, no reason of types.SpendGapWhys", name, why)
+			}
+			named[why] = true
+		}
+	}
+	for name := range spendGapRows {
+		if !seen[name] {
+			t.Errorf("spendGapRows has a row for %s, no registered runner", name)
+		}
+	}
+	for _, why := range types.SpendGapWhys {
+		if !named[why] {
+			t.Errorf("no runner's row and no shared mark names %q: a reason no build writes", why)
+		}
+	}
+}
+
+// A USAGE LINE PAST THE READ BOUND LEAVES ITS TOKENS UNREAD, so each runner
+// that reads its spend off usage lines of its own stream marks the run: unknown
+// where nothing else stated spend, while a skipped line that holds no usage
+// marks nothing.
+//
+// Mutation: drop any runner's skip of its usage line, or mark one of the other
+// lines, and a row here goes red.
+func TestASkippedUsageLineMarksItsRun(t *testing.T) {
+	t.Parallel()
+	long := func(head, tail string) LongLine {
+		return LongLine{Size: 1 << 22, Bound: 1 << 20, Head: []byte(head), Tail: []byte(tail)}
+	}
+	for _, c := range []struct {
+		name string
+		dec  interface {
+			Decoder
+			spendGapper
+		}
+		usage LongLine
+		other LongLine
+	}{
+		{"Copilot", &copilotEvents{marked: true}, long(`{"type":"session.usage_record","data":{`, `}}`),
+			long(`{"type":"assistant.message","data":{`, `}}`)},
+		{"Kimi", &kimiEvents{marked: true}, long(`{"type":"usage.record","usage":{`, `}}`),
+			long(`{"type":"content","text":"`, `"}`)},
+		{"Hermes", &hermesEvents{}, long(`{"type":"`+hermesRequestEvent+`","usage":{`, `}}`),
+			long(`{"type":"message","text":"`, `"}`)},
+		{"Muse", &museEvents{}, long(`{"payload_type":"run.usage","payload":{`, `}}`),
+			long(`{"payload_type":"tool.result","payload":{`, `}}`)},
+		{"Muse's subagent", &museEvents{marked: true},
+			long(`{"payload_type":"runtime.session","payload":{"event":{"kind":"model_completed"`, `}}}`),
+			long(`{"payload_type":"runtime.session","payload":{"event":{"kind":"tool"`, `}}}`)},
+		{"Pi", &piEvents{}, long(`{"type":"message_end","message":{"role":"assistant"`, `"stopReason":"stop"}}`),
+			long(`{"type":"message_end","message":{"role":"user"`, `}}`)},
+		{"Pi's compaction", &piEvents{}, long(`{"type":"compaction_end","result":{`, `}}`),
+			long(`{"type":"tool_execution_end","result":{`, `}}`)},
+		{"Grok", &grokEvents{}, long(`{"type":"usage","usage":{`, `}}`), long(`{"type":"text","data":"`, `"}`)},
+		{"Antigravity CLI", &agyEvents{sawEvent: true, results: 1},
+			long(`{"event":"step_update","step_update":{"step_type":"checkpoint"`, `"state":"DONE"}}`),
+			long(`{"event":"step_update","step_update":{"step_type":"tool"`, `"state":"DONE"}}`)},
+	} {
+		c.dec.Skipped(c.other)
+		if got, why := c.dec.spendGap(); got != "" {
+			t.Errorf("%s: a skipped line holding no usage marks %q (%q)", c.name, got, why)
+		}
+		c.dec.Skipped(c.usage)
+		if got, why := c.dec.spendGap(); got != types.SpendUnknown || why != types.SpendWhyUsageLineUnread {
+			t.Errorf("%s: a skipped usage line marks %q (%q), want unknown (%q)", c.name, got, why,
+				types.SpendWhyUsageLineUnread)
+		}
+	}
+	if got, _ := (usageSkips{skipped: true}).gap(runSpend{input: 1}); got != types.SpendCut {
+		t.Errorf("a skipped usage line beside stated spend marks %q, want cut", got)
+	}
+}
+
+// AN ANTIGRAVITY CLI RUN'S SPEND IS MARKED WHERE ITS STREAM FALLS SHORT: no
+// event at all is unknown; a stream that ended with no result, a run killed
+// inside a checkpoint or a response agy writes only once done, is cut, or
+// unknown where nothing was stated; a skipped checkpoint whose tail shows its
+// usage is charged and counted, and a whole run marks nothing.
+//
+// Mutation: drop a case of agyEvents.spendGap, or stop charging a skipped
+// checkpoint, and a row here goes red.
+func TestEveryAntigravitySpendGapIsMarked(t *testing.T) {
+	t.Parallel()
+	response := `{"event":"step_update","step_update":{"step_index":1,"state":"DONE",` +
+		`"step_type":"agent_response","text_delta":"hi","usage":{"input_tokens":10,"output_tokens":2}}}`
+	result := `{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"hi"}}`
+	for _, c := range []struct {
+		name  string
+		lines []string
+		want  types.SpendGap
+		why   types.SpendGapWhy
+	}{
+		{"a whole run", []string{response, result}, "", ""},
+		{"no event", nil, types.SpendUnknown, types.SpendWhyStreamMissing},
+		{"no event, a line that is none", []string{"agy: starting"}, types.SpendUnknown,
+			types.SpendWhyStreamMissing},
+		{"killed after a response", []string{response}, types.SpendCut, types.SpendWhyEndedUnsaid},
+		{"killed before any", []string{`{"event":"init","conversation_id":"c1"}`}, types.SpendUnknown,
+			types.SpendWhyEndedUnsaid},
+	} {
+		got, why := gapOf(&agyEvents{}, strings.Join(c.lines, "\n"))
+		if got != c.want || why != c.why {
+			t.Errorf("%s: marked %q (%q), want %q (%q)", c.name, got, why, c.want, c.why)
+		}
+	}
+	d := &agyEvents{}
+	decodeAll(d, []byte(response))
+	d.Skipped(LongLine{Size: 1 << 22, Bound: 1 << 20,
+		Head: []byte(`{"event":"step_update","step_update":{"step_type":"checkpoint"`),
+		Tail: []byte(`"usage":{"input_tokens":30,"output_tokens":4}}}`)})
+	decodeAll(d, []byte(result))
+	if got, why := d.spendGap(); got != "" || d.Requests() != 2 || d.spent.InputTokens != 40 {
+		t.Errorf("a skipped checkpoint showing its usage marks %q (%q), counts %d requests and charges %d "+
+			"input, want none, 2 and 40", got, why, d.Requests(), d.spent.InputTokens)
 	}
 }
