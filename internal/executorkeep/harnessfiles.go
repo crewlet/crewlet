@@ -218,18 +218,32 @@ func NewTurnProvenance(turn string, authors []provenance.Author, web bool) TurnP
 	p := TurnProvenance{Turn: turn, Web: web}
 	seen := map[provenance.Author]bool{}
 	for _, a := range authors {
-		if seen[a] {
-			continue
+		if !seen[a] {
+			seen[a] = true
+			p.Add(a)
 		}
-		seen[a] = true
-		p.Outside = p.Outside || a.Outside()
-		if len(p.Authors) < TurnAuthorsMax {
-			p.Authors = append(p.Authors, EntryAuthor{Kind: a.Kind, Seat: a.Seat})
-			continue
-		}
-		p.MoreAuthors++
 	}
 	return p
+}
+
+// Add records that the turn read a, answering whether p changed: a named
+// author again changes nothing, and one past the named [TurnAuthorsMax] is
+// counted. A LEDGER KEPT AS THE TURN READS (the run's row) holds no more than
+// p, so it counts an unnamed author once per read that names them: the count
+// says how many reads went unnamed, never fewer authors than there were.
+func (p *TurnProvenance) Add(a provenance.Author) bool {
+	outside := p.Outside || a.Outside()
+	changed := outside != p.Outside
+	p.Outside = outside
+	named := EntryAuthor{Kind: a.Kind, Seat: a.Seat}
+	switch {
+	case slices.Contains(p.Authors, named):
+	case len(p.Authors) < TurnAuthorsMax:
+		p.Authors, changed = append(p.Authors, named), true
+	default:
+		p.MoreAuthors, changed = p.MoreAuthors+1, true
+	}
+	return changed
 }
 
 // Validate refuses provenance no reader could trust: no turn or one past
