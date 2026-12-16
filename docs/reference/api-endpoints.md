@@ -9816,7 +9816,7 @@ other:
 | `nav` | `action`: `back`, `forward` or `reload` | the tab in view |
 | `dialog` | `dialog`, a dialog's id, and `action`, `accept` or `dismiss`; `text`, a prompt's answer, only accepting | answers that dialog |
 | `select` | `select`, the select's id; `value`, the one option chosen, at most 256 bytes, left out for an option whose value is empty | chooses it |
-| `confirm_field` | `field`, the id a refusal named | lets the person's text into that field while the hold lasts |
+| `confirm_field` | `field`, the id a refusal named | lets the person's text into that field while the hold lasts, and no longer than the field's document where the box read it; where the text may reach a page or frame the box could not read, only until the box hears that the page or a frame in it navigated, even within its document, or that a frame in it was removed ([what it never hears of](../concepts/code-sandbox.md#acting-in-a-seats-browser)). The next refusal then names the field by a new id |
 | `copy` | none | answers the page's selection as `copied` |
 | `release` | none | lets go of every key and button held |
 
