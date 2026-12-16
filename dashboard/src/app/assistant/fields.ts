@@ -121,14 +121,9 @@ export function fieldKind(el: Element): AssistantViewFieldKind | null {
     case "searchbox":
     case "spinbutton":
       return "text";
-    case "combobox":
-    case "listbox":
     case "radiogroup":
     case "slider":
       return "choice";
-    case "checkbox":
-    case "switch":
-      return "check";
   }
   return null;
 }
