@@ -325,3 +325,64 @@ func museTrace(i int) string {
 	return fmt.Sprintf(`{"schema_version":1,"id":"e%d","stream":{"kind":"session","id":"s"},"payload_type":"runtime.session",`+
 		`"payload":{"event":{"base_instructions":"b","kind":"%s"},"kind":"run"}}`, i, museTraceKind)
 }
+
+// museMeasuredRun is the stream of measured run name (testdata/muse/1.4.25/
+// subagent) as its script leaves it: Muse's own lines, the main thread's lines
+// the script adds ([museTraceEvent]), up to the first keep of them, then the
+// mark and each child's lines.
+func museMeasuredRun(t *testing.T, name string, keep int, children ...string) []byte {
+	t.Helper()
+	main := [][]byte{museSubagentFixture(t, name+".stream.jsonl")}
+	for _, line := range bytes.SplitAfter(museSubagentFixture(t, name+".session.jsonl.gz"), []byte("\n")) {
+		if len(main) > keep || !slices.ContainsFunc([]string{museTraceNeedle, museBoundNeedle, museStopNeedle},
+			func(n string) bool { return bytes.Contains(line, []byte(n)) }) {
+			continue
+		}
+		main = append(main, slices.Concat([]byte(`{"payload_type":"`+museTraceEvent+`","line":`), bytes.TrimSpace(line),
+			[]byte("}\n")))
+	}
+	main = append(main, []byte(`{"payload_type":"`+museChildMark+`"}`+"\n"))
+	for _, c := range children {
+		main = append(main, museSubagentFixture(t, c))
+	}
+	return slices.Concat(main...)
+}
+
+// A MUSE SUBAGENT ITS MAIN AGENT STOPPED ITSELF IS NOT CUT, an outside stop
+// always is: subagent_cancel records the main agent's own stop of the child,
+// whose terminal is then no cut even after the main thread's last request,
+// while an end request over a working child records none, and that child's
+// `cancelled` terminal, after the main thread's last request, is cut. Each
+// child cancelled mid-request leaves the charge short (measured on 1.4.25).
+//
+// Mutation: ignore the main agent's own stop, or read any cancelled terminal
+// as one, and a row goes red.
+func TestAMuseSubagentItsMainStoppedItselfIsNotCut(t *testing.T) {
+	t.Parallel()
+	// UP TO THE STOP alone: the main thread's later requests left out, as a
+	// main agent that stopped its child as its last act leaves them.
+	for keep, why := range map[int]string{100: "whole", 4: "ending at its stop"} {
+		dec := museDecoded(t, museMeasuredRun(t, "cancel", keep, "cancel.child1.jsonl.gz"))
+		spend, _ := dec.spendGap()
+		if dec.Result().SubagentGap != "" || spend != types.SpendCut {
+			t.Errorf("a run whose main stopped its child (%s) is marked %q, spend %q; want unmarked, its charge "+
+				"short of the request the stop cut", why, dec.Result().SubagentGap, spend)
+		}
+	}
+	// THE SCRIPT ADDS THE STOP AND THE BINDING it reads them by.
+	home := museScriptHome(t, map[string]string{"/.local/share/muse/sessions/2026/12/16/" + museSubagentSession +
+		"/session.jsonl": string(museSubagentFixture(t, "cancel.session.jsonl.gz"))})
+	_, after := museTraces(home)
+	added := runSh(t, "s="+museSubagentSession+"\nmb=0\n"+after)
+	if bytes.Count(added, []byte(museStopNeedle)) != 4 || bytes.Count(added, []byte(museBoundNeedle)) != 1 {
+		t.Errorf("the script added %d stops and %d bindings of the main thread's, want 4 and 1",
+			bytes.Count(added, []byte(museStopNeedle)), bytes.Count(added, []byte(museBoundNeedle)))
+	}
+	dec := museDecoded(t, museMeasuredRun(t, "ended", 100, "ended.child1.jsonl.gz"))
+	// ITS SPEND SHORT, unknown as an ended run's is: Muse prints no run.usage.
+	if spend, why := dec.spendGap(); dec.Result().SubagentGap != types.SubagentCut || !spend.Gapped() ||
+		why != types.SpendWhySubagentCut {
+		t.Errorf("a run ended over its working child is marked %q, spend %q (%q); want it cut, its spend short",
+			dec.Result().SubagentGap, spend, why)
+	}
+}

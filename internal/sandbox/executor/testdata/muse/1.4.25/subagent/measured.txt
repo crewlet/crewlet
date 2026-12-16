@@ -22,3 +22,8 @@ workflow	9	3/3	6/6	-	306045/342 (306045/342)	the workflow's agent is a subagent 
 # at collection, each request shown at most 0.15 s past its answer; at --max-model-steps 2 (11 made: main 3, child1 4,
 # child2 4, child2 failing "within 4 step(s)") and 5 (14 made, child2's 7 steps whole) live and collection counted
 # every request, and the charge was what the model served. Muse holds each subagent to N + 2 steps under a cap of N.
+#
+# A subagent's stop, a cancel by its main agent against an end from outside (cancel, ended; the same launch):
+run	model	main	child1	what
+cancel	main 4, child 1	4/4	1/0	the main cancels its working child (subagent_cancel) as its last act: the main records owner_command_recorded {command_kind:"stop", actor:{kind:"parent_agent"}, subagent_id} and child_session_bound {subagent_id, child_session_id}; the child's terminal is cancelled, "cancelled during model step"
+ended	main 2, child 4 (its 4th answered as the end cut it)	2/2	4/3	an end request while the child works: the child's terminal is the same cancelled "cancelled during model step", after the main's last request, and the main records no stop; Muse printed no run.usage

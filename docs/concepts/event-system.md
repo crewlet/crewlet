@@ -841,7 +841,8 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # missing`), never a harness's words.
                            # `subagent_gap` marks a launch that
                            # ended without a sub-agent's answer
-                           # reaching its main agent (`cut`), or
+                           # reaching its main agent, but one the
+                           # main agent stopped itself (`cut`), or
                            # whose records could not say (`unknown`):
                            # its answer is not the whole of its work
 auxiliary_spend            # what auxiliary calls cost for one key —

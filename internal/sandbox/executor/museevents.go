@@ -44,6 +44,8 @@ type musePayload struct {
 		TaskKind       string     `json:"task_kind"`
 		IdempotencyKey string     `json:"idempotency_key"`
 		Usage          *museUsage `json:"usage"`
+		// Reason is a terminal's.
+		Reason string `json:"reason"`
 	} `json:"event"`
 
 	// CallID and Facts are a tool result's.
@@ -253,11 +255,15 @@ type museEvents struct {
 	marked      bool
 	compactions museCompactions
 
-	// children is each subagent thread the script added records of, with the
-	// instant of its run's terminal where the last of them was one, else 0;
-	// lastRequest is the instant of the main thread's last request (its trace).
-	children    map[string]int64
+	// children is each subagent thread the script added records of, by its
+	// last ([museChild]); lastRequest is the instant of the main thread's last
+	// request (its trace).
+	children    map[string]museChild
 	lastRequest int64
+	// sessionOf is each subagent's session (its records' run_id) by its
+	// subagent id, and stopped each subagent the main thread stopped itself.
+	sessionOf map[string]string
+	stopped   map[string]bool
 
 	transcript transcriptLines
 	following  bool
@@ -350,6 +356,7 @@ func (d *museEvents) Line(line []byte) {
 			d.lastRequest = max(d.lastRequest, at.RecordedAt)
 		} else {
 			d.compactions.line(env.Line)
+			d.control(env.Line)
 		}
 	case museChildMark:
 		d.marked = true
@@ -359,12 +366,12 @@ func (d *museEvents) Line(line []byte) {
 		// counts a request as the main thread's does, a completion charges it.
 		if d.marked && p.RunID != "" {
 			if d.children == nil {
-				d.children = map[string]int64{}
+				d.children = map[string]museChild{}
 			}
 			// ITS LAST RECORD SAYS: a child woken again after a terminal works anew.
-			d.children[p.RunID] = 0
+			d.children[p.RunID] = museChild{}
 			if p.Event.Kind == "terminal" {
-				d.children[p.RunID] = env.RecordedAt
+				d.children[p.RunID] = museChild{ended: env.RecordedAt, midRequest: p.Event.Reason == museCutMidRequest}
 			}
 		}
 		switch {
@@ -454,24 +461,96 @@ func (d *museEvents) runSpend() (runSpend, bool) {
 // where a subagent's answer cannot have reached the main thread, its records
 // ending on no terminal or on one after the main thread's last request, which
 // Muse hands a finished child's result in (measured on 1.4.25: every child's
-// terminal before it, 5 of 5); unknown where the script added none at all.
+// terminal before it, 5 of 5), but one the main agent stopped itself
+// ([museEvents.control]); unknown where the script added none at all.
 func (d *museEvents) subagentGap() types.SubagentGap {
 	if !d.marked {
 		return types.SubagentUnknown
 	}
-	for _, ended := range d.children {
-		if ended == 0 || ended > d.lastRequest {
+	for run, c := range d.children {
+		if (c.ended == 0 || c.ended > d.lastRequest) && !d.stoppedByMain(run) {
 			return types.SubagentCut
 		}
 	}
 	return ""
 }
 
-// childWorking reports whether a subagent's records end on no terminal: its
-// request in flight as the run ended states no usage anywhere.
-func (d *museEvents) childWorking() bool {
-	for _, ended := range d.children {
-		if ended == 0 {
+// museBoundNeedle and museStopNeedle pick out of the main thread's session the
+// record binding a subagent to its own session, and the main agent's own stop
+// of one ([museEvents.control]).
+const (
+	museBoundNeedle = `"kind":"child_session_bound"`
+	museStopNeedle  = `"command_kind":"stop"`
+)
+
+// control reads line, a line of the main thread's session, for a subagent's
+// session and for the main agent's own stop of one: subagent_cancel records
+// `owner_command_recorded` of kind stop by its parent agent (measured on
+// 1.4.25), where an end, the deadline or a kill records none, though either
+// leaves the child the same `cancelled` terminal.
+func (d *museEvents) control(line []byte) {
+	var rec struct {
+		PayloadType string `json:"payload_type"`
+		Payload     struct {
+			Record struct {
+				Kind        string `json:"kind"`
+				Child       string `json:"child_session_id"`
+				Subagent    string `json:"subagent_id"`
+				CommandKind string `json:"command_kind"`
+				Actor       struct {
+					Kind string `json:"kind"`
+				} `json:"actor"`
+			} `json:"record"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &rec) != nil || rec.Payload.Record.Subagent == "" {
+		return
+	}
+	r := rec.Payload.Record
+	switch {
+	case rec.PayloadType == "subagent.control.child_session_bound" && r.Child != "":
+		if d.sessionOf == nil {
+			d.sessionOf = map[string]string{}
+		}
+		d.sessionOf[r.Subagent] = r.Child
+	case rec.PayloadType == "subagent.control.owner_command_recorded" && r.CommandKind == "stop" &&
+		r.Actor.Kind == "parent_agent":
+		if d.stopped == nil {
+			d.stopped = map[string]bool{}
+		}
+		d.stopped[r.Subagent] = true
+	}
+}
+
+// stoppedByMain reports whether the subagent whose session is run the main
+// agent stopped itself.
+func (d *museEvents) stoppedByMain(run string) bool {
+	for subagent := range d.stopped {
+		if d.sessionOf[subagent] == run {
+			return true
+		}
+	}
+	return false
+}
+
+// museChild is how a subagent's records the script added end: ended, the
+// instant of its run's terminal where the last of them was one, else 0; and
+// midRequest, a terminal that cut a model request in flight.
+type museChild struct {
+	ended      int64
+	midRequest bool
+}
+
+// museCutMidRequest is the reason of a subagent's terminal that cut its model
+// request in flight, an end's and its own parent's stop alike (measured on
+// 1.4.25), where one between requests says otherwise.
+const museCutMidRequest = "cancelled during model step"
+
+// childCutMidRequest reports whether a subagent's request was in flight as it
+// ended, or as the run did: no record answers it, so its spend is short.
+func (d *museEvents) childCutMidRequest() bool {
+	for _, c := range d.children {
+		if c.ended == 0 || c.midRequest {
 			return true
 		}
 	}

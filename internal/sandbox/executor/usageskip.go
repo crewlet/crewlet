@@ -56,7 +56,7 @@ func (d *copilotEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 // spendGap implements [spendGapper]: a skipped usage line's tokens are unread,
 // and so are those of a compaction's candidate whose metrics did not read
 // ([museCompactions]), and a request a subagent cut as the run ended made,
-// which no record answers ([museEvents.childWorking]).
+// which no record answers ([museEvents.childCutMidRequest]).
 func (d *museEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	if gap, why := d.skips.gap(spentOf(d)); gap != "" {
 		return gap, why
@@ -64,7 +64,7 @@ func (d *museEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	switch {
 	case d.compactions.unread:
 		return shortBy(spentOf(d), types.SpendWhyCompactionUnread)
-	case d.marked && d.childWorking():
+	case d.marked && d.childCutMidRequest():
 		return shortBy(spentOf(d), types.SpendWhySubagentCut)
 	}
 	return "", ""

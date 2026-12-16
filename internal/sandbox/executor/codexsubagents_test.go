@@ -73,6 +73,31 @@ func codexNotification(thread string) string {
 		`\",\"status\":{\"completed\":\"SUB-RESULT\"}}\n</subagent_notification>"}]}}`
 }
 
+// A CODEX SUB-AGENT ITS MAIN AGENT CLOSED IS NOT CUT: close_agent shuts the
+// thread down, its rollout recording the shutdown as the thread's result
+// (`status:"shutdown"`), and the app-server no longer holds it (measured on
+// 0.171.0: the run's count read no sub-agent), so even a close that was the
+// main agent's last act takes no further turn and marks nothing.
+//
+// Mutation: count a thread off its result in the rollout rather than off the
+// app-server, and the run turns again.
+func TestACodexSubAgentItsMainClosedIsNotCut(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, nil)
+	shutdown := strings.Replace(codexNotification(codexStandInSub), `{\"completed\":\"SUB-RESULT\"}`, `\"shutdown\"`, 1)
+	plantFile(t, filepath.Join(record, "notify-after"), shutdown+"\n")
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out"})
+	if execs := recorded(t, record, "execs"); len(execs) != 1 {
+		t.Errorf("execs %q; want the run's own turn alone", execs)
+	}
+	if !res.Success || res.Text != "done" || res.SubagentGap != "" {
+		t.Errorf("the run collects success %v, %q (%q), sub-agents %q", res.Success, res.Text, res.Error, res.SubagentGap)
+	}
+	if got := subagentsLine(t, box); got != subagentsWant(0, 0, 0) {
+		t.Errorf("the stream's sub-agent count is %q", got)
+	}
+}
+
 // subagentsWant is the stream's count line of spawned, active and undelivered.
 func subagentsWant(spawned, active, undelivered int) string {
 	return fmt.Sprintf(`{"type":"crewlet.subagents","spawned":%d,"active":%d,"undelivered":%d}`, spawned, active, undelivered)

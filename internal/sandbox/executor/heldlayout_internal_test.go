@@ -169,6 +169,8 @@ func TestEveryMapAReadingHoldsIsChargedAtItsPuts(t *testing.T) {
 		"codexResponses.turns":  "each of the run's own turns, set, never deleted",
 		"codexResponses.under":  "each root turn's sub-agent responses, raised, never deleted",
 		"museEvents.children":   "each subagent thread the script added records of, set, never deleted",
+		"museEvents.sessionOf":  "each subagent's session the main thread bound, set, never deleted",
+		"museEvents.stopped":    "each subagent the main agent stopped, set, never deleted",
 		"openCodeEvents.newest": "each stopped session's newest request, set, never deleted: at most the list's thousand",
 	}
 	roots := []reflect.Type{reflect.TypeFor[follower](), reflect.TypeFor[demotedCount]()}

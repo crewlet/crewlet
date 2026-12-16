@@ -450,7 +450,8 @@ func museTraces(paths Paths) (before, after string) {
 		`mb=0; [ -z "$x" ] || mb=$(wc -l < "$x/session.jsonl" | tr -d ' '); [ -z "$mu" ] || mb=
 `
 	after = unreadRecordShell + museOwn(paths) + `if [ -n "$x" ]; then if crrecord "$x/session.jsonl"; then crpast "$mb" "$x/session.jsonl" | grep -F -e ` +
-		q(museTraceNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` + q(unreadRecordMark) + ` | ` +
+		q(museTraceNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` + q(museBoundNeedle) + ` -e ` + q(museStopNeedle) +
+		` -e ` + q(unreadRecordMark) + ` | ` +
 		wrapRecordLines(`{"payload_type":"`+museTraceEvent+`","line":`) + `; fi
 elif [ -n "$s" ] && crrecords ` + sessions + `; then for y in ` + sessions +
 		`/*/*/*/"$s"; do ! crthere "$y" || ! crrecords "$y" || crrecord "$y/session.jsonl" || :; done; crlisted ` + sessions + `; fi
