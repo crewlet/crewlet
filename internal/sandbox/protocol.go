@@ -462,6 +462,14 @@ type Result struct {
 	SpendGap    types.SpendGap
 	SpendGapWhy types.SpendGapWhy
 
+	// SubagentGap says a sub-agent the run's harness started was still working
+	// when the run ended (cut), or that its records could not say (unknown):
+	// the run's answer is then not the whole of its work, whatever it says
+	// ([types.SubagentGap]). Set by a runner's collection off its harness's own
+	// records, and unknown by the coordinator for a box nobody read; zero on a
+	// result from an older build, which marks none.
+	SubagentGap types.SubagentGap
+
 	// SessionID is the harness session the run worked in, as its harness reported it
 	// or, where it reported nothing — or nothing shaped as a harness's session
 	// id — as the run's script recorded it before the harness started.

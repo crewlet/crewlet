@@ -838,7 +838,12 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # `cut` (a lower bound), `spend_gap_why`
                            # naming which read fell short in one of
                            # Crewlet's own phrases (`closing report
-                           # missing`), never a harness's words
+                           # missing`), never a harness's words.
+                           # `subagent_gap` marks a launch one of
+                           # whose harness's sub-agents was still
+                           # working as it ended (`cut`), or whose
+                           # records could not say (`unknown`): its
+                           # answer is not the whole of its work
 auxiliary_spend            # what auxiliary calls cost for one key —
                            # stage (turn, background, operator),
                            # purpose, seat or person, turn, model, provider

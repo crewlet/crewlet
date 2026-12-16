@@ -2770,9 +2770,11 @@ func (c *Coordinator) publishUnread(ctx context.Context, run PendingRun, result 
 }
 
 // unreadSpend is result, of a box that was never read, marked as spending what
-// nobody could read ([Result.SpendGap]) for why.
+// nobody could read ([Result.SpendGap]) for why, its sub-agents' ends unknown
+// with it ([Result.SubagentGap]): only its records say them.
 func unreadSpend(result Result, why types.SpendGapWhy) Result {
 	result.SpendGap, result.SpendGapWhy = types.SpendUnknown, why
+	result.SubagentGap = types.SubagentUnknown
 	return result
 }
 
@@ -2868,6 +2870,7 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		HarnessTurns:  result.Turns,
 		SpendGap:      result.SpendGap,
 		SpendGapWhy:   result.SpendGapWhy,
+		SubagentGap:   result.SubagentGap,
 		WorkItem:      run.WorkItem,
 		Harness:       run.Harness,
 		SandboxID:     run.SandboxID,
@@ -6194,6 +6197,14 @@ func runReport(run PendingRun, result Result) string {
 		status = "succeeded"
 	}
 	lines := []string{"The executor's run " + status + "."}
+	// NOT THE WHOLE OF ITS WORK where a sub-agent was cut, whatever it reports.
+	switch result.SubagentGap {
+	case "":
+	case types.SubagentCut:
+		lines = append(lines, subagentCutWords)
+	default:
+		lines = append(lines, subagentUnknownWords)
+	}
 	switch {
 	case len(result.DeliveredRefs) > 0:
 		delivered := "Delivered: " + strings.Join(result.DeliveredRefs, ", ")
@@ -6230,6 +6241,14 @@ func runReport(run PendingRun, result Result) string {
 	}
 	return redact.Secrets(strings.Join(lines, "\n"))
 }
+
+// subagentCutWords and subagentUnknownWords are what a run's report says of a
+// sub-agent its harness started that was still working as the run ended, and
+// of sub-agents whose ends its records could not say ([Result.SubagentGap]).
+const (
+	subagentCutWords     = "A sub-agent its harness started was still working when the run ended: this report is not the whole of its work."
+	subagentUnknownWords = "Whether every sub-agent its harness started had finished could not be read."
+)
 
 // AskedRun is what a person's answer resumes a parked run with
 // ([ResumeRequest.Asked]). Redacted, like everything a resume hands the turn,
