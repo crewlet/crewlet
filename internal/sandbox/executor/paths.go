@@ -1519,6 +1519,10 @@ func (p Paths) Err() string { return p.WorkDir() + "/err.log" }
 // empty file, so a zero-byte marker would read identically to "not written
 // yet" and Poll would never see it — which is why the shell writes the exit
 // code into it rather than touching it.
+//
+// UNTIL THEN IT MAY SAY THE HARNESS IS OVER ([harnessOver]), which the script
+// writes once it is and takes back before it launches another: one file, so a
+// poll of either costs one read.
 func (p Paths) Done() string { return p.WorkDir() + "/done" }
 
 // ExitCode is the wrapper's status, surfaced on collect to explain a crash.

@@ -85,7 +85,8 @@ func TestALiveReadingIsTheTranscriptRedacted(t *testing.T) {
 // stream gained, under the same origin, and never repeats one.
 //
 // Mutation: decode the stream's window again on every read, and the second
-// read repeats the first entry.
+// read repeats the first entry; read the harness's end as the job's, and that
+// read is finished.
 func TestALiveReadingTakesOnlyWhatWasWrittenSince(t *testing.T) {
 	t.Parallel()
 	runner := executor.NewOpenCode()
@@ -99,11 +100,13 @@ func TestALiveReadingTakesOnlyWhatWasWrittenSince(t *testing.T) {
 		t.Fatalf("first read = %q", first.Text)
 	}
 	// A partial event is not a line yet: it waits for its line break.
+	// So it does once the harness is over: the script may still write its own.
 	grow(t, b, p.Result(), stream+textEvent("second")+`{"type":"text","part":{"te`)
+	b.Put(p.Done(), "harness-over\n")
 	second := read(t, reading, b)
-	if second.Text != "second\n" || second.Origin != first.Origin {
-		t.Errorf("second read = %q under %q; want only the new entry, under %q", second.Text, second.Origin,
-			first.Origin)
+	if second.Text != "second\n" || second.Origin != first.Origin || second.Finished {
+		t.Errorf("second read = %q under %q, finished %v; want only the new entry, under %q, of a job not done",
+			second.Text, second.Origin, second.Finished, first.Origin)
 	}
 	grow(t, b, p.Result(), stream+textEvent("second")+`{"type":"text","part":{"text":"third"}}`+"\n")
 	if got := read(t, reading, b); got.Text != "third\n" {

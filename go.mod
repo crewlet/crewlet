@@ -1,6 +1,6 @@
 module github.com/crewlet/crewlet
 
-go 1.27.4
+go 1.27.5
 
 // No package pattern reads an npm install as this module's, at any depth:
 // flatted ships a Go package, so once `npm ci` had run in dashboard/, every

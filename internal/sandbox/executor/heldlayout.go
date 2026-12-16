@@ -7,7 +7,7 @@ import (
 	"sync"
 )
 
-// The heap's layout, as the toolchain go.mod pins (go1.27.4) has it, so
+// The heap's layout, as the toolchain go.mod pins (go1.27.5) has it, so
 // [heldBytes] charges what a reading holds and never less: each constant names
 // its definition. TestAMapIsChargedAtLeastWhatItsLayoutHolds measures the
 // heap against the charge, so a toolchain that changes a layout turns it red.

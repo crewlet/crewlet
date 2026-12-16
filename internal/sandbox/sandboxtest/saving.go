@@ -298,6 +298,20 @@ func testASaveReservesItsPlaceOnlyWhileItsJobRunsUndecided(t *testing.T, s sandb
 				}
 				return saveAt(r, 1, now)
 			}},
+			{"its turn cap's watch ending it", false, func(t *testing.T, turnID string) sandbox.SessionCapture {
+				r := runningRow(t, s, turnID)
+				if ok, err := s.MarkEndedAtTurnCap(t.Context(), turnID, r.LaunchID); err != nil || !ok {
+					t.Fatalf("MarkEndedAtTurnCap = %v, %v", ok, err)
+				}
+				return saveAt(r, 1, now)
+			}},
+			{"its poll ending it past its harness", false, func(t *testing.T, turnID string) sandbox.SessionCapture {
+				r := runningRow(t, s, turnID)
+				if ok, err := s.MarkEndedPastHarness(t.Context(), turnID, r.LaunchID); err != nil || !ok {
+					t.Fatalf("MarkEndedPastHarness = %v, %v", ok, err)
+				}
+				return saveAt(r, 1, now)
+			}},
 			{"its box read back by a collection handed back", false,
 				func(t *testing.T, turnID string) sandbox.SessionCapture {
 					r := runningRow(t, s, turnID)

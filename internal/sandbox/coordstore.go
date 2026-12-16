@@ -3179,14 +3179,28 @@ func (s *CoordStore) MarkEndedAtDeadline(ctx context.Context, turnID, launch str
 // MarkEndedAtTurnCap records that the launching node's watch saw a running job's
 // stream past its turn cap. See the contract on [PendingStore].
 func (s *CoordStore) MarkEndedAtTurnCap(ctx context.Context, turnID, launch string) (bool, error) {
+	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) *bool { return &job.EndedAtTurnCap })
+}
+
+// MarkEndedPastHarness records that the launching node's poll saw a running
+// job's script outlive its harness. See the contract on [PendingStore].
+func (s *CoordStore) MarkEndedPastHarness(ctx context.Context, turnID, launch string) (bool, error) {
+	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) *bool { return &job.EndedPastHarness })
+}
+
+// markBeingEnded sets mark on the record of the job named, once, on a running
+// row whose end nothing decided yet ([LaunchRecord.beingEnded]).
+func (s *CoordStore) markBeingEnded(ctx context.Context, turnID, launch string,
+	mark func(*LaunchRecord) *bool) (bool, error) {
+
 	if launch == "" {
 		return false, nil
 	}
 	_, marked, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
-		if run.LaunchID != launch || run.Status != StatusRunning || run.Ending != nil || run.Launch.EndedAtTurnCap {
+		if run.LaunchID != launch || run.Status != StatusRunning || run.Ending != nil || run.Launch.beingEnded() {
 			return false
 		}
-		run.Launch.EndedAtTurnCap = true
+		*mark(&run.Launch) = true
 		return true
 	})
 	return marked, err
