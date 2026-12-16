@@ -3,7 +3,7 @@
  * named as the person reads it, and never what a field holds.
  */
 
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   ASSISTANT_PAGE_VIEW_MAX_BYTES,
   ASSISTANT_PAGE_VIEW_MAX_NODES,
@@ -152,6 +152,19 @@ describe("the screen's outline", () => {
     expect(sized.trimmed).toBe(true);
 
     expect(outline(`<button>One</button>`).trimmed).toBeUndefined();
+  });
+
+  // A CONTAINER'S WORDS ARE READ ONLY WHERE THEY MAKE A NOTICE: read at every
+  // one, each element's words would be read again for every container around
+  // it. Mutation: read them before asking whether the container is a notice.
+  test("reads the words of no container but a notice", () => {
+    document.body.innerHTML = `<main id="main"><div><section><ul><li><p><button>Act</button></p></li></ul></section></div></main>`;
+    const read = vi.spyOn(Node.prototype, "childNodes", "get");
+    const view = buildPageView(document.getElementById("main"));
+    const readOf = read.mock.contexts.map((node) => (node as Element).tagName);
+    read.mockRestore();
+    expect(view.nodes).toEqual([{ role: "button", name: "Act" }]);
+    expect(readOf).toEqual(["BUTTON"]);
   });
 });
 

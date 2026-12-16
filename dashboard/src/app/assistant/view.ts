@@ -185,17 +185,18 @@ function walk(b: Builder, el: Element, depth: number): void {
     return;
   }
   // A NOTICE is a short status line or a callout; a long live region is a
-  // region that updates, outlined like any other.
+  // region that updates, outlined like any other. Only a notice's words are
+  // read: read at every container, each element's would be read again for
+  // every container around it.
   const live = el.getAttribute("aria-live");
-  const text = textOf(el);
-  if (
-    el.classList.contains("crewlet-callout") ||
-    (((role !== null && NOTICE_ROLES.has(role)) || (live !== null && live !== "off")) &&
-      [...fold(text)].length <= ASSISTANT_PAGE_VIEW_NAME_MAX_RUNES)
-  ) {
-    push(b, { role: "notice", name: text, ...at });
-    for (const control of Array.from(el.querySelectorAll(INTERACTIVE))) walk(b, control, depth);
-    return;
+  const callout = el.classList.contains("crewlet-callout");
+  if (callout || (role !== null && NOTICE_ROLES.has(role)) || (live !== null && live !== "off")) {
+    const text = textOf(el);
+    if (callout || [...fold(text)].length <= ASSISTANT_PAGE_VIEW_NAME_MAX_RUNES) {
+      push(b, { role: "notice", name: text, ...at });
+      for (const control of Array.from(el.querySelectorAll(INTERACTIVE))) walk(b, control, depth);
+      return;
+    }
   }
   if (
     (el.tagName === "OL" || el.tagName === "UL" || role === "list") &&
