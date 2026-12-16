@@ -564,9 +564,8 @@ func (s *Service) sittingOutHere(ctx context.Context, keys []string) ([]string, 
 // dashboard's HARNESS_PRODUCTS names it.
 var harnessProducts = map[config.Harness]string{
 	config.HarnessClaudeCode: "Claude Code", config.HarnessCodex: "Codex",
-	config.HarnessAntigravityCLI: "Antigravity CLI",
-	config.HarnessQwenCode:       "Qwen Code",
-	config.HarnessOpenCode:       "OpenCode", config.HarnessCopilot: "GitHub Copilot",
+	config.HarnessAntigravityCLI: "Antigravity CLI", config.HarnessQwenCode: "Qwen Code",
+	config.HarnessOpenCode: "OpenCode", config.HarnessCopilot: "GitHub Copilot",
 	config.HarnessGrok: "Grok", config.HarnessMuseCode: "Muse Code",
 	config.HarnessKimiCode: "Kimi Code", config.HarnessHermes: "Hermes",
 	config.HarnessPi: "Pi",

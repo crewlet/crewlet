@@ -15,10 +15,11 @@ import (
 )
 
 // A SHARED LOGIN IS A SET OF FILES, AND IT IS WRITTEN AS ONE: a harness may
-// keep its login in several (kimi-code's token beside config.toml), one login only while they come from the same sign-in.
-// Replacing them one rename at a time left half a login after a failure or
-// kill, which every presence check, seed and export read as a login and the
-// restore declined to repair because the directory was not empty.
+// keep its login in several (kimi-code's token beside config.toml), one login
+// only while they come from the same sign-in. Replacing them one rename at a
+// time left half a login after a failure or kill, which every presence check,
+// seed and export read as a login and the restore declined to repair because
+// the directory was not empty.
 //
 // So a write is JOURNALED under the directory's lock ([LockCredentials]):
 // (1) the whole new login, every file it holds and every name it removes, is

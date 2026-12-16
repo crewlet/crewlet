@@ -793,9 +793,9 @@ func (s RequestSource) Valid() bool { return s == SourceStdout || s == SourceFil
 // begins a request (an id joins the request of that id), closes ends the one
 // open, so a closing record marks where requests END (Codex, Qwen Code) and an
 // event read while none is open begins the next. Usage takes the LAST value
-// read. The host is told a request once it
-// shows prose or a call, with LateCalls only once the record has moved past
-// it, or it would hold a call about to run for a request told to have none.
+// read. The host is told a request once it shows prose or a call, with
+// LateCalls only once the record has moved past it, or it would hold a call
+// about to run for a request told to have none.
 type Requests struct {
 	// Source is stdout or file.
 	Source RequestSource `yaml:"source,omitempty"`

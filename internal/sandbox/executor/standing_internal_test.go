@@ -302,10 +302,9 @@ func section(t *testing.T) string {
 //
 // Mutation: drop Claude Code's snapshot switch; Codex's, Kimi's, Grok Build's
 // or Hermes Agent's renew; the reload channel of Qwen Code, Copilot, Muse
-// Code or Antigravity CLI; OpenCode's re-import or Pi's fixed
-// section name; and that runner's row
-// goes red. Register a runner with no
-// row, and the table does.
+// Code or Antigravity CLI; OpenCode's re-import or Pi's fixed section name;
+// and that runner's row goes red. Register a runner with no row, and the
+// table does.
 func TestAContinuedRunHandsItsModelThisLaunchsStandingInstructions(t *testing.T) {
 	t.Parallel()
 	seen := map[string]bool{}

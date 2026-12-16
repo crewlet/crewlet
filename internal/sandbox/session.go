@@ -634,11 +634,11 @@ type SessionCapture struct {
 	RunBegan bool   `json:"run_began,omitempty"`
 	RunAfter string `json:"run_after,omitempty"`
 
-	// RunAfterLines is where a Qwen Code run began in its chat file: after its first RunAfterLines lines, as the take found the box's
-	// digest of them whole in the archive ([TakenSession.RunLines]); stamped
-	// once the session is spooled, as the count is, never off the box's word
-	// alone. Carried by an older build as RunBegan is, held to
-	// [MaxRunStartLines].
+	// RunAfterLines is where a Qwen Code run began in its chat file: after its
+	// first RunAfterLines lines, as the take found the box's digest of them
+	// whole in the archive ([TakenSession.RunLines]); stamped once the session
+	// is spooled, as the count is, never off the box's word alone. Carried by
+	// an older build as RunBegan is, held to [MaxRunStartLines].
 	RunAfterLines int64 `json:"run_after_lines,omitempty"`
 
 	// Trimmed is the box's word that its pack cut the session to what its

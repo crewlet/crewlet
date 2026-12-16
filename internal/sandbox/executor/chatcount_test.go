@@ -358,12 +358,13 @@ func TestAQwenCompressionsHistoryIsCountedWhateverItsFigure(t *testing.T) {
 	}
 }
 
-// A QWEN CODE JOB'S COLLECTION COUNTS ITS BOX'S COPY AS ITS TAKE WOULD: the one chat file naming the job's session, read in its box, counts
-// exactly what the take's meter counts the same file at, a torn last line
-// passed over as the gate cuts it, so a relaunch continuing the copy, or a
-// capture of it taken whole, is judged by a bound; a release but the measured
-// one, a session with no file or one with two is no bound, and a read that
-// asks no count reads none.
+// A QWEN CODE JOB'S COLLECTION COUNTS ITS BOX'S COPY AS ITS TAKE WOULD: the
+// one chat file naming the job's session, read in its box, counts exactly what
+// the take's meter counts the same file at, a torn last line passed over as
+// the gate cuts it, so a relaunch continuing the copy, or a capture of it
+// taken whole, is judged by a bound; a release but the measured one, a session
+// with no file or one with two is no bound, and a read that asks no count
+// reads none.
 //
 // Mutations, each red: count nothing at a collection (the copy's count nil, or
 // unread); read the first of two files naming the session; count another

@@ -15,12 +15,12 @@ import (
 // A SESSION THAT IS ONE CHAT FILE, carried between boxes: Qwen Code keeps a
 // session as one append-only JSON-lines file ([QwenCode]), restored by one
 // gate, packed by one pack, and read off its archive by one walk: a gzipped
-// tar holding that file and the harness's plan files ([sessionPlans]), named relative to a
-// directory of the
-// harness's own. The package doc's "A run's harness session, carried between
-// boxes" has the protocol (digests, a cut-off copy replaced, a session of the
-// run's own where none is held or restored); what the harness packs and how
-// it restores is at its carry file (qwencarry.go).
+// tar holding that file and the harness's plan files ([sessionPlans]), named
+// relative to a directory of the harness's own. The package doc's "A run's
+// harness session, carried between boxes" has the protocol (digests, a cut-off
+// copy replaced, a session of the run's own where none is held or restored);
+// what the harness packs and how it restores is at its carry file
+// (qwencarry.go).
 
 // chatHarness is the harness whose chat file a pack packs: its record's trim,
 // and its name, which finds its plan files ([sessionPlans]).

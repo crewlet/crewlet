@@ -419,8 +419,9 @@ func (r *claudeReading) streamedInto(t *valueText, out *[3][]pendingEntry) {
 // the calls the transcript waits on: a call remembers its tool
 // ([transcriptBuilder.called]), and a result names the tool it answers
 // ([transcriptBuilder.answered]), or, where its call named none, tool, the
-// name its own record gives it as shown (a Gemini API function response, as Qwen Code records one). An
-// id or a tool past [transcriptNameMaxBytes] is "" and remembers nothing.
+// name its own record gives it as shown (a Gemini API function response, as
+// Qwen Code records one). An id or a tool past [transcriptNameMaxBytes] is ""
+// and remembers nothing.
 type claudeEvent struct {
 	kind     claudeEventKind
 	id, tool string
