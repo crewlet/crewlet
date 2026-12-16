@@ -205,9 +205,9 @@ func TestTheFramesPastTheLogsLastCommitAreNotInASave(t *testing.T) {
 // A SAVE IS REFUSED, NEVER GUESSED, where the store or its log cannot be read
 // as SQLite writes them: each case names its reason, and no store comes back.
 //
-// Mutations, each red: drop the store header's check, the log magic's, the
-// log header checksum's, the page size's, the refusal of a break before any
-// commit, or the bound on a commit's size.
+// Mutations, each red: drop the store header's check, the WAL mode's, the log
+// magic's, its format's, its header checksum's, the page size's, the bound on
+// a frame's page or the bound on a commit's size.
 func TestASaveIsRefusedWhereTheStoreOrItsLogCannotBeRead(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -235,10 +235,20 @@ func TestASaveIsRefusedWhereTheStoreOrItsLogCannotBeRead(t *testing.T) {
 			reseal(wal, 1024)
 			return wal
 		}, "pages are 2048 bytes and the store's 1024"},
-		"a break before any commit": {"grown-in-log", func(_, wal []byte) []byte {
-			wal[walHeaderBytes+walFrameHeader] ^= 0xff
+		"a store not in WAL mode": {"grown-in-log", func(store, wal []byte) []byte {
+			store[18], store[19] = 1, 1
 			return wal
-		}, "breaks before any commit"},
+		}, "not in WAL mode"},
+		"a log format SQLite never wrote": {"grown-in-log", func(_, wal []byte) []byte {
+			binary.BigEndian.PutUint32(wal[4:], walVersion+1)
+			reseal(wal, 1024)
+			return wal
+		}, "format 3007001"},
+		"a frame past the pages the store and log hold": {"grown-in-log", func(_, wal []byte) []byte {
+			binary.BigEndian.PutUint32(wal[walHeaderBytes:], 64)
+			reseal(wal, 1024)
+			return wal
+		}, "names page 64"},
 		"a commit larger than the store and log hold": {"grown-in-log", func(_, wal []byte) []byte {
 			frames := walFrames(wal, 1024)
 			binary.BigEndian.PutUint32(wal[frames[len(frames)-1]+4:], 1000)
@@ -260,17 +270,19 @@ func TestASaveIsRefusedWhereTheStoreOrItsLogCannotBeRead(t *testing.T) {
 }
 
 // changingFiles stands in for the file system as a harness writing its store
-// leaves it: read n of path is at(path, n), counted from 0 per path; waits
-// are counted, never slept.
+// leaves it: read n of path is at(path, n), counted from 0 per path, each
+// path read kept in order; waits are counted, never slept.
 type changingFiles struct {
 	at    func(path string, n int) []byte
 	reads map[string]int
+	order []string
 	waits int
 }
 
 func (c *changingFiles) read(path string, max int) ([]byte, error) {
 	n := c.reads[path]
 	c.reads[path]++
+	c.order = append(c.order, filepath.Base(path))
 	b := c.at(path, n)
 	if max > 0 && len(b) > max {
 		b = b[:max]
@@ -356,6 +368,133 @@ func TestASaveIsTakenFromOneQuietMoment(t *testing.T) {
 				t.Errorf("the save answered %v and wrote %d bytes, want the quiet copy's fold (%d bytes)", err, len(got), len(want))
 			}
 		})
+	}
+}
+
+// A COPY READS THE LOG BETWEEN ITS TWO READS OF THE STORE: a checkpoint in
+// that window changes the store between its reads, and a reset the log's
+// salts, so the copy is taken again; a log read after both store reads could
+// pair a store from before a checkpoint with the log reset after it.
+//
+// Mutation, red: read the log after the second store read.
+func TestACopyReadsTheLogBetweenItsTwoReadsOfTheStore(t *testing.T) {
+	t.Parallel()
+	store, wal := fixture(t, "grown-in-log")
+	dir := t.TempDir()
+	db, out := filepath.Join(dir, "live", "c.db"), filepath.Join(dir, "save", "c.db")
+	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files := &changingFiles{reads: map[string]int{}, at: func(path string, _ int) []byte {
+		if strings.HasSuffix(path, "-wal") {
+			return wal
+		}
+		return store
+	}}
+	if err := agySave(t.Context(), files, db, out); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"c.db", "c.db-wal", "c.db", "c.db-wal"}; !reflect.DeepEqual(files.order, want) {
+		t.Errorf("the copy read %v, want %v: the log between the store's two reads, then its header", files.order, want)
+	}
+}
+
+// A LOG WITH NO COMMIT BEFORE ITS CHAIN BREAKS LEAVES THE STORE AS IT IS, as
+// SQLite reads one (a reset log whose first transaction is still being written
+// over the old log's frames): the save is the store copy, byte for byte.
+//
+// Mutations, each red: refuse such a log; fold past the break.
+func TestALogWithNoCommitBeforeItsChainBreaksLeavesTheStoreAsItIs(t *testing.T) {
+	t.Parallel()
+	store, wal := fixture(t, "grown-in-log")
+	wal[walHeaderBytes+walFrameHeader] ^= 0xff
+	folded, err := foldStore(store, wal)
+	if err != nil || string(folded) != string(store) {
+		t.Errorf("foldStore answered %d bytes and %v, want the store's %d bytes as they are", len(folded), err, len(store))
+	}
+}
+
+// A FRAME UNDER ANOTHER SALT, OR NAMING PAGE 0, ENDS THE LOG, as SQLite reads
+// one: a frame whose checksum chain holds but whose salts are not the header's
+// is an older log's, and page 0 names no page; the save is the store at the
+// commit before it.
+//
+// Mutations, each red: drop the salt check; drop the page 0 check.
+func TestAFrameUnderAnotherSaltOrNamingPageZeroEndsTheLog(t *testing.T) {
+	t.Parallel()
+	var want [][]any
+	for _, row := range wantRows(t)["grown-in-log"] {
+		if row[0].(float64) <= 80 {
+			want = append(want, row)
+		}
+	}
+	for name, change := range map[string]func(wal []byte, last int){
+		"another salt": func(wal []byte, last int) { wal[last+8] ^= 0xff },
+		"page 0": func(wal []byte, last int) {
+			binary.BigEndian.PutUint32(wal[last:], 0)
+			reseal(wal, 1024)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store, wal := fixture(t, "grown-in-log")
+			frames := walFrames(wal, 1024)
+			change(wal, frames[len(frames)-1])
+			folded, err := foldStore(store, wal)
+			if err != nil {
+				t.Fatalf("foldStore: %v", err)
+			}
+			if got := storeRows(t, folded); !reflect.DeepEqual(got, want) {
+				t.Errorf("the save holds rows %v, want the four commits before that frame's (%d rows)", ids(got), len(want))
+			}
+		})
+	}
+}
+
+// A BIG-ENDIAN LOG FOLDS AS A LITTLE-ENDIAN ONE DOES: its magic says its
+// checksums sum big-endian words, as a writer on such a machine leaves them.
+//
+// Mutation, red: sum every log's words little-endian.
+func TestABigEndianLogFoldsAsALittleEndianOneDoes(t *testing.T) {
+	t.Parallel()
+	store, wal := fixture(t, "grown-in-log")
+	binary.BigEndian.PutUint32(wal, walMagicBE)
+	reseal(wal, 1024)
+	folded, err := foldStore(store, wal)
+	if err != nil {
+		t.Fatalf("foldStore: %v", err)
+	}
+	if got := storeRows(t, folded); !reflect.DeepEqual(got, wantRows(t)["grown-in-log"]) {
+		t.Errorf("the big-endian log's save holds rows %v, want the little-endian one's", ids(got))
+	}
+}
+
+// A STORE OF 64 KIB PAGES FOLDS: its header writes the size as 1, which
+// SQLite reads as 65536, and its log states 65536.
+//
+// Mutation, red: read the store's page size as it is written.
+func TestAStoreOf64KiBPagesFolds(t *testing.T) {
+	t.Parallel()
+	const pageSize = 65536
+	store := make([]byte, pageSize)
+	copy(store, storeHeader)
+	binary.BigEndian.PutUint16(store[16:], 1)
+	store[18], store[19] = 2, 2
+	wal := make([]byte, walHeaderBytes+walFrameHeader+pageSize)
+	binary.BigEndian.PutUint32(wal, walMagicLE)
+	binary.BigEndian.PutUint32(wal[4:], walVersion)
+	binary.BigEndian.PutUint32(wal[8:], pageSize)
+	copy(wal[16:24], "saltsalt")
+	frame := wal[walHeaderBytes:]
+	binary.BigEndian.PutUint32(frame, 1)
+	binary.BigEndian.PutUint32(frame[4:], 1)
+	copy(frame[8:16], wal[16:24])
+	copy(frame[walFrameHeader:], store)
+	frame[walFrameHeader+4000] = 0x5a
+	reseal(wal, pageSize)
+	folded, err := foldStore(store, wal)
+	if err != nil || len(folded) != pageSize || folded[4000] != 0x5a {
+		t.Errorf("foldStore answered %d bytes and %v, want the frame's one 65536-byte page", len(folded), err)
 	}
 }
 

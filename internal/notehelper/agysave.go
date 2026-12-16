@@ -41,6 +41,7 @@ const (
 	walFrameHeader = 24
 	walMagicLE     = 0x377f0682
 	walMagicBE     = 0x377f0683
+	walVersion     = 3007000
 	storeHeader    = "SQLite format 3\x00"
 )
 
@@ -171,10 +172,12 @@ func walSalts(wal []byte) string {
 // foldStore is store with wal's committed frames written in, as a checkpoint
 // at the last commit leaves it: each frame's page at its place, the last
 // write of a page winning, the file cut to that commit's size. The frames end
-// at the first whose salts differ from the header's or whose checksum breaks
-// the chain, as on a crash. An empty log leaves store as it is. Refused: a
-// store or log header it cannot read, a log of another page size, a break
-// before any commit, and a commit larger than the store and frames hold.
+// at the first whose salts differ from the header's, whose checksum breaks the
+// chain or that names page 0, as SQLite reads a log after a crash; a log with
+// no commit before that leaves store as it is, as an empty one does. Refused:
+// a store not in WAL mode, a header either file has that is not SQLite's, a
+// log of another page size, and a frame or commit past what the store and
+// the log's frames hold, so a save is never larger than the bytes it read.
 func foldStore(store, wal []byte) ([]byte, error) {
 	if len(store) < 100 || string(store[:16]) != storeHeader {
 		return nil, errors.New("the store's header is not SQLite's")
@@ -186,6 +189,9 @@ func foldStore(store, wal []byte) ([]byte, error) {
 	if pageSize < 512 || pageSize&(pageSize-1) != 0 {
 		return nil, errors.New("the store's header is not SQLite's")
 	}
+	if store[18] != 2 || store[19] != 2 {
+		return nil, errors.New("the store is not in WAL mode, so a copy beside its writer may be torn")
+	}
 	if len(wal) == 0 {
 		return store, nil
 	}
@@ -195,6 +201,9 @@ func foldStore(store, wal []byte) ([]byte, error) {
 	magic := binary.BigEndian.Uint32(wal[0:4])
 	if magic != walMagicLE && magic != walMagicBE {
 		return nil, fmt.Errorf("its write-ahead log's magic %#x is not SQLite's", magic)
+	}
+	if version := binary.BigEndian.Uint32(wal[4:8]); version != walVersion {
+		return nil, fmt.Errorf("its write-ahead log's format %d is not one SQLite writes", version)
 	}
 	order := binary.ByteOrder(binary.LittleEndian)
 	if magic == walMagicBE {
@@ -217,9 +226,6 @@ func foldStore(store, wal []byte) ([]byte, error) {
 		page := int(binary.BigEndian.Uint32(head[0:4]))
 		if !bytes.Equal(head[8:16], wal[16:24]) || n0 != binary.BigEndian.Uint32(head[16:20]) ||
 			n1 != binary.BigEndian.Uint32(head[20:24]) || page == 0 {
-			if kept == 0 {
-				return nil, errors.New("its write-ahead log breaks before any commit")
-			}
 			break
 		}
 		s0, s1 = n0, n1
@@ -231,8 +237,13 @@ func foldStore(store, wal []byte) ([]byte, error) {
 	if kept == 0 {
 		return store, nil
 	}
+	held := len(store)/pageSize + kept
 	pages := len(store) / pageSize
 	for _, fr := range frames[:kept] {
+		if fr.page > held {
+			return nil, fmt.Errorf("a frame of its write-ahead log names page %d, past the %d the store and its "+
+				"log hold", fr.page, held)
+		}
 		pages = max(pages, fr.page)
 	}
 	if commitPages > pages {
