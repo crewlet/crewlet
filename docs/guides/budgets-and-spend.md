@@ -170,7 +170,7 @@ An executor run's spend is read off what its harness left in its box: its stream
 
 A run is marked so, cut or unknown by whether the rest stated any spend, where a record its runner's script reads for its spend or its count is there and cannot be read: a pipe, a directory or a link in its place, one closed to the box's user, or one whose read fails or runs out of time. So is one a link leads to, anywhere from the harness's own directory of records down, and one whose length as the run began could not be counted, since an earlier run's spend would be charged with it. So is a run whose script ended, however it did, after its harness started and before it had read every record. A capped run marked so is never a success, its requests not all counted. The records, by harness:
 
-- **Codex**: its rollout.
+- **Codex**: its rollout, and each rollout of its sub-agents.
 - **Copilot**: its session's `events.jsonl`, rotated files included.
 - **Gemini CLI**: its chat file, or the list of the responses its session held before the run. Its spend is whole all the same where its result states its totals.
 - **Grok Build**: a daemon log, their directory, or the sizes its launch recorded of them.

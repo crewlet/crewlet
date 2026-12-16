@@ -614,7 +614,10 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	s := "s=" + q(session) + "\n"
 	switch h.Name() {
 	case CodexName:
-		return "sid=" + q(session) + " tid= before=0 r=\n" + codexRunStart(p, session), codexFinish(p) + "finish\n"
+		// The record, as the launch writes it before the run: a sub-agent's
+		// rollout older than it is an earlier run's ([codexSpawned]).
+		return "sid=" + q(session) + " tid= before=0 r=\nprintf 'id %s\\n' \"$sid\" > " + q(p.SessionRecord()) + "\n" +
+			codexRunStart(p, session), codexFinish(p) + "finish\n"
 	case CopilotName:
 		return "ev=" + q(p.CopilotHome()+"/"+copilotSessionState+"/"+session+"/events.jsonl") + "\n" +
 			copilotJournalAtLaunch(), copilotUsage()

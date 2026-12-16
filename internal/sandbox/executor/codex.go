@@ -482,10 +482,12 @@ const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":
 // TokenUsageRecord). So every record naming the session, in every other
 // rollout written since the run's record was ([Paths.SessionRecord], before
 // the server starts), is appended, and the result counts those under the
-// run's own turns ([codexRollout.Usage]).
+// run's own turns ([codexRollout.Usage]). One that is there and cannot be
+// read is said ([unreadRecordShell]): found by name, whatever stands there,
+// and read with the programs a failed read is judged by.
 func codexSpawned(paths Paths) string {
-	return fmt.Sprintf(`[ -z "$sid" ] || [ ! -e %[2]s ] || find %[1]s -type f -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort | while IFS= read -r sf; do grep -E '^%[3]s'"$sid"'"' "$sf"; done | %[4]s`+"\n",
-		shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()), codexSpawnedRecord,
+	return fmt.Sprintf(`[ -z "$sid" ] || [ ! -e %[2]s ] || find %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort | while IFS= read -r sf; do ! crrecord "$sf" || { cat "$sf" || crunread; } | grep -E -e '^%[3]s'"$sid"'"' -e '%[4]s'; done | %[5]s`+"\n",
+		shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()), codexSpawnedRecord, unreadRecordERE,
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
 }
 

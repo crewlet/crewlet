@@ -54,6 +54,9 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 	}
 	rollout := `{"timestamp":"t","ordinal":5,"type":"token_usage_record","payload":{"turn_id":"t","response_id":"resp_5",` +
 		`"usage":{"input_tokens":5,"output_tokens":1},"turn_token_usage":{"input_tokens":5,"output_tokens":1}}}` + "\n"
+	spawned := `{"timestamp":"t","ordinal":1,"type":"token_usage_record","payload":{"thread_id":"c","turn_id":"ct",` +
+		`"session_id":"` + fixtureSession + `","root_turn_id":"t","usage":{"input_tokens":3,"output_tokens":1},` +
+		`"turn_token_usage":{"input_tokens":3,"output_tokens":1}}}` + "\n"
 	child := strings.Replace(museEvent(2, "model_completed"), `"kind":"model_completed"`,
 		`"kind":"model_completed","usage":{"input_tokens":9,"output_tokens":1}`, 1) + "\n"
 	wire := `{"type":"usage.record","agentId":"main","usage":{"inputOther":7,"output":1},"usageScope":"turn"}` + "\n"
@@ -67,11 +70,14 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 		records func(p executor.Paths) map[string]string
 		refused func(p executor.Paths) map[string]string
 	}{
-		{executor.Codex{}, 5, 1, func(p executor.Paths) map[string]string {
-			return map[string]string{p.CodexSessions() + "/2026/11/25/rollout-2026-11-25T00-00-00-" + fixtureSession + ".jsonl": rollout}
+		{executor.Codex{}, 8, 2, func(p executor.Paths) map[string]string {
+			day := p.CodexSessions() + "/2026/11/25/rollout-2026-11-25T00-00-0"
+			return map[string]string{day + "0-" + fixtureSession + ".jsonl": rollout, day + "1-" + codexSubAgent + ".jsonl": spawned}
 		}, func(p executor.Paths) map[string]string {
-			return map[string]string{"its rollout": p.CodexSessions() + "/2026/11/25/rollout-2026-11-25T00-00-00-" + fixtureSession + ".jsonl",
-				"its day/": p.CodexSessions() + "/2026/11/25", "its sessions/": p.CodexSessions()}
+			day := p.CodexSessions() + "/2026/11/25/rollout-2026-11-25T00-00-0"
+			return map[string]string{"its rollout": day + "0-" + fixtureSession + ".jsonl",
+				"a sub-agent's rollout": day + "1-" + codexSubAgent + ".jsonl",
+				"its day/":              p.CodexSessions() + "/2026/11/25", "its sessions/": p.CodexSessions()}
 		}},
 		{executor.Copilot{}, 5, 1, func(p executor.Paths) map[string]string {
 			return map[string]string{p.CopilotHome() + "/session-state/" + fixtureSession + "/events.jsonl": copilotUsage(5) + "\n"}
@@ -394,6 +400,10 @@ func TestAScriptThatReadsRecordsSaysWhenItHas(t *testing.T) {
 		})
 	}
 }
+
+// codexSubAgent is the thread of a Codex run's sub-agent, whose rollout
+// names the run's session.
+const codexSubAgent = "0b5e0000-0000-4000-8000-00000000000c"
 
 // failReads puts in bin, for each program a script reads a record with, one
 // that fails where it is handed the file at refused and is the host's own
