@@ -1,0 +1,264 @@
+//go:build unix
+
+package executor
+
+import (
+	"bytes"
+	"compress/gzip"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// museSubagentRun is a measured run of testdata/muse/1.4.25/subagent (its
+// measured.txt): its records and stream, the subagents it started, and what
+// the stand-in model answered and served.
+type museSubagentRun struct {
+	name     string
+	children int
+	answered int
+	in, out  int
+}
+
+var museSubagentRuns = []museSubagentRun{
+	{name: "two", children: 2, answered: 14, in: 311105, out: 377},
+	{name: "two-cap3", children: 2, answered: 12, in: 309078, out: 363},
+	{name: "workflow", children: 1, answered: 9, in: 306045, out: 342},
+}
+
+const museSubagentSession = "0b5e0000-0000-4000-8000-0000000027a2"
+
+// museSubagentFixture is testdata/muse/1.4.25/subagent/<name>, gunzipped where
+// it is gzipped.
+func museSubagentFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "muse", "1.4.25", "subagent", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(name, ".gz") {
+		return raw
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// museSubagentRecords is run's records by path in a box of paths p: the main
+// thread's session.jsonl and each subagent's below it.
+func museSubagentRecords(t *testing.T, p Paths, run museSubagentRun) map[string][]byte {
+	t.Helper()
+	dir := museSubagentDir(p)
+	records := map[string][]byte{dir + "/session.jsonl": museSubagentFixture(t, run.name+".session.jsonl.gz")}
+	for i := 1; i <= run.children; i++ {
+		records[fmt.Sprintf("%s/subagent/01a2702%d-0000-7000-8000-000000000000/session.jsonl", dir, i)] =
+			museSubagentFixture(t, fmt.Sprintf("%s.child%d.jsonl.gz", run.name, i))
+	}
+	return records
+}
+
+func museSubagentDir(p Paths) string { return p.MuseSessions() + "/2026/12/16/" + museSubagentSession }
+
+// writeLines writes the first n lines of each record (all of them for n < 0).
+func writeLines(t *testing.T, records map[string][]byte, n func(path string) int) {
+	t.Helper()
+	for path, body := range records {
+		lines := bytes.SplitAfter(body, []byte("\n"))
+		if k := n(path); k >= 0 {
+			lines = lines[:min(k, len(lines))]
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, bytes.Join(lines, nil), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// museSubagentsCounted is run collected and counted live in a real box, its
+// records holding earlier's lines as its harness started (a continued
+// session's earlier run's), the rest written as it ran: the collection's
+// decoder over the stream and what the script's parts added to it, and the
+// live count off the pointer and the names the script wrote.
+func museSubagentsCounted(t *testing.T, run museSubagentRun, earlierOf func(p Paths, records map[string][]byte) map[string]int) (*museEvents, sandbox.RequestCount) {
+	t.Helper()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewLocal: %v", err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { box.Close(t.Context()) })
+	p := PathsFor(box)
+	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	records := museSubagentRecords(t, p, run)
+	earlier := map[string]int{}
+	if earlierOf != nil {
+		earlier = earlierOf(p, records)
+	}
+	continued := "no"
+	if len(earlier) > 0 {
+		continued = "yes"
+		writeLines(t, records, func(path string) int { return earlier[path] })
+	}
+	head := "s=" + museSubagentSession + "\nk=" + continued + "\n"
+	childrenBefore, children := museChildUsage(p)
+	tracesBefore, traces := museTraces(p)
+	// THE LAUNCH'S COUNTS, carried to the end as the one script carries them.
+	head += string(runSh(t, head+childrenBefore+tracesBefore+`printf 'mb=%s\n' "$mb"`+"\n"))
+	writeLines(t, records, func(string) int { return -1 })
+
+	main := museSubagentDir(p) + "/session.jsonl"
+	if err := os.WriteFile(p.CountRecord(), []byte(main+"\n"+strconv.Itoa(earlier[main])+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runSh(t, unreadRecordShell+museChildrenNamed(p)+"musechildren "+shellword.Quote(museSubagentDir(p))+"\n")
+	live, err := NewMuse().Count(sandbox.RunHandle{}).Read(t.Context(), box, sandbox.RequestCount{})
+	if err != nil {
+		t.Fatalf("the live count: %v", err)
+	}
+
+	added := recordsAdded(t, runSh(t, head+traces+children))
+	return museDecoded(t, append(museSubagentFixture(t, run.name+".stream.jsonl"), added...)), live
+}
+
+// A MUSE RUN COUNTS EVERY SUBAGENT'S REQUESTS, a workflow's agents' too, live
+// and at its collection by one rule, each record's traces: as many as the model
+// answered in each measured run, where the main thread's record alone holds 3.
+// The charge stays what the model served, each request charged once.
+//
+// Mutation: drop the children's traces from the script's grep or the decoder,
+// or sum the main thread's record alone live, and a row counts 3.
+func TestAMuseRunCountsEverySubagentsRequests(t *testing.T) {
+	t.Parallel()
+	for _, run := range museSubagentRuns {
+		t.Run(run.name, func(t *testing.T) {
+			t.Parallel()
+			dec, live := museSubagentsCounted(t, run, nil)
+			if dec.Requests() != run.answered || live.Requests != run.answered {
+				t.Errorf("collection counts %d, live %+v; want the %d the model answered", dec.Requests(), live,
+					run.answered)
+			}
+			res := dec.Result()
+			if res.Turns != run.answered || !res.Success {
+				t.Errorf("result turns %d, success %v (%q); want %d and a success", res.Turns, res.Success, res.Error,
+					run.answered)
+			}
+			if in := res.InputTokens; in != run.in || res.OutputTokens != run.out {
+				t.Errorf("charged %d in, %d out; want what the model served, %d and %d", in, res.OutputTokens,
+					run.in, run.out)
+			}
+		})
+	}
+}
+
+// A SUBAGENT'S EARLIER LINES COUNT NEITHER LIVE NOR AT COLLECTION: a continued
+// session's records hold an earlier run's requests, which both counts leave
+// out by the lines each record held as the run began, so the two agree.
+//
+// Mutation: name each record with no lines before it, or look the lines up
+// apart from the collection's lookup, and the live count is past the
+// collection's.
+func TestAMuseSubagentsEarlierLinesCountNeitherLiveNorCollected(t *testing.T) {
+	t.Parallel()
+	run := museSubagentRuns[0]
+	before := 0
+	dec, live := museSubagentsCounted(t, run, func(_ Paths, records map[string][]byte) map[string]int {
+		held := map[string]int{}
+		for path, body := range records {
+			lines := bytes.SplitAfter(body, []byte("\n"))
+			held[path] = len(lines) / 2
+			before += bytes.Count(bytes.Join(lines[:held[path]], nil), []byte(museTraceNeedle))
+		}
+		return held
+	})
+	if before == 0 {
+		t.Fatal("the premise: the earlier lines hold no request")
+	}
+	if want := run.answered - before; dec.Requests() != want || live.Requests != want {
+		t.Errorf("collection counts %d, live %+v; want the %d this run made", dec.Requests(), live, want)
+	}
+}
+
+// A SUBAGENT'S RECORD IS COUNTED LIVE ONLY UNDER ITS RUN'S SESSION: the names
+// the script writes, which the run can write too, are held to the main
+// thread's session directory's subagent tree, every part of the path clean,
+// and to a session.jsonl.
+//
+// Mutation: read any path the names give, or hold them to the sessions' root
+// alone, and a row counts its file's request.
+func TestAMuseSubagentRecordNamedOutsideItsSessionCountsNothing(t *testing.T) {
+	t.Parallel()
+	trace := museTrace(1) + "\n"
+	b := sandbox.NewFakeSandbox("box-1")
+	dir := museSubagentDir(PathsFor(b))
+	for why, c := range map[string]struct {
+		line string
+		want int
+	}{
+		"its own":                    {"0 " + dir + "/subagent/t1/session.jsonl", 2},
+		"another session's":          {"0 " + filepath.Dir(dir) + "/other/subagent/t1/session.jsonl", 1},
+		"climbing out of the tree":   {"0 " + dir + "/subagent/../session.jsonl", 1},
+		"staying in a part":          {"0 " + dir + "/subagent/./t1/session.jsonl", 1},
+		"of another name":            {"0 " + dir + "/subagent/t1/other.jsonl", 1},
+		"the subagent tree itself":   {"0 " + dir + "/subagent/session.jsonl", 1},
+		"with no lines before it":    {dir + "/subagent/t1/session.jsonl", 1},
+		"with a negative line count": {"-1 " + dir + "/subagent/t1/session.jsonl", 1},
+	} {
+		b := sandbox.NewFakeSandbox("box-1")
+		p := PathsFor(b)
+		b.Put(dir+"/session.jsonl", trace)
+		b.Put(p.CountRecord(), dir+"/session.jsonl\n0\n")
+		named := c.line[strings.LastIndex(c.line, " ")+1:]
+		b.Put(named, trace)
+		b.Put(filepath.Clean(named), trace)
+		b.Put(p.MuseChildRecords(), c.line+"\n")
+		got, err := NewMuse().Count(sandbox.RunHandle{}).Read(t.Context(), b, sandbox.RequestCount{})
+		if err != nil || got.Requests != c.want {
+			t.Errorf("a record named %s (%q) counts %+v (%v), want %d", why, c.line, got, err, c.want)
+		}
+	}
+}
+
+// A SUBAGENT'S TRACE PAST THE READ BOUND STILL COUNTS at its collection, as a
+// main thread's does: its kind is at an end of the line.
+//
+// Mutation: drop the case of a long subagent line that shows the trace.
+func TestAMuseSubagentsLongTraceStillCounts(t *testing.T) {
+	t.Parallel()
+	const bound = 4 << 10
+	long := strings.Replace(museTrace(1), `"base_instructions":"b"`,
+		`"base_instructions":"`+strings.Repeat("x", 3*bound)+`"`, 1)
+	stream := `{"payload_type":"` + museChildMark + `"}` + "\n" + long + "\n"
+	dec := &museEvents{}
+	if err := eachLine(strings.NewReader(stream), dec, bound); err != nil {
+		t.Fatal(err)
+	}
+	if dec.Requests() != 1 || dec.undecided != 0 {
+		t.Fatalf("a long subagent trace counts %d (%d undecided), want 1", dec.Requests(), dec.undecided)
+	}
+}
+
+// museTrace is a session record's trace line, request i's.
+func museTrace(i int) string {
+	return fmt.Sprintf(`{"schema_version":1,"id":"e%d","stream":{"kind":"session","id":"s"},"payload_type":"runtime.session",`+
+		`"payload":{"event":{"base_instructions":"b","kind":"%s"},"kind":"run"}}`, i, museTraceKind)
+}

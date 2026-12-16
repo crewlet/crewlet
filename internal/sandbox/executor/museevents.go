@@ -68,7 +68,9 @@ const museTraceEvent = "crewlet.muse_trace"
 // 6 and 3 in three runs, as many as run.usage's calls answered or cut off),
 // one for a request the run's end cut off (4, where run.usage, which an ended
 // run never prints, said nothing), and none for an attempt a 429 or a 500
-// failed. museTraceNeedle is how the script picks such lines out.
+// failed. A subagent's record, a workflow agent's too, writes one as each of
+// its requests is made (4, 7, 5 and 6 for as many answered). museTraceNeedle
+// is how the script picks such lines out.
 const (
 	museTraceKind   = "model_input_trace_recorded"
 	museTraceNeedle = `"kind":"` + museTraceKind + `"`
@@ -231,9 +233,9 @@ type museEvents struct {
 	seq   int
 
 	// spent is what the run's usage and its children's records state,
-	// stated whether `run.usage` was read, requests how many requests the
-	// main thread made, off its session ([museTraceEvent]), and compactions
-	// its sessions' summaries.
+	// stated whether `run.usage` was read, requests how many requests every
+	// thread made, off its record's traces ([museTraceEvent], and a child's
+	// after the mark), and compactions its sessions' summaries.
 	spent       museUsage
 	stated      bool
 	requests    int
@@ -266,11 +268,12 @@ func (d *museEvents) Entries(end bool) []string {
 func (d *museEvents) Skipped(line LongLine) {
 	d.transcript.skip(line.Size, line.Bound)
 	switch t := windowField(line.Head, "payload_type", false); {
-	case t == museTraceEvent && inEither(line, museTraceNeedle):
+	case t == museTraceEvent && inEither(line, museTraceNeedle),
+		t == "runtime.session" && d.marked && inEither(line, museTraceNeedle):
 		d.requests++
 	case t == "run.usage", t == "runtime.session" && d.marked && inEither(line, "model_completed"):
 		d.skips.skip()
-	case t == museTraceEvent, t == "":
+	case t == museTraceEvent, t == "", t == "runtime.session" && d.marked:
 		// THE SCRIPT ADDS ONLY A TRACE: one whose kind neither end shows may
 		// be a request this count cannot read.
 		d.undecided++
@@ -330,9 +333,12 @@ func (d *museEvents) Line(line []byte) {
 		d.marked = true
 	case "runtime.session":
 		// ONLY AFTER THE MARK: the script adds the run's subagents' requests
-		// there, and the stream itself prints no record of a session.
+		// there, and the stream itself prints no record of a session. A trace
+		// counts a request as the main thread's does, a completion charges it.
 		switch {
 		case !d.marked:
+		case p.Event.Kind == museTraceKind:
+			d.requests++
 		case p.Event.Kind == "model_completed" && p.Event.Usage != nil:
 			d.spend(*p.Event.Usage)
 		case p.Event.Kind == museCandidateKind:
@@ -420,9 +426,10 @@ func (d *museEvents) limitReport() string { return d.limit }
 // `run.terminal.failed`.
 func (d *museEvents) Ended() bool { return d.completed || d.failure != "" }
 
-// Requests implements [Decoder]: the model requests the main thread's session
-// records ([museTraceKind]), its every exec run's, and its sessions'
-// summaries ([museCompactions]).
+// Requests implements [Decoder]: the model requests the session's records
+// trace ([museTraceKind]), the main thread's every exec run's and each
+// subagent's, a workflow's agents among them, as the live count counts them
+// ([Muse.threadsCount]), and its sessions' summaries ([museCompactions]).
 func (d *museEvents) Requests() int { return d.requests + d.compactions.calls }
 
 // InFlight implements [Decoder]: none, as Muse's own --max-model-steps stops

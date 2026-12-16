@@ -239,7 +239,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexPointer(paths))
 	b.WriteString(codexSpawnedPointer(paths))
 	line(`( while kill -0 $$ 2> /dev/null; do thread && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do rollout && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do spawned; sleep %s; done ) &`,
-		codexSpawnedPoll)
+		spawnedRecordsPoll)
 	line(`tpid=$!`)
 
 	if helped {
@@ -515,10 +515,11 @@ func codexPointer(paths Paths) string {
 // each rollout's path, each on a line of its own, written whole.
 func (p Paths) CodexSpawnedRecords() string { return p.WorkDir() + "/codex-spawned-records" }
 
-// codexSpawnedPoll is how often the watcher looks for a new sub-agent's
-// rollout: once a second, so the engine's next count, 2 seconds after its
-// last, reads one that started between the two.
-const codexSpawnedPoll = "1"
+// spawnedRecordsPoll is how often a script's watcher looks for a new
+// sub-agent's record (Codex's rollout, Muse Code's session.jsonl): once a
+// second, so the engine's next count, 2 seconds after its last, reads one that
+// started between the two.
+const spawnedRecordsPoll = "1"
 
 // codexSpawnedPointer defines the script's `spawned`: every rollout but the
 // run's own written since its record was, found as `finish` finds them
