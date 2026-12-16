@@ -18,7 +18,9 @@ import (
 type keptStore struct {
 	mu    sync.Mutex
 	boxes map[string]KeptBox
-	// began is when the first box was recorded, zero again once wiped.
+	// ever is whether a box was recorded, and began when the first was, both
+	// cleared once wiped.
+	ever  bool
 	began time.Time
 	// failKeep, where set, answers the next keep it is asked of: whether the
 	// record landed, and the keep's error.
@@ -30,13 +32,13 @@ type keptStore struct {
 func (s *keptStore) wipe() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.boxes, s.began = map[string]KeptBox{}, time.Time{}
+	s.boxes, s.ever, s.began = map[string]KeptBox{}, false, time.Time{}
 }
 
-func (s *keptStore) Began(context.Context) (time.Time, error) {
+func (s *keptStore) Began(context.Context) (time.Time, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.began, nil
+	return s.began, s.ever, nil
 }
 
 func newKeptStore() *keptStore { return &keptStore{boxes: map[string]KeptBox{}} }
@@ -53,8 +55,8 @@ func (s *keptStore) Keep(_ context.Context, box KeptBox) error {
 		}
 	}
 	s.boxes[box.Box] = box
-	if s.began.IsZero() {
-		s.began = time.Now().UTC()
+	if !s.ever {
+		s.ever, s.began = true, time.Now().UTC()
 	}
 	return nil
 }

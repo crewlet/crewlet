@@ -278,3 +278,51 @@ func TestASettledBoxItsEndingHasYetToKeepSharesTheBudget(t *testing.T) {
 		})
 	}
 }
+
+// AN UNREAD RUNS CLOCK FAILS NO COUNT: it is read once however many settled boxes
+// need their age judged, and unread they count nothing that time, so a keep that
+// fits is not refused, which would delete its turn's work; parked boxes still
+// count.
+//
+// Mutations: read it for each settled box, and one error among many fails the
+// count; fail the count on it, and the keep is refused.
+func TestAnUnreadClockFailsNoCountOfTheHeldBoxes(t *testing.T) {
+	t.Parallel()
+	for name, unread := range map[string]bool{"read": false, "unread": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, provider, _, _, m := keepingNode(t, 32<<30)
+				rig.withCap(2)
+				provider.live = boxUnit
+				want := int64(1)
+				for _, turn := range []string{"t2", "t3"} {
+					req := launchReq(turn)
+					req.Turn.ConversationKey = "chat:" + turn
+					if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
+						t.Fatalf("launching %s: %v", turn, err)
+					}
+					decideSettled(t, rig, turn, CaptureLanded)
+					rig.coordinator.syncSeat(t.Context(), "swe")
+					if !unread {
+						want++
+					}
+				}
+				parkHere(t, rig, "t-parked")
+				reads := 0
+				watched := &watchedStore{PendingStore: rig.pending, onNow: func() { reads++ }}
+				rig.coordinator.pending = watched
+				if unread {
+					watched.PendingStore = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
+				}
+				got, err := rig.coordinator.parkedBytes(t.Context(), nil)
+				if err != nil || got != want*boxUnit {
+					t.Errorf("the held boxes = %d, %v; want %d", got, err, want*boxUnit)
+				}
+				if reads != 1 {
+					t.Errorf("one count read the runs bucket's clock %d times, want once", reads)
+				}
+			})
+		})
+	}
+}

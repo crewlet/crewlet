@@ -827,25 +827,27 @@ func TestAWriteThatFinishedIsNotTidiedAsCut(t *testing.T) {
 	}
 }
 
-// THE RECORDS SAY WHEN THEY BEGAN, once and for good: no instant before the
-// first keep, then that keep's, whatever is kept or forgotten after and whoever
-// opens them. A stamp that cannot be read says none and fails no keep, and the
-// next keep writes it again.
+// THE RECORDS SAY WHETHER AND WHEN THEY BEGAN, once and for good: never before the
+// first keep, then at that keep, whatever is kept or forgotten after and whoever
+// opens them. An instant missing or that cannot be read is not known, never none,
+// fails no keep, and is not written again, which would date older boxes' records
+// to now.
 //
-// Mutation: stamp each keep, or fail one over its stamp, and it goes red.
+// Mutations: stamp each keep, or one that finds no stamp; fail one over its stamp;
+// or answer a missing or cut one as never.
 func TestTheRecordsSayWhenTheyBegan(t *testing.T) {
 	t.Parallel()
-	began := func(t *testing.T, k NodeKeptBoxes) time.Time {
+	began := func(t *testing.T, k NodeKeptBoxes) (time.Time, bool) {
 		t.Helper()
-		at, err := k.Began(t.Context())
+		at, ever, err := k.Began(t.Context())
 		if err != nil {
 			t.Fatalf("Began: %v", err)
 		}
-		return at
+		return at, ever
 	}
 	everyHostRecord(t, func(t *testing.T, reopen func() NodeKeptBoxes) {
-		if at := began(t, reopen()); !at.IsZero() {
-			t.Errorf("records nothing was kept in began at %v, want never", at)
+		if at, ever := began(t, reopen()); ever || !at.IsZero() {
+			t.Errorf("records nothing was kept in began at %v (%v), want never", at, ever)
 		}
 		keep := func(box string) {
 			if err := reopen().Keep(t.Context(), keptRecord(box, "t2", time.Unix(0, 0))); err != nil {
@@ -853,15 +855,15 @@ func TestTheRecordsSayWhenTheyBegan(t *testing.T) {
 			}
 		}
 		keep("box-1")
-		first := began(t, reopen())
+		first, _ := began(t, reopen())
 		keep("box-2")
 		for _, box := range []string{"box-1", "box-2"} {
 			if err := reopen().Forget(t.Context(), KeptBox{Box: box}); err != nil {
 				t.Fatalf("Forget: %v", err)
 			}
 		}
-		if at := began(t, reopen()); first.IsZero() || !at.Equal(first) {
-			t.Errorf("the records began at %v after later writes, want the first keep's %v", at, first)
+		if at, ever := began(t, reopen()); !ever || first.IsZero() || !at.Equal(first) {
+			t.Errorf("the records began at %v (%v) after later writes, want the first keep's %v", at, ever, first)
 		}
 	})
 	t.Run("a stamp that says nothing", func(t *testing.T) {
@@ -869,23 +871,31 @@ func TestTheRecordsSayWhenTheyBegan(t *testing.T) {
 		root := t.TempDir()
 		files := filesAt(t, root)
 		stamp := filepath.Join(root, keptDir, keptBegan)
-		if err := os.MkdirAll(stamp, 0o700); err != nil {
-			t.Fatal(err)
+		keep := func(box string) {
+			t.Helper()
+			if err := files.Keep(t.Context(), keptRecord(box, "t2", time.Unix(0, 0))); err != nil {
+				t.Errorf("a keep beside such a stamp = %v, want it kept", err)
+			}
 		}
-		if err := files.Keep(t.Context(), keptRecord("box-1", "t2", time.Unix(0, 0))); err != nil {
-			t.Errorf("a keep beside a stamp that cannot be written = %v, want it kept", err)
-		}
-		if err := errors.Join(os.Remove(stamp), os.WriteFile(stamp, []byte("20"), 0o600)); err != nil {
-			t.Fatal(err)
-		}
-		if at := began(t, files); !at.IsZero() {
-			t.Errorf("a cut stamp reads %v, want none", at)
-		}
-		if err := files.Keep(t.Context(), keptRecord("box-2", "t3", time.Unix(0, 0))); err != nil {
-			t.Fatalf("Keep: %v", err)
-		}
-		if began(t, files).IsZero() {
-			t.Error("the next keep left the cut stamp")
+		keep("box-1")
+		for name, change := range map[string]func() error{
+			"missing":     func() error { return nil },
+			"cut":         func() error { return os.WriteFile(stamp, []byte("20"), 0o600) },
+			"a directory": func() error { return os.Mkdir(stamp, 0o700) },
+		} {
+			if err := errors.Join(os.Remove(stamp), change()); err != nil {
+				t.Fatal(err)
+			}
+			keep("box-2")
+			if at, ever := began(t, files); !ever || !at.IsZero() {
+				t.Errorf("a stamp %s reads %v (%v), want records that began at no known instant", name, at, ever)
+			}
+			if err := os.RemoveAll(stamp); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(stamp, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 }

@@ -19,7 +19,7 @@ import (
 
 // keptDir is the directory beneath the box root holding this host's record of
 // its kept boxes, a file each, named for its box; keptLock the lock every write
-// of one is made under, keptBegan when the first was written, and keptExt what a
+// of one is made under, keptBegan when the directory was made, and keptExt what a
 // record's name ends in.
 const (
 	keptDir   = "kept"
@@ -76,52 +76,41 @@ func NewKeptFiles(stateDir string) (*KeptFiles, error) {
 	return &KeptFiles{dir: filepath.Join(root, keptDir), sync: hostbox.SyncRoot}, nil
 }
 
-// Began implements [NodeKeptBoxes]: the instant the first keep wrote beside the
-// records, never rewritten, which goes only with the box root.
-func (k *KeptFiles) Began(context.Context) (time.Time, error) {
+// Began implements [NodeKeptBoxes]: the instant written beside the records as
+// their directory was made, which goes only with the box root. One missing or not
+// readable as an instant is not known, never none: the directory says a box was
+// kept here.
+func (k *KeptFiles) Began(context.Context) (at time.Time, ever bool, err error) {
 	dir, err := os.OpenRoot(k.dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return time.Time{}, nil
+		return time.Time{}, false, nil
 	}
-	var began time.Time
+	var raw []byte
 	if err == nil {
 		defer func() { _ = dir.Close() }()
-		began, err = readBegan(dir)
+		raw, err = readRegular(dir, keptBegan)
 	}
-	if err != nil {
-		return time.Time{}, fmt.Errorf("sandbox: reading when the kept boxes' records %s began: %w", k.dir, err)
-	}
-	return began, nil
-}
-
-// readBegan is the instant among the records saying when they began, zero for
-// none, or for a file that holds none, which the next keep writes again.
-func readBegan(dir *os.Root) (time.Time, error) {
-	raw, err := readRegular(dir, keptBegan)
 	switch {
 	case absent(err), errors.Is(err, ErrNotRegularFile), errors.Is(err, errRecordOversized):
-		return time.Time{}, nil
+		return time.Time{}, true, nil
 	case err != nil:
-		return time.Time{}, err
+		return time.Time{}, false, fmt.Errorf("sandbox: reading when the kept boxes' records %s began: %w", k.dir, err)
 	}
-	began, err := time.Parse(time.RFC3339Nano, string(raw))
+	at, err = time.Parse(time.RFC3339Nano, string(raw))
 	if err != nil {
-		return time.Time{}, nil //nolint:nilerr // NO INSTANT, as a file cut or not this engine's.
+		return time.Time{}, true, nil //nolint:nilerr // NO INSTANT, as a file cut or not this engine's.
 	}
-	return began, nil
+	return at, true, nil
 }
 
-// begin writes when the records began, where nothing says it yet. One not written
-// fails no keep: it decides only which words a turn whose record is gone is told.
+// begin writes when the records began, as their directory is made and never
+// again: written later, it would call every box kept before it gone. One not
+// written fails no keep, as it decides only which words a turn is told.
 func (k *KeptFiles) begin(ctx context.Context, dir *os.Root) {
-	began, err := readBegan(dir)
-	if err == nil && began.IsZero() {
-		err = replaceIn(dir, keptBegan, []byte(time.Now().UTC().Format(time.RFC3339Nano)))
-	}
-	if err != nil {
+	if err := replaceIn(dir, keptBegan, []byte(time.Now().UTC().Format(time.RFC3339Nano))); err != nil {
 		log.WarnContext(ctx, "sandbox_kept_began_unwritten", "path", filepath.Join(k.dir, keptBegan),
-			"error", err.Error(), "detail", "a next turn whose last box has no record here may be told its home "+
-				"is gone where it was only let go")
+			"error", err.Error(), "detail", "a next turn whose last box was on a volume since replaced is told "+
+				"it was not kept rather than gone")
 	}
 }
 
@@ -130,11 +119,14 @@ func (k *KeptFiles) Keep(ctx context.Context, box KeptBox) error {
 	if err := checkBoxID(box.Box); err != nil {
 		return err
 	}
-	if err := k.make(ctx); err != nil {
+	made, err := k.make(ctx)
+	if err != nil {
 		return fmt.Errorf("sandbox: making the kept boxes' records %s: %w", k.dir, err)
 	}
-	err := k.locked(ctx, func(dir *os.Root) error {
-		k.begin(ctx, dir)
+	err = k.locked(ctx, func(dir *os.Root) error {
+		if made {
+			k.begin(ctx, dir)
+		}
 		return k.write(ctx, dir, box)
 	})
 	if err != nil {
@@ -299,26 +291,27 @@ func (k *KeptFiles) each(do func(dir *os.Root, name string) error) error {
 	return nil
 }
 
-// make makes the records' directory, its name synced into the box root: a
-// record synced in a directory a power cut forgets is forgotten with it.
-func (k *KeptFiles) make(ctx context.Context) error {
+// make makes the records' directory and reports whether this call did, its name
+// synced into the box root: a record synced in a directory a power cut forgets is
+// forgotten with it.
+func (k *KeptFiles) make(ctx context.Context) (bool, error) {
 	root := filepath.Dir(k.dir)
 	if err := os.MkdirAll(root, hostbox.DirMode); err != nil {
-		return err
+		return false, err
 	}
 	if err := os.Mkdir(k.dir, hostbox.DirMode); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	dir, err := os.OpenRoot(root)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = dir.Close() }()
 	k.settle(ctx, dir)
-	return nil
+	return true, nil
 }
 
 // locked runs do over the records under their lock, waited for as long as

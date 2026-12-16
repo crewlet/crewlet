@@ -1657,6 +1657,13 @@ func (s *refusingStore) OweEnd(ctx context.Context, turnID string, ending json.R
 	return s.inner.OweEnd(ctx, turnID, ending)
 }
 
+func (s *refusingStore) MarkBoxKept(ctx context.Context, turnID, ending string) (bool, error) {
+	if s.called("MarkBoxKept") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkBoxKept(ctx, turnID, ending)
+}
+
 func (s *refusingStore) ClearEnd(ctx context.Context, turnID string, owed json.RawMessage) (bool, error) {
 	if s.called("ClearEnd") {
 		return false, errRefusedCall

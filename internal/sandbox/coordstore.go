@@ -1757,6 +1757,19 @@ func (s *CoordStore) CollectStop(ctx context.Context, turnID string, c StopColle
 	})
 }
 
+// MarkBoxKept records that the ending named kept its run's box. See the contract
+// on [PendingStore].
+func (s *CoordStore) MarkBoxKept(ctx context.Context, turnID, ending string) (bool, error) {
+	_, marked, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		if run.Ending == nil || run.Ending.ID != ending || run.BoxKept {
+			return false
+		}
+		run.BoxKept = true
+		return true
+	})
+	return marked, err
+}
+
 // ClearHandBack removes published copies from a run's hand-back. See the
 // contract on [PendingStore].
 func (s *CoordStore) ClearHandBack(ctx context.Context, turnID string, ids []string) (bool, error) {

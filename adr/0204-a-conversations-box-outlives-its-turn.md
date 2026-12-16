@@ -21,8 +21,11 @@
   - `internal/sandbox.TestATurnWhoseBoxALaterOneKeptIsToldItWasTaken`
   - `internal/sandbox.TestNoSweepReclaimsABoxItsEndingMayStillKeep`
   - `internal/sandbox.TestASealedBoxIsNeverBothTakenAndRestored`
-  - `internal/sandbox.TestAnEndingRunAgainNeverReclaimsItsNextTurnsBox`
+  - `internal/sandbox.TestAnEndingRunAgainNeverTouchesTheBoxItKept`
+  - `internal/sandbox.TestATurnsEndWaitsForItsRowToSayItsBoxIsKept`
+  - `internal/sandbox.TestABoxWhoseRecordsCannotBeReadIsReclaimedAtItsEnding`
   - `internal/sandbox.TestASettledBoxItsEndingHasYetToKeepSharesTheBudget`
+  - `internal/sandbox.TestAnUnreadClockFailsNoCountOfTheHeldBoxes`
   - `internal/sandbox.TestABoxTheAskingTurnTookAndNeverRanInIsSealedForIt`
   - `internal/sandbox.TestABoxOfAWipedVolumeStaysGoneOnceTheNodeKeepsAnother`
   - `internal/sandbox.TestAHomeWhoseKeepLandedUnansweredStaysForItsNextTurn`
@@ -221,8 +224,8 @@ a container made again loses, and the lead says so. A box whose home is gone
 from the disk is gone (`gone`), its record kept as that tombstone, and the
 launch starts in a new box, told so. Where the turn's end names this node as
 its keeper and no record is here, the answer is only what the disk shows:
-`gone` where the records began only after that turn ended (the first keep
-writes when beside them), the whole volume replaced;
+`gone` where none was ever kept here, or the records began only after that
+turn ended (the first keep writes when beside them), the whole volume replaced;
 `taken` where the box's record names a later turn that kept it since, each
 record naming the turns before its own; `not_kept` otherwise. Nothing a turn left running survives a
 keep, which always stops the box, and every lead says so.
@@ -242,11 +245,12 @@ never answered as failed, and an ending that cannot write one removes what it
 may have left before it reclaims the box. A launch cut after its take takes
 the box back when the turn is launched again, on this node or, sealed and
 asked for, on another, and the watch deletes a taken box whose taker's row is
-gone or names another. An ending run again asks the record first, whatever the
-node keeps by then, and never reclaims a box a later turn took or kept. From the settled decision to
-the record, the turn's row holds the box from the sweep. A box's record is
-closed before the log names its archive, so no box is both taken in place and
-restored.
+gone or names another. The ending that kept a box marks the turn's row before
+the turn's end is recorded, without which no next turn takes the box, so an
+ending run again never touches a box a later turn took or kept, and one whose
+records cannot be read reclaims a box nobody else has. From the settled decision
+to that mark, the row holds the box from the sweep. A box's record is closed
+before the log names its archive, so no box is both taken in place and restored.
 
 **Bounded:** a node's kept boxes, with the boxes of its runs parked on a
 person's question or settled and not kept yet, hold at most `providers.sandbox.local.kept_boxes_max_bytes`
