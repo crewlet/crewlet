@@ -113,7 +113,8 @@ type Event struct {
 	Select string     `json:"select,omitzero"`
 	Value  string     `json:"value,omitzero" untrusted:"name"`
 	// Field is the id a confirm_field names: an unknown field's, or a prompt's
-	// dialog's, which the person lets their words into for the hold.
+	// dialog's, which the person lets their words into for the hold, while the
+	// box names it so.
 	Field string `json:"field,omitzero"`
 }
 

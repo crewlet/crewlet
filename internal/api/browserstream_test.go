@@ -96,7 +96,7 @@ func TestAControlIsMountedOnlyWhereTheStoreOffersOne(t *testing.T) {
 	}
 	if _, err := api.New(withRequired(api.Options{Runtime: &fakeRuntime{
 		state: api.RuntimeState{Posture: "serve"}, controls: anyControls()}})); err == nil ||
-		!strings.Contains(err.Error(), "Runs, Views, Inputs and Company with Controls") {
+		!strings.Contains(err.Error(), "Runs, Views, Inputs, Company and Drain with Controls") {
 		t.Errorf("an app offering a control beside no run records was built: %v", err)
 	}
 }

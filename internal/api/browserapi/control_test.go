@@ -34,14 +34,15 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// controls is a memory store's control class, counting renewals, ends and the
-// reports made of an anchor that names no seat, failing each call as a case
-// has it fail, running what a case has happen at a call, and each run's sealed
-// anchor by turn: a run no case anchored opens unverified, as a record whose
-// seal does not verify. Its clock stands still, so no tenure lapses during a
-// case however slowly a loaded machine runs it.
+// controls is a memory store's control class, counting reads, renewals, ends
+// and the reports made of an anchor that names no seat, failing each call as a
+// case has it fail, running what a case has happen at a call, and each run's
+// sealed anchor by turn: a run no case anchored opens unverified, as a record
+// whose seal does not verify. Its clock stands still, so no tenure lapses
+// during a case however slowly a loaded machine runs it.
 type controls struct {
 	*coordmemory.Backend
+	reads    atomic.Int64
 	renewals atomic.Int64
 	ends     atomic.Int64
 	reports  atomic.Int64
@@ -179,6 +180,7 @@ func (c *controls) EndBrowserControl(ctx context.Context, launch uuid.UUID, owne
 }
 
 func (c *controls) BrowserControl(ctx context.Context, launch uuid.UUID) (coord.BrowserControl, bool, error) {
+	c.reads.Add(1)
 	return call(c, "read", func() (coord.BrowserControl, bool, error) { return c.Backend.BrowserControl(ctx, launch) })
 }
 
