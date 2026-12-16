@@ -132,13 +132,14 @@ func askEnd(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, handle s
 func TestAJobIsClosingFromItsHarnesssEndToItsScripts(t *testing.T) {
 	t.Parallel()
 	forEachShell(t, func(t *testing.T, sh boxShell) {
-		runner, box := realBoxUnder(t, sh)
+		runner, box := realBox(t)
 		p := executor.PathsFor(box)
-		writeBoxStandIn(t, box, p.BinDir()+"/claude", endingHarness("2.1.310", false))
-		// THE PACK IS HELD in its tar until the case has polled.
+		// THE PACK IS HELD in its tar until the case has polled, by a function
+		// ([slowTar] says why no stand-in on PATH would do).
 		packing, packOn := box.Home()+"/packing", box.Home()+"/pack-on"
-		writeBoxStandIn(t, box, p.BinDir()+"/tar", "#!/bin/sh\necho packing > "+packing+
-			"\nwhile [ ! -s "+packOn+" ]; do sleep 0.05; done\nexec env PATH=/usr/bin:/bin tar \"$@\"\n")
+		runsUnder(t, box, sh, "tar() { echo packing > "+shellword.Quote(packing)+
+			"; while [ ! -s "+shellword.Quote(packOn)+" ]; do sleep 0.05; done; command tar \"$@\"; }\n")
+		writeBoxStandIn(t, box, p.BinDir()+"/claude", endingHarness("2.1.310", false))
 		handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "begin"})
 		if err != nil {
 			t.Fatalf("Start: %v", err)
