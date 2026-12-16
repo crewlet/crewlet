@@ -4,9 +4,11 @@
 // file ([Try]): the node database's ([github.com/crewlet/crewlet/internal/store]),
 // the embedded broker's stream directory
 // ([github.com/crewlet/crewlet/internal/queue/jetstream]), a harness's
-// shared login ([github.com/crewlet/crewlet/internal/hostbox]) and a Gitlet node's
-// cache directory ([github.com/crewlet/crewlet/internal/gitlet/cache]), whose
-// boot empties directories only the process that filled them may be using.
+// shared login ([github.com/crewlet/crewlet/internal/hostbox]), the records of
+// the boxes a host keeps ([github.com/crewlet/crewlet/internal/sandbox]) and a
+// Gitlet node's cache directory
+// ([github.com/crewlet/crewlet/internal/gitlet/cache]), whose boot empties
+// directories only the process that filled them may be using.
 //
 // The second is a PIN ([Pin], [Pinned]): a lock on an open file description
 // the engine hands to a child, so that the kernel counts the description's

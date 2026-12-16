@@ -1147,9 +1147,11 @@ naming your key.
 `state_dir` its own volume the engine's user can write, not the
 one holding `store.path` and `stream.store_dir`: a run that fills its volume
 stops everything else writing there, and a store and broker with
-no room stop the node. Whether that volume should outlive the engine's
-container depends on what a run's working tree is worth across a deploy
-([below](#a-restart-and-the-executors-on-its-host)).
+no room stop the node. Let it outlive the engine's
+container to continue in a kept box after a deploy: the records of the kept
+boxes are files beside them (`<box root>/kept/`), so the next engine on that
+volume keeps them, on a node without `data` too. It also decides what becomes
+of a working tree mid-run ([below](#a-restart-and-the-executors-on-its-host)).
 
 **Give each engine process 481.17 MiB free in its temporary directory.** A
 node that runs seats spools each executor session it keeps or saves, sealed,

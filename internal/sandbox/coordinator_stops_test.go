@@ -467,7 +467,7 @@ var coordinatorEntries = map[string][]entryDrive{
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.Stop() },
 	}},
 	// THE KEPT-BOX WATCH ENDS NOTHING: a kept box is a settled run's, whose
-	// record is gone, and the watch reads only kept_boxes and the executor log.
+	// record is gone, and the watch reads only the kept boxes' records and the log.
 	"KeepsBox": {{
 		name: "a host's sweep asking whether a box it found is kept",
 		call: func(t *testing.T, rig *coordRig) {
@@ -493,7 +493,7 @@ var coordinatorEntries = map[string][]entryDrive{
 		},
 		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.SealedBoxOf(t.Context(), "swe", "t1") },
 	}},
-	// AN ASK TO SEAL A KEPT BOX MOVES NO RUN: it reads kept_boxes and the
+	// AN ASK TO SEAL A KEPT BOX MOVES NO RUN: it reads the kept boxes' records and the
 	// executor log, and seals only a waiting box, a settled run's, so the run
 	// in front of it, in whatever status, is answered from the log as no box
 	// kept here and left as it was.

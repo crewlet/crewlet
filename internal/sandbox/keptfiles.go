@@ -1,0 +1,340 @@
+package sandbox
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/flock"
+	"github.com/crewlet/crewlet/internal/hostbox"
+)
+
+// keptDir is the directory beneath the box root holding this host's record of
+// its kept boxes, a file each, named for its box; keptLock the lock every write
+// of one is made under, and keptExt what a record's name ends in.
+const (
+	keptDir  = "kept"
+	keptLock = "lock"
+	keptExt  = ".json"
+)
+
+// keptLockPoll is how often a held lock is tried again: under the few
+// milliseconds an fsync takes on an SSD, so a waiter is let in about as soon as
+// the holder is done, and each try is one open and one flock.
+const keptLockPoll = 5 * time.Millisecond
+
+// keptLockWait is how long a write waits for the lock. The longest hold is one
+// record read, compared, renamed into place and synced, milliseconds on a
+// working disk, so five seconds outlasts a queue of them behind a disk stalled
+// for a second; past it the disk or the holder is stuck, and a launch is better
+// in a new box than held.
+const keptLockWait = 5 * time.Second
+
+// errNotKeptRecord is a file among the records whose content is none: cut, not
+// this engine's, or another box's. Told from a file that could not be read,
+// which says nothing of its box.
+var errNotKeptRecord = errors.New("not a kept box's record")
+
+// KeptFiles is this host's record of the boxes it keeps after their turn
+// ([NodeKeptBoxes]), in files under the box root, beside the boxes: whoever has
+// the boxes has their records, whatever became of the node's database, which a
+// node holding no data deletes at every start (ADR-0204).
+//
+// WHO HAS TO AGREE ON IT: this host alone, whichever engine process runs on it,
+// as only this host reaches the boxes. Not inside a box's own directory: why a
+// box went outlives it ([KeptBox.Gone]), and a container box's home is all its
+// run can write, so none writes its own record.
+//
+// Every write is whole, synced and under one lock, so a take stays one
+// compare-and-swap across engine processes; a read takes no lock.
+type KeptFiles struct{ dir string }
+
+var _ NodeKeptBoxes = (*KeptFiles)(nil)
+
+// NewKeptFiles is the record of the boxes kept under [BoxRoot] of stateDir.
+// Nothing is made on disk before the first keep.
+func NewKeptFiles(stateDir string) (*KeptFiles, error) {
+	root, err := absBoxRoot(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	return &KeptFiles{dir: filepath.Join(root, keptDir)}, nil
+}
+
+// Keep implements [KeptBoxes].
+func (k *KeptFiles) Keep(ctx context.Context, box KeptBox) error {
+	if err := checkBoxID(box.Box); err != nil {
+		return err
+	}
+	if err := k.make(); err != nil {
+		return fmt.Errorf("sandbox: making the kept boxes' records %s: %w", k.dir, err)
+	}
+	err := k.locked(ctx, func(dir *os.Root) error { return writeKept(dir, box) })
+	if err != nil {
+		return fmt.Errorf("sandbox: recording kept box %s under %s: %w", box.Box, k.dir, err)
+	}
+	return nil
+}
+
+// Take implements [KeptBoxes]: the record read, judged and replaced under the
+// lock, so of any number of takers one wins. Where it takes nothing the record
+// says why: its own reason, else another turn's take, or not kept where a
+// release removed it.
+func (k *KeptFiles) Take(ctx context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
+	if err := checkBoxID(box); err != nil {
+		return "", err
+	}
+	var lost executorkeep.BoxLoss
+	err := k.locked(ctx, func(dir *os.Root) error {
+		r, err := readKept(dir, box)
+		switch {
+		case absent(err), errors.Is(err, errNotKeptRecord):
+			lost = executorkeep.BoxUnkept
+			return nil
+		case err != nil:
+			return err
+		case r.Turn != turn || !r.waiting():
+			lost = cmp.Or(r.Gone, executorkeep.BoxTaken)
+			return nil
+		}
+		r.TakenBy = by
+		return writeKept(dir, r)
+	})
+	switch {
+	case absent(err):
+		return executorkeep.BoxUnkept, nil // NO BOX WAS EVER KEPT HERE
+	case err != nil:
+		return "", fmt.Errorf("sandbox: taking kept box %s under %s: %w", box, k.dir, err)
+	}
+	return lost, nil
+}
+
+// List implements [KeptBoxes]. A record that cannot be read fails it, since its
+// box may be kept: no sweep reclaims on an answer short of one. A file that
+// holds no record names no kept box, and is left out for [KeptFiles.Tidy]:
+// failing on it would stop every eviction of this host for as long as it lay
+// there.
+func (k *KeptFiles) List(context.Context) ([]KeptBox, error) {
+	var out []KeptBox
+	err := k.each(func(dir *os.Root, name string) error {
+		id, ok := strings.CutSuffix(name, keptExt)
+		if !ok {
+			return nil
+		}
+		r, err := readKept(dir, id)
+		switch {
+		case absent(err), errors.Is(err, errNotKeptRecord): // forgotten since the listing, or none
+		case err != nil:
+			return err
+		default:
+			out = append(out, r)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: reading this host's kept boxes under %s: %w", k.dir, err)
+	}
+	return out, nil
+}
+
+// Forget implements [KeptBoxes].
+func (k *KeptFiles) Forget(ctx context.Context, box KeptBox) error {
+	if err := checkBoxID(box.Box); err != nil {
+		return err
+	}
+	err := k.locked(ctx, func(dir *os.Root) error {
+		if err := dir.Remove(box.Box + keptExt); err != nil {
+			return err
+		}
+		return syncRoot(dir)
+	})
+	if err != nil && !absent(err) {
+		return fmt.Errorf("sandbox: forgetting kept box %s under %s: %w", box.Box, k.dir, err)
+	}
+	return nil
+}
+
+// Tidy implements [NodeKeptBoxes]: it removes each file that holds no record,
+// whose box no reader takes for kept, and each write a crash cut before its
+// rename. Judged again under the lock, where no write is under way, so a file
+// replaced since it was listed stays.
+func (k *KeptFiles) Tidy(ctx context.Context) error {
+	var stray []string
+	err := k.each(func(dir *os.Root, name string) error {
+		if strayKept(dir, name) != nil {
+			stray = append(stray, name)
+		}
+		return nil
+	})
+	if err == nil && len(stray) > 0 {
+		err = k.locked(ctx, func(dir *os.Root) error {
+			var failed error
+			for _, name := range stray {
+				why := strayKept(dir, name)
+				if why == nil {
+					continue
+				}
+				if err := dir.RemoveAll(name); err != nil {
+					failed = errors.Join(failed, err)
+					continue
+				}
+				log.WarnContext(ctx, "sandbox_kept_record_removed", "path", filepath.Join(k.dir, name),
+					"error", why.Error(), "detail", "it named no kept box, so a box it was written for is "+
+						"reclaimed and its conversation's next turn starts in a new one")
+			}
+			return errors.Join(failed, syncRoot(dir))
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("sandbox: tidying the kept boxes' records under %s: %w", k.dir, err)
+	}
+	return nil
+}
+
+// strayKept is why name, among the records, is neither a record nor a file this
+// engine keeps there, nil for one that is, or that cannot be read now.
+func strayKept(dir *os.Root, name string) error {
+	if hostbox.Staged(name) {
+		return errors.New("a write of a record that never finished")
+	}
+	if id, ok := strings.CutSuffix(name, keptExt); ok {
+		if _, err := readKept(dir, id); errors.Is(err, errNotKeptRecord) {
+			return err
+		}
+	}
+	return nil
+}
+
+// each hands do every name among the records; none where no box was ever kept.
+func (k *KeptFiles) each(do func(dir *os.Root, name string) error) error {
+	dir, err := os.OpenRoot(k.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := do(dir, entry.Name()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// make makes the records' directory, its name synced into the box root: a
+// record synced in a directory a power cut forgets is forgotten with it.
+func (k *KeptFiles) make() error {
+	root := filepath.Dir(k.dir)
+	if err := os.MkdirAll(root, hostbox.DirMode); err != nil {
+		return err
+	}
+	if err := os.Mkdir(k.dir, hostbox.DirMode); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return nil
+		}
+		return err
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return syncRoot(dir)
+}
+
+// locked runs do over the records under their lock, waited for as long as
+// [keptLockWait]; [fs.ErrNotExist] where no box was ever kept.
+func (k *KeptFiles) locked(ctx context.Context, do func(dir *os.Root) error) error {
+	dir, err := os.OpenRoot(k.dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	lock, err := k.hold(ctx)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	return do(dir)
+}
+
+// hold takes the records' lock. An flock excludes two takers of one process as
+// it does two processes', so it is the only lock there is.
+func (k *KeptFiles) hold(ctx context.Context) (*flock.Lock, error) {
+	bound := time.NewTimer(keptLockWait)
+	defer bound.Stop()
+	again := time.NewTicker(keptLockPoll)
+	defer again.Stop()
+	for {
+		lock, err := flock.Try(filepath.Join(k.dir, keptLock))
+		if err == nil || !errors.Is(err, flock.ErrHeld) {
+			return lock, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, errors.Join(ctx.Err(), err)
+		case <-bound.C:
+			return nil, fmt.Errorf("still locked after %s: %w", keptLockWait, err)
+		case <-again.C:
+		}
+	}
+}
+
+// readKept is box id's record among the records: [fs.ErrNotExist] for none,
+// [errNotKeptRecord] for a file that holds none, any other error a file that
+// could not be read. A key this build does not know is ignored.
+func readKept(dir *os.Root, id string) (KeptBox, error) {
+	raw, err := readRegular(dir, id+keptExt)
+	switch {
+	case errors.Is(err, ErrNotRegularFile), errors.Is(err, errRecordOversized):
+		return KeptBox{}, fmt.Errorf("%w: %w", errNotKeptRecord, err)
+	case err != nil:
+		return KeptBox{}, err
+	}
+	var r KeptBox
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return KeptBox{}, fmt.Errorf("%w: %w", errNotKeptRecord, err)
+	}
+	if r.Box != id || r.Turn == "" {
+		return KeptBox{}, fmt.Errorf("%w: it names box %q of turn %q", errNotKeptRecord, r.Box, r.Turn)
+	}
+	return r, nil
+}
+
+// writeKept writes r's record whole, over any of the same box, synced with its
+// name: a take a power cut undid is a box a second turn takes.
+func writeKept(dir *os.Root, r KeptBox) error {
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	if err := replaceIn(dir, r.Box+keptExt, raw); err != nil {
+		return err
+	}
+	return syncRoot(dir)
+}
+
+// syncRoot makes the names in dir durable: a rename or a removal is on disk
+// only once its directory is.
+func syncRoot(dir *os.Root) error {
+	f, err := dir.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return f.Sync()
+}

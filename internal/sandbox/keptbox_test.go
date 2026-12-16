@@ -14,7 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
-// keptStore is a node's kept-box records in memory ([KeptBoxes]).
+// keptStore is a host's kept-box records in memory ([NodeKeptBoxes]).
 type keptStore struct {
 	mu    sync.Mutex
 	boxes map[string]KeptBox
@@ -66,6 +66,8 @@ func (s *keptStore) Forget(_ context.Context, box KeptBox) error {
 	delete(s.boxes, box.Box)
 	return nil
 }
+
+func (s *keptStore) Tidy(context.Context) error { return nil }
 
 // record is box's record and whether there is one.
 func (s *keptStore) record(box string) (KeptBox, bool) {
@@ -243,15 +245,15 @@ func keepingNodeOf(t *testing.T, budget int64, cell func(*keepingProvider) Provi
 	t.Helper()
 	rig, logbook, _ := conversingRig(t)
 	provider := newKeepingProvider(rig.provider)
+	store, meter := newKeptStore(), &keptMeterSpy{}
 	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: cell(provider)},
-		Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: budget})
+		Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: budget, KeptBoxes: store})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
 	rig.coordinator.SetManager(m)
 	rig.coordinator.node = "node-a"
-	store, meter := newKeptStore(), &keptMeterSpy{}
-	rig.coordinator.kept.store, rig.coordinator.kept.heads = store, headsSpy{}
+	rig.coordinator.kept.heads = headsSpy{}
 	rig.coordinator.kept.meter = meter
 	keptOnRead(rig, true)
 	return rig, logbook, provider, store, meter, m
@@ -968,7 +970,7 @@ func TestANodeWithABudgetOfZeroKeepsNoBoxAndHandsNoneOut(t *testing.T) {
 			}
 			// A REVISION SETS THE BUDGET TO 0, as a node's configuration is applied.
 			zero, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
-				Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: 0})
+				Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: 0, KeptBoxes: store})
 			if err != nil {
 				t.Fatalf("NewManager: %v", err)
 			}

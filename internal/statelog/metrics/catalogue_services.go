@@ -406,7 +406,7 @@ func serviceInstruments() []Instrument {
 				"as `kubernetes` with no `storage_class`, its keep was refused, or " +
 				"it was released with its session), `taken` (another turn took " +
 				"it first), `elsewhere` (kept on another node), `gone` (its home " +
-				"left this node's disk, or a kubernetes home's claim was deleted " +
+				"left this node's disk, alone or with the whole volume, or a kubernetes home's claim was deleted " +
 				"outside the engine), `unknown_host` (no record here, and a " +
 				"node applying the executor log, mid rolling upgrade, reads no " +
 				"end naming the keeping node), `mismatch` (its harness, cell, " +

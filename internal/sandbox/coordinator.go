@@ -760,11 +760,9 @@ type CoordinatorOptions struct {
 	// ([LaunchRequest.BoxWeight]). Nil admits every launch at once.
 	BoxBudget *BoxBudget
 
-	// KeptBoxes is this node's record of the boxes it keeps after their turn
-	// for their conversation's next turn, and Heads what decides whether one
-	// is continued by anybody (keptbox.go); either nil keeps no box. KeptMeter
-	// records them, nil for none.
-	KeptBoxes KeptBoxes
+	// Heads decides whether a box kept after its turn is continued by anybody
+	// (keptbox.go); nil keeps no box, whatever the manager records
+	// ([ManagerOptions.KeptBoxes]). KeptMeter records them, nil for none.
 	Heads     ConversationHeads
 	KeptMeter KeptMeter
 
@@ -940,7 +938,7 @@ type Coordinator struct {
 	boxBudget  *BoxBudget
 	boxStart   sync.Mutex
 	boxStarted bool
-	// kept is the node's kept boxes ([CoordinatorOptions.KeptBoxes]).
+	// kept is the node's kept boxes (keptbox.go).
 	kept keptState
 	// memoryWaits is each launch waiting for the box line now, by turn
 	// ([Coordinator.MemoryWaits]).
@@ -1305,7 +1303,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	}
 	// THE NODE'S KEPT BOXES, and its watch over them for the coordinator's
 	// life (keptbox.go).
-	c.kept.store, c.kept.heads, c.kept.meter = opts.KeptBoxes, opts.Heads, opts.KeptMeter
+	c.kept.heads, c.kept.meter = opts.Heads, opts.KeptMeter
 	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]launchKey{}, map[string]bool{}, make(chan struct{}, 1)
 	c.kept.parked = map[string]int64{}
 	c.kept.archives, c.kept.sealing, c.kept.sealWake = opts.BoxArchives, map[string]*sealJob{}, make(chan struct{}, 1)
@@ -1317,7 +1315,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		}
 		return make(chan struct{}, n)
 	})
-	if c.kept.store != nil {
+	if c.kept.heads != nil {
 		c.inflight.Go(func() { c.RunKeptWatch(c.life) })
 		if c.kept.archives != nil {
 			c.inflight.Go(func() { c.runSealer(c.life) })

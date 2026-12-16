@@ -52,7 +52,8 @@ func reverting(t *testing.T, rig *coordRig, provider Provider, records bool) (*r
 	rig.runner.MemoryRecords = records
 	reverter := &revertingRunner{FakeRunner: rig.runner, lost: []string{"skills"}}
 	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
-		Runners: map[string]Runner{"claude-code": reverter}, KeptBoxesMaxBytes: 32 << 30})
+		Runners: map[string]Runner{"claude-code": reverter}, KeptBoxesMaxBytes: 32 << 30,
+		KeptBoxes: rig.coordinator.hostRecords()})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

@@ -56,7 +56,7 @@ func NewKeptHomesNode(t *testing.T, homes *KubeHomes, now time.Time) *KeptHomesN
 	rig := newCoordRig(t)
 	n := &KeptHomesNode{rig: rig, meter: &keptMeterSpy{}}
 	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: hookedHomes{homes, n}},
-		Runners: map[string]Runner{"claude-code": rig.runner}})
+		Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxes: newKeptStore()})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -65,7 +65,7 @@ func NewKeptHomesNode(t *testing.T, homes *KubeHomes, now time.Time) *KeptHomesN
 	logbook := newConversationLog()
 	logbook.endedTurn(t, "t1", "s-t1", "t1's")
 	rig.coordinator.restore = logbook
-	rig.coordinator.kept.store, rig.coordinator.kept.heads = newKeptStore(), headsSpy{}
+	rig.coordinator.kept.heads = headsSpy{}
 	rig.coordinator.kept.meter = n.meter
 	rig.coordinator.keep = &sessionKeep{policy: SessionPolicy{Keep: true, KeptOnRead: true},
 		now: func() time.Time { return rig.now }}
@@ -83,7 +83,8 @@ func (n *KeptHomesNode) RevertsSetup(t *testing.T, unknown string) {
 		t.Fatalf("the kubernetes cell: %v", err)
 	}
 	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: kube},
-		Runners: map[string]Runner{"claude-code": &revertingRunner{FakeRunner: n.rig.runner, unknown: unknown}}})
+		Runners:   map[string]Runner{"claude-code": &revertingRunner{FakeRunner: n.rig.runner, unknown: unknown}},
+		KeptBoxes: n.manager.KeptBoxes()})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -93,16 +94,16 @@ func (n *KeptHomesNode) RevertsSetup(t *testing.T, unknown string) {
 
 // KeepOnDisk puts a container cell beside the kubernetes one and leaves the box
 // base kept waiting on this node's disk, as base's end names it. It answers the
-// box's record in the node's file, and whether the box is still there.
+// box's record on the host, and whether the box is still there.
 func (n *KeptHomesNode) KeepOnDisk(t *testing.T, base string) func() (KeptBox, bool) {
 	t.Helper()
-	disk := newKeepingProvider(n.rig.provider)
+	disk, store := newKeepingProvider(n.rig.provider), newKeptStore()
 	kube, err := n.manager.Provider(Kubernetes)
 	if err != nil {
 		t.Fatalf("the kubernetes cell: %v", err)
 	}
 	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: kube, Container: disk},
-		Runners: map[string]Runner{"claude-code": n.rig.runner}, KeptBoxesMaxBytes: 32 << 30})
+		Runners: map[string]Runner{"claude-code": n.rig.runner}, KeptBoxesMaxBytes: 32 << 30, KeptBoxes: store})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -112,8 +113,6 @@ func (n *KeptHomesNode) KeepOnDisk(t *testing.T, base string) func() (KeptBox, b
 	}
 	n.manager, n.rig.coordinator.node, n.KeptOn = m, "node-1", "node-1"
 	n.rig.coordinator.SetManager(m)
-	store := newKeptStore()
-	n.rig.coordinator.kept.store = store
 	if err := store.Keep(t.Context(), KeptBox{Box: box.ID(), Turn: base, Handle: "swe", Harness: "claude-code",
 		Placement: Container, SetupKey: disk.key, KeptAt: n.rig.now,
 		BoxSince: coord.StoredOn[coord.InRuns](n.rig.now)}); err != nil {

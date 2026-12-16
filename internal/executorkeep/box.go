@@ -45,8 +45,8 @@ const (
 	// BoxElsewhere is when it is kept on another node than the one launching.
 	BoxElsewhere BoxLoss = "elsewhere"
 	// BoxGone is when it was kept here and its home is gone from the node's
-	// disk (a volume replaced or wiped, or a removal by hand), or when a
-	// kubernetes home's claim was deleted outside the engine.
+	// disk (a removal by hand, or a volume replaced or wiped, its record with
+	// it), or when a kubernetes home's claim was deleted outside the engine.
 	BoxGone BoxLoss = "gone"
 	// BoxUnknownHost is when the launch cannot know where it is kept: while a
 	// node applying the executor log reads no end naming the keeping node, no

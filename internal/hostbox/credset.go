@@ -300,7 +300,7 @@ func sweep(dir string) error {
 		return fmt.Errorf("hostbox: reading %q for what a killed login write staged: %w", dir, err)
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), stagedPrefix) {
+		if Staged(entry.Name()) {
 			staged = append(staged, filepath.Join(dir, entry.Name()))
 		}
 	}

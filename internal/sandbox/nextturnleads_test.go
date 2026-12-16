@@ -150,7 +150,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			setup: "setup-2", lead: "Mismatch", counts: "fresh/mismatch", moved: executorkeep.BoxMismatch},
 		"taken by another turn": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if lost, err := rig.coordinator.kept.store.Take(t.Context(), kept.Box, "t2", "t9"); err != nil || lost != "" {
+				if lost, err := rig.coordinator.hostRecords().Take(t.Context(), kept.Box, "t2", "t9"); err != nil || lost != "" {
 					t.Fatalf("Take = %q, %v", lost, err)
 				}
 				return nil, ""
@@ -166,7 +166,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			lead: "Gone", counts: "fresh/gone", moved: executorkeep.BoxGone},
 		"kept on another node": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if err := rig.coordinator.kept.store.Forget(t.Context(), kept); err != nil {
+				if err := rig.coordinator.hostRecords().Forget(t.Context(), kept); err != nil {
 					t.Fatal(err)
 				}
 				return nil, "node-b"
@@ -174,7 +174,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			lead: "Elsewhere", counts: "fresh/elsewhere", moved: executorkeep.BoxElsewhere},
 		"kept on another node, this node sealing nothing": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, sealed *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if err := rig.coordinator.kept.store.Forget(t.Context(), kept); err != nil {
+				if err := rig.coordinator.hostRecords().Forget(t.Context(), kept); err != nil {
 					t.Fatal(err)
 				}
 				sealed.mu.Lock()
@@ -183,9 +183,17 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 				return nil, "node-b"
 			},
 			lead: "Replaced", counts: "fresh/archive_off"},
+		"kept here, its record gone with its volume": {
+			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
+				if err := rig.coordinator.hostRecords().Forget(t.Context(), kept); err != nil {
+					t.Fatal(err)
+				}
+				return nil, "node-a"
+			},
+			lead: "Gone", counts: "fresh/gone", moved: executorkeep.BoxGone},
 		"kept nowhere": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if err := rig.coordinator.kept.store.Forget(t.Context(), kept); err != nil {
+				if err := rig.coordinator.hostRecords().Forget(t.Context(), kept); err != nil {
 					t.Fatal(err)
 				}
 				return nil, ""

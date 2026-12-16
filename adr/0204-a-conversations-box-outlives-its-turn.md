@@ -10,7 +10,11 @@
   - `internal/sandbox.TestTheWatchReleasesAKeptBoxNoNextTurnCanTake`
   - `internal/sandbox.TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst`
   - `internal/sandbox/homecache.TestAScrubRemovesEveryPathHoldingAValue`
-  - `internal/engine.TestOneNextTurnTakesAKeptBox`
+  - `internal/sandbox.TestOneNextTurnTakesAKeptBox`
+  - `internal/sandbox.TestAKeptBoxOutlivesItsEngine`
+  - `internal/sandbox.TestABoxWhoseHomeLeftTheDiskIsFoundGone`
+  - `internal/sandbox.TestRecordsThatCannotBeReadAreAnErrorNeverNone`
+  - `internal/engine.TestAKeptBoxOutlivesANodeThatDiscardsItsStore`
   - `internal/config.TestTheKeptBoxBudgetIsHeldToItsRange`
   - `internal/agent/prompts.TestARunInTheKeptBoxIsToldItsWorkIsThere`
   - `internal/agent/runner.TestANextTurnIsBriefedForEveryBoxItMayGet`
@@ -88,7 +92,7 @@ each the fallback for the one before:
 
 1. **Kept where it ran.** At a settled ending a `container` or `direct` box
    that served a conversation whose session was kept is stopped, not
-   reclaimed, and recorded in the node's own database (`kept_boxes`). Only
+   reclaimed, and recorded in a file beside it, under the box root. Only
    the **head turn's** box is kept: never a box whose turn a later-reading
    turn of the conversation already ended after (a sibling). The
    conversation's next turn on that node takes it by a compare-and-swap on
@@ -203,8 +207,20 @@ bind-mounted into the container, and holds the checkout: the container's
 writable layer holds only what the turn wrote outside its home, which is what
 a container made again loses, and the lead says so. A box whose home is gone
 from the disk is gone (`gone`), its record kept as that tombstone, and the
-launch starts in a new box, told so. Nothing a turn left running survives a
+launch starts in a new box, told so. One whose record went with it, the whole
+volume replaced, is `gone` too: the turn's end names this node as its keeper,
+which is the evidence that it was kept. Nothing a turn left running survives a
 keep, which always stops the box, and every lead says so.
+
+**The record lies beside the boxes, never in the node's database.** Only the
+host whose disk holds a box has to agree that it is kept, and the record must
+live exactly as long as the box does. A node without `data` discards its
+database at every start, and a database may be on another volume than the
+boxes: either way a record there is lost while its box is not, and the next
+sweep reclaims the box as nobody's. So each kept `container` or `direct` box
+is one file under `<box root>/kept/`, replaced whole, every write under a file
+lock the kernel frees with its process. Records that cannot be read stop the
+sweep rather than answer "none kept".
 
 **Bounded:** a node's kept boxes, with the boxes of its runs parked on a
 person's question, hold at most `providers.sandbox.local.kept_boxes_max_bytes`
