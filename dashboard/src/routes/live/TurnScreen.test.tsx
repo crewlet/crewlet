@@ -1370,6 +1370,8 @@ const KEPT_BROWSER = {
   relay_seen: null,
   watchers: [],
   watchers_more: 0,
+  control: null,
+  may_control: false,
 };
 
 // A PARKED TURN'S LAUNCH WITH A BROWSER is watched in its Executor card, after

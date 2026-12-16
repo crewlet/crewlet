@@ -509,6 +509,11 @@ export default defineConfig({
       // server-sent events, a stop, an approval and a table card's export
       // (protocol/assistant.ts).
       "/assistant": { target: "http://localhost:8000" },
+      // A seat's browser: the stream of its screen (protocol/browserStream.ts)
+      // and a person's control of it, taken, renewed, let go and handed back
+      // (routes/live/browser/control/store.ts). What the browser is doing is
+      // the socket's question.
+      "/executors": { target: "http://localhost:8000" },
     },
   },
 });

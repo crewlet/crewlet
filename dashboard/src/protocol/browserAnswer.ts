@@ -13,6 +13,7 @@
 import {
   BROWSER_CHROMIUM_BUILDS,
   BROWSER_CHROMIUM_SANDBOXES,
+  BROWSER_CONTROL_PHASES,
   BROWSER_ENSURE_VERDICTS,
   BROWSER_RUN_STATES,
   BROWSER_STATUS_VERSION,
@@ -21,7 +22,12 @@ import {
   BROWSER_WITHHELD_CAUSES,
   BROWSER_WITHHELD_REASONS,
 } from "../contract/browser.ts";
-import type { BrowserUnwatchable, ExecutorBrowserAnswer, ExecutorBrowserRecord } from "./types.ts";
+import type {
+  BrowserControl,
+  BrowserUnwatchable,
+  ExecutorBrowserAnswer,
+  ExecutorBrowserRecord,
+} from "./types.ts";
 
 /** Whether value is one of list's. */
 function listed(list: readonly string[], value: unknown): boolean {
@@ -45,13 +51,35 @@ function readableBrowser(b: ExecutorBrowserRecord): boolean {
 }
 
 /**
+ * Whether c, a person's control of the browser, is one the engine writes: its
+ * phase on the list; `free` exactly as nobody's (epoch 0, no holder, not the
+ * reader's, no instant); a tenure numbered from 1, as a take is, so it is
+ * never mistaken for another, with its holder, its mark and its instant.
+ */
+function readableControl(c: BrowserControl): boolean {
+  if (c.phase === "free") {
+    return c.epoch === 0 && c.holder === "" && c.you === false && c.since === null;
+  }
+  return (
+    listed(BROWSER_CONTROL_PHASES, c.phase) &&
+    Number.isSafeInteger(c.epoch) &&
+    c.epoch >= 1 &&
+    typeof c.holder === "string" &&
+    typeof c.you === "boolean" &&
+    typeof c.since === "string"
+  );
+}
+
+/**
  * Whether answer can be read: its `v` a version up to this build's, and its
- * outcome, run state, check-in's supervisor and browser's verdict, reason,
- * cause, build and sandbox each on its list ("" where the engine sends none).
- * A check-in or browser is an object or null, never missing.
+ * outcome, run state, check-in's supervisor, browser's verdict, reason,
+ * cause, build and sandbox and control's phase each on its list ("" where the
+ * engine sends none), and control as the engine writes it ([readableControl]).
+ * A check-in, browser or control is an object or null, never missing, and
+ * whether the reader may take the browser is a flag.
  */
 export function readableAnswer(answer: ExecutorBrowserAnswer): boolean {
-  const { v, checkin, browser } = answer;
+  const { v, checkin, browser, control } = answer;
   return (
     Number.isInteger(v) &&
     v >= 1 &&
@@ -60,7 +88,9 @@ export function readableAnswer(answer: ExecutorBrowserAnswer): boolean {
     listedOrNone(BROWSER_RUN_STATES, answer.running) &&
     (checkin === null ||
       (typeof checkin === "object" && listed(BROWSER_SUPERVISOR_PRESENCES, checkin.supervisor))) &&
-    (browser === null || (typeof browser === "object" && readableBrowser(browser)))
+    (browser === null || (typeof browser === "object" && readableBrowser(browser))) &&
+    (control === null || (typeof control === "object" && readableControl(control))) &&
+    typeof answer.may_control === "boolean"
   );
 }
 

@@ -15,9 +15,10 @@ import (
 // takeAdmitted is whether a take of the browser of launch, the job of turn's
 // run, by the person in ctx is admitted: the take's admission
 // ([Service.admit]) on the record a decision already read, found false where
-// none names the run, so false wherever a take would be refused before the
-// holder's view, and on a node serving no control. screen tells may_control
-// from it beside a browser a take can hold, as a take reads that view
+// none names the run, so false wherever its sign-in or admission would refuse
+// a take, and on a node serving no control; a draining node's refusal is the
+// node's (the package doc's "The drain"). screen tells may_control from it
+// beside a browser a take can hold, as a take reads that view
 // (screen.Status.Takable). On the surface's fleet clock, as a question's own
 // decision is, since no route decides the verb for a read, and its row asks
 // no proof a reading could find stale. Its refusal goes unanswered, so an

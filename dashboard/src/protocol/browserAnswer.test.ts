@@ -33,6 +33,8 @@ function answer(extra: Record<string, unknown> = {}): ExecutorBrowserAnswer {
     relay_seen: null,
     watchers: [],
     watchers_more: 0,
+    control: null,
+    may_control: false,
     ...extra,
   } as unknown as ExecutorBrowserAnswer;
 }
@@ -40,13 +42,26 @@ function answer(extra: Record<string, unknown> = {}): ExecutorBrowserAnswer {
 /** The answer's browser with what `extra` changes. */
 const browser = (extra: Record<string, unknown>) => ({ ...answer().browser, ...extra });
 
+/** A person's hold of the browser, the reader's, with what `extra` changes. */
+const held = (extra: Record<string, unknown> = {}) => ({
+  phase: "held",
+  epoch: 4,
+  holder: "ana",
+  you: true,
+  since: "2026-06-15T12:00:00Z",
+  ...extra,
+});
+
 // AN ANSWER IS READ ONLY WHILE EVERY CLOSED VALUE IN IT IS ON ITS LIST, "" only
-// where the engine sends it for none, a check-in and a browser each an object
-// or null, and its `v` a version up to this build's: anything else is a newer
-// build's, and is refused whole rather than worded as the nearest known value.
+// where the engine sends it for none, a check-in, a browser and a control each
+// an object or null, a live tenure numbered with its holder, mark and instant,
+// nobody's control exactly as the engine writes it, whether the reader may
+// take the browser a flag, and its `v` a version up to this build's: anything
+// else is a newer build's, and is refused whole rather than worded as the
+// nearest known value.
 //
-// Mutation: let an outcome be "", or drop the version's bound, and this names
-// the case.
+// Mutation: let an outcome be "", drop the version's bound, let a tenure's
+// epoch be 0, or read control's phase and epoch alone, and this names the case.
 test("an answer is read only with each closed value on its list and a known version", () => {
   const cases: [string, Record<string, unknown>, boolean][] = [
     ["a withheld browser", {}, true],
@@ -89,6 +104,44 @@ test("an answer is read only with each closed value on its list and a known vers
     ["a newer version", { v: 2 }, false],
     ["no version", { v: 0 }, false],
     ["a version that is no number", { v: "1" }, false],
+    ["the reader's own hold", { control: held(), may_control: true }, true],
+    ["a take the box has yet to hold", { control: held({ phase: "taking", epoch: 1 }) }, true],
+    [
+      "nobody holding it",
+      { control: held({ phase: "free", epoch: 0, holder: "", you: false, since: null }) },
+      true,
+    ],
+    ["a phase off the list", { control: held({ phase: "arming" }) }, false],
+    ["a tenure with no epoch", { control: held({ epoch: 0 }) }, false],
+    ["a tenure with no holder member", { control: held({ holder: undefined }) }, false],
+    ["a tenure whose mark is no flag", { control: held({ you: "true" }) }, false],
+    ["a tenure with no instant", { control: held({ since: null }) }, false],
+    [
+      "nobody holding it, numbered",
+      { control: held({ phase: "free", epoch: 3, holder: "", you: false, since: null }) },
+      false,
+    ],
+    [
+      "nobody holding it, with a holder",
+      { control: held({ phase: "free", epoch: 0, holder: "ana", you: false, since: null }) },
+      false,
+    ],
+    [
+      "nobody holding it, the reader's",
+      { control: held({ phase: "free", epoch: 0, holder: "", you: true, since: null }) },
+      false,
+    ],
+    [
+      "nobody holding it, since an instant",
+      { control: held({ phase: "free", epoch: 0, holder: "", you: false }) },
+      false,
+    ],
+    ["an epoch that is no whole number", { control: held({ epoch: 4.5 }) }, false],
+    ["an epoch that is no number", { control: held({ epoch: "4" }) }, false],
+    ["control that is no object", { control: "held" }, false],
+    ["control missing", { control: undefined }, false],
+    ["whether the reader may take it missing", { may_control: undefined }, false],
+    ["whether the reader may take it no flag", { may_control: "true" }, false],
   ];
   for (const [what, extra, readable] of cases) {
     expect(readableAnswer(answer(extra)), what).toBe(readable);

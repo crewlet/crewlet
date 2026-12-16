@@ -284,6 +284,53 @@ describe("the reader", () => {
       true,
     ]);
   });
+
+  // WHAT A PAGE ASKS OF A PERSON IS READ AS ITS LIST TOO: a dialog of a type
+  // this build does not know, or a page's dialogs, file chooser or select
+  // missing, is a newer build's view, never a page asking nothing. Mutations:
+  // check the dialogs' list but not each one's type; let a select be any value.
+  test("a view's dialogs, file chooser and select are read as the engine sends them", () => {
+    const prompt = {
+      id: "d3",
+      tab: "t1",
+      type: "prompt",
+      message: "Table for two?",
+      cut: false,
+      default: "two",
+    };
+    const select = {
+      id: "s5",
+      tab: "t1",
+      cut: false,
+      options: [{ value: "a", label: "A", selected: true, disabled: false }],
+    };
+    const cases: [string, Record<string, unknown>, boolean][] = [
+      ["nothing asked", {}, true],
+      [
+        "a prompt, a chooser and a select",
+        { dialogs: [prompt], file_chooser: { tab: "t1", multiple: true }, select },
+        true,
+      ],
+      [
+        "a dialog of a type off the list",
+        { dialogs: [prompt, { ...prompt, type: "print" }] },
+        false,
+      ],
+      ["a dialog that is no object", { dialogs: ["d3"] }, false],
+      ["no dialogs", { dialogs: undefined }, false],
+      ["no file chooser", { file_chooser: undefined }, false],
+      ["a file chooser that is no object", { file_chooser: "t1" }, false],
+      ["no select", { select: undefined }, false],
+      ["a select that is no object", { select: ["s5"] }, false],
+    ];
+    const { records, fault } = read([
+      HELLO,
+      ...cases.map(([, extra]) => view({ ...READY, ...extra })),
+    ]);
+    expect(fault).toBeNull();
+    const readable = records.flatMap((r) => (r.kind === "view" ? [r.readable] : []));
+    cases.forEach(([what, , want], i) => expect(readable[i], what).toBe(want));
+  });
 });
 
 /** Every request sent, and a fetch answering each in turn, the last again for every later one. */
