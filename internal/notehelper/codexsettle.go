@@ -1,11 +1,16 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"regexp"
 	"time"
 )
 
@@ -14,14 +19,18 @@ import (
 // working on the app-server (measured), so the run's script runs this once it
 // has: the run's thread off -thread-file, the app-server joined over -socket,
 // and every thread it holds whose parent chain leads to the run's read until
-// none is active, or once with -once. It prints `spawned <n> active <m>`: the
-// run's sub-agent threads, and those still working as it ended. 0 once it
-// printed; 1 where it cannot read them, or was ended before none was active.
+// none is active, or once with -once. It prints `spawned <n> active <m>
+// undelivered <u> responses <r>`: the run's sub-agent threads, those still
+// working, those whose result the run's rollout (-rollout, past its first
+// -after lines) holds no request after ([undelivered]), and the run's model
+// responses, its own and its sub-agents'. 0 once it printed; 1 where it
+// cannot read them, or was ended before none was active.
 func runCodexSettle(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer,
 	_ func(string) string) int {
-	if f.socket == "" || f.threadFile == "" {
-		fmt.Fprintln(stderr, "notehelper: codex-settle takes -socket, the app-server's unix socket, and "+
-			"-thread-file, the file holding the run's thread id")
+	if f.socket == "" || f.threadFile == "" || f.rollout == "" || f.after < 0 {
+		fmt.Fprintln(stderr, "notehelper: codex-settle takes -socket, the app-server's unix socket, "+
+			"-thread-file, the file holding the run's thread id, -rollout, its rollout, and -after, the lines "+
+			"of it an earlier run wrote")
 		return exitUsage
 	}
 	thread, err := readThread(f.threadFile)
@@ -39,51 +48,70 @@ func runCodexSettle(ctx context.Context, f flags, _ io.Reader, stdout, stderr io
 		fmt.Fprintf(stderr, "notehelper: the run's sub-agents: %v\n", err)
 		return exitError
 	}
-	fmt.Fprintf(stdout, "spawned %d active %d\n", spawned, active)
+	run, err := readRollout(f.rollout, f.after)
+	if err != nil {
+		fmt.Fprintf(stderr, "notehelper: the run's rollout -rollout %s: %v\n", f.rollout, err)
+		return exitError
+	}
+	responses := run.responses
+	for _, t := range spawned {
+		sub, err := readRollout(t.Path, 0)
+		if errors.Is(err, os.ErrNotExist) || t.Path == "" {
+			continue // a sub-agent not yet started has written none
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "notehelper: a sub-agent's rollout %s: %v\n", t.Path, err)
+			return exitError
+		}
+		responses += sub.responses
+	}
+	fmt.Fprintf(stdout, "spawned %d active %d undelivered %d responses %d\n", len(spawned), active,
+		run.undelivered(spawned), responses)
 	return exitDone
 }
 
 // settle reads the run's sub-agent threads over conn until none is active, or
-// once: how many the run spawned and how many are still active. A pause
+// once: each the run spawned, by id, and how many are still active. A pause
 // between two reads is the pacing's waitFirst, doubling to its waitMost, the
 // thread file's own: a thread's status is the app-server's, and Codex 0.171.0
 // keeps a finished one loaded, idle (measured).
-func settle(ctx context.Context, conn net.Conn, thread string, once bool, p pacing) (spawned, active int, err error) {
+func settle(ctx context.Context, conn net.Conn, thread string, once bool, p pacing) (map[string]loadedThread, int, error) {
 	a, err := openAppSession(ctx, conn, "", p, events{}, skillSet{})
 	if err != nil {
 		_ = conn.Close()
-		return 0, 0, err
+		return nil, 0, err
 	}
 	defer a.close()
-	seen := map[string]bool{}
+	seen := map[string]loadedThread{}
 	for wait := time.Duration(0); ; {
 		threads, err := loadedThreads(ctx, a)
 		if err != nil {
-			return len(seen), 0, err
+			return seen, 0, err
 		}
-		active = 0
+		active := 0
 		for id, t := range threads {
 			if id != thread && descends(id, thread, threads) {
-				seen[id] = true
+				seen[id] = t
 				if t.Status.Type == "active" {
 					active++
 				}
 			}
 		}
 		if once || active == 0 {
-			return len(seen), active, nil
+			return seen, active, nil
 		}
 		wait = next(wait, p.waitFirst, p.waitMost)
 		if !sleep(ctx, wait) {
-			return len(seen), active, fmt.Errorf("ended with %d of them still working: %w", active, ctx.Err())
+			return seen, active, fmt.Errorf("ended with %d of them still working: %w", active, ctx.Err())
 		}
 	}
 }
 
-// loadedThread is what thread/read says of a thread: its parent, and its
-// status (`active`, `idle`, `notLoaded` or `systemError`).
+// loadedThread is what thread/read says of a thread: its parent, its rollout,
+// and its status (`active`, `idle`, `notLoaded` or `systemError`).
 type loadedThread struct {
 	Parent string `json:"parentThreadId"`
+	Path   string `json:"path"`
 	Status struct {
 		Type string `json:"type"`
 	} `json:"status"`
@@ -146,4 +174,85 @@ func descends(id, root string, threads map[string]loadedThread) bool {
 		id = t.Parent
 	}
 	return false
+}
+
+// rolloutRead is what a rollout's lines say: its model responses (each a
+// token_usage_record line), and the place of the last one and of each
+// sub-agent's newest result notification, by the sub-agent's thread.
+type rolloutRead struct {
+	responses, lastResponse int
+	notified                map[string]int
+}
+
+// undelivered is how many of spawned have a result the rollout holds no
+// response after. Codex 0.171.0 writes a finished sub-agent's result into its
+// parent's rollout, a user message `<subagent_notification>` naming the
+// thread as agent_path, as it puts it in front of the model: inside a turn,
+// before that turn's next request; between turns, before the next turn's
+// first (measured). So one with no response after it reached no model request.
+func (r rolloutRead) undelivered(spawned map[string]loadedThread) int {
+	n := 0
+	for id := range spawned {
+		if at, ok := r.notified[id]; !ok || at > r.lastResponse {
+			n++
+		}
+	}
+	return n
+}
+
+// rolloutHead is how much of a rollout line is read: a line's type and a
+// notification's agent_path come first, and a result past it is never read.
+const rolloutHead = 64 << 10
+
+var (
+	rolloutResponse  = []byte(`"type":"token_usage_record"`)
+	rolloutNotified  = []byte(`<subagent_notification>`)
+	rolloutAgentPath = regexp.MustCompile(`\\"agent_path\\":\\"([0-9A-Za-z-]+)\\"`)
+)
+
+// readRollout reads the rollout at path past its first after lines, each to
+// [rolloutHead].
+func readRollout(path string, after int) (rolloutRead, error) {
+	read := rolloutRead{lastResponse: -1, notified: map[string]int{}}
+	f, err := os.Open(path) //nolint:gosec // a rollout the run's app-server named, in the box's own home
+	if err != nil {
+		return read, err
+	}
+	defer func() { _ = f.Close() }()
+	r := bufio.NewReaderSize(f, 64<<10)
+	for i := 0; ; i++ {
+		head, err := readHead(r)
+		switch {
+		case errors.Is(err, io.EOF):
+			// A LAST LINE WITH NO END is one Codex is still writing, or one a
+			// kill left torn: neither a response nor a result yet.
+			return read, nil
+		case err != nil:
+			return read, err
+		case i < after:
+			continue
+		case bytes.Contains(head, rolloutResponse):
+			read.responses++
+			read.lastResponse = i
+		case bytes.Contains(head, rolloutNotified):
+			if m := rolloutAgentPath.FindSubmatch(head); m != nil {
+				read.notified[string(m[1])] = i
+			}
+		}
+	}
+}
+
+// readHead reads one line of r, keeping its first [rolloutHead] bytes; io.EOF
+// with what it read where the line has no end.
+func readHead(r *bufio.Reader) ([]byte, error) {
+	var head []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(head) < rolloutHead {
+			head = append(head, chunk[:min(len(chunk), rolloutHead-len(head))]...)
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return head, err
+		}
+	}
 }

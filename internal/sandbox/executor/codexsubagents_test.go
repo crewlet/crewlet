@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +18,12 @@ import (
 const codexStandInSub = "019a1f62-0000-7000-8000-0000000000a1"
 
 // codexSubAgentBox is codexBox with the stand-in app-server holding the run's
-// thread and threads, each `<id> <parent>`, those named in active working.
+// thread and threads, each `<id> <parent>`, those named in active working. Its
+// `exec` on the follow-up brief keeps it in record/stdin-follow; with
+// record/follow-fails fails its turn (exit 1); else appends a response to the
+// run's rollout, adds the thread record/again names, working, beside the
+// run's, and answers `after-subagents`. record/notify-first and notify-after
+// are appended to the rollout before and after a first exec's turn.
 func codexSubAgentBox(t *testing.T, threads []string, active ...string) (*executor.Runner, sandbox.Sandbox, string) {
 	t.Helper()
 	runner, box, record := codexBox(t, "0.171.0")
@@ -39,13 +45,60 @@ func subagentsLine(t *testing.T, box sandbox.Sandbox) string {
 	return ""
 }
 
+// codexNotified appends to the run's rollout the line Codex 0.171.0 writes as
+// it puts a finished sub-agent's result in front of the run's model: a user
+// message naming the thread (measured; written whole, `<` unescaped).
+func codexNotified(t *testing.T, box sandbox.Sandbox, thread string) {
+	t.Helper()
+	rollouts, err := filepath.Glob(executor.PathsFor(box).CodexSessions() + "/*/*/*/rollout-*-" + codexStandInThread + ".jsonl")
+	if err != nil || len(rollouts) != 1 {
+		t.Fatalf("the run's rollout: %q, %v", rollouts, err)
+	}
+	f, err := os.OpenFile(rollouts[0], os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.WriteString(codexNotification(thread) + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// codexNotification is that line.
+func codexNotification(thread string) string {
+	return `{"timestamp":"2026-11-22T09:00:04.000Z","ordinal":94,"type":"response_item","payload":{"type":"message",` +
+		`"role":"user","content":[{"type":"input_text","text":"<subagent_notification>\n{\"agent_path\":\"` + thread +
+		`\",\"status\":{\"completed\":\"SUB-RESULT\"}}\n</subagent_notification>"}]}}`
+}
+
+// subagentsWant is the stream's count line of spawned, active and undelivered.
+func subagentsWant(spawned, active, undelivered int) string {
+	return fmt.Sprintf(`{"type":"crewlet.subagents","spawned":%d,"active":%d,"undelivered":%d}`, spawned, active, undelivered)
+}
+
+// collected is the run collected once over.
+func collected(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, handle sandbox.RunHandle, why string) sandbox.Result {
+	t.Helper()
+	awaitOver(t, runner, box, handle, 30*time.Second, why)
+	res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	return res
+}
+
 // A CODEX RUN WAITS FOR ITS SUB-AGENTS, THEN ANSWERS ON THEIR RESULTS: its
-// turn over, the run stays open while a thread it spawned is active on the
-// app-server, and once none is, it takes one more turn on its own thread
-// (`exec --remote resume`), whose answer is the run's.
+// turn over, the run's harness goes on (its script never says it over, so no
+// node times it closing) while a thread it spawned is active on the
+// app-server, and once none is, a result its rollout holds no request after
+// takes one more turn on its own thread (`exec --remote resume`), whose answer
+// is the run's, and whose request leaves none behind.
 //
-// Mutation: take no further turn, take it before the sub-agent is idle, or
-// keep the first turn's answer, and the run reads "done".
+// Mutation: take no further turn, take it before the sub-agent is idle, say
+// the harness over after the first exec, or keep the first turn's answer, and
+// a check goes red.
 func TestACodexRunWaitsForItsSubAgentsThenAnswersOnTheirResults(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
@@ -55,20 +108,17 @@ func TestACodexRunWaitsForItsSubAgentsThenAnswersOnTheirResults(t *testing.T) {
 	}
 	// READ AGAIN, so the wait saw the sub-agent working and went on waiting.
 	waitForLines(t, filepath.Join(record, "listed"), 2, "the run to read its sub-agents' threads twice")
-	if state, err := runner.Poll(t.Context(), box, handle); err != nil || state.Over() {
-		t.Fatalf("the run is %v (%v) while its sub-agent works; want it open", state, err)
+	if state, err := runner.Poll(t.Context(), box, handle); err != nil || state != sandbox.JobRunning {
+		t.Fatalf("the run is %v (%v) while its sub-agent works; want it running, never closing", state, err)
 	}
 	if got := recorded(t, record, "execs"); len(got) != 1 {
 		t.Fatalf("execs %q while the sub-agent works; want the run's own turn alone", got)
 	}
+	codexNotified(t, box, codexStandInSub)
 	if err := os.Remove(filepath.Join(record, "active-"+codexStandInSub)); err != nil {
 		t.Fatal(err)
 	}
-	awaitOver(t, runner, box, handle, 30*time.Second, "its sub-agent finished")
-	res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
-	if err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
+	res := collected(t, runner, box, handle, "its sub-agent finished")
 	execs := recorded(t, record, "execs")
 	if len(execs) != 2 || !strings.Contains(execs[1], "resume "+codexStandInThread+" -") {
 		t.Fatalf("execs %q; want the run's turn, then one on its own thread", execs)
@@ -80,7 +130,30 @@ func TestACodexRunWaitsForItsSubAgentsThenAnswersOnTheirResults(t *testing.T) {
 		t.Errorf("the run collects success %v, %q (%q), sub-agents %q; want the last turn's answer, whole",
 			res.Success, res.Text, res.Error, res.SubagentGap)
 	}
-	if got := subagentsLine(t, box); got != `{"type":"crewlet.subagents","spawned":1,"active":0}` {
+	if got := subagentsLine(t, box); got != subagentsWant(1, 0, 0) {
+		t.Errorf("the stream's sub-agent count is %q", got)
+	}
+}
+
+// A CODEX SUB-AGENT WHOSE RESULT ALREADY REACHED A REQUEST TAKES NO FURTHER
+// TURN: its rollout holds a response after the result (a sub-agent that
+// finished while the run's turn worked, measured), so the run's answer is its
+// own turn's, whole.
+//
+// Mutation: take the further turn whatever the rollout holds, and the run
+// turns again.
+func TestACodexSubAgentWhoseResultReachedARequestTakesNoFurtherTurn(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+	plantFile(t, filepath.Join(record, "notify-first"), codexNotification(codexStandInSub)+"\n")
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out"})
+	if execs := recorded(t, record, "execs"); len(execs) != 1 {
+		t.Errorf("execs %q; want the run's own turn alone", execs)
+	}
+	if !res.Success || res.Text != "done" || res.SubagentGap != "" {
+		t.Errorf("the run collects success %v, %q (%q), sub-agents %q", res.Success, res.Text, res.Error, res.SubagentGap)
+	}
+	if got := subagentsLine(t, box); got != subagentsWant(1, 0, 0) {
 		t.Errorf("the stream's sub-agent count is %q", got)
 	}
 }
@@ -88,8 +161,7 @@ func TestACodexRunWaitsForItsSubAgentsThenAnswersOnTheirResults(t *testing.T) {
 // A CODEX RUN THAT SPAWNED NO SUB-AGENT TAKES NO FURTHER TURN: a thread the
 // app-server holds of another parent, working or not, is none of the run's.
 //
-// Mutation: count every thread the app-server holds, or take the further turn
-// whatever the count, and the run waits or turns again.
+// Mutation: count every thread the app-server holds, and the run waits.
 func TestACodexRunThatSpawnedNoSubAgentTakesNoFurtherTurn(t *testing.T) {
 	t.Parallel()
 	const other = "019a1f62-0000-7000-8000-0000000000b2"
@@ -101,7 +173,87 @@ func TestACodexRunThatSpawnedNoSubAgentTakesNoFurtherTurn(t *testing.T) {
 	if !res.Success || res.Text != "done" || res.SubagentGap != "" {
 		t.Errorf("the run collects success %v, %q (%q), sub-agents %q", res.Success, res.Text, res.Error, res.SubagentGap)
 	}
-	if got := subagentsLine(t, box); got != `{"type":"crewlet.subagents","spawned":0,"active":0}` {
+	if got := subagentsLine(t, box); got != subagentsWant(0, 0, 0) {
+		t.Errorf("the stream's sub-agent count is %q", got)
+	}
+}
+
+// A CODEX RUN WAITS AGAIN FOR WHAT ITS FURTHER TURN SPAWNED: that turn's own
+// sub-agent, still working as it ends, is waited for and answered on in
+// another, with no bound but the run's own end.
+//
+// Mutation: take one further turn at most, and the second sub-agent's result
+// reaches no request.
+func TestACodexRunWaitsAgainForWhatItsFurtherTurnSpawned(t *testing.T) {
+	t.Parallel()
+	const second = "019a1f62-0000-7000-8000-0000000000a2"
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+	plantFile(t, filepath.Join(record, "notify-after"), codexNotification(codexStandInSub)+"\n")
+	plantFile(t, filepath.Join(record, "again"), second)
+	handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "fan out"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitForLines(t, filepath.Join(record, "execs"), 2, "the run's further turn")
+	listed := len(recorded(t, record, "listed"))
+	waitForLines(t, filepath.Join(record, "listed"), listed+2, "the run to wait on its further turn's sub-agent")
+	codexNotified(t, box, second)
+	if err := os.Remove(filepath.Join(record, "active-"+second)); err != nil {
+		t.Fatal(err)
+	}
+	res := collected(t, runner, box, handle, "its second sub-agent finished")
+	if execs := recorded(t, record, "execs"); len(execs) != 3 {
+		t.Errorf("execs %q; want the run's turn and two further ones", execs)
+	}
+	if !res.Success || res.Text != "after-subagents" || res.SubagentGap != "" {
+		t.Errorf("the run collects success %v, %q (%q), sub-agents %q", res.Success, res.Text, res.Error, res.SubagentGap)
+	}
+	if got := subagentsLine(t, box); got != subagentsWant(2, 0, 0) {
+		t.Errorf("the stream's sub-agent count is %q", got)
+	}
+}
+
+// A CODEX RUN AT ITS CAP TAKES NO FURTHER TURN: its responses already at the
+// cap, another request would pass it, so the run ends on its own turn's answer,
+// marked cut, its sub-agent's result having reached no request; the charge is
+// whole, every request it made answered.
+//
+// Mutation: take the further turn whatever the cap, or mark nothing, and the
+// run turns again or reads whole.
+func TestACodexRunAtItsCapTakesNoFurtherTurn(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Limits: sandbox.Limits{MaxTurns: 1}})
+	if execs := recorded(t, record, "execs"); len(execs) != 1 {
+		t.Errorf("execs %q; want the run's own turn alone", execs)
+	}
+	if res.SubagentGap != types.SubagentCut || res.SpendGap != "" {
+		t.Errorf("the run is marked %q, spend %q; want cut, its charge whole", res.SubagentGap, res.SpendGap)
+	}
+	if got := subagentsLine(t, box); got != subagentsWant(1, 0, 1) {
+		t.Errorf("the stream's sub-agent count is %q", got)
+	}
+}
+
+// A CODEX RUN WHOSE FURTHER TURN FAILS FAILS, MARKED CUT: the turn that was to
+// hand its sub-agent's result to the model ended in error, so the run reads as
+// that turn's failure, and its answer is not the whole of its work.
+//
+// Mutation: keep the first turn's status, or go on taking further turns, and
+// the run succeeds or never ends.
+func TestACodexRunWhoseFurtherTurnFailsFailsMarkedCut(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+	plantFile(t, filepath.Join(record, "follow-fails"), "")
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out"})
+	if execs := recorded(t, record, "execs"); len(execs) != 2 {
+		t.Errorf("execs %q; want the run's turn and one further one", execs)
+	}
+	if res.Success || !strings.Contains(res.Error, "stream disconnected") || res.SubagentGap != types.SubagentCut {
+		t.Errorf("the run collects success %v (%q), sub-agents %q; want the further turn's failure, cut",
+			res.Success, res.Error, res.SubagentGap)
+	}
+	if got := subagentsLine(t, box); got != subagentsWant(1, 0, 1) {
 		t.Errorf("the stream's sub-agent count is %q", got)
 	}
 }
@@ -121,24 +273,20 @@ func TestAnOpenCodexRunStillEndsOnRequest(t *testing.T) {
 	}
 	waitForFile(t, filepath.Join(record, "listed"), "the run to read its sub-agents' threads")
 	askEnd(t, runner, box, handle)
-	awaitOver(t, runner, box, handle, 30*time.Second, "it was asked to end")
-	res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
-	if err != nil {
-		t.Fatalf("Collect: %v", err)
-	}
+	res := collected(t, runner, box, handle, "it was asked to end")
 	if res.Success || res.JobEnd == "" {
 		t.Errorf("an ended run collects success %v, end %q", res.Success, res.JobEnd)
+	}
+	if execs := recorded(t, record, "execs"); len(execs) != 1 {
+		t.Errorf("execs %q; want no turn after the end", execs)
+	}
+	if got := subagentsLine(t, box); got != subagentsWant(1, 1, 1) {
+		t.Errorf("the stream's sub-agent count is %q", got)
 	}
 	// R4'S TWO MARKS: the answer is not the whole work, and the charge is short.
 	if res.SubagentGap != types.SubagentCut || res.SpendGap != types.SpendCut || res.SpendGapWhy != types.SpendWhySubagentCut {
 		t.Errorf("an ended run whose sub-agent worked is marked %q, spend %q (%q); want both cut", res.SubagentGap,
 			res.SpendGap, res.SpendGapWhy)
-	}
-	if execs := recorded(t, record, "execs"); len(execs) != 1 {
-		t.Errorf("execs %q; want no turn after the end", execs)
-	}
-	if got := subagentsLine(t, box); got != `{"type":"crewlet.subagents","spawned":1,"active":1}` {
-		t.Errorf("the stream's sub-agent count is %q", got)
 	}
 	// THE WAIT ENDED BY THE END ITSELF, never left to die with its server.
 	if errs := boxFile(t, box, executor.PathsFor(box).Err()); !strings.Contains(errs, "ended with 1 of them still working") {

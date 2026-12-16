@@ -79,6 +79,7 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.threadFile, "thread-file", "", "")
 	set.StringVar(&f.socket, "socket", "", "")
 	set.BoolVar(&f.once, "once", false, "")
+	set.IntVar(&f.after, "after", -1, "")
 	f.digests = digestFlag{}
 	set.Var(f.digests, "skill-digest", "")
 	set.StringVar(&f.rollout, "rollout", "", "")

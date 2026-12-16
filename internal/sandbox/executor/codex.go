@@ -253,7 +253,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	}
 	// THE BRIEF ON STDIN (`-`), as `exec --remote` reads it (measured on 0.171.0),
 	// and the run held open until its sub-agents are done ([codexRun]).
-	b.WriteString(codexRun(paths))
+	b.WriteString(codexRun(paths, req.Limits.MaxTurns))
 	b.WriteString(recordsDue())
 	b.WriteString(launchHarness(`codexrun "$@"`, paths))
 	if helped {

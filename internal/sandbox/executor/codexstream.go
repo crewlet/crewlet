@@ -46,9 +46,10 @@ type codexEvent struct {
 	Item     *codexItem      `json:"item"`
 	Line     json.RawMessage `json:"line"`
 	Rounds   int             `json:"rounds"`
-	// Spawned and Active are a [codexSubagentsEvent]'s.
-	Spawned *int `json:"spawned"`
-	Active  int  `json:"active"`
+	// Spawned, Active and Undelivered are a [codexSubagentsEvent]'s.
+	Spawned     *int `json:"spawned"`
+	Active      int  `json:"active"`
+	Undelivered int  `json:"undelivered"`
 }
 
 // codexError is a turn.failed event's error.
@@ -104,10 +105,11 @@ type codexEvents struct {
 	interrupted bool
 	helperLost  bool
 	// subagentsSaid is whether the script counted the run's sub-agent threads
-	// ([codexSubagentsEvent]), and subagentsWorking those still working as the
-	// run ended.
-	subagentsSaid    bool
-	subagentsWorking int
+	// ([codexSubagentsEvent]), subagentsWorking those still working as the run
+	// ended, and subagentsUndelivered those whose result reached no request.
+	subagentsSaid        bool
+	subagentsWorking     int
+	subagentsUndelivered int
 	// responses is the model responses the run's rollout lines record
 	// ([codexEvents.Requests]), counted as each line is fed, whatever the
 	// rollout's bound kept of it; skippedResponses, those of lines past the
@@ -198,7 +200,7 @@ func (d *codexEvents) Line(line []byte) {
 		d.capped = max(ev.Rounds, 1)
 	case codexSubagentsEvent:
 		if ev.Spawned != nil {
-			d.subagentsSaid, d.subagentsWorking = true, ev.Active
+			d.subagentsSaid, d.subagentsWorking, d.subagentsUndelivered = true, ev.Active, ev.Undelivered
 		}
 	case codexHelperLostEvent:
 		d.helperLost = true
@@ -450,12 +452,13 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 }
 
 // subagentGap is the run's sub-agents' end ([sandbox.Result.SubagentGap]):
-// cut where the script counted one still working as the run ended, unknown
-// where it counted none at all (the run killed before it could), a run that
-// reported no thread excepted: it started none.
+// cut where the script counted one still working as the run ended, or one
+// whose result reached no model request (no further turn took it: the cap, a
+// failed turn, an end); unknown where it counted none at all (the run killed
+// before it could), a run that reported no thread excepted: it started none.
 func (d *codexEvents) subagentGap() types.SubagentGap {
 	switch {
-	case d.subagentsWorking > 0:
+	case d.subagentsWorking > 0, d.subagentsUndelivered > 0:
 		return types.SubagentCut
 	case !d.subagentsSaid && d.threadID != "":
 		return types.SubagentUnknown
