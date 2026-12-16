@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // The kubernetes backend (ADR-0192): each box is a pod of the plain box
@@ -349,23 +350,24 @@ func (k *KubeBoxes) boxOf(pod *corev1.Pod) *kubeBox {
 // already gone is no error. The box is counted to its end, and what it used
 // kept for its seat, first.
 func (k *KubeBoxes) Kill(ctx context.Context, sandboxID string) error {
-	_, err := k.endTaken(ctx, sandboxID)
+	_, err := k.endTaken(ctx, sandboxID, "", executorkeep.BoxTaken)
 	return err
 }
 
-// endTaken is [KubeBoxes.Kill], answering the turn whose home the box took,
-// which its end wrote taken ([KubeBoxes.noteTook]): "" where it took none, or
-// was gone already and nothing here wrote it.
-func (k *KubeBoxes) endTaken(ctx context.Context, sandboxID string) (string, error) {
+// endTaken is [KubeBoxes.Kill] writing loss as why the home turn left went
+// ([KubeBoxes.noteTook]), where the box took that one, and answering whether it
+// did. A box that took another is written taken, as any end does; one gone
+// already, or that took none, writes nothing.
+func (k *KubeBoxes) endTaken(ctx context.Context, sandboxID, turn string, loss executorkeep.BoxLoss) (bool, error) {
 	if !kubeBoxID.MatchString(sandboxID) {
-		return "", nil
+		return false, nil
 	}
 	pod, at, err := k.getAt(ctx, sandboxID)
 	switch {
 	case apierrors.IsNotFound(err):
-		return "", nil
+		return false, nil
 	case err != nil:
-		return "", kubeRefusal(ctx, "read the box's pod", err)
+		return false, kubeRefusal(ctx, "read the box's pod", err)
 	}
 	// COUNTED TO NOW BEFORE IT GOES. A kill stops a box all the same where
 	// the count fails: the meter has counted it to its last pass.
@@ -373,7 +375,11 @@ func (k *KubeBoxes) endTaken(ctx context.Context, sandboxID string) (string, err
 	if err != nil {
 		log.WarnContext(ctx, "kubernetes_box_end_not_counted", "sandbox_id", sandboxID, "error", err.Error())
 	}
-	return pod.Annotations[kubeAnnotateTook], k.retire(ctx, pod, peak)
+	noted := turn != "" && pod.Annotations[kubeAnnotateTook] == turn
+	if !noted {
+		loss = executorkeep.BoxTaken
+	}
+	return noted, k.retire(ctx, pod, peak, loss)
 }
 
 // RunBoxes lists the box pods this node made for a run, for its host's sweep
@@ -491,7 +497,7 @@ func (k *KubeBoxes) ended(ctx context.Context, pod *corev1.Pod, at time.Time) {
 			"detail", "the ended pod is kept until its end is counted")
 		return
 	}
-	if err := k.retire(ctx, pod, peak); err != nil {
+	if err := k.retire(ctx, pod, peak, executorkeep.BoxTaken); err != nil {
 		log.WarnContext(ctx, "kubernetes_box_not_removed", "sandbox_id", pod.Name, "error", err.Error())
 	}
 }
@@ -499,11 +505,11 @@ func (k *KubeBoxes) ended(ctx context.Context, pod *corev1.Pod, at time.Time) {
 // retire deletes a counted box's pod by its UID and keeps peak, the most it
 // was seen to use, for its seat: all of its ceiling's memory where the kernel
 // ended it for its memory, even if nothing was read of it. Only the delete
-// that takes a pod not yet deleting keeps it, so a box is kept once. A home the
-// pod took is written taken first ([KubeBoxes.noteTook]): its claim goes with
-// the pod.
-func (k *KubeBoxes) retire(ctx context.Context, pod *corev1.Pod, peak coord.BoxUse) error {
-	k.noteTook(ctx, pod)
+// that takes a pod not yet deleting keeps it, so a box is kept once. Why a home
+// the pod took went is written first, as loss ([KubeBoxes.noteTook]): its claim
+// goes with the pod.
+func (k *KubeBoxes) retire(ctx context.Context, pod *corev1.Pod, peak coord.BoxUse, loss executorkeep.BoxLoss) error {
+	k.noteTook(ctx, pod, loss)
 	err := k.delete(ctx, pod.Name, pod.UID)
 	switch {
 	case apierrors.IsNotFound(err) || apierrors.IsConflict(err):

@@ -35,8 +35,8 @@ const (
 	insertArchiveStatement = `
 		INSERT INTO executor_box_archives (agent_handle, turn_id, conversation_key, object, object_hash,
 			object_size, base_kind, base_key, image_id, harness, cell, setup, box_since, made_at, left_out,
-			left_out_more, taken_by, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
+			left_out_more, memory_launch, taken_by, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
 		ON CONFLICT (agent_handle, turn_id) DO NOTHING`
 
 	// seatArchivesOldestStatement is a seat's archives, oldest first: what
@@ -112,7 +112,7 @@ func nameArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive) 
 	}
 	res, err := tx.ExecContext(ctx, insertArchiveStatement, p.Handle, p.Turn, p.ConversationKey,
 		p.Object, p.ObjectHash, p.ObjectSize, string(p.Base), p.BaseKey, p.ImageID, p.Harness, p.Cell,
-		p.Setup, store.EncodeTime(p.BoxSince), c.at(), string(leftOut), max(p.LeftOutMore, 0), c.packed)
+		p.Setup, store.EncodeTime(p.BoxSince), c.at(), string(leftOut), max(p.LeftOutMore, 0), p.MemoryLaunch, c.packed)
 	if err != nil {
 		return 0, fmt.Errorf("executordomain: name %s's box archive of turn %s at %s: %w",
 			p.Handle, p.Turn, c.position, err)

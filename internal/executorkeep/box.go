@@ -94,6 +94,10 @@ const (
 	// BoxKeeperGone is when no process of the node keeping it took the ask:
 	// the node holds no presence, or its build seals no box on ask.
 	BoxKeeperGone BoxLoss = "keeper_gone"
+	// BoxSetupUnknown is when its last launch's listing of what its setup left
+	// in its harness's shared memory is unknown, so its take could not bring
+	// that memory back to the setup's.
+	BoxSetupUnknown BoxLoss = "setup_unknown"
 	// BoxClaimUnreachable is when its home is kept on a kubernetes claim and
 	// no pod mounting the claim started within the take's wait: its volume's
 	// node is gone or full, or its zone has no room. The claim is deleted.
@@ -110,7 +114,7 @@ const BoxArchiveMaxBytes int64 = 1280 << 20
 // BoxLosses are every reason this build names.
 var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
 	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff, BoxRestoreBusy, BoxArchiveSlow, BoxKeeperBusy,
-	BoxKeeperRefused, BoxKeeperWithdrawn, BoxKeeperGone, BoxClaimUnreachable}
+	BoxKeeperRefused, BoxKeeperWithdrawn, BoxKeeperGone, BoxSetupUnknown, BoxClaimUnreachable}
 
 // Valid reports whether l is one this build names.
 func (l BoxLoss) Valid() bool { return slices.Contains(BoxLosses, l) }

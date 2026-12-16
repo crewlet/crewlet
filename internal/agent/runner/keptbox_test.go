@@ -111,6 +111,8 @@ func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 			want: func(s *runner.SessionContinuation) string { return s.Mismatch }},
 		"its storage unreachable": {d: runner.SessionDecision{Moved: executorkeep.BoxClaimUnreachable, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Unreachable }},
+		"its setup unknown": {d: runner.SessionDecision{Moved: executorkeep.BoxSetupUnknown, NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.SetupUnknown }},
 		"any other": {d: runner.SessionDecision{NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Replaced }},
 	} {

@@ -1,0 +1,11 @@
+-- A seat's harness file is restored with its executable bit, so a skill's
+-- script runs where the seat's next turn does (internal/executorkeep's package
+-- doc, "A seat's harness files").
+--
+-- `executable` is 1 where the file is kept with its owner's executable bit,
+-- copied from a harness record as every other column of the row is (0229).
+--
+-- NO BACKFILL: no record written before this build says it, and one that does
+-- is stamped at executor record version 20, which an older build retains
+-- rather than applies without it.
+ALTER TABLE executor_harness_files ADD COLUMN executable INTEGER NOT NULL DEFAULT 0;

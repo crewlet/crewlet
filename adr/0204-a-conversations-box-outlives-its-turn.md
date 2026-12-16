@@ -73,6 +73,7 @@
   - `internal/sandbox.TestABoxesEndOutwaitsAStoreThatIsAway`
   - `internal/sandbox.TestANoteOfATakenHomeLeavesTheDeleteHalfTheTeardown`
   - `internal/sandbox.TestAFailedSetupsDropWritesTheTakenHomeOnce`
+  - `internal/sandbox.TestAHomeWhoseLastSetupIsUnknownEndsWithTheBoxThatTookIt`
   - `internal/sandbox.TestABoxWaitingOnThisNodeIsLetGoWhenItsConversationMovesToTheCluster`
   - `internal/sandbox.TestABoxKeptOnANodesDiskIsNotAskedOfTheCell`
   - `internal/maintenance.TestWhyAKeptHomeWentIsSweptAtTheAgeItsBoxIsContinuedIn`
@@ -112,15 +113,16 @@ each the fallback for the one before:
    the claim holds the keep, the keep creates the record as `gone`, so a claim
    deleted outside the engine is told from one never kept, and a keep that
    failed leaves none. Every write is a compare-and-swap, and `taken` is
-   replaced only by its taker's own reason: a deleter that judged the claim
+   replaced only by its taker's own reason (storage no node reached, or a last
+   setup not known), which nothing replaces: a deleter that judged the claim
    before the take lands after it. The taker writes it again at its keep or its
    drop, and the orphan sweep for a taker that died. While a taken home's box
    lives its claim names the taker, and goes with the box's pod where nothing
    keeps it, so the pod names the turn that left the home, and whatever ends
-   the box writes `taken` before deleting the pod: no node has to remember
-   that the store was away at the take. A write the store refuses
-   blocks neither the keep, the take nor the delete: a keep's counts an
-   outside deletion as `not_kept`, a reason's leaves `gone`, and so does
+   the box writes `taken`, or its taker's own reason, before deleting the pod:
+   no node has to remember that the store was away at the take. A write the
+   store refuses blocks neither the keep, the take nor the delete: a keep's
+   counts an outside deletion as `not_kept`, a reason's leaves `gone`, and so does
    `taken` where the store refused it at the take and at every write after
    (its taker's drop and its box's end try past an election of the store's
    leader), or at the take alone and the pod was then deleted outside the

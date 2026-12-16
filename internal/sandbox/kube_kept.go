@@ -1013,9 +1013,8 @@ func (s *kubeClaims) wentAs(ctx context.Context, turn string) (executorkeep.BoxL
 // where the claim is still box's, and gives it back to taken where a take won
 // in between.
 func (s *kubeClaims) Forget(ctx context.Context, box KeptBox) error {
-	if why := cmp.Or(box.Gone, executorkeep.BoxTaken); box.TakenBy != "" &&
-		(!box.noted || why != executorkeep.BoxTaken) {
-		s.noteEnd(ctx, box.Turn, why)
+	if box.TakenBy != "" && !box.noted {
+		s.noteEnd(ctx, box.Turn, cmp.Or(box.Gone, executorkeep.BoxTaken))
 	}
 	name := box.claim
 	if name == "" {

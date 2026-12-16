@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -81,6 +82,12 @@ type KeptBox struct {
 	TakenBy string
 	Gone    executorkeep.BoxLoss
 
+	// MemoryLaunch is the digest of the record of what its last job's
+	// launch restored of its harness's memory ([LaunchRecord.MemoryLaunch]),
+	// whose setup a take brings the box back to before its steps run again
+	// ([SetupReverter]); sealed, the box's row names it too.
+	MemoryLaunch string
+
 	// claim is the claim holding a kubernetes home's record, as listed
 	// ([KubeHomes]), and activated the activation stamp of the revision its
 	// setup key was made under ([selfRecording.Activated]); a node file's
@@ -89,8 +96,8 @@ type KeptBox struct {
 	claim     string
 	activated int64
 
-	// noted is whether the box's end already wrote the kubernetes home it took
-	// taken ([takenEnder]), or spent its time trying: its drop writes it no
+	// noted is whether the box's end already wrote why the kubernetes home it
+	// took went ([takenEnder]), or spent its time trying: its drop writes it no
 	// second time, which would hold the launch dropping it as long again.
 	noted bool
 }
@@ -197,11 +204,11 @@ type selfRecording interface {
 	Activated() time.Time
 }
 
-// takenEnder is a cell whose end of a box writes the kept home it took taken
-// itself, for whoever ends it ([KubeBoxes.noteTook]). endTaken is its Kill,
-// answering the turn that left the home so noted, "" for none.
+// takenEnder is a cell whose end of a box writes why the kept home it took went
+// itself, for whoever ends it ([KubeBoxes.noteTook]). endTaken is its Kill:
+// loss is written where the home is the one turn left, and noted says it was.
 type takenEnder interface {
-	endTaken(ctx context.Context, box string) (turn string, err error)
+	endTaken(ctx context.Context, box, turn string, loss executorkeep.BoxLoss) (noted bool, err error)
 }
 
 // recordsOf is where a box keeper keeps is recorded: its own records where it
@@ -397,7 +404,7 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) bool {
 	record := KeptBox{Box: run.SandboxID, Seat: run.AgentID, Handle: run.AgentHandle, Turn: run.TurnID,
 		Harness: run.Harness, Placement: Placement(run.Placement), ImageID: facts.ImageID,
 		SetupKey: facts.SetupKey, Bytes: facts.Bytes, KeptAt: c.now().UTC(), BoxSince: run.BoxSince,
-		Removed: removed, RemovedMore: more}
+		Removed: removed, RemovedMore: more, MemoryLaunch: run.Launch.MemoryLaunch}
 	if err := store.Keep(ctx, record); err != nil {
 		c.notKept(ctx, run, fmt.Errorf("its record could not be written: %w", err))
 		return false
@@ -568,9 +575,7 @@ func (c *Coordinator) dropKept(ctx context.Context, r KeptBox, reason executorke
 	}
 	if provider, err := m.Provider(r.Placement); err == nil {
 		if ender, ok := provider.(takenEnder); ok {
-			var turn string
-			turn, err = ender.endTaken(killCtx, r.Box)
-			r.noted = turn != "" && turn == r.Turn
+			r.noted, err = ender.endTaken(killCtx, r.Box, r.Turn, cmp.Or(reason, executorkeep.BoxTaken))
 		} else {
 			err = provider.Kill(killCtx, r.Box)
 		}
@@ -644,6 +649,9 @@ type keptTake struct {
 	// since is the taken box's date ([KeptBox.BoxSince]), which its new
 	// row keeps ([BoxRef.Since]).
 	since coord.Stored[coord.InRuns]
+	// setupLost is each shared memory scope the take's revert could not
+	// bring back to the box's last setup ([SetupReverter]).
+	setupLost []string
 }
 
 // takeKept takes the box the turn's base turn left, for a launch that continues
@@ -794,6 +802,15 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: lost}
 	}
 	r.TakenBy = req.Turn.TurnID // AS NOW RECORDED, which a drop below forgets
+	if r.MemoryLaunch == "" && revertsSetup(m, req.Spec.Harness) {
+		// NO RECORD TO BRING ITS MEMORY BACK BY, for good. Refused before
+		// TakeBox, which would make a kubernetes home's new pod for nothing, and
+		// after the take, so that only its taker writes why it went.
+		log.WarnContext(ctx, "sandbox_kept_setup_unknown", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+			"detail", "the kept box names no memory record, so the launch starts in a new box")
+		c.dropKept(ctx, r, executorkeep.BoxSetupUnknown)
+		return keptTake{reason: executorkeep.BoxSetupUnknown}
+	}
 	box, outcome, err := keeper.TakeBox(ctx, r, req.Spec)
 	if errors.Is(err, ErrBoxGone) {
 		log.WarnContext(ctx, "sandbox_kept_gone", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
@@ -806,28 +823,71 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: loss}
 	}
 	var runner Runner
+	var setupLost []string
 	if err == nil {
-		runner, err = m.RunnerFor(req.Spec.Harness)
+		runner, setupLost, err = readyTaken(ctx, m, req, box, r.MemoryLaunch, slices.Concat(steps, rest[prefix:]))
 	}
-	if err == nil {
-		stop := keepProvisioning(ctx, box)
-		err = ApplySetup(ctx, box, slices.Concat(steps, rest[prefix:]), req.Spec.Env)
-		stop()
+	if err != nil && box != nil {
+		r.Box = box.ID() // THE BOX TAKEN, a new pod where the cell moved the home
+	}
+	if errors.Is(err, ErrSetupUnknown) {
+		log.WarnContext(ctx, "sandbox_kept_setup_unknown", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+			"detail", "the launch starts in a new box")
+		c.dropKept(ctx, r, executorkeep.BoxSetupUnknown)
+		return keptTake{reason: executorkeep.BoxSetupUnknown}
 	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"error", err.Error(), "detail", "the kept box is reclaimed and the launch starts in a new one")
-		if box != nil {
-			r.Box = box.ID() // THE BOX TAKEN, a new pod where the cell moved the home
-		}
 		c.dropKept(ctx, r, "")
 		return keptTake{reason: executorkeep.BoxFailed}
 	}
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))
 	_, homeOnly := keeper.(homeKeeper)
-	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, homeOnly: homeOnly}
+	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, setupLost: setupLost,
+		homeOnly: homeOnly}
 }
+
+// readyTaken readies box, kept or restored from its seal, for a next turn's
+// launch: its harness's shared memory brought back to the setup of the last
+// launch in it, whose record's digest from is ([SetupReverter]), FIRST, so the
+// steps then run again over what a new box's would. It answers the launch's
+// runner and the scopes the revert lost; [ErrSetupUnknown] is a box not to be
+// taken.
+func readyTaken(ctx context.Context, m *Manager, req LaunchRequest, box Sandbox, from string,
+	steps []SetupStep) (Runner, []string, error) {
+	runner, err := m.RunnerFor(req.Spec.Harness)
+	if err != nil {
+		return nil, nil, err
+	}
+	var lost []string
+	if reverter, ok := runner.(SetupReverter); ok {
+		if lost, err = reverter.RevertSetup(ctx, box, from); err != nil {
+			return nil, nil, err
+		}
+	}
+	stop := keepProvisioning(ctx, box)
+	defer stop()
+	return runner, lost, ApplySetup(ctx, box, steps, req.Spec.Env)
+}
+
+// SetupReverter is a runner that brings a box a next turn takes, kept or
+// restored from its seal, back to the box's last setup before its steps run
+// again: each shared scope of its harness's memory to what the listing of the
+// launch whose record digest from names holds, judged by content and put back
+// from that launch's copy. lost names each scope it could not;
+// [ErrSetupUnknown] is a last listing not had, whose box is not taken.
+// RevertsSetup says whether the harness has such a scope, so a box naming no
+// record is refused before it is taken.
+type SetupReverter interface {
+	RevertSetup(ctx context.Context, box Sandbox, from string) (lost []string, err error)
+	RevertsSetup() bool
+}
+
+// ErrSetupUnknown is a box whose last launch's setup listing is unknown: what
+// of its harness's shared memory is the setup's cannot be told.
+var ErrSetupUnknown = errors.New("sandbox: the box's last setup listing is unknown")
 
 // keptOf is the record of the box turn left on this node's disk, false for
 // none: the node's file alone, never a cell's own records ([selfRecording]).

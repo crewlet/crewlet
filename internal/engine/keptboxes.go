@@ -32,16 +32,17 @@ func (k keptBoxes) Keep(ctx context.Context, box sandbox.KeptBox) error {
 	}
 	return k.db.Tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO kept_boxes (box, seat, handle, turn, harness, placement,
-			image_id, setup_key, bytes, kept_at, box_since, removed, removed_more, taken_by, gone)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			image_id, setup_key, bytes, kept_at, box_since, removed, removed_more, taken_by, gone, memory_launch)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (box) DO UPDATE SET seat = excluded.seat, handle = excluded.handle,
 			turn = excluded.turn, harness = excluded.harness, placement = excluded.placement,
 			image_id = excluded.image_id, setup_key = excluded.setup_key, bytes = excluded.bytes,
 			kept_at = excluded.kept_at, box_since = excluded.box_since, removed = excluded.removed,
-			removed_more = excluded.removed_more, taken_by = excluded.taken_by, gone = excluded.gone`,
+			removed_more = excluded.removed_more, taken_by = excluded.taken_by, gone = excluded.gone,
+			memory_launch = excluded.memory_launch`,
 			box.Box, box.Seat, box.Handle, box.Turn, box.Harness, string(box.Placement), box.ImageID,
 			box.SetupKey, box.Bytes, store.EncodeTime(box.KeptAt), store.EncodeTime(box.BoxSince.Shown()),
-			string(removed), box.RemovedMore, box.TakenBy, string(box.Gone))
+			string(removed), box.RemovedMore, box.TakenBy, string(box.Gone), box.MemoryLaunch)
 		return err
 	})
 }
@@ -80,7 +81,8 @@ func (k keptBoxes) List(ctx context.Context) ([]sandbox.KeptBox, error) {
 	var out []sandbox.KeptBox
 	err := k.db.Read(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT box, seat, handle, turn, harness, placement, image_id,
-			setup_key, bytes, kept_at, box_since, removed, removed_more, taken_by, gone FROM kept_boxes`)
+			setup_key, bytes, kept_at, box_since, removed, removed_more, taken_by, gone, memory_launch
+			FROM kept_boxes`)
 		if err != nil {
 			return err
 		}
@@ -94,7 +96,7 @@ func (k keptBoxes) List(ctx context.Context) ([]sandbox.KeptBox, error) {
 			)
 			if err := rows.Scan(&r.Box, &r.Seat, &r.Handle, &r.Turn, &r.Harness, &placement, &r.ImageID,
 				&r.SetupKey, &r.Bytes, &keptAt, &boxSince, &removed, &r.RemovedMore, &r.TakenBy,
-				&gone); err != nil {
+				&gone, &r.MemoryLaunch); err != nil {
 				return err
 			}
 			if err := json.Unmarshal([]byte(removed), &r.Removed); err != nil {

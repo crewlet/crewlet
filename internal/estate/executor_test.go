@@ -304,6 +304,10 @@ func (l *logbook) SealedKeys(context.Context) (executordomain.SealedCount, error
 // [sessionKey]'s reason.
 var boxKey = objstore.KeyAt(crossedAt)
 
+// memoryLaunch is the digest every case's sealed box names of its last
+// launch's memory record.
+const memoryLaunch = "5160bd218fe70bef87f3d0d7921cfeff02a4aff0c26e5ed115e46bdb2ed58cf6"
+
 // boxOf is the sealed box handle's turn left, with every field set.
 func boxOf(handle, turn string) executorkeep.BoxArchiveRow {
 	object := objstore.Object{Key: boxKey, Hash: objstore.HashOf([]byte("box/" + turn)), Size: 1 << 20}
@@ -311,7 +315,7 @@ func boxOf(handle, turn string) executorkeep.BoxArchiveRow {
 		Object: object, Base: executorkeep.BoxBaseDelta, BaseKey: "home-1", ImageID: "sha256:img",
 		Harness: "claude-code", Cell: "container", Setup: "setup-1", BoxSince: crossedAt,
 		MadeAt: crossedAt.Add(time.Hour), LeftOut: []string{".config/tool/token"}, LeftOutMore: 2,
-		TakenBy: liveTurn}
+		MemoryLaunch: memoryLaunch, TakenBy: liveTurn}
 }
 
 func (l *logbook) BoxArchive(_ context.Context, handle, turn string,
@@ -448,7 +452,7 @@ func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
 	prov := harnessProvenance()
 	return executordomain.HarnessFile{Handle: handle, Harness: harness, Path: path,
 		Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), Digest: "digest-1", Size: 5,
-		KeptBytes: 7, Inline: true, Content: "notes",
+		Executable: true, KeptBytes: 7, Inline: true, Content: "notes",
 		Object:     objstore.Object{Key: sessionKey, Hash: objstore.HashOf([]byte(path)), Size: 9},
 		ContentKey: "k1", WrittenBy: "engine", WrittenAt: crossedAt,
 		Entries: []executordomain.HarnessEntry{{Key: "memory/a.md", Turn: liveTurn, Provenance: &prov}}}
@@ -467,13 +471,13 @@ func harnessSetOf(handle, harness string) executordomain.HarnessSet {
 func harnessTurnOf(harness string) executordomain.HarnessTurn {
 	captured := "- memory/a.md a\n- memory/b.md b\n"
 	base := executorkeep.BaseOf(executorkeep.WholeFile, "- memory/a.md a\n")
-	base.Unsplit = true
+	base.Unsplit, base.Executable = true, true
 	sealed := executorkeep.SealedObject{Object: objstore.Object{Key: sessionKey,
 		Hash: objstore.HashOf([]byte(captured)), Size: int64(len(captured))}, ContentKey: "k1"}
 	return executordomain.HarnessTurn{Handle: "swe", Harness: harness, Provenance: harnessProvenance(),
 		Files: []executorkeep.FileChange{{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
 			Format: executorkeep.WholeFile.Name(), Base: &base, Digest: executorkeep.FileDigest(captured),
-			Size: int64(len(captured)), Captured: &captured, Object: &sealed}},
+			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed}},
 		LeftOut: harnessLeftOuts()}
 }
 
@@ -763,7 +767,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	newBox := executordomain.NewBoxArchive{Handle: "swe", Turn: endedTurn, ConversationKey: conversation,
 		Object: boxOf("swe", endedTurn).Object, Base: executorkeep.BoxBaseDelta, BaseKey: "home-1",
 		ImageID: "sha256:img", Harness: "claude-code", Cell: "container", Setup: "setup-1",
-		BoxSince: crossedAt, Budget: 4 << 30, LeftOut: []string{".config/tool/token"}, LeftOutMore: 2}
+		BoxSince: crossedAt, Budget: 4 << 30, LeftOut: []string{".config/tool/token"}, LeftOutMore: 2,
+		MemoryLaunch: memoryLaunch}
 	whole(t, "the case's box", newBox)
 	for name, write := range map[string]func() (statelog.Result, error){
 		"end_lost:swe:" + conversation + ":" + liveTurn + ":2023-11-14T22:13:20Z": func() (statelog.Result, error) {

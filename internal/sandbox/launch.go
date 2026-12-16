@@ -1292,12 +1292,15 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// caller passed alongside would be a second answer to the same
 		// question, and it was the one nobody filled in: every launch
 		// went out uncapped while the field looked wired.
-		Limits:     Limits{MaxTurns: req.Spec.MaxTurns},
-		Model:      req.Model,
-		Effort:     req.Effort,
-		WebDenied:  req.WebDenied,
-		Memory:     req.Memory,
-		MCPServers: req.MCPServers,
+		Limits:    Limits{MaxTurns: req.Spec.MaxTurns},
+		Model:     req.Model,
+		Effort:    req.Effort,
+		WebDenied: req.WebDenied,
+		Memory:    req.Memory,
+		// WHERE THE LISTING OF WHAT THE BOX'S SETUP LEFT COMES FROM: the box,
+		// made for this job, or the record of the job it was made for.
+		MemorySetup: memorySetupOf(took, reused, opened.Prior),
+		MCPServers:  req.MCPServers,
 		// WHERE THE JOB'S HARNESS ASKS FOR ITS TURN'S NOTES, as the job's own
 		// opening answered it — see [Opening.Steer].
 		Steer: steer,
@@ -1859,4 +1862,19 @@ func followUpOf(c *Continuation) FollowUpReason {
 		return ""
 	}
 	return c.Reason
+}
+
+// memorySetupOf is where a job's listing of what its box's setup left comes
+// from ([MemorySetup]): a box made for it, or one kept or restored from its
+// seal that its take ran the steps again in, lists it, with the scopes that
+// take's revert lost; the turn's own carries the record of the job it was made
+// for.
+func memorySetupOf(took keptTake, reused bool, prior PriorBox) MemorySetup {
+	switch {
+	case took.box != nil:
+		return MemorySetup{Made: true, Lost: took.setupLost}
+	case reused:
+		return MemorySetup{From: prior.MemoryLaunch}
+	}
+	return MemorySetup{Made: true}
 }

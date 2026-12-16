@@ -59,8 +59,8 @@ func (s *kubeClaims) noteKept(ctx context.Context, turn string) {
 
 // noteLoss records why the home turn left is not there for its next turn.
 // TAKEN IS FINAL but for the turn that took it, whose own reason (storage no
-// node reached) says more and nothing replaces: a watch or an eviction that
-// judged the claim before the take writes over neither.
+// node reached, a last setup not known) says more and nothing replaces: a watch
+// or an eviction that judged the claim before the take writes over neither.
 func (s *kubeClaims) noteLoss(ctx context.Context, turn string, loss executorkeep.BoxLoss, byTaker bool) {
 	s.noteLossOver(ctx, kubeCallBudget, retry.DefaultBackoff, turn, loss, byTaker)
 }
@@ -76,12 +76,13 @@ const (
 	kubeTookBudget = jsprovision.Election + 2*time.Second
 )
 
-// noteTook records, as pod's box is torn down, that the home it took was taken:
-// the claim that said so goes with the pod. Already written, at the take or
-// with the taker's own reason, it stays.
-func (k *KubeBoxes) noteTook(ctx context.Context, pod *corev1.Pod) {
+// noteTook records, as pod's box is torn down, why the home it took went: taken,
+// or loss where its taker let it go for a reason of its own. The claim that
+// said it was taken goes with the pod. The taker's own reason, once written,
+// stays.
+func (k *KubeBoxes) noteTook(ctx context.Context, pod *corev1.Pod, loss executorkeep.BoxLoss) {
 	if turn := pod.Annotations[kubeAnnotateTook]; turn != "" {
-		(&kubeClaims{boxes: k}).noteEnd(ctx, turn, executorkeep.BoxTaken)
+		(&kubeClaims{boxes: k}).noteEnd(ctx, turn, loss)
 	}
 }
 
@@ -106,7 +107,7 @@ func (s *kubeClaims) noteLossOver(ctx context.Context, within time.Duration, tri
 
 	err := s.writeLoss(ctx, within, tries, turn, loss, func(held executorkeep.BoxLoss) bool {
 		switch held {
-		case executorkeep.BoxClaimUnreachable:
+		case executorkeep.BoxClaimUnreachable, executorkeep.BoxSetupUnknown:
 			return false
 		case executorkeep.BoxTaken:
 			return byTaker

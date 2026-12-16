@@ -38,9 +38,9 @@ const (
 	// harnessColumns are a file row's columns, its content included, and
 	// harnessBareColumns the same with the content left out, its presence
 	// alone told.
-	harnessColumns = `path, kind, format, digest, size, kept_bytes, content IS NOT NULL, content, object,
+	harnessColumns = `path, kind, format, digest, size, executable, kept_bytes, content IS NOT NULL, content, object,
 		object_hash, object_size, content_key, written_by, written_at`
-	harnessBareColumns = `path, kind, format, digest, size, kept_bytes, content IS NOT NULL, '', object,
+	harnessBareColumns = `path, kind, format, digest, size, executable, kept_bytes, content IS NOT NULL, '', object,
 		object_hash, object_size, content_key, written_by, written_at`
 
 	// harnessSetStatement is one harness's files of a seat, in path order;
@@ -95,6 +95,9 @@ type HarnessFile struct {
 	Digest    string
 	Size      int64
 	KeptBytes int64
+
+	// Executable is whether a launch restores it with its executable bit.
+	Executable bool
 
 	// Inline says the row holds the content, which Content then is, unless
 	// the read left contents out. Otherwise Object names the sealed object
@@ -320,8 +323,8 @@ func scanHarnessFile(row rowScanner, handle, harness string) (HarnessFile, error
 		objectSize, at  int64
 		inline          bool
 	)
-	if err := row.Scan(&f.Path, &kind, &f.Format, &f.Digest, &f.Size, &f.KeptBytes, &inline, &content,
-		&object, &objectHash, &objectSize, &f.ContentKey, &f.WrittenBy, &at); err != nil {
+	if err := row.Scan(&f.Path, &kind, &f.Format, &f.Digest, &f.Size, &f.Executable, &f.KeptBytes, &inline,
+		&content, &object, &objectHash, &objectSize, &f.ContentKey, &f.WrittenBy, &at); err != nil {
 		return HarnessFile{}, err
 	}
 	f.Kind, f.Inline, f.Content, f.WrittenAt = executorkeep.FileKind(kind), inline, content.String, store.DecodeTime(at)

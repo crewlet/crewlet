@@ -582,25 +582,100 @@ func TestATakenHomeIsRecordedTakenHoweverItsTakeEnds(t *testing.T) {
 	}
 }
 
-// STORAGE NO NODE REACHED STAYS THE REASON once the taker wrote it: its drop
-// again, or a sweep of the claim it left, says no more than that.
+// THE TAKER'S OWN REASON STAYS once it wrote it, storage no node reached or a
+// last setup not known: its drop again, or a sweep of the claim it left, says no
+// more than that.
 //
-// Mutation: let taken replace it, and this goes red.
+// Mutation: let taken replace either, and this goes red.
 func TestAnUnreachableHomeStaysUnreachable(t *testing.T) {
 	t.Parallel()
-	f := newKeptKube(t)
-	homes := f.homes(t, "f1eet/node-1")
-	_, read := keepOne(t, f, homes)
-	takenBy(t, homes, read, "t2")
-	read.TakenBy, read.Gone = "t2", executorkeep.BoxClaimUnreachable
-	for _, reason := range []executorkeep.BoxLoss{executorkeep.BoxClaimUnreachable, ""} {
-		read.Gone = reason
-		if err := homes.KeptRecords().Forget(t.Context(), read); err != nil {
-			t.Fatalf("Forget: %v", err)
-		}
+	for _, own := range []executorkeep.BoxLoss{executorkeep.BoxClaimUnreachable, executorkeep.BoxSetupUnknown} {
+		t.Run(string(own), func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			homes := f.homes(t, "f1eet/node-1")
+			_, read := keepOne(t, f, homes)
+			takenBy(t, homes, read, "t2")
+			read.TakenBy = "t2"
+			for _, reason := range []executorkeep.BoxLoss{own, ""} {
+				read.Gone = reason
+				if err := homes.KeptRecords().Forget(t.Context(), read); err != nil {
+					t.Fatalf("Forget: %v", err)
+				}
+			}
+			if got := lossOf(t, f, "t1"); got != own {
+				t.Errorf("the record says the home went as %q, want %q", got, own)
+			}
+		})
 	}
-	if got := lossOf(t, f, "t1"); got != executorkeep.BoxClaimUnreachable {
-		t.Errorf("the record says the home went as %q, want claim_unreachable", got)
+}
+
+// podsMade counts the pods the cluster is asked to make from here on.
+func podsMade(f *kubeFixture) *atomic.Int64 {
+	var made atomic.Int64
+	f.cluster.API().Core.(*fake.Clientset).PrependReactor("create", "pods",
+		func(k8stesting.Action) (bool, runtime.Object, error) { made.Add(1); return false, nil, nil })
+	return &made
+}
+
+// A HOME WHOSE LAST SETUP IS UNKNOWN ENDS WITH THE BOX THAT TOOK IT, if one was
+// made. One kept with no memory record is let go by its taker before any pod is
+// made over it. One whose record proves not the engine's is by then in a new
+// pod, so the drop ends that one, not the one the home was kept from, and the
+// claim goes after it. Why is written once, for every turn that asks later.
+//
+// Mutation: take a home with no record, and a pod is made; drop a taken one
+// under the id of the box it was kept from, and the new pod runs on over a
+// deleted claim; have the box's end write taken, and the reason needs a second
+// write of its own.
+func TestAHomeWhoseLastSetupIsUnknownEndsWithTheBoxThatTookIt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		record string // the memory record the home was kept with
+		away   bool   // the store refuses throughout
+		made   int64
+	}{
+		"no record":                           {},
+		"no record, no store":                 {away: true},
+		"a record not the engine's":           {record: "m-1", made: 1},
+		"a record not the engine's, no store": {record: "m-1", away: true, made: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			uses := &lossUses{KubeUses: f.uses}
+			homes := f.homesOver(t, "f1eet/node-1", time.Time{}, uses)
+			sandbox.RetryKubeTooksEvery(homes.KubeBoxes, time.Millisecond)
+			old, _ := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code",
+				MemoryLaunch: tc.record, BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+			node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+			node.RevertsSetup(t, "m-1")
+			made := podsMade(f)
+			uses.down.Store(tc.away)
+			uses.reads.Store(0)
+			if loss, counted := node.Take(t, "t1", "t2", conversing("t2")); loss != executorkeep.BoxSetupUnknown ||
+				counted != "fresh/setup_unknown" {
+				t.Errorf("the launch = %q, counted %q; want setup_unknown", loss, counted)
+			}
+			if got := made.Load(); got != tc.made {
+				t.Errorf("the launch made %d pods over the home of %s, want %d", got, old, tc.made)
+			}
+			if pods, claims := f.cluster.Pods(), f.cluster.Claims(); len(pods) != 0 || len(claims) != 0 {
+				t.Errorf("pods %v and claims %v are left, want any box that took the home ended and its claim gone",
+					pods, claims)
+			}
+			if tc.away {
+				want := int64(retry.DefaultBackoff.Steps + sandbox.KubeTookTries)
+				if got := uses.reads.Load(); got != want {
+					t.Errorf("the launch tried the record %d times, want %d: the take's and one end's", got, want)
+				}
+				return
+			}
+			if loss, counted := node.Take(t, "t1", "t3", conversing("t3")); loss != executorkeep.BoxSetupUnknown ||
+				counted != "fresh/setup_unknown" {
+				t.Errorf("a sibling's take after it = %q, counted %q; want setup_unknown", loss, counted)
+			}
+		})
 	}
 }
 

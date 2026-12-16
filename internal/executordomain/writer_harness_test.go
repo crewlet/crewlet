@@ -434,8 +434,10 @@ func TestAChangeNoCaptureMakesIsRefused(t *testing.T) {
 	lying.Digest = executorkeep.FileDigest("B")
 	twice := memory("memory/a.md", some("A"), some("B"))
 	twice.Base.Entries = append(twice.Base.Entries, twice.Base.Entries[0])
+	gone := memory("memory/a.md", some("A"), nil)
+	gone.Executable = true
 	for name, f := range map[string]executorkeep.FileChange{"inline and sealed": both, "a lying digest": lying,
-		"a base keyed twice": twice} {
+		"a base keyed twice": twice, "an executable removal": gone} {
 		if _, err := w.ApplyHarnessTurn(t.Context(), engineCall(), turnOf(newTurnID(), f)); !errors.Is(err,
 			executordomain.ErrInvalid) {
 			t.Errorf("%s: the apply answered %v; want ErrInvalid", name, err)
@@ -555,6 +557,60 @@ func skill(path, content string) executorkeep.FileChange {
 	c := change(path, executorkeep.WholeFile, nil, some(content))
 	c.Kind = executorkeep.FileSkill
 	return c
+}
+
+// A FILE'S EXECUTABLE BIT IS KEPT WITH IT AND READ ON EVERY NODE, merged as its
+// content is: a script's bit is what another node reads; a run's new content
+// keeps it; a run that changed only the bit is a change; a run whose box was
+// given the bit as it left it does not undo another's; and an executable index
+// keeps it through a rewrite the index rule makes.
+//
+// Mutations, each red: leave the bit off the record, the row's write or its
+// read; write nothing where the content is unchanged; take every capture's bit
+// over what is stored; drop the bit in the index rule's rewrite.
+func TestAFilesExecutableBitIsKeptOnEveryNode(t *testing.T) {
+	t.Parallel()
+	log := openExecutorLog(t)
+	a, b := newWriteNode(t, log, "node-a"), newWriteNode(t, log, "node-b")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, a, objects)
+	const path = "skills/deploy/run.sh"
+	script := func(base, captured *string, was, is bool) executorkeep.FileChange {
+		c := change(path, executorkeep.WholeFile, base, captured)
+		c.Kind, c.Executable = executorkeep.FileSkill, is
+		if c.Base != nil {
+			c.Base.Executable = was
+		}
+		return c
+	}
+	holds := func(when, at, content string, executable bool) {
+		t.Helper()
+		b.drain()
+		f, ok := fileIn(harnessSet(t, b), at)
+		if !ok || f.Content != content || f.Executable != executable {
+			t.Errorf("%s, another node reads %s as (%q, executable %v, held %v); want (%q, %v)", when, at,
+				f.Content, f.Executable, ok, content, executable)
+		}
+	}
+	applyTurn(t, w, turnOf(newTurnID(), script(nil, some("one"), false, true)))
+	holds("a run wrote a script", path, "one", true)
+	applyTurn(t, w, turnOf(newTurnID(), script(some("one"), some("two"), true, true)))
+	holds("a run edited it", path, "two", true)
+	applyTurn(t, w, turnOf(newTurnID(), script(some("two"), some("two"), true, false)))
+	holds("a run cleared its bit alone", path, "two", false)
+	// A RUN GIVEN THE SCRIPT BEFORE THAT and leaving its bit as given changes
+	// the content alone.
+	applyTurn(t, w, turnOf(newTurnID(), script(some("two"), some("three"), true, true)))
+	holds("a concurrent run edited it", path, "three", false)
+	applyTurn(t, w, turnOf(newTurnID(), script(some("three"), some("three"), false, true)))
+	holds("a run set its bit alone", path, "three", true)
+
+	both := "- memory/a.md about a\n- memory/b.md about b\n"
+	list := index(nil, some(both))
+	list.Executable = true
+	applyTurn(t, w, turnOf(newTurnID(), list, memory("memory/a.md", nil, some("A")), memory("memory/b.md", nil, some("B"))))
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", some("A"), nil)))
+	holds("the index rule rewrote it", "MEMORY.md", "- memory/b.md about b\n", true)
 }
 
 // lastHarnessRecord is the newest record on n's log, decoded.

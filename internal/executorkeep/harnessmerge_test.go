@@ -193,6 +193,42 @@ func TestACopyItsFormatCannotKeyIsUnsplit(t *testing.T) {
 	}
 }
 
+// A FILE'S EXECUTABLE BIT MERGES AS AN ENTRY DOES: the turn's where it changed
+// the bit, was given no such file or none is kept now; what is kept otherwise.
+// Mutations, each red: always take the turn's; always keep the stored; compare
+// the turn's to the stored rather than to its base.
+func TestAnExecutableBitMergesAsAnEntryDoes(t *testing.T) {
+	t.Parallel()
+	yes, no := true, false
+	was := func(executable bool) *FileBase { return &FileBase{Executable: executable} }
+	for name, tc := range map[string]struct {
+		stored   *bool
+		base     *FileBase
+		captured bool
+		want     bool
+	}{
+		"a new script":                         {nil, nil, true, true},
+		"a new plain file":                     {nil, nil, false, false},
+		"two runs wrote one path":              {&no, nil, true, true},
+		"the turn set it":                      {&no, was(false), true, true},
+		"the turn cleared it":                  {&yes, was(true), false, false},
+		"another run set it meanwhile":         {&yes, was(false), false, true},
+		"another run cleared it meanwhile":     {&no, was(true), true, false},
+		"deleted meanwhile and written anew":   {nil, was(true), true, true},
+		"left as given and kept as it was so":  {&yes, was(true), true, true},
+		"deleted, given without and left so":   {nil, was(false), false, false},
+		"both set it from a file without":      {&yes, was(false), true, true},
+		"both cleared it from a file that had": {&no, was(true), false, false},
+	} {
+		if got := MergeExecutable(tc.stored, tc.base, tc.captured); got != tc.want {
+			t.Errorf("%s: kept executable %v, want %v", name, got, tc.want)
+		}
+	}
+	if b := (FileBase{Digest: FileDigest("x"), Executable: true}); !b.Whole().Executable {
+		t.Error("a base keyed whole lost its executable bit")
+	}
+}
+
 // A BASE NAMED BY DIGESTS ALONE MERGES AS ITS BYTES WOULD, AND A PERSON'S
 // DELETE MADE DURING THE TURN STICKS WHERE THE STORED COPY NO LONGER HOLDS
 // WHAT THE BASE NAMES: an entry (or a whole file) the base's digests name and
