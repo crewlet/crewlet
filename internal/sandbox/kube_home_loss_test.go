@@ -1000,3 +1000,31 @@ func TestABoxesEndOutwaitsAStoreThatIsAway(t *testing.T) {
 		ended(t, f, homes, box, executorkeep.BoxClaimUnreachable)
 	})
 }
+
+// A HOME WHOSE KEEP LANDED UNANSWERED STAYS FOR ITS NEXT TURN: the record lies
+// on the claim, so an ending that cannot tell whether it landed ends the box and
+// leaves the claim, which the next turn takes where the record is there, and the
+// orphan sweep deletes where it is not.
+//
+// Mutation: forget the record as a box's on the node's disk is, and the home
+// goes with it.
+func TestAHomeWhoseKeepLandedUnansweredStaysForItsNextTurn(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	box, record := keepOneFor(t, f, homes, "swe")
+	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+	if err := node.KeepUnanswered(t, record); err == nil {
+		t.Fatal("the premise: a keep nothing answered was said to land")
+	}
+	// WHAT THE ENDING THEN DOES: the box is reclaimed.
+	if err := homes.Kill(t.Context(), box); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if claims := f.cluster.Claims(); len(claims) != 1 {
+		t.Fatalf("claims %v are left, want the kept home's", claims)
+	}
+	if loss, counted := node.Take(t, "t1", "t2", conversing("t2")); loss != "" {
+		t.Errorf("the next turn's take = %q, counted %q; want the kept home", loss, counted)
+	}
+}

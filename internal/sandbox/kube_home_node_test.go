@@ -26,6 +26,9 @@ type KeptHomesNode struct {
 	// KeptOn the node its base turn's end named as keeping its box.
 	NoLead bool
 	KeptOn string
+	// unanswered is an API server whose record writes land with no answer, and
+	// which then lists no record.
+	unanswered bool
 }
 
 // hookedHomes is a node's kubernetes cell, its records the node's to hook.
@@ -47,6 +50,32 @@ func (r hookedRecords) Take(ctx context.Context, box, turn, by string) (executor
 		hook()
 	}
 	return r.KeptBoxes.Take(ctx, box, turn, by)
+}
+
+func (r hookedRecords) Keep(ctx context.Context, box KeptBox) error {
+	err := r.KeptBoxes.Keep(ctx, box)
+	if err == nil && r.node.unanswered {
+		err = context.DeadlineExceeded
+	}
+	return err
+}
+
+func (r hookedRecords) List(ctx context.Context) ([]KeptBox, error) {
+	if r.node.unanswered {
+		return nil, context.DeadlineExceeded
+	}
+	return r.KeptBoxes.List(ctx)
+}
+
+// KeepUnanswered is r's keep by its turn's ending, each write of its record
+// landing with no answer and no record read after: the error the ending reclaims
+// the box on.
+func (n *KeptHomesNode) KeepUnanswered(t *testing.T, r KeptBox) error {
+	t.Helper()
+	n.unanswered = true
+	defer func() { n.unanswered = false }()
+	_, store := keeperAndRecordsIn(n.manager, Kubernetes)
+	return n.rig.coordinator.recordKept(t.Context(), n.manager, store, r)
 }
 
 // NewKeptHomesNode is a node of homes at now, its conversation's last turn t1

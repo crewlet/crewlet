@@ -21,6 +21,11 @@
   - `internal/sandbox.TestATurnWhoseBoxALaterOneKeptIsToldItWasTaken`
   - `internal/sandbox.TestNoSweepReclaimsABoxItsEndingMayStillKeep`
   - `internal/sandbox.TestASealedBoxIsNeverBothTakenAndRestored`
+  - `internal/sandbox.TestAnEndingRunAgainNeverReclaimsItsNextTurnsBox`
+  - `internal/sandbox.TestASettledBoxItsEndingHasYetToKeepSharesTheBudget`
+  - `internal/sandbox.TestABoxTheAskingTurnTookAndNeverRanInIsSealedForIt`
+  - `internal/sandbox.TestABoxOfAWipedVolumeStaysGoneOnceTheNodeKeepsAnother`
+  - `internal/sandbox.TestAHomeWhoseKeepLandedUnansweredStaysForItsNextTurn`
   - `internal/engine.TestAKeptBoxOutlivesANodeThatDiscardsItsStore`
   - `internal/config.TestTheKeptBoxBudgetIsHeldToItsRange`
   - `internal/agent/prompts.TestARunInTheKeptBoxIsToldItsWorkIsThere`
@@ -216,7 +221,8 @@ a container made again loses, and the lead says so. A box whose home is gone
 from the disk is gone (`gone`), its record kept as that tombstone, and the
 launch starts in a new box, told so. Where the turn's end names this node as
 its keeper and no record is here, the answer is only what the disk shows:
-`gone` where the records' directory is missing, the whole volume replaced;
+`gone` where the records began only after that turn ended (the first keep
+writes when beside them), the whole volume replaced;
 `taken` where the box's record names a later turn that kept it since, each
 record naming the turns before its own; `not_kept` otherwise. Nothing a turn left running survives a
 keep, which always stops the box, and every lead says so.
@@ -234,21 +240,25 @@ sweep rather than answer "none kept".
 **A record and what became of its box never part.** A write that landed is
 never answered as failed, and an ending that cannot write one removes what it
 may have left before it reclaims the box. A launch cut after its take takes
-the box back when the turn is launched again, and the watch deletes a taken
-box whose taker's row is gone or names another. From the settled decision to
+the box back when the turn is launched again, on this node or, sealed and
+asked for, on another, and the watch deletes a taken box whose taker's row is
+gone or names another. An ending run again asks the record first, whatever the
+node keeps by then, and never reclaims a box a later turn took or kept. From the settled decision to
 the record, the turn's row holds the box from the sweep. A box's record is
 closed before the log names its archive, so no box is both taken in place and
 restored.
 
 **Bounded:** a node's kept boxes, with the boxes of its runs parked on a
-person's question, hold at most `providers.sandbox.local.kept_boxes_max_bytes`
+person's question or settled and not kept yet, hold at most `providers.sandbox.local.kept_boxes_max_bytes`
 together (32 GiB by default, about eight Go-build boxes or 38 checkout boxes;
 0 keeps none, otherwise at least 5 GiB, one Go-build box), the longest idle
 kept box evicted first, and kept boxes are evicted while the box disk has less
 free space than one new box needs. A parked box is live, on the same disk, so
 it counts, measured at its park and again after a restart, until its run
 resumes or its pause ends; it is never evicted, and a park is never refused:
-parked boxes past the budget alone leave no box kept. A kept box is
+parked boxes past the budget alone leave no box kept. A settled run's box waits
+for its ending to keep it, held from the sweep however long that ending is
+stuck, so it counts as a parked one does. A kept box is
 gone at the earliest of its seven-day age, the release of its session's row, a
 change of its seat's image or setup, its home leaving the disk, and an
 eviction.

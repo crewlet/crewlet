@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -212,6 +213,25 @@ func TestABoxsPastIsBoundedToItsNewestTurns(t *testing.T) {
 	}
 }
 
+// decideSettled leaves turnID's row as a settled ending decided on it does and
+// nothing after: its newest capture in state, its box to reclaim or keep. The row
+// is past its launch, whose box no sweep frees.
+func decideSettled(t *testing.T, rig *coordRig, turnID string, state CaptureState) PendingRun {
+	t.Helper()
+	rig.suspend(turnID)
+	run := rig.get(turnID)
+	if stamped, err := rig.pending.StampCapture(t.Context(), turnID,
+		SessionCapture{LaunchSeq: run.LaunchSeq, CaptureSeq: 1, Launch: run.LaunchID,
+			State: state, Final: true}); err != nil || !stamped {
+		t.Fatalf("StampCapture = %v, %v", stamped, err)
+	}
+	if _, _, err := rig.pending.DecideEnding(t.Context(), turnID, Decision{
+		License: License{WhileIn: Active, Launch: EveryLaunch}, Reclaim: true}); err != nil {
+		t.Fatalf("DecideEnding: %v", err)
+	}
+	return rig.get(turnID)
+}
+
 // NO SWEEP RECLAIMS A BOX ITS ENDING MAY STILL KEEP: the ending is settled on
 // the row, which frees the box to its host, and no record names it yet, as an
 // engine that died between the two leaves it. Its successor's first sweep leaves
@@ -237,18 +257,7 @@ func TestNoSweepReclaimsABoxItsEndingMayStillKeep(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
 				rig, logbook, provider, _, _, m := keepingNode(t, 32<<30)
 				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
-				rig.suspend("t2") // PAST ITS LAUNCH, whose box no sweep frees
-				run := rig.get("t2")
-				if stamped, err := rig.pending.StampCapture(t.Context(), "t2",
-					SessionCapture{LaunchSeq: run.LaunchSeq, CaptureSeq: 1, Launch: run.LaunchID,
-						State: tc.state, Final: true}); err != nil || !stamped {
-					t.Fatalf("StampCapture = %v, %v", stamped, err)
-				}
-				decided, _, err := rig.pending.DecideEnding(t.Context(), "t2", Decision{
-					License: License{WhileIn: Active, Launch: EveryLaunch}, Reclaim: true})
-				if err != nil {
-					t.Fatalf("DecideEnding: %v", err)
-				}
+				run := decideSettled(t, rig, "t2", tc.state)
 				provider.hosts(run.SandboxID, "t2")
 				if tc.unread {
 					rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
@@ -263,7 +272,7 @@ func TestNoSweepReclaimsABoxItsEndingMayStillKeep(t *testing.T) {
 				if swept := slices.Contains(provider.KilledIDs(), run.SandboxID); swept != tc.swept {
 					t.Fatalf("the sweep reclaimed the box its ending has not finished with: %v, want %v", swept, tc.swept)
 				}
-				if _, deleted, err := rig.pending.Finish(t.Context(), "t2", decided.Ending.ID); err != nil || !deleted {
+				if _, deleted, err := rig.pending.Finish(t.Context(), "t2", run.Ending.ID); err != nil || !deleted {
 					t.Fatalf("Finish = %v, %v", deleted, err)
 				}
 				waiter.sweep(t.Context(), m, nil, "")
@@ -334,6 +343,149 @@ func TestAnAskForABoxClosedToNameItsArchiveIsAnsweredByTheArchive(t *testing.T) 
 		sealed.mu.Unlock()
 		if reply := rig.coordinator.SealAsked(t.Context(), ask); reply.Code != BoxArchiveSealed {
 			t.Errorf("an ask for a box the log names sealed = %+v, want sealed", reply)
+		}
+	})
+}
+
+// AN ENDING RUN AGAIN NEVER RECLAIMS WHAT ITS NEXT TURN TOOK OR KEPT, whatever
+// made the box no longer one to keep since: endings run again while stores
+// fail, so the box's record is asked before the clock, its age and the
+// configuration are, and a box whose record cannot be asked is left to the
+// sweep. A box no record names is reclaimed as before.
+//
+// Mutations: judge whether the box may be kept before its record is read, and
+// the next turn loses its box in every case but the last two; reclaim on records
+// that could not be read, and it does there.
+func TestAnEndingRunAgainNeverReclaimsItsNextTurnsBox(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(t *testing.T, rig *coordRig, store *keptStore, provider *keepingProvider,
+		run *PendingRun){
+		"the runs bucket's clock unread": func(_ *testing.T, rig *coordRig, _ *keptStore, _ *keepingProvider, _ *PendingRun) {
+			rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
+		},
+		"the box past its age": func(_ *testing.T, _ *coordRig, _ *keptStore, _ *keepingProvider, run *PendingRun) {
+			run.BoxSince = olderBy(run.BoxSince, KeptBoxMaxAge)
+		},
+		"an apply that keeps no box": func(t *testing.T, rig *coordRig, store *keptStore, provider *keepingProvider,
+			_ *PendingRun) {
+
+			m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
+				Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxes: store})
+			if err != nil {
+				t.Fatalf("NewManager: %v", err)
+			}
+			rig.coordinator.SetManager(m)
+		},
+		"an apply that keeps no session": func(_ *testing.T, rig *coordRig, _ *keptStore, _ *keepingProvider, _ *PendingRun) {
+			keep := rig.coordinator.keep.(*sessionKeep)
+			keep.mu.Lock()
+			defer keep.mu.Unlock()
+			keep.policy.Keep = false
+		},
+		"its records unread": func(_ *testing.T, _ *coordRig, store *keptStore, _ *keepingProvider, _ *PendingRun) {
+			store.listErr = errors.New("input/output error")
+		},
+	} {
+		for _, keeps := range []bool{false, true} {
+			t.Run(name+map[bool]string{false: ", its next turn in the box", true: ", its next turn's box kept"}[keeps],
+				func(t *testing.T) {
+					t.Parallel()
+					inBubble(t, func(t *testing.T) {
+						rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+						launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+						first := settled(rig, "t2")
+						if !rig.coordinator.keepBox(t.Context(), first) {
+							t.Fatal("t2's box was not kept")
+						}
+						finish(t, rig, "t2")
+						rig.coordinator.syncSeat(t.Context(), "swe")
+						ended := logbook.endedTurn(t, "t2", "s-t2", "t2's")
+						if keeps {
+							keptFor(t, rig, m, logbook, "t3", ended)
+						} else {
+							launchBase(t, rig, m, logbook, "t3", ended, nil)
+						}
+						before, held := store.record(first.SandboxID)
+						if !held || before.Turn == "t2" && before.TakenBy != "t3" {
+							t.Fatalf("the premise: the box is recorded %+v (%v), want it t3's", before, held)
+						}
+						change(t, rig, store, provider, &first)
+						if !rig.coordinator.keepBox(t.Context(), first) {
+							t.Error("t2's ending, run again, would reclaim the box t3 has")
+						}
+						if after, _ := store.record(first.SandboxID); after.Turn != before.Turn || after.TakenBy != before.TakenBy {
+							t.Errorf("t2's ending, run again, left %+v, want %+v", after, before)
+						}
+						if store.listErr == nil {
+							unkept := first
+							unkept.TurnID, unkept.SandboxID = "t9", "box-9"
+							if rig.coordinator.keepBox(t.Context(), unkept) {
+								t.Error("a box no record names, and none may be kept of, was not reclaimed")
+							}
+						}
+					})
+				})
+		}
+	}
+}
+
+// A TURN IS TOLD ITS BOX WAS TAKEN, NEVER WHY ITS TAKER'S BOX THEN WENT: the one
+// record of a box is its later turn's, whose own next turn is told it was
+// evicted. Mutation: answer the first turn by that record's reason, and its
+// sibling is told evicted.
+func TestATurnIsNotToldWhyItsTakersBoxWent(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, store, meter, m := keepingNode(t, 32<<30)
+		_, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+		kept, later := keptFor(t, rig, m, logbook, "t3", ended)
+		kept.Gone = executorkeep.BoxEvicted
+		if err := store.Keep(t.Context(), kept); err != nil {
+			t.Fatalf("Keep: %v", err)
+		}
+		for turn, tc := range map[string]struct {
+			base executorkeep.TurnRow
+			want string
+		}{"t4": {ended, "fresh/taken"}, "t5": {later, "fresh/evicted"}} {
+			launchBase(t, rig, m, logbook, turn, tc.base, nil)
+			if got := meter.said(); got[len(got)-1] != tc.want {
+				t.Errorf("the box of the turn after %s was counted %v, want %s last", tc.base.Turn, got, tc.want)
+			}
+			finish(t, rig, turn)
+			rig.coordinator.syncSeat(t.Context(), "swe")
+		}
+	})
+}
+
+// A WIPED VOLUME'S BOXES ARE GONE, NOT ONLY UNTIL ITS NEXT KEEP: the records say
+// when they began, so a turn whose end names this node from before that is told
+// its box is gone, after the wiped node kept others, and one that ended since,
+// its record let go, that it was not kept.
+//
+// Mutation: ask only whether a box was ever recorded here, and the first is told
+// not_kept as soon as the node keeps another.
+func TestABoxOfAWipedVolumeStaysGoneOnceTheNodeKeepsAnother(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, store, meter, m := keepingNode(t, 32<<30)
+		_, wiped := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+		store.wipe()
+		time.Sleep(time.Minute)
+		again, since := keptFor(t, rig, m, logbook, "t3", logbook.endedTurn(t, "b2", "s-b2", "b2's"))
+		if err := store.Forget(t.Context(), again); err != nil {
+			t.Fatalf("Forget: %v", err)
+		}
+		wiped.KeptOn, since.KeptOn = "node-a", "node-a"
+		for turn, tc := range map[string]struct {
+			base executorkeep.TurnRow
+			want string
+		}{"t4": {wiped, "fresh/gone"}, "t5": {since, "fresh/not_kept"}} {
+			launchBase(t, rig, m, logbook, turn, tc.base, nil)
+			if got := meter.said(); got[len(got)-1] != tc.want {
+				t.Errorf("the box of the turn after %s was counted %v, want %s last", tc.base.Turn, got, tc.want)
+			}
+			finish(t, rig, turn)
+			rig.coordinator.syncSeat(t.Context(), "swe")
 		}
 	})
 }

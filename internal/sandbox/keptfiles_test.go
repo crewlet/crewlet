@@ -631,7 +631,7 @@ func TestAFileThatHoldsNoRecordKeepsNoBoxAndDoesNotStay(t *testing.T) {
 		for _, e := range entries {
 			left[e.Name()] = true
 		}
-		want := map[string]bool{kept.Box + keptExt: true, keptLock: true, "a-later-builds": true}
+		want := map[string]bool{kept.Box + keptExt: true, keptLock: true, keptBegan: true, "a-later-builds": true}
 		if !maps.Equal(left, want) {
 			t.Errorf("after the watch's pass the records are %v, want %v", left, want)
 		}
@@ -825,4 +825,67 @@ func TestAWriteThatFinishedIsNotTidiedAsCut(t *testing.T) {
 	if strayKept(dir, staged) == nil {
 		t.Error("a staged file no write finished is not stray")
 	}
+}
+
+// THE RECORDS SAY WHEN THEY BEGAN, once and for good: no instant before the
+// first keep, then that keep's, whatever is kept or forgotten after and whoever
+// opens them. A stamp that cannot be read says none and fails no keep, and the
+// next keep writes it again.
+//
+// Mutation: stamp each keep, or fail one over its stamp, and it goes red.
+func TestTheRecordsSayWhenTheyBegan(t *testing.T) {
+	t.Parallel()
+	began := func(t *testing.T, k NodeKeptBoxes) time.Time {
+		t.Helper()
+		at, err := k.Began(t.Context())
+		if err != nil {
+			t.Fatalf("Began: %v", err)
+		}
+		return at
+	}
+	everyHostRecord(t, func(t *testing.T, reopen func() NodeKeptBoxes) {
+		if at := began(t, reopen()); !at.IsZero() {
+			t.Errorf("records nothing was kept in began at %v, want never", at)
+		}
+		keep := func(box string) {
+			if err := reopen().Keep(t.Context(), keptRecord(box, "t2", time.Unix(0, 0))); err != nil {
+				t.Fatalf("Keep: %v", err)
+			}
+		}
+		keep("box-1")
+		first := began(t, reopen())
+		keep("box-2")
+		for _, box := range []string{"box-1", "box-2"} {
+			if err := reopen().Forget(t.Context(), KeptBox{Box: box}); err != nil {
+				t.Fatalf("Forget: %v", err)
+			}
+		}
+		if at := began(t, reopen()); first.IsZero() || !at.Equal(first) {
+			t.Errorf("the records began at %v after later writes, want the first keep's %v", at, first)
+		}
+	})
+	t.Run("a stamp that says nothing", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		files := filesAt(t, root)
+		stamp := filepath.Join(root, keptDir, keptBegan)
+		if err := os.MkdirAll(stamp, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := files.Keep(t.Context(), keptRecord("box-1", "t2", time.Unix(0, 0))); err != nil {
+			t.Errorf("a keep beside a stamp that cannot be written = %v, want it kept", err)
+		}
+		if err := errors.Join(os.Remove(stamp), os.WriteFile(stamp, []byte("20"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if at := began(t, files); !at.IsZero() {
+			t.Errorf("a cut stamp reads %v, want none", at)
+		}
+		if err := files.Keep(t.Context(), keptRecord("box-2", "t3", time.Unix(0, 0))); err != nil {
+			t.Fatalf("Keep: %v", err)
+		}
+		if began(t, files).IsZero() {
+			t.Error("the next keep left the cut stamp")
+		}
+	})
 }
