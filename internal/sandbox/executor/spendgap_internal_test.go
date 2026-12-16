@@ -354,7 +354,7 @@ var spendGapRows = map[string]spendGapRow{
 	HermesName: {Cases: usageLines},
 	PiName:     {Cases: usageLines},
 	AntigravityCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyStreamMissing, types.SpendWhyUsageLineUnread,
-		types.SpendWhyEndedUnsaid}},
+		types.SpendWhyEndedUnsaid, types.SpendWhyInterrupted}},
 }
 
 // EVERY REGISTERED RUNNER DECLARES WHAT ITS SPEND READ CAN MISS: the reasons
@@ -472,7 +472,8 @@ func TestASkippedUsageLineMarksItsRun(t *testing.T) {
 // event at all is unknown; a stream that ended with no result, a run killed
 // inside a checkpoint or a response agy writes only once done, is cut, or
 // unknown where nothing was stated; a skipped checkpoint whose tail shows its
-// usage is charged and counted, and a whole run marks nothing.
+// usage is charged and counted; a run interrupted while it worked is cut; and
+// a whole run marks nothing.
 //
 // Mutation: drop a case of agyEvents.spendGap, or stop charging a skipped
 // checkpoint, and a row here goes red.
@@ -494,6 +495,8 @@ func TestEveryAntigravitySpendGapIsMarked(t *testing.T) {
 		{"killed after a response", []string{response}, types.SpendCut, types.SpendWhyEndedUnsaid},
 		{"killed before any", []string{`{"event":"init","conversation_id":"c1"}`}, types.SpendUnknown,
 			types.SpendWhyEndedUnsaid},
+		{"interrupted", []string{response, `{"event":"result","result":{"status":"ERROR","error":"interrupted",` +
+			`"finished_reason":"interrupted"}}`}, types.SpendCut, types.SpendWhyInterrupted},
 	} {
 		got, why := gapOf(&agyEvents{}, strings.Join(c.lines, "\n"))
 		if got != c.want || why != c.why {

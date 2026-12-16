@@ -81,6 +81,22 @@ func endHarness(first string) string {
 `
 }
 
+// harnessOver is what [Paths.Done] holds from the harness's end to the
+// wrapper's, whose exit code then replaces it: the script has a bound from
+// there ([sandbox.JobClosing]).
+const harnessOver = "harness-over"
+
+// sayHarnessOver is the shell that says the script's harness is over.
+func sayHarnessOver(paths Paths) string {
+	return "echo " + harnessOver + " > " + shellword.Quote(paths.Done())
+}
+
+// isDone reports whether marker, what [Paths.Done] holds, is the wrapper's.
+func isDone(marker []byte) bool {
+	said := strings.TrimSpace(string(marker))
+	return said != "" && said != harnessOver
+}
+
 // launchHarness runs harness (its command line) under the end protocol, leaving
 // its exit status in code. A request before the launch starts nothing: code
 // 143, as SIGTERM leaves, recorded as `before`. Otherwise the harness runs in
@@ -106,6 +122,7 @@ func launchWatched(harness, watch string, paths Paths) string {
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`if [ -n "$endasked" ]; then code=143 endedas=before`)
 	line(`else`)
+	line(`rm -f %s`, shellword.Quote(paths.Done()))
 	b.WriteString(start)
 	line(`exec 3<&0`)
 	line(`%s <&3 3<&- &`, harness)
@@ -118,6 +135,7 @@ func launchWatched(harness, watch string, paths Paths) string {
 	line(`wait "$harness"; code=$?`)
 	line(`if [ -n "$endhalted" ]; then wait "$harness" 2> /dev/null; again=$?; [ "$again" = 127 ] || code=$again; fi`)
 	line(`harness=`)
+	line(`%s`, sayHarnessOver(paths))
 	b.WriteString(stop)
 	line(`fi`)
 	b.WriteString(recordEnded(paths))

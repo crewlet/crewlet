@@ -210,7 +210,7 @@ func (f *follower) hear() {
 // ended, its last line a line.
 func (f *follower) doneIn(ctx context.Context, box sandbox.Sandbox, paths Paths) (bool, error) {
 	marker, err := box.ReadFile(ctx, paths.Done())
-	return len(marker) > 0, err
+	return isDone(marker), err
 }
 
 // liveStream is where a reading is in one of a box's streams.
