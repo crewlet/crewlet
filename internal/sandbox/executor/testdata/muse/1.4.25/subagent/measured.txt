@@ -27,3 +27,10 @@ workflow	9	3/3	6/6	-	306045/342 (306045/342)	the workflow's agent is a subagent 
 run	model	main	child1	what
 cancel	main 4, child 1	4/4	1/0	the main cancels its working child (subagent_cancel) as its last act: the main records owner_command_recorded {command_kind:"stop", actor:{kind:"parent_agent"}, subagent_id} and child_session_bound {subagent_id, child_session_id}; the child's terminal is cancelled, "cancelled during model step"
 ended	main 2, child 4 (its 4th answered as the end cut it)	2/2	4/3	an end request while the child works: the child's terminal is the same cancelled "cancelled during model step", after the main's last request, and the main records no stop; Muse printed no run.usage
+#
+# A background shell (shalone, shchild; the same launch): the model runs `sleep 100000` in the background (the
+# shell's output chunk `execution_state: background_running`), then `echo m`, then answers; shchild first spawns a
+# child (3 shell steps). Muse kept its exec open after the main thread's final terminal, to the end request:
+run	model	main	child1	what
+shalone	main 3	3/3	-	held open to the end request (25 s), the sleep's chunk then `terminal_status: cancelled`; with the shell-hold end, success at 2.9 s
+shchild	main 5, child 4	5/5	4/4	the child's terminal before the main thread's last run ended; held open to the end request, then success at 8.9 s with the shell-hold end

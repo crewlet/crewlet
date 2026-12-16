@@ -5,6 +5,7 @@ package executor
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -384,5 +385,122 @@ func TestAMuseSubagentItsMainStoppedItselfIsNotCut(t *testing.T) {
 		why != types.SpendWhySubagentCut {
 		t.Errorf("a run ended over its working child is marked %q, spend %q (%q); want it cut, its spend short",
 			dec.Result().SubagentGap, spend, why)
+	}
+}
+
+// museHeldAt is whether the script's judge finds run name (testdata/muse/
+// 1.4.25/subagent) held open by a background shell alone, its records as they
+// stood at the main thread's first k lines (a child's, to the instant of the
+// last of those), plus extra on the main thread's, the judge run under awk.
+func museHeldAt(t *testing.T, awk boxAwk, name string, children, k int, extra string) bool {
+	t.Helper()
+	main := bytes.SplitAfter(museSubagentFixture(t, name+".session.jsonl.gz"), []byte("\n"))
+	upTo := museRecordedAt(main[k-1])
+	dir := "/.local/share/muse/sessions/2026/12/16/" + museSubagentSession
+	files := map[string]string{dir + "/session.jsonl": string(bytes.Join(main[:k], nil)) + extra}
+	for i := 1; i <= children; i++ {
+		var kept []byte
+		for _, line := range bytes.SplitAfter(museSubagentFixture(t, fmt.Sprintf("%s.child%d.jsonl.gz", name, i)), []byte("\n")) {
+			if len(line) > 0 && museRecordedAt(line) <= upTo {
+				kept = append(kept, line...)
+			}
+		}
+		files[fmt.Sprintf("%s/subagent/c%d/session.jsonl", dir, i)] = string(kept)
+	}
+	p := museScriptHome(t, files)
+	if err := os.WriteFile(p.CountRecord(), []byte(p.Home+dir+"/session.jsonl\n0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(runSh(t, awk.with(museHeldOpen(p)+"if museheld; then echo held; else echo open; fi\n")))) == "held"
+}
+
+// museStreamAt is run name's stream as its script would leave it, its records
+// as they stood at the main thread's first k lines ([museHeldAt]).
+func museStreamAt(t *testing.T, name string, children, k int) []byte {
+	t.Helper()
+	main := bytes.SplitAfter(museSubagentFixture(t, name+".session.jsonl.gz"), []byte("\n"))[:k]
+	upTo := museRecordedAt(main[k-1])
+	out := [][]byte{museSubagentFixture(t, name+".stream.jsonl")}
+	for _, line := range main {
+		if slices.ContainsFunc([]string{museTraceNeedle, museBoundNeedle, museStopNeedle},
+			func(n string) bool { return bytes.Contains(line, []byte(n)) }) {
+			out = append(out, slices.Concat([]byte(`{"payload_type":"`+museTraceEvent+`","line":`), bytes.TrimSpace(line),
+				[]byte("}\n")))
+		}
+	}
+	out = append(out, []byte(`{"payload_type":"`+museChildMark+`"}`+"\n"))
+	for i := 1; i <= children; i++ {
+		for _, line := range bytes.SplitAfter(museSubagentFixture(t, fmt.Sprintf("%s.child%d.jsonl.gz", name, i)), []byte("\n")) {
+			if len(line) > 0 && museRecordedAt(line) <= upTo {
+				out = append(out, line)
+			}
+		}
+	}
+	return slices.Concat(out...)
+}
+
+// museRecordedAt is a session line's recorded_at.
+func museRecordedAt(line []byte) int64 {
+	var r struct {
+		RecordedAt int64 `json:"recorded_at"`
+	}
+	_ = json.Unmarshal(line, &r)
+	return r.RecordedAt
+}
+
+// A MUSE RUN HELD OPEN BY A BACKGROUND SHELL ALONE IS ENDED, AND NEVER CUT: the
+// script's judge holds exactly once the main thread's last run has ended after
+// every child's and a shell the model ran in the background alone still works
+// (measured on 1.4.25: `sleep 100000`, alone and beside a child), never while
+// a child works, its result not yet taken, or the main thread works again, nor
+// once the shell has ended, under every awk a box may carry; and at every
+// point it holds, the run's records read as no cut.
+//
+// Mutation: drop the judge's check of the children, of the main thread's last
+// request, or of a working shell, and a point holds that must not.
+func TestAMuseRunHeldOpenByABackgroundShellAloneIsEndedNeverCut(t *testing.T) {
+	t.Parallel()
+	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) { museHeldOpenRuns(t, awk) })
+}
+
+// museHeldOpenRuns is [TestAMuseRunHeldOpenByABackgroundShellAloneIsEndedNeverCut]
+// under awk.
+func museHeldOpenRuns(t *testing.T, awk boxAwk) {
+	t.Helper()
+	for _, run := range []struct {
+		name     string
+		children int
+	}{{"shalone", 0}, {"shchild", 1}} {
+		main := bytes.SplitAfter(museSubagentFixture(t, run.name+".session.jsonl.gz"), []byte("\n"))
+		main = main[:len(main)-1] // the empty piece after the last line break
+		final := -1
+		for i, l := range main {
+			if bytes.Contains(l, []byte(`"payload_type":"runtime.session"`)) && bytes.Contains(l, []byte(museTerminalNeedle)) {
+				final = i
+			}
+		}
+		for k := 1; k <= len(main); k++ {
+			held := museHeldAt(t, awk, run.name, run.children, k, "")
+			// HELD from the main thread's final terminal until the shell's end,
+			// the file's last line.
+			if want := k > final && k < len(main); held != want {
+				t.Errorf("%s at its main thread's first %d lines: held %v, want %v", run.name, k, held, want)
+			}
+			if !held {
+				continue
+			}
+			dec := museDecoded(t, museStreamAt(t, run.name, run.children, k))
+			if spend, _ := dec.spendGap(); dec.Result().SubagentGap != "" || spend != "" {
+				t.Errorf("%s held open at %d lines reads marked %q, spend %q; want neither", run.name, k,
+					dec.Result().SubagentGap, spend)
+			}
+		}
+		// THE MAIN THREAD WORKING AGAIN past its terminal is no hold.
+		again := strings.Replace(string(main[slices.IndexFunc(main, func(l []byte) bool {
+			return bytes.Contains(l, []byte(museTraceNeedle))
+		})]), `"recorded_at":`, `"recorded_at":9`, 1)
+		if museHeldAt(t, awk, run.name, run.children, len(main)-1, again) {
+			t.Errorf("%s whose main thread works again past its terminal is held", run.name)
+		}
 	}
 }

@@ -196,13 +196,17 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(counted)
 	watched, unwatched := musePointer(paths)
 	b.WriteString(watched)
-	watch := ""
+	watch := "museshells"
 	if own := museOwnServers(req); len(own) > 0 {
 		b.WriteString(museGuard(paths, own))
-		watch = "museguard"
+		watch = "museguard; museshells"
 	}
+	b.WriteString(museHeldOpen(paths))
 	b.WriteString(recordsDue())
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
+	// ENDED HELD OPEN, its answer given and every result in it: the run's
+	// status is the answer's, never the end's ([museHeldOpen]).
+	line(`[ ! -e %s ] || [ -n "$endedas" ] || code=0`, q(paths.MuseHeldOpen()))
 	b.WriteString(unwatched)
 	b.WriteString(traced)
 	line(`%s; trap - TERM INT HUP`, put)
@@ -1363,7 +1367,8 @@ func museCapabilitiesBack(settings map[string]json.RawMessage, home []byte, file
 // beside its sessions, which a later run must not find ([artifactHolder]):
 // the note helper, its take configs, its answer to the notes plugin's install,
 // the count of its subagents' lines its script kept and the names of their
-// records it wrote for the live count, and its checkouts'
+// records it wrote for the live count, the marker of an end a background shell
+// made it take ([museHeldOpen]), and its checkouts'
 // launch config, sections, foreign rules list and the home rules file's
 // opening text ([Muse.checkoutHome]). The record of the
 // servers it added and the home's held settings stay for the clear to put the
@@ -1371,7 +1376,7 @@ func museCapabilitiesBack(settings map[string]json.RawMessage, home []byte, file
 // the home's settings, skills, instructions and plugins, its sessions and its
 // login are kept.
 func (Muse) artifactFiles(p Paths) []string {
-	return []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
+	return []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
 		p.MuseHomeRulesOwn()}
 }
