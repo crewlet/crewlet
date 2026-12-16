@@ -25,8 +25,10 @@
 package orgchart
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"iter"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/authz"
@@ -83,19 +85,66 @@ func leads(o *org.Organization, actor, subject string) bool {
 		// company, and "you do not lead them" is exactly true.
 		return false
 	}
-	for _, above := range o.Ancestors(seat) {
+	for above := range seatsAbove(o, seat) {
 		if above.Handle() == actor {
 			return true
 		}
 	}
-	// THE WHOLE CHAIN, innermost unit first: asking only the seat's own
-	// unit would refuse a division lead their own teams.
-	for _, unit := range o.UnitChainFor(seat) {
-		if lead := o.EffectiveLead(unit); lead != nil && lead.Handle() == actor {
-			return true
+	return false
+}
+
+// seatsAbove is every seat above seat by either relation [chart.Leads] reads:
+// its managers, then the effective lead of each unit that holds it. A seat both
+// relations reach comes twice, and one that leads its own unit comes itself.
+func seatsAbove(o *org.Organization, seat *org.Role) iter.Seq[*org.Role] {
+	return func(yield func(*org.Role) bool) {
+		for _, manager := range o.Ancestors(seat) {
+			if !yield(manager) {
+				return
+			}
+		}
+		// THE WHOLE CHAIN: asking only the seat's own unit would refuse a
+		// division lead their own teams.
+		for _, unit := range o.UnitChainFor(seat) {
+			if lead := o.EffectiveLead(unit); lead != nil && !yield(lead) {
+				return
+			}
 		}
 	}
-	return false
+}
+
+// PeopleLeading is the handle of every person's seat above the seat subject
+// names, the least senior first: whom its run asks for what only a person who
+// leads it may do.
+//
+// THE SAME WALK [chart.Leads] ASKS ([seatsAbove]), so whom a run is told leads
+// it and whom the authority table admits can never differ. An agent above it is
+// left out, whatever it leads. The order is [org.Organization.Senior]'s
+// backwards, so the person nearest the seat comes before the people above them.
+// A nil tree, or a subject it does not hold, is led by nobody.
+func PeopleLeading(o *org.Organization, subject string) []string {
+	if o == nil {
+		return nil
+	}
+	seat := o.Role(subject)
+	if seat == nil {
+		return nil
+	}
+	above := slices.Collect(seatsAbove(o, seat))
+	var people []*org.Role
+	for role := range o.AllRoles() {
+		if role != seat && role.IsHuman() && slices.Contains(above, role) {
+			people = append(people, role)
+		}
+	}
+	slices.SortStableFunc(people, func(a, b *org.Role) int {
+		return cmp.Compare(len(o.Ancestors(a)), len(o.Ancestors(b)))
+	})
+	var handles []string
+	for _, person := range slices.Backward(people) {
+		handles = append(handles, person.Handle())
+	}
+	return handles
 }
 
 // LeadsAnyone reports whether actor leads any seat at all — the question a

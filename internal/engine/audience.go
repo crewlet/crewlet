@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/colleague"
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -209,10 +210,14 @@ func leadChain(o *org.Organization, seat *org.Role) []string {
 // OPTIONS as the tool's options, never prose a person cannot answer with one
 // press. The roster and manager are handles, so a `to` copying either resolves
 // through [exactTiers] rather than falling back.
-func askBrief(o *org.Organization, seat *org.Role) string {
-	var roster []string
+//
+// Beside it go the PEOPLE who lead the seat, to whom a browser seat's brief
+// sends its run: the manager this text names may be an agent.
+func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
+	var roster, leads []string
 	manager := ""
 	if o != nil && seat != nil {
+		leads = orgchart.PeopleLeading(o, seat.Handle())
 		if unit := o.UnitFor(seat); unit != nil {
 			for _, member := range unit.Roles {
 				if member != seat {
@@ -259,5 +264,5 @@ func askBrief(o *org.Organization, seat *org.Role) string {
 	if manager != "" {
 		lines = append(lines, "Your manager: "+manager+".")
 	}
-	return strings.Join(lines, "\n")
+	return sandbox.AskBrief{Text: strings.Join(lines, "\n"), Leads: leads}
 }

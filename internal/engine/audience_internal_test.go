@@ -120,13 +120,15 @@ func TestAQuestionFromASeatTheChartLostIsPutToNobody(t *testing.T) {
 }
 
 // THE HARNESS IS TOLD HOW TO ASK, WITH NAMES THE PARK RESOLVES, AND TO
-// GIVE ITS OPTIONS AS OPTIONS: the roster and manager are handles, so a `to`
-// copied from either resolves exactly, and options are answered with a press.
+// GIVE ITS OPTIONS AS OPTIONS: the roster, the manager and the people who lead
+// the seat, whom a browser seat's run is told of, are handles, so a `to` copied
+// from any resolves to that seat, and options are answered with a press.
 func TestTheAskBriefNamesWhomTheParkCanResolve(t *testing.T) {
 	t.Parallel()
 	o := audienceChart(t)
 	seat := o.SeatByHandle("swe")
-	brief := askBrief(o, seat)
+	told := askBrief(o, seat)
+	brief := told.Text
 	if !strings.Contains(brief, "`"+builtin.AskAndWaitTool+"`") {
 		t.Fatalf("the brief does not tell the harness how to ask:\n%s", brief)
 	}
@@ -146,9 +148,13 @@ func TestTheAskBriefNamesWhomTheParkCanResolve(t *testing.T) {
 		!strings.Contains(brief, "Your manager: cto.") {
 		t.Fatalf("the brief does not name the seat's teammates and manager by handle:\n%s", brief)
 	}
-	for _, name := range []string{"cto", "ada", "qa"} {
-		if got := resolveAudience(o, nil, nil, sandbox.PendingRun{AgentHandle: "swe"}, name); got.Fallback {
-			t.Errorf("a `to` %q copied from the brief fell back", name)
+	if want := []string{"founder"}; !slices.Equal(told.Leads, want) {
+		t.Fatalf("the people who lead the seat are %v, want %v: the manager between them is an agent", told.Leads, want)
+	}
+	for _, name := range append([]string{"cto", "ada", "qa"}, told.Leads...) {
+		got := resolveAudience(o, nil, nil, sandbox.PendingRun{AgentHandle: "swe"}, name)
+		if got.Fallback || !slices.Equal(got.Handles, []string{name}) {
+			t.Errorf("a `to` %q copied from the brief resolved to %v (fallback %v)", name, got.Handles, got.Fallback)
 		}
 	}
 }

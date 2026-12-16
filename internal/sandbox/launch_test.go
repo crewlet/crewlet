@@ -372,7 +372,7 @@ func TestARunsOwnSystemTextLeadsItsStandingInstructions(t *testing.T) {
 			t.Parallel()
 			rig := newWaiterRig(t)
 			req := launchReq("t1")
-			req.System, req.Ask, req.Label = seat, ask, tc.label
+			req.System, req.Ask.Text, req.Label = seat, ask, tc.label
 			named := cmp.Or(tc.named, req.Brief)
 			if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 				t.Fatalf("Launch: %v", err)
@@ -415,7 +415,7 @@ func TestTheHarnessIsToldHowToAskAndTheRowWhoAsked(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	req := launchReq("t1")
-	req.Ask = "## If you get blocked on a human decision\nCall ask_and_wait with to: founder"
+	req.Ask.Text = "## If you get blocked on a human decision\nCall ask_and_wait with to: founder"
 	req.Turn.Requester = "ada"
 	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 		t.Fatalf("Launch: %v", err)
