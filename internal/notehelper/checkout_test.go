@@ -47,6 +47,45 @@ func newRepoRun(t *testing.T, files map[string]string) repoRun {
 	return r
 }
 
+// launchWith runs checkout-launch in r's working directory under spec, its
+// nested adapter handing skills alone where skillsOnly.
+func (r repoRun) launchWith(t *testing.T, spec checkoutSpec, skillsOnly bool) {
+	t.Helper()
+	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, NestedSkillsOnly: skillsOnly,
+		checkoutSpec: spec})
+	config := filepath.Join(t.TempDir(), "launch.json")
+	if err := os.WriteFile(config, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var errs bytes.Buffer
+	if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs); err != nil || errs.Len() > 0 {
+		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
+	}
+}
+
+// fireAs runs one firing of adapter off the state the launch wrote, and is
+// the hook event it answered and the context it handed.
+func (r repoRun) fireAs(t *testing.T, adapter func(context.Context, flags, io.Reader, io.Writer, io.Writer,
+	func(string) string) int) (string, string) {
+	t.Helper()
+	var out, errs bytes.Buffer
+	if code := adapter(context.Background(), flags{config: filepath.Join(r.state, "nested.json")},
+		strings.NewReader(`{"hook_event_name":"x","tool_name":"run_shell_command"}`), &out, &errs, os.Getenv); code != exitDone ||
+		errs.Len() > 0 {
+		t.Fatalf("the firing exited %d: %s", code, errs.String())
+	}
+	var answer struct {
+		HookSpecificOutput struct {
+			HookEventName     string `json:"hookEventName"`
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &answer); err != nil {
+		t.Fatalf("the firing answered %q (%v)", out.String(), err)
+	}
+	return answer.HookSpecificOutput.HookEventName, answer.HookSpecificOutput.AdditionalContext
+}
+
 // add writes files under the working directory, as newRepoRun does: a path
 // ending in "/.git/" a finished clone's git directory ([finishedGit]).
 func (r repoRun) add(t *testing.T, files map[string]string) {
@@ -838,8 +877,8 @@ func TestACutSpendsTheLimit(t *testing.T) {
 // past 64 characters is cut to `<tag>:<skill>-<8 hex digits of its full
 // name's SHA-256>`, the skill part cut first and the tag to half what is left
 // only where the skill needs it, the same for the same skill and apart for
-// another; a name within it is as it was. A spec joining with `-` (Gemini
-// CLI's listing of `a:b`) names `<tag>-<skill>` and cuts alike.
+// another; a name within it is as it was. A spec joining with `-` (Qwen
+// Code's runner) names `<tag>-<skill>` and cuts alike.
 //
 // Mutation: cut without the digest, drop the colon, ignore the separator, or
 // cut the tag first, and a check goes red.

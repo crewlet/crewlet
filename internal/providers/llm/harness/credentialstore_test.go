@@ -160,7 +160,7 @@ func fakeStore() {
 		_ = os.WriteFile(file, []byte(`{"token":"`+os.Getenv("FAKE_LOGIN_KEY")+`"}`), 0o600)
 	case "store-two-file-login":
 		// ONE LOGIN IN TWO FILES, auth.json and config.toml, each naming
-		// FAKE_LOGIN_KEY: kimi-code's and gemini-cli's shape, a login that is a set.
+		// FAKE_LOGIN_KEY: kimi-code's shape, a login that is a set.
 		dir := filepath.Join(os.Getenv("HOME"), ".fake")
 		_ = os.MkdirAll(dir, 0o700)
 		_ = os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"token":"`+os.Getenv("FAKE_LOGIN_KEY")+`"}`), 0o600)

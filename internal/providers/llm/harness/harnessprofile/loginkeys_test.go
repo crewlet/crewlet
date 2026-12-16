@@ -212,8 +212,6 @@ func TestEveryHarnessSaysHowEachLoginFileTravels(t *testing.T) {
 		"claude-code": {refresh: keys{".credentials.json": {"claudeAiOauth.accessToken", "claudeAiOauth.refreshToken", "claudeAiOauth.expiresAt"}}},
 		"codex": {refresh: keys{"auth.json": {"tokens.id_token", "tokens.access_token", "tokens.refresh_token", "last_refresh"}},
 			identity: keys{"auth.json": {"tokens.account_id", "OPENAI_API_KEY", "tokens.id_token.@subject"}}},
-		"gemini-cli": {refresh: keys{"oauth_creds.json": {"access_token", "refresh_token", "expiry_date", "id_token"}},
-			identity: keys{"google_accounts.json": {"active"}, "oauth_creds.json": {"id_token.@subject"}}},
 		"qwen-code": {refresh: keys{"subscription_credentials.json": {"tokens.access_token", "tokens.refresh_token", "tokens.expiresAt", "tokens.expires_in"}},
 			identity: keys{"subscription_credentials.json": {"tokens.access_token.@subject"}}},
 		"opencode":        {},

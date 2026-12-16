@@ -13,8 +13,7 @@ import (
 // that does not is never timed, and a script that hangs on its way out holds
 // its run for good.
 //
-// Mutation: leave it out of the end protocol or of Gemini CLI's own launch, and
-// each of their runners goes red.
+// Mutation: leave it out of the end protocol, and every runner goes red.
 func TestEveryRunnersScriptSaysItsHarnessIsOver(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/home/user"}

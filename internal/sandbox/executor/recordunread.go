@@ -105,18 +105,9 @@ func (m recordMarks) short() (sandbox.WithheldReason, types.SpendGapWhy) {
 	return "", ""
 }
 
-// spendsBesideRecords is a decoder whose run's spend may be whole without the
-// records its script appends: wholeSpend says it is, so a record unread leaves
-// its count short and not its spend.
-type spendsBesideRecords interface{ wholeSpend() bool }
-
-// unreadGap is gap and why, the decoder's own, of a stream that said a record
-// of the run unread, for short: what the decoder charged is short by it.
-func unreadGap(dec Decoder, spent *runSpend, gap types.SpendGap, why, short types.SpendGapWhy) (types.SpendGap,
-	types.SpendGapWhy) {
-	if w, ok := dec.(spendsBesideRecords); ok && w.wholeSpend() {
-		return gap, why
-	}
+// unreadGap is the gap of a stream that said a record of the run unread, for
+// short, whatever gap its decoder found: what it charged is short by the record.
+func unreadGap(spent *runSpend, short types.SpendGapWhy) (types.SpendGap, types.SpendGapWhy) {
 	if spent == nil {
 		spent = &runSpend{}
 	}

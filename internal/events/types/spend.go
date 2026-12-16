@@ -72,7 +72,6 @@ const (
 	SpendWhyReportAfter        SpendGapWhy = "closing report missing"
 	SpendWhySessionUnlisted    SpendGapWhy = "run's session not listed"
 	SpendWhySessionsPastList   SpendGapWhy = "sessions past the listed bound"
-	SpendWhyResultUnread       SpendGapWhy = "result totals unread"
 	SpendWhyStreamUnended      SpendGapWhy = "event stream still being written"
 	SpendWhyStreamChanged      SpendGapWhy = "event stream changed while read"
 	SpendWhyStreamRefused      SpendGapWhy = "event stream refused by its box"
@@ -101,7 +100,7 @@ const (
 var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, SpendWhySubagentsUnsaid,
 	SpendWhyRolloutUnread, SpendWhyRolloutLineTorn, SpendWhyNoResponse, SpendWhyResponsesUnread,
 	SpendWhyReportBefore, SpendWhyReportsMissing, SpendWhyReportAfter, SpendWhySessionUnlisted,
-	SpendWhySessionsPastList, SpendWhyResultUnread, SpendWhyStreamUnended, SpendWhyStreamChanged,
+	SpendWhySessionsPastList, SpendWhyStreamUnended, SpendWhyStreamChanged,
 	SpendWhyStreamRefused, SpendWhyNothingStated, SpendWhyRecordMissing, SpendWhyRecordBehind,
 	SpendWhyRecordChanged, SpendWhyRecordRefused, SpendWhyRecordUnreached, SpendWhyRecordLineUnread,
 	SpendWhyRecordTokensUnread,

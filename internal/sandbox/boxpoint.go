@@ -7,7 +7,7 @@ import (
 )
 
 // WHETHER A CONTINUATION'S FIRST REQUEST SENDS ITS SESSION WHOLE, for a
-// harness whose point its box sets (OpenCode, Gemini CLI, Qwen Code): decided
+// harness whose point its box sets (OpenCode, Qwen Code): decided
 // by the launch, in the box it gets, off that box's own point; the package doc
 // says why the runner cannot decide it.
 
@@ -25,7 +25,7 @@ const (
 	PointUnread PointMark = "unread"
 	// PointRelease is a box whose harness is a release outside the set whose
 	// rules were read and measured (internal/sandbox/executor's
-	// openCodeCountRead, geminiRelease, qwenRelease).
+	// openCodeCountRead, qwenRelease).
 	PointRelease PointMark = "release"
 	// PointPair is a box whose release is not the one that wrote the session:
 	// no pair of differing releases has been measured, so none is judged.
@@ -37,12 +37,8 @@ const (
 	// PointContextManagement is a document that sets a provider's
 	// `contextManagement` option, which edits the conversation server-side.
 	PointContextManagement PointMark = "contextmanagement"
-	// PointBoxSources is a Gemini CLI box whose session context (its
-	// workspace's tree and GEMINI.md files) is past what the read sizes or
-	// the count allows for.
-	PointBoxSources PointMark = "boxsources"
-	// PointNoModel is a launch that names no `provider/model`, or a Gemini
-	// CLI one that names no model, whose window was not measured.
+	// PointNoModel is a launch that names no `provider/model`, whose window
+	// was not measured.
 	PointNoModel PointMark = "nomodel"
 	// PointAbsent is a model the box's catalog does not list (its provider's
 	// credential not in the box among the causes).
@@ -56,17 +52,17 @@ const (
 	// PointNoLimit is a model whose limit reads as zero with compaction on:
 	// only the provider's refusal compacts it, at a size nothing here knows.
 	PointNoLimit PointMark = "nolimit"
-	// PointSettings is a Gemini CLI or Qwen Code box whose settings, `.env`
-	// files, environment or sign-in can move the point, its window or what
-	// the first request masks or clears: found by the key's name in the
-	// source's raw bytes, never parsed, so a false find only tells more.
+	// PointSettings is a Qwen Code box whose settings, `.env` files,
+	// environment or sign-in can move the point, its window or what the first
+	// request masks or clears: found by the key's name in the source's raw
+	// bytes, never parsed, so a false find only tells more.
 	PointSettings PointMark = "settings"
 )
 
 // PointMarks are the marks this build writes, in precedence order: a read
 // that finds several keeps the first.
 var PointMarks = []PointMark{PointUnread, PointRelease, PointPair, PointPlugin, PointContextManagement,
-	PointBoxSources, PointNoModel, PointAbsent, PointNative, PointDefaulted, PointNoLimit, PointSettings}
+	PointNoModel, PointAbsent, PointNative, PointDefaulted, PointNoLimit, PointSettings}
 
 // Valid reports whether this build knows m.
 func (m PointMark) Valid() bool { return slices.Contains(PointMarks, m) }
@@ -97,8 +93,8 @@ type BoxPoint struct {
 	// Why says Mark in a sentence, redacted.
 	Why string
 	// BoxBytes is what the box hands over beside the brief before the first
-	// request, in bytes: Gemini CLI's session context, Qwen Code's dated
-	// reminder; 0 for OpenCode, whose re-import hands over none.
+	// request, in bytes: Qwen Code's dated reminder; 0 for OpenCode, whose
+	// re-import hands over none.
 	BoxBytes int64
 	// Plugins is the plugins a box document names, by package, and the
 	// entries of every plugin folder the read listed, by path: never a

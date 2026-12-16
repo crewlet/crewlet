@@ -61,12 +61,6 @@ func summaryHeldBoxes() []summaryHeldBox {
 	return []summaryHeldBox{
 		{"claude code", true, lines(claudeSummaryBox, in(`"isCompactSummary":true`, under("message", "content")))},
 		{"codex", true, lines(codexSummaryBox, in(`"type":"compacted"`, under("payload", "message")))},
-		{"gemini cli", true, lines(geminiSummaryBox, func(t *testing.T, text string, l [][]byte) [][]byte {
-			l = geminiSnapshotsNamed(t, l)
-			i, line := lineWith(t, l, "NEWEST snapshot")
-			l[i] = bytes.Replace(line, []byte("<state_snapshot> NEWEST snapshot"), []byte(text), 1)
-			return l
-		})},
 		{"qwen code", true, lines(qwenSummaryBox, func(t *testing.T, text string, l [][]byte) [][]byte {
 			i, line := lineWith(t, l, `"chat_compression"`)
 			l[i] = bytes.ReplaceAll(line, []byte("SUMMARY-BY-STUB"), []byte(text))
@@ -130,7 +124,7 @@ func (b summaryBox) asking(ctx context.Context, counts, summary bool) sandbox.Ma
 		Release: b.release, Count: counts, Summary: summary})
 }
 
-// A BOX READ'S SUMMARY IS BUDGETED: each of the eleven readers holds a
+// A BOX READ'S SUMMARY IS BUDGETED: each of the ten readers holds a
 // summary's words within their share ([summaryBaseBytes]) in the base tier,
 // taking no large slot, allocating within the base tier's term for it; and
 // past it, to [summaryReadMaxBytes] and a Claude Code summary's line at its

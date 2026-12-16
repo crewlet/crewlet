@@ -69,18 +69,6 @@ var noteFixtures = map[string]noteFixture{
 		// Not measured on 0.171.0: a later reply is required.
 		trailing: trailingNote{held: executor.CodexTrailingNoteHeld},
 	},
-	executor.GeminiCLIName: {
-		reads: true,
-		wakeRead: func(t *testing.T, wake string) []executor.TranscriptEntry {
-			return readGemini(t, geminiSessionWith(t, wake))
-		},
-		confirms: executor.GeminiConfirmsATake,
-		reaches:  geminiTakeReachesTheBridgeTool,
-		// Measured on 0.70.0: the note's user entry is written before the next
-		// request, kept through a SIGKILL of every gemini process, and sent by
-		// a resume (geminiconfirm.go).
-		trailing: trailingNote{handsBack: true, held: executor.GeminiTrailingNoteHeld},
-	},
 	executor.QwenCodeName: {
 		reads: true,
 		wakeRead: func(t *testing.T, wake string) []executor.TranscriptEntry {

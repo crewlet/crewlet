@@ -46,7 +46,6 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	prereqtest.OnPath(t, "mkfifo", "the case stands a pipe for a record", "install coreutils")
-	prereqtest.OnPath(t, "node", "Gemini CLI's helper runs on it", "install node")
 	python := prereqtest.OnPath(t, "python3", "Hermes's count runs on it", "install python3")
 	grokLine := func(id string) string {
 		return `xai-grok-agent-host usage {"usage":{"invocationId":"` + id +
@@ -84,16 +83,6 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 		}, func(p executor.Paths) map[string]string {
 			dir := p.CopilotHome() + "/session-state/" + fixtureSession
 			return map[string]string{"its journal": dir + "/events.jsonl", "its session/": dir, "every session/": p.CopilotHome() + "/session-state"}
-		}},
-		{executor.GeminiCLI{}, 3, 1, func(p executor.Paths) map[string]string {
-			return map[string]string{
-				p.GeminiChats() + "/session-2026-11-25T00-00-" + fixtureSession[:8] + ".jsonl": `{"sessionId":"` + fixtureSession + `"}` +
-					"\n" + geminiEntry("r1", `{"input":3,"output":1}`) + "\n",
-				p.GeminiCount(): keptLine("1"),
-			}
-		}, func(p executor.Paths) map[string]string {
-			return map[string]string{"its chat file": p.GeminiChats() + "/session-2026-11-25T00-00-" + fixtureSession[:8] + ".jsonl",
-				"the earlier responses": p.GeminiUsageBefore(), "its chats/": p.GeminiChats()}
 		}},
 		{executor.Grok{}, 30, 3, func(p executor.Paths) map[string]string {
 			return map[string]string{p.GrokDaemonLogs() + "/daemon-1-aa.log": grokLine("a"),
@@ -310,7 +299,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 					}
 				})
 			}
-			if dir || c.harness.Name() == executor.GeminiCLIName {
+			if dir {
 				continue
 			}
 			// A READ THAT FAILS on a plain file, which no judging of it foretells.
@@ -368,7 +357,7 @@ const killsItself = "kill -s KILL $$"
 // before the harness is over, and its row goes red.
 func TestAScriptThatReadsRecordsSaysWhenItHas(t *testing.T) {
 	t.Parallel()
-	reads := []string{executor.CodexName, executor.CopilotName, executor.GeminiCLIName, executor.GrokName,
+	reads := []string{executor.CodexName, executor.CopilotName, executor.GrokName,
 		executor.HermesName, executor.KimiName, executor.MuseName}
 	for _, name := range executor.Names() {
 		t.Run(name, func(t *testing.T) {

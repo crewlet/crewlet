@@ -28,17 +28,13 @@ type chatTrimHarness struct {
 	member string
 }
 
-var (
-	geminiTrimHarness = chatTrimHarness{"gemini", GeminiCLI{}, func(p Paths) string { return p.GeminiSlugDir() },
-		"chats/session-2026-11-24T23-59-7c0ffee0.jsonl"}
-	qwenTrimHarness = chatTrimHarness{"qwen", QwenCode{}, func(p Paths) string { return p.QwenDir() },
-		"projects/-tmp-sb-work-proj/chats/11111111-2222-4333-8444-0000000005b5.jsonl"}
-)
+var qwenTrimHarness = chatTrimHarness{"qwen", QwenCode{}, func(p Paths) string { return p.QwenDir() },
+	"projects/-tmp-sb-work-proj/chats/11111111-2222-4333-8444-0000000005b5.jsonl"}
 
 // chatTrimFixture is testdata's chat file name of h's measured release.
 func chatTrimFixture(t *testing.T, h chatTrimHarness, name string) []byte {
 	t.Helper()
-	dir := map[string]string{"gemini": "gemini/0.70.0", "qwen": "qwen/0.28.4"}[h.name]
+	dir := map[string]string{"qwen": "qwen/0.28.4"}[h.name]
 	return codexFile(t, filepath.Join("testdata", dir, name))
 }
 
@@ -104,50 +100,6 @@ func chatCutOf(record []byte, boundary, start int) ([]byte, sandbox.LinePrefix) 
 	return kept, chatRunStartOf(strconv.Itoa(n) + " " + sum.String())
 }
 
-// geminiNewestCompression is the line (from 1) record's newest compression
-// opens on as the measurement found one, each line decoded: a `$set` of the
-// session alone, then a user entry, then the harness's reply alone, its sync
-// closed by a `$patch` removing entries before the next `$set` of the time;
-// 0 for none.
-func geminiNewestCompression(t *testing.T, record []byte) int {
-	t.Helper()
-	type entry struct {
-		Set     map[string]json.RawMessage `json:"$set"`
-		Patch   map[string]json.RawMessage `json:"$patch"`
-		Type    string                     `json:"type"`
-		Content json.RawMessage            `json:"content"`
-	}
-	lines := chatLinesOf(record)
-	entries := make([]entry, len(lines))
-	keys := make([]int, len(lines))
-	for i, l := range lines {
-		var m map[string]json.RawMessage
-		if json.Unmarshal(l, &m) == nil && json.Unmarshal(l, &entries[i]) == nil {
-			keys[i] = len(m)
-		}
-	}
-	ack, _ := json.Marshal([]map[string]string{{"text": geminiAck}})
-	newest := 0
-	for i := 0; i+2 < len(lines); i++ {
-		set, user, reply := entries[i], entries[i+1], entries[i+2]
-		_, session := set.Set["sessionId"]
-		if keys[i] != 1 || len(set.Set) != 1 || !session || user.Type != "user" || reply.Type != "gemini" ||
-			!bytes.Equal(reply.Content, ack) {
-			continue
-		}
-		for _, e := range entries[i+3:] {
-			if _, removes := e.Patch["removeIds"]; removes {
-				newest = i + 1
-				break
-			}
-			if _, at := e.Set["lastUpdated"]; at {
-				break
-			}
-		}
-	}
-	return newest
-}
-
 // qwenNewestCompaction is the line (from 1) record's newest compaction opens
 // on, decoded: its newest `chat_compression` system record; 0 for none.
 func qwenNewestCompaction(record []byte) int {
@@ -168,24 +120,7 @@ type chatTrimCase struct {
 	boundary func([]byte) int
 }
 
-// A TRIMMED CHAT PACK KEEPS WHAT ITS RESUME LOADS FROM ITS RUN'S START: past
-// the point, a Gemini CLI or Qwen Code chat file keeps its first line and every
-// line after the earlier of its newest compaction's first and its run's start,
-// as the measured rule reads them, and the pack says what it kept and the run's
-// start over the cut copy beside the archive.
-//
-// Mutation: drop line 1, cut at the oldest compaction, at its summary rather
-// than its first line, past the run's start, or restate the record's start,
-// and a case goes red.
-func TestATrimmedGeminiPackKeepsWhatItsResumeLoads(t *testing.T) {
-	t.Parallel()
-	gemini := func(record []byte) int { return geminiNewestCompression(t, record) }
-	chatTrimCases(t, []chatTrimCase{{geminiTrimHarness, geminiPreambleSession, gemini},
-		{geminiTrimHarness, "session-compressed.jsonl", gemini}}, geminiRelease())
-}
-
-// A TRIMMED QWEN CODE PACK KEEPS WHAT ITS LOAD LOADS FROM ITS RUN'S START, as
-// a Gemini CLI one does ([TestATrimmedGeminiPackKeepsWhatItsResumeLoads]), at
+// A TRIMMED QWEN CODE PACK KEEPS WHAT ITS LOAD LOADS FROM ITS RUN'S START, at
 // its newest `chat_compression` record, a run's in a git work tree and one's
 // outside it alike.
 //
@@ -234,98 +169,42 @@ func chatTrimCases(t *testing.T, cases []chatTrimCase, release string) {
 // cut line 2 of a one-line start, and a case goes red.
 func TestAChatPackIsNeverCutPastItsRunsStart(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		h       chatTrimHarness
-		fixture string
-	}{{geminiTrimHarness, geminiPreambleSession}, {qwenTrimHarness, "chat-compacted-thrice.jsonl"}} {
-		for _, start := range []string{"0", "", "1", "x", "-5"} {
-			t.Run(c.h.name+" from "+start, func(t *testing.T) {
-				t.Parallel()
-				record := chatTrimFixture(t, c.h, c.fixture)
-				release := map[string]string{"gemini": geminiRelease(), "qwen": qwenRelease()}[c.h.name]
-				got, _, mark := chatPackRun(t, c.h, record, release, start, trimEverything)
-				if got != string(record) || mark != "" {
-					t.Errorf("the pack kept %d of %d bytes and said %q, want it whole and unsaid", len(got),
-						len(record), mark)
-				}
-			})
-		}
-	}
-}
-
-// A GEMINI SYNC LEFT OPEN IS NO BOUNDARY: where a compression's `$patch` never
-// came before the next `$set` of the time, or the file ends inside its sync
-// (a pack beside a harness mid-write), the pack cuts at the compression
-// before it.
-//
-// Mutation: drop the guard, or let a `$set` of the time close a sync, and a
-// case goes red.
-func TestAGeminiSyncLeftOpenIsNoBoundary(t *testing.T) {
-	t.Parallel()
-	record := chatTrimFixture(t, geminiTrimHarness, geminiPreambleSession)
-	lines := chatLinesOf(record)
-	if !bytes.HasPrefix(lines[97], []byte(`{"$patch":{"removeIds":[`)) {
-		t.Fatal("line 98 is not the newer compression's closing patch: the case proves nothing")
-	}
-	for name, open := range map[string][]byte{
-		"its patch dropped":   slices.Concat(slices.Concat(lines[:97]...), slices.Concat(lines[98:]...)),
-		"ended inside a sync": slices.Concat(lines[:97]...),
-	} {
-		t.Run(name, func(t *testing.T) {
+	record := chatTrimFixture(t, qwenTrimHarness, "chat-compacted-thrice.jsonl")
+	for _, start := range []string{"0", "", "1", "x", "-5"} {
+		t.Run("from "+start, func(t *testing.T) {
 			t.Parallel()
-			boundary := geminiNewestCompression(t, open)
-			if boundary != 48 {
-				t.Fatalf("the oracle finds the boundary at %d, want the older compression's 48", boundary)
-			}
-			start := len(chatLinesOf(open))
-			want, _ := chatCutOf(open, boundary, start)
-			if got, _, _ := chatPackRun(t, geminiTrimHarness, open, geminiRelease(), strconv.Itoa(start),
-				trimEverything); got != string(want) {
-				t.Errorf("the pack kept %d lines, want %d: cut at the older compression",
-					strings.Count(got, "\n"), strings.Count(string(want), "\n"))
+			got, _, mark := chatPackRun(t, qwenTrimHarness, record, qwenRelease(), start, trimEverything)
+			if got != string(record) || mark != "" {
+				t.Errorf("the pack kept %d of %d bytes and said %q, want it whole and unsaid", len(got),
+					len(record), mark)
 			}
 		})
 	}
 }
 
 // A CHAT PACK WITH NOTHING TO TRIM AT IS PACKED WHOLE: a file with no
-// compression, one whose text holds a compression's lines as words, one whose
-// reply comes with no `$set` before its summary, and a Qwen Code message
-// naming a compaction's fields keep every line, and no word says otherwise.
+// compaction, and one whose message names a compaction's fields, keep every
+// line, and no word says otherwise.
 //
-// Mutation: match a form anywhere in a line, or a reply alone, and a case goes
-// red.
+// Mutation: match a form anywhere in a line, and a case goes red.
 func TestAChatPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 	t.Parallel()
-	gemini := chatTrimFixture(t, geminiTrimHarness, "session-tools.jsonl")
-	compressed := chatLinesOf(chatTrimFixture(t, geminiTrimHarness, geminiPreambleSession))
-	words, _ := json.Marshal(string(slices.Concat(compressed[92:98]...)))
-	worded := slices.Concat(gemini, []byte(`{"id":"w","timestamp":"t","type":"user","content":[{"text":`+
-		string(words)+`}]}`+"\n"), slices.Concat(compressed[93:]...))
-	unset := slices.Concat(gemini, slices.Concat(compressed[93:]...))
 	qwen := chatTrimFixture(t, qwenTrimHarness, "chat-note.jsonl")
 	boundary := chatLinesOf(chatTrimFixture(t, qwenTrimHarness, "chat-compacted-thrice.jsonl"))[63]
 	said, _ := json.Marshal(string(boundary))
 	named := slices.Concat(qwen, []byte(`{"uuid":"n","parentUuid":null,"sessionId":"s","timestamp":"t",`+
 		`"type":"user","message":{"role":"user","parts":[{"text":`+string(said)+`}]}}`+"\n"), qwen[bytes.IndexByte(qwen, '\n')+1:])
-	for name, c := range map[string]struct {
-		h      chatTrimHarness
-		record []byte
-	}{
-		"gemini with no compression":     {geminiTrimHarness, gemini},
-		"gemini naming one in its words": {geminiTrimHarness, worded},
-		"gemini with no set before it":   {geminiTrimHarness, unset},
-		"qwen with no compaction":        {qwenTrimHarness, qwen},
-		"qwen naming one in its message": {qwenTrimHarness, named},
+	for name, record := range map[string][]byte{
+		"with no compaction":        qwen,
+		"naming one in its message": named,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			release := map[string]string{"gemini": geminiRelease(), "qwen": qwenRelease()}[c.h.name]
-			start := strconv.Itoa(len(chatLinesOf(c.record)))
-			got, _, mark := chatPackRun(t, c.h, c.record, release, start, trimEverything)
-			if got != string(c.record) || mark != "" {
+			start := strconv.Itoa(len(chatLinesOf(record)))
+			got, _, mark := chatPackRun(t, qwenTrimHarness, record, qwenRelease(), start, trimEverything)
+			if got != string(record) || mark != "" {
 				t.Errorf("the pack kept %d of %d bytes and said %q, want it whole and unsaid", len(got),
-					len(c.record), mark)
+					len(record), mark)
 			}
 		})
 	}
@@ -338,31 +217,25 @@ func TestAChatPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 // Mutation: drop the release's check or the points', and a case goes red.
 func TestOnlyTheMeasuredChatReleasesAreTrimmed(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		h                chatTrimHarness
-		fixture, release string
-	}{{geminiTrimHarness, geminiPreambleSession, geminiRelease()}, {qwenTrimHarness, "chat-compacted-thrice.jsonl",
-		qwenRelease()}} {
-		record := chatTrimFixture(t, c.h, c.fixture)
-		start := strconv.Itoa(len(chatLinesOf(record)))
-		for _, run := range []struct {
-			release string
-			at      trimPoints
-		}{{"", trimEverything}, {"0.1.0", trimEverything}, {c.release + "1", trimEverything},
-			{c.release, trimPoints{plain: 1 << 40, packed: 1 << 40}}} {
-			t.Run(fmt.Sprintf("%s %q %d", c.h.name, run.release, run.at.plain), func(t *testing.T) {
-				t.Parallel()
-				got, _, mark := chatPackRun(t, c.h, record, run.release, start, run.at)
-				if got != string(record) || mark != "" {
-					t.Errorf("packed %d of %d bytes, saying %q; want it whole", len(got), len(record), mark)
-				}
-			})
-		}
+	record := chatTrimFixture(t, qwenTrimHarness, "chat-compacted-thrice.jsonl")
+	start := strconv.Itoa(len(chatLinesOf(record)))
+	for _, run := range []struct {
+		release string
+		at      trimPoints
+	}{{"", trimEverything}, {"0.1.0", trimEverything}, {qwenRelease() + "1", trimEverything},
+		{qwenRelease(), trimPoints{plain: 1 << 40, packed: 1 << 40}}} {
+		t.Run(fmt.Sprintf("%q %d", run.release, run.at.plain), func(t *testing.T) {
+			t.Parallel()
+			got, _, mark := chatPackRun(t, qwenTrimHarness, record, run.release, start, run.at)
+			if got != string(record) || mark != "" {
+				t.Errorf("packed %d of %d bytes, saying %q; want it whole", len(got), len(record), mark)
+			}
+		})
 	}
 }
 
 // EVERY CHAT PACK TRIMS AT THE TAKE'S BOUNDS FROM ITS RUN'S START: the run's
-// end, a pack on demand (a stop's) and a save of each chat harness run the one
+// end, a pack on demand (a stop's) and a save of the chat harness run the one
 // trim at [trimAt], the run's end naming the box's bare release and its
 // script's own start (its line count where it continued, 0 where it began its
 // session, none where neither is known), and every pack the engine runs the
@@ -375,37 +248,29 @@ func TestEveryChatPackTrimsAtTheTakesBoundsFromItsRunsStart(t *testing.T) {
 	p := Paths{Home: "/home/user"}
 	const session = "7c0ffee0-5b5b-4a4a-8c8c-000000002020"
 	continued := Session{ID: session, Continues: true, Fresh: "7c0ffee0-5b5b-4a4a-8c8c-000000002021"}
-	scripts := map[string]string{
-		"gemini": geminiScript(sandbox.RunRequest{Brief: "x", Resume: session}, continued, p),
-		"qwen":   qwenScript(sandbox.RunRequest{Brief: "x", Resume: session}, continued, p, time.Second),
+	script := qwenScript(sandbox.RunRequest{Brief: "x", Resume: session}, continued, p, time.Second)
+	h := qwenTrimHarness
+	save, err := QwenCode{}.PackSave(p, sessionRecord{id: session}, p.SessionSaveStaging("t", "1"),
+		p.SessionSave("t", "1"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, h := range []chatTrimHarness{geminiTrimHarness, qwenTrimHarness} {
-		carrier := h.t.(interface {
-			Pack(Paths, string, string, string, bool) string
-			PackSave(Paths, sessionRecord, string, string) (string, error)
-		})
-		save, err := carrier.PackSave(p, sessionRecord{id: session}, p.SessionSaveStaging("t", "1"),
-			p.SessionSave("t", "1"))
-		if err != nil {
-			t.Fatal(err)
+	end := bareReleaseShell(trimRelVar) + chatPackAt(p, packAt{staged: p.SessionStaging(),
+		dest: p.SessionCapture()}, h.cfg(p), h.t, trimAt())
+	for name, c := range map[string]struct{ script, want string }{
+		"end": {script, strings.TrimSuffix(end, "\n")},
+		"stop": {QwenCode{}.Pack(p, session, p.SessionPackStaging("1"), p.SessionPackHeld("1"), true),
+			chatPackAt(p, packAt{staged: p.SessionPackStaging("1"), dest: p.SessionPackHeld("1"), working: true},
+				h.cfg(p), h.t, trimAt())},
+		"save": {save, chatPackAt(p, packAt{staged: p.SessionSaveStaging("t", "1"), dest: p.SessionSave("t", "1"),
+			working: true}, h.cfg(p), h.t, trimAt())},
+	} {
+		if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, fmt.Sprint(trimPlainPoint)) {
+			t.Errorf("the %s pack does not trim at the take's bounds by its release", name)
 		}
-		end := bareReleaseShell(trimRelVar) + chatPackAt(p, packAt{staged: p.SessionStaging(),
-			dest: p.SessionCapture()}, h.cfg(p), h.t, trimAt())
-		for name, c := range map[string]struct{ script, want string }{
-			"end": {scripts[h.name], strings.TrimSuffix(end, "\n")},
-			"stop": {carrier.Pack(p, session, p.SessionPackStaging("1"), p.SessionPackHeld("1"), true),
-				chatPackAt(p, packAt{staged: p.SessionPackStaging("1"), dest: p.SessionPackHeld("1"), working: true},
-					h.cfg(p), h.t, trimAt())},
-			"save": {save, chatPackAt(p, packAt{staged: p.SessionSaveStaging("t", "1"), dest: p.SessionSave("t", "1"),
-				working: true}, h.cfg(p), h.t, trimAt())},
-		} {
-			if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, fmt.Sprint(trimPlainPoint)) {
-				t.Errorf("the %s %s pack does not trim at the take's bounds by its release", h.name, name)
-			}
-		}
-		if !strings.Contains(scripts[h.name], chatRunStartFrom()) {
-			t.Errorf("the %s run's script sets no start to trim from", h.name)
-		}
+	}
+	if !strings.Contains(script, chatRunStartFrom()) {
+		t.Errorf("the run's script sets no start to trim from")
 	}
 	for name, c := range map[string]struct{ vars, want string }{
 		"continued":           {`k=yes cf=f; printf '1\n2\n3\n' > f`, "3"},
@@ -424,11 +289,11 @@ func TestEveryChatPackTrimsAtTheTakesBoundsFromItsRunsStart(t *testing.T) {
 		"not known": {"continued yes\nwhy \n", "\n" + trimStartVar + "=\n"},
 	} {
 		box := sandbox.NewFakeSandbox("box-1")
-		box.Put(PathsFor(box).SessionRecord(), "id "+session+"\n"+c.record+"release "+geminiRelease()+"\n")
+		box.Put(PathsFor(box).SessionRecord(), "id "+session+"\n"+c.record+"release "+qwenRelease()+"\n")
 		box.ExecFunc = func(_ context.Context, _ string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			return sandbox.ExecResult{ExitCode: packNothing}, nil
 		}
-		if _, err := NewGeminiCLI().PackSave(t.Context(), box, "node:1", session); err != nil {
+		if _, err := NewQwenCode().PackSave(t.Context(), box, "node:1", session); err != nil {
 			t.Fatal(err)
 		}
 		if execs := box.Execs(); len(execs) == 0 || !strings.Contains(execs[len(execs)-1].Command, c.want) {
@@ -438,7 +303,7 @@ func TestEveryChatPackTrimsAtTheTakesBoundsFromItsRunsStart(t *testing.T) {
 }
 
 // A TRIMMED CHAT TAKE FINDS ITS RUN START IN THE CUT COPY: a continued
-// Gemini CLI run's pack trimmed past its record's start is taken with the
+// Qwen Code run's pack trimmed past its record's start is taken with the
 // start its pack restated, found whole in the archive, so the capture keeps
 // the run's start at the cut copy's line; without the restatement, restating
 // the record's own, or beside a record naming fewer lines than it restates,
@@ -448,18 +313,23 @@ func TestEveryChatPackTrimsAtTheTakesBoundsFromItsRunsStart(t *testing.T) {
 // restatement longer than the record's, and a case goes red.
 func TestATrimmedChatTakeFindsItsRunStartInTheCutCopy(t *testing.T) {
 	t.Parallel()
-	record := chatTrimFixture(t, geminiTrimHarness, geminiPreambleSession)
-	const start, session = 110, "7c0ffee0-5b5b-4a4a-8c8c-000000002020"
+	record := chatTrimFixture(t, qwenTrimHarness, "chat-compacted-thrice.jsonl")
+	// BOUNDARY is the newest compaction's line: the cut keeps line 1 and every
+	// line from it on, so the start's line lands at start-boundary+2.
+	const start, boundary, session = 75, 64, "11111111-2222-4333-8444-0000000005b5"
+	if got := qwenNewestCompaction(record); got != boundary {
+		t.Fatalf("the fixture's newest compaction opens on line %d, want %d", got, boundary)
+	}
 	fromOf := func(lines int) string {
 		var sum cksum
 		_, _ = sum.Write(slices.Concat(chatLinesOf(record)[:lines]...))
 		return strconv.Itoa(lines) + " " + sum.String()
 	}
 	from := fromOf(start)
-	_, archive, mark := chatPackRun(t, geminiTrimHarness, record, geminiRelease(), strconv.Itoa(start), trimEverything)
+	_, archive, mark := chatPackRun(t, qwenTrimHarness, record, qwenRelease(), strconv.Itoa(start), trimEverything)
 	restated := parseTrimMark(mark, int64(len(archive))).Prefix
-	if restated.Lines != start-92+1 {
-		t.Fatalf("the pack restated %+v, want the cut copy's %d lines", restated, start-92+1)
+	if restated.Lines != start-boundary+2 {
+		t.Fatalf("the pack restated %+v, want the cut copy's %d lines", restated, start-boundary+2)
 	}
 	kept := strings.Join(strings.SplitN(mark, " ", 4)[:3], " ")
 	for name, c := range map[string]struct {
@@ -480,13 +350,13 @@ func TestATrimmedChatTakeFindsItsRunStartInTheCutCopy(t *testing.T) {
 			if c.from != "" {
 				rec += "from " + c.from + "\n"
 			}
-			box.Put(paths.SessionRecord(), rec+"release "+geminiRelease()+"\n")
+			box.Put(paths.SessionRecord(), rec+"release "+qwenRelease()+"\n")
 			box.Put(paths.SessionCapture(), string(archive))
 			if c.mark != "" {
 				box.Put(trimMarkOf(paths.SessionCapture()), c.mark)
 			}
 			spool := unboundSpool(t.TempDir())
-			taken, err := NewGeminiCLI().TakeSession(t.Context(), box, sandbox.SessionTake{Spool: spool,
+			taken, err := NewQwenCode().TakeSession(t.Context(), box, sandbox.SessionTake{Spool: spool,
 				MaxBytes: int64(len(archive)), Session: session})
 			if err != nil || taken.Body == nil {
 				t.Fatalf("the take: %+v, %v", taken, err)
@@ -503,45 +373,37 @@ func TestATrimmedChatTakeFindsItsRunStartInTheCutCopy(t *testing.T) {
 }
 
 // A LINE FORM READS ALIKE IN GO AND IN AWK: every form a pack's awk is built
-// from holds the same lines under `LC_ALL=C awk` as under [lineForm.holds]:
-// every line of the measured chat files, and lines whose holes escape a quote
-// or a backslash, end on a backslash at the bound, run to the bound and one
-// past it whole and to their opening's end, hold a whole form to the bound
-// and a byte more, or hold a character of several bytes before it.
+// from holds the same lines under `LC_ALL=C awk` as under [lineForm.holds],
+// the Go reading of its definition: every line of the measured chat files,
+// and lines whose holes escape a quote or a backslash, end on a backslash at
+// the bound, run to the bound and one past it, or hold a character of several
+// bytes before it.
 //
 // Mutation: count the bound in characters, walk a hole past an escaped quote,
-// or read a whole form by its opening, in either, and a line goes red.
+// or stop a hole at its first backslash, in either, and a line goes red.
 func TestALineFormReadsAlikeInGoAndInAwk(t *testing.T) {
 	t.Parallel()
-	forms := []namedForm{{"set", geminiCompressionSet}, {"user", geminiCompressionUser},
-		{"ack", geminiCompressionAck}, {"closed", geminiSyncClosed}, {"touched", geminiSyncTouched}}
-	forms = append(forms, qwenCompressions()...)
+	forms := qwenCompressions()
 	var lines [][]byte
-	for _, f := range []struct {
-		h    chatTrimHarness
-		name string
-	}{{geminiTrimHarness, geminiPreambleSession}, {geminiTrimHarness, "session-compressed.jsonl"},
-		{qwenTrimHarness, "chat-compacted-thrice.jsonl"}, {qwenTrimHarness, "chat-compact.jsonl"}} {
-		for _, l := range chatLinesOf(chatTrimFixture(t, f.h, f.name)) {
+	for _, name := range []string{"chat-compacted-thrice.jsonl", "chat-compact.jsonl"} {
+		for _, l := range chatLinesOf(chatTrimFixture(t, qwenTrimHarness, name)) {
 			lines = append(lines, bytes.TrimSuffix(l, []byte("\n")))
 		}
 	}
-	set := func(id string) string { return `{"$set":{"sessionId":"` + id + `"}}` }
-	user := `{"id":"u","timestamp":"t","type":"user","content":[`
-	// fill is the x's that take s to n bytes.
-	fill := func(n int, s string) string { return strings.Repeat("x", n-len(s)) }
-	whole := set("")
+	head := `{"uuid":"u","parentUuid":null,"sessionId":"s","timestamp":"t","type":"system",` +
+		`"provenance":"system","cwd":"`
+	tail := `","version":"0.28.4","subtype":"chat_compression","systemPayload":{`
+	opening := func(cwd string) string { return head + cwd + tail }
+	// fill is the x's that take an opening to n bytes.
+	fill := func(n int) string { return strings.Repeat("x", n-len(opening(""))) }
 	for _, l := range []string{
-		set(`a\"b`), set(`a\\`), set(`a\\\"`), set(`a\`), set(`é`),
-		set(fill(lineFormMaxBytes, whole)), set(fill(lineFormMaxBytes+1, whole)),
-		set(fill(lineFormMaxBytes, whole)) + "}",
-		set("é" + fill(lineFormMaxBytes-1, whole)), set(strings.Repeat("x", lineFormMaxBytes)),
-		`{"id":"` + fill(lineFormMaxBytes+1, user) + `","timestamp":"t","type":"user","content":[`,
-		`{"id":"` + fill(lineFormMaxBytes+2, user) + `","timestamp":"t","type":"user","content":[`,
-		`{"id":"` + strings.Repeat("é", (lineFormMaxBytes-len(user))/2+1) + `","timestamp":"t","type":"user","content":[`,
-		`{"id":"` + fill(lineFormMaxBytes-1, user) + `\","timestamp":"t","type":"user","content":[`,
-		`{"id":"a","timestamp":"t","type":"gemini","content":[{"text":"` + geminiAck + `"}]}` + "\r",
-		`{"$patch":{"removeIds":[`, `{"$patch":{"removeIds":`, `{"$set":{"lastUpdated":"`, "", `"`, `\`,
+		opening(`a\"b`), opening(`a\\`), opening(`a\\\"`), opening(`a\`), opening(`é`),
+		opening(fill(lineFormMaxBytes)), opening(fill(lineFormMaxBytes + 1)),
+		opening(fill(lineFormMaxBytes)) + `"summary":"x"}}`,
+		opening("é" + fill(lineFormMaxBytes-1)), opening(strings.Repeat("x", lineFormMaxBytes)),
+		head + strings.Repeat("x", lineFormMaxBytes-len(head)-1) + `\` + tail,
+		head + strings.Repeat("é", (lineFormMaxBytes-len(head))/2+1) + tail,
+		head, `{"uuid":"`, "", `"`, `\`,
 	} {
 		lines = append(lines, []byte(l))
 	}
@@ -575,4 +437,35 @@ func TestALineFormReadsAlikeInGoAndInAwk(t *testing.T) {
 			t.Errorf("line %d (%.60q, %d bytes): awk holds %s, Go %s", i, l, len(l), read[i], want.String())
 		}
 	}
+}
+
+// holds reports whether line, a line's raw bytes without its break, is of
+// form f within its first [lineFormMaxBytes].
+func (f lineForm) holds(line []byte) bool {
+	if len(line) > lineFormMaxBytes {
+		line = line[:lineFormMaxBytes]
+	}
+	rest, ok := bytes.CutPrefix(line, []byte(f.pieces[0]))
+	for _, p := range f.pieces[1:] {
+		end := jsonBodyEnd(rest)
+		if !ok || end < 0 {
+			return false
+		}
+		rest, ok = bytes.CutPrefix(rest[end:], []byte(p))
+	}
+	return ok
+}
+
+// jsonBodyEnd is where the JSON string body s opens with ends, at its closing
+// quote, a backslash escaping the byte after it; -1 where s never closes it.
+func jsonBodyEnd(s []byte) int {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			return i
+		}
+	}
+	return -1
 }

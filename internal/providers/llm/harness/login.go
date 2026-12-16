@@ -120,9 +120,9 @@ func (p *Provider) loginLeftNothing() error {
 // workspace's captures directory, whose blocks keep it until they are reused.
 func (p *Provider) CaptureToken(ctx context.Context, stamp Stamper, in io.Reader, errOut io.Writer) (string, error) {
 	if len(p.profile.CaptureTokenArgs) == 0 {
-		// The login route this harness has ([Provider.loginRemedy]): Gemini CLI,
-		// Qwen Code and Grok declare no login subcommand, so "run `crewlet
-		// llm login`" sent them to a second refusal.
+		// The login route this harness has ([Provider.loginRemedy]): Qwen Code
+		// and Grok declare no login subcommand, so "run `crewlet llm login`"
+		// sent them to a second refusal.
 		return "", fmt.Errorf("%w: the %q harness mints no headless token, so sign it in "+
 			"with a login instead: %s", ErrNoLoginCommand, p.harness, p.loginRemedy(nil))
 	}
@@ -574,7 +574,7 @@ func (p *Provider) hostStoreName(home string) string {
 // ONLY credential files travel: sessions, history and caches are per-seat state
 // that must not be restored onto another node. The manifest NAMES THE HARNESS
 // ([harnessprofile.BundleManifest]), since file names cannot say whose they are
-// (six keep an `auth.json`), and the restore refuses another's ([ErrForeignBundle]).
+// (five keep an `auth.json`), and the restore refuses another's ([ErrForeignBundle]).
 // The files are read as ONE login ([Workspace.Login]) so a half-written one is never
 // packed, and only those that are a login ([Workspace.loginIn]). The login's INSTALL
 // RECORD ([LoginInstall]) rides in the manifest, read under the same lock hold, so a
@@ -777,8 +777,8 @@ func (p *Provider) headlessTokenRoute() string {
 // credential directory — what ends a logout — as THIS PROFILE offers them.
 //
 // From the profile, never a fixed list: a fixed list named `crewlet llm login
-// <key>` to an entry whose harness declares no login subcommand (qwen-code, grok,
-// gemini-cli), and the one remedy offered first was a command that refuses.
+// <key>` to an entry whose harness declares no login subcommand (qwen-code,
+// grok), and the one remedy offered first was a command that refuses.
 // `-from-host` needs a login it can find in a person's home, the harness's own
 // export or a file the profile names; an import needs nothing, so it is always
 // there.

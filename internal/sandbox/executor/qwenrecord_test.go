@@ -68,25 +68,6 @@ func TestAQwenSessionReadsAsItsEntries(t *testing.T) {
 	sameEntries(t, readQwen(t, qwenFixture(t, "0.28.4", "chat-note.jsonl")), captured)
 }
 
-// A QWEN BRIEF IS READ WHATEVER IT OPENS WITH. Gemini CLI writes a session
-// context of its own ahead of the brief, which its reader passes over; Qwen
-// Code writes none, so a Qwen brief opening with Gemini's `<session_context>`
-// is the run's own words and reads as the brief. On 0.28.4's chat file, its
-// brief replaced.
-//
-// Mutation: pass Gemini's session context to Qwen's reader, and the brief is
-// dropped.
-func TestAQwenBriefIsReadWhateverItOpensWith(t *testing.T) {
-	t.Parallel()
-	const brief = "<session_context>\nthe seat's own words\n</session_context>\nRun the probe tools."
-	raw := strings.Replace(string(qwenFixture(t, "0.28.4", "chat-note.jsonl")),
-		`"text":"Run the probe tools."`, `"text":`+jsonText(t, brief), 1)
-	got := readQwen(t, []byte(raw))
-	if len(got) == 0 || got[0].Kind != executor.EntryBrief || !strings.HasPrefix(shownOf(got)[0].text, "<session_context>") {
-		t.Fatalf("the session reads as %+v, want the brief first, whole", shownOf(got))
-	}
-}
-
 // A QWEN COMPACTION READS AS ITS SUMMARY, ONCE, AND NOTHING IN IT HEADS A
 // NOTE. 0.28.4's own chat file of a run compacted after a note
 // (chat-compact.jsonl): the records before the compaction as written, then

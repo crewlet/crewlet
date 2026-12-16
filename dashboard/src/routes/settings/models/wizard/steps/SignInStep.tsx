@@ -79,12 +79,6 @@ export function methodWords(harness: string, method: Method): { label: string; d
       detail:
         "A key for an OpenAI-compatible endpoint, such as DashScope's. Allowed on any engine.",
     };
-  if (method === "cloud" && harness === "gemini-cli")
-    return {
-      label: "Google Vertex AI",
-      detail:
-        "Your Google Cloud project's Vertex AI, on its API key, under Google Cloud's agreement.",
-    };
   if (method === "host-login" && harness === "qwen-code")
     return {
       label: "Qwen subscription login",

@@ -137,11 +137,11 @@ func codexRunFrom(ctx context.Context, box sandbox.Sandbox, session string) (int
 // rollout r holds past its first from lines as a person's message that a reply
 // of the model followed with no compaction between ([codexConversation]): each
 // such message matches the first unmatched take after the last one matched
-// with its digest, as Gemini CLI's do ([geminiConfirmed]), so a take Codex
-// never recorded leaves the later ones to be matched, unheld itself. Whether
-// 0.171.0 can accept a turn/steer and not record it was not measured; the
-// helper takes an accepted steer as delivered, so the match never assumes.
-// summary, if not nil, takes the newest compaction's summary.
+// with its digest, so a take Codex never recorded leaves the later ones to be
+// matched, unheld itself. Whether 0.171.0 can accept a turn/steer and not
+// record it was not measured; the helper takes an accepted steer as delivered,
+// so the match never assumes. summary, if not nil, takes the newest
+// compaction's summary.
 func codexNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, from int,
 	summary *summaryRead) ([]string, error) {
 	var settled, pending []string

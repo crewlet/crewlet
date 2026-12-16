@@ -19,7 +19,7 @@ test("every built-in harness has a kit mark or is a glyph harness, and only buil
   for (const vendor of Object.values(HARNESS_MARKS)) expect(KIT).toContain(vendor);
 });
 
-// The kit names a harness's mark after the harness or its first word (gemini-cli, qwen).
+// The kit names a harness's mark after the harness or its first word (qwen).
 test("the kit ships no mark named after a glyph harness", () => {
   for (const harness of GLYPH_HARNESSES) {
     expect(KIT).not.toContain(harness);
