@@ -182,8 +182,8 @@ func (k *KeptFiles) Tidy(ctx context.Context) error {
 				if why == nil {
 					continue
 				}
-				if err := dir.RemoveAll(name); err != nil {
-					failed = errors.Join(failed, err)
+				if undone := dir.RemoveAll(name); undone != nil {
+					failed = errors.Join(failed, undone)
 					continue
 				}
 				log.WarnContext(ctx, "sandbox_kept_record_removed", "path", filepath.Join(k.dir, name),
