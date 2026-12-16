@@ -258,16 +258,10 @@ func (f *fixture) open(t *testing.T) string {
 	return f.bridge.Open(t.Context(), f.session)
 }
 
-// dial connects an MCP client as a box's harness does, re-reading the tool list
-// when the server says it changed, so an activation's held answer is let go by
-// the re-list.
+// dial connects an MCP client as a box's harness does.
 func dial(t *testing.T, url string) *mcp.ClientSession {
 	t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "coding-agent", Version: "1"}, &mcp.ClientOptions{
-		ToolListChangedHandler: func(ctx context.Context, req *mcp.ToolListChangedRequest) {
-			_, _ = req.Session.ListTools(ctx, nil)
-		},
-	})
+	client := mcp.NewClient(&mcp.Implementation{Name: "coding-agent", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	// HTTPClient IS NOT OPTIONAL: unset, the SDK uses http.DefaultClient, which
@@ -1077,7 +1071,7 @@ func TestARefusedCallIsLoggedAtWhatItAsksOfAnOperator(t *testing.T) {
 			s := session(fx, "job-1")
 			chosen := f.takeOver(t, f.members[1], s)
 			other := f.members[1].bridge.FreshEndpoint(s)
-			dialWith(t, chosen, nil)
+			dialWith(t, chosen)
 			return other
 		}, slog.LevelWarn, "run-1", []string{"other session"}},
 		{"the job's other token once its box started one session, on a node with no fleet",

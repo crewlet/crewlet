@@ -47,12 +47,8 @@
 //
 // A harness counts as connected once it has LISTED the tools, not once it sent
 // `notifications/initialized`, which a client on a newer protocol revision never
-// sends. For a client that re-reads the list when told it changed (every harness
-// whose profile re-lists, and every box), the answer to a call that changed it is
-// held until the client has listed again, for two seconds at most
-// ([Server.HoldAnswersForRelist]): answered at once, Gemini CLI, Copilot and
-// OpenCode asked their model again first and offered an activated tool a request
-// late.
+// sends. The list is the phase's, built once with the server: no call changes
+// it, so a client is never told it changed.
 //
 // # A tool's schema, read where the harness reads one
 //

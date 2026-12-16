@@ -255,8 +255,8 @@ which is refused and told what the end means. Only then does it close the box's
 sessions, which by then hold no request a tool is behind. A call that reaches
 the opening as that close begins is refused all the same, and its box reads the
 close's failure in place of the refusal. Five seconds covers that record's
-retries (1.75 seconds of waits between four attempts) and an activation's hold
-for the box's re-list (two seconds) on a coordination store that answers. Past
+retries (1.75 seconds of waits between four attempts) on a coordination store
+that answers. Past
 the bound the ending waits no longer, since an answer still on its way is one a
 box is not reading: it returns, and the bridge closes the sessions once those
 answers are out, at the latest when the box's connection ends.

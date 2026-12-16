@@ -19,7 +19,8 @@
 // run's context and not the MCP request's, whether the client cancels or hangs
 // up; arguments that did not parse, answered with the loop's own words; a call
 // after the run ended, refused; each call's place in the run's call log, fixed
-// when it arrives; an activation answered once the client has re-listed; a
+// when it arrives; a tool the surface holds and does not offer, never listed
+// nor run; a
 // suspend the run cannot resume, refused and recorded as the call that ran; the class
 // every refusal carries on the record; and an answer's image, which reaches the
 // client after its text while the record keeps its type and size alone.
@@ -83,9 +84,8 @@ type Spec struct {
 	// runs.
 	Context context.Context
 
-	// Tools is every tool the surface can reach, and Offered the names it
-	// offers from the start. A tool not offered is offered once a call
-	// activates it ([ToolCall.Activate]).
+	// Tools is every tool the surface holds, and Offered the names it offers:
+	// the rest it holds and never offers.
 	Tools   []Tool
 	Offered []string
 
@@ -123,10 +123,6 @@ type ToolCall struct {
 	// The count an operation id carries — and fixed when the call ARRIVED,
 	// not when the calls before it returned.
 	Ordinal int
-
-	// Activate offers another of the surface's tools, as activate_tool does,
-	// and reports whether it resolved.
-	Activate func(name string) bool
 }
 
 // Served is one run, served, as the suite drives it.
@@ -193,7 +189,7 @@ func Run(t *testing.T, factory Factory) {
 		{"ArgumentsThatDoNotParseAreAnsweredNotRun", testArgumentsThatDoNotParseAreAnsweredNotRun},
 		{"ACallAfterTheRunEndedIsRefused", testACallAfterTheRunEndedIsRefused},
 		{"CallsCountInTheOrderTheyArrived", testCallsCountInTheOrderTheyArrived},
-		{"AnActivationIsAnsweredOnceTheClientHasRelisted", testAnActivationIsAnsweredOnceTheClientHasRelisted},
+		{"AHeldToolNotOfferedIsNeitherListedNorRun", testAHeldToolNotOfferedIsNeitherListedNorRun},
 		{"ASuspendTheRunCannotResumeIsRefused", testASuspendTheRunCannotResumeIsRefused},
 		{"EveryRefusalCarriesItsClass", testEveryRefusalCarriesItsClass},
 		{"AnAnswersImageReachesTheClientAndNoRecordKeepsItsBytes", testAnAnswersImageReachesTheClientAndNoRecordKeepsItsBytes},

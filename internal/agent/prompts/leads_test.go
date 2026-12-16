@@ -93,7 +93,7 @@ func TestATurnToldAgainKeepsItsBoundaryAndNotItsBox(t *testing.T) {
 				"turns of this conversation, through turn `t-1`, which ended at 2026-11-03T09:00:00Z, and the task " +
 				"below is this turn's.",
 				"**What was read before this turn began may be stale:**",
-				"**Tools activated and skills loaded before this turn began were set up anew for it:**"},
+				"**Skills loaded before this turn began were set up anew for it:**"},
 			ofThere: []string{"is what the box of the turn it came from held."}},
 		"a turn that went on past its session": {m: NextTurn{BaseTurn: "t-1", WentOn: true, Lost: true,
 			CapturedAt: ended},

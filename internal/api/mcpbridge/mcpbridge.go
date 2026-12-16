@@ -197,10 +197,9 @@
 // [endAnswerWait] is FIVE SECONDS. The end's own answers are written at once, so the
 // bound is sized for a call whose tool returned just before the end, whose answer
 // follows its record: the entry's update and retries (internal/engine's
-// appendRetryWaits, 1.75 s) and, after an activation, the box's re-list hold
-// (internal/toolsession's relistWait, two seconds). FIVE, as internal/engine's
-// beginBudget. NOTHING HOLDS THE SUM TO THE BOUND: both waits live in other packages, so
-// moving either is reading this again. A hook's take is bounded by [steerTakeBudget],
+// appendRetryWaits, 1.75 s). FIVE, as internal/engine's beginBudget, nearly three
+// times that wait. NOTHING HOLDS IT TO THE BOUND: the wait lives in another package, so
+// moving it is reading this again. A hook's take is bounded by [steerTakeBudget],
 // the same five.
 //
 // # A hook's answer, held for the end
@@ -497,8 +496,6 @@ type Session struct {
 type Surface interface {
 	// ToolDefs is the set to advertise.
 	ToolDefs() []llm.ToolDef
-	// Revision moves whenever the advertised set may have changed.
-	Revision() uint64
 	// AnnotationsOf is one tool's hints.
 	AnnotationsOf(name string) crewletmcp.Annotations
 	// Admit fixes one call's place in the run's call log and returns it,
@@ -1629,13 +1626,6 @@ func newBinding(ctx context.Context, s *Session, where route, calls *bridgedCall
 	// AND THE HARNESS'S LIST OF THESE TOOLS, its word that it connected its bridge
 	// (connected.go): on the engine's own server alone.
 	own.MCP().AddReceivingMiddleware(opened.listMiddleware)
-	// THE ANSWER TO AN ACTIVATION WAITS FOR THE BOX'S RE-LIST
-	// ([toolsession.Server.HoldAnswersForRelist]): Claude Code and OpenCode
-	// re-read their tool list when told it changed, and answered at once one asks
-	// its model again before the re-list lands, offering the activated tool a
-	// request late. Unconditional, the bridge not knowing which harness dials; a
-	// harness that never re-lists pays only the hold's short bound.
-	own.HoldAnswersForRelist()
 	return opened
 }
 
@@ -1694,10 +1684,6 @@ func (o *binding) Offered() []toolsession.Tool {
 	}
 	return out
 }
-
-// Revision is the surface's: an activation over the bridge is the only thing
-// that moves it while the run is in its box.
-func (o *binding) Revision() uint64 { return o.session.Surface.Revision() }
 
 // The answers a call gets when it is not run. None of them says more than the
 // run needs to stop: what stopped it is in the engine's log.

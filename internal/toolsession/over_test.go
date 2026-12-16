@@ -19,8 +19,6 @@ type overDispatcher struct{ overs chan (<-chan struct{}) }
 
 func (d *overDispatcher) Offered() []toolsession.Tool { return []toolsession.Tool{tool("now")} }
 
-func (d *overDispatcher) Revision() uint64 { return 0 }
-
 func (d *overDispatcher) Call(call toolsession.Call) toolsession.Result {
 	if call.Running != nil {
 		call.Running()

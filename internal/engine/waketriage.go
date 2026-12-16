@@ -174,7 +174,6 @@ func (*triageSurface) ToolDefs() []llm.ToolDef {
 			}}}}
 }
 
-func (*triageSurface) Revision() uint64                     { return 0 }
 func (*triageSurface) AnnotationsOf(string) mcp.Annotations { return mcp.Annotations{} }
 func (*triageSurface) Phase() string                        { return string(phase.Triage) }
 

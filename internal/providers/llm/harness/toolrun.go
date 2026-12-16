@@ -87,7 +87,6 @@ func (p *Provider) serveTools(
 	// one of them makes on this entry runs on it rather than waiting for a
 	// slot only this run can free — see slots.go.
 	served, err := req.Tools.Serve(withLease(ctx, s.lend()), llm.ServeOptions{
-		Relists:          m.Relists,
 		ToolTimeout:      m.ToolTimeout(),
 		ObservesRequests: t.reader.observes(),
 		OnCall:           t.onCall,

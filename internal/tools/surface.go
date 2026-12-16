@@ -21,13 +21,9 @@ import (
 // Surface is the set of tools ONE phase may call, and the thing the tool loop
 // drives.
 //
-// It is a live view, not a fixed list: activating a tool mid-phase adds to it,
-// and the loop re-reads ToolDefs at the top of every round so the addition is
-// visible on the NEXT provider call rather than the one after.
-//
-// The snapshot it resolves against is fixed, though. A server restarting
-// mid-turn must not change what a phase is judged against between the call and
-// the delivery gate.
+// What it offers is fixed when it is built ([NewSurface]), and so is the
+// snapshot it resolves against: a server restarting mid-turn must not change
+// what a phase is judged against between the call and the delivery gate.
 type Surface struct {
 	phase    string
 	universe Snapshot
@@ -54,16 +50,15 @@ type Surface struct {
 	// ([Surface.WithHolder]).
 	holder Holder
 
-	mu     sync.Mutex
+	// active is what the model is offered, fixed at construction
+	// ([NewSurface]), so it is read without the lock.
 	active []string
+
+	mu     sync.Mutex
 	called []Call
 	// streaks are the runs of policy refusals the refusal-loop guard is
 	// counting, by tool and target ([Surface.settle]).
 	streaks map[streakKey]int
-	// revision counts the changes to active, so a renderer can tell a
-	// surface that moved from one that did not without rebuilding what it
-	// renders to find out. See [Surface.Revision].
-	revision uint64
 }
 
 // Guard decides whether a tool may be called yet.
@@ -211,14 +206,16 @@ func (c Call) Unknown() bool {
 
 // NewSurface builds a phase surface over a snapshot.
 //
-// active names the tools offered to the model up front. Everything else in the
-// snapshot is REACHABLE but not offered — that is what discovery is for, and
-// it is why an executor is not handed the whole of a large MCP server's
-// catalogue in its prompt.
+// active names the tools offered to the model, for the whole phase: a name the
+// snapshot does not resolve is dropped, and a repeated one offered once, since
+// a duplicate in the offered list is a duplicate in the request the vendor
+// rejects. Everything else in the snapshot is held but not offered.
 func NewSurface(phase string, universe Snapshot, active []string) *Surface {
 	s := &Surface{phase: phase, universe: universe}
 	for _, name := range active {
-		s.Activate(name)
+		if _, ok := universe.Lookup(name); ok && !slices.Contains(s.active, name) {
+			s.active = append(s.active, name)
+		}
 	}
 	return s
 }
@@ -249,54 +246,8 @@ func (s *Surface) Written() *turnctx.Written {
 // Phase names the phase, for telemetry.
 func (s *Surface) Phase() string { return s.phase }
 
-// Activate adds a tool to what the model is offered, reporting whether it
-// resolved.
-//
-// It is the only writer of the active list, and it admits nothing the universe
-// does not resolve. That invariant is what lets ToolDefs render without a miss
-// check — see there.
-//
-// Idempotent: a model that activates the same tool twice has not made an
-// error worth reporting, and a duplicate in the offered list is a duplicate in
-// the request the vendor rejects.
-func (s *Surface) Activate(name string) bool {
-	if _, ok := s.universe.Lookup(name); !ok {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if slices.Contains(s.active, name) {
-		return true
-	}
-	s.active = append(s.active, name)
-	s.revision++
-	return true
-}
-
-// Revision counts the changes to the active set.
-//
-// For a renderer that has to keep an EXTERNAL copy of what is offered and
-// cannot see when the set moved: the MCP bridge holds one MCP server per run
-// and re-renders after every bridged call, since a bridged `activate_tool` is
-// the only thing that can widen the surface of a run the engine is not
-// driving. Almost none of those calls change anything, and [Surface.ToolDefs]
-// deep-clones every active tool's JSON Schema — so asking costs one integer
-// where finding out costs the whole rendering.
-//
-// A COUNTER RATHER THAN A DIRTY FLAG, because there is more than one reader
-// and a flag the first one cleared would hide the change from the second.
-func (s *Surface) Revision() uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.revision
-}
-
-// Active returns the currently offered names, in activation order.
-func (s *Surface) Active() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.active)
-}
+// Active returns the offered names, in the order the surface was built with.
+func (s *Surface) Active() []string { return slices.Clone(s.active) }
 
 // AnnotationsOf is one active tool's behavioural hints, as the registry holds
 // them.
@@ -315,18 +266,13 @@ func (s *Surface) AnnotationsOf(name string) Annotations {
 	return e.Annotations
 }
 
-// ToolDefs renders what the model is offered this round.
+// ToolDefs renders what the model is offered.
 func (s *Surface) ToolDefs() []llm.ToolDef {
-	s.mu.Lock()
-	active := slices.Clone(s.active)
-	s.mu.Unlock()
-
-	defs := make([]llm.ToolDef, 0, len(active))
-	for _, name := range active {
-		// No miss check: Activate is the ONLY writer of active and admits
-		// nothing the universe does not resolve, and the universe is a
-		// frozen snapshot (immune to a server restarting mid-phase), so a
-		// name here always resolves.
+	defs := make([]llm.ToolDef, 0, len(s.active))
+	for _, name := range s.active {
+		// No miss check: [NewSurface] admits nothing the universe does not
+		// resolve, and the universe is a frozen snapshot (immune to a server
+		// restarting mid-phase), so a name here always resolves.
 		e, _ := s.universe.Lookup(name)
 		defs = append(defs, llm.ToolDef{
 			Name:        e.Name(),
@@ -474,14 +420,12 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 		attribute.String("crewlet.phase", s.Phase()))
 	defer span.End()
 
-	s.mu.Lock()
 	offered := slices.Contains(s.active, name)
-	s.mu.Unlock()
 	e, known := s.universe.Lookup(name)
 	if !known || (!offered && !approved) {
-		// The two readings differ and the model can act on it: an existing
-		// name not offered is something to activate, a missing one to stop
-		// trying. The class follows: not_found for a name nothing
+		// The two readings differ, and a reader hunting a wasted round
+		// needs both: an existing name withheld from this phase, or one
+		// nothing registered. The class follows: not_found for a name nothing
 		// registered, forbidden for one not offered to THIS surface.
 		//
 		// WHOSE TOOL IT WAS rides a refusal of an existing name
@@ -489,7 +433,7 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 		// refused call.
 		msg, class, source := fmt.Sprintf("Unknown tool: %s", name), RefusalNotFound, ""
 		if known {
-			msg = fmt.Sprintf("Tool %s is not active on this surface; activate it first.", name)
+			msg = fmt.Sprintf("Tool %s is not offered in this phase.", name)
 			class, source = RefusalForbidden, e.Origin
 		}
 		s.record(Call{Name: name, Args: args.Map(), Output: msg, Failed: true, Cause: class})
@@ -670,12 +614,11 @@ func (s *Surface) hold(ctx context.Context, span trace.Span, name string, e Entr
 		Source: e.Origin}
 }
 
-// outcomeFor names the two readings of a call that never reached a tool. The
-// difference matters to a reader for the same reason it matters to the model:
-// one is a tool to activate, the other a name that does not exist.
+// outcomeFor names the two readings of a call that never reached a tool: one
+// a tool the phase withholds, the other a name that does not exist.
 func outcomeFor(known bool) string {
 	if known {
-		return "not_active"
+		return "not_offered"
 	}
 	return "unknown_tool"
 }

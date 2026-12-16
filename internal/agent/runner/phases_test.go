@@ -52,8 +52,8 @@ type scriptedRun struct {
 	req   llm.Request
 	conn  *llmtest.Conn
 
-	// offered is the tool list read before each response, one per request,
-	// an activation's effect included.
+	// offered is the tool list the harness holds at each response, one per
+	// request.
 	offered [][]llm.ToolDef
 }
 
@@ -65,10 +65,7 @@ func (p *scriptedProvider) Complete(ctx context.Context, req llm.Request) (*llm.
 	}
 	var run *scriptedRun
 	return llmtest.Drive(ctx, req, llmtest.ConnOptions{}, func(c *llmtest.Conn) (llmtest.Response, error) {
-		offered, err := c.Relist(ctx)
-		if err != nil {
-			return llmtest.Response{}, err
-		}
+		offered := c.Offered()
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if run == nil {

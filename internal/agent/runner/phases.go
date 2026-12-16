@@ -1384,10 +1384,6 @@ func (r *Runner) surfaceWith(ph phase.Phase, round int,
 		active = append(active, r.cfg.Browser.Name())
 	}
 
-	// The sub-agent spawner, on a closure read at call time: the child inherits
-	// the parent's LIVE active list, which does not exist until this surface does.
-	// Built HERE, the single funnel, so launch and collection get it from one
-	// place and a collection losing the tool mid-run is not representable.
 	var surface *tools.Surface
 	// Bound to the turn, so a seat-scoped tool knows who is calling without the
 	// seat travelling through the model's arguments, AS THIS PHASE so a tool can
@@ -1480,18 +1476,17 @@ func promptPhase(ph phase.Phase) prompts.Phase {
 }
 
 // catalogueSurface is the tool surface as skill triggers see it: every tool in
-// the surface's UNIVERSE, never its active list alone.
-// A surface activates anything in its universe by name and an executor starts
-// with no MCP tool active, so a guard armed over the active list let an
-// activated MCP tool through without its required skill.
+// the surface's UNIVERSE, never its offer alone. A person's approval runs a
+// held tool the surface does not offer (tools.RunApproved), so a guard armed
+// over the offer alone let that tool through without its required skill.
 func catalogueSurface(surface *tools.Surface) prompts.Surface {
 	universe := surface.Universe()
 	return prompts.Surface{Tools: universe.Names(), MCPServers: universe.MCPServers()}
 }
 
 // seatSnapshot is the registry as THIS SEAT is offered it: every surface of the
-// turn is built from it, so a withheld tool ([Config.Withheld]) is on none: not
-// offered, not activatable.
+// turn is built from it, so a withheld tool ([Config.Withheld]) is on none:
+// not offered, and not held for a person's approval to run.
 func (r *Runner) seatSnapshot() tools.Snapshot {
 	return r.cfg.Registry.Snapshot().Without(r.cfg.Withheld...)
 }

@@ -33,17 +33,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// fakeDispatcher offers a fixed set, records every call, and can add a tool
-// when one is called — an activation.
+// fakeDispatcher offers a set and records every call.
 type fakeDispatcher struct {
-	mu       sync.Mutex
-	offered  []toolsession.Tool
-	revision uint64
-	calls    []toolsession.Call
-
-	// activates names a tool whose call adds `adds` to the offered set.
-	activates string
-	adds      toolsession.Tool
+	mu      sync.Mutex
+	offered []toolsession.Tool
+	calls   []toolsession.Call
 
 	// hold, when set, is waited on inside a call to the tool it names.
 	holdTool string
@@ -69,19 +63,9 @@ func (d *fakeDispatcher) Offered() []toolsession.Tool {
 	return append([]toolsession.Tool(nil), d.offered...)
 }
 
-func (d *fakeDispatcher) Revision() uint64 {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.revision
-}
-
 func (d *fakeDispatcher) Call(call toolsession.Call) toolsession.Result {
 	d.mu.Lock()
 	d.calls = append(d.calls, call)
-	if call.Name == d.activates {
-		d.offered = append(d.offered, d.adds)
-		d.revision++
-	}
 	hold, entered := d.hold, d.entered
 	d.mu.Unlock()
 	if call.Name == d.holdTool && hold != nil {
@@ -278,103 +262,34 @@ func TestTheCallsMetaReachesTheDispatcher(t *testing.T) {
 	}
 }
 
-// AN ACTIVATION IS ADVERTISED ON THE SAME CONNECTION: the harness that called
-// `activate_tool` lists the new tool next, over the session it already holds.
+// THE LIST IS THE ONE THE SESSION WAS BUILT WITH, for the session's life: the
+// offer is the phase's, so a dispatcher whose own answer moves later moves
+// nothing a client lists, before a call or after one.
 //
-// Mutation: drop the Sync after a call and the list stays as it opened.
-func TestAnActivationIsAdvertisedOnTheSameConnection(t *testing.T) {
+// Mutation: read the dispatcher's offer on each list, or again after a call,
+// and the second list carries post_message.
+func TestTheListIsTheOneTheSessionWasBuiltWith(t *testing.T) {
 	t.Parallel()
-	h := host(t)
-	d := &fakeDispatcher{
-		offered:   []toolsession.Tool{tool("activate_tool")},
-		activates: "activate_tool", adds: tool("post_message"),
-	}
-	s, err := h.Open(t.Context(), "crewlet", "", d)
+	d := &fakeDispatcher{offered: []toolsession.Tool{tool("get_item")}}
+	s, err := host(t).Open(t.Context(), "crewlet", "", d)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	defer s.Retire()
 	cs := client(t, s)
-	if got := names(t, cs); strings.Join(got, ",") != "activate_tool" {
-		t.Fatalf("offered %v before the activation", got)
+	d.mu.Lock()
+	d.offered = append(d.offered, tool("post_message"))
+	d.mu.Unlock()
+	if got := names(t, cs); strings.Join(got, ",") != "get_item" {
+		t.Fatalf("listed %v, want the list the session was built with", got)
 	}
 	if _, err := cs.CallTool(t.Context(), &mcp.CallToolParams{
-		Name: "activate_tool", Arguments: map[string]any{},
+		Name: "get_item", Arguments: map[string]any{},
 	}); err != nil {
 		t.Fatalf("CallTool: %v", err)
 	}
-	got := names(t, cs)
-	if len(got) != 2 {
-		t.Fatalf("offered %v after the activation, want post_message beside activate_tool", got)
-	}
-}
-
-// AN ACTIVATION'S ANSWER WAITS FOR THE CLIENT'S RE-LIST, where the client
-// re-lists: answered at once, a harness asked its model again before its re-list
-// landed, and the activated tool reached the model one request late. A client
-// that never re-lists is answered anyway, once the wait is over.
-func TestAnActivationsAnswerWaitsForTheClientsRelist(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		relists bool
-	}{{"a client that re-lists", true}, {"a client that never does", false}} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			h := host(t)
-			d := &fakeDispatcher{
-				offered:   []toolsession.Tool{tool("activate_tool")},
-				activates: "activate_tool", adds: tool("post_message"),
-			}
-			s, err := h.Open(t.Context(), "crewlet", "", d)
-			if err != nil {
-				t.Fatalf("Open: %v", err)
-			}
-			defer s.Retire()
-			s.Server().HoldAnswersForRelist()
-			const relistDelay = 300 * time.Millisecond
-			var cs *mcp.ClientSession
-			opts := &mcp.ClientOptions{}
-			if tc.relists {
-				opts.ToolListChangedHandler = func(ctx context.Context, _ *mcp.ToolListChangedRequest) {
-					// A harness that re-reads its list a moment after the notice.
-					time.Sleep(relistDelay)
-					_, _ = cs.ListTools(ctx, nil)
-				}
-			}
-			conn, err := net.Dial("unix", s.Path())
-			if err != nil {
-				t.Fatalf("dial: %v", err)
-			}
-			c := mcp.NewClient(&mcp.Implementation{Name: "fake-cli", Version: "1"}, opts)
-			cs, err = c.Connect(t.Context(), &mcp.IOTransport{Reader: conn, Writer: conn}, nil)
-			if err != nil {
-				t.Fatalf("connect: %v", err)
-			}
-			t.Cleanup(func() { _ = cs.Close() })
-			_ = names(t, cs)
-			began := time.Now()
-			if _, err := cs.CallTool(t.Context(), &mcp.CallToolParams{
-				Name: "activate_tool", Arguments: map[string]any{},
-			}); err != nil {
-				t.Fatalf("CallTool: %v", err)
-			}
-			answered := time.Now()
-			if !tc.relists {
-				if took := answered.Sub(began); took < time.Second {
-					t.Errorf("answered after %s: the hold let the answer go with no re-list", took)
-				}
-				return
-			}
-			// The client re-lists no sooner than relistDelay after the
-			// notice, so an answer that waited for it took at least that —
-			// and was let go once it came, well before the hold's own bound.
-			if took := answered.Sub(began); took < relistDelay {
-				t.Errorf("answered after %s, before the client could have re-listed", took)
-			} else if took > 1500*time.Millisecond {
-				t.Errorf("answered after %s: the hold outlasted the client's re-list", took)
-			}
-		})
+	if got := names(t, cs); strings.Join(got, ",") != "get_item" {
+		t.Errorf("listed %v after a call, want the list the session was built with", got)
 	}
 }
 
@@ -403,17 +318,18 @@ func TestAToolsHintsAreAdvertised(t *testing.T) {
 // A TOOL'S SCHEMA IS READ ONLY WHILE THE SESSION LISTS IT, as it lists it: a
 // harness that hands its model a tool's name alone has it read the schema
 // (Antigravity CLI's read_resource), and what a model may read is what it may
-// call. A tool activated since is read at once; one dropped since, another
-// seat's, one another session lists, and any other address are not found.
+// call. The list is the one the session was built with, so a tool its
+// dispatcher offers only since is not found, nor another seat's, one another
+// session lists, or any other address; one its dispatcher dropped since still
+// is.
 //
-// Mutations, each red: answer a name the session does not list; read the list
-// as it stood when the session opened; serve any URI.
+// Mutations, each red: answer a name the session does not list; read the
+// dispatcher's offer at each read; serve any URI.
 func TestAToolsSchemaIsReadOnlyWhileTheSessionListsIt(t *testing.T) {
 	t.Parallel()
 	h := host(t)
 	d := &fakeDispatcher{
-		offered:   []toolsession.Tool{tool("get_item"), tool("activate_tool")},
-		activates: "activate_tool", adds: tool("post_message"),
+		offered: []toolsession.Tool{tool("get_item")},
 	}
 	s, err := h.Open(t.Context(), "crewlet", "", d)
 	if err != nil {
@@ -455,7 +371,6 @@ func TestAToolsSchemaIsReadOnlyWhileTheSessionListsIt(t *testing.T) {
 	if !reflect.DeepEqual(got.InputSchema, want.InputSchema) || got.Description != want.Description {
 		t.Errorf("read get_item as %+v, want it as listed, %+v", got, want)
 	}
-	refused("a tool not yet activated", toolsession.ToolSchemaURI+"post_message")
 	refused("another seat's tool, never listed here", toolsession.ToolSchemaURI+"submit_work")
 	refused("a name past the listed one", toolsession.ToolSchemaURI+"get_item/../submit_work")
 	refused("no name", toolsession.ToolSchemaURI)
@@ -473,19 +388,13 @@ func TestAToolsSchemaIsReadOnlyWhileTheSessionListsIt(t *testing.T) {
 	}
 	refused("another session's listed tool", toolsession.ToolSchemaURI+"submit_work")
 
-	if _, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "activate_tool", Arguments: map[string]any{}}); err != nil {
-		t.Fatalf("CallTool: %v", err)
-	}
-	if _, err := read("post_message"); err != nil {
-		t.Errorf("reading a tool activated since: %v", err)
-	}
-
 	d.mu.Lock()
-	d.offered = slices.DeleteFunc(d.offered, func(x toolsession.Tool) bool { return x.Def.Name == "get_item" })
-	d.revision++
+	d.offered = []toolsession.Tool{tool("post_message")}
 	d.mu.Unlock()
-	s.Server().Sync()
-	refused("a tool dropped since", toolsession.ToolSchemaURI+"get_item")
+	refused("a tool the dispatcher offers only since", toolsession.ToolSchemaURI+"post_message")
+	if _, err := read("get_item"); err != nil {
+		t.Errorf("reading a tool the dispatcher dropped since, still listed: %v", err)
+	}
 }
 
 // RETIRING WAITS FOR A CALL THAT IS RUNNING, then leaves nothing to connect
@@ -601,8 +510,6 @@ type waitingDispatcher struct {
 func (d *waitingDispatcher) Offered() []toolsession.Tool {
 	return []toolsession.Tool{tool("slow"), tool("quick")}
 }
-
-func (d *waitingDispatcher) Revision() uint64 { return 0 }
 
 func (d *waitingDispatcher) Call(call toolsession.Call) toolsession.Result {
 	if call.Name == "slow" {

@@ -31,10 +31,9 @@ type bounded interface {
 // Timing.GitWriteAttemptFor), 224 seconds.
 const callFloor = crewletmcp.DefaultRequestTimeout
 
-// callMargin covers the bridge's fixed waits around a tool, about nineteen
+// callMargin covers the bridge's fixed waits around a tool, about seventeen
 // seconds, three times over: internal/engine's beginBudget (5 s) and
-// appendRetryWaits (1.75 s), internal/toolsession's relistWait (2 s),
-// internal/httprelay's pushWait (5 s), and internal/providers/llm/harness's
+// appendRetryWaits (1.75 s), internal/httprelay's pushWait (5 s), and internal/providers/llm/harness's
 // termGrace (5 s) after an auxiliary call's cap. It assumes a store that answers: no
 // margin covers an outage. [Session.Started] waits on no store (internal/engine's
 // bridgeLedger.started writes off the request's path). Nothing ties the sum to
@@ -63,20 +62,17 @@ func callBound(surface Surface, name string) time.Duration {
 // longest this bridge can take to answer a correct call of it.
 //
 // It is [FleetOptions.HolderWait] (none outside a fleet), since a call can land
-// while no node can answer, plus the longest bound of any tool in the surface's
-// universe, offered or not (a run activates tools mid-run, and the box's settings
-// are written once, at launch), never under [callFloor], plus [callMargin].
+// while no node can answer, plus the longest bound of any tool the surface
+// offers ([callBound]), plus [callMargin]. A tool the surface holds and does not
+// offer counts for nothing: its offer is fixed when it is built, so the box
+// never has that tool to call.
 func (b *Bridge) CallTimeout(surface Surface) time.Duration {
 	if b == nil {
 		return 0
 	}
 	longest := callFloor
-	if seat := seatOf(surface); seat != nil {
-		for _, entry := range seat.Universe().Entries() {
-			if tool, ok := entry.Tool.(bounded); ok {
-				longest = max(longest, tool.CallBound())
-			}
-		}
+	for _, def := range surface.ToolDefs() {
+		longest = max(longest, callBound(surface, def.Name))
 	}
 	var holder time.Duration
 	if f := b.fleet.Load(); f != nil {

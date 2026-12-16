@@ -795,9 +795,9 @@ func (s Snapshot) Entries() []Entry { return slices.Clone(s.entries) }
 // does not hold is ignored.
 //
 // A COPY, for [Snapshot.With]'s reason, and THE WAY A PHASE IS KEPT FROM A
-// TOOL: a surface activates anything in its snapshot by name, so a tool left
-// off a phase's active list alone is one discovery away — and one the
-// catalogue rendered from the same snapshot still lists.
+// TOOL: a surface runs a person's approved call of anything its snapshot
+// resolves ([Surface.RunApproved]), and skill triggers read the whole
+// snapshot, so a tool left off a phase's active list alone is still held.
 func (s Snapshot) Without(names ...string) Snapshot {
 	out := Snapshot{
 		entries: make([]Entry, 0, len(s.entries)),

@@ -322,33 +322,41 @@ type boundedTool struct {
 
 func (b *boundedTool) CallBound() time.Duration { return b.bound }
 
-// boundedSurface is a seat's surface offering read_page alone, whose universe
-// also holds a tool bound at each of bounds: a run can activate an unoffered
-// tool after its box's settings were written, so its bound counts too.
+// boundedSurface is a seat's surface offering read_page and a tool bound at
+// each of bounds, and holding unoffered a tool bound at three hours, past any
+// bound a case expects.
 func boundedSurface(t *testing.T, bounds ...time.Duration) *tools.Surface {
 	t.Helper()
 	reg := tools.NewRegistry()
 	if err := reg.Register(&stubTool{name: "read_page"}, tools.OriginBuiltin); err != nil {
 		t.Fatalf("Register(read_page): %v", err)
 	}
+	offered := []string{"read_page"}
 	for i, bound := range bounds {
 		name := fmt.Sprintf("bounded_%d", i)
 		if err := reg.Register(&boundedTool{stubTool: stubTool{name: name}, bound: bound},
 			tools.OriginBuiltin); err != nil {
 			t.Fatalf("Register(%s): %v", name, err)
 		}
+		offered = append(offered, name)
 	}
-	return tools.NewSurface("execute", reg.Snapshot(), []string{"read_page"}).ForTurn(seatTurn())
+	if err := reg.Register(&boundedTool{stubTool: stubTool{name: "held"}, bound: 3 * time.Hour},
+		tools.OriginBuiltin); err != nil {
+		t.Fatalf("Register(held): %v", err)
+	}
+	return tools.NewSurface("execute", reg.Snapshot(), offered).ForTurn(seatTurn())
 }
 
 // A BOX WAITS AS LONG AS THE BRIDGE CAN TAKE TO ANSWER A CALL (the package
 // doc's "How long a box waits for a call"): the holder's wait where the bridge
-// joined a fleet, plus the longest bound the surface's tools declare (never
-// under the engine's one-call ceiling, counting a tool not offered yet), plus
-// the bridge's own margin around a call.
+// joined a fleet, plus the longest bound the surface's offered tools declare
+// (never under the engine's one-call ceiling), plus the bridge's own margin
+// around a call. A tool held and not offered is never called, so its bound
+// does not count.
 //
 // Mutation: ignore the bounds the tools declare, or leave the holder's wait
-// out, and a box gives up a call the bridge could still answer.
+// out, and a box gives up a call the bridge could still answer; count the
+// whole universe, and every case waits the held tool's three hours.
 func TestABoxWaitsAsLongAsTheBridgeCanTakeToAnswer(t *testing.T) {
 	t.Parallel()
 	alone := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key")})

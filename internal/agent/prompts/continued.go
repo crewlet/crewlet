@@ -1304,8 +1304,8 @@ func BuildNextTurn(m NextTurn) string {
 	w.WriteString(". " + ended + " " +
 		said.woke + ", and the task below is this " + said.turn + "'s." +
 		"\n- **What you read above may be stale:** read it again before relying on it." +
-		"\n- **Tools you activated and skills you loaded above were set up anew for this " + said.turn +
-		":** activate or load them again before relying on them.")
+		"\n- **Skills you loaded above were set up anew for this " + said.turn +
+		":** load them again before relying on them.")
 	if m.Box == NextBoxKept || m.Box == NextBoxRecreated || m.Box == NextBoxRestored {
 		w.WriteString("\n\n" + keptBox(said.turn, m.Box, m.Removed, m.RemovedMore))
 	} else {
@@ -1417,8 +1417,8 @@ func NextTurnAgain(m NextTurn) string {
 		turnAgainSpan(m, said) + ", and the task below is this " + said.turn + "'s. " + ended +
 		"\n- **What was read before this " + said.turn + " began may be stale:** read it again before " +
 		"relying on it." +
-		"\n- **Tools activated and skills loaded before this " + said.turn + " began were set up anew for " +
-		"it:** activate or load them again before relying on them." +
+		"\n- **Skills loaded before this " + said.turn + " began were set up anew for " +
+		"it:** load them again before relying on them." +
 		"\n\nWhere the session above began as the one your earlier " + said.turn + "s left, in full or in a " +
 		"summary:")
 	switch {

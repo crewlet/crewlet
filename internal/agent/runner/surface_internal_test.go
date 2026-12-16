@@ -24,10 +24,11 @@ import (
 // tools a role's grant opens) is registered for every seat, and
 // Config.Withheld names what this seat's surfaces leave out. Every surface is
 // built from the seat's snapshot, so a withheld tool is not offered, listed or
-// activatable on any of them, while every other tool stays.
+// held for a person's approval to run on any of them, while every other tool
+// stays.
 //
 // Mutation: build any of them from the registry whole and the withheld tool is
-// one activation away there.
+// held there, one approval away.
 func TestAWithheldToolIsOnNoSurface(t *testing.T) {
 	t.Parallel()
 	reg := tools.NewRegistry()
@@ -50,7 +51,7 @@ func TestAWithheldToolIsOnNoSurface(t *testing.T) {
 	snapshot := r.seatSnapshot()
 	for _, withheld := range []string{"fleet_health", "code_status"} {
 		if _, held := snapshot.Lookup(withheld); held {
-			t.Errorf("the seat's snapshot holds %s, one activation away", withheld)
+			t.Errorf("the seat's snapshot holds %s, one approval away", withheld)
 		}
 	}
 	if _, held := snapshot.Lookup("lookup_colleague"); !held {
@@ -176,9 +177,9 @@ func TestTheSurfaceHandedToTheTurnSaysWhichWritesItPresumes(t *testing.T) {
 	}
 }
 
-// A GUARD IS ARMED ONLY WHERE ITS LOADER IS ACTIVE. Triggers match over the
-// surface's whole universe, so the catalogue and guard agree on an MCP tool
-// activated later; but a loader in the universe and not active may never be
+// A GUARD IS ARMED ONLY WHERE ITS LOADER IS OFFERED. Triggers match over the
+// surface's whole universe, so the catalogue and guard agree on a held tool a
+// person's approval runs; but a loader in the universe and not offered is never
 // reached, and a guard armed there would refuse a covered tool the model had
 // no way to unlock.
 //
@@ -203,7 +204,7 @@ func TestASkillGuardNeedsItsLoaderActive(t *testing.T) {
 
 	inactive := tools.NewSurface(phase.Execute.String(), reg.Snapshot(), []string{"slack_post"})
 	if g := r.guardFor(phase.Execute, 1, inactive, nil); g.guard != nil {
-		t.Error("a guard was armed over a loader the phase never activated")
+		t.Error("a guard was armed over a loader the phase never offers")
 	}
 	active := tools.NewSurface(phase.Execute.String(), reg.Snapshot(), []string{toolname.LoadToolSkill})
 	if g := r.guardFor(phase.Execute, 1, active, nil); g.guard == nil {

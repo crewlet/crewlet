@@ -63,10 +63,6 @@ type ConnOptions struct {
 	// is told nothing per response, and the whole run's cost at the end.
 	Unobserved bool
 
-	// NoRelist makes the harness one that never re-lists its tools mid-run, so
-	// a tool activated during the run is one it never offers its model.
-	NoRelist bool
-
 	// ToolTimeout is the harness's own per-call timeout, told to the host.
 	ToolTimeout time.Duration
 
@@ -95,7 +91,7 @@ func Connect(ctx context.Context, req llm.Request, opts ConnOptions) (*Conn, err
 		dead: make(chan struct{}), stopped: make(chan struct{}),
 	}
 	served, err := c.host.Serve(ctx, llm.ServeOptions{
-		Relists: !opts.NoRelist, ToolTimeout: opts.ToolTimeout, ObservesRequests: !opts.Unobserved,
+		ToolTimeout: opts.ToolTimeout, ObservesRequests: !opts.Unobserved,
 		CallIDMeta: CallIDKey,
 	})
 	if err != nil {
@@ -115,13 +111,7 @@ func Connect(ctx context.Context, req llm.Request, opts ConnOptions) (*Conn, err
 		return nil, fmt.Errorf("llmtest: reach the session: %w", err)
 	}
 	c.sock = sock
-	var copts *mcp.ClientOptions
-	if !opts.NoRelist {
-		copts = &mcp.ClientOptions{ToolListChangedHandler: func(ctx context.Context, req *mcp.ToolListChangedRequest) {
-			_ = c.listOn(ctx, req.Session)
-		}}
-	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "llmtest", Version: "1"}, copts)
+	client := mcp.NewClient(&mcp.Implementation{Name: "llmtest", Version: "1"}, nil)
 	cs, err := client.Connect(ctx, &mcp.IOTransport{Reader: sock, Writer: sock}, nil)
 	if err != nil {
 		c.Close()
@@ -165,14 +155,7 @@ func (c *Conn) releaseRun() {
 
 // list reads the tool list, as the harness offers it to its model.
 func (c *Conn) list(ctx context.Context) error {
-	return c.listOn(ctx, c.cs)
-}
-
-// listOn reads the tool list over cs — the connection's own session, handed
-// to a list-changed notice by the SDK, so the notice reads no field the
-// connection is still being built into.
-func (c *Conn) listOn(ctx context.Context, cs *mcp.ClientSession) error {
-	res, err := cs.ListTools(ctx, nil)
+	res, err := c.cs.ListTools(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("llmtest: list the tools: %w", err)
 	}
@@ -191,22 +174,12 @@ func (c *Conn) listOn(ctx context.Context, cs *mcp.ClientSession) error {
 	return nil
 }
 
-// Offered is the tool list as the harness last read it — at connect, and again
-// whenever a relisting harness went looking for a name it did not have.
+// Offered is the tool list as the harness read it at connect: the phase's, which
+// no call changes.
 func (c *Conn) Offered() []llm.ToolDef {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Clone(c.offered)
-}
-
-// Relist reads the tool list again and answers it, as a harness that re-lists does
-// when the server says the list changed — so a case can say what the model was
-// offered at each request of a run, an activation's effect included.
-func (c *Conn) Relist(ctx context.Context) ([]llm.ToolDef, error) {
-	if err := c.list(ctx); err != nil {
-		return nil, err
-	}
-	return c.Offered(), nil
 }
 
 // OfferedNames is [Conn.Offered]'s names, in its order.
@@ -322,7 +295,7 @@ func (c *Conn) call(ctx context.Context, call Call) Result {
 	if c.opts.Before != nil {
 		c.opts.Before(call.Name)
 	}
-	if !c.lists(ctx, call.Name) {
+	if !c.lists(call.Name) {
 		// THE HARNESS'S OWN REFUSAL, in the words Claude Code uses: the host
 		// never sees a name it did not offer.
 		return Result{Name: call.Name, Output: "No such tool available: " + call.Name, Failed: true}
@@ -344,18 +317,8 @@ func (c *Conn) call(ctx context.Context, call Call) Result {
 	return got
 }
 
-// lists reports whether the harness offers name — re-reading the list first, on a
-// harness that re-lists, when it is not in the copy the harness holds.
-func (c *Conn) lists(ctx context.Context, name string) bool {
-	c.mu.Lock()
-	have := c.listed[name]
-	c.mu.Unlock()
-	if have || c.opts.NoRelist {
-		return have
-	}
-	if err := c.list(ctx); err != nil {
-		return false
-	}
+// lists reports whether the harness offers name, in the list it read at connect.
+func (c *Conn) lists(name string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.listed[name]

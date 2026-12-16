@@ -144,7 +144,7 @@ func TestARelayedRequestTellsTheSessionWhichSessionTheBoxStarted(t *testing.T) {
 	if !strings.HasPrefix(other, f.members[0].server.URL) {
 		t.Fatalf("the job's other token %q is not at the fleet's address", other)
 	}
-	box := dialWith(t, other, nil)
+	box := dialWith(t, other)
 	if res := callTool(t, box, "read_page", map[string]any{}); res.IsError {
 		t.Fatalf("the relayed call failed: %s", text(res))
 	}

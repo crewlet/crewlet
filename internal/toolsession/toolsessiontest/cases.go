@@ -22,7 +22,7 @@ import (
 // came back is a grant this run was never admitted under.
 func testAClosedFenceRefusesTheCallAndEveryOneAfter(t *testing.T, factory Factory) {
 	f := newFixture(t, factory)
-	cs := f.dial(0)
+	cs := f.dial()
 	if res := f.call(cs, readTool, nil); res.IsError || text(res) != readAnswer {
 		t.Fatalf("a call on an open fence was answered %v %q", res.IsError, text(res))
 	}
@@ -54,7 +54,7 @@ func testAClosedFenceRefusesTheCallAndEveryOneAfter(t *testing.T, factory Factor
 // even once the fence would let it.
 func testAFenceThatClosesDuringACallRefusesEveryCallAfterIt(t *testing.T, factory Factory) {
 	f := newFixture(t, factory)
-	cs := f.dial(0)
+	cs := f.dial()
 	running := f.send(cs, writeTool, map[string]any{"value": holdValue})
 	f.held()
 	f.closeFence()
@@ -89,7 +89,7 @@ func testAFenceThatClosesDuringACallRefusesEveryCallAfterIt(t *testing.T, factor
 // other tool.
 func testAToolThatPanicsFailsAndEndsTheRun(t *testing.T, factory Factory) {
 	f := newFixture(t, factory)
-	cs := f.dial(0)
+	cs := f.dial()
 	broke := f.send(cs, brokenTool, nil)
 	if r := f.recorded(1)[0]; !r.Failed || strings.Contains(r.Output, panicValue) {
 		t.Errorf("the call that panicked is recorded %s, want a failure that does not "+
@@ -132,7 +132,7 @@ func testACallRunsUnderTheRunsContextNotTheRequests(t *testing.T, factory Factor
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, factory)
-			cs, hangUp := f.connect(0)
+			cs, hangUp := f.connect()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			gone := make(chan struct{})
@@ -177,7 +177,7 @@ func testACallRunsUnderTheRunsContextNotTheRequests(t *testing.T, factory Factor
 // goes on, so the model's corrected call runs.
 func testArgumentsThatDoNotParseAreAnsweredNotRun(t *testing.T, factory Factory) {
 	f := newFixture(t, factory)
-	cs := f.dial(0)
+	cs := f.dial()
 	res := f.call(cs, readTool, json.RawMessage(`["not", "an object"]`))
 	if !res.IsError || !shaped(text(res), f.served.UnparsedArguments, readTool) {
 		t.Errorf("a call whose arguments did not parse was answered %v %q, want the shared "+
@@ -201,7 +201,7 @@ func testArgumentsThatDoNotParseAreAnsweredNotRun(t *testing.T, factory Factory)
 // past the session's transport when it ended, which its dispatcher refuses.
 func testACallAfterTheRunEndedIsRefused(t *testing.T, factory Factory) {
 	f := newFixture(t, factory)
-	cs := f.dial(0)
+	cs := f.dial()
 	if res := f.call(cs, readTool, nil); res.IsError {
 		t.Fatalf("a call on a live run failed: %q", text(res))
 	}
@@ -232,7 +232,7 @@ func testACallAfterTheRunEndedIsRefused(t *testing.T, factory Factory) {
 // calls, derives the same ids.
 func testCallsCountInTheOrderTheyArrived(t *testing.T, factory Factory) {
 	f := newFixture(t, factory)
-	cs := f.dial(0)
+	cs := f.dial()
 	first := f.send(cs, writeTool, map[string]any{"value": holdValue})
 	f.held()
 	if second := f.call(cs, writeTool, map[string]any{"value": "other"}); text(second) != "1" {
@@ -255,41 +255,24 @@ func testCallsCountInTheOrderTheyArrived(t *testing.T, factory Factory) {
 	}
 }
 
-// AN ACTIVATION IS ANSWERED ONCE THE CLIENT HAS RE-LISTED. A client that
-// re-reads its tool list when told it changed — every harness that runs in a box,
-// and every host harness that re-lists — asks its model again the moment the
-// answer lands; answered before its re-list, it offers the tool it just
-// activated a request late. So the answer waits for the re-list (at most two
-// seconds), and the tool is then listed and callable.
-func testAnActivationIsAnsweredOnceTheClientHasRelisted(t *testing.T, factory Factory) {
-	const relistDelay = 300 * time.Millisecond
+// A TOOL THE SURFACE HOLDS BUT DOES NOT OFFER IS NEITHER LISTED NOR RUN. The
+// offer is the phase's, fixed as the session is built: a harness that names a
+// held tool anyway, as a model guessing a name does, is refused and the tool
+// never runs.
+func testAHeldToolNotOfferedIsNeitherListedNorRun(t *testing.T, factory Factory) {
 	f := newFixture(t, factory)
-	cs := f.dial(relistDelay)
+	cs := f.dial()
 	if slices.Contains(f.listed(cs), postTool) {
-		t.Fatalf("%s is listed before anything activated it", postTool)
+		t.Fatalf("%s is listed, want it held and never offered", postTool)
 	}
-
-	began := time.Now()
-	if res := f.call(cs, activateTool, nil); res.IsError {
-		t.Fatalf("the activation failed: %q", text(res))
+	ctx, cancel := context.WithTimeout(t.Context(), answerWait)
+	defer cancel()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: postTool})
+	if err == nil && !res.IsError {
+		t.Errorf("a call to the held %s was answered %q, want it refused", postTool, text(res))
 	}
-	// The client re-lists no sooner than relistDelay after the notice, so an
-	// answer that waited for it took at least that — and was let go once it
-	// came, well before the hold's own two-second bound.
-	if took := time.Since(began); took < relistDelay {
-		t.Errorf("the activation was answered after %s, before the client could have re-listed", took)
-	} else if took > 1500*time.Millisecond {
-		t.Errorf("the activation was answered after %s: its hold outlasted the client's re-list", took)
-	}
-
-	if !slices.Contains(f.listed(cs), postTool) {
-		t.Fatalf("the activated %s is not listed", postTool)
-	}
-	if res := f.call(cs, postTool, nil); res.IsError || text(res) != postAnswer {
-		t.Errorf("the activated %s is listed but not callable: %v %q", postTool, res.IsError, text(res))
-	}
-	if n := f.posts.Load(); n != 1 {
-		t.Errorf("%s ran %d times, want 1", postTool, n)
+	if n := f.posts.Load(); n != 0 {
+		t.Errorf("%s ran %d times, want never", postTool, n)
 	}
 }
 
@@ -301,7 +284,7 @@ func testAnActivationIsAnsweredOnceTheClientHasRelisted(t *testing.T, factory Fa
 // record as a call that ran, failed.
 func testASuspendTheRunCannotResumeIsRefused(t *testing.T, factory Factory) {
 	f := newFixture(t, factory)
-	cs := f.dial(0)
+	cs := f.dial()
 	if res := f.call(cs, launchTool, nil); !res.IsError {
 		t.Errorf("a suspend the run cannot resume was answered %q, want it refused", text(res))
 	}
@@ -367,7 +350,7 @@ func testEveryRefusalCarriesItsClass(t *testing.T, factory Factory) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, factory)
-			cs := f.dial(0)
+			cs := f.dial()
 			at := tc.refuse(f, cs)
 			r := f.recorded(at)[at-1]
 			if !r.Failed || r.Class != tc.want {
@@ -383,7 +366,7 @@ func testEveryRefusalCarriesItsClass(t *testing.T, factory Factory) {
 // its harness runs; the record keeps the text and the image's type and size.
 func testAnAnswersImageReachesTheClientAndNoRecordKeepsItsBytes(t *testing.T, factory Factory) {
 	f := newFixture(t, factory)
-	cs := f.dial(0)
+	cs := f.dial()
 	res := f.call(cs, pictureTool, nil)
 	if res.IsError || len(res.Content) != 2 {
 		t.Fatalf("the picture was answered %d blocks, failed %v: %q, want its text and one image",

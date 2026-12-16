@@ -41,8 +41,8 @@ func TestReviewHeaderCarriesEveryDecisionRule(t *testing.T) {
 		// corrected turn to failure.
 		"Duplicates", "target and content",
 		// An agent narrating that it lacks a tool is a self_iterate, not a
-		// failure: the next round can discover and activate it.
-		"missing tool", "discover and activate it",
+		// failure: the next round is offered every tool the seat has.
+		"missing tool", "every tool the seat has",
 		"I don't have access to the tool needed to deliver this",
 		// Blocked on a colleague splits on whether they have BEEN TOLD, the
 		// half the tool log settles: not yet is the next round's outreach,

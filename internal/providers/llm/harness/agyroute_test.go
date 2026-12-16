@@ -182,7 +182,7 @@ func TestAnAntigravityRunIsReadFromItsStream(t *testing.T) {
 	t.Parallel()
 	p := fakeAs(t, "antigravity-cli", routeCase, nil)
 	holdsTheRoute(t, p, llm.ServeOptions{
-		Relists: true, ToolTimeout: 10 * time.Minute, ObservesRequests: true, Concurrency: llm.CallsInTurn,
+		ToolTimeout: 10 * time.Minute, ObservesRequests: true, Concurrency: llm.CallsInTurn,
 		RecordsCallsLate: true,
 	}, llm.Usage{Input: 340, Output: 29, CacheRead: 100})
 }

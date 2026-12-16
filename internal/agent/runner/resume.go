@@ -38,9 +38,9 @@ func (r *Runner) Suspended() (Suspension, bool) {
 // A COMPLETION COLLECTS THE RUN ([Runner.resumeAgentRun]): its submission,
 // bridged calls and deliveries, never launching the round again, which would
 // pay for the run twice. Its surface and skill guard are rebuilt as the run
-// left them: the launch's recorded tools and skills plus every tool it
-// activated and skill it loaded over the bridge ([Runner.rebuiltSurface]),
-// the surface its calls were made against.
+// left them: the launch's recorded tools and skills plus every skill it
+// loaded over the bridge ([Runner.rebuiltSurface]), the surface its calls
+// were made against.
 //
 // A person's answer, a lost job and the other carried cases relaunch the same
 // round with what the run did so far ([Runner.continueAgentRun]); which ones,

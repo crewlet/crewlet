@@ -230,8 +230,8 @@ type Phases interface {
 	//
 	// The surface it reports is the one the delivery check judges against,
 	// which is why it comes back from the phase rather than being assumed:
-	// activating a tool mid-run changes the catalogue, and judging a real
-	// delivery against a stale one reads it as no delivery at all.
+	// the phase builds its own surface as it runs, and judging a real
+	// delivery against a catalogue built before reads it as no delivery.
 	Execute(ctx context.Context, round int, notes string, history []ledger.Iteration) (Work, Surface, error)
 
 	// Review judges the round against the engine's record of it.

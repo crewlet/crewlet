@@ -196,9 +196,9 @@ func TestMuseCodesRunIsReadFromItsExecStream(t *testing.T) {
 	host.mu.Lock()
 	opts := host.opts[0]
 	host.mu.Unlock()
-	if opts.Relists || opts.ToolTimeout != 300*time.Second || !opts.ObservesRequests ||
+	if opts.ToolTimeout != 300*time.Second || !opts.ObservesRequests ||
 		opts.Concurrency != llm.CallsInTurn || opts.CallIDMeta != "idempotencyKey" {
-		t.Errorf("the host was told %+v, want no relisting, 300 s, observed requests, calls in turn, "+
+		t.Errorf("the host was told %+v, want 300 s, observed requests, calls in turn, "+
 			"joined by idempotencyKey", opts)
 	}
 }

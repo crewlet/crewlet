@@ -2002,7 +2002,6 @@ func listedBytes(t *testing.T, offered []tools.Callable) int {
 			Annotations: builtin.AnnotationsFor(tool.Name())})
 	}
 	srv := toolsession.NewServer("crewlet", "Crewlet", "", catalogue)
-	srv.Sync()
 	ctx := t.Context()
 	serverEnd, clientEnd := sdkmcp.NewInMemoryTransports()
 	served, err := srv.MCP().Connect(ctx, serverEnd, nil)
@@ -2039,8 +2038,6 @@ func listedBytes(t *testing.T, offered []tools.Callable) int {
 type listedOnly []toolsession.Tool
 
 func (l listedOnly) Offered() []toolsession.Tool { return l }
-
-func (listedOnly) Revision() uint64 { return 1 }
 
 func (listedOnly) Call(toolsession.Call) toolsession.Result {
 	return toolsession.Result{Output: "this session lists tools and runs none", Failed: true}

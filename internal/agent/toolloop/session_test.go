@@ -33,10 +33,6 @@ type surface struct {
 	results  map[string]toolloop.ToolResult
 	ran      []string
 	detached map[string]bool
-	revision uint64
-	// activates adds a tool when called.
-	activates string
-	adds      llm.ToolDef
 	// hold blocks a call to holdTool until closed; entered says it began.
 	holdTool string
 	hold     chan struct{}
@@ -61,15 +57,6 @@ type surface struct {
 	readOnly map[string]bool
 }
 
-// remove takes a tool off what the surface offers, as a surface whose active
-// set moved does.
-func (s *surface) remove(name string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.tools = slices.DeleteFunc(s.tools, func(d llm.ToolDef) bool { return d.Name == name })
-	s.revision++
-}
-
 func newSurface(names ...string) *surface {
 	s := &surface{results: map[string]toolloop.ToolResult{}, detached: map[string]bool{}}
 	for _, n := range names {
@@ -83,11 +70,6 @@ func (s *surface) ToolDefs() []llm.ToolDef {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.tools)
-}
-func (s *surface) Revision() uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.revision
 }
 func (s *surface) AnnotationsOf(name string) mcp.Annotations {
 	s.mu.Lock()
@@ -124,10 +106,6 @@ func (s *surface) execute(ctx context.Context, call llm.ToolCall) (toolloop.Tool
 	}
 	s.mu.Lock()
 	s.ran = append(s.ran, call.Name)
-	if call.Name == s.activates {
-		s.tools = append(s.tools, s.adds)
-		s.revision++
-	}
 	res, ok := s.results[call.Name]
 	if s.failOnce[call.Name] {
 		delete(s.failOnce, call.Name)
@@ -942,31 +920,6 @@ func TestAToolThatPanicsEndsThePhaseAsAPanic(t *testing.T) {
 	var perr *turn.PanicError
 	if !errors.As(err, &perr) {
 		t.Fatalf("Run returned %v, want the panic", err)
-	}
-}
-
-// AN ACTIVATION ON A HARNESS THAT NEVER RE-LISTS ENDS THE RUN, and the next one
-// starts with the new tool listed — it would otherwise never see it.
-func TestAnActivationOnAHarnessThatNeverRelistsEndsTheRun(t *testing.T) {
-	t.Parallel()
-	surf := newSurface("activate_tool")
-	surf.activates = "activate_tool"
-	surf.adds = llm.ToolDef{Name: "post", Parameters: map[string]any{"type": "object"}}
-	prov := &llmtest.Script{NoRelist: true, Runs: []llmtest.Run{
-		{Responses: []llmtest.Response{
-			{Calls: []llmtest.Call{{Name: "activate_tool", Args: `{"name":"post"}`}}},
-			{Text: "never reached"},
-		}},
-		{Responses: []llmtest.Response{{Calls: []llmtest.Call{{Name: "post"}}}, {Text: "done"}}},
-	}}
-	if _, err := run(t, toolloop.Config{Provider: prov, Surface: surf}); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if got := surf.calls(); !slices.Equal(got, []string{"activate_tool", "post"}) {
-		t.Errorf("the surface ran %v", got)
-	}
-	if n := len(prov.Seen()); n != 2 {
-		t.Errorf("%d runs, want the activation's and the next", n)
 	}
 }
 

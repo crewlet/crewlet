@@ -1327,8 +1327,8 @@ func TestAnUnknownReplyValueIsRefused(t *testing.T) {
 }
 
 // THE SURFACE THE PHASE REPORTS is what the check judges, not one assumed in
-// advance: activating a tool mid-run changes the catalogue, and judging a real
-// delivery against a stale one reads it as no delivery at all.
+// advance: the phase builds its own surface as it runs, and judging a real
+// delivery against a catalogue built before reads it as no delivery at all.
 func TestTheReportedSurfaceIsWhatTheCheckJudges(t *testing.T) {
 	t.Parallel()
 	f := &fake{
@@ -1337,8 +1337,8 @@ func TestTheReportedSurfaceIsWhatTheCheckJudges(t *testing.T) {
 			Deliveries: []string{"discovered_post"},
 			Calls:      []ledger.Call{{Name: "discovered_post"}},
 		}},
-		// The tool was activated mid-run, so it is on the surface the phase
-		// reports and on no list built before it.
+		// The tool is on the surface the phase reports and on no list built
+		// before it.
 		surfaces: []turn.Surface{{
 			Catalogue:  []string{"discovered_post"},
 			Deliveries: map[string]string{"discovered_post": "test"},

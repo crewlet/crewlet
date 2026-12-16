@@ -137,19 +137,11 @@ const maxEmptyAnswerRetries = 1
 //
 // An interface rather than a concrete registry because the phases differ in
 // what they expose and the loop must not know which phase it is running: the
-// reviewer sees only the tool it submits its decision with. Its offer is
-// re-read
-// whenever its [Surface.Revision] moves, so a surface mutated mid-run — a
-// meta-tool activating another tool — is listed to the harness before its next
-// request, or the run is ended for a harness that never re-lists.
+// reviewer sees only the tool it submits its decision with. Its offer is the
+// phase's: listed to the harness once per run and never changed mid-run.
 type Surface interface {
-	// ToolDefs returns the tools to offer the model now.
+	// ToolDefs returns the tools to offer the model.
 	ToolDefs() []llm.ToolDef
-
-	// Revision changes whenever ToolDefs would answer differently — an
-	// activation — so a session re-lists only when something moved, and a
-	// run whose harness never re-lists is ended after one.
-	Revision() uint64
 
 	// AnnotationsOf is one tool's behavioural hints, which the session
 	// advertises to the harness beside it: whether a call is read-only decides,
@@ -1436,10 +1428,10 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 			return nil, cutErr
 		case stateExhausted:
 			exhausted = true
-		case stateLocalPark, statePausing, stateRelist:
+		case stateLocalPark, statePausing:
 			// The run was ended for a reason the next run answers: a
-			// call's result, a person's note, a tool the harness could not
-			// see. Not a decline, and no corrective.
+			// call's result or a person's note. Not a decline, and no
+			// corrective.
 			continue
 		}
 		if terminated || exhausted {

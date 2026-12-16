@@ -1460,8 +1460,8 @@ func (r *Runner) recordAgentSuspension(round int, surface *tools.Surface, histor
 // be reopened (internal/api/mcpbridge).
 //
 // Built from the run's own state by the one rebuild every re-entering segment
-// makes ([Runner.rebuiltSurface]): from the launch's record alone, tools the
-// run activated would be gone and skill-unlocked ones refused again. The call
+// makes ([Runner.rebuiltSurface]): from the launch's record alone, tools its
+// own job's skill loads unlocked would be refused again. The call
 // log is seeded with every bridged call, elided ones included ([seedCalls]), so a call made here counts repeats across the whole run and
 // derives the operation id the run's own process would have.
 func (r *Runner) ReopenAgentRun(ctx context.Context, state execstate.State,
@@ -1647,10 +1647,9 @@ func (r *Runner) resumeAgentRun(ctx context.Context, history []ledger.Iteration,
 			},
 			func() turn.Surface { return describe(surface) })))
 
-	// THE SURFACE THE RUN LEFT, the tools it activated over the bridge
-	// included, which the round's record states as what the run held and
-	// what it could still have discovered ([Runner.finishWork]); and the
-	// turn's call log, which starts from what the turn already called.
+	// THE SURFACE THE RUN LEFT, which the round's record states as what the
+	// run held ([Runner.finishWork]); and the turn's call log, which starts
+	// from what the turn already called.
 	built, err := r.rebuiltSurface(state, snapshot, submit, history,
 		roundCalls{of: state.Round, bridged: bridged, unfinished: unfinished, elided: elided})
 	if err != nil {

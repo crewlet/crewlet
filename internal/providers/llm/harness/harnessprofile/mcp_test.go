@@ -22,7 +22,6 @@ func routed() map[string]any {
 			"args":                 []any{"--mcp-config", "{work}/crewlet-mcp.json"},
 			"allow_args":           []any{"--allowedTools", "mcp__crewlet__*"},
 			"tool_timeout_seconds": 600,
-			"relists":              true,
 			"concurrency":          "read_only",
 			"failure_events": []any{map[string]any{
 				"match":  []any{map[string]any{"path": []any{"type"}, "equals": "result"}, map[string]any{"path": []any{"is_error"}, "equals": true}},
@@ -248,7 +247,7 @@ func TestTheToolRouteMergesLikeEveryOtherField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if p.MCP.ToolTimeoutSeconds != 900 || len(p.MCP.Seed) != 1 || len(p.MCP.Args) != 2 || !p.MCP.Relists {
+	if p.MCP.ToolTimeoutSeconds != 900 || len(p.MCP.Seed) != 1 || len(p.MCP.Args) != 2 {
 		t.Errorf("mcp after the override = %+v, want the declared route with the new timeout", p.MCP)
 	}
 	bare, err := load(map[string]any{"mcp": nil, "requests": nil})
