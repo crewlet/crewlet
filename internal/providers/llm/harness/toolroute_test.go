@@ -646,10 +646,10 @@ func TestALoginRefreshedMidRunIsCarriedBackWhileItGoesOn(t *testing.T) {
 	}
 }
 
-// A HARNESS THAT SAYS ITS CONFINEMENT FAILED TO LOAD IS STOPPED THERE. Gemini CLI
-// reports a policy file it could not read and carries on with its vendor's
-// defaults — every tool the policy denied — so the run is stopped at the line,
-// not left to finish, and fails.
+// A HARNESS THAT SAYS ITS CONFINEMENT FAILED TO LOAD IS STOPPED THERE. A
+// harness that reports a policy file it could not read and carries on with its
+// vendor's defaults — every tool the policy denied — so the run is stopped at
+// the line, not left to finish, and fails.
 //
 // Mutation: read failure_markers only once the run is over, and the harness below
 // is never stopped (it holds until the test's deadline).

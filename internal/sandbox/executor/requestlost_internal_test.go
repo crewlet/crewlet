@@ -28,7 +28,6 @@ var lostSaid = map[string]struct {
 	ClaudeCodeName:     {Stream: true, Measured: claudeLostReleases}, // and its script, for a sub-agent's ([claudeLostLine])
 	CodexName:          {Measured: []string{"0.171.0"}},
 	CopilotName:        {Stream: true, Measured: []string{"1.0.114"}},
-	GeminiCLIName:      {None: "because its support is being removed, and what it says of a lost request was not measured"},
 	GrokName:           {Measured: []string{"2.0.15"}},
 	HermesName:         {Measured: []string{"0.23.3"}},
 	KimiName:           {Measured: []string{"2.7.2"}},

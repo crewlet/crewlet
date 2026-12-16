@@ -20,8 +20,8 @@
 #   settings and no sign-in: both loaded (system-instruction.txt); agy then
 #   wrote config/.migrated, config.json, mcp_config.json and projects/
 #
-# Not carried, though agy loads them: ~/.gemini/skills/<n>/ (the Gemini CLI
-# runner's tool skills land there), ~/.gemini/AGENTS.md and GEMINI.md, the
+# Not carried, though agy loads them: ~/.gemini/skills/<n>/ (agy never writes
+# its own skills there), ~/.gemini/AGENTS.md and GEMINI.md, the
 # home's AGENTS.md and GEMINI.md, and the rules and skills of the home's
 # .agents, .agent, _agents and _agent (agent-definition places).
 #

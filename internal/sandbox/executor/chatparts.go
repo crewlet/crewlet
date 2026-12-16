@@ -11,15 +11,14 @@ import (
 	"github.com/crewlet/crewlet/internal/jsonscan"
 )
 
-// THE GEMINI API'S CONTENT PARTS are how Qwen Code's and Gemini CLI's chat
-// files record a turn (a text, a thought, a function call, a function's
-// response), each wrapped in its harness's own record. A person's read of
-// either walks them on the bounded line walk ([chatReading.parts]) as their
-// whole-line decode read them, loosely: a member of another kind than its
-// reading takes reads as none, and a part's entries are shaped into each
-// reading its record may take once the part ends, since its `thought` or its
-// call can be written after its text. A text is trimmed as strings.TrimSpace
-// trims it ([textTrim]).
+// THE GEMINI API'S CONTENT PARTS are how Qwen Code's chat files record a turn
+// (a text, a thought, a function call, a function's response), each wrapped in
+// its harness's own record. A person's read walks them on the bounded line
+// walk ([chatReading.parts]) as their whole-line decode read them, loosely: a
+// member of another kind than its reading takes reads as none, and a part's
+// entries are shaped into each reading its record may take once the part ends,
+// since its `thought` or its call can be written after its text. A text is
+// trimmed as strings.TrimSpace trims it ([textTrim]).
 
 // chatReading is a person's read of a chat file's records on the walk: the
 // texts of the part being read, and what its members say.
@@ -38,8 +37,6 @@ type chatReading struct {
 	compactor                         jsonCompactor
 	failedRaw                         []byte
 	part                              chatPart
-	// firstSeen says a content's first text a thought is not was read.
-	firstSeen bool
 }
 
 // chatPart is what one part's members say, each by the last of its name: a
@@ -63,24 +60,14 @@ type chatSinks struct {
 	// response).
 	model *entryShape
 	// user is each call's response, and each text as the brief or the notes,
-	// late calls and wakes it carries ([headedIn]), but one opening with own,
-	// the harness's own words ("" for none).
+	// late calls and wakes it carries ([headedIn]).
 	user *entryShape
-	own  string
-	// summary takes the content's first text a thought is not, for a record
-	// its reader may find a compression's summary (nil for none;
-	// [geminiCompressionSet]).
-	summary *entryShape
-	// words take a content written as one string, as the model's words (each
-	// reading of a Gemini CLI response).
-	words []*entryShape
 }
 
 // parts reads the content value k begins into sk: a string is one text part,
 // "" none; a list's elements that are objects are parts, the rest passed
 // over; any other value holds none.
 func (r *chatReading) parts(k jsonscan.Kind, sk *chatSinks) error {
-	r.firstSeen = false
 	switch k {
 	case jsonscan.String:
 		r.part = chatPart{}
@@ -88,7 +75,7 @@ func (r *chatReading) parts(k jsonscan.Kind, sk *chatSinks) error {
 			return err
 		}
 		r.part.text = r.trim.n > 0
-		r.partEnd(sk, true)
+		r.partEnd(sk)
 		return nil
 	case jsonscan.ArrayStart:
 		return r.elements(func(k jsonscan.Kind) (bool, error) {
@@ -122,7 +109,7 @@ func (r *chatReading) partObject(sk *chatSinks) error {
 	if err != nil {
 		return err
 	}
-	r.partEnd(sk, false)
+	r.partEnd(sk)
 	return nil
 }
 
@@ -130,11 +117,7 @@ func (r *chatReading) partObject(sk *chatSinks) error {
 // past the value bound where a reading that may take it shapes it.
 func (r *chatReading) readText(sk *chatSinks) error {
 	b := r.b
-	shaped := sk.model != nil && sk.model.shapes(b, EntryModel) || sk.user != nil && sk.user.shapes(b, EntryBrief) ||
-		sk.summary != nil && !r.firstSeen && sk.summary.shapes(b, EntrySummary)
-	for _, s := range sk.words {
-		shaped = shaped || s.shapes(b, EntryModel)
-	}
+	shaped := sk.model != nil && sk.model.shapes(b, EntryModel) || sk.user != nil && sk.user.shapes(b, EntryBrief)
 	r.endedSet = false
 	r.trim.begin(r.text.begin(b, TranscriptEntry{Kind: EntryModel}, shaped), b.valueMax)
 	return r.read(&r.trim)
@@ -347,10 +330,8 @@ func (c chatAnswerText) Write(p []byte) (int, error) {
 
 // partEnd shapes what the part just read makes into each reading: in the
 // model's, its call or else its words; in a user record's, its response or
-// else its words; as a summary, its text where it is the content's first a
-// thought is not and holds words; and as a response's words, the content's
-// one string (str).
-func (r *chatReading) partEnd(sk *chatSinks, str bool) {
+// else its words.
+func (r *chatReading) partEnd(sk *chatSinks) {
 	b, p := r.b, &r.part
 	words := p.text && !p.thought && !r.text.blank
 	if s := sk.model; s != nil {
@@ -371,23 +352,12 @@ func (r *chatReading) partEnd(sk *chatSinks, str bool) {
 				a.entry.Failed = p.failed
 			}
 			s.addEvent(b, a, time.Time{}, claudeEvent{kind: eventResult, id: p.resultID, tool: p.resultAs})
-		case !words, sk.own != "" && r.trim.opens(sk.own):
+		case !words:
 		case !r.text.past:
 			b.proseInto(s, EntryBrief, r.text.text())
 		default:
 			// A PERSON'S WORDS PAST THE BOUND ARE ONE ENTRY (R1).
 			s.add(b, r.textAs(s, EntryBrief), time.Time{})
-		}
-	}
-	if s := sk.summary; s != nil && p.text && !p.thought && !r.firstSeen {
-		r.firstSeen = true
-		if !r.text.blank {
-			s.add(b, r.textAs(s, EntrySummary), time.Time{})
-		}
-	}
-	for _, s := range sk.words {
-		if str && words {
-			s.add(b, r.textAs(s, EntryModel), time.Time{})
 		}
 	}
 	r.text.drop()
@@ -506,12 +476,6 @@ func (t *textTrim) emit(p []byte) {
 	}
 	t.headN += copy(t.head[t.headN:], p)
 	_, _ = t.w.Write(p)
-}
-
-// opens reports whether the text trimmed opens with prefix, which holds no
-// white space and is no longer than [textDigestHeadBytes].
-func (t *textTrim) opens(prefix string) bool {
-	return t.headN >= len(prefix) && string(t.head[:len(prefix)]) == prefix
 }
 
 // spaceAt is the size of the character p opens with, whole, and whether it

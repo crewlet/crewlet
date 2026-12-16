@@ -22,8 +22,8 @@ import (
 func TestTheSystemPromptEnvVarReachesTheChildPointingAtTheText(t *testing.T) {
 	t.Parallel()
 	p := fakeProvider(t, map[string]string{
-		"FAKE_READ_SYSTEM_PROMPT": "GEMINI_SYSTEM_MD",
-	}, map[string]any{"system_prompt": map[string]any{"env": "GEMINI_SYSTEM_MD"}})
+		"FAKE_READ_SYSTEM_PROMPT": "QWEN_SYSTEM_MD",
+	}, map[string]any{"system_prompt": map[string]any{"env": "QWEN_SYSTEM_MD"}})
 	comp, err := ask(t, p, llm.Request{Messages: []llm.Message{
 		{Role: llm.RoleSystem, Content: "You are Agent CTO at Nimbus."},
 		{Role: llm.RoleUser, Content: "hello"},
@@ -36,7 +36,7 @@ func TestTheSystemPromptEnvVarReachesTheChildPointingAtTheText(t *testing.T) {
 		t.Fatalf("the child could not read the prompt: %s", comp.Content)
 	}
 	if !filepath.IsAbs(path) {
-		t.Errorf("GEMINI_SYSTEM_MD=%q is relative — the harness resolves it against "+
+		t.Errorf("QWEN_SYSTEM_MD=%q is relative — the harness resolves it against "+
 			"its own working directory, which is not necessarily ours", path)
 	}
 	if body != "You are Agent CTO at Nimbus." {
@@ -54,12 +54,12 @@ func TestTheSystemPromptEnvVarReachesTheChildPointingAtTheText(t *testing.T) {
 func TestTheSystemPromptFileBehindTheEnvVarIsPrivate(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	pair, err := systemEnv(harnessprofile.Channel{Env: "GEMINI_SYSTEM_MD"}, "the seat's whole identity", dir)
+	pair, err := systemEnv(harnessprofile.Channel{Env: "QWEN_SYSTEM_MD"}, "the seat's whole identity", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	name, path, ok := strings.Cut(pair, "=")
-	if !ok || name != "GEMINI_SYSTEM_MD" {
+	if !ok || name != "QWEN_SYSTEM_MD" {
 		t.Fatalf("pair = %q, want NAME=path", pair)
 	}
 	if filepath.Dir(path) != dir {

@@ -42,10 +42,6 @@ var browserReads = map[string]browserRead{
 		p executor.Paths, _ string) handedServer {
 		return codexServer(t, box, p.CodexConfig())
 	},
-	executor.GeminiCLIName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest, box *sandbox.FakeSandbox,
-		p executor.Paths, _ string) handedServer {
-		return jsonServer(t, box, p.GeminiSettings(), "mcpServers", browser.ServerName)
-	},
 	executor.QwenCodeName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest, box *sandbox.FakeSandbox,
 		p executor.Paths, _ string) handedServer {
 		return jsonServer(t, box, p.QwenSettings(), "mcpServers", browser.ServerName)
@@ -150,7 +146,7 @@ var browserReads = map[string]browserRead{
 // registered runner writes a ready browser's server as node running the shim,
 // its arguments (the helper and the workspace absolute), and no environment,
 // in its own vocabulary: Claude Code's --mcp-config file, Codex's
-// configuration, Gemini CLI's and Qwen Code's settings, OpenCode's local
+// configuration, Qwen Code's settings, OpenCode's local
 // command, Copilot's --additional-mcp-config file offering every tool, Muse
 // Code's server file as stdio, Kimi's mcp.json beside a profile admitting every
 // server's tools, Grok Build's settings and Antigravity CLI's staged config

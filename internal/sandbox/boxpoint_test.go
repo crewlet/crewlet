@@ -256,9 +256,9 @@ func TestTheOwnCopyIsReadToo(t *testing.T) {
 }
 
 // WHAT THE BOX HANDS OVER BESIDE THE BRIEF IS CHARGED. What the box adds to
-// the first request beside the brief (BoxBytes: Gemini CLI's session context,
-// Qwen Code's dated reminder) is charged with it, at the harness's rate: a
-// brief that sends whole with nothing handed over may compact with it.
+// the first request beside the brief (BoxBytes: Qwen Code's dated reminder) is
+// charged with it, at the harness's rate: a brief that sends whole with
+// nothing handed over may compact with it.
 //
 // Mutation: leave BoxBytes out of SendsWhole, and this goes red.
 func TestWhatTheBoxHandsOverBesideTheBriefIsCharged(t *testing.T) {
@@ -401,10 +401,10 @@ func TestASummarizedTellIsBounded(t *testing.T) {
 	}
 }
 
-// AN UNANCHORED POINT IGNORES THE PROVIDER: a Gemini CLI or Qwen Code count
-// names no provider and is that harness's whatever the launch's model, so it
-// is judged against the point with none named; an anchored point (OpenCode's)
-// still bounds nothing by a count of no provider.
+// AN UNANCHORED POINT IGNORES THE PROVIDER: a Qwen Code count names no
+// provider and is that harness's whatever the launch's model, so it is judged
+// against the point with none named; an anchored point (OpenCode's) still
+// bounds nothing by a count of no provider.
 //
 // Mutation: keep the provider check for every point, and the first row goes
 // red; drop it for an anchored one, and the second does.

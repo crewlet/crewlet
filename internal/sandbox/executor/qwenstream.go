@@ -379,7 +379,7 @@ func (d *qwenEvents) Result() sandbox.Result {
 	}
 	success := d.endSaid && d.stop == qwenEndTurn
 	if !success {
-		// A FAILED RUN'S WORDS ARE ITS ERROR'S, as a Gemini CLI run's are.
+		// A FAILED RUN'S WORDS ARE ITS ERROR'S.
 		text = ""
 	}
 	res := sandbox.Result{Text: text, Success: success, SessionID: d.session,
@@ -445,14 +445,43 @@ func qwenHasInput(raw json.RawMessage) bool {
 	return wireObject(raw) && !bytes.Equal(bytes.TrimSpace(raw), []byte("{}"))
 }
 
-// qwenToolSubject is what one call works on, read as [geminiToolSubject]
-// reads a call of the harness Qwen Code was forked from: a subject field it
-// knows (a command, a path, a pattern), else the input as compact JSON.
+// qwenToolInput is the field each of Qwen Code's own tools takes its subject
+// in, as in the harness it was forked from: run_shell_command its command,
+// the file tools their file, the directory tools their directory, glob and
+// grep their pattern, the web tools their query or URL.
+type qwenToolInput struct {
+	Command     json.RawMessage `json:"command"`
+	FilePath    json.RawMessage `json:"file_path"`
+	DirPath     json.RawMessage `json:"dir_path"`
+	Path        json.RawMessage `json:"path"`
+	Pattern     json.RawMessage `json:"pattern"`
+	Query       json.RawMessage `json:"query"`
+	URL         json.RawMessage `json:"url"`
+	Description json.RawMessage `json:"description"`
+}
+
+// qwenToolSubject is what one call works on ([qwenInputSubject]), where its
+// input has anything in it ([qwenHasInput]).
 func qwenToolSubject(raw json.RawMessage) string {
 	if !qwenHasInput(raw) {
 		return ""
 	}
-	return geminiToolSubject(raw)
+	return qwenInputSubject(raw)
+}
+
+// qwenInputSubject is a call's subject field ([qwenToolInput]), or for a tool
+// with none (an MCP server's) its input as compact JSON.
+func qwenInputSubject(raw json.RawMessage) string {
+	var in qwenToolInput
+	if wireObject(raw) && wireAlias(raw, &in) != nil {
+		in = qwenToolInput{}
+	}
+	if subject := firstNonBlank(looseString(in.Command), looseString(in.FilePath), looseString(in.DirPath),
+		looseString(in.Path), looseString(in.Pattern), looseString(in.Query), looseString(in.URL),
+		looseString(in.Description)); subject != "" {
+		return subject
+	}
+	return compactInput(raw)
 }
 
 // qwenTook is a call's duration as its update states it.

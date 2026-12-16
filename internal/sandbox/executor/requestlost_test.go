@@ -328,8 +328,7 @@ var lostOnStream = map[string]string{
 func TestEveryRegisteredRunnersLostRequestIsDriven(t *testing.T) {
 	t.Parallel()
 	elsewhere := map[string]string{
-		executor.KimiName:      "its driver writes the mark: TestTheKimiDriverMarksALostRequestOfAnyAgent",
-		executor.GeminiCLIName: "its support is being removed, and what it says of a lost request was not measured",
+		executor.KimiName: "its driver writes the mark: TestTheKimiDriverMarksALostRequestOfAnyAgent",
 	}
 	for _, name := range executor.Names() {
 		_, script := lostRows[name]

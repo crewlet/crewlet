@@ -68,16 +68,9 @@ type SessionArchive struct {
 	// the take turns into a count.
 	RunStart RunStart
 
-	// Prefix is where a Gemini CLI or Qwen Code run began in its chat file, as
-	// its script counted and digested it; zero where it recorded none.
+	// Prefix is where a Qwen Code run began in its chat file, as its script
+	// counted and digested it; zero where it recorded none.
 	Prefix LinePrefix
-
-	// Unshadowed is the box's word that, as its run started, no MCP server its
-	// harness could load named a tool as the harness names the engine's
-	// (Gemini CLI's guard, internal/sandbox/executor's geminiShadowGuard), kept
-	// by the take ([SessionCapture.RunUnshadowed]). False is "not checked":
-	// a harness with no guard, a box that failed it, an older build's word.
-	Unshadowed bool
 
 	// Trim is the box's word that its pack cut the session to what its
 	// harness's resume loads (internal/sandbox/executor's trim.go), read by a

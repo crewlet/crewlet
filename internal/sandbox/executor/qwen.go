@@ -439,8 +439,8 @@ func qwenInlineAgents(paths Paths) map[string]any {
 }
 
 // qwenHookTimeout bounds one firing of the skill hook, in Qwen Code's whole
-// seconds: the ten a hook is given in every runner (geminiHookTimeout), far
-// past one POST to the skill route; Qwen Code goes on past a hook it kills.
+// seconds: the ten a hook is given in every runner, far past one POST to the
+// skill route; Qwen Code goes on past a hook it kills.
 const qwenHookTimeout = 10 * time.Second
 
 // qwenMCP is one server in Qwen Code's settings vocabulary: `httpUrl` and

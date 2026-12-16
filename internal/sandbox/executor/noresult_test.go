@@ -24,10 +24,6 @@ var streamLines = map[string]struct{ unended, ended string }{
 		`{"type":"session.start","data":{"sessionId":"0b5e0000-0000-4000-8000-000000000001"}}`,
 		`{"type":"result","sessionId":"0b5e0000-0000-4000-8000-000000000001","exitCode":0}`,
 	},
-	executor.GeminiCLIName: {
-		`{"type":"init","session_id":"0b5e0000-0000-4000-8000-000000000001","model":"gemini-2.5-pro"}`,
-		`{"type":"result","status":"success"}`,
-	},
 	executor.GrokName: {
 		`{"type":"text","data":"done"}`,
 		`{"type":"end","stopReason":"end_turn","sessionId":"0b5e0000-0000-4000-8000-000000000001"}`,

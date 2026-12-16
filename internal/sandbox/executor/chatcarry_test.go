@@ -10,162 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
-
-// geminiCarryStandIn is the run of a stand-in Gemini CLI that keeps a session
-// as 0.70.0 does, from its own captures: a new session (`--session-id`) is
-// session-tools.jsonl under the pinned slug, renamed to the id; a resumed one
-// (`--resume`) must already lie there, and gets the capture's last response
-// appended under an id of its own, as a resumed run's request. It prints
-// stream-tools.jsonl, renamed, and records its argv.
-func geminiCarryStandIn(t *testing.T) string {
-	t.Helper()
-	session, err := filepath.Abs(filepath.Join("testdata", "gemini", "0.70.0", "session-tools.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return geminiCarryStandInAppending(t, `grep '"type":"gemini"' `+shellword.Quote(session)+
-		` | tail -n 1 | sed "s/881853cd-0513-4cbd-b8bd-5bc81ae51ac1/resumed-response-1/"`)
-}
-
-// geminiCarryStandInAppending is [geminiCarryStandIn] whose resumed run
-// appends what the shell command appended prints, as its own responses.
-func geminiCarryStandInAppending(t *testing.T, appended string) string {
-	t.Helper()
-	session, err := filepath.Abs(filepath.Join("testdata", "gemini", "0.70.0", "session-tools.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	stream, err := filepath.Abs(filepath.Join("testdata", "gemini", "0.70.0", "stream-tools.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return `for a; do printf '%s\n' "$a"; done > "$HOME/argv"
-s= prev=; for a; do case "$prev" in --session-id|--resume) s=$a;; esac; prev=$a; done
-d="$HOME/.gemini/tmp/crewlet/chats"; mkdir -p "$d"; i8=$(printf %.8s "$s"); f=
-for g in "$d"/session-*-"$i8".jsonl; do [ -f "$g" ] && f=$g; done
-cat > /dev/null
-case " $* " in
-*" --resume "*) [ -n "$f" ] || { echo "no session $s to resume" >&2; exit 1; }
-  ` + appended + ` >> "$f";;
-*) sed "s/842120d9-2536-4808-8ba9-437d34456f75/$s/" ` + shellword.Quote(session) + ` > "$d/session-2026-11-21T18-48-$i8.jsonl";;
-esac
-sed "s/6b8d5e13-304f-44a6-aa06-9f3ccff25600/$s/" ` + shellword.Quote(stream) + "\n"
-}
-
-// geminiCarried is a Gemini CLI run's capture in a box of release, read out
-// whole: what it is described as, and its bytes.
-func geminiCarried(t *testing.T, release string) (sandbox.Result, sandbox.SessionArchive, []byte) {
-	t.Helper()
-	runner, a := geminiBoxAt(t, release, geminiCarryStandIn(t))
-	_, ran := runToEnd(t, runner, a, sandbox.RunRequest{Brief: "begin"})
-	described, body, err := runner.OpenCapture(t.Context(), a)
-	if err != nil || body == nil {
-		t.Fatalf("OpenCapture = %v, %v\n%s", body, err, boxFile(t, a, paths(a).Err()))
-	}
-	defer func() { _ = body.Close() }()
-	raw, err := io.ReadAll(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ran, described, raw
-}
-
-// A GEMINI CLI SESSION CARRIED INTO A FRESH BOX IS RESTORED AND RESUMED. One
-// run's capture is its chat file alone, under chats/ of the pinned slug, at
-// the release that wrote it. Handed to a run in another box, it is restored
-// under that box's pinned slug before the harness starts and removed; the
-// harness resumes it (`--resume`) and appends to it; the run reports it
-// continued; its record of takes opens at the carried 19 lines, as its script
-// counted them.
-//
-// Mutations, each red: pack the slug's directory rather than the chat file;
-// restore the file anywhere but the pinned slug's chats; start
-// `--session-id` on a run that continues; leave the carried archive in place;
-// open the record of takes at 0.
-func TestAGeminiSessionCarriedIntoAFreshBoxIsRestoredAndResumed(t *testing.T) {
-	t.Parallel()
-	ran, described, raw := geminiCarried(t, geminiCapturedRelease)
-	file := "session-2026-11-21T18-48-" + ran.SessionID[:8] + ".jsonl"
-	members := archiveMembers(t, bytes.NewReader(raw))
-	if len(members) != 1 || !strings.Contains(members["chats/"+file], `"sessionId":"`+ran.SessionID+`"`) {
-		t.Fatalf("the capture holds %v, want chats/%s alone", slices.Sorted(maps.Keys(members)), file)
-	}
-	if described.Harness != executor.GeminiCLIName || described.SessionID != ran.SessionID ||
-		described.Format != executor.GeminiArchiveFormat || described.Version != geminiCapturedRelease {
-		t.Errorf("the capture is described as %+v, want session %s of Gemini CLI %s", described, ran.SessionID,
-			geminiCapturedRelease)
-	}
-
-	runner, b := geminiBoxAt(t, geminiCapturedRelease, geminiCarryStandIn(t))
-	endpoint := probeBridge(t, &geminiProbeInbox{}, &probeLedger{})
-	_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
-		Carried:    &sandbox.CarriedSession{Archive: described, Body: bytes.NewReader(raw)},
-		MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: endpoint}},
-		Steer: sandbox.SteerWiring{Server: "crewlet", Tool: mcpbridge.SteerTool,
-			URL: mcpbridge.SteerURL(endpoint)}})
-	argv := argvOf(t, b)
-	if after(argv, "--resume") != ran.SessionID || slices.Contains(argv, "--session-id") {
-		t.Fatalf("the carried session was not resumed: argv %q\n%s", argv, boxFile(t, b, paths(b).Err()))
-	}
-	if got := boxFile(t, b, paths(b).GeminiTakes(ran.SessionID)); got != `{"from":19}`+"\n" {
-		t.Errorf("the continued run's record of takes opens %q, want at the carried session's 19 lines", got)
-	}
-	if !res.Continued || res.SessionID != ran.SessionID || res.FellBack != "" {
-		t.Errorf("the run reports continued %v in session %q (%q), want %s continued", res.Continued,
-			res.SessionID, res.FellBack, ran.SessionID)
-	}
-	carried := members["chats/"+file]
-	if got := boxFile(t, b, paths(b).GeminiChats()+"/"+file); !strings.HasPrefix(got, carried) ||
-		strings.Count(got, "\n") != strings.Count(carried, "\n")+1 {
-		t.Errorf("the restored chat file holds %d lines, want the carried %d and the resumed run's",
-			strings.Count(got, "\n"), strings.Count(carried, "\n"))
-	}
-	if left := boxFile(t, b, paths(b).SessionCarried()); left != "" {
-		t.Errorf("the carried archive was left in the box after its restore (%d bytes)", len(left))
-	}
-}
-
-// A NEWER GEMINI CLI RELEASE RUNS ON A SESSION OF ITS OWN. A session 0.70.0
-// wrote, carried into a box running a newer minor (0.71.0) or major (1.0.0),
-// whose resume this build never read, is not restored: the run passes the
-// start gate, starts the session minted for it (`--session-id`) and runs,
-// removes the archive, and says why in a person's words, naming the one
-// release a session continues on.
-//
-// Mutations, each red: continue on any release past the start gate; read the
-// release after the gate; name the session asked for on the fallback; judge
-// the minor whatever the major (1.0.0 refused at the start).
-func TestANewerGeminiReleaseRunsOnASessionOfItsOwn(t *testing.T) {
-	t.Parallel()
-	for name, release := range map[string]string{"a newer minor": "0.71.0", "a newer major": "1.0.0"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			ran, described, raw := geminiCarried(t, geminiCapturedRelease)
-			runner, b := geminiBoxAt(t, release, geminiCarryStandIn(t))
-			_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
-				Carried: &sandbox.CarriedSession{Archive: described, Body: bytes.NewReader(raw)}})
-			argv := argvOf(t, b)
-			fresh := after(argv, "--session-id")
-			if fresh == "" || fresh == ran.SessionID || slices.Contains(argv, "--resume") {
-				t.Fatalf("the run on %s ran argv %q, want a session of its own: %q", release, argv, res.Error)
-			}
-			why := "this build continues Gemini CLI sessions only on 0.70.0, and this box runs " + release
-			if !res.Success || res.Continued || res.SessionID != fresh || res.FellBack != why {
-				t.Errorf("the run reports success %v, continued %v in session %q because %q; want a successful "+
-					"run in session %s because %q", res.Success, res.Continued, res.SessionID, res.FellBack, fresh, why)
-			}
-			if left := boxFile(t, b, paths(b).SessionCarried()); left != "" {
-				t.Errorf("the refused archive was left in the box (%d bytes)", len(left))
-			}
-		})
-	}
-}
 
 // A RELEASE OLDER THAN THE ONE THIS BUILD DRIVES IS REFUSED AT THE START, every
 // run, carried or not: the script ends before the harness starts, and the run
@@ -183,27 +32,18 @@ func TestAReleaseOlderThanTheOneThisBuildDrivesIsRefusedAtTheStart(t *testing.T)
 		started string
 		says    string
 	}{
-		"gemini, an older minor": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-			return geminiBoxAt(t, "0.69.9", geminiCarryStandIn(t))
-		}, "argv", "this box runs Gemini CLI 0.69.9, and this build runs Gemini CLI 0.70.0 or newer"},
-		"gemini, an older minor that sorts after it as text": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-			return geminiBoxAt(t, "0.9.99", geminiCarryStandIn(t))
-		}, "argv", "this box runs Gemini CLI 0.9.99"},
-		"gemini, a release that does not read": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-			return geminiBoxAt(t, "gemini nightly", geminiCarryStandIn(t))
-		}, "argv", "this box runs Gemini CLI gemini nightly"},
-		"gemini, no release printed": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-			return geminiBoxAt(t, "", geminiCarryStandIn(t))
-		}, "argv", "this box runs Gemini CLI that prints no release"},
+		"qwen, an older minor that sorts after it as text": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
+			return qwenBoxAt(t, "0.3.99", qwenCarryStandIn(t))
+		}, "mode", "this box runs Qwen Code 0.3.99, and this build runs Qwen Code 0.28.4 or newer"},
+		"qwen, no release printed": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
+			return qwenBoxAt(t, "", qwenCarryStandIn(t))
+		}, "mode", "this box runs Qwen Code that prints no release"},
 		"qwen, an older patch": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 			return qwenBoxAt(t, "0.28.3", qwenCarryStandIn(t))
 		}, "mode", "this box runs Qwen Code 0.28.3, and this build runs Qwen Code 0.28.4 or newer"},
 		"qwen, a release that does not read": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 			return qwenBoxAt(t, "0.28", qwenCarryStandIn(t))
 		}, "mode", "this box runs Qwen Code 0.28,"},
-		"gemini, a pre-release of its release": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-			return geminiBoxAt(t, "0.70.0-nightly", geminiCarryStandIn(t))
-		}, "argv", "this box runs Gemini CLI 0.70.0-nightly, and this build runs Gemini CLI 0.70.0 or newer"},
 		"qwen, a pre-release of its release": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 			return qwenBoxAt(t, "0.28.4-preview.1", qwenCarryStandIn(t))
 		}, "mode", "this box runs Qwen Code 0.28.4-preview.1, and this build runs Qwen Code 0.28.4 or newer"},
@@ -364,107 +204,41 @@ func TestANewerQwenReleaseLoadsNoCarriedSession(t *testing.T) {
 	}
 }
 
-// A CONTINUED GEMINI RUN IS CHARGED ITS OWN REQUESTS, through its script: the
-// responses the carried session holds (three, 0.70.0's session-tools.jsonl)
-// are listed before the harness starts, and the resumed run's two, of tokens
-// of their own ([geminiOwnResponses]), are its requests, their tool prompts
-// (11 and 13) moved to its input: 3,024 in (1,200 cached), 237 out of the
-// stream's 3,261. Where the list fails, the run is charged the stream's totals
-// unsplit (3,000 and 261) on no requests read, never the whole session's sums,
-// and its transcript says why.
+// A NEWER RELEASE RUNS ITS BOX'S OWN COPY OF A SESSION FRESH, as it runs a
+// carried one: a box on Qwen Code 0.29.0 that holds the session it is asked
+// to continue, its own run's, starts the session minted for it instead and
+// says why, naming the one release a session continues on.
 //
-// Mutations, each red: write an empty list where the list failed; sum the
-// session whatever the list names; charge the file's last response alone;
-// pass a failed list over unsaid.
-func TestAContinuedGeminiRunIsChargedItsOwnRequestsThroughItsScript(t *testing.T) {
+// Mutation, red: hold only a carried archive to the release, so the box's own
+// copy is resumed (`load`).
+func TestANewerReleaseRunsItsBoxsOwnCopyOfASessionFresh(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		failList                      bool
-		input, output, requests, note int
-	}{
-		"its list read":   {false, 3024, 237, 2, 0},
-		"its list failed": {true, 3000, 261, 0, 1},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			own := filepath.Join(t.TempDir(), "own.jsonl")
-			if err := os.WriteFile(own, []byte(geminiOwnResponses(t)), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			ran, described, raw := geminiCarried(t, geminiCapturedRelease)
-			runner, b := geminiBoxAt(t, geminiCapturedRelease, geminiCarryStandInAppending(t, "cat "+shellword.Quote(own)))
-			if tc.failList {
-				writeBoxStandIn(t, b, paths(b).BinDir()+"/node", "#!/bin/sh\ncase \"$2\" in ids) exit 3;; esac\nexec "+
-					shellword.Quote(geminiNode(t))+` "$@"`+"\n")
-			}
-			_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
-				Carried: &sandbox.CarriedSession{Archive: described, Body: bytes.NewReader(raw)}})
-			if !res.Continued {
-				t.Fatalf("the run did not continue its session:\n%s", boxFile(t, b, paths(b).Err()))
-			}
-			note := strings.Count(res.Transcript, "was not read off its chat file")
-			if res.InputTokens != tc.input || res.CacheReadTokens != 1200 || res.OutputTokens != tc.output ||
-				res.Turns != tc.requests || note != tc.note {
-				t.Errorf("the run is charged in %d (cached %d), out %d over %d requests, its transcript saying "+
-					"the list failed %d times; want %d (1200), %d over %d, %d", res.InputTokens,
-					res.CacheReadTokens, res.OutputTokens, res.Turns, note, tc.input, tc.output, tc.requests, tc.note)
-			}
-		})
+	runner, b := qwenBoxAt(t, "0.29.0", qwenCarryStandIn(t))
+	_, ran := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "begin"})
+	_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID})
+	mode := strings.TrimSpace(boxFile(t, b, b.Home()+"/mode"))
+	const why = "this build continues Qwen Code sessions only on 0.28.4, and this box runs 0.29.0"
+	if mode != "new" || res.Continued || res.SessionID == ran.SessionID || res.FellBack != why {
+		t.Errorf("the second run was told %q, continued %v in %q because %q; want a session of its own "+
+			"because %q", mode, res.Continued, res.SessionID, res.FellBack, why)
 	}
 }
 
-// A NEWER RELEASE RUNS ITS BOX'S OWN COPY OF A SESSION FRESH, as it runs a
-// carried one: a box on Gemini CLI 0.71.0 or Qwen Code 0.29.0 that holds the
-// session it is asked to continue, its own run's, starts the session minted
-// for it instead and says why, naming the one release a session continues on.
-//
-// Mutation, red: hold only a carried archive to the release, so the box's own
-// copy is resumed (`--resume`, `load`).
-func TestANewerReleaseRunsItsBoxsOwnCopyOfASessionFresh(t *testing.T) {
-	t.Parallel()
-	t.Run("gemini", func(t *testing.T) {
-		t.Parallel()
-		runner, b := geminiBoxAt(t, "0.71.0", geminiCarryStandIn(t))
-		_, ran := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "begin"})
-		_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID})
-		argv := argvOf(t, b)
-		fresh := after(argv, "--session-id")
-		const why = "this build continues Gemini CLI sessions only on 0.70.0, and this box runs 0.71.0"
-		if fresh == "" || fresh == ran.SessionID || slices.Contains(argv, "--resume") || res.Continued ||
-			res.FellBack != why {
-			t.Errorf("the second run ran %q, continued %v because %q; want a session of its own because %q",
-				argv, res.Continued, res.FellBack, why)
-		}
-	})
-	t.Run("qwen", func(t *testing.T) {
-		t.Parallel()
-		runner, b := qwenBoxAt(t, "0.29.0", qwenCarryStandIn(t))
-		_, ran := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "begin"})
-		_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID})
-		mode := strings.TrimSpace(boxFile(t, b, b.Home()+"/mode"))
-		const why = "this build continues Qwen Code sessions only on 0.28.4, and this box runs 0.29.0"
-		if mode != "new" || res.Continued || res.SessionID == ran.SessionID || res.FellBack != why {
-			t.Errorf("the second run was told %q, continued %v in %q because %q; want a session of its own "+
-				"because %q", mode, res.Continued, res.SessionID, res.FellBack, why)
-		}
-	})
-}
-
 // A SESSION A PRE-RELEASE WROTE IS NEVER CONTINUED. Its record names the
-// release as the box printed it, 0.70.0-nightly, whose numbers are the
+// release as the box printed it, 0.28.4-nightly, whose numbers are the
 // supported release's but which comes before it: its capture is described as
 // written by no release, and no box restores it.
 //
 // Mutation, red: read the release's numbers off the record, as Claude Code's
-// is read, so the archive is 0.70.0's.
+// is read, so the archive is 0.28.4's.
 func TestASessionAPreReleaseWroteIsNeverContinued(t *testing.T) {
 	t.Parallel()
-	runner, a := geminiBoxAt(t, geminiCapturedRelease, geminiCarryStandIn(t))
+	runner, a := qwenBoxAt(t, qwenCapturedRelease, qwenCarryStandIn(t))
 	runToEnd(t, runner, a, sandbox.RunRequest{Brief: "begin"})
 	record := boxFile(t, a, paths(a).SessionRecord())
-	nightly := strings.Replace(record, "release "+geminiCapturedRelease+"\n", "release 0.70.0-nightly\n", 1)
+	nightly := strings.Replace(record, "release "+qwenCapturedRelease+"\n", "release "+qwenCapturedRelease+"-nightly\n", 1)
 	if nightly == record {
-		t.Fatalf("the run's record names no release %s:\n%s", geminiCapturedRelease, record)
+		t.Fatalf("the run's record names no release %s:\n%s", qwenCapturedRelease, record)
 	}
 	if err := a.WriteFile(t.Context(), paths(a).SessionRecord(), []byte(nightly)); err != nil {
 		t.Fatal(err)
@@ -476,10 +250,10 @@ func TestASessionAPreReleaseWroteIsNeverContinued(t *testing.T) {
 	_ = body.Close()
 	restored := runner.RestoresUnder(described, "")
 	restores, why := restored.Continues, restored.Why
-	const said = "the session was written by a Gemini CLI that named no release this build reads"
+	const said = "the session was written by a Qwen Code that named no release this build reads"
 	if described.Version != "" || restores || !strings.Contains(why, said) ||
 		restored.Loss != executorkeep.LossReleaseFloor {
-		t.Errorf("a 0.70.0-nightly session is described at %q and restores %v (%q); want no release and "+
+		t.Errorf("a 0.28.4-nightly session is described at %q and restores %v (%q); want no release and "+
 			"refused", described.Version, restores, why)
 	}
 }
@@ -492,28 +266,17 @@ func TestASessionAPreReleaseWroteIsNeverContinued(t *testing.T) {
 // Mutation, red: keep the carriage return in the release the script reads.
 func TestAReleasePrintedOnACRLFLineIsTheRelease(t *testing.T) {
 	t.Parallel()
-	t.Run("gemini", func(t *testing.T) {
-		t.Parallel()
-		runner, b := geminiBoxAt(t, geminiCapturedRelease+"\r", geminiCarryStandIn(t))
-		_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "begin"})
-		if !res.Success || boxFile(t, b, b.Home()+"/argv") == "" {
-			t.Fatalf("a CRLF release line was not run: %q / %q", res.Error, res.Transcript)
-		}
-		described, body, err := runner.OpenCapture(t.Context(), b)
-		if err != nil || body == nil {
-			t.Fatalf("OpenCapture = %v, %v", body, err)
-		}
-		_ = body.Close()
-		if described.Version != geminiCapturedRelease {
-			t.Errorf("the session is recorded as written by %q, want %s", described.Version, geminiCapturedRelease)
-		}
-	})
-	t.Run("qwen", func(t *testing.T) {
-		t.Parallel()
-		runner, b := qwenBoxAt(t, qwenCapturedRelease+"\r", qwenCarryStandIn(t))
-		_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "begin"})
-		if !res.Success || strings.TrimSpace(boxFile(t, b, b.Home()+"/mode")) != "new" {
-			t.Errorf("a CRLF release line was not run: %q / %q", res.Error, res.Transcript)
-		}
-	})
+	runner, b := qwenBoxAt(t, qwenCapturedRelease+"\r", qwenCarryStandIn(t))
+	_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "begin"})
+	if !res.Success || strings.TrimSpace(boxFile(t, b, b.Home()+"/mode")) != "new" {
+		t.Fatalf("a CRLF release line was not run: %q / %q", res.Error, res.Transcript)
+	}
+	described, body, err := runner.OpenCapture(t.Context(), b)
+	if err != nil || body == nil {
+		t.Fatalf("OpenCapture = %v, %v", body, err)
+	}
+	_ = body.Close()
+	if described.Version != qwenCapturedRelease {
+		t.Errorf("the session is recorded as written by %q, want %s", described.Version, qwenCapturedRelease)
+	}
 }
