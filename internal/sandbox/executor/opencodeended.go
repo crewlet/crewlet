@@ -3,6 +3,7 @@ package executor
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 // openCodeStoppedEvent is the type of the line a run's script adds after its
@@ -71,8 +72,13 @@ type openCodeNewest struct {
 // stoppedLine reads one line of [openCodeStoppedPages]. A session that made no
 // request has a page with no message, and nothing unstated; a line that does
 // not decode reads nothing, which leaves its session unread
-// ([openCodeEvents.cutShort]).
+// ([openCodeEvents.cutShort]). Kept only for a session the list named stopped,
+// so the list bounds what a box's lines can put here, and never in a live
+// reading, which answers no result.
 func (d *openCodeEvents) stoppedLine(line []byte) {
+	if d.following {
+		return
+	}
 	var read struct {
 		Session string `json:"session"`
 		Page    struct {
@@ -84,7 +90,8 @@ func (d *openCodeEvents) stoppedLine(line []byte) {
 			} `json:"data"`
 		} `json:"page"`
 	}
-	if err := json.Unmarshal(line, &read); err != nil || read.Page.Data == nil {
+	if err := json.Unmarshal(line, &read); err != nil || read.Page.Data == nil ||
+		!slices.Contains(d.stopped, read.Session) {
 		return
 	}
 	newest := openCodeNewest{stated: true}
