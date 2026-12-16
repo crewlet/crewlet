@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -46,7 +47,13 @@ type standingProbe struct {
 // session, and the box's paths.
 func standingWritten(t *testing.T, h Harness, req sandbox.RunRequest, session Session) (*sandbox.FakeSandbox, Paths) {
 	t.Helper()
-	box := sandbox.NewFakeSandbox("box-1")
+	return standingWrittenIn(t, sandbox.NewFakeSandbox("box-1"), h, req, session)
+}
+
+// standingWrittenIn is [standingWritten] into box.
+func standingWrittenIn(t *testing.T, box *sandbox.FakeSandbox, h Harness, req sandbox.RunRequest,
+	session Session) (*sandbox.FakeSandbox, Paths) {
+	t.Helper()
 	p := PathsFor(box)
 	if _, err := h.WriteConfig(t.Context(), box, req, session, p); err != nil {
 		t.Fatalf("WriteConfig: %v", err)
@@ -83,7 +90,15 @@ var standingRoutes = map[string]standingProbe{
 	// nothing of the configuration again (measured on 0.171.0): the gate runs
 	// the helper's codex-renew on the rollout, handing it this launch's text.
 	CodexName: {routeRewrite, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
-		box, p := standingWritten(t, h, req, session)
+		// A MACHINE THE NOTE HELPER IS BUILT FOR: every Codex run needs it.
+		box := sandbox.NewFakeSandbox("box-1")
+		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			if cmd == "uname -m" {
+				return sandbox.ExecResult{Stdout: "x86_64\n"}, nil
+			}
+			return sandbox.ExecResult{}, nil
+		}
+		box, p := standingWrittenIn(t, box, h, req, session)
 		if script := codexScript(req, session, p, codexRunTimes()); !strings.Contains(script,
 			"-adapter codex-renew -config "+shellword.Quote(p.CodexRenew())) {
 			t.Error("a continued run's script renews no rollout")

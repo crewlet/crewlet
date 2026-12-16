@@ -131,16 +131,16 @@ at %[2]s || { echo "crewlet: this box runs Codex $v; the codex runner drives %[1
 }
 
 // codexScript is a Codex run's script ([Codex.Command]): the end protocol
-// (end.go); the release, refused below [codexFloor]; the session settled and
-// its configuration installed ([codexSessionGate], [codexFreshRoutes]), and
-// recorded; the app-server started on [Paths.CodexSocket], its
-// output kept off the stream; the note helper beside it where the run is wired
-// to its notes; a watcher writing the thread `exec --json` reports to
-// [Paths.CodexThread] and reporting it ([reportSession]); `exec --remote`
-// under the end protocol ([launchHarness]); the helper and server stopped;
-// then the rollout lines the run appended, of the kinds the result reads
-// ([codexRolloutEvent]), and the session packed ([codexCapture]). Codex is the
-// script's child, never PID 1 (a container's is its `--init`): no reaper.
+// (end.go); the release, refused below [codexFloor]; the session settled, its
+// configuration installed ([codexSessionGate], [codexFreshRoutes]) and
+// recorded; the app-server on [Paths.CodexSocket], its output off the stream;
+// the note helper beside it where the run is wired to its notes; a watcher
+// writing the thread `exec --json` reports to [Paths.CodexThread], reported
+// ([reportSession]); `exec --remote`, held open until its sub-agents are done
+// ([codexRun]), under the end protocol, and their count ([codexSettledLine]);
+// the helper and server stopped; then the rollout lines the run appended, of
+// the kinds the result reads ([codexRolloutEvent]), and the session packed
+// ([codexCapture]). Codex is the script's child, never PID 1: no reaper.
 func codexScript(req sandbox.RunRequest, session Session, paths Paths, times codexTimes) string {
 	q := shellword.Quote
 	stream := q(paths.Result())
@@ -251,10 +251,11 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	} else {
 		line(`set --`)
 	}
-	// THE BRIEF ON STDIN (`-`), as `exec --remote` reads it (measured on 0.171.0).
+	// THE BRIEF ON STDIN (`-`), as `exec --remote` reads it (measured on 0.171.0),
+	// and the run held open until its sub-agents are done ([codexRun]).
+	b.WriteString(codexRun(paths))
 	b.WriteString(recordsDue())
-	b.WriteString(launchHarness(fmt.Sprintf(`codex exec --json --remote %s "$@" -`,
-		q("unix://"+paths.CodexSocket())), paths))
+	b.WriteString(launchHarness(`codexrun "$@"`, paths))
 	if helped {
 		// The guard first, so a helper stopped below is never taken for lost.
 		line(`end "$gpid"; gpid=`)
@@ -263,6 +264,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// The watcher stopped before the last read, so no two writers race on the
 	// report's staging file.
 	line(`end "$tpid"; tpid=; thread || :`)
+	b.WriteString(codexSettledLine(paths))
 	if limit := req.Limits.MaxTurns; limit > 0 {
 		// THE CAP ENDED THE RUN only where the helper marked it AND the turn
 		// was aborted by an interrupt: a turn whose Nth response was its final
@@ -564,7 +566,7 @@ func (Codex) Parse(stdout []byte) sandbox.Result { return decodeAll(&codexEvents
 func (Codex) artifactFiles(p Paths) []string {
 	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
-		p.CodexThread(), p.CodexThread() + ".next", p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
+		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexFollowUp(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(),
 		p.WorkDir() + "/codex-server.log"}
 }
