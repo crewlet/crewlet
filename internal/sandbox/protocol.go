@@ -470,6 +470,16 @@ type Result struct {
 	// result from an older build, which marks none.
 	SubagentGap types.SubagentGap
 
+	// ShellsStopped names the shells the run's harness left running in the
+	// background, which ended with the run before they finished, as its records
+	// name them (the command where they hold one, else the task's id), bounded
+	// by [BoundShells], ShellsStoppedMore counting the rest. Set by a runner's
+	// collection, and only for a run that ended on its own ([withoutShells]):
+	// one the engine ended says it was cut short. No mark: the answer is the
+	// main agent's whole, the shells' results only absent from it.
+	ShellsStopped     []string
+	ShellsStoppedMore int
+
 	// SessionID is the harness session the run worked in, as its harness reported it
 	// or, where it reported nothing — or nothing shaped as a harness's session
 	// id — as the run's script recorded it before the harness started.

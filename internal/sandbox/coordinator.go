@@ -2216,6 +2216,9 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	default:
 		result = endedAtDeadline(result, run.Deadline.Shown(), run.Question)
 	}
+	if ended {
+		result = withoutShells(result)
+	}
 	c.warnNotesUnasked(ctx, run, result)
 	// WHAT IT PUSHED, read here, where the result is used: the push record is
 	// Gitlet's, which the seat's node reaches ([RunPushes]).
@@ -6227,6 +6230,9 @@ func runReport(run PendingRun, result Result) string {
 		lines = append(lines, subagentCutWords)
 	default:
 		lines = append(lines, subagentUnknownWords)
+	}
+	if len(result.ShellsStopped) > 0 {
+		lines = append(lines, shellsStoppedText(result))
 	}
 	switch {
 	case len(result.DeliveredRefs) > 0:
