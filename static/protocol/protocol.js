@@ -2026,13 +2026,17 @@ function offline(err) {
 * Thirty seconds is comfortably above that and comfortably below the point at
 * which a person concludes the page is broken.
 *
-* It is the DEFAULT, not the only deadline: a call whose path is genuinely
-* longer passes [RequestOptions.timeoutMs] rather than removing the deadline.
-* Two do. A backup copies the whole store before it answers. And the node
-* gate answers a gesture within `engine.GateAnswerBudget`, and a client waits
-* the longer `GATE_REQUEST_TIMEOUT_MS` for it (`contract/gate.ts`), so thirty
-* seconds gave up on a gesture the node went on to finish, holding nothing to
-* finish it with.
+* It is the DEFAULT, not the only deadline: a call whose deadline differs
+* passes [RequestOptions.timeoutMs] rather than removing the deadline. Longer
+* where its path is: a backup copies the whole store before it answers, and
+* the node gate answers a gesture within `engine.GateAnswerBudget`, which a
+* client waits the longer `GATE_REQUEST_TIMEOUT_MS` for (`contract/gate.ts`),
+* so thirty seconds gave up on a gesture the node went on to finish, holding
+* nothing to finish it with. Shorter where waiting longer would outlive what
+* the request keeps: a seat's browser's take waits a third of the hold it may
+* begin, and its renewal and release the hold's `renew_every_ms`, since one
+* stuck for thirty seconds would outlive the hold, and a try of its hand-back
+* what is left of one lease from the press.
 */
 var REQUEST_TIMEOUT_MS = 3e4;
 /** Whether a response's `Cache-Control` names `immutable` (RFC 8246). */
@@ -2190,7 +2194,7 @@ async function counted(method, path, options) {
 }
 /** One round trip — see [request] for what surrounds it. */
 async function attempt$1(method, path, options) {
-	const { body, headers = {}, query, signal, read = "json", timeoutMs = REQUEST_TIMEOUT_MS, forReader = true } = options;
+	const { body, headers = {}, query, signal, read = "json", timeoutMs = REQUEST_TIMEOUT_MS, forReader = true, keepalive } = options;
 	const contentType = options.contentType ?? (body === void 0 ? void 0 : "application/json");
 	let encoded;
 	if (body !== void 0) {
@@ -2210,7 +2214,8 @@ async function attempt$1(method, path, options) {
 			...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, headerBytes(v)])),
 			...forReader ? readerHeaders() : {}
 		},
-		...encoded === void 0 ? {} : { body: encoded }
+		...encoded === void 0 ? {} : { body: encoded },
+		...keepalive ? { keepalive } : {}
 	};
 	const controller = new AbortController();
 	let timedOut = false;

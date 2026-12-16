@@ -118,6 +118,45 @@ func TestTheDashboardKnowsEveryPresenceOfABoxsSupervisor(t *testing.T) {
 	}
 }
 
+// THE DASHBOARD KNOWS EVERY TYPE OF DIALOG A PAGE OPENS, both ways: a view
+// holding a dialog of a type it does not know is refused whole, so a panel
+// keeps its last view while a page waits on that dialog, and a type it names
+// that a box never reports is an answer nothing reaches.
+//
+// Mutation: drop `beforeunload` from contract/browser.ts's
+// BROWSER_DIALOG_TYPES, or add a type to browser.DialogTypes, and this names
+// it.
+func TestTheDashboardKnowsEveryTypeOfDialogAPageOpens(t *testing.T) {
+	t.Parallel()
+	client, engine := clientList(t, "BROWSER_DIALOG_TYPES"), sortedStrings(browser.DialogTypes())
+	if !slices.Equal(client, engine) {
+		t.Errorf("the dashboard knows the dialogs %v and a page opens %v: change contract/browser.ts's "+
+			"BROWSER_DIALOG_TYPES to the engine's set", client, engine)
+	}
+}
+
+// THE DASHBOARD HANDS A BROWSER BACK AS THE ENGINE READS IT: a hand-back
+// whose result the engine does not know, or whose note runs past its bound,
+// is refused whole, so a copy naming a result the engine lacks, or bounding a
+// note above its, sends a hand-back that cannot land, and one below it keeps
+// a person from saying what the engine would take.
+//
+// Mutation: drop `couldnt` from contract/browser.ts's
+// BROWSER_HAND_BACK_RESULTS, or put 4_000 in BROWSER_NOTE_MAX_CHARS, and this
+// names it.
+func TestTheDashboardHandsABrowserBackAsTheEngineReadsIt(t *testing.T) {
+	t.Parallel()
+	client, engine := clientList(t, "BROWSER_HAND_BACK_RESULTS"), sortedStrings(browser.HandBackResults())
+	if !slices.Equal(client, engine) {
+		t.Errorf("the dashboard hands a browser back saying %v and the engine reads %v: change "+
+			"contract/browser.ts's BROWSER_HAND_BACK_RESULTS to the engine's set", client, engine)
+	}
+	if client := clientNumber(t, "BROWSER_NOTE_MAX_CHARS"); client != browser.MaxNoteChars {
+		t.Errorf("contract/browser.ts's BROWSER_NOTE_MAX_CHARS is %d and the engine's bound %d: change it "+
+			"to the engine's", client, browser.MaxNoteChars)
+	}
+}
+
 // THE DASHBOARD BOUNDS A FRAME AT THE BOX'S VIEWPORT AND BYTES: its stream's
 // reader fails a frame past them, so a copy below the box wire's would refuse
 // a frame the box sends whole, and one above would hold one the hub never
