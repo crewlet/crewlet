@@ -235,13 +235,13 @@ func (a Applier) seat(ctx context.Context, tx *sql.Tx, r Record, at statelog.Pos
 	n, err := store.InsertRows(ctx, tx, maxVars, `
 		INSERT INTO usage_tokens
 			(day, node, agent_id, phase, worker, model, provider_key, input,
-			 output, cache_read, cache_write, total, calls) VALUES `,
-		`(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ``, len(r.Tokens),
+			 output, cache_read, cache_write, total, calls, gapped) VALUES `,
+		`(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ``, len(r.Tokens),
 		func(i int) []any {
 			t := r.Tokens[i]
 			return []any{s.Day, s.Node, s.Seat, t.Phase, t.Worker, t.Model,
 				t.ProviderKey, t.Input, t.Output, t.CacheRead, t.CacheWrite,
-				t.Total, t.Calls}
+				t.Total, t.Calls, t.Gapped}
 		})
 	if err != nil {
 		return 0, fmt.Errorf("usage: write the spend of %s: %w", s, err)
@@ -289,12 +289,12 @@ func (a Applier) seat(ctx context.Context, tx *sql.Tx, r Record, at statelog.Pos
 	n, err = store.InsertRows(ctx, tx, maxVars, `
 		INSERT INTO usage_turn_ledger
 			(day, node, agent_id, wake, disposition, outcome, turns, input, output,
-			 cache_read, cache_write) VALUES `,
-		`(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ``, len(r.Ledger),
+			 cache_read, cache_write, gapped) VALUES `,
+		`(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ``, len(r.Ledger),
 		func(i int) []any {
 			l := r.Ledger[i]
 			return []any{s.Day, s.Node, s.Seat, l.Wake, l.Disposition, l.Outcome, l.Turns, l.Input,
-				l.Output, l.CacheRead, l.CacheWrite}
+				l.Output, l.CacheRead, l.CacheWrite, l.Gapped}
 		})
 	if err != nil {
 		return 0, fmt.Errorf("usage: write the turn ledger of %s: %w", s, err)

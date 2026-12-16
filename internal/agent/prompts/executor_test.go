@@ -367,3 +367,41 @@ func TestPhaseContractHeadersNameNoSpecificPlatforms(t *testing.T) {
 		}
 	}
 }
+
+// A HARNESS'S MEMORY NOTE IS PART OF "## Your memory", after its rule: a note
+// anywhere else reads as a section of its own, or as the prefetched context
+// after it, and the rule it qualifies is no longer beside it.
+func TestAHarnessMemoryNoteSitsInsideYourMemoryAfterItsRule(t *testing.T) {
+	t.Parallel()
+	const note = "Antigravity CLI keeps NOTE-MARK."
+	p := BuildExecutor(lead(), ExecutorInput{MemoryNote: note, ThreadContext: "the thread"})
+	section, ok := slice(p, KeyYourMemory)
+	if !ok {
+		t.Fatal("no your_memory section")
+	}
+	rule := yourMemorySection[len(yourMemorySection)-1]
+	order(t, section, rule, note)
+	if n := strings.Count(p.Text, note); n != 1 {
+		t.Errorf("the note is in the prompt %d times, want once, inside your_memory", n)
+	}
+}
+
+// NO NOTE, NO CHANGE: a seat whose harness has no note (every runner but the
+// ones that carry memory and name where) gets the prompt it got before notes
+// existed, byte for byte, so its prompt cache is untouched.
+func TestNoMemoryNoteLeavesThePromptAsItWas(t *testing.T) {
+	t.Parallel()
+	const note = "a harness's note"
+	in := referenceExecutor(t)
+	in.MemoryNote = note
+	with := BuildExecutor(lead(), in).Text
+	in.MemoryNote = ""
+	if bare := BuildExecutor(lead(), in).Text; strings.Replace(with, "\n"+note, "", 1) != bare {
+		t.Error("the note changed the prompt beyond its own line")
+	}
+	section, _ := slice(BuildExecutor(lead(), in), KeyYourMemory)
+	rule := yourMemorySection[len(yourMemorySection)-1]
+	if at := strings.Index(section, rule); at < 0 || strings.Trim(section[at+len(rule):], "\n") != "" {
+		t.Errorf("with no note, your_memory is %q, want its rule last", section)
+	}
+}

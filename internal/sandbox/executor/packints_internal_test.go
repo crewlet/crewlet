@@ -475,8 +475,10 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot"), "a read of a box's files": boxFilesCommand([]string{"a"}),
 		"a chat's point":                   chatPointScript(p, chatPointRead{context: true}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
-		"a harness memory listing's files": memoryListEach()}
+		"a harness memory listing's files": memoryListEach(), "a memory clear's listing": memoryNameEach()}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
+	// The release a saver that judges its record's saves on; the others read none.
+	savedRelease := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agySupported()}
 	for _, h := range Registered() {
 		req := sandbox.RunRequest{Brief: "x", Model: "m", MCPServers: servers, Limits: sandbox.Limits{MaxTurns: 3}}
 		scripts[h.Name()+"'s fresh run"] = inShell(h.Command(req, h.Session(req), p, ""))
@@ -490,7 +492,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		if !ok {
 			continue
 		}
-		save, err := c.PackSave(p, sessionRecord{id: id, release: openCodeCountReleases[0]}, staged, dest)
+		save, err := c.PackSave(p, sessionRecord{id: id, release: savedRelease[h.Name()]}, staged, dest)
 		if err != nil {
 			t.Fatalf("%s: %v", h.Name(), err)
 		}
@@ -508,10 +510,10 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "chatpoint.go": true,
 		"chattrim.go": true, "claudecode.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotrepo.go": true, "end.go": true,
-		"geminicountkept.go": true, "grok.go": true, "harnesscarry.go": true, "hermes.go": true,
+		"geminicountkept.go": true, "grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
 		"kimicarry.go": true, "muse.go": true, "musetrim.go": true, "opencode.go": true, "pi.go": true,
-		"planshed.go": true, "trim.go": true, "trimwhole.go": true}
+		"planshed.go": true, "qwenusage.go": true, "trim.go": true, "trimwhole.go": true}
 	files, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)

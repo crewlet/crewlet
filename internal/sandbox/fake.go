@@ -3,6 +3,8 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -823,6 +825,14 @@ func (p *FakeProvider) KilledIDs() []string {
 	return slices.Clone(p.Killed)
 }
 
+// FakeMemoryLaunch is the digest of the memory record a [FakeRunner] with
+// MemoryRecords names for the job of command: a SHA-256 in lowercase hex, as
+// a real runner's is.
+func FakeMemoryLaunch(command string) string {
+	sum := sha256.Sum256([]byte("memory-launch/" + command))
+	return hex.EncodeToString(sum[:])
+}
+
 // FakeRunner is a harness whose job finishes when a test says so — or,
 // with a [FakeRunner.Player], whose every job is played by that function.
 type FakeRunner struct {
@@ -852,6 +862,12 @@ type FakeRunner struct {
 	// its play lived in that process.
 	Player func(ctx context.Context, req RunRequest) Result
 	plays  map[string]*fakePlay
+
+	// MemoryRecords, when set, has each job's handle name a record of what
+	// its launch restored of its harness's memory ([RunHandle.MemoryLaunch]),
+	// its digest the job's command's, as a runner carrying a harness's memory
+	// names one. Set it before the first Start.
+	MemoryRecords bool
 
 	// MainThread, when set, answers a collection's read of a job's main
 	// thread ([FakeRunner.ReadMainThread]); unset, it answers no reading,
@@ -1264,6 +1280,9 @@ func (r *FakeRunner) Start(ctx context.Context, box Sandbox, req RunRequest) (Ru
 	// one's place. What a box ran is read off these and its word
 	// ([PendingRun.SessionRan]), never off its collection.
 	handle.SessionID = "session-" + handle.CommandID
+	if r.MemoryRecords {
+		handle.MemoryLaunch = FakeMemoryLaunch(handle.CommandID)
+	}
 	if req.Resume != "" {
 		handle.SessionID = req.Resume
 		handle.FreshSessionID = "fresh-" + handle.CommandID

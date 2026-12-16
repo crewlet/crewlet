@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -111,14 +113,14 @@ func TestACappedHermesRunIsLeftToItsSummaryAndNoFurther(t *testing.T) {
 // turnCap: the plugin's record of the cap's tool rounds and the cap's line.
 func hermesStopped(turnCap int) string { return capStops[executor.HermesName].stopped(turnCap + 1) }
 
-// A HERMES COUNT THE BOX COULD NOT TAKE IS AN ERROR, NEVER NONE: an exec that
-// failed, and one whose answer is no count, fail the live read and the
-// collection alike, so a store that cannot be asked never reads as a run
-// within its cap.
+// A HERMES COUNT THE BOX COULD NOT TAKE IS NEVER NONE: an exec that failed,
+// and one whose answer is no count, fail the live read. A collection retries
+// the first, the box having said nothing; the second is a store no retry
+// reads, so the run is collected and its cap not held, never within it.
 //
-// Mutation: read a failed exec, or an answer that is no count, as 0, and a
-// check goes red.
-func TestAHermesCountTheBoxCouldNotTakeIsAnError(t *testing.T) {
+// Mutation: read a failed exec, or an answer that is no count, as 0, or fail
+// the collection over an answer, and a check goes red.
+func TestAHermesCountTheBoxCouldNotTakeIsNeverNone(t *testing.T) {
 	t.Parallel()
 	runner := executor.New(executor.Hermes{})
 	for _, c := range []struct {
@@ -144,10 +146,128 @@ func TestAHermesCountTheBoxCouldNotTakeIsAnError(t *testing.T) {
 		b.Put(executor.Hermes{}.Output(p).Stdout, requestStreams[executor.HermesName](1))
 		b.Put(p.Findings(), "Outcome: succeeded")
 		b.Put(p.ExitCode(), "0")
-		if res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 3},
-			queue.NewAnswerBudget(nil)); err == nil {
+		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 3}, queue.NewAnswerBudget(nil))
+		switch {
+		case c.err != nil && err == nil:
 			t.Errorf("%s: the collection is success %v, exceeded %v, with no error", c.name, res.Success,
 				res.TurnCapExceeded)
+		case c.err == nil && (err != nil || res.Success || !strings.Contains(res.Error, "its requests were not counted")):
+			t.Errorf("%s: the collection is success %v, %q (%v); want it collected, its cap not held", c.name,
+				res.Success, res.Error, err)
+		}
+	}
+}
+
+// A COLLECTION WITH NO PLACE IT BEGAN COUNTS NO FEWER THAN THE STREAM: where the
+// run recorded none, or one that does not read, its capped run is collected
+// with its cap not held, never as a run of no requests.
+//
+// Mutation: take a count that never began for none, and the first row collects
+// as a success.
+func TestAStoreCountWithNoPlaceItBeganHoldsNoCap(t *testing.T) {
+	t.Parallel()
+	for name, start := range map[string]string{"none recorded": "", "one that does not read": "nonsense"} {
+		runner, b := reportedRun(t, executor.Hermes{}, requestStreams[executor.HermesName](1))
+		b.Put(paths(b).HermesRunStart(), start)
+		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 3}, queue.NewAnswerBudget(nil))
+		if err != nil || res.Success || !strings.Contains(res.Error, "its requests were not counted") {
+			t.Errorf("%s: success %v, %q (%v); want it collected, its cap not held", name, res.Success, res.Error, err)
+		}
+	}
+}
+
+// unreadableBy is each way a record is there and cannot be read, as a shell
+// command on the word $1.
+var unreadableBy = map[string]string{
+	"a pipe":      `rm -rf "$1" && mkfifo "$1"`,
+	"a directory": `rm -rf "$1" && mkdir "$1"`,
+	"a link":      `mv "$1" "$2" && ln -s "$2" "$1"`,
+	"closed":      `chmod 000 "$1"`,
+}
+
+// lateBox is a box whose every command runs out of its time, as each cell
+// answers one: no error, exit 124 and what was printed.
+type lateBox struct {
+	sandbox.Sandbox
+	asked *float64
+}
+
+func (b lateBox) Exec(_ context.Context, _ string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	*b.asked = opts.TimeoutSec
+	return sandbox.ExecResult{ExitCode: 124, Stderr: "timed out"}, nil
+}
+
+// A COUNT THAT RUNS OUT OF ITS TIME IS NO COUNT: each harness counted in its box
+// is asked within the collection's bound on a read of the box's own length, and
+// one past it is an error, never a run that has not begun.
+//
+// Mutation: ask with no bound of its own, or read an empty answer as no start
+// whatever the command's exit, and a check goes red.
+func TestAStoreCountPastItsTimeIsNoCount(t *testing.T) {
+	t.Parallel()
+	for _, h := range []executor.Harness{executor.Grok{}, executor.Hermes{}} {
+		fake := sandbox.NewFakeSandbox("b")
+		fake.Put(executor.PathsFor(fake).HermesRunStart(), fixtureSession+" 0\n")
+		asked := 0.0
+		runner := executor.New(h)
+		got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 3})).Read(t.Context(), lateBox{fake, &asked})
+		if err == nil || asked != sandbox.FailureReadWait.Seconds() {
+			t.Errorf("%s: read %+v (%v), asked within %v s; want an error, asked within %v", h.Name(), got, err, asked,
+				sandbox.FailureReadWait)
+		}
+	}
+}
+
+// A HERMES RECORD THAT IS THERE AND CANNOT BE READ IS NO COUNT: a pipe, which an
+// open would wait on, a directory, a link or a closed file, for the store, the log
+// SQLite opens beside it or the plugin's record, is answered unread and why,
+// never as no requests, and a launch begins nowhere in such a store.
+//
+// Mutation: count either as none, or open one unjudged, and its rows go red.
+func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
+	sh := prereqtest.OnPath(t, "sh", "the case stands a pipe for a record", "install a POSIX shell")
+	for _, what := range []string{"state.db", "state.db-wal", "record"} {
+		for how, command := range unreadableBy {
+			t.Run(what+"/"+how, func(t *testing.T) {
+				t.Parallel()
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+				dir := t.TempDir()
+				if out, err := exec.CommandContext(ctx, python, "-I", "-c", hermesStore, dir+"/state.db").CombinedOutput(); err != nil {
+					t.Fatalf("writing the store: %v: %s", err, out)
+				}
+				if err := os.WriteFile(dir+"/record", []byte(`{"aux_task":"title_generation"}`+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if what == "state.db-wal" {
+					if err := os.WriteFile(dir+"/"+what, nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if out, err := exec.CommandContext(ctx, sh, "-c", command, "sh", dir+"/"+what, dir+"/aside").CombinedOutput(); err != nil {
+					t.Fatalf("%v: %s", err, out)
+				}
+				out, err := exec.CommandContext(ctx, python, "-I", "hermes_carry.py", "requests", dir+"/state.db", "t", "1",
+					dir+"/record").CombinedOutput()
+				got := strings.TrimSpace(string(out))
+				if how == "closed" && os.Geteuid() == 0 {
+					if err != nil || got != "crewlet-carry ok 5" { // permissions close nothing to root.
+						t.Errorf("answered %q (%v), want the store's 4 and the record's 1", got, err)
+					}
+				} else if err != nil || !strings.HasPrefix(got, "crewlet-carry unread ") {
+					t.Errorf("answered %q (%v), want it unread and why", got, err)
+				}
+				// WHERE A LAUNCH BEGINS IN SUCH A STORE IS NO PLACE, never its start.
+				if what == "record" || how == "closed" && os.Geteuid() == 0 {
+					return
+				}
+				if out, err := exec.CommandContext(ctx, python, "-I", "hermes_carry.py", "top", dir+"/state.db").Output(); err == nil ||
+					len(out) > 0 {
+					t.Errorf("top answered %q (%v), want no place and a failure", out, err)
+				}
+			})
 		}
 	}
 }
@@ -189,12 +309,13 @@ db.commit()
 // compaction rotated it through and those of the subagents it delegated to,
 // past where the run began, but the notes Hermes writes as one, an
 // interrupt's and a failed turn's, which no answer carries the marks of
-// (measured on 0.23.3); never another session's rows, and none of a store
-// holding no messages.
+// (measured on 0.23.3); never another session's rows, nor a store holding no
+// messages. Added: the auxiliary calls the run's plugin recorded, which leave
+// no row, never the loop's responses it also holds nor a torn line.
 //
-// Mutation: count every assistant row, count the run's newest session alone,
-// count its compaction lineage alone, or count from the store's first row,
-// and the count is not 4.
+// Mutation: count every assistant row, the newest session alone, the
+// compaction lineage alone, from the store's first row, or every record line:
+// the count is not 4 and 6.
 func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
@@ -202,10 +323,11 @@ func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), python, "-I", "-c", hermesStore, db).CombinedOutput(); err != nil {
 		t.Fatalf("writing the store: %v: %s", err, out)
 	}
+	record := filepath.Join(t.TempDir(), "hermes-requests.jsonl")
 	count := func(dbPath, after string) string {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), python, "-I", "hermes_carry.py", "requests", dbPath, "t",
-			after).CombinedOutput()
+			after, record).CombinedOutput()
 		if err != nil {
 			t.Fatalf("hermes_carry.py requests: %v: %s", err, out)
 		}
@@ -216,5 +338,15 @@ func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	}
 	if got := count(filepath.Join(t.TempDir(), "none.db"), "0"); got != "crewlet-carry ok 0" {
 		t.Errorf("a store not there reads %q, want none", got)
+	}
+	lines := `{"api_request_id":"a1","turn_id":"t","usage":{"input_tokens":5}}` + "\n" +
+		`{"api_request_id":"a2","aux_task":"compression","usage":{"input_tokens":80004}}` + "\n" +
+		`{"api_request_id":"a3","aux_task":"title_generation","usage":{"input_tokens":9}}` + "\n" +
+		`{"api_request_id":"a4","aux_task":"compre`
+	if err := os.WriteFile(record, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(db, "1"); got != "crewlet-carry ok 6" {
+		t.Errorf("the run's answers and recorded auxiliary calls read %q, want 4 and 2", got)
 	}
 }

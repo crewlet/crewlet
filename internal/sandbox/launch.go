@@ -469,11 +469,13 @@ type LaunchRequest struct {
 	Now func() time.Time
 
 	// inKept says the launch took the box its conversation's last turn left,
-	// keptOutcome which box that is, and keptLoss why not where it did not
+	// keptOutcome which box that is, keptHomeOnly whether its home alone
+	// came with it ([homeKeeper]), and keptLoss why not where it did not
 	// ([Coordinator.takeKept]); set by [Coordinator.Launch] alone.
-	inKept      bool
-	keptOutcome executorkeep.BoxOutcome
-	keptLoss    executorkeep.BoxLoss
+	inKept       bool
+	keptOutcome  executorkeep.BoxOutcome
+	keptHomeOnly bool
+	keptLoss     executorkeep.BoxLoss
 }
 
 // withServers is base with named's servers added, a name both hold taking
@@ -1105,6 +1107,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	req.Spec.TurnID = req.Turn.TurnID
 	// AND FOR ITS SEAT, which a kubernetes box is sized by ([Spec.Seat]).
 	req.Spec.Seat = req.Turn.AgentID
+	// AND FOR ITS CONVERSATION, whose next turn a kept home serves ([Spec.Conversation]).
+	req.Spec.Conversation = req.Turn.ConversationKey
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,
 	// the scrub's, whole and by its JSON strings.
 	req.Spec.Secrets = handedSecrets(req, req.Spec.Env).Values
@@ -1126,7 +1130,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		reused bool
 	)
 	took := c.takeKept(ctx, m, req, opened)
-	req.inKept, req.keptOutcome, req.keptLoss = took.box != nil, took.outcome, took.reason
+	req.inKept, req.keptOutcome, req.keptHomeOnly, req.keptLoss = took.box != nil, took.outcome, took.homeOnly, took.reason
 	if took.box != nil {
 		box, runner = took.box, took.runner
 	} else {
@@ -1288,12 +1292,15 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// caller passed alongside would be a second answer to the same
 		// question, and it was the one nobody filled in: every launch
 		// went out uncapped while the field looked wired.
-		Limits:     Limits{MaxTurns: req.Spec.MaxTurns},
-		Model:      req.Model,
-		Effort:     req.Effort,
-		WebDenied:  req.WebDenied,
-		Memory:     req.Memory,
-		MCPServers: req.MCPServers,
+		Limits:    Limits{MaxTurns: req.Spec.MaxTurns},
+		Model:     req.Model,
+		Effort:    req.Effort,
+		WebDenied: req.WebDenied,
+		Memory:    req.Memory,
+		// WHERE THE LISTING OF WHAT THE BOX'S SETUP LEFT COMES FROM: the box,
+		// made for this job, or the record of the job it was made for.
+		MemorySetup: memorySetupOf(took, reused, opened.Prior),
+		MCPServers:  req.MCPServers,
 		// WHERE THE JOB'S HARNESS ASKS FOR ITS TURN'S NOTES, as the job's own
 		// opening answered it — see [Opening.Steer].
 		Steer: steer,
@@ -1855,4 +1862,19 @@ func followUpOf(c *Continuation) FollowUpReason {
 		return ""
 	}
 	return c.Reason
+}
+
+// memorySetupOf is where a job's listing of what its box's setup left comes
+// from ([MemorySetup]): a box made for it, or one kept or restored from its
+// seal that its take ran the steps again in, lists it, with the scopes that
+// take's revert lost; the turn's own carries the record of the job it was made
+// for.
+func memorySetupOf(took keptTake, reused bool, prior PriorBox) MemorySetup {
+	switch {
+	case took.box != nil:
+		return MemorySetup{Made: true, Lost: took.setupLost}
+	case reused:
+		return MemorySetup{From: prior.MemoryLaunch}
+	}
+	return MemorySetup{Made: true}
 }

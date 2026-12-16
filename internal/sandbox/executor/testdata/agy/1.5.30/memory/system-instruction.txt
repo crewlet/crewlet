@@ -1,0 +1,23 @@
+<skills>
+
+If a skill seems relevant to your current task, you MUST read its `SKILL.md` instructions before proceeding. You may skip this step only if you are delegating the skill-related task to a subagent that will read and follow the instructions itself.
+
+When viewing these skill files, always use the exact path provided in the "Available skills" list below.
+
+Available skills:
+- deploy-steps (/tmp/p6/h1/.gemini/config/skills/deploy-steps/SKILL.md): SKILLDESC-DEPLOY how this seat deploys
+
+
+</skills>
+<user_rules>
+The following are user-defined rules that you MUST ALWAYS FOLLOW WITHOUT ANY EXCEPTION. These rules take precedence over any other instructions.
+Review them carefully and always take them into account when you generate responses and code:
+<RULE[/tmp/p6/run/crewlet-agy-run/AGENTS.md]>
+STANDMARK
+
+</RULE[/tmp/p6/run/crewlet-agy-run/AGENTS.md]>
+<RULE[/tmp/p6/h1/.gemini/config/rules/build.md]>
+RULEBODY-ALWAYS the build uses make
+
+</RULE[/tmp/p6/h1/.gemini/config/rules/build.md]>
+</user_rules>

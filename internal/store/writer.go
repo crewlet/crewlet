@@ -248,6 +248,9 @@ func SpendFor(eventType string, payload []byte) *Spend {
 		// its harness's own turns, by the rule the live projection counts it by.
 		spend.Phase, spend.HostPhase, spend.Worker = phaseExecute, "", ""
 		spend.Calls = tokens.LaunchCalls(jsonInt(body["harness_turns"]))
+		// WHAT OF IT WENT UNREAD, kept as written: a kind a newer build writes
+		// still marks the figure short ([types.SpendGap.Gapped]).
+		spend.Gap = types.SpendGap(jsonString(body["spend_gap"]))
 	case auxiliarySpendType:
 		// AUXILIARY SPEND, filed where every reader already
 		// looks for it: phase `auxiliary`, its purpose as the worker. The

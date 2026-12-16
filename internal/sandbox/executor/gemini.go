@@ -228,13 +228,23 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 		// ([geminiPointer]).
 		geminiPointer(paths),
 		endFunction(sandbox.JobStopGrace)+relayPrologue()+strings.TrimSuffix(start, "\n"),
+		strings.TrimSuffix(recordsDue(), "\n"),
 		run,
 		`kill "$gwp" 2> /dev/null`,
 		strings.TrimSuffix(stop, "\n")), append(ended,
-		"node "+q(paths.GeminiHelper())+" usage "+q(paths.GeminiChats())+` "$s" `+before,
+		geminiUsage(paths.GeminiHelper(), paths),
 		geminiLocate(paths),
 		strings.TrimSuffix(chatCapture(paths, paths.GeminiSlugDir(), GeminiCLI{}), "\n"),
 		"exit $code")...), "\n")
+}
+
+// geminiUsage is the part of a run's script that adds to its stream the usage
+// line helper reads off the session's chat file, and that its records were
+// read ([recordsRead]) where it did.
+func geminiUsage(helper string, paths Paths) string {
+	q := shellword.Quote
+	return "node " + q(helper) + " usage " + q(paths.GeminiChats()) + ` "$s" ` + q(paths.GeminiUsageBefore()) + " && " +
+		strings.TrimSuffix(recordsRead(), "\n")
 }
 
 // geminiPointer starts, in the background as gwp, a watcher that names in

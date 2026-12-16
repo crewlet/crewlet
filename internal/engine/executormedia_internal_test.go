@@ -200,8 +200,8 @@ func TestAnEndNamesItsKeepingNodeOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 
 // A BOX IS SEALED TO MOVE ONLY ONCE EVERY LOG READER READS ITS RECORDS: every
 // node the executor log counts at executordomain.BoxArchiveVersion, read in the
-// media gate's pass; a reader below it (one reading an end naming its keeping
-// node, the version before) or one that has not said seals no box, so no
+// media gate's pass; a reader below it (the version before, or one reading an
+// end naming its keeping node) or one that has not said seals no box, so no
 // older applier defers the record naming one and leaves it unrestorable.
 //
 // Mutation: tie the answer to the keeping node's version, or read a reader at
@@ -216,6 +216,8 @@ func TestABoxIsSealedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	}{
 		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", sealed),
 			mediaRow("data-b", sealed+1)}, want: true},
+		"a log reader at the version before": {rows: []coord.NodePositions{mediaRow("data-a", sealed),
+			mediaRow("data-b", sealed-1)}},
 		"a log reader at the keeping node's": {rows: []coord.NodePositions{mediaRow("data-a", sealed),
 			mediaRow("data-b", executordomain.KeptOnEndVersion)}},
 		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", sealed)}},

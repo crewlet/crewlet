@@ -66,15 +66,7 @@ func (f *kubeFixture) engine(t *testing.T) *sandbox.KubeBoxes {
 // boxes' uses and counting them in uses.
 func (f *kubeFixture) engineOf(t *testing.T, owner string, uses sandbox.KubeUses) *sandbox.KubeBoxes {
 	t.Helper()
-	boxes, err := sandbox.NewKubeBoxes(sandbox.KubeBoxesOptions{
-		Namespace: kubeNamespace, Image: "registry.example/box@sha256:" + strings.Repeat("a", 64),
-		RuntimeClass: "gvisor", NodeSelector: map[string]string{"pool": "boxes"},
-		Tolerations: []corev1.Toleration{{Key: "boxes", Operator: corev1.TolerationOpExists,
-			Effect: corev1.TaintEffectNoSchedule}},
-		DefaultSize:   sandbox.KubeSize{CPUMillicores: 500, MemoryMiB: 1024},
-		Ceiling:       sandbox.KubeSize{CPUMillicores: 2000, MemoryMiB: 4096},
-		MaxRunSeconds: 3600, Owner: owner, HostGrace: time.Minute, API: f.cluster.API(), Uses: uses,
-	})
+	boxes, err := sandbox.NewKubeBoxes(f.options(owner, uses))
 	if err != nil {
 		t.Fatalf("NewKubeBoxes: %v", err)
 	}
@@ -82,6 +74,20 @@ func (f *kubeFixture) engineOf(t *testing.T, owner string, uses sandbox.KubeUses
 		sandbox.StartKubeBoxesWithin(boxes, f.budget)
 	}
 	return boxes
+}
+
+// options are the kubernetes backend's of the node named owner, as an engine
+// maps its block.
+func (f *kubeFixture) options(owner string, uses sandbox.KubeUses) sandbox.KubeBoxesOptions {
+	return sandbox.KubeBoxesOptions{
+		Namespace: kubeNamespace, Image: "registry.example/box@sha256:" + strings.Repeat("a", 64),
+		RuntimeClass: "gvisor", NodeSelector: map[string]string{"pool": "boxes"},
+		Tolerations: []corev1.Toleration{{Key: "boxes", Operator: corev1.TolerationOpExists,
+			Effect: corev1.TaintEffectNoSchedule}},
+		DefaultSize:   sandbox.KubeSize{CPUMillicores: 500, MemoryMiB: 1024},
+		Ceiling:       sandbox.KubeSize{CPUMillicores: 2000, MemoryMiB: 4096},
+		MaxRunSeconds: 3600, Owner: owner, HostGrace: time.Minute, API: f.cluster.API(), Uses: uses,
+	}
 }
 
 // kubeBox is a box of the fixture's engine for spec, a run's where it names

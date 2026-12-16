@@ -415,7 +415,7 @@ func TestKimisScriptAddsTheReportedSessionsRecords(t *testing.T) {
 	run := func(report string) string {
 		t.Helper()
 		write(paths.SessionReport(), report)
-		out, err := exec.Command(sh, "-c", "s=\n"+kimiSessionOf(paths)+kimiUsage(paths)).Output()
+		out, err := exec.Command(sh, "-c", "s=\n"+kimiLinesBefore(paths)+kimiSessionOf(paths)+kimiUsage(paths)).Output()
 		if err != nil {
 			t.Fatalf("the usage part of the script failed: %v", err)
 		}
@@ -423,10 +423,11 @@ func TestKimisScriptAddsTheReportedSessionsRecords(t *testing.T) {
 	}
 	got := run("session_a\n")
 	if !strings.HasPrefix(got, `{"type":"crewlet.usage"}`+"\n") || strings.Count(got, "usage.record") != 2 ||
-		!strings.Contains(got, `"agent-0"`) || !strings.Contains(got, "turn.ended") || strings.Contains(got, ":111}") {
-		t.Errorf("the script added:\n%s\nwant the mark, session_a's two records and its turn end", got)
+		!strings.Contains(got, `"agent-0"`) || !strings.Contains(got, "turn.ended") || strings.Contains(got, ":111}") ||
+		!strings.HasSuffix(got, "\n"+recordsReadMark+"\n") {
+		t.Errorf("the script added:\n%s\nwant the mark, session_a's two records, its turn end and that it read them", got)
 	}
-	if got := run("../session_b\n"); got != `{"type":"crewlet.usage"}`+"\n" {
+	if got := run("../session_b\n"); got != `{"type":"crewlet.usage"}`+"\n\n"+recordsReadMark+"\n" {
 		t.Errorf("a report that is no session id added:\n%s", got)
 	}
 }

@@ -6,11 +6,20 @@ package executor
 // ([agySwitchesOff]), so this is where 1.5.30 keeps them.
 func (p Paths) AgyHome() string { return p.Home + "/.gemini/antigravity-cli" }
 
-// AgyConfig is Antigravity CLI's global customization root: the home's
-// hooks.json, mcp_config.json, rules and skills, which a run loads as a
-// person's session does (measured on 1.5.30) and the guard reads
-// ([agyGuard]).
-func (p Paths) AgyConfig() string { return p.Home + "/.gemini/config" }
+// AgyCustomizations is Antigravity CLI's global customization root: the
+// home's hooks.json, mcp_config.json, rules and skills, which a run loads as
+// a person's session does (measured on 1.5.30). Its rules and skills are the
+// seat's memory; its two configs are the guard's ([agyGuard]) and never kept.
+func (p Paths) AgyCustomizations() string { return p.Home + "/.gemini/config" }
+
+// AgyHooksConfig is the home's hooks.json under [Paths.AgyCustomizations],
+// named apart so the memory sweep holds the seat's rules and skills off it
+// (TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin); the guard renders it
+// from the root, its bytes as they were (testdata/agy/guard.sh).
+func (p Paths) AgyHooksConfig() string { return p.AgyCustomizations() + "/hooks.json" }
+
+// AgyServersConfig is the home's mcp_config.json, as [Paths.AgyHooksConfig].
+func (p Paths) AgyServersConfig() string { return p.AgyCustomizations() + "/mcp_config.json" }
 
 // AgyConversations is where Antigravity CLI keeps each conversation, one
 // SQLite file named for its id, which `--resume` continues from whatever

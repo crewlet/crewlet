@@ -20,6 +20,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/envfile"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -280,12 +281,14 @@ type carrier interface {
 
 // saver is a [carrier] whose session the engine packs while its run still
 // works, as a save ([Runner.PackSave]): beside its harness, from outside the
-// run's script, to a place of the save's own, named after its taker. Both
-// runners are: Claude Code's session is files a pack beside the harness can
-// read, in a store it takes no lock on; OpenCode's is exported by a private
-// server beside the run's own, from the database both open in WAL mode with a
-// busy timeout (the package doc's "An OpenCode session saved beside its
-// running server").
+// run's script, to a place of the save's own, named after its taker. Claude
+// Code's session is files a pack beside the harness can read, in a store it
+// takes no lock on; OpenCode's is exported by a private server beside the
+// run's own, from the database both open in WAL mode with a busy timeout (the
+// package doc's "An OpenCode session saved beside its running server");
+// Antigravity CLI's store is copied with its write-ahead log and folded at its
+// last commit by the note helper ([AntigravityCLI.PackSave]), a crash-
+// consistent copy no SQLite reads beside the harness.
 type saver interface {
 	// PackSave is the script that packs rec's session now, beside a harness
 	// that may still be working ([claudeHeldTar]), staged in staged
@@ -314,6 +317,16 @@ type sessionTotals interface {
 	// `--version` printed it, restores a continued session's totals. A
 	// version that cannot be read is taken for a current release.
 	TotalsRestored(version string) bool
+}
+
+// spendGapper is a decoder that knows where its run's spend could not be read
+// whole: a record it could not read, a read past its bound, a usage it was
+// never handed ([sandbox.Result.SpendGap]). Optional: one that cannot miss any
+// states none. A request its harness never states a usage for is no gap: no
+// read could have found it (docs/guides/budgets-and-spend.md).
+type spendGapper interface {
+	// spendGap is that gap and its sentence, "" for none.
+	spendGap() (types.SpendGap, types.SpendGapWhy)
 }
 
 // runSpender is a decoder that read the run's OWN spend off its stream: the
@@ -824,8 +837,11 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	}
 	// THE SEAT'S MEMORY SCOPE EMPTIED BEFORE THE CONFIG IS WRITTEN, so what the
 	// config delivers into it is all it holds when the launch lists it, and is
-	// never taken for the seat's ([Runner.restoreMemory]).
-	if err = r.clearMemory(ctx, box, paths, req.Memory); err != nil {
+	// never taken for the seat's ([Runner.restoreMemory]); what the box's setup
+	// left there listed first, before anything of the seat's is in the box
+	// ([memorySetup]), for the clear to keep and the record to carry.
+	setup, err := r.clearMemory(ctx, box, paths, req)
+	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
 	configPath, err := r.harness.WriteConfig(ctx, box, req, session, paths)
@@ -835,7 +851,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err = writeRelayWirings(ctx, box, paths, req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	memoryLaunch, err := r.restoreMemory(ctx, box, paths, req.Memory)
+	memoryLaunch, err := r.restoreMemory(ctx, box, paths, req, setup)
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
@@ -1212,8 +1228,8 @@ func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.R
 // decoded a line at a time ([eachLine]) and the error stream redacted from its
 // start, its end kept ([Runner.readFailureTail]), so neither is refused for its size. A piece read
 // whole (report, question, result line, exit code) past [sandbox.MaxFileBytes],
-// or any piece whose path is not a regular file ([sandbox.ErrNotRegularFile],
-// which a retry would read again), degrades only itself: described, the run
+// or any piece whose path the box refused ([refusedPiecePath], which a retry
+// would read again), degrades only itself: described, the run
 // not a success, its tokens, refs and transcript still collected and charged.
 // A read that fails is an error. Everything is redacted whole before anything
 // is bounded, since a secret cut in two survives as fragments; report and
@@ -1253,6 +1269,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		unheld    string
 		inFlight  int
 		undecided int
+		gap       types.SpendGap
+		gapWhy    types.SpendGapWhy
 	)
 	var last streamLast
 	if out.Events {
@@ -1264,14 +1282,22 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			refused = append(refused, refusal)
 		}
 		result, spent, request = streamed.result, streamed.spent, streamed.request
+		gap, gapWhy = streamed.gap, streamed.gapWhy
 		window, limits, ended = streamed.window, streamed.limits, streamed.ended
 		requests, unheld, inFlight = streamed.requests, streamed.unheld, streamed.inFlight
 		undecided, last = streamed.undecided, streamed.last
+		if streamed.unread != "" {
+			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
+				Reason: streamed.unread})
+			if handle.TurnCap > 0 && unheld == "" {
+				unheld = uncountedCap(handle.TurnCap, streamed.unread)
+			}
+		}
 	}
 	// A HARNESS COUNTED OFF SEVERAL RECORDS OR COUNTERS ([countedBeside]) is held
 	// to its cap by the largest, its stream's count of the records it carries
-	// among them; a record that changed while it was read counts nothing and is
-	// withheld.
+	// among them; a record that changed while it was read, or that the box
+	// refused, counts nothing and is withheld.
 	// ITS SPEND IS THE RECORD'S where the record states one ([chargedSpend]).
 	doubted := 0
 	if countedBeside(r.harness) {
@@ -1280,32 +1306,53 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if err != nil {
 			return sandbox.Result{}, err
 		}
-		if got.changed {
+		if got.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
-				Reason: sandbox.WithheldChanged})
+				Reason: got.unread})
 		}
-		var gap spendGap
-		spent, gap = chargedSpend(spent, requests, got.spent)
-		if gap.open() {
-			log.WarnContext(ctx, "harness_spend_gap", "harness", r.harness.Name(),
-				"uncharged", gap.uncharged, "unread", gap.unread, "record_behind", gap.recordBehind,
-				"recorded", gap.recorded, "streamed", gap.streamed,
-				"detail", "the run's charge may leave out requests its record could not read; the "+
-					"figure charged is a lower bound")
-		}
+		var charge spendGap
+		spent, charge = chargedSpend(spent, requests, got.spent)
+		gap, gapWhy = charge.mark(spent, got.unread, gap, gapWhy)
 		requests, undecided, doubted = got.count.Requests, got.count.Undecided, got.doubted
 		if unheld == "" {
 			unheld = got.unheld
+		}
+		// AND ITS HARNESS'S OWN TOTAL, where it keeps one ([chargedTotal]).
+		if t, ok := r.harness.(usageTotalled); ok {
+			total, err := t.usageTotal(ctx, box, paths)
+			if err != nil {
+				return sandbox.Result{}, err
+			}
+			spent, requests, gap, gapWhy = markTotal(spent, requests, total, gap, gapWhy)
 		}
 	}
 	// AND ONE WHOSE SESSION STORE DOES ([storeCounted]), asked as its live count
 	// asks it.
 	if sc, ok := r.harness.(storeCounted); ok {
-		n, _, err := sc.storeRequests(ctx, box, paths)
-		if err != nil {
+		n, began, err := sc.storeRequests(ctx, box, paths)
+		reason := unreadStore(err)
+		switch {
+		case err == nil && began:
+			requests, undecided = n, 0
+		case err == nil:
+			// NOWHERE TO COUNT FROM: the run recorded no place it began, so the
+			// stream's count stands, a lower bound, never none.
+			if handle.TurnCap > 0 && unheld == "" {
+				unheld = uncountedCap(handle.TurnCap, sandbox.WithheldRefused)
+			}
+		case reason == "":
 			return sandbox.Result{}, err
+		default:
+			// THE STREAM'S COUNT STANDS, a lower bound no cap is judged by.
+			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
+				Reason: reason})
+			if handle.TurnCap > 0 && unheld == "" {
+				unheld = uncountedCap(handle.TurnCap, reason)
+			}
+			if spent == nil && !gap.Gapped() {
+				gap, gapWhy = types.SpendUnknown, types.SpendWhyRecordRefused
+			}
 		}
-		requests, undecided = n, 0
 	}
 	// THE STREAM BEFORE THE RESULT FILE, marking its last whole line where it
 	// may stand for the file ([Output.keepsLast]): that line, of the one read
@@ -1411,6 +1458,14 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	if err != nil {
 		return sandbox.Result{}, fmt.Errorf("executor: reading what the run itself spent: %w", err)
 	}
+	if gap != "" {
+		if gap == types.SpendUnknown && result.InputTokens+result.OutputTokens != 0 {
+			// The result file stated what a stream not read could not.
+			gap = types.SpendCut
+		}
+		result.SpendGap, result.SpendGapWhy = gap, gapWhy
+	}
+	result = silentZero(result, spent, requests)
 
 	// The transcript is the observability surface of an agent with no
 	// telemetry: the parser's from streamed events, else the error stream's
@@ -1860,14 +1915,14 @@ func unreadNote(unread int64, none bool) string {
 // keepLast asks, which [Runner.Collect] reads again from the same open where
 // the line stands for the result file. A stream still being written ends its
 // transcript where its redaction settled; one cut or written over while read
-// is refused, as one the box would not open because it is not a regular file
-// ([notRegularPiece]) is.
+// is refused, as one the box would not open ([refusedPiecePath]) is, either
+// leaving its spend unknown.
 func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, keepLast bool) (decodedStream, string,
 	error) {
 	stream := pieces.stream
 	if stream.refusal != "" {
 		return decodedStream{request: contextRead{why: "the run's event stream was not read: " +
-			stream.refusal}}, stream.refusal, nil
+			stream.refusal}, gap: types.SpendUnknown, gapWhy: types.SpendWhyStreamRefused}, stream.refusal, nil
 	}
 	if !keepLast {
 		// Kept open where its last line may be read again ([streamLast]),
@@ -1901,11 +1956,12 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 	case read.change == sandbox.FileChanged:
 		refusal := stream.withhold(sandbox.WithheldChanged, changedPiece(stream.path, stream.what,
 			stream.from+read.read, stream.size))
-		return decodedStream{request: contextRead{why: "the run's event stream was not read: " + refusal}},
-			refusal, nil
+		return decodedStream{request: contextRead{why: "the run's event stream was not read: " + refusal},
+			gap: types.SpendUnknown, gapWhy: types.SpendWhyStreamChanged}, refusal, nil
 	case !read.whole():
 		decoded.result.Transcript = strings.TrimSpace(unendedNote() + "\n" + decoded.result.Transcript)
 		if !decoded.ended {
+			decoded = decoded.unended()
 			// ITS ANSWER AND ERROR MAY STILL GROW: a decoder joins them
 			// across events (OpenCode's chunks of one message), so a later
 			// event could join them and redact them otherwise. Withheld, not
@@ -1915,6 +1971,32 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 		}
 	}
 	return decoded, "", nil
+}
+
+// unended is d of a stream that had not said how its run ended: what the run
+// spent since was not read either, so its spend is at least what it stated so
+// far, or unknown, unless its decoder found a gap of its own.
+func (d decodedStream) unended() decodedStream {
+	if d.gap != "" {
+		return d
+	}
+	d.gap, d.gapWhy = types.SpendUnknown, types.SpendWhyStreamUnended
+	if d.spent != nil {
+		d.gap = types.SpendCut
+	}
+	return d
+}
+
+// silentZero is result, charged by a harness that stated no spend of its own
+// (spent nil), marked unknown where its stream shows requests and it was
+// charged nothing: a usage line that went missing is never read as free.
+func silentZero(result sandbox.Result, spent *runSpend, requests int) sandbox.Result {
+	if result.SpendGap != "" || spent != nil || requests <= 0 || result.InputTokens+result.OutputTokens != 0 {
+		return result
+	}
+	result.SpendGap = types.SpendUnknown
+	result.SpendGapWhy = types.SpendWhyNothingStated
+	return result
 }
 
 // unendedError is the failure of a run whose event stream was still being
@@ -2014,6 +2096,14 @@ type decodedStream struct {
 	// ([Decoder.InFlight]); undecided the skipped lines that may hold a
 	// request the count could not read ([Decoder.Undecided]).
 	inFlight, undecided int
+	// gap and gapWhy are how the spend read off the stream falls short
+	// ([spendGapper], [Runner.decodeStream]).
+	gap    types.SpendGap
+	gapWhy types.SpendGapWhy
+	// unread is why the run's records were not read whole, as its script said or
+	// left unsaid ([recordMarks]), "" where they were: its requests and spend are
+	// lower bounds.
+	unread sandbox.WithheldReason
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy
@@ -2104,7 +2194,7 @@ func lineChanged(path string) string {
 }
 
 // readWhole reads a file meant to be read whole, answering a file past
-// [sandbox.MaxFileBytes], or a path that is not a regular file, with a
+// [sandbox.MaxFileBytes], or a path the box refused ([refusedPiecePath]), with a
 // REFUSAL — a sentence saying what it was — rather than an error, so the piece
 // degrades and the collection does not.
 func readWhole(ctx context.Context, box sandbox.Sandbox, path, what string) (string, string, error) {
@@ -2116,7 +2206,7 @@ func readWhole(ctx context.Context, box sandbox.Sandbox, path, what string) (str
 // the bytes ([Harness.Parse]) rather than holding them as text beside a copy.
 func readWholeBytes(ctx context.Context, box sandbox.Sandbox, path, what string) ([]byte, string, error) {
 	raw, err := box.ReadFile(ctx, path)
-	if refusal := notRegularPiece(err, path, what); refusal != "" {
+	if refusal, _ := refusedPiecePath(err, path, what); refusal != "" {
 		return nil, refusal, nil
 	}
 	var tooLarge *sandbox.FileTooLargeError
@@ -2129,20 +2219,35 @@ func readWholeBytes(ctx context.Context, box sandbox.Sandbox, path, what string)
 	return raw, "", nil
 }
 
-// notRegularPiece describes a piece whose path the box refused because it is
-// not a regular file ([sandbox.ErrNotRegularFile]), or "" for any other
-// answer.
+// refusedPiecePath describes a piece whose path the box refused, and why: it
+// is not a regular file ([sandbox.ErrNotRegularFile]), or the box would not
+// follow it ([sandbox.PathRefusedError]). "" for any other answer.
 //
 // A refusal rather than an error, because what the path names is the box's
 // doing and a retry reads it again: an error would retry the collection until
 // the run settled as lost, uncharged and unrecorded, over a pipe the agent
 // made where its report goes.
-func notRegularPiece(err error, path, what string) string {
+func refusedPiecePath(err error, path, what string) (string, sandbox.WithheldReason) {
 	var notRegular *sandbox.NotRegularFileError
-	if !errors.As(err, &notRegular) {
-		return ""
+	var refused *sandbox.PathRefusedError
+	switch {
+	case errors.As(err, &notRegular):
+		return fmt.Sprintf("%s (%s) %s", what, path, notRegular.Reason()), sandbox.WithheldNotRegular
+	case errors.As(err, &refused):
+		return fmt.Sprintf("%s (%s) %s", what, path, refused.Reason()), sandbox.WithheldUnreachable
 	}
-	return fmt.Sprintf("%s (%s) %s", what, path, notRegular.Reason())
+	return "", ""
+}
+
+// refusedRecord is why a count's or a total's read failed where the box
+// answered and no retry would read it: [refusedPiecePath]'s refusals, and a
+// file past the box's whole-read cap. "" for a box that did not answer.
+func refusedRecord(err error) sandbox.WithheldReason {
+	if errors.Is(err, sandbox.ErrFileTooLarge) {
+		return sandbox.WithheldTooLarge
+	}
+	_, reason := refusedPiecePath(err, "", "")
+	return reason
 }
 
 // refusedPiece describes a file the engine would not read whole, by its size

@@ -110,6 +110,12 @@ type BoxArchiveRow struct {
 	LeftOut     []string `untrusted:"name"`
 	LeftOutMore int
 
+	// MemoryLaunch is the digest of the record of what its box's last launch
+	// restored of its harness's memory, "" for none: what a restore brings the
+	// box's shared memory back to that launch's setup by (internal/sandbox's
+	// SetupReverter).
+	MemoryLaunch string
+
 	// TakenBy is the next turn that took it for its restore, "" while none
 	// has.
 	TakenBy string

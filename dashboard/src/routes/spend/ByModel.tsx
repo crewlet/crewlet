@@ -17,8 +17,7 @@
 
 import { BarList, Card, DATA_COLORS, EmptyState, Skeleton } from "@crewlethq/ui";
 import { usedByParts, usedByWords } from "./model.ts";
-import { fmtCount } from "~/lib/format.ts";
-import { UNSPENT_CALLS, callsWords, spentOnly } from "~/lib/spend.ts";
+import { UNSPENT_CALLS, callsWords, spendFigure, spentOnly } from "~/lib/spend.ts";
 import { useSeatBadgeOf } from "~/lib/seats.ts";
 import type { Rollup } from "~/protocol/types.ts";
 
@@ -97,7 +96,7 @@ export function ByModel({
                   <span title={p.models.join(", ")}>{p.models.join(", ")}</span>
                 ),
                 value: p.total_tokens,
-                display: fmtCount(p.total_tokens),
+                display: spendFigure(p.total_tokens, p.gapped),
                 // ONE HUE FOR ONE QUANTITY: a hue per entry would read as the
                 // entries being different kinds of thing.
                 color: DATA_COLORS[0],

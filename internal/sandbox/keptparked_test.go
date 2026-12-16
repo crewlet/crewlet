@@ -138,7 +138,7 @@ func TestAParkedBoxsBytesGoWhenItsRunLeavesThePark(t *testing.T) {
 		rig, _, provider, _, _, _ := keepingNode(t, budgetUnits*boxUnit)
 		provider.live = (budgetUnits - 1) * boxUnit
 		box := parkHere(t, rig, "turn-parked")
-		keeper := rig.coordinator.keeperOf(Direct)
+		keeper := rig.coordinator.diskKeeperOf(Direct)
 		need := 2 * boxUnit
 
 		rig.coordinator.kept.mu.Lock()
@@ -193,7 +193,7 @@ func TestParkedBoxesPastTheBudgetEvictEveryKeptBoxAndStayParked(t *testing.T) {
 				t.Errorf("kept box %s is %+v beside parked boxes past the budget, want it evicted", id, r)
 			}
 		}
-		if rig.coordinator.roomFor(t.Context(), rig.coordinator.keeperOf(Direct), boxUnit) {
+		if rig.coordinator.roomFor(t.Context(), rig.coordinator.diskKeeperOf(Direct), boxUnit) {
 			t.Error("a box was kept while parked boxes alone pass the budget")
 		}
 	})
@@ -221,7 +221,7 @@ func TestAParkOnANodeThatKeepsNoBoxDoesNoBudgetWork(t *testing.T) {
 		if r, _ := store.record(kept[0]); !r.waiting() {
 			t.Errorf("a park at a budget of 0 evicted kept box %+v", r)
 		}
-		rig.coordinator.roomFor(t.Context(), rig.coordinator.keeperOf(Direct), 0)
+		rig.coordinator.roomFor(t.Context(), rig.coordinator.diskKeeperOf(Direct), 0)
 		if got := provider.measures(); len(got) != 0 {
 			t.Errorf("a launch's pass at a budget of 0 measured %v", got)
 		}

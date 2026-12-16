@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -55,7 +56,7 @@ func copilotScriptUsage(t *testing.T, events []byte, before int) []byte {
 	if err != nil {
 		t.Fatalf("the usage part of the script failed: %v", err)
 	}
-	return out
+	return recordsAdded(t, out)
 }
 
 // copilotScriptUsageOver is [copilotScriptUsage] over a session directory that
@@ -82,7 +83,7 @@ func copilotScriptUsageOver(t *testing.T, launch, after map[string][]byte) []byt
 	if len(kept) != 2 {
 		t.Fatalf("the launch kept %q, want a line count and a file number", kept)
 	}
-	return run(after, "el="+kept[0]+" en="+kept[1]+"\n"+copilotUsage())
+	return recordsAdded(t, run(after, "el="+kept[0]+" en="+kept[1]+"\n"+copilotUsage()))
 }
 
 // copilotCollected is what a run whose harness wrote stream and whose session
@@ -236,9 +237,11 @@ func TestARotatedCopilotRunIsChargedEveryRequestItMade(t *testing.T) {
 		// events.1.jsonl.
 		{"rotated at its end", nil, map[string][]byte{"events.1.jsonl": fx("rotated-end.events.1.jsonl"),
 			"events.jsonl": fx("rotated-end.events.jsonl")}, 9, 9045, 4500, 63, 135},
-		// Rotated after a compaction, before its last request: 13 + 1.
+		// Rotated after a compaction, before its last request: 13 + 1, and the
+		// compaction's own request, its usage stated once, in the new head
+		// (1014 in, 500 and 7 cached, 24 out).
 		{"rotated mid-run", nil, map[string][]byte{"events.1.jsonl": fx("rotated-mid.events.1.jsonl"),
-			"events.jsonl": fx("rotated-mid.events.jsonl")}, 14, 14106, 7000, 98, 246},
+			"events.jsonl": fx("rotated-mid.events.jsonl")}, 14, 15120, 7500, 105, 270},
 		// A resume of a rotated session, whose events.1.jsonl is the first run's.
 		{"resumed after a rotation", map[string][]byte{"events.1.jsonl": fx("rotated-end.events.1.jsonl"),
 			"events.jsonl": fx("rotated-end.events.jsonl")}, map[string][]byte{
@@ -249,8 +252,9 @@ func TestARotatedCopilotRunIsChargedEveryRequestItMade(t *testing.T) {
 		{"a resume rotated at its end", map[string][]byte{"events.jsonl": first(fx("resumed-rotated.events.1.jsonl"), 58)},
 			map[string][]byte{"events.1.jsonl": fx("resumed-rotated.events.1.jsonl"),
 				"events.jsonl": fx("resumed-rotated.events.jsonl")}, 9, 9126, 4500, 63, 216},
+		// Its 6 records and its compaction's (1015 in, 500 and 7 cached, 25 out).
 		{"a resume rotated after a compaction", map[string][]byte{"events.jsonl": first(compacted, 88)},
-			map[string][]byte{"events.1.jsonl": compacted, "events.jsonl": compactedHead}, 6, 6111, 3000, 42, 171},
+			map[string][]byte{"events.1.jsonl": compacted, "events.jsonl": compactedHead}, 6, 7126, 3500, 49, 196},
 		// BUILT FROM THOSE LINES, as no 1.0.114 run rotated twice in one box
 		// (the second was always deferred): the same resume in a box whose
 		// events.1.jsonl an earlier rotation left, so its archive is
@@ -259,10 +263,10 @@ func TestARotatedCopilotRunIsChargedEveryRequestItMade(t *testing.T) {
 			"events.jsonl": first(compacted, 88)}, map[string][]byte{
 			"events.1.jsonl": fx("rotated-end.events.1.jsonl"), "events.2.jsonl": compacted,
 			"events.jsonl": bytes.Replace(compactedHead, []byte(`"previousFile":"events.1.jsonl"`),
-				[]byte(`"previousFile":"events.2.jsonl"`), 1)}, 6, 6111, 3000, 42, 171},
+				[]byte(`"previousFile":"events.2.jsonl"`), 1)}, 6, 7126, 3500, 49, 196},
 		// BUILT: the archive of the launch's head empty, the head read whole.
 		{"an empty archive", map[string][]byte{"events.jsonl": first(compacted, 88)},
-			map[string][]byte{"events.1.jsonl": nil, "events.jsonl": compactedHead}, 6, 6111, 3000, 42, 171},
+			map[string][]byte{"events.1.jsonl": nil, "events.jsonl": compactedHead}, 6, 7126, 3500, 49, 196},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			copilotCharged(t, copilotScriptUsageOver(t, tc.launch, tc.after),
@@ -1662,5 +1666,81 @@ func TestACopilotCompactionIsARequestOfTheRuns(t *testing.T) {
 	_ = eachLine(strings.NewReader(stream), dec, maxLineBytes)
 	if dec.Requests() != 3 || dec.Result().Turns != 3 {
 		t.Fatalf("requests %d, turns %d; want the 2 recorded and the compaction's", dec.Requests(), dec.Result().Turns)
+	}
+}
+
+// Every request a Copilot run makes is charged once, a compaction's summary
+// too: it writes no usage record, only its `session.compaction_complete`,
+// whose usage the script appends after its mark under every awk a box may
+// carry; the stream prints the same events, which are never charged again.
+// The fixture is a 1.0.114 run against a stand-in that answered each of its 9
+// requests (5 of the conversation, 4 summaries) with a usage of its own.
+//
+// Mutation: drop the compaction lines from the script, charge the stream's
+// own `session.compaction_complete`, or count a compaction twice — the case
+// fails.
+func TestEveryCopilotCompactionIsChargedAndCountedOnce(t *testing.T) {
+	events := copilotFixture(t, "compacted-each-request.events.jsonl")
+	file := filepath.Join(t.TempDir(), "events.jsonl")
+	if err := os.WriteFile(file, events, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+		out, err := exec.Command(sh, "-c", awk.with("ev="+shellword.Quote(file)+" el=0 en=0\n"+copilotUsage())).Output()
+		if err != nil {
+			t.Fatalf("the usage part of the script failed: %v", err)
+		}
+		dec := &copilotEvents{}
+		stream := append(copilotFixture(t, "compacted-each-request.stream.jsonl"), recordsAdded(t, out)...)
+		if err := eachLine(bytes.NewReader(stream), dec, maxLineBytes); err != nil {
+			t.Fatal(err)
+		}
+		spent, stated := dec.runSpend()
+		if !stated {
+			t.Fatal("the run's spend was not stated, and the script marked its usage")
+		}
+		// The stand-in's prompts: 1000, 1001, 1002, then 120003 to 120008;
+		// its replies 7 to 15 tokens; none cached.
+		charged := spent.on(sandbox.Result{})
+		if charged.InputTokens != 723036 || charged.OutputTokens != 99 || charged.CacheReadTokens != 0 {
+			t.Errorf("charged %+v, want input 723036 and output 99: the 9 requests, each once", charged)
+		}
+		if got := dec.Requests(); got != 9 {
+			t.Errorf("requests = %d, want the 5 records and the 4 compactions' summaries", got)
+		}
+	})
+}
+
+// A compaction the stream started whose usage no line states, as a run killed
+// mid-compaction leaves, still counts one request; one whose usage is stated
+// counts the requests it states, never one more, and marks the run's spend cut.
+//
+// Mutation: count compactions by their starts alone, or by their stated
+// requests alone, or leave the unstated one unmarked — the case fails.
+func TestACopilotCompactionWithNoStatedUsageStillCountsOneRequest(t *testing.T) {
+	lines := strings.Join([]string{
+		`{"type":"session.compaction_start","data":{}}`,
+		`{"type":"session.compaction_start","data":{}}`,
+		`{"type":"` + copilotUsageMark + `"}`,
+		`{"type":"` + copilotCompactionMark + `","data":{"compactionTokensUsed":{"requestCount":2,"inputTokens":10,"outputTokens":1}}}`,
+	}, "\n") + "\n"
+	dec := &copilotEvents{}
+	if err := eachLine(strings.NewReader(lines), dec, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	if got := dec.Requests(); got != 3 {
+		t.Errorf("requests = %d, want the stated compaction's 2 and 1 for the one no line states", got)
+	}
+	// ITS TOKENS ARE UNREAD, so the run's figure is a lower bound; with every
+	// compaction stated, it is whole.
+	if gap, why := dec.spendGap(); gap != types.SpendCut || why != types.SpendWhyCompactionUnread {
+		t.Errorf("a compaction no line states marks (%q, %q), want cut (%q)", gap, why,
+			types.SpendWhyCompactionUnread)
+	}
+	stated := &copilotEvents{}
+	_ = eachLine(strings.NewReader(lines[strings.Index(lines, "\n")+1:]), stated, maxLineBytes)
+	if gap, why := stated.spendGap(); gap != "" {
+		t.Errorf("every compaction stated marks (%q, %q), want unmarked", gap, why)
 	}
 }

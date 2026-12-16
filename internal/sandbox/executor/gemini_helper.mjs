@@ -112,7 +112,8 @@ if (mode === "pin") {
   }
 } else if (mode === "ids") {
   const [chats, session] = args
-  const file = sessionFile(chats, session)
+  const { file, unread } = sessionFile(chats, session)
+  if (unread) process.exit(1) // no list, never an empty one
   if (file !== "") process.stdout.write([...responses(file).keys()].map((id) => id + "\n").join(""))
 } else if (mode === "unshadowed") {
   const why = shadows(args[0])
@@ -120,7 +121,11 @@ if (mode === "pin") {
   process.exit(why.length === 0 ? 0 : 1)
 } else if (mode === "usage") {
   const [chats, session, before] = args
-  process.stdout.write(JSON.stringify(usage(chats, session, before)) + "\n")
+  const { unread, ...line } = usage(chats, session, before)
+  process.stdout.write(JSON.stringify(line) + "\n")
+  // A record that is there and cannot be read is said by the line every
+  // runner's script says it by (recordunread.go).
+  if (unread) process.stdout.write(JSON.stringify({ type: "crewlet.record_unread" }) + "\n")
 } else if (mode === "settings") {
   const [own, live, held] = args
   try {
@@ -172,21 +177,37 @@ if (mode === "pin") {
   process.exit(2)
 }
 
+// recordText is the text of the record at file, judged before it is opened,
+// since an open of a pipe waits for a writer: an error where it is no plain
+// file or cannot be read.
+function recordText(file) {
+  if (!fs.lstatSync(file).isFile()) throw new Error(`${file} is not a regular file`)
+  // Judged again on what was opened, which waits for no writer.
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW)
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error(`${file} is not a regular file`)
+    return fs.readFileSync(fd, "utf8")
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
 // usage is the usage line for session: the summed tokens of its requests the
 // file listed in before does not name (the responses a continued session held
 // as the run started, one id a line, which an earlier job's run made), or why
 // there are none to read.
 function usage(chats, session, before) {
   const line = { type: "crewlet_gemini_usage", session_id: session }
-  const file = sessionFile(chats, session)
+  const { file, unread } = sessionFile(chats, session)
+  if (unread) return { ...line, unread, missing: "a chat file in " + chats + " could not be read" }
   if (file === "") return { ...line, missing: "no chat file in " + chats + " names the session" }
   const requests = responses(file)
   if (before) {
     let earlier
     try {
-      earlier = fs.readFileSync(before, "utf8")
+      earlier = recordText(before)
     } catch {
-      return { ...line, missing: "the responses the session held as the run started were not listed, " +
+      return { ...line, unread: true, missing: "the responses the session held as the run started were not listed, " +
         "so the run's own are not told from the earlier jobs'" }
     }
     for (const id of earlier.split("\n")) requests.delete(id)
@@ -204,7 +225,7 @@ function usage(chats, session, before) {
 // entry of each id's tokens.
 function responses(file) {
   const requests = new Map()
-  for (const text of fs.readFileSync(file, "utf8").split("\n")) {
+  for (const text of recordText(file).split("\n")) {
     let entry
     try {
       entry = JSON.parse(text)
@@ -216,27 +237,36 @@ function responses(file) {
   return requests
 }
 
-// sessionFile is the chat file naming session on its first line, "" for none.
+// sessionFile is the chat file naming session on its first line, "" for none,
+// and whether one that may be it is there and cannot be read.
 // Gemini CLI names the file after the session's first eight characters, which
 // two sessions may share, so the first line decides.
 function sessionFile(chats, session) {
   let names = []
   try {
+    if (!fs.lstatSync(chats).isDirectory()) return { file: "", unread: true } // a link to one is followed by no record's read
     names = fs.readdirSync(chats)
-  } catch {
-    return ""
+  } catch (err) {
+    return { file: "", unread: err.code !== "ENOENT" }
   }
+  let unread = false
   const tail = "-" + session.slice(0, 8) + ".jsonl"
   for (const name of names.filter((n) => n.startsWith("session-") && n.endsWith(tail)).sort()) {
     const file = path.join(chats, name)
+    let text
     try {
-      const first = fs.readFileSync(file, "utf8").split("\n", 1)[0]
-      if (JSON.parse(first).sessionId === session) return file
+      text = recordText(file)
+    } catch {
+      unread = true
+      continue
+    }
+    try {
+      if (JSON.parse(text.split("\n", 1)[0]).sessionId === session) return { file, unread: false }
     } catch {
       // Not this session's.
     }
   }
-  return ""
+  return { file: "", unread }
 }
 
 // install is the settings mode: own, the run's settings, merged over the

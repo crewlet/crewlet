@@ -1,6 +1,7 @@
 package executordomain_test
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -433,8 +434,10 @@ func TestAChangeNoCaptureMakesIsRefused(t *testing.T) {
 	lying.Digest = executorkeep.FileDigest("B")
 	twice := memory("memory/a.md", some("A"), some("B"))
 	twice.Base.Entries = append(twice.Base.Entries, twice.Base.Entries[0])
+	gone := memory("memory/a.md", some("A"), nil)
+	gone.Executable = true
 	for name, f := range map[string]executorkeep.FileChange{"inline and sealed": both, "a lying digest": lying,
-		"a base keyed twice": twice} {
+		"a base keyed twice": twice, "an executable removal": gone} {
 		if _, err := w.ApplyHarnessTurn(t.Context(), engineCall(), turnOf(newTurnID(), f)); !errors.Is(err,
 			executordomain.ErrInvalid) {
 			t.Errorf("%s: the apply answered %v; want ErrInvalid", name, err)
@@ -546,5 +549,149 @@ func TestTheDeleteRecordNamesThePerson(t *testing.T) {
 	}
 	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.WrittenBy != "jane" {
 		t.Errorf("the index the delete rewrote names %q its writer, want the person, jane", f.WrittenBy)
+	}
+}
+
+// skill is a skill file's change, kept whole.
+func skill(path, content string) executorkeep.FileChange {
+	c := change(path, executorkeep.WholeFile, nil, some(content))
+	c.Kind = executorkeep.FileSkill
+	return c
+}
+
+// A FILE'S EXECUTABLE BIT IS KEPT WITH IT AND READ ON EVERY NODE, merged as its
+// content is: a script's bit is what another node reads; a run's new content
+// keeps it; a run that changed only the bit is a change; a run whose box was
+// given the bit as it left it does not undo another's; and an executable index
+// keeps it through a rewrite the index rule makes.
+//
+// Mutations, each red: leave the bit off the record, the row's write or its
+// read; write nothing where the content is unchanged; take every capture's bit
+// over what is stored; drop the bit in the index rule's rewrite.
+func TestAFilesExecutableBitIsKeptOnEveryNode(t *testing.T) {
+	t.Parallel()
+	log := openExecutorLog(t)
+	a, b := newWriteNode(t, log, "node-a"), newWriteNode(t, log, "node-b")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, a, objects)
+	const path = "skills/deploy/run.sh"
+	script := func(base, captured *string, was, is bool) executorkeep.FileChange {
+		c := change(path, executorkeep.WholeFile, base, captured)
+		c.Kind, c.Executable = executorkeep.FileSkill, is
+		if c.Base != nil {
+			c.Base.Executable = was
+		}
+		return c
+	}
+	holds := func(when, at, content string, executable bool) {
+		t.Helper()
+		b.drain()
+		f, ok := fileIn(harnessSet(t, b), at)
+		if !ok || f.Content != content || f.Executable != executable {
+			t.Errorf("%s, another node reads %s as (%q, executable %v, held %v); want (%q, %v)", when, at,
+				f.Content, f.Executable, ok, content, executable)
+		}
+	}
+	applyTurn(t, w, turnOf(newTurnID(), script(nil, some("one"), false, true)))
+	holds("a run wrote a script", path, "one", true)
+	applyTurn(t, w, turnOf(newTurnID(), script(some("one"), some("two"), true, true)))
+	holds("a run edited it", path, "two", true)
+	applyTurn(t, w, turnOf(newTurnID(), script(some("two"), some("two"), true, false)))
+	holds("a run cleared its bit alone", path, "two", false)
+	// A RUN GIVEN THE SCRIPT BEFORE THAT and leaving its bit as given changes
+	// the content alone.
+	applyTurn(t, w, turnOf(newTurnID(), script(some("two"), some("three"), true, true)))
+	holds("a concurrent run edited it", path, "three", false)
+	applyTurn(t, w, turnOf(newTurnID(), script(some("three"), some("three"), false, true)))
+	holds("a run set its bit alone", path, "three", true)
+
+	both := "- memory/a.md about a\n- memory/b.md about b\n"
+	list := index(nil, some(both))
+	list.Executable = true
+	applyTurn(t, w, turnOf(newTurnID(), list, memory("memory/a.md", nil, some("A")), memory("memory/b.md", nil, some("B"))))
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", some("A"), nil)))
+	holds("the index rule rewrote it", "MEMORY.md", "- memory/b.md about b\n", true)
+}
+
+// lastHarnessRecord is the newest record on n's log, decoded.
+func lastHarnessRecord(t *testing.T, n *writeNode) (executordomain.RecordEnvelope, executordomain.HarnessFiles) {
+	t.Helper()
+	last, err := n.log.End(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, payload, _, _, err := n.log.At(t.Context(), last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := n.verifier.Open(payload)
+	rec, err := executordomain.Decode(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files executordomain.HarnessFiles
+	if err := json.Unmarshal(rec.Mutation, &files); err != nil {
+		t.Fatal(err)
+	}
+	return rec.RecordEnvelope, files
+}
+
+// A SKILL IS DELETED WHOLE, IN ONE RECORD: deleting a skill's directory
+// removes every file under it as one remove, a sibling skill and a file of no
+// skill staying; a file of the skill, its SKILL.md included, is refused alone
+// ([executordomain.PartOfSkillError]) as a delete and as an entry's delete, and
+// the set is unchanged.
+//
+// Mutations, each red: remove the directory's SKILL.md alone; let a file of
+// the skill through; publish a record a file.
+func TestASkillIsDeletedWholeInOneRecord(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), skill("skills/deploy/SKILL.md", "deploy"),
+		skill("skills/deploy/scripts/go.sh", "go"), skill("skills/deploy/ref/notes.md", "notes"),
+		skill("skills/review/SKILL.md", "review"), memory("memory/a.md", nil, some("A"))))
+	before := harnessSet(t, n)
+
+	for _, part := range []string{"skills/deploy/scripts/go.sh", "skills/deploy/SKILL.md"} {
+		_, err := w.RemoveHarnessFile(t.Context(), personDelete(part, ""), "ana", "claude-code", part)
+		var refused *executordomain.PartOfSkillError
+		if !errors.As(err, &refused) || refused.Skill != "skills/deploy" || refused.Path != part ||
+			!errors.Is(err, executordomain.ErrInvalid) {
+			t.Errorf("deleting %s alone answered %v; want PartOfSkillError naming skills/deploy", part, err)
+		}
+		_, err = w.RemoveHarnessEntry(t.Context(), personDelete(part, "x"), "ana", "claude-code", part, "x")
+		if !errors.As(err, &refused) {
+			t.Errorf("deleting an entry of %s answered %v; want PartOfSkillError", part, err)
+		}
+	}
+	if after := harnessSet(t, n); len(after.Files) != len(before.Files) {
+		t.Fatalf("a refused delete changed the set: %d files, want %d", len(after.Files), len(before.Files))
+	}
+
+	res, err := w.RemoveHarnessFile(t.Context(), personDelete("skills/deploy", ""), "ana", "claude-code",
+		"skills/deploy")
+	if err != nil || res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("the skill's delete answered (%+v, %v)", res, err)
+	}
+	env, files := lastHarnessRecord(t, n)
+	slices.Sort(files.Remove)
+	if env.Op != executordomain.OpHarnessRemove || !slices.Equal(files.Remove, []string{
+		"skills/deploy/SKILL.md", "skills/deploy/ref/notes.md", "skills/deploy/scripts/go.sh"}) {
+		t.Errorf("the skill's delete recorded %s removing %q; want one remove of its three files", env.Op,
+			files.Remove)
+	}
+	var kept []string
+	for _, f := range harnessSet(t, n).Files {
+		kept = append(kept, f.Path)
+	}
+	slices.Sort(kept)
+	if !slices.Equal(kept, []string{"memory/a.md", "skills/review/SKILL.md"}) {
+		t.Errorf("after the skill's delete the set holds %q; want the other skill and the memory", kept)
+	}
+	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("skills/review/x", ""), "ana", "claude-code",
+		"skills/review/x"); !errors.Is(err, executordomain.ErrNotFound) {
+		t.Errorf("deleting a path that is neither a file nor a skill answered %v; want ErrNotFound", err)
 	}
 }

@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"path"
 	"slices"
@@ -27,8 +29,8 @@ import (
 // delivered into them, then writes the stored set around those files and
 // records both, with each restored file's base, in the box's record of its
 // launch. A take at the job's end lists the scopes again and hands back each
-// file whose content is not its base, each base file gone (where the listing
-// is whole), and names what it cannot take.
+// file whose content or executable bit is not its base's, each base file gone
+// (where the listing is whole), and names what it cannot take.
 //
 // THE RECORD IS THE MODEL'S TO REWRITE, as everything in the box is, so the
 // launch hands its digest to the run's record ([sandbox.RunHandle.MemoryLaunch])
@@ -43,6 +45,18 @@ func (p Paths) memoryLaunchRecord() string { return p.WorkDir() + "/harness-memo
 // read ([memoryListCommand]).
 func (p Paths) memoryListing() string { return p.WorkDir() + "/harness-memory-listing" }
 
+// memoryOwnerRead is where a file a memory row's owners name is staged for its
+// read ([readIfAny]).
+func (p Paths) memoryOwnerRead() string { return p.WorkDir() + "/harness-memory-read" }
+
+// memorySetupCopy is where a box keeps its setup's copy of each file its setup
+// listing names, by its path under the home ([memorySetup]): in the executor's
+// own directory, never memory ([memoryStore.neverCarried]), kept with the box.
+func (p Paths) memorySetupCopy() string { return p.WorkDir() + "/harness-memory-setup" }
+
+// memorySetupRead is where a clear stages its read of a box's setup files.
+func (p Paths) memorySetupRead() string { return p.WorkDir() + "/harness-memory-setup-read" }
+
 // memoryLaunch is a box's record of its launch's restore.
 type memoryLaunch struct {
 	Harness string `json:"harness"`
@@ -55,20 +69,187 @@ type memoryLaunch struct {
 	// Base is each restored file's base, what a take's change is merged
 	// against.
 	Base map[string]executorkeep.FileBase `json:"base,omitempty"`
+
+	// Installed is each file the run's script installs after the restore
+	// ([memoryStore.Installs]), by its digest: the launch's, as is all of
+	// its directory.
+	Installed map[string]string `json:"installed,omitempty"`
+
+	// Keys is each keyed scope's directory in the box, by its Dir, as the
+	// launch resolved it ([memoryScope.Key]); a keyed scope it does not name
+	// was neither restored nor is taken.
+	Keys map[string]string `json:"keys,omitempty"`
+
+	// Setup is each file the box's setup left in a shared scope, by its path
+	// under the box's home, as the setup left it ([memorySetup]): the setup's,
+	// never the seat's. Nil is a setup no listing was read for, whose shared
+	// scopes are neither emptied, restored nor taken
+	// ([executorkeep.LeftSetupUnknown]); empty is one that left nothing, so
+	// it is never omitted.
+	Setup map[string]setupFile `json:"setup"`
+
+	// SetupLost is each shared scope, stored, a file of whose setup the clear
+	// found changed and could not put back from the setup's copy: removed, and
+	// the scope neither restored nor taken ([executorkeep.LeftSetupUnknown]).
+	SetupLost []string `json:"setup_lost,omitempty"`
+
+	// Unlisted is each scope, stored, the launch's listing did not reach the
+	// end of: what the launch delivered into it is not known, so it was
+	// neither restored nor is taken ([executorkeep.LeftUnlisted]).
+	Unlisted []string `json:"unlisted,omitempty"`
+
+	// Unread is a launch, of a row with a shared scope, whose read of the
+	// seat's memory failed: nothing of the seat's was emptied or restored, and
+	// nothing is taken; it records the setup listing for the jobs after it.
+	Unread bool `json:"unread,omitempty"`
 }
 
-// memoryListingMaxBytes bounds what a take reads of a listing: the set's
-// bound, one file past it so a file the set has no room for is seen as such,
-// and 64 KiB of names and sizes for its records. A longer listing is cut, and
-// a cut listing infers no removal.
-const memoryListingMaxBytes = executorkeep.HarnessSetMaxBytes + executorkeep.HarnessFileMaxBytes + 64<<10
+// setupFile is a file as the box's setup left it: its content's digest and
+// its owner's executable bit.
+type setupFile struct {
+	Digest     string `json:"digest"`
+	Executable bool   `json:"executable,omitempty"`
+}
 
-// memoryRead is a box's memory scopes as a listing read them.
+// setupState is what a launch knows of its box's setup in the shared scopes:
+// its listing (Files, nil unknown) and the scopes it lost (Lost, by stored
+// path), as a launch's record keeps them.
+type setupState struct {
+	Files map[string]setupFile
+	Lost  map[string]bool
+}
+
+// passedOver is each shared scope of row, stored, whose setup is unknown or
+// lost: neither emptied, restored, listed nor taken.
+func (s setupState) passedOver(row memoryStore) map[string]bool {
+	out := map[string]bool{}
+	for _, sc := range row.Scopes {
+		if sc.Shared && (s.Files == nil || s.Lost[sc.stored()]) {
+			out[sc.stored()] = true
+		}
+	}
+	return out
+}
+
+// memorySetup is what box's setup left in row's shared scopes, by path under
+// the box's home, as src says to read it: listed in a box made for
+// this job, before anything of the seat's runs in it; else carried from the
+// record of the job the box was made for, read before the clear removes it
+// and only where its digest is the one the engine holds. Nil, the listing
+// unknown, where row shares no scope, src is the zero value, that record is
+// not the engine's, or the listing is past what a clear lists or holds a file
+// it reads no digest of.
+func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	src sandbox.MemorySetup) (map[string]setupFile, error) {
+	scopes := sharedListScopes(paths, row)
+	switch {
+	case !slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared }):
+		return nil, nil
+	case src.Made:
+		read, err := listScopes(ctx, box, paths, row, nil, scopes, memoryListEach())
+		if err != nil || len(read.unlisted) > 0 {
+			return nil, err
+		}
+		if len(read.tooLarge)+len(read.unread) > 0 {
+			return nil, nil // A FILE NO DIGEST HOLDS cannot be put back as the setup's
+		}
+		out := make(map[string]setupFile, len(read.files))
+		for p := range read.files {
+			out[row.homeRel(paths, p)] = read.asLeft(p)
+		}
+		return out, copySetup(ctx, box, paths, slices.Sorted(maps.Keys(out)))
+	case src.From == "":
+		return nil, nil
+	}
+	// A RECORD NOT THE ONE THE ENGINE HOLDS carries nothing: what the box's
+	// code may have written is never the setup's, nor one it made unreadable
+	// (a pipe or an oversize file in its place, its mode taken away). A box
+	// that did not answer is no such record: its error is the launch's.
+	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
+	if err != nil && !setupRecordRefused(err) {
+		return nil, fmt.Errorf("reading the box's memory record for its setup listing: %w", err)
+	}
+	var rec memoryLaunch
+	if err != nil || memoryLaunchDigest(raw) != src.From || json.Unmarshal(raw, &rec) != nil {
+		rec = memoryLaunch{}
+	}
+	return rec.Setup, nil
+}
+
+// setupRecordRefused is a read of a launch's memory record the box refused
+// for what stands at its path, not for being unreachable: no regular file, one
+// past what a read takes whole, or a path its links or modes close
+// ([sandbox.PathRefusedError], a kubernetes box's denial among them).
+func setupRecordRefused(err error) bool {
+	_, refused := errors.AsType[*sandbox.PathRefusedError](err)
+	return refused || errors.Is(err, sandbox.ErrNotRegularFile) || errors.Is(err, sandbox.ErrFileTooLarge) ||
+		errors.Is(err, fs.ErrPermission)
+}
+
+// copySetup copies each of files, paths under the box's home, into the
+// setup's copy, keeping its mode (`cp -p`): what a clear puts back
+// ([putBackSetup]). The listing bounds it: at most its bytes.
+func copySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) error {
+	q, to := shellword.Quote, paths.memorySetupCopy()
+	cmds := []string{"rm -rf -- " + q(to) + " && mkdir -p -- " + q(to)}
+	for _, f := range files {
+		cmds = append(cmds, "mkdir -p -- "+q(path.Dir(path.Join(to, f)))+" && cp -p -- "+
+			q(path.Join(paths.Home, f))+" "+q(path.Join(to, f)))
+	}
+	return execEach(ctx, box, cmds, "copying what the box's setup left in the seat's shared memory")
+}
+
+// sharedListScopes is how a listing finds row's shared scopes: never keyed,
+// and never one in a checkout, which is the repository's.
+func sharedListScopes(paths Paths, row memoryStore) []memoryListScope {
+	var out []memoryListScope
+	for _, ls := range memoryListScopes(paths, row, nil) {
+		if sc, _ := row.scopeOf(paths, ls.stored); sc.Shared && ls.checkout == "" {
+			out = append(out, ls)
+		}
+	}
+	return out
+}
+
+// homeRel is rel, a path under row's root, as a path under the box's home.
+func (row memoryStore) homeRel(paths Paths, rel string) string {
+	return strings.TrimPrefix(path.Join(row.Root(paths), rel), paths.Home+"/")
+}
+
+// memoryListingMaxBytes bounds what is read of every listing, so a setup
+// listed whole is listed whole again by the clears and takes after it. It
+// holds the most a seat may keep (2 MiB), a file past that so its overflow is
+// seen, and the largest set a harness syncs in beside it (Hermes 0.23.3's own
+// skills, 2,941,156 bytes), and leaves 2 MiB for a box's setup; a clear's
+// names alone fill it at 100,000 paths of 80 bytes. Past it, a clear fails
+// the launch, since what it did not list it cannot show to be owned, and a
+// restore and a take name each scope they did not reach the end of
+// ([executorkeep.LeftUnlisted]).
+const memoryListingMaxBytes = 8 << 20
+
+// memoryRead is a box's memory scopes as a listing read them, by stored
+// path ([memoryStore.toStored]).
 type memoryRead struct {
 	files    map[string]string
 	tooLarge []string
 	unread   []string
-	complete bool
+
+	// unlisted is each scope, stored, the listing did not reach the end of
+	// ([memoryListingMaxBytes]): what it holds past the cut is not known.
+	unlisted []string
+
+	// executable is each of files with its owner's executable bit.
+	executable map[string]bool
+
+	// inCheckout is each scope, stored, that lies in a repository's checkout
+	// ([executorkeep.LeftInCheckout]), and otherKeys each directory, in the
+	// box, beside a keyed scope's own ([executorkeep.LeftOtherKey]).
+	inCheckout []string
+	otherKeys  []string
+
+	// never is each path a scope holds that its row never carries
+	// ([executorkeep.LeftNeverCarried] where it lies in a carried entry).
+	never []string
 }
 
 // listed is every path the listing named.
@@ -83,34 +264,136 @@ func (m memoryRead) listed() map[string]bool {
 	return out
 }
 
-// memoryListCommand writes into out a record of every file under root, each
-// as [memoryListEach] names it. Paths are NUL-ended; a missing root lists
-// nothing.
-func memoryListCommand(root, out string) string {
-	return `LC_ALL=C; export LC_ALL; mkdir -p -- ` + shellword.Quote(path.Dir(out)) + ` && : > ` +
-		shellword.Quote(out) + ` || exit 1; cd -- ` + shellword.Quote(root) +
-		` 2>/dev/null || exit 0; find . ! -type d -exec sh -c ` + shellword.Quote(memoryListEach()) +
-		` _ {} + >> ` + shellword.Quote(out)
+// asLeft is the file at p as a setup's listing keeps it.
+func (m memoryRead) asLeft(p string) setupFile {
+	return setupFile{Digest: executorkeep.FileDigest(m.files[p]), Executable: m.executable[p]}
+}
+
+// memoryListScope is one scope as a listing finds it: its directory in the
+// box under the root, its stored one, what puts it in a checkout
+// ([memoryInCheckout]), and a keyed scope's key directory.
+type memoryListScope struct {
+	dir, stored, checkout, key string
+}
+
+// memoryListCommand writes into out a record of every file in scopes under
+// root, each as [memoryListEach] names it: only the scopes, since a root may
+// be the whole home. A scope in a checkout is `C` and its stored path alone;
+// each entry beside a keyed scope's key directory is `S` and its path. `E` and
+// its stored path end a scope's records, so a reader of a cut listing knows
+// which scopes it has whole. Paths are NUL-ended; a missing scope is an empty
+// one, and so is every scope of a missing root.
+func memoryListCommand(root, out string, scopes []memoryListScope, each string) string {
+	q := shellword.Quote
+	ends := ""
+	for _, s := range scopes {
+		ends += ` ` + q(s.stored)
+	}
+	cmd := `LC_ALL=C; export LC_ALL; mkdir -p -- ` + q(path.Dir(out)) + ` && : > ` + q(out) + ` || exit 1; cd -- ` +
+		q(root) + ` 2>/dev/null || { printf 'E%s\0'` + ends + ` >> ` + q(out) + `; exit; }`
+	for _, s := range scopes {
+		list := `if [ -d ` + q(s.dir) + ` ]; then find ` + q(s.dir) + ` ! -type d -exec sh -c ` +
+			q(each) + ` _ {} + >> ` + q(out) + ` || exit 1; fi`
+		if s.key != "" {
+			parent := path.Dir(s.dir)
+			list += `; if [ -d ` + q(parent) + ` ]; then find ` + q(parent) + ` -mindepth 1 -maxdepth 1 ! -name ` +
+				q(s.key) + ` -exec printf 'S%s\0' {} + >> ` + q(out) + ` || exit 1; fi`
+		}
+		list += `; printf 'E%s\0' ` + q(s.stored) + ` >> ` + q(out) + ` || exit 1`
+		if s.checkout != "" {
+			list = `if ` + s.checkout + `; then printf 'C%s\0' ` + q(s.stored) + ` >> ` + q(out) + `; else ` + list + `; fi`
+		}
+		cmd += "; " + list
+	}
+	return cmd
+}
+
+// memoryInCheckout is a test that the scope at abs lies in a checkout under
+// the box's workspace, a directory between the two holding a `.git`, and ""
+// for a scope outside the workspace. Repositories clone to
+// `workspace/<repository>`, whose names no memory scope's directory may take
+// (TestNoMemoryScopeLiesInACheckout); one cloned there by hand is the
+// repository's all the same.
+func memoryInCheckout(paths Paths, abs string) string {
+	ws := path.Join(paths.Home, sandbox.WorkspaceSubdir)
+	if !within(abs, ws) || abs == ws {
+		return ""
+	}
+	var tests []string
+	for at := abs; at != ws; at = path.Dir(at) {
+		tests = append(tests, `[ -e `+shellword.Quote(at+"/.git")+` ]`)
+	}
+	slices.Reverse(tests)
+	return strings.Join(tests, " || ")
+}
+
+// memoryListScopes is how a listing finds row's scopes in a box whose keyed
+// scopes keys names; a keyed scope it names no directory for is not looked in.
+func memoryListScopes(paths Paths, row memoryStore, keys map[string]string) []memoryListScope {
+	var out []memoryListScope
+	for _, sc := range row.Scopes {
+		dir, ok := sc.inBox(keys)
+		if !ok {
+			continue
+		}
+		s := memoryListScope{dir: cmp.Or(dir, "."), stored: sc.stored(),
+			checkout: memoryInCheckout(paths, path.Join(row.Root(paths), sc.Dir))}
+		if sc.Key != nil {
+			s.key = path.Base(dir)
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // memoryListEach is the listing's script over the files it is handed: `F`,
 // its path, its size and its bytes for a regular file within the per-file
-// bound; `B` and its path for one past it; `L` and its path for a link,
-// anything else, never followed, or a file whose size reads as no number.
-// The size is held by its digits ([sizePast]), never by the shell's
-// arithmetic, which a 32-bit shell wraps past 2 GiB.
+// bound, `X` for `F` where its owner's executable bit is set; `B` and its
+// path for one past it; `L` and its path for a link, anything else, never
+// followed, or a file whose size reads as no number. The size is held by its digits ([sizePast]), never by the shell's
+// arithmetic, which wraps past 2 GiB in 32 bits. The bit is the mode's own,
+// never `[ -x ]`, which says no on a noexec mount and so would drop it.
 func memoryListEach() string {
 	limit := int64(executorkeep.HarnessFileMaxBytes)
 	return `for f; do if [ -L "$f" ] || [ ! -f "$f" ]; then printf 'L%s\0' "$f"; continue; fi; ` +
 		`n=$(wc -c < "$f" | tr -d ' ') || continue; if ` + sizePast("n", limit) + `; then printf 'B%s\0' "$f"; ` +
-		`elif ` + sizeWithin("n", limit) + `; then printf 'F%s\0%s\0' "$f" "$n"; head -c "$n" -- "$f"; ` +
+		`elif ` + sizeWithin("n", limit) + `; then k=F; [ -z "$(find "$f" -prune -perm -100)" ] || k=X; ` +
+		`printf "$k"'%s\0%s\0' "$f" "$n"; head -c "$n" -- "$f"; ` +
 		`else printf 'L%s\0' "$f"; fi; done`
 }
 
-// listMemory lists row's scopes in box, keeping what lies in a scope and
-// outside the row's never-carried globs.
-func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (memoryRead, error) {
-	if err := execOK(ctx, box, memoryListCommand(row.Root(paths), paths.memoryListing()),
+// memorySkillHeadBytes is what a clear's listing reads of a skill file: the
+// 4,000 characters Hermes reads its name within ([hermesSkillName]), each
+// at most four bytes in UTF-8.
+const memorySkillHeadBytes = 4000 * 4
+
+// memoryNameEach is a clear's listing script over the files it is handed:
+// `F`, its path, a size and that many bytes of a skill file's head; `B` and
+// its path for every other file, named and never read.
+func memoryNameEach() string {
+	limit := int64(memorySkillHeadBytes)
+	return `for f; do case ${f##*/} in ` + executorkeep.SkillFile + `) ;; *) printf 'B%s\0' "$f"; continue;; esac; ` +
+		`if [ -L "$f" ] || [ ! -f "$f" ]; then printf 'B%s\0' "$f"; continue; fi; ` +
+		`n=$(wc -c < "$f" | tr -d ' ') || continue; if ` + sizePast("n", limit) + `; then n=` +
+		strconv.FormatInt(limit, 10) + `; elif ` + sizeWithin("n", limit) + `; then :; else printf 'B%s\0' "$f"; ` +
+		`continue; fi; printf 'F%s\0%s\0' "$f" "$n"; head -c "$n" -- "$f"; done`
+}
+
+// listMemory lists row's scopes in box, whose keyed scopes keys names,
+// keeping what lies in a scope and outside the row's never-carried globs, and
+// not looking in a scope of passed ([setupState.passedOver]).
+func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	keys map[string]string, passed map[string]bool) (memoryRead, error) {
+	scopes := slices.DeleteFunc(memoryListScopes(paths, row, keys),
+		func(s memoryListScope) bool { return passed[s.stored] })
+	return listScopes(ctx, box, paths, row, keys, scopes, memoryListEach())
+}
+
+// listScopes lists scopes of row in box with each ([memoryListCommand]),
+// reading at most [memoryListingMaxBytes] of the listing.
+func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore, keys map[string]string,
+	scopes []memoryListScope, each string) (memoryRead, error) {
+	if err := execOK(ctx, box, memoryListCommand(row.Root(paths), paths.memoryListing(), scopes, each),
 		"listing the seat's memory"); err != nil {
 		return memoryRead{}, err
 	}
@@ -119,96 +402,463 @@ func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 		return memoryRead{}, fmt.Errorf("executor: reading the listing of the seat's memory: %w", err)
 	}
 	defer func() { _ = body.Close() }()
-	read := memoryRead{files: map[string]string{}, complete: true}
-	limited := &io.LimitedReader{R: body, N: memoryListingMaxBytes}
-	r := bufio.NewReader(limited)
+	read := memoryRead{files: map[string]string{}, executable: map[string]bool{}}
+	for _, s := range scopes {
+		read.unlisted = append(read.unlisted, s.stored)
+	}
+	r := bufio.NewReader(&io.LimitedReader{R: body, N: memoryListingMaxBytes})
 	for {
-		kind, err := r.ReadByte()
-		if errors.Is(err, io.EOF) {
-			read.complete = limited.N > 0
-			return read, nil
-		}
-		name, err := r.ReadString(0)
+		rec, err := nextListingRecord(r)
 		if err != nil {
-			read.complete = false
-			return read, nil
+			return read, nil // its end or a cut: a scope not ended is in unlisted
 		}
-		rel := strings.TrimPrefix(strings.TrimSuffix(name, "\x00"), "./")
-		var content string
-		if kind == 'F' {
-			size, err := r.ReadString(0)
-			n, convErr := strconv.Atoi(strings.TrimSuffix(size, "\x00"))
-			if err != nil || convErr != nil || n < 0 || n > executorkeep.HarnessFileMaxBytes {
-				read.complete = false
-				return read, nil
+		rel := strings.TrimPrefix(rec.name, "./")
+		switch rec.kind {
+		case 'C', 'E':
+			read.unlisted = slices.DeleteFunc(read.unlisted, func(s string) bool { return s == rec.name })
+			if rec.kind == 'C' {
+				read.inCheckout = append(read.inCheckout, rel)
 			}
-			buf := make([]byte, n)
-			if _, err = io.ReadFull(r, buf); err != nil {
-				read.complete = false
-				return read, nil
-			}
-			content = string(buf)
+			continue
+		case 'S':
+			read.otherKeys = append(read.otherKeys, rel)
+			continue
 		}
+		rel = row.toStored(rel, keys)
 		if _, in := row.scopeOf(paths, rel); !in {
+			if row.inScope(rel) {
+				read.never = append(read.never, rel)
+			}
 			continue
 		}
 		switch {
-		case !executorkeep.ValidHarnessPath(rel) || (kind != 'F' && kind != 'B'):
+		case !executorkeep.ValidHarnessPath(rel) || (rec.kind != 'F' && rec.kind != 'B'):
 			read.unread = append(read.unread, rel)
-		case kind == 'B':
+		case rec.kind == 'B':
 			read.tooLarge = append(read.tooLarge, rel)
 		default:
-			read.files[rel] = content
+			read.files[rel] = rec.content
+			if rec.executable {
+				read.executable[rel] = true
+			}
 		}
 	}
+}
+
+// listingRecord is one record of a [memoryListEach] or [memoryNameEach]
+// listing: its kind ('F' for a file read, its bytes in content, an `X`
+// record's executable bit in executable; 'B', 'L', 'C', 'E' or 'S' for a path
+// alone) and its path as the box wrote it.
+type listingRecord struct {
+	kind       byte
+	executable bool
+	name       string
+	content    string
+}
+
+// errListingCut is a listing that ends mid-record or holds a record no
+// reader knows, past which no record can be trusted to start where it seems.
+var errListingCut = errors.New("executor: the listing is cut short or holds a record of no known kind")
+
+// nextListingRecord reads the next record of a listing from r, io.EOF at its
+// end. It is the ONE reader of the listing's kinds: a kind one reader skipped
+// by its name alone would leave its bytes to be parsed as further records.
+func nextListingRecord(r *bufio.Reader) (listingRecord, error) {
+	kind, err := r.ReadByte()
+	if errors.Is(err, io.EOF) {
+		return listingRecord{}, io.EOF
+	}
+	if err != nil {
+		return listingRecord{}, errListingCut
+	}
+	name, err := r.ReadString(0)
+	if err != nil {
+		return listingRecord{}, errListingCut
+	}
+	rec := listingRecord{kind: kind, name: strings.TrimSuffix(name, "\x00")}
+	switch kind {
+	case 'B', 'L', 'C', 'E', 'S':
+		return rec, nil
+	case 'F', 'X':
+		rec.kind, rec.executable = 'F', kind == 'X'
+	default:
+		return listingRecord{}, errListingCut
+	}
+	size, err := r.ReadString(0)
+	n, convErr := strconv.Atoi(strings.TrimSuffix(size, "\x00"))
+	if err != nil || convErr != nil || n < 0 || n > executorkeep.HarnessFileMaxBytes {
+		return listingRecord{}, errListingCut
+	}
+	buf := make([]byte, n)
+	if _, err = io.ReadFull(r, buf); err != nil {
+		return listingRecord{}, errListingCut
+	}
+	rec.content = string(buf)
+	return rec, nil
 }
 
 // clearMemory removes the box's record of an earlier launch's restore and,
 // where this launch carries the seat's memory, empties its scopes: the
 // stored set is the seat's memory, and what an earlier job left in the box
-// was taken at its end or is lost with it.
-func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, mem *sandbox.HarnessMemory) error {
-	cmd := "rm -f -- " + shellword.Quote(paths.memoryLaunchRecord()) + " " + shellword.Quote(paths.memoryListing())
-	if row, on := memoryOf(r.harness.Name()); on && mem != nil {
-		for _, s := range row.Scopes {
-			cmd += " && rm -rf -- " + shellword.Quote(path.Join(row.Root(paths), s.Dir))
+// was taken at its end or is lost with it. A shared scope keeps what its
+// owners are shown to own ([Runner.clearShared]). The setup listing is had
+// whether or not the seat's memory was read, for the jobs after this one.
+func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Paths,
+	req sandbox.RunRequest) (setupState, error) {
+	row, on := memoryOf(r.harness.Name())
+	var setup setupState
+	if on {
+		var err error
+		if setup.Files, err = memorySetup(ctx, box, paths, row, req.MemorySetup); err != nil {
+			return setupState{}, err
+		}
+		setup.Lost = map[string]bool{}
+		for _, s := range req.MemorySetup.Lost {
+			setup.Lost[s] = true
 		}
 	}
-	return execOK(ctx, box, cmd, "emptying the seat's memory")
+	on = on && req.Memory != nil
+	q := shellword.Quote
+	cmd := "rm -f -- " + q(paths.memoryLaunchRecord()) + " " + q(paths.memoryListing()) + " " +
+		q(paths.memoryOwnerRead()) + " " + q(paths.memorySetupRead())
+	if on {
+		for _, s := range row.Scopes {
+			if s.Shared {
+				continue
+			}
+			dir := path.Join(row.Root(paths), s.Dir)
+			rm := "rm -rf -- " + q(dir)
+			if checkout := memoryInCheckout(paths, dir); checkout != "" {
+				rm = "{ " + checkout + " || " + rm + "; }"
+			}
+			cmd += " && " + rm
+		}
+	}
+	if err := execOK(ctx, box, cmd, "emptying the seat's memory"); err != nil || !on || setup.Files == nil {
+		return setup, err
+	}
+	lost, err := r.clearShared(ctx, box, paths, row, &req, setup.Files)
+	maps.Copy(setup.Lost, lost)
+	return setup, err
 }
 
-// restoreMemory writes mem into box after its config, skipping a path the
-// config delivered, and records the restore, answering its record's digest;
-// empty where the launch carries no memory.
-func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths Paths,
-	mem *sandbox.HarnessMemory) (string, error) {
-	row, on := memoryOf(r.harness.Name())
-	if !on || mem == nil {
-		return "", nil
+// RevertSetup brings a box taken for a next turn, kept or sealed, back to its
+// last setup in its shared memory scopes before its take runs the steps again
+// ([sandbox.SetupReverter]): each emptied of everything but what the listing
+// of the launch whose record digest from names holds, judged and put back as
+// a clear does from that launch's copy, the harness's own files kept as a
+// clear keeps them. A record not the engine's or refused, or no listing, is
+// [sandbox.ErrSetupUnknown]; a box that did not answer, the read's error.
+func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from string) ([]string, error) {
+	if !r.RevertsSetup() {
+		return nil, nil
 	}
-	delivered, err := listMemory(ctx, box, paths, row)
+	row, _ := memoryOf(r.harness.Name())
+	paths := PathsFor(box)
+	setup, err := memorySetup(ctx, box, paths, row, sandbox.MemorySetup{From: from})
+	switch {
+	case err != nil:
+		return nil, err
+	case setup == nil:
+		return nil, sandbox.ErrSetupUnknown
+	}
+	lost, err := r.clearShared(ctx, box, paths, row, nil, setup)
+	return slices.Sorted(maps.Keys(lost)), err
+}
+
+// RevertsSetup implements [sandbox.SetupReverter]: a harness whose memory
+// shares a scope with the box's setup.
+func (r *Runner) RevertsSetup() bool {
+	row, on := memoryOf(r.harness.Name())
+	return on && slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared })
+}
+
+var _ sandbox.SetupReverter = (*Runner)(nil)
+
+// clearShared empties row's shared scopes in box of everything no owner is
+// shown to own, ON A FIRST LAUNCH TOO: what another seat or an older build
+// left there would otherwise load into this seat's run, and be taken for its
+// own. Kept are the harness's own files ([memoryStore.Others]) and its state
+// ([memoryStore.Never]), what the run's script installs ([memoryStore.Installs]),
+// and the box's setup (setup, [memorySetup]) as [judgeSetup] finds it; a
+// revert (req nil) keeps no install, which the run's script writes after the
+// restore. A directory emptied is removed; a scope in a checkout is the
+// repository's. It answers the scopes whose setup was lost.
+func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	req *sandbox.RunRequest, setup map[string]setupFile) (map[string]bool, error) {
+	scopes := sharedListScopes(paths, row)
+	if len(scopes) == 0 {
+		return nil, nil
+	}
+	read, err := listScopes(ctx, box, paths, row, nil, scopes, memoryNameEach())
+	if err != nil {
+		return nil, err
+	}
+	if len(read.unlisted) > 0 {
+		return nil, fmt.Errorf("executor: the seat's shared memory scopes under %s hold more than a clear lists "+
+			"(%d bytes of names): nothing in them can be shown to be the harness's, the setup's or the seat's; "+
+			"empty them in the box's setup or image", row.Root(paths), memoryListingMaxBytes)
+	}
+	keepSetup, putBack, lost, err := judgeSetup(ctx, box, paths, row, setup, read)
+	if err != nil {
+		return nil, err
+	}
+	var seeded map[string]bool
+	if row.Others != nil {
+		if seeded, err = row.Others(ctx, box, paths, read); err != nil {
+			return nil, err
+		}
+	}
+	var installs map[string]string
+	if row.Installs != nil && req != nil {
+		if installs, err = row.Installs(*req); err != nil {
+			return nil, err
+		}
+	}
+	root := row.Root(paths)
+	listed := read.listed()
+	// WHAT STANDS WHERE THE SETUP HAD A DIRECTORY, a link to one included, is
+	// no owner's: the setup's files are put back in a directory of their own.
+	setupDirs := map[string]bool{}
+	for f := range setup {
+		for dir := path.Dir(f); dir != "." && !setupDirs[dir]; dir = path.Dir(dir) {
+			setupDirs[dir] = true
+		}
+	}
+	kept := map[string]bool{}
+	for p := range listed {
+		at := row.homeRel(paths, p)
+		kept[p] = keepSetup[at] || (!setupDirs[at] && (seeded[p] || installedIn(installs, p)))
+	}
+	// A SKILL NO OWNER NAMES GOES WHOLE, its never-listed state (.git, its
+	// dependencies) with it, unless something kept lies under it.
+	var keptPaths, whole []string
+	for p, k := range kept {
+		if k {
+			keptPaths = append(keptPaths, p)
+		}
+	}
+	for p := range listed {
+		if dir := path.Dir(p); path.Base(p) == executorkeep.SkillFile && !kept[p] &&
+			!slices.ContainsFunc(keptPaths, func(k string) bool { return within(k, dir) }) {
+			whole = append(whole, dir)
+		}
+	}
+	var gone []string
+	for _, p := range slices.Sorted(maps.Keys(listed)) {
+		if !kept[p] && !slices.ContainsFunc(whole, func(dir string) bool { return within(p, dir) }) {
+			gone = append(gone, "-f -- "+shellword.Quote(path.Join(root, p)))
+		}
+	}
+	for _, dir := range slices.Sorted(slices.Values(whole)) {
+		gone = append(gone, "-rf -- "+shellword.Quote(path.Join(root, dir)))
+	}
+	q := shellword.Quote
+	cmds := make([]string, 0, len(gone)+len(scopes))
+	for _, rm := range gone {
+		cmds = append(cmds, "rm "+rm)
+	}
+	for _, s := range scopes {
+		dir := q(path.Join(root, s.dir))
+		cmds = append(cmds, `if [ -d `+dir+` ]; then find `+dir+` -depth -mindepth 1 -type d -exec rmdir -- {} + `+
+			`2>/dev/null; fi; :`)
+	}
+	if err := execEach(ctx, box, cmds, "emptying the seat's shared memory of what no owner names"); err != nil {
+		return nil, err
+	}
+	// THE SETUP'S PUT BACK LAST, over whatever the clear left at its paths.
+	return lost, putBackSetup(ctx, box, paths, putBack)
+}
+
+// putBackSetup puts each of files, paths under the box's home
+// [judgeSetup] answered, back from the setup's copy, its mode kept.
+func putBackSetup(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) error {
+	q := shellword.Quote
+	cmds := make([]string, 0, len(files))
+	for _, f := range files {
+		at, from := path.Join(paths.Home, f), path.Join(paths.memorySetupCopy(), f)
+		cmds = append(cmds, "rm -rf -- "+q(at)+" && mkdir -p -- "+q(path.Dir(at))+" && cp -p -- "+q(from)+" "+q(at))
+	}
+	return execEach(ctx, box, cmds, "putting back what the box's setup left in the seat's shared memory")
+}
+
+// memoryCommandBytes bounds one command over many files, well under the 128
+// KiB a single argument may take on Linux (MAX_ARG_STRLEN), which the box's
+// shell is handed its command as.
+const memoryCommandBytes = 64 << 10
+
+// execEach runs cmds in box in order, as many to one command as
+// [memoryCommandBytes] holds, stopping at the first that fails.
+func execEach(ctx context.Context, box sandbox.Sandbox, cmds []string, what string) error {
+	for len(cmds) > 0 {
+		n, size := 1, len(cmds[0])
+		for ; n < len(cmds) && size+len(cmds[n]) < memoryCommandBytes; n++ {
+			size += len(cmds[n]) + 4
+		}
+		if err := execOK(ctx, box, strings.Join(cmds[:n], " && "), what); err != nil {
+			return err
+		}
+		cmds = cmds[n:]
+	}
+	return nil
+}
+
+// judgeSetup judges each file setup lists against the box, never by its path
+// alone, since a job continuing in the box may have changed it. One is kept
+// where found, the clear's listing of the shared scopes, names it at its own
+// path (find follows no link, so one reached through a linked directory is
+// not) and its content and executable bit are the setup's. Else one whose
+// copy has both, the listing alone vouching for a copy the box could write
+// too, is put back. Else its scope is lost, neither restored nor taken.
+func judgeSetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	setup map[string]setupFile, found memoryRead) (keep map[string]bool, putBack []string, lost map[string]bool,
+	err error) {
+	files := slices.Sorted(maps.Keys(setup))
+	if len(files) == 0 {
+		return nil, nil, nil, nil
+	}
+	inBox, err := readSetupFiles(ctx, box, paths, paths.Home, files)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	copies, err := readSetupFiles(ctx, box, paths, paths.memorySetupCopy(), files)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	inPlace := map[string]bool{}
+	for p := range found.listed() {
+		inPlace[row.homeRel(paths, p)] = true
+	}
+	keep, lost = map[string]bool{}, map[string]bool{}
+	for _, f := range files {
+		switch want := setup[f]; {
+		case inPlace[f] && inBox[f] == want:
+			keep[f] = true
+		case copies[f] == want:
+			keep[f] = true
+			putBack = append(putBack, f)
+		default:
+			scope, _ := row.scopeOf(paths, strings.TrimPrefix(path.Join(paths.Home, f), row.Root(paths)+"/"))
+			lost[scope.stored()] = true
+		}
+	}
+	return keep, putBack, lost, nil
+}
+
+// memorySetupReadMaxBytes bounds a clear's read of the setup's files, in the
+// box or its copy: the listing's own bound, its content under names as long
+// again. A read cut short vouches for no file it did not reach.
+const memorySetupReadMaxBytes = 2 * memoryListingMaxBytes
+
+// readSetupFiles is each of files, paths under dir, that is a regular file
+// within the per-file bound ([memoryListEach]), as a setup's listing keeps
+// one, read in one listing; a file it is not, or missing, is not in it.
+func readSetupFiles(ctx context.Context, box sandbox.Sandbox, paths Paths, dir string,
+	files []string) (map[string]setupFile, error) {
+	q, out, each := shellword.Quote, paths.memorySetupRead(), memoryListEach()
+	cmds := []string{"mkdir -p -- " + q(path.Dir(out)) + " && : > " + q(out)}
+	for len(files) > 0 {
+		n, size := 0, 0
+		for ; n < len(files) && (n == 0 || size+len(files[n]) < memoryCommandBytes); n++ {
+			size += len(q(files[n])) + 1
+		}
+		args := make([]string, n)
+		for i, f := range files[:n] {
+			args[i] = q(f)
+		}
+		cmds = append(cmds, `{ cd -- `+q(dir)+` 2>/dev/null || exit 0; LC_ALL=C sh -c `+q(each)+` _ `+
+			strings.Join(args, " ")+` >> `+q(out)+`; }`)
+		files = files[n:]
+	}
+	for _, cmd := range cmds {
+		if err := execOK(ctx, box, cmd, "reading the box's setup files"); err != nil {
+			return nil, err
+		}
+	}
+	body, err := box.OpenFile(ctx, out)
+	if err != nil {
+		return nil, fmt.Errorf("executor: reading the box's setup files: %w", err)
+	}
+	defer func() { _ = body.Close() }()
+	return readListedFiles(bufio.NewReader(&io.LimitedReader{R: body, N: memorySetupReadMaxBytes})), nil
+}
+
+// readListedFiles is each file record of a [memoryListEach] listing in r, as a
+// setup's listing keeps a file; a listing cut short vouches for no file past
+// the cut.
+func readListedFiles(r *bufio.Reader) map[string]setupFile {
+	got := map[string]setupFile{}
+	for {
+		rec, err := nextListingRecord(r)
+		if err != nil {
+			return got
+		}
+		if rec.kind == 'F' {
+			got[rec.name] = setupFile{Digest: executorkeep.FileDigest(rec.content), Executable: rec.executable}
+		}
+	}
+}
+
+// restoreMemory writes req's memory into box after its config, skipping a
+// path the config delivered or the run's script installs, and records the
+// restore, answering its record's digest; empty where the launch carries no
+// memory.
+func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths Paths,
+	req sandbox.RunRequest, setup setupState) (string, error) {
+	mem := req.Memory
+	row, on := memoryOf(r.harness.Name())
+	shared := slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared })
+	switch {
+	case !on, mem == nil && !shared:
+		return "", nil
+	case mem == nil:
+		return writeMemoryLaunch(ctx, box, paths, memoryLaunch{Harness: r.harness.Name(), Setup: setup.Files,
+			SetupLost: slices.Sorted(maps.Keys(setup.Lost)), Unread: true})
+	}
+	keys, err := memoryKeys(ctx, box, paths, row)
+	if err != nil {
+		return "", err
+	}
+	passed := setup.passedOver(row)
+	delivered, err := listMemory(ctx, box, paths, row, keys, passed)
 	if err != nil {
 		return "", err
 	}
 	rec := memoryLaunch{Harness: r.harness.Name(), Delivered: map[string]string{},
-		Base: map[string]executorkeep.FileBase{}}
+		Base: map[string]executorkeep.FileBase{}, Keys: keys, Setup: setup.Files,
+		SetupLost: slices.Sorted(maps.Keys(setup.Lost)), Unlisted: delivered.unlisted}
 	for p, content := range delivered.files {
 		rec.Delivered[p] = executorkeep.FileDigest(content)
 	}
 	for _, p := range slices.Concat(delivered.tooLarge, delivered.unread) {
 		rec.Delivered[p] = ""
 	}
+	if row.Installs != nil {
+		files, installErr := row.Installs(req)
+		if installErr != nil {
+			return "", installErr
+		}
+		rec.Installed = map[string]string{}
+		for p, content := range files {
+			rec.Installed[p] = executorkeep.FileDigest(content)
+		}
+	}
 	formats := executorkeep.BuiltinFormats()
 	root := row.Root(paths)
 	var files []sandbox.HarnessMemoryFile
 	dirs := map[string]bool{}
+	var boxPaths []string
+	closed := slices.Concat(slices.Collect(maps.Keys(passed)), delivered.inCheckout, delivered.unlisted)
 	for _, f := range mem.Files {
 		_, isDelivered := rec.Delivered[f.Path]
-		if _, in := row.scopeOf(paths, f.Path); !in || isDelivered || !executorkeep.ValidHarnessPath(f.Path) {
+		scope, in := row.scopeOf(paths, f.Path)
+		at, placed := row.toBox(f.Path, keys)
+		if !in || !placed || isDelivered || installedIn(rec.Installed, f.Path) ||
+			slices.Contains(closed, scope.stored()) || !executorkeep.ValidHarnessPath(f.Path) {
 			continue
 		}
-		files = append(files, f)
-		dirs[path.Dir(path.Join(root, f.Path))] = true
+		files, boxPaths = append(files, f), append(boxPaths, path.Join(root, at))
+		dirs[path.Dir(path.Join(root, at))] = true
 	}
 	if len(dirs) > 0 {
 		quoted := make([]string, 0, len(dirs))
@@ -219,12 +869,27 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 			return "", err
 		}
 	}
-	for _, f := range files {
-		if err = box.WriteFile(ctx, path.Join(root, f.Path), []byte(f.Content)); err != nil {
+	var runnable []string
+	for i, f := range files {
+		if err = box.WriteFile(ctx, boxPaths[i], []byte(f.Content)); err != nil {
 			return "", fmt.Errorf("executor: restoring the seat's memory file %q: %w", f.Path, err)
 		}
-		rec.Base[f.Path] = executorkeep.BaseOf(formats[row.formatOf(f.Path)], f.Content)
+		base := executorkeep.BaseOf(formats[row.formatOf(f.Path)], f.Content)
+		if base.Executable = f.Executable; f.Executable {
+			runnable = append(runnable, "chmod 700 -- "+shellword.Quote(boxPaths[i]))
+		}
+		rec.Base[f.Path] = base
 	}
+	// A BOX'S WRITE GIVES EVERY FILE 0600, so an executable one is made so after.
+	if err = execEach(ctx, box, runnable, "making the seat's memory scripts executable"); err != nil {
+		return "", err
+	}
+	return writeMemoryLaunch(ctx, box, paths, rec)
+}
+
+// writeMemoryLaunch writes rec as the box's record of its launch's restore,
+// answering its digest.
+func writeMemoryLaunch(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch) (string, error) {
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		return "", fmt.Errorf("executor: recording the seat's memory restore: %w", err)
@@ -235,6 +900,153 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 	return memoryLaunchDigest(raw), nil
 }
 
+// installedIn reports whether p lies in a directory the run's script
+// installs, of installed ([memoryLaunch.Installed]).
+func installedIn(installed map[string]string, p string) bool {
+	for i := range installed {
+		if within(p, path.Dir(i)) {
+			return true
+		}
+	}
+	return false
+}
+
+// readIfAny is the regular file at p in box, at most a file's bound of it,
+// and empty where there is none: an owner's record the harness writes only
+// once it has something to record.
+func readIfAny(ctx context.Context, box sandbox.Sandbox, paths Paths, p string) ([]byte, error) {
+	q := shellword.Quote
+	if err := execOK(ctx, box, `mkdir -p -- `+q(path.Dir(paths.memoryOwnerRead()))+` && { if [ -f `+q(p)+` ] && [ ! -L `+
+		q(p)+` ]; then head -c `+strconv.Itoa(executorkeep.HarnessFileMaxBytes)+` -- `+q(p)+`; fi; } > `+
+		q(paths.memoryOwnerRead()), "reading "+path.Base(p)); err != nil {
+		return nil, err
+	}
+	return box.ReadFile(ctx, paths.memoryOwnerRead())
+}
+
+// memoryKeys is each keyed scope of row's directory in box, by its Dir,
+// from the realpath of the box's workspace, the harness's working directory;
+// a scope whose rule is not measured for that path is named by none.
+func memoryKeys(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (map[string]string, error) {
+	keys := map[string]string{}
+	realpath, resolved := "", false
+	for _, s := range row.Scopes {
+		if s.Key == nil {
+			continue
+		}
+		if !resolved {
+			var err error
+			if realpath, err = boxWorkspace(ctx, box, paths); err != nil {
+				return nil, err
+			}
+			resolved = true
+		}
+		if k, ok := s.Key(realpath); ok {
+			keys[s.Dir] = k
+		}
+	}
+	return keys, nil
+}
+
+// boxWorkspace is the realpath of the box's workspace, made if missing: the
+// working directory a harness that keys by its path keys by.
+func boxWorkspace(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
+	ws := shellword.Quote(path.Join(paths.Home, sandbox.WorkspaceSubdir))
+	res, err := box.Exec(ctx, "mkdir -p -- "+ws+" && cd -- "+ws+" && pwd -P", sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return "", fmt.Errorf("executor: resolving the box's workspace: %w", err)
+	}
+	return strings.TrimSuffix(res.Stdout, "\n"), nil
+}
+
+// recordedKeys is what of recorded, a launch record's keys, names a keyed
+// scope's directory: one path element each, since the record is the box's to
+// rewrite (a record that is not the launch's applies nothing, but the take
+// still lists the box by it).
+func (row memoryStore) recordedKeys(recorded map[string]string) map[string]string {
+	keys := map[string]string{}
+	for _, s := range row.Scopes {
+		k := recorded[s.Dir]
+		if s.Key != nil && k != "" && k != "." && k != ".." && !strings.Contains(k, "/") &&
+			executorkeep.ValidHarnessPath(path.Join(s.Dir, k)) {
+			keys[s.Dir] = k
+		}
+	}
+	return keys
+}
+
+// memoryOtherKeysNamedMax bounds the directories beside a keyed scope's own
+// one take names, the rest counted: one appears only where the harness was
+// started in this box from elsewhere than the workspace, so a few show where,
+// and the bound keeps them from crowding the take's files out of the
+// [executorkeep.LeftOutNamedMax] it names.
+const memoryOtherKeysNamedMax = 4
+
+// shadowing is each file read lists in a skill of a shared skill scope that
+// takes, from another directory, the name of a skill the launch left there
+// (launched: its config's, the box's setup's or the run's script's, by stored
+// path), even one the run has since removed. Hermes and Antigravity CLI each
+// load one skill of a name, so a seat's would hide the launch's, and is never
+// the seat's ([executorkeep.LeftDelivered]; condition 4 of #2612).
+func (row memoryStore) shadowing(read memoryRead, launched map[string]string) map[string]bool {
+	out := map[string]bool{}
+	listed := read.listed()
+	for _, sc := range row.Scopes {
+		if !sc.Shared || sc.Kind != executorkeep.FileSkill {
+			continue
+		}
+		names := map[string]string{} // a skill's directory: its name
+		for p := range listed {
+			if path.Base(p) == executorkeep.SkillFile && within(p, sc.stored()) {
+				names[path.Dir(p)] = row.SkillName(read.files[p], path.Base(path.Dir(p)))
+			}
+		}
+		launchedNames, launchedDirs := map[string]bool{}, map[string]bool{}
+		for p := range launched {
+			if dir := path.Dir(p); path.Base(p) == executorkeep.SkillFile && within(p, sc.stored()) {
+				launchedNames[cmp.Or(names[dir], path.Base(dir))], launchedDirs[dir] = true, true
+			}
+		}
+		isSkill := func(p string) bool { _, ok := names[path.Dir(p)]; return ok && path.Base(p) == executorkeep.SkillFile }
+		for p := range listed {
+			if dir, ok := executorkeep.SkillDir(p, isSkill); ok && launchedNames[names[dir]] && !launchedDirs[dir] {
+				out[p] = true
+			}
+		}
+	}
+	return out
+}
+
+// memoryNeverNamedMax bounds the never-carried paths one take names, the rest
+// counted, as [memoryOtherKeysNamedMax] does: a skill's .git or dependency
+// tree is one path each ([memoryStore.neverInEntries]), and a few show what
+// the entries came back without.
+const memoryNeverNamedMax = 4
+
+// neverInEntries is each never-carried path of read that lies in an entry the
+// take carries, a skill whose SKILL.md own reports the seat's, each named once
+// by its outermost never-carried directory, sorted.
+func (row memoryStore) neverInEntries(paths Paths, read memoryRead, own func(string) bool) []string {
+	holds := func(p string) bool { _, ok := read.files[p]; return ok && own(p) }
+	named := map[string]bool{}
+	for _, p := range read.never {
+		if _, ok := executorkeep.SkillDir(p, holds); !ok {
+			continue
+		}
+		top := p
+		for at := path.Dir(p); at != "."; at = path.Dir(at) {
+			if row.neverCarried(strings.TrimPrefix(path.Join(row.Root(paths), at), paths.Home+"/")) {
+				top = at
+			}
+		}
+		named[top] = true
+	}
+	return slices.Sorted(maps.Keys(named))
+}
+
 // memoryLaunchDigest is a launch record's digest, as the run's record holds it.
 func memoryLaunchDigest(raw []byte) string {
 	sum := sha256.Sum256(raw)
@@ -242,10 +1054,10 @@ func memoryLaunchDigest(raw []byte) string {
 }
 
 // TakeMemory takes the seat's memory from box at the job's end
-// ([sandbox.MemoryTaker]): each file whose content, scrubbed of scrub, is not
-// its base, each base file the listing no longer holds where the listing is
-// whole, and each file it cannot take, named. A box with no record of a
-// restore takes nothing.
+// ([sandbox.MemoryTaker]): each file whose content, scrubbed of scrub, or
+// executable bit is not its base's, each base file gone from a scope listed
+// whole, and each file and scope it cannot take, named. A box with no record
+// of a restore takes nothing.
 func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []string) (sandbox.MemoryTake, error) {
 	row, on := memoryOf(r.harness.Name())
 	if !on {
@@ -264,13 +1076,66 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	// A RECORD THAT DOES NOT READ is taken as an empty one: its digest is not
 	// the launch's, so the take names every file it would have applied.
 	_ = json.Unmarshal(raw, &rec)
-	read, err := listMemory(ctx, box, paths, row)
+	if rec.Unread {
+		return sandbox.MemoryTake{}, nil // nothing was restored, so nothing is the seat's to take
+	}
+	keys := row.recordedKeys(rec.Keys)
+	setup := setupState{Files: rec.Setup, Lost: map[string]bool{}}
+	for _, s := range rec.SetupLost {
+		setup.Lost[s] = true
+	}
+	skipped := setup.passedOver(row)
+	for _, s := range slices.Sorted(maps.Keys(skipped)) {
+		take.LeftOut.Add(s, executorkeep.LeftSetupUnknown)
+	}
+	for _, s := range row.Scopes {
+		if p := s.stored(); slices.Contains(rec.Unlisted, p) && !skipped[p] {
+			skipped[p] = true
+			take.LeftOut.Add(p, executorkeep.LeftUnlisted)
+		}
+	}
+	read, err := listMemory(ctx, box, paths, row, keys, skipped)
 	if err != nil {
 		return sandbox.MemoryTake{}, err
+	}
+	// WHAT A CUT LISTING READ IS STILL TAKEN, each file being whole; what it
+	// no longer holds is not told from what it did not reach.
+	for _, p := range read.unlisted {
+		skipped[p] = true
+		take.LeftOut.Add(p, executorkeep.LeftUnlisted)
+	}
+	for _, s := range row.Scopes {
+		if _, ok := s.inBox(keys); !ok {
+			skipped[s.stored()] = true
+			take.LeftOut.Add(s.stored(), executorkeep.LeftUnkeyed)
+		}
+	}
+	for _, p := range read.inCheckout {
+		skipped[p] = true
+		take.LeftOut.Add(p, executorkeep.LeftInCheckout)
+	}
+	for i, p := range read.otherKeys {
+		if i == memoryOtherKeysNamedMax {
+			take.LeftOut.Count(len(read.otherKeys) - i)
+			break
+		}
+		take.LeftOut.Add(p, executorkeep.LeftOtherKey)
 	}
 	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
+	var seeded map[string]bool
+	if row.Others != nil {
+		if seeded, err = row.Others(ctx, box, paths, read); err != nil {
+			return sandbox.MemoryTake{}, err
+		}
+	}
+	launched := maps.Clone(rec.Delivered)
+	if launched == nil {
+		launched = map[string]string{}
+	}
+	maps.Copy(launched, rec.Installed)
+	shadowing := row.shadowing(read, launched)
 	scrubber := newScrubber(scrub)
 	for _, p := range slices.Sorted(maps.Keys(read.files)) {
 		content := read.files[p]
@@ -280,6 +1145,25 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 			}
 			continue
 		}
+		if installedIn(rec.Installed, p) {
+			if rec.Installed[p] != executorkeep.FileDigest(content) {
+				take.LeftOut.Add(p, executorkeep.LeftDelivered)
+			}
+			continue
+		}
+		if was, ok := rec.Setup[row.homeRel(paths, p)]; ok {
+			if was.Digest != executorkeep.FileDigest(content) {
+				take.LeftOut.Add(p, executorkeep.LeftDelivered)
+			}
+			continue
+		}
+		if seeded[p] {
+			continue
+		}
+		if shadowing[p] {
+			take.LeftOut.Add(p, executorkeep.LeftDelivered)
+			continue
+		}
 		if !utf8.ValidString(content) {
 			take.LeftOut.Add(p, executorkeep.LeftNotText)
 			continue
@@ -287,37 +1171,51 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		content = redact.Secrets(scrubber.apply(content))
 		base, had := rec.Base[p]
 		digest := executorkeep.FileDigest(content)
-		if had && base.Digest == digest {
+		if had && base.Digest == digest && base.Executable == read.executable[p] {
 			continue
 		}
 		scope, _ := row.scopeOf(paths, p)
 		change := executorkeep.FileChange{Path: p, Kind: scope.Kind, Format: row.formatOf(p), Digest: digest,
-			Size: int64(len(content)), Captured: &content}
+			Size: int64(len(content)), Executable: read.executable[p], Captured: &content}
 		if had {
 			change.Base = &base
 		}
 		take.Changes = append(take.Changes, change)
 	}
+	theirs := func(p string) bool {
+		_, delivered := rec.Delivered[p]
+		_, placed := rec.Setup[row.homeRel(paths, p)]
+		return delivered || placed || seeded[p] || installedIn(rec.Installed, p)
+	}
 	for _, p := range read.tooLarge {
-		if _, ok := rec.Delivered[p]; !ok {
+		if !theirs(p) {
 			take.LeftOut.Add(p, executorkeep.LeftTooLarge)
 		}
 	}
 	for _, p := range read.unread {
-		if _, ok := rec.Delivered[p]; !ok {
+		if !theirs(p) {
 			take.LeftOut.Add(p, executorkeep.LeftBadPath)
 		}
 	}
-	if !read.complete {
-		return take, nil
+	own := func(p string) bool {
+		_, delivered := rec.Delivered[p]
+		return !delivered && !installedIn(rec.Installed, p) && !seeded[p] && !shadowing[p]
+	}
+	never := row.neverInEntries(paths, read, own)
+	for i, p := range never {
+		if i == memoryNeverNamedMax {
+			take.LeftOut.Count(len(never) - i)
+			break
+		}
+		take.LeftOut.Add(p, executorkeep.LeftNeverCarried)
 	}
 	listed := read.listed()
 	for _, p := range slices.Sorted(maps.Keys(rec.Base)) {
-		if listed[p] {
+		scope, _ := row.scopeOf(paths, p)
+		if listed[p] || skipped[scope.stored()] {
 			continue
 		}
 		base := rec.Base[p]
-		scope, _ := row.scopeOf(paths, p)
 		take.Changes = append(take.Changes, executorkeep.FileChange{Path: p, Kind: scope.Kind,
 			Format: row.formatOf(p), Base: &base})
 	}

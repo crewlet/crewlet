@@ -5070,11 +5070,11 @@ It answers `{"handle", "turn_id", "conversation", "harness", "outcome", "recorde
 
 ### Deleting a seat's harness memory
 
-`delete_seat_memory` deletes a file a seat's harness keeps between launches, or one entry of it: the seat's next launch, on any node, starts without it, and a job running now keeps what its harness loaded until it ends. Deleting a file also deletes every index line of the harness's other files that points to it; deleting a file's last entry deletes the file. See [Code Sandbox § Deleting a seat's harness memory](../concepts/code-sandbox.md#deleting-a-seats-harness-memory).
+`delete_seat_memory` deletes a file a seat's harness keeps between launches, or one entry of it: the seat's next launch, on any node, starts without it, and a job running now keeps what its harness loaded until it ends. Deleting a file also deletes every index line of the harness's other files that points to it; deleting a file's last entry deletes the file. A skill is one entry: its directory's `path` deletes it with every file in it, and a file inside it is refused alone, naming the directory. See [Code Sandbox § Deleting a seat's harness memory](../concepts/code-sandbox.md#deleting-a-seats-harness-memory).
 
 | Tool | Arguments |
 |---|---|
-| `delete_seat_memory` | `handle` — the agent seat; `harness` — the harness keeping the file (`claude-code`); `path` — the file's path in its harness's home; `entry` — one entry's key, optional, to delete that entry alone. Each as [`seat_harness_memory`](#get-agentsidmemoryharness) lists it |
+| `delete_seat_memory` | `handle` — the agent seat; `harness` — the harness keeping the file (`claude-code`); `path` — the file's path in its harness's home, or a skill's directory (`skills/<name>`); `entry` — one entry's key, optional, to delete that entry alone. Each as [`seat_harness_memory`](#get-agentsidmemoryharness) lists it |
 
 **Who may**: the seat's holder, whoever leads it, or `admin`; never a seat. Ask Crewlet proposes it (`delete_agent_memory`) for the person to approve.
 
@@ -10263,6 +10263,7 @@ Notes:
 - A **person** is a row of their own with `person: true`, on both windows: what auxiliary calls spent for a human seat (an Ask Crewlet turn), keyed and named by that seat's `handle` (never an identity-directory id), with no `agent_id` and, on a named window, no `turns` or `failed`. A caller bound to no seat charges the company alone and has no row. `seat=<handle>` narrows to one person as to one seat. A person's spend reaches named windows as its own usage record, published with the rest of the day of the data node whose event log holds it.
 - All lists sort by `total_tokens` descending, ties on the name.
 - Every bucket carries `cache_read_tokens` and `cache_write_tokens`: the share of `input_tokens` the providers' prompt caches served and stored. A **breakdown** of the input, never an addition: `input_tokens` already counts the cached prefix on every backend, so the cache share is `cache_read_tokens / input_tokens` and `total_tokens` stays input plus output. Both sources carry them, so a window reads the same share whichever answered. A phase recorded by a build that did not count the cache reads 0.
+- A bucket carries `gapped` where any executor launch it sums had spend Crewlet could not read whole: how many. Its tokens are then a lower bound, or unknown at zero ([Spend Crewlet could not read](../guides/budgets-and-spend.md#spend-crewlet-could-not-read)); absent is none. The turn list's rows, a work item's `spend` (and a board's spend totals) and the turn outcomes carry the same count.
 - Every live-window bucket carries `cost_usd` and `priced_calls`. **Two numbers, because zero dollars is two facts**: only a subscription harness reports a price, so `cost_usd` 0 over `priced_calls: 0` means nobody said what this cost, while 0 over 3 means three runs were billed nothing. A named window's are zero over zero (the usage domain carries no price). The dashboard reads neither: it measures spend in tokens, never money ([rule 19](dashboard-design.md#rules-a-change-has-to-keep)).
 
 ### `GET /tokens/series`

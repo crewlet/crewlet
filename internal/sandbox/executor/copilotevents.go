@@ -82,6 +82,22 @@ type copilotData struct {
 
 	// Usage is one model request's, on a `session.usage_record`.
 	Usage *copilotUsageRecord `json:"usage"`
+
+	// Compaction is a compaction's summary requests' usage, on the script's
+	// [copilotCompactionMark] line.
+	Compaction *copilotCompactionUsage `json:"compactionTokensUsed"`
+}
+
+// copilotCompactionUsage is what a `session.compaction_complete` states its
+// summary requests spent (`data.compactionTokensUsed`), which no usage record
+// carries: Copilot writes one record a request of the conversation and none
+// for a compaction's (measured on 1.0.114 against a stand-in: 9 requests, 5
+// records, and 4 compactions whose usage only this states, exactly). Its
+// prompt counts its cached shares, as a record's does; RequestCount is how
+// many requests the compaction made.
+type copilotCompactionUsage struct {
+	copilotUsageRecord
+	RequestCount int `json:"requestCount"`
 }
 
 // copilotUsageRecord is one request's usage (`session.usage_record`'s
@@ -149,6 +165,9 @@ func decodeCopilotEvent(line []byte) (copilotEvent, bool) {
 // for its transcript; and, after the script's mark ([copilotUsageMark]), the
 // run's own usage records.
 type copilotEvents struct {
+	// skips notes a usage line past the read bound ([spendGapper]).
+	skips usageSkips
+
 	sawLine, sawEvent bool
 	sessionID         string
 
@@ -200,9 +219,10 @@ type copilotEvents struct {
 	spent    copilotUsageRecord
 	requests int
 	window   int64
-	// compactions is the compactions the run's stream started, each one model
-	// request its usage records leave out ([copilotEvents.Requests]).
-	compactions int
+	// compactions is the compactions the run's stream started, and compacted
+	// the [copilotCompactionMark] lines after the mark, which stated compactionRequests
+	// requests ([copilotEvents.Requests]).
+	compactions, compacted, compactionRequests int
 	undecidedLines
 
 	// blocked is a refusal of the static budget ([copilotStaticBlocked]),
@@ -243,7 +263,11 @@ func (d *copilotEvents) Skipped(line LongLine) {
 	case "session.usage_record":
 		if d.marked {
 			d.requests++
+			d.skips.skip()
 		}
+	case copilotCompactionMark:
+		// Never this long: the script prints only the usage object.
+		d.undecided++
 	case "session.compaction_start":
 		d.compactions++
 	case "":
@@ -336,16 +360,27 @@ func (d *copilotEvents) Line(line []byte) {
 		// and a stream that printed one of its own would be counted twice.
 		if d.marked && data.Usage != nil {
 			u := data.Usage
-			d.spent.InputTokens += u.InputTokens
-			d.spent.OutputTokens += u.OutputTokens
-			d.spent.CacheReadTokens += u.CacheReadTokens
-			d.spent.CacheWriteTokens += u.CacheWriteTokens
+			d.charge(*u)
 			d.requests++
 			if u.MaxPromptTokens > 0 && (d.window == 0 || u.MaxPromptTokens < d.window) {
 				d.window = u.MaxPromptTokens
 			}
 		}
+	case copilotCompactionMark:
+		if d.marked && data.Compaction != nil {
+			d.charge(data.Compaction.copilotUsageRecord)
+			d.compacted++
+			d.compactionRequests += data.Compaction.RequestCount
+		}
 	}
+}
+
+// charge adds one request's or one compaction's usage to the run's spend.
+func (d *copilotEvents) charge(u copilotUsageRecord) {
+	d.spent.InputTokens += u.InputTokens
+	d.spent.OutputTokens += u.OutputTokens
+	d.spent.CacheReadTokens += u.CacheReadTokens
+	d.spent.CacheWriteTokens += u.CacheWriteTokens
 }
 
 // nextAttempt forgets how a refused launch attempt ended, the stream after
@@ -448,8 +483,8 @@ func copilotSubject(raw json.RawMessage) string {
 	return compactInput(raw)
 }
 
-// runSpend is the run's own spend ([runSpender]): the records after the
-// script's mark, the prompt not served from the cache being the whole less
+// runSpend is the run's own spend ([runSpender]): the records and the
+// compactions' usage after the script's mark, the prompt not served from the cache being the whole less
 // its cached shares, since Copilot's inputTokens counts them. Stated wherever
 // the mark was read, a run that made no request spending nothing.
 func (d *copilotEvents) runSpend() (runSpend, bool) {
@@ -476,12 +511,15 @@ func (d *copilotEvents) reportedWindow() int64 { return d.window }
 func (d *copilotEvents) Ended() bool { return d.result }
 
 // Requests implements [Decoder]: the usage records of the session's own
-// events the script appends, one a model request, a subagent's included, and
-// the compactions the stream started, whose summary request records no usage.
+// events the script appends, one a model request, a subagent's included; the
+// requests each compaction it appends states; and one for each compaction the
+// stream started that none states, as a run killed mid-compaction leaves.
 // Measured on 1.0.114 against a stand-in: 31 records for 31 requests, none for
 // a 429 or a 500 it retried; a run compacting before each request made 1,665,
 // 833 recorded and 832 compactions.
-func (d *copilotEvents) Requests() int { return d.requests + d.compactions }
+func (d *copilotEvents) Requests() int {
+	return d.requests + d.compactionRequests + max(0, d.compactions-d.compacted)
+}
 
 // InFlight implements [Decoder]: none, as the extension aborts before the
 // next request (measured on 1.0.114: a cap of 3, 3 requests).

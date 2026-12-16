@@ -1,0 +1,773 @@
+package sandbox_test
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/crewlet/crewlet/internal/configplane"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
+)
+
+const homeClass = "gold"
+
+// keptClass is a storage class a home is kept on: bound at its claim's first
+// pod, its volume deleted with its claim.
+func keptClass(name string, mode storagev1.VolumeBindingMode,
+	reclaim corev1.PersistentVolumeReclaimPolicy) storagev1.StorageClass {
+	return storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Provisioner: "ebs.csi.aws.com",
+		VolumeBindingMode: &mode, ReclaimPolicy: &reclaim}
+}
+
+// homes is the kubernetes cell of the node named owner keeping homes on the
+// fixture's class.
+func (f *kubeFixture) homes(t *testing.T, owner string) *sandbox.KubeHomes {
+	t.Helper()
+	return f.homesUnder(t, owner, time.Time{})
+}
+
+// homesUnder is [kubeFixture.homes] built from a revision activated at.
+func (f *kubeFixture) homesUnder(t *testing.T, owner string, activated time.Time) *sandbox.KubeHomes {
+	t.Helper()
+	return f.homesOver(t, owner, activated, f.uses)
+}
+
+// homesOver is [kubeFixture.homesUnder] over the fleet's store uses.
+func (f *kubeFixture) homesOver(t *testing.T, owner string, activated time.Time, uses sandbox.KubeUses) *sandbox.KubeHomes {
+	t.Helper()
+	opts := f.options(owner, uses)
+	opts.StorageClass, opts.HomeBytes, opts.Activated = homeClass, 1<<30, activated
+	boxes, err := sandbox.NewKubeBoxes(opts)
+	if err != nil {
+		t.Fatalf("NewKubeBoxes: %v", err)
+	}
+	homes, err := sandbox.NewKubeHomes(boxes)
+	if err != nil {
+		t.Fatalf("NewKubeHomes: %v", err)
+	}
+	return homes
+}
+
+func newKeptKube(t *testing.T) *kubeFixture {
+	t.Helper()
+	f := newKube(t)
+	f.cluster.AddClass(keptClass(homeClass, storagev1.VolumeBindingWaitForFirstConsumer,
+		corev1.PersistentVolumeReclaimDelete))
+	return f
+}
+
+// conversing is a run box's spec for turn of a conversation.
+func conversing(turn string) sandbox.Spec {
+	return sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: turn, Conversation: "conv-1"}
+}
+
+// claimOfPod is the claim pod mounts at its home, "" for none.
+func claimOfPod(t *testing.T, f *kubeFixture, pod string) string {
+	t.Helper()
+	p, ok := f.cluster.Pod(pod)
+	if !ok {
+		t.Fatalf("no pod %s", pod)
+	}
+	for _, v := range p.Spec.Volumes {
+		if v.Name == "home" && v.PersistentVolumeClaim != nil {
+			return v.PersistentVolumeClaim.ClaimName
+		}
+	}
+	return ""
+}
+
+func run(t *testing.T, box sandbox.Sandbox, cmd string) string {
+	t.Helper()
+	res, err := box.Exec(t.Context(), cmd, sandbox.ExecOptions{})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("%q in %s = %+v, %v", cmd, box.ID(), res, err)
+	}
+	return res.Stdout
+}
+
+// keepOne makes turn t1's box on homes, writes a file in its home, and keeps
+// it with its record: the box's id and the record as a node lists it.
+func keepOne(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes) (string, sandbox.KeptBox) {
+	t.Helper()
+	return keepOneSince(t, f, homes, f.cluster.Now())
+}
+
+// keepOneSince is [keepOne] of a box dated since.
+func keepOneSince(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, since time.Time) (string, sandbox.KeptBox) {
+	t.Helper()
+	return keepOneOf(t, homes, sandbox.KeptBox{BoxSince: coord.StoredOn[coord.InRuns](since)})
+}
+
+// keepOneFor is [keepOne] of the seat handle's box.
+func keepOneFor(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, handle string) (string, sandbox.KeptBox) {
+	t.Helper()
+	return keepOneOf(t, homes, sandbox.KeptBox{Handle: handle, Harness: "claude-code",
+		BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+}
+
+// keepOneOf is [keepOne] recorded with record's seat and date.
+func keepOneOf(t *testing.T, homes *sandbox.KubeHomes, record sandbox.KeptBox) (string, sandbox.KeptBox) {
+	t.Helper()
+	box, _, err := homes.CreateProvisioned(t.Context(), conversing("t1"), nil)
+	if err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	run(t, box, "printf kept > notes.txt")
+	facts, err := homes.KeepBox(t.Context(), box.ID(), nil)
+	if err != nil {
+		t.Fatalf("KeepBox: %v", err)
+	}
+	record.Box, record.Turn, record.Placement = box.ID(), "t1", sandbox.Kubernetes
+	record.SetupKey, record.Bytes = facts.SetupKey, facts.Bytes
+	if err := homes.KeptRecords().Keep(t.Context(), record); err != nil {
+		t.Fatalf("Keep: %v", err)
+	}
+	records, err := homes.KeptRecords().List(t.Context())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	idx := slices.IndexFunc(records, func(r sandbox.KeptBox) bool { return r.Box == box.ID() })
+	if idx < 0 {
+		t.Fatalf("the kept home's record is not listed: %+v", records)
+	}
+	return box.ID(), records[idx]
+}
+
+// A CONVERSATION'S KUBERNETES BOX KEEPS ITS HOME ON A CLAIM ANY NODE TAKES: the
+// box's pod mounts a claim of the class; the keep scans the home of the
+// values handed in, ends the pod and leaves the claim with no owner and its
+// record; another node's take wins the record once, and its new pod mounts
+// the same claim, the home's files in it.
+//
+// Mutation: mount the pod's own home, keep the claim owned by its pod (the
+// collector takes it), let a second take win, or skip the scan, and this goes
+// red.
+func TestAConversationsKubernetesHomeIsKeptOnAClaimAnotherNodeTakes(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	a, b := f.homes(t, "f1eet/node-1"), f.homes(t, "f1eet/node-2")
+	box, _, err := a.CreateProvisioned(t.Context(), conversing("t1"), nil)
+	if err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	claim := claimOfPod(t, f, box.ID())
+	if claim == "" {
+		t.Fatal("the conversation's box mounts no claim at its home")
+	}
+	run(t, box, "printf kept > notes.txt && printf 'sk-test-abcdefgh' > token && mkdir -p cache && "+
+		"printf x > 'cache/sk-test-abcdefgh'")
+	facts, err := a.KeepBox(t.Context(), box.ID(), []string{"sk-test-abcdefgh"})
+	if err != nil {
+		t.Fatalf("KeepBox: %v", err)
+	}
+	if want := []string{"workspace/cache/(a name in it)", "workspace/token"}; !slices.Equal(facts.Removed, want) {
+		t.Errorf("the keep removed %v, want %v", facts.Removed, want)
+	}
+	if facts.Bytes != int64(len("kept")) {
+		t.Errorf("the kept home holds %d bytes, want %d", facts.Bytes, len("kept"))
+	}
+	if _, ok := f.cluster.Pod(box.ID()); ok {
+		t.Error("the kept box's pod is still there")
+	}
+	held, ok := f.cluster.Claim(claim)
+	if !ok || len(held.OwnerReferences) != 0 {
+		t.Fatalf("the kept home's claim = %+v (%v), want it held with no owner", held.OwnerReferences, ok)
+	}
+	if err := a.KeptRecords().Keep(t.Context(), sandbox.KeptBox{Box: box.ID(), Turn: "t1",
+		Placement: sandbox.Kubernetes, SetupKey: facts.SetupKey}); err != nil {
+		t.Fatalf("Keep: %v", err)
+	}
+	records, err := b.KeptRecords().List(t.Context())
+	if err != nil || len(records) != 1 || records[0].Box != box.ID() || records[0].Turn != "t1" {
+		t.Fatalf("another node lists %+v, %v; want the kept home's record", records, err)
+	}
+	if lost, err := b.KeptRecords().Take(t.Context(), box.ID(), "t1", "t2"); err != nil || lost != "" {
+		t.Fatalf("the first take = %q, %v; want it won", lost, err)
+	}
+	if lost, err := a.KeptRecords().Take(t.Context(), box.ID(), "t1", "t9"); err != nil || lost != executorkeep.BoxTaken {
+		t.Fatalf("a second take = %q, %v; want it lost", lost, err)
+	}
+	records, _ = b.KeptRecords().List(t.Context())
+	taken, outcome, err := b.TakeBox(t.Context(), records[0], conversing("t2"))
+	if err != nil || outcome != executorkeep.BoxInPlace {
+		t.Fatalf("TakeBox = %v, %v; want the home in place", outcome, err)
+	}
+	if taken.ID() == box.ID() || claimOfPod(t, f, taken.ID()) != claim {
+		t.Fatalf("the take's box %s mounts %q, want a new pod on claim %s", taken.ID(),
+			claimOfPod(t, f, taken.ID()), claim)
+	}
+	scrubbed := "cat notes.txt; [ -e token ] || [ -e cache/sk-test-abcdefgh ] || echo ' scrubbed'"
+	if got := run(t, taken, scrubbed); got != "kept scrubbed\n" {
+		t.Errorf("the taken home says %q, want the kept file without what the scan removed", got)
+	}
+	if held, _ := f.cluster.Claim(claim); len(held.OwnerReferences) != 1 ||
+		held.OwnerReferences[0].Name != taken.ID() {
+		t.Errorf("the taken claim's owners = %+v, want the new pod", held.OwnerReferences)
+	}
+}
+
+// A BOX NO NEXT TURN CONTINUES KEEPS ITS HOME ON ITS POD: one serving no
+// conversation makes no claim, and nothing of it is kept.
+//
+// Mutation: claim a home for every run box, and this goes red.
+func TestABoxServingNoConversationKeepsItsHomeOnItsPod(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	box, _, err := homes.CreateProvisioned(t.Context(),
+		sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "t1"}, nil)
+	if err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	if claim := claimOfPod(t, f, box.ID()); claim != "" || len(f.cluster.Claims()) != 0 {
+		t.Fatalf("the box mounts %q among claims %v, want none", claim, f.cluster.Claims())
+	}
+	if _, err := homes.KeepBox(t.Context(), box.ID(), nil); err == nil {
+		t.Error("a box on its pod's own home was kept")
+	}
+}
+
+// A STORAGE CLASS KEEPS A HOME ONLY WHERE IT BINDS AT ITS CLAIM'S FIRST POD AND
+// DELETES A RELEASED VOLUME; one the engine may not read is taken on trust.
+//
+// Mutation: skip the class check, or refuse an unread class, and this goes red.
+func TestAHomeIsClaimedOnlyOnAClassThatFitsAKeptHome(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		class  *storagev1.StorageClass
+		refuse bool
+		claims bool
+	}{
+		"waiting, deleting": {class: new(keptClass(homeClass, storagev1.VolumeBindingWaitForFirstConsumer,
+			corev1.PersistentVolumeReclaimDelete)), claims: true},
+		"immediate": {class: new(keptClass(homeClass, storagev1.VolumeBindingImmediate,
+			corev1.PersistentVolumeReclaimDelete))},
+		"retaining": {class: new(keptClass(homeClass, storagev1.VolumeBindingWaitForFirstConsumer,
+			corev1.PersistentVolumeReclaimRetain))},
+		"missing": {},
+		"unread under RBAC": {class: new(keptClass(homeClass, storagev1.VolumeBindingWaitForFirstConsumer,
+			corev1.PersistentVolumeReclaimDelete)), refuse: true, claims: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKube(t)
+			if tc.class != nil {
+				f.cluster.AddClass(*tc.class)
+			}
+			if tc.refuse {
+				f.cluster.RefuseClasses()
+			}
+			box, _, err := f.homes(t, "f1eet/node-1").CreateProvisioned(t.Context(), conversing("t1"), nil)
+			if err != nil {
+				t.Fatalf("CreateProvisioned: %v", err)
+			}
+			if claimed := claimOfPod(t, f, box.ID()) != ""; claimed != tc.claims {
+				t.Errorf("the box's home is a claim: %v, want %v", claimed, tc.claims)
+			}
+		})
+	}
+}
+
+// A KEPT HOME NO NODE REACHES IS UNREACHABLE AT ONCE, AND ONE A NODE MAY YET
+// TAKE IS WAITED FOR: every node naming the volume's affinity ends the take
+// without its wait; a node short of capacity beside them holds it for the
+// take's wait, and a node freed within it runs the take. A take that fails
+// leaves its claim with no owner and no pod.
+//
+// Mutation: judge unreachable on any affinity reason, wait on an all-affinity
+// refusal, or leave the failed take's pod owning the claim, and this goes red.
+// takeHome takes record for turn as the coordinator does: its record first,
+// then its box.
+func takeHome(t *testing.T, homes *sandbox.KubeHomes, record sandbox.KeptBox, turn string) (
+	sandbox.Sandbox, executorkeep.BoxOutcome, error) {
+	t.Helper()
+	if lost, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, turn); err != nil || lost != "" {
+		t.Fatalf("taking the record = %q, %v; want it won", lost, err)
+	}
+	return homes.TakeBox(t.Context(), record, conversing(turn))
+}
+
+func TestAKeptHomeNoNodeReachesIsUnreachableAndOneANodeMayTakeIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	t.Run("volume's node gone", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		homes := f.homes(t, "f1eet/node-1")
+		sandbox.WaitKubeHomesWithin(homes.KubeBoxes, time.Hour, time.Hour, time.Second, time.Hour)
+		_, record := keepOne(t, f, homes)
+		f.cluster.SetNodes("node-2", "node-3")
+		_, _, err := takeHome(t, homes, record, "t2")
+		var lost interface{ Loss() executorkeep.BoxLoss }
+		if !errors.Is(err, sandbox.ErrBoxGone) || !errors.As(err, &lost) ||
+			lost.Loss() != executorkeep.BoxClaimUnreachable || !strings.Contains(err.Error(), "no node reaches") {
+			t.Fatalf("TakeBox = %v; want the home unreachable at once", err)
+		}
+		assertUnowned(t, f)
+	})
+	t.Run("a node full", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		homes := f.homes(t, "f1eet/node-1")
+		sandbox.WaitKubeHomesWithin(homes.KubeBoxes, 300*time.Millisecond, time.Hour, time.Second, time.Hour)
+		_, record := keepOne(t, f, homes)
+		f.cluster.SetNodes("node-1", "node-2")
+		f.cluster.FillNode("node-1", "Insufficient cpu")
+		_, _, err := takeHome(t, homes, record, "t2")
+		if !errors.Is(err, sandbox.ErrBoxGone) || !strings.Contains(err.Error(), "ran within 300ms") {
+			t.Fatalf("TakeBox = %v; want the home unreachable past the take's wait", err)
+		}
+		assertUnowned(t, f)
+	})
+	t.Run("a node freed", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		homes := f.homes(t, "f1eet/node-1")
+		sandbox.WaitKubeHomesWithin(homes.KubeBoxes, time.Hour, time.Hour, time.Second, time.Hour)
+		_, record := keepOne(t, f, homes)
+		f.cluster.SetNodes("node-1", "node-2")
+		f.cluster.FillNode("node-1", "Insufficient cpu")
+		go func() {
+			for unschedulablePod(f) == "" && t.Context().Err() == nil {
+				time.Sleep(5 * time.Millisecond) //fixedwait:liveness
+			}
+			f.cluster.FillNode("node-1", "")
+		}()
+		taken, _, err := takeHome(t, homes, record, "t2")
+		if err != nil {
+			t.Fatalf("TakeBox = %v; want the home taken once its node is free", err)
+		}
+		if got := run(t, taken, "cat notes.txt"); got != "kept" {
+			t.Errorf("the taken home holds %q", got)
+		}
+	})
+}
+
+// unschedulablePod is a pod the scheduler refused, "" for none.
+func unschedulablePod(f *kubeFixture) string {
+	for _, name := range f.cluster.Pods() {
+		p, _ := f.cluster.Pod(name)
+		for _, c := range p.Status.Conditions {
+			if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// assertUnowned checks every claim is held with no owner and no pod is left.
+// A KEPT HOME IS MOUNTED ONLY BY THE TURN THAT TOOK IT: a start whose turn
+// lost the record's take finds its box gone and leaves the claim to the turn
+// that won it, unowned. Let a start own a claim its record names another
+// taker of, and two pods share one home: this goes red.
+func TestAKeptHomeIsMountedOnlyByTheTurnThatTookIt(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	_, record := keepOne(t, f, homes)
+	if lost, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil || lost != "" {
+		t.Fatalf("taking the record = %q, %v; want it won", lost, err)
+	}
+	_, _, err := homes.TakeBox(t.Context(), record, conversing("t3"))
+	var lost interface{ Loss() executorkeep.BoxLoss }
+	if !errors.Is(err, sandbox.ErrBoxGone) || !errors.As(err, &lost) || lost.Loss() != executorkeep.BoxTaken {
+		t.Fatalf("TakeBox by the turn that lost = %v; want its box gone with another turn", err)
+	}
+	assertUnowned(t, f)
+	records, err := homes.KeptRecords().List(t.Context())
+	if err != nil || len(records) != 1 || records[0].TakenBy != "t2" {
+		t.Fatalf("records after the lost start = %+v, %v; want the one t2 took", records, err)
+	}
+}
+
+// A TAKE WHOSE START FAILS LEAVES NO POD ON ITS HOME, and the home unowned
+// for the turn that took it: refused the claim's owner, or failing after the
+// pod owns it, the start removes its pod and gives the claim back to no owner
+// first, so the collector does not delete it with the pod.
+//
+// Mutation: drop the start's undo of the claim or of its pod, and this goes
+// red.
+func TestATakeWhoseStartFailsLeavesNoPodOnItsHome(t *testing.T) {
+	t.Parallel()
+	for name, refuse := range map[string]func(k8stesting.Action) bool{
+		"the claim's owner refused": func(a k8stesting.Action) bool {
+			update, ok := a.(k8stesting.UpdateAction)
+			if !ok || a.GetVerb() != "update" {
+				return false
+			}
+			pvc, ok := update.GetObject().(*corev1.PersistentVolumeClaim)
+			return ok && len(pvc.OwnerReferences) > 0
+		},
+		"its Secret refused once it owns the claim": func(a k8stesting.Action) bool {
+			return a.GetVerb() == "create" && a.GetResource().Resource == "secrets"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			homes := f.homes(t, "f1eet/node-1")
+			_, record := keepOne(t, f, homes)
+			f.cluster.API().Core.(*fake.Clientset).PrependReactor("*", "*",
+				func(a k8stesting.Action) (bool, runtime.Object, error) {
+					if refuse(a) {
+						return true, nil, apierrors.NewForbidden(a.GetResource().GroupResource(), "", errors.New("refused"))
+					}
+					return false, nil, nil
+				})
+			if _, _, err := takeHome(t, homes, record, "t2"); err == nil {
+				t.Fatal("TakeBox succeeded, though its start was refused")
+			}
+			claims := f.cluster.Claims()
+			if len(claims) != 1 {
+				t.Fatalf("claims after the failed take = %v, want the kept home's", claims)
+			}
+			assertUnowned(t, f)
+			if records, err := homes.KeptRecords().List(t.Context()); err != nil || len(records) != 1 ||
+				records[0].TakenBy != "t2" {
+				t.Errorf("records after the failed take = %+v, %v; want the one t2 took", records, err)
+			}
+		})
+	}
+}
+
+// A NEW HOME THE SCHEDULER REFUSES FOR ITS CLAIM GIVES WAY TO THE POD'S OWN
+// within the provisioning wait, never read as a size the cluster has no room
+// for: a claim whose class is gone (its read refused, so used unchecked) is
+// given up, and the box starts on its pod's own home.
+//
+// Mutation: leave such a refusal to the start budget, and the start fails.
+func TestANewHomeTheSchedulerRefusesForItsClaimGivesWayToThePodsOwnHome(t *testing.T) {
+	t.Parallel()
+	f := newKube(t)
+	f.cluster.RefuseClasses()
+	homes := f.homes(t, "f1eet/node-1")
+	sandbox.StartKubeBoxesWithin(homes.KubeBoxes, 2*time.Second)
+	sandbox.WaitKubeHomesWithin(homes.KubeBoxes, time.Hour, 200*time.Millisecond, 20*time.Millisecond, time.Hour)
+	box, _, err := homes.CreateProvisioned(t.Context(), conversing("t1"), nil)
+	if err != nil {
+		t.Fatalf("CreateProvisioned with its claim's class gone = %v; want the pod's own home", err)
+	}
+	if claim := claimOfPod(t, f, box.ID()); claim != "" {
+		t.Errorf("the box mounts claim %s, want its pod's own home", claim)
+	}
+	if claims := f.cluster.Claims(); len(claims) != 0 {
+		t.Errorf("claims %v are left, want the refused one gone", claims)
+	}
+}
+
+// A KEPT HOME RECORDS THE SETUP KEY ANOTHER NODE'S LAUNCH COMPARES: its claim
+// holds the key of the steps its box was made with, so a node launching the
+// next turn with the same steps keys it alike and takes it, and one whose
+// steps changed keys it otherwise, which the take refuses as a mismatch
+// (internal/sandbox's takeKeptBox; the lead it hands,
+// TestAKeptHomeWhoseSetupChangedIsToldSoAtItsTake).
+//
+// Mutation: key a new home without its steps, or record another key on its
+// claim, and this goes red.
+func TestAKeptHomeRecordsTheSetupKeyAnotherNodesLaunchCompares(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	a, b := f.homes(t, "f1eet/node-1"), f.homes(t, "f1eet/node-2")
+	made := []sandbox.SetupStep{{Name: "tools", Commands: []string{"echo tools"}}}
+	changed := []sandbox.SetupStep{{Name: "tools", Commands: []string{"echo tools v2"}}}
+	box, _, err := a.CreateProvisioned(t.Context(), conversing("t1"), made)
+	if err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	facts, err := a.KeepBox(t.Context(), box.ID(), nil)
+	if err != nil {
+		t.Fatalf("KeepBox: %v", err)
+	}
+	if err := a.KeptRecords().Keep(t.Context(), sandbox.KeptBox{Box: box.ID(), Turn: "t1",
+		Placement: sandbox.Kubernetes, SetupKey: facts.SetupKey}); err != nil {
+		t.Fatalf("Keep: %v", err)
+	}
+	records, err := b.KeptRecords().List(t.Context())
+	if err != nil || len(records) != 1 {
+		t.Fatalf("another node lists %+v, %v; want the kept home's record", records, err)
+	}
+	same, _, err := b.SetupKey(t.Context(), conversing("t2"), made)
+	if err != nil || records[0].SetupKey != same {
+		t.Errorf("the record's key %q, the same steps keyed %q (%v) on another node: want them alike",
+			records[0].SetupKey, same, err)
+	}
+	other, _, err := b.SetupKey(t.Context(), conversing("t2"), changed)
+	if err != nil || records[0].SetupKey == other {
+		t.Errorf("the record's key %q, changed steps keyed %q (%v): want them to differ",
+			records[0].SetupKey, other, err)
+	}
+}
+
+// A KEPT HOME WHOSE CLAIM WENT AFTER ITS TAKE IS UNREACHABLE, never gone
+// before it, whose lead would tell the next turn a wrong fact: no pod is
+// started for it.
+//
+// Mutation: answer a claim gone at the take as box_gone, and this goes red.
+func TestAKeptHomeWhoseClaimWentAfterItsTakeIsUnreachable(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	_, record := keepOne(t, f, homes)
+	if lost, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil || lost != "" {
+		t.Fatalf("taking the record = %q, %v; want it won", lost, err)
+	}
+	claims := f.cluster.Claims()
+	if len(claims) != 1 {
+		t.Fatalf("claims = %v, want the kept home's", claims)
+	}
+	if err := f.cluster.API().Core.CoreV1().PersistentVolumeClaims(kubeNamespace).Delete(t.Context(), claims[0],
+		metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("deleting the claim: %v", err)
+	}
+	_, _, err := homes.TakeBox(t.Context(), record, conversing("t2"))
+	var lost interface{ Loss() executorkeep.BoxLoss }
+	if !errors.Is(err, sandbox.ErrBoxGone) || !errors.As(err, &lost) ||
+		lost.Loss() != executorkeep.BoxClaimUnreachable {
+		t.Fatalf("TakeBox of a home whose claim went = %v; want it unreachable", err)
+	}
+	if pods := f.cluster.Pods(); len(pods) != 0 {
+		t.Errorf("the take of a home whose claim went started pods %v", pods)
+	}
+}
+
+// A CLAIM WRITE A CONTROLLER RACES IS WRITTEN AGAIN on the claim as it now
+// stands: the scheduler and the volume controllers write a box's claim too,
+// so a write refused on its stale version reads the claim afresh and retries.
+// Write a claim once, and the box's start fails on the conflict: this goes red.
+func TestAClaimWriteAControllerRacesIsWrittenAgain(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	var raced atomic.Bool
+	f.cluster.API().Core.(*fake.Clientset).PrependReactor("update", "persistentvolumeclaims",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if pvc, ok := action.(k8stesting.UpdateAction).GetObject().(*corev1.PersistentVolumeClaim); ok &&
+				raced.CompareAndSwap(false, true) {
+				f.cluster.SetClaim(pvc.Name, func(c *corev1.PersistentVolumeClaim) {
+					metav1.SetMetaDataAnnotation(&c.ObjectMeta, "controller", "wrote")
+				})
+			}
+			return false, nil, nil
+		})
+	homes := f.homes(t, "f1eet/node-1")
+	box, _, err := homes.CreateProvisioned(t.Context(), conversing("t1"), nil)
+	if err != nil {
+		t.Fatalf("CreateProvisioned with a raced claim write = %v; want the write retried", err)
+	}
+	held, _ := f.cluster.Claim(claimOfPod(t, f, box.ID()))
+	if !raced.Load() || len(held.OwnerReferences) != 1 || held.OwnerReferences[0].Name != box.ID() ||
+		held.Annotations["controller"] != "wrote" {
+		t.Fatalf("the raced claim = owners %+v, annotations %v; want the pod its owner over the "+
+			"controller's write", held.OwnerReferences, held.Annotations)
+	}
+}
+
+// A CLAIM DELETE A CONTROLLER RACES IS JUDGED AGAIN on the claim as it now
+// stands: a delete refused on its stale version reads the claim afresh, and
+// a record still the one forgotten is deleted at the version read then.
+//
+// Mutation: delete once, or with no version, and this goes red.
+func TestAClaimDeleteAControllerRacesIsJudgedAgain(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	_, kept := keepOne(t, f, homes)
+	var raced atomic.Bool
+	f.cluster.API().Core.(*fake.Clientset).PrependReactor("delete", "persistentvolumeclaims",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if raced.CompareAndSwap(false, true) {
+				f.cluster.SetClaim(action.(k8stesting.DeleteAction).GetName(), func(c *corev1.PersistentVolumeClaim) {
+					metav1.SetMetaDataAnnotation(&c.ObjectMeta, "controller", "wrote")
+				})
+			}
+			return false, nil, nil
+		})
+	if err := homes.KeptRecords().Forget(t.Context(), kept); err != nil {
+		t.Fatalf("Forget with a raced delete = %v", err)
+	}
+	if claims := f.cluster.Claims(); !raced.Load() || len(claims) != 0 {
+		t.Errorf("claims %v are left after a raced forget (raced %v), want the home deleted", claims, raced.Load())
+	}
+}
+
+func assertUnowned(t *testing.T, f *kubeFixture) {
+	t.Helper()
+	for _, name := range f.cluster.Claims() {
+		if c, _ := f.cluster.Claim(name); len(c.OwnerReferences) != 0 || c.DeletionTimestamp != nil {
+			t.Errorf("claim %s after the failed take: owners %+v, deleting %v", name, c.OwnerReferences,
+				c.DeletionTimestamp != nil)
+		}
+	}
+	if pods := f.cluster.Pods(); len(pods) != 0 {
+		t.Errorf("the failed take left pods %v", pods)
+	}
+}
+
+// A NEW HOME NO PROVISIONER BINDS IN TIME GIVES WAY TO THE POD'S OWN: past the
+// provisioning wait from its node's selection, its claim and pod go and the box
+// starts on its pod's own home.
+//
+// Mutation: wait on the claim past its wait, or leave the claim behind, and
+// this goes red.
+func TestANewHomeLeftUnprovisionedGivesWayToThePodsOwnHome(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	f.cluster.HoldProvisioning(true)
+	homes := f.homes(t, "f1eet/node-1")
+	sandbox.WaitKubeHomesWithin(homes.KubeBoxes, time.Hour, 200*time.Millisecond, 20*time.Millisecond, time.Hour)
+	box, _, err := homes.CreateProvisioned(t.Context(), conversing("t1"), nil)
+	if err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	if claim := claimOfPod(t, f, box.ID()); claim != "" {
+		t.Errorf("the box mounts claim %s, want its pod's own home", claim)
+	}
+	if claims := f.cluster.Claims(); len(claims) != 0 {
+		t.Errorf("claims %v are left, want the unprovisioned one gone", claims)
+	}
+	if pods := f.cluster.Pods(); len(pods) != 1 {
+		t.Errorf("pods %v, want the box's alone", pods)
+	}
+}
+
+// A FULL CLAIM QUOTA MAKES ROOM BY EVICTING THE HOME KEPT LONGEST AGO, once:
+// a new conversation's box gets its claim, and the home idle longest goes,
+// though its box is younger, each keep dated on the API server's clock.
+//
+// Mutation: evict none, the newest, or by the box's age, and this goes red.
+func TestAFullClaimQuotaEvictsTheHomeKeptLongestAgo(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	oldBox, old := keepOneSince(t, f, homes, f.cluster.Now().Add(2*time.Hour))
+	f.cluster.Advance(time.Hour)
+	newBox, kept := keepOne(t, f, homes)
+	if !old.KeptAt.Equal(kept.KeptAt.Add(-time.Hour)) {
+		t.Fatalf("the keeps are dated %v and %v, want the API server's times an hour apart", old.KeptAt,
+			kept.KeptAt)
+	}
+	f.cluster.SetClaimQuota(kubetest.ClaimQuota{Name: "homes", Count: 2})
+	box, _, err := homes.CreateProvisioned(t.Context(), conversing("t3"), nil)
+	if err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	if claimOfPod(t, f, box.ID()) == "" {
+		t.Fatal("the new box has no claim, though the quota could make room")
+	}
+	records, _ := homes.KeptRecords().List(t.Context())
+	if len(records) != 1 || records[0].Box != newBox {
+		t.Errorf("the waiting homes are %+v, want %s's alone, %s's evicted", records, newBox, oldBox)
+	}
+}
+
+// A HOME'S CLAIM RECORDS THE REVISION ITS SETUP KEY WAS MADE UNDER, which a
+// node's watch compares its own launch's revision with before it drops the
+// home for a changed setup; any node reading the record reads it alike.
+//
+// Mutation: write no activation on the claim, or read none back, and this
+// goes red.
+func TestAHomesClaimRecordsTheRevisionItsSetupKeyWasMadeUnder(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	activated := time.Date(2026, time.December, 1, 9, 30, 0, 123_000_000, time.UTC)
+	homes := f.homesUnder(t, "f1eet/node-1", activated)
+	if !homes.Activated().Equal(activated) {
+		t.Fatalf("the cell serves the revision of %v, want %v", homes.Activated(), activated)
+	}
+	_, kept := keepOne(t, f, homes)
+	want := configplane.ActivationStamp(activated)
+	if kept.KeyActivated() != want {
+		t.Fatalf("the kept home's key was made under %d, want %d", kept.KeyActivated(), want)
+	}
+	if read, _ := f.homes(t, "f1eet/node-2").KeptRecords().List(t.Context()); len(read) != 1 ||
+		read[0].KeyActivated() != want {
+		t.Errorf("another node reads %+v, want the key's revision %v", read, activated)
+	}
+}
+
+// A WATCH FORGETS A HOME ONLY AS IT READ IT: a record a take wrote since stays,
+// and one forgotten as it stands is deleted with its claim.
+//
+// Mutation: delete the claim whatever its record says now, and this goes red.
+func TestAKeptHomeIsForgottenOnlyAsItWasRead(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	box, read := keepOne(t, f, homes)
+	if lost, err := homes.KeptRecords().Take(t.Context(), box, "t1", "t2"); err != nil || lost != "" {
+		t.Fatalf("Take = %q, %v", lost, err)
+	}
+	if err := homes.KeptRecords().Forget(t.Context(), read); err != nil {
+		t.Fatalf("Forget: %v", err)
+	}
+	if len(f.cluster.Claims()) != 1 {
+		t.Fatal("a home taken since its record was read was deleted")
+	}
+	read.TakenBy = "t2"
+	if err := homes.KeptRecords().Forget(t.Context(), read); err != nil {
+		t.Fatalf("Forget: %v", err)
+	}
+	if claims := f.cluster.Claims(); len(claims) != 0 {
+		t.Errorf("claims %v are left, want the forgotten home's gone", claims)
+	}
+}
+
+// THE METER'S SWEEP DELETES A CLAIM A NODE LEFT WITH NO BOX AND NO RECORD once
+// it has seen it unchanged for its age, and no other: a waiting home stays,
+// and a claim written between two passes starts its age over.
+//
+// Mutation: sweep a waiting home, a claim on its first sight, or one seen
+// unchanged for less than its age, and this goes red.
+func TestTheSweepDeletesOnlyAClaimANodeLeftUnchanged(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	sandbox.WaitKubeHomesWithin(homes.KubeBoxes, time.Hour, time.Hour, time.Second, time.Hour)
+	kept, _ := keepOne(t, f, homes)
+	orphan := func() string {
+		box, _, err := homes.CreateProvisioned(t.Context(), conversing("t-orphan"), nil)
+		if err != nil {
+			t.Fatalf("CreateProvisioned: %v", err)
+		}
+		claim := claimOfPod(t, f, box.ID())
+		f.cluster.SetClaim(claim, func(c *corev1.PersistentVolumeClaim) { c.OwnerReferences = nil })
+		if err := homes.Kill(t.Context(), box.ID()); err != nil {
+			t.Fatalf("Kill: %v", err)
+		}
+		return claim
+	}
+	left, written := orphan(), orphan()
+	meter := func() {
+		if err := homes.Meter(t.Context(), nil); err != nil {
+			t.Fatalf("Meter: %v", err)
+		}
+	}
+	meter()
+	if len(f.cluster.Claims()) != 3 {
+		t.Fatalf("claims %v after one pass, want none swept on first sight", f.cluster.Claims())
+	}
+	meter()
+	if len(f.cluster.Claims()) != 3 {
+		t.Fatalf("claims %v after a second pass, want none swept before its age", f.cluster.Claims())
+	}
+	sandbox.WaitKubeHomesWithin(homes.KubeBoxes, time.Hour, time.Hour, time.Second, 0)
+	f.cluster.SetClaim(written, func(c *corev1.PersistentVolumeClaim) { c.Annotations["touched"] = "yes" })
+	meter()
+	claims := f.cluster.Claims()
+	if slices.Contains(claims, left) || !slices.Contains(claims, written) || len(claims) != 2 {
+		t.Errorf("claims %v after two passes, want %s swept, %s and %s's kept", claims, left, written, kept)
+	}
+}

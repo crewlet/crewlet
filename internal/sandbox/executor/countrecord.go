@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -310,12 +311,13 @@ type collectedCount struct {
 	// doubted is the most requests a counter knew of but could not count,
 	// which the verdict names.
 	doubted int
-	// changed is whether a record changed while it was read, which counts
-	// nothing and, under a cap, leaves the cap unheld.
-	changed bool
+	// unread is why a record was not read whole, "" where each was: it changed
+	// while it was read, or the box refused it ([refusedRecord]). Such a record
+	// counts nothing and, under a cap, leaves the cap unheld.
+	unread sandbox.WithheldReason
 	// spent is what the record that states its requests' spend says, read
 	// whole as one version ([recordSpender]): a figure of no requests where
-	// it was not named or changed while read; nil for a harness with none.
+	// it was not named or not read whole; nil for a harness with none.
 	spent *recordSpend
 }
 
@@ -365,11 +367,14 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 			if spends {
 				out.spent = &recordSpend{}
 			}
+			unread := refusedRecord(err)
 			if errors.Is(err, errRequestRecordChanged) {
-				out.changed = true
+				unread = sandbox.WithheldChanged
+			}
+			if unread != "" {
+				out.unread = unread
 				if turnCap > 0 && out.unheld == "" {
-					out.unheld = fmt.Sprintf("this run had a turn cap of %d model requests, and its record of "+
-						"them changed while it was counted, so its requests were not counted", turnCap)
+					out.unheld = uncountedCap(turnCap, unread)
 				}
 				continue
 			}
@@ -387,36 +392,85 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 	return out, nil
 }
 
+// uncountedCap is why a run's cap of turnCap was not held: the record its
+// requests are counted off was not read whole, for reason.
+func uncountedCap(turnCap int, reason sandbox.WithheldReason) string {
+	what := "could not be read where the run left it"
+	switch reason {
+	case sandbox.WithheldChanged:
+		what = "changed while it was counted"
+	case sandbox.WithheldUnreached:
+		what = "was not read before its script ended"
+	}
+	return fmt.Sprintf("this run had a turn cap of %d model requests, and its record of them %s, so its "+
+		"requests were not counted", turnCap, what)
+}
+
 // chargedSpend is the run's spend: its record's where the record states one
 // ([recordSpender]) showing at least the requests the stream does, which
 // counts every request once, a compression's included; else the stream's,
 // a lower bound, which is the whole of it for a harness with no such record.
 // The record's figure REPLACES the stream's, never adds to it, the stream's
 // requests being among the record's. gap is what the charge may leave out,
-// for the collection to say ([spendGap]).
+// for [spendGap.mark] to name.
 func chargedSpend(streamed *runSpend, streamRequests int, record *recordSpend) (*runSpend, spendGap) {
 	switch {
 	case record == nil, record.requests == 0 && streamRequests == 0:
 		return streamed, spendGap{}
 	case record.requests < streamRequests:
-		return streamed, spendGap{recordBehind: true, recorded: record.requests, streamed: streamRequests}
+		return streamed, spendGap{recordBehind: true, recorded: record.requests}
 	}
 	spent := record.spend
-	return &spent, spendGap{uncharged: record.uncharged, unread: record.unread}
+	return &spent, spendGap{uncharged: record.uncharged, unread: record.unread, charged: true}
 }
 
 // spendGap is what a run's charged spend may leave out: requests its record
 // counted with tokens it could not read, lines that may be requests it could
 // not read at all, or a record behind its stream, whose lower bound is charged
-// instead. Zero is a charge that leaves nothing out.
+// instead. charged says the record's figure replaced the stream's.
 type spendGap struct {
-	uncharged, unread  int
-	recordBehind       bool
-	recorded, streamed int
+	uncharged, unread int
+	recordBehind      bool
+	recorded          int
+	charged           bool
 }
 
-// open reports whether the charge may leave anything out.
-func (g spendGap) open() bool { return g.uncharged > 0 || g.unread > 0 || g.recordBehind }
+// mark is the run's [types.SpendGap] once the charge was made, of spent, and
+// unread (why the record was not read whole), gap and why the stream's
+// own. A record unread, missing or behind its stream leaves the stream's
+// figure, a lower bound; one with lines or tokens it could not read is short
+// too: each cut, or unknown where the charge is nothing. A record charged
+// whole clears the stream's gap, its figure replacing the stream's; a stream
+// whose own gap is unknown keeps it. Each case names its own reason, so the
+// record, the alarm and the gap metric say what a log line once did.
+func (g spendGap) mark(spent *runSpend, unread sandbox.WithheldReason, gap types.SpendGap, why types.SpendGapWhy) (
+	types.SpendGap, types.SpendGapWhy) {
+	short := func(w types.SpendGapWhy) (types.SpendGap, types.SpendGapWhy) {
+		if spent == nil {
+			return types.SpendUnknown, w
+		}
+		return shortBy(*spent, w)
+	}
+	switch {
+	case (unread != "" || g.recordBehind) && gap == types.SpendUnknown:
+		return gap, why
+	case unread == sandbox.WithheldChanged:
+		return short(types.SpendWhyRecordChanged)
+	case unread != "":
+		return short(types.SpendWhyRecordRefused)
+	case g.recordBehind && g.recorded == 0:
+		return short(types.SpendWhyRecordMissing)
+	case g.recordBehind:
+		return short(types.SpendWhyRecordBehind)
+	case g.charged && g.unread > 0:
+		return short(types.SpendWhyRecordLineUnread)
+	case g.charged && g.uncharged > 0:
+		return short(types.SpendWhyRecordTokensUnread)
+	case g.charged:
+		return "", ""
+	}
+	return gap, why
+}
 
 // restart begins the reading at the record's first byte, with a fresh count.
 func (c *recordCount) restart(ctx context.Context, box sandbox.Sandbox, paths Paths) error {

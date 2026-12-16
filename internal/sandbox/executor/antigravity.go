@@ -697,7 +697,7 @@ func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 // name, by its file's name or its own.
 func agyGuard(paths Paths) string {
 	q := shellword.Quote
-	agents := []string{q(paths.AgyConfig()) + "/agents/*"}
+	agents := []string{q(paths.AgyCustomizations()) + "/agents/*"}
 	for _, root := range []string{q(paths.Home), q(paths.Home) + "/*"} {
 		for _, dir := range agyRootDirs {
 			agents = append(agents, root+"/"+dir+"/agents/*")
@@ -716,8 +716,8 @@ for f in %[3]s; do [ -f "$f" ] || continue; if [ "${f##*/}" = "$an.md" ] || grep
 // checkout's root directory, in every spelling, with its plugins.
 func agyNamingFiles(paths Paths) []string {
 	q := shellword.Quote
-	files := []string{q(paths.AgyConfig()) + "/hooks.json", q(paths.AgyConfig()) + "/mcp_config.json"}
-	plugins := []string{q(paths.AgyConfig()) + "/plugins/*", q(paths.AgyHome()) + "/plugins/*"}
+	files := []string{q(paths.AgyCustomizations()) + "/hooks.json", q(paths.AgyCustomizations()) + "/mcp_config.json"}
+	plugins := []string{q(paths.AgyCustomizations()) + "/plugins/*", q(paths.AgyHome()) + "/plugins/*"}
 	// agy loads the run directory as a root too; it needs no read, made afresh
 	// for each start and removed at its end ([agyRunDir]).
 	for _, root := range []string{q(paths.Home), q(paths.Home) + "/*"} {

@@ -74,8 +74,13 @@ func TestASeatsCodeDayIsStampedByWhatItCounts(t *testing.T) {
 	if v, err := stamp(working); err != nil || v != 11 {
 		t.Errorf("a seat's day carrying its working time is stamped %d (%v), want 11", v, err)
 	}
-	if usage.RecordVersion != 11 {
-		t.Errorf("this build reads version %d, want 11", usage.RecordVersion)
+	gapped := seatRecord("node-a", "2026-09-23", "seat-1", "m")
+	gapped.Tokens[0].Gapped = 1
+	if v, err := stamp(gapped); err != nil || v != 12 {
+		t.Errorf("a seat's day counting a run nobody read whole is stamped %d (%v), want 12", v, err)
+	}
+	if usage.RecordVersion != 12 {
+		t.Errorf("this build reads version %d, want 12", usage.RecordVersion)
 	}
 
 	person := usage.Record{RecordEnvelope: usage.RecordEnvelope{Writer: "node-a",

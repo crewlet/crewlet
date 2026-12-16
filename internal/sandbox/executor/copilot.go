@@ -219,6 +219,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// person's own instruction directories (pi, ps).
 	line(`pi=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-}; ps=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS+1}`)
 	b.WriteString(Copilot{}.checkoutHome(paths).prepare())
+	b.WriteString(recordsDue())
 	b.WriteString(copilotAttempts(paths, strings.Join(parts, " ")))
 	b.WriteString(copilotUsage())
 	b.WriteString(copilotCapture(paths))
@@ -397,37 +398,49 @@ func copilotSessionGate(session Session, paths Paths, rewired bool) string {
 // `session.usage_record`s ([copilotUsage]).
 const copilotUsageMark = "crewlet.usage"
 
+// copilotCompactionMark is the type of a line the script adds after its
+// [copilotUsageMark] for each `session.compaction_complete` this process
+// wrote: `{"type":"crewlet.compaction","data":{"compactionTokensUsed":{…}}}`,
+// the usage alone, since the line it comes from carries the whole summary
+// and can pass the stream's line bound ([copilotUsage]).
+const copilotCompactionMark = "crewlet.compaction"
+
 // copilotJournalAtLaunch is the part of a run's script that keeps, before its
 // harness starts, what the session's journal "$ev" then held, which the usage
 // after it is read past ([copilotUsage]): its events.jsonl's line count (el) and
 // its highest rotated file (en, [copilotLastRotated]). The count is read by
 // awk, or compared by its digits ([sizeBelow]), never summed in the shell.
 func copilotJournalAtLaunch() string {
-	return `el=0; if [ -f "$ev" ]; then el=$(wc -l < "$ev" | tr -d ' '); case $el in ''|*[!0-9]*) el=0;; esac; fi` +
+	return unreadRecordShell + `el=0; if [ -f "$ev" ]; then el=$(wc -l < "$ev" | tr -d ' '); elif crthere "$ev"; then el=; fi; case $el in *[!0-9]*) el=;; esac` +
 		"\n" + copilotLastRotated("en") + "\n"
 }
 
 // copilotUsage is the part of a run's script that adds to its stream (the
 // script's stdout) the run's own usage, once its harness has exited: the mark
-// ([copilotUsageMark]), then every `session.usage_record` this process wrote.
-// Copilot prints neither to its stream, and its result states no tokens, so
-// these are the run's spend ([copilotEvents.runSpend]). ONLY THIS PROCESS'S:
-// the records past the el lines events.jsonl held at launch, in the files a
-// rotation moved them to as well ([copilotLastRotated]), so a run whose harness
-// wrote none spent nothing rather than a run before it. The el lines are
-// skipped in the file named as the launch's head (uh), never in whichever file
-// opens the list. A box with no awk adds no mark, and says so: its spend is not
-// stated.
+// ([copilotUsageMark]), then every `session.usage_record` and compaction's
+// usage ([copilotCompactionMark]) this process wrote. Copilot prints neither to
+// its stream, and its result states no tokens, so these are the run's spend
+// ([copilotEvents.runSpend]). ONLY THIS PROCESS'S: the records past the el
+// lines events.jsonl held at launch, in the files a rotation moved them to as
+// well ([copilotLastRotated]), so a run whose harness wrote none spent nothing
+// rather than a run before it. The el lines are skipped in the file named as
+// the launch's head (uh), never in whichever file opens the list. A file of
+// them that is there and cannot be read is said ([unreadRecordShell]). A box
+// with no awk adds no mark, and says so: its spend is not stated.
 func copilotUsage() string {
-	return `if command -v awk > /dev/null 2>&1; then
+	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
   printf '%s\n' '{"type":"` + copilotUsageMark + `"}'
-  if [ -f "$ev" ]; then
+  ud=${ev%/*}
+  if [ -z "$el" ]; then crunread; elif crrecords "${ud%/*}" && crrecords "$ud" && crrecord "$ev"; then
     set -- "$ev"; uh=$ev; ` + copilotLastRotated("i") + `
     [ "$i" -le "$en" ] || uh=${ev%.jsonl}.$((en + 1)).jsonl
-    while [ "$i" -gt "$en" ]; do if [ -f "${ev%.jsonl}.$i.jsonl" ]; then set -- "${ev%.jsonl}.$i.jsonl" "$@"; fi; i=$((i - 1)); done
-    uh=$uh awk -v el="$el" '(FILENAME != ENVIRON["uh"] || FNR > el) && index($0, "{\"type\":\"session.usage_record\"") == 1' "$@" 2> /dev/null
+    while [ "$i" -gt "$en" ]; do if crrecord "${ev%.jsonl}.$i.jsonl"; then set -- "${ev%.jsonl}.$i.jsonl" "$@"; fi; i=$((i - 1)); done
+    uh=$uh awk -v el="$el" 'FILENAME == ENVIRON["uh"] && FNR <= el { next }
+      index($0, "{\"type\":\"session.usage_record\"") == 1 { print; next }
+      index($0, "{\"type\":\"session.compaction_complete\"") == 1 && match($0, /"compactionTokensUsed":[{][^{}]*[}]/) {
+        print "{\"type\":\"` + copilotCompactionMark + `\",\"data\":{" substr($0, RSTART, RLENGTH) "}}" }' "$@" 2> /dev/null || crunread
   fi
-else
+  ` + recordsRead() + `else
   echo 'crewlet: this box has no awk, so the run'"'"'s own usage was not read from its session' >&2
 fi
 `

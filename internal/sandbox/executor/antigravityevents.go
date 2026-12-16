@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -134,6 +135,7 @@ type agyEvents struct {
 	requests   int
 	spent      agyUsage
 	spentLines bool
+	skips      usageSkips
 
 	transcript transcriptLines
 	following  bool
@@ -142,6 +144,7 @@ type agyEvents struct {
 var (
 	_ runSpender    = (*agyEvents)(nil)
 	_ limitReporter = (*agyEvents)(nil)
+	_ spendGapper   = (*agyEvents)(nil)
 )
 
 // Entries implements [Decoder].
@@ -150,18 +153,24 @@ func (d *agyEvents) Entries(end bool) []string {
 	return d.transcript.take(end)
 }
 
-// Skipped implements [Decoder]. A response past the bound is still a request:
-// its head names its type and its tail its usage (both measured within the
-// windows on 1.5.30), so it is counted and charged, its words lost.
+// Skipped implements [Decoder]. A response or a checkpoint past the bound is
+// still a request: its head names its type and its tail its usage (both
+// measured within the windows on 1.5.30), so it is counted and charged, its
+// words lost; one whose tail shows no usage is counted, its tokens unread.
 func (d *agyEvents) Skipped(line LongLine) {
-	if inEither(line, `"step_type":"`+agyResponse+`"`) {
+	response := inEither(line, `"step_type":"`+agyResponse+`"`)
+	if response || inEither(line, `"step_type":"`+agyCheckpoint+`"`) {
 		d.requests++
-		d.answer = ""
+		if response {
+			d.answer = ""
+		}
 		in, ok1 := windowInt(line.Tail, "input_tokens", true)
 		out, ok2 := windowInt(line.Tail, "output_tokens", true)
 		cached, _ := windowInt(line.Tail, "cache_read_tokens", true)
 		if ok1 && ok2 {
 			d.spend(agyUsage{InputTokens: in, Output: out, CacheRead: cached})
+		} else {
+			d.skips.skip()
 		}
 	} else if windowField(line.Head, "event", false) == "" {
 		d.undecided++
@@ -346,6 +355,25 @@ func (d *agyEvents) runSpend() (runSpend, bool) {
 		return runSpend{}, false
 	}
 	return runSpend{input: d.spent.InputTokens, cacheRead: d.spent.CacheRead, output: d.spent.Output}, true
+}
+
+// spendGap implements [spendGapper]: unknown where the stream holds no event,
+// so nothing states what the run spent; a figure short by a skipped line's
+// tokens ([usageSkips]); and one short by whatever was in flight where the
+// stream ended with no result, a run killed inside a checkpoint or a response,
+// whose step agy writes only once it is done: cut, or unknown where the rest
+// stated nothing.
+func (d *agyEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
+	spent, _ := d.runSpend()
+	switch {
+	case !d.sawEvent:
+		return types.SpendUnknown, types.SpendWhyStreamMissing
+	case d.skips.skipped:
+		return d.skips.gap(spent)
+	case d.results == 0:
+		return shortBy(spent, types.SpendWhyEndedUnsaid)
+	}
+	return "", ""
 }
 
 // limitReport is the run's spent quota line ([limitReporter]).

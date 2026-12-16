@@ -6,7 +6,10 @@ import {
   bandLabel,
   bandsOf,
   phaseColor,
+  SPEND_UNREAD,
+  spendFigure,
   spenderWords,
+  spendTitle,
   spentOnly,
   unbandedTokens,
 } from "./spend.ts";
@@ -177,5 +180,22 @@ describe("a team's spenders", () => {
     expect(spenderWords(3, 1)).toBe("1 person and 2 agents");
     expect(spenderWords(3, 2)).toBe("2 people and 1 agent");
     expect(spenderWords(0, 0)).toBeUndefined();
+  });
+});
+
+describe("a figure with runs Crewlet could not read", () => {
+  it("is the figure where every run was read, at least it where some were not, unknown where nothing was", () => {
+    expect(spendFigure(1_500_000, 0)).toBe("1.5M");
+    expect(spendFigure(1_500_000, undefined)).toBe("1.5M");
+    expect(spendFigure(1_500_000, 2)).toBe("at least 1.5M");
+    expect(spendFigure(0, 1)).toBe("unknown");
+  });
+
+  it("says why it falls short, in the engine's sentence", () => {
+    expect(spendTitle(1200, 0)).toBe("1,200 tokens");
+    expect(spendTitle(1200, 2)).toBe(
+      `At least 1,200 tokens: 2 runs not read whole. ${SPEND_UNREAD}`,
+    );
+    expect(spendTitle(0, 1)).toBe(`Unknown: 1 run not read whole. ${SPEND_UNREAD}`);
   });
 });

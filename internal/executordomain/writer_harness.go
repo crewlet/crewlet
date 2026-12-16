@@ -123,8 +123,9 @@ func checkChange(f executorkeep.FileChange) error {
 			"once", f.Path, executorkeep.HarnessSetMaxEntries)
 	case f.Captured != nil && f.Object != nil:
 		return invalid("file %q is carried inline and in an object: a change carries one", f.Path)
-	case f.Removed() && (f.Digest != "" || f.Size != 0):
-		return invalid("file %q is removed and names digest %q: a removal names none", f.Path, f.Digest)
+	case f.Removed() && (f.Digest != "" || f.Size != 0 || f.Executable):
+		return invalid("file %q is removed and names digest %q, size %d or an executable bit: a removal names "+
+			"none", f.Path, f.Digest, f.Size)
 	case f.Captured != nil && (f.Digest != executorkeep.FileDigest(*f.Captured) ||
 		f.Size != int64(len(*f.Captured))):
 		return invalid("file %q's inline content is not the digest and size it names", f.Path)
@@ -332,7 +333,7 @@ func readHarnessBasis(ctx context.Context, tx *sql.Tx, handle, harness string) (
 }
 
 // harnessRecorded reports whether the set holds every file record wrote, at
-// its digest, and none it removed.
+// its digest and executable bit, and none it removed.
 func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool, error) {
 	recorded := true
 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
@@ -340,7 +341,8 @@ func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool
 		for _, put := range record.Put {
 			f, err := scanHarnessFile(tx.QueryRowContext(ctx, harnessFileStatement, record.Handle, record.Harness,
 				put.Path), record.Handle, record.Harness)
-			if errors.Is(err, sql.ErrNoRows) || (err == nil && f.Digest != put.Digest) {
+			if errors.Is(err, sql.ErrNoRows) || (err == nil &&
+				(f.Digest != put.Digest || f.Executable != put.Executable)) {
 				recorded = false
 				return nil
 			}
@@ -397,7 +399,7 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 	for _, planned := range p.puts {
 		record.Put = append(record.Put, HarnessPut{Path: planned.path, Kind: planned.kind, Format: planned.format,
 			Digest: executorkeep.FileDigest(planned.content), Size: int64(len(planned.content)),
-			Content: planned.content, Entries: planned.entries})
+			Executable: planned.executable, Content: planned.content, Entries: planned.entries})
 		if encodedLen(planned.content) > HarnessInlineMaxBytes {
 			if err = putObject(len(record.Put) - 1); err != nil {
 				return HarnessFiles{}, "", err
@@ -497,11 +499,12 @@ type harnessPlanner struct {
 
 // plannedPut is one file the plan writes whole.
 type plannedPut struct {
-	path    string
-	kind    executorkeep.FileKind
-	format  string
-	content string
-	entries []HarnessEntries
+	path       string
+	kind       executorkeep.FileKind
+	format     string
+	executable bool
+	content    string
+	entries    []HarnessEntries
 }
 
 // stored is the file the snapshot holds at path, nil where none.
@@ -560,12 +563,11 @@ func (p *harnessPlanner) goneMark(path string) {
 	p.gone[path] = true
 }
 
-// write plans path as merged, replacing any plan of it already made: each
-// entry the merge wrote is wroteBy's, every other keeps the turn the plan or,
+// write plans file, its path, kind, format and executable bit, as merged,
+// replacing any plan of it already made: each entry the merge wrote is wroteBy's, every other keeps the turn the plan or,
 // failing it, the stored row names. A merge leaving no entry removes the file.
-func (p *harnessPlanner) write(path string, kind executorkeep.FileKind, format string, m executorkeep.Merged,
-	wroteBy string) {
-
+func (p *harnessPlanner) write(file plannedPut, m executorkeep.Merged, wroteBy string) {
+	path := file.path
 	turns := map[string]string{}
 	at := slices.IndexFunc(p.puts, func(put plannedPut) bool { return put.path == path })
 	switch f := p.stored(path); {
@@ -602,12 +604,12 @@ func (p *harnessPlanner) write(path string, kind executorkeep.FileKind, format s
 	for _, turn := range slices.Sorted(maps.Keys(byTurn)) {
 		entries = append(entries, HarnessEntries{Turn: turn, Keys: slices.Sorted(slices.Values(byTurn[turn]))})
 	}
-	put := plannedPut{path: path, kind: kind, format: format, content: *m.Content, entries: entries}
+	file.content, file.entries = *m.Content, entries
 	if at >= 0 {
-		p.puts[at] = put
+		p.puts[at] = file
 		return
 	}
-	p.puts = append(p.puts, put)
+	p.puts = append(p.puts, file)
 }
 
 // merge is [executorkeep.MergeOn] in the named format, and in the whole file
@@ -661,22 +663,28 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 			continue
 		}
 		seen[f.Path] = true
-		stored, err := p.content(p.stored(f.Path))
+		was := p.stored(f.Path)
+		stored, err := p.content(was)
 		if err != nil {
 			return err
+		}
+		var wasExecutable *bool
+		if was != nil {
+			wasExecutable = &was.Executable
 		}
 		m, format, err := p.merge(f.Format, stored, f.Base, captured)
 		if err != nil {
 			return err
 		}
-		if !m.Changed {
+		executable := executorkeep.MergeExecutable(wasExecutable, f.Base, f.Executable)
+		if !m.Changed && (m.Content == nil || was == nil || was.Executable == executable) {
 			continue
 		}
 		if m.Content != nil && len(*m.Content) > executorkeep.HarnessFileMaxBytes {
 			p.leave(f.Path, executorkeep.LeftTooLarge)
 			continue
 		}
-		p.write(f.Path, f.Kind, format, m, t.Provenance.Turn)
+		p.write(plannedPut{path: f.Path, kind: f.Kind, format: format, executable: executable}, m, t.Provenance.Turn)
 	}
 	p.bound()
 	return nil
@@ -710,14 +718,48 @@ func (p *harnessPlanner) dropForRoom(path string) error {
 	return p.finish()
 }
 
-// removeFile plans one file's removal.
+// removeFile plans one file's removal, or a skill directory's: every file
+// under it, in the one record ([executorkeep.SkillDir]). A file of a skill
+// alone is refused ([PartOfSkillError]).
 func (p *harnessPlanner) removeFile(path string) error {
 	f := p.stored(path)
 	if f == nil {
-		return fmt.Errorf("%w: %s's %s file %q", ErrNotFound, p.snap.set.Handle, p.snap.set.Harness, path)
+		if skill := p.storedSkill(path + "/" + executorkeep.SkillFile); skill == nil {
+			return fmt.Errorf("%w: %s's %s file %q", ErrNotFound, p.snap.set.Handle, p.snap.set.Harness, path)
+		}
+		for _, g := range p.snap.set.Files {
+			if strings.HasPrefix(g.Path, path+"/") {
+				p.removes = append(p.removes, g.Path)
+				p.goneMark(g.Path)
+			}
+		}
+		return nil
+	}
+	if err := p.partOfSkill(f); err != nil {
+		return err
 	}
 	p.removes = append(p.removes, path)
 	p.goneMark(path)
+	return nil
+}
+
+// storedSkill is the stored skill file at path, nil where the set holds none.
+func (p *harnessPlanner) storedSkill(path string) *HarnessFile {
+	if f := p.stored(path); f != nil && f.Kind == executorkeep.FileSkill {
+		return f
+	}
+	return nil
+}
+
+// partOfSkill refuses a change to f alone where f is a file of a skill
+// directory, which is one entry: deleting it alone would leave the skill broken.
+func (p *harnessPlanner) partOfSkill(f *HarnessFile) error {
+	if f.Kind != executorkeep.FileSkill {
+		return nil
+	}
+	if dir, ok := executorkeep.SkillDir(f.Path, func(q string) bool { return p.storedSkill(q) != nil }); ok {
+		return &PartOfSkillError{Path: f.Path, Skill: dir}
+	}
 	return nil
 }
 
@@ -726,6 +768,9 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 	f := p.stored(path)
 	if f == nil {
 		return fmt.Errorf("%w: %s's %s file %q", ErrNotFound, p.snap.set.Handle, p.snap.set.Harness, path)
+	}
+	if err := p.partOfSkill(f); err != nil {
+		return err
 	}
 	content, err := p.content(f)
 	if err != nil {
@@ -742,7 +787,7 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 		return fmt.Errorf("%w: entry %q of %s's %s file %q", ErrNotFound, key, p.snap.set.Handle,
 			p.snap.set.Harness, path)
 	}
-	p.write(path, f.Kind, f.Format, m, "")
+	p.write(plannedPut{path: path, kind: f.Kind, format: f.Format, executable: f.Executable}, m, "")
 	return nil
 }
 
@@ -809,11 +854,11 @@ func (p *harnessPlanner) finish() error {
 	for changed := len(p.gone) > 0; changed; {
 		changed = false
 		for _, path := range p.keptPaths() {
-			format, kind, content, err := p.planned(path)
+			file, err := p.planned(path)
 			if err != nil {
 				return err
 			}
-			m, err := executorkeep.Unlink(p.format(format), path, content,
+			m, err := executorkeep.Unlink(p.format(file.format), path, file.content,
 				func(target string) bool { return p.gone[target] })
 			if errors.Is(err, executorkeep.ErrUnsplit) {
 				continue
@@ -822,7 +867,7 @@ func (p *harnessPlanner) finish() error {
 				return err
 			}
 			if m.Changed {
-				p.write(path, kind, format, m, "")
+				p.write(file, m, "")
 				changed = true
 			}
 		}
@@ -851,17 +896,17 @@ func (p *harnessPlanner) keptPaths() []string {
 	return out
 }
 
-// planned is a kept path's format, kind and content as the plan leaves it.
-func (p *harnessPlanner) planned(path string) (string, executorkeep.FileKind, string, error) {
+// planned is a kept path's file as the plan leaves it, its entries apart.
+func (p *harnessPlanner) planned(path string) (plannedPut, error) {
 	for _, put := range p.puts {
 		if put.path == path {
-			return put.format, put.kind, put.content, nil
+			return put, nil
 		}
 	}
 	f := p.stored(path)
 	content, err := p.content(f)
 	if err != nil {
-		return "", "", "", err
+		return plannedPut{}, err
 	}
-	return f.Format, f.Kind, *content, nil
+	return plannedPut{path: path, kind: f.Kind, format: f.Format, executable: f.Executable, content: *content}, nil
 }

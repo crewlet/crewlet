@@ -1306,6 +1306,30 @@ func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,
 	return picked, picked.Provider.(*harness.Provider), pick, nil
 }
 
+var _ runner.MemoryNoter = (*agentLauncher)(nil)
+
+// MemoryNote is [runner.MemoryNoter]: the notes of the harnesses the seat's
+// executor chain runs ([executor.MemoryNotes]), whichever a launch picks.
+// None where the chain cannot be walked, which the launch then refuses with
+// its own reason.
+func (l *agentLauncher) MemoryNote(context.Context) string {
+	manager := l.company.catalogue
+	if manager == nil {
+		return ""
+	}
+	members, err := executorRunners(l.company, l.seat, manager)
+	if err != nil {
+		return ""
+	}
+	runners := make([]string, 0, len(members))
+	for _, m := range members {
+		if agent, ok := m.Provider.(*harness.Provider); ok {
+			runners = append(runners, agent.Harness())
+		}
+	}
+	return executor.MemoryNotes(runners)
+}
+
 // executorRunners is seat's executor chain as a launch can take it: every
 // member, in chain order, that is a harness with an in-box runner in
 // manager — the members [agentLauncher.member] picks among, and so every

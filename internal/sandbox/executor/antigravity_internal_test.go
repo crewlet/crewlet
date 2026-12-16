@@ -682,3 +682,20 @@ func TestAnOversizeAntigravityRunNamesOnlyThePromptAndPolicies(t *testing.T) {
 		t.Errorf("the refusal does not name the prompt and policies: %v", err)
 	}
 }
+
+// AGY'S GUARD RENDERS, FOR A HOME A SHELL MUST QUOTE, THE BYTES ITS FIXTURE
+// HOLDS: each path quoted where it joins its glob, so a rename of a path, or
+// the config paths named beside its root, moves no byte of what a box runs
+// unless the fixture moves with it.
+//
+// Mutation, red: render the hooks file through AgyHooksConfig, quoted whole.
+func TestAgysGuardScriptIsTheOneItsFixtureHolds(t *testing.T) {
+	t.Parallel()
+	want, err := os.ReadFile("testdata/agy/guard.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := agyGuard(Paths{Home: "/home/crew let's"}); got != string(want) {
+		t.Errorf("agyGuard renders\n%s\nwant, byte for byte\n%s", got, want)
+	}
+}

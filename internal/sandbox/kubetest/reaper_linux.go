@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"runtime"
@@ -34,12 +35,12 @@ func reap() error {
 	buf, oob := make([]byte, 1<<16), make([]byte, unix.CmsgSpace(4*4))
 	for {
 		n, oobn, _, _, err := sock.ReadMsgUnix(buf, oob)
+		if errors.Is(err, io.EOF) {
+			break // THE SUITE CLOSED THE SOCKET: the pod ended. Go reads a seqpacket's zero read as EOF.
+		}
 		if err != nil {
 			r.killAll()
 			return fmt.Errorf("read a spawn: %w", err)
-		}
-		if n == 0 {
-			break // the suite closed the socket: the pod ended
 		}
 		files, err := received(oob[:oobn])
 		if err != nil {

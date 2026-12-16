@@ -62,6 +62,9 @@ interface HarnessFileRow {
 
 /** One harness file as a listing shows it: its row and its entries. */
 export interface HarnessMemoryFile extends HarnessFileRow {
+  /** The skill directory the file belongs to (`skills/deploy`), absent for a
+   *  file of none: a skill is one entry, deleted by its directory alone. */
+  skill?: string;
   entries: HarnessMemoryEntry[];
 }
 
@@ -78,7 +81,13 @@ export type HarnessLeftOutWhy =
   | "unbased"
   | "unapplied"
   | "readers_unknown"
-  | "still_running";
+  | "still_running"
+  | "unkeyed"
+  | "other_key"
+  | "in_checkout"
+  | "never_carried"
+  | "setup_unknown"
+  | "unlisted";
 
 /** One file an apply left out, and why. */
 interface HarnessLeftOutFile {

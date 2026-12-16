@@ -53,6 +53,12 @@ func TestAClaudeMemorysDeleteTakesItsIndexLine(t *testing.T) {
 	if err != nil || shown(m) != "- [A](a.md) — a\n" {
 		t.Errorf("the index without b.md is %q (%v)", shown(m), err)
 	}
+	// A title holding a pair of brackets is a title, never its neighbour's text.
+	m, err = Unlink(ClaudeMemoryIndex, "MEMORY.md", "- [A](a.md) — a\n- [arr[0] fix](b.md) — b\n- [x] see [c](c.md)\n",
+		func(p string) bool { return p == "a.md" || p == "c.md" })
+	if err != nil || shown(m) != "- [arr[0] fix](b.md) — b\n- [x] see [c](c.md)\n" {
+		t.Errorf("the index without a.md is %q (%v)", shown(m), err)
+	}
 	first, err := Merge(ClaudeMemoryIndex, ptr(index), ptr(index), ptr(index+"- [C](c.md) — c\n"))
 	if err != nil {
 		t.Fatalf("the first turn's merge: %v", err)
