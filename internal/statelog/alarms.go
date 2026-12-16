@@ -1979,7 +1979,7 @@ var table = []rule{
 			"gitlet.max_transfers is set, give it fewer transfers. What the node " +
 			"keeps is fixed when it boots: first the Go runtime's share for the " +
 			"executor's pools it runs and its object store's buffers (167 MiB of " +
-			"transcript reads and buffers, 2 275 MiB on " +
+			"transcript reads and buffers, 2 255 MiB on " +
 			"a node running seats, and 38 MiB for each further set of stage " +
 			"buffers and 20 MiB for each further reading its memory backs past " +
 			"its floors) and the answers in flight (284 MiB), the store's page " +

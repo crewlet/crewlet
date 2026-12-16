@@ -14,8 +14,7 @@ import (
 // runner added to the profiles adds its title here
 // ([TestEveryListedRunnerIsRegisteredInProfileOrder]).
 var runnerSections = map[string]string{
-	"claude-code": "Claude Code", "opencode": "OpenCode", "codex": "Codex", "gemini-cli": "Gemini CLI",
-	"qwen-code": "Qwen Code", "copilot": "GitHub Copilot CLI", "grok": "Grok Build", "muse-code": "Muse Code",
+	"claude-code": "Claude Code", "opencode": "OpenCode", "codex": "Codex", "qwen-code": "Qwen Code", "copilot": "GitHub Copilot CLI", "grok": "Grok Build", "muse-code": "Muse Code",
 	"kimi-code": "Kimi Code", "hermes": "Hermes Agent", "pi": "Pi", "antigravity-cli": "Antigravity CLI",
 }
 

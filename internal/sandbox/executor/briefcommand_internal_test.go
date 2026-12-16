@@ -2,12 +2,12 @@ package executor
 
 import "testing"
 
-// A BRIEF BEGINNING WITH A SLASH REACHES THE MODEL AS WORDS. Gemini CLI and
-// Qwen Code trim a prompt with JavaScript's trim and run it as a command of
-// their own where it then begins with `/` (`/init` wrote a memory file on
-// both, measured on 0.70.0 and 0.28.4), so the slashes and the space around
-// them go, however many, and whatever trim would remove before them; every
-// other brief, a slash inside it included, is handed byte for byte.
+// A BRIEF BEGINNING WITH A SLASH REACHES THE MODEL AS WORDS. Qwen Code trims a
+// prompt with JavaScript's trim and runs it as a command of its own where it
+// then begins with `/` (`/init` wrote a memory file, measured on 0.28.4), so
+// the slashes and the space around them go, however many, and whatever trim
+// would remove before them; every other brief, a slash inside it included, is
+// handed byte for byte.
 //
 // Mutations, each red: strip one slash only; trim only ASCII space; strip a
 // brief that does not begin with a slash.

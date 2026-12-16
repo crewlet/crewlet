@@ -20,13 +20,13 @@ import (
 	"github.com/crewlet/crewlet/internal/hostbox/hostboxtest"
 )
 
-// The cases here hold the SHARED LOGIN TO BEING ONE LOGIN. kimi-code,
-// gemini-cli and hermes each keep a login in two files, and a
-// login is only a login while both come from the same sign-in: every writer
-// used to replace them one rename at a time, so a writer killed or refused by
-// the disk between two renames left half of one, which every presence check,
-// seed, export and restore then took for a whole login. Every writer now writes
-// the login in one committed step and every reader reads it whole
+// The cases here hold the SHARED LOGIN TO BEING ONE LOGIN. kimi-code and
+// hermes each keep a login in two files, and a login is only a login while
+// both come from the same sign-in: every writer used to replace them one
+// rename at a time, so a writer killed or refused by the disk between two
+// renames left half of one, which every presence check, seed, export and
+// restore then took for a whole login. Every writer now writes the login in
+// one committed step and every reader reads it whole
 // ([hostbox.WriteCredentials]); these cases kill the writers, leave a write
 // standing part way, and race a reader against a writer.
 

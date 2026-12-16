@@ -17,12 +17,12 @@ import (
 // harness's resume loads: its record's lines from its newest compaction on
 // and, before it, what that release reads there ([recordTrimmer]: Codex its
 // first line, Copilot all but the turns the summary replaced, Muse Code
-// nothing, Gemini CLI and Qwen Code their first line, Hermes every row but the
-// messages the compaction replaced, its settled admissions' results slimmed,
-// OpenCode its `info` and kept turns, Pi its kept turns, settings and system
-// messages, re-linked), never past a run's start it records ([trimStartVar]);
-// or its store but the blobs no resume reads (Grok Build, [grokTrimmed]). It cuts
-// the pack's copy and costs no model call. Only a measured release is trimmed
+// nothing, Qwen Code its first line, Hermes every row but the messages the
+// compaction replaced, its settled admissions' results slimmed, OpenCode its
+// `info` and kept turns, Pi its kept turns, settings and system messages,
+// re-linked), never past a run's start it records ([trimStartVar]); or its
+// store but the blobs no resume reads (Grok Build, [grokTrimmed]). It cuts the
+// pack's copy and costs no model call. Only a measured release is trimmed
 // ([trimmer]); a pack still past the bound once trimmed is refused.
 
 // NO TRIM, BY HARNESS: Claude Code's own trim rewrites its transcript, and its

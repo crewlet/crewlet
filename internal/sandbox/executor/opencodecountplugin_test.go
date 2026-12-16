@@ -69,8 +69,8 @@ func TestAnOpenCodeCountPluginCountsEachAnsweredRequestInACounter(t *testing.T) 
 }
 
 // AN OPENCODE COUNT PLUGIN THAT CANNOT WRITE ITS COUNTER ENDS THE SERVER, saying
-// so and marking it beside the counter for the run's script, as Gemini CLI's
-// receiver ends: a count it cannot keep would let the run go on uncounted.
+// so and marking it beside the counter for the run's script: a count it
+// cannot keep would let the run go on uncounted.
 //
 // Mutation: swallow the failed write, or leave no mark, and a check goes red.
 func TestAnOpenCodeCountPluginThatCannotWriteEndsTheServer(t *testing.T) {

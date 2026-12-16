@@ -6,14 +6,14 @@ import "slices"
 // ([ResumedCount]). Before every request, a resumed run's first included,
 // Claude Code compares its count with its window less its reply reserve and a
 // 13,000-token buffer, and there COMPACTS the session to a summary (2.1.310,
-// 2.1.322); OpenCode, Gemini CLI and Qwen Code by rules of their own, judged in
-// the box (boxpoint.go). The engine's floor continues a session whose next
-// request and brief fit the window less 20,000 tokens, so what it counts as
-// held may be gone. So the count is bounded FROM ABOVE wherever a copy is read
-// whole ([SessionCapture.ResumedCount], [LaunchRecord.ResumedCount]), a
-// continuation not proven whole told as cut off (internal/agent/runner's
-// firstRequest); what the bound cannot see is a [CountMark]. NEVER CARRIED: a
-// carried count could under-state a grown copy.
+// 2.1.322); OpenCode and Qwen Code by rules of their own, judged in the box
+// (boxpoint.go). The engine's floor continues a session whose next request and
+// brief fit the window less 20,000 tokens, so what it counts as held may be
+// gone. So the count is bounded FROM ABOVE wherever a copy is read whole
+// ([SessionCapture.ResumedCount], [LaunchRecord.ResumedCount]), a continuation
+// not proven whole told as cut off (internal/agent/runner's firstRequest);
+// what the bound cannot see is a [CountMark]. NEVER CARRIED: a carried count
+// could under-state a grown copy.
 
 // CountMark is why a [ResumedCount] holds no bound: what a whole read of the
 // main thread could not bound by its bytes, or why it was not read whole. Every
@@ -26,16 +26,14 @@ const (
 	// named absolutely, with `..` or twice, a line the line layer refuses, a
 	// thread past its bound or a line past the layer's bounds, a read or look
 	// error, the wait spent, no chained line, a newest restart whose uuid does
-	// not read, or a runner reading none; or a Gemini CLI line holding a line
-	// separator, or a patch ordering its records (`orderIds`), whose effect on
-	// the history was not measured.
+	// not read, or a runner reading none.
 	CountUnread CountMark = "unread"
 	// CountRelease is a thread from a Claude Code release the count's rules were
 	// not read in: none named, or one below internal/sandbox/executor's
 	// claudeCountFloor (2.1.310); or an OpenCode session from a release outside
 	// the set its rules were read in (internal/sandbox/executor's
-	// openCodeCountRead), or none named; or a Gemini CLI or Qwen Code
-	// session from any release but the one measured.
+	// openCodeCountRead), or none named; or a Qwen Code session from any
+	// release but the one measured.
 	CountRelease CountMark = "release"
 	// CountPrecompact is a session holding a saved compaction Claude Code swaps
 	// in for a summary where its threshold fires
@@ -47,12 +45,10 @@ const (
 	// the boundary, off the chain the count reads, yet the harness sends it;
 	// or a Qwen Code compression whose figure or history does not read.
 	CountCompacted CountMark = "compacted"
-	// CountMasked is a Gemini CLI session its first request would mask or
-	// collapse before it is sent: tool output past the newest it protects,
-	// or a history past the size it collapses at; or a Qwen Code session
-	// whose tool answers may reach the size past which its first request
-	// clears the oldest. Each is replaced by a stub the model reads instead,
-	// which the request is no longer whole without.
+	// CountMasked is a Qwen Code session whose tool answers may reach the size
+	// past which its first request clears the oldest. Each is replaced by a
+	// stub the model reads instead, which the request is no longer whole
+	// without.
 	CountMasked CountMark = "masked"
 	// CountUnanchored is an OpenCode session with no counted reply since its
 	// start or its newest completed compaction: OpenCode then estimates the
@@ -74,9 +70,8 @@ const (
 	// Claude Code counts at a flat 2,000 tokens, unbounded by its bytes; or any
 	// other file in an OpenCode session after its counted reply (a person's
 	// message's files, a tool's answer that is no text), whose estimate is not
-	// its bytes; or inline or file data in a Gemini CLI session, or twenty
-	// tool-answer images in a Qwen Code one, which its first request
-	// compacts at whatever its count.
+	// its bytes; or twenty tool-answer images in a Qwen Code session, which
+	// its first request compacts at whatever its count.
 	CountMedia CountMark = "media"
 )
 

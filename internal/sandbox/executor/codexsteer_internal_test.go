@@ -170,7 +170,7 @@ func TestACodexRunWithoutItsStartDecidesNothing(t *testing.T) {
 // A TAKE CODEX NEVER RECORDED LEAVES THE LATER ONES TO MATCH: a steer Codex
 // accepted and did not record (the note helper takes an accepted steer as
 // delivered) is unheld, and each later message matches the first take after
-// the last one matched with its words, as Gemini CLI's do.
+// the last one matched with its words.
 //
 // Mutation: match a message against the next take alone, and C reads unheld.
 func TestATakeCodexNeverRecordedLeavesTheLaterOnesToMatch(t *testing.T) {

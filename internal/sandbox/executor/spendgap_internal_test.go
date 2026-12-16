@@ -192,24 +192,6 @@ func TestAnOpenCodeRunWithoutItsSessionsReportsIsUnknown(t *testing.T) {
 	}
 }
 
-// A GEMINI CLI RUN CHARGED ITS CHAT FILE'S SUMS IS CUT: with no result totals
-// read, the sums leave out Gemini CLI's own requests the result would have
-// counted. A run charged its result has no gap.
-//
-// Mutation: answer no gap where the result's totals are missing, and this goes red.
-func TestAGeminiRunChargedItsChatSumsIsCut(t *testing.T) {
-	t.Parallel()
-	sums := &geminiEvents{usage: &geminiTokens{Input: 100, Output: 20}}
-	if got, why := sums.spendGap(); got != types.SpendCut || why == "" {
-		t.Errorf("a run charged its chat sums has gap %q (%q), want cut", got, why)
-	}
-	whole := &geminiEvents{usage: &geminiTokens{Input: 100, Output: 20},
-		stats: &geminiStats{Input: 100, Output: 20, Total: 130}}
-	if got, _ := whole.spendGap(); got != "" {
-		t.Errorf("a run charged its result totals has gap %q", got)
-	}
-}
-
 // A STREAM THAT HAD NOT ENDED, AND A SILENT ZERO, ARE NEVER WHOLE: a stream
 // still being written is cut where it stated some spend and unknown where it
 // stated none, unless its decoder found a gap of its own; a run of a harness
@@ -337,7 +319,6 @@ var spendGapRows = map[string]spendGapRow{
 		types.SpendWhySubagentsUnsaid}},
 	CodexName: {Cases: []types.SpendGapWhy{types.SpendWhyRolloutUnread, types.SpendWhyRolloutLineTorn,
 		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread, types.SpendWhySubagentCut, types.SpendWhyDeliveryFailed}},
-	GeminiCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyResultUnread}},
 	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
 		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordRefused,
 		types.SpendWhyRecordLineUnread, types.SpendWhyRecordTokensUnread, types.SpendWhyMemoryUncounted,

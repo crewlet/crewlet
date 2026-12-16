@@ -32,14 +32,13 @@ func TestTheScrubsStatedMemoryIsWhatItCounts(t *testing.T) {
 	root := sourcetree.Root(t)
 	scrub := mebibytes(scrubHeldBytes(scrubPlainMax, scrubLongestMax))
 	line := mebibytes(int64(threadLineMax-collectionBaseLineCharge) * 5 / 4)
-	count := mebibytes(geminiCountLargeHeldBytes - meterBaseHeldBytes)
 	copies := float64(textCopyMaxBytes()) / (1 << 20)
 	for file, wants := range map[string][]string{
 		filepath.Join("docs", "concepts", "code-sandbox.md"): {
 			fmt.Sprintf("holds at most about %d MiB while it does", scrub),
 			fmt.Sprintf("the scrub's %d MiB less its %d MiB base, beside the most a meter holds past its own base "+
-				"(a Gemini CLI count of 65,536 ids, %d MiB; a Claude Code meter's line, %d MiB), %d MiB,", scrub,
-				mebibytes(scrubBaseHeldBytes), count, line, mebibytes(largeReadHeldBytes())),
+				"(a Claude Code meter's line, %d MiB), %d MiB,", scrub, mebibytes(scrubBaseHeldBytes), line,
+				mebibytes(largeReadHeldBytes())),
 		},
 		filepath.Join("adr", "0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md"): {
 			fmt.Sprintf("(`redact.StreamTextBytes`, %.1f MiB)", copies),

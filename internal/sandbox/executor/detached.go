@@ -365,7 +365,7 @@ type limitReporter interface {
 
 // limitGate is a harness whose run's limit is its own word only where the
 // harness itself failed the run on its vendor's API error, which its exit
-// status names ([GeminiCLI.limitExit]): elsewhere the collection marks the
+// status names ([QwenCode.limitExit]): elsewhere the collection marks the
 // run's ending as no limit ([sandbox.Result.NoLimitExit]), so a line the run's
 // own output put in the stream (a box file its model can write) sits nothing
 // out.

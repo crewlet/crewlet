@@ -91,10 +91,10 @@ func signInCases() []signInCase {
 			without: "endpoint that takes no key",
 		},
 		{
-			// Gemini CLI declares no login subcommand, so `crewlet llm
-			// login sub` refuses for it: the route that works is a login
-			// made with the harness by hand, adopted.
-			name: "a harness with no login command of its own", agent: "gemini-cli",
+			// Grok declares no login subcommand, so `crewlet llm login
+			// sub` refuses for it: the route that works is a login made
+			// with the harness by hand, adopted.
+			name: "a harness with no login command of its own", agent: "grok",
 			problem: "`crewlet llm login sub -from-host`",
 			without: "run `crewlet llm login sub`",
 		},

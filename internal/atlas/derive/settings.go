@@ -637,7 +637,6 @@ func zoneOf(host string, zones map[string]atlas.Ref) (atlas.Ref, bool) {
 var harnessVendors = map[config.Harness]atlas.Vendor{
 	config.HarnessClaudeCode:     atlas.VendorAnthropic,
 	config.HarnessCodex:          atlas.VendorOpenAI,
-	config.HarnessGeminiCLI:      atlas.VendorGoogle,
 	config.HarnessAntigravityCLI: atlas.VendorGoogle,
 	config.HarnessQwenCode:       atlas.VendorOther,
 	config.HarnessOpenCode:       atlas.VendorOther,

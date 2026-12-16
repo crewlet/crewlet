@@ -71,7 +71,7 @@ func TestAnAgyFiringHandsOnlyACloneItsInstructions(t *testing.T) {
 	r := newRepoRun(t, map[string]string{"early/.git/": "", "early/AGENTS.md": "EARLY"})
 	spec := checkoutSpec{Instructions: append(names([]string{"AGENTS.md"}, []string{"GEMINI.md"}),
 		instructionSlot{Tree: &instructionTree{Tree: ".agents/rules", Suffix: ".md", Form: formAgy}})}
-	r.launchWith(t, spec, false, "")
+	r.launchWith(t, spec, false)
 	config := filepath.Join(r.state, "nested.json")
 	r.add(t, map[string]string{"late/.git/": "", "late/AGENTS.md": "LATE-AGENTS", "late/GEMINI.md": "LATE-GEMINI",
 		"late/.agents/rules/a.md": "---\ntrigger: always_on\n---\nLATE-RULE\n",

@@ -18,13 +18,12 @@ import (
 // A RUNNER WHOSE STREAM SHOWS ITS REQUESTS ONLY ONCE ITS HARNESS EXITS is
 // counted live off the harness's own record of the session, which shows each
 // request as it is made (measured on each pinned release against a stand-in:
-// Codex's rollout, Gemini CLI's chat file and telemetry, Copilot's
-// events.jsonl and Muse Code's session.jsonl, each within about a second of the
-// request), and which its collection counts too, by the same rule
-// ([recordCounted], [recordsCounted]); Hermes's off its session store
-// ([storeCounted]). Where the script finds the record as the run goes, it
-// names it in [Paths.CountRecord], a pointer the count holds to the record's
-// place before it reads a byte ([recordPlace]).
+// Codex's rollout, Copilot's events.jsonl and Muse Code's session.jsonl, each
+// within about a second of the request), and which its collection counts too,
+// by the same rule ([recordCounted], [recordsCounted]); Hermes's off its
+// session store ([storeCounted]). Where the script finds the record as the run
+// goes, it names it in [Paths.CountRecord], a pointer the count holds to the
+// record's place before it reads a byte ([recordPlace]).
 
 // CountRecord is where a run's script names its harness's own record of the
 // session as it finds it ([recordCounted]): the record's path, then how many of

@@ -76,8 +76,8 @@ to two a second, or ten while a person holds its browser and it plays their
 input and takes that rate, under bounds and rates of their own, and nothing the
 box sends about its browser belongs on the route the model's notes take.
 
-**A relay step in each runner's session gate.** Twelve gates choose a session
-each in its own way, and a step in each would be twelve copies of one rule. The
+**A relay step in each runner's session gate.** Eleven gates choose a session
+each in its own way, and a step in each would be eleven copies of one rule. The
 one shared step reads the choice every gate already records.
 
 ## What this does not decide

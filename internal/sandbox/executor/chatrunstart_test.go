@@ -28,7 +28,7 @@ func TestAChatFromIsReadOnlyAsItsHarnessWritesIt(t *testing.T) {
 		if from != "" {
 			text += "from " + from + "\n"
 		}
-		return text + "release 0.70.0\n"
+		return text + "release 0.28.4\n"
 	}
 	most := strconv.Itoa(sandbox.MaxRunStartLines)
 	for name, tc := range map[string]struct {
@@ -37,7 +37,6 @@ func TestAChatFromIsReadOnlyAsItsHarnessWritesIt(t *testing.T) {
 		prefix    sandbox.LinePrefix
 		cursorMsg string
 	}{
-		"gemini lines":          {h: executor.GeminiCLI{}, text: record("yes", "19 2511461881 10014"), prefix: sandbox.LinePrefix{Lines: 19, CRC: 2511461881, Bytes: 10014}},
 		"qwen lines":            {h: executor.QwenCode{}, text: record("yes", "17 2511461881 10014"), prefix: sandbox.LinePrefix{Lines: 17, CRC: 2511461881, Bytes: 10014}},
 		"lines at the bound":    {h: executor.QwenCode{}, text: record("yes", most+" 1 "+most), prefix: sandbox.LinePrefix{Lines: sandbox.MaxRunStartLines, CRC: 1, Bytes: sandbox.MaxRunStartLines}},
 		"lines past the bound":  {h: executor.QwenCode{}, text: record("yes", strconv.Itoa(sandbox.MaxRunStartLines+1)+" 1 "+most+"0")},
@@ -48,7 +47,7 @@ func TestAChatFromIsReadOnlyAsItsHarnessWritesIt(t *testing.T) {
 		"a leading zero":        {h: executor.QwenCode{}, text: record("yes", "017 1 100")},
 		"a sign":                {h: executor.QwenCode{}, text: record("yes", "+17 1 100")},
 		"a run that began":      {h: executor.QwenCode{}, text: record("no", "17 1 100")},
-		"a cursor for gemini":   {h: executor.GeminiCLI{}, text: record("yes", cursor)},
+		"a cursor for qwen":     {h: executor.QwenCode{}, text: record("yes", cursor)},
 		"lines for opencode":    {h: executor.OpenCode{}, text: record("yes", "17 1 100")},
 		"a cursor for opencode": {h: executor.OpenCode{}, text: record("yes", cursor), cursorMsg: "msg_1d8699fae001Qp6E4C1MPr6kP4"},
 	} {
@@ -91,43 +90,6 @@ func withMember(t *testing.T, archive []byte, edit func(string) string) []byte {
 	}
 	t.Fatal("the archive holds no member")
 	return nil
-}
-
-// A GEMINI CLI RUN RECORDS THE LINES ITS SESSION HELD BEFORE IT: continuing a
-// carried session whose last line was torn, its record's `from` (before its
-// release) is the count and the POSIX cksum of the whole lines the gate left,
-// as the harness took the file up; a run that began its session records none.
-// (A count taken before the torn line is cut is the same count: `wc -l` and
-// `head -n` see only whole lines either way.)
-//
-// Mutation: record `from` after the release, or none, and this goes red.
-func TestAGeminiRunRecordsTheLinesItsSessionHeldBeforeIt(t *testing.T) {
-	t.Parallel()
-	ran, described, raw := geminiCarried(t, geminiCapturedRelease)
-	file := "session-2026-11-21T18-48-" + ran.SessionID[:8] + ".jsonl"
-	var carried string
-	raw = withMember(t, raw, func(body string) string { carried = body; return body + `{"id":"torn` })
-	runner, b := geminiBoxAt(t, geminiCapturedRelease, geminiCarryStandIn(t))
-	runToEnd(t, runner, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
-		Carried: &sandbox.CarriedSession{Archive: described, Body: bytes.NewReader(raw)}})
-	n := strings.Count(carried, "\n")
-	if got, want := chatFrom(t, b), prefixOf(t, boxFile(t, b, paths(b).GeminiChats()+"/"+file), n); got != want {
-		t.Errorf("the run records its start as %q, want %q: the %d whole lines it took up", got, want, n)
-	}
-	if record := boxFile(t, b, paths(b).SessionRecord()); strings.Index(record, "from ") > strings.Index(record, "release ") {
-		t.Errorf("the record names its start after its release:\n%s", record)
-	}
-	if from := chatFrom(t, mustRanFresh(t)); from != "" {
-		t.Errorf("a run that began its session records a start %q", from)
-	}
-}
-
-// mustRanFresh is a box whose Gemini CLI run began its own session.
-func mustRanFresh(t *testing.T) sandbox.Sandbox {
-	t.Helper()
-	runner, a := geminiBoxAt(t, geminiCapturedRelease, geminiCarryStandIn(t))
-	runToEnd(t, runner, a, sandbox.RunRequest{Brief: "begin"})
-	return a
 }
 
 // A QWEN CODE RUN RECORDS THE LINES ITS SESSION HELD BEFORE IT: continuing a
@@ -195,19 +157,30 @@ func takeLines(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, sessi
 // session the run continued.
 const plantedPrefix = "planted-prefix-value-7d1c"
 
-// continuedWithPlant is a box whose Gemini CLI run continued a carried session
-// holding plantedPrefix in a whole line, its runner, the session and the
-// lines it began after.
+// continuedWithPlant is a box whose Qwen Code run continued a carried
+// session holding plantedPrefix in a whole line, its runner, the session and
+// the lines it began after.
 func continuedWithPlant(t *testing.T) (*executor.Runner, sandbox.Sandbox, string, int64) {
 	t.Helper()
-	ran, described, raw := geminiCarried(t, geminiCapturedRelease)
+	standIn := qwenCarryStandIn(t)
+	first, a := qwenBox(t, standIn)
+	_, ran := runToEnd(t, first, a, sandbox.RunRequest{Brief: "begin"})
+	described, body, err := first.OpenCapture(t.Context(), a)
+	if err != nil || body == nil {
+		t.Fatalf("OpenCapture = %v, %v", body, err)
+	}
+	raw, err := io.ReadAll(body)
+	_ = body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var lines int
 	raw = withMember(t, raw, func(body string) string {
-		body += `{"$set":{"lastUpdated":"` + plantedPrefix + `"}}` + "\n"
+		body += `{"type":"system","subtype":"slash_command","systemPayload":{"output":"` + plantedPrefix + `"}}` + "\n"
 		lines = strings.Count(body, "\n")
 		return body
 	})
-	runner, b := geminiBoxAt(t, geminiCapturedRelease, geminiCarryStandIn(t))
+	runner, b := qwenBox(t, standIn)
 	runToEnd(t, runner, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
 		Carried: &sandbox.CarriedSession{Archive: described, Body: bytes.NewReader(raw)}})
 	return runner, b, ran.SessionID, int64(lines)
@@ -227,7 +200,8 @@ func TestARunStartIsKeptAsTheLinesItNamed(t *testing.T) {
 	if got != lines {
 		t.Errorf("the take keeps the run's start at line %d, want %d", got, lines)
 	}
-	res, err := b.Exec(t.Context(), "cat "+shellword.Quote(paths(b).GeminiChats())+"/*.jsonl", sandbox.ExecOptions{})
+	res, err := b.Exec(t.Context(), "cat "+shellword.Quote(paths(b).QwenDir())+"/projects/*/chats/*.jsonl",
+		sandbox.ExecOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,13 +233,13 @@ func TestAChangedPrefixLeavesTheCaptureNoStart(t *testing.T) {
 	t.Parallel()
 	for name, edit := range map[string]string{
 		"a byte changed": `sed -i 's/` + plantedPrefix + `/` + strings.Replace(plantedPrefix, "7", "8", 1) + `/' "$f"`,
-		"a line fewer": `head -n "$(( $(grep -n ` + shellword.Quote(plantedPrefix) +
+		"a line fewer": `head -n "$(( $(grep -m 1 -n ` + shellword.Quote(plantedPrefix) +
 			` "$f" | cut -d: -f1) - 1 ))" "$f" > "$f.cut" && mv "$f.cut" "$f"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runner, b, session, _ := continuedWithPlant(t)
-			inBox(t, b, `for f in `+shellword.Quote(paths(b).GeminiChats())+`/*.jsonl; do `+edit+`; done`)
+			inBox(t, b, `for f in `+shellword.Quote(paths(b).QwenDir())+`/projects/*/chats/*.jsonl; do `+edit+`; done`)
 			if got, _ := takeLines(t, runner, b, session, true); got != 0 {
 				t.Errorf("the take keeps the run's start at line %d of a file whose prefix changed", got)
 			}

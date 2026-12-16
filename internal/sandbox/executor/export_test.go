@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
@@ -170,7 +169,6 @@ const (
 	ClaudeProjectDir      = claudeProjectDir
 	ClaudeArchiveFormat   = claudeArchiveFormat
 	OpenCodeArchiveFormat = openCodeArchiveFormat
-	GeminiArchiveFormat   = geminiArchiveFormat
 	QwenArchiveFormat     = qwenArchiveFormat
 )
 
@@ -351,28 +349,11 @@ func ClaudeConfirmsATake(t *testing.T) {
 // RunnerNamed is a runner driving the harness this build names name.
 func RunnerNamed(name string) *Runner { return New(harnessNamed(name)) }
 
-// GeminiConfirmsATake is Gemini CLI's case of the note contract's confirm path
-// (TestANoteServedIsConfirmedOffItsJobsOwnRecord): the take script's record of
-// its takes, confirmed in order off the session's own user messages.
-func GeminiConfirmsATake(t *testing.T) {
-	t.Run("a run's receipts are read off its takes and its session", geminiReceiptsAreReadOffItsTakesAndItsSession)
-}
-
 // ReadQwenSession is the transcript a Qwen Code chat file reads as
 // ([transcriptBuilder.qwenSession]), held to bounds.
 func ReadQwenSession(ctx context.Context, raw []byte, bounds TranscriptBounds) (Transcript, error) {
 	b := newTranscriptBuilder(0, bounds, TranscriptFilter{})
 	if err := b.qwenSession(ctx, bytes.NewReader(raw)); err != nil && !errors.Is(err, errTranscriptPage) {
-		return Transcript{}, err
-	}
-	return Transcript{Entries: b.entries, Places: b.places, From: b.from, Next: b.next, Cut: b.cut}, nil
-}
-
-// ReadGeminiSession is the transcript a Gemini CLI main session file reads as
-// ([transcriptBuilder.geminiSession]), held to bounds.
-func ReadGeminiSession(ctx context.Context, raw []byte, bounds TranscriptBounds) (Transcript, error) {
-	b := newTranscriptBuilder(0, bounds, TranscriptFilter{})
-	if err := b.geminiSession(ctx, bytes.NewReader(raw)); err != nil && !errors.Is(err, errTranscriptPage) {
 		return Transcript{}, err
 	}
 	return Transcript{Entries: b.entries, Places: b.places, From: b.from, Next: b.next, Cut: b.cut}, nil
@@ -385,18 +366,11 @@ func MeterCount(h Harness, release string, archive io.Reader) *sandbox.ResumedCo
 	return read.count
 }
 
-// GeminiPoint and QwenPoint are where each harness compresses a run on model
-// ([geminiPoint], [qwenPoint]).
-func GeminiPoint(model string) int64 { return geminiPoint(model) }
-func QwenPoint(model string) int64   { return qwenPoint(model) }
+func QwenPoint(model string) int64 { return qwenPoint(model) }
 
-// The bytes each box point hands over beside the brief at least: Gemini CLI's
-// session context's fixed part ([geminiContextBase]) and Qwen Code's dated
-// reminder ([qwenReminderBytes]).
-const (
-	GeminiContextBase = geminiContextBase
-	QwenReminderBytes = qwenReminderBytes
-)
+// QwenReminderBytes is the bytes a Qwen Code box point hands over beside the
+// brief at least: its dated reminder ([qwenReminderBytes]).
+const QwenReminderBytes = qwenReminderBytes
 
 // QwenClearsAt is the tool answers' size past which Qwen Code clears the
 // oldest at its first request ([qwenClearsAt]), and QwenSyntheticFailureBytes
@@ -631,12 +605,6 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	case CopilotName:
 		return "ev=" + q(p.CopilotHome()+"/"+copilotSessionState+"/"+session+"/events.jsonl") + "\n" +
 			copilotJournalAtLaunch(), copilotUsage()
-	case GeminiCLIName:
-		helper, err := filepath.Abs("gemini_helper.mjs")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s + ": > " + q(p.GeminiUsageBefore()) + "\n", geminiUsage(helper, p) + "\n"
 	case GrokName:
 		return grokRunStart(p), grokDaemonUsage(p)
 	case HermesName:
