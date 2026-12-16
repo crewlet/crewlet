@@ -52,8 +52,8 @@
  *     scrolled looking for a heading; then a stack of folds cut at every `##`,
  *     including the ones inside the content a prompt quotes.
  *  7. **The body reads in the order the phase happened**: what it was given
- *     (Prompt, Tool surface), then what it did (the rounds), then what it
- *     delegated. The transcript used to come first and its two inputs sat
+ *     (Prompt, Tool surface), then what it did (the rounds), then the calls
+ *     nested under it. The transcript used to come first and its two inputs sat
  *     underneath it, so the question every round raises — what was it told,
  *     what was it allowed to call — was answered past the end of the answer,
  *     and a phase with forty rounds put a whole scroll between the two. Both
@@ -313,7 +313,7 @@ function ToolRow({
         title={name}
         // A TRANSCRIPT ITEM IS NOT A SECTION OF THE PAGE. uilet wraps a
         // disclosure's trigger in a real heading by default, which is right for
-        // the card's own folds (Prompt, Tool surface, Delegated to) and wrong
+        // the card's own folds (Prompt, Tool surface) and wrong
         // for a tool call: a round with nine of them would put nine headings
         // into the document outline of one phase.
         headingLevel="none"
@@ -349,7 +349,7 @@ function ToolRow({
  *
  * A RUN IS WHAT THE ENGINE STARTS AND ENDS, where a round is one model request
  * the harness's record shows; most phases are one run, and a phase that was
- * steered, delegated or corrected is several — each a harness process handed the
+ * steered or corrected is several — each a harness process handed the
  * conversation so far. A run whose harness showed no requests is ONE round, and its
  * head says so, since that round's timing is the run's.
  */
@@ -849,20 +849,15 @@ export function PhaseCard({
   record,
   defaultOpen,
   showRole,
-  nested,
   launches,
 }: {
   record: PhaseRecord;
   defaultOpen?: boolean;
   showRole?: boolean;
-  /** The calls this phase made — the workers a `delegate` call ran.
-      Rendered INSIDE this card, because that is what
-      `host_phase` has always meant and rendering them as siblings left
-      the reader working out which round each belonged to. */
-  nested?: PhaseRecord[];
   /** The launches of this executor's round, oldest first — what each
-      spent, reported and did in its box. Rendered INSIDE this card, for
-      the reason `nested` is: they are this round's work. */
+      spent, reported and did in its box. Rendered INSIDE this card: they
+      are this round's work, and drawn as siblings they left the reader
+      working out which round each belonged to. */
   launches?: PhaseRecord[];
 }) {
   // Latched: seeded from `defaultOpen` and then owned by the reader. A phase
@@ -954,33 +949,12 @@ export function PhaseCard({
             iter {record.iteration}
           </span>
         )}
-        {/* WHICH task and WHICH template. A delegate call of eight
-            otherwise produces eight identical-looking rows, and the one
-            the reader wants is the one that failed. */}
-        {record.taskId && (
-          <span className="t-cell mono truncate" title="delegated task id">
-            {record.taskId}
-          </span>
-        )}
         {/* WHICH LAUNCH, on a launch drawn on its own: its phase word is its
             round's, and the launch id is what tells it from the round's record. */}
         {record.launch && (
           <span className="t-cell mono truncate" title="which launch this was">
             {record.launchId ? `launch ${record.launchId.slice(0, 8)}` : "launch"}
           </span>
-        )}
-        {/* NEUTRAL, because a worker template is an identity. uilet's tone doc
-            states the rule this card already kept: a tone says what a thing IS,
-            never who it is. */}
-        {record.worker && (
-          <Tag appearance="outline" monospace title="worker template">
-            {record.worker}
-          </Tag>
-        )}
-        {!!nested?.length && (
-          <Tag appearance="outline" title="calls this phase made">
-            {nested.length} {nested.length === 1 ? "worker" : "workers"}
-          </Tag>
         )}
         {showRole && record.role && <span className="t-cell truncate">{record.role}</span>}
 
@@ -1111,10 +1085,7 @@ export function PhaseCard({
             engine measures the phase where the clock is and puts the answer
             on the record. On a self-iterating turn that is the number that
             says WHICH round was expensive, which is the question the token
-            total makes a reader ask and could not answer. Present on a
-            NESTED call too, now: a worker publishes no start event, so the
-            pairing this replaced could never give one a duration and "which
-            worker was slow" had no answer anywhere. */}
+            total makes a reader ask and could not answer. */}
         {took != null && (
           <span className="phase-meta t-num" title="how long this phase took">
             {fmtDuration(took)}
@@ -1170,68 +1141,31 @@ export function PhaseCard({
             </Disclosure>
           )}
 
-          {(record.toolsAvailable.length > 0 || record.toolCatalogue.length > 0) && (
+          {record.toolsAvailable.length > 0 && (
             <Disclosure
               title="Tool surface"
-              count={
-                record.toolsAvailable.length +
-                record.toolCatalogue.length +
-                record.toolsAvailableElided +
-                record.toolCatalogueElided
-              }
+              count={record.toolsAvailable.length + record.toolsAvailableElided}
               lazy
             >
-              <div className="col gap-2">
-                {record.toolsAvailable.length > 0 && (
-                  <div className="col gap-1">
-                    <div className="t-label">
-                      Callable this round
-                      <span className="muted"> · full JSON schemas were sent</span>
-                    </div>
-                    <div className="row wrap gap-1">
-                      {/* A TOOL NAME IS AN IDENTITY, so it stays neutral —
-                          uilet's tone doc names a tool among the four things
-                          that must. */}
-                      {record.toolsAvailable.map((t) => (
-                        <Tag key={t} monospace appearance="outline">
-                          {t}
-                        </Tag>
-                      ))}
-                    </div>
-                    {record.toolsAvailableElided > 0 && (
-                      <span className="t-caption muted">
-                        and {plural(record.toolsAvailableElided, "more tool")} the record doesn’t
-                        name
-                      </span>
-                    )}
-                  </div>
-                )}
-                {/* WHAT THE PHASE NEVER HELD, not what its prompt said: the
-                    record's catalogue is its universe less the tools above,
-                    and its prompt names an MCP server's tools only by the
-                    server. "Offered as prose" was true while that prompt
-                    listed every builtin it already held, and false for every
-                    name here once it stopped. */}
-                {record.toolCatalogue.length > 0 && (
-                  <div className="col gap-1">
-                    <div className="t-label">
-                      Reachable by discovery
-                      <span className="muted"> · not activated this phase</span>
-                    </div>
-                    <div className="row wrap gap-1">
-                      {record.toolCatalogue.map((t) => (
-                        <Tag key={t} monospace appearance="outline">
-                          {t}
-                        </Tag>
-                      ))}
-                    </div>
-                    {record.toolCatalogueElided > 0 && (
-                      <span className="t-caption muted">
-                        and {plural(record.toolCatalogueElided, "more tool")} the record doesn’t
-                        name
-                      </span>
-                    )}
-                  </div>
+              <div className="col gap-1">
+                <div className="t-label">
+                  Callable this round
+                  <span className="muted"> · full JSON schemas were sent</span>
+                </div>
+                <div className="row wrap gap-1">
+                  {/* A TOOL NAME IS AN IDENTITY, so it stays neutral —
+                      uilet's tone doc names a tool among the four things
+                      that must. */}
+                  {record.toolsAvailable.map((t) => (
+                    <Tag key={t} monospace appearance="outline">
+                      {t}
+                    </Tag>
+                  ))}
+                </div>
+                {record.toolsAvailableElided > 0 && (
+                  <span className="t-caption muted">
+                    and {plural(record.toolsAvailableElided, "more tool")} the record doesn’t name
+                  </span>
                 )}
               </div>
             </Disclosure>
@@ -1331,22 +1265,6 @@ export function PhaseCard({
             </div>
           )}
 
-          {!!nested?.length && (
-            <Disclosure
-              title="Delegated to"
-              count={`${nested.length} · ${fmtCount(
-                nested.reduce((n, r) => n + r.totalTokens, 0),
-              )} tokens`}
-              defaultOpen
-              lazy
-            >
-              <div className="phase-nest">
-                {nested.map((r) => (
-                  <PhaseCard key={r.key} record={r} />
-                ))}
-              </div>
-            </Disclosure>
-          )}
           <footer className="phase-foot">
             <span className="t-caption">
               {record.inputTokens ? `${fmtCount(record.inputTokens)} in` : ""}

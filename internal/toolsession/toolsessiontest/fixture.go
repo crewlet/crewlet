@@ -36,11 +36,9 @@ const (
 	brokenTool = "broken"
 	panicValue = "a tool fell over"
 
-	// activateTool offers postTool, which the surface reaches and does not
-	// offer until then.
-	activateTool = "activate"
-	postTool     = "post"
-	postAnswer   = "posted"
+	// postTool is on the surface and never offered.
+	postTool   = "post"
+	postAnswer = "posted"
 
 	// launchTool's work outlives its call: it asks the run to park.
 	launchTool   = "launch"
@@ -128,12 +126,6 @@ func newFixture(t *testing.T, factory Factory) *fixture {
 				f.breaks.Add(1)
 				panic(panicValue)
 			}},
-			{Name: activateTool, Run: func(_ context.Context, call ToolCall) string {
-				if !call.Activate(postTool) {
-					return postTool + " is not on the surface"
-				}
-				return postTool + " is active"
-			}},
 			{Name: postTool, Run: func(context.Context, ToolCall) string {
 				f.posts.Add(1)
 				return postAnswer
@@ -145,7 +137,7 @@ func newFixture(t *testing.T, factory Factory) *fixture {
 			{Name: pictureTool, Run: func(context.Context, ToolCall) string { return pictureAnswer },
 				Images: []crewletmcp.Image{{MIMEType: crewletmcp.ImagePNG, Data: picture}}},
 		},
-		Offered: []string{readTool, writeTool, brokenTool, activateTool, launchTool, pictureTool},
+		Offered: []string{readTool, writeTool, brokenTool, launchTool, pictureTool},
 		Fence: func() error {
 			if err := f.fence.Load(); err != nil {
 				return *err
@@ -202,27 +194,22 @@ func (f *fixture) free() { f.freed.Do(func() { close(f.release) }) }
 func (f *fixture) closeFence() { err := errSeatMoved; f.fence.Store(&err) }
 func (f *fixture) openFence()  { f.fence.Store(nil) }
 
-// dial connects a client the way a harness's own does: it lists the tools
-// before it calls one, and re-lists when told the list changed — relistDelay
-// after the notice, as a harness that re-reads it a moment later.
-func (f *fixture) dial(relistDelay time.Duration) *mcp.ClientSession {
+// dial connects a client the way a harness's own does: it holds a listen for
+// list changes open, as Claude Code does, and lists the tools before it calls
+// one.
+func (f *fixture) dial() *mcp.ClientSession {
 	f.t.Helper()
-	cs, _ := f.connect(relistDelay)
+	cs, _ := f.connect()
 	return cs
 }
 
 // connect is [fixture.dial], and the way to hang up under it — see
 // [Served.Dial].
-func (f *fixture) connect(relistDelay time.Duration) (*mcp.ClientSession, func()) {
+func (f *fixture) connect() (*mcp.ClientSession, func()) {
 	t := f.t
 	t.Helper()
 	client := mcp.NewClient(&mcp.Implementation{Name: "toolsessiontest", Version: "1"},
-		&mcp.ClientOptions{
-			ToolListChangedHandler: func(ctx context.Context, req *mcp.ToolListChangedRequest) {
-				time.Sleep(relistDelay)
-				_, _ = req.Session.ListTools(ctx, nil)
-			},
-		})
+		&mcp.ClientOptions{ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {}})
 	acked, once := make(chan struct{}), sync.Once{}
 	client.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -241,8 +228,8 @@ func (f *fixture) connect(relistDelay time.Duration) (*mcp.ClientSession, func()
 	if _, err := cs.ListTools(t.Context(), nil); err != nil {
 		t.Fatalf("list the run's tools: %v", err)
 	}
-	// A CLIENT IS TOLD OF A CHANGE ONLY ONCE ITS LISTEN IS ACKNOWLEDGED, on a
-	// revision that tells it on one; Connect sends that listen as it returns.
+	// A CLIENT'S LISTEN IS ACKNOWLEDGED, on a revision that has one: Connect
+	// sends it as it returns, and a case must not race the acknowledgement.
 	if listens(cs) {
 		select {
 		case <-acked:
@@ -257,8 +244,8 @@ func (f *fixture) connect(relistDelay time.Duration) (*mcp.ClientSession, func()
 // changed only on a subscriptions/listen the server has acknowledged.
 const listenRevision = "2026-07-28"
 
-// listens reports whether cs's session tells it of tool list changes on a
-// listen: the revision negotiated has listens, and the server changes its list.
+// listens reports whether cs's session holds a listen for tool list changes:
+// the revision negotiated has listens, and the server's capabilities name them.
 func listens(cs *mcp.ClientSession) bool {
 	res := cs.InitializeResult()
 	return res != nil && res.ProtocolVersion >= listenRevision && res.Capabilities != nil &&

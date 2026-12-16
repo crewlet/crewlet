@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
-	"github.com/crewlet/crewlet/internal/agent/prompts"
-	"github.com/crewlet/crewlet/internal/agent/subagent"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 )
@@ -27,129 +25,6 @@ func (c *collector) Publish(_ context.Context, _ string, ev *events.Event) error
 	return nil
 }
 
-// A NESTED PHASE'S IDENTITY HAS TO CARRY ITS ROUND. A phase is identified by
-// (turn, phase, iteration) plus its task id, and task ids are unique only
-// within one delegate call (`subagent.plan`), so without the round two rounds'
-// same-named tasks share an identity and every consumer keying on it, the
-// dashboard's phase merge included, keeps only the last.
-func TestASubagentPhaseCarriesTheRoundItRanIn(t *testing.T) {
-	t.Parallel()
-	pub := &collector{}
-	var mu sync.Mutex
-	base := emitter{
-		pub:   pub,
-		turn:  Turn{RunID: "tn-1", AgentID: "agent-1"},
-		role:  "Lead",
-		tally: &Spend{},
-		mu:    &mu,
-	}
-
-	// The same task id in two execute rounds: legitimate, not a misuse.
-	for _, round := range []int{1, 2} {
-		base.nestedAt(round).subagentCompleted(context.Background(), subagent.Result{
-			ID: "research", Worker: "researcher", Status: subagent.StatusOK,
-		})
-	}
-
-	var iterations []int
-	for _, ev := range pub.events {
-		done, ok := ev.Data.(*types.AgentPhaseCompleted)
-		if !ok || done.Phase != types.PhaseSubagent {
-			continue
-		}
-		if done.TaskID != "research" {
-			t.Errorf("task id = %q, want the id the parent wrote", done.TaskID)
-		}
-		if done.HostIteration != done.Iteration {
-			t.Errorf("iteration %d and host iteration %d disagree about the round",
-				done.Iteration, done.HostIteration)
-		}
-		iterations = append(iterations, done.Iteration)
-	}
-	if len(iterations) != 2 {
-		t.Fatalf("published %d subagent phases, want 2", len(iterations))
-	}
-	if iterations[0] == iterations[1] {
-		t.Errorf("both rounds published iteration %d, so one worker's record "+
-			"overwrites the other wherever a phase is keyed by identity",
-			iterations[0])
-	}
-}
-
-// A NESTED PHASE PUBLISHES ITS OWN DURATION, because nothing else can give it
-// one: a worker publishes no `agent_phase_started` to pair with, so without the worker's own measure no screen can say which
-// worker of a fan-out was slow.
-func TestASubagentPhaseCarriesTheWorkersOwnWallClock(t *testing.T) {
-	t.Parallel()
-	pub := &collector{}
-	var mu sync.Mutex
-	base := emitter{
-		pub:   pub,
-		turn:  Turn{RunID: "tn-1", AgentID: "agent-1"},
-		role:  "Lead",
-		tally: &Spend{},
-		mu:    &mu,
-	}
-
-	base.nestedAt(1).subagentCompleted(context.Background(), subagent.Result{
-		ID: "research", Worker: "researcher", Status: subagent.StatusOK,
-		Elapsed: 1500 * time.Millisecond,
-	})
-
-	var found bool
-	for _, ev := range pub.events {
-		done, ok := ev.Data.(*types.AgentPhaseCompleted)
-		if !ok || done.Phase != types.PhaseSubagent {
-			continue
-		}
-		found = true
-		if done.DurationMS != 1500 {
-			t.Errorf("duration_ms = %d, want the 1500 the worker measured",
-				done.DurationMS)
-		}
-	}
-	if !found {
-		t.Fatal("no subagent phase was published")
-	}
-}
-
-// A WORKER'S RECORD CARRIES ITS PROMPTS' OUTLINES, never a map that does not
-// tile its text: every map a reader receives must be safe to slice by, so a
-// wrong one is withheld and the reader falls back to the prompt's headings.
-func TestAWorkerRecordCarriesItsPromptOutlinesOnlyWhenTheyTile(t *testing.T) {
-	t.Parallel()
-	pub := &collector{}
-	var mu sync.Mutex
-	base := emitter{
-		pub: pub, turn: Turn{RunID: "tn-1", AgentID: "agent-1"},
-		role: "Lead", tally: &Spend{}, mu: &mu,
-	}
-	system := prompts.BuildSubagent(prompts.Seat{}, prompts.SubagentInput{
-		ParentSystemPrompt: "You research.\n\n## Steps\n1. read — all of it",
-		Submits:            true,
-	})
-	broken := prompts.Prompt{Text: "gather it", Sections: []prompts.Section{
-		{Key: "task", Title: "Task", Bytes: 4},
-	}}
-	base.nestedAt(1).subagentCompleted(context.Background(), subagent.Result{
-		ID: "research", Status: subagent.StatusOK, SystemPrompt: system, UserPrompt: broken,
-	})
-	for _, ev := range pub.events {
-		done, ok := ev.Data.(*types.AgentPhaseCompleted)
-		if !ok || done.Phase != types.PhaseSubagent {
-			continue
-		}
-		if done.SystemPrompt != system.Text || len(done.SystemSections) != len(system.Sections) {
-			t.Errorf("system_sections = %+v, want the builder's %+v", done.SystemSections, system.Sections)
-		}
-		if done.UserPrompt != "gather it" || done.UserSections != nil {
-			t.Errorf("a map that does not tile its text was published: %+v", done.UserSections)
-		}
-		return
-	}
-	t.Fatal("no subagent phase was published")
-}
-
 // A COLLECTED RUN'S RECORD SAYS WHAT ITS RUN'S RECORD DID NOT KEEP. The
 // execute phase's record outlives the run's log, which keeps a long run's head
 // and tail only, so the dropped calls count in the round's calls and are said
@@ -160,8 +35,7 @@ func TestAWorkerRecordCarriesItsPromptOutlinesOnlyWhenTheyTile(t *testing.T) {
 func TestACollectedRunsRecordSaysWhatItsRunsRecordDidNotKeep(t *testing.T) {
 	t.Parallel()
 	pub := &collector{}
-	var mu sync.Mutex
-	e := emitter{pub: pub, turn: Turn{RunID: "tn-1", AgentID: "agent-1"}, role: "Dev", tally: &Spend{}, mu: &mu}
+	e := emitter{pub: pub, turn: Turn{RunID: "tn-1", AgentID: "agent-1"}, role: "Dev", tally: &Spend{}}
 	at := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
 	dropped := []ledger.Elided{
 		{Name: "read_file", Digest: "a", Calls: 40},

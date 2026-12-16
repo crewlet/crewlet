@@ -968,6 +968,9 @@ type FakeRunner struct {
 	Uncounted bool
 	shown     RequestCount
 	counted   []RunHandle
+	// countErr is what each read of a live count returns with its count
+	// ([FakeRunner.FailCounts]).
+	countErr error
 	// countReads is how many reads of a reading were a count's, demotions
 	// how many readings were demoted to their count, keptReads how many
 	// reads such a count made.
@@ -1419,6 +1422,14 @@ func (r *FakeRunner) Show(count RequestCount) {
 	r.shown = count
 }
 
+// FailCounts has each read of a live count return err with its count, as one
+// that could not read every record does; nil stops it.
+func (r *FakeRunner) FailCounts(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.countErr = err
+}
+
 // Counted is each handle a live count was read for, in order.
 func (r *FakeRunner) Counted() []RunHandle {
 	r.mu.Lock()
@@ -1444,12 +1455,13 @@ type fakeCounter struct {
 // Sources implements [Counter]: the stream alone.
 func (fakeCounter) Sources() (streamed, boxed bool) { return true, false }
 
-// Read implements [Counter]: the reading's count.
+// Read implements [Counter]: the reading's count, with the error
+// [FakeRunner.FailCounts] set.
 func (c fakeCounter) Read(_ context.Context, _ Sandbox, stream RequestCount) (RequestCount, error) {
 	c.runner.mu.Lock()
 	defer c.runner.mu.Unlock()
 	c.runner.counted = append(c.runner.counted, c.handle)
-	return stream, nil
+	return stream, c.runner.countErr
 }
 
 // fakeStream is the file every stand-in stream is.

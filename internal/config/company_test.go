@@ -123,11 +123,6 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"turn_engine.max_iterations", ErrOutOfRange,
 		},
 		{
-			"a budget fraction above one",
-			"name: Acme\nturn_engine:\n  delegation:\n    budget_fraction: 1.5\n",
-			"turn_engine.delegation.budget_fraction", ErrOutOfRange,
-		},
-		{
 			"a negative launch floor",
 			"name: Acme\nturn_engine:\n  executor_min_budget_tokens: -1\n",
 			"turn_engine.executor_min_budget_tokens", ErrOutOfRange,

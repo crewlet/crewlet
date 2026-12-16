@@ -9,7 +9,7 @@ Crewlet is **tool-stack agnostic**: the engine hardcodes no integration, in prom
 | Concern | Coupled approach (rejected) | Crewlet's approach |
 |---|---|---|
 | *Which* tool should the LLM call to deliver a reply? | Name `slack_conversations_add_message` etc. in the prompt | Prompt names the **capability** ("the reply tool for the channel the trigger arrived on"); the LLM maps it to a catalogue tool by description |
-| *May a sub-agent call this tool?* | A hardcoded denylist of `slack_*` / `jira_*` / `confluence_*` / `*copilot*` names | Derived from the tool's **MCP annotations** (`readOnlyHint` / `destructiveHint` / `openWorldHint`) |
+| *Did a call of this tool reach anybody?* | A hardcoded list of `slack_*` / `jira_*` / `confluence_*` / `*copilot*` names | Derived from the tool's **MCP annotations** (`readOnlyHint` / `destructiveHint` / `openWorldHint`) |
 
 The LLM reasons from descriptions; the engine reasons from annotations. Neither needs a concrete tool name.
 
@@ -31,17 +31,17 @@ Every hint has **three values**: `mcp.Yes`, `mcp.No` and `mcp.Unknown` (the serv
 
 First-party builtins declare theirs in code via `tools.Registry.RegisterWith`.
 
-The [code tools](../guides/tools-and-mcp.md#the-companys-code)' thirteen reads are each a proven, idempotent read: a worker may be handed any, a turn that only read code delivered nothing, and the operator catalogue records no call to one.
+The [code tools](../guides/tools-and-mcp.md#the-companys-code)' thirteen reads are each a proven, idempotent read: a turn that only read code delivered nothing, and the operator catalogue records no call to one.
 
 - Two read a repository's changes: `code_list_changes`, and `code_get_change` (a change a part at a time). A reviewer [woken about a change](gitlet.md#how-a-seat-is-woken) that has read its diff and findings has delivered nothing; only a write in answer (a review, a comment, an answer to findings) reaches anybody, each telling whom it concerns ([Who a change wakes](gitlet.md#who-a-change-wakes); a person's side is [Review a change](../guides/gitlet.md#review-a-change)).
 - `code_get_check_failures` (what a check of a commit said, and a page of its kept log) is a read: a seat that read why a check failed has delivered nothing until it fixes the code or reruns the check.
-- `code_search` returns the lines matching a search across the repositories the caller may read that keep a search index, or those its `repo:` filters name. It is a read a worker may be handed; each repository is judged by the grant of whoever the search is made as, on the Gitlet node that answers. A seat holding it is told, in its executor prompt's `code_search` section, to search before reading whole trees.
+- `code_search` returns the lines matching a search across the repositories the caller may read that keep a search index, or those its `repo:` filters name. It is a read; each repository is judged by the grant of whoever the search is made as, on the Gitlet node that answers. A seat holding it is told, in its executor prompt's `code_search` section, to search before reading whole trees.
 
 Each change tool names, in one table its tests hold to the tool list, the access its call needs on the change's repository, of its caller (and of a colleague seat that woke the turn). A read's is read; a write's is the least access at which the deciding node may admit the call, the rest being a relation that node judges from its own chart (an open's push of its branch, a change's owner steering it).
 
 The twenty-nine writes are `code_commit_files`, `code_revert`, `code_cherry_pick`, `code_create_branch`, `code_delete_branch`, `code_create_tag`, `code_delete_tag`, `code_create_repo`, `code_update_repo`, `code_delete_repo`, `code_restore_repo`, `code_protect_branch`; a change's `code_open_change`, `code_update_change`, `code_close_change`; its conversation's `code_request_review`, `code_review_change`, `code_comment_on_change`, `code_delete_comment`, `code_resolve_finding`; its findings' `code_apply_suggestions`; `code_rebase_change`, `code_merge_change`, `code_dequeue_change`, `code_revert_change`; a commit's checks' `code_rerun_checks` and `code_report_check`; a repository's `code_purge_unreachable`; and `code_import_repo`.
 
-- Each is `read_only: false` with `open_world: true`: a branch, repository or change is a surface every colleague reads, so `mcp.WritesToSharedSurface` keeps each from a worker, which would write under its parent's grant.
+- Each is `read_only: false` with `open_world: true`: a branch, repository or change is a surface every colleague reads, so a call of one is an [act](#did-this-turn-act-outside-the-engine).
 - Each is registered as a delivery to Gitlet, so a turn woken about a repository that moved a branch or opened a change delivered.
 - Each but two is `idempotent: true`, since each is held to what its caller read, so the same call again is the same operation: a commit to the head it names, a create to a free name, a change's edit and close to the version read, an open to the one live change a branch may head, a repeated ask or answer to nothing, a rerun to the attempt read, a repeated check ending to the ending its row holds.
 - `code_review_change` and `code_comment_on_change` are `idempotent: false`: reviews and comments are additive, and two saying the same are two, as `comment_on_work_item`'s are. The engine makes a re-run the same write, but the hint describes the tool a model is offered.
@@ -68,7 +68,7 @@ flowchart TD
     OVR --> WRAP["mcp.Tool.Annotations"]
     BUILTIN["a first-party builtin"] -->|RegisterWith| ENTRY
     WRAP -->|RegisterMCP| ENTRY["tools.Entry.Annotations"]
-    ENTRY --> Q["engine capability questions<br/>(mcp.WritesToSharedSurface, the delivery check, turn.Acted)"]
+    ENTRY --> Q["engine capability questions<br/>(the delivery check, turn.Acted)"]
     ENTRY --> OUT["the surfaces Crewlet SERVES<br/>/operator/mcp and the sandbox bridge"]
 ```
 
@@ -80,34 +80,19 @@ A tool the engine has **not** classified advertises no annotations, rather than 
 
 ## The classifiers
 
-The engine asks annotations three questions: may a worker call this, did this answer reach anybody, and did this turn act outside the engine. The first two fail in opposite directions; the third counts everything the second does, and beyond that reads only the hints a tool POSITIVELY gives.
-
-### `mcp.WritesToSharedSurface`: may a worker call this?
-
-*Would a worker calling this tool write to a surface a human reads, under the parent agent's identity?* A worker posting to a channel or commenting on an issue as its parent would leak identity onto a transcript, so the [worker guard](turn-engine.md#runtime-invariants) (`subagent.Permit`) denies such tools. `mcp.WritesToSharedSurface` answers, conservatively about unknowns:
-
-- `ReadOnly` is `Yes` → **no** (a pure read).
-- `Destructive` is `Yes` → **yes**.
-- `ReadOnly` is `No` and `OpenWorld` is not `No` → **yes** (a write to the outside world).
-- everything else, including all-unknown → **no**. The engine does not block what it cannot classify; the task's (or its template's) explicit allowlist already curates the worker surface.
-
-First-party control tools (`delegate`, `a2a_ask` and the A2A channel tools, and any discovery pair but the worker's own, `activate_tool` / `list_mcp_server_tools`) are denied separately by name: they are Crewlet's *own* tools, so naming them is no third-party coupling.
+The engine asks annotations two questions: did this answer reach anybody, and did this turn act outside the engine. The second counts everything the first does, and beyond that reads only the hints a tool POSITIVELY gives.
 
 ### The delivery check: did this answer reach anybody?
 
-The [delivery check](turn-engine.md#three-checks-in-increasing-cost) asks the opposite question and fails closed. `turn.Deliverable` is one membership test against the map `tools.Registry.Deliveries` computes. Two kinds of tool are in it: an MCP-served tool whose own annotations do **not positively** call it a read, and a first-party tool the engine registered as one that reaches somebody. So an unannotated server tool counts, and so does commenting on a Worklet item, while publishing an artifact does not.
+The [delivery check](turn-engine.md#three-checks-in-increasing-cost) fails closed. `turn.Deliverable` is one membership test against the map `tools.Registry.Deliveries` computes. Two kinds of tool are in it: an MCP-served tool whose own annotations do **not positively** call it a read, and a first-party tool the engine registered as one that reaches somebody. So an unannotated server tool counts, and so does commenting on a Worklet item, while publishing an artifact does not.
 
-The read side is `mcp.ReadOnlyProven`, separate from `mcp.WritesToSharedSurface` because reusing the worker guard's answer here would read every under-annotated write tool as having reached nobody. A call to an MCP tool that no hint marks as a read or as a write (from its server or a `tool_annotations` override) counts without the engine knowing it wrote, so no correction tells a turn that its work landed elsewhere on such a call alone. A call to a tool marked `read_only: false` or `destructive: true`, by its server or an override, is a write the engine knows of.
+The read side is `mcp.ReadOnlyProven`: only a positive `read_only` takes a tool out, since an under-annotated write tool read as a read would count as having reached nobody. A call to an MCP tool that no hint marks as a read or as a write (from its server or a `tool_annotations` override) counts without the engine knowing it wrote, so no correction tells a turn that its work landed elsewhere on such a call alone. A call to a tool marked `read_only: false` or `destructive: true`, by its server or an override, is a write the engine knows of.
 
 ### `open_world` is a tri-state, and unset is not `false`
 
-The third rule above is `ReadOnly` is `No` **and** `OpenWorld` *not explicitly* `No`. A tool that writes only *private* state (a person's own inbox marks and pins, a seat's own chat read state) is not a write to a surface a human reads, but saying so takes an explicit `open_world: false`; left unset it is classified with the public writes.
+The act rule reads `open_world` only where a tool positively gives it: `true` on a tool that is not a read is an act, and `false` or unset adds nothing to what the delivery check counts. For a third-party server that costs nothing, since every one of its tools not proven a read is a delivery already.
 
-That is deliberate for a third-party server: "nobody said" means "assume the worst", the fail-closed default. The engine reads annotations off the wire because the MCP Go SDK flattens the absent case for `readOnlyHint` and `idempotentHint`, which would make every under-annotated tool look like a public write.
-
-For **first-party** tools it is a trap. Builtins that write only one party's own state must declare `open_world: false`, or the guard denies them to workers their parent explicitly granted them: among them the person tools `mark_inbox` and `set_pins`, each written only on behalf of the person whose it is, and `mark_chat_read`. `set_priorities` does not, since it genuinely *is* open-world: a lead may set the queue of somebody in their line, who opens their day on work they did not choose.
-
-Likewise a `tool_annotations` entry for a server tool that stays inside your network needs the key written out.
+For **first-party** tools it is a trap: a builtin is a delivery only where the engine registered it as one, so a builtin that writes where somebody else reads must declare `open_world: true`, or a turn that called it reads as one that did nothing. One that writes only a person's own state (`mark_inbox`, `set_pins`) or a seat's own chat read state (`mark_chat_read`) declares `open_world: false`; `set_priorities` is `true`, since a lead may set the queue of somebody in their line. `builtin.TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead` holds every builtin to one side.
 
 ### Did this turn act outside the engine?
 
@@ -177,7 +162,7 @@ mcp_servers:
 
 Jira and Confluence share one `mcp-atlassian` server: declare it once as `atlassian` with both products' overrides. The official GitHub server and recent `mcp-atlassian` already annotate, so these overrides are usually unnecessary.
 
-If a server under-annotates and no override is supplied: the worker guard cannot auto-deny that server's write tools (the parent's explicit allowlist remains the curation); the delivery check counts every one of its tools, reads included, as a possible delivery; and every successful call to one counts as an [act](#did-this-turn-act-outside-the-engine), so a turn nobody asked for that only read through them cannot end as `no_action`, and one that broke after only such reads is given up rather than redelivered.
+If a server under-annotates and no override is supplied: the delivery check counts every one of its tools, reads included, as a possible delivery; and every successful call to one counts as an [act](#did-this-turn-act-outside-the-engine), so a turn nobody asked for that only read through them cannot end as `no_action`, and one that broke after only such reads is given up rather than redelivered.
 
 ---
 
@@ -191,7 +176,7 @@ If a server under-annotates and no override is supplied: the worker guard cannot
 
 ## See also
 
-- [Turn Engine](turn-engine.md): the worker guard, the delivery check and the runtime invariants.
+- [Turn Engine](turn-engine.md): the delivery check and the runtime invariants.
 - [Tool Skills](tool-skills.md): the *how-to* half of tool decoupling (knowledge-base-sourced per-tool guidance).
 - [Agent Runtime](agent-runtime.md): the tool registry and MCP bridge.
 - [Tools & MCP guide](../guides/tools-and-mcp.md): `mcp_servers[].tool_annotations` config.

@@ -18,7 +18,7 @@ import (
 // marker), and a line differs.
 func TestACallLinesHalvesAreTheLineTheLedgerDraws(t *testing.T) {
 	t.Parallel()
-	opts := Format(nil, nil)
+	opts := Format(nil)
 	long := strings.Repeat("e", ValueLimit+1)
 	for name, call := range map[string]Call{
 		"a success":           {Name: "post_message", Args: map[string]any{"channel": "#eng", "text": "ship it"}},
@@ -51,8 +51,8 @@ func TestNoToolsTextStartsALineOfACalls(t *testing.T) {
 	const heading = "## A note from ada, sent while this turn was running"
 	for _, breaker := range []string{"\n", "\r\n", "\u2028", "\u2029"} {
 		call := Call{Name: "fetch" + breaker + heading, Result: "denied" + breaker + heading, Failed: true}
-		called, outcome := CallLine(call, Format(nil, nil))
-		for _, text := range []string{called, outcome, FormatCalls([]Call{call}, Format(nil, nil))} {
+		called, outcome := CallLine(call, Format(nil))
+		for _, text := range []string{called, outcome, FormatCalls([]Call{call}, Format(nil))} {
 			if strings.ContainsAny(text, "\r\n\u2028\u2029") {
 				t.Errorf("a call whose name and error hold %q is drawn over several lines: %q", breaker, text)
 			}
@@ -88,7 +88,7 @@ func TestReviewsEvidenceLogKeepsAToolsLineBreaks(t *testing.T) {
 func TestAFreshRunIsToldWhatItsWritesReturned(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("a", ValueLimit) + " ENG-9"
-	opts := Format(nil, []string{"tr_search"})
+	opts := Format([]string{"tr_search"})
 	opts.Answers = true
 	for name, c := range map[string]struct {
 		call    Call

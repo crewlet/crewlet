@@ -46,17 +46,17 @@ func writtenQwen(t *testing.T, req sandbox.RunRequest) (settings, helper map[str
 }
 
 // A QWEN RUN'S SETTINGS ARE THE MEASURED SHAPES, AND ITS HOOK AND SKILLS
-// FOLLOW ITS WIRING: the key in the settings and the shell's environment;
-// the bridge as `httpUrl` held to the question hold, its tools always
-// offered; managed memory on, its dream off; co-author trailer, statistics
-// and updates off, the chat file kept; agent, ask and plan tools denied; the run's skills named, a hook
-// reporting a load; the note instruction last; the helper told the routes and
-// the bridge, nothing secret. A run wired to nothing has no hook, skills or
-// instruction; one handed no key signs in with the paid login.
+// FOLLOW ITS WIRING: the key in the settings and the shell's environment; the
+// bridge as `httpUrl` held to the question hold, its tools always offered;
+// managed memory on, its dream off; co-author trailer, statistics and updates
+// off, the chat file kept; ask and plan tools denied, agent offered; the run's
+// skills named, a hook reporting a load; the note instruction last; the helper
+// told the routes and the bridge, nothing secret. A run wired to nothing has
+// no hook, skills or instruction; one handed no key signs in with the paid login.
 //
 // Mutations, each red: key to OPENAI_API_KEY (or unset for the shell); drop
-// alwaysLoadTools; gitCoAuthor on; drop a denied tool; instruction or hook
-// unwired; the helper handed the key; a keyless run signed in as openai.
+// alwaysLoadTools; gitCoAuthor on; drop a denied tool, or deny agent; an
+// unwired instruction or hook; the helper handed the key; keyless as openai.
 func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	t.Parallel()
 	settings, helper, b, p := writtenQwen(t, qwenWired())
@@ -68,7 +68,7 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 		`"enableManagedAutoDream":false`, `"enableAutoSkill":false`, `"usageStatisticsEnabled":false`,
 		`"enableAutoUpdate":false`,
 		`"chatRecording":true`, `"enableFollowupSuggestions":false`,
-		`"directories":["` + p.QwenSkills() + `"]`, `"matcher":"skill"`, `"timeout":10,"type":"command"`,
+		`"directories":["` + p.QwenSkills() + `"]`, `"matcher":"skill"`, `"matcher":"^agent$"`, `"timeout":10,"type":"command"`,
 	} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("the settings lack %s:\n%s", want, raw)
@@ -79,7 +79,7 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	for _, d := range deny {
 		denied = append(denied, d.(string))
 	}
-	if want := []string{"agent", "ask_user_question", "enter_plan_mode", "exit_plan_mode"}; !slices.Equal(denied, want) {
+	if want := []string{"ask_user_question", "enter_plan_mode", "exit_plan_mode"}; !slices.Equal(denied, want) {
 		t.Errorf("the settings deny %v, want %v", denied, want)
 	}
 	if skill := boxFile(t, b, p.QwenSkills()+"/crewlet-probe/SKILL.md"); !strings.Contains(skill, `name: "crewlet-probe"`) {
@@ -106,8 +106,15 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 
 	bare := sandbox.RunRequest{System: "SYSTEM", Brief: "x"}
 	settings, helper, b, p = writtenQwen(t, bare)
-	if _, ok := settings["hooks"]; ok {
-		t.Errorf("a run wired to nothing has hooks: %v", settings["hooks"])
+	// EVERY RUN KEEPS ITS SUBAGENTS INLINE, wired or not: its one turn is all
+	// there is to hear one in.
+	inline := `{"PreToolUse":[{"hooks":[{"command":"node '` + p.QwenHelper() +
+		`' inline","timeout":10,"type":"command"}],"matcher":"^agent$"}]}`
+	if hooks, _ := json.Marshal(settings["hooks"]); string(hooks) != inline {
+		t.Errorf("a run wired to nothing has the hooks %s, want %s", hooks, inline)
+	}
+	if agents, _ := json.Marshal(settings["agents"]); string(agents) != `{"defaultBackground":false}` {
+		t.Errorf("the run's subagents are set %s, want them inline by default", agents)
 	}
 	if skills, _ := settings["skills"].(map[string]any); skills["directories"] != nil {
 		t.Errorf("a run handed no skills names a skill directory: %v", skills)

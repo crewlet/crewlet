@@ -20,7 +20,14 @@ import (
 // own (measured; s0-qwen14 in the change that recorded them).
 func qwenChargeFixture(t *testing.T, name string) (chat []byte, stream string) {
 	t.Helper()
-	dir := filepath.Join("testdata", "qwen", "0.28.4", "charge")
+	return qwenRunFixture(t, "charge", name)
+}
+
+// qwenRunFixture is the chat file and the stream of run name in directory dir of
+// testdata/qwen/0.28.4.
+func qwenRunFixture(t *testing.T, dir, name string) (chat []byte, stream string) {
+	t.Helper()
+	dir = filepath.Join("testdata", "qwen", "0.28.4", dir)
 	f, err := os.Open(filepath.Join(dir, name+".chat.jsonl.gz"))
 	if err != nil {
 		t.Fatal(err)

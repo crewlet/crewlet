@@ -28,7 +28,6 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redact"
-	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tracing"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -154,7 +153,7 @@ type turnTelemetry struct {
 	workItemBasis types.WorkItemBasis
 
 	// written is the set of items this turn's writes commit to, shared with
-	// every tool call and delegate worker through the turn context and read
+	// every tool call through the turn context and read
 	// back at completion for the one rule dispatch cannot decide.
 	written *turnctx.Written
 
@@ -168,15 +167,13 @@ type turnTelemetry struct {
 	// launch it collected: together they name the segment its charge is
 	// recorded under (turnspend.go). jobInput/jobOutput are that run's tokens,
 	// which the segment pays, jobCacheRead/jobCacheWrite their cached share,
-	// jobEngine what the engine spent on the run between segments (paid here
-	// too), and uncharged what earlier segments spent and charged to nothing.
+	// and uncharged what earlier segments spent and charged to nothing.
 	// jobGap is how the job's figures fall short ([sandbox.ResumeRequest.SpendGap]).
 	resumed                     bool
 	launchID                    string
 	jobInput, jobOutput         int
 	jobCacheRead, jobCacheWrite int
 	jobGap                      types.SpendGap
-	jobEngine                   sandbox.EngineSpend
 	uncharged                   *execstate.Uncharged
 
 	// soFar is what earlier segments measured (spans, reviews), carried on the
@@ -510,14 +507,6 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		WorkKey:        t.workKey,
 		ExecuteModel:   spend.ExecuteModel,
 		ReviewModel:    spend.ReviewModel,
-		// What this turn DELEGATED, kept apart from TotalTokens: a worker's
-		// tokens are already charged through the shared meter, and the split
-		// answers "how much was fan-out". A RESUMED SEGMENT adds the workers its
-		// run delegated over the tool bridge, since it pays for them (turnspend.go).
-		SubagentCount:        spend.Workers + t.jobEngine.Workers,
-		SubagentTokens:       spend.WorkerTokens() + t.jobEngine.WorkerInput + t.jobEngine.WorkerOutput,
-		SubagentInputTokens:  spend.WorkerInput + t.jobEngine.WorkerInput,
-		SubagentOutputTokens: spend.WorkerOutput + t.jobEngine.WorkerOutput,
 		// The cache's share of InputTokens over the turn's own phases,
 		// as the phase records state it.
 		CacheReadTokens:  spend.CacheRead,
@@ -902,7 +891,6 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 	t.jobInput, t.jobOutput = in.InputTokens, in.OutputTokens
 	t.jobCacheRead, t.jobCacheWrite = in.CacheRead, in.CacheWrite
 	t.jobGap = in.SpendGap
-	t.jobEngine = in.Engine
 	t.uncharged = in.State.Uncharged
 	t.soFar = in.State.SoFar
 	// Re-derived from the org, so a resumed turn names its seat's role as

@@ -44,14 +44,13 @@ var anOrigin = coord.RevisionOrigin{
 	CreatedAt: pinnedNow.Add(-time.Hour),
 }
 
-// brokenRevision is well-formed JSON that cannot be built: a delegate template
-// naming a provider the document does not configure. The provider block is
+// brokenRevision is well-formed JSON that cannot be built: a seat naming a
+// provider the document does not configure. The provider block is
 // non-empty because a company with no models is a supported state and would
 // apply (nomodels_test.go).
 var brokenRevision = json.RawMessage(`{"name":"Acme",
   "providers":{"sandbox":{"fake":true},"llm":{"zulu":{"model":"m"}}},
-  "workers":{"researcher":{"description":"reads sources and reports findings",
-    "system_prompt":"You research.","model":"nonexistent"}}}`)
+  "roles":[{"name":"CEO","handle":"ceo","llm":"nonexistent"}]}`)
 
 // unbuildableCompanyDoc meets every runnable rule and is refused by the
 // engine's own build: its seat's model is a ${VAR} nothing on the node

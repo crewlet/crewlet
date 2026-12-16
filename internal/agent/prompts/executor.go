@@ -169,15 +169,9 @@ const codeMergingSection = "\n## Merging a change" +
 // (internal/api/mcpbridge, servers.go).
 type ExecutorInput struct {
 	// AvailableTools is every name on the phase's surface, the tools the
-	// phase adds included (`submit_work`, `delegate`), never the registry
+	// phase adds included (`submit_work`), never the registry
 	// snapshot, which lacks those. It gates every section naming a tool.
 	AvailableTools []string
-
-	// Workers is the rendered `## Your workers` block, one line per delegate
-	// template this seat may name. Gated on `delegate` being on the surface:
-	// otherwise a seat spends a round finding the tool missing and reads the
-	// refusal as a permission decision nobody made.
-	Workers string
 
 	// OpenAsks is the seat's own open questions to the people who triggered
 	// the turn, each with the call that withdraws it.
@@ -274,12 +268,6 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	if in.Systems != "" {
 		b.Heading(KeySystems, "\n## Systems in this work", in.Systems)
 	}
-	// Before the code sections: choosing a worker is how to do the work, not
-	// which tool to call. The list alone; what a worker is, is `delegate`'s
-	// description.
-	if in.Workers != "" && slices.Contains(in.AvailableTools, toolname.Delegate) {
-		b.Heading("workers", "\n## Your workers", in.Workers)
-	}
 	// Each code section is gated on every tool its claims rest on: reading,
 	// then finding what to read, then writing, then merging.
 	if holdsAll(in.AvailableTools, CodeHistoryTools()) {
@@ -318,22 +306,6 @@ func accessSection(access string) []string {
 		return nil
 	}
 	return []string{"\n" + access}
-}
-
-// KeyDiscoverableTools is the outline key of the tools a phase can reach but
-// does not hold yet.
-const KeyDiscoverableTools = "discoverable_tools"
-
-// discoverableSection is the heading and list of what a phase can still
-// discover, or nil when there is nothing (no heading over "(none)").
-//
-// Not "Available tools": that tells the model it may call what it must first
-// discover, a call the session refuses.
-func discoverableSection(list string) []string {
-	if strings.TrimSpace(list) == "" {
-		return nil
-	}
-	return []string{"\n## Tools to discover", list}
 }
 
 // The keys of the executor's prefetched blocks: the prefixes of the

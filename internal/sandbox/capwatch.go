@@ -71,8 +71,9 @@ func (c RequestCount) PastCap(turnCap int) bool { return c.Exceeds(turnCap) || c
 // counted it, where Sources says streamed, and what Read reads of the box
 // beside it (a record, a store), from a box attached for the purpose
 // ([Provider.Attach]) where it says boxed, else a nil box. A part read off the
-// box takes only what it grew by and never goes down. Not safe for
-// concurrent use: one count, one reader.
+// box takes only what it grew by and never goes down. A Read that fails still
+// returns what could be read, never more than the job shows, and the watch
+// judges it. Not safe for concurrent use: one count, one reader.
 type Counter interface {
 	Sources() (streamed, boxed bool)
 	Read(ctx context.Context, box Sandbox, stream RequestCount) (RequestCount, error)
@@ -285,8 +286,9 @@ func (w *Waiter) unbusy(watched ...*capWatch) {
 
 // countOne reads one watched run's count within taskCtx and ends its job where
 // the count is past its cap ([Waiter.endAtTurnCap]), reporting whether it did.
-// A box not reached and a read that failed are the poll's to judge, never the
-// watch's: the next tick reads again from where the count stands.
+// A box not reached is the poll's to judge, never the watch's. A count read with
+// an error is judged on what could be read ([Counter]): one sub-agent's record
+// out of reach leaves the run's own requests held to its cap.
 func (w *Waiter) countOne(ctx, taskCtx context.Context, manager *Manager, c *capWatch) bool {
 	w.mu.Lock()
 	run, listed, counter := c.run, c.listed, c.counter
@@ -327,7 +329,6 @@ func (w *Waiter) countOne(ctx, taskCtx context.Context, manager *Manager, c *cap
 	read, err := counter.Read(taskCtx, box, stream)
 	if err != nil {
 		log.DebugContext(ctx, "sandbox_cap_watch_unread", "turn_id", run.TurnID, "error", err.Error())
-		return false
 	}
 	w.mu.Lock()
 	c.most = RequestCount{Requests: max(c.most.Requests, read.Requests),

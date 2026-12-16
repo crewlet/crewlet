@@ -107,7 +107,6 @@ func (*summarySurface) ToolDefs() []llm.ToolDef {
 				"maxLength": advisor.MaxSummaryBytes}}}}}
 }
 
-func (*summarySurface) Revision() uint64                     { return 0 }
 func (*summarySurface) AnnotationsOf(string) mcp.Annotations { return mcp.Annotations{} }
 func (*summarySurface) Phase() string                        { return "advisor_model" }
 

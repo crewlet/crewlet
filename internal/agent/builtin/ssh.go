@@ -125,7 +125,7 @@ func sshCandidates(deps SSHDeps) []candidate {
 
 // sshAnnotations classifies one SSH tool; false for a name that is not one. A
 // read changes nothing; an operate command can change anything on a server,
-// so a worker is never handed it.
+// so a call of it acts.
 func sshAnnotations(name string) (tools.Annotations, bool) {
 	switch name {
 	case SSHReadTool:

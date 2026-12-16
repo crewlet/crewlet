@@ -105,7 +105,7 @@ export function PrincipleCard({
  *
  * ITS INLINE MARKDOWN IS DRAWN, as a seat's goal is ([renderInline]): the
  * principles are written for the agents, in the markdown their prompts take,
- * so a tool or a page named in backticks (`reflect_and_persist`) is code and
+ * so a tool or a page named in backticks (`load_tool_skill`) is code and
  * a link is a link, never the punctuation around them.
  */
 export function StatementText({ children }: { children: string }) {

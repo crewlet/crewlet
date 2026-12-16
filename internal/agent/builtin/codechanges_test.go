@@ -218,9 +218,8 @@ func changeCall(t *testing.T, host *gitletHost, turn *turnctx.Turn, name string,
 // THE CHANGE TOOLS JOIN THE ONE LIST: code_list_changes and code_get_change
 // sit on the one list a seat's registry and the operator catalogue both take,
 // right after the reads by object id (code_blame the last), described and
-// shaped the same on both; each a proven, idempotent read a worker may be
-// handed, that delivers nowhere, offered by neither surface of a company that
-// hosts no code.
+// shaped the same on both; each a proven, idempotent read that delivers
+// nowhere, offered by neither surface of a company that hosts no code.
 //
 // Mutations: CodeTools leaving either change tool out, or listing it before
 // the reads by object id; a change tool annotated as a write → red.
@@ -259,7 +258,7 @@ func TestTheChangeToolsJoinTheOneList(t *testing.T) {
 			t.Errorf("%s is described or shaped differently on the two surfaces", name)
 		}
 		if !mcp.ReadOnlyProven(entry.Annotations) || entry.Annotations.Idempotent != mcp.Yes ||
-			mcp.WritesToSharedSurface(entry.Annotations) || entry.Surface != "" {
+			actsOutside(entry.Annotations) || entry.Surface != "" {
 			t.Errorf("%s is registered %+v delivering to %q, want a proven, idempotent read that delivers nowhere",
 				name, entry.Annotations, entry.Surface)
 		}

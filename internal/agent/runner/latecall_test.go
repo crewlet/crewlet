@@ -99,7 +99,7 @@ func TestNoGuardCountsALoadTheLogTookLate(t *testing.T) {
 		}, []runner.BridgedCall{
 			{Call: ledger.Call{Name: toolname.LoadToolSkill, Args: map[string]any{"key": "chat-conventions"},
 				Result: "Always thread your reply.", Late: true}, Seq: 1, Appended: 1},
-		}, nil, nil, nil, runner.Bridged{}, false)
+		}, nil, nil, false)
 		if err != nil {
 			t.Fatalf("ReopenAgentRun: %v", err)
 		}

@@ -21,7 +21,7 @@ func TestAFreshRunListsNothingAgain(t *testing.T) {
 	late := closed
 	late.Late = true
 	told := []BridgedCall{{Call: late, Seq: 1, Appended: 1}}
-	opts := ledger.Format(nil, nil)
+	opts := ledger.Format(nil)
 	r := &Runner{}
 	for name, tc := range map[string]struct {
 		as   toldAs

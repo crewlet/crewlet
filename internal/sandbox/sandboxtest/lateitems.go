@@ -95,10 +95,9 @@ func testALateCallIsHandedToTheJobItsRoundRunsOn(t *testing.T, s sandbox.Pending
 }
 
 // A CALL ITS OWN JOB GAVE UP ON IS HANDED TO THAT JOB. A call the job's harness
-// stopped waiting for ([sandbox.BridgeCall.Abandoned]) is the job's own, paid
-// as its own, and its session holds no outcome of it: the append that lists it
-// files an item for that same job, once its spend is written. A call it waited
-// for files none.
+// stopped waiting for ([sandbox.BridgeCall.Abandoned]) is the job's own, and its
+// session holds no outcome of it: the append that lists it files an item for
+// that same job. A call it waited for files none.
 //
 // Mutation: file items for late calls alone (item-on-late-only), and the call
 // given up on is handed to nobody.
@@ -109,16 +108,12 @@ func testACallItsOwnJobGaveUpOnIsHandedToThatJob(t *testing.T, s sandbox.Pending
 	gaveUp := madeAt("slack_post", 1, 1)
 	gaveUp.Abandoned, gaveUp.Failed, gaveUp.Output = true, true, "timed out"
 	for _, call := range []sandbox.BridgeCall{gaveUp, madeAt("read_page", 2, 2)} {
-		if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: job, Round: round, Call: call,
-			Spent: bridged(call.Seq)}) {
+		if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: job, Round: round, Call: call}) {
 			t.Fatalf("the job's call %s was not recorded", call.Name)
 		}
 	}
 	if got, want := itemCalls(lateItems(t, s, turn)), []string{job + "/slack_post#1"}; !slices.Equal(got, want) {
 		t.Errorf("the record holds items %v, want %v: the call its harness gave up on, for its own job", got, want)
-	}
-	if got := mustGet(t, s, turn).Launch.Bridged; got != bridged(2) {
-		t.Errorf("the job's spend = %+v, want its newest %+v: the item never moved it", got, bridged(2))
 	}
 }
 

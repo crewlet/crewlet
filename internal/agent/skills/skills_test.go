@@ -87,6 +87,28 @@ func TestAnUnknownPhaseIsRefused(t *testing.T) {
 	}
 }
 
+// A PAGE THAT STILL NAMES THE ENGINE'S SUB-AGENT PHASE IS TOLD WHAT TO DO: the
+// phase was real, so its refusal says it was removed, to take it out of phases
+// and what replaces it, never that it is unknown.
+//
+// Mutation: drop the case, and the page is told of an unknown phase.
+func TestTheRemovedSubagentPhaseIsRefusedSayingWhatToDo(t *testing.T) {
+	t.Parallel()
+	page := strings.Replace(skillFile("body"), "[execute, review]", "[execute, Subagent]", 1)
+	_, err := skills.Parse(page, skills.Source{})
+	if err == nil {
+		t.Fatal("a page for the removed phase was accepted")
+	}
+	for _, want := range []string{`"subagent" was removed`, "remove it from phases", "harness's own sub-agents replace it"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal is %q, want it to say %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "unknown") {
+		t.Errorf("the refusal %q calls a phase that existed unknown", err)
+	}
+}
+
 func TestASkillNeedsAFrontmatterASummaryAndATrigger(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, text string }{

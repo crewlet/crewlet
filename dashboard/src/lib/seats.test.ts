@@ -1025,7 +1025,7 @@ describe("llmChain", () => {
   test("reads all three shapes the engine marshals", () => {
     expect(llmChain("fast")).toEqual(["fast"]);
     expect(llmChain(["fast", "backup"])).toEqual(["fast", "backup"]);
-    expect(llmChain({ default: "big", subagent: "tiny", triage: "fast" })).toEqual([
+    expect(llmChain({ default: "big", review: "tiny", triage: "fast" })).toEqual([
       "big",
       "tiny",
       "fast",
@@ -1045,9 +1045,10 @@ describe("llmChain", () => {
   // the common mapping — one strong model for most phases, a cheap one for the
   // triage — reads as four models on the seat page.
   test("one key named by several phases is listed once", () => {
-    expect(
-      llmChain({ default: "big", review: "big", triage: "tiny", subagent: ["big", "tiny"] }),
-    ).toEqual(["big", "tiny"]);
+    expect(llmChain({ default: "big", review: ["big", "tiny"], triage: "tiny" })).toEqual([
+      "big",
+      "tiny",
+    ]);
   });
 
   // A PHASE FALLS BACK TO `default`, exactly as the engine's own resolution

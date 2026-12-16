@@ -29,8 +29,8 @@ import (
 // open and the kernel closes as it exits ([serverPipe]), never its pid, which
 // kill -0 finds until reaped (#1164); `up` reads the pid's state as
 // internal/procgroup does, since sh cannot ask a pipe without blocking. Pages
-// print byte for byte, as the budget cases measure them; config.get, one
-// document declaring both bridge names.
+// print byte for byte; config.get declares both bridge names; session.list
+// holds session.get's totals, then FAKE_TREE's sessions (a grandchild among them).
 // FAKE_RUN_SLEEP alone `exec`s the sleep: dash holds a SIGINT landing as it
 // forks a foreground command, so a shell in front could miss a group SIGINT.
 // Exports are slowed by a sleep, not a packer stand-in busybox would bypass.
@@ -121,6 +121,12 @@ api)
   session.get)
     held "${3#sessionID=}" || { echo "Error: Session not found: ${3#sessionID=}" >&2; exit 1; }
     echo '{"data":{"id":"'"${3#sessionID=}"'","cost":0.5,"tokens":{"input":10,"output":2,"reasoning":3,"cache":{"read":40,"write":1}}}}' ;;
+  session.list)
+    shift; echo "$*" >> "$d/sessions-listed"
+    printf '{"data":['; sep=
+    for f in "$d/sessions"/*; do [ -e "$f" ] || continue; printf '%s{"id":"%s","cost":0.5,"tokens":{"input":10,"output":2,"reasoning":3,"cache":{"read":40,"write":1}}}' "$sep" "${f##*/}"; sep=,; done
+    [ -z "${FAKE_TREE:-}" ] || printf '%s%s' "$sep" "$FAKE_TREE"
+    echo '],"cursor":{}}' ;;
   session.inbox.list)
     inbox=${FAKE_INBOX-}
     [ -n "$inbox" ] || inbox='{"data":[]}'
@@ -1427,29 +1433,38 @@ func TestACappedOpenCodeRunWhoseCountWasNotWrittenIsNeverASuccess(t *testing.T) 
 	})
 }
 
-// THE RUN'S EXIT IS THE RUN'S, and its usage follows it: the session's report,
-// asked once the run has ended, as a line of its own type the decoder reads as
-// the run's tokens and price. Not the stream's last line: the message list's
-// pages follow it.
+// THE RUN'S EXIT IS THE RUN'S, and its usage follows it: its server's
+// sessions, newest first, asked once the run has ended, as a line of its own
+// type the decoder reads as the run's tokens and price, its session's and
+// every one under it, a subagent's child's included. Not the stream's last
+// line: the message list's pages follow it.
+//
+// Mutation: list the sessions oldest first, or fewer than the bound, or leave
+// the run's session off the line, and the case goes red.
 func TestTheScriptReportsTheSessionsUsageAndKeepsTheRunsExit(t *testing.T) {
 	t.Parallel()
+	tree := `{"id":"ses_child","parentID":"SID","cost":0.25,"tokens":{"input":100,"output":20}},` +
+		`{"id":"ses_grandchild","parentID":"ses_child","cost":0.125,"tokens":{"input":1000,"output":200}},` +
+		`{"id":"ses_other","parentID":"ses_elsewhere","cost":8,"tokens":{"input":9000}}`
 	forEachShell(t, func(t *testing.T, sh boxShell) {
-		run := runScript(t, scriptOpts{shell: sh, env: []string{"FAKE_RUN_EXIT=3"}})
+		session := executor.OpenCode{}.Session(sandbox.RunRequest{})
+		run := runScript(t, scriptOpts{shell: sh, session: &session, env: []string{"FAKE_RUN_EXIT=3",
+			"FAKE_TREE=" + strings.ReplaceAll(tree, "SID", session.ID)}})
 		if run.code != 3 {
 			t.Errorf("exit %d, want the run's own 3:\n%s", run.code, run.stderr)
 		}
 		runCall := run.calls[run.callIndex("run ")]
-		_, session, _ := strings.Cut(runCall, "--session ")
-		session, _, _ = strings.Cut(session, " ")
-		if !strings.Contains(run.calls[run.callIndex("api --server http://127.0.0.1:4242 session.get")],
-			"sessionID="+session) {
-			t.Errorf("the usage was not asked of the run's own session %q:\n%s",
-				session, strings.Join(run.calls, "\n"))
+		_, ran, _ := strings.Cut(runCall, "--session ")
+		ran, _, _ = strings.Cut(ran, " ")
+		if listed := readIn(t, run.dir, "sessions-listed"); listed != "--param order=desc --param limit="+
+			strconv.Itoa(executor.OpenCodeTreeSessions)+"\n" {
+			t.Errorf("the sessions were listed as %q, want newest first up to the bound", listed)
 		}
 		res := executor.OpenCode{}.Parse([]byte(run.stdout))
-		if res.InputTokens != 51 || res.OutputTokens != 5 || res.CostUSD != 0.5 || res.SessionID != session {
-			t.Errorf("result = %+v, want the session's report read: in 51 out 5 cost 0.5 session %s",
-				res, session)
+		if res.InputTokens != 51+100+1000 || res.OutputTokens != 5+20+200 || res.CostUSD != 0.875 ||
+			res.SessionID != ran || ran != session.ID {
+			t.Errorf("result = %+v, want the run's session and the two under it read: in 1151 out 225 "+
+				"cost 0.875 session %s", res, ran)
 		}
 	})
 }
@@ -1976,7 +1991,7 @@ func TestAnEndedOpenCodeRunExportsItsSessionBeforeItsServerStops(t *testing.T) {
 		}
 		interrupt := run.callIndex("api --server http://127.0.0.1:4242 session.interrupt ")
 		inbox := run.callIndex("api --server http://127.0.0.1:4242 session.inbox.list ")
-		usage := run.callIndex("api --server http://127.0.0.1:4242 session.get ")
+		usage := run.callIndex("api --server http://127.0.0.1:4242 session.list ")
 		exported := run.callIndex("session export --server ")
 		login := run.callIndex("auth export --server ")
 		if interrupt < 0 || inbox < interrupt || usage < inbox || exported < usage || login < exported {

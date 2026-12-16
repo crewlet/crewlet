@@ -29,7 +29,7 @@ import (
 //
 // A SLEEP rather than an injected clock: `time.Since` is monotonic, so a
 // sleep can only overshoot and the assertion is a floor; a fake clock would
-// need a seam through runPhase and the subagent package.
+// need a seam through runPhase.
 type slowProvider struct {
 	delay time.Duration
 	next  []llmtest.Response

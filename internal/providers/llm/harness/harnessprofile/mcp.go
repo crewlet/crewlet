@@ -42,8 +42,8 @@ type MCP struct {
 	// Args: a harness run headless asks nobody, so a tool its permission policy
 	// does not allow is refused rather than run, and a seat that was offered
 	// its tools would find it could call none of them. Prefer a wildcard over
-	// naming each tool, because a tool activated mid-run is not on an argv
-	// written before it.
+	// naming each tool: the seat's tools differ from seat to seat and from one
+	// revision to the next, and an argv naming each goes stale with them.
 	AllowArgs []string `yaml:"allow_args,omitempty"`
 
 	// Seed are files written into the call's working directory for a run
@@ -65,12 +65,6 @@ type MCP struct {
 	// that gives up on a call the engine is still running sends its model to
 	// make it again.
 	ToolTimeoutSeconds int `yaml:"tool_timeout_seconds,omitempty"`
-
-	// Relists declares that the harness re-reads the server's tool list when the
-	// server says it changed, mid-run. One that does not never sees a tool
-	// activated during the run, so the engine ends the run after an
-	// activation and starts the next with the new list.
-	Relists bool `yaml:"relists,omitempty"`
 
 	// PromptLine is one sentence the engine adds after its own note on a call
 	// with tools, which tells the model to act through the `crewlet` server's

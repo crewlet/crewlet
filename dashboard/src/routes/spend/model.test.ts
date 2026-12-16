@@ -178,11 +178,11 @@ test("'used by' names the top seats and counts the rest", () => {
 
 describe("what drove a task", () => {
   test("says each fact that is not zero, and always the turns", () => {
-    expect(taskFacts({ tokens: 1, turns: 22, workers: 0, sent_back: 0, reopens: 4 })).toBe(
+    expect(taskFacts({ tokens: 1, turns: 22, sent_back: 0, reopens: 4 })).toBe(
       "22 turns · reopened 4 times",
     );
-    expect(taskFacts({ tokens: 1, turns: 1, workers: 3, sent_back: 1, reopens: 1 })).toBe(
-      "1 turn · reopened 1 time · 3 workers · sent back 1 time",
+    expect(taskFacts({ tokens: 1, turns: 1, sent_back: 1, reopens: 1 })).toBe(
+      "1 turn · reopened 1 time · sent back 1 time",
     );
   });
 

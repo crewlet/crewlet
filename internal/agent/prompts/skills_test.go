@@ -1,9 +1,6 @@
 package prompts
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 // engineerServers are the MCP servers the engineer's surface holds a tool of,
 // which is what a server-keyed skill fires on.
@@ -19,30 +16,28 @@ func allSkills() *fakeCatalogue {
 			key: "skill:platform_mentions", mcpServer: "atlassian",
 			summary: "Per-platform mention markup for the tracker and chat.",
 			body:    "MENTIONS-BODY",
-			phases:  []Phase{PhaseExecute, PhaseReview, PhaseSubagent},
+			phases:  []Phase{PhaseExecute, PhaseReview},
 		},
 		{
 			key: "mcp:github", mcpServer: "github",
 			summary: "GitHub MCP tools incl. Copilot delegation.",
 			body:    "GITHUB-BODY",
-			phases:  []Phase{PhaseExecute, PhaseSubagent},
+			phases:  []Phase{PhaseExecute, PhaseReview},
 		},
 		{
 			key: "tool:search_knowledge", tool: "search_knowledge",
 			summary: "Search the team's pages again after recon changed the picture.",
 			body:    "KNOWLEDGE-BODY",
-			phases:  []Phase{PhaseExecute, PhaseSubagent},
+			phases:  []Phase{PhaseExecute, PhaseReview},
 		},
 	}}
 }
 
-// worker is the prompt of a delegated worker holding tools and servers,
-// cataloguing cat: the phase whose catalogue every case below reads, as the
-// executor's skills are its harness's own and its prompt lists none.
-func worker(seat Seat, cat SkillCatalogue, tools, servers []string) string {
-	return BuildSubagent(seat, SubagentInput{
-		ParentSystemPrompt: "P", AvailableTools: tools, MCPServers: servers, Skills: cat,
-	}).Text
+// reviewer is the review prompt of a seat whose registry holds servers,
+// cataloguing cat: the one phase whose prompt lists the company's skills, as
+// the executor's are its harness's own.
+func reviewer(seat Seat, cat SkillCatalogue, servers []string) string {
+	return BuildReview(seat, ReviewInput{Skills: cat, MCPServers: servers}).Text
 }
 
 // THE EXECUTOR'S PROMPT LISTS NO TOOL SKILL, nor the loader: its skills are its
@@ -57,80 +52,39 @@ func TestTheExecutorsPromptListsNoToolSkill(t *testing.T) {
 	excludes(t, p, "## Tool skills", "load_tool_skill", "(required — load before use)")
 }
 
-// The catalogue is one line per skill: key + summary. Bodies are never
-// inlined — the model loads them on demand with load_tool_skill, which is
-// what keeps a phase prompt from carrying every skill's full text.
-func TestNoPhaseInlinesSkillBodies(t *testing.T) {
+// THE REVIEWER'S CATALOGUE IS ONE LINE PER SKILL, key and summary, under a
+// header that asks it to weigh the work against them. Bodies are never
+// inlined, and nothing names the loader: the reviewer's only tool is its
+// submission, so an instruction to load is one it can only fail, and a
+// required skill's marker would point at a tool it lacks.
+//
+// Mutation: inline a body, or mark a required skill, and this goes red.
+func TestTheReviewersCatalogueNamesEachSkillAndLoadsNone(t *testing.T) {
 	t.Parallel()
-	cat := allSkills()
-	s := engineer()
-	for name, p := range map[string]string{
-		"review":   BuildReview(s, ReviewInput{Skills: cat, MCPServers: engineerServers}).Text,
-		"subagent": worker(s, cat, []string{"search_knowledge"}, engineerServers),
-	} {
-		t.Run(name, func(t *testing.T) {
-			excludes(t, p, "MENTIONS-BODY", "GITHUB-BODY", "KNOWLEDGE-BODY")
-			// Each header that can load points the model at the
-			// explicit-load mechanism and must never promise automatic
-			// injection — a model that believes the body is coming skips
-			// the call and waits for guidance that never arrives. Review
-			// cannot load at all (its only tool is its submission), so its
-			// header names no loader rather than one it does not have.
-			if !strings.Contains(p, "## Tool skills") {
-				t.Fatal("no catalogue rendered, so this case proves nothing")
-			}
-			if name == "review" {
-				excludes(t, p, "load_tool_skill")
-			} else {
-				contains(t, p, "load_tool_skill")
-			}
-		})
-	}
-}
-
-func TestACatalogueFiresOnToolsAndServers(t *testing.T) {
-	t.Parallel()
-	cat := allSkills()
-
-	// A tool-keyed skill needs its tool in the surface.
-	without := worker(engineer(), cat, nil, engineerServers)
-	excludes(t, without, "tool:search_knowledge")
-
-	with := worker(engineer(), cat, []string{"search_knowledge"}, engineerServers)
-	contains(t, with, "## Tool skills", "tool:search_knowledge",
-		"Search the team's pages again after recon")
-
-	// A server-keyed skill fires on the servers the surface holds,
-	// independent of tools: the engineer's holds atlassian and github.
-	contains(t, without, "mcp:github", "skill:platform_mentions")
-
-	// A surface holding neither server gets neither skill.
-	excludes(t, worker(lead(), cat, nil, nil), "mcp:github", "skill:platform_mentions")
+	p := reviewer(engineer(), allSkills(), engineerServers)
+	contains(t, p, "## Tool skills", "weigh the work you are reviewing against these conventions",
+		"- `mcp:github` — GitHub MCP tools incl. Copilot delegation.")
+	excludes(t, p, "MENTIONS-BODY", "GITHUB-BODY", "KNOWLEDGE-BODY", "load_tool_skill",
+		"(required — load before use)", "engine rejects calls")
 }
 
 // A SERVER SKILL FIRES ON THE SERVERS THE SURFACE HOLDS, the set the skill
 // guard arms against, never on the seat's mcp_env keys: a block names
 // credentials, not a reached server, so a turned-off server keeps its blocks
-// and a shared one reaches every agent with none.
+// and a shared one reaches every agent with none. A TOOL SKILL FIRES ON NONE:
+// the reviewer holds no tool for one to name.
 func TestAServerSkillFiresOnTheServersTheSurfaceHolds(t *testing.T) {
 	t.Parallel()
 	cat := allSkills()
 	// The engineer declares mcp_env blocks for atlassian and github; its
 	// surface holds neither, as when both are turned off.
-	excludes(t, worker(engineer(), cat, nil, nil), "mcp:github", "skill:platform_mentions")
+	excludes(t, reviewer(engineer(), cat, nil), "mcp:github", "skill:platform_mentions")
 	// The lead declares no block at all; its surface holds github, as a
 	// shared server's tools are held.
-	held := worker(lead(), cat, nil, []string{"github"})
+	held := reviewer(lead(), cat, []string{"github"})
 	contains(t, held, "mcp:github")
-	excludes(t, held, "skill:platform_mentions")
-	for name, p := range map[string]string{
-		"review":   BuildReview(lead(), ReviewInput{Skills: cat, MCPServers: []string{"atlassian"}}).Text,
-		"subagent": worker(lead(), cat, nil, []string{"atlassian"}),
-	} {
-		t.Run(name, func(t *testing.T) {
-			contains(t, p, "skill:platform_mentions")
-		})
-	}
+	excludes(t, held, "skill:platform_mentions", "tool:search_knowledge")
+	contains(t, reviewer(lead(), cat, []string{"atlassian"}), "skill:platform_mentions")
 }
 
 // Deterministic key-sorted order is what keeps the prompt prefix byte-stable
@@ -139,8 +93,8 @@ func TestAServerSkillFiresOnTheServersTheSurfaceHolds(t *testing.T) {
 // downstream would report it as anything but a larger bill.
 func TestCatalogueOrdersEntriesByKey(t *testing.T) {
 	t.Parallel()
-	p := worker(engineer(), allSkills(), []string{"search_knowledge"}, engineerServers)
-	order(t, p, "- `mcp:github`", "- `skill:platform_mentions`", "- `tool:search_knowledge`")
+	p := reviewer(engineer(), allSkills(), engineerServers)
+	order(t, p, "- `mcp:github`", "- `skill:platform_mentions`")
 }
 
 // Operators routinely author summaries as YAML "|" literal blocks; an
@@ -148,10 +102,10 @@ func TestCatalogueOrdersEntriesByKey(t *testing.T) {
 func TestCatalogueCollapsesAMultilineSummary(t *testing.T) {
 	t.Parallel()
 	cat := &fakeCatalogue{skills: []fakeSkill{{
-		key: "skill:multiline", tool: "anything", phases: []Phase{PhaseSubagent},
+		key: "skill:multiline", mcpServer: "github", phases: []Phase{PhaseReview},
 		summary: "First sentence here.\nSecond sentence here.\n",
 	}}}
-	p := worker(engineer(), cat, []string{"anything"}, nil)
+	p := reviewer(engineer(), cat, []string{"github"})
 	contains(t, p, "- `skill:multiline` — First sentence here. Second sentence here.")
 	excludes(t, p, "\nSecond sentence here.")
 }
@@ -162,56 +116,13 @@ func TestCatalogueCollapsesAMultilineSummary(t *testing.T) {
 func TestCatalogueSubstitutesSkillVariables(t *testing.T) {
 	t.Parallel()
 	cat := &fakeCatalogue{
-		skills: []fakeSkill{{key: "tool:x", tool: "x", phases: []Phase{PhaseSubagent},
+		skills: []fakeSkill{{key: "mcp:x", mcpServer: "x", phases: []Phase{PhaseReview},
 			summary: "base is ${wiki_base_url}"}},
 		vars: map[string]string{"wiki_base_url": "https://acme.example.com/wiki"},
 	}
-	p := worker(engineer(), cat, []string{"x"}, nil)
+	p := reviewer(engineer(), cat, []string{"x"})
 	contains(t, p, "base is https://acme.example.com/wiki")
 	excludes(t, p, "${wiki_base_url}")
-}
-
-// A required skill carries a visible marker and an enforcement note, so the
-// model learns the contract up front. The guard's error message is the
-// recovery path, not the discovery path.
-func TestRequiredSkillsAreMarkedInEnforceablePhases(t *testing.T) {
-	t.Parallel()
-	cat := &fakeCatalogue{skills: []fakeSkill{
-		{
-			key: "mcp:github", mcpServer: "github", required: true,
-			summary: "GITHUB-SUMMARY",
-			phases:  []Phase{PhaseExecute, PhaseReview, PhaseSubagent},
-		},
-		{
-			key: "skill:platform_mentions", mcpServer: "atlassian",
-			summary: "MENTIONS-SUMMARY",
-			phases:  []Phase{PhaseExecute, PhaseReview, PhaseSubagent},
-		},
-	}}
-	s := engineer()
-	p := worker(s, cat, nil, engineerServers)
-	contains(t, p, "- `mcp:github` (required — load before use) — GITHUB-SUMMARY")
-	contains(t, p, "engine rejects calls")
-	// Only the required entry is marked.
-	contains(t, p, "- `skill:platform_mentions` — MENTIONS-SUMMARY")
-
-	// Review is the exception: it has no domain tools and no
-	// load_tool_skill, so nothing is enforced there and the marker would
-	// point at a tool the reviewer does not have.
-	rv := BuildReview(s, ReviewInput{Skills: cat, MCPServers: engineerServers}).Text
-	contains(t, rv, "- `mcp:github` — GITHUB-SUMMARY")
-	excludes(t, rv, "(required — load before use)", "engine rejects calls")
-	// Nor is the reviewer told to LOAD anything: its only tool is its
-	// submission, so an instruction naming the loader is one it can only fail.
-	contains(t, rv, "## Tool skills")
-	excludes(t, rv, "load_tool_skill")
-
-	// No enforcement note when nothing catalogued is required.
-	advisory := worker(s, &fakeCatalogue{skills: []fakeSkill{
-		{key: "mcp:github", mcpServer: "github", summary: "GITHUB-SUMMARY", phases: []Phase{PhaseSubagent}},
-	}}, nil, engineerServers)
-	contains(t, advisory, "## Tool skills")
-	excludes(t, advisory, "(required — load before use)", "engine rejects calls")
 }
 
 // The engine ships no skill prose of its own. A nil registry, or one that
@@ -220,28 +131,16 @@ func TestRequiredSkillsAreMarkedInEnforceablePhases(t *testing.T) {
 func TestNoRegistryMeansNoSkillScaffolding(t *testing.T) {
 	t.Parallel()
 	s := engineer()
-	empty := &fakeCatalogue{}
 	for name, p := range map[string]string{
 		"executor": BuildExecutor(s, ExecutorInput{AvailableTools: []string{
 			"lookup_colleague", "query_knowledge", "search_knowledge",
 		}}).Text,
-		"review/empty":   BuildReview(s, ReviewInput{Skills: empty}).Text,
-		"subagent/empty": worker(s, empty, nil, nil),
+		"review/nil":   reviewer(s, nil, engineerServers),
+		"review/empty": reviewer(s, &fakeCatalogue{}, engineerServers),
 	} {
 		t.Run(name, func(t *testing.T) {
 			excludes(t, p, "## Tool skills",
 				"## Mentioning teammates", "## GitHub tools")
 		})
 	}
-}
-
-// A worker's catalogue is scoped to the tools its grant holds, so a skill for
-// a tool the worker cannot call must not appear.
-func TestAWorkersCatalogueIsScopedToItsSurface(t *testing.T) {
-	t.Parallel()
-	p := worker(engineer(), allSkills(), nil, engineerServers)
-	excludes(t, p, "tool:search_knowledge")
-	// Server-keyed skills still fire: they key on the servers the surface
-	// holds, not on the tool list.
-	contains(t, p, "mcp:github")
 }

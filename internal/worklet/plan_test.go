@@ -649,7 +649,7 @@ func taskReads() map[string]indexedRead {
 		// edge naming it as the blocker by the blocker, a key's holders by
 		// the key.
 		"an applied task read":         seek(key, readTaskStatement, task),
-		"a turn's spend added":         seek(key, turnSpendStatement, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, task),
+		"a turn's spend added":         seek(key, turnSpendStatement, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, task),
 		"an ancestry stamped":          seek(key, ancestryStampStatement, task, 0, 0, 0, 0, task),
 		"a task against its root":      seek(key, rootsProjectStatement, other, task),
 		"a task's parent":              seek(key, parentStatement, task),

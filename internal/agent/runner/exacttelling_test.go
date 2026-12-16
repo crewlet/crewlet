@@ -217,8 +217,8 @@ func TestACutOffKeptSessionIsToldOnlyTheCallsItsReadingDoesNotHold(t *testing.T)
 // A READING IS ASKED ONLY OF THE CALLS THE TELLING WOULD LIST. The ask carries
 // every listed call but the approved one (the engine made it on its host), and
 // asks about a call only where the telling would list it after the point or
-// among the owed reads and the reader can name it: never a skipped meta-tool,
-// one the save point holds, a late or abandoned one, one whose id the log does
+// among the owed reads and the reader can name it: never one the save point
+// holds, a late or abandoned one, one whose id the log does
 // not keep or another listed call carries, nor a hook-reported skill load (no
 // id; for an id in flight, [TestAnIDACallInFlightCarriesIsNeverAskedAbout]).
 // It is asked for the session's release, each call's outcome as the log keeps
@@ -245,7 +245,6 @@ func TestAReadingIsAskedOnlyOfTheCallsTheTellingWouldList(t *testing.T) {
 		calledAs("jira_create", map[string]any{"summary": "at the point"}, 1, "toolu_01"),
 		calledAs("slack_history", map[string]any{"channel": "C1"}, 2, "toolu_02"),
 		approved,
-		calledAs("activate_tool", map[string]any{"name": "jira"}, 4, "toolu_04"),
 		late,
 		abandoned,
 		calledAs("jira_create", map[string]any{"summary": "an unkept id"}, 7, "toolu 07!"),
@@ -257,8 +256,7 @@ func TestAReadingIsAskedOnlyOfTheCallsTheTellingWouldList(t *testing.T) {
 		cut,
 	}
 	reads := &reading{}
-	relaunchDown(t, guarded{basis: basis, bridged: bridged, reads: reads, skip: []string{"activate_tool"}},
-		carriedOn)
+	relaunchDown(t, guarded{basis: basis, bridged: bridged, reads: reads}, carriedOn)
 	asks := reads.asked()
 	if len(asks) == 0 {
 		t.Fatal("no reading was asked")

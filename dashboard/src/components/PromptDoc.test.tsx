@@ -267,16 +267,16 @@ describe("a prompt whose builder sent a section map", () => {
   });
 
   it("keeps a heading a headless span quotes first, nested under the builder's title", () => {
-    // A worker's task the executor wrote, opening with its own "## Goal": as
+    // A task somebody wrote, opening with its own "## Goal": as
     // the span's own heading, those words were drawn nowhere.
     const task = "## Goal\nDo X\n\n## Steps\n1. a\n\n";
-    const rules = "## Worker rules\nstay a leaf";
+    const rules = "## Turn rules\nstay a leaf";
     draw({
       system: "",
       user: task + rules,
       userSections: [
         { key: "task", title: "Task", bytes: bytes(task), headed: false },
-        { key: "worker_rules", title: "Worker rules", bytes: bytes(rules), headed: true },
+        { key: "turn_rules", title: "Turn rules", bytes: bytes(rules), headed: true },
       ],
     });
     expect(screen.getByRole("region", { name: "Task" })).toBeTruthy();

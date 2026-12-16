@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -17,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/skills"
 	"github.com/crewlet/crewlet/internal/agent/steer"
-	"github.com/crewlet/crewlet/internal/agent/subagent"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -90,7 +87,7 @@ type Turn struct {
 }
 
 // emitter publishes one turn's phase telemetry. A zero publisher publishes
-// nothing (a test, or a sub-agent whose parent phase is the visible one), but
+// nothing (a test), but
 // the TALLY still runs: the engine publishes the turn-level event and must
 // report the turn's spend even when its phases are silent.
 type emitter struct {
@@ -106,15 +103,6 @@ type emitter struct {
 	// called from [emitter.started].
 	onPhase func(phase.Phase)
 
-	// mu guards the delegation counters on tally, which several workers
-	// write concurrently. Nil on an emitter that publishes nothing.
-	mu *sync.Mutex
-
-	// hostIteration is the Execute round a NESTED phase belongs to, so a
-	// dashboard groups a sub-agent under it; zero, and unread, on an
-	// ordinary phase's emitter.
-	hostIteration int
-
 	// budget is the turn's meter, whose day a record names for spend no
 	// charge carried, and metrics counts the records whose days were
 	// folded ([emitter.spendDays]). Either may be nil.
@@ -122,24 +110,11 @@ type emitter struct {
 	metrics *metrics.Recorder
 }
 
-// nestedAt is this emitter bound to the round a nested phase runs under.
-func (e emitter) nestedAt(round int) emitter {
-	e.hostIteration = round
-	return e
-}
-
-// talliedOn is this emitter counting the workers it closes on spend, under mu,
-// rather than on the runner's own tally — see [meter].
-func (e emitter) talliedOn(spend *Spend, mu *sync.Mutex) emitter {
-	e.tally, e.mu = spend, mu
-	return e
-}
-
 func (r *Runner) emitter() emitter {
 	return emitter{
 		pub: r.cfg.Publisher, turn: r.cfg.Turn,
 		role: r.cfg.Seat.Role.Name, handle: r.cfg.Seat.Role.Handle(),
-		tally: &r.spend, mu: &r.mu,
+		tally:   &r.spend,
 		onPhase: r.cfg.OnPhase,
 		budget:  r.cfg.Budget, metrics: r.cfg.Metrics,
 	}
@@ -177,10 +152,6 @@ func (e emitter) spendDays(days []toolloop.DaySpend) []types.SpendDay {
 // Spend is what one turn's phases cost, accumulated as they complete, so the
 // turn-level event reports the SAME numbers the phase events did: an
 // engine-side sum would be a second derivation that drifts.
-//
-// Only the delegation counters need the lock: phases run in sequence on one
-// goroutine and the engine reads after turn.Run returns, but WORKERS RUN
-// CONCURRENTLY into the same tally.
 type Spend struct {
 	// The model that actually served each phase, not necessarily the
 	// configured one: whom a fallback chain's call landed on, or the chain
@@ -216,15 +187,6 @@ type Spend struct {
 	// turn stood behind.
 	Outcome string
 
-	// Workers, WorkerInput and WorkerOutput count what this turn DELEGATED,
-	// split like every token figure (cache share and price differ by
-	// direction). KEPT OUT of InputTokens/OutputTokens: the shared meter
-	// already charged them, so folding them in would count them twice and
-	// break the phase events' sum. They answer how much of a turn was fan-out.
-	Workers      int
-	WorkerInput  int
-	WorkerOutput int
-
 	// Rounds is the provider rounds the turn's completed phases ran, as each
 	// record states them (one per collected executor run, whose turns are its
 	// harness's own).
@@ -244,7 +206,7 @@ type Spend struct {
 	Unaccepted int
 
 	// Tools is this segment's calls to MCP servers' tools, per (server,
-	// tool): every completed phase's and delegated worker's, a run's as its
+	// tool): every completed phase's, a run's as its
 	// bridge recorded them. Its share of [types.TurnTally.Tools], counted
 	// here for Reviews' reason.
 	Tools []types.ToolTally
@@ -276,28 +238,10 @@ func (s Spend) Calls() RecordCalls {
 }
 
 // Total is the turn's own token count: what its PHASES spent, which the phase
-// events sum to. Workers are reported in their own fields ([Spend.Workers]).
+// events sum to.
 func (s Spend) Total() int { return s.InputTokens + s.OutputTokens }
 
-// WorkerTokens is what the turn's delegated workers cost between them.
-func (s Spend) WorkerTokens() int { return s.WorkerInput + s.WorkerOutput }
-
-// recordWorker folds one finished delegated task into the tally, UNDER THE
-// LOCK: workers run concurrently.
-func (s *Spend) recordWorker(mu *sync.Mutex, res subagent.Result) {
-	mu.Lock()
-	defer mu.Unlock()
-	s.Workers++
-	s.WorkerInput += res.InputTokens
-	s.WorkerOutput += res.OutputTokens
-	// ITS CALLS ARE THE TURN'S: a worker reaches the seat's MCP servers on
-	// the seat's grant.
-	s.Tools = types.SumToolTallies(s.Tools, toolTallies(res.Executions))
-	s.Refusals = types.SumRefusals(s.Refusals, refusalTallies(res.Executions))
-}
-
-// Spend reports what this turn has cost so far, under the workers' lock: a
-// worker from a fan-out that outlived its tool call may still be reporting.
+// Spend reports what this turn has cost so far.
 func (r *Runner) Spend() Spend {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -547,7 +491,7 @@ func (e emitter) workItem() *types.WorkItem {
 //
 // It takes the surface and renders [tools.Surface.ToolDefs] only past the
 // [emitter.on] guard, since ToolDefs clones every schema and a silent runner
-// (every sub-agent, every test) would pay for nothing. Safe here: ToolDefs
+// (every test) would pay for nothing. Safe here: ToolDefs
 // releases the surface's lock before looking a tool up, and no caller of
 // started holds it. The tool array is counted for EVERY phase, though none
 // puts it in the prompt text: the harness's model is billed for it. The token
@@ -662,9 +606,9 @@ type toolDefWire struct {
 
 // fallback records one hand-off inside a phase's provider chain — a call's,
 // or the executor launch's pick of the member that takes its run. Wired where
-// a chain is walked (a phase's calls, a worker's, the launch via
+// a chain is walked (a phase's calls, the launch via
 // [AgentRunRequest.OnFallback]) through [chain.Options.OnFallback], because
-// the chain is shared with sub-agents and every phase and must not hold a
+// the chain is shared with every phase and must not hold a
 // turn id. Unpublished, every screen shows providers that never fail.
 func (e emitter) fallback(ctx context.Context, ph phase.Phase, iteration int, f chain.Fallback) {
 	if !e.on() {
@@ -809,19 +753,15 @@ type phaseRecord struct {
 	Decision string
 
 	// Rescued marks a phase whose submit tool never fired, so its payload
-	// was synthesised. The executor and the reviewer both can; a sub-agent
-	// answers in prose and has nothing to rescue.
+	// was synthesised. The executor and the reviewer both can.
 	Rescued bool
 
 	// Notes is short free text: the reviewer's notes, the executor's
 	// missing tools.
 	Notes string
 
-	// Available is the tools whose schemas were passed in the call;
-	// Catalogue the rest it could reach by discovery, without schemas
-	// (every server's definitions would make a turn expensive). Disjoint.
+	// Available is the tools whose schemas were passed in the call.
 	Available []string
-	Catalogue []string
 
 	// Run says which run and box this phase was, where that is not this
 	// process. The zero value is a phase that ran on this host, which is
@@ -843,117 +783,6 @@ type phaseRecord struct {
 	Err    error
 }
 
-// subagentCompleted closes ONE sub-agent, as a phase nested under the Execute
-// round that spawned it. subagent produces a Result on every path a child can
-// end on so this record cannot be missing; without it a fan-out's tokens are
-// charged and nothing says it ran. Its tokens stay OUT of the parent's phase
-// totals and are counted in [Spend.Workers], for that field's reason.
-func (e emitter) subagentCompleted(ctx context.Context, res subagent.Result) {
-	// COUNTED FIRST, on every path, publisher or not: a task that timed out
-	// still ran, and a short worker count hides the one worth looking at.
-	if e.tally != nil && e.mu != nil {
-		e.tally.recordWorker(e.mu, res)
-	}
-	if !e.on() {
-		return
-	}
-	// HELD TO THEIR SHARES, as the turn's own phases' records are
-	// (recordbytes.go): a worker's loop answers its MCP tools whole, and runs
-	// as many rounds as its cap lets it.
-	rounds := keptRounds(recordRounds{
-		Rounds:    phaseRounds(res.RoundRecords),
-		Narration: recordedNarration(res.Narration),
-		Calls:     recordedExecutions(res.Executions),
-	})
-	calls := keptExecutions(rounds.Calls, rounds.Dropped)
-	system, user := recordedPrompt(res.SystemPrompt), recordedPrompt(res.UserPrompt)
-	available, availableElided := keptNames(res.ToolsAvailable)
-	ev := types.AgentPhaseCompleted{
-		Agent:     e.turn.AgentID,
-		RoleName:  e.role,
-		TurnID:    e.turn.RunID,
-		SeatEpoch: e.turn.SeatEpoch,
-		WorkKey:   e.turn.WorkKey,
-		Phase:     types.PhaseSubagent,
-		// THE ROUND THIS RAN IN: identity is (turn, phase, iteration) plus a
-		// task id unique only WITHIN one delegate call (`plan` refuses a
-		// repeat there), so without it a task id reused in a later round
-		// collides and the dashboard's merge keeps only one record.
-		Iteration: e.hostIteration,
-		// NESTED under the Execute round that spawned it, not a sibling of
-		// the turn's own phases.
-		HostPhase:     types.PhaseExecute,
-		HostIteration: e.hostIteration,
-		// And the ROUND whose delegate call spawned it, placing the worker
-		// under its call: only the executor's run delegates, and all its
-		// calls are on the run's one round ([runRound],
-		// [subagent.Config.Round]).
-		HostRound: runRound,
-		// WHICH task and template: a call of eight is otherwise told apart
-		// only by prompts.
-		Worker:         res.Worker,
-		TaskID:         res.ID,
-		Model:          res.Model,
-		ProviderKey:    res.ProviderKey,
-		FleetDecision:  FleetDecision(res.Picks, res.ProviderKey),
-		Trigger:        e.turn.Trigger,
-		SystemPrompt:   system.Text,
-		UserPrompt:     user.Text,
-		SystemSections: promptSections(ctx, phase.Subagent, system),
-		UserSections:   promptSections(ctx, phase.Subagent, user),
-		Response:       recordedText(res.Text, responseBytes),
-		ToolExecutions: calls.Rows,
-		CallsElided:    calls.Elided,
-		ElidedCalls:    calls.ByTool,
-		// Beside the executions, on the round number they share: a worker's
-		// card reads the same round ledger as the turn's phases, and without
-		// narration shows bare tool rows.
-		RoundNarration:   keptNarration(rounds.Narration, narrationBytes),
-		Rounds:           rounds.Rounds,
-		RoundsElided:     rounds.Elided,
-		InputTokens:      res.InputTokens,
-		OutputTokens:     res.OutputTokens,
-		TotalTokens:      res.Tokens(),
-		CacheReadTokens:  res.CacheRead,
-		CacheWriteTokens: res.CacheWrite,
-		SpendDays:        e.spendDays(res.Days),
-		RoundsUsed:       res.Rounds,
-		ExhaustedRounds:  res.Exhausted,
-		MaxRounds:        res.MaxRounds,
-		StartedAt:        utcOrZero(res.StartedAt),
-		WorkItem:         e.workItem(),
-		// THE WORKER'S OWN WALL CLOCK: a fan-out runs in parallel under one
-		// cap, so which worker was slow is the question, and a nested phase
-		// publishes no start to subtract.
-		DurationMS:           int(res.Elapsed / time.Millisecond),
-		ToolsAvailable:       available,
-		ToolsAvailableElided: availableElided,
-		// The grant's refusals, Notes' documented content for this phase:
-		// the first thing to check when a child's answer is thin.
-		Notes: recordedText(rejectedNote(res.Rejected), notesBytes),
-		// The task's status (ok / no_result / timed_out / skipped) is its
-		// structured verdict, so it rides Decision like the executor's outcome.
-		Decision:        string(res.Status),
-		ConversationKey: e.turn.ConversationKey,
-		Failed:          res.Failed(),
-		// A child's failure text, sized by nothing the parent controls:
-		// redacted, and clipped so the event stays publishable, since one
-		// over the queue's ceiling is refused and the whole record lost
-		// (events.MaxDiagnosticBytes).
-		Error:     events.Diagnostic(res.Error),
-		ErrorKind: string(res.Status),
-	}
-	e.publish(ctx, events.New(ev, e.traceFor(ctx)))
-}
-
-// rejectedNote renders a grant's refusals for the event's Notes field.
-func rejectedNote(rejected []string) string {
-	if len(rejected) == 0 {
-		return ""
-	}
-	return "rejected tools: " + strings.Join(rejected, ", ")
-}
-
 // completed closes a phase.
 func (e emitter) completed(ctx context.Context, rec phaseRecord) {
 	// WHAT GROWS ON THE RECORD, EACH HELD TO ITS SHARE OF THE ONE MESSAGE
@@ -966,7 +795,6 @@ func (e emitter) completed(ctx context.Context, rec phaseRecord) {
 	}
 	system, user := recordedPrompt(rec.System), recordedPrompt(rec.User)
 	available, availableElided := keptNames(rec.Available)
-	catalogue, catalogueElided := keptNames(rec.Catalogue)
 	ev := types.AgentPhaseCompleted{
 		Agent:            e.turn.AgentID,
 		RoleName:         e.role,
@@ -1014,8 +842,6 @@ func (e emitter) completed(ctx context.Context, rec phaseRecord) {
 		Notes:                recordedText(rec.Notes, notesBytes),
 		ToolsAvailable:       available,
 		ToolsAvailableElided: availableElided,
-		ToolCatalogue:        catalogue,
-		ToolCatalogueElided:  catalogueElided,
 		ConversationKey:      e.turn.ConversationKey,
 		Failed:               rec.Failed,
 	}

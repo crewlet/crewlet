@@ -2,7 +2,7 @@
  * A turn's Tools tab: every tool call it made, with who answered it.
  *
  * ONE ROW PER EXECUTION, in the order the turn made them — its own phases'
- * calls and its workers', each named with the phase and round it belongs to —
+ * calls, each named with the phase and round it belongs to —
  * and the ORIGIN the registry recorded when the tool was registered
  * (`builtin` or `mcp:<server>`), the one fact that tells an engine builtin
  * from somebody else's MCP server. A call no tool answered (an unknown name,
@@ -72,7 +72,6 @@ const COLUMNS: DataGridColumn<Row>[] = [
     drop: 1,
     cell: (r) => (
       <span className="t-caption">
-        {r.phase.hostPhase ? `${r.phase.worker || "worker"} · ` : ""}
         {phaseLabel(r.phase)} · round {r.call.round}
       </span>
     ),
@@ -118,11 +117,9 @@ export function ToolsTab({
   onOpen: (spanId: string) => void;
 }) {
   const drawn = new Set(model.spans.map((s) => s.id));
-  // A WORKER'S CALL opens its worker — the waterfall draws a worker as one
-  // span, not its calls — and any other call without a bar opens the Timeline
-  // alone, whose list of what it could not place names that call.
-  const target = (r: Row) =>
-    drawn.has(r.span) ? r.span : r.phase.hostPhase && drawn.has(r.phase.key) ? r.phase.key : "";
+  // A call without a bar opens the Timeline alone, whose list of what it
+  // could not place names that call.
+  const target = (r: Row) => (drawn.has(r.span) ? r.span : "");
   let order = 0;
   const rows: Row[] = phases.flatMap((p) =>
     p.tools.map((call, i) => ({

@@ -16,7 +16,7 @@ func TestValuesThatFitKeepTheirNativeType(t *testing.T) {
 	// A number that survives must stay a number. Round-tripping every value
 	// through its JSON rendering would turn 42 into "42", and a ledger that
 	// restates the arguments with different types misreports what was sent.
-	got := renderArgs(map[string]any{"count": 42, "ok": true}, Format(nil, nil))
+	got := renderArgs(map[string]any{"count": 42, "ok": true}, Format(nil))
 	var back map[string]any
 	if err := json.Unmarshal([]byte(got), &back); err != nil {
 		t.Fatalf("rendered args are not JSON: %v (%s)", err, got)
@@ -51,7 +51,7 @@ func TestOnlyReadsAreEverDropped(t *testing.T) {
 	}
 	calls = append(calls, Call{Name: "slack_post", Args: map[string]any{"channel": "C1"}})
 
-	got := FormatCalls(calls, Format(nil, []string{"jira_get_issue"}))
+	got := FormatCalls(calls, Format([]string{"jira_get_issue"}))
 	if strings.Count(got, "jira_get_issue") != MaxReadCalls {
 		t.Errorf("reads rendered = %d, want the cap %d", strings.Count(got, "jira_get_issue"), MaxReadCalls)
 	}
@@ -68,7 +68,7 @@ func TestOnlyReadsAreEverDropped(t *testing.T) {
 	for range 20 {
 		writes = append(writes, Call{Name: "slack_post"})
 	}
-	if n := strings.Count(FormatCalls(writes, Format(nil, nil)), "slack_post"); n != 20 {
+	if n := strings.Count(FormatCalls(writes, Format(nil)), "slack_post"); n != 20 {
 		t.Errorf("writes rendered = %d, want all 20", n)
 	}
 }
@@ -78,8 +78,7 @@ func TestOnlyReadsAreEverDropped(t *testing.T) {
 // late calls) renders them as groups, and the cap counts the reads of all of
 // them together, spent in the order the groups come: a group shows the reads
 // the groups before it left, and its own omitted line counts its own reads
-// left out. Every write renders, a skipped name never does, and an empty group
-// still says "(none)". The reads the groups show are those one list of the
+// left out. Every write renders, and an empty group still says "(none)". The reads the groups show are those one list of the
 // same calls shows, in the same order.
 //
 // Mutation: count the reads of each group from zero, and the render shows all
@@ -89,7 +88,7 @@ func TestOneReadCapServesEveryGroup(t *testing.T) {
 	t.Parallel()
 	read := func(n int) Call { return Call{Name: "get", Args: map[string]any{"n": n}} }
 	write := func(group int) Call { return Call{Name: "post", Args: map[string]any{"group": group}} }
-	opts := Format([]string{"activate_tool"}, []string{"get"})
+	opts := Format([]string{"get"})
 	var groups [][]Call
 	made := 0
 	for g, reads := range []int{8, 8, 3, 2} {
@@ -99,7 +98,7 @@ func TestOneReadCapServesEveryGroup(t *testing.T) {
 			calls = append(calls, read(made))
 		}
 		if g < 3 {
-			calls = append(calls, write(g), Call{Name: "activate_tool", Args: map[string]any{"group": g}})
+			calls = append(calls, write(g))
 		}
 		groups = append(groups, calls)
 	}
@@ -138,9 +137,6 @@ func TestOneReadCapServesEveryGroup(t *testing.T) {
 		if g < 3 && !strings.Contains(got[g], line(write(g))) {
 			t.Errorf("group %d dropped its write to fit the read cap:\n%s", g, got[g])
 		}
-		if strings.Contains(got[g], "activate_tool") {
-			t.Errorf("group %d renders a skipped name:\n%s", g, got[g])
-		}
 	}
 	if got[3] != "- (+2 further read call(s) omitted)" {
 		t.Errorf("a group whose every read is past the cap reads %q, want its omitted line alone", got[3])
@@ -171,25 +167,25 @@ func TestOneReadCapServesEveryGroup(t *testing.T) {
 // never a rule of its own. Each group's shown calls are exactly those its render
 // prints a line for, the very values given, in order; reads past the one cap,
 // counted across groups, are each group's LAST reads, as many as its omitted
-// line counts; a write is never left out, a skipped name never shown; a group
-// whose reads all fall past the cap shows its writes alone.
+// line counts; a write is never left out; a group whose reads all fall past
+// the cap shows its writes alone.
 //
 // Mutation: count each group's reads from zero, and the groups show more reads
-// than the one cap; show a skipped name, leave out a write, or leave out a
-// group's first reads rather than its last, and a group's shown calls are not
+// than the one cap; leave out a write, or leave out a group's first reads
+// rather than its last, and a group's shown calls are not
 // what its render is to print.
 func TestTheShownGroupsAreWhatTheRenderPrints(t *testing.T) {
 	t.Parallel()
 	read := func(n int) Call { return Call{Name: "get", Args: map[string]any{"n": n}} }
 	write := func(group int) Call { return Call{Name: "post", Args: map[string]any{"group": group}} }
-	opts := Format([]string{"activate_tool"}, []string{"get"})
+	opts := Format([]string{"get"})
 	var groups [][]Call
 	made := 0
 	for g, reads := range []int{8, 8, 3} {
 		calls := []Call{write(g)}
 		for range reads {
 			made++
-			calls = append(calls, read(made), Call{Name: "activate_tool", Args: map[string]any{"n": made}})
+			calls = append(calls, read(made))
 		}
 		groups = append(groups, append(calls, write(g+10)))
 	}
@@ -219,9 +215,6 @@ func TestTheShownGroupsAreWhatTheRenderPrints(t *testing.T) {
 				if !strings.Contains(rendered[g], FormatCalls([]Call{call}, opts)) {
 					t.Errorf("group %d shows %+v and prints no line of it:\n%s", g, call, rendered[g])
 				}
-				if slices.Contains(opts.Skip, call.Name) {
-					t.Errorf("group %d shows %+v, a name the render skips", g, call)
-				}
 				if call.Name == "get" {
 					reads++
 					if leftOut > 0 {
@@ -232,14 +225,11 @@ func TestTheShownGroupsAreWhatTheRenderPrints(t *testing.T) {
 				next++
 				continue
 			}
-			switch call.Name {
-			case "activate_tool":
-				continue
-			case "get":
-				leftOut++
-			default:
+			if call.Name != "get" {
 				t.Errorf("group %d leaves out %+v, which is no read", g, call)
+				continue
 			}
+			leftOut++
 		}
 		if next != len(shown[g]) {
 			t.Errorf("group %d shows calls that are not the group's own, in its order: %+v", g, shown[g])
@@ -263,37 +253,35 @@ func TestTheShownGroupsAreWhatTheRenderPrints(t *testing.T) {
 }
 
 // A note ends the line of the call it names, by the call's place in the group
-// handed over (internal/agent/runner's calledAfter). The render leaves out
-// skipped names and capped reads from anywhere in a group, so a note by place
-// lands on that call's line and no other: a write's, a shown read's after the
-// read marker, never a left-out read's, printed nowhere (the omitted line
+// handed over (internal/agent/runner's calledAfter). The render leaves out a
+// group's reads past the cap, a write after them still printed, so a note by
+// place lands on that call's line and no other: a write's, a shown read's after
+// the read marker, never a left-out read's, printed nowhere (the omitted line
 // included). Lines without a note are unchanged and a note is the caller's
 // words as given. [FormatCalls] reads its one group's notes.
 //
 // Mutation: index the notes by a line's position among the lines printed, and
-// the skipped name and the read before the write move every note one line up;
-// drop the note, and no line ends with it; print a left-out read's note on the
+// the write's note, past the last line printed, is lost; drop the note, and no line ends with it; print a left-out read's note on the
 // omitted line, and words naming a call the brief never shows are told.
 func TestANoteEndsTheLineOfTheCallItNames(t *testing.T) {
 	t.Parallel()
 	read := func(n int) Call { return Call{Name: "get", Args: map[string]any{"n": n}} }
-	opts := Format([]string{"activate_tool"}, []string{"get"})
-	first := []Call{{Name: "activate_tool"}}
+	opts := Format([]string{"get"})
+	var first []Call
 	for n := 1; n <= MaxReadCalls-2; n++ {
 		first = append(first, read(n))
 	}
 	first = append(first, Call{Name: "post", Args: map[string]any{"group": 0}})
 	second := []Call{
-		{Name: "activate_tool"}, read(11),
+		read(11), read(12), read(13), read(14),
 		{Name: "post", Args: map[string]any{"group": 1}},
-		read(12), read(13), read(14),
 	}
 	groups := [][]Call{first, second}
-	const write, shownRead, leftOutRead, skipped = "(note on the write)", "(note on the shown read)",
-		"(note on the left-out read)", "(note on the skipped name)"
+	const write, shownRead, leftOutRead = "(note on the write)", "(note on the shown read)",
+		"(note on the left-out read)"
 
 	plain := FormatCallGroups(groups, opts)
-	opts.Notes = [][]string{{0: skipped}, {2: write, 3: shownRead, 5: leftOutRead}}
+	opts.Notes = [][]string{nil, {1: shownRead, 3: leftOutRead, 4: write}}
 	noted := FormatCallGroups(groups, opts)
 	if !strings.Contains(plain[1], "omitted") {
 		t.Fatalf("the second group leaves out no read past the cap, so the case tests nothing:\n%s", plain[1])
@@ -307,9 +295,9 @@ func TestANoteEndsTheLineOfTheCallItNames(t *testing.T) {
 		for i := range before {
 			want := before[i]
 			switch before[i] {
-			case FormatCalls([]Call{second[2]}, Format(nil, nil)):
+			case FormatCalls([]Call{second[4]}, Format(nil)):
 				want += " " + write
-			case FormatCalls([]Call{read(12)}, Format(nil, []string{"get"})):
+			case FormatCalls([]Call{read(12)}, Format([]string{"get"})):
 				want += " " + shownRead
 			}
 			if after[i] != want {
@@ -324,7 +312,7 @@ func TestANoteEndsTheLineOfTheCallItNames(t *testing.T) {
 				strings.Count(told, note), told)
 		}
 	}
-	for _, note := range []string{leftOutRead, skipped} {
+	for _, note := range []string{leftOutRead} {
 		if strings.Contains(told, note) {
 			t.Errorf("the note %q names a call the render leaves out, and is told:\n%s", note, told)
 		}
@@ -345,21 +333,21 @@ func TestANoteEndsTheLineOfTheCallItNames(t *testing.T) {
 
 // THE PLACES ARE THE WALK THE RENDER DRAWS. [ShownIndices] names, per group,
 // the places of exactly the calls the render prints a line for, ascending: a
-// write's always, a skipped name's never, and the reads past the one cap,
+// write's always, and the reads past the one cap,
 // counted across the groups in order, each group's last. Two equal reads of
 // one group either side of the cap are told apart by place alone, the earlier
 // shown. [ShownCallGroups] is the calls at those places.
 //
-// Mutation: count each group's reads from zero, show a skipped name, or leave
-// out a group's first reads rather than its last, and a place is named whose
+// Mutation: count each group's reads from zero, or leave out a group's first
+// reads rather than its last, and a place is named whose
 // call the render does not print, or one it prints is missing.
 func TestShownIndicesIsTheWalkShownCallGroupsDraws(t *testing.T) {
 	t.Parallel()
 	read := func(n int) Call { return Call{Name: "get", Args: map[string]any{"n": n}} }
-	opts := Format([]string{"activate_tool"}, []string{"get"})
+	opts := Format([]string{"get"})
 	var first []Call
 	for n := 1; n <= MaxReadCalls-1; n++ {
-		first = append(first, Call{Name: "activate_tool"}, read(n))
+		first = append(first, read(n))
 	}
 	// THE SAME READ TWICE across the cap's edge: the first of them takes the
 	// cap's last place, the second falls past it.
@@ -373,7 +361,7 @@ func TestShownIndicesIsTheWalkShownCallGroupsDraws(t *testing.T) {
 	if len(at) != len(groups) {
 		t.Fatalf("%d groups of places for %d groups", len(at), len(groups))
 	}
-	if want := [][]int{{1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21}, {0, 1, 3}, {}}; !reflect.DeepEqual(at, want) {
+	if want := [][]int{{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, {0, 1, 3}, {}}; !reflect.DeepEqual(at, want) {
 		t.Errorf("the places shown are %v, want %v", at, want)
 	}
 	for g, group := range groups {
@@ -406,7 +394,7 @@ func TestShownIndicesIsTheWalkShownCallGroupsDraws(t *testing.T) {
 func TestTheGroupsShowNoPayloadPastItsBudget(t *testing.T) {
 	t.Parallel()
 	payload := func(n int) string { return fmt.Sprintf("%03d %s", n, strings.Repeat("p", 400)) }
-	opts := Format(nil, []string{"search"})
+	opts := Format([]string{"search"})
 	var first, second []Call
 	for n := range MaxReadCalls {
 		first = append(first, Call{Name: "search", Args: map[string]any{"query": payload(n)}})
@@ -439,7 +427,7 @@ func TestReadsAreMarkedSoTheNextRoundMayRerunThem(t *testing.T) {
 	got := FormatCalls([]Call{
 		{Name: "jira_get_issue"},
 		{Name: "slack_post"},
-	}, Format(nil, []string{"jira_get_issue"}))
+	}, Format([]string{"jira_get_issue"}))
 
 	if !strings.Contains(got, "jira_get_issue() → success (read)") {
 		t.Errorf("the read carries no marker:\n%s", got)
@@ -456,11 +444,6 @@ func TestNoCallsIsAnExplicitNone(t *testing.T) {
 	if got := FormatCalls(nil, FormatOptions{}); got != "(none)" {
 		t.Errorf("no calls rendered %q, want (none)", got)
 	}
-	// And skipping every call reaches the same place.
-	got := FormatCalls([]Call{{Name: "activate_tool"}}, FormatOptions{Skip: []string{"activate_tool"}})
-	if got != "(none)" {
-		t.Errorf("an all-skipped run rendered %q, want (none)", got)
-	}
 }
 
 func TestFailureRendersAsFailureNotSuccess(t *testing.T) {
@@ -471,7 +454,7 @@ func TestFailureRendersAsFailureNotSuccess(t *testing.T) {
 	got := FormatCalls([]Call{
 		{Name: "slack_post", Failed: true, Result: "channel_not_found"},
 		{Name: "jira_note", Result: "error: none found, which is fine"},
-	}, Format(nil, nil))
+	}, Format(nil))
 
 	if !strings.Contains(got, "slack_post() → error: channel_not_found") {
 		t.Errorf("a failed call did not render as an error:\n%s", got)
@@ -500,7 +483,7 @@ func TestACallOfUnknownOutcomeSaysNoRecordKeepsItsArguments(t *testing.T) {
 			Unfinished: true},
 		{Name: "slack_post", Result: "channel_not_found", Failed: true},
 		{Name: "close_issue", Result: "asked a person", Failed: true, Withheld: true, Unfinished: true},
-	}, Format(nil, nil))
+	}, Format(nil))
 	want := strings.Join([]string{
 		"- set_status(arguments kept on no record) → error: unknown",
 		`- set_status({"status":"draft"}) → error: unknown`,
@@ -531,7 +514,7 @@ func TestACallWhoseArgumentsDidNotReadBackSaysSo(t *testing.T) {
 			ArgsUnread: true},
 		{Name: "jira_create", Result: "created"},
 		{Name: "close_issue", Result: "asked a person", Failed: true, Withheld: true, ArgsUnread: true},
-	}, Format(nil, nil))
+	}, Format(nil))
 	want := strings.Join([]string{
 		"- jira_create(arguments in text that could not be read) → success",
 		"- jira_create(arguments in text that could not be read) → success",
@@ -547,7 +530,7 @@ func TestNoIterationsRendersNothing(t *testing.T) {
 	t.Parallel()
 	// The first round of every turn. Callers drop the whole section on an
 	// empty string rather than emit a heading with nothing under it.
-	if got := RenderIterations(nil, nil); got != "" {
+	if got := RenderIterations(nil); got != "" {
 		t.Errorf("an empty ledger rendered %q", got)
 	}
 }
@@ -561,7 +544,7 @@ func TestARenderedIterationCarriesWhatTheNextRoundActsOn(t *testing.T) {
 		Text:          "Posted the weekly summary.",
 		ReviewNotes:   "the link was wrong, repost with the corrected one",
 		CompletedWork: "the #eng post landed",
-	}}, []string{"activate_tool"})
+	}})
 
 	for _, want := range []string{
 		"### Iteration 1",
@@ -582,26 +565,9 @@ func TestARoundThatCalledNothingSaysSo(t *testing.T) {
 	t.Parallel()
 	// A round where the executor silently made no calls is
 	// indistinguishable from a rendering bug without an explicit "(none)".
-	got := RenderIterations([]Iteration{{Iteration: 1, Intent: "triage"}}, nil)
+	got := RenderIterations([]Iteration{{Iteration: 1, Intent: "triage"}})
 	if !strings.Contains(got, "Called:\n(none)") {
 		t.Errorf("a round that called nothing left no trace:\n%s", got)
-	}
-}
-
-func TestMetaToolsAreFilteredFromTheCallList(t *testing.T) {
-	t.Parallel()
-	// A meta-tool is never a delivery, so in a record whose only job is
-	// "what already happened that matters" it is pure noise.
-	got := RenderIterations([]Iteration{{
-		Iteration: 1,
-		Calls:     []Call{{Name: "activate_tool"}, {Name: "slack_post"}},
-	}}, []string{"activate_tool"})
-
-	if strings.Contains(got, "activate_tool") {
-		t.Errorf("a skipped meta-tool rendered:\n%s", got)
-	}
-	if !strings.Contains(got, "slack_post") {
-		t.Errorf("the real call was filtered too:\n%s", got)
 	}
 }
 
@@ -627,7 +593,7 @@ func TestAnIterationRoundTripsThroughJSON(t *testing.T) {
 	if err := json.Unmarshal(blob, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if RenderIterations([]Iteration{got}, nil) != RenderIterations([]Iteration{want}, nil) {
+	if RenderIterations([]Iteration{got}) != RenderIterations([]Iteration{want}) {
 		t.Errorf("round-trip changed what the ledger says:\n%s", blob)
 	}
 }
@@ -703,7 +669,7 @@ func TestAPayloadIsOmittedAndTheDiscriminatorIsNot(t *testing.T) {
 	t.Parallel()
 	body := strings.Repeat("prose ", 400)
 	got := FormatCalls([]Call{{Name: "slack_post", Args: map[string]any{"channel": "C0ENGINEERING", "text": body}}},
-		Format(nil, nil))
+		Format(nil))
 	if !strings.Contains(got, "C0ENGINEERING") {
 		t.Errorf("the discriminating argument was lost:\n%s", got)
 	}
@@ -729,7 +695,7 @@ func TestAPayloadPastItsBudgetIsNeverCut(t *testing.T) {
 	got := FormatCalls([]Call{
 		{Name: "slack_post", Args: map[string]any{"text": body}},
 		{Name: "slack_post", Args: map[string]any{"text": "hi"}, Failed: true, Result: errDoc},
-	}, Format(nil, nil))
+	}, Format(nil))
 	for _, fragment := range []string{"prose", "gateway", "<html>"} {
 		if strings.Contains(got, fragment) {
 			t.Errorf("a payload past its budget shows %q, a fragment of it:\n%s", fragment, got)
@@ -746,7 +712,7 @@ func TestAPayloadPastItsBudgetIsNeverCut(t *testing.T) {
 func TestAMultiByteIdentifierIsCarriedWhole(t *testing.T) {
 	t.Parallel()
 	channel := strings.Repeat("営", 150) // 150 runes, 450 bytes
-	if got := FormatCalls([]Call{{Name: "post", Args: map[string]any{"channel": channel}}}, Format(nil, nil)); !strings.Contains(got, channel) {
+	if got := FormatCalls([]Call{{Name: "post", Args: map[string]any{"channel": channel}}}, Format(nil)); !strings.Contains(got, channel) {
 		t.Fatalf("a %d-rune identifier was not carried whole: %s", 150, got)
 	}
 }
@@ -779,7 +745,7 @@ func TestAValueIsShownWholeExactlyWhereItsLineShowsIt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			calls := []Call{{Name: "put", Args: map[string]any{"v": tc.value}}}
-			opts := Format(nil, nil)
+			opts := Format(nil)
 			line := FormatCalls(calls, opts)
 			args, ok := strings.CutPrefix(line, "- put(")
 			if !ok {
@@ -814,18 +780,14 @@ func TestAValueIsShownWholeExactlyWhereItsLineShowsIt(t *testing.T) {
 }
 
 // A FAILED CALL'S ERROR IS OMITTED PAST ITS BUDGET; A SUCCESSFUL CALL'S RESULT
-// IS NOT CARRIED AT ALL, and a skipped meta-tool draws nothing.
+// IS NOT CARRIED AT ALL.
 func TestARenderOmitsAFailedCallsErrorAndCarriesNoReadResult(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("e", 900)
 	got := FormatCalls([]Call{
-		{Name: "activate_tool", Args: map[string]any{"name": long}},
 		{Name: "get", Result: long},
 		{Name: "post", Failed: true, Result: long},
-	}, Format([]string{"activate_tool"}, nil))
-	if strings.Contains(got, "activate_tool") {
-		t.Errorf("a skipped meta-tool is drawn:\n%s", got)
-	}
+	}, Format(nil))
 	if strings.Count(got, textcut.Omitted(long)) != 1 || strings.Contains(got, long) {
 		t.Errorf("want the failed call's error alone, by its size:\n%s", got)
 	}
@@ -836,7 +798,7 @@ func TestARenderOmitsAFailedCallsErrorAndCarriesNoReadResult(t *testing.T) {
 func TestALargeObjectArgumentIsOmittedByItsJSON(t *testing.T) {
 	t.Parallel()
 	big := map[string]any{"rows": strings.Split(strings.Repeat("row,", 100), ",")}
-	got := FormatCalls([]Call{{Name: "upsert", Args: map[string]any{"payload": big, "n": 3}}}, Format(nil, nil))
+	got := FormatCalls([]Call{{Name: "upsert", Args: map[string]any{"payload": big, "n": 3}}}, Format(nil))
 	if !strings.Contains(got, textcut.Omitted(marshal(big))) || !strings.Contains(got, `"n":3`) {
 		t.Fatalf("want the object by its JSON's size and the number as itself: %s", got)
 	}
@@ -850,7 +812,7 @@ func TestALargeObjectArgumentIsOmittedByItsJSON(t *testing.T) {
 func TestAPriorRoundsOutputRendersWhole(t *testing.T) {
 	t.Parallel()
 	produced := strings.Repeat("the draft goes on ", 2000) + "\nTHE DRAFT ENDS HERE."
-	if whole := RenderIterations([]Iteration{{Iteration: 1, Text: produced}}, nil); !strings.Contains(whole, "Produced: "+produced) {
+	if whole := RenderIterations([]Iteration{{Iteration: 1, Text: produced}}); !strings.Contains(whole, "Produced: "+produced) {
 		t.Error("a round's output was cut")
 	}
 }

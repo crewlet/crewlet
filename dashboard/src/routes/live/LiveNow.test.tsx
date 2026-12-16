@@ -1006,7 +1006,7 @@ test("every card's title is a heading one under the page's title", async () => {
 });
 
 // THE PHASE PICKER SAYS A PHASE IN THE RUNNING CARDS' WORDS, Context first. It
-// listed the engine's ids ("execute", "review", "subagent") beside cards that
+// listed the engine's ids ("execute", "review") beside cards that
 // name the same phases "Context", "Execute" and "Review", and had no Context
 // at all. The picker and Ask Crewlet's filter read the one option list.
 //
@@ -1014,6 +1014,6 @@ test("every card's title is a heading one under the page's title", async () => {
 test("the phase picker names each phase in the running cards' words, Context first", () => {
   const phase = liveFilterKeys([], () => 0).phase!;
   const values = phase.values ?? [];
-  expect(values).toEqual(["context", "execute", "review", "subagent"]);
-  expect(values.map((v) => phase.words!(v))).toEqual(["Context", "Execute", "Review", "Subagent"]);
+  expect(values).toEqual(["context", "execute", "review"]);
+  expect(values.map((v) => phase.words!(v))).toEqual(["Context", "Execute", "Review"]);
 });

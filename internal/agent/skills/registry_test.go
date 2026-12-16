@@ -459,7 +459,7 @@ func TestAnOfferRecordsEachRenderOnce(t *testing.T) {
 	if got := cat.SkillsFor(prompts.PhaseExecute, surface); len(got) != 2 {
 		t.Fatalf("the catalogue offered %d skills, want both", len(got))
 	}
-	cat.SkillsFor(prompts.PhaseSubagent, prompts.Surface{Tools: []string{"post"}})
+	cat.SkillsFor(prompts.PhaseReview, prompts.Surface{Tools: []string{"post"}})
 	// A render that matched nothing is not an offer.
 	cat.SkillsFor(prompts.PhaseExecute, prompts.Surface{Tools: []string{"none"}})
 

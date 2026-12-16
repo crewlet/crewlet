@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -55,6 +56,50 @@ func TestARunPastItsTurnCapIsEndedWithinOneTickOfTheWatch(t *testing.T) {
 			if got := fired == 1 && row.Launch.EndedAtTurnCap && rig.queue.count() > published; got != tc.ended {
 				t.Fatalf("a count of %+v under a cap of 3: fired %d, recorded %v, published %d; want ended: %v",
 					tc.shown, fired, row.Launch.EndedAtTurnCap, rig.queue.count()-published, tc.ended)
+			}
+		})
+	}
+}
+
+// A COUNT READ WITH AN ERROR IS JUDGED ON WHAT COULD BE READ: a run the rest of
+// its records show past its cap is ended, and one they show within it is left,
+// neither ended nor dropped from the watch for the read that failed.
+//
+// Mutation: return on the read's error, or end a run for it, and a case goes red.
+func TestACountReadWithAnErrorIsJudgedOnWhatCouldBeRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		shown int
+		ended bool
+	}{
+		{name: "past its cap", shown: 4, ended: true},
+		{name: "at its cap", shown: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newWaiterRig(t)
+			rig.launchCapped("t1", 3)
+			if fired := rig.tick(); fired != 0 {
+				t.Fatalf("the premise: the poll fired %d completions of a job still working", fired)
+			}
+			rig.runner.Show(RequestCount{Requests: tc.shown})
+			rig.runner.FailCounts(errors.New("one sub-agent's record could not be read"))
+
+			fired := rig.waiter.WatchTick(t.Context())
+			if len(rig.runner.Counted()) != 1 {
+				t.Fatalf("the watch read %d counts, want the capped run's", len(rig.runner.Counted()))
+			}
+			if got := fired == 1 && rig.get("t1").Launch.EndedAtTurnCap; got != tc.ended {
+				t.Fatalf("%d requests under a cap of 3, read with an error: fired %d, recorded %v; want ended: %v",
+					tc.shown, fired, rig.get("t1").Launch.EndedAtTurnCap, tc.ended)
+			}
+			if tc.ended {
+				return
+			}
+			rig.runner.Show(RequestCount{Requests: 4})
+			if fired := rig.waiter.WatchTick(t.Context()); fired != 1 {
+				t.Errorf("once past its cap, the next tick fired %d, want 1: the failed read ended the watch", fired)
 			}
 		})
 	}

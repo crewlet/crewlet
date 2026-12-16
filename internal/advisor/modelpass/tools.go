@@ -123,8 +123,6 @@ func (s *surface) ToolDefs() []llm.ToolDef {
 		llm.ToolDef{Name: SubmitTool, Description: submitDescription, Parameters: submitSchema()})
 }
 
-func (s *surface) Revision() uint64 { return 0 }
-
 func (s *surface) AnnotationsOf(name string) mcp.Annotations {
 	if name == SubmitTool || name == ExplainTool {
 		return mcp.Annotations{}

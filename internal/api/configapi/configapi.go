@@ -148,7 +148,7 @@ var log = logging.Get("api.config")
 // MaxBodyBytes bounds a config upload.
 //
 // The document is the whole company — its org chart, providers, integrations,
-// MCP servers and worker templates: the largest real one in this repository is
+// MCP servers and schedules: the largest real one in this repository is
 // tens of kilobytes, so 4 MiB is two orders of magnitude of headroom and still
 // finite. The route is guarded, so this is a bound on a
 // mistake rather than on an attacker.

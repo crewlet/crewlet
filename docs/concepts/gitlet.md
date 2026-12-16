@@ -257,7 +257,7 @@ A value the deciding node's build does not know (one a newer build wrote) counts
 
 A scratch repository with no push, rename, settings change or restore for `code.scratch.idle_days` (7 unless set) is **deleted** by the `code-retention` duty, restorable for `code.deleted_retention_days` like any deletion, then purged. Reading is no activity; an archived repository is kept.
 
-**A scratch repository a live turn has named is never expired.** Every request a seat's turn makes about a repository (read, write or lifecycle, through its own tools, a delegated worker's or its executor run's bridge) first takes the turn's **hold** on it. A turn holds what it named until it ends: while it runs, in the memory of the node running it; once it has a [executor](code-sandbox.md)'s row, on the row as well, unioned at every launch and released with the row when the run ends. So a turn parked for days keeps its experiment. A hold moves no clock: once the turn ends, the repository is expired at the next pass if still idle.
+**A scratch repository a live turn has named is never expired.** Every request a seat's turn makes about a repository (read, write or lifecycle, through its own tools or its executor run's bridge) first takes the turn's **hold** on it. A turn holds what it named until it ends: while it runs, in the memory of the node running it; once it has a [executor](code-sandbox.md)'s row, on the row as well, unioned at every launch and released with the row when the run ends. So a turn parked for days keeps its experiment. A hold moves no clock: once the turn ends, the repository is expired at the next pass if still idle.
 
 Each pass fixes its cutoff, and the position its page of due repositories was read at, **before** it reads the holds: every run row the fleet holds, whatever its status, and the running turns of every node holding a seat lease, each required to answer within two seconds. The rows are read again once the nodes have answered, since a turn's first executor moves its holds from node memory onto the run's new row meanwhile. Each expiry is decided against that page: a repository with any record on it since, or active since the cutoff, is kept.
 
@@ -2809,8 +2809,7 @@ full bridge log of 200 calls:
   and the launch's id). A read takes 0.38 ms and a raise 0.90 ms at the median
   (0.61 and 2.40 at the 99th percentile), on the benchmark's 37 941-byte record.
 - The log beside it is 478 374 bytes; only calls that use it move it. An append
-  takes 10.6 ms (15.6), or 10.8 ms (15.3) for a call that moved what the job's
-  bridged calls cost, which also writes the new total to the record.
+  takes 10.6 ms (15.6).
 - Every bridged call writes its entry on that log before it runs ([Code
   Sandbox](code-sandbox.md#what-a-runs-record-and-its-log-keep)). Measured
   2026-11-11, a thousand writes an arm, on a 481 440-byte log: 11.89 ms at the

@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -18,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	"github.com/crewlet/crewlet/internal/agent/subagent"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -280,7 +278,7 @@ func TestAnOutageIsRecordedUnderItsOwnKind(t *testing.T) {
 }
 
 // A TURN'S CALLS TO EACH MCP TOOL ARE COUNTED ONCE, IN ONE OUTCOME, across
-// every phase, delegated worker and bridged executor call: the tally the
+// every phase and bridged executor call: the tally the
 // turn's ending record states ([types.TurnTally.Tools]) and the usage domain
 // reads. A call is filed under the server whose tool it NAMED, so one refused
 // before any tool ran counts against that server; a builtin's call and an
@@ -289,8 +287,8 @@ func TestAnOutageIsRecordedUnderItsOwnKind(t *testing.T) {
 //
 // Mutation: file a call by its Origin rather than its Source, and the refused
 // call vanishes; count an unavailable call or a refusal as failed, and its
-// outcome moves; drop the worker's executions from recordWorker, and
-// github_search counts one call.
+// outcome moves; drop the bridged calls from the tally, and github_search
+// counts nothing.
 func TestATurnsMCPCallsAreCountedOncePerOutcome(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
@@ -311,12 +309,8 @@ func TestATurnsMCPCallsAreCountedOncePerOutcome(t *testing.T) {
 		{Name: "ghost", Failed: true, Refusal: mcp.RefusalNotFound},
 	}
 	var s Spend
-	var mu sync.Mutex
 	first := phaseRecord{Phase: phase.Execute, Result: toolloop.Result{Executions: execute}}
 	s.record(first, first.kept().calls)
-	s.recordWorker(&mu, subagent.Result{Executions: []toolloop.Execution{
-		answered("github_search", "github", false, "", 50),
-	}})
 	bridged := agentRunResult("done", []BridgedCall{{
 		Call: ledger.Call{Name: "github_search"}, StartedAt: at.Add(time.Hour),
 		Duration: 70 * time.Millisecond, Origin: mcp.Origin("github"), Server: "github",
@@ -329,7 +323,7 @@ func TestATurnsMCPCallsAreCountedOncePerOutcome(t *testing.T) {
 		{Server: "github", Tool: "github_close_issue", Calls: 1, Refused: 1},
 		{Server: "github", Tool: "github_get_issue", Calls: 3, Failed: 1, Unavailable: 1,
 			TotalMS: 305, LastAt: at.Add(200 * time.Second)},
-		{Server: "github", Tool: "github_search", Calls: 2, TotalMS: 120, LastAt: at.Add(time.Hour)},
+		{Server: "github", Tool: "github_search", Calls: 1, TotalMS: 70, LastAt: at.Add(time.Hour)},
 	}
 	if !reflect.DeepEqual(s.Tools, want) {
 		t.Errorf("the tally is\n%+v\nwant\n%+v", s.Tools, want)

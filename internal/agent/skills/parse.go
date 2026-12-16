@@ -97,6 +97,11 @@ func Parse(text string, from Source) (Skill, error) {
 	return skill, nil
 }
 
+// removedSubagentPhase is the phase of the engine's own sub-agents, which the
+// harness's replaced: refused by name, since a page that declares it was
+// written right and "unknown phase" would read as a misspelling.
+const removedSubagentPhase prompts.Phase = "subagent"
+
 // parsePhases turns the declared phase names into the prompt package's own.
 //
 // A NAME NOBODY RECOGNISES IS AN ERROR rather than a skip: `phases:
@@ -104,11 +109,16 @@ func Parse(text string, from Source) (Skill, error) {
 // looks from every angle like a skill nobody wrote.
 func parsePhases(names []string) ([]prompts.Phase, error) {
 	known := []prompts.Phase{
-		prompts.PhaseExecute, prompts.PhaseReview, prompts.PhaseSubagent,
+		prompts.PhaseExecute, prompts.PhaseReview,
 	}
 	var out []prompts.Phase
 	for _, name := range names {
 		phase := prompts.Phase(strings.ToLower(strings.TrimSpace(name)))
+		if phase == removedSubagentPhase {
+			return nil, fmt.Errorf("skills: the phase %q was removed: remove it from phases, because the "+
+				"harness's own sub-agents replace it, and they read what their %s run is handed",
+				removedSubagentPhase, prompts.PhaseExecute)
+		}
 		if !slices.Contains(known, phase) {
 			return nil, fmt.Errorf("skills: unknown phase %q (want one of %s)",
 				name, words.Or(known))

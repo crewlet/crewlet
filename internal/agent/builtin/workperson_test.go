@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/inbox"
-	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -358,10 +357,10 @@ func personSurface(t *testing.T, trk *fakeTracker, person *personSpy,
 }
 
 // TestEveryOperatorToolIsAnnotatedDeliberately makes the table below the
-// decision: `annotationsFor`'s default is FAIL-CLOSED (`ReadOnly: No`,
-// `OpenWorld` unset), which [mcp.WritesToSharedSurface] reads as TRUE, so a
-// tool missing from its switch is silently reported to every MCP client as a
-// write to a surface a human reads, and refused to a sub-agent granted it.
+// decision: `annotationsFor`'s default (`ReadOnly: No`, `OpenWorld` unset) is
+// no act by the delivery verifier's rule ([actsOutside]), so a write somebody
+// else reads that is missing from its switch is one whose act the verifier
+// misses, and is reported to every MCP client as a write of unknown reach.
 func TestEveryOperatorToolIsAnnotatedDeliberately(t *testing.T) {
 	t.Parallel()
 	shared := map[string]bool{
@@ -391,8 +390,8 @@ func TestEveryOperatorToolIsAnnotatedDeliberately(t *testing.T) {
 		worklet.MoveWorkItemTool:       true,
 
 		// A person's own state is not a shared surface: written only for
-		// its owner, it surprises no second caller, which is what the
-		// flag asks rather than "does this write".
+		// its owner, it reaches no second party, which is what the rule
+		// asks rather than "does this write".
 		worklet.MarkInboxTool: false,
 		worklet.SetPinsTool:   false,
 
@@ -417,9 +416,9 @@ func TestEveryOperatorToolIsAnnotatedDeliberately(t *testing.T) {
 				"decide, then add it", name)
 			continue
 		}
-		if got := mcp.WritesToSharedSurface(entry.Annotations); got != want {
-			t.Errorf("WritesToSharedSurface(%q) = %v, want %v (annotations "+
-				"%+v) — the fail-closed default is how a read becomes a write",
+		if got := actsOutside(entry.Annotations); got != want {
+			t.Errorf("%q acts where a person reads = %v, want %v (annotations "+
+				"%+v) — the default is how a shared write goes unseen",
 				name, got, want, entry.Annotations)
 		}
 	}

@@ -610,7 +610,7 @@ Fields are split into tabs:
 
 | Node | Tabs |
 |---|---|
-| Agent seat | **Profile** (name, title, email, handle, kind, profile icon, goal, backstory, responsibilities, behavioral guidelines), **Work** (manages, owns, schedules), **Model** (providers, models per phase and token ceilings), **Integrations** (the seat's code access first, where the company runs Gitlet, then one card per connected tool), **Advanced** (workers, placement and the executor box's numbers, then what the configuration document sets, and Delete) |
+| Agent seat | **Profile** (name, title, email, handle, kind, profile icon, goal, backstory, responsibilities, behavioral guidelines), **Work** (manages, owns, schedules), **Model** (providers, models per phase and token ceilings), **Integrations** (the seat's code access first, where the company runs Gitlet, then one card per connected tool), **Advanced** (placement and the executor box's numbers, then what the configuration document sets, and Delete) |
 | Human seat | **Profile** (name, title, email, handle and kind; the **Person** who holds the seat; and the role: goal, backstory, responsibilities), **Contact** (contact identities and availability), **Work** (manages, and Delete) |
 | Unit | **Profile** (name, key, type, purpose, goals), **Leadership** (Reports to, the unit's lead, and channel), **Work** (owns, references, schedules), **Advanced** (tool credentials, and Delete) |
 
@@ -636,7 +636,7 @@ While you are [creating the company](#creating-the-company) it has no Principles
 
 A problem the engine reports with the mission, the vision or a policy is listed with the whole-configuration problems, with **Open Principles** beside it.
 
-Everything else in the company document (providers, integrations, workers, MCP servers, sandbox and scheduling settings) is edited in the configuration document, not the builder.
+Everything else in the company document (providers, integrations, MCP servers, sandbox and scheduling settings) is edited in the configuration document, not the builder.
 
 A company has no lead. The Reporting view's roots are the seats no one manages, so the top seat is the one nothing else manages, not a field somebody sets.
 
@@ -675,8 +675,7 @@ Shown and not changed: each schedule's cron, timezone, runner and task, and the 
 | Schedules: enabled | Agent seats. |
 | Integrations | Agent seats; see below. |
 | Owns: tracker project, knowledge space | Agent seats. The seat's own `project` and `space`, as for a unit: not a permission, shown unless the company runs no tracker or no knowledge base. Changing either takes `admin`. |
-| Models per phase: reviewer, sub-agents, wake triage | Agent seats, on **Model**. `llm_review`, `llm_subagent` and `llm_triage`, each a chain of the company's providers in order; empty uses the seat's model. A chain written as a per-phase mapping is shown and left to the configuration document. |
-| Workers it may delegate to | Agent seats, on **Advanced**. `workers`, chosen from the delegate templates the company publishes; empty is every one. |
+| Models per phase: reviewer, wake triage | Agent seats, on **Model**. `llm_review` and `llm_triage`, each a chain of the company's providers in order; empty uses the seat's model. A chain written as a per-phase mapping is shown and left to the configuration document. |
 | Placement: pinned to node, node labels | Agent seats, on **Advanced**. `placement.node` and `placement.labels`, each label written `key=value`; a node must carry every label to run the seat. |
 | Executor box: paused for, rounds per run, runs at once | Agent seats, on **Advanced**. `sandbox.pause_ttl_seconds`, `sandbox.max_turns` and `sandbox.max_concurrent_runs`, whole numbers; empty is the default. 0 is a setting for the first two (never pause, or no round cap); runs at once takes 1 or more. |
 
@@ -756,7 +755,7 @@ Some of what a seat has is not in the chart, and the dialog says so before the s
 
 ## A seat keeps its kind
 
-The builder does not change a seat from an agent to a person or back. The engine refuses a human seat every runtime field (models, sandbox, token budget, workers, schedules, placement, chat app blocks, the project and space it owns, tool credentials, behavioral guidelines, its own GitHub App and its profile icon) and refuses an agent seat `contact` and `availability`, and an agent seat's sessions, mailbox and vendor accounts belong to the agent it was. The editor shows the kind as a locked row.
+The builder does not change a seat from an agent to a person or back. The engine refuses a human seat every runtime field (models, sandbox, token budget, schedules, placement, chat app blocks, the project and space it owns, tool credentials, behavioral guidelines, its own GitHub App and its profile icon) and refuses an agent seat `contact` and `availability`, and an agent seat's sessions, mailbox and vendor accounts belong to the agent it was. The editor shows the kind as a locked row.
 
 To change kind, delete the seat and add a new one of the kind you want; the delete dialog lists what the removal leaves behind. A draft never gives a new seat an address it removes, so the new seat takes another handle, or the same one in a later draft, where it reattaches to the sessions the handle kept. A human seat somebody holds is deleted only once nothing holds it ([Deleting a node](#deleting-a-node)).
 

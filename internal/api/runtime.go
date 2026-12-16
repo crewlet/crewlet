@@ -279,15 +279,11 @@ type NodeRuntime interface {
 	Tools() []queries.ToolRow
 
 	// Builtins is the engine's own tools as this node's seats are offered
-	// them ([queries.BuiltinOffer]): the registry's built-ins and the
-	// discovery pair the runner hands every phase that discovers, which no
-	// registry holds — the MCP page's built-in catalogue, with no rows on a
-	// node with no active revision — and what that same registry withholds
-	// from each agent seat, which the page counts per agent.
-	//
-	// NOT Tools filtered by origin, because that is the registry alone, and a
-	// catalogue of what an agent is offered that left out the discovery pair
-	// would be short by exactly the pair a reader of the MCP page asks about.
+	// them ([queries.BuiltinOffer]): the registry's built-ins, the MCP page's
+	// built-in catalogue, with no rows on a node with no active revision, and
+	// what that same registry withholds from each agent seat, which the page
+	// counts per agent. One read, so the rows and the withholding come off
+	// one snapshot.
 	Builtins() queries.BuiltinOffer
 
 	// Listings is the fleet's listings of its MCP servers' tools as this

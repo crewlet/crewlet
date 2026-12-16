@@ -51,7 +51,7 @@ const ReviewHeader = "\n## REVIEW phase" +
 	"that ADDS to an earlier delivery (a threaded reply, an edit) is correct." +
 	"\n**A missing tool:** an agent that narrates it lacks one (\"I don't " +
 	"have access to the tool needed to deliver this\") is `self_iterate`, " +
-	"naming the tool in `notes` — the next round can discover and activate it." +
+	"naming the tool in `notes` — the next round is offered every tool the seat has." +
 	"\n**Blocked on somebody — have they BEEN TOLD?** The tool log answers " +
 	"that, not the agent's prose. Not yet → `self_iterate`, naming who to " +
 	"reach in `notes`; the next round reaches them with its own tools, " +
@@ -168,9 +168,7 @@ func BuildReview(seat Seat, in ReviewInput) Prompt {
 	b := NewBuilder("\n")
 	b.Lead("identity", "Identity", BuildIdentityLine(seat))
 	b.Heading("review_phase", reviewHeader(in))
-	b.Heading("tool_skills", skillCatalogue(in.Skills, PhaseReview, Surface{
-		MCPServers: in.MCPServers,
-	})...)
+	b.Heading("tool_skills", skillCatalogue(in.Skills, Surface{MCPServers: in.MCPServers})...)
 	// Evidence runs oldest-first, so the turn reads as one timeline.
 	if in.EarlierIterations != "" {
 		b.Heading("earlier_rounds", "\n## Earlier rounds (already delivered)", in.EarlierIterations)

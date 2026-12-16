@@ -519,11 +519,9 @@ serves the engine's own tools as one MCP server, `crewlet`, and each of the seat
 MCP servers under its own name, and the harness keeps a large server's tools out
 of requests that do not need them (Claude Code's tool search,
 OpenCode's Code Mode), as it does for a person ([The tool
-bridge](code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)). The
-phases on this host that reach MCP tools by discovery walk
-`list_mcp_server_tools` → `activate_tool` instead. Either way a builtin and an
-MCP tool are the same to the engine: every call is decided and recorded as
-the seat's ([Tool calls on this host](llm-backends.md#tool-calls-on-this-host)).
+bridge](code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)). A
+builtin and an MCP tool are the same to the engine: every call is decided and
+recorded as the seat's ([Tool calls on this host](llm-backends.md#tool-calls-on-this-host)).
 
 **A parked turn is why no goroutine is parked anywhere.** Every
 executor launch parks its turn: the run is detached in its box, and the turn's
@@ -916,7 +914,7 @@ here.
 | Seat leases, placement, acquire and release | `internal/seat`, `internal/node` | [Seat ownership](seat-ownership.md) |
 | Leases, buckets, the three-valued answer | `internal/coord` | [Coordination](coordination.md) |
 | The activation pointer and node postures | `internal/configplane` | [Control plane](control-plane.md) |
-| The executor/reviewer loop, workers | `internal/agent/turn`, `runner`, `toolloop`, `subagent` | [Turn engine](turn-engine.md) · [Agent runtime](agent-runtime.md) |
+| The executor/reviewer loop | `internal/agent/turn`, `runner`, `toolloop` | [Turn engine](turn-engine.md) · [Agent runtime](agent-runtime.md) |
 | The tool registry, MCP children, A2A | `internal/tools`, `internal/mcp`, `internal/a2a` | [Tools & MCP](../guides/tools-and-mcp.md) · [Tool capabilities](tool-capabilities.md) |
 | Knowledge-base-sourced prompt fragments, and keeping every node's copy current | `internal/agent/skills`, `internal/agent/skillsync` | [Tool skills](tool-skills.md) |
 | Live knowledge search | `internal/knowledge` | [Knowledge system](knowledge-system.md) |

@@ -519,8 +519,8 @@ func TestTheCodeSearchGuidanceNamesTheSearchTool(t *testing.T) {
 
 // code_search IS ONE OF THE CODE TOOLS where a search is wired, and none
 // where none is: after the twelve reads, before the writes, alike on a seat's
-// registry and the operator catalogue; a proven, idempotent read a worker may
-// be handed, delivering nowhere.
+// registry and the operator catalogue; a proven, idempotent read, delivering
+// nowhere.
 //
 // Mutation: CodeTools offering it over no searcher, or listing it among the
 // writes → red.

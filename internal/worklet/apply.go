@@ -243,7 +243,6 @@ const turnSpendStatement = `
 			spend_cache_read = spend_cache_read + ?,
 			spend_cache_write = spend_cache_write + ?,
 			spend_wall_ms = spend_wall_ms + ?, spend_tokens = spend_tokens + ?,
-			spend_workers = spend_workers + ?,
 			spend_sent_back = spend_sent_back + ?,
 			spend_gapped = spend_gapped + ?
 		WHERE id = ?`
@@ -296,7 +295,7 @@ func (a *Applier) applyTurn(ctx context.Context, tx *sql.Tx, c applyContext) (in
 	spend, err := tx.ExecContext(ctx, turnSpendStatement,
 		turn.Spend.Turns, turn.Spend.Rounds, turn.Spend.Input, turn.Spend.Output,
 		turn.Spend.CacheRead, turn.Spend.CacheWrite, turn.Spend.WallMs,
-		turn.Spend.Tokens(), turn.Spend.Workers, turn.Spend.SentBack, turn.Spend.Gapped, turn.Task)
+		turn.Spend.Tokens(), turn.Spend.SentBack, turn.Spend.Gapped, turn.Task)
 	if err != nil {
 		return 0, fmt.Errorf("worklet: add the turn's spend at %s: %w", c.position, err)
 	}

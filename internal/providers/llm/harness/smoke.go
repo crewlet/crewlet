@@ -91,8 +91,6 @@ func (h *smokeHost) Spent(llm.Usage) string { return "" }
 func (h *smokeHost) Done() <-chan struct{}  { return h.done }
 func (h *smokeHost) Halted() bool           { return false }
 func (h *smokeHost) Pending() []llm.Message { return nil }
-func (h *smokeHost) Revision() uint64       { return 0 }
-
 func (h *smokeHost) Offered() []toolsession.Tool {
 	return []toolsession.Tool{{
 		Def: llm.ToolDef{

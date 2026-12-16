@@ -2,9 +2,9 @@
 // subscription for, headless, behind [llm.Provider]: a seat's phase as the
 // harness's own loop over the seat's tools, and a text function as one answer.
 //
-// It is the backend of every phase but one: the reviewer, delegated workers
-// and the side passes call [Provider.Complete] on this host, with the
-// harness's own shell and file tools denied by its profile. A seat's EXECUTOR
+// It is the backend of every phase but one: the reviewer and the side passes
+// call [Provider.Complete] on this host, with the harness's own shell and
+// file tools denied by its profile. A seat's EXECUTOR
 // is not a call through it — it is the same harness's own agentic run in a box
 // (internal/sandbox/executor), which reads this entry's identity from here
 // ([Provider.Harness], [Provider.ModelArgument], the Sandbox* environment and

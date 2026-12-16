@@ -41,8 +41,6 @@ const (
 	// statePausing is a run ended for a note the next run reads as a user
 	// message: a person's, or [Config.LastRoundNote].
 	statePausing
-	// stateRelist is a run ended over an activation its harness would never see.
-	stateRelist
 	// stateLocalPark is a run ended over a call too long to hold the harness
 	// for: the call goes on, and the next run is handed its result.
 	stateLocalPark
@@ -268,7 +266,6 @@ type runCalls struct {
 var _ toolsession.Dispatcher = (*runCalls)(nil)
 
 func (v *runCalls) Offered() []toolsession.Tool { return v.d.Offered() }
-func (v *runCalls) Revision() uint64            { return v.d.Revision() }
 
 // Call decides and runs one call the run's harness made — see [dispatcher.call].
 func (v *runCalls) Call(in toolsession.Call) toolsession.Result { return v.d.call(v.r, in) }
@@ -359,9 +356,8 @@ type dispatcher struct {
 	// invRounds is the last round before the current harness run's first.
 	invRounds int
 
-	// offeredRev and offeredNames are the surface's names at a revision, so
-	// a call is checked against what is offered without rendering it.
-	offeredRev   uint64
+	// offeredNames are the surface's names, rendered once, so a call is
+	// checked against what is offered without rendering it again.
 	offeredNames map[string]struct{}
 
 	// folded is how much of turns and calls the loop has already turned
@@ -420,11 +416,6 @@ func (d *dispatcher) Serve(ctx context.Context, opts llm.ServeOptions) (_ llm.Se
 	session, err := d.cfg.Host.Open(ctx, config.ToolServerName, title, &runCalls{d: d, r: r})
 	if err != nil {
 		return llm.Served{}, err
-	}
-	if opts.Relists {
-		// The answer to an activation waits for the harness's re-list, so its
-		// next request offers the tool — see [toolsession.Server.HoldAnswersForRelist].
-		session.Server().HoldAnswersForRelist()
 	}
 	d.mu.Lock()
 	d.runs = append(d.runs, r)
@@ -674,20 +665,16 @@ func (d *dispatcher) Offered() []toolsession.Tool {
 	return out
 }
 
-// Revision is the surface's.
-func (d *dispatcher) Revision() uint64 { return d.cfg.Surface.Revision() }
-
-// offeredLocked reports whether the surface offers name now. Read through the
-// surface's revision, so a call costs one integer unless the offer moved —
-// rendering it deep-clones every active tool's schema.
+// offeredLocked reports whether the surface offers name. Its names are read
+// once, since rendering the offer deep-clones every active tool's schema and
+// the offer is the surface's for the whole phase.
 func (d *dispatcher) offeredLocked(name string) bool {
-	rev := d.cfg.Surface.Revision()
-	if d.offeredNames == nil || rev != d.offeredRev {
+	if d.offeredNames == nil {
 		names := map[string]struct{}{}
 		for _, def := range d.cfg.Surface.ToolDefs() {
 			names[def.Name] = struct{}{}
 		}
-		d.offeredNames, d.offeredRev = names, rev
+		d.offeredNames = names
 	}
 	_, ok := d.offeredNames[name]
 	return ok
@@ -725,9 +712,6 @@ func (d *dispatcher) call(r *run, in toolsession.Call) toolsession.Result {
 		return d.withheld(c.run, toolsession.Result{Output: why, Failed: true})
 	}
 
-	// The revision BEFORE the call, so an activation it made is told from a
-	// surface that did not move.
-	before := d.cfg.Surface.Revision()
 	result := make(chan ToolResult, 1)
 	go func() {
 		defer d.unlockGate(c.exclusive)
@@ -737,7 +721,7 @@ func (d *dispatcher) call(r *run, in toolsession.Call) toolsession.Result {
 		// whoever is still waiting for it, and what a call decides — a
 		// submission that finished the phase, a park — is decided before
 		// the next call can take the gate and run as if it had not.
-		d.conclude(c, res, before)
+		d.conclude(c, res)
 		result <- res
 	}()
 
@@ -1130,11 +1114,7 @@ func (d *dispatcher) execute(c *callRec) (res ToolResult) {
 	d.mu.Unlock()
 	defer func() {
 		if r := recover(); r != nil {
-			// THE CALL'S OWN PANIC, never the wrapper a surface carried its
-			// work out in ([CallPanic]): this loop's run holds that work in
-			// its log already, and the line names what broke.
-			value, _ := PanicValue(r)
-			perr := turn.Recovered(panics.ScopeToolCall, value)
+			perr := turn.Recovered(panics.ScopeToolCall, r)
 			log.ErrorContext(d.ctx, "tool_panicked", "tool", c.name, "panic", perr.Value,
 				"stack", perr.Stack)
 			d.cut(perr)
@@ -1185,7 +1165,7 @@ func (d *dispatcher) honour(res ToolResult) ToolResult {
 }
 
 // conclude records a call's result and decides what it means for the run.
-func (d *dispatcher) conclude(c *callRec, res ToolResult, before uint64) {
+func (d *dispatcher) conclude(c *callRec, res ToolResult) {
 	// THE FENCE AGAIN, once the tool has returned: what used to be the next
 	// round's check, before the model reads the result.
 	if d.cfg.Fence != nil {
@@ -1214,7 +1194,7 @@ func (d *dispatcher) conclude(c *callRec, res ToolResult, before uint64) {
 			d.decideLocked(stateFinished, c.round)
 		}
 	case d.state == stateOpen:
-		d.afterCallLocked(c, before)
+		d.afterCallLocked(c)
 	}
 	continues := d.state == stateOpen && d.pend == stateOpen
 	d.mu.Unlock()
@@ -1260,21 +1240,18 @@ func (d *dispatcher) withheld(r *run, answer toolsession.Result) toolsession.Res
 }
 
 // afterCallLocked decides what an ordinary call's completion means for the
-// run: a note waiting, an activation the harness will not see.
-func (d *dispatcher) afterCallLocked(c *callRec, before uint64) {
+// run: a note waiting ends it.
+func (d *dispatcher) afterCallLocked(c *callRec) {
 	if d.cfg.Steer != nil && d.cfg.Steer.Waiting() {
 		d.decideLocked(statePausing, c.round)
-	}
-	if r := c.run; r != nil && !r.opts.Relists && d.cfg.Surface.Revision() != before {
-		d.decideLocked(stateRelist, c.round)
 	}
 }
 
 // decideLocked records that the run must end in st over the response of round:
 // the end is taken once the response's other calls have come
 // ([dispatcher.endIfCompleteLocked]). Of two ends one response reaches, the
-// one that settles more is kept — a submission over a note, the budget over an
-// activation.
+// one that settles more is kept — a submission over a note, the budget over a
+// note.
 func (d *dispatcher) decideLocked(st dstate, round int) {
 	if d.state != stateOpen {
 		return

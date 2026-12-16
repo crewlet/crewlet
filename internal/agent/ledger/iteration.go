@@ -99,11 +99,6 @@ type Call struct {
 // log depends on: nothing omitted, no read cap, nothing dropped. The
 // cross-round ledger opts into the budgets explicitly.
 type FormatOptions struct {
-	// Skip names never render. Meta-tools (activate_tool, list_..._tools)
-	// are never a delivery, so in a record whose only job is "what already
-	// happened that matters" they are pure noise.
-	Skip []string
-
 	// Reads are the tools POSITIVELY annotated read-only, as the delivery
 	// gate resolved them. Positively is the operative word — see phase.Delivery.
 	Reads []string
@@ -136,8 +131,8 @@ type FormatOptions struct {
 	// Rendered as given: never omitted or counted against a budget.
 	// A call the render leaves out prints no note.
 	//
-	// BY PLACE, NEVER BY SHOWN POSITION: skipped names and reads past the cap
-	// are left out from anywhere in a group, so the k-th line printed is not
+	// BY PLACE, NEVER BY SHOWN POSITION: reads past the cap are left out
+	// from anywhere in a group, so the k-th line printed is not
 	// the group's k-th call. [ShownIndices] is the walk by place.
 	Notes [][]string
 }
@@ -153,9 +148,9 @@ type FormatOptions struct {
 // listing them; and the calls the session holds that a told call could be
 // taken for, listed again, rendered together under one read cap
 // ([FormatCallGroups]).
-func Format(skip, reads []string) FormatOptions {
+func Format(reads []string) FormatOptions {
 	return FormatOptions{
-		Skip: skip, Reads: reads,
+		Reads:      reads,
 		ValueLimit: ValueLimit, MaxReadCalls: MaxReadCalls, OneLine: true,
 	}
 }
@@ -163,8 +158,8 @@ func Format(skip, reads []string) FormatOptions {
 // ShownIndices is the places in each group of the calls a [FormatCallGroups]
 // render of groups under opts shows, ascending: the walk itself, which
 // [ShownCallGroups] and the render are both built on, so a place is here
-// exactly where its call's line is printed. Every write's place is here, never
-// a skipped name's, and the reads past the one read cap, COUNTED ACROSS THE
+// exactly where its call's line is printed. Every write's place is here, and
+// the reads past the one read cap, COUNTED ACROSS THE
 // GROUPS in the order given, are each group's last reads.
 //
 // A caller that must know which calls of a group its render shows, to end a
@@ -178,9 +173,6 @@ func ShownIndices(groups [][]Call, opts FormatOptions) [][]int {
 	for i, calls := range groups {
 		at := make([]int, 0, len(calls))
 		for j, call := range calls {
-			if slices.Contains(opts.Skip, call.Name) {
-				continue
-			}
 			if slices.Contains(opts.Reads, call.Name) {
 				if opts.MaxReadCalls > 0 && reads >= opts.MaxReadCalls {
 					continue
@@ -195,8 +187,8 @@ func ShownIndices(groups [][]Call, opts FormatOptions) [][]int {
 }
 
 // ShownCallGroups is the calls each group of a [FormatCallGroups] render of
-// groups under opts shows: the group's calls, in its order, minus the skipped
-// names and the reads past the one read cap, COUNTED ACROSS THE GROUPS in the
+// groups under opts shows: the group's calls, in its order, minus the reads
+// past the one read cap, COUNTED ACROSS THE GROUPS in the
 // order given, so a group shows only the reads the earlier groups left of the
 // cap. It is the walk the render draws its lines from: the calls at the
 // places [ShownIndices] walks, which a caller needing a place reads instead.
@@ -386,7 +378,7 @@ const noCalls = "(none)"
 func readsIn(calls []Call, opts FormatOptions) int {
 	n := 0
 	for _, call := range calls {
-		if !slices.Contains(opts.Skip, call.Name) && slices.Contains(opts.Reads, call.Name) {
+		if slices.Contains(opts.Reads, call.Name) {
 			n++
 		}
 	}
@@ -412,7 +404,7 @@ type Iteration struct {
 	//
 	// A SPAN IS ROUNDS A PARK DROPPED: a parked turn whose closed rounds
 	// outgrow their share of the run's row folds whole rounds into one entry
-	// (internal/agent/execstate). It keeps their calls in two tallies by tool,
+	// (internal/agent/execstate). It keeps their calls in a tally by tool,
 	// never a name folded away: a resumed call log seeds them and a delivery
 	// check reads them by name and outcome ([Called]). It keeps the
 	// [Iteration.ArtifactHash] of its LAST round, so the stall guard still
@@ -434,13 +426,6 @@ type Iteration struct {
 	// them as calls of the turn ([Called]) — where the calls themselves are
 	// gone.
 	Elided []Elided `json:"elided_calls,omitempty"`
-
-	// Absorbed is the calls the run's call log took in from the round's own
-	// calls' work — a delegated worker's under a `delegate` — by identity
-	// ([Elided], Failed unset): carried with the round so a later segment's
-	// call log seeds them, and read by nothing else, since the round did not
-	// make them — no delivery check counts a worker's call as the turn's.
-	Absorbed []Elided `json:"absorbed_calls,omitempty"`
 
 	// Reads are the names among the calls above that MCP annotations
 	// positively mark read-only. Carried per-record rather than looked up
@@ -482,21 +467,21 @@ type Iteration struct {
 // done, do not repeat" while the reviewer frames it as duplicate-delivery
 // evidence, so engine prose stays in the prompt package and this stays a
 // renderer.
-func RenderIterations(records []Iteration, skip []string) string {
+func RenderIterations(records []Iteration) string {
 	if len(records) == 0 {
 		return ""
 	}
 	blocks := make([]string, 0, len(records))
 	for _, rec := range records {
 		if rec.Through != 0 {
-			blocks = append(blocks, renderSpan(rec, skip))
+			blocks = append(blocks, renderSpan(rec))
 			continue
 		}
 		lines := []string{"### Iteration " + itoa(rec.Iteration)}
 		if rec.Intent != "" {
 			lines = append(lines, "Set out to: "+rec.Intent)
 		}
-		opts := Format(skip, rec.Reads)
+		opts := Format(rec.Reads)
 		lines = append(lines, "Called:")
 		// "(none)" ONLY FOR A ROUND THAT CALLED NOTHING: one whose record
 		// keeps its calls as a tally alone — a parked turn's closed round
@@ -504,7 +489,7 @@ func RenderIterations(records []Iteration, skip []string) string {
 		if len(rec.Calls) > 0 || Count(rec.Elided) == 0 {
 			lines = append(lines, FormatCalls(rec.Calls, opts))
 		}
-		if elided := FormatElided(rec.Elided, skip); elided != "" {
+		if elided := FormatElided(rec.Elided); elided != "" {
 			lines = append(lines, elided)
 		}
 		if rec.Text != "" {
@@ -531,14 +516,14 @@ func RenderIterations(records []Iteration, skip []string) string {
 // ones that said nothing — and what they called, by tool, which is all the
 // span keeps of their calls; "(none)" only where they called nothing. A span
 // of one round says it of one.
-func renderSpan(rec Iteration, skip []string) string {
+func renderSpan(rec Iteration) string {
 	heading, notKept, calls := "### Iteration "+itoa(rec.Iteration), roundNotKept, roundCalls
 	if rec.Through > rec.Iteration {
 		heading, notKept, calls = "### Iterations "+itoa(rec.Iteration)+"–"+itoa(rec.Through), spanNotKept,
 			spanCalls
 	}
 	lines := []string{heading, notKept, "Called:"}
-	if called := tallyLine(rec.Elided, skip, calls); called != "" {
+	if called := tallyLine(rec.Elided, calls); called != "" {
 		lines = append(lines, called)
 	} else {
 		lines = append(lines, noCalls)

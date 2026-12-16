@@ -53,7 +53,7 @@ func widestNote() string {
 // as it lands".
 func lateItemMessage(item sandbox.LateCall, boundary provenance.Boundary) string {
 	call := bridgedCalls([]sandbox.BridgeCall{item.Call})[0].Call
-	opts := ledger.Format(nil, nil)
+	opts := ledger.Format(nil)
 	called, outcome := ledger.CallLine(call, opts)
 	outcome = provenance.Neutralise(boundary, outcome)
 	submission := call.Name == toolname.SubmitWork && !call.Failed

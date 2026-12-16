@@ -3,7 +3,9 @@ package worklet_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -200,5 +202,49 @@ func TestAPinOfADeletedViewGoesWhenThePinsNextChange(t *testing.T) {
 	person := r.person("ana")
 	if !slices.Equal(person.PinnedViews, []string{"v-2"}) {
 		t.Fatalf("ana's pins are %v, want [v-2] with the deleted view dropped", person.PinnedViews)
+	}
+}
+
+// A STORED VIEW ASKING FOR A TOTAL THIS BUILD DOES NOT TAKE IS STILL ITS
+// OWNER'S TO CHANGE AND TO DELETE: running it is refused naming the total, and
+// neither a save of its name nor its delete runs it. `spend_workers` was such a
+// total, counted while the engine ran sub-agents of its own.
+//
+// Mutation: refuse an unknown total in [worklet.ParseQuery], and the save goes
+// red; check a deleted view as a save is checked, and the delete does.
+func TestAViewOfARemovedTotalIsStillEditedAndDeleted(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	params := map[string]string{"totals": "spend_workers:sum"}
+	stored := func(name string) worklet.View {
+		return aView("v-workers", func(v *worklet.View) { v.Name, v.Params = name, params })
+	}
+	if _, err := save(t, r.writer, "op-save", stored("Delegated")); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	r.drain()
+
+	q, err := worklet.ParseQuery(worklet.MapParams{"container": "project:ENG", "totals": params["totals"]},
+		wednesday, time.UTC)
+	if err != nil {
+		t.Fatalf("ParseQuery: %v", err)
+	}
+	q.Level = statelog.ReadStale
+	if _, err := r.reader.Tasks(t.Context(), q, wednesday); err == nil ||
+		!strings.Contains(err.Error(), `"spend_workers" is not a column a total may be taken over`) {
+		t.Errorf("running it answered %v, want a refusal naming the total", err)
+	}
+
+	if _, err := save(t, r.writer, "op-rename", stored("Old delegated view")); err != nil {
+		t.Errorf("renaming it: %v", err)
+	}
+	r.drain()
+	if _, err := remove(t, r.writer, "op-delete", "v-workers"); err != nil {
+		t.Errorf("deleting it: %v", err)
+	}
+	r.drain()
+	eng := worklet.Container{Kind: worklet.ContainerProject, ID: "ENG"}
+	if got := savedIDs(r.strip(eng, "ana")); len(got) != 0 {
+		t.Errorf("the strip holds %v after the delete, want none", got)
 	}
 }

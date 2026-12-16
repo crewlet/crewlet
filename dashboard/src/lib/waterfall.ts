@@ -29,9 +29,6 @@
  *    SERIALLY from the model's answer, in the order the round made them, and
  *    marked `placed`, so a reader can tell a stamped instant from an arranged
  *    one;
- *  - a delegate's WORKERS under the round whose call spawned them
- *    (`host_round`), or under their phase where the record does
- *    not say which round;
  *  - each LAUNCH of the executor in its box as its own span, keyed by its
  *    `launch_id` — two launches in one turn are two spans — from its
  *    announcement to its published record, or to now while it is still out;
@@ -64,7 +61,7 @@ import { tsKey } from "./format.ts";
 import { phaseStart, type Invocation, type PhaseRecord, type ToolCall } from "./phases.ts";
 
 export type SpanKind =
-  "turn" | "context" | "phase" | "invocation" | "model" | "tool" | "worker" | "run" | "pending";
+  "turn" | "context" | "phase" | "invocation" | "model" | "tool" | "run" | "pending";
 
 export interface Span {
   /** Stable across renders and pushes, and what `span=` names. */
@@ -84,7 +81,7 @@ export interface Span {
   failed: boolean;
   /** The phase record this span is part of, "" for a turn-level span. */
   phaseKey: string;
-  /** The round, for a model, tool or worker span; 0 otherwise. */
+  /** The round, for a model or tool span; 0 otherwise. */
   round: number;
   /** The call's index in its phase's `tools`, for a tool span; -1 otherwise. */
   toolIndex: number;
@@ -128,7 +125,7 @@ export interface Waterfall {
 export interface WaterfallInput {
   /** The turn's own events, in any order. */
   events: readonly EventRecord[];
-  /** Every phase record in hand, workers and launches included. */
+  /** Every phase record in hand, launches included. */
   phases: readonly PhaseRecord[];
   /** The instant open spans end at. */
   now: number;
@@ -212,12 +209,7 @@ function phaseBegan(p: PhaseRecord): number {
  * A phase and everything timed under it, or null where nothing about it is
  * timed.
  */
-function phaseNode(
-  p: PhaseRecord,
-  workers: readonly PhaseRecord[],
-  now: number,
-  untimed: Untimed[],
-): Node | null {
+function phaseNode(p: PhaseRecord, now: number, untimed: Untimed[]): Node | null {
   const began = phaseBegan(p);
   const children: Node[] = [];
   const byRound = new Map<number, Node>();
@@ -353,36 +345,6 @@ function phaseNode(
       (host ? host.children : children).push(node);
     });
   }
-  // THE WORKERS, under the round that spawned them.
-  for (const w of workers) {
-    if (w.hostPhase !== p.phase || w.hostIteration !== p.iteration) continue;
-    const wBegan = phaseBegan(w);
-    const kind: SpanKind = "worker";
-    const label = w.worker || w.taskId || "Worker";
-    const wEnd = w.live ? now : w.durationMs > 0 ? wBegan + w.durationMs : 0;
-    if (wBegan <= 0 || wEnd <= 0) {
-      untimed.push({ id: w.key, kind, label, sub: w.model, phaseKey: w.key });
-      continue;
-    }
-    const node: Node = {
-      span: span({
-        id: w.key,
-        kind,
-        label,
-        sub: w.model,
-        start: wBegan,
-        end: Math.max(wBegan, wEnd),
-        open: w.live,
-        failed: w.failed,
-        phaseKey: w.key,
-        round: w.hostRound,
-      }),
-      children: [],
-    };
-    const host = w.hostRound > 0 ? byRound.get(w.hostRound) : undefined;
-    (host ? host.children : children).push(node);
-  }
-
   cliRuns(p, children, now, untimed);
 
   const ownEnd = p.live ? now : p.durationMs > 0 && began > 0 ? began + p.durationMs : 0;
@@ -434,7 +396,7 @@ function runOf(runs: readonly Invocation[], round: number): Invocation | undefin
  */
 function cliRuns(p: PhaseRecord, children: Node[], now: number, untimed: Untimed[]) {
   // A round's model call, and whatever of that round hangs under the phase
-  // for want of one — a call or a worker whose round nothing timed.
+  // for want of one — a call whose round nothing timed.
   const ofRound = (n: Node) => n.span.round > 0 && n.span.kind !== "invocation";
   const claimed = (run: Invocation) => (n: Node) =>
     ofRound(n) &&
@@ -655,11 +617,10 @@ export function buildWaterfall(input: WaterfallInput): Waterfall {
   const untimed: Untimed[] = [];
   const top: Node[] = [];
 
-  const workers = phases.filter((p) => p.hostPhase);
   // THE LAUNCHES ARE RECORDS OF THEIR OWN: each launch of the executor in its
   // box is collected off it as one, and the phases are everything else.
   const runs = phases.filter((p) => p.launch);
-  const own = phases.filter((p) => !p.hostPhase && !p.launch);
+  const own = phases.filter((p) => !p.launch);
 
   // THE CONTEXT: every prefetch the turn ran, from its own clock.
   for (const ev of events) {
@@ -691,7 +652,7 @@ export function buildWaterfall(input: WaterfallInput): Waterfall {
   }
 
   for (const p of own) {
-    const node = phaseNode(p, workers, now, untimed);
+    const node = phaseNode(p, now, untimed);
     if (node) top.push(node);
   }
   top.push(...runNodes(events, runs, now, parked, untimed));

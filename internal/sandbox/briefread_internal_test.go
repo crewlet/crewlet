@@ -19,7 +19,7 @@ func TestAnOpeningCountsLateTheCallsTakenAfterItsReadThatTheMiddleDropped(t *tes
 	t.Parallel()
 	var l BridgeLog
 	for i := range MaxBridgeCalls + 3 {
-		l.appendCall(BridgeCall{Name: fmt.Sprintf("read_%d", i), Seq: i + 1}, nil)
+		l.appendCall(BridgeCall{Name: fmt.Sprintf("read_%d", i), Seq: i + 1})
 	}
 	// THE MIDDLE'S OLDEST ORDINARY CALLS DROPPED: the log took 203, lists the
 	// first hundred and the last, and dropped the 101st to the 103rd.

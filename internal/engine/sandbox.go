@@ -1019,7 +1019,6 @@ func (r *resumer) resume(ctx context.Context, req sandbox.ResumeRequest) error {
 		CacheWrite:   req.CacheWriteTokens,
 		SpendGap:     req.SpendGap,
 		Begin:        req.Begin,
-		Engine:       req.Engine,
 		Ended:        req.Ended,
 		Asked:        req.Asked,
 		Lost:         req.Lost,
@@ -1139,7 +1138,7 @@ func resumedTurn(run sandbox.PendingRun, seat *org.Role, organization *org.Organ
 // as the dispatch path binds it for a fresh turn. A harness keeps a home of
 // its own per seat — its transcripts, its sign-in — and a call that names no
 // seat runs in the one home every unbound call shares: a resumed turn's
-// executor, its reviewer and a worker a box delegated to all did, beside each
+// executor and its reviewer both did, beside each
 // other's transcripts and on whichever login that home last held.
 func parkedRunContext(ctx context.Context, run sandbox.PendingRun) context.Context {
 	ctx = tracing.WithRemote(ctx, events.TraceContext{TraceID: run.TraceID, SpanID: run.SpanID})
@@ -1228,11 +1227,6 @@ type resumeInput struct {
 	// round of the job it resumes from — see [sandbox.ResumeRequest.Begin].
 	// Nil commits nothing.
 	Begin func(ctx context.Context, carry sandbox.ResumeCarry) error
-
-	// Engine is what the engine spent on the job between segments — its
-	// bridged calls and the condensation of its collection — which this
-	// segment's charge includes too: see [sandbox.ResumeRequest.Engine].
-	Engine sandbox.EngineSpend
 
 	// Ended is how the collected run's harness said it ended, verbatim — see
 	// [sandbox.ResumeRequest.Ended] and [Engine.noteRunEnded].
@@ -1699,8 +1693,8 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// room no longer than that window ([agentLauncher.continuedFloor]).
 		Launcher: e.agentRunFor(company, in.Turn.Handle(), turnIdentity.Context, in.Run.ColleagueAsk, nil, nil,
 			nil, notes, &refusedIn),
-		Budget:    tel.budget.budget(),
-		Remaining: e.remainingFor(company, in.Turn.Handle()),
+		Budget: tel.budget.budget(),
+
 		// THE SAME FENCE THE DISPATCH PATH GETS, and a parked run needs it
 		// more than a fresh turn does: its turn was parked across a launch
 		// that may have taken an hour, and the node that picks it up is
@@ -1833,9 +1827,8 @@ func runnerResume(in resumeInput, steered []steer.Read, seal *sandbox.CallSeal,
 		Unfinished: unfinishedCalls(in.Bridged.InFlight),
 		// AND WHAT THE LOG COUNTS WITHOUT LISTING, by identity, which the
 		// turn's call log is seeded with beside them: the round's calls it
-		// dropped, and the calls the log absorbed from their own work.
-		Elided:   identitiesOf(in.Bridged.Unlisted()),
-		Absorbed: identitiesOf(in.Bridged.Absorbed()),
+		// dropped.
+		Elided: identitiesOf(in.Bridged.Unlisted()),
 		// AND HOW MANY OF THE DROPPED WERE LATE, which a continuation is
 		// told past whatever its save point: no save point holds a late
 		// call, and a dropped one keeps no mark.

@@ -97,7 +97,7 @@ func (e ending) notRun() string {
 // answers to be written before it closes the box's sessions on it
 // ([binding.endKeeping]): FIVE SECONDS. Sized for a call whose tool returned
 // just before the end, whose answer follows its record's update and retries
-// and a re-list's hold (under four seconds on a store that answers), and for
+// (under two seconds on a store that answers), and for
 // a hook's take begun before the end ([steerTakeBudget], the same five); a
 // store silent for five is in an outage this wait would not see the end of.
 // Past it the end waits no longer, and the box's sessions close behind it once

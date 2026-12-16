@@ -11,12 +11,8 @@ import (
 // refused, and the prompt-size meter. These are the events an operator reads
 // when a turn behaved oddly but did not fail.
 //
-// There is no `execute.missing_tool` or `phase.tool_activated`: both detected
-// PLAN INCOMPLETENESS, and there is no plan phase. Which tools a turn reached
-// for is the `activate_tool` ledger on its phase card, verbatim, in the round
-// that asked; a name that resolved to nothing is a failed row in that ledger.
-// An event meaning "discovery worked normally" would be a row per activation,
-// forever, for a question nobody can ask of it.
+// There is no `execute.missing_tool`: it detected PLAN INCOMPLETENESS, and
+// there is no plan phase.
 
 func init() {
 	events.Register[ToolSkillGuardBlocked]()
@@ -93,8 +89,7 @@ func (e ToolSkillGuardBlocked) SummaryFor(actor string) string {
 // the cost schema/0015 took the spend columns out of the payload to avoid.
 //
 // IT MEASURES ONE PHASE'S OPENING FRAME, not the billed input (round N also
-// carries every prior tool result), and not every phase: a delegated worker
-// publishes none.
+// carries every prior tool result).
 //
 // BYTES, NOT CHARACTERS: len() of a Go string. The units diverge on exactly the
 // prompts worth measuring (non-Latin names, emoji, CJK), and a byte is what a
@@ -125,8 +120,7 @@ type PromptSize struct {
 	// with the prompt, in ONE CANONICAL SHAPE (`{name, description,
 	// parameters}` per tool), so one number means the same whichever harness
 	// served the phase. It is a FLOOR: each harness wraps the definitions in its
-	// vendor's own shape. And it is the OPENING array: a mid-phase activate_tool
-	// adds tools the harness lists from then on.
+	// vendor's own shape. And it is the OPENING array, as the phase began.
 	ToolBytes int `json:"tool_bytes"`
 
 	// ToolCount is how many definitions those bytes are, because a

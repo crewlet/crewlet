@@ -244,17 +244,17 @@ const codexStandInClone = `  if [ -e "$rec/clone-src" ]; then
 const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 
 // codexStandIn is a box's stand-in `codex`: `--version` prints release;
-// `app-server` over stdio (the launch's guard) records its argv, directory,
-// home and requests and prints record/config-read, else the run's own layers;
-// `app-server --listen` records its argv and runs this binary as the server;
-// `exec` records argv, stdin and environment, clones ([codexStandInClone]),
-// prints a turn answering `done` on its thread (or [codexStandInThread]) and
-// appends one turn's rollout lines (300 in, 200 cached, 40 out, a 258400
-// window, two plan windows), waiting first for a steer (record/wait-steer) or
-// a refused interrupt (record/final); record/block works until interrupted
-// (exit 1, turn_aborted), its server stops (exit 1) or SIGTERM (record/order);
-// record/own-group gives it a group of its own, only the script's `end`
-// reaching it, since a shell traps two SIGTERMs in one command once.
+// `app-server` over stdio (the launch's guard) records argv, directory, home
+// and requests and prints record/config-read, else the run's own layers;
+// `--listen` records argv and runs this binary as the server; `exec` records
+// argv, stdin and environment, clones ([codexStandInClone]), prints a turn
+// answering `done` on its thread (or [codexStandInThread]), appends one turn's
+// rollout (300 in, 200 cached, 40 out, a 258400 window, two plan windows) and
+// record/spawn's `thread|line` lines to each thread's (SESSION the run's, a
+// `thread!|line` line torn), waiting first for record/wait-steer's steer or
+// record/final's refused interrupt; record/block works until interrupted (exit
+// 1, turn_aborted), its server stops (exit 1) or SIGTERM (record/order);
+// record/own-group: a group of its own, only the script's `end` reaching it.
 func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 	t.Helper()
 	bin, err := os.Executable()
@@ -264,7 +264,7 @@ func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 	p := executor.PathsFor(box)
 	rollout := strings.Join([]string{
 		`{"timestamp":"2026-11-22T09:00:00.000Z","ordinal":90,"type":"turn_context","payload":{"turn_id":"t9","model":"gpt-test"}}`,
-		`{"timestamp":"2026-11-22T09:00:01.000Z","ordinal":91,"type":"token_usage_record","payload":{"turn_id":"t9","turn_token_usage":{"input_tokens":300,"cached_input_tokens":200,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":4,"total_tokens":340}}}`,
+		`{"timestamp":"2026-11-22T09:00:01.000Z","ordinal":91,"type":"token_usage_record","payload":{"turn_id":"t9","response_id":"resp_1","usage":{"input_tokens":300,"cached_input_tokens":200,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":4,"total_tokens":340},"turn_token_usage":{"input_tokens":300,"cached_input_tokens":200,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":4,"total_tokens":340}}}`,
 		`{"timestamp":"2026-11-22T09:00:02.000Z","ordinal":92,"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":258400},"rate_limits":{"limit_id":"codex","primary":{"used_percent":37.5,"window_minutes":300,"resets_at":1795287240},"secondary":{"used_percent":12,"window_minutes":10080,"resets_at":1795372440}}}}`,
 	}, "\n")
 	script := fmt.Sprintf(`#!/bin/sh
@@ -296,6 +296,8 @@ exec)
   cat >> "$f" <<'EOF'
 %[7]s
 EOF
+  [ ! -e "$rec/spawn" ] || mkdir -p "$CODEX_HOME/sessions/2026/11/22"
+  [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do case "$name" in *!) printf '%%s' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-${name%%!}.jsonl";; *) printf '%%s\n' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-$name.jsonl";; esac; done
   if [ -e "$rec/block" ]; then trap 'echo exec >> "$rec/order"; exit 143' TERM; : > "$rec/working"; until [ -s "$rec/interrupted" ] || grep -qx server "$rec/order" 2> /dev/null; do sleep 0.05; done; [ ! -s "$rec/interrupted" ] || printf '%%s\n' '{"timestamp":"2026-11-22T09:00:03.000Z","ordinal":93,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t9","reason":"interrupted"}}' >> "$f"; exit 1; fi
   printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"done"}}' '{"type":"turn.completed","usage":{"input_tokens":9999,"cached_input_tokens":0,"output_tokens":9999}}'
   exit 0;;

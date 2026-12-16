@@ -63,7 +63,7 @@ func newLateRigOn(t *testing.T, turn, harness string) *lateRig {
 	if r.first, err = store.BeginLaunch(t.Context(), launch, sandbox.Fence{}); err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
-	r.ledger = &bridgeLedger{store: store, spend: &steppingMeter{}}
+	r.ledger = &bridgeLedger{store: store}
 	r.ledger.bind(r.first.NamedJob(r.first.OpenedAfter, sandbox.JobTerms{}))
 	launch.Continues = true
 	if r.next, err = store.BeginLaunch(t.Context(), launch, sandbox.Fence{}); err != nil {

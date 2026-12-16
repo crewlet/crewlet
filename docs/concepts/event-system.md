@@ -803,8 +803,7 @@ agent_phase_completed      # one phase's durable record: prompts, response,
                            # collected run's dropped middle, the latter
                            # counted in its round's tool_calls — the rounds it
                            # does not list `rounds_elided`, and the tool names
-                           # `tools_available_elided` and
-                           # `tool_catalogue_elided`; a call held for a person's
+                           # `tools_available_elided`; a call held for a person's
                            # approval carries `held` and the one they
                            # approved `approved`, their `arguments` `{}`
                            # because both ride the run's record sealed.
@@ -1034,7 +1033,7 @@ llm_fleet_full             # no member of a fleet can take work: who waits,
                            # `first_room_member`)
 llm_fleet_room             # a member of a full fleet answered its probe,
                            # and the seats it releases
-subagent_batched, phase.tool_skill_blocked
+phase.tool_skill_blocked
 prompt.size                # one phase's OPENING prompt, measured in BYTES
                            # plus a token approximation: the system and user
                            # text and the tool-definition array its harness is
@@ -1147,7 +1146,7 @@ A phase's record (`agent_phase_completed`) and a turn's (`agent_turn_completed`)
 - **Prompts** (`system_prompt`, `user_prompt`): a quarter MiB each. Past it every part of the prompt keeps its opening, the longest cut first, and the outline (`system_sections`, `user_sections`) is rewritten to the kept text, so it still tiles it. The prompt the model was sent is not changed: this is the record's copy.
 - **Prose** (`round_narration`): a quarter MiB for every round's together; past it each round keeps an opening. A collected run's round carries a copy of its report, which past that share says the record's `response` holds the whole.
 - **Response**: 1.5 MiB, what a run's report may weigh at its worst escape, so a collected run's report is never cut; a host phase's model text past it keeps its opening.
-- **Notes** keep 32 KiB, and each list of **tool names** (`tools_available`, `tool_catalogue`) 64 KiB, its names in order while they fit and the rest counted in `tools_available_elided` and `tool_catalogue_elided`.
+- **Notes** keep 32 KiB, and the list of **tool names** (`tools_available`) 64 KiB, its names in order while they fit and the rest counted in `tools_available_elided`.
 
 Every word a record keeps is **redacted before any share cuts it**: a phase's prompts, answer, prose, notes and failure, each call's arguments and answer, and a turn's answer, summary, review notes and failure. So a cut never keeps part of a credential, and the size a cut states is the redaction's. A call's arguments are redacted value by value and stay one JSON object. A call's answer that an executor run's own log kept only the opening of is kept as the redaction of that opening's complete lines. The model read every answer as it came: only the record is redacted.
 

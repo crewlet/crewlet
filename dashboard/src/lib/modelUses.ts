@@ -3,15 +3,10 @@
  * three categories of seat work and the Assistant, mapped onto the engine's
  * fields, and the next company document a change of uses becomes.
  *
- * THREE CATEGORIES, FOUR FIELDS. The engine resolves a seat's four jobs from
- * four fields (`SEAT_JOB_FIELDS`, held to the engine by a Go gate). A person
- * tells three kinds of work apart, so the page offers those, and a category
- * writes every field it holds in the same revision: Coding is `llm`;
- * Reviewing and delegations is `llm_review` and `llm_subagent`; Routines is
- * `llm_triage`. The groups are grouped by the model each wants: the review
- * and the delegated work take a strong model, and a busy seat's wake triage,
- * a bounded call under a fixed deadline, a fast one, so one choice of model
- * serves every job it writes. Ask Crewlet and
+ * THREE CATEGORIES, THREE FIELDS. The engine resolves a seat's three jobs from
+ * three fields (`SEAT_JOB_FIELDS`, held to the engine by a Go gate), and the
+ * page offers each as a category: Coding is `llm`; Reviewing is `llm_review`;
+ * Routines is `llm_triage`. Ask Crewlet and
  * the Advisor are the company's, not a seat's: `assistant.model` and
  * `advisor.model`, with no seats.
  *
@@ -55,7 +50,7 @@ export const CATEGORY_ORDER: readonly JobCategory[] = ["coding", "reviews", "rou
 /** The engine jobs each category holds, and so the fields it writes. */
 export const CATEGORY_JOBS: Readonly<Record<JobCategory, readonly SeatJob[]>> = {
   coding: ["executor"],
-  reviews: ["review", "subagent"],
+  reviews: ["review"],
   routines: ["triage"],
 };
 
@@ -63,11 +58,10 @@ export const CATEGORY_JOBS: Readonly<Record<JobCategory, readonly SeatJob[]>> = 
 export const CATEGORY_OF: Readonly<Record<SeatJob, JobCategory>> = {
   executor: "coding",
   review: "reviews",
-  subagent: "reviews",
   triage: "routines",
 };
 
-/** The fields a category writes, as its tooltip names them: "llm_review and llm_subagent". */
+/** The fields a category writes, as its tooltip names them: "llm_triage". */
 export function categoryFields(category: JobCategory): string[] {
   return CATEGORY_JOBS[category].map((j) => SEAT_JOB_FIELDS[j]);
 }

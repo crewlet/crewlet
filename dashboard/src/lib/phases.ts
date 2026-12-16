@@ -158,8 +158,8 @@ export interface Narration {
   /**
    * The round ANSWERED IN PROSE where the phase had to end in a tool call —
    * `round_narration[].declined`, set by the engine when a phase that finishes
-   * only by its submission (`submit_work`, `submit_review`, a worker's
-   * `submit_result`) got words and no call. False on every other
+   * only by its submission (`submit_work`, `submit_review`) got words and no
+   * call. False on every other
    * round: the field is absent there, since the engine writes only `true`.
    */
   declined: boolean;
@@ -288,18 +288,6 @@ export interface PhaseRecord {
   notes: string;
   conversationKey: string;
   toolsAvailable: string[];
-  toolCatalogue: string[];
-  /** The named worker behind this call: a delegate template on a
-      `subagent` phase. (Auxiliary calls' purposes are on their own
-      `auxiliary_spend` records, which are no phase.) */
-  worker: string;
-  /** A delegated task's own id, as the executor wrote it. `subagent` only. */
-  taskId: string;
-  /** The phase this one ran UNDER — `execute` for a worker.
-      Empty on a turn's own phases. */
-  hostPhase: string;
-  /** The iteration of that host phase. */
-  hostIteration: number;
   /** The harness an executor ran as, on the record that collected its run and on
    *  each launch's; empty on every phase that ran on the engine host. Where a
    *  phase ran is which phase it is, so nothing else says so. */
@@ -334,11 +322,10 @@ export interface PhaseRecord {
    */
   roundsElided: number;
   /**
-   * How many more tool names `toolsAvailable` and `toolCatalogue` held than
-   * they list: each list is held to its share of the record's one message.
+   * How many more tool names `toolsAvailable` held than it lists: the list
+   * is held to its share of the record's one message.
    */
   toolsAvailableElided: number;
-  toolCatalogueElided: number;
   /**
    * The refs a launch moved on Gitlet, as ITS PUSH RECORD
    * says — the engine's account, where `deliveredRefs` are the launch's own —
@@ -414,12 +401,6 @@ export interface PhaseRecord {
    * launch, whose run is its box's.
    */
   invocations: Invocation[];
-  /**
-   * The round of the host phase a worker ran in (`host_round`),
-   * 0 where the record does not say — which nests a delegate's workers
-   * under the round that spawned them rather than beside it.
-   */
-  hostRound: number;
   /** The share of `inputTokens` the provider's prompt cache served. */
   cacheReadTokens: number;
   /**
@@ -766,27 +747,19 @@ function promptRole(
 }
 
 /**
- * A phase's identity: `turn|phase|iteration`, plus the task id where there is
- * one.
- *
- * THE TASK ID IS NOT OPTIONAL for a delegated worker. A `delegate` call of
- * eight runs eight `subagent` phases in one executor round, and without it
- * they share one key — so the map keeps the last one to arrive and seven
- * workers, their prompts, their tools and their failures simply are not on
- * the page. A turn's own phases have no task id and keep the three-part key
- * they have always had — the resumed executor's record included, which names
- * the launch it collected and must keep matching the live call it replaces.
+ * A phase's identity: `turn|phase|iteration`. The resumed executor's record
+ * keeps it too, naming the launch it collected, so it matches the live call it
+ * replaces.
  */
-export function phaseKey(turnId: string, phase: string, iteration: number, taskId = ""): string {
-  const base = `${turnId}|${phase}|${iteration}`;
-  return taskId ? `${base}|${taskId}` : base;
+export function phaseKey(turnId: string, phase: string, iteration: number): string {
+  return `${turnId}|${phase}|${iteration}`;
 }
 
 /**
  * A launch's identity: the key of the `execute` round that launched it, with
  * its job after it.
  *
- * THE JOB IS NOT OPTIONAL, for the worker's reason: a run that parked on a
+ * THE JOB IS NOT OPTIONAL: a run that parked on a
  * question and is carried on by its answer, or one lost with its host and
  * relaunched, is a second launch of the same round, and keyed on the round
  * alone the map would keep one of them. Every launch's record names its job;
@@ -849,11 +822,6 @@ export function fromLiveCall(call: LiveCall, role: string, turn?: LiveTurn | nul
     notes: "",
     conversationKey: "",
     toolsAvailable: [],
-    toolCatalogue: [],
-    worker: "",
-    taskId: "",
-    hostPhase: "",
-    hostIteration: 0,
     harness: "",
     // A RUNNING phase has neither yet: the box id is stamped when the run is
     // registered, and the refs are what it REPORTS back.
@@ -866,7 +834,6 @@ export function fromLiveCall(call: LiveCall, role: string, turn?: LiveTurn | nul
     elidedCalls: droppedCalls(call.elided_calls),
     roundsElided: num(call.rounds_elided),
     toolsAvailableElided: 0,
-    toolCatalogueElided: 0,
     pushedRefs: [],
     pushedRefsElided: 0,
     pushedRefsUnread: "",
@@ -878,7 +845,6 @@ export function fromLiveCall(call: LiveCall, role: string, turn?: LiveTurn | nul
     trigger: (call.trigger as PhaseRecord["trigger"]) ?? null,
     timedRounds: timedRounds(call.rounds),
     invocations: invocations(call.invocations),
-    hostRound: 0,
     cacheReadTokens: call.cache_read_tokens ?? 0,
     maxRounds: call.max_rounds ?? 0,
     roundStartedAt: call.round_started_at ?? "",
@@ -917,10 +883,9 @@ export function fromPhaseEvent(ev: EventRecord): PhaseRecord | null {
   const phase = String(p.phase ?? "");
   const turnId = String(p.turn_id ?? "");
   const iteration = num(p.iteration);
-  const taskId = String(p.task_id ?? "");
   const launchId = String(p.launch_id ?? "");
   return {
-    key: phaseKey(turnId, phase, iteration, taskId),
+    key: phaseKey(turnId, phase, iteration),
     turnId,
     // THE ROW'S OWN COLUMN FIRST, the payload only as what a live frame
     // carries: the column is the authority for a stored record, and a frame
@@ -958,11 +923,6 @@ export function fromPhaseEvent(ev: EventRecord): PhaseRecord | null {
     notes: String(p.notes ?? ""),
     conversationKey: String(p.conversation_key ?? ""),
     toolsAvailable: Array.isArray(p.tools_available) ? (p.tools_available as string[]) : [],
-    toolCatalogue: Array.isArray(p.tool_catalogue) ? (p.tool_catalogue as string[]) : [],
-    worker: String(p.worker ?? ""),
-    taskId,
-    hostPhase: String(p.host_phase ?? ""),
-    hostIteration: num(p.host_iteration),
     harness: String(p.harness ?? ""),
     // WHAT A COLLECTED RUN LEAVES ON THE EXECUTOR'S RECORD: which box ran it
     // (so the badge naming the harness can reach the run) and the
@@ -979,7 +939,6 @@ export function fromPhaseEvent(ev: EventRecord): PhaseRecord | null {
     elidedCalls: droppedCalls(p.elided_calls),
     roundsElided: num(p.rounds_elided),
     toolsAvailableElided: num(p.tools_available_elided),
-    toolCatalogueElided: num(p.tool_catalogue_elided),
     pushedRefs: pushedRefs(p.pushed_refs),
     pushedRefsElided: num(p.pushed_refs_elided),
     pushedRefsUnread: String(p.pushed_refs_unread ?? ""),
@@ -991,7 +950,6 @@ export function fromPhaseEvent(ev: EventRecord): PhaseRecord | null {
     trigger: (p.trigger as PhaseRecord["trigger"]) ?? null,
     timedRounds: timedRounds(p.rounds),
     invocations: invocations(p.invocations),
-    hostRound: num(p.host_round),
     cacheReadTokens: num(p.cache_read_tokens),
     maxRounds: num(p.max_rounds),
     roundStartedAt: "",
@@ -1077,11 +1035,6 @@ function fromLaunchEvent(ev: EventRecord, p: Record<string, unknown>): PhaseReco
     notes: String(p.notes ?? ""),
     conversationKey: String(p.conversation_key ?? ""),
     toolsAvailable: [],
-    toolCatalogue: [],
-    worker: "",
-    taskId: "",
-    hostPhase: "",
-    hostIteration: 0,
     harness: String(p.harness ?? ""),
     sandboxId: String(p.sandbox_id ?? ""),
     deliveredRefs: Array.isArray(p.delivered_refs) ? (p.delivered_refs as string[]) : [],
@@ -1092,7 +1045,6 @@ function fromLaunchEvent(ev: EventRecord, p: Record<string, unknown>): PhaseReco
     elidedCalls: [],
     roundsElided: 0,
     toolsAvailableElided: 0,
-    toolCatalogueElided: 0,
     // THE LAUNCH'S PUSHES ARE ON ITS OWN RECORD: one that parks on a question
     // is resumed by an answer, which collects nothing, so they are here or
     // nowhere.
@@ -1108,7 +1060,6 @@ function fromLaunchEvent(ev: EventRecord, p: Record<string, unknown>): PhaseReco
     trigger: null,
     timedRounds: [],
     invocations: [],
-    hostRound: 0,
     cacheReadTokens: num(p.cache_read_tokens),
     maxRounds: 0,
     roundStartedAt: "",
@@ -1268,9 +1219,8 @@ export type Timed = Pick<PhaseRecord, "live" | "at" | "startedAt" | "durationMs"
  *    `agent_phase_completed` ones. So the map was built from a slice that
  *    could not contain a single start, and every phase on the screen this
  *    exists for reported no duration at all.
- *  - A NESTED phase — a delegate's worker — publishes no
- *    start by design, so no worker of a fan-out ever had a duration and
- *    "which one was slow" had no answer anywhere.
+ *  - A NESTED phase publishes no start by design, so it never had a duration
+ *    and "was it slow" had no answer anywhere.
  *  - A phase started on one node and completed on another subtracts two
  *    clocks nothing reconciles.
  *
@@ -1307,11 +1257,10 @@ export function phaseStart(rec: Timed): number {
  *
  * The start is a minimum over EVERY phase, never over `phases[0]`. That list is
  * ordered by when each phase LANDED, so its first element is the earliest
- * FINISHER — and a worker a delegate spawned lands inside the window of the
- * execute round that spawned it. On the one case the span exists for, a turn
- * deep-linked while it runs (no query answer to supply the other term), that
- * made the window open at the first worker's start and "Took" under-report the
- * whole stretch before the fan-out.
+ * FINISHER — and a launch lands inside the window of the round that made it.
+ * On the one case the span exists for, a turn deep-linked while it runs (no
+ * query answer to supply the other term), that made the window open at the
+ * launch's start and "Took" under-report the whole stretch before it.
  *
  * Each phase's start comes from [phaseStart], which is the live record's own
  * instant or the finished record's landing less what the engine measured.
@@ -1396,17 +1345,9 @@ export interface TurnGroup {
       are two attempts at the same trigger; see `adr/0017`. */
   workKey: string;
   role: string;
-  /** The turn's OWN phases, in the order they ran. A nested call is not
-      here — it hangs off the phase that made it, see `nested` — and nor is
-      a launch of the executor's run, which is inside its round, see
-      `launches`. */
+  /** The turn's phases, in the order they ran. A launch of the executor's
+      run is not here: it is inside its round, see `launches`. */
   phases: PhaseRecord[];
-  /** Nested calls keyed by the key of the phase that made them: the
-      workers a `delegate` call ran. `host_phase` and `host_iteration` have always been on the
-      wire and nothing read them, so a fan-out of eight rendered as eight
-      siblings of the turn's own two phases and the reader had to work out
-      which round each belonged to. */
-  nested: Map<string, PhaseRecord[]>;
   /** The launches of each executor round's run, keyed by the key of that
       round's `execute` record, oldest first — the round's work, drawn inside
       its card. A launch whose round has no record in hand (a run that parked
@@ -1433,13 +1374,12 @@ export interface TurnGroup {
   /**
    * The highest self-iterate round the turn's OWN phases reached — the same
    * quantity `store.Turns` reports as `MAX(iteration)`, so the turns table and
-   * this card state one number. A worker's iteration belongs to the delegate
-   * call that spawned it, not to this turn.
+   * this card state one number.
    */
   iterations: number;
   live: boolean;
-  /** Whether one of the turn's OWN records failed, the engine's `store.Turns`
-      rule: a nested call's failure is drawn on that call, never on the turn. */
+  /** Whether one of the turn's records failed, the engine's `store.Turns`
+      rule. */
   failed: boolean;
   totalTokens: number;
   trigger: PhaseRecord["trigger"];
@@ -1509,10 +1449,9 @@ export function groupTurns(phases: PhaseRecord[]): TurnGroup[] {
     .map(([turnId, list]) => {
       // Within a turn, OLDEST first: a turn is read forwards — execute, then
       // review — which is the opposite of a feed. A phase not on this list
-      // sorts after the ones that are and then by time, which is right for
-      // the nested calls (subagent) that hang off a host phase; a launch sorts as the `execute` it
-      // belongs to, after its round's own record, the launches in the order
-      // they were collected.
+      // sorts after the ones that are and then by time; a launch sorts as the
+      // `execute` it belongs to, after its round's own record, the launches in
+      // the order they were collected.
       const ordered = [...list].sort((a, b) => {
         if (a.iteration !== b.iteration) return a.iteration - b.iteration;
         const order = ["execute", "review"];
@@ -1522,25 +1461,12 @@ export function groupTurns(phases: PhaseRecord[]): TurnGroup[] {
         if (a.launch !== b.launch) return a.launch ? 1 : -1;
         return tsKey(a.at) - tsKey(b.at);
       });
-      // A NESTED call belongs UNDER the phase that made it, and a LAUNCH
-      // under the executor round whose work it was. Both are split out here
-      // rather than filtered at render time so every consumer — the card,
-      // the trace tree, the counts — agrees about what a turn's phases are.
-      const own: PhaseRecord[] = [];
-      const nested = new Map<string, PhaseRecord[]>();
-      const launched: PhaseRecord[] = [];
-      for (const rec of ordered) {
-        if (rec.launch) {
-          launched.push(rec);
-          continue;
-        }
-        if (!rec.hostPhase) {
-          own.push(rec);
-          continue;
-        }
-        const host = phaseKey(rec.turnId, rec.hostPhase, rec.hostIteration);
-        nested.set(host, [...(nested.get(host) ?? []), rec]);
-      }
+      // A LAUNCH belongs under the executor round whose work it was. It is
+      // split out here rather than filtered at render time so every consumer
+      // — the card, the trace tree, the counts — agrees about what a turn's
+      // phases are.
+      const own = ordered.filter((rec) => !rec.launch);
+      const launched = ordered.filter((rec) => rec.launch);
       // ONE CARD PER EXECUTOR ROUND, its launches inside it — the round's
       // `execute` record, live while the turn is parked on its run and
       // durable once the resumed segment publishes it. A launch whose round
@@ -1571,14 +1497,13 @@ export function groupTurns(phases: PhaseRecord[]): TurnGroup[] {
         workKey: ordered.find((r) => r.workKey)?.workKey ?? "",
         role: ordered[0]?.role ?? "",
         phases: own,
-        nested,
         launches,
         at,
         startedAt,
         span: to > from ? to - from : null,
         iterations: own.reduce((n, p) => Math.max(n, p.iteration), 0),
         live: ordered.some((r) => r.live),
-        failed: ordered.some((r) => r.failed && !r.hostPhase),
+        failed: ordered.some((r) => r.failed),
         totalTokens: ordered.reduce((n, r) => n + r.totalTokens, 0),
         trigger: ordered.find((r) => r.trigger)?.trigger ?? null,
       };
@@ -1755,12 +1680,8 @@ export function triggerKind(
  * The hue that decision is drawn in.
  *
  * NEUTRAL for anything the table does not carry, which is the same rule the
- * label keeps and covers two real cases rather than one. A rolling upgrade puts
- * a later build's decision on the wire, and a hue invented for a word this build
- * cannot read is a claim about a fact it does not have. And the phases the table
- * deliberately omits — `subagent` — already draws a `danger` pill of
- * its own off the record's `failed` flag, so toning its decision too would
- * report one stop twice, side by side.
+ * label keeps. A rolling upgrade puts a later build's decision on the wire, and a hue invented for a word this build
+ * cannot read is a claim about a fact it does not have.
  */
 export function decisionTone(phase: string, decision: string, rescued = false): Tone {
   return decisionMeaning(phase, decision, rescued)?.tone ?? "neutral";

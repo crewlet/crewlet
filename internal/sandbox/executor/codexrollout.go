@@ -118,7 +118,17 @@ type codexRollout struct {
 	limits                      codexLimits
 	hasLimits                   bool
 	turns                       []codexTurnUsage
-	torn                        bool
+	// spawned is each turn of a sub-agent's thread its records name, in
+	// the order they began ([codexRollout.Usage]).
+	spawned []codexSpawnedUsage
+	torn    bool
+}
+
+// codexSpawnedUsage is what one turn of a sub-agent's thread spent, and the
+// turn of the root thread it ran under (`root_turn_id`).
+type codexSpawnedUsage struct {
+	RootTurnID string
+	Tokens     codexTokens
 }
 
 // codexTokens is one of Codex's token counts, as its rollout writes it. Input
@@ -203,12 +213,23 @@ func (r codexRollout) Limits() (codexLimits, bool) { return r.limits, r.hasLimit
 // Turns is every turn's spend, in the order the turns began.
 func (r codexRollout) Turns() []codexTurnUsage { return r.turns }
 
-// Usage is the whole session's spend: every turn's, summed. A continued run's
-// own is this less what the rollout it was carried held.
+// Usage is the whole session's spend: every turn's, summed, and every turn of
+// a sub-agent's thread that ran under one of them. A sub-agent is a thread of
+// its own whose records are in its own rollout, never its parent's (measured
+// from 0.171.0's source, [codexSpawned]); one under an earlier run's turn is
+// that run's. A continued run's own is this less what the rollout it was
+// carried held, which holds no sub-agent's records.
 func (r codexRollout) Usage() codexTokens {
 	var sum codexTokens
+	own := make(map[string]bool, len(r.turns))
 	for _, t := range r.turns {
 		sum = sum.plus(t.Tokens)
+		own[t.TurnID] = true
+	}
+	for _, s := range r.spawned {
+		if own[s.RootTurnID] {
+			sum = sum.plus(s.Tokens)
+		}
 	}
 	return sum
 }
@@ -233,8 +254,10 @@ type (
 		Model string `json:"model"`
 	}
 	codexUsageRecordWire struct {
-		TurnID string       `json:"turn_id"`
-		Turn   *codexTokens `json:"turn_token_usage"`
+		ThreadID   string       `json:"thread_id"`
+		TurnID     string       `json:"turn_id"`
+		RootTurnID string       `json:"root_turn_id"`
+		Turn       *codexTokens `json:"turn_token_usage"`
 	}
 	codexEventWire struct {
 		Type string `json:"type"`
@@ -322,11 +345,11 @@ func codexRolloutLine(br *bufio.Reader) (line []byte, past bool, err error) {
 // unknown kind is; a line past its bound fails the read ([errCodexRolloutLine]).
 func readCodexRollout(r io.Reader) (codexRollout, error) {
 	var out codexRollout
-	turnAt := map[string]int{}
+	at := codexTurnsAt{own: map[string]int{}, spawned: map[[2]string]int{}}
 	torn, err := codexLines(r, func(_ int, body []byte) error {
 		var env codexLine
 		if wireDecode(body, &env) == nil {
-			out.take(env, turnAt)
+			out.take(env, at)
 		}
 		return nil
 	}, func(n int) error {
@@ -339,8 +362,15 @@ func readCodexRollout(r io.Reader) (codexRollout, error) {
 	return out, nil
 }
 
-// take reads one line into r; turnAt is each turn's place in r.turns.
-func (r *codexRollout) take(line codexLine, turnAt map[string]int) {
+// codexTurnsAt is each turn's place in a [codexRollout]: the root thread's in
+// turns by turn, a sub-agent's in spawned by thread and turn.
+type codexTurnsAt struct {
+	own     map[string]int
+	spawned map[[2]string]int
+}
+
+// take reads one line into r, each turn's record replacing its earlier one.
+func (r *codexRollout) take(line codexLine, at codexTurnsAt) {
 	switch line.Type {
 	case "session_meta":
 		var meta codexSessionMetaWire
@@ -357,11 +387,23 @@ func (r *codexRollout) take(line codexLine, turnAt map[string]int) {
 		if wireDecode(line.Payload, &rec) != nil || rec.Turn == nil {
 			return
 		}
-		if at, ok := turnAt[rec.TurnID]; ok {
-			r.turns[at].Tokens = *rec.Turn
+		// A ROOT TURN IS ITS OWN ROOT; a sub-agent's turn names the root
+		// thread's turn it ran under ([codexSpawned]).
+		if rec.RootTurnID != "" && rec.RootTurnID != rec.TurnID {
+			key := [2]string{rec.ThreadID, rec.TurnID}
+			if i, ok := at.spawned[key]; ok {
+				r.spawned[i].Tokens = *rec.Turn
+				return
+			}
+			at.spawned[key] = len(r.spawned)
+			r.spawned = append(r.spawned, codexSpawnedUsage{RootTurnID: rec.RootTurnID, Tokens: *rec.Turn})
 			return
 		}
-		turnAt[rec.TurnID] = len(r.turns)
+		if i, ok := at.own[rec.TurnID]; ok {
+			r.turns[i].Tokens = *rec.Turn
+			return
+		}
+		at.own[rec.TurnID] = len(r.turns)
 		r.turns = append(r.turns, codexTurnUsage{TurnID: rec.TurnID, Tokens: *rec.Turn})
 	case "event_msg":
 		var ev codexEventWire

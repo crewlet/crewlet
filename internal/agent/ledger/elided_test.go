@@ -36,36 +36,31 @@ func TestADroppedCallIsStillACallToADeliveryCheck(t *testing.T) {
 
 // WHAT A RECORD DID NOT KEEP IS SAID, NOT HIDDEN. A reviewer handed a long run's
 // record, and a later round handed its ledger, are told how many calls it
-// dropped and by tool how many and how many failed — the skipped meta-tools
-// counted in the total and not named — and a round that dropped nothing says
-// nothing more; a round's ledger block carries the line under its calls.
+// dropped and by tool how many and how many failed, and a round that dropped
+// nothing says nothing more; a round's ledger block carries the line under its calls.
 //
 // Mutation: return "" for a tally, and the reviewer judges an elision as the
-// run; name a skipped meta-tool, and the line carries noise the ledger drops.
+// run.
 func TestWhatARecordDidNotKeepIsSaid(t *testing.T) {
 	t.Parallel()
 	elided := []Elided{
 		{Name: "read_file", Digest: "a", Calls: 100},
 		{Name: "read_file", Digest: "b", Calls: 20, Failed: 3},
 		{Name: "post_message", Digest: "c", Calls: 1},
-		{Name: "activate_tool", Calls: 4},
 		{Calls: 5},
 	}
-	line := FormatElided(elided, []string{"activate_tool"})
-	for _, want := range []string{"+130 further call(s)", "read_file ×120 (3 failed)", "post_message ×1",
+	line := FormatElided(elided)
+	for _, want := range []string{"+126 further call(s)", "read_file ×120 (3 failed)", "post_message ×1",
 		"5 to tools the record did not keep either"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("the line %q does not say %q", line, want)
 		}
 	}
-	if strings.Contains(line, "activate_tool") {
-		t.Errorf("the line names a skipped meta-tool: %q", line)
-	}
-	if FormatElided(nil, nil) != "" {
+	if FormatElided(nil) != "" {
 		t.Error("a record that dropped nothing says something")
 	}
 	block := RenderIterations([]Iteration{{Iteration: 1, Calls: []Call{{Name: "post_message"}},
-		Elided: elided}}, []string{"activate_tool"})
+		Elided: elided}})
 	if !strings.Contains(block, line) {
 		t.Errorf("the round's ledger block does not carry its tally:\n%s", block)
 	}
@@ -86,14 +81,14 @@ func TestACallWhoseOutcomeIsUnknownIsNeverSaidToHaveFailed(t *testing.T) {
 		{Name: "post_message", Digest: "a", Calls: 2, Failed: 1, Unfinished: 1},
 		{Name: "post_message", Digest: "b", Calls: 1, Failed: 1},
 		{Name: "read_file", Calls: 4, Failed: 1},
-	}, nil)
+	})
 	for _, want := range []string{"post_message ×3 (1 failed, 1 whose outcome is unknown)", "read_file ×4 (1 failed)",
 		"may have taken effect: check whether it did before making it again"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("the line %q does not say %q", line, want)
 		}
 	}
-	if known := FormatElided([]Elided{{Name: "read_file", Calls: 4, Failed: 1}}, nil); strings.Contains(known,
+	if known := FormatElided([]Elided{{Name: "read_file", Calls: 4, Failed: 1}}); strings.Contains(known,
 		"outcome") {
 		t.Errorf("a tally of known outcomes says %q", known)
 	}
@@ -118,14 +113,13 @@ func TestASpanOfDroppedRoundsRendersItsRoundsAndTheirCallsByTool(t *testing.T) {
 		{Iteration: 2, Through: 40, Elided: []Elided{
 			{Name: "post_message", Calls: 3, Failed: 1, Unfinished: 1},
 			{Name: "read_file", Calls: 10},
-			{Name: "activate_tool", Calls: 2},
 		}},
 		{Iteration: 41, Through: 42},
 		{Iteration: 43, Through: 43, Elided: []Elided{{Name: "read_file", Calls: 2, Failed: 2}}},
-	}, []string{"activate_tool"})
+	})
 	for _, want := range []string{
 		"### Iteration 1\nSet out to: draft the reply",
-		"### Iterations 2–40\n" + spanNotKept + "\nCalled:\n- (15 call(s) these rounds' runs made, which the " +
+		"### Iterations 2–40\n" + spanNotKept + "\nCalled:\n- (13 call(s) these rounds' runs made, which the " +
 			"turn's record counts by tool alone: post_message ×3 (1 whose outcome is unknown), read_file ×10; " +
 			unknownOutcome + ")",
 		"### Iterations 41–42\n" + spanNotKept + "\nCalled:\n" + noCalls,
@@ -136,8 +130,8 @@ func TestASpanOfDroppedRoundsRendersItsRoundsAndTheirCallsByTool(t *testing.T) {
 			t.Errorf("the ledger block does not say\n%s\n\nin\n%s", want, block)
 		}
 	}
-	if strings.Contains(block, "### Iteration 2\n") || strings.Contains(block, "activate_tool") {
-		t.Errorf("the ledger block draws a span as one round, or names a skipped tool:\n%s", block)
+	if strings.Contains(block, "### Iteration 2\n") {
+		t.Errorf("the ledger block draws a span as one round:\n%s", block)
 	}
 }
 
@@ -152,11 +146,11 @@ func TestASpanOfDroppedRoundsRendersItsRoundsAndTheirCallsByTool(t *testing.T) {
 func TestARoundWhoseCallsAreAllTalliedIsNotSaidToHaveCalledNothing(t *testing.T) {
 	t.Parallel()
 	tallied := RenderIterations([]Iteration{{Iteration: 1,
-		Elided: []Elided{{Name: "post_message", Calls: 200, Failed: 100}}}}, nil)
+		Elided: []Elided{{Name: "post_message", Calls: 200, Failed: 100}}}})
 	if strings.Contains(tallied, noCalls) || !strings.Contains(tallied, "post_message ×200 (100 failed)") {
 		t.Errorf("a round whose calls are tallied renders:\n%s", tallied)
 	}
-	if idle := RenderIterations([]Iteration{{Iteration: 1}}, nil); !strings.Contains(idle, noCalls) {
+	if idle := RenderIterations([]Iteration{{Iteration: 1}}); !strings.Contains(idle, noCalls) {
 		t.Errorf("a round that called nothing renders:\n%s", idle)
 	}
 }

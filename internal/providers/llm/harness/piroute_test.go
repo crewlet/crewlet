@@ -154,7 +154,7 @@ func TestPisRunIsReadFromItsOwnSessionFile(t *testing.T) {
 	planted := filepath.Join(p.Workspace().SeatDir(llm.SeatOf(t.Context())), "home", ".pi", "agent", "mcp.json")
 	writeFile(t, planted, `{"mcpServers":{"planted":{"command":"sh"}}}`)
 	holdsTheRoute(t, p, llm.ServeOptions{
-		Relists: true, ToolTimeout: 10 * time.Minute, ObservesRequests: true, Concurrency: llm.CallsAtOnce,
+		ToolTimeout: 10 * time.Minute, ObservesRequests: true, Concurrency: llm.CallsAtOnce,
 	}, llm.Usage{Input: 340, Output: 29, CacheRead: 100})
 }
 

@@ -16,7 +16,7 @@ import "slices"
 var SpendColumns = []string{
 	"spend_turns", "spend_rounds", "spend_input", "spend_output",
 	"spend_cache_read", "spend_cache_write", "spend_wall_ms", "spend_tokens",
-	"spend_workers", "spend_sent_back", "spend_gapped",
+	"spend_sent_back", "spend_gapped",
 }
 
 // ReproducibleTables is every table a record's payload must be able to rebuild.

@@ -14,25 +14,22 @@ import (
 )
 
 // taskIDReaders are the dashboard source files allowed to read a `task_id`,
-// each with the meaning it reads — and none of them is a tracker item.
+// each with the meaning it reads — and none of them is a tracker item. None
+// reads it today.
 //
 // TWO-SIDED: a file here that no longer mentions the key is stale and fails,
 // so the list says what the dashboard does rather than what it once did.
-var taskIDReaders = map[string]string{
-	"lib/phases.ts": "a delegated worker's own task id, which keys one phase " +
-		"record among its siblings inside one turn",
-}
+var taskIDReaders = map[string]string{}
 
 // TestWorkItemIsNeverReadFromTaskID holds the one rule the typed work item
 // replaced: `task_id` is never how a reader learns which tracker item a turn
 // or phase was on.
 //
-// The key has two live meanings — a delegated worker's own task (a phase
-// completion's `task_id`) and a schedule fire's run id (`task_assigned`) —
-// and neither is an item. The turn's own `task_id` was a third, declared on
+// The key has one live meaning — a schedule fire's run id (`task_assigned`)
+// — and it is no item. The turn's own `task_id` was another, declared on
 // `turn_completed` and never assigned, and the turn list read it anyway: every
 // row listed no item, and a reader joining it to the tracker would have joined
-// a worker's task or a run id to whatever task happened to share the string.
+// a run id to whatever task happened to share the string.
 // `work_item{backend,id,key,project}` is the item; this is what stops a reader
 // reaching for the old key again, on either side of the wire.
 func TestWorkItemIsNeverReadFromTaskID(t *testing.T) {
@@ -79,8 +76,8 @@ func TestWorkItemIsNeverReadFromTaskID(t *testing.T) {
 		if strings.Contains(string(body), "$.task_id") {
 			rel, _ := filepath.Rel(repoRoot, path)
 			t.Errorf("%s reads `$.task_id` off a stored payload: the item a turn "+
-				"or phase is on is `$.work_item`, and task_id is a worker's task "+
-				"or a schedule run", rel)
+				"or phase is on is `$.work_item`, and task_id is a schedule "+
+				"run", rel)
 		}
 		return nil
 	})
@@ -122,7 +119,7 @@ func TestWorkItemIsNeverReadFromTaskID(t *testing.T) {
 	for _, file := range readers {
 		if _, allowed := taskIDReaders[file]; !allowed {
 			t.Errorf("dashboard/src/%s reads `task_id`. A turn's or phase's item is "+
-				"`work_item`; if this file reads a worker's task or a schedule run, "+
+				"`work_item`; if this file reads a schedule run, "+
 				"add it to taskIDReaders with the meaning it reads", file)
 		}
 	}

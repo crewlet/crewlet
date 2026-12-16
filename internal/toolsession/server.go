@@ -49,13 +49,9 @@ func Listable(def llm.ToolDef) bool {
 // idea of what is granted or what gets recorded would drift from the first, and
 // it would drift on the security half.
 type Dispatcher interface {
-	// Offered is what the harness is offered now, in order.
+	// Offered is what the harness is offered, in order: the phase's, read once
+	// as the server is built.
 	Offered() []Tool
-
-	// Revision changes whenever Offered would answer differently, so a server
-	// asks for the list only when there is something new in it — rendering
-	// it deep-clones every active tool's schema.
-	Revision() uint64
 
 	// Call decides and runs one call and answers what the harness is handed back.
 	// It never fails as a Go error: a call that could not run is a failed
@@ -153,18 +149,17 @@ type Result struct {
 	Images []crewletmcp.Image
 }
 
-// Server is one MCP server over a dispatcher: the tool list kept in step with
-// what the dispatcher offers, and every call handed to it.
+// Server is one MCP server over a dispatcher: the tools the dispatcher offers,
+// listed, and every call handed to it.
 type Server struct {
 	srv *mcp.Server
 	d   Dispatcher
 
-	mu sync.Mutex
-	// synced is the revision the list was last rendered from, and advertised
-	// what it carries by name — so a call that changed nothing re-renders
-	// nothing, and a client is told the list changed only when it did.
-	synced     uint64
+	// advertised is what the list carries, by name, fixed as the server is
+	// built, so it is read without the lock.
 	advertised map[string]*mcp.Tool
+
+	mu sync.Mutex
 
 	// listed is closed the first time a client asks for the tool list: a harness
 	// run that never did never had the seat's tools, which is a different
@@ -176,13 +171,6 @@ type Server struct {
 	// before it can offer one to its model.
 	listed   chan struct{}
 	listOnce sync.Once
-
-	// lists counts the tool lists served, and relisted is closed and
-	// replaced as each is — what a held answer waits on
-	// ([Server.HoldAnswersForRelist]).
-	lists     uint64
-	relisted  chan struct{}
-	holdLists bool
 
 	// answerEvery is how often a running call's answer is kept going
 	// ([Server.KeepAnswersGoing]); zero keeps nothing going.
@@ -203,14 +191,6 @@ const ToolSchemaURI = "crewlet-tool:///"
 // changed; it is answered only once its context ends.
 const listenMethod = "subscriptions/listen"
 
-// relistWait bounds how long a call that changed the tool list holds its
-// answer for the client's re-list: a harness that re-reads its list when told it
-// changed does so within a fraction of a second of the notice (OpenCode's
-// served loop, the slowest measured, about 270 ms after it), and two seconds
-// is far past that while still short against the model request the answer
-// lets the harness make. A client that has not listed by then is answered anyway.
-const relistWait = 2 * time.Second
-
 // NewServer builds the server for one dispatcher, named as the harness will list
 // it. title is shown in the handshake, for a harness's own logs. instructions,
 // where there are any, are the server's own MCP instructions — what it is for —
@@ -218,7 +198,7 @@ const relistWait = 2 * time.Second
 // channel a server says what it is for on, where a prompt would be the
 // engine's guess at where a harness reads it.
 func NewServer(name, title, instructions string, d Dispatcher) *Server {
-	s := &Server{d: d, listed: make(chan struct{}), relisted: make(chan struct{}), retiring: make(chan struct{})}
+	s := &Server{d: d, listed: make(chan struct{}), retiring: make(chan struct{})}
 	var opts *mcp.ServerOptions
 	if instructions != "" {
 		opts = &mcp.ServerOptions{Instructions: instructions}
@@ -237,18 +217,10 @@ func NewServer(name, title, instructions string, d Dispatcher) *Server {
 				return next(ctx, method, req)
 			}
 			s.listOnce.Do(func() { close(s.listed) })
-			res, err := next(ctx, method, req)
-			// SERVED, then counted: an answer held for the re-list goes
-			// once the client has the new list, not while it is asking.
-			s.mu.Lock()
-			s.lists++
-			close(s.relisted)
-			s.relisted = make(chan struct{})
-			s.mu.Unlock()
-			return res, err
+			return next(ctx, method, req)
 		}
 	})
-	s.Sync()
+	s.advertise()
 	return s
 }
 
@@ -280,19 +252,6 @@ func (s *Server) MCP() *mcp.Server { return s.srv }
 // Listed is closed once a client has asked for the tool list.
 func (s *Server) Listed() <-chan struct{} { return s.listed }
 
-// HoldAnswersForRelist is for a client that re-reads the tool list when told
-// it changed: the answer to a call that changed the list waits until the
-// client has listed again, up to [relistWait], so the request the answer lets
-// the harness make already offers its model the new tools. Answered at once
-// instead, the harness asked its model again before its re-list landed — Gemini
-// harness and OpenCode were measured offering an activated tool one request
-// late, a request spent on a model that could not yet call it.
-func (s *Server) HoldAnswersForRelist() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.holdLists = true
-}
-
 // KeepAnswersGoing is for a transport whose harness gives up on a call whose
 // response stays silent: every call the dispatcher runs ([Call.Running]) has
 // a `notifications/progress` written on its own progress token as it starts,
@@ -310,42 +269,15 @@ func (s *Server) KeepAnswersGoing(every time.Duration) {
 	s.answerEvery = every
 }
 
-// Sync brings the advertised list up to what the dispatcher offers.
-//
-// AFTER EVERY CALL, because a call is what moves it: a harness activates a tool by
-// calling `activate_tool` through this same server. The SDK tells a connected
-// client the list changed, which the harnesses that re-list mid-run act on at once;
-// for the ones that do not, the dispatcher ends the run and the next one starts
-// with the new list — see the tool loop.
-func (s *Server) Sync() {
-	s.sync()
-}
-
-// sync is [Server.Sync], answering whether the advertised list changed and how
-// many lists had been served when it did.
-func (s *Server) sync() (changed bool, listsBefore uint64) {
-	rev := s.d.Revision()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	listsBefore = s.lists
-	if s.advertised != nil && s.synced == rev {
-		return false, listsBefore
-	}
-	if s.advertised == nil {
-		s.advertised = map[string]*mcp.Tool{}
-	}
-	s.synced = rev
-	live := make(map[string]struct{})
+// advertise lists every tool the dispatcher offers that a client can list
+// ([Listable]), once, as the server is built: the offer is the phase's.
+func (s *Server) advertise() {
+	s.advertised = map[string]*mcp.Tool{}
 	for _, tool := range s.d.Offered() {
 		name := tool.Def.Name
-		if _, have := s.advertised[name]; have {
-			live[name] = struct{}{}
+		if _, have := s.advertised[name]; have || !Listable(tool.Def) {
 			continue
 		}
-		if !Listable(tool.Def) {
-			continue
-		}
-		live[name] = struct{}{}
 		listed := &mcp.Tool{
 			Name:        name,
 			Description: tool.Def.Description,
@@ -354,34 +286,16 @@ func (s *Server) sync() (changed bool, listsBefore uint64) {
 		}
 		s.srv.AddTool(listed, s.handler(name))
 		s.advertised[name] = listed
-		changed = true
 	}
-	var gone []string
-	for name := range s.advertised {
-		if _, still := live[name]; !still {
-			gone = append(gone, name)
-		}
-	}
-	if len(gone) > 0 {
-		s.srv.RemoveTools(gone...)
-		for _, name := range gone {
-			delete(s.advertised, name)
-		}
-		changed = true
-	}
-	return changed, listsBefore
 }
 
 // readSchema answers a read of [ToolSchemaURI]: the tool as this session
-// lists it NOW, so a tool activated since is read at once and one dropped since
-// is not. Any other name, another seat's tool included, is not found: what a
+// lists it. Any other name, another seat's tool included, is not found: what a
 // model may read is what it may call, decided where the list is.
 func (s *Server) readSchema(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 	uri := req.Params.URI
 	name, ok := strings.CutPrefix(uri, ToolSchemaURI)
-	s.mu.Lock()
 	listed := s.advertised[name]
-	s.mu.Unlock()
 	if !ok || listed == nil {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
@@ -392,29 +306,6 @@ func (s *Server) readSchema(_ context.Context, req *mcp.ReadResourceRequest) (*m
 	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
 		{URI: uri, MIMEType: "application/json", Text: string(body)},
 	}}, nil
-}
-
-// awaitRelist waits until the client has listed the tools more than after
-// times, for at most [relistWait] — see [Server.HoldAnswersForRelist].
-func (s *Server) awaitRelist(ctx context.Context, after uint64) {
-	timer := time.NewTimer(relistWait)
-	defer timer.Stop()
-	for {
-		s.mu.Lock()
-		if s.lists > after {
-			s.mu.Unlock()
-			return
-		}
-		next := s.relisted
-		s.mu.Unlock()
-		select {
-		case <-next:
-		case <-timer.C:
-			return
-		case <-ctx.Done():
-			return
-		}
-	}
 }
 
 // handler hands one call to the dispatcher.
@@ -453,16 +344,6 @@ func (s *Server) handler(name string) mcp.ToolHandler {
 		// for, before the answer is handed back, so no progress races the
 		// answer on its response or follows it.
 		going.stop()
-		// THE CALL MAY HAVE BEEN AN ACTIVATION — see [Server.Sync] — and
-		// its answer then waits for the client's re-list where the client
-		// re-lists ([Server.HoldAnswersForRelist]).
-		changed, before := s.sync()
-		s.mu.Lock()
-		hold := s.holdLists
-		s.mu.Unlock()
-		if changed && hold {
-			s.awaitRelist(ctx, before)
-		}
 		return answerOf(name, res), nil
 	}
 }

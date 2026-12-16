@@ -63,11 +63,6 @@ type Config struct {
 	// round. Nil withholds nothing.
 	Withheld []string
 
-	// Subagent is what this turn needs to spawn sub-agents: the company's caps and
-	// a way to read the seat's remaining allowance. Nil leaves spawn_subagent off
-	// every surface.
-	Subagent *SubagentConfig
-
 	// Budget is the shared token counter a turn charges. Nil disables the
 	// per-round charge (embedded single-node).
 	Budget toolloop.BudgetMeter
@@ -132,13 +127,9 @@ type Config struct {
 	// required-skill guard too: nothing to enforce.
 	Skills *skills.Registry
 
-	// SkipNames are the meta-tools the ledger filters out.
-	SkipNames []string
-
 	// Publisher receives the phase telemetry (telemetry.go), the ONLY source of
 	// every agent_* event: without it a seat renders idle for the whole turn and
-	// leaves no durable record it ran. Nil publishes nothing (direct tests, and
-	// sub-agents, whose host phase is the visible one).
+	// leaves no durable record it ran. Nil publishes nothing (direct tests).
 	Publisher queue.Publisher
 
 	// Turn identifies the turn these events belong to.
@@ -196,8 +187,7 @@ type Config struct {
 
 	// Steer is where the turn's notes from a person wait (internal/agent/steer):
 	// taken at the opening of every run of the REVIEWER and by the brief of every
-	// launch of the executor. Never a worker's (a leaf its parent directs): a
-	// note waiting while one runs is read by the next step of the turn's own.
+	// launch of the executor.
 	//
 	// A note read once is carried into every later phase of the turn as the same
 	// message, so a correction binds later work and the reviewer judging it
@@ -397,12 +387,6 @@ type Resume struct {
 	// round: seeded into the call log ([seedCalls]), counted by the delivery checks
 	// and carried on in the record ([turn.Work.Elided]).
 	Elided []ledger.Elided
-
-	// Absorbed is the calls the run's call log took from the round's calls' work (a
-	// delegated worker's under a bridged `delegate`), by identity
-	// (sandbox.BridgeLog.Absorbed): seeded beside the round's calls ([seedCalls])
-	// and carried on in the record ([turn.Work.Absorbed]), read by nothing else.
-	Absorbed []ledger.Elided
 
 	// LateElided is how many of Elided's calls the log took late
 	// (sandbox.BridgeLog.LateElided): dropped, they keep no mark, so every
@@ -853,9 +837,8 @@ func (r *Runner) pickupAnswer(ctx context.Context) types.PickupAnswer {
 // runs ([AgentRunRequest]).
 //
 // THE BUILT SURFACE, not the snapshot: it also holds what [Runner.surfaceWith]
-// adds (submit_work, `delegate`), so every section gated on a tool being
-// offered reads built's names; from the snapshot `## Your workers` was rendered
-// for no seat. No tool is listed (definitions reach the run over the bridge)
+// adds (submit_work), so every section gated on a tool being offered reads
+// built's names. No tool is listed (definitions reach the run over the bridge)
 // and NO TOOL SKILL either: they are the harness's own ([Runner.handSkills]).
 func (r *Runner) executorPrompt(ctx context.Context, notes string,
 	history []ledger.Iteration, built *tools.Surface, fresh []steer.Note,
@@ -873,7 +856,6 @@ func (r *Runner) executorSystem(ctx context.Context, built *tools.Surface) promp
 		ThreadContext: r.cfg.Context.ThreadContext,
 		OpenAsks:      r.cfg.Context.OpenAsks,
 		Systems:       r.cfg.Context.Systems,
-		Workers:       r.workerCatalogue(),
 		Access:        r.cfg.Access,
 	})
 }
@@ -927,7 +909,7 @@ func renderedNotes(notes []steer.Note) []string {
 // not when the round closed: the record keeps payloads whole, so the bound is a
 // property of what this prompt can carry.
 func (r *Runner) priorWork(history []ledger.Iteration) string {
-	return ledger.RenderIterations(history, r.cfg.SkipNames)
+	return ledger.RenderIterations(history)
 }
 
 // work is one collected executor run, assembled for reporting.
@@ -998,16 +980,6 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 	}, describe(w.surface)
 }
 
-// discoverable is every MCP-served tool of a surface's universe where the
-// surface can discover one (it holds `activate_tool`), and nothing where it
-// cannot.
-func discoverable(s *tools.Surface) []string {
-	if !slices.Contains(s.Active(), toolname.Activate) {
-		return nil
-	}
-	return s.Universe().MCPNames()
-}
-
 // Review judges the round.
 //
 // It is given the tool LOG as evidence and told the narration is not: shown
@@ -1024,7 +996,7 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 	snapshot := r.seatSnapshot()
 	_, offersA2A := snapshot.Lookup(toolname.A2AAsk)
 	submit := structured.New(SubmitReviewTool, submitReviewDescription, reviewSchema, decodeReview)
-	surface, err := r.surfaceWith(ctx, r.ownMeter(), phase.Review, round, snapshot, submit, nil)
+	surface, err := r.surfaceWith(phase.Review, round, snapshot, submit, nil)
 	if err != nil {
 		return turn.Review{}, err
 	}
@@ -1040,7 +1012,7 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 		Evidence:          w.Evidence,
 		OpenQuestions:     w.OpenQuestions,
 		Produced:          reviewArtifact(w),
-		ToolLog:           reviewLog(w, r.cfg.SkipNames),
+		ToolLog:           reviewLog(w),
 		BrowserHolds:      browserHolds(w.BrowserHolds, w.BrowserHoldsDropped),
 		RefusedReplies:    refusedReplies(w.RefusedReplies),
 		Delivered:         prompts.DeliveredRefs(w.Refs, w.RefsElided),
@@ -1348,15 +1320,7 @@ type phaseResult struct {
 // surfaceWith builds a phase surface, registering the phase's submission tool
 // on a PRIVATE copy of the snapshot: the tool is per-phase state, and the shared
 // registry would show one phase's submission to the next.
-//
-// The `extra` set is per-TURN: today the sub-agent spawner, bound to one parent
-// turn's grant, which must reach the surface a run is collected against as well
-// as the one it launched with. Injected in this single funnel, so a phase losing
-// the tool mid-turn is not representable.
-//
-// m is where the surface's own calls are charged: the runner's own segment for
-// every surface but the executor's ([meter]).
-func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round int,
+func (r *Runner) surfaceWith(ph phase.Phase, round int,
 	snapshot tools.Snapshot, submit tools.Callable, active []string, loaded ...string,
 ) (_ *tools.Surface, err error) {
 	defer origin.Stamp(&err)
@@ -1420,26 +1384,7 @@ func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round
 		active = append(active, r.cfg.Browser.Name())
 	}
 
-	// The sub-agent spawner, on a closure read at call time: the child inherits
-	// the parent's LIVE active list, which does not exist until this surface does.
-	// Built HERE, the single funnel, so launch and collection get it from one
-	// place and a collection losing the tool mid-run is not representable.
 	var surface *tools.Surface
-	if entry := r.spawnEntry(ctx, m, ph, round, snapshot,
-		func() *tools.Surface { return surface }); entry.Tool != nil {
-		next, err := snapshot.With(entry)
-		if err != nil {
-			// A collision here is an operator's MCP server publishing a first-party tool
-			// name. LOSING THE SPAWNER is the proportionate answer: failing the surface
-			// would kill every Execute phase on that seat while the server is configured.
-			// The subagent package makes the same choice one level down.
-			log.WarnContext(ctx, "spawn_tool_skipped", "phase", ph,
-				"tool", entry.Tool.Name(), "error", err.Error())
-		} else {
-			snapshot = next
-			active = append(active, entry.Tool.Name())
-		}
-	}
 	// Bound to the turn, so a seat-scoped tool knows who is calling without the
 	// seat travelling through the model's arguments, AS THIS PHASE so a tool can
 	// say which leg did it ([turnctx.Turn.InPhase]).
@@ -1456,10 +1401,6 @@ func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round
 	// (catalogueSurface), and the catalogue's "required" marker is the promise this
 	// keeps.
 	guard := r.guardFor(ph, round, surface, loaded)
-	// RECORDED ONLY HERE, which keeps it the TURN's guard: a sub-agent's child
-	// surface is built elsewhere, and recording inside guardFor would let a child
-	// spawned mid-run overwrite the executor's loaded set, so a park would persist
-	// the worker's.
 	r.mu.Lock()
 	r.guard = guard.skills()
 	r.mu.Unlock()
@@ -1494,7 +1435,7 @@ func (a armedGuard) tools() tools.Guard    { return a.wrap }
 // guardFor arms the required-skill gate for one phase session, or nil.
 //
 // PER SESSION: "loaded" means "the body is in this model's context", and the
-// executor, reviewer and each sub-agent are separate histories. A self_iterate
+// executor and the reviewer are separate histories. A self_iterate
 // launches a fresh run and so a fresh guard, as its context started over too.
 //
 // The loaded keys are a PARKED RUN'S seed: what its guard held at launch, which
@@ -1527,8 +1468,6 @@ func promptPhase(ph phase.Phase) prompts.Phase {
 		return prompts.PhaseExecute
 	case phase.Review:
 		return prompts.PhaseReview
-	case phase.Subagent:
-		return prompts.PhaseSubagent
 	default:
 		// Anything later: not a phase skills are scoped to; the empty value matches
 		// none, the honest answer.
@@ -1537,18 +1476,17 @@ func promptPhase(ph phase.Phase) prompts.Phase {
 }
 
 // catalogueSurface is the tool surface as skill triggers see it: every tool in
-// the surface's UNIVERSE (held and discoverable), never its active list alone.
-// A surface activates anything in its universe by name and an executor starts
-// with no MCP tool active, so a guard armed over the active list let an
-// activated MCP tool through without its required skill.
+// the surface's UNIVERSE, never its offer alone. A person's approval runs a
+// held tool the surface does not offer (tools.RunApproved), so a guard armed
+// over the offer alone let that tool through without its required skill.
 func catalogueSurface(surface *tools.Surface) prompts.Surface {
 	universe := surface.Universe()
 	return prompts.Surface{Tools: universe.Names(), MCPServers: universe.MCPServers()}
 }
 
 // seatSnapshot is the registry as THIS SEAT is offered it: every surface of the
-// turn is built from it, so a withheld tool ([Config.Withheld]) is on none: not
-// offered, not discoverable, not activatable.
+// turn is built from it, so a withheld tool ([Config.Withheld]) is on none:
+// not offered, and not held for a person's approval to run.
 func (r *Runner) seatSnapshot() tools.Snapshot {
 	return r.cfg.Registry.Snapshot().Without(r.cfg.Withheld...)
 }
@@ -1602,9 +1540,9 @@ func (r *Runner) taskFor(notes string) string {
 // elision and calls it the run. A value the record left out reads as left out
 // in the line it stands in, and a late call's line says an earlier run made
 // it ([lateNotes]).
-func reviewLog(w turn.Work, skip []string) string {
-	text := ledger.FormatCalls(w.Calls, ledger.FormatOptions{Skip: skip, Notes: lateNotes(w.Calls)})
-	if elided := ledger.FormatElided(w.Elided, skip); elided != "" {
+func reviewLog(w turn.Work) string {
+	text := ledger.FormatCalls(w.Calls, ledger.FormatOptions{Notes: lateNotes(w.Calls)})
+	if elided := ledger.FormatElided(w.Elided); elided != "" {
 		text += "\n" + elided
 	}
 	return text
@@ -1612,8 +1550,7 @@ func reviewLog(w turn.Work, skip []string) string {
 
 // lateNotes ends each late call's line ([ledger.Call.Late]) with
 // [prompts.ReviewLateCall], BY ITS PLACE in calls, as [ledger.FormatOptions.Notes]
-// reads them, so a skipped name before it moves the words onto no other line;
-// nil where none is late. Only the reviewer's reading tells the round's own
+// reads them; nil where none is late. Only the reviewer's reading tells the round's own
 // calls apart: delivery checks and citations count a late call as the turn's.
 func lateNotes(calls []ledger.Call) [][]string {
 	var notes []string
@@ -1672,10 +1609,6 @@ func describe(s *tools.Surface) turn.Surface {
 		KnownReads:     u.KnownReads(),
 		KnownOpenWorld: u.KnownOpenWorld(),
 		PresumedWrites: u.PresumedWrites(),
-		// Every MCP-served tool, on a phase that reaches one only by discovering it, so
-		// a refusal can tell held tools from ones to find ([turn.Surface.Discoverable]).
-		// NONE where no discovery exists: the executor holds every tool it can reach.
-		Discoverable: discoverable(s),
 	}
 }
 

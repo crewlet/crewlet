@@ -174,9 +174,6 @@ func TestAnnotationOverrideMatchesEitherSpelling(t *testing.T) {
 			if ann.ReadOnly != No || ann.OpenWorld != Yes {
 				t.Fatalf("override keyed by %q did not apply: %+v", key, ann)
 			}
-			if !WritesToSharedSurface(ann) {
-				t.Fatal("the operator's whole point was to mark this a shared write")
-			}
 		})
 	}
 }

@@ -666,31 +666,6 @@ func TestAFailingToolGoesBackToTheModelFlagged(t *testing.T) {
 	}
 }
 
-// AN ACTIVATION IS OFFERED TO THE RUN'S NEXT REQUEST on a harness that re-lists: the
-// session's list moves with the surface, so the tool is callable at once and the
-// run is not ended for it.
-func TestAnActivatedToolIsCallableOnTheNextRequest(t *testing.T) {
-	t.Parallel()
-	surf := newSurface("activate_tool")
-	surf.activates = "activate_tool"
-	surf.adds = llm.ToolDef{Name: "newly_activated", Parameters: map[string]any{"type": "object"}}
-	prov := script(runOf(calling("", "activate_tool"), calling("", "newly_activated"), says("done")))
-	if _, err := run(t, toolloop.Config{Provider: prov, Surface: surf}); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if got := surf.calls(); !slices.Equal(got, []string{"activate_tool", "newly_activated"}) {
-		t.Errorf("the surface ran %v, want the activated tool called on the next request", got)
-	}
-	for _, r := range prov.Results() {
-		if r.Err != nil || r.Failed {
-			t.Errorf("the harness was answered %+v", r)
-		}
-	}
-	if n := len(prov.Seen()); n != 1 {
-		t.Errorf("%d runs, want one — a harness that re-lists needs no new run", n)
-	}
-}
-
 // --- narration ---------------------------------------------------------------
 
 // NARRATION STAYS ATTACHED TO ITS OWN ROUND, one-based and on the scale

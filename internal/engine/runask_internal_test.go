@@ -70,25 +70,21 @@ func TestAResumeIsCutWhereTheAnswerCutTheRound(t *testing.T) {
 }
 
 // A RESUME IS SEEDED WITH WHAT ITS LOG COUNTS WITHOUT LISTING. A long run's log
-// keeps its head and tail and tallies the dropped middle and the calls its
-// workers made; the resume hands both to the turn's call log, which the
-// delivery checks read, and a count no tally accounts for as calls of no known
-// tool.
+// keeps its head and tail and tallies the dropped middle; the resume hands the
+// tally to the turn's call log, which the delivery checks read, and a count no
+// tally accounts for as calls of no known tool.
 //
 // Mutation: hand the resume the log's listed calls alone, and the resumed
-// round's seed is short of every call the log dropped and every worker's call.
+// round's seed is short of every call the log dropped.
 func TestAResumeIsSeededWithWhatItsLogCountsWithoutListing(t *testing.T) {
 	t.Parallel()
 	got := runnerResume(resumeInput{Bridged: sandbox.BridgeLog{
-		Calls:         []sandbox.BridgeCall{{Name: "read_file", Seq: 1}},
-		Elided:        63,
-		ElidedCalls:   []sandbox.ElidedCall{{Name: "post_message", Digest: "d", Calls: 60, Failed: 1}},
-		AbsorbedCalls: []sandbox.ElidedCall{{Name: "leave_channel", Digest: "w", Calls: 2}},
+		Calls:       []sandbox.BridgeCall{{Name: "read_file", Seq: 1}},
+		Elided:      63,
+		ElidedCalls: []sandbox.ElidedCall{{Name: "post_message", Digest: "d", Calls: 60, Failed: 1}},
 	}}, nil, nil, nil)
 	wantElided := []ledger.Elided{{Calls: 3}, {Name: "post_message", Digest: "d", Calls: 60, Failed: 1}}
-	wantAbsorbed := []ledger.Elided{{Name: "leave_channel", Digest: "w", Calls: 2}}
-	if !slices.Equal(got.Elided, wantElided) || !slices.Equal(got.Absorbed, wantAbsorbed) {
-		t.Errorf("the resume is handed %+v dropped and %+v absorbed, want %+v and %+v", got.Elided,
-			got.Absorbed, wantElided, wantAbsorbed)
+	if !slices.Equal(got.Elided, wantElided) {
+		t.Errorf("the resume is handed %+v dropped, want %+v", got.Elided, wantElided)
 	}
 }

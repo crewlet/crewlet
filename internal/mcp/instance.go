@@ -10,9 +10,8 @@ import "strings"
 // would let either act as the other, invisibly.
 //
 // The instance name keeps them apart: it keys the bridge's client index, names
-// the child in logs, and, stripped by ServerName, is the BARE name the model
-// types into list_mcp_server_tools. A disagreement raises nothing; the lookup
-// misses. So it is defined once, here, and TestInstanceSeparatorHasOneDefinition
+// the child in logs, and, stripped by ServerName, is the BARE name every
+// surface buckets tools by. A disagreement raises nothing; the lookup misses. So it is defined once, here, and TestInstanceSeparatorHasOneDefinition
 // fails on a hand-built "::" elsewhere in this package.
 const instanceSeparator = "::"
 
@@ -27,10 +26,9 @@ func InstanceName(server, role string) string {
 
 // ServerName strips the per-role suffix from an instance name.
 //
-// The model never sees an instance name. The catalogue in its system prompt
-// lists servers by the BARE name from the mcp_env keys ("github"), and that is
-// what it types into list_mcp_server_tools — so every surface that buckets
-// tools by server has to strip the suffix first. A shared server, which has no
+// The model never sees an instance name. A seat's harness is handed each
+// server by the BARE name from the mcp_env keys ("github"), so every surface
+// that buckets tools by server has to strip the suffix first. A shared server, which has no
 // suffix, passes through unchanged.
 func ServerName(instance string) string {
 	base, _, found := strings.Cut(instance, instanceSeparator)

@@ -469,16 +469,6 @@ export function placementWords(role: ConfigRole): string {
   return "Any node";
 }
 
-/**
- * The delegate templates a seat's executor may hand work to. An empty list is
- * the document's "every one" — `workers:` NARROWS the company's templates,
- * it never grants — so it is said as that rather than as none.
- */
-export function workersWords(role: ConfigRole): string {
-  const workers = (role.workers ?? []).filter(Boolean);
-  return workers.length ? workers.join(", ") : "Every template the company defines";
-}
-
 // ---------------------------------------------------------------------------
 // The recurring work
 // ---------------------------------------------------------------------------

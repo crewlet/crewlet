@@ -147,16 +147,16 @@ func TestARefusalTheMeterHoldsMakesNoRun(t *testing.T) {
 }
 
 // A REFUSAL LANDING DURING A CALL STOPS THE NEXT REQUEST. The request was
-// admitted and its tool ran, and the tool's own charge — a worker refused by
-// the seat — took the window past its ceiling: the call's answer is withheld,
+// admitted and its tool ran, and the tool's own charge — a model call it made
+// on the seat's meter — took the window past its ceiling: the call's answer is withheld,
 // so the harness asks its model nothing more.
 func TestARefusalLandingDuringACallStopsTheNextRequest(t *testing.T) {
 	t.Parallel()
 	m := &weekMeter{refuseAt: 100}
-	surf := newSurface("delegate")
+	surf := newSurface("charged_lookup")
 	surf.hook = func(ctx context.Context, _ llm.ToolCall) { _, _ = m.Spend(ctx, 80) }
 	prov := script(runOf(
-		llmtest.Response{Calls: []llmtest.Call{{Name: "delegate"}}, Usage: llm.Usage{Input: 40}},
+		llmtest.Response{Calls: []llmtest.Call{{Name: "charged_lookup"}}, Usage: llm.Usage{Input: 40}},
 		says("never asked"),
 	))
 	res, err := run(t, toolloop.Config{Provider: prov, Surface: surf, MaxRounds: 5, Budget: m})

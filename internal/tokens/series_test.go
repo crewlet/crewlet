@@ -108,18 +108,17 @@ func TestAWeekBucketIsTheCompanysISOWeek(t *testing.T) {
 	}
 }
 
-// FOUR BANDS FOLD EVERY PHASE, and nothing the engine records is a fifth: a
+// THREE BANDS FOLD EVERY PHASE, and nothing the engine records is a fourth: a
 // band of its own would read as a kind of spend the palette has no hue for.
 // What an executor's run spent is filed under the executor's own phase by
 // every producer — a launch's record names none ([tokens.PhaseExecute]) — so
 // the executor's launches and its own record are one band, the run's tokens
 // inside it.
-func TestTheFourPhaseBandsFoldEveryPhase(t *testing.T) {
+func TestTheThreePhaseBandsFoldEveryPhase(t *testing.T) {
 	t.Parallel()
 	for phase, want := range map[string]tokens.Band{
 		"execute":   tokens.BandExecute,
 		"review":    tokens.BandReview,
-		"subagent":  tokens.BandWorkers,
 		"auxiliary": tokens.BandAuxiliary, "": tokens.BandAuxiliary,
 		"a-phase-from-a-newer-peer": tokens.BandAuxiliary,
 	} {
@@ -132,7 +131,6 @@ func TestTheFourPhaseBandsFoldEveryPhase(t *testing.T) {
 		// on the executor's entry, the other on the harness the run spent on.
 		cell("2026-06-14", "ceo", "execute", "sonnet", 10),
 		cell("2026-06-14", "ceo", tokens.PhaseExecute, "cli", 30),
-		cell("2026-06-14", "ceo", "subagent", "haiku", 5),
 		cell("2026-06-14", "ceo", "auxiliary", "haiku", 1),
 	}, tokens.SeriesOptions{
 		Group: tokens.GroupPhase, Range: days(t, "2026-06-14", "2026-06-14", time.UTC),
@@ -141,11 +139,11 @@ func TestTheFourPhaseBandsFoldEveryPhase(t *testing.T) {
 	for _, row := range got.ByGroup {
 		bands[row.Group] = row.TotalTokens
 	}
-	if bands["execute"] != 40 || bands["workers"] != 5 || bands["auxiliary"] != 1 {
+	if bands["execute"] != 40 || bands["review"] != 0 || bands["auxiliary"] != 1 {
 		t.Errorf("bands = %v, want the run's spend inside execute", bands)
 	}
 	if len(bands) != len(tokens.Bands) {
-		t.Errorf("bands = %v, want the four and no other", bands)
+		t.Errorf("bands = %v, want the three and no other", bands)
 	}
 }
 
@@ -157,7 +155,6 @@ func TestEveryPhaseThisBuildWritesHasABandChosenForIt(t *testing.T) {
 	chosen := map[types.Phase]tokens.Band{
 		types.PhaseExecute:   tokens.BandExecute,
 		types.PhaseReview:    tokens.BandReview,
-		types.PhaseSubagent:  tokens.BandWorkers,
 		types.PhaseAuxiliary: tokens.BandAuxiliary,
 	}
 	for phase, band := range chosen {
@@ -175,7 +172,6 @@ func TestThePhaseBandsAreInStackingOrderAndNeverFold(t *testing.T) {
 	got := tokens.BucketDaily([]tokens.Cell{
 		cell("2026-06-14", "ceo", "review", "haiku", 900),
 		cell("2026-06-14", "ceo", "auxiliary", "haiku", 500),
-		cell("2026-06-14", "ceo", "subagent", "haiku", 50),
 		cell("2026-06-14", "ceo", "execute", "sonnet", 10),
 	}, tokens.SeriesOptions{
 		Group: tokens.GroupPhase, Groups: 1,
@@ -185,15 +181,15 @@ func TestThePhaseBandsAreInStackingOrderAndNeverFold(t *testing.T) {
 	for _, row := range got.ByGroup {
 		order = append(order, row.Group)
 	}
-	if want := []string{"execute", "review", "workers", "auxiliary"}; !slices.Equal(order, want) {
+	if want := []string{"execute", "review", "auxiliary"}; !slices.Equal(order, want) {
 		t.Errorf("phase bands = %v, want %v whatever their size or the cap", order, want)
 	}
 }
 
 // EVERY PHASE BAND IS ANSWERED, A BAND NOTHING SPENT IN AT ZERO. The legend is
-// the closed set, and a window with no delegated worker used to answer three
-// bands — so the chart's legend lost Workers while the sentence under it still
-// named it, and "no worker ran" read the same as "workers are not measured".
+// the closed set: a window with no review answering two bands would drop Review
+// from the legend while the sentence under it still named it, and "no review
+// ran" would read the same as "review is not measured".
 func TestEveryPhaseBandIsAnsweredEvenAtZero(t *testing.T) {
 	t.Parallel()
 	got := tokens.BucketDaily([]tokens.Cell{
@@ -207,10 +203,10 @@ func TestEveryPhaseBandIsAnsweredEvenAtZero(t *testing.T) {
 		order = append(order, row.Group)
 		totals[row.Group] = row.TotalTokens
 	}
-	if want := []string{"execute", "review", "workers", "auxiliary"}; !slices.Equal(order, want) {
-		t.Fatalf("phase bands = %v, want all four, %v", order, want)
+	if want := []string{"execute", "review", "auxiliary"}; !slices.Equal(order, want) {
+		t.Fatalf("phase bands = %v, want all three, %v", order, want)
 	}
-	if totals["execute"] != 10 || totals["review"] != 0 || totals["workers"] != 0 || totals["auxiliary"] != 0 {
+	if totals["execute"] != 10 || totals["review"] != 0 || totals["auxiliary"] != 0 {
 		t.Errorf("band totals = %v, want execute's 10 and zero for the rest", totals)
 	}
 	if got.Grouped.TotalTokens != 10 {
@@ -608,7 +604,7 @@ func TestOrderOfArrivalDoesNotChangeTheSeries(t *testing.T) {
 	forward := []tokens.Cell{
 		cell("2026-06-14", "ceo", "execute", "sonnet", 80),
 		cell("2026-06-15", "dev", "review", "opus", 50),
-		cell("2026-06-15", "ceo", "subagent", "haiku", 10),
+		cell("2026-06-15", "ceo", "judge", "haiku", 10),
 	}
 	backward := []tokens.Cell{forward[2], forward[1], forward[0]}
 	opts := tokens.SeriesOptions{

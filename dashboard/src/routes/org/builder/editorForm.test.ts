@@ -543,14 +543,13 @@ test("the parts record as one edit that applies what the form says", () => {
 // setting it is.
 describe("a seat's advanced settings", () => {
   test("each is written as the document spells it, and only when it changed", () => {
-    const data = { ...dev(), llm_review: "fast", workers: ["a"] };
+    const data = { ...dev(), llm_review: "fast" };
     const initial = seatForm(data, "", undefined);
     expect(initial.phaseModels.llm_review).toEqual(["fast"]);
     expect(seatParts("seat:dev", data, initial, initial, { editableHandle: false })).toEqual([]);
     const form = {
       ...initial,
       phaseModels: { ...initial.phaseModels, llm_review: ["fast", "smart"] },
-      workers: [],
       placementNode: "node-a",
       placementLabels: ["region=eu", "tier = gpu"],
       pauseTTL: "0",
@@ -563,7 +562,6 @@ describe("a seat's advanced settings", () => {
       target: "seat:dev",
       set: [
         { path: ["llm_review"], value: ["fast", "smart"] },
-        { path: ["workers"] },
         { path: ["placement", "node"], value: "node-a" },
         { path: ["placement", "labels"], value: { region: "eu", tier: "gpu" } },
         { path: ["sandbox", "pause_ttl_seconds"], value: 0 },

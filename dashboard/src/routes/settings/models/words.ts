@@ -134,7 +134,7 @@ const WORDS = {
     short: "Coding",
   },
   reviews: {
-    label: "Reviewing and delegations",
+    label: "Reviewing",
     short: "Reviews",
   },
   routines: {
@@ -170,7 +170,7 @@ export const ADVISOR_USE = {
 /** Every seat job at once. */
 export const EVERYTHING = {
   label: "Everything",
-  hint: "Use this model for every seat job: coding, reviewing and delegations, and routines.",
+  hint: "Use this model for every seat job: coding, reviewing, and routines.",
 } as const;
 
 /**

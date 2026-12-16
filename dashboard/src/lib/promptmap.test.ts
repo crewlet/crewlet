@@ -202,19 +202,19 @@ describe("a map that tiles its prompt", () => {
 });
 
 /**
- * A builder's HEADLESS part quoting somebody else's markdown — a worker's
- * persona, a task the executor wrote, a trigger's text — which so often opens
+ * A builder's HEADLESS part quoting somebody else's markdown — an item's
+ * description, a pull request's body, a trigger's text — which so often opens
  * with "## Goal" or "# Task". Taken as the span's own heading, those words
  * appeared nowhere in the reading view.
  */
 describe("a headless span that opens with a quoted heading", () => {
   const TASK = "## Goal\nDo X\n\n## Steps\n1. a\n";
-  const RULES = "## Worker rules\nstay a leaf";
+  const RULES = "## Turn rules\nstay a leaf";
   const TEXT = TASK + "\n" + RULES;
   const map = (headed: [boolean | undefined, boolean | undefined]) =>
     mapOf([
       ["task", "Task", TASK + "\n"],
-      ["worker_rules", "Worker rules", RULES],
+      ["turn_rules", "Turn rules", RULES],
     ]).map((s, i) => (headed[i] === undefined ? s : { ...s, headed: headed[i] }));
 
   test.each([
@@ -227,7 +227,7 @@ describe("a headless span that opens with a quoted heading", () => {
     expect(task!.children.map((c) => c.title)).toEqual(["Goal", "Steps"]);
     expect(task!.children[0]!.body).toBe("Do X");
     // THE CONTROL: a headed span still takes its own heading as its body's.
-    expect(rules).toMatchObject({ title: "Worker rules", body: "stay a leaf", headed: true });
+    expect(rules).toMatchObject({ title: "Turn rules", body: "stay a leaf", headed: true });
     expect(rules!.children).toEqual([]);
   });
 
@@ -241,12 +241,12 @@ describe("a headless span that opens with a quoted heading", () => {
   test("reads a span the map does not call headed as headless, whatever it opens with", () => {
     // Even a first heading carrying the span's own title: only the map says
     // whose heading it is, and it said nothing.
-    const text = "## Worker rules\nstay a leaf";
+    const text = "## Turn rules\nstay a leaf";
     const [rules] = outlineHalf("user", text, [
-      { key: "worker_rules", title: "Worker rules", bytes: bytes(text) },
+      { key: "turn_rules", title: "Turn rules", bytes: bytes(text) },
     ]).sections;
-    expect(rules).toMatchObject({ title: "Worker rules", body: "", headed: false });
-    expect(rules!.children.map((c) => c.title)).toEqual(["Worker rules"]);
+    expect(rules).toMatchObject({ title: "Turn rules", body: "", headed: false });
+    expect(rules!.children.map((c) => c.title)).toEqual(["Turn rules"]);
   });
 
   test("trusts a map that says a span is headed", () => {

@@ -49,7 +49,7 @@ function company(): ModelsData {
         plan: "key-1",
         sign_in: key,
         last_failure: failure,
-        used_by: [...runs("pm", "executor"), ...runs("qa", "review", "subagent")],
+        used_by: [...runs("pm", "executor"), ...runs("qa", "review", "triage")],
       }),
       modelEntry({
         key: "sonnet-batch",

@@ -476,8 +476,7 @@ type logOpening struct {
 	// still open to the job it read ([logOpening.reads]). After a reset whose
 	// opening never landed the caller holds the empty answer for a log on
 	// another job, which no opening applies: unread calls are folded by name
-	// alone, absorbed calls carried nowhere, or, if the round carries on, left
-	// unmarked.
+	// alone, or, if the round carries on, left unmarked.
 	told *LogRead
 }
 
@@ -527,39 +526,17 @@ func (l BridgeLog) opened(launch string, o logOpening) (BridgeLog, []BridgeCall)
 // carried is next, a new round's log, with what l, the round it replaces, took
 // after read: every call l lists past it but a person-approved one (the
 // collection read it, [BridgeLog.withHeld]) appended late, with no place and
-// Abandoned kept, and the calls l absorbed past it ([unreadAbsorbed]). Answers
-// the carried calls, which the opening walked. See the package doc, "A call
+// Abandoned kept. Answers the carried calls, which the opening walked. See the package doc, "A call
 // that outlives its round's collection is a late call of the round after".
 func (l BridgeLog) carried(next BridgeLog, read LogRead) (BridgeLog, []BridgeCall) {
-	next.AbsorbedCalls = unreadAbsorbed(l.Absorbed(), read.Absorbed)
 	for _, call := range l.Calls {
 		if call.Appended <= read.Took || call.Approved {
 			continue
 		}
 		call.Seq, call.Late = 0, true
-		next.appendCall(call, nil)
+		next.appendCall(call)
 	}
 	return next, slices.Clone(next.Calls)
-}
-
-// unreadAbsorbed is what of all, a round's absorbed tally, read did not hold:
-// each identity's count less the read's, never below zero. One folded into its
-// tool's entry or the unnamed one after the read keeps its whole count, an
-// over-count, the safe direction ([ElidedCall]). Never the whole tally: the
-// collection seeded the read's part into the turn's call log.
-func unreadAbsorbed(all, read []ElidedCall) []ElidedCall {
-	var out []ElidedCall
-	for _, e := range all {
-		if i := slices.IndexFunc(read, func(r ElidedCall) bool {
-			return r.Name == e.Name && r.Digest == e.Digest
-		}); i >= 0 {
-			e.Calls -= read[i].Calls
-		}
-		if e.Calls > 0 {
-			out = append(out, e)
-		}
-	}
-	return out
 }
 
 // lateAfter is l with every call it took after told marked late
@@ -2445,10 +2422,10 @@ func (s *CoordStore) ReleaseBox(ctx context.Context, turnID string) error {
 // NO FENCE, deliberately: this is a LOG APPEND of a call that already ran, and
 // refusing it because the seat moved would lose true evidence (the log's
 // version guards the write). Each step is one compare-and-swap on the log's own
-// fields. After a record lands the job's spend (own job only, [BridgeLog.take])
-// and the keys of what the turn wrote ([PendingRun.WroteKeys]) are written, and
-// a late or abandoned call is handed to the log's job, never failing the append
-// ([CoordStore.fileLateItems]). THE ONE WRITER of a call's steps and spend. A
+// fields. After a record lands the keys of what the turn wrote
+// ([PendingRun.WroteKeys]) are written, and a late or abandoned call is handed
+// to the log's job, never failing the append ([CoordStore.fileLateItems]). THE
+// ONE WRITER of a call's steps. A
 // gone log, a stale-round begin or withdrawal, or a jobless append is dropped,
 // no error (see [PendingStore]); a late call is recorded with [ErrJobReplaced].
 func (s *CoordStore) AppendBridgeCall(ctx context.Context, turnID string, a BridgeAppend) (bool, error) {
@@ -2501,13 +2478,12 @@ func (s *CoordStore) AppendBridgeCall(ctx context.Context, turnID string, a Brid
 		// that is over.
 		return false, nil
 	case a.Step != AppendRecord:
-		// A begin or withdrawal: no spend rides it, nor anything it wrote.
+		// A begin or withdrawal: nothing it wrote rides it.
 		return true, nil
 	case taken != takeOwn:
-		// A LATE CALL, in the log and paid by nobody: the row holds a later job,
-		// whose resume would pay it as its own. Said, so a caller asking again
-		// for an earlier attempt's spend stops. What it wrote reaches the row's
-		// keys in a write of its own, as a late item is filed. HANDED TO THE JOB
+		// A LATE CALL, in the log: the row holds a later job. Said, so a caller
+		// asking again stops. What it wrote reaches the row's keys in a write of
+		// its own, as a late item is filed. HANDED TO THE JOB
 		// THE LOG IS OPEN TO as the log lists it, which files it once however
 		// often asked.
 		if len(a.Wrote) > 0 {
@@ -2522,27 +2498,19 @@ func (s *CoordStore) AppendBridgeCall(ctx context.Context, turnID string, a Brid
 		}
 		return true, ErrJobReplaced
 	}
-	// Onto THIS job's record, only while the row holds it: the log's opening
-	// follows the reset naming the next job ([CoordStore.BeginLaunch]), so an
-	// append the log still takes as its own may find the row moved on, its spend
-	// dropped with the job. Written whether or not this append moved the log: an
-	// append asked again may be the first whose spend reaches the record. IN THE
-	// SAME WRITE, whatever job the row holds, the keys of the log's whole set.
+	// THE KEYS OF THE LOG'S WHOLE SET onto the row, whatever job it holds.
+	// Written whether or not this append moved the log: an append asked again,
+	// or a late call's fold that failed ([CoordStore.keepWrittenKeys]), is
+	// folded by the next record of the log's own job.
 	_, _, err = s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
 		var changed bool
 		run.WroteKeys, changed = foldWrittenKeys(run.WroteKeys, logged.Wrote)
-		if a.Launch != run.LaunchID {
-			return changed
-		}
-		if newest := run.Launch.Bridged.Newest(a.Spent); newest != run.Launch.Bridged {
-			run.Launch.Bridged, changed = newest, true
-		}
 		return changed
 	})
 	if err != nil {
-		return true, fmt.Errorf("sandbox: record what run %s's bridged calls cost and wrote: %w", turnID, err)
+		return true, fmt.Errorf("sandbox: record what run %s's bridged calls wrote: %w", turnID, err)
 	}
-	// A CALL ITS HARNESS GAVE UP ON is handed to its job once its spend is
+	// A CALL ITS HARNESS GAVE UP ON is handed to its job once its keys are
 	// written: an error above stands, and the ask again files it.
 	if listed, ok := logged.listedAs(a.Call); ok && listed.Abandoned {
 		s.fileLateItems(ctx, turnID, a.Launch, logged.Round, []BridgeCall{listed})
@@ -2551,8 +2519,7 @@ func (s *CoordStore) AppendBridgeCall(ctx context.Context, turnID string, a Brid
 }
 
 // keepWrittenKeys folds the keys of what logged's set holds onto turnID's row
-// ([PendingRun.WroteKeys]) in a write of its own, for a late call, whose spend
-// rides no write. NEVER AN ERROR TO ITS CALLER, whose own write landed: said,
+// ([PendingRun.WroteKeys]) in a write of its own, for a late call. NEVER AN ERROR TO ITS CALLER, whose own write landed: said,
 // and the next record of the log's own job, or of a late call that wrote,
 // folds the whole set again.
 func (s *CoordStore) keepWrittenKeys(ctx context.Context, turnID string, logged BridgeLog) {
@@ -2578,25 +2545,22 @@ const (
 	// from (a call of a closed round never starts).
 	takeNone logTake = iota
 	// takeOwn is an append of the log's own job ([BridgeLog.Launch]): calls
-	// listed, spend written onto the job's record.
+	// listed.
 	takeOwn
 	// takeLate is an append of an earlier job of the log's round
-	// ([BridgeLog.Round]): calls listed, marked late ([BridgeCall.Late]), spend
-	// written nowhere.
+	// ([BridgeLog.Round]): calls listed, marked late ([BridgeCall.Late]).
 	takeLate
 	// takeEarlier is a RECORD of a job of an earlier round of the turn (an
 	// earlier run under the same turn id included; [BridgeAppend.Round] set and
 	// not the log's): a call in flight as its round's collection read the log,
 	// landing after a later round's opening. Listed as a late call of this
-	// round with NO PLACE ([BridgeCall.Seq] zero), its spend nobody's (the
-	// package doc says why).
+	// round with NO PLACE ([BridgeCall.Seq] zero) (the package doc says why).
 	takeEarlier
 )
 
 // take decides what l does with one bridged append, a, and does it: THE ONE
 // DECISION, once per ask of the compare-and-swap ([CoordStore.AppendBridgeCall]):
-// whether the log takes it, whether its call is late, whether its spend is the
-// job's ([logTake]). Answers whether it wrote (an append asked again does not)
+// whether the log takes it and whether its call is late ([logTake]). Answers whether it wrote (an append asked again does not)
 // and refuses a begin with no room ([ErrCallsInFlight]). BY THE LOG'S OWN job
 // and round ([BridgeLog.opened]): a RECORD of an earlier round lands in the
 // round after, late with no place ([takeEarlier]); an append naming no round is
@@ -2650,7 +2614,7 @@ func (l *BridgeLog) take(a BridgeAppend, stamp func(BridgeCall) BridgeCall) (log
 		call.Late = taken == takeLate
 		// A FINISHED CALL IS NOBODY'S TO WAIT FOR: kept without its entry's
 		// runner or bound ([keptCall]).
-		l.appendCall(stamp(call), a.Absorbed)
+		l.appendCall(stamp(call))
 	}
 	l.wrote(a.Wrote)
 	return taken, true, nil
@@ -2665,7 +2629,7 @@ func (l *BridgeLog) wrote(records []types.WrittenRecord) {
 }
 
 // takeEarlier lists a, a record of an earlier round ([takeEarlier]), as a late
-// call of l's round with no place, absorbed calls folded in and the bridge's
+// call of l's round with no place, the bridge's
 // [BridgeCall.Abandoned] kept; reports whether it wrote (not where l lists it
 // already). No entry lookup: an earlier round's entry went with its log.
 func (l *BridgeLog) takeEarlier(a BridgeAppend, stamp func(BridgeCall) BridgeCall) bool {
@@ -2674,7 +2638,7 @@ func (l *BridgeLog) takeEarlier(a BridgeAppend, stamp func(BridgeCall) BridgeCal
 	}
 	call := a.Call
 	call.Seq, call.Late = 0, true
-	l.appendCall(stamp(call), a.Absorbed)
+	l.appendCall(stamp(call))
 	l.wrote(a.Wrote)
 	return true
 }

@@ -2348,9 +2348,8 @@ const CONTACT_VENDOR: Readonly<Record<HumanContactKey, Vendor>> = {
 const BOX_KEYS = new Set(["pause_ttl_seconds", "max_turns", "max_concurrent_runs"]);
 
 /**
- * How an agent seat runs, beyond its model: which delegate templates it may
- * hand work to, which nodes may run it, and the three numbers
- * of its executor box. Each is the seat's own key, written through Apply like
+ * How an agent seat runs, beyond its model: which nodes may run it, and the
+ * three numbers of its executor box. Each is the seat's own key, written through Apply like
  * every other field.
  */
 function RuntimeSection({
@@ -2366,40 +2365,8 @@ function RuntimeSection({
   labelsError: string | undefined;
   disabled: boolean;
 }) {
-  const { state } = useBuilder();
-  const company = state.draft.company as CompanyDocument & { workers?: unknown };
-  const templates = isRecord(company.workers) ? Object.keys(company.workers) : [];
   return (
     <>
-      <EditorSection title="Delegation">
-        <FormField
-          label="Workers it may delegate to"
-          optional
-          helperOnFocus
-          helper={
-            templates.length === 0
-              ? "The company publishes no delegate templates yet."
-              : form.workers.length === 0
-                ? "Empty is every template the company publishes."
-                : `Only ${form.workers.join(", ")}.`
-          }
-          error={withProblems(errorFor(["workers"]))}
-        >
-          {(input) => (
-            <TagsInput
-              id={input.id}
-              label="Delegate templates"
-              value={[...form.workers]}
-              onChange={(workers) => set({ workers })}
-              options={templates.map((name) => ({ value: name, label: name }))}
-              allowCustom={false}
-              disabled={disabled || templates.length === 0}
-              aria-describedby={input.describedBy}
-              aria-invalid={input.invalid}
-            />
-          )}
-        </FormField>
-      </EditorSection>
       <EditorSection title="Placement">
         <ConfigField
           label="Pinned to node"

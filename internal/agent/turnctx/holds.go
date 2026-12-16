@@ -307,7 +307,7 @@ func (h *Holds) Confirm(key string) bool {
 
 // Unconfirm clears key's mark: its seam ended in an error after its Take — a
 // record refused, answered unknown or unserved — so a mark another call of the
-// same turn set meanwhile (two delegated workers at once) never outlives the
+// same turn set meanwhile (two calls side by side) never outlives the
 // failure. That costs at most one more read, the safe direction.
 func (h *Holds) Unconfirm(key string) {
 	if h == nil {

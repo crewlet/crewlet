@@ -61,7 +61,7 @@ func TestARunWhoseSpendRecordCannotBeReadIsChargedAndMarked(t *testing.T) {
 		why       types.SpendGapWhy
 		uncounted bool
 	}{
-		{"no usage file", func(*testing.T, executor.Paths, string) {}, whole, wholeOut, types.SpendWhyMemoryUncounted, false},
+		{"no usage file", func(*testing.T, executor.Paths, string) {}, whole, wholeOut, types.SpendWhyUsageLineMissing, false},
 		{"a pipe for the usage file", usage(pipe), whole, wholeOut, types.SpendWhyMemoryUncounted, false},
 		{"a directory for the usage file", usage(directory), whole, wholeOut, types.SpendWhyMemoryUncounted, false},
 		{"a link for the usage file", usage(func(t *testing.T, at string) { link(t, "/dev/null", at) }), whole, wholeOut,

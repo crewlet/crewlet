@@ -24,9 +24,8 @@ const SEATS = [seat("backend-engineer", "Backend Engineer"), seat("qa", "QA"), s
 
 const USED_BY: ModelUse[] = [
   { seat: "backend-engineer", job: "executor", position: 0 },
-  { seat: "backend-engineer", job: "review", position: 0 },
-  { seat: "backend-engineer", job: "subagent", position: 0 },
-  { seat: "qa", job: "review", position: 0 },
+  { seat: "backend-engineer", job: "triage", position: 0 },
+  { seat: "qa", job: "triage", position: 0 },
   { seat: "pm", job: "executor", position: 1 },
   { assistant: "chat", position: 0 },
 ];
@@ -46,16 +45,16 @@ function page(entry: Partial<ModelEntry> & Pick<ModelEntry, "key">, admin = true
   return onFlow;
 }
 
-test("who runs on it is grouped by category, a partial category named, a backup apart", () => {
+test("who runs on it is grouped by category, a backup apart", () => {
   const who = whoRuns(USED_BY);
-  expect(who.categories.map((c) => c.category)).toEqual(["coding", "reviews"]);
+  expect(who.categories.map((c) => c.category)).toEqual(["coding", "routines"]);
   const coding = who.categories[0]!;
   expect(coding.runs.map((s) => s.seat)).toEqual(["backend-engineer"]);
   expect(coding.backups.map((s) => s.seat)).toEqual(["pm"]);
-  const reviews = who.categories[1]!;
-  expect(reviews.runs).toEqual([
-    { seat: "backend-engineer", jobs: ["review", "subagent"], whole: true },
-    { seat: "qa", jobs: ["review"], whole: false },
+  const routines = who.categories[1]!;
+  expect(routines.runs).toEqual([
+    { seat: "backend-engineer", jobs: ["triage"], whole: true },
+    { seat: "qa", jobs: ["triage"], whole: true },
   ]);
   expect(who.assistant).toBe(true);
   expect(who.seats).toBe(3);
@@ -64,14 +63,13 @@ test("who runs on it is grouped by category, a partial category named, a backup 
 test("the card names seats by their names and says the Dashboard Assistant once", () => {
   page({ key: "sonnet", used_by: USED_BY });
   const list = screen.getByRole("list", { name: "Who runs on sonnet" });
-  // Once under each category it runs: coding, and reviewing and delegations.
+  // Once under each category it runs: coding, and routines.
   const links = within(list).getAllByRole("link", { name: /Backend Engineer/ });
   expect(links).toHaveLength(2);
   expect(links[0]!.getAttribute("href")).toContain("backend-engineer");
-  expect(list.textContent).toContain("(reviewing only)");
   expect(list.textContent).toContain("Backup for PM.");
   expect(list.textContent).toContain("Ask Crewlet runs on it.");
-  expect(list.textContent).not.toMatch(/backend-engineer|llm_review/);
+  expect(list.textContent).not.toMatch(/backend-engineer|llm_triage/);
 });
 
 // QA M12: one empty state, no headed table, the assistant on a line of its own.
@@ -221,7 +219,7 @@ test("a member reads the condition with no action, no credential's name and no v
 // listed where it runs.
 test("a seat running every job on the model is named once, under Everything", () => {
   const every: ModelUse[] = [
-    ...(["executor", "review", "subagent", "triage"] as const).map((job) => ({
+    ...(["executor", "review", "triage"] as const).map((job) => ({
       seat: "qa",
       job,
       position: 0,

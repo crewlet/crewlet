@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // rowShape is what an authority row asks, as far as a gate names it,
@@ -93,8 +92,7 @@ func aboutTheCaller(s subject) bool {
 // EVERY BUILT-IN'S GATE IS WHAT ITS AUTHORITY ROW ASKS: the catalogue
 // declares who may call each tool and internal/authz decides it, so each
 // filed tool's row (class, app, least artifact role) must be exactly its
-// gate's. A tool no row decides may only be the discovery pair, under
-// [GateEverybody]: any other gate would claim a check nobody makes.
+// gate's, and a filed tool no row decides claims a check nobody makes.
 func TestEveryBuiltinsGateIsWhatItsAuthorityRowAsks(t *testing.T) {
 	t.Parallel()
 	if len(filed) == 0 {
@@ -103,13 +101,8 @@ func TestEveryBuiltinsGateIsWhatItsAuthorityRowAsks(t *testing.T) {
 	for _, f := range filed {
 		shape, governed := shapeOf(f.tool)
 		if !governed {
-			if !slices.Contains(toolname.Discovery(), f.tool) {
-				t.Errorf("%s is filed and has no authority row; only the discovery "+
-					"pair is offered with no row deciding it", f.tool)
-			} else if f.gate != GateEverybody {
-				t.Errorf("%s is filed as %q; no row decides it, so nothing is asked "+
-					"and its gate is %q", f.tool, f.gate, GateEverybody)
-			}
+			t.Errorf("%s is filed and has no authority row; every offered tool "+
+				"is one a row decides", f.tool)
 			continue
 		}
 		if humanOnly, _ := authz.HumanOnlyOf(authz.Action(f.tool)); humanOnly {
