@@ -86,6 +86,7 @@ const (
 	SpendWhyRecordTokensUnread SpendGapWhy = "request's tokens unread in its record"
 	SpendWhyUsageLineUnread    SpendGapWhy = "usage line past the read bound"
 	SpendWhyEndedUnsaid        SpendGapWhy = "stream ended with no result"
+	SpendWhyInterrupted        SpendGapWhy = "run interrupted while it worked"
 	SpendWhyStreamMissing      SpendGapWhy = "event stream holds no event"
 	SpendWhyBoxLost            SpendGapWhy = "box lost before it was read"
 	SpendWhyStopUnread         SpendGapWhy = "stopped run's box unread"
@@ -104,7 +105,7 @@ var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, Spe
 	SpendWhyStreamRefused, SpendWhyNothingStated, SpendWhyRecordMissing, SpendWhyRecordBehind,
 	SpendWhyRecordChanged, SpendWhyRecordRefused, SpendWhyRecordUnreached, SpendWhyRecordLineUnread,
 	SpendWhyRecordTokensUnread,
-	SpendWhyUsageLineUnread, SpendWhyEndedUnsaid, SpendWhyStreamMissing, SpendWhyBoxLost, SpendWhyStopUnread,
+	SpendWhyUsageLineUnread, SpendWhyEndedUnsaid, SpendWhyInterrupted, SpendWhyStreamMissing, SpendWhyBoxLost, SpendWhyStopUnread,
 	SpendWhyMemoryUncounted, SpendWhyUsageLineMissing, SpendWhyCompactionUnread, SpendWhyRequestLogsUnread, SpendWhyRequestLogPartial}
 
 // Valid reports whether w is one of [SpendGapWhys]: a reason a newer build
