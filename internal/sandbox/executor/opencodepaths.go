@@ -63,6 +63,10 @@ func (p Paths) OpenCodeCount() string { return p.WorkDir() + "/opencode-count.js
 // it could not write ([openCodeCountLostEvent]).
 func (p Paths) OpenCodeCountLost() string { return p.OpenCodeCount() + ".lost" }
 
+// OpenCodeRequestLost marks that the run's server lost a model request and sent
+// it again, as its count plugin saw ([lostRequestMark]).
+func (p Paths) OpenCodeRequestLost() string { return p.WorkDir() + "/opencode-request-lost" }
+
 // OpenCodeSkills is the DIRECTORY an OpenCode run's own skills are written into
 // ([sandbox.RunRequest.Skills], [OpenCode.WriteConfig]), a directory per skill,
 // and named in the run's configuration's `skills`. Its own, under WorkDir, for

@@ -704,6 +704,10 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; fi`, shellword.Quote(paths.OpenCodeCountLost()),
 			openCodeCountLostEvent)
 	}
+	// A REQUEST THE SERVER LOST AND SENT AGAIN, any session's, which the count
+	// plugin marked ([Paths.OpenCodeRequestLost]): the stream shows the main
+	// session's alone.
+	line(`[ ! -e %s ] || printf '%%s\n' '%s'`, shellword.Quote(paths.OpenCodeRequestLost()), lostRequestMark)
 	// NOTHING THE PLUGIN ADMITTED IS LEFT IN THE SESSION once the run has
 	// ended: see [openCodeLeftoverSteers].
 	if req.Steer.Set() {
@@ -1503,7 +1507,8 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	}
 	plugins = append(plugins, map[string]any{
 		"package": paths.OpenCodeCountPlugin(),
-		"options": map[string]any{"file": paths.OpenCodeCount(), "capped": req.Limits.MaxTurns > 0},
+		"options": map[string]any{"file": paths.OpenCodeCount(), "lost": paths.OpenCodeRequestLost(),
+			"capped": req.Limits.MaxTurns > 0},
 	})
 	// AND ON EVERY RUN THE PLUGIN THAT KEEPS [openCodeHarnessEnv] OUT OF THE
 	// COMMANDS ITS MODEL RUNS (opencode_toolenv.js), last.
@@ -2547,7 +2552,7 @@ func (OpenCode) notesOffWhy() string {
 // artifactFiles is the files an OpenCode run leaves in its box of its own.
 func (OpenCode) artifactFiles(p Paths) []string {
 	return []string{p.OpenCodeConfig(), p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
-		p.OpenCodeCountLost()}
+		p.OpenCodeCountLost(), p.OpenCodeRequestLost()}
 }
 
 // artifactDirs is the directories an OpenCode run leaves in its box of its

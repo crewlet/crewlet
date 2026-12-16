@@ -78,7 +78,9 @@ type kimiProbe struct {
 	// the driver's.
 	events  []string
 	briefed chan struct{}
-	stderr  bytes.Buffer
+	// asked is every frame the driver sent on that socket.
+	asked  []string
+	stderr bytes.Buffer
 	// checkouts is the settings' hand of a checkout cloned during the run,
 	// nil for none; with keepHands, each hand steered adds a turn a hook
 	// blocked to the record, and the session's last outcome is `failed`.
@@ -567,6 +569,7 @@ func kimiEventSocket(t *testing.T, probe *kimiProbe) string {
 		_, _ = buf.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
 			"Sec-WebSocket-Accept: " + base64.StdEncoding.EncodeToString(accept[:]) + "\r\n\r\n")
 		_ = buf.Flush()
+		go probe.hear(buf.Reader)
 		<-probe.briefed
 		for _, event := range probe.events {
 			frame := []byte{0x81, byte(len(event))}
@@ -580,6 +583,34 @@ func kimiEventSocket(t *testing.T, probe *kimiProbe) string {
 	t.Cleanup(srv.CloseClientConnections)
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+// hear keeps each text frame a client sends, masked as the protocol has one.
+func (p *kimiProbe) hear(r io.Reader) {
+	for {
+		head := make([]byte, 2)
+		if _, err := io.ReadFull(r, head); err != nil {
+			return
+		}
+		size := int(head[1] & 0x7f)
+		if size == 126 {
+			long := make([]byte, 2)
+			if _, err := io.ReadFull(r, long); err != nil {
+				return
+			}
+			size = int(long[0])<<8 | int(long[1])
+		}
+		frame := make([]byte, 4+size)
+		if _, err := io.ReadFull(r, frame); err != nil {
+			return
+		}
+		for i := range size {
+			frame[4+i] ^= frame[i%4]
+		}
+		p.mu.Lock()
+		p.asked = append(p.asked, string(frame[4:]))
+		p.mu.Unlock()
+	}
 }
 
 // THE GUARD REFUSES A RUN WHOSE OWN SERVER A REPOSITORY DISPLACES, before any

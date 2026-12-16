@@ -35,6 +35,10 @@ func (p Paths) ClaudeNotesSystem() string { return p.WorkDir() + "/system-notes.
 // cannot remove it from under the run.
 func (p Paths) ClaudeSettings() string { return p.WorkDir() + "/claude-settings.json" }
 
+// ClaudeDebugLog is the harness's warnings and errors, kept for the requests it
+// lost alone ([claudeLostLine]), read and removed as the run ends.
+func (p Paths) ClaudeDebugLog() string { return p.WorkDir() + "/claude-debug.log" }
+
 // ClaudeNoProxy is the NO_PROXY and no_proxy entries of the settings files a
 // Claude Code run loads, comma-joined, which its script merges into its own
 // settings ([claudeNoProxyMerge]); empty where no file sets either.

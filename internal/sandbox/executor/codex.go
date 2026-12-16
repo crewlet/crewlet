@@ -148,7 +148,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	thread := q(paths.CodexThread())
 	threadNext := q(paths.CodexThread() + ".next")
 	runStart, runStartNext := q(paths.CodexRunStart()), q(paths.CodexRunStart()+".next")
-	serverLog := q(paths.WorkDir() + "/codex-server.log")
+	serverLog := q(paths.CodexServerLog())
 	helped := codexHelped(req)
 
 	var b strings.Builder
@@ -216,8 +216,12 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// ([codexConfigOver]), as a person's session loads the home's. Started in the
 	// script's own directory, exec's: under --remote a relative path and an
 	// item's cwd resolve against the SERVER's (CODEX-MEASURE §18).
-	line(`codex app-server --listen %s %s ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
-		q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
+	// ITS RETRIES LOGGED ([codexLostLine]), the box's own filter kept before
+	// them and, where it has one, handed back to the model's commands, which
+	// start without the server's ([codexShellExcluded]).
+	line(`rl=; [ -z "${RUST_LOG-}" ] || rl='shell_environment_policy.set.RUST_LOG="'$(printf '%%s' "$RUST_LOG" | sed 's/[\\"]/\\&/g')'"'`)
+	line(`RUST_LOG="${RUST_LOG:-error},%s" codex app-server --listen %s %s ${rl:+-c "$rl"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
+		codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
 	line(`apid=$!`)
 	b.WriteString(sinceShell(times.clock))
 	line(`wfrom=$(%s)`, times.clock)
@@ -460,11 +464,24 @@ if [ -n "$r" ]; then ! crrecord "$r" || crpast "$before" "$r" | grep -E -e '%[2]
 		shellword.Quote(paths.CodexSessions()), codexRolloutKinds, unreadRecordERE,
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
 	b.WriteString(codexSpawned(paths))
+	b.WriteString(lostRequestFile(paths.CodexServerLog(), codexLostLine, codexRefusedLine))
 	b.WriteString(recordsRead())
 	b.WriteString(codexCapture(paths))
 	b.WriteString("}\n")
 	return b.String()
 }
+
+// codexRetryLog is the server's log filter that writes each model request Codex
+// sends again, a sub-agent's as its parent's, and nothing more of its core:
+// neither the stream nor a rollout states a sub-agent's (measured on 0.171.0).
+// codexLostLine matches such a line, and codexRefusedLine the one of a request
+// a status refused, which bills nothing. Measured with it: one line for a
+// request dropped mid-reply, the main agent's or a sub-agent's, none for a 500.
+const (
+	codexRetryLog    = "codex_core::responses_retry=warn"
+	codexLostLine    = "codex_core::responses_retry.*retrying sampling request"
+	codexRefusedLine = "sampling_error.*status:* [0-9]"
+)
 
 // codexRolloutKinds matches a rollout line of a kind a run's result reads, as
 // Codex 0.171.0 opens one (its envelope's time, ordinal and type, and an
@@ -565,5 +582,5 @@ func (Codex) artifactFiles(p Paths) []string {
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
 		p.CodexThread(), p.CodexThread() + ".next", p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(),
-		p.WorkDir() + "/codex-server.log"}
+		p.CodexServerLog()}
 }

@@ -272,9 +272,13 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	if guarded {
 		guardBefore, guardAfter = claudeGuardLines(paths)
 	}
+	// ITS LOST REQUESTS LOGGED ([claudeLostLine]).
+	line(`if at %s; then set -- "$@" --debug-file %s; export CLAUDE_CODE_DEBUG_LOG_LEVEL=warn; fi`,
+		floorArgs(claudeDebugLevelFloor), shellword.Quote(paths.ClaudeDebugLog()))
 	b.WriteString(guardBefore)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	b.WriteString(guardAfter)
+	b.WriteString(lostRequestFile(paths.ClaudeDebugLog(), claudeLostLine, ""))
 	b.WriteString(claudeCapture(paths))
 	line(`exit "$code"`)
 	return b.String()
@@ -328,6 +332,24 @@ const claudeNotesFloor = "2.1.163"
 // claudeEffortFloor is the oldest Claude Code release a run is handed the
 // entry's `--effort` on: 2.1.163, the oldest measured to take the flag.
 const claudeEffortFloor = "2.1.163"
+
+// claudeDebugLevelFloor is the first release that holds its debug log to a level
+// (CLAUDE_CODE_DEBUG_LOG_LEVEL, by its published packages), below which the log
+// would hold a request's own text; `--debug-file` is older.
+const claudeDebugLevelFloor = "2.1.71"
+
+// claudeLostLine matches the log's line for a request that ended with no HTTP
+// status, the main thread's or a subagent's, where the stream states only some of
+// the main thread's. Measured on 2.1.310 at the warn level, where a run writes a
+// dozen short lines at most: `API error (attempt 1/11): undefined Request timed
+// out.` for one that answered nothing; `Stream connection error (ECONNRESET) —
+// retrying streaming (1/10)` for a reply dropped part-way; `Streaming idle
+// timeout (byte-level): …` then `Error streaming, falling back to non-streaming
+// mode: Stream idle timeout …` for one gone quiet. A 500's names `500 ` where
+// each of these opens its cause with a word.
+const claudeLostLine = `^[0-9T:.Z-]* \[[A-Z]*\] \(API error (attempt [0-9]*/[0-9]*): undefined ` +
+	`\|Stream connection error (.*retrying streaming\|Streaming idle timeout` +
+	`\|Error streaming, falling back to non-streaming mode: [^0-9]\)`
 
 // claudeSnapshotFloor is the oldest Claude Code release a resumed run is
 // started with `--system-prompt-snapshot off` on: 2.1.267, which added the
@@ -1551,8 +1573,11 @@ type claudeResult struct {
 // ([wireAlias]): each key a [claudeResult] holds, by its exact name and raw,
 // read into the result by [claudeResultWire.result].
 type claudeResultWire struct {
-	Type            json.RawMessage `json:"type"`
-	Subtype         json.RawMessage `json:"subtype"`
+	Type    json.RawMessage `json:"type"`
+	Subtype json.RawMessage `json:"subtype"`
+	// ErrorStatus is an `api_retry`'s: the HTTP status that refused the request,
+	// null where none did.
+	ErrorStatus     json.RawMessage `json:"error_status"`
 	IsError         json.RawMessage `json:"is_error"`
 	Result          json.RawMessage `json:"result"`
 	Errors          json.RawMessage `json:"errors"`
@@ -1960,7 +1985,7 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 		p.ClaudeSettings() + ".np", p.ClaudeNotesSettings() + ".np",
 		p.ClaudeSettingsPinned() + ".np", p.ClaudeNotesSettingsPinned() + ".np",
 		p.ClaudeSettingsGuarded() + ".np", p.ClaudeNotesSettingsGuarded() + ".np",
-		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(), p.ClaudeRepoInstructions()}
+		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(), p.ClaudeRepoInstructions(), p.ClaudeDebugLog()}
 }
 
 // artifactDirs is the directories a Claude Code run leaves in its box of its

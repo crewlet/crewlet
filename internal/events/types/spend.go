@@ -95,6 +95,7 @@ const (
 	SpendWhyCompactionUnread   SpendGapWhy = "compaction's usage unread"
 	SpendWhyRequestLogsUnread  SpendGapWhy = "request logs unread"
 	SpendWhyRequestLogPartial  SpendGapWhy = "request log line unread"
+	SpendWhyRequestLost        SpendGapWhy = "lost request sent again"
 )
 
 // SpendGapWhys is the closed set.
@@ -106,7 +107,8 @@ var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, Spe
 	SpendWhyRecordChanged, SpendWhyRecordRefused, SpendWhyRecordUnreached, SpendWhyRecordLineUnread,
 	SpendWhyRecordTokensUnread,
 	SpendWhyUsageLineUnread, SpendWhyEndedUnsaid, SpendWhyInterrupted, SpendWhyStreamMissing, SpendWhyBoxLost, SpendWhyStopUnread,
-	SpendWhyMemoryUncounted, SpendWhyUsageLineMissing, SpendWhyCompactionUnread, SpendWhyRequestLogsUnread, SpendWhyRequestLogPartial}
+	SpendWhyMemoryUncounted, SpendWhyUsageLineMissing, SpendWhyCompactionUnread, SpendWhyRequestLogsUnread, SpendWhyRequestLogPartial,
+	SpendWhyRequestLost}
 
 // Valid reports whether w is one of [SpendGapWhys]: a reason a newer build
 // writes is a value this one shows as it stands, never a panic.

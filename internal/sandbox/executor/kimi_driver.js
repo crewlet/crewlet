@@ -149,6 +149,10 @@ const bindBoundMs = 10_000
 // earlier run's turns (measured on 2.7.2).
 const kept = new Set(["turn.started", "turn.updated", "turn.ended", "item.started", "item.ended", "context", "notice"])
 
+// LOST is the line that says Kimi lost a model request and sent it again
+// (requestlost.go, lostRequestMark).
+const LOST = '{"type":"crewlet.request_lost"}'
+
 const settings = JSON.parse(fs.readFileSync(process.argv[2], "utf8"))
 // mode is `rekey <session> <dir>`, run before the run to file a session under
 // this run's working directory; `resume <session> <bind|brief>`, a run that
@@ -584,9 +588,24 @@ function workDirKey(dir) {
   return "wd_" + slug + "_" + createHash("sha256").update(normalized).digest("hex").slice(0, 12)
 }
 
-// subscribe streams the session's events to stdout, again after a drop while
-// the run goes on.
+// lost reports whether an event says Kimi lost a model request and sent it
+// again: a turn's retry whose error names no HTTP status. A 500's does, and it
+// bills nothing (measured on 2.7.2).
+function lost(event) {
+  return event?.type === "turn.updated" && Boolean(event.retry?.error) && !(event.retry.error.status_code >= 400)
+}
+
+// children is the ids of the subagents an event of their parent's names.
+function children(event) {
+  return [event?.item?.agent_refs, event?.set?.agent_refs].flat().filter((ref) => ref?.role === "child" && ref.agent_id).map((ref) => ref.agent_id)
+}
+
+// subscribe streams the main agent's events to stdout, again after a drop while
+// the run goes on. EACH SUBAGENT IS SUBSCRIBED TO as its parent's event names
+// it, since a subscription holds the main agent's alone, for a lost request's
+// line: nothing else of one is printed, which would read as the run's own turns.
 async function subscribe() {
+  const agents = new Set(["main"])
   let tries = 0
   const open = () =>
     new Promise((resolve) => {
@@ -597,9 +616,10 @@ async function subscribe() {
         return resolve(false)
       }
       socket = ws
+      const ask = (ids) => ws.send(JSON.stringify({ type: "subscribe", request_id: "crewlet", session_id: sid, agent_ids: ids }))
       ws.onopen = () => {
         tries = 0
-        ws.send(JSON.stringify({ type: "subscribe", request_id: "crewlet", session_id: sid }))
+        ask([...agents])
         resolve(true)
       }
       ws.onmessage = (m) => {
@@ -610,9 +630,14 @@ async function subscribe() {
         } catch {
           return
         }
+        if (lost(event)) process.stdout.write(LOST + "\n")
+        const named = children(event).filter((id) => !agents.has(id))
+        named.forEach((id) => agents.add(id))
+        if (named.length > 0) ask(named)
+        if (event?.agent_id !== undefined && event.agent_id !== "main") return
         if (kept.has(event?.type)) process.stdout.write(text.replace(/\n/g, " ") + "\n")
         if (event?.type === "item.updated" && event.set?.fields !== undefined) ran.add(event.item_id)
-        if (event?.type === "item.ended" && event?.item?.type === "tool_call" && event.agent_id === "main") hand()
+        if (event?.type === "item.ended" && event?.item?.type === "tool_call") hand()
         const why = refused === "" ? denial(event) : ""
         if (why !== "") {
           refused = why

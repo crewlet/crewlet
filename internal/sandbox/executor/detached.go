@@ -323,7 +323,8 @@ type sessionTotals interface {
 // whole: a record it could not read, a read past its bound, a usage it was
 // never handed ([sandbox.Result.SpendGap]). Optional: one that cannot miss any
 // states none. A request its harness never states a usage for is no gap: no
-// read could have found it (docs/guides/budgets-and-spend.md).
+// read could have found it (docs/guides/budgets-and-spend.md), but one it lost
+// and sent again, which every runner's collection marks ([lostShort]).
 type spendGapper interface {
 	// spendGap is that gap and its sentence, "" for none.
 	spendGap() (types.SpendGap, types.SpendGapWhy)
@@ -1275,6 +1276,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		undecided int
 		gap       types.SpendGap
 		gapWhy    types.SpendGapWhy
+		lost      types.SpendGapWhy
 	)
 	var last streamLast
 	if out.Events {
@@ -1289,7 +1291,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		gap, gapWhy = streamed.gap, streamed.gapWhy
 		window, limits, ended = streamed.window, streamed.limits, streamed.ended
 		requests, unheld, inFlight = streamed.requests, streamed.unheld, streamed.inFlight
-		undecided, last = streamed.undecided, streamed.last
+		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
 		if streamed.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: streamed.unread})
@@ -1470,6 +1472,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result.SpendGap, result.SpendGapWhy = gap, gapWhy
 	}
 	result = silentZero(result, spent, requests)
+	// A REQUEST LOST AND SENT AGAIN, judged last and of what the run is charged:
+	// a record that replaced the stream's figure states none of it either.
+	result = lostShort(result, lost)
 
 	// The transcript is the observability surface of an agent with no
 	// telemetry: the parser's from streamed events, else the error stream's
@@ -2109,6 +2114,9 @@ type decodedStream struct {
 	// left unsaid ([recordMarks]), "" where they were: its requests and spend are
 	// lower bounds.
 	unread sandbox.WithheldReason
+	// lost is why the figure is short by a request the harness lost and sent
+	// again, "" for none ([recordMarks.lostWhy]).
+	lost types.SpendGapWhy
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

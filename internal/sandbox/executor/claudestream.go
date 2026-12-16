@@ -290,6 +290,10 @@ type claudeEvents struct {
 	// limits is the stream's last `rate_limit_event` line, verbatim
 	// ([claudeEvents.limitReport]).
 	limits string
+
+	// retried is whether the main thread lost a request and sent it again
+	// ([requestLoser]); a sub-agent's is the debug log's alone ([claudeLostLine]).
+	retried bool
 }
 
 // measure reads one assistant line for the session's newest request
@@ -375,6 +379,9 @@ func (d *claudeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	return "", ""
 }
 
+// lostRequest implements [requestLoser].
+func (d *claudeEvents) lostRequest() bool { return d.retried }
+
 // state adds one result's per-run figures, model by model in name order, so
 // the price is summed in one order on every read.
 func (d *claudeEvents) state(models map[string]claudeModelUsage) {
@@ -422,6 +429,9 @@ func (d *claudeEvents) Line(line []byte) {
 	case "system":
 		if looseString(ev.Subtype) == subtypeCompactBoundary {
 			d.compactions++
+		}
+		if looseString(ev.Subtype) == "api_retry" && string(ev.ErrorStatus) == "null" {
+			d.retried = true
 		}
 		if line, ok := claudeSteerLine(looseString(ev.Subtype), ev.Content); ok {
 			d.transcript.add(line)

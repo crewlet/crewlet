@@ -716,6 +716,8 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 		out.unread = unread
 		out.gap, out.gapWhy = unreadGap(events, out.spent, out.gap, out.gapWhy, why)
 	}
+	loser, ok := events.(requestLoser)
+	out.lost = e.records.lostWhy(ok && loser.lostRequest())
 	if reader, ok := events.(contextReader); ok {
 		out.request = reader.request()
 	}

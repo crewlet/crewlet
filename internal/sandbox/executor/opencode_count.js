@@ -6,7 +6,9 @@
 // run that never loaded it reads as such (docs/concepts/code-sandbox.md,
 // "OpenCode"; opencodecountplugin.go). A count it cannot write ends a capped run's
 // server, marked beside the counter (.lost), failing the run; a run with no cap
-// (the `capped` option false) goes on, its count left where it stood. The engine
+// (the `capped` option false) goes on, its count left where it stood. It also marks,
+// in the file its `lost` option names, that a request was lost and sent again, any
+// session's: the stream says the main session's alone. The engine
 // writes this file as index.js in a directory its configuration names, the
 // counter's path as the `file` option.
 
@@ -27,6 +29,25 @@ const SEEN_IDS = 4096
 // an event without one is counted by each subscription that sees it, which can
 // only end a capped run early, never let it run uncounted.
 const counters = (globalThis[Symbol.for("crewlet.count")] ??= new Map())
+
+// lost reports whether event says the server lost a request and sends it again:
+// its retry names no status that refused it. A reply cut off mid-way names the
+// 200 it began with, a 429 or a 500 its own (measured on 2.3.2).
+const lost = (event) => {
+  if (event?.type !== "session.retry.scheduled" || !event.data?.error) return false
+  return !(event.data.error.status >= 400)
+}
+
+// mark writes the file that says so, for the run's script. One it cannot write is
+// said and costs the mark alone.
+const mark = (file) => {
+  if (typeof file !== "string" || file === "") return
+  try {
+    writeFileSync(file, "")
+  } catch (err) {
+    process.stderr.write(`crewlet: a model request OpenCode lost and sent again could not be marked in ${file}: ${err.message}\n`)
+  }
+}
 
 const counterFor = (file, capped) => {
   let counter = counters.get(file)
@@ -84,6 +105,7 @@ export default {
         try {
           for await (const event of ctx.event.subscribe({})) {
             wait = 100
+            if (lost(event)) mark(ctx.options.lost)
             if (event?.type !== "session.usage.updated") continue
             counter.count(event)
           }

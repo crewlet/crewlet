@@ -417,7 +417,7 @@ func museChildUsage(paths Paths) (before, after string) {
 	before = unreadRecordShell + ": > " + lines + "\n" + museOwn(paths) + museWholeBefore(paths) +
 		`if [ -n "$mu" ] || { [ -n "$x" ] && [ -d "$x/subagent" ] && ! find "$x/subagent" -type f -name session.jsonl -exec wc -l {} + > ` +
 		lines + " 2> /dev/null; }; then rm -f " + lines + "; fi\n"
-	after = unreadRecordShell + museOwn(paths) + "printf '%s\\n' " + q(`{"payload_type":"`+museChildMark+`"}`) + "\n" +
+	after = unreadRecordShell + lostRequestShell + museOwn(paths) + "printf '%s\\n' " + q(`{"payload_type":"`+museChildMark+`"}`) + "\n" +
 		`if [ -n "$x" ] && crrecords "$x/subagent"; then if ! crplain ` + lines + `; then crunread; else ` +
 		// A LISTING THAT FAILED IS AN EMPTY LINE, which names no file; a link is
 		// listed as a record is, and is none.
@@ -425,7 +425,7 @@ func museChildUsage(paths Paths) (before, after string) {
 		`while IFS= read -r f; do crplain "$f" || { crunread; continue; }; ` +
 		`n=$(sed -n "\\|^ *[0-9][0-9]* $f\$|{s|^ *\([0-9][0-9]*\) .*|\1|p;q;}" ` + lines + `) || { crunread; continue; }; ` +
 		`crpast "${n:-0}" "$f" | grep -F -e '"kind":"model_completed"' -e ` + q(museCandidateNeedle) + ` -e ` +
-		q(unreadRecordMark) + `; done; fi; fi` + "\n" + recordsRead()
+		q(unreadRecordMark) + `; crpast "${n:-0}" "$f" | crlost ` + q(museLostNeedle) + `; done; fi; fi` + "\n" + recordsRead()
 	return before, after
 }
 
@@ -442,9 +442,10 @@ func museTraces(paths Paths) (before, after string) {
 	before = unreadRecordShell + museOwn(paths) + museWholeBefore(paths) +
 		`mb=0; [ -z "$x" ] || mb=$(wc -l < "$x/session.jsonl" | tr -d ' '); [ -z "$mu" ] || mb=
 `
-	after = unreadRecordShell + museOwn(paths) + `if [ -n "$x" ]; then if crrecord "$x/session.jsonl"; then crpast "$mb" "$x/session.jsonl" | grep -F -e ` +
+	after = unreadRecordShell + lostRequestShell + museOwn(paths) + `if [ -n "$x" ]; then if crrecord "$x/session.jsonl"; then crpast "$mb" "$x/session.jsonl" | grep -F -e ` +
 		q(museTraceNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` + q(unreadRecordMark) + ` | ` +
-		wrapRecordLines(`{"payload_type":"`+museTraceEvent+`","line":`) + `; fi
+		wrapRecordLines(`{"payload_type":"`+museTraceEvent+`","line":`) + `; crpast "$mb" "$x/session.jsonl" | crlost ` +
+		q(museLostNeedle) + `; fi
 elif [ -n "$s" ] && crrecords ` + sessions + `; then for y in ` + sessions +
 		`/*/*/*/"$s"; do ! crthere "$y" || ! crrecords "$y" || crrecord "$y/session.jsonl" || :; done; crlisted ` + sessions + `; fi
 `

@@ -62,6 +62,11 @@ type copilotData struct {
 	ErrorCode string `json:"errorCode"`
 	Message   string `json:"message"`
 
+	// FailureKind and StatusCode are a `model.call_failure`'s: how a model
+	// request failed, and the HTTP status that refused it.
+	FailureKind string          `json:"failureKind"`
+	StatusCode  json.RawMessage `json:"statusCode"`
+
 	// Aborted is an `assistant.idle` that ended an aborted turn.
 	Aborted bool `json:"aborted"`
 
@@ -167,6 +172,8 @@ func decodeCopilotEvent(line []byte) (copilotEvent, bool) {
 type copilotEvents struct {
 	// skips notes a usage line past the read bound ([spendGapper]).
 	skips usageSkips
+	// lost is whether a request was lost and sent again ([requestLoser]).
+	lost bool
 
 	sawLine, sawEvent bool
 	sessionID         string
@@ -256,6 +263,9 @@ func (d *copilotEvents) Entries(end bool) []string {
 	return d.transcript.take(end)
 }
 
+// lostRequest implements [requestLoser].
+func (d *copilotEvents) lostRequest() bool { return d.lost }
+
 // Skipped implements [Decoder].
 func (d *copilotEvents) Skipped(line LongLine) {
 	d.transcript.skip(line.Size, line.Bound)
@@ -314,6 +324,12 @@ func (d *copilotEvents) Line(line []byte) {
 		d.started(data)
 	case "tool.execution_complete":
 		d.completed(data)
+	case "model.call_failure":
+		// A REQUEST LOST, the main agent's or a subagent's, where no status
+		// refused it ([requestLoser]): measured on 1.0.114, a `transport` failure
+		// naming none for one dropped mid-reply, and an `api` one naming it for a
+		// 500.
+		d.lost = d.lost || data.FailureKind == "transport" && len(data.StatusCode) == 0
 	case "session.error":
 		if d.unbridged == "" && strings.HasPrefix(data.Message, copilotUnbridgedMessage) {
 			d.unbridged = strings.TrimPrefix(data.Message, "crewlet: ")

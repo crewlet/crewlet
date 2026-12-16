@@ -83,6 +83,13 @@ const (
 	museSummaryMetrics  = "summary_call_metrics"
 )
 
+// museLostNeedle matches a session record of a model request that failed with no
+// HTTP status and is sent again, the main thread's or a subagent's: measured on
+// 1.4.25, one for a request dropped mid-reply (`transport`), where a 500's names
+// its `http_status` between the two keys. A record's own text escapes its
+// quotes, so none matches.
+const museLostNeedle = `"error_kind":"[a-z_]*","kind":"external_attempt","max_attempts":[0-9]*,"next_attempt":`
+
 // museCompactions is the compactions' summary requests a run's session
 // records, which Muse makes outside the run's loop: no trace counts them and
 // `run.usage` leaves them out (measured on 1.4.25 against a stand-in: 10

@@ -316,12 +316,13 @@ gwgone() { ! kill -0 "$gp" 2> /dev/null || if [ -r /proc/self/stat ]; then { rea
 }
 
 // hermesRecordLines is the part of a run's script that adds to its stream the
-// responses the run's plugin recorded ([hermesRequestEvent]), or that the
+// responses the run's plugin recorded ([hermesRequestEvent]) and its
+// [lostRequestMark] lines as they are, or that the
 // record is there and cannot be read ([unreadRecordShell]).
 func hermesRecordLines(paths Paths) string {
 	record := shellword.Quote(paths.HermesRecord())
-	return unreadRecordShell + `if crrecord ` + record + `; then sed 's/^/{"type":"` + hermesRequestEvent +
-		`","line":/; s/$/}/' ` + record + " || crunread; fi\n" + recordsRead()
+	return unreadRecordShell + `if crrecord ` + record + `; then sed -e '/^` + lostRequestMark + `$/b' -e 's/^/{"type":"` + hermesRequestEvent +
+		`","line":/' -e 's/$/}/' ` + record + " || crunread; fi\n" + recordsRead()
 }
 
 // hermesDiscard relaunches the client once where Hermes refused to run the

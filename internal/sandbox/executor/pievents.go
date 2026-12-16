@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
@@ -181,6 +182,8 @@ func piAnswered(stop string) bool { return stop == "stop" || stop == "toolUse" |
 // own spend, every assistant message's usage and every compaction's (the stream
 // carries this process's messages alone, a resumed run's included).
 type piEvents struct {
+	// lost is whether pi sent again a request no status refused ([requestLoser]).
+	lost bool
 	// skips notes a usage line past the read bound ([spendGapper]).
 	skips usageSkips
 
@@ -290,6 +293,7 @@ func (d *piEvents) Line(line []byte) {
 			d.entry(*ev.Entry)
 		}
 	case "auto_retry_start":
+		d.lost = d.lost || !piRefused.MatchString(ev.ErrorMessage)
 		d.transcript.add(activityline.Words(activityline.TagError, fmt.Sprintf("retrying (attempt %d of %d): %s",
 			ev.Attempt, ev.MaxAttempts, firstLine(ev.ErrorMessage, transcriptDetailLimit))))
 	case "compaction_end":
@@ -454,6 +458,15 @@ func (d *piEvents) Requests() int { return d.requests }
 // InFlight implements [Decoder]: none, as the extension aborts the turn
 // before its request (measured on 1.6.0: a cap of 3, 3 requests).
 func (d *piEvents) InFlight() int { return 0 }
+
+// piRefused matches the words of a failed attempt that state the status its
+// vendor refused it with, which bills nothing: measured on 1.6.0, a 500's open
+// with `500: ` where a connection dropped mid-reply says `terminated: …`. pi
+// states a retry's cause in words alone.
+var piRefused = regexp.MustCompile(`^[45][0-9][0-9]\b|\bstatus(?: code)?:? [45][0-9][0-9]\b`)
+
+// lostRequest implements [requestLoser]: pi runs no sub-agent of its own.
+func (d *piEvents) lostRequest() bool { return d.lost }
 
 // counted counts the request one assistant message ended. PI WRITES EVERY
 // FAILED ATTEMPT AS A MESSAGE OF ITS OWN (`stopReason: "error"`), then retries

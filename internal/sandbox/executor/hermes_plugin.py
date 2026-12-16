@@ -1,11 +1,12 @@
 """Crewlet's runner plugin for Hermes Agent 0.23.3 (internal/sandbox/executor's hermesconfig.go).
 
-Loaded in the run's gateway, it does three things for the run its settings file names
+Loaded in the run's gateway, it does these things for the run its settings file names
 (CREWLET_HERMES_PLUGIN: paths and digests, no secret):
 
 - records every response the model gives, one JSON line in the settings' record: its usage, model,
   stop and window, and every auxiliary call's (a compression's summary, a title, a side question), which
   Hermes reports apart from its loop's and the runner reads back as the run's spend;
+- marks in that record each request Hermes lost and sends again, its subagents' too, which no hook fires for;
 - reports each load of one of the run's skills to the skill route, judged by the digest of the file
   as the runner installed it, so a file the model rewrote never counts;
 - takes the run's notes: while a turn runs it polls the notes route and steers each note into that
@@ -34,6 +35,7 @@ import importlib.util
 import json
 import logging
 import os
+import re
 import sqlite3
 import subprocess
 import threading
@@ -58,9 +60,35 @@ _STEER_SECONDS = 10.0
 # a nested hand's room where Hermes's own budget cannot be read, so its answer never makes a result spill.
 _FLOOR_RESULT_CHARS = 8_000
 
+# The record's line for a request whose connection failed and that Hermes sends again (requestlost.go's
+# lostRequestMark), and where Hermes 0.23.3 says so, the main loop's or a subagent's: every warning of the first
+# logger, a reply dropped part-way, and the second's of a failed call whose error is the connection's, one that
+# never began (measured). A status error's is of another type: a 429 or a 500 bills nothing.
+_REQUEST_LOST = '{"type":"crewlet.request_lost"}'
+_DROPPED = "agent.stream_diag"
+_FAILED = "agent.conversation_loop"
+_FAILED_LOST = re.compile(r"^API call failed .*\berror_type=\w*(?:Connection|Timeout|Protocol|Read|Network)\w*")
+
 _lock = threading.Lock()
 _turn = {"running": False, "session": None, "window": None, "calls": 0}
 _wake = threading.Event()
+
+
+class _LostRequests(logging.Handler):
+    """Writes _REQUEST_LOST in record for each warning that says a request was lost, and none of its words."""
+
+    def __init__(self, record):
+        super().__init__(logging.WARNING)
+        self.record = record
+
+    def emit(self, entry):
+        try:
+            if entry.name == _FAILED and not _FAILED_LOST.match(entry.getMessage()):
+                return
+            with _lock, open(self.record, "a", encoding="utf-8") as f:
+                f.write(_REQUEST_LOST + "\n")
+        except Exception:  # a warning of Hermes's never fails its request
+            self.handleError(entry)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -130,6 +158,10 @@ def register(ctx):
     skills_file = settings.get("skills_url_file")
     notes_file = settings.get("notes_url_file")
     reporting = {"on": bool(skills and skills_file)}
+    if record:
+        lost = _LostRequests(record)
+        for name in (_DROPPED, _FAILED):
+            logging.getLogger(name).addHandler(lost)
 
     # A DELEGATED SUBAGENT'S TURN fires these hooks too, under its own session with parent_session_id set, inside
     # the run's turn (measured on 0.23.3); the notes are the run's session's, so only its own turns count: the
