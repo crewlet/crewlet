@@ -192,7 +192,7 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 			flags + ` "$@"`
 		ended = geminiCountEnded(paths)
 	}
-	run := launch + `; code=$?; [ ! -s ` + q(paths.GeminiUnbridged()) + ` ] || cat ` + q(paths.GeminiUnbridged())
+	run := launch + `; code=$?; ` + sayHarnessOver(paths) + `; [ ! -s ` + q(paths.GeminiUnbridged()) + ` ] || cat ` + q(paths.GeminiUnbridged())
 	// A RUN WITH NO STANDING INSTRUCTIONS keeps Gemini CLI's own prompt as it
 	// is, so nothing is exported or named.
 	if geminiSystemText(GeminiCLI{}, req) != "" {

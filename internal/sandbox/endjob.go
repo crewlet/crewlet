@@ -85,22 +85,35 @@ const JobStopGrace = 5 * time.Second
 // does.
 const JobKillWait = 2 * JobStopGrace
 
-// JobEndWait is the most the read that ends a stopped, lost or capped job waits,
-// once its script was asked ([EndAsked]), for the job to be over before it kills
-// it ([Coordinator.endJob]).
-//
-// It is the ended script's way out, each step at its own bound: the harness's
-// grace ([JobStopGrace]), the pack ([SessionPackWait]), and the script's stops
-// of its login exporter and its server, a grace each. A job not over by then
-// has a stuck pack, and is killed and its session packed by the read. An
-// OpenCode script's calls on an end request's way out are each bounded and sum
-// to less than this (internal/sandbox/executor's openCodeEndPath); its
-// openCodeContext pages are never asked on an end request.
+// JobEndWait is the bound on a script's way out once its harness is gone: the
+// harness's grace ([JobStopGrace]), the pack ([SessionPackWait]) and the stops
+// of its login exporter and its server, a grace each. The read that ends a
+// stopped, lost or capped job waits this long once its script was asked
+// ([EndAsked]), then kills it and packs its session ([Coordinator.endJob]); a
+// script whose harness went by itself is asked to end at it, and killed if it
+// still runs at it again ([JobClosing], closing.go).
+// An OpenCode script's calls on an end request's way out are each bounded and
+// sum to less (internal/sandbox/executor's openCodeEndPath), and its
+// openCodeContext pages, which only a harness's own exit asks, stop at the end
+// request.
 const JobEndWait = SessionPackWait + 3*JobStopGrace
 
 // JobEndBudget is the most an end adds to the read it is made in: the wait for
 // the job to be over, and the kill past it ([JobKillWait]).
 const JobEndBudget = JobEndWait + JobKillWait
+
+// endBudget is what ending run's job may add to the read it is made in: the
+// kill alone where the job had its request and its bound before its end was
+// recorded ([LaunchRecord.EndedPastHarness]), which [Coordinator.endJob] does
+// not give it again, else [JobEndBudget]. Exact, and no smaller than the host
+// spends: the mark is written once and never taken back, so a host that reads
+// it later than the asker finds it wherever the asker did.
+func endBudget(run PendingRun) time.Duration {
+	if run.Launch.EndedPastHarness {
+		return JobKillWait
+	}
+	return JobEndBudget
+}
 
 // jobEndPoll is how often the read asks whether an ended job is over: one
 // marker read, in a container an exec of up to half a second. An end
@@ -112,9 +125,9 @@ const jobEndPoll = time.Second
 // and reports whether it is over. An over job's strays are swept; any other is
 // asked to end ([JobEnder]) so its script packs a final session, and what is
 // left is killed, detached ([Coordinator.killJob]), after [JobEndWait] or at
-// once where nothing could be asked: a read cut short ([whyCutShort]) must not
-// leave the job running, and takes no session. One still running after that is
-// taken as it stands, not final, and its box's reclaim ends it.
+// once where nothing could be asked or the poll gave it both already
+// ([whyPastHarness]): a read cut short ([whyCutShort]) must not leave the job
+// running. One still running after that is taken as it stands, not final.
 //
 // working (a capped collection's verdict; nil for a stop or loss) is told
 // once or more when the end sees the job working (its poll, or [EndAsked])
@@ -140,7 +153,8 @@ func (c *Coordinator) endJob(ctx context.Context, run PendingRun, box Sandbox, r
 		working()
 	}
 	ask, err := EndUnheard, error(nil)
-	if ender, ok := runner.(JobEnder); ok {
+	waited := run.Launch.EndedPastHarness
+	if ender, ok := runner.(JobEnder); ok && !waited {
 		ask, err = ender.AskEnd(ctx, box, handle)
 	}
 	if err == nil && ask == EndAsked && working != nil {
@@ -155,6 +169,8 @@ func (c *Coordinator) endJob(ctx context.Context, run PendingRun, box Sandbox, r
 		// The read ended as it asked, which is no failure of the box's; first,
 		// since an ask under a dead context fails on that alone.
 		why = whyCutShort
+	case waited:
+		why = whyPastHarness
 	case err != nil:
 		why = "ask_failed"
 		log.WarnContext(ctx, "sandbox_job_end_unasked", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
@@ -211,6 +227,11 @@ func (c *Coordinator) endJob(ctx context.Context, run PendingRun, box Sandbox, r
 // ended first (node draining, asker gone), which says nothing about the job;
 // "outlived_its_end" (a stuck pack or wedged call) is the one to look into.
 const whyCutShort = "read_cut_short"
+
+// whyPastHarness is the kill's reason where the launching node's poll ended the
+// job ([LaunchRecord.EndedPastHarness]): asked, where it could be, and given
+// its bound by that poll (closing.go), it is neither asked nor waited for again.
+const whyPastHarness = "past_its_harness"
 
 // awaitEnd waits for an asked job to be over, at most [Coordinator.endWait]:
 // whether it was, and whether the read's own context ended first (cut short).

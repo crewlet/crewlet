@@ -518,6 +518,11 @@ type Result struct {
 	// ([SessionCapture.Interrupted]).
 	HarnessCutOff bool
 
+	// ScriptFinished says the job's wrapper recorded its exit status, which it
+	// does once its script is over: a job killed with its wrapper, or gone with
+	// its host, leaves none. Set by the runner.
+	ScriptFinished bool
+
 	// MemoryKills is how many processes the kernel killed for memory in the
 	// job's memory domain while its harness ran, and MemoryBytes the domain's
 	// ceiling, both 0 where it killed none or kept no count. OutOfMemory is a
@@ -536,6 +541,12 @@ type Result struct {
 	// it never reads as a success, and its failure says first that it was
 	// ended.
 	JobEnd JobEnd
+
+	// AskedPastHarness says the request JobEnd records was the launching node's
+	// poll's, its script past its bound after a harness of its had finished
+	// (closing.go). Set by the read of the box, never by a runner, and carried
+	// to the node that collects, which could not tell it from a cap's.
+	AskedPastHarness bool
 
 	// Kept is what the read that collected this result kept of the job's
 	// session ([Coordinator.takeCapture]), made on the node whose host the
@@ -1024,8 +1035,10 @@ type ExecOptions struct {
 
 // JobState is what is known of a detached job ([Sandbox.Job], [Runner.Poll]).
 //
-// THREE ANSWERS, because "not running" is two facts a run is carried forward
-// from differently. A job that ENDED finished, or died while an engine that
+// FOUR ANSWERS. A job still working is RUNNING, or CLOSING once its harness is
+// over and only its script's way out is left, which the engine times
+// (closing.go). "Not running" is two facts a run is carried forward from
+// differently. A job that ENDED finished, or died while an engine that
 // had seen it running was there to see it go: what it left is the round's
 // result, a crash included, and it is collected. A job that was LOST went with
 // the engine process that last saw it running: a `direct` box's process tree
@@ -1038,6 +1051,10 @@ const (
 	// JobRunning is a job still working — or hung, which nothing tells apart
 	// from working without a clock the engine deliberately does not impose.
 	JobRunning JobState = "running"
+	// JobClosing is a job whose harness is over and whose script is not: it
+	// still reads what the run spent and packs its session, work with a bound
+	// where the harness's has none ([JobEndWait]).
+	JobClosing JobState = "closing"
 	// JobEnded is a job that is over and was seen to end: it wrote its done
 	// marker, or its process went while an engine that had watched it run was
 	// still there.
@@ -1048,8 +1065,8 @@ const (
 	JobLost JobState = "lost"
 )
 
-// JobStates are the three.
-var JobStates = []JobState{JobRunning, JobEnded, JobLost}
+// JobStates are the four.
+var JobStates = []JobState{JobRunning, JobClosing, JobEnded, JobLost}
 
 // Valid reports whether this build knows s.
 func (s JobState) Valid() bool { return slices.Contains(JobStates, s) }
@@ -1165,9 +1182,9 @@ type Runner interface {
 
 	Start(ctx context.Context, box Sandbox, req RunRequest) (RunHandle, error)
 
-	// Poll reports what is known of the background job: running, ended —
-	// finished, or seen to die — or lost with the engine that last saw it
-	// running ([JobState]).
+	// Poll reports what is known of the background job: running, closing (its
+	// harness over, its script not), ended — finished, or seen to die — or
+	// lost with the engine that last saw it running ([JobState]).
 	Poll(ctx context.Context, box Sandbox, handle RunHandle) (JobState, error)
 
 	// Collect reads the finished job's result out of the box, holding its

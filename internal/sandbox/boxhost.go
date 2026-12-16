@@ -139,7 +139,7 @@ var ErrBoxNotHosted = errors.New("sandbox: the node asked does not hold this run
 // BoxReadBudget is how long a node waits for a box's host to make a read of
 // run's box ([BoxReader]) before taking it for a host that did not answer, by
 // what the read may do there: [pollBound], then at the host's share
-// ([BoxReadRequest.AnswerBudget]) the job's end ([JobEndBudget]) with the
+// ([BoxReadRequest.AnswerBudget]) the job's end ([endBudget]) with the
 // cap's record, for every collection of a turn with a cap and for a stop or
 // loss, the pieces the collection reads whole ([CollectReadWait]), and all
 // after it ([afterCollect]): a slow host is not a stopped one ("Box read budget").
@@ -151,7 +151,7 @@ var ErrBoxNotHosted = errors.New("sandbox: the node asked does not hold this run
 func BoxReadBudget(run PendingRun, read BoxRead, traits ThreadTraits) time.Duration {
 	var before time.Duration
 	if read.mayEnd(run) {
-		before += JobEndBudget
+		before += endBudget(run)
 	}
 	if read.recordsTheCap(run) {
 		before += discardGrace + coord.MaxValueCrossing
@@ -250,14 +250,14 @@ func (r BoxRead) recordsTheCap(run PendingRun) bool {
 // collection's does where run's turn has a wall-clock cap ([PendingRun.Deadline]),
 // since it ends a job still working once that cap has passed
 // ([Coordinator.readBox]), every such collection, as the host judges the cap on
-// its own clock; or where the job's turn cap's watch ended it
-// ([LaunchRecord.EndedAtTurnCap]).
+// its own clock; or where its record says the launching node is ending it
+// ([LaunchRecord.beingEnded]).
 func (r BoxRead) mayEnd(run PendingRun) bool {
 	switch r {
 	case BoxReadStop, BoxReadLoss:
 		return true
 	case BoxReadCollect:
-		return !run.Deadline.IsZero() || run.Launch.EndedAtTurnCap
+		return !run.Deadline.IsZero() || run.Launch.beingEnded()
 	}
 	return false
 }
@@ -425,8 +425,9 @@ type BoxReadReply struct {
 	Node string `json:"node"`
 	// Result is the run's account, floored and with its transcript and
 	// refs bounded ([boundBox]), its text held to what one reply carries
-	// ([CarriedResult]); Ended is whether a cap ended it, its turn's
-	// wall-clock cap or its turn cap. Nil on every other answer.
+	// ([CarriedResult]); Ended is whether the engine ended it: its turn's
+	// wall-clock cap, its turn cap, or its script's bound past its harness.
+	// Nil on every other answer.
 	Result *Result `json:"result,omitempty"`
 	Ended  bool    `json:"ended,omitempty"`
 	// Gone is a box the host found no longer there ([ErrBoxGone]).
@@ -738,7 +739,7 @@ func (c *Coordinator) hostStoreSeen(ctx context.Context, run PendingRun, failed 
 // ([Coordinator.capturesLoss]). So even a replayed or forged request makes no
 // read the run's own protocol is not making: no running job's box is paused and
 // no job ended that is not decided stopped or lost, or claimed past a cap (this
-// node's clock, [LaunchRecord.EndedAtDeadline], [LaunchRecord.EndedAtTurnCap]),
+// node's clock, [LaunchRecord.EndedAtDeadline], [LaunchRecord.beingEnded]),
 // each read ending its job first ([Coordinator.endJob]).
 func (c *Coordinator) ReadHostedBox(ctx context.Context, turnID, launchID, sandboxID string,
 	read BoxRead) (Result, bool, error) {

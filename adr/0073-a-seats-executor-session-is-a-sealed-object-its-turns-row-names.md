@@ -1523,7 +1523,9 @@ seat before its take.
 a loss's add `JobEndBudget` (the wait and the kill, 145 seconds) to a
 collection's at the host's three-quarter share, about 193.3 seconds more, so a
 host's take after an end at its bound is still given its whole
-`SessionTakeBudget`. As `BoxReadBudget` (`internal/sandbox/boxhost.go`) computes
+`SessionTakeBudget`. A run its launching node ended past its harness
+(`internal/sandbox/closing.go`) adds the kill alone, `JobKillWait`: its script
+was asked and waited for before the read. As `BoxReadBudget` (`internal/sandbox/boxhost.go`) computes
 it, a collection of a turn with no cap waits about 5,580.2 seconds (a Claude
 Code one 36 more, for its main thread's read, `MainThreadReadWait`, below) and
 a stop's or a loss's about 5,773.5: the poll's 60-second bound, and at the
