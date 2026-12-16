@@ -104,11 +104,12 @@ func (AntigravityCLI) Command(req sandbox.RunRequest, session Session, paths Pat
 // name its stream and hooks give it: the subagent tools, whose requests ride
 // a conversation of their own the stream never shows; the background tools,
 // whose work outlives the turn; ask_question, which nobody answers headless;
-// and search_web, whose own model request no stream reports (measured: the
-// stand-in served 4 requests for 3 responses), so it would go uncharged and
-// past the cap. permissions.deny reaches none of them and no setting removes
-// one (measured), so a PreToolUse hook denies each ([agyHooks]), and the
-// run's watch stops a run where one ran anyway ([agyWatch]).
+// and search_web, whose own model request neither the stream nor any file agy
+// keeps records (measured: the stand-in served 4 requests for 3 responses), so
+// it would go uncharged and past the cap. permissions.deny reaches none of
+// them and no setting removes one (measured), so a PreToolUse hook denies each
+// ([agyHooks]), and the run's watch stops a run where one ran anyway
+// ([agyWatch]).
 var agyDenied = []string{"ask_question", "define_subagent", "invoke_subagent", "manage_subagents", "manage_task",
 	"run_workflow", "schedule", "search_web", "swarm"}
 
