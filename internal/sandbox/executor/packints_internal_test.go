@@ -512,8 +512,8 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"codexguard.go": true, "copilot.go": true, "copilotrepo.go": true, "end.go": true,
 		"geminicountkept.go": true, "grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
-		"kimicarry.go": true, "muse.go": true, "musetrim.go": true, "opencode.go": true, "pi.go": true,
-		"planshed.go": true, "qwenusage.go": true, "trim.go": true, "trimwhole.go": true}
+		"kimicarry.go": true, "muse.go": true, "musetrim.go": true, "opencode.go": true, "opencodeended.go": true,
+		"pi.go": true, "planshed.go": true, "qwenusage.go": true, "trim.go": true, "trimwhole.go": true}
 	files, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)

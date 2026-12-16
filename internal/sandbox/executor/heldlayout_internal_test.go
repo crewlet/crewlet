@@ -165,10 +165,11 @@ func TestASetOfIdsIsChargedAtLeastWhatItHolds(t *testing.T) {
 func TestEveryMapAReadingHoldsIsChargedAtItsPuts(t *testing.T) {
 	t.Parallel()
 	neverDeletes := map[string]string{
-		"kimiEvents.steps":     "each turn's most steps, set and raised, never deleted",
-		"codexResponses.turns": "each of the run's own turns, set, never deleted",
-		"codexResponses.under": "each root turn's sub-agent responses, raised, never deleted",
-		"museEvents.children":  "each subagent thread the script added records of, set, never deleted",
+		"kimiEvents.steps":      "each turn's most steps, set and raised, never deleted",
+		"codexResponses.turns":  "each of the run's own turns, set, never deleted",
+		"codexResponses.under":  "each root turn's sub-agent responses, raised, never deleted",
+		"museEvents.children":   "each subagent thread the script added records of, set, never deleted",
+		"openCodeEvents.newest": "each stopped session's newest request, set, never deleted: at most the list's thousand",
 	}
 	roots := []reflect.Type{reflect.TypeFor[follower](), reflect.TypeFor[demotedCount]()}
 	for _, h := range Registered() {
