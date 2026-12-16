@@ -235,13 +235,15 @@ func TestACodexRunAtItsCapTakesNoFurtherTurn(t *testing.T) {
 	}
 }
 
-// A CODEX RUN WHOSE FURTHER TURN FAILS FAILS, MARKED CUT: the turn that was to
-// hand its sub-agent's result to the model ended in error, so the run reads as
-// that turn's failure, and its answer is not the whole of its work.
+// A CODEX RUN WHOSE FURTHER TURN FAILS KEEPS ITS ANSWER, MARKED CUT: the
+// further turn is the engine's delivery, not the main agent's work, so the run
+// keeps its last turn's answer and status, says the delivery failed beside it,
+// takes no other, and is marked cut, its charge too, as the failed request
+// states no usage.
 //
-// Mutation: keep the first turn's status, or go on taking further turns, and
-// the run succeeds or never ends.
-func TestACodexRunWhoseFurtherTurnFailsFailsMarkedCut(t *testing.T) {
+// Mutation: read the further turn's failure as the run's, or go on taking
+// further turns, and the run fails or never ends.
+func TestACodexRunWhoseFurtherTurnFailsKeepsItsAnswerMarkedCut(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
 	plantFile(t, filepath.Join(record, "follow-fails"), "")
@@ -249,9 +251,13 @@ func TestACodexRunWhoseFurtherTurnFailsFailsMarkedCut(t *testing.T) {
 	if execs := recorded(t, record, "execs"); len(execs) != 2 {
 		t.Errorf("execs %q; want the run's turn and one further one", execs)
 	}
-	if res.Success || !strings.Contains(res.Error, "stream disconnected") || res.SubagentGap != types.SubagentCut {
-		t.Errorf("the run collects success %v (%q), sub-agents %q; want the further turn's failure, cut",
-			res.Success, res.Error, res.SubagentGap)
+	if !res.Success || !strings.HasPrefix(res.Text, "done") || !strings.Contains(res.Text, "sub-agents' results failed") ||
+		res.HarnessCutOff {
+		t.Errorf("the run collects success %v, %q (%q), cut off %v; want its own turn's answer, saying the delivery "+
+			"failed", res.Success, res.Text, res.Error, res.HarnessCutOff)
+	}
+	if res.SubagentGap != types.SubagentCut || res.SpendGap != types.SpendCut || res.SpendGapWhy != types.SpendWhyDeliveryFailed {
+		t.Errorf("the run is marked %q, spend %q (%q); want both cut", res.SubagentGap, res.SpendGap, res.SpendGapWhy)
 	}
 	if got := subagentsLine(t, box); got != subagentsWant(1, 0, 1) {
 		t.Errorf("the stream's sub-agent count is %q", got)

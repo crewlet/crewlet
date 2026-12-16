@@ -34,6 +34,16 @@ func (p Paths) CodexFollowUp() string { return p.WorkDir() + "/codex-follow-up" 
 const codexSubagentsFollowUp = "Your sub-agents have finished, and their results are above. " +
 	"Give your final answer to the task, including what they found."
 
+// codexFurtherEvent and codexFurtherFailedEvent are the lines a run's script
+// adds to its stream before each further turn ([codexRun]) and after one that
+// failed. THE FURTHER TURN IS THE ENGINE'S DELIVERY, never the main agent's
+// work: one that fails leaves the run its last answer and that answer's
+// status ([codexEvents.furtherFailed]), marked, and the loop ends.
+const (
+	codexFurtherEvent       = "crewlet.further_turn"
+	codexFurtherFailedEvent = "crewlet.further_turn_failed"
+)
+
 // codexSubagentsEvent is the type of the line a run's script adds to its
 // stream once its harness is over: codex-settle's count of the run's sub-agent
 // threads, those still working and those whose result reached no request.
@@ -45,8 +55,9 @@ const codexSubagentsEvent = "crewlet.subagents"
 // and the run's responses are under its cap (limit, 0 none: a further turn's
 // request would take it past), codex-settle until the run's sub-agent threads
 // are idle and, where a result reached no request, `exec --remote resume` of
-// the thread on [codexSubagentsFollowUp], its status the run's. A TERM, an
-// end's, ends whichever runs, as the end protocol ends a harness.
+// the thread on [codexSubagentsFollowUp] ([codexFurtherEvent]); the status of
+// the last turn that did not fail is the run's. A TERM, an end's, ends
+// whichever runs, as the end protocol ends a harness.
 func codexRun(paths Paths, limit int) string {
 	q := shellword.Quote
 	sock := q("unix://" + paths.CodexSocket())
@@ -61,10 +72,12 @@ thread || :; rollout || :
 %[3]s -rollout "$(sed -n 1p %[7]s)" -after "$(sed -n 2p %[7]s)" > %[4]s.next & cp=$!
 wait "$cp" && mv -f %[4]s.next %[4]s && read -r _ _ _ _ _ su _ sr < %[4]s || break
 [ "$su" -gt 0 ] && { [ %[8]d = 0 ] || [ "$sr" -lt %[8]d ]; } || break
-printf '%%s\n' %[5]s > %[6]s && { codex exec --json --remote %[1]s resume "$tid" - < %[6]s & cp=$!; wait "$cp"; c=$?; }
+printf '%%s\n' %[5]s > %[6]s && printf '{"type":"%[9]s"}\n' && { codex exec --json --remote %[1]s resume "$tid" - < %[6]s & cp=$!; wait "$cp"; fc=$?; }
+[ "$fc" = 0 ] || { printf '{"type":"%[10]s"}\n'; break; }
 done
 exit "$c"; }
-`, sock, q(paths.CodexCapFired()), codexSettle(paths), settled, q(codexSubagentsFollowUp), follow, pointer, limit)
+`, sock, q(paths.CodexCapFired()), codexSettle(paths), settled, q(codexSubagentsFollowUp), follow, pointer, limit,
+		codexFurtherEvent, codexFurtherFailedEvent)
 }
 
 // codexSettle is the note helper's codex-settle on the run's app-server and

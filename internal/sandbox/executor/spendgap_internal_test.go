@@ -336,7 +336,7 @@ var spendGapRows = map[string]spendGapRow{
 	ClaudeCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyNoResult, types.SpendWhyModelUsageUnread,
 		types.SpendWhySubagentsUnsaid}},
 	CodexName: {Cases: []types.SpendGapWhy{types.SpendWhyRolloutUnread, types.SpendWhyRolloutLineTorn,
-		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread, types.SpendWhySubagentCut}},
+		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread, types.SpendWhySubagentCut, types.SpendWhyDeliveryFailed}},
 	GeminiCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyResultUnread}},
 	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
 		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordRefused,

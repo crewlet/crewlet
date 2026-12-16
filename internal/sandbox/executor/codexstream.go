@@ -110,6 +110,11 @@ type codexEvents struct {
 	subagentsSaid        bool
 	subagentsWorking     int
 	subagentsUndelivered int
+	// beforeFurther is how the run stood before its newest further turn
+	// ([codexFurtherEvent]), and furtherFailed says one failed, which leaves
+	// the run as it stood then.
+	beforeFurther codexEnding
+	furtherFailed bool
 	// responses is the model responses the run's rollout lines record
 	// ([codexEvents.Requests]), counted as each line is fed, whatever the
 	// rollout's bound kept of it; skippedResponses, those of lines past the
@@ -198,6 +203,11 @@ func (d *codexEvents) Line(line []byte) {
 		d.keepRollout(ev.Line)
 	case codexCappedEvent:
 		d.capped = max(ev.Rounds, 1)
+	case codexFurtherEvent:
+		d.beforeFurther = d.ending()
+	case codexFurtherFailedEvent:
+		d.restore(d.beforeFurther)
+		d.furtherFailed = true
 	case codexSubagentsEvent:
 		if ev.Spawned != nil {
 			d.subagentsSaid, d.subagentsWorking, d.subagentsUndelivered = true, ev.Active, ev.Undelivered
@@ -447,9 +457,38 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	case d.subagentsWorking > 0:
 		// A REQUEST IN FLIGHT as the run ended states no usage anywhere.
 		return types.SpendCut, types.SpendWhySubagentCut
+	case d.furtherFailed:
+		// A FAILED TURN'S LAST REQUEST, a stream that broke, writes no
+		// token_usage_record (0.171.0 writes one per response it completes).
+		return types.SpendCut, types.SpendWhyDeliveryFailed
 	}
 	return "", ""
 }
+
+// codexEnding is what of a run's stream its answer and status are read off.
+type codexEnding struct {
+	answer             string
+	answerDropped      int
+	completed          bool
+	failure, lastError string
+}
+
+// ending is how the run stands now.
+func (d *codexEvents) ending() codexEnding {
+	return codexEnding{answer: d.answer, answerDropped: d.answerDropped, completed: d.completed,
+		failure: d.failure, lastError: d.lastError}
+}
+
+// restore puts the run back as e stood.
+func (d *codexEvents) restore(e codexEnding) {
+	d.answer, d.answerDropped, d.completed, d.failure, d.lastError = e.answer, e.answerDropped, e.completed,
+		e.failure, e.lastError
+}
+
+// codexDeliveryFailedWords is what a run whose further turn failed adds to its
+// answer: the engine's turn to hand the main agent its sub-agents' results.
+const codexDeliveryFailedWords = "(the turn that was to hand the main agent its sub-agents' results failed, " +
+	"so this answer is the one it gave before them)"
 
 // subagentGap is the run's sub-agents' end ([sandbox.Result.SubagentGap]):
 // cut where the script counted one still working as the run ended, or one
@@ -648,6 +687,9 @@ func (d *codexEvents) Result() sandbox.Result {
 	}
 	res := sandbox.Result{Text: d.answer, SessionID: d.threadID, DeliveredRefs: deliveredRefs(d.answer),
 		SubagentGap: d.subagentGap()}
+	if d.furtherFailed {
+		res.Text = withNote(res.Text, codexDeliveryFailedWords)
+	}
 	if d.answerDropped > 0 {
 		res.Text = withNote(res.Text, fmt.Sprintf("(%s more of the answer not kept: past the %s a run's "+
 			"answer is read to)", humanSize(int64(d.answerDropped)), humanSize(int64(d.bound()))))
