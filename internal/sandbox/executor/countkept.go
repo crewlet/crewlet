@@ -66,7 +66,12 @@ func (r *Runner) keptCount(kept keptCounter) *counterRecord {
 func (c *counterRecord) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
 	c.most.InFlight = c.inFlight
 	body, size, err := box.OpenRange(ctx, c.kept.counterPath(PathsFor(box)), 0, keptCounterBytes+1)
-	if err != nil {
+	switch {
+	case refusedRecord(err) != "":
+		// NOT THE WRITER'S FILE: damaged, as one that does not read as its line is.
+		c.most.Undecided = max(c.most.Undecided, 1)
+		return c.most, nil
+	case err != nil:
 		return c.most, fmt.Errorf("executor: opening the run's request counter: %w", err)
 	}
 	defer func() { _ = body.Close() }()

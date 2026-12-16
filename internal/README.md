@@ -138,6 +138,7 @@
 | `sandbox` | The executor runtime: every agent seat's executor is its harness's own run in a box, launched detached, collected and resumed by the engine, its session kept between boxes; the in-box runners are `sandbox/executor`'s. |
 | `sandbox/homecache` | A node's cache of provisioned container box homes: a seat's setup run once per key, a new box's home copied from it, no credential ever kept. |
 | `sandbox/kubetest` | TEST-ONLY: a stand-in cluster behind client-go's fakes whose pods run each exec's real shell, so a suite drives the `kubernetes` cell end to end. |
+| `sandbox/kubetest/kubemsg` | TEST-ONLY: the refusals Kubernetes' scheduler and API server word, adapted from its source under the Apache License 2.0 (its LICENSE beside it), for `sandbox/kubetest`. |
 | `notehelper` | A `main` package built per box arch with the engine and written into a box: beside a harness with no hook or plugin, hands it the bridge's notes, caps a turn's model responses and reports skill loads, through an adapter (Codex app-server). |
 | `notehelper/helperbuild` | The one recipe that builds the note helper per box arch, for the release, the image, `make notehelper` and the tests (`WithHelpers`). |
 | `notehelper/helpersource` | The committed digest of the note helper's source, which the helper carries and the engine checks, so a helper from other source is refused. |

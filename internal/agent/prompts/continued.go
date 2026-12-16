@@ -1062,7 +1062,7 @@ func checkoutsAgain(checkout string) string {
 // keptBox is what a run continuing its conversation's last turn's session in
 // the box that turn left is told, in turn's word for a turn (internal/sandbox's
 // keptbox.go): that its checkout and uncommitted changes are as that turn left
-// them, its tools too unless its container was made again (recreated) or its
+// them, its tools too unless the box was made again over its home (recreated) or its
 // home restored into a new box (restored), both of which keep only its home;
 // that nothing it left running runs, the box having been stopped; that the
 // files written from credentials were written again; and each file the engine
@@ -1073,7 +1073,7 @@ func keptBox(turn string, box NextBox, removed []string, more int) string {
 		turn + " left:")
 	switch box {
 	case NextBoxRecreated:
-		w.WriteString(" its checkout and uncommitted changes are as it left them, but its container was made" +
+		w.WriteString(" its checkout and uncommitted changes are as it left them, but the box was made" +
 			" again from the same image over its home, so anything it installed or wrote outside `$HOME`" +
 			" is gone.")
 	case NextBoxRestored:
@@ -1216,8 +1216,8 @@ const (
 	NextBoxNew NextBox = ""
 	// NextBoxKept is the box the last turn left, kept where it ran.
 	NextBoxKept NextBox = "kept"
-	// NextBoxRecreated is the box the last turn left, its container made again
-	// over its home.
+	// NextBoxRecreated is the box the last turn left, made again over its home:
+	// its container made again, or a kubernetes home's new pod.
 	NextBoxRecreated NextBox = "recreated"
 	// NextBoxRestored is the box the last turn left, its home sealed and
 	// restored into a new box of the same setup.
@@ -1228,8 +1228,8 @@ const (
 	// NextBoxElsewhere is a new box, the one the last turn left being kept on
 	// the node the seat ran on then.
 	NextBoxElsewhere NextBox = "elsewhere"
-	// NextBoxGone is a new box, the one the last turn left having been kept on
-	// this node with its home since gone from its disk.
+	// NextBoxGone is a new box, the one the last turn left having been kept,
+	// on this node's disk or a kubernetes claim, with its home since gone.
 	NextBoxGone NextBox = "gone"
 	// NextBoxUnsealed is a new box, the one the last turn left having been
 	// sealed to move with its home unreadable since.
@@ -1238,11 +1238,23 @@ const (
 	// sealed to move while this node's restores stayed busy past the launch's
 	// wait.
 	NextBoxUnrestored NextBox = "unrestored"
+	// NextBoxMismatch is a new box, the one the last turn left no longer
+	// fitting this turn's harness, cell, image or setup steps.
+	NextBoxMismatch NextBox = "mismatch"
+	// NextBoxUnreachable is a new box, the one the last turn left having been
+	// kept on storage no node could mount within the launch's wait, or gone
+	// from under it.
+	NextBoxUnreachable NextBox = "unreachable"
+	// NextBoxSetupUnknown is a new box, the one the last turn left, kept or
+	// sealed, naming no record of its setup that its harness's shared memory
+	// could be brought back to.
+	NextBoxSetupUnknown NextBox = "setup_unknown"
 )
 
 // NextBoxes are every box this build tells.
 var NextBoxes = []NextBox{NextBoxNew, NextBoxKept, NextBoxRecreated, NextBoxRestored, NextBoxTaken,
-	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored}
+	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored, NextBoxMismatch, NextBoxUnreachable,
+	NextBoxSetupUnknown}
 
 // Valid reports whether b is one this build tells.
 func (b NextBox) Valid() bool { return slices.Contains(NextBoxes, b) }
@@ -1306,8 +1318,8 @@ func BuildNextTurn(m NextTurn) string {
 			w.WriteString("The box your last " + said.turn + " left is kept on the node your seat ran on " +
 				"then, and this " + said.turn + " runs on another. " + unmovedSaid(m.Unmoved, said.turn))
 		case NextBoxGone:
-			w.WriteString("The box your last " + said.turn + " left was kept on this node, but its files" +
-				" are gone from the node's disk. ")
+			w.WriteString("The box your last " + said.turn + " left was kept, but its files are gone from" +
+				" where it was kept. ")
 		case NextBoxUnsealed:
 			w.WriteString("The box your last " + said.turn + " left was sealed to move with this " +
 				"conversation, but its home could not be read back whole, so it is gone. ")
@@ -1315,6 +1327,17 @@ func BuildNextTurn(m NextTurn) string {
 			w.WriteString("The box your last " + said.turn + " left was sealed to move with this " +
 				"conversation, but this node was restoring as many boxes as it holds at once for longer " +
 				"than a launch waits, so it was not restored. ")
+		case NextBoxMismatch:
+			w.WriteString("The box your last " + said.turn + " left was kept, but what this " + said.turn +
+				" runs with has changed since (its harness, where its boxes run, or its box's image or setup" +
+				" steps), so that box no longer fits and was let go. ")
+		case NextBoxUnreachable:
+			w.WriteString("The box your last " + said.turn + " left was kept on storage that no node " +
+				"could reach in time, so it is gone. ")
+		case NextBoxSetupUnknown:
+			w.WriteString("The box your last " + said.turn + " left could not be brought back to its setup: " +
+				"what its setup put in your harness's memory beside yours could no longer be told, so it was " +
+				"not used. ")
 		}
 		w.WriteString("You are in a new box")
 		if m.Checkout == "" {

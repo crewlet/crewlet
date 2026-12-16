@@ -3509,6 +3509,11 @@ type PriorBox struct {
 	// the reset removed ([openNotes]): that job is over, so the launch reports each
 	// ([CoordinatorOptions.WakesEnded]), and its delivery runs as a turn of its own.
 	Wakes []RunNote
+
+	// MemoryLaunch is the digest of the box's record of what that job's
+	// launch restored of its harness's memory ([LaunchRecord.MemoryLaunch]),
+	// whose setup listing a job continuing in the box carries ([MemorySetup]).
+	MemoryLaunch string
 }
 
 // KeptBoxMaxAge is how old a turn's box may be ([PendingRun.BoxSince]) for a
@@ -4017,7 +4022,8 @@ type LaunchRecord struct {
 	// launch restored of its harness's memory ([RunHandle.MemoryLaunch]): a
 	// take applies nothing against a record the box no longer holds as
 	// written, which the job's model could rewrite. Empty where none was
-	// restored.
+	// recorded; a launch that could not read the seat's memory records its
+	// setup listing alone, which a take applies nothing from.
 	MemoryLaunch string `json:"memory_launch,omitempty"`
 
 	// Extra is every key of the job's record THIS BUILD DOES NOT KNOW, kept verbatim and

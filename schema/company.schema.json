@@ -3205,6 +3205,15 @@
           "$ref": "#/$defs/BoxSize",
           "description": "The least a box pod requests: a seat's first box asks for this, a later one what the seat's last boxes used, up to the ceiling."
         },
+        "home_bytes": {
+          "description": "The size of each kept home's claim, in bytes, with storage_class. Unset = 10 GiB, over twice the largest turn-end home measured (4.08 GB, a cold Go build); 1 GiB to 1 TiB.",
+          "maximum": 1099511627776,
+          "minimum": 1073741824,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "image": {
           "description": "Every box pod's image, pinned by digest (name@sha256:...). It holds a POSIX sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with.",
           "type": [
@@ -3248,6 +3257,15 @@
         },
         "runtime_class": {
           "description": "The RuntimeClass every box pod runs under, such as gvisor.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "storage_class": {
+          "description": "The StorageClass a conversation's box home is kept on, as a PersistentVolumeClaim its next turn continues in on any node: one whose volumes are encrypted at rest, since a kept home is plaintext on its volume (the EBS CSI driver's class needs encrypted: \"true\" and kmsKeyId; it defaults to plaintext). It binds at its claim's first pod (volumeBindingMode WaitForFirstConsumer) and deletes its volumes (reclaimPolicy Delete). Unset, no box is kept: every home goes with its pod.",
           "type": [
             "string",
             "number",

@@ -1306,7 +1306,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	// THE NODE'S KEPT BOXES, and its watch over them for the coordinator's
 	// life (keptbox.go).
 	c.kept.store, c.kept.heads, c.kept.meter = opts.KeptBoxes, opts.Heads, opts.KeptMeter
-	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]string{}, map[string]bool{}, make(chan struct{}, 1)
+	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]launchKey{}, map[string]bool{}, make(chan struct{}, 1)
 	c.kept.parked = map[string]int64{}
 	c.kept.archives, c.kept.sealing, c.kept.sealWake = opts.BoxArchives, map[string]*sealJob{}, make(chan struct{}, 1)
 	c.kept.seals = make(chan struct{}, SealsAtOnce)

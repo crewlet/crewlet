@@ -253,6 +253,9 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 			// And the wakes that job was handed and never read, which this
 			// write removes ([openNotes]) for the launch to report.
 			Wakes: unreadWakes(existing.Steer.Notes),
+			// And its memory record, whose setup listing the box keeps
+			// ([PriorBox.MemoryLaunch]).
+			MemoryLaunch: existing.Launch.MemoryLaunch,
 		}
 		// THE TURN'S CODE HOLDS ARE UNIONED, never reset: the turn may still
 		// depend on what an earlier job named, and once parked this row is

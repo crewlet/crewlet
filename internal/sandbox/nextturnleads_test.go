@@ -19,21 +19,25 @@ type nextTurnCase struct {
 	Box    bool     `json:"box"`
 	Sealed bool     `json:"sealed"`
 	KeptOn bool     `json:"kept_on"`
+	Lost   bool     `json:"lost"`
 	Leads  []string `json:"leads"`
 }
 
 // leadWords are the words a case's continuation carries for each lead the
 // runner writes.
 var leadWords = map[string]string{
-	"Brief":      "in the box your last turn left, then the fresh brief",
-	"Recreated":  "in the box your last turn left, made again, then the fresh brief",
-	"Restored":   "your last turn's home, moved into a new box, then the fresh brief",
-	"Taken":      "your last turn's box went on elsewhere, then the fresh brief",
-	"Gone":       "your last turn's box is gone, then the fresh brief",
-	"Unsealed":   "your last turn's sealed box could not be read back, then the fresh brief",
-	"Unrestored": "your last turn's box waited past the node's restores, then the fresh brief",
-	"Elsewhere":  "your last turn's box is on another node, then the fresh brief",
-	"Replaced":   "a new turn of this conversation begins here, then the fresh brief",
+	"Brief":        "in the box your last turn left, then the fresh brief",
+	"Recreated":    "in the box your last turn left, made again, then the fresh brief",
+	"Restored":     "your last turn's home, moved into a new box, then the fresh brief",
+	"Taken":        "your last turn's box went on elsewhere, then the fresh brief",
+	"Gone":         "your last turn's box is gone, then the fresh brief",
+	"Unsealed":     "your last turn's sealed box could not be read back, then the fresh brief",
+	"Unrestored":   "your last turn's box waited past the node's restores, then the fresh brief",
+	"Elsewhere":    "your last turn's box is on another node, then the fresh brief",
+	"Mismatch":     "your last turn's box no longer fits, then the fresh brief",
+	"Unreachable":  "your last turn's box was on storage no node reached, then the fresh brief",
+	"SetupUnknown": "your last turn's box named no setup to bring back, then the fresh brief",
+	"Replaced":     "a new turn of this conversation begins here, then the fresh brief",
 }
 
 // runnerWrote is the continuation a next turn's runner writes for read: what
@@ -47,19 +51,21 @@ func runnerWrote(t *testing.T, rig *coordRig, read *ConversationBase,
 
 	t.Helper()
 	ctx := t.Context()
-	r, found, err := rig.coordinator.keptOf(ctx, read.Session.Turn)
+	r, found, err := rig.coordinator.KeptBoxOf(ctx, read.Session.Turn, read.Session.KeptOn)
 	if err != nil {
 		t.Fatalf("reading the box kept of %s: %v", read.Session.Turn, err)
 	}
-	if found && read.Session.KeptOn == "" && rig.coordinator.keptOnRead(ctx) {
+	_, own := rig.coordinator.keeperOf(r.Placement).(selfRecording)
+	if found && !own && read.Session.KeptOn == "" && rig.coordinator.keptOnRead(ctx) {
 		read.Session.KeptOn = rig.coordinator.node
 	}
-	return runnerWroteFor(t, read, found && r.TakenBy == "" && r.Gone == "", sealed)
+	waiting := found && r.TakenBy == "" && r.Gone == ""
+	return runnerWroteFor(t, read, waiting, found && !waiting, sealed)
 }
 
-// runnerWroteFor is [runnerWrote] for a probe that read a box waiting here, or
-// none, as box says.
-func runnerWroteFor(t *testing.T, read *ConversationBase, box bool,
+// runnerWroteFor is [runnerWrote] for a probe that read a box waiting here, as
+// box says, one taken or gone, as lost says, or none.
+func runnerWroteFor(t *testing.T, read *ConversationBase, box, lost bool,
 	sealed *executorkeep.BoxArchiveRow) *SessionContinuation {
 
 	t.Helper()
@@ -75,7 +81,7 @@ func runnerWroteFor(t *testing.T, read *ConversationBase, box bool,
 		t.Fatal(err)
 	}
 	for _, c := range cases {
-		if c.Box != box || c.Sealed != (sealed != nil) || c.KeptOn != (read.Session.KeptOn != "") {
+		if c.Box != box || c.Lost != lost || c.Sealed != (sealed != nil) || c.KeptOn != (read.Session.KeptOn != "") {
 			continue
 		}
 		s := &SessionContinuation{Base: true, Sealed: sealed}
@@ -89,8 +95,8 @@ func runnerWroteFor(t *testing.T, read *ConversationBase, box bool,
 		}
 		return s
 	}
-	t.Fatalf("no case of the runner's leads reads a box kept here %v, sealed %v, its end naming a node %v",
-		box, sealed != nil, read.Session.KeptOn != "")
+	t.Fatalf("no case of the runner's leads reads a box kept here %v, lost %v, sealed %v, its end naming a node %v",
+		box, lost, sealed != nil, read.Session.KeptOn != "")
 	return nil
 }
 
@@ -98,18 +104,23 @@ func runnerWroteFor(t *testing.T, read *ConversationBase, box bool,
 // the continuation its runner writes for what its probe read ([runnerWrote]):
 // its box waiting here, it continues in it; sealed by its eviction, its home
 // is restored into a new box; taken by another turn or gone, kept on another
-// node, or nowhere, it starts in a new box told which, and counted so. A lead
+// node, no longer fitting its setup, or nowhere, it starts in a new box told
+// which, and counted so. A lead
 // the runner writes for no such read is never what a case passes on.
 //
 // Mutation: take no box for a launch without the in-place lead (the guard
 // takeKeptBox had), and the sealed, taken, gone, elsewhere and archive-off
-// cases go red.
+// cases go red; hand a box that no longer fits the generic lead, and the
+// setup-changed cases do.
 func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		// left leaves t2's box as the case reads it, answering the sealed box
 		// the log names and the node the base's end names, if any.
-		left   func(*testing.T, *coordRig, KeptBox, *sealedLog) (*executorkeep.BoxArchiveRow, string)
+		left func(*testing.T, *coordRig, KeptBox, *sealedLog) (*executorkeep.BoxArchiveRow, string)
+		// setup, where set, is the next turn's setup key, changed since its
+		// last turn's box was kept.
+		setup  string
 		lead   string
 		counts string
 		moved  executorkeep.BoxLoss
@@ -125,10 +136,22 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 				return &row, ""
 			},
 			lead: "Restored", counts: "restored/"},
+		"waiting here, its setup changed since": {setup: "setup-2", lead: "Mismatch",
+			counts: "fresh/mismatch", moved: executorkeep.BoxMismatch},
+		"sealed by its eviction, its setup changed since": {
+			left: func(t *testing.T, rig *coordRig, _ KeptBox, sealed *sealedLog) (*executorkeep.BoxArchiveRow, string) {
+				evict(t, rig)
+				row, named := sealed.row("t2")
+				if !named {
+					t.Fatal("the evicted box was not sealed")
+				}
+				return &row, ""
+			},
+			setup: "setup-2", lead: "Mismatch", counts: "fresh/mismatch", moved: executorkeep.BoxMismatch},
 		"taken by another turn": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if took, err := rig.coordinator.kept.store.Take(t.Context(), kept.Box, "t2", "t9"); err != nil || !took {
-					t.Fatalf("Take = %v, %v", took, err)
+				if lost, err := rig.coordinator.kept.store.Take(t.Context(), kept.Box, "t2", "t9"); err != nil || lost != "" {
+					t.Fatalf("Take = %q, %v", lost, err)
 				}
 				return nil, ""
 			},
@@ -143,7 +166,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			lead: "Gone", counts: "fresh/gone", moved: executorkeep.BoxGone},
 		"kept on another node": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if err := rig.coordinator.kept.store.Forget(t.Context(), kept.Box); err != nil {
+				if err := rig.coordinator.kept.store.Forget(t.Context(), kept); err != nil {
 					t.Fatal(err)
 				}
 				return nil, "node-b"
@@ -151,7 +174,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			lead: "Elsewhere", counts: "fresh/elsewhere", moved: executorkeep.BoxElsewhere},
 		"kept on another node, this node sealing nothing": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, sealed *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if err := rig.coordinator.kept.store.Forget(t.Context(), kept.Box); err != nil {
+				if err := rig.coordinator.kept.store.Forget(t.Context(), kept); err != nil {
 					t.Fatal(err)
 				}
 				sealed.mu.Lock()
@@ -162,7 +185,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			lead: "Replaced", counts: "fresh/archive_off"},
 		"kept nowhere": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if err := rig.coordinator.kept.store.Forget(t.Context(), kept.Box); err != nil {
+				if err := rig.coordinator.kept.store.Forget(t.Context(), kept); err != nil {
 					t.Fatal(err)
 				}
 				return nil, ""
@@ -172,12 +195,15 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				rig, logbook, _, _, meter, m, sealed := sealingNode(t, 32<<30)
+				rig, logbook, provider, _, meter, m, sealed := sealingNode(t, 32<<30)
 				kept, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
 				var row *executorkeep.BoxArchiveRow
 				on := ""
 				if tc.left != nil {
 					row, on = tc.left(t, rig, kept, sealed)
+				}
+				if tc.setup != "" {
+					provider.key = tc.setup
 				}
 				read := frozenReadOf(logbook, ended)
 				read.Session.KeptOn = on

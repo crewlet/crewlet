@@ -102,7 +102,7 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 // stampActivation records on c the instant the fleet activated the revision it
 // was built from: UTC, and zero for one no activation has named.
 //
-// Once, at build, on both paths ([New], [Engine.Apply]): later it would write
+// Once, at build, on both paths ([New], [buildRevision]): later it would write
 // to an epoch a reader may already hold, and at install it would be missing
 // for what reads the company between build and publish ([Company.ActivatedAt]).
 func stampActivation(c *Company, activatedAt time.Time) {
@@ -160,7 +160,7 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 	applied = append(applied, "secrets")
 	// THE BUILD, which changes nothing; [Buildable] runs the same one.
 	next, sandboxManager, built, err := buildRevision(cfg, e.resolver(), e.plans, e.ledger, e.sandboxOtel, e.fake,
-		homeMeter{metrics: e.metrics}, e.boxOwner, e.kubeUses())
+		homeMeter{metrics: e.metrics}, e.boxOwner, e.kubeUses(), activatedAt)
 	applied = append(applied, built...)
 	if err != nil {
 		log.WarnContext(ctx, "config_apply_failed", "error", err,
@@ -177,7 +177,6 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 				"still serves the previous epoch")
 		return configplane.StatusError, applied, fmt.Errorf("engine: apply: %w", err)
 	}
-	stampActivation(next, activatedAt)
 	// The windows this node kept before a restart, so an LLM fleet balances on
 	// what its members last reported ([Engine.recallReadings]).
 	e.recallReadings(ctx, next)
@@ -344,14 +343,15 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 // directory is refused until a restart.
 func buildRevision(cfg *config.Company, env *config.Resolver, plans *harness.Plans, ledger *fleet.Ledger,
 	otel *sandbox.OtelReceiver, fake fakeCell, homes sandbox.HomeMeter, owner string,
-	uses sandbox.KubeUses) (*Company, *sandbox.Manager, []string, error) {
+	uses sandbox.KubeUses, activatedAt time.Time) (*Company, *sandbox.Manager, []string, error) {
 
 	next, err := newCompany(cfg, env, plans, ledger)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	stampActivation(next, activatedAt)
 	built := []string{"company"}
-	manager, err := buildSandbox(next.Config, env, otel, fake, homes, owner, uses)
+	manager, err := buildSandbox(next.Config, env, otel, fake, homes, owner, uses, next.ActivatedAt)
 	if err != nil {
 		return nil, nil, built, err
 	}
@@ -388,7 +388,7 @@ func signIns(c *Company) []harness.SignInID {
 // the boot snapshot ([Engine.bootSecrets]), which an apply re-reads; a value
 // rotated in between is the rotation gesture, not a different revision.
 func (e *Engine) Buildable(cfg *config.Company) error {
-	_, _, _, err := buildRevision(cfg, e.resolver(), nil, nil, nil, e.fake, nil, e.boxOwner, nil)
+	_, _, _, err := buildRevision(cfg, e.resolver(), nil, nil, nil, e.fake, nil, e.boxOwner, nil, time.Time{})
 	return err
 }
 

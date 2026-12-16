@@ -60,3 +60,32 @@ func TestAKubernetesWriteRefusesATargetThatIsNoRegularFile(t *testing.T) {
 			"and no staged file left", res, err)
 	}
 }
+
+// A READ OF A FILE CLOSED TO THE BOX'S OWN USER IS REFUSED AS ONE, which a
+// retry meets again, and never as a box that did not answer.
+//
+// Mutation: leave the open to fail the exec, and each read here is an error
+// nothing tells from a box that went away.
+func TestAKubernetesReadSaysAFileItsUserMayNotRead(t *testing.T) {
+	t.Parallel()
+	f := newKube(t)
+	ctx := t.Context()
+	box := f.kubeBox(t, sandbox.Spec{})
+	res, err := box.Exec(ctx, "printf kept > shut && chmod 000 shut && id -u", sandbox.ExecOptions{Cwd: box.Home()})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("Exec = %+v, %v", res, err)
+	}
+	root := strings.TrimSpace(res.Stdout) == "0" // Permissions close nothing to root.
+	p := box.Home() + "/shut"
+	_, whole := box.ReadFile(ctx, p)
+	body, _, part := box.OpenRange(ctx, p, 0, 1)
+	if part == nil {
+		_ = body.Close()
+	}
+	for name, err := range map[string]error{"ReadFile": whole, "OpenRange": part} {
+		var refused *sandbox.PathRefusedError
+		if got := errors.As(err, &refused) && refused.Refusal == sandbox.PathDenied; got == root {
+			t.Errorf("%s of a file closed to its user (root %v) = %v, want it refused as denied", name, root, err)
+		}
+	}
+}

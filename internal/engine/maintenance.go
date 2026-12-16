@@ -122,6 +122,10 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// says: no outbox drops what a fleet that removed `platform_mail`
 		// left queued. See [maintenance.PlatformMailJobs].
 		jobs = append(jobs, maintenance.PlatformMailJobs(fleet)...)
+		// AND WHY EACH KEPT KUBERNETES HOME WENT, whatever cells this node
+		// runs: the records outlive a storage class or a cell the company
+		// dropped. See [maintenance.KeptHomeJobs].
+		jobs = append(jobs, maintenance.KeptHomeJobs(fleet, sandbox.KeptBoxMaxAge)...)
 		// The NATIVE backends' records: only some of their classes age out,
 		// so no bucket age expresses the retention. Contributed only where
 		// THIS node runs the backend; the duty is a singleton, so one node's

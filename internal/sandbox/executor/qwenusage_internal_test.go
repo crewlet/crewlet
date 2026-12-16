@@ -1,0 +1,189 @@
+package executor
+
+import (
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// qwenUsageFixture is two runs' usage lines a box's home kept, measured on
+// 0.28.4 against a stand-in answering each request 10 tokens in and 5 out:
+// the first run made 5 requests, its chat file 5 api_response lines; the
+// second, with memories to recall, 3 (recall, the turn, extraction), its
+// chat file 2, no line for the recall selector.
+func qwenUsageFixture(t *testing.T) (first, second string) {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/qwen/0.28.4/usage/usage_record.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(raw), "\n")
+	if len(lines) != 3 || lines[2] != "" {
+		t.Fatalf("the fixture holds %d lines, want 2", len(lines)-1)
+	}
+	return lines[0], lines[1]
+}
+
+// qwenUsageBox is a box whose home kept earlier lines of the usage file, the
+// launch having recorded before as its size, and holds lines past it.
+func qwenUsageBox(t *testing.T, before string, file string) *sandbox.FakeSandbox {
+	t.Helper()
+	box := sandbox.NewFakeSandbox("qwen-usage")
+	paths := PathsFor(box)
+	box.Put(paths.QwenUsageBefore(), before+"\n")
+	box.Put(paths.QwenUsageRecord(), file)
+	return box
+}
+
+// The second run's chat file charged 2 requests, 20 tokens in and 10 out.
+var qwenSecondRunChat = runSpend{input: 20, output: 10}
+
+func TestARunWithRecallIsChargedItsUsageLineAndNoEarlierRunsInAKeptHome(t *testing.T) {
+	first, second := qwenUsageFixture(t)
+	box := qwenUsageBox(t, strconv.Itoa(len(first)), first+second)
+	total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := qwenSecondRunChat
+	spent, requests, why := chargedTotal(&chat, 2, total)
+	if why != "" {
+		t.Fatalf("the run's usage line was refused: %s", why)
+	}
+	// Its own line's 3 requests and 30/15 tokens: the recall the chat file
+	// has no line for charged, the first run's 5 requests and 50/25 never.
+	if requests != 3 || spent.input != 30 || spent.output != 15 || spent.cacheRead != 0 {
+		t.Fatalf("charged %d requests, %+v; want 3 requests, 30 in, 15 out", requests, *spent)
+	}
+}
+
+func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
+	first, _ := qwenUsageFixture(t)
+	// A kill -9 writes no line: the file stands at its launch size.
+	box := qwenUsageBox(t, strconv.Itoa(len(first)), first)
+	total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := qwenSecondRunChat
+	spent, requests, why := chargedTotal(&chat, 2, total)
+	// The gap says the harness wrote no line, which an operator reads as a
+	// run that did not exit cleanly, not as a file that does not read.
+	if !strings.Contains(why, "wrote no usage line") {
+		t.Fatalf("a run with no usage line was charged with gap %q; want it named as no line written", why)
+	}
+	if requests != 2 || *spent != qwenSecondRunChat {
+		t.Fatalf("charged %d requests, %+v; want the chat file's 2, %+v", requests, *spent, qwenSecondRunChat)
+	}
+	// And the run's figure is a lower bound, marked as one.
+	chat = qwenSecondRunChat
+	if _, _, gap, gapWhy := markTotal(&chat, 2, total, "", ""); gap != types.SpendCut ||
+		gapWhy != types.SpendWhyMemoryUncounted {
+		t.Fatalf("a run with no usage line was marked %q (%q); want cut, %q", gap, gapWhy,
+			types.SpendWhyMemoryUncounted)
+	}
+}
+
+// AN UNREAD TOTAL MARKS ITS RUN, BUT NEVER OVER AN EARLIER READ'S MARK, AND A
+// WHOLE ONE CLEARS NONE: charged off the record alone, the run is cut, or
+// unknown where the record charged nothing; a run its chat file already
+// marked keeps that reason; a total read whole leaves the mark it found,
+// since the model's shell may have written it.
+//
+// Mutation: mark a whole total, overwrite an earlier mark, clear a mark on a
+// whole total, or mark cut over a charge of nothing, and a row goes red.
+func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
+	t.Parallel()
+	first, second := qwenUsageFixture(t)
+	read := func(file string) usageTotal {
+		box := qwenUsageBox(t, strconv.Itoa(len(first)), file)
+		total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return total
+	}
+	unread, whole := read(first), read(first+second)
+	for _, c := range []struct {
+		name    string
+		spent   *runSpend
+		total   usageTotal
+		gap     types.SpendGap
+		why     types.SpendGapWhy
+		wantGap types.SpendGap
+		wantWhy types.SpendGapWhy
+	}{
+		{"unread, the record charged some", &runSpend{input: 20, output: 10}, unread, "", "", types.SpendCut,
+			types.SpendWhyMemoryUncounted},
+		{"unread, the record charged nothing", nil, unread, "", "", types.SpendUnknown,
+			types.SpendWhyMemoryUncounted},
+		{"unread over the record's own mark", &runSpend{input: 20}, unread, types.SpendCut,
+			types.SpendWhyRecordLineUnread, types.SpendCut, types.SpendWhyRecordLineUnread},
+		{"whole", &runSpend{input: 20, output: 10}, whole, "", "", "", ""},
+		{"whole over the record's own mark", &runSpend{input: 20}, whole, types.SpendCut,
+			types.SpendWhyRecordLineUnread, types.SpendCut, types.SpendWhyRecordLineUnread},
+	} {
+		if _, _, gap, why := markTotal(c.spent, 2, c.total, c.gap, c.why); gap != c.wantGap || why != c.wantWhy {
+			t.Errorf("%s: marked %q (%q), want %q (%q)", c.name, gap, why, c.wantGap, c.wantWhy)
+		}
+	}
+}
+
+func TestAUsageLineTheShellRewroteNeverChargesLessThanTheChatFile(t *testing.T) {
+	line := `{"models":{"stub-model":{"requests":3,"inputTokens":1,"outputTokens":1,"cachedTokens":0}}}` + "\n"
+	box := qwenUsageBox(t, "0", line)
+	total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := qwenSecondRunChat
+	spent, _, why := chargedTotal(&chat, 2, total)
+	if why != "" || spent.input != 20 || spent.output != 10 {
+		t.Fatalf("charged %+v (%q); want the chat file's 20 in and 10 out at least", *spent, why)
+	}
+}
+
+func TestAUsageFileThatDoesNotReadWholeLeavesTheChatFilesChargeAndAGap(t *testing.T) {
+	first, second := qwenUsageFixture(t)
+	n := strconv.Itoa(len(first))
+	for name, tc := range map[string]struct{ before, file string }{
+		"the run's line cut short":         {n, first + second[:len(second)-10]},
+		"a line that is not JSON":          {n, first + "not json\n"},
+		"a negative counter":               {n, first + `{"models":{"m":{"requests":-3,"inputTokens":1,"outputTokens":1,"cachedTokens":0}}}` + "\n"},
+		"more cached than input":           {n, first + `{"models":{"m":{"requests":3,"inputTokens":1,"outputTokens":1,"cachedTokens":2}}}` + "\n"},
+		"no models":                        {n, first + `{"sessionId":"x"}` + "\n"},
+		"fewer requests than counted":      {n, first + `{"models":{"m":{"requests":1,"inputTokens":99,"outputTokens":99,"cachedTokens":0}}}` + "\n"},
+		"more lines than a run writes":     {"0", strings.Repeat(second, qwenUsageMaxLines+1)},
+		"past the bound":                   {"0", second + strings.Repeat(" ", qwenUsageMaxBytes) + "\n"},
+		"a file that shrank":               {strconv.Itoa(len(first) + len(second) + 1), first + second},
+		"a size the launch refused (link)": {"refused", first + second},
+		"no size recorded":                 {"", first + second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			box := qwenUsageBox(t, tc.before, tc.file)
+			total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box))
+			if err != nil {
+				t.Fatal(err)
+			}
+			chat := qwenSecondRunChat
+			spent, requests, why := chargedTotal(&chat, 2, total)
+			if why == "" || requests != 2 || *spent != qwenSecondRunChat {
+				t.Fatalf("charged %d requests, %+v, gap %q; want the chat file's charge and a gap", requests, *spent, why)
+			}
+		})
+	}
+}
+
+func TestTheLaunchRecordsTheUsageFilesSizeBeforeQwenCodeStarts(t *testing.T) {
+	paths := PathsFor(sandbox.NewFakeSandbox("qwen-usage-launch"))
+	script := qwenUsageBefore(paths)
+	for _, want := range []string{paths.QwenUsageRecord(), paths.QwenUsageBefore(), "wc -c", "refused", "-L"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("the launch's size record does not name %q:\n%s", want, script)
+		}
+	}
+}

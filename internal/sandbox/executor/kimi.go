@@ -150,6 +150,7 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	line(`kserver() { p=$(cat %s 2> /dev/null) || p=; case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2> /dev/null && end "$p" ;; esac; }`,
 		q(paths.KimiServerPid()))
 	b.WriteString(home.gate())
+	b.WriteString(recordsDue())
 	b.WriteString(launchHarness("node "+q(paths.KimiDriver())+" "+q(settings)+` "$@"`, paths))
 	line(`kserver; kput; trap - EXIT TERM INT HUP`)
 	line(`%s`, kimiRestoreMCP(paths))
@@ -182,21 +183,33 @@ const kimiUsageMark = "crewlet.usage"
 // agent's wire.jsonl in the run's session ([kimiSessionOf]) past the lines it
 // held before the run ([kimiLinesBefore]) — the main agent's requests
 // (`usageScope: turn`), its compactions' (`session`) and each subagent's,
-// which KAP's turns leave out (measured on 2.7.2). A box with no awk adds no
-// mark, and says so.
+// which KAP's turns leave out (measured on 2.7.2). One that is there and
+// cannot be read is said ([unreadRecordShell]), and none is read where the
+// lines it held before cannot be: an earlier run's spend is never charged. A
+// box with no awk adds no mark, and says so.
 func kimiUsage(paths Paths) string {
 	q := shellword.Quote
-	return `if command -v awk > /dev/null 2>&1; then
+	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
   printf '%s\n' '{"type":"` + kimiUsageMark + `"}'
-  if [ -n "$s" ]; then
-    for w in ` + q(paths.KimiSessions()) + `/*/"$s"/agents/*/wire.jsonl; do
-      [ -f "$w" ] || continue
-      before=$(awk -v f="$w" '{ n = $1; sub(/^[0-9]+ /, ""); if ($0 == f) { print n; exit } }' ` +
-		q(paths.KimiLinesBefore()) + ` 2> /dev/null); before=${before:-0}
-      awk -v n="$before" 'NR > n && (index($0, "{\"type\":\"usage.record\"") == 1 || index($0, "{\"type\":\"turn.ended\"") == 1)' "$w" 2> /dev/null
-    done
+  if [ -n "$s" ] && crrecords ` + q(paths.KimiSessions()) + `; then
+    if ! crplain ` + q(paths.KimiLinesBefore()) + `; then crunread; else
+    # THE WORKSPACE THAT HOLDS THE SESSION (kh), or every one where none does.
+    kimiholds() { [ ! -L "$kd" ] && { [ -e "$kd/$s" ] || [ -L "$kd/$s" ]; }; }
+    kh=; for kd in ` + q(paths.KimiSessions()) + `/*; do kimiholds && kh=1; done
+    for kd in ` + q(paths.KimiSessions()) + `/*; do
+      if [ -n "$kh" ]; then kimiholds || continue; else crdirect "$kd" || continue; fi
+      [ -d "$kd" ] && crrecords "$kd/$s" && crrecords "$kd/$s/agents" || continue
+      for w in "$kd/$s"/agents/*; do
+        if [ -f "$w" ] && [ ! -L "$w" ]; then continue; fi
+        crrecords "$w" && crrecord "$w/wire.jsonl" || continue
+        w=$w/wire.jsonl
+        before=$(awk -v f="$w" '{ n = $1; sub(/^[0-9]+ /, ""); if ($0 == f) { print n; exit } }' ` +
+		q(paths.KimiLinesBefore()) + ` 2> /dev/null) || { crunread; continue; }
+        awk -v n="${before:-0}" 'NR > n && (index($0, "{\"type\":\"usage.record\"") == 1 || index($0, "{\"type\":\"turn.ended\"") == 1)' "$w" 2> /dev/null || crunread
+      done
+    done; fi
   fi
-else
+  ` + recordsRead() + `else
   echo 'crewlet: this box has no awk, so the run'"'"'s own usage was not read from its session' >&2
 fi
 `

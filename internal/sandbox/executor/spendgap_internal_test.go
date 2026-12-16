@@ -263,32 +263,36 @@ func TestARecordChargedRunIsMarkedWhereItsRecordFallsShort(t *testing.T) {
 		streamed  *runSpend
 		requests  int
 		record    *recordSpend
-		changed   bool
+		unread    sandbox.WithheldReason
 		streamGap types.SpendGap
 		want      types.SpendGap
 		why       types.SpendGapWhy
 	}{
-		{"no record, the stream stated some", some, 3, &recordSpend{}, false, "", types.SpendCut,
+		{"no record, the stream stated some", some, 3, &recordSpend{}, "", "", types.SpendCut,
 			types.SpendWhyRecordMissing},
-		{"no record, the stream stated nothing", nil, 3, &recordSpend{}, false, "", types.SpendUnknown,
+		{"no record, the stream stated nothing", nil, 3, &recordSpend{}, "", "", types.SpendUnknown,
 			types.SpendWhyRecordMissing},
-		{"a record changed while read", some, 3, &recordSpend{}, true, "", types.SpendCut,
+		{"a record changed while read", some, 3, &recordSpend{}, sandbox.WithheldChanged, "", types.SpendCut,
 			types.SpendWhyRecordChanged},
-		{"a record changed under a stream that stated nothing", nil, 3, &recordSpend{}, true, "",
+		{"a record changed under a stream that stated nothing", nil, 3, &recordSpend{}, sandbox.WithheldChanged, "",
 			types.SpendUnknown, types.SpendWhyRecordChanged},
-		{"a record behind its stream", some, 3, &recordSpend{spend: *some, requests: 2}, false, "",
+		{"a record its box refused", some, 3, &recordSpend{}, sandbox.WithheldNotRegular, "", types.SpendCut,
+			types.SpendWhyRecordRefused},
+		{"a record its box refused under a stream that showed nothing", nil, 0, &recordSpend{},
+			sandbox.WithheldUnreachable, "", types.SpendUnknown, types.SpendWhyRecordRefused},
+		{"a record behind its stream", some, 3, &recordSpend{spend: *some, requests: 2}, "", "",
 			types.SpendCut, types.SpendWhyRecordBehind},
-		{"a record behind a stream that stated nothing", nil, 3, &recordSpend{spend: *some, requests: 2}, false,
+		{"a record behind a stream that stated nothing", nil, 3, &recordSpend{spend: *some, requests: 2}, "",
 			"", types.SpendUnknown, types.SpendWhyRecordBehind},
-		{"a record with a line unread", nil, 2, &recordSpend{spend: *some, requests: 3, unread: 1}, false, "",
+		{"a record with a line unread", nil, 2, &recordSpend{spend: *some, requests: 3, unread: 1}, "", "",
 			types.SpendCut, types.SpendWhyRecordLineUnread},
-		{"a record with tokens unread", nil, 2, &recordSpend{spend: *some, requests: 3, uncharged: 1}, false,
+		{"a record with tokens unread", nil, 2, &recordSpend{spend: *some, requests: 3, uncharged: 1}, "",
 			"", types.SpendCut, types.SpendWhyRecordTokensUnread},
-		{"a record whose read tokens are none", nil, 2, &recordSpend{requests: 3, uncharged: 3}, false, "",
+		{"a record whose read tokens are none", nil, 2, &recordSpend{requests: 3, uncharged: 3}, "", "",
 			types.SpendUnknown, types.SpendWhyRecordTokensUnread},
-		{"a whole record over an unended stream", some, 2, &recordSpend{spend: *some, requests: 3}, false,
+		{"a whole record over an unended stream", some, 2, &recordSpend{spend: *some, requests: 3}, "",
 			types.SpendCut, "", ""},
-		{"no record behind an unknown stream", nil, 3, &recordSpend{}, false, types.SpendUnknown,
+		{"no record behind an unknown stream", nil, 3, &recordSpend{}, "", types.SpendUnknown,
 			types.SpendUnknown, types.SpendWhyStreamUnended},
 	} {
 		spent, charge := chargedSpend(c.streamed, c.requests, c.record)
@@ -296,7 +300,7 @@ func TestARecordChargedRunIsMarkedWhereItsRecordFallsShort(t *testing.T) {
 		if c.streamGap != "" {
 			streamWhy = types.SpendWhyStreamUnended
 		}
-		got, why := charge.mark(spent, c.changed, c.streamGap, streamWhy)
+		got, why := charge.mark(spent, c.unread, c.streamGap, streamWhy)
 		if got != c.want || why != c.why {
 			t.Errorf("%s: marked %q (%q), want %q (%q)", c.name, got, why, c.want, c.why)
 		}
@@ -314,9 +318,11 @@ type spendGapRow struct {
 
 // sharedSpendGaps are the reasons every runner's collection names, whatever
 // its harness: a stream changed or still being written, requests made with no
-// spend stated, a box lost or stopped before it was read.
-var sharedSpendGaps = []types.SpendGapWhy{types.SpendWhyStreamChanged, types.SpendWhyStreamUnended,
-	types.SpendWhyNothingStated, types.SpendWhyBoxLost, types.SpendWhyStopUnread}
+// spend stated, a box lost or stopped before it was read, a script ended before
+// it read its run's records.
+var sharedSpendGaps = []types.SpendGapWhy{types.SpendWhyStreamChanged, types.SpendWhyStreamRefused,
+	types.SpendWhyStreamUnended, types.SpendWhyNothingStated, types.SpendWhyBoxLost, types.SpendWhyStopUnread,
+	types.SpendWhyRecordUnreached}
 
 var usageLines = []types.SpendGapWhy{types.SpendWhyUsageLineUnread}
 
@@ -332,8 +338,8 @@ var spendGapRows = map[string]spendGapRow{
 		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread}},
 	GeminiCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyResultUnread}},
 	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
-		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordLineUnread,
-		types.SpendWhyRecordTokensUnread}},
+		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordRefused,
+		types.SpendWhyRecordLineUnread, types.SpendWhyRecordTokensUnread, types.SpendWhyMemoryUncounted}},
 	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
 		types.SpendWhyReportAfter, types.SpendWhySessionUnlisted, types.SpendWhySessionsPastList}},
 	CopilotName: {Cases: compactions},

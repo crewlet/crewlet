@@ -102,6 +102,12 @@ type Spec struct {
 	// [Coordinator.Launch], never by a caller.
 	Seat string
 
+	// Conversation is the conversation whose turn the box serves, "" for
+	// none: a kubernetes cell keeping homes claims one only for a box whose
+	// next turn may continue in it ([KubeHomes]). Set by [Coordinator.Launch],
+	// never by a caller.
+	Conversation string
+
 	// Check is the check attempt a box with no harness is made for, as its
 	// caller spells it (internal/gitlet/checkrun): recorded in the box's own
 	// directory as TurnID is, so the node's check runner tells a box whose
@@ -391,8 +397,9 @@ type RunHandle struct {
 	FreshSessionID string
 
 	// MemoryLaunch is the digest of the box's record of what the job's launch
-	// restored of its harness's memory ([LaunchRecord.MemoryLaunch]), empty
-	// where it restored none.
+	// restored of its harness's memory, or of its setup listing alone where
+	// the seat's memory could not be read ([LaunchRecord.MemoryLaunch]); empty
+	// where it recorded neither.
 	MemoryLaunch string
 
 	// TurnCap is the round cap the job's launch handed its harness
@@ -1211,6 +1218,26 @@ type CallIdentifier interface{ CallIDMeta() string }
 // early. EXPORTED so a runner asserts it implements it.
 type CallCeilinged interface{ MCPCallCeiling() time.Duration }
 
+// MemorySetup says where a job's listing of what its box's setup left in the
+// harness's shared memory comes from. Taken in the box after its last setup
+// step and before anything of the seat's runs, it is never taken over a home
+// a job wrote in: a kept or sealed box is brought back to its last setup
+// first ([SetupReverter]), and a box the turn continues in carries the
+// listing of the job it was made for, by that job's record. The zero value is
+// neither, a listing unknown ([executorkeep.LeftSetupUnknown]).
+type MemorySetup struct {
+	// Made is a box whose setup steps just ran, made for this job or kept or
+	// restored and reverted: the runner lists it before its clear.
+	Made bool
+	// Lost is each shared scope, stored, the taken box's revert could not
+	// bring back to its last setup: named, neither restored nor taken.
+	Lost []string
+	// From is the digest of the record ([RunHandle.MemoryLaunch]) of the job
+	// the box was made for, or that carried its listing on; empty where that
+	// job recorded none.
+	From string
+}
+
 // RunRequest is one launch's inputs.
 //
 // NEVER PERSISTED: a run is started once, by the node that launched it, and
@@ -1302,6 +1329,10 @@ type RunRequest struct {
 	// the box before the harness starts (harnessmemory.go), nil where the
 	// launch carries none: the runner then neither restores nor takes it.
 	Memory *HarnessMemory
+
+	// MemorySetup is where the runner's listing of what the box's setup left
+	// in the harness's shared memory comes from (harnesscarry.go).
+	MemorySetup MemorySetup
 
 	// WebDenied is the entry's `web_tools: denied`: the runner hands its
 	// harness none of the harness's own web tools, as the entry's runs on the

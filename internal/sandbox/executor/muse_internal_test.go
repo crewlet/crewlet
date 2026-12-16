@@ -196,6 +196,18 @@ func runSh(t *testing.T, script string) []byte {
 	return out
 }
 
+// recordsAdded is what the part of a script that reads the run's records added,
+// out, up to its saying that it has read them, which ends it and which no
+// decoder is handed ([recordMarks]).
+func recordsAdded(t *testing.T, out []byte) []byte {
+	t.Helper()
+	added, said := bytes.CutSuffix(out, []byte("\n"+recordsReadMark+"\n"))
+	if !said {
+		t.Fatalf("the script added %q, want it to end saying it read the run's records", out)
+	}
+	return added
+}
+
 // THE SCRIPT ADDS ONLY THIS RUN'S SUBAGENT REQUESTS: lines a subagent's record
 // held before the harness started are an earlier run's, and only the
 // `model_completed` records after them follow the mark.
@@ -224,9 +236,9 @@ func TestTheMuseScriptAddsOnlyThisRunsSubagentRequests(t *testing.T) {
 	_ = f.Close()
 	out := runSh(t, "s="+session+"\n"+after)
 	got := bytes.Split(bytes.TrimSpace(out), []byte("\n"))
-	if len(got) != 2 || !bytes.Contains(got[0], []byte(museChildMark)) ||
-		!bytes.Contains(got[1], []byte(`"input_tokens":1017`)) {
-		t.Fatalf("the script added %q, want the mark and the second request alone", out)
+	if len(got) != 4 || !bytes.Contains(got[0], []byte(museChildMark)) ||
+		!bytes.Contains(got[1], []byte(`"input_tokens":1017`)) || len(got[2]) != 0 || string(got[3]) != recordsReadMark {
+		t.Fatalf("the script added %q, want the mark, the second request alone and that it read them", out)
 	}
 }
 

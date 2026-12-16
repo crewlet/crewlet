@@ -120,6 +120,8 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// session holds an earlier job's records of notes, which a note of the
 	// same text this run is handed was never delivered as.
 	line(chatRunStartFrom())
+	// THE USAGE FILE'S SIZE, past which its run's line is read ([qwenUsageBefore]).
+	line(qwenUsageBefore(paths))
 	// THE RECORD, before the harness starts ([parseSessionRecord]).
 	line(`{ printf 'id %s\ncontinued %s\nwhy %s\n' "$s" "$k" "$w"; ` + chatRecordFrom +
 		`; printf 'release %s\n' "$v"; } > ` + q(paths.SessionRecord()))
@@ -167,23 +169,24 @@ func (QwenCode) Output(paths Paths) Output {
 // key to when OPENAI_BASE_URL names none (measured on 0.28.4).
 const qwenDashScope = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
-// Pins are what a run needs whatever the image says: the run's text in place
-// of Qwen Code's opening identity sentence, the rest of its prompt kept
-// (QWEN_SYSTEM_IDENTITY_MD, the profile's channel, measured under ACP on
-// 0.28.4); no catalogue fetch from models.dev, a connection of its own every
-// run; and the entry's model, which Qwen Code reads from OPENAI_MODEL under
-// its OpenAI sign-in (as measured under ACP).
-//
-// AND THE VARIABLES THAT MOVE THE KEY OR REPLACE THE PROMPT, set whether or
-// not the entry names one, since Qwen Code fills each variable its environment
-// lacks from an `.env` file: OPENAI_BASE_URL the entry's or Qwen Code's own
-// (its subscription sign-in reads none), the prompt files off (measured on
-// 0.28.4); and the run's settings as its system tier ([Paths.QwenSettings]).
+// Pins are what a run needs whatever the image says (measured on 0.28.4):
+// the run's text in place of Qwen Code's opening identity sentence, the rest
+// of its prompt kept (QWEN_SYSTEM_IDENTITY_MD); no models.dev fetch, a
+// connection of its own every run; the entry's model as OPENAI_MODEL; and,
+// set whatever the entry names, since Qwen Code fills each variable its
+// environment lacks from an `.env` file, the variables that move the key or
+// replace the prompt: OPENAI_BASE_URL the entry's or Qwen Code's own (its
+// subscription sign-in reads none), the prompt files off, the run's settings
+// as its system tier ([Paths.QwenSettings]), and its managed memory in a
+// directory of its own, keyed by the working directory however a `.git`
+// above it lies (s0-qwen16, s0-qwen18; [qwenProjectKey]).
 func (QwenCode) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinned {
 	pins := []Pinned{{Name: "QWEN_SYSTEM_IDENTITY_MD", Value: paths.System()}, {Name: "QWEN_CODE_MODELS_DEV", Value: "off"},
 		{Name: "QWEN_SYSTEM_MD", Value: "false"}, {Name: "QWEN_WRITE_SYSTEM_MD", Value: "false"},
 		{Name: "OPENAI_BASE_URL", Value: cmp.Or(req.Env["OPENAI_BASE_URL"], qwenDashScope)},
-		{Name: "QWEN_CODE_SYSTEM_SETTINGS_PATH", Value: paths.QwenSettings()}}
+		{Name: "QWEN_CODE_SYSTEM_SETTINGS_PATH", Value: paths.QwenSettings()},
+		{Name: "QWEN_CODE_MEMORY_BASE_DIR", Value: paths.QwenMemoryDir()},
+		{Name: "QWEN_CODE_MEMORY_PROJECT_SCOPE", Value: "workspace"}}
 	if req.Model != "" {
 		pins = append(pins, Pinned{Name: "OPENAI_MODEL", Value: req.Model})
 	}
@@ -217,7 +220,7 @@ var (
 // began in its session.
 func (QwenCode) artifactFiles(p Paths) []string {
 	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenHelper(), p.QwenHelperConfig(),
-		p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenNoteHelper(), p.QwenCheckoutLaunch(),
+		p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(), p.QwenNoteHelper(), p.QwenCheckoutLaunch(),
 		p.QwenCheckoutSections(), p.QwenContextHomes()}
 }
 
@@ -260,7 +263,13 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if err != nil {
 		return "", err
 	}
-	if err = qwenWired(files, req, paths, paths.QwenSettings(), paths.QwenHelperConfig(), helped); err != nil {
+	// MEMORY ON BUT WHERE ITS KEY WOULD END THE SESSION ([qwenMemoryFits]).
+	realpath, err := boxWorkspace(ctx, box, paths)
+	if err != nil {
+		return "", err
+	}
+	memory := qwenMemoryFits(realpath)
+	if err = qwenWired(files, req, paths, paths.QwenSettings(), paths.QwenHelperConfig(), helped, memory); err != nil {
 		return "", err
 	}
 	// AND THE SAME FILES UNDER THE JOB'S OTHER BRIDGE TOKEN, for a session the
@@ -270,7 +279,7 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 		rewired := req
 		rewired.MCPServers, rewired.Steer, rewired.SkillLoads = f.MCPServers, f.Steer, f.SkillLoads
 		if err = qwenWired(files, rewired, paths, paths.QwenSettings()+".fresh",
-			paths.QwenHelperConfig()+".fresh", helped); err != nil {
+			paths.QwenHelperConfig()+".fresh", helped, memory); err != nil {
 			return "", err
 		}
 	}
@@ -285,12 +294,12 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 // qwenWired puts into files the two files of req's wiring: its settings, at
 // settingsPath, and its helper's configuration, at helperPath.
 func qwenWired(files map[string][]byte, req sandbox.RunRequest, paths Paths, settingsPath, helperPath string,
-	helped bool) error {
+	helped, memory bool) error {
 	helper, err := json.Marshal(qwenHelperConfigOf(req, paths))
 	if err != nil {
 		return fmt.Errorf("executor: rendering the Qwen Code helper's configuration: %w", err)
 	}
-	settings, err := json.MarshalIndent(qwenSettings(req, paths, helped), "", "  ")
+	settings, err := json.MarshalIndent(qwenSettings(req, paths, helped, memory), "", "  ")
 	if err != nil {
 		return fmt.Errorf("executor: rendering Qwen Code's settings: %w", err)
 	}
@@ -317,29 +326,29 @@ func qwenSkillName(s sandbox.Skill) string { return sandbox.SkillNamespace + "-"
 var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mode"}
 
 // qwenSettings is the run's settings, Qwen Code's system tier
-// ([Paths.QwenSettings]):
-//   - the key, read by the OpenAI sign-in, from the settings, OPENAI_API_KEY
-//     staying in the run's environment as well;
-//   - every MCP server, each tool offered from the start ([qwenMCP]);
-//   - off: Qwen Code's own co-author trailer (the run's git hook credits a
-//     commit, attribution.go), the background memory requests, the follow-up
-//     suggestion, usage statistics and the update check (two connections home);
-//   - the chat file kept, since a note is confirmed by its record there;
-//   - the tools denied ([qwenDenied]); the round cap, as model.maxSessionTurns;
-//   - the run's skills beside every other level's, with the hook reporting
-//     each load.
-func qwenSettings(req sandbox.RunRequest, paths Paths, helped bool) map[string]any {
+// ([Paths.QwenSettings]): the key, read by the OpenAI sign-in (OPENAI_API_KEY
+// stays in the run's environment too); every MCP server, each tool offered
+// from the start ([qwenMCP]); off: Qwen Code's own co-author trailer (the
+// run's git hook credits a commit), the dream, the skill review, the follow-up
+// suggestion, usage statistics and the update check; managed memory on, its
+// requests counted off the usage file ([markTotal]), off where its key would
+// end the session ([qwenMemoryFits]); the chat file kept, since a note is
+// confirmed by its record there; the tools denied ([qwenDenied]); the round
+// cap, as model.maxSessionTurns; the run's skills beside every other level's,
+// with the hook reporting each load.
+func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[string]any {
 	settings := map[string]any{
 		"general": map[string]any{
 			"gitCoAuthor":      map[string]any{"commit": false, "pr": false},
 			"enableAutoUpdate": false,
 			"chatRecording":    true,
 		},
-		// Every memory request off, auto-skill's review among them: each is a
-		// request no session/update counts. Stated here, as this tier outranks
-		// a checkout's .qwen/settings.json, which turned auto-skill on where it
-		// went unstated (measured on 0.28.4, the fixture tiers.json).
-		"memory": map[string]any{"enableManagedAutoMemory": false, "enableManagedAutoDream": false,
+		// The dream and auto-skill's review off, requests neither a
+		// session/update nor the usage file counts whole; memory's extraction
+		// and recall are counted off the usage file. Stated here, as this tier
+		// outranks a checkout's .qwen/settings.json, which turned each on where
+		// it went unstated (measured on 0.28.4, the fixture tiers.json).
+		"memory": map[string]any{"enableManagedAutoMemory": memory, "enableManagedAutoDream": false,
 			"enableAutoSkill": false},
 		// No follow-up suggestion: over ACP, 0.28.4 sends one more request
 		// after a finished turn to suggest the user's next prompt, whose

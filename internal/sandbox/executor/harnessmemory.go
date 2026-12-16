@@ -1,10 +1,13 @@
 package executor
 
 import (
+	"context"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A HARNESS'S OWN MEMORY is the seat's only memory, and travels with the seat
@@ -119,12 +122,35 @@ type memoryStore struct {
 	// though a scope holds them ([memoryStore.neverCarried]): a lock, a
 	// harness's own state, a place the harness loads code or configuration
 	// from. A glob names a path and everything under it, each `*` within one
-	// name, and a leading `**/` matches at any depth.
+	// name and each `**` any run of names, none included: a leading `**/`
+	// matches at any depth, and `.hermes/**/.*` a hidden name anywhere under
+	// .hermes, never .hermes itself.
 	Never []string
+
+	// Others, where set, names the files a take lists that are not the
+	// seat's though a scope holds them ([memoryOthers]).
+	Others memoryOthers
+
+	// SkillName is the name the harness gives a skill whose SKILL.md is
+	// content in directory dir, set exactly where a scope is a shared skill
+	// one: a seat's skill under a launched skill's name is not the seat's
+	// ([memoryStore.shadowing]).
+	SkillName func(content, dir string) string
+
+	// Installs, where set, is what the run's script writes into a scope
+	// after the restore, from its request: each file by stored path, with
+	// its content, in a directory the script replaces whole. A restore
+	// writes nothing in such a directory and a take takes nothing from it.
+	Installs func(req sandbox.RunRequest) (map[string]string, error)
 
 	// Pins are the switches the launch sets to turn the store on, or keep it
 	// or its background calls off.
 	Pins []memoryPin
+
+	// Unswitched is why an on store has no switch to pin, and how that was
+	// measured: an on row names its Pins or this, never both; no other row
+	// says it, an off row being off by its pins.
+	Unswitched string
 
 	// Background is whether the harness's memory makes calls of its own, and
 	// CountedBy the spend reader that counts them where they run.
@@ -134,21 +160,100 @@ type memoryStore struct {
 	// Loader is what the harness reads of the store into a run, as bounded.
 	Loader string
 
+	// Told is where and how the harness keeps what the seat saves, in words
+	// naming the harness, for a memoryOn harness that would not otherwise find
+	// it: the seat's prompt carries it ([MemoryNotes]). Constant: nothing a
+	// company configures or a person writes goes into it.
+	Told string
+
 	// WebMarks are what the run's stream holds where its harness called its
 	// own web tool (the tools [sandbox.RunRequest.WebDenied] takes away),
 	// which a take flags as words read from outside the company that no
 	// fence names ([executorkeep.TurnProvenance.Web]).
 	WebMarks []string
 
+	// NoWebMarks is why an on row's stream holds no web mark, and how that
+	// was measured or read: a harness offering no web tool of its own, or one
+	// whose stream does not name its tool. An on row names its WebMarks or
+	// this, never both, so a take that cannot see its run's web says so.
+	NoWebMarks string
+
 	// Why is what was measured or read, and where: the source of each fact.
 	Why string
 }
+
+// memoryOthers names, of the files a take or a clear lists under the row's
+// root (read), those a scope holds that are not the seat's though no launch
+// left them: what the harness put there itself, which a take passes over and
+// a clear keeps.
+type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (
+	seeded map[string]bool, err error)
 
 // memoryScope is one carried directory of a runner's memory.
 type memoryScope struct {
 	Dir  string
 	Kind executorkeep.FileKind
+
+	// Key, on a keyed scope, is the directory under Dir its harness keeps
+	// the box's memory in, named from the realpath of the box's workspace,
+	// and false where the harness's rule is not measured for that path
+	// ([executorkeep.LeftUnkeyed]). The set holds the directory as
+	// [memoryKeyToken], so the seat's memory follows it into any box.
+	Key func(realpath string) (string, bool)
+
+	// Shared is a scope the harness, the box's setup and the run's script
+	// put files in beside the seat. A launch's clear keeps in it only what
+	// one of them is shown to own ([Runner.clearShared]) and removes the
+	// rest, where it empties an unshared scope whole. Never keyed.
+	Shared bool
 }
+
+// memoryKeyToken is what a stored set names a keyed scope's directory.
+const memoryKeyToken = "crewlet-workspace"
+
+// stored is where the set keeps s's files, under Root.
+func (s memoryScope) stored() string {
+	if s.Key != nil {
+		return path.Join(s.Dir, memoryKeyToken)
+	}
+	return s.Dir
+}
+
+// inBox is where s's files lie in a box whose keyed scopes keys names, by
+// Dir, and false for a keyed scope keys names no directory for.
+func (s memoryScope) inBox(keys map[string]string) (string, bool) {
+	if s.Key == nil {
+		return s.Dir, true
+	}
+	k, ok := keys[s.Dir]
+	return path.Join(s.Dir, k), ok && k != ""
+}
+
+// toStored is the stored path of rel, a path in the box: a keyed scope's
+// key directory named by its token.
+func (row memoryStore) toStored(rel string, keys map[string]string) string {
+	for _, s := range row.Scopes {
+		if box, ok := s.inBox(keys); ok && s.Key != nil && within(rel, box) {
+			return s.stored() + strings.TrimPrefix(rel, box)
+		}
+	}
+	return rel
+}
+
+// toBox is where the stored path rel lies in the box, and false for one in
+// a keyed scope keys names no directory for.
+func (row memoryStore) toBox(rel string, keys map[string]string) (string, bool) {
+	for _, s := range row.Scopes {
+		if s.Key != nil && within(rel, s.stored()) {
+			box, ok := s.inBox(keys)
+			return box + strings.TrimPrefix(rel, s.stored()), ok
+		}
+	}
+	return rel, true
+}
+
+// within reports whether rel is dir or lies under it, "" holding everything.
+func within(rel, dir string) bool { return dir == "" || rel == dir || strings.HasPrefix(rel, dir+"/") }
 
 // claudeMemoryDir is where Claude Code keeps a box's memory:
 // `<config>/projects/<project>/memory`, the project directory pinned as
@@ -176,7 +281,7 @@ const qwenSystemAbove = "the run's settings are the system tier, read after the 
 // hermesManagedAbove is why nothing flips a switch a Hermes run's overlay pins.
 const hermesManagedAbove = "the run's managed scope (HERMES_MANAGED_DIR, hermesOverlay), the top layer: Hermes " +
 	"merges it over the home's config.yaml per leaf (measured on 0.23.3; read, hermes_cli/config.py:2072-2081 at " +
-	"v0.23.3, which agent/agent_init.py reads both intervals from), the box's own managed scope goes under the " +
+	"v0.23.3, which agent/agent_init.py and agent/curator.py read each pinned key from), the box's own managed scope goes under the " +
 	"run's keys (hermesInstallOverlay), and a checkout names no configuration"
 
 // claudeMemoryIndex is Claude Code's memory index, under its memory directory.
@@ -185,15 +290,40 @@ const claudeMemoryIndex = "MEMORY.md"
 // harnessMemory is every registered runner's memory store, keyed by its name
 // (TestEveryRegisteredRunnerDeclaresItsMemoryStore).
 var harnessMemory = map[string]memoryStore{
-	AntigravityCLIName: {State: memoryNone,
+	AntigravityCLIName: {State: memoryOn, Root: Paths.AgyCustomizations,
+		// Shared: a box's setup may leave rules and skills here, which agy
+		// loads beside the seat's and a launch keeps by the setup's listing.
+		Scopes: []memoryScope{{Dir: "rules", Kind: executorkeep.FileInstructions, Shared: true},
+			{Dir: "skills", Kind: executorkeep.FileSkill, Shared: true}},
+		SkillName: agySkillName,
 		// What carrying these would do: put code or configuration into what
-		// the next turn loads, its agents and plugins.
+		// the next turn loads (its agents, plugins, hooks, servers and the
+		// files that index them), a session's own record or its sign-in.
 		Never: []string{".gemini/config/agents", ".gemini/config/plugins", ".gemini/antigravity-cli/plugins",
-			"**/.agents", "**/.agent", "**/_agents", "**/_agent"},
+			"**/.agents", "**/.agent", "**/_agents", "**/_agent", ".gemini/antigravity-cli",
+			".gemini/config/config.json", ".gemini/config/.migrated", ".gemini/config/projects", ".config/gcloud",
+			"**/hooks.json", "**/mcp_config.json", "**/rules.json", "**/skills.json", "**/plugins.json", "**/agents.json"},
+		Unswitched: "1.5.30 loads ~/.gemini/config's always-on rules and its skills at every start, under " +
+			"--agent too, and no setting or flag turns that off (measured, testdata/agy/1.5.30/memory)",
+		NoWebMarks: "a run's agent is declared no web tool (agyBoxTools: its five builtins and the four agy " +
+			"adds to every agent, measured on 1.5.30), and search_web is one every run is refused (agyDenied)",
 		Background: backgroundNone,
-		Why: "not carried: 1.5.30, the release the runner pins, offers no memory tool (measured, " +
-			"testdata/agy/1.5.30/plans/measured.txt) and keeps no memory store; the rules and skills it writes " +
-			"for itself under ~/.gemini/config are not carried"},
+		Loader: "always-on rules inlined up to agy's rules budget, 20,000 tokens (14 of 40 rules of 4 KB, " +
+			"the rest named by path; one rule past it loads none of its body); skills listed by name and " +
+			"description up to a context budget (55 of 150 with 1 KB descriptions), bodies read on demand",
+		Told: "Antigravity CLI keeps across turns only a rule, `~/.gemini/config/rules/<name>.md` opening " +
+			"with the frontmatter `trigger: always_on`, loaded into every turn (about 20,000 tokens of rules " +
+			"in all; past that a rule is only named), and a skill, `~/.gemini/config/skills/<name>/SKILL.md` " +
+			"with `name` and `description` frontmatter, listed by its description. Anything you write " +
+			"elsewhere lasts only for this turn.",
+		Why: "measured on 1.5.30 under the run's --agent (testdata/agy/1.5.30/memory): it offers no memory " +
+			"tool and makes no model call of its own for rules or skills; a rule is one file and a skill one " +
+			"directory, neither indexed, and a home holding only the two directories loads both. Of two skills " +
+			"of one name it lists one, the directory first in name order, and names the other nowhere; a skill " +
+			"is a directory directly under skills/, named by its frontmatter, else its directory. Not carried: " +
+			"~/.gemini/skills, where the Gemini CLI runner delivers its tool skills; ~/.gemini/AGENTS.md, " +
+			"GEMINI.md and the home's own, which the runner neither holds nor restores around a run; and the " +
+			"home's agent-definition places"},
 	ClaudeCodeName: {State: memoryOn, Root: Paths.claudeMemoryDir,
 		Scopes:  []memoryScope{{Dir: "", Kind: executorkeep.FileMemory}},
 		Formats: map[string]string{claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name()},
@@ -248,60 +378,172 @@ var harnessMemory = map[string]memoryStore{
 		Background: backgroundNone,
 		Why: "not carried: no memory store measured at 2.0.15, which offers no memory tool any fixture " +
 			"records, and no store was found reading it (memtrace/ is written, and is not memory)"},
-	HermesName: {State: memoryOff,
+	HermesName: {State: memoryOn, Root: Paths.HermesHome,
+		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
+			{Dir: hermesSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
+		Formats: map[string]string{"memories/MEMORY.md": executorkeep.HermesMemoryEntries.Name(),
+			"memories/USER.md": executorkeep.HermesMemoryEntries.Name()},
+		// Its own state beside the memory and skills is hidden (.bundled_manifest,
+		// .hub/, .archive/, .curator_*, .usage.json, the .mem_ writes' temporary
+		// files); the rest is what its skill scanner skips (agent/skill_utils.py:28
+		// at v0.23.3), its locks and its drift backups (memory_tool_store.py:735).
+		Never: []string{".hermes/**/.*", ".hermes/**/*.lock", ".hermes/**/*.bak.*", ".hermes/**/node_modules",
+			".hermes/**/venv", ".hermes/**/site-packages", ".hermes/**/__pycache__"},
+		Others: hermesOthers, SkillName: hermesSkillName, Installs: hermesInstalls,
 		Pins: []memoryPin{
 			{Setting: "memory.nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
 			{Setting: "skills.creation_nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
+			{Setting: "auxiliary.background_review.enabled", Value: "false", Layer: layerManaged,
+				Above: hermesManagedAbove},
+			{Setting: "curator.enabled", Value: "false", Layer: layerManaged, Above: hermesManagedAbove},
 		},
-		// The memory and skill reviews, each a fork of its own every tenth turn.
+		// The memory and skill reviews, each a fork of its own every tenth turn,
+		// and the curator's idle pass over the skills.
+		// The memory and skill reviews, each a fork of its own every tenth turn,
+		// and the curator's idle pass over the skills.
 		Background: backgroundOff,
-		Why: "off: 0.23.3 writes ~/.hermes/memories/MEMORY.md and USER.md, entries joined " +
-			"by \\n§\\n, which no format here keys (read, tools/memory_tool.py at v0.23.3); its memory and skill " +
-			"reviews (agent/turn_context.py, agent_init.py:1177 and 1221, background_review.py at v0.23.3, read)"},
+		Loader: "MEMORY.md and USER.md whole, frozen into its own prompt at the session's start and shown " +
+			"against 2,200 and 1,375 characters, the caps its writes are held to (an over-cap file loads " +
+			"whole); its own skills as every skill in its home",
+		WebMarks: []string{`"name": "web_search"`, `"name": "web_extract"`, `"name": "x_search"`,
+			`"name": "browser_`},
+		Why: "measured on 0.23.3: ~/.hermes/memories/MEMORY.md and USER.md, entries joined by \\n§\\n, the " +
+			"memory tool's writes landing under the box's launch, the frozen snapshot's two caps, its " +
+			"skill_manage writing skills/<name>/SKILL.md beside the bundled ones its start syncs " +
+			"(.bundled_manifest), and its web tools' names (testdata/hermes/0.23.3/plans/measured.txt); read " +
+			"at v0.23.3: the reader (tools/memory_tool_store.py:26,248,702-704), memory_enabled and " +
+			"user_profile_enabled defaulting on (memory_tool.py:306-309), its memory and skill " +
+			"reviews (agent/turn_context.py, agent_init.py:1177 and 1221, background_review.py), each off at " +
+			"its interval 0 or at auxiliary.background_review.enabled false (measured), and its curator " +
+			"(agent/curator.py:105-115)"},
 	KimiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why: "2.7.2 offers no memory tool (measured, testdata/kimi/2.7.2/plans) and its bundle holds no " +
 			"MEMORY.md (read)"},
-	MuseName: {State: memoryOff,
+	MuseName: {State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: museMemoryDir + "/personal", Kind: executorkeep.FileMemory},
+			{Dir: museMemoryDir + "/projects", Kind: executorkeep.FileMemory, Key: museProjectKey},
+			{Dir: sandbox.WorkspaceSubdir + "/.agents/memory", Kind: executorkeep.FileMemory}},
+		Formats: map[string]string{museMemoryDir + "/personal/MEMORY.md": executorkeep.MuseMemoryIndex.Name(),
+			museMemoryDir + "/projects/" + memoryKeyToken + "/MEMORY.md": executorkeep.MuseMemoryIndex.Name(),
+			sandbox.WorkspaceSubdir + "/.agents/memory/MEMORY.md":        executorkeep.MuseMemoryIndex.Name()},
+		// Its write lock, .muse-memory.lock, beside each scope's notes.
+		Never: []string{"**/*.lock"},
+		Unswitched: "1.4.25 has none: settings.json's memory key holds only destinations{project} (read, the " +
+			"binary), `\"memory\": false` there is refused, -c memory.enabled and --no-memory are unknown " +
+			"flags, and its memory tools are offered under each (measured)",
 		Background: backgroundNone,
-		Why: "off: 1.4.25 offers read_memory, add_memory and edit_memory over a MEMORY.md " +
-			"brief (measured, testdata/muse/1.4.25), whose path and format under ~/.local/share/muse are not " +
-			"measured"},
+		Loader: "each scope's MEMORY.md, cut at 512 lines or about 64 KB, and the names of at most 256 of its " +
+			"other notes, in its prompt at the session's start; a note's body when the model reads it",
+		WebMarks: []string{`"tool_name":"web_fetch"`, `"tool_name":"web_search"`},
+		Why: "measured on 1.4.25: read_memory, add_memory and edit_memory over three scopes, personal " +
+			"(~/.local/share/muse/memory/personal), personal_project (projects/<key>, keyed by the realpath " +
+			"of its working directory: testdata/muse/1.4.25/key/measured.txt) and project (.agents/memory " +
+			"under the working directory, <home>/workspace, which is no checkout: a run started in a " +
+			"checkout writes that repository's, which stays with it, uncarried), each a hand-kept " +
+			"MEMORY.md (a hand delete keeps its line) beside .md notes and a .muse-memory.lock; the " +
+			"snapshot's bounds; no background call; and its web tools' names (testdata/muse/1.4.25/" +
+			"tools.stream.jsonl's shape, req tools web_fetch and web_search)"},
 	OpenCodeName: {State: memoryNone,
 		Background: backgroundNone,
 		Why:        "2.3.2 offers no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt)"},
 	PiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
-	QwenCodeName: {State: memoryOff,
+	QwenCodeName: {State: memoryOn, Root: Paths.QwenMemoryDir,
+		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
+			{Dir: "projects", Kind: executorkeep.FileMemory, Key: qwenProjectKey}},
+		Formats: map[string]string{"memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
+			"projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
+		// Its extractor's own state beside each project's notes, and the dream's
+		// lock. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
+		// IT (read off 0.28.4's packages/core/src/memory): it only tells a run with
+		// no new user message to skip its extraction (extract.ts,
+		// hasNewUserMessages), and every launch brings one; the extractor is handed
+		// the session's newest entries either way (client.ts,
+		// captureCacheSafeParams). Its mark of an index left to rebuild goes too: the
+		// next note written rebuilds the index whole.
+		Never: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/extract-cursor.json",
+			qwenMemoryDir + "/**/consolidation.lock"},
+		// Memory off where the box's key would end the session ([qwenMemoryFits]).
 		Pins: []memoryPin{
-			{Setting: "memory.enableManagedAutoMemory", Value: "false", Layer: layerSettingsFile, Above: qwenSystemAbove},
+			{Setting: "memory.enableManagedAutoMemory", Value: "true", Layer: layerSettingsFile, Above: qwenSystemAbove},
 			{Setting: "memory.enableManagedAutoDream", Value: "false", Layer: layerSettingsFile, Above: qwenSystemAbove},
 		},
-		// Its managed memory's extraction and dream are model calls of their own.
-		Background: backgroundOff,
-		Why: "off: 0.28.4 keys its project memory by the box's absolute path, which a " +
-			"carry must re-key, and rebuilds MEMORY.md from its topic files (read, core/src/memory at v0.28.4)"},
+		// Extraction and recall are model calls of their own, which its usage
+		// file counts with the turn's ([markTotal]); the dream stays off.
+		Background: backgroundCounted,
+		CountedBy:  "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal)",
+		Loader: "each root's MEMORY.md, its first 200 lines of 150 characters or 25,000 in all, in its prompt at the " +
+			"session's start; a note's body as recall picks it",
+		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
+		Why: "measured on 0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
+			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
+			"the realpath of its working directory under QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace " +
+			"(s0-qwen16: honored; testdata/qwen/0.28.4/key/measured.txt), a key past 255 bytes failing the " +
+			"session whole with memory on (s0-qwen16); notes under user, feedback, project and reference " +
+			"beside a MEMORY.md rebuilt from them only after an extractor write (testdata/qwen/0.28.4/memory); " +
+			"extraction counted by the usage file and no other side call under the run's tier (tiers.json, " +
+			"s0-qwen19); the loader's bounds read from its bundle; its web tools' names read there (s0-qwen20) " +
+			"as its stream names a tool (_meta.toolName, testdata/qwen/0.28.4/stream-cap.jsonl)"},
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of
-// row's Never or lies under one.
+// row's Never or lies under one, or under the executor's own directory.
 func (row memoryStore) neverCarried(rel string) bool {
 	names := strings.Split(rel, "/")
+	if names[0] == workDirName {
+		return true
+	}
 	for _, never := range row.Never {
-		glob, anywhere := strings.CutPrefix(never, "**/")
-		for from := range names {
-			if from > 0 && !anywhere {
-				break
-			}
-			for to := from + 1; to <= len(names); to++ {
-				if ok, _ := path.Match(glob, strings.Join(names[from:to], "/")); ok {
-					return true
-				}
-			}
+		if globPrefix(strings.Split(never, "/"), names) {
+			return true
 		}
 	}
 	return false
+}
+
+// MemoryNotes is the note the seat's prompt carries for its executor chain's
+// runners, in chain order: each carrying runner's Told, once, however often
+// the chain names it ([prompts.ExecutorInput.MemoryNote]).
+func MemoryNotes(runners []string) string {
+	return memoryNotes(harnessMemory, runners)
+}
+
+// memoryNotes is [MemoryNotes] over rows.
+func memoryNotes(rows map[string]memoryStore, runners []string) string {
+	var notes []string
+	seen := map[string]bool{}
+	for _, r := range runners {
+		row, ok := rows[r]
+		if !ok || seen[r] || row.State != memoryOn || row.Told == "" {
+			continue
+		}
+		seen[r] = true
+		notes = append(notes, row.Told)
+	}
+	return strings.Join(notes, "\n")
+}
+
+// globPrefix reports whether glob, name by name, matches names or a run of
+// them from the first: `**` any run of names, none included, every other
+// name as [path.Match] has it.
+func globPrefix(glob, names []string) bool {
+	switch {
+	case len(glob) == 0:
+		return true
+	case glob[0] == "**":
+		for i := range len(names) + 1 {
+			if globPrefix(glob[1:], names[i:]) {
+				return true
+			}
+		}
+		return false
+	case len(names) == 0:
+		return false
+	}
+	ok, _ := path.Match(glob[0], names[0])
+	return ok && globPrefix(glob[1:], names[1:])
 }
 
 // memoryOf is runner's row, and whether its memory is on and carried.
@@ -326,14 +568,20 @@ func (row memoryStore) formatOf(rel string) string {
 	return executorkeep.WholeFile.Name()
 }
 
-// scopeOf is the scope a file under Root lies in, and false for one in
-// none or one a capture never takes.
+// inScope reports whether a stored file under Root lies in one of row's
+// scopes, carried or not.
+func (row memoryStore) inScope(rel string) bool {
+	return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return within(rel, s.stored()) })
+}
+
+// scopeOf is the scope a stored file under Root lies in, and false for one
+// in none or one a capture never takes.
 func (row memoryStore) scopeOf(paths Paths, rel string) (memoryScope, bool) {
 	if row.neverCarried(strings.TrimPrefix(path.Join(row.Root(paths), rel), paths.Home+"/")) {
 		return memoryScope{}, false
 	}
 	for _, s := range row.Scopes {
-		if s.Dir == "" || rel == s.Dir || strings.HasPrefix(rel, s.Dir+"/") {
+		if within(rel, s.stored()) {
 			return s, true
 		}
 	}

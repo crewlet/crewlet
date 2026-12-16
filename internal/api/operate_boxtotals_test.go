@@ -14,10 +14,16 @@ import (
 	"github.com/crewlet/crewlet/internal/usage"
 )
 
+// boxMeters is the box meter's and the box home meter's shards.
+type boxMeters interface {
+	coord.BoxMeters
+	coord.BoxHomeMeters
+}
+
 // boxTotalsWorld is an operate world whose usage totals a case states and
-// whose box meter is boxes.
+// whose box meters are boxes.
 func boxTotalsWorld(t *testing.T, totals *stateTotals, series coord.UsageTotalsRecords,
-	boxes coord.BoxMeters) operateWorld {
+	boxes boxMeters) operateWorld {
 	t.Helper()
 	opts := api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Usage: totals}}
 	opts.Operate.Totals, opts.Operate.Boxes = series, boxes
@@ -62,6 +68,49 @@ func TestTheUsageTotalsCarryTheBoxMeterRoundedOnceSummed(t *testing.T) {
 	}
 }
 
+// raiseHome files home uid in its shard of homes at gibSeconds.
+func raiseHome(t *testing.T, homes coord.BoxHomeMeters, uid string, gibSeconds int64) {
+	t.Helper()
+	err := coord.ChangeBoxHomeMeterShard(context.Background(), homes, coord.BoxHomeMeterShardOf(uid),
+		func(s *coord.BoxHomeMeterShard) (bool, error) {
+			e, err := s.Entry(uid)
+			if err != nil {
+				return false, err
+			}
+			e.HomeGiBSeconds = gibSeconds
+			return true, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// THE BOX HOME METER IS SUMMED ACROSS ITS SHARDS beside the copy's meters, and
+// holding less than the epoch's largest totals proves they went back.
+// Mutation: leave the home meter out of the totals, or out of what proves
+// they went back, and this fails.
+func TestTheUsageTotalsCarryTheBoxHomeMeter(t *testing.T) {
+	t.Parallel()
+	series, homes := coordmemory.NewFleet(), coordmemory.NewFleet()
+	totals := copyAt(10, usage.Meters{AgentRuns: 3})
+	for i := range 4 {
+		raiseHome(t, homes, boxUID(i), 10_240)
+	}
+	first := totalsAnswer(t, do(t, boxTotalsWorld(t, totals, series, homes).app, http.MethodGet,
+		"/operate/v1/usage/totals", operateCredential))
+	if got := totalOf(t, first, api.MeterBoxHomeStorage); got != 40_960 {
+		t.Fatalf("%s = %d, want 40960: four homes of 10,240 GiB-seconds", api.MeterBoxHomeStorage, got)
+	}
+	lost := coordmemory.NewFleet()
+	raiseHome(t, lost, boxUID(1), 5_000)
+	after := totalsAnswer(t, do(t, boxTotalsWorld(t, totals, series, lost).app, http.MethodGet,
+		"/operate/v1/usage/totals", operateCredential))
+	if after.Epoch == first.Epoch || totalOf(t, after, api.MeterBoxHomeStorage) != 5_000 {
+		t.Fatalf("a box home meter holding less answered %+v after %+v, want a new epoch at 5,000 GiB-seconds",
+			after, first)
+	}
+}
+
 // A BOX METER HOLDING LESS THAN THE EPOCH'S LARGEST TOTALS PROVES THEY WENT
 // BACK, and a new epoch begins at what it holds. Mutation: answer the mark
 // there instead, and this fails.
@@ -87,12 +136,12 @@ func TestABoxMeterHoldingLessThanTheMarkBeginsANewEpoch(t *testing.T) {
 // of shard 0: another node's whole answer landing in the middle of this one's
 // read of the meter.
 type hookedBoxes struct {
-	coord.BoxMeters
+	boxMeters
 	hook func()
 }
 
 func (h *hookedBoxes) BoxMeterShard(ctx context.Context, shard int) (coord.BoxMeterShard, error) {
-	s, err := h.BoxMeters.BoxMeterShard(ctx, shard)
+	s, err := h.boxMeters.BoxMeterShard(ctx, shard)
 	if shard == 0 && h.hook != nil {
 		hook := h.hook
 		h.hook = nil
@@ -119,7 +168,7 @@ func TestTwoNodesAnsweringWhileTheMeterWritesMintNoEpoch(t *testing.T) {
 	other := boxTotalsWorld(t, totals, series, boxes)
 	first := totalsAnswer(t, do(t, other.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
 
-	hooked := &hookedBoxes{BoxMeters: boxes}
+	hooked := &hookedBoxes{boxMeters: boxes}
 	this := boxTotalsWorld(t, totals, series, hooked)
 	var overtaking api.OperateUsageTotals
 	hooked.hook = func() {

@@ -1,0 +1,24 @@
+<skills>
+
+If a skill seems relevant to your current task, you MUST read its `SKILL.md` instructions before proceeding. You may skip this step only if you are delegating the skill-related task to a subagent that will read and follow the instructions itself.
+
+When viewing these skill files, always use the exact path provided in the "Available skills" list below.
+
+Available skills:
+- dup (/tmp/p7/h1/.gemini/config/skills/alpha/SKILL.md): DESC-ALPHA
+- gamma (/tmp/p7/h1/.gemini/config/skills/gamma/SKILL.md): DESC-GAMMA no name
+- quoted-delta (/tmp/p7/h1/.gemini/config/skills/delta/SKILL.md): DESC-DELTA
+
+
+</skills>
+<skills>
+
+If a skill seems relevant to your current task, you MUST read its `SKILL.md` instructions before proceeding. You may skip this step only if you are delegating the skill-related task to a subagent that will read and follow the instructions itself.
+
+When viewing these skill files, always use the exact path provided in the "Available skills" list below.
+
+Available skills:
+- dup2 (/tmp/p7/h2/.gemini/config/skills/beta2/SKILL.md): DESC-BETA2
+
+
+</skills>

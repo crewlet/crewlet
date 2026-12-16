@@ -24,6 +24,9 @@ type HarnessMemory struct {
 type HarnessMemoryFile struct {
 	Path    string `untrusted:"name"`
 	Content string `untrusted:"fence"`
+
+	// Executable is whether the box is given it with its executable bit.
+	Executable bool
 }
 
 // MemoryTake is what a runner took of its harness's memory at a take's final

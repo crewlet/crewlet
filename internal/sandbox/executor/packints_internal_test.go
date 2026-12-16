@@ -475,7 +475,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot"), "a read of a box's files": boxFilesCommand([]string{"a"}),
 		"a chat's point":                   chatPointScript(p, chatPointRead{context: true}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
-		"a harness memory listing's files": memoryListEach()}
+		"a harness memory listing's files": memoryListEach(), "a memory clear's listing": memoryNameEach()}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	for _, h := range Registered() {
 		req := sandbox.RunRequest{Brief: "x", Model: "m", MCPServers: servers, Limits: sandbox.Limits{MaxTurns: 3}}
@@ -511,7 +511,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"geminicountkept.go": true, "grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
 		"kimicarry.go": true, "muse.go": true, "musetrim.go": true, "opencode.go": true, "pi.go": true,
-		"planshed.go": true, "trim.go": true, "trimwhole.go": true}
+		"planshed.go": true, "qwenusage.go": true, "trim.go": true, "trimwhole.go": true}
 	files, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)

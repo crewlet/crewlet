@@ -8,6 +8,8 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // A BOX WHOSE NODE LEFT THE FLEET IS ENDED BY THE BOX METER: nothing inside a
@@ -89,7 +91,7 @@ func (k *KubeBoxes) abandoned(ctx context.Context, p *corev1.Pod, at time.Time) 
 			"detail", "the abandoned box is kept until its end is counted")
 		return
 	}
-	if err := k.retire(ctx, p, peak); err != nil {
+	if err := k.retire(ctx, p, peak, executorkeep.BoxTaken); err != nil {
 		log.WarnContext(ctx, "kubernetes_box_abandoned_not_removed", "sandbox_id", p.Name, "error", err.Error())
 		return
 	}

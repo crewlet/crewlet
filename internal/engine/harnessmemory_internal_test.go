@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // harnessLog answers every apply with err, keeping each turn it was handed
@@ -214,5 +215,33 @@ func TestAnUnreadReadersGateNamesItsFilesUnknown(t *testing.T) {
 	if !slices.Equal(left.Files, want) || len(log.turns) != 0 {
 		t.Errorf("an unread gate left %+v out and sent %d applies, want %v and none", left.Files,
 			len(log.turns), want)
+	}
+}
+
+// harnessReads answers every read of a set with files.
+type harnessReads struct{ files []executordomain.HarnessFile }
+
+func (r harnessReads) HarnessSet(_ context.Context, handle, harness string,
+	_ statelog.Freshness) (executordomain.HarnessRead, error) {
+	return executordomain.HarnessRead{Set: executordomain.HarnessSet{Handle: handle, Harness: harness,
+		Files: r.files}, Complete: true}, nil
+}
+
+// A LAUNCH HANDS ITS BOX EACH STORED FILE WITH ITS EXECUTABLE BIT, so a skill's
+// script runs on whichever node the seat's next turn does. Mutation: leave the
+// bit off the file handed over.
+func TestALaunchHandsItsBoxEachFilesExecutableBit(t *testing.T) {
+	t.Parallel()
+	mem, err := readMemory(t.Context(), harnessReads{files: []executordomain.HarnessFile{
+		{Path: "skills/deploy/SKILL.md", Inline: true, Content: "a"},
+		{Path: "skills/deploy/run.sh", Inline: true, Content: "b", Executable: true},
+	}}, &harnessSeals{}, "swe", "hermes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []sandbox.HarnessMemoryFile{{Path: "skills/deploy/SKILL.md", Content: "a"},
+		{Path: "skills/deploy/run.sh", Content: "b", Executable: true}}
+	if !slices.Equal(mem.Files, want) {
+		t.Errorf("the box is handed %+v, want %+v", mem.Files, want)
 	}
 }
