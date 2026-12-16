@@ -724,3 +724,39 @@ func TestAPhaseThatRanHereNamesNoBox(t *testing.T) {
 		t.Errorf("a phase that ran here named a box: agent=%q id=%q", done.Harness, done.SandboxID)
 	}
 }
+
+// notingLauncher is a [playLauncher] that names, as an engine's launcher does,
+// where the harnesses of the seat's chain keep their memory
+// ([runner.MemoryNoter]).
+type notingLauncher struct {
+	playLauncher
+	note string
+}
+
+func (l *notingLauncher) MemoryNote(context.Context) string { return l.note }
+
+// THE LAUNCHER'S MEMORY NOTE REACHES THE PROMPT SENT, inside "## Your memory":
+// it is asked before the prompt renders, so the started record and the run
+// carry the same prompt, and a launcher with no note sends the section's
+// rule alone.
+func TestTheLaunchersMemoryNoteRidesTheSystemPromptSent(t *testing.T) {
+	t.Parallel()
+	const note = "Antigravity CLI keeps NOTE-MARK."
+	noting := &notingLauncher{note: note}
+	if _, _, err := agentFixture(t, noting, nil).Execute(context.Background(), 1, "", nil); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	system := noting.last(t).System
+	memory := strings.Index(system, "## Your memory")
+	at := strings.Index(system, note)
+	if memory < 0 || at < memory || strings.Contains(system[memory:at], "\n## ") {
+		t.Errorf("the note is not inside \"## Your memory\":\n%s", system)
+	}
+	plain := &playLauncher{}
+	if _, _, err := agentFixture(t, plain, nil).Execute(context.Background(), 1, "", nil); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got := plain.last(t).System; got != strings.Replace(system, "\n"+note, "", 1) {
+		t.Errorf("a launcher with no note changed the prompt beyond the note:\n%s", got)
+	}
+}

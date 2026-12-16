@@ -813,6 +813,25 @@ type SessionProber interface {
 	ProbeSession(ctx context.Context) SessionBasis
 }
 
+// MemoryNoter is an [AgentLauncher] that names where the harnesses of the
+// seat's executor chain keep their own memory, the note "## Your memory"
+// carries ([prompts.ExecutorInput.MemoryNote]): asked before the prompt is
+// rendered, so the prompt recorded is the prompt sent. From the chain, not the
+// member a launch picks, so a fallback's harness finds its own note there.
+// OPTIONAL: a launcher without it is asked nothing, and the section carries
+// its rule alone.
+type MemoryNoter interface {
+	MemoryNote(ctx context.Context) string
+}
+
+// memoryNote is the launcher's [MemoryNoter] answer, "" where it has none.
+func (r *Runner) memoryNote(ctx context.Context) string {
+	if n, ok := r.cfg.Launcher.(MemoryNoter); ok {
+		return n.MemoryNote(ctx)
+	}
+	return ""
+}
+
 // HoldingsAsker is an [AgentLauncher] that reads which of a round's calls the
 // cut-off kept session a relaunch continues holds (internal/sandbox's
 // HoldingsOf), off the capture basis names, through the runner of the member
@@ -959,7 +978,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		return r.lostSection(basis, v, built, false)
 	}, freshVerdict)
 	user, _ = briefs.fresh.now()
-	system := r.executorSystem(built)
+	system := r.executorSystem(ctx, built)
 	// ITS TOOL SKILLS, handed to its harness as the harness's own rather
 	// than listed in its prompt (handedskills.go), matched against the
 	// surface it is launched with.
@@ -1129,7 +1148,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// harness ended its own run holds every note it read, and its brief's,
 	// but a read its record marks unanswered or restarted.
 	fresh := r.steerBrief(ctx)
-	system, user := r.executorPrompt("", history, built, fresh)
+	system, user := r.executorPrompt(ctx, "", history, built, fresh)
 	// ITS TOOL SKILLS HANDED AGAIN, as every launch hands them: the box's
 	// copy is the run's artefact, written afresh at every start, and a
 	// session carried on keeps what it loaded, which the rebuilt guard

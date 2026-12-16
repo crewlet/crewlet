@@ -691,7 +691,7 @@ func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 // holds a definition of that name, by its file's name or its own.
 func agyGuard(paths Paths) string {
 	q := shellword.Quote
-	agents := []string{q(paths.AgyConfig()) + "/agents/*"}
+	agents := []string{q(paths.AgyCustomizations()) + "/agents/*"}
 	for _, root := range []string{q(paths.Home), q(paths.Home) + "/*"} {
 		for _, dir := range agyAgentDirs {
 			agents = append(agents, root+"/"+dir+"/*")
@@ -701,5 +701,5 @@ func agyGuard(paths Paths) string {
 an=; while read -r kind name; do [ "$kind" != agent ] || an=$name; done < %[3]s
 [ -n "$an" ] || { echo 'crewlet: the run has no agent name to start as' >&2; return 1; }
 for f in %[4]s; do [ -f "$f" ] || continue; if [ "${f##*/}" = "$an.md" ] || grep -qE "^name:[[:space:]]*[\"']?$an[\"']?[[:space:]]*$" "$f"; then printf 'crewlet: %%s defines an agent named %%s, the name of this run'"'"'s own agent; remove it there\n' "$f" "$an" >&2; return 1; fi; done; }
-`, q(paths.AgyConfig()), q(paths.Home), q(paths.AgyNames()), strings.Join(agents, " "))
+`, q(paths.AgyCustomizations()), q(paths.Home), q(paths.AgyNames()), strings.Join(agents, " "))
 }

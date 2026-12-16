@@ -387,6 +387,12 @@ const (
 	// the repository's to keep, not the seat's, so neither restored nor taken.
 	LeftInCheckout LeftOutReason = "in_checkout"
 
+	// LeftNeverCarried is a path inside an entry the take carries (a skill's
+	// directory) that its harness's row never carries: a lock, its own state,
+	// or a file it would load code or configuration from. The entry comes
+	// back without it.
+	LeftNeverCarried LeftOutReason = "never_carried"
+
 	// LeftSetupUnknown is a memory directory the harness shares with the
 	// box's setup, in a box whose setup the engine cannot list: what of it is
 	// the setup's is not known, so it is neither emptied, restored nor taken.
@@ -401,7 +407,7 @@ const (
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout, LeftSetupUnknown, LeftUnlisted}
+	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

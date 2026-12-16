@@ -857,17 +857,18 @@ func (r *Runner) pickupAnswer(ctx context.Context) types.PickupAnswer {
 // offered reads built's names; from the snapshot `## Your workers` was rendered
 // for no seat. No tool is listed (definitions reach the run over the bridge)
 // and NO TOOL SKILL either: they are the harness's own ([Runner.handSkills]).
-func (r *Runner) executorPrompt(notes string,
+func (r *Runner) executorPrompt(ctx context.Context, notes string,
 	history []ledger.Iteration, built *tools.Surface, fresh []steer.Note,
 ) (system, user prompts.Prompt) {
-	return r.executorSystem(built), r.executorBrief(notes, history, fresh)
+	return r.executorSystem(ctx, built), r.executorBrief(notes, history, fresh)
 }
 
 // executorSystem is the executor's system prompt, over the surface it is
 // launched with — see [Runner.executorPrompt].
-func (r *Runner) executorSystem(built *tools.Surface) prompts.Prompt {
+func (r *Runner) executorSystem(ctx context.Context, built *tools.Surface) prompts.Prompt {
 	return prompts.BuildExecutor(r.cfg.Seat, prompts.ExecutorInput{
 		AvailableTools: built.Universe().Names(),
+		MemoryNote:     r.memoryNote(ctx),
 
 		ThreadContext: r.cfg.Context.ThreadContext,
 		OpenAsks:      r.cfg.Context.OpenAsks,

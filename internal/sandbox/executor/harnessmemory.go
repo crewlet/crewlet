@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -130,6 +131,12 @@ type memoryStore struct {
 	// seat's though a scope holds them ([memoryOthers]).
 	Others memoryOthers
 
+	// SkillName is the name the harness gives a skill whose SKILL.md is
+	// content in directory dir, set exactly where a scope is a shared skill
+	// one: a seat's skill under a launched skill's name is not the seat's
+	// ([memoryStore.shadowing]).
+	SkillName func(content, dir string) string
+
 	// Installs, where set, is what the run's script writes into a scope
 	// after the restore, from its request: each file by stored path, with
 	// its content, in a directory the script replaces whole. A restore
@@ -153,6 +160,12 @@ type memoryStore struct {
 	// Loader is what the harness reads of the store into a run, as bounded.
 	Loader string
 
+	// Told is where and how the harness keeps what the seat saves, in words
+	// naming the harness, for a memoryOn harness that would not otherwise find
+	// it: the seat's prompt carries it ([MemoryNotes]). Constant: nothing a
+	// company configures or a person writes goes into it.
+	Told string
+
 	// WebMarks are what the run's stream holds where its harness called its
 	// own web tool (the tools [sandbox.RunRequest.WebDenied] takes away),
 	// which a take flags as words read from outside the company that no
@@ -170,13 +183,11 @@ type memoryStore struct {
 }
 
 // memoryOthers names, of the files a take or a clear lists under the row's
-// root (read) beside the ones the launch left there (delivered), those a
-// scope holds that are not the seat's: seeded, what the harness put there
-// itself, which a take passes over and a clear keeps; shadowing, what was
-// written under the name of something the launch delivered, which a take
-// leaves out as [executorkeep.LeftDelivered].
-type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead,
-	delivered map[string]string) (seeded, shadowing map[string]bool, err error)
+// root (read), those a scope holds that are not the seat's though no launch
+// left them: what the harness put there itself, which a take passes over and
+// a clear keeps.
+type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (
+	seeded map[string]bool, err error)
 
 // memoryScope is one carried directory of a runner's memory.
 type memoryScope struct {
@@ -279,15 +290,40 @@ const claudeMemoryIndex = "MEMORY.md"
 // harnessMemory is every registered runner's memory store, keyed by its name
 // (TestEveryRegisteredRunnerDeclaresItsMemoryStore).
 var harnessMemory = map[string]memoryStore{
-	AntigravityCLIName: {State: memoryNone,
+	AntigravityCLIName: {State: memoryOn, Root: Paths.AgyCustomizations,
+		// Shared: a box's setup may leave rules and skills here, which agy
+		// loads beside the seat's and a launch keeps by the setup's listing.
+		Scopes: []memoryScope{{Dir: "rules", Kind: executorkeep.FileInstructions, Shared: true},
+			{Dir: "skills", Kind: executorkeep.FileSkill, Shared: true}},
+		SkillName: agySkillName,
 		// What carrying these would do: put code or configuration into what
-		// the next turn loads, its agents and plugins.
+		// the next turn loads (its agents, plugins, hooks, servers and the
+		// files that index them), a session's own record or its sign-in.
 		Never: []string{".gemini/config/agents", ".gemini/config/plugins", ".gemini/antigravity-cli/plugins",
-			"**/.agents", "**/.agent", "**/_agents", "**/_agent"},
+			"**/.agents", "**/.agent", "**/_agents", "**/_agent", ".gemini/antigravity-cli",
+			".gemini/config/config.json", ".gemini/config/.migrated", ".gemini/config/projects", ".config/gcloud",
+			"**/hooks.json", "**/mcp_config.json", "**/rules.json", "**/skills.json", "**/plugins.json", "**/agents.json"},
+		Unswitched: "1.5.30 loads ~/.gemini/config's always-on rules and its skills at every start, under " +
+			"--agent too, and no setting or flag turns that off (measured, testdata/agy/1.5.30/memory)",
+		NoWebMarks: "a run's agent is declared no web tool (agyBoxTools: its five builtins and the four agy " +
+			"adds to every agent, measured on 1.5.30), and search_web is one every run is refused (agyDenied)",
 		Background: backgroundNone,
-		Why: "not carried: 1.5.30, the release the runner pins, offers no memory tool (measured, " +
-			"testdata/agy/1.5.30/plans/measured.txt) and keeps no memory store; the rules and skills it writes " +
-			"for itself under ~/.gemini/config are not carried"},
+		Loader: "always-on rules inlined up to agy's rules budget, 20,000 tokens (14 of 40 rules of 4 KB, " +
+			"the rest named by path; one rule past it loads none of its body); skills listed by name and " +
+			"description up to a context budget (55 of 150 with 1 KB descriptions), bodies read on demand",
+		Told: "Antigravity CLI keeps across turns only a rule, `~/.gemini/config/rules/<name>.md` opening " +
+			"with the frontmatter `trigger: always_on`, loaded into every turn (about 20,000 tokens of rules " +
+			"in all; past that a rule is only named), and a skill, `~/.gemini/config/skills/<name>/SKILL.md` " +
+			"with `name` and `description` frontmatter, listed by its description. Anything you write " +
+			"elsewhere lasts only for this turn.",
+		Why: "measured on 1.5.30 under the run's --agent (testdata/agy/1.5.30/memory): it offers no memory " +
+			"tool and makes no model call of its own for rules or skills; a rule is one file and a skill one " +
+			"directory, neither indexed, and a home holding only the two directories loads both. Of two skills " +
+			"of one name it lists one, the directory first in name order, and names the other nowhere; a skill " +
+			"is a directory directly under skills/, named by its frontmatter, else its directory. Not carried: " +
+			"~/.gemini/skills, where the Gemini CLI runner delivers its tool skills; ~/.gemini/AGENTS.md, " +
+			"GEMINI.md and the home's own, which the runner neither holds nor restores around a run; and the " +
+			"home's agent-definition places"},
 	ClaudeCodeName: {State: memoryOn, Root: Paths.claudeMemoryDir,
 		Scopes:  []memoryScope{{Dir: "", Kind: executorkeep.FileMemory}},
 		Formats: map[string]string{claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name()},
@@ -353,7 +389,7 @@ var harnessMemory = map[string]memoryStore{
 		// at v0.23.3), its locks and its drift backups (memory_tool_store.py:735).
 		Never: []string{".hermes/**/.*", ".hermes/**/*.lock", ".hermes/**/*.bak.*", ".hermes/**/node_modules",
 			".hermes/**/venv", ".hermes/**/site-packages", ".hermes/**/__pycache__"},
-		Others: hermesOthers, Installs: hermesInstalls,
+		Others: hermesOthers, SkillName: hermesSkillName, Installs: hermesInstalls,
 		Pins: []memoryPin{
 			{Setting: "memory.nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
 			{Setting: "skills.creation_nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
@@ -467,6 +503,28 @@ func (row memoryStore) neverCarried(rel string) bool {
 	return false
 }
 
+// MemoryNotes is the note the seat's prompt carries for its executor chain's
+// runners, in chain order: each carrying runner's Told, once, however often
+// the chain names it ([prompts.ExecutorInput.MemoryNote]).
+func MemoryNotes(runners []string) string {
+	return memoryNotes(harnessMemory, runners)
+}
+
+// memoryNotes is [MemoryNotes] over rows.
+func memoryNotes(rows map[string]memoryStore, runners []string) string {
+	var notes []string
+	seen := map[string]bool{}
+	for _, r := range runners {
+		row, ok := rows[r]
+		if !ok || seen[r] || row.State != memoryOn || row.Told == "" {
+			continue
+		}
+		seen[r] = true
+		notes = append(notes, row.Told)
+	}
+	return strings.Join(notes, "\n")
+}
+
 // globPrefix reports whether glob, name by name, matches names or a run of
 // them from the first: `**` any run of names, none included, every other
 // name as [path.Match] has it.
@@ -508,6 +566,12 @@ func (row memoryStore) formatOf(rel string) string {
 		return f
 	}
 	return executorkeep.WholeFile.Name()
+}
+
+// inScope reports whether a stored file under Root lies in one of row's
+// scopes, carried or not.
+func (row memoryStore) inScope(rel string) bool {
+	return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return within(rel, s.stored()) })
 }
 
 // scopeOf is the scope a stored file under Root lies in, and false for one

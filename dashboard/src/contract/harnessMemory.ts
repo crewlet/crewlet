@@ -85,6 +85,7 @@ export type HarnessLeftOutWhy =
   | "unkeyed"
   | "other_key"
   | "in_checkout"
+  | "never_carried"
   | "setup_unknown"
   | "unlisted";
 
