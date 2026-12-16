@@ -93,8 +93,8 @@ var standingRoutes = map[string]standingProbe{
 		// A MACHINE THE NOTE HELPER IS BUILT FOR: every Codex run needs it.
 		box := sandbox.NewFakeSandbox("box-1")
 		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-			if cmd == "uname -m" {
-				return sandbox.ExecResult{Stdout: "x86_64\n"}, nil
+			if cmd == noteHelperUname {
+				return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
 			}
 			return sandbox.ExecResult{}, nil
 		}

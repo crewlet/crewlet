@@ -61,6 +61,9 @@ func UnreadNote(unread int64) string { return unreadNote(unread, false) }
 // MaxLineBytes is the line bound every runner New builds reads to.
 const MaxLineBytes = maxLineBytes
 
+// NoteHelperUname is what a box is asked for its note helper's build.
+const NoteHelperUname = noteHelperUname
+
 // ClaudeResultModelsMax is the most models a Claude Code result's spend model
 // by model is read for.
 const ClaudeResultModelsMax = claudeResultModelsMax
