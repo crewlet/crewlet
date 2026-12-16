@@ -429,7 +429,7 @@ func museChildUsage(paths Paths) (before, after string) {
 		`while IFS= read -r f; do crplain "$f" || { crunread; continue; }; ` +
 		`n=$(` + museChildBefore(paths) + `) || { crunread; continue; }; ` +
 		`crpast "${n:-0}" "$f" | grep -F -e '"kind":"model_completed"' -e ` + q(museTraceNeedle) + ` -e ` + q(museTerminalNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` +
-		q(unreadRecordMark) + `; done; fi; fi` + "\n" + recordsRead()
+		q(unreadRecordMark) + `; crpast "${n:-0}" "$f" | ` + museShellsOut() + `; done; fi; fi` + "\n" + recordsRead()
 	return before, after
 }
 
@@ -456,7 +456,7 @@ func museTraces(paths Paths) (before, after string) {
 	after = unreadRecordShell + museOwn(paths) + `if [ -n "$x" ]; then if crrecord "$x/session.jsonl"; then crpast "$mb" "$x/session.jsonl" | grep -F -e ` +
 		q(museTraceNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` + q(museBoundNeedle) + ` -e ` + q(museStopNeedle) +
 		` -e ` + q(unreadRecordMark) + ` | ` +
-		wrapRecordLines(`{"payload_type":"`+museTraceEvent+`","line":`) + `; fi
+		wrapRecordLines(`{"payload_type":"`+museTraceEvent+`","line":`) + `; crpast "$mb" "$x/session.jsonl" | ` + museShellsOut() + `; fi
 elif [ -n "$s" ] && crrecords ` + sessions + `; then for y in ` + sessions +
 		`/*/*/*/"$s"; do ! crthere "$y" || ! crrecords "$y" || crrecord "$y/session.jsonl" || :; done; crlisted ` + sessions + `; fi
 `

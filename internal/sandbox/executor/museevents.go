@@ -264,6 +264,8 @@ type museEvents struct {
 	// subagent id, and stopped each subagent the main thread stopped itself.
 	sessionOf map[string]string
 	stopped   map[string]bool
+	// shells is the shells that ended with the run ([museShellsEvent]).
+	shells museShells
 
 	transcript transcriptLines
 	following  bool
@@ -360,6 +362,8 @@ func (d *museEvents) Line(line []byte) {
 		}
 	case museChildMark:
 		d.marked = true
+	case museShellsEvent:
+		d.shells.line(line)
 	case "runtime.session":
 		// ONLY AFTER THE MARK: the script adds the run's subagents' requests
 		// there, and the stream itself prints no record of a session. A trace
@@ -587,6 +591,7 @@ func (d *museEvents) Result() sandbox.Result {
 	text := strings.TrimSpace(d.answer)
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests,
 		SubagentGap: d.subagentGap()}
+	res = d.shells.on(res)
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
