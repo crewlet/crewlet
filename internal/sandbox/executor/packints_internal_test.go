@@ -477,6 +477,8 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
 		"a harness memory listing's files": memoryListEach(), "a memory clear's listing": memoryNameEach()}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
+	// The release a saver that judges its record's saves on; the others read none.
+	savedRelease := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agySupported()}
 	for _, h := range Registered() {
 		req := sandbox.RunRequest{Brief: "x", Model: "m", MCPServers: servers, Limits: sandbox.Limits{MaxTurns: 3}}
 		scripts[h.Name()+"'s fresh run"] = inShell(h.Command(req, h.Session(req), p, ""))
@@ -490,7 +492,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		if !ok {
 			continue
 		}
-		save, err := c.PackSave(p, sessionRecord{id: id, release: openCodeCountReleases[0]}, staged, dest)
+		save, err := c.PackSave(p, sessionRecord{id: id, release: savedRelease[h.Name()]}, staged, dest)
 		if err != nil {
 			t.Fatalf("%s: %v", h.Name(), err)
 		}
