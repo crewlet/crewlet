@@ -361,8 +361,9 @@ func (d *agyEvents) runSpend() (runSpend, bool) {
 // so nothing states what the run spent; a figure short by a skipped line's
 // tokens ([usageSkips]); and one short by whatever was in flight where the
 // stream ended with no result, a run killed inside a checkpoint or a response,
-// whose step agy writes only once it is done: cut, or unknown where the rest
-// stated nothing.
+// whose step agy writes only once it is done, or with one that says it was
+// interrupted, which leaves such a request out too (measured on 1.5.30): cut,
+// or unknown where the rest stated nothing.
 func (d *agyEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	spent, _ := d.runSpend()
 	switch {
@@ -372,6 +373,8 @@ func (d *agyEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return d.skips.gap(spent)
 	case d.results == 0:
 		return shortBy(spent, types.SpendWhyEndedUnsaid)
+	case d.finish == agyInterrupted:
+		return shortBy(spent, types.SpendWhyInterrupted)
 	}
 	return "", ""
 }
