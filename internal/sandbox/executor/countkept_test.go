@@ -1,6 +1,9 @@
 package executor_test
 
 import (
+	"context"
+	"errors"
+	"io"
 	"strconv"
 	"strings"
 	"testing"
@@ -129,5 +132,38 @@ func TestARunCountedOffAKeptCounterIsHeldToTheLargest(t *testing.T) {
 	if err != nil || res.Success || !strings.Contains(res.Error, "nothing counted its requests") {
 		t.Errorf("never started, collected under a cap of 10: success %v, error %q (%v); want a failure saying "+
 			"nothing counted its requests", res.Success, res.Error, err)
+	}
+}
+
+// unopenedBox is a box that fails every open of the file at path.
+type unopenedBox struct {
+	sandbox.Sandbox
+	path string
+}
+
+func (b unopenedBox) OpenRange(ctx context.Context, p string, off, n int64) (io.ReadCloser, int64, error) {
+	if p == b.path {
+		return nil, 0, errors.New("the box did not answer")
+	}
+	return b.Sandbox.OpenRange(ctx, p, off, n)
+}
+
+// A COUNTER THAT COULD NOT BE READ IS NOT ONE THAT NEVER STARTED: the read fails
+// and its count is the stream's alone, so a run at its cap is not ended for a
+// box that missed one answer, and one whose stream is past it is.
+//
+// Mutation: read a counter whose open failed as never started, or drop the
+// stream's count for the error, and a check goes red.
+func TestACounterThatCouldNotBeReadIsNotOneThatNeverStarted(t *testing.T) {
+	t.Parallel()
+	runner := executor.New(executor.WithKeptCounter(executor.ClaudeCode{}, keptName))
+	b := box(t, runner)
+	p := paths(b)
+	at := p.WorkDir() + "/" + keptName
+	b.Put(at, keptLine("2"))
+	b.Put(executor.ClaudeCode{}.Output(p).Stdout, requestStreams[executor.ClaudeCodeName](2))
+	got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 2})).Read(t.Context(), unopenedBox{b, at})
+	if err == nil || got.Requests != 2 || got.PastCap(2) || !got.PastCap(1) {
+		t.Errorf("read %+v (%v); want an error with the stream's 2 requests, within a cap of 2 and past one of 1", got, err)
 	}
 }

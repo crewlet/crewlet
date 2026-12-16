@@ -87,7 +87,8 @@ func (m *maxCount) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox
 		if err != nil {
 			errs = append(errs, err)
 		}
-		if a, ok := p.(armedCounter); ok && !a.armed() {
+		// A FAILED READ does not say the counter never started.
+		if a, ok := p.(armedCounter); ok && err == nil && !a.armed() {
 			unarmed = true
 		}
 	}
