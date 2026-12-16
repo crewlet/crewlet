@@ -518,6 +518,11 @@ type Result struct {
 	// ([SessionCapture.Interrupted]).
 	HarnessCutOff bool
 
+	// ScriptFinished says the job's wrapper recorded its exit status, which it
+	// does once its script is over: a job killed with its wrapper, or gone with
+	// its host, leaves none. Set by the runner.
+	ScriptFinished bool
+
 	// MemoryKills is how many processes the kernel killed for memory in the
 	// job's memory domain while its harness ran, and MemoryBytes the domain's
 	// ceiling, both 0 where it killed none or kept no count. OutOfMemory is a
@@ -536,6 +541,12 @@ type Result struct {
 	// it never reads as a success, and its failure says first that it was
 	// ended.
 	JobEnd JobEnd
+
+	// AskedPastHarness says the request JobEnd records was the launching node's
+	// poll's, its script past its bound after a harness of its had finished
+	// (closing.go). Set by the read of the box, never by a runner, and carried
+	// to the node that collects, which could not tell it from a cap's.
+	AskedPastHarness bool
 
 	// Kept is what the read that collected this result kept of the job's
 	// session ([Coordinator.takeCapture]), made on the node whose host the

@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -27,5 +29,33 @@ func TestEveryRunnersScriptSaysItsHarnessIsOver(t *testing.T) {
 				t.Errorf("%s's %s run never says its harness is over", h.Name(), run)
 			}
 		}
+	}
+}
+
+// A HARNESS LAUNCHED AGAIN IS AT WORK: the marker that says the last one is over
+// is gone before it starts, so a poll never times it as a script on its way out
+// (Hermes and Copilot launch theirs again).
+//
+// Mutation: leave the marker for the next launch, and the second harness finds
+// it there.
+func TestAHarnessLaunchedAgainFindsNoHarnessOver(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: t.TempDir()}
+	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seen := p.WorkDir() + "/seen"
+	harness := "sh -c 'cat " + p.Done() + " >> " + seen + " 2> /dev/null; echo started >> " + seen + "'"
+	script := endPrologue(p, sandbox.JobStopGrace) + endHarness("") + "k=no\n" + launchHarness(harness, p) +
+		"cat " + p.Done() + " >> " + seen + "\n" + launchHarness(harness, p)
+	if out, err := exec.CommandContext(t.Context(), "sh", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("the script: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(seen)
+	if want := "started\n" + harnessOver + "\nstarted\n"; err != nil || string(got) != want {
+		t.Fatalf("the launches and what stood between them read %q, %v; want %q", got, err, want)
+	}
+	if done, err := os.ReadFile(p.Done()); err != nil || isDone(done) || len(done) == 0 {
+		t.Errorf("after the second harness the marker holds %q, %v; want its harness over", done, err)
 	}
 }

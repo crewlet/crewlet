@@ -196,11 +196,12 @@ func testAJobItsCapEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandbox.Pendi
 // the running row before the job's completion is announced, and the job's
 // collection reads it there: a record naming a job the row has moved on from is
 // nothing, as is one for a job not running (still launching, or claimed) and
-// one for a run with no record; a second record changes nothing; and the next
-// launch's job starts with nothing said.
+// one for a run with no record; a second record, of either end, changes nothing,
+// so a job is ended for one reason; and the next launch's job starts with
+// nothing said.
 //
 // Mutation: record it on another job's row or on a row not running, record one
-// as the other, or carry it across a relaunch, and a check goes red.
+// as the other or beside it, or carry it across a relaunch, and a check goes red.
 func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandbox.PendingStore) {
 	for _, end := range []struct {
 		name string
@@ -230,6 +231,12 @@ func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandb
 			}
 			if ok, err := end.mark(ctx, id("ended"), launch); err != nil || ok {
 				t.Errorf("a second record of the end = %v, %v, want nothing written", ok, err)
+			}
+			for _, mark := range []func(context.Context, string, string) (bool, error){
+				s.MarkEndedAtTurnCap, s.MarkEndedPastHarness} {
+				if ok, err := mark(ctx, id("ended"), launch); err != nil || ok {
+					t.Errorf("recording an end beside the one recorded = %v, %v, want nothing written", ok, err)
+				}
 			}
 			if got := said(id("ended")); !reflect.DeepEqual(got, end.says) {
 				t.Fatalf("the job's record says %+v, want %+v", got, end.says)

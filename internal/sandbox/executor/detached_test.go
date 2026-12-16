@@ -371,19 +371,21 @@ func (b *lostBox) Job(context.Context, string) (sandbox.JobState, error) {
 
 // A JOB ITS BOX SAYS WAS LOST IS LOST, NOT ENDED: it went with the engine that
 // last saw it running, mid-step, and what it left is no result — so the poll
-// says so, and the waiter has its round carried on rather than collected.
+// says so, and the waiter has its round carried on rather than collected. SO IS
+// ONE WHOSE HARNESS WAS OVER: its script had yet to pack its session.
 //
-// Mutation: answer every job that is not running as ended, and a job its
-// engine's restart killed is collected as the round's result.
+// Mutation: answer every job that is not running as ended, or read the
+// harness's end as the wrapper's, and a job its engine's restart killed is
+// collected as the round's result.
 func TestAJobItsBoxSaysWasLostIsLost(t *testing.T) {
 	t.Parallel()
-	runner := executor.NewClaudeCode()
-	b := &lostBox{FakeSandbox: box(t, runner)}
-	handle := start(t, runner, b.FakeSandbox)
-
-	state, err := runner.Poll(t.Context(), b, handle)
-	if err != nil || state != sandbox.JobLost {
-		t.Fatalf("Poll = %v, %v; want the job lost", state, err)
+	for _, marker := range []string{"", "harness-over\n"} {
+		runner := executor.NewClaudeCode()
+		b := &lostBox{FakeSandbox: box(t, runner), marker: marker}
+		handle := start(t, runner, b.FakeSandbox)
+		if state, err := runner.Poll(t.Context(), b, handle); err != nil || state != sandbox.JobLost {
+			t.Errorf("Poll of a job whose marker holds %q = %v, %v; want the job lost", marker, state, err)
+		}
 	}
 }
 

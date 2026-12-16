@@ -1532,6 +1532,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// on — a signal, its memory limit — may end mid-record, and so may one
 	// whose status the box never recorded ([sandbox.Result.HarnessCutOff]).
 	result.HarnessCutOff = code != "0"
+	result.ScriptFinished = code != ""
 
 	// The findings file is the result carrier of record: the agent is asked to
 	// write its report there, and it survives a process group that died before

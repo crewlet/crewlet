@@ -3935,12 +3935,12 @@ type LaunchRecord struct {
 	EndedAtTurnCap bool `json:"ended_at_turn_cap,omitempty"`
 
 	// EndedPastHarness says the launching node's poll SAW THIS JOB'S SCRIPT STILL
-	// RUNNING [JobEndWait] after its harness was over ([JobClosing]) and is ending
-	// it: written before its completion is announced
-	// ([PendingStore.MarkEndedPastHarness]), so its collection ends the job before
-	// it reads it and fails the run ([endedPastHarness]) whatever the box says by
-	// then. An older build carries it through [LaunchRecord.Extra] and reads
-	// nothing of it.
+	// RUNNING past its bound after its harness was over ([JobClosing], closing.go)
+	// and is ending it: written before its completion is announced
+	// ([PendingStore.MarkEndedPastHarness]), so its collection kills the job before
+	// it reads it and fails the run ([endedPastHarness]), unless its script finished
+	// first ([LaunchRecord.finishedItself]). An older build carries it through
+	// [LaunchRecord.Extra] and reads nothing of it.
 	EndedPastHarness bool `json:"ended_past_harness,omitempty"`
 
 	// HostStoreSilentSince, where set, says the host of this job's box last answered a

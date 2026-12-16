@@ -508,6 +508,10 @@ func TestAReadThatMayEndItsJobIsGivenTheEndOnTopOfTheTake(t *testing.T) {
 	// host reads the deadline against its own.
 	ahead := PendingRun{TurnID: "t1", Deadline: fleettime.StoredDeadline(time.Now().Add(time.Hour))}
 	passed := PendingRun{TurnID: "t1", Deadline: fleettime.StoredDeadline(time.Now().Add(-time.Hour))}
+	// ITS POLL ENDED IT, which waited its bound out: only the kill is left.
+	pastHarness := PendingRun{TurnID: "t1", Launch: LaunchRecord{EndedPastHarness: true}}
+	killWait := JobKillWait
+	kill := time.Duration(float64(killWait) / BoxReadAnswerShare)
 	for name, ask := range map[string]struct {
 		run  PendingRun
 		read BoxRead
@@ -519,6 +523,8 @@ func TestAReadThatMayEndItsJobIsGivenTheEndOnTopOfTheTake(t *testing.T) {
 		"a collection's, its cap passed":      {passed, BoxReadCollect, endRecorded},
 		"a stop's, its turn capped":           {ahead, BoxReadStop, end},
 		"a loss's, its turn's cap passed":     {passed, BoxReadLoss, end},
+		"a collection's, past its harness":    {pastHarness, BoxReadCollect, kill},
+		"a stop's, past its harness":          {pastHarness, BoxReadStop, kill},
 	} {
 		over := BoxReadBudget(ask.run, ask.read, ThreadTraits{}) - BoxReadBudget(uncapped, BoxReadCollect, ThreadTraits{})
 		if diff := over - ask.want; diff < -time.Nanosecond || diff > time.Nanosecond {

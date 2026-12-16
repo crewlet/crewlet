@@ -2251,11 +2251,14 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	run.BoxAnswered, run.BoxHarnessEnd = true, result.HarnessEnd
 	readTheBox(ctx)
 	switch {
-	case ended && run.Launch.EndedAtTurnCap:
+	case !ended:
+	case run.Launch.EndedAtTurnCap:
 		result = endedAtTurnCap(result, run.Launch.TurnCap, run.Question)
-	case ended && run.Launch.EndedPastHarness:
+	case run.Launch.EndedPastHarness || result.AskedPastHarness:
 		result = endedPastHarness(result, run.Question)
-	case ended:
+	case run.Deadline.IsZero():
+		result = endedByEngine(result, run.Question)
+	default:
 		result = endedAtDeadline(result, run.Deadline.Shown(), run.Question)
 	}
 	c.warnNotesUnasked(ctx, run, result)
@@ -2346,8 +2349,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// too, recorded before it was announced.
 	recorded := run.Launch.EndedAtDeadline || run.Launch.beingEnded()
 	capped := read == BoxReadCollect && (recorded || run.PastDeadline(c.fleet()))
-	ended, over := capped && recorded, true
+	ended, over, working := capped && recorded, true, false
 	sawWorking := func() {
+		working = true
 		if !ended {
 			ended = true
 			c.markEndedAtDeadline(ctx, run)
@@ -2379,14 +2383,18 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		return Result{}, false, err
 	}
 	// THE JOB'S OWN RECORD THAT A REQUEST ENDED IT ([Result.JobEnd]) is the same
-	// sight where the job's record did not take this read's: only a cap asks a
-	// collected job to end (stops and losses are endings no completion collects),
-	// so the script that heard it was still working. It covers a request whose
-	// answer was lost and a repeat after a record that did not land; otherwise
-	// the run would be parked on a question asked on its way out
-	// ([Coordinator.collectClaimed]).
-	if capped && result.JobEnd != "" {
-		ended = true
+	// sight where the job's record did not take this read's: only a cap and the
+	// launching node's poll ask a collected job to end (stops and losses are
+	// endings no completion collects), so the script that heard it was still
+	// working, and with no cap the poll asked ([Result.AskedPastHarness]). It
+	// covers a request whose answer was lost and a repeat after a record that did
+	// not land; otherwise the run would be parked on a question asked on its way
+	// out ([Coordinator.collectClaimed]).
+	if read == BoxReadCollect && result.JobEnd != "" {
+		ended, result.AskedPastHarness = true, !capped
+	}
+	if run.Launch.finishedItself(result, working) {
+		ended = false
 	}
 	// WHAT THE RUN SAYS IT SPENT IS NEVER A REFUND — see [Result.usageFloored].
 	var floored bool
@@ -2611,8 +2619,14 @@ func (c *Coordinator) markEndedAtDeadline(ctx context.Context, run PendingRun) {
 // note, so the judging turn and the seat's next turn know a person's answer was
 // what it waited for; dropped with the park it would leave no trace.
 func endedAtDeadline(result Result, deadline time.Time, asked string) Result {
-	why := fmt.Sprintf("the run was ended at its turn's wall-clock cap, %s, before it "+
-		"finished; what it had done by then is collected", deadline.UTC().Format(time.RFC3339))
+	return cutShort(result, fmt.Sprintf("the run was ended at its turn's wall-clock cap, %s, before it "+
+		"finished; what it had done by then is collected", deadline.UTC().Format(time.RFC3339)), asked)
+}
+
+// cutShort is result as a run the engine ended reports it: never a success, why
+// it was ended said first, then the question it had asked and the failure it
+// had reported, where it had any.
+func cutShort(result Result, why, asked string) Result {
 	if asked != "" {
 		why += ". It had asked: " + asked
 	}
@@ -2631,18 +2645,10 @@ func endedAtDeadline(result Result, deadline time.Time, asked string) Result {
 // parked on no question, its question said as [endedAtDeadline] says it. Never
 // worded as the wall-clock cap: the two endings are told apart.
 func endedAtTurnCap(result Result, turnCap int, asked string) Result {
-	why := fmt.Sprintf("the engine ended the run at its turn cap of %d model requests: while it worked its "+
-		"stream showed more requests than the cap allows, or lines too long to read that could hide them; "+
-		"what it had done by then is collected", turnCap)
-	if asked != "" {
-		why += ". It had asked: " + asked
-	}
-	result.Success, result.TurnCapExceeded, result.RoundCapped = false, true, false
-	if result.Error != "" {
-		why += ". It had reported: " + result.Error
-	}
-	result.Error = why
-	return result
+	result.TurnCapExceeded, result.RoundCapped = true, false
+	return cutShort(result, fmt.Sprintf("the engine ended the run at its turn cap of %d model requests: while it "+
+		"worked its stream showed more requests than the cap allows, or lines too long to read that could hide "+
+		"them; what it had done by then is collected", turnCap), asked)
 }
 
 // readPushes sets what a collected run pushed to Gitlet on its result, from the

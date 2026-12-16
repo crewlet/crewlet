@@ -139,7 +139,7 @@ var ErrBoxNotHosted = errors.New("sandbox: the node asked does not hold this run
 // BoxReadBudget is how long a node waits for a box's host to make a read of
 // run's box ([BoxReader]) before taking it for a host that did not answer, by
 // what the read may do there: [pollBound], then at the host's share
-// ([BoxReadRequest.AnswerBudget]) the job's end ([JobEndBudget]) with the
+// ([BoxReadRequest.AnswerBudget]) the job's end ([endBudget]) with the
 // cap's record, for every collection of a turn with a cap and for a stop or
 // loss, the pieces the collection reads whole ([CollectReadWait]), and all
 // after it ([afterCollect]): a slow host is not a stopped one ("Box read budget").
@@ -151,7 +151,7 @@ var ErrBoxNotHosted = errors.New("sandbox: the node asked does not hold this run
 func BoxReadBudget(run PendingRun, read BoxRead, traits ThreadTraits) time.Duration {
 	var before time.Duration
 	if read.mayEnd(run) {
-		before += JobEndBudget
+		before += endBudget(run)
 	}
 	if read.recordsTheCap(run) {
 		before += discardGrace + coord.MaxValueCrossing
@@ -425,8 +425,9 @@ type BoxReadReply struct {
 	Node string `json:"node"`
 	// Result is the run's account, floored and with its transcript and
 	// refs bounded ([boundBox]), its text held to what one reply carries
-	// ([CarriedResult]); Ended is whether a cap ended it, its turn's
-	// wall-clock cap or its turn cap. Nil on every other answer.
+	// ([CarriedResult]); Ended is whether the engine ended it: its turn's
+	// wall-clock cap, its turn cap, or its script's bound past its harness.
+	// Nil on every other answer.
 	Result *Result `json:"result,omitempty"`
 	Ended  bool    `json:"ended,omitempty"`
 	// Gone is a box the host found no longer there ([ErrBoxGone]).

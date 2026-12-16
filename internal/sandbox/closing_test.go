@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -229,60 +230,238 @@ func (s refusesPastHarness) MarkEndedPastHarness(context.Context, string, string
 	return false, s.err
 }
 
-// A RUN ENDED PAST ITS HARNESS IS COLLECTED AS ONE THAT DID NOT SUCCEED: its job
-// is asked to end before its box is read, it reports what it did and why it was
-// ended whatever it said itself, names no cap, and is parked on no question,
-// the question said in its note.
+// pastHarness launches t1, its script never ending, and has the rig's poll end
+// it past its harness; a script that cannot be asked is ended at its first bound.
+func (r *coordRig) pastHarness(state *JobState, unheard bool) {
+	r.t.Helper()
+	r.launch("t1")
+	r.coordinator.countRun("swe", StatusRunning)
+	*state = JobClosing
+	r.polls(state)
+	bounds := 2
+	if r.hangs(); unheard {
+		r.runner.EndFunc, r.runner.Unheard = nil, true
+		bounds = 1
+	}
+	for range bounds {
+		r.tick()
+		r.now = r.now.Add(JobEndWait)
+	}
+	if fired := r.tick(); fired != 1 || !r.get("t1").Launch.EndedPastHarness {
+		r.t.Fatalf("the premise: the poll ended %d runs past their harness", fired)
+	}
+}
+
+// resumedOnce claims and collects t1's completion and is the one resume it drove.
+func (r *coordRig) resumedOnce() ResumeRequest {
+	r.t.Helper()
+	payload, ev := r.completion("t1")
+	if err := r.coordinator.OnCompleted(r.t.Context(), payload, ev); err != nil {
+		r.t.Fatalf("OnCompleted: %v", err)
+	}
+	calls := r.resumer.calls()
+	if len(calls) != 1 {
+		r.t.Fatalf("resumed %d times, want the turn back once with what its run did", len(calls))
+	}
+	return calls[0]
+}
+
+// A RUN ENDED PAST ITS HARNESS IS KILLED, NOT WAITED FOR AGAIN, AND DID NOT
+// SUCCEED. The poll gave its script the request and the bound, so its collection
+// closes its bridge session, kills the job and only then reads the box. It
+// reports what it did and that the engine ended it past its bound, whatever it
+// said itself; a script that could not be asked reads the same, so neither a
+// request nor a figure is named, nor any cap. It is parked on no question, the
+// question said in its note.
 //
-// Mutation: read the box before ending the job, keep the run's own success,
-// word it as a cap's end, or park it, and a check goes red.
-func TestARunEndedPastItsHarnessIsCollectedAsNotSucceeded(t *testing.T) {
+// Mutation: ask the job again, read the box before the kill or with its bridge
+// session open, keep the run's own success, word it as a cap's end, or park it,
+// and a check goes red.
+func TestARunEndedPastItsHarnessIsKilledAndCollectedAsNotSucceeded(t *testing.T) {
+	t.Parallel()
+	for name, unheard := range map[string]bool{"asked by the poll": false, "that could not be asked": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			var state JobState
+			rig.pastHarness(&state, unheard)
+			rig.coordinator.endWait = 50 * time.Millisecond
+			rig.ask("t1", Ask{Question: "which branch?", To: AskToRequester,
+				Decision: choosing("which branch?"), Branch: "wip/t1"})
+			asks := rig.runner.Asks()
+			seen := &steps{}
+			rig.coordinator.ended = func(string) { seen.note("session closed") }
+			rig.provider.Box(rig.get("t1").SandboxID).KillJobFunc = func(context.Context, string) error {
+				seen.note("killed")
+				state = JobEnded
+				return nil
+			}
+			rig.runner.Finish(Result{Success: true, Text: "opened the pull request"})
+			rig.runner.CollectFunc = func(context.Context) error { seen.note("read"); return nil }
+
+			call := rig.resumedOnce()
+			want := []string{"session closed", "killed", "read"}
+			if got := seen.all(); len(got) < len(want) || !slices.Equal(got[:len(want)], want) ||
+				rig.runner.Asks() != asks {
+				t.Fatalf("the collection went %v with %d more requests, want its session closed, its job killed "+
+					"unasked, then its box read", got, rig.runner.Asks()-asks)
+			}
+			if call.Success || !strings.Contains(call.Answer, "still running past its bound after its harness had finished;") ||
+				!strings.Contains(call.Answer, "It had asked: which branch?") || strings.Contains(call.Answer, "cap") {
+				t.Errorf("the resume reads success %v and %q; want the run not succeeded, why it was ended, and "+
+					"the question it had asked", call.Success, call.Answer)
+			}
+			if recs := rig.collected(); len(recs) != 1 || !recs[0].Failed {
+				t.Errorf("the run's record is %+v, want it failed", recs)
+			}
+			if asked := rig.questions(); len(asked) != 0 || call.Run.Question != "" {
+				t.Errorf("announced %+v and resumed carrying %q; an ended run asks nobody", asked, call.Run.Question)
+			}
+		})
+	}
+}
+
+// A RUN WHOSE SCRIPT FINISHED BEFORE ITS END COULD BE MADE IS ITS OWN: the only
+// charge against it was that its script did not finish. What says it did is its
+// wrapper's record of its exit, not a job found over, since a job an earlier
+// read killed before it was cut short is over too; and a job this read saw
+// still working was killed by it, whatever its wrapper wrote as it went.
+//
+// Mutation: fail every run so recorded, or keep the result of every job found
+// over or of every one with an exit recorded, and a case goes red.
+func TestARunThatFinishedBeforeItsEndPastItsHarnessIsItsOwn(t *testing.T) {
+	t.Parallel()
+	silent := errors.New("the box did not answer")
+	for _, tc := range []struct {
+		name   string
+		state  JobState
+		err    error
+		result Result
+		own    bool
+	}{
+		{name: "its script finished", state: JobEnded, result: Result{ScriptFinished: true}, own: true},
+		{name: "its script finished, its poll silent", err: silent, result: Result{ScriptFinished: true}, own: true},
+		{name: "killed by a read cut short", state: JobEnded},
+		{name: "killed by this read", state: JobClosing, result: Result{ScriptFinished: true}},
+		{name: "ended by the poll's request", state: JobEnded,
+			result: Result{ScriptFinished: true, JobEnd: JobEndBefore}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			var state JobState
+			rig.pastHarness(&state, false)
+			state = tc.state
+			rig.runner.PollFunc = func(context.Context, Sandbox) (JobState, error) { return state, tc.err }
+			rig.provider.Box(rig.get("t1").SandboxID).KillJobFunc = func(context.Context, string) error {
+				state = JobEnded
+				return nil
+			}
+			tc.result.Success, tc.result.Text = tc.result.JobEnd == "", "opened the pull request"
+			rig.runner.Finish(tc.result)
+
+			call := rig.resumedOnce()
+			if named := strings.Contains(call.Answer, "past its bound"); call.Success != tc.own || named == tc.own {
+				t.Errorf("the resume reads success %v and %q; want the run's own result %v", call.Success,
+					call.Answer, tc.own)
+			}
+		})
+	}
+}
+
+// A RUN ITS POLL'S REQUEST CUT SHORT NAMES THE BOUND. A script may launch its
+// harness again after one is over, and a request that lands in between starts no
+// other: its box then says only that a request ended it. No cap asked, so the
+// poll did, and the resume says so though the turn has a cap still ahead.
+//
+// Mutation: leave the request unnamed, or read it as the cap's, and a case goes
+// red.
+func TestARunThePollsRequestCutShortNamesTheBound(t *testing.T) {
+	t.Parallel()
+	for name, capped := range map[string]bool{"a turn with no cap": false, "a turn with its cap ahead": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			if capped {
+				rig.launchUntil("t1", rig.now.Add(time.Hour))
+			} else {
+				rig.launch("t1")
+			}
+			rig.coordinator.countRun("swe", StatusRunning)
+			rig.ask("t1", Ask{Question: "which branch?", To: AskToRequester,
+				Decision: choosing("which branch?"), Branch: "wip/t1"})
+			state := JobClosing
+			rig.polls(&state)
+			rig.runner.EndFunc = func(context.Context, Sandbox, RunHandle) (EndAsk, error) {
+				state = JobEnded
+				return EndAsked, nil
+			}
+			rig.tick()
+			rig.now = rig.now.Add(JobEndWait)
+			rig.tick()
+			if fired := rig.tick(); fired != 1 || rig.runner.Asks() != 1 || rig.get("t1").Launch.EndedPastHarness {
+				t.Fatalf("the premise: fired %d after %d requests, recorded %v", fired, rig.runner.Asks(),
+					rig.get("t1").Launch.EndedPastHarness)
+			}
+			rig.runner.Finish(Result{ScriptFinished: true, JobEnd: JobEndBefore,
+				Error: "the run was ended on request before it finished: before its harness started"})
+
+			call := rig.resumedOnce()
+			if call.Success || !strings.Contains(call.Answer, "still running past its bound") ||
+				strings.Contains(call.Answer, "cap") || call.Run.Question != "" {
+				t.Errorf("the resume reads success %v and %q, carrying the question %q; want the run ended past "+
+					"its script's bound, asking nobody", call.Success, call.Answer, call.Run.Question)
+			}
+		})
+	}
+}
+
+// endedElsewhere is a box's host that says it ended every run it reads.
+type endedElsewhere struct{ result Result }
+
+func (h endedElsewhere) ReadBox(context.Context, PendingRun, BoxRead) (Result, bool, error) {
+	return h.result, true, nil
+}
+
+// AN END THIS BUILD DOES NOT KNOW NAMES NO CAP: a newer host may end a run for
+// a reason this build has no word for, and a turn with no deadline has no
+// deadline to name.
+//
+// Mutation: word every other end as the wall-clock cap's, and the resume names
+// a cap of the year 1.
+func TestAnEndThisBuildDoesNotKnowNamesNoCap(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
-	rig.launch("t1")
+	rig.onNode(t, "node-a", endedElsewhere{Result{Success: true, Text: "opened the pull request"}}, nil)
+	rig.launchedBy("t1", "node-b")
 	rig.coordinator.countRun("swe", StatusRunning)
-	rig.ask("t1", Ask{Question: "which branch?", To: AskToRequester,
-		Decision: choosing("which branch?"), Branch: "wip/t1"})
-	state := JobClosing
-	rig.polls(&state)
-	rig.hangs()
-	for range 2 {
-		rig.tick()
-		rig.now = rig.now.Add(JobEndWait)
+	call := rig.resumedOnce()
+	if call.Success || !strings.Contains(call.Answer, "the engine ended the run before it finished") ||
+		strings.Contains(call.Answer, "cap") || strings.Contains(call.Answer, "0001") {
+		t.Errorf("the resume reads success %v and %q; want the engine's end, with no cap named", call.Success,
+			call.Answer)
 	}
-	if fired := rig.tick(); fired != 1 {
-		t.Fatalf("the premise: the poll ended %d runs past their harness", fired)
-	}
-	rig.runner.PollFunc, rig.runner.EndFunc = nil, nil
-	rig.runner.EndsAs(Result{Success: true, Text: "opened the pull request", JobEnd: JobEndAsked})
-	askedFirst := false
-	rig.runner.CollectFunc = func(context.Context) error {
-		askedFirst = rig.runner.Asks() == 2
-		return nil
-	}
+}
 
-	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
-		t.Fatalf("OnCompleted: %v", err)
+// A CLOSING JOB IS OFFERED FOR NO SAVE: its script is packing the session
+// itself, and a save would pack it beside that.
+//
+// Mutation: offer every job that is not over, and the closing one is offered.
+func TestAClosingJobIsOfferedForNoSave(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.launch("t1")
+	state := JobRunning
+	rig.polls(&state)
+	var offers offerLog
+	rig.waiter = savingWaiter(t, rig, offers.save)
+	rig.tick()
+	if turns, _ := offers.offered(); len(turns) != 1 {
+		t.Fatalf("the premise: a working job was offered %d times, want once", len(turns))
 	}
-	if !askedFirst {
-		t.Fatalf("the box was read with %d requests to end its job made, want the collection's after the "+
-			"poll's", rig.runner.Asks())
-	}
-	calls := rig.resumer.calls()
-	if len(calls) != 1 {
-		t.Fatalf("resumed %d times, want the turn back with what its run did", len(calls))
-	}
-	answer := calls[0].Answer
-	if calls[0].Success || !strings.Contains(answer, "still running "+(2*JobEndWait).String()+" after its harness") ||
-		!strings.Contains(answer, "It had asked: which branch?") || strings.Contains(answer, "cap") {
-		t.Errorf("the resume reads success %v and %q; want the run not succeeded, why it was ended, and the "+
-			"question it had asked", calls[0].Success, answer)
-	}
-	if recs := rig.collected(); len(recs) != 1 || !recs[0].Failed {
-		t.Errorf("the run's record is %+v, want it failed", recs)
-	}
-	if asked := rig.questions(); len(asked) != 0 || calls[0].Run.Question != "" {
-		t.Errorf("announced %+v and resumed carrying %q; an ended run asks nobody", asked, calls[0].Run.Question)
+	state = JobClosing
+	rig.tick()
+	if turns, _ := offers.offered(); len(turns) != 1 {
+		t.Errorf("a closing job was offered for a save, %d offers in all", len(turns))
 	}
 }

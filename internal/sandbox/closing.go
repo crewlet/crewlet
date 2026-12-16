@@ -2,22 +2,21 @@ package sandbox
 
 import (
 	"context"
-	"fmt"
 	"time"
 )
 
 // # A script that outlives its harness
 //
 // A harness works as long as its task takes, so nothing times it. Its script's
-// way out is held to [JobEndWait] once an end request is heard (each runner's
-// end path); before one it may also make calls a request skips (OpenCode's
-// context pages), each bounded but not their sum. So the launching node's poll
-// times a job from when it first answers [JobClosing], in its own memory (a
-// restarted node times it anew): past JobEndWait it asks the script to end, and
-// past JobEndWait more it ends the job as a passed deadline does, recorded,
-// announced and failed by its collection. A script still running then waits on
-// something that will not come, and would hold the run, seat and box until a
-// person stopped it. See docs/concepts/code-sandbox.md, "What ends a run".
+// way out has an expected length, [JobEndWait], but may also make calls an end
+// request skips (OpenCode's context pages), each bounded but not their sum. So
+// the launching node's poll times a job from when it first answers [JobClosing],
+// in its own memory (a restarted node times it anew): past JobEndWait it asks
+// the script to end, and past JobEndWait more, or at once where it cannot be
+// asked, it ends the job as a passed deadline does: recorded, announced, then
+// killed and failed by its collection, unless the script finished first. Left
+// running, it would hold the run, seat and box until a person stopped it. See
+// docs/concepts/code-sandbox.md, "What ends a run".
 
 // closingSince is the job of a turn the poll found closing, when first, and
 // when its script was asked to end (zero before).
@@ -87,9 +86,9 @@ func (w *Waiter) closing(ctx context.Context, run PendingRun, box Sandbox, runne
 	}
 	log.WarnContext(ctx, "sandbox_run_past_harness", "turn_id", run.TurnID, "launch_id", run.LaunchID,
 		"agent", run.AgentHandle, "sandbox_id", run.SandboxID, "harness", run.Harness,
-		"waited_seconds", now.Sub(seen.since).Seconds(),
-		"detail", "the run's harness is over and its script is still running past its bound and its end "+
-			"request; the run is ended and its turn resumed with what it did")
+		"waited_seconds", now.Sub(seen.since).Seconds(), "asked", !seen.asked.IsZero(),
+		"detail", "the run's harness is over and its script is still running past its bound; the run is "+
+			"ended and its turn resumed with what it did")
 	return pollDone
 }
 
@@ -113,22 +112,28 @@ func (w *Waiter) notClosing(run PendingRun) {
 	delete(w.closings, run.TurnID)
 }
 
-// endedPastHarness is what a run whose script outlived its harness and its end
-// request reports ([LaunchRecord.EndedPastHarness]): what it said up to then,
-// never a success, since what the script had left to do (its spend read, its
-// session packed) may not have been done, and parked on no question, its
-// question said as [endedAtDeadline] says it.
+// finishedItself reports whether a job whose end past its harness was recorded
+// finished before its collection could end it, so that its result is its own:
+// its wrapper recorded its exit, this read never saw it working, and no request
+// cut it off. The wrapper's record, and not a job found over, since one an
+// earlier read killed and did not collect is over too.
+func (l LaunchRecord) finishedItself(result Result, working bool) bool {
+	return l.EndedPastHarness && !working && result.ScriptFinished && result.JobEnd == ""
+}
+
+// endedPastHarness is what a run whose script outlived its harness reports
+// ([LaunchRecord.EndedPastHarness], [Result.AskedPastHarness]): cut off
+// ([cutShort]), since what the script had left to do (its spend read, its session
+// packed) may not have been done. It names no figure and no request: a script
+// that cannot be asked is ended at its first bound.
 func endedPastHarness(result Result, asked string) Result {
-	why := fmt.Sprintf("the engine ended the run because its script was still running %s after its harness "+
-		"had finished, %s of them after it was asked to end; what it had done by then is collected",
-		2*JobEndWait, JobEndWait)
-	if asked != "" {
-		why += ". It had asked: " + asked
-	}
-	result.Success = false
-	if result.Error != "" {
-		why += ". It had reported: " + result.Error
-	}
-	result.Error = why
-	return result
+	return cutShort(result, "the engine ended the run because its script was still running past its bound after "+
+		"its harness had finished; what it had done by then is collected", asked)
+}
+
+// endedByEngine is what a run ended for a reason this build does not know
+// reports: no cap is named, since none is known to have ended it.
+func endedByEngine(result Result, asked string) Result {
+	return cutShort(result, "the engine ended the run before it finished; what it had done by then is collected",
+		asked)
 }

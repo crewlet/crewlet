@@ -61,11 +61,12 @@ func TestARunPastItsTurnCapIsEndedWithinOneTickOfTheWatch(t *testing.T) {
 }
 
 // THE WATCH READS ONLY WHAT IS ITS OWN TO END: a capped running run this node
-// launched. An uncapped run and a run another node drives are never read,
-// whatever their streams show.
+// launched and is not ending already. An uncapped run, a run another node
+// drives and one the poll ended past its harness are never read, whatever their
+// streams show.
 //
-// Mutation: watch every running run, or every capped one whichever node drives
-// it, and a count is read.
+// Mutation: watch every running run, every capped one whichever node drives it,
+// or one already ended, and a count is read.
 func TestTheWatchReadsOnlyCappedRunsItsNodeDrives(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
@@ -73,11 +74,15 @@ func TestTheWatchReadsOnlyCappedRunsItsNodeDrives(t *testing.T) {
 	rig.launchWith("elsewhere", func(run *PendingRun) {
 		run.Launch.TurnCap, run.LaunchNode = 3, "node-b"
 	})
+	ending := rig.launchCapped("ending", 3)
+	if ok, err := rig.pending.MarkEndedPastHarness(t.Context(), "ending", ending.LaunchID); err != nil || !ok {
+		t.Fatalf("MarkEndedPastHarness = %v, %v", ok, err)
+	}
 	rig.tick()
 	rig.runner.Show(RequestCount{Requests: 50})
 	if fired := rig.waiter.WatchTick(t.Context()); fired != 0 || len(rig.runner.Counted()) != 0 {
-		t.Fatalf("the watch read %d counts and ended %d runs; want none of an uncapped run's or "+
-			"another node's", len(rig.runner.Counted()), fired)
+		t.Fatalf("the watch read %d counts and ended %d runs; want none of an uncapped run's, "+
+			"another node's or one already ended", len(rig.runner.Counted()), fired)
 	}
 }
 

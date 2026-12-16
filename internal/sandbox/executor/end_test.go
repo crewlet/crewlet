@@ -163,6 +163,47 @@ func TestAJobIsClosingFromItsHarnesssEndToItsScripts(t *testing.T) {
 	})
 }
 
+// A REQUEST AFTER THE HARNESS WENT BY ITSELF LEAVES THE RUN ITS OWN RESULT,
+// under every sh a box may have: the engine asks so of a script past its bound,
+// whose harness finished its task. The session is packed, the exit is the
+// harness's, and nothing says the run was ended.
+//
+// Mutation: record a request that finds no harness running as an end, and a run
+// that finished is collected as cut short.
+func TestARequestAfterTheHarnessLeavesTheRunItsOwnResult(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		runner, box := realBox(t)
+		begun := box.Home() + "/tar-begun"
+		runsUnder(t, box, sh, slowTar(begun, false))
+		p := executor.PathsFor(box)
+		writeBoxStandIn(t, box, p.BinDir()+"/claude", sessionHarness("2.1.310"))
+		handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "begin"})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		waitForFile(t, begun, "the finished run to pack")
+		if state, err := runner.Poll(t.Context(), box, handle); err != nil || state != sandbox.JobClosing {
+			t.Errorf("Poll while the script packs = %q, %v; want closing", state, err)
+		}
+		askEnd(t, runner, box, handle)
+		awaitOver(t, runner, box, handle, 15*time.Second, "the pack takes a second here")
+
+		if ended := boxFile(t, box, p.JobEnded()); ended != "" {
+			t.Errorf("the finished run's end is recorded as %q, want none", ended)
+		}
+		res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+		if err != nil {
+			t.Fatalf("Collect: %v", err)
+		}
+		if !res.Success || res.JobEnd != "" || !res.ScriptFinished || res.Captured == nil {
+			t.Errorf("the run collects success %v, end %q, finished %v, captured %v, failure %q; want its own "+
+				"success with its session packed", res.Success, res.JobEnd, res.ScriptFinished,
+				res.Captured != nil, res.Error)
+		}
+	})
+}
+
 // AN ENDED CLAUDE CODE RUN PACKS AS ITS OWN END DOES, under every sh a box may
 // have: the end request stops the working harness, the script packs the session
 // through its own exit's pack (transcript, sidecars, task list, digest kept),
@@ -483,6 +524,9 @@ func TestAPackKilledMidwayLeavesNoArchiveWhereTheTakeReads(t *testing.T) {
 		if res.Success || res.JobEnd != sandbox.JobEndAsked || !strings.HasPrefix(res.Error, opening) {
 			t.Errorf("the run killed mid-pack collects success %v, end %q, failure %q; want one that says it "+
 				"was ended", res.Success, res.JobEnd, res.Error)
+		}
+		if res.ScriptFinished {
+			t.Error("the run killed mid-pack says its script finished")
 		}
 		if left := boxFile(t, box, p.SessionCapture()); left != "" {
 			t.Fatalf("the killed pack left %q where the take reads a whole archive", left)
