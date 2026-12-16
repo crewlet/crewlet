@@ -243,40 +243,57 @@ func TestAMuseSubagentRecordNamedOutsideItsSessionCountsNothing(t *testing.T) {
 	}
 }
 
-// A MUSE SUBAGENT STILL WORKING AS THE RUN ENDED IS CUT: one whose record
-// the script added holds no terminal (an end, a deadline or a kill cut it),
-// so the run's answer is not its whole work and its charge is short; a stream
-// the script added no records to cannot say.
+// A MUSE SUBAGENT WHOSE ANSWER CANNOT HAVE REACHED THE MAIN THREAD IS CUT: one
+// whose records the script added end on no terminal (an end, a deadline or a
+// kill cut it), or on a terminal after the main thread's last request, which
+// Muse hands a finished child's result in, so the run's answer is not its
+// whole work and its charge is short; a stream the script added no records to
+// cannot say. Every measured child ended before the main's last request.
 //
-// Mutation: read a child's terminal off any record, or mark no gap where the
-// mark is missing, and a row goes red.
-func TestAMuseSubagentStillWorkingAsTheRunEndedIsCut(t *testing.T) {
+// Mutation: read a child's end off any terminal, skip the main's last request,
+// or mark no gap where the mark is missing, and a row goes red.
+func TestAMuseSubagentWhoseAnswerCannotHaveReachedTheMainIsCut(t *testing.T) {
 	t.Parallel()
 	run := museSubagentRuns[0]
-	stream := museSubagentFixture(t, run.name+".stream.jsonl")
+	var requests [][]byte
+	for _, line := range bytes.SplitAfter(museSubagentFixture(t, run.name+".session.jsonl.gz"), []byte("\n")) {
+		if bytes.Contains(line, []byte(museTraceNeedle)) {
+			requests = append(requests, slices.Concat([]byte(`{"payload_type":"`+museTraceEvent+`","line":`),
+				bytes.TrimSpace(line), []byte("}\n")))
+		}
+	}
+	stream := slices.Concat(append([][]byte{museSubagentFixture(t, run.name+".stream.jsonl")}, requests...)...)
 	mark := []byte(`{"payload_type":"` + museChildMark + `"}` + "\n")
-	whole := museSubagentFixture(t, run.name+".child2.jsonl.gz")
+	first, whole := museSubagentFixture(t, run.name+".child1.jsonl.gz"), museSubagentFixture(t, run.name+".child2.jsonl.gz")
 	var working []byte
 	for _, line := range bytes.SplitAfter(whole, []byte("\n")) {
 		if !bytes.Contains(line, []byte(museTerminalNeedle)) {
 			working = append(working, line...)
 		}
 	}
-	dec := museDecoded(t, slices.Concat(stream, mark, museSubagentFixture(t, run.name+".child1.jsonl.gz"), working))
+	dec := museDecoded(t, slices.Concat(stream, mark, first, working))
 	if spend, why := dec.spendGap(); dec.Result().SubagentGap != types.SubagentCut || spend != types.SpendCut ||
 		why != types.SpendWhySubagentCut {
 		t.Errorf("a run whose subagent had no terminal is marked %q, spend %q (%q); want both cut",
 			dec.Result().SubagentGap, spend, why)
 	}
-	if res := museDecoded(t, slices.Concat(stream, mark, whole)).Result(); res.SubagentGap != "" {
-		t.Errorf("a run whose subagent ended is marked %q", res.SubagentGap)
+	if res := museDecoded(t, slices.Concat(stream, mark, first, whole)).Result(); res.SubagentGap != "" {
+		t.Errorf("a run whose subagents ended before its main's last request is marked %q", res.SubagentGap)
+	}
+	// ENDED AFTER THE MAIN'S LAST REQUEST: its answer was never handed over,
+	// though every request it made was answered and charged.
+	early := slices.Concat(museSubagentFixture(t, run.name+".stream.jsonl"), requests[0])
+	late := museDecoded(t, slices.Concat(early, mark, first, whole))
+	if spend, _ := late.spendGap(); late.Result().SubagentGap != types.SubagentCut || spend != "" {
+		t.Errorf("a run whose subagents ended after its main's last request is marked %q, spend %q; want cut, "+
+			"its charge whole", late.Result().SubagentGap, spend)
 	}
 	// WOKEN AGAIN after its terminal, a subagent works anew: its last record says.
-	traces := bytes.SplitAfter(whole, []byte("\n"))
-	again := slices.Concat(whole, traces[slices.IndexFunc(traces, func(l []byte) bool {
+	lines := bytes.SplitAfter(whole, []byte("\n"))
+	again := slices.Concat(whole, lines[slices.IndexFunc(lines, func(l []byte) bool {
 		return bytes.Contains(l, []byte(museTraceNeedle))
 	})])
-	if res := museDecoded(t, slices.Concat(stream, mark, again)).Result(); res.SubagentGap != types.SubagentCut {
+	if res := museDecoded(t, slices.Concat(stream, mark, first, again)).Result(); res.SubagentGap != types.SubagentCut {
 		t.Errorf("a run whose subagent worked again after its terminal is marked %q, want cut", res.SubagentGap)
 	}
 	if res := museDecoded(t, stream).Result(); res.SubagentGap != types.SubagentUnknown {

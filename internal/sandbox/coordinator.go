@@ -2809,8 +2809,23 @@ func (c *Coordinator) publishLaunch(ctx context.Context, run PendingRun, result 
 		c.meterCarry(facts, result, rec.SessionNotContinued)
 	}
 	c.meterGap(ctx, run, result)
+	c.meterSubagentGap(ctx, run, result)
 	facts.Published = true
 	return facts
+}
+
+// meterSubagentGap counts and says a published launch's sub-agent gap
+// ([Result.SubagentGap]), once, with its record, at info: its report says it.
+func (c *Coordinator) meterSubagentGap(ctx context.Context, run PendingRun, result Result) {
+	gap := result.SubagentGap
+	if !gap.Gapped() {
+		return
+	}
+	if c.collectMeter != nil {
+		c.collectMeter.SubagentGap(gap, run.Harness)
+	}
+	log.InfoContext(ctx, "sandbox_subagent_gap", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+		"agent_id", run.AgentID, "harness", run.Harness, "gap", string(gap))
 }
 
 // meterGap counts and says a published launch's spend gap ([Result.SpendGap]),
@@ -6251,10 +6266,10 @@ func runReport(run PendingRun, result Result) string {
 }
 
 // subagentCutWords and subagentUnknownWords are what a run's report says of a
-// sub-agent its harness started that was still working as the run ended, and
-// of sub-agents whose ends its records could not say ([Result.SubagentGap]).
+// sub-agent whose answer never reached the main agent, and of sub-agents whose
+// ends its records could not say ([Result.SubagentGap]).
 const (
-	subagentCutWords     = "A sub-agent its harness started was still working when the run ended: this report is not the whole of its work."
+	subagentCutWords     = "A sub-agent's answer never reached the main agent before the run ended: this report is not the whole of its work."
 	subagentUnknownWords = "Whether every sub-agent its harness started had finished could not be read."
 )
 

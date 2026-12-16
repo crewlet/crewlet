@@ -3,10 +3,11 @@ package types
 import "slices"
 
 // SubagentGap is how a run's answer falls short of its sub-agents' work, where
-// its harness ran sub-agents of its own: [SubagentCut], one was still working
-// when the run ended, so its work and answer never reached the run's main
-// agent; or [SubagentUnknown], the records that would say could not be read.
-// The zero value is no gap: every sub-agent the run started finished, or it
+// its harness ran sub-agents of its own: [SubagentCut], the run ended without
+// a sub-agent's answer reaching its main agent (one cut while working, or one
+// that finished after its main agent was stopped, at its cap say); or
+// [SubagentUnknown], the records that would say could not be read. The zero
+// value is no gap: every sub-agent's answer reached the main agent, or it
 // started none. A cut run's answer is not the whole of its work, whatever it
 // says, so the run's report says so beside it.
 type SubagentGap string

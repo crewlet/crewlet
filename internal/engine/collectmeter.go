@@ -15,6 +15,10 @@ func (m collectMeter) SpendGap(gap types.SpendGap, harness string) {
 	m.metrics.Add(metrics.ExecutorSpendGaps, 1, metrics.Attrs{"kind": string(gap), "harness": harness})
 }
 
+func (m collectMeter) SubagentGap(gap types.SubagentGap, harness string) {
+	m.metrics.Add(metrics.ExecutorSubagentGaps, 1, metrics.Attrs{"kind": string(gap), "harness": harness})
+}
+
 func (m collectMeter) Withheld(w sandbox.Withholding) {
 	m.metrics.Add(metrics.ExecutorCollectWithheld, 1, metrics.Attrs{"piece": string(w.Piece),
 		"reason": string(w.Reason)})

@@ -240,9 +240,9 @@ type ExecutorCollected struct {
 	// short ([SpendGap], [SpendGapWhy]).
 	SpendGap    SpendGap    `json:"spend_gap,omitempty"`
 	SpendGapWhy SpendGapWhy `json:"spend_gap_why,omitempty"`
-	// SubagentGap says a sub-agent of the launch's harness was still working
-	// when it ended, or that its records could not say ([SubagentGap]); absent
-	// where every one finished or it started none.
+	// SubagentGap says the launch ended without a sub-agent's answer reaching
+	// its main agent, or that its records could not say ([SubagentGap]); absent
+	// where every answer reached it or it started none.
 	SubagentGap SubagentGap `json:"subagent_gap,omitempty"`
 	// HarnessTurns is how many model turns the launch's harness says its own loop
 	// took: the launch's provider calls, which the engine neither made nor

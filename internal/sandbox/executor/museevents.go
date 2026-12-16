@@ -253,9 +253,11 @@ type museEvents struct {
 	marked      bool
 	compactions museCompactions
 
-	// children is each subagent thread the script added records of, true
-	// where the last of them was its run's terminal.
-	children map[string]bool
+	// children is each subagent thread the script added records of, with the
+	// instant of its run's terminal where the last of them was one, else 0;
+	// lastRequest is the instant of the main thread's last request (its trace).
+	children    map[string]int64
+	lastRequest int64
 
 	transcript transcriptLines
 	following  bool
@@ -341,6 +343,11 @@ func (d *museEvents) Line(line []byte) {
 	case museTraceEvent:
 		if museTraceLine(env.Line) {
 			d.requests++
+			var at struct {
+				RecordedAt int64 `json:"recorded_at"`
+			}
+			_ = json.Unmarshal(env.Line, &at)
+			d.lastRequest = max(d.lastRequest, at.RecordedAt)
 		} else {
 			d.compactions.line(env.Line)
 		}
@@ -352,10 +359,13 @@ func (d *museEvents) Line(line []byte) {
 		// counts a request as the main thread's does, a completion charges it.
 		if d.marked && p.RunID != "" {
 			if d.children == nil {
-				d.children = map[string]bool{}
+				d.children = map[string]int64{}
 			}
 			// ITS LAST RECORD SAYS: a child woken again after a terminal works anew.
-			d.children[p.RunID] = p.Event.Kind == "terminal"
+			d.children[p.RunID] = 0
+			if p.Event.Kind == "terminal" {
+				d.children[p.RunID] = env.RecordedAt
+			}
 		}
 		switch {
 		case !d.marked:
@@ -441,18 +451,31 @@ func (d *museEvents) runSpend() (runSpend, bool) {
 }
 
 // subagentGap is the run's subagents' end ([sandbox.Result.SubagentGap]): cut
-// where a subagent the script added records of has no terminal among them,
-// unknown where the script added none at all (the run killed first).
+// where a subagent's answer cannot have reached the main thread, its records
+// ending on no terminal or on one after the main thread's last request, which
+// Muse hands a finished child's result in (measured on 1.4.25: every child's
+// terminal before it, 5 of 5); unknown where the script added none at all.
 func (d *museEvents) subagentGap() types.SubagentGap {
 	if !d.marked {
 		return types.SubagentUnknown
 	}
 	for _, ended := range d.children {
-		if !ended {
+		if ended == 0 || ended > d.lastRequest {
 			return types.SubagentCut
 		}
 	}
 	return ""
+}
+
+// childWorking reports whether a subagent's records end on no terminal: its
+// request in flight as the run ended states no usage anywhere.
+func (d *museEvents) childWorking() bool {
+	for _, ended := range d.children {
+		if ended == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // limitReport is the run's rate limit or spent balance line ([limitReporter]):
