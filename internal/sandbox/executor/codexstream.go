@@ -102,17 +102,20 @@ type codexEvents struct {
 	helperLost  bool
 	// responses is the model responses the run's rollout lines record
 	// ([codexEvents.Requests]), counted as each line is fed, whatever the
-	// rollout's bound kept of it.
-	responses int
+	// rollout's bound kept of it; skippedResponses, those of lines past the
+	// line bound, which name no turn the count can read.
+	responses        codexResponses
+	skippedResponses int
 	undecidedLines
 	// rollout is the rollout lines the script appended, each with its line
 	// break, held to [codexEvents.bound]; rolloutDropped counts what was not.
 	rollout        bytes.Buffer
 	rolloutDropped int
-	// lostResponses is the rollout lines that state, or may state, a
-	// response's usage and were not kept: past the bound, or each past the
-	// line bound ([codexEvents.spendGap]).
-	lostResponses int
+	// lost is the rollout lines that state a response's usage and were not
+	// kept, past the bound, and lostSkipped those past the line bound that
+	// state or may state one ([codexEvents.spendGap]).
+	lost        codexResponses
+	lostSkipped int
 	// tornUsage is the rollout lines the script appended that came torn, so
 	// did not decode, and may hold usage ([codexTornUsage]).
 	tornUsage int
@@ -322,14 +325,10 @@ func (d *codexEvents) keepRollout(line json.RawMessage) {
 		aborted.Payload.Type == "turn_aborted" && aborted.Payload.Reason == "interrupted" {
 		d.interrupted = true
 	}
-	if codexResponseLine(line) {
-		d.responses++
-	}
+	d.responses.add(line)
 	if d.rolloutDropped > 0 || d.rollout.Len()+len(line)+1 > d.bound() {
 		d.rolloutDropped += len(line) + 1
-		if codexResponseLine(line) {
-			d.lostResponses++
-		}
+		d.lost.add(line)
 		return
 	}
 	d.rollout.Write(line)
@@ -344,13 +343,13 @@ func (d *codexEvents) Skipped(line LongLine) {
 	case codexRolloutEvent:
 		response, undecided := codexRolloutSkipped(line)
 		if response {
-			d.responses++
+			d.skippedResponses++
 		}
 		if undecided {
 			d.undecided++
 		}
 		if response || undecided {
-			d.lostResponses++
+			d.lostSkipped++
 		}
 	case "":
 		d.undecided++
@@ -421,11 +420,11 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	switch {
 	case d.rollout.Len() > 0 && !ok:
 		return types.SpendUnknown, types.SpendWhyRolloutUnread
-	case d.completed && d.responses == 0:
+	case d.completed && d.Requests() == 0:
 		return types.SpendUnknown, types.SpendWhyNoResponse
-	case d.lostResponses > 0 && len(read.Turns()) == 0:
+	case d.lostResponses() > 0 && len(read.Turns()) == 0:
 		return types.SpendUnknown, types.SpendWhyResponsesUnread
-	case d.lostResponses > 0:
+	case d.lostResponses() > 0:
 		return types.SpendCut, types.SpendWhyResponsesUnread
 	case d.tornUsage > 0 && len(read.Turns()) == 0:
 		return types.SpendUnknown, types.SpendWhyRolloutLineTorn
@@ -505,10 +504,17 @@ func codexLimitsLine(limits codexLimits) string {
 func (d *codexEvents) Ended() bool { return d.completed || d.failure != "" }
 
 // Requests implements [Decoder]: the model responses the rollout lines the
-// script appends after Codex exits record ([codexResponseLine]). exec --json's
+// script appends after Codex exits record ([codexResponses]). exec --json's
 // own stdout marks no response, so a stream cut before those lines counts none,
 // and a run with no rollout lines never ended as a success anyway.
-func (d *codexEvents) Requests() int { return d.responses }
+func (d *codexEvents) Requests() int { return d.responses.count() + d.skippedResponses }
+
+// lostResponses is the responses the rollout lines not kept state, or may
+// state, by the rule [codexEvents.Requests] counts them by: a sub-agent's
+// only under one of the run's own turns, whose lines every line fed names.
+func (d *codexEvents) lostResponses() int {
+	return d.lost.own + d.lost.spawnedUnder(d.responses.turns) + d.lostSkipped
+}
 
 // InFlight implements [Decoder]: one. The note helper interrupts the turn
 // once it hears the cap-th response, and Codex may have run that response's
@@ -525,15 +531,82 @@ func (d *codexEvents) InFlight() int { return 1 }
 // OpenAI's (16 token_counts for the inline 10); none for a 429 or a 500 it
 // retried.
 func codexResponseLine(line []byte) bool {
+	_, ok := codexResponseOf(line)
+	return ok
+}
+
+// codexResponseOf is the response line records ([codexResponseLine]): the
+// turn it was made in, and the root thread's turn it ran under where a
+// sub-agent made it, by the rule [codexRollout.take] reads the same record by.
+func codexResponseOf(line []byte) (codexResponseTurn, bool) {
 	var ev struct {
 		Type    string `json:"type"`
 		Payload struct {
+			TurnID     string          `json:"turn_id"`
+			RootTurnID string          `json:"root_turn_id"`
 			ResponseID string          `json:"response_id"`
 			Usage      json.RawMessage `json:"usage"`
 		} `json:"payload"`
 	}
-	return json.Unmarshal(line, &ev) == nil && ev.Type == "token_usage_record" && ev.Payload.ResponseID != "" &&
-		wireObject(ev.Payload.Usage)
+	if json.Unmarshal(line, &ev) != nil || ev.Type != "token_usage_record" || ev.Payload.ResponseID == "" ||
+		!wireObject(ev.Payload.Usage) {
+		return codexResponseTurn{}, false
+	}
+	turn := codexResponseTurn{turn: ev.Payload.TurnID}
+	if root := ev.Payload.RootTurnID; root != "" && root != ev.Payload.TurnID {
+		turn.root = root
+	}
+	return turn, true
+}
+
+// codexResponseTurn is where a response was made: its turn, and root, the
+// root thread's turn a sub-agent's ran under ("" for the root thread's own).
+type codexResponseTurn struct{ turn, root string }
+
+// codexResponses counts a run's model responses as its charge counts their
+// spend ([codexRollout.Usage]): every one its own thread made, and a
+// sub-agent's only under one of the own thread's turns. A sub-agent's thread
+// an earlier run spawned keeps that run's records in its rollout, which the
+// script appends once the thread writes again, and they are that run's.
+type codexResponses struct {
+	own   int
+	turns map[string]bool
+	// under is each sub-agent response by the root turn it ran under.
+	under map[string]int
+}
+
+// add counts line where it records a response, the order of the lines aside:
+// a sub-agent's is held under its root turn until that turn is the run's.
+func (c *codexResponses) add(line []byte) {
+	at, ok := codexResponseOf(line)
+	switch {
+	case !ok:
+	case at.root == "":
+		c.own++
+		if c.turns == nil {
+			c.turns = map[string]bool{}
+		}
+		c.turns[at.turn] = true
+	default:
+		if c.under == nil {
+			c.under = map[string]int{}
+		}
+		c.under[at.root]++
+	}
+}
+
+// count is the run's responses: its own, and its sub-agents' under its turns.
+func (c *codexResponses) count() int { return c.own + c.spawnedUnder(c.turns) }
+
+// spawnedUnder is c's sub-agent responses under one of turns.
+func (c *codexResponses) spawnedUnder(turns map[string]bool) int {
+	n := 0
+	for root, k := range c.under {
+		if turns[root] {
+			n += k
+		}
+	}
+	return n
 }
 
 // Result implements [Decoder].
