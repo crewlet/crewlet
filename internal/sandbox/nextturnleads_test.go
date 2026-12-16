@@ -40,13 +40,13 @@ var leadWords = map[string]string{
 	"Replaced":     "a new turn of this conversation begins here, then the fresh brief",
 }
 
-// runnerWrote is the continuation a next turn's runner writes for read: what
+// runnerWrote is the continuation turn's runner writes for read: what
 // its probe read as internal/engine's keptBoxBasis reads it (a box this node
 // keeps waiting for the base's turn; else the sealed box the log names,
 // sealed), the base's end naming this node where it kept the box, as the
 // turn's settled ending writes it ([Coordinator.keptOn]). Its leads are the
 // file's for that read, never set by a case.
-func runnerWrote(t *testing.T, rig *coordRig, read *ConversationBase,
+func runnerWrote(t *testing.T, rig *coordRig, read *ConversationBase, turn string,
 	sealed *executorkeep.BoxArchiveRow) *SessionContinuation {
 
 	t.Helper()
@@ -59,7 +59,7 @@ func runnerWrote(t *testing.T, rig *coordRig, read *ConversationBase,
 	if found && !own && read.Session.KeptOn == "" && rig.coordinator.keptOnRead(ctx) {
 		read.Session.KeptOn = rig.coordinator.node
 	}
-	waiting := found && r.TakenBy == "" && r.Gone == ""
+	waiting := found && r.WaitsFor(turn)
 	return runnerWroteFor(t, read, waiting, found && !waiting, sealed)
 }
 
@@ -158,7 +158,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			lead: "Taken", counts: "fresh/taken", moved: executorkeep.BoxTaken},
 		"gone": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if !rig.coordinator.dropKept(t.Context(), kept, executorkeep.BoxGone) {
+				if !rig.coordinator.dropKept(t.Context(), rig.coordinator.mgr(), kept, executorkeep.BoxGone) {
 					t.Fatal("the box was not dropped")
 				}
 				return nil, ""
@@ -188,9 +188,18 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 				if err := rig.coordinator.hostRecords().Forget(t.Context(), kept); err != nil {
 					t.Fatal(err)
 				}
+				rig.coordinator.hostRecords().(*keptStore).wipe()
 				return nil, "node-a"
 			},
 			lead: "Gone", counts: "fresh/gone", moved: executorkeep.BoxGone},
+		"kept here, its record released since": {
+			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
+				if err := rig.coordinator.hostRecords().Forget(t.Context(), kept); err != nil {
+					t.Fatal(err)
+				}
+				return nil, "node-a"
+			},
+			lead: "Replaced", counts: "fresh/not_kept"},
 		"kept nowhere": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
 				if err := rig.coordinator.hostRecords().Forget(t.Context(), kept); err != nil {
@@ -216,7 +225,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 				read := frozenReadOf(logbook, ended)
 				read.Session.KeptOn = on
 				req := continuingBase("t3", read)
-				req.Session = runnerWrote(t, rig, read, row)
+				req.Session = runnerWrote(t, rig, read, req.Turn.TurnID, row)
 				var decided []LaunchDecision
 				req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
 				if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {

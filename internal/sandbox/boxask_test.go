@@ -75,7 +75,7 @@ func TestAnAskedBoxIsSealedAheadOfTheEvictionsAndAnsweredOnceNamed(t *testing.T)
 		c := rig.coordinator
 		evicted := askedBox(t, rig, m, logbook, "t2", "b1")
 		asked := askedBox(t, rig, m, logbook, "u2", "c1")
-		c.evictKept(t.Context(), c.keeperOf(Direct), evicted)
+		c.evictKept(t.Context(), c.mgr(), c.keeperOf(Direct), evicted)
 
 		replied := asking(t.Context(), t, c, askOf(asked, nil))
 		select {
@@ -112,7 +112,7 @@ func TestWhileTheDiskIsShortTheEvictionsAreSealedBeforeAnyAsk(t *testing.T) {
 		c := rig.coordinator
 		evicted := askedBox(t, rig, m, logbook, "t2", "b1")
 		asked := askedBox(t, rig, m, logbook, "u2", "c1")
-		c.evictKept(t.Context(), c.keeperOf(Direct), evicted)
+		c.evictKept(t.Context(), c.mgr(), c.keeperOf(Direct), evicted)
 		provider.free = keptFreeFloor - 1
 
 		replied := asking(t.Context(), t, c, askOf(asked, nil))

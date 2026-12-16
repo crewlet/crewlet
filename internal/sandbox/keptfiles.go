@@ -31,11 +31,12 @@ const (
 // the holder is done, and each try is one open and one flock.
 const keptLockPoll = 5 * time.Millisecond
 
-// keptLockWait is how long a write waits for the lock. The longest hold is one
-// record read, compared, renamed into place and synced, milliseconds on a
+// keptLockWait is how long one write waits for the lock. The longest hold is
+// one record read, compared, renamed into place and synced, milliseconds on a
 // working disk, so five seconds outlasts a queue of them behind a disk stalled
 // for a second; past it the disk or the holder is stuck, and a launch is better
-// in a new box than held.
+// in a new box than held. An ending, which would delete its turn's work, tries
+// again ([recordKept]).
 const keptLockWait = 5 * time.Second
 
 // errNotKeptRecord is a file among the records whose content is none: cut, not
@@ -55,7 +56,11 @@ var errNotKeptRecord = errors.New("not a kept box's record")
 //
 // Every write is whole, synced and under one lock, so a take stays one
 // compare-and-swap across engine processes; a read takes no lock.
-type KeptFiles struct{ dir string }
+type KeptFiles struct {
+	dir string
+	// sync makes the names in a directory durable: [hostbox.SyncRoot].
+	sync func(*os.Root) error
+}
 
 var _ NodeKeptBoxes = (*KeptFiles)(nil)
 
@@ -66,7 +71,17 @@ func NewKeptFiles(stateDir string) (*KeptFiles, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &KeptFiles{dir: filepath.Join(root, keptDir)}, nil
+	return &KeptFiles{dir: filepath.Join(root, keptDir), sync: hostbox.SyncRoot}, nil
+}
+
+// Began implements [NodeKeptBoxes]: the records' directory, made by the first
+// keep and never removed, goes only with the box root.
+func (k *KeptFiles) Began(context.Context) (bool, error) {
+	_, err := os.Stat(k.dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("sandbox: looking for the kept boxes' records %s: %w", k.dir, err)
+	}
+	return err == nil, nil
 }
 
 // Keep implements [KeptBoxes].
@@ -74,10 +89,10 @@ func (k *KeptFiles) Keep(ctx context.Context, box KeptBox) error {
 	if err := checkBoxID(box.Box); err != nil {
 		return err
 	}
-	if err := k.make(); err != nil {
+	if err := k.make(ctx); err != nil {
 		return fmt.Errorf("sandbox: making the kept boxes' records %s: %w", k.dir, err)
 	}
-	err := k.locked(ctx, func(dir *os.Root) error { return writeKept(dir, box) })
+	err := k.locked(ctx, func(dir *os.Root) error { return k.write(ctx, dir, box) })
 	if err != nil {
 		return fmt.Errorf("sandbox: recording kept box %s under %s: %w", box.Box, k.dir, err)
 	}
@@ -87,7 +102,7 @@ func (k *KeptFiles) Keep(ctx context.Context, box KeptBox) error {
 // Take implements [KeptBoxes]: the record read, judged and replaced under the
 // lock, so of any number of takers one wins. Where it takes nothing the record
 // says why: its own reason, else another turn's take, or not kept where a
-// release removed it.
+// release removed it. A take by's own earlier launch made is taken back.
 func (k *KeptFiles) Take(ctx context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
 	if err := checkBoxID(box); err != nil {
 		return "", err
@@ -101,12 +116,12 @@ func (k *KeptFiles) Take(ctx context.Context, box, turn, by string) (executorkee
 			return nil
 		case err != nil:
 			return err
-		case r.Turn != turn || !r.waiting():
+		case r.Turn != turn || !r.WaitsFor(by):
 			lost = cmp.Or(r.Gone, executorkeep.BoxTaken)
 			return nil
 		}
 		r.TakenBy = by
-		return writeKept(dir, r)
+		return k.write(ctx, dir, r)
 	})
 	switch {
 	case absent(err):
@@ -154,7 +169,8 @@ func (k *KeptFiles) Forget(ctx context.Context, box KeptBox) error {
 		if err := dir.Remove(box.Box + keptExt); err != nil {
 			return err
 		}
-		return syncRoot(dir)
+		k.settle(ctx, dir)
+		return nil
 	})
 	if err != nil && !absent(err) {
 		return fmt.Errorf("sandbox: forgetting kept box %s under %s: %w", box.Box, k.dir, err)
@@ -190,7 +206,8 @@ func (k *KeptFiles) Tidy(ctx context.Context) error {
 					"error", why.Error(), "detail", "it named no kept box, so a box it was written for is "+
 						"reclaimed and its conversation's next turn starts in a new one")
 			}
-			return errors.Join(failed, syncRoot(dir))
+			k.settle(ctx, dir)
+			return failed
 		})
 	}
 	if err != nil {
@@ -203,6 +220,9 @@ func (k *KeptFiles) Tidy(ctx context.Context) error {
 // engine keeps there, nil for one that is, or that cannot be read now.
 func strayKept(dir *os.Root, name string) error {
 	if hostbox.Staged(name) {
+		if _, err := dir.Lstat(name); absent(err) {
+			return nil // RENAMED INTO PLACE since it was listed: no write was cut
+		}
 		return errors.New("a write of a record that never finished")
 	}
 	if id, ok := strings.CutSuffix(name, keptExt); ok {
@@ -237,7 +257,7 @@ func (k *KeptFiles) each(do func(dir *os.Root, name string) error) error {
 
 // make makes the records' directory, its name synced into the box root: a
 // record synced in a directory a power cut forgets is forgotten with it.
-func (k *KeptFiles) make() error {
+func (k *KeptFiles) make(ctx context.Context) error {
 	root := filepath.Dir(k.dir)
 	if err := os.MkdirAll(root, hostbox.DirMode); err != nil {
 		return err
@@ -253,7 +273,8 @@ func (k *KeptFiles) make() error {
 		return err
 	}
 	defer func() { _ = dir.Close() }()
-	return syncRoot(dir)
+	k.settle(ctx, dir)
+	return nil
 }
 
 // locked runs do over the records under their lock, waited for as long as
@@ -315,9 +336,9 @@ func readKept(dir *os.Root, id string) (KeptBox, error) {
 	return r, nil
 }
 
-// writeKept writes r's record whole, over any of the same box, synced with its
-// name: a take a power cut undid is a box a second turn takes.
-func writeKept(dir *os.Root, r KeptBox) error {
+// write writes r's record whole, over any of the same box, and makes it durable
+// ([KeptFiles.settle]).
+func (k *KeptFiles) write(ctx context.Context, dir *os.Root, r KeptBox) error {
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -325,16 +346,17 @@ func writeKept(dir *os.Root, r KeptBox) error {
 	if err := replaceIn(dir, r.Box+keptExt, raw); err != nil {
 		return err
 	}
-	return syncRoot(dir)
+	k.settle(ctx, dir)
+	return nil
 }
 
-// syncRoot makes the names in dir durable: a rename or a removal is on disk
-// only once its directory is.
-func syncRoot(dir *os.Root) error {
-	f, err := dir.Open(".")
-	if err != nil {
-		return err
+// settle makes the names in dir durable: a rename or a removal is on disk only
+// once its directory is. A FAILURE IS SAID, NEVER ANSWERED: the change landed,
+// every reader sees it, and a caller told it did not would reclaim a box whose
+// record stands, or start fresh beside a box recorded as its own.
+func (k *KeptFiles) settle(ctx context.Context, dir *os.Root) {
+	if err := k.sync(dir); err != nil {
+		log.WarnContext(ctx, "sandbox_kept_record_unsynced", "path", dir.Name(), "error", err.Error(),
+			"detail", "the kept boxes' records are as written, and a power cut now could undo the last change")
 	}
-	defer func() { _ = f.Close() }()
-	return f.Sync()
 }

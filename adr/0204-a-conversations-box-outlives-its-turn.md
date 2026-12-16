@@ -14,6 +14,13 @@
   - `internal/sandbox.TestAKeptBoxOutlivesItsEngine`
   - `internal/sandbox.TestABoxWhoseHomeLeftTheDiskIsFoundGone`
   - `internal/sandbox.TestRecordsThatCannotBeReadAreAnErrorNeverNone`
+  - `internal/sandbox.TestARecordsWriteThatLandedIsNeverSaidToFail`
+  - `internal/sandbox.TestALaunchCutAfterItsTakeTakesItsBoxBack`
+  - `internal/sandbox.TestATakenBoxItsTakerLeftIsReleasedByTheWatch`
+  - `internal/sandbox.TestABoxIsReclaimedOnlyWithNoRecordNamingItKept`
+  - `internal/sandbox.TestATurnWhoseBoxALaterOneKeptIsToldItWasTaken`
+  - `internal/sandbox.TestNoSweepReclaimsABoxItsEndingMayStillKeep`
+  - `internal/sandbox.TestASealedBoxIsNeverBothTakenAndRestored`
   - `internal/engine.TestAKeptBoxOutlivesANodeThatDiscardsItsStore`
   - `internal/config.TestTheKeptBoxBudgetIsHeldToItsRange`
   - `internal/agent/prompts.TestARunInTheKeptBoxIsToldItsWorkIsThere`
@@ -207,9 +214,11 @@ bind-mounted into the container, and holds the checkout: the container's
 writable layer holds only what the turn wrote outside its home, which is what
 a container made again loses, and the lead says so. A box whose home is gone
 from the disk is gone (`gone`), its record kept as that tombstone, and the
-launch starts in a new box, told so. One whose record went with it, the whole
-volume replaced, is `gone` too: the turn's end names this node as its keeper,
-which is the evidence that it was kept. Nothing a turn left running survives a
+launch starts in a new box, told so. Where the turn's end names this node as
+its keeper and no record is here, the answer is only what the disk shows:
+`gone` where the records' directory is missing, the whole volume replaced;
+`taken` where the box's record names a later turn that kept it since, each
+record naming the turns before its own; `not_kept` otherwise. Nothing a turn left running survives a
 keep, which always stops the box, and every lead says so.
 
 **The record lies beside the boxes, never in the node's database.** Only the
@@ -221,6 +230,15 @@ sweep reclaims the box as nobody's. So each kept `container` or `direct` box
 is one file under `<box root>/kept/`, replaced whole, every write under a file
 lock the kernel frees with its process. Records that cannot be read stop the
 sweep rather than answer "none kept".
+
+**A record and what became of its box never part.** A write that landed is
+never answered as failed, and an ending that cannot write one removes what it
+may have left before it reclaims the box. A launch cut after its take takes
+the box back when the turn is launched again, and the watch deletes a taken
+box whose taker's row is gone or names another. From the settled decision to
+the record, the turn's row holds the box from the sweep. A box's record is
+closed before the log names its archive, so no box is both taken in place and
+restored.
 
 **Bounded:** a node's kept boxes, with the boxes of its runs parked on a
 person's question, hold at most `providers.sandbox.local.kept_boxes_max_bytes`

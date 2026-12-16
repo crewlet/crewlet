@@ -67,11 +67,12 @@ func TestAKeptBoxsRecordIsReadBackWhole(t *testing.T) {
 		at := time.Date(2026, 12, 16, 20, 31, 5, 123456000, time.UTC)
 		first := keptRecord("box-1", "turn-1", at)
 		first.TakenBy, first.Gone, first.MemoryLaunch = "turn-2", executorkeep.BoxUnkept, "sha256:launch-1"
+		first.Past = []string{"turn-0"}
 		again := KeptBox{Box: "box-1", Seat: "seat-2", Handle: "ops", Turn: "turn-2", Harness: "hermes-agent",
 			Placement: Kubernetes, ImageID: "sha256:img-2", SetupKey: "key-2", Bytes: 2 << 30,
 			KeptAt: at.Add(time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at.Add(-2 * time.Hour)),
 			Removed: []string{".config/other/token"}, RemovedMore: 5, TakenBy: "turn-3",
-			Gone: executorkeep.BoxTaken, MemoryLaunch: "sha256:launch-2"}
+			Gone: executorkeep.BoxTaken, MemoryLaunch: "sha256:launch-2", Past: []string{"turn-0", "turn-1"}}
 		if unset := keptFieldsUnset(first); len(unset) != 0 {
 			t.Fatalf("the first keep leaves %v unset, so its round trip proves nothing", unset)
 		}
@@ -141,8 +142,11 @@ func keptFieldsDiffering(a, b KeptBox) []string {
 // not name, nor once its box is gone, which it is told by why. Each racer opens
 // the record itself, as a process of its own does.
 //
-// Mutations: run a write without the lock, or drop the empty taker from Take's
-// condition, and several racers take one box; answer taken for a box evicted or
+// The winner asking again, its launch cut and made anew, has it still.
+//
+// Mutations: run a write without the lock, or drop the taker from Take's
+// condition, and several racers take one box; refuse the winner its own take;
+// answer taken for a box evicted or
 // released, and it goes red.
 func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 	t.Parallel()
@@ -191,6 +195,9 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 			if i := slices.IndexFunc(records, func(r KeptBox) bool { return r.Box == box }); i < 0 ||
 				records[i].TakenBy != wins[0] {
 				t.Fatalf("records = %+v; want %s taken by %s", records, box, wins[0])
+			}
+			if lost, err := reopen().Take(t.Context(), box, "turn-1", wins[0]); err != nil || lost != "" {
+				t.Fatalf("the winner's take made again = %q, %v; want it", lost, err)
 			}
 		}
 
@@ -475,15 +482,23 @@ func TestAKeptBoxOutlivesItsEngine(t *testing.T) {
 // whole volume, whose records went with it: the turn's end names this node as
 // the box's keeper, which is the evidence that it was kept.
 //
-// Mutation: answer not_kept where the end names this node and no record is here,
-// or keep the record inside the box, and a case goes red.
+// A box whose record alone went, its taker's end or a failed take having removed
+// it, is not kept, and its next turn is not told it is gone.
+//
+// Mutation: answer not_kept where the records' directory went, or gone where it
+// did not, or keep the record inside the box, and a case goes red.
 func TestABoxWhoseHomeLeftTheDiskIsFoundGone(t *testing.T) {
 	t.Parallel()
-	for name, wipe := range map[string]func(h keptHost, box string) error{
-		"the box alone": func(h keptHost, box string) error {
+	for name, tc := range map[string]struct {
+		wipe         func(h keptHost, box string) error
+		lead, counts string
+	}{
+		"the box alone": {func(h keptHost, box string) error {
 			return os.RemoveAll(filepath.Join(h.root, "boxes", box))
-		},
-		"the whole volume": func(h keptHost, _ string) error { return os.RemoveAll(h.root) },
+		}, "Gone", "fresh/gone"},
+		"the whole volume": {func(h keptHost, _ string) error { return os.RemoveAll(h.root) }, "Gone", "fresh/gone"},
+		"its record alone": {func(h keptHost, box string) error { return os.Remove(h.record(box)) },
+			"Replaced", "fresh/not_kept"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -491,7 +506,7 @@ func TestABoxWhoseHomeLeftTheDiskIsFoundGone(t *testing.T) {
 				inBubble(t, func(t *testing.T) {
 					first := h.boot(t, nil)
 					kept, ended, _ := first.keep(t)
-					if err := wipe(h, kept.Box); err != nil {
+					if err := tc.wipe(h, kept.Box); err != nil {
 						t.Fatal(err)
 					}
 
@@ -499,11 +514,11 @@ func TestABoxWhoseHomeLeftTheDiskIsFoundGone(t *testing.T) {
 					next.rig.coordinator.WatchKept(t.Context())
 					launchBase(t, next.rig, next.manager, next.logbook, "t3", ended, nil)
 					started := next.rig.runner.Started()
-					if last := started[len(started)-1]; last.Brief != leadWords["Gone"] {
-						t.Errorf("the next turn was handed %q, want the lead saying its box is gone", last.Brief)
+					if last := started[len(started)-1]; last.Brief != leadWords[tc.lead] {
+						t.Errorf("the next turn was handed %q, want the %s lead", last.Brief, tc.lead)
 					}
-					if got := next.meter.said(); !slices.Equal(got, []string{"fresh/gone"}) {
-						t.Errorf("the next turn's box was counted %v, want fresh/gone", got)
+					if got := next.meter.said(); !slices.Equal(got, []string{tc.counts}) {
+						t.Errorf("the next turn's box was counted %v, want %s", got, tc.counts)
 					}
 				})
 			})
@@ -677,4 +692,137 @@ func TestASweepUnderWayWhenTheBoxRootMovesKeepsWhatItListed(t *testing.T) {
 			t.Error("the sweep reclaimed a box its own root's records keep")
 		}
 	})
+}
+
+// A RECORD'S WRITE THAT LANDED IS NEVER SAID TO FAIL: its directory's sync
+// failing after the rename, the keep and the take answer what every reader now
+// sees, since a caller told otherwise reclaims a box recorded as kept, or starts
+// fresh beside one recorded as its own. Mutation: answer the sync's error, and
+// it goes red.
+func TestARecordsWriteThatLandedIsNeverSaidToFail(t *testing.T) {
+	t.Parallel()
+	files := filesAt(t, t.TempDir())
+	syncs := 0
+	files.sync = func(*os.Root) error { syncs++; return errors.New("input/output error") }
+	if err := files.Keep(t.Context(), keptRecord("box-1", "t2", time.Unix(0, 0))); err != nil {
+		t.Errorf("a keep whose record landed = %v, want it kept", err)
+	}
+	if lost, err := files.Take(t.Context(), "box-1", "t2", "t3"); err != nil || lost != "" {
+		t.Errorf("a take whose record landed = %q, %v; want it taken", lost, err)
+	}
+	if records, err := files.List(t.Context()); err != nil || len(records) != 1 || records[0].TakenBy != "t3" {
+		t.Errorf("the records are %+v (%v), want box-1 taken by t3", records, err)
+	}
+	if err := files.Forget(t.Context(), KeptBox{Box: "box-1"}); err != nil {
+		t.Errorf("a forget whose removal landed = %v, want it forgotten", err)
+	}
+	if syncs < 3 {
+		t.Errorf("the directory was synced %d times, want once a write", syncs)
+	}
+}
+
+// A LAUNCH CUT AFTER ITS TAKE TAKES ITS BOX BACK: the engine died once the
+// record named the turn and before its row named the box, and the same turn's
+// launch, made again by the next process, continues in that box rather than be
+// told another turn took it. Mutation: take only a record naming no taker, and
+// it goes red.
+func TestALaunchCutAfterItsTakeTakesItsBoxBack(t *testing.T) {
+	t.Parallel()
+	eachKeptHost(t, func(t *testing.T, h keptHost) {
+		inBubble(t, func(t *testing.T) {
+			first := h.boot(t, nil)
+			kept, ended, work := first.keep(t)
+			if lost, err := filesAt(t, h.root).Take(t.Context(), kept.Box, "t2", "t3"); err != nil || lost != "" {
+				t.Fatalf("Take = %q, %v", lost, err)
+			}
+
+			next := h.boot(t, first.logbook)
+			launchBase(t, next.rig, next.manager, next.logbook, "t3", ended, nil)
+			if got := next.rig.get("t3").SandboxID; got != kept.Box {
+				t.Errorf("the turn made again ran in %s, want the box it had taken, %s", got, kept.Box)
+			}
+			if got := next.meter.said(); !slices.Equal(got, []string{"in_place/"}) {
+				t.Errorf("the turn's box was counted %v, want in_place", got)
+			}
+			if _, err := os.Stat(work); err != nil {
+				t.Errorf("the last turn's uncommitted work is gone: %v", err)
+			}
+		})
+	})
+}
+
+// A KEEP OUTWAITS A LOCK A TAKE GIVES UP ON: giving up reclaims the turn's work,
+// so an ending tries again past one [keptLockWait]. Mutation: try once, and the
+// box is reclaimed.
+func TestAKeepOutwaitsALockATakeGivesUpOn(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		h := keptHost{placement: Direct, root: t.TempDir()}
+		n := h.boot(t, nil)
+		if err := os.MkdirAll(filepath.Join(h.root, keptDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		held, err := flock.Try(filepath.Join(h.root, keptDir, keptLock))
+		if err != nil {
+			t.Fatalf("holding the records' lock: %v", err)
+		}
+		time.AfterFunc(keptLockWait+keptLockWait/2, held.Release)
+		kept, _, _ := n.keep(t)
+		if !n.local.HoldsBox(kept.Box) || !kept.waiting() {
+			t.Errorf("the box kept past a held lock is %+v, want it waiting on the host", kept)
+		}
+	})
+}
+
+// A WATCH UNDER WAY WHEN AN APPLY MOVES THE BOX ROOT JUDGES WHAT IT LISTED WHERE
+// IT LISTED IT: an aged box of the old root is deleted there and its tombstone
+// written there, and the new root records nothing of it. Mutation: judge it by
+// the current configuration's cell or records, and the box outlives its record.
+func TestAWatchUnderWayWhenTheBoxRootMovesJudgesWhatItListed(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		old, moved := keptHost{placement: Direct, root: t.TempDir()}, keptHost{placement: Direct, root: t.TempDir()}
+		n := old.boot(t, nil)
+		kept, _, _ := n.keep(t)
+		kept.BoxSince = olderBy(kept.BoxSince, KeptBoxMaxAge)
+		if err := filesAt(t, old.root).Keep(t.Context(), kept); err != nil {
+			t.Fatalf("Keep: %v", err)
+		}
+		next := moved.boot(t, n.logbook).manager
+		// THE APPLY LANDS between the pass's listing and its judgements.
+		n.rig.coordinator.pending = &watchedStore{PendingStore: n.rig.pending,
+			onNow: func() { n.rig.coordinator.SetManager(next) }}
+		n.rig.coordinator.WatchKept(t.Context())
+		if n.local.HoldsBox(kept.Box) {
+			t.Error("the watch left the aged box on the root it listed it under")
+		}
+		if r, err := filesAt(t, old.root).List(t.Context()); err != nil || len(r) != 1 || r[0].Gone != executorkeep.BoxAged {
+			t.Errorf("the old root's records are %+v (%v), want the box's tombstone saying aged", r, err)
+		}
+		if r, err := filesAt(t, moved.root).List(t.Context()); err != nil || len(r) != 0 {
+			t.Errorf("the new root's records are %+v (%v), want none", r, err)
+		}
+	})
+}
+
+// A WRITE THAT FINISHED IS NOT TIDIED AS ONE A CRASH CUT: its staged file was
+// listed, then renamed into place, so there is nothing to remove or to say.
+// Mutation: call every staged name stray, and it goes red.
+func TestAWriteThatFinishedIsNotTidiedAsCut(t *testing.T) {
+	t.Parallel()
+	dir, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dir.Close() }()
+	const staged = ".crewlet-tmp-1"
+	if why := strayKept(dir, staged); why != nil {
+		t.Errorf("a staged file since renamed is stray: %v", why)
+	}
+	if err := dir.WriteFile(staged, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if strayKept(dir, staged) == nil {
+		t.Error("a staged file no write finished is not stray")
+	}
 }

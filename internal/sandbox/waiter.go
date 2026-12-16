@@ -202,10 +202,10 @@ type RunReadings interface {
 }
 
 // KeptHost answers whether a box on this host, listed by m, is kept after its
-// turn for its conversation's next turn, or being kept now
-// ([Coordinator.KeepsBox]).
+// turn for its conversation's next turn, or may still be by the ending of run,
+// its turn's row, zero for none ([Coordinator.KeepsBox]).
 type KeptHost interface {
-	KeepsBox(ctx context.Context, m *Manager, box HostBox) (bool, error)
+	KeepsBox(ctx context.Context, m *Manager, box HostBox, run PendingRun) (bool, error)
 }
 
 // BoxPasser is the node's box budget as each pass of the waiter keeps it: the

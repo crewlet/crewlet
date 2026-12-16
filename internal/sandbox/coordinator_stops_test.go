@@ -473,7 +473,7 @@ var coordinatorEntries = map[string][]entryDrive{
 		call: func(t *testing.T, rig *coordRig) {
 			run, _, _ := rig.pending.Get(t.Context(), "t1")
 			_, _ = rig.coordinator.KeepsBox(t.Context(), rig.coordinator.Manager(),
-				HostBox{SandboxID: run.SandboxID, TurnID: run.TurnID})
+				HostBox{SandboxID: run.SandboxID, TurnID: run.TurnID}, run)
 		},
 	}},
 	"KeptBoxOf": {{

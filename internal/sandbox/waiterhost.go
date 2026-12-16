@@ -392,7 +392,7 @@ func (w *Waiter) sweep(ctx context.Context, manager *Manager, runs []PendingRun,
 		if w.kept != nil {
 			// A KEPT BOX is its watch's to reclaim (keptbox.go), and one whose
 			// record cannot be read is left to the next pass.
-			if kept, err := w.kept.KeepsBox(ctx, manager, box); err != nil || kept {
+			if kept, err := w.kept.KeepsBox(ctx, manager, box, run); err != nil || kept {
 				continue
 			}
 		}

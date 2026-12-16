@@ -154,7 +154,7 @@ func (n *KeptHomesNode) Watch(t *testing.T) {
 // Drop lets r go for reason, as a watch that read r before did.
 func (n *KeptHomesNode) Drop(t *testing.T, r KeptBox, reason executorkeep.BoxLoss) {
 	t.Helper()
-	n.rig.coordinator.dropKept(t.Context(), r, reason)
+	n.rig.coordinator.dropKept(t.Context(), n.rig.coordinator.mgr(), r, reason)
 }
 
 // Take is turn's launch taking the home base left, made with setup: why it

@@ -103,7 +103,7 @@ roles:
 	if err != nil || len(listed) != 1 || listed[0].SandboxID != box.ID() {
 		t.Fatalf("the restarted node lists %+v, %v; want the kept box", listed, err)
 	}
-	if kept, err := coordinator.KeepsBox(t.Context(), manager, listed[0]); err != nil || !kept {
+	if kept, err := coordinator.KeepsBox(t.Context(), manager, listed[0], sandbox.PendingRun{}); err != nil || !kept {
 		t.Fatalf("the restarted node's sweep is told the box is kept: %v, %v; want it kept", kept, err)
 	}
 	if lost, err := manager.KeptBoxes().Take(t.Context(), box.ID(), "turn-1", "turn-2"); err != nil || lost != "" {
@@ -146,8 +146,9 @@ func (b *boxesLeftOf) SealedBoxOf(_ context.Context, handle, turn string) (execu
 }
 
 // A NEXT TURN'S LEAD IS WRITTEN FOR THE BOX ITS LAST TURN LEFT, WHEREVER IT IS:
-// kept on this node and waiting, the in-place lead and no read of the log; kept
-// here but taken or gone, neither; kept nowhere here, the sealed box the log
+// kept on this node and waiting, or taken by this turn's own cut launch, the
+// in-place lead and no read of the log; kept here but taken by another or gone,
+// neither; kept nowhere here, the sealed box the log
 // names for the seat's turn, read once; and a read of the log that fails,
 // neither, so the launch takes no box. A read of the kept boxes that fails
 // costs no sealed box its lead, and with none is said lost.
@@ -160,6 +161,8 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 	at := time.Now().UTC()
 	waiting, taken := keptRecord("box-1", "turn-1", at), keptRecord("box-1", "turn-1", at)
 	taken.TakenBy = "turn-0"
+	own := taken
+	own.TakenBy = "turn-2"
 	sealed := &executorkeep.BoxArchiveRow{Handle: "swe", Turn: "turn-1", LeftOut: []string{"repo/.env"}}
 	for name, tc := range map[string]struct {
 		left        boxesLeftOf
@@ -167,8 +170,9 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 		lost        bool
 		reads       int
 	}{
-		"kept here":          {left: boxesLeftOf{kept: &waiting, sealed: sealed}, kept: true},
-		"kept here, taken":   {left: boxesLeftOf{kept: &taken, sealed: sealed}, lost: true},
+		"kept here":        {left: boxesLeftOf{kept: &waiting, sealed: sealed}, kept: true},
+		"kept here, taken": {left: boxesLeftOf{kept: &taken, sealed: sealed}, lost: true},
+		"kept here, taken by this turn's own cut launch": {left: boxesLeftOf{kept: &own, sealed: sealed}, kept: true},
 		"sealed":             {left: boxesLeftOf{sealed: sealed}, seals: true, reads: 1},
 		"kept nowhere":       {left: boxesLeftOf{}, reads: 1},
 		"a read that failed": {left: boxesLeftOf{sealed: sealed, sealedErr: errors.New("no quorum")}, reads: 1},
@@ -182,7 +186,7 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 			t.Parallel()
 			left := tc.left
 			basis := runner.SessionBasis{Base: &runner.BaseBasis{Turn: "turn-1"}}
-			got := keptBoxBasis(t.Context(), &left, movingNothing{}, boxAsker{handle: "swe"}, basis)
+			got := keptBoxBasis(t.Context(), &left, movingNothing{}, boxAsker{handle: "swe", turn: "turn-2"}, basis)
 			if (got.Base.Box != nil) != tc.kept || (got.Base.Sealed != nil) != tc.seals || left.sealedRead != tc.reads {
 				t.Errorf("the basis holds a kept box %v and a sealed one %v after %d reads, want %v, %v, %d",
 					got.Base.Box != nil, got.Base.Sealed != nil, left.sealedRead, tc.kept, tc.seals, tc.reads)

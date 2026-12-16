@@ -64,7 +64,7 @@ func TestABoxWhoseCellRecordsItIsKeptAndTakenInItsCellsRecords(t *testing.T) {
 		}
 		provider.hosts(box, "t2")
 		if kept, err := rig.coordinator.KeepsBox(t.Context(), m,
-			HostBox{SandboxID: box, TurnID: "t2", Placement: Direct}); err != nil || !kept {
+			HostBox{SandboxID: box, TurnID: "t2", Placement: Direct}, PendingRun{}); err != nil || !kept {
 			t.Fatalf("KeepsBox = %v, %v; want the kept box held from the sweeps", kept, err)
 		}
 
@@ -76,7 +76,7 @@ func TestABoxWhoseCellRecordsItIsKeptAndTakenInItsCellsRecords(t *testing.T) {
 		if r.TakenBy != "t3" {
 			t.Fatalf("the cell's record names taker %q, want t3", r.TakenBy)
 		}
-		if !rig.coordinator.dropKept(t.Context(), r, "") {
+		if !rig.coordinator.dropKept(t.Context(), rig.coordinator.mgr(), r, "") {
 			t.Fatal("the kept box was not dropped")
 		}
 		if _, ok := own.record(box); ok {
