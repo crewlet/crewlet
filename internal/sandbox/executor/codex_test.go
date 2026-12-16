@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -915,6 +916,82 @@ func TestACodexRunEndsAtItsRoundCapAndItsSessionGoesOn(t *testing.T) {
 	_, again := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go on", Resume: res.SessionID})
 	if exec := recorded(t, record, "exec-argv"); !slices.Contains(exec, "resume") || !again.Success {
 		t.Errorf("the capped session was not continued: %q, success %v (%q)", exec, again.Success, again.Error)
+	}
+}
+
+// A CODEX RUN'S SUB-AGENTS COUNT TOWARD ITS TURN CAP WHILE IT WORKS: the note
+// helper hears the run's own thread alone, so a run whose thread made 2
+// requests of its 3 and whose sub-agents made 5 is ended by the engine's count,
+// which reads each sub-agent's rollout as the script names it, by the rule the
+// collection judges the same run by: an earlier run's records in one, and
+// another session's rollout, count for nothing.
+//
+// Mutation: name no sub-agent's rollout, read the run's own alone, or count one
+// whatever turn or session it ran under, and the count is never 7.
+func TestACodexRunsSubAgentsCountTowardItsTurnCapWhileItWorks(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexBox(t, "0.171.0")
+	n := 0
+	rec := func(thread, turn, session, root string) string {
+		n++
+		return fmt.Sprintf(`%s|{"timestamp":"2026-11-22T09:00:05.000Z","ordinal":%d,"type":"token_usage_record",`+
+			`"payload":{"thread_id":%q,"turn_id":%q,"session_id":%q,"root_turn_id":%q,"response_id":"sub_%d",`+
+			`"usage":{"input_tokens":10,"output_tokens":1}}}`, thread, n, thread, turn, session, root, n)
+	}
+	const other = "019a1f00-0000-7000-8000-00000000000f"
+	for name, body := range map[string]string{"block": "", "spawn": strings.Join([]string{
+		rec("c1", "ct0", "SESSION", "t0"), rec("c1", "ct1", "SESSION", "t9"), rec("c1", "ct1", "SESSION", "t9"),
+		rec("c1", "ct1", "SESSION", "t9"), rec("g1", "gt1", "SESSION", "t9"), rec("g1", "gt1", "SESSION", "t9"),
+		rec("o1", "ot1", other, "t9"), rec("o1", "ot1", other, "t9"),
+	}, "\n") + "\n"} {
+		plantFile(t, filepath.Join(record, name), body)
+	}
+	const turnCap = 3
+	handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "fan out",
+		Limits: sandbox.Limits{MaxTurns: turnCap}})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	handle.TurnCap = turnCap // as the manager stamps it
+	waitForFile(t, filepath.Join(record, "working"), "the stand-in to work")
+	rollouts, err := filepath.Glob(executor.PathsFor(box).CodexSessions() + "/*/*/*/rollout-*-" + codexStandInThread + ".jsonl")
+	if err != nil || len(rollouts) != 1 {
+		t.Fatalf("the run's own rollout: %q, %v", rollouts, err)
+	}
+	own, err := os.OpenFile(rollouts[0], os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, second, _ := strings.Cut(rec("", "t9", codexStandInThread, "t9"), "|")
+	if _, err := own.WriteString(second + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := own.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	count, want := executor.Watch(runner, runner.Count(handle)), sandbox.RequestCount{Requests: 2 + 5, InFlight: 1}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	var got sandbox.RequestCount
+	for got != want {
+		if got, err = count.Read(ctx, box); err != nil || ctx.Err() != nil {
+			t.Fatalf("counting the run: %v, %v (it read %+v, want %+v)", err, ctx.Err(), got, want)
+		}
+		time.Sleep(20 * time.Millisecond) //fixedwait:liveness
+	}
+	// THE WATCH'S OWN PREDICATE, on which it ends the run.
+	if !got.Exceeds(turnCap) {
+		t.Fatalf("the watch leaves a run of %+v to its cap of %d", got, turnCap)
+	}
+	askEnd(t, runner, box, handle)
+	awaitOver(t, runner, box, handle, 15*time.Second, "the watch ended it at its cap")
+	res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if !res.TurnCapExceeded || !strings.Contains(res.Error, "the run made 7 model requests") {
+		t.Errorf("the run collects past its cap %v (%q), want the live count's 7 requests", res.TurnCapExceeded, res.Error)
 	}
 }
 

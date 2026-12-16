@@ -45,6 +45,14 @@ type recordCounted interface {
 	recordTally(ctx context.Context, box sandbox.Sandbox, paths Paths) (recordTally, error)
 }
 
+// threadsCounted is a [recordCounted] harness whose sub-agents' requests are in
+// records of their own, none of them in the run's: its live count is the sum of
+// them all, root the count of the run's own record.
+type threadsCounted interface {
+	recordCounted
+	threadsCount(root *recordCount) boxCount
+}
+
 // recordsCounted is a harness whose run's requests are counted off more than
 // one record of its own, each showing some of them and none all: its count is
 // their largest, live ([maxCount]) and at its collection alike, which never

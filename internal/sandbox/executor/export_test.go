@@ -460,8 +460,11 @@ func CountingBy(r *Runner, readBytes int64) *Watched {
 	c := r.Count(sandbox.RunHandle{})
 	switch c := c.(type) {
 	case boxOnly:
-		if rc, ok := c.part.(*recordCount); ok {
-			rc.readBytes = readBytes
+		switch part := c.part.(type) {
+		case *recordCount:
+			part.readBytes = readBytes
+		case *codexThreadsCount:
+			part.root.readBytes = readBytes
 		}
 	case *maxCount:
 		for _, part := range c.parts {

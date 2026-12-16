@@ -25,6 +25,9 @@ func (r *Runner) Count(sandbox.RunHandle) sandbox.Counter {
 	if sc, ok := r.harness.(storeCounted); ok {
 		return boxOnly{&storeCount{harness: sc, inFlight: r.harness.Events().InFlight()}}
 	}
+	if tc, ok := r.harness.(threadsCounted); ok {
+		return boxOnly{tc.threadsCount(r.recordCounter(tc))}
+	}
 	if rc, ok := r.harness.(recordCounted); ok {
 		return boxOnly{r.recordCounter(rc)}
 	}
