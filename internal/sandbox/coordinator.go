@@ -2827,7 +2827,7 @@ func (c *Coordinator) meterGap(ctx context.Context, run PendingRun, result Resul
 		level = slog.LevelWarn
 	}
 	log.Log(ctx, level, "sandbox_spend_gap", "turn_id", run.TurnID, "launch_id", run.LaunchID,
-		"agent_id", run.AgentID, "harness", run.Harness, "gap", string(gap), "why", string(result.SpendGapWhy),
+		"agent_id", run.AgentID, "harness", run.Harness, "release", result.HarnessVersion, "gap", string(gap), "why", string(result.SpendGapWhy),
 		"detail", types.SpendUnreadWords)
 }
 

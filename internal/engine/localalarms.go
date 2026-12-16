@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -92,6 +93,8 @@ func (m nodeMeasures) spendUnread(ctx context.Context, out *statelog.Reading, no
 	out.SpendUnread, out.SpendUnreadUnknown, out.SpendUnreadSeat = got.Launches, got.Unknown, got.Seat
 	if got.Launches > 0 {
 		out.SpendUnreadAgo = max(now.Sub(got.Newest), 0)
+		out.SpendUnreadHarness = strings.TrimSpace(got.Harness + " " + got.Release)
+		out.SpendUnreadWhy = got.Why
 	}
 }
 
