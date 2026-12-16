@@ -477,25 +477,23 @@ const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":
 // codexSpawned is the part of `finish` that appends the spend of the run's
 // sub-agents: each a thread of its own (multi_agent, on by default) with its
 // own rollout, whose token_usage_record lines name the session's root thread
-// as `session_id` and the root thread's turn as `root_turn_id`, a sub-agent's
-// sub-agent's too (read from 0.171.0's source: ThreadManager::spawn_thread,
-// TokenUsageRecord). So every record naming the session, in every other
-// rollout written since the run's record was ([Paths.SessionRecord], before
-// the server starts), is appended, and the result counts those under the
-// run's own turns ([codexRollout.Usage]). One that is there and cannot be
-// read is said ([unreadRecordShell]): found by name, whatever stands there,
-// and read with the programs a failed read is judged by.
+// as `session_id` and its turn as `root_turn_id`, a sub-agent's sub-agent's
+// too (0.171.0's source: ThreadManager::spawn_thread, TokenUsageRecord). So
+// each record naming the session, by its session_id anywhere in it, never its
+// place among the keys, in every other rollout written since the run's record
+// ([Paths.SessionRecord]) is appended, and the result counts those under the
+// run's own turns ([codexRollout.Usage]); so is a rollout's last line left
+// torn without it, for the result to mark ([codexTornUsage]). One that cannot
+// be read is said ([unreadRecordShell]), found by name whatever stands there.
 func codexSpawned(paths Paths) string {
-	return fmt.Sprintf(`[ -z "$sid" ] || [ ! -e %[2]s ] || find %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort | while IFS= read -r sf; do ! crrecord "$sf" || { cat "$sf" || crunread; } | grep -E -e '^%[3]s'"$sid"'"' -e '%[4]s'; done | %[5]s`+"\n",
+	return fmt.Sprintf(`[ -z "$sid" ] || [ ! -e %[2]s ] || find %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort | while IFS= read -r sf; do ! crrecord "$sf" || { { cat "$sf" || crunread; } | grep -E -e '^%[3]s.*"session_id":"'"$sid"'"' -e '%[4]s'; [ -z "$(tail -c 1 "$sf" 2> /dev/null)" ] || tail -n 1 "$sf" 2> /dev/null | LC_ALL=C grep -v -F -e '"session_id":"'"$sid"'"'; }; done | %[5]s`+"\n",
 		shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()), codexSpawnedRecord, unreadRecordERE,
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
 }
 
-// codexSpawnedRecord opens a token_usage_record line of the session whose root
-// thread's id follows it, as Codex 0.171.0 writes one: the envelope, then the
-// record's thread, turn and session, in that order.
-const codexSpawnedRecord = `[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"token_usage_record",` +
-	`"payload":[{]"thread_id":"[^"]*","turn_id":"[^"]*","session_id":"`
+// codexSpawnedRecord opens a token_usage_record line, as Codex 0.171.0 writes
+// one: its envelope, before the record's own keys.
+const codexSpawnedRecord = `[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"token_usage_record",`
 
 // codexKept matches a rollout line the script appends ([codexRolloutKinds]).
 var codexKept = regexp.MustCompile(codexRolloutKinds)

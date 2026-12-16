@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -149,6 +150,48 @@ func TestACodexRunIsChargedItsSubAgentsThreads(t *testing.T) {
 	if res.InputTokens != 300+1000+2000 || res.CacheReadTokens != 200 || res.OutputTokens != 40+100+200 {
 		t.Errorf("the run is charged %d in (%d cached), %d out; want its turn's and its sub-agents' last "+
 			"records, 3300 (200), 340", res.InputTokens, res.CacheReadTokens, res.OutputTokens)
+	}
+}
+
+// A CODEX SUB-AGENT'S RECORD IS THE RUN'S BY ITS SESSION, WHEREVER ITS KEYS
+// STAND, and one Codex left torn marks the run: a release that writes the
+// record's keys in another order is charged as 0.171.0's order is, and a
+// sub-agent's last line torn before its session_id (Codex killed mid-write)
+// still reaches the result, which marks the spend cut beside the turns it read.
+//
+// Mutation: select a sub-agent's records by their keys' order, or pass over a
+// rollout's torn last line, and a row goes red.
+func TestACodexSubAgentsRecordIsTheRunsWhateverItsKeyOrderAndATornOneMarksIt(t *testing.T) {
+	t.Parallel()
+	const envelope = `{"timestamp":"2026-11-22T09:00:05.000Z","ordinal":5,"type":"token_usage_record","payload":`
+	reordered := `c1|` + envelope + `{"session_id":"SESSION","root_turn_id":"t9","turn_id":"ct1","thread_id":"c1",` +
+		`"turn_token_usage":{"input_tokens":1000,"cached_input_tokens":0,"cache_write_input_tokens":0,` +
+		`"output_tokens":100,"reasoning_output_tokens":0,"total_tokens":1100}}}`
+	for _, tc := range []struct {
+		name, spawn string
+		in, out     int
+		gap         types.SpendGap
+		why         types.SpendGapWhy
+	}{
+		{"keys in another order", reordered, 300 + 1000, 40 + 100, "", ""},
+		{"a line torn before its session", reordered + "\nc2!|" + envelope + `{"thread_id":"c2","turn_id":"ct`,
+			300 + 1000, 40 + 100, types.SpendCut, types.SpendWhyRolloutLineTorn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexBox(t, "0.171.0")
+			if err := os.WriteFile(filepath.Join(record, "spawn"), []byte(tc.spawn+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out"})
+			if res.InputTokens != tc.in || res.OutputTokens != tc.out {
+				t.Errorf("the run is charged %d in, %d out; want %d, %d", res.InputTokens, res.OutputTokens,
+					tc.in, tc.out)
+			}
+			if res.SpendGap != tc.gap || res.SpendGapWhy != tc.why {
+				t.Errorf("the spend is marked %q (%q), want %q (%q)", res.SpendGap, res.SpendGapWhy, tc.gap, tc.why)
+			}
+		})
 	}
 }
 
