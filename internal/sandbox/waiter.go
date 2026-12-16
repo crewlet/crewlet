@@ -201,10 +201,11 @@ type RunReadings interface {
 	Uncount(turnID, launchID string)
 }
 
-// KeptHost answers whether a box on this host is kept after its turn for its
-// conversation's next turn, or being kept now ([Coordinator.KeepsBox]).
+// KeptHost answers whether a box on this host, listed by m, is kept after its
+// turn for its conversation's next turn, or being kept now
+// ([Coordinator.KeepsBox]).
 type KeptHost interface {
-	KeepsBox(ctx context.Context, box HostBox) (bool, error)
+	KeepsBox(ctx context.Context, m *Manager, box HostBox) (bool, error)
 }
 
 // BoxPasser is the node's box budget as each pass of the waiter keeps it: the

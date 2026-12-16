@@ -63,7 +63,7 @@ func TestABoxWhoseCellRecordsItIsKeptAndTakenInItsCellsRecords(t *testing.T) {
 			t.Errorf("the kept turn's end names node %q, want none: every node reaches the box", on)
 		}
 		provider.hosts(box, "t2")
-		if kept, err := rig.coordinator.KeepsBox(t.Context(),
+		if kept, err := rig.coordinator.KeepsBox(t.Context(), m,
 			HostBox{SandboxID: box, TurnID: "t2", Placement: Direct}); err != nil || !kept {
 			t.Fatalf("KeepsBox = %v, %v; want the kept box held from the sweeps", kept, err)
 		}

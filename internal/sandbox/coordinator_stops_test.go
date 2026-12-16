@@ -472,7 +472,8 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "a host's sweep asking whether a box it found is kept",
 		call: func(t *testing.T, rig *coordRig) {
 			run, _, _ := rig.pending.Get(t.Context(), "t1")
-			_, _ = rig.coordinator.KeepsBox(t.Context(), HostBox{SandboxID: run.SandboxID, TurnID: run.TurnID})
+			_, _ = rig.coordinator.KeepsBox(t.Context(), rig.coordinator.Manager(),
+				HostBox{SandboxID: run.SandboxID, TurnID: run.TurnID})
 		},
 	}},
 	"KeptBoxOf": {{

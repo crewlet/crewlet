@@ -651,3 +651,30 @@ func TestAnApplyThatMovesTheBoxRootMovesTheRecordWithIt(t *testing.T) {
 		}
 	})
 }
+
+// A SWEEP UNDER WAY WHEN AN APPLY MOVES THE BOX ROOT KEEPS WHAT IT LISTED: each
+// box is judged by the records of the root it was listed under, so the pass that
+// began before the apply reclaims the old root's stray box and not its kept one.
+// Mutation: judge it by the current configuration's records, and the kept box
+// goes with its turn's work.
+func TestASweepUnderWayWhenTheBoxRootMovesKeepsWhatItListed(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		old, moved := keptHost{placement: Direct, root: t.TempDir()}, keptHost{placement: Direct, root: t.TempDir()}
+		n := old.boot(t, nil)
+		kept, _, _ := n.keep(t)
+		stray, err := n.local.Create(t.Context(), Spec{TurnID: "t-gone"})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		// THE APPLY LANDED, the waiter's pass still on the manager it began with.
+		n.rig.coordinator.SetManager(moved.boot(t, n.logbook).manager)
+		n.rig.tick()
+		if n.local.HoldsBox(stray.ID()) {
+			t.Fatal("the sweep left a box no turn keeps, so it proves nothing of the kept one")
+		}
+		if !n.local.HoldsBox(kept.Box) {
+			t.Error("the sweep reclaimed a box its own root's records keep")
+		}
+	})
+}

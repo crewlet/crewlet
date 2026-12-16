@@ -103,7 +103,7 @@ roles:
 	if err != nil || len(listed) != 1 || listed[0].SandboxID != box.ID() {
 		t.Fatalf("the restarted node lists %+v, %v; want the kept box", listed, err)
 	}
-	if kept, err := coordinator.KeepsBox(t.Context(), listed[0]); err != nil || !kept {
+	if kept, err := coordinator.KeepsBox(t.Context(), manager, listed[0]); err != nil || !kept {
 		t.Fatalf("the restarted node's sweep is told the box is kept: %v, %v; want it kept", kept, err)
 	}
 	if lost, err := manager.KeptBoxes().Take(t.Context(), box.ID(), "turn-1", "turn-2"); err != nil || lost != "" {

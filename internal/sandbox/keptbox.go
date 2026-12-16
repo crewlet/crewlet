@@ -236,7 +236,11 @@ func (c *Coordinator) hostRecords() NodeKeptBoxes {
 // apply that moves the box root between two reads would record a box under one
 // root and look for it under the other.
 func (c *Coordinator) keeperAndRecords(placement Placement) (boxKeeper, KeptBoxes) {
-	m := c.mgr()
+	return keeperAndRecordsIn(c.mgr(), placement)
+}
+
+// keeperAndRecordsIn is [Coordinator.keeperAndRecords] of m, nil for no sandbox.
+func keeperAndRecordsIn(m *Manager, placement Placement) (boxKeeper, KeptBoxes) {
 	if m == nil {
 		return nil, nil
 	}
@@ -619,7 +623,8 @@ func (c *Coordinator) dropKept(ctx context.Context, r KeptBox, reason executorke
 			return false
 		}
 	}
-	_, store := c.keeperAndRecords(r.Placement)
+	// OF THE MANAGER THAT DELETED IT: an apply may have swapped it since.
+	_, store := keeperAndRecordsIn(m, r.Placement)
 	var err error
 	if reason == "" {
 		err = store.Forget(killCtx, r)
@@ -951,9 +956,12 @@ func recordOf(ctx context.Context, store KeptBoxes, turn string) (KeptBox, bool,
 
 // KeepsBox reports whether box is kept for its turn's conversation's next turn,
 // or being kept now, so no sweep reclaims it ([KeptHost]): a record of it for
-// the turn its run record still names, waiting or being taken.
-func (c *Coordinator) KeepsBox(ctx context.Context, box HostBox) (bool, error) {
-	_, store := c.keeperAndRecords(box.Placement)
+// the turn its run record still names, waiting or being taken. Asked of m, the
+// manager that listed the box, never the current one: an apply that moved the
+// box root since would answer from another root's records, and the sweep would
+// reclaim a kept box through m.
+func (c *Coordinator) KeepsBox(ctx context.Context, m *Manager, box HostBox) (bool, error) {
+	_, store := keeperAndRecordsIn(m, box.Placement)
 	if store == nil {
 		return false, nil
 	}
