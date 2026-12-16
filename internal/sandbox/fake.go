@@ -3,6 +3,8 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -823,6 +825,14 @@ func (p *FakeProvider) KilledIDs() []string {
 	return slices.Clone(p.Killed)
 }
 
+// FakeMemoryLaunch is the digest of the memory record a [FakeRunner] with
+// MemoryRecords names for the job of command: a SHA-256 in lowercase hex, as
+// a real runner's is.
+func FakeMemoryLaunch(command string) string {
+	sum := sha256.Sum256([]byte("memory-launch/" + command))
+	return hex.EncodeToString(sum[:])
+}
+
 // FakeRunner is a harness whose job finishes when a test says so — or,
 // with a [FakeRunner.Player], whose every job is played by that function.
 type FakeRunner struct {
@@ -853,6 +863,12 @@ type FakeRunner struct {
 	Player func(ctx context.Context, req RunRequest) Result
 	plays  map[string]*fakePlay
 
+	// MemoryRecords, when set, has each job's handle name a record of what
+	// its launch restored of its harness's memory ([RunHandle.MemoryLaunch]),
+	// its digest the job's command's, as a runner carrying a harness's memory
+	// names one. Set it before the first Start.
+	MemoryRecords bool
+
 	// MainThread, when set, answers a collection's read of a job's main
 	// thread ([FakeRunner.ReadMainThread]); unset, it answers no reading,
 	// which a collection of a runner that reads its thread takes for a thread
@@ -867,6 +883,10 @@ type FakeRunner struct {
 	// Pin is what [FakeRunner.PinnedWindow] answers of a model, 0 where it
 	// is unset: the window the harness this fake stands in for pins a run to.
 	Pin func(model string) int
+
+	// Memory, when set, is the harness memory a read takes of a job's box
+	// ([FakeRunner.TakeMemory]); unset, a take finds nothing.
+	Memory func(ctx context.Context, box Sandbox) MemoryTake
 
 	// Fresh is what [FakeRunner.StartsFresh] answers: the harness this fake
 	// stands in for continues no earlier session. Set it before the first
@@ -948,6 +968,9 @@ type FakeRunner struct {
 	Uncounted bool
 	shown     RequestCount
 	counted   []RunHandle
+	// countErr is what each read of a live count returns with its count
+	// ([FakeRunner.FailCounts]).
+	countErr error
 	// countReads is how many reads of a reading were a count's, demotions
 	// how many readings were demoted to their count, keptReads how many
 	// reads such a count made.
@@ -1260,6 +1283,9 @@ func (r *FakeRunner) Start(ctx context.Context, box Sandbox, req RunRequest) (Ru
 	// one's place. What a box ran is read off these and its word
 	// ([PendingRun.SessionRan]), never off its collection.
 	handle.SessionID = "session-" + handle.CommandID
+	if r.MemoryRecords {
+		handle.MemoryLaunch = FakeMemoryLaunch(handle.CommandID)
+	}
 	if req.Resume != "" {
 		handle.SessionID = req.Resume
 		handle.FreshSessionID = "fresh-" + handle.CommandID
@@ -1268,6 +1294,15 @@ func (r *FakeRunner) Start(ctx context.Context, box Sandbox, req RunRequest) (Ru
 		r.plays[handle.CommandID] = &fakePlay{req: req}
 	}
 	return handle, nil
+}
+
+// TakeMemory is [FakeRunner.Memory]'s take of box, or nothing where it is
+// unset ([MemoryTaker]).
+func (r *FakeRunner) TakeMemory(ctx context.Context, box Sandbox, _ []string) (MemoryTake, error) {
+	if r.Memory == nil {
+		return MemoryTake{}, nil
+	}
+	return r.Memory(ctx, box), nil
 }
 
 // Poll reports the job ended once [FakeRunner.Finish] has been called — or,
@@ -1387,6 +1422,14 @@ func (r *FakeRunner) Show(count RequestCount) {
 	r.shown = count
 }
 
+// FailCounts has each read of a live count return err with its count, as one
+// that could not read every record does; nil stops it.
+func (r *FakeRunner) FailCounts(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.countErr = err
+}
+
 // Counted is each handle a live count was read for, in order.
 func (r *FakeRunner) Counted() []RunHandle {
 	r.mu.Lock()
@@ -1412,12 +1455,13 @@ type fakeCounter struct {
 // Sources implements [Counter]: the stream alone.
 func (fakeCounter) Sources() (streamed, boxed bool) { return true, false }
 
-// Read implements [Counter]: the reading's count.
+// Read implements [Counter]: the reading's count, with the error
+// [FakeRunner.FailCounts] set.
 func (c fakeCounter) Read(_ context.Context, _ Sandbox, stream RequestCount) (RequestCount, error) {
 	c.runner.mu.Lock()
 	defer c.runner.mu.Unlock()
 	c.runner.counted = append(c.runner.counted, c.handle)
-	return stream, nil
+	return stream, c.runner.countErr
 }
 
 // fakeStream is the file every stand-in stream is.
@@ -1771,6 +1815,10 @@ func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionT
 	}
 	if session.TakeErr != nil {
 		return TakenSession{}, session.TakeErr
+	}
+	// A SHED IS NAMED only where its take may name one, as a runner's is.
+	if !take.ShedRead {
+		archive.Trim.Shed = nil
 	}
 	framed := take.MediaApart && session.Framed != nil
 	if framed {

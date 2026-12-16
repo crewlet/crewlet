@@ -747,7 +747,7 @@ func TestAFailedToolIsMarkedInTheTranscript(t *testing.T) {
 	}
 }
 
-// THE RUN'S TOKENS ARE THE SESSION'S OWN TOTALS, from the usage report the
+// THE RUN'S TOKENS ARE THE SESSION'S OWN TOTALS, from the usage line the
 // script appends: the whole prompt (what the cache served and stored
 // included), and the output with the reasoning 2.0 reports beside it added
 // back, as every provider bills it.
@@ -755,8 +755,8 @@ func TestOpenCodeReadsTheSessionsUsageReport(t *testing.T) {
 	t.Parallel()
 	stream := strings.Join([]string{
 		`{"type":"text","part":{"text":"done"}}`,
-		`{"type":"crewlet.usage","report":{"data":{"id":"ses_abc","cost":0.42,` +
-			`"tokens":{"input":100,"output":20,"reasoning":5,"cache":{"read":300,"write":7}}}}}`,
+		`{"type":"crewlet.usage","session":"ses_abc","sessions":{"data":[{"id":"ses_abc","cost":0.42,` +
+			`"tokens":{"input":100,"output":20,"reasoning":5,"cache":{"read":300,"write":7}}}]}}`,
 	}, "\n")
 	res := opencode().Parse([]byte(stream))
 	if res.InputTokens != 407 || res.OutputTokens != 25 {
@@ -794,7 +794,8 @@ func TestOpenCodeReportsNoTokensRatherThanEstimatingThem(t *testing.T) {
 func TestOpenCodeHandsANegativePriceOnForTheCoordinatorToFloor(t *testing.T) {
 	t.Parallel()
 	res := opencode().Parse([]byte(`{"type":"text","part":{"text":"done"}}` + "\n" +
-		`{"type":"crewlet.usage","report":{"data":{"cost":-0.25,"tokens":{"input":-3,"output":1}}}}`))
+		`{"type":"crewlet.usage","session":"ses_abc","sessions":{"data":[{"id":"ses_abc","cost":-0.25,` +
+		`"tokens":{"input":-3,"output":1}}]}}`))
 	if res.CostUSD != -0.25 || res.InputTokens != -3 {
 		t.Errorf("cost %v input %d, want both as reported (-0.25, -3) for the coordinator's floor",
 			res.CostUSD, res.InputTokens)

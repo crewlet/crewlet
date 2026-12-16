@@ -44,26 +44,16 @@ func TestEveryLimitIsReadFromTheKeyItNames(t *testing.T) {
 	// A value per key that no default holds and every validator admits,
 	// so a row answering its default rather than the document fails.
 	written := map[string]string{
-		"turn_engine.max_iterations":                  "5",
-		"turn_engine.onboarding_max_tool_rounds":      "7",
-		"turn_engine.delegation_depth_limit":          "4",
-		"turn_engine.extension_round_step":            "6",
-		"turn_engine.executor_min_budget_tokens":      "30000",
-		"turn_engine.delegation.max_turns_ceiling":    "45",
-		"turn_engine.delegation.min_tokens_per_task":  "800",
-		"turn_engine.delegation.max_parallel":         "2",
-		"turn_engine.delegation.max_tasks_per_call":   "6",
-		"turn_engine.delegation.max_turns":            "17",
-		"turn_engine.delegation.budget_fraction":      "0.35",
-		"turn_engine.delegation.task_timeout_seconds": "240",
-		"turn_engine.delegation.call_timeout_seconds": "720",
-		"notification_rate_limit":                     "9",
-		"notification_coalesce_max_batch":             "33",
-		"inbox.retention_days":                        "90",
-		"atlas.refresh_interval_seconds":              "1800",
-		"code.scratch.idle_days":                      "14",
-		"code.scratch.max_per_seat":                   "20",
-		"chat.chatlet.message_retention_days":         "90",
+		"turn_engine.max_iterations":             "5",
+		"turn_engine.delegation_depth_limit":     "4",
+		"turn_engine.executor_min_budget_tokens": "30000",
+		"notification_rate_limit":                "9",
+		"notification_coalesce_max_batch":        "33",
+		"inbox.retention_days":                   "90",
+		"atlas.refresh_interval_seconds":         "1800",
+		"code.scratch.idle_days":                 "14",
+		"code.scratch.max_per_seat":              "20",
+		"chat.chatlet.message_retention_days":    "90",
 	}
 	doc := "name: Acme\n" + nest(withContext(written))
 	c, err := config.ParseCompany([]byte(doc))
@@ -203,8 +193,8 @@ func TestADocumentThatSaysNothingIsHeldToTheDefaults(t *testing.T) {
 			t.Errorf("max_iterations answers %v, and the engine's default is %d",
 				row.Value, defaults.MaxIterations)
 		}
-		// The rate limit's default is 0, no limit; onboarding's is a
-		// positive budget.
+		// The rate limit's default is 0, no limit; every other default
+		// bounds something.
 		if wantOff := row.Key == "notification_rate_limit"; row.Off != wantOff ||
 			row.DefaultOff != wantOff {
 			t.Errorf("%s off = %v and default_off = %v, want both %v",

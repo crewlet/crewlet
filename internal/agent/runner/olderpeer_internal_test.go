@@ -48,13 +48,13 @@ func TestAnOlderPeerNeverTellsTheEnginesAnswerAsAPersons(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	called := []types.CallReturned{{Tool: "delegate", Seq: 4}}
+	called := []types.CallReturned{{Tool: "run_report", Seq: 4}}
 	for name, tc := range map[string]struct {
 		asked Asked
 		told  string
 	}{
-		"its calls returned": {asked: Asked{Question: "Waiting for its call to return: delegate",
-			Answer: "Your call to delegate returned.", Called: called, CallsReturned: true}, told: "unreadable"},
+		"its calls returned": {asked: Asked{Question: "Waiting for its call to return: run_report",
+			Answer: "Your call to run_report returned.", Called: called, CallsReturned: true}, told: "unreadable"},
 		"a wait answered": {asked: Asked{Question: "Waiting for another run", Answer: "It left its seat.",
 			Waited: &types.RunWaited{Turn: "run-t", Seat: "swe", Left: types.RunLeftEnded,
 				Pushed: types.RunPushedNone}}, told: "unreadable"},

@@ -1,7 +1,7 @@
 /**
  * The pane beside the conversation: a thread, a room's details, a seat's
  * profile, or a catch up. One at a time, because the pane is one address
- * parameter (`nav.tsx`).
+ * parameter (`places.ts`).
  *
  * # Each pane is the kit's SidePanel
  *
@@ -32,7 +32,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 // module is in (`styles/classes.test.ts`' LAZY_SHEETS).
 import "~/styles/chatlet-panes.css";
 import { useToastBeside } from "~/app/toastInset.tsx";
-import type { ChatPane } from "./nav.tsx";
+import type { ChatPane } from "./places.ts";
 import { PANE_CLASS } from "./PanePanel.tsx";
 import { CatchUpPane } from "./CatchUp.tsx";
 import { DetailsPane } from "./Details.tsx";

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -24,7 +25,8 @@ func TestTheCatalogueCreditsCommitsAsTheCompanySays(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			manager, err := buildSandbox(parseCompany(t, sandboxDoc(tc.extra)), nil, nil, nil, nil, "node-1", nil)
+			manager, err := buildSandbox(parseCompany(t, sandboxDoc(tc.extra)), nil, nil, newFakeCell(nil), nil, "node-1", nil,
+				time.Time{})
 			if err != nil || manager == nil {
 				t.Fatalf("buildSandbox = %v, %v", manager, err)
 			}

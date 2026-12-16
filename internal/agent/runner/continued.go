@@ -529,7 +529,7 @@ func (r *Runner) holdingsAsk(keying sandbox.CallKeying, round roundCalls, from *
 		if keying == sandbox.CallKeyingByLogPlace {
 			logged.Args = argsKey(call)
 		}
-		logged.Asked = !slices.Contains(r.cfg.SkipNames, call.Name) && !heldAt(call, from, owed) &&
+		logged.Asked = !heldAt(call, from, owed) &&
 			!call.Late && !call.Abandoned && valid && carried[key] == 1
 		if logged.Asked {
 			asked[key] = logged
@@ -596,12 +596,12 @@ func (r *Runner) heldReading(ctx context.Context, basis SessionBasis, round roun
 // conversation is one's, [notify.Scheduled]); then fresh, the launch's own
 // brief or reseed, whole ([prompts.CalledBefore]); and told, what that brief
 // left out, with the leads it opens with of its own (leads.go). Brief and
-// Recreated are for the box that turn left, written only where this node keeps
-// it ([BaseBasis.Box]); Restored for its home restored into a new box, only
-// where the log names it sealed ([BaseBasis.Sealed]); Taken, Gone and Elsewhere
-// for a new box ([BaseBasis.KeptOn]);
-// Replaced for any other. The base's turn, home and removed paths are the
-// engine's record, defused under the launching segment's token.
+// Recreated are for the box left kept here ([BaseBasis.Box]); Restored for its
+// home sealed ([BaseBasis.Sealed]); Taken and Gone for a new box where a box
+// kept anywhere ([BaseBasis.KeptOn], [BaseBasis.BoxLost]) was taken or is
+// gone, Elsewhere where it is on another node; Replaced for any other. The base's turn, home and
+// removed paths are the engine's record, defused under the launching
+// segment's token.
 func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.BriefTold) *SessionContinuation {
 	if !basis.ContinuesBase() {
 		return nil
@@ -618,10 +618,9 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 	fresh = strings.TrimSpace(fresh)
 	out := &SessionContinuation{Basis: basis, Replaced: prompts.BuildNextTurn(next) + "\n\n" + fresh, Told: told}
 	if kept := base.Box; kept != nil {
-		// THE BOX THAT TURN LEFT, kept here: the lead in it, as kept or its
-		// container made again, the paths its scan removed defused as the box's
-		// own code named them; and the ones for a new box where another turn
-		// takes it first or its home is gone.
+		// THE BOX THAT TURN LEFT, kept here: the lead in it, as kept or made
+		// again over its home, the paths its scan removed defused as the box's
+		// own code named them.
 		inPlace := next
 		inPlace.Box = prompts.NextBoxKept
 		for _, path := range kept.Removed {
@@ -630,12 +629,29 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		inPlace.RemovedMore = kept.RemovedMore
 		recreated := inPlace
 		recreated.Box = prompts.NextBoxRecreated
-		taken, gone := next, next
-		taken.Box, gone.Box = prompts.NextBoxTaken, prompts.NextBoxGone
 		out.Brief = prompts.BuildNextTurn(inPlace) + "\n\n" + fresh
 		out.Recreated = prompts.BuildNextTurn(recreated) + "\n\n" + fresh
+	}
+	if base.Box != nil || base.KeptOn != "" || base.BoxLost {
+		// A BOX KEPT, waiting here, on the node its end names, or let go since:
+		// the leads for a new box where another turn took it or its home is
+		// gone, whether before this probe or after. The keeper's record says
+		// which, so they are the sandbox's to pick (internal/sandbox's
+		// takeKeptBox).
+		taken, gone, unreachable, setupUnknown := next, next, next, next
+		taken.Box, gone.Box = prompts.NextBoxTaken, prompts.NextBoxGone
+		unreachable.Box, setupUnknown.Box = prompts.NextBoxUnreachable, prompts.NextBoxSetupUnknown
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Gone = prompts.BuildNextTurn(gone) + "\n\n" + fresh
+		out.Unreachable = prompts.BuildNextTurn(unreachable) + "\n\n" + fresh
+		out.SetupUnknown = prompts.BuildNextTurn(setupUnknown) + "\n\n" + fresh
+	}
+	if base.Box != nil || base.KeptOn != "" || base.BoxLost || base.Sealed != nil {
+		// A BOX KEPT OR SEALED that no longer fits this turn's harness, cell,
+		// image or setup: the take's or the restore's to judge.
+		mismatch := next
+		mismatch.Box = prompts.NextBoxMismatch
+		out.Mismatch = prompts.BuildNextTurn(mismatch) + "\n\n" + fresh
 	}
 	if sealed := base.Sealed; sealed != nil {
 		// ITS HOME SEALED TO MOVE: the lead in a new box it is restored into,
@@ -649,21 +665,45 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		}
 		restored.RemovedMore = sealed.LeftOutMore
 		out.Restored = prompts.BuildNextTurn(restored) + "\n\n" + fresh
-		taken, unsealed, unrestored := next, next, next
+		taken, unsealed, unrestored, setupUnknown := next, next, next, next
 		taken.Box, unsealed.Box = prompts.NextBoxTaken, prompts.NextBoxUnsealed
-		unrestored.Box = prompts.NextBoxUnrestored
+		unrestored.Box, setupUnknown.Box = prompts.NextBoxUnrestored, prompts.NextBoxSetupUnknown
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Unsealed = prompts.BuildNextTurn(unsealed) + "\n\n" + fresh
 		out.Unrestored = prompts.BuildNextTurn(unrestored) + "\n\n" + fresh
+		out.SetupUnknown = prompts.BuildNextTurn(setupUnknown) + "\n\n" + fresh
 	}
 	if base.KeptOn != "" {
 		// KEPT ON ANOTHER NODE where the launch runs there: which node is
 		// the sandbox's to judge, so the lead is written whenever one keeps it.
 		elsewhere := next
-		elsewhere.Box = prompts.NextBoxElsewhere
+		elsewhere.Box, elsewhere.Unmoved = prompts.NextBoxElsewhere, unmoved(base.Unmoved)
 		out.Elsewhere = prompts.BuildNextTurn(elsewhere) + "\n\n" + fresh
 	}
 	return out
+}
+
+// unmoved is why a box kept on another node was not moved here, as its lead
+// tells it ([prompts.NextUnmoved]): every keeper's reason past those the
+// lead names is a box that node no longer had to move.
+func unmoved(loss executorkeep.BoxLoss) prompts.NextUnmoved {
+	switch loss {
+	case "":
+		return prompts.NextUnmovedNone
+	case executorkeep.BoxArchiveSlow:
+		return prompts.NextUnmovedSlow
+	case executorkeep.BoxKeeperBusy:
+		return prompts.NextUnmovedBusy
+	case executorkeep.BoxKeeperRefused:
+		return prompts.NextUnmovedRefused
+	case executorkeep.BoxKeeperWithdrawn:
+		return prompts.NextUnmovedStopping
+	case executorkeep.BoxKeeperGone:
+		return prompts.NextUnmovedGone
+	case executorkeep.BoxTooLarge:
+		return prompts.NextUnmovedTooLarge
+	}
+	return prompts.NextUnmovedLost
 }
 
 // lostSection is what a brief tells of the session its run does not continue
@@ -1004,7 +1044,7 @@ func (r *Runner) checkoutName() string {
 // THAT NO LIST NAMES ([Runner.otherCalls], [prompts.AfterSave.Other]): calls of
 // the conversation's earlier turns, of earlier rounds where the session may hold
 // them only in a summary's words (as.summed), of this turn that the record no
-// longer lists one by one, and of workers under a delegation, each by the tools
+// longer lists one by one, each by the tools
 // the told calls name, in a section before every list saying none is a listed
 // call. The engine holds none as a line to list again, so it says they may be
 // shown and that a told call alike one is a call of its own. Told only where the
@@ -1025,9 +1065,6 @@ func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 	}
 	out.LateDropped = min(round.lateElided, ledger.Count(round.elided))
 	for _, call := range inAdmissionOrder(round.bridged) {
-		if slices.Contains(r.cfg.SkipNames, call.Name) {
-			continue
-		}
 		// The approved call a lead tells is told once, by the lead, wherever
 		// the point places it: never in a list nor on the held side. The engine
 		// made it on the host after the harness ended its run, so the session
@@ -1083,7 +1120,7 @@ func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 	// call did not take effect, so a run checks before repeating it. Never a
 	// submission: it is failed.
 	for _, call := range inAdmissionOrder(round.unfinished) {
-		if !slices.Contains(r.cfg.SkipNames, call.Name) && !as.toldByLead(call, round.of) {
+		if !as.toldByLead(call, round.of) {
 			late = append(late, call)
 		}
 	}
@@ -1101,7 +1138,7 @@ func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 		underCalls += len(s.calls)
 	}
 	if len(late)+underCalls+len(after)+len(owe) > 0 {
-		opts := ledger.Format(r.cfg.SkipNames, surface.Universe().KnownReads())
+		opts := ledger.Format(surface.Universe().KnownReads())
 		// A RUN OF ITS OWN IS TOLD WHAT ITS ROUND'S WRITES RETURNED, which it
 		// remembers none of: the key of what one created, the id of a message.
 		opts.Answers = as.fresh
@@ -1190,7 +1227,7 @@ func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 		}
 	}
 	if out.Dropped > 0 || out.LateDropped > 0 || out.OwedDropped > 0 {
-		out.Tally = provenance.Neutralise(b, ledger.FormatElided(round.elided, r.cfg.SkipNames))
+		out.Tally = provenance.Neutralise(b, ledger.FormatElided(round.elided))
 	}
 	// Calls the session may show that no list names go only beside a section
 	// whose words say a told call may be shown twice (claims): the late section,
@@ -1263,7 +1300,6 @@ func shownNames(names []string, group []BridgedCall, at []int) []string {
 //     dropped calls where some may be shown ([droppedMayShow]) and, where closed
 //     rounds are not summary-only, of every closed tally (no arguments, so any
 //     of its calls reads alike a told call of its tool).
-//   - WORKERS' CALLS UNDER A DELEGATION (roundCalls.absorbed): a prose report.
 
 // The history entry standing for round.of is the round's own, so it is read
 // nowhere here.
@@ -1280,8 +1316,8 @@ func (r *Runner) otherCalls(round roundCalls, history []ledger.Iteration, as tol
 		n.Unnamed = unnamed && len(told) > 0
 		return n
 	}
-	var closed, tallied, absorbed, dropped []string
-	var tallyUnnamed, absorbedUnnamed, droppedUnnamed bool
+	var closed, tallied, dropped []string
+	var tallyUnnamed, droppedUnnamed bool
 	// A closed call listed again is named by nothing else: by tool, it stands
 	// for one listed, so a tool is named exactly where more of its closed calls
 	// are listed nowhere than listed again.
@@ -1301,14 +1337,12 @@ func (r *Runner) otherCalls(round roundCalls, history []ledger.Iteration, as tol
 			closed = append(closed, call.Name)
 		}
 		tallied, tallyUnnamed = talliedNames(tallied, tallyUnnamed, entry.Elided)
-		absorbed, absorbedUnnamed = talliedNames(absorbed, absorbedUnnamed, entry.Absorbed)
 	}
-	absorbed, absorbedUnnamed = talliedNames(absorbed, absorbedUnnamed, round.absorbed)
 	if droppedMayShow(round, as, out) {
 		dropped, droppedUnnamed = talliedNames(dropped, droppedUnnamed, round.elided)
 	}
 	other := prompts.OtherCalls{EarlierTurns: r.cfg.Resume != nil && r.cfg.Resume.Base != nil,
-		Fire: notify.Scheduled(r.cfg.Turn.ConversationKey), Workers: named(absorbed, absorbedUnnamed)}
+		Fire: notify.Scheduled(r.cfg.Turn.ConversationKey)}
 	if as.summed {
 		other.EarlierRounds = named(slices.Concat(closed, tallied), tallyUnnamed)
 		other.Unlisted = named(dropped, droppedUnnamed)
@@ -1438,7 +1472,7 @@ func (r *Runner) partnersOf(of int, as toldAs) partners {
 		}
 		if entry.Through == 0 {
 			p.calls = append(p.calls,
-				ledger.ShownCallGroups([][]ledger.Call{entry.Calls}, ledger.Format(r.cfg.SkipNames, entry.Reads))[0]...)
+				ledger.ShownCallGroups([][]ledger.Call{entry.Calls}, ledger.Format(entry.Reads))[0]...)
 		}
 		for _, e := range entry.Elided {
 			switch {
@@ -1541,7 +1575,7 @@ func (r *Runner) closedShown(history []ledger.Iteration, of int, as toldAs) []le
 		}
 		for _, call := range entry.Calls {
 			switch {
-			case slices.Contains(r.cfg.SkipNames, call.Name), call.Name == SubmitWorkTool:
+			case call.Name == SubmitWorkTool:
 				continue
 			case call.Withheld && slices.ContainsFunc(as.leads, func(l toldHeld) bool {
 				return l.seq == 0 && l.round == entry.Iteration && l.tool == call.Name
@@ -2076,16 +2110,23 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Recreated}
 			case d.InPlace:
 				handed = prompts.Prompt{Text: b.kept.Brief}
+			case d.Moved == executorkeep.BoxElsewhere,
+				d.Moved != "" && d.Moved == b.kept.Basis.Base.Unmoved:
+				handed = prompts.Prompt{Text: b.kept.Elsewhere}
 			case d.Moved == executorkeep.BoxTaken:
 				handed = prompts.Prompt{Text: b.kept.Taken}
-			case d.Moved == executorkeep.BoxElsewhere:
-				handed = prompts.Prompt{Text: b.kept.Elsewhere}
 			case d.Moved == executorkeep.BoxGone:
 				handed = prompts.Prompt{Text: b.kept.Gone}
+			case d.Moved == executorkeep.BoxClaimUnreachable:
+				handed = prompts.Prompt{Text: b.kept.Unreachable}
 			case d.Moved == executorkeep.BoxArchiveMissing:
 				handed = prompts.Prompt{Text: b.kept.Unsealed}
 			case d.Moved == executorkeep.BoxRestoreBusy:
 				handed = prompts.Prompt{Text: b.kept.Unrestored}
+			case d.Moved == executorkeep.BoxMismatch:
+				handed = prompts.Prompt{Text: b.kept.Mismatch}
+			case d.Moved == executorkeep.BoxSetupUnknown:
+				handed = prompts.Prompt{Text: b.kept.SetupUnknown}
 			}
 		case d.Continues && d.Kept && b.kept != nil:
 			holds, readHeld, brief, replaced := b.keptHolds, []BridgedCall(nil), b.kept.Brief, b.kept.Replaced

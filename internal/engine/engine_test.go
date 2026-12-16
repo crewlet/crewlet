@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
 
@@ -153,9 +152,6 @@ func TestTurnSettingsComeFromTheEpochNotALiveCell(t *testing.T) {
 	if got.MaxIterations != 7 || got.DelegationDepthLimit != 2 {
 		t.Errorf("settings = %+v", got)
 	}
-	if !slices.Contains(got.SkipNames, toolname.Activate) {
-		t.Errorf("skip names = %v, want the meta-tools", got.SkipNames)
-	}
 	// The wall-clock deadline comes off the TURN, not the epoch.
 	if !got.Deadline.IsZero() {
 		t.Errorf("an uncapped turn produced a deadline of %s", got.Deadline.Shown())
@@ -201,28 +197,6 @@ func TestAnUnvalidatedConfigIsValidatedHere(t *testing.T) {
 	handbuilt.TokenBudget = config.TokenBudget{}
 	if _, err := engine.NewCompany(&handbuilt); err != nil {
 		t.Errorf("a valid hand-built config was refused: %v", err)
-	}
-}
-
-func TestTheExtensionJudgeIsOnUnlessTurnedOff(t *testing.T) {
-	t.Parallel()
-	// Documented as on by default: reading an unset Toggle as false would
-	// disable round-cap extensions for every company that never set it.
-	c := company(t, companyDoc)
-	if got, err := c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil), Reply: turn.NoReply(),
-		Launcher: noLaunch{}, Sessions: toolSessions(t)}); err != nil {
-		t.Fatalf("RunnerFor: %v", err)
-	} else if !got.Caps().ExtensionOn {
-		t.Error("an unset extension_enabled disabled the round-cap judge")
-	}
-	off := company(t, companyDoc+"\nturn_engine:\n  extension_enabled: false\n")
-	got, err := off.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil), Reply: turn.NoReply(),
-		Launcher: noLaunch{}, Sessions: toolSessions(t)})
-	if err != nil {
-		t.Fatalf("RunnerFor: %v", err)
-	}
-	if got.Caps().ExtensionOn {
-		t.Error("an explicit false did not disable the round-cap judge")
 	}
 }
 

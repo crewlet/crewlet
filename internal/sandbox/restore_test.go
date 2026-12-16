@@ -726,10 +726,11 @@ func TestARelaunchInItsJobsOwnBoxContinuesTheCopyThatWentPastItsCapture(t *testi
 					t.Errorf("the launch carries %+v into the box, want a capture carried %v", got.carried, tc.carried)
 				}
 				// NOTHING OF THE CAPTURE IS READ for a launch that passes it over:
-				// not even the turn's row, which only a capture tried is checked
-				// against.
-				if asked := restore.askedFor(); !tc.kept && len(asked) != 0 {
-					t.Errorf("a launch that continues the box's copy read the rows %v", asked)
+				// only the turn's row, once, for a reset of its plans.
+				if asked := restore.askedFor(); !tc.kept && (!slices.Equal(asked, []string{"swe/t1"}) ||
+					restore.streams() != 0) {
+					t.Errorf("a launch that continues the box's copy read the rows %v and streamed %d objects, "+
+						"want its own row alone, once", asked, restore.streams())
 				}
 			})
 		}

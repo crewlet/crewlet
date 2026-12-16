@@ -194,6 +194,9 @@ const (
 	// checkoutFormGrok is Grok Build's read of .grok/rules and .claude/rules
 	// (flat, dot files too).
 	checkoutFormGrok checkoutForm = "grok"
+	// checkoutFormAgy is Antigravity CLI's read of .agents/rules (flat, dot
+	// files too, always-on rules alone).
+	checkoutFormAgy checkoutForm = "agy"
 )
 
 // checkoutScope is the frontmatter keys that scope a file to paths, the first
@@ -388,6 +391,9 @@ func (h checkoutHome) restore() string {
 // slash, `.` or `..`) refused, and then the list.
 func (h checkoutHome) removeCopies() string {
 	q := shellword.Quote
+	if h.skills == "" { // a home its harness's roots load their skills in place of: nothing is copied
+		return "rm -f " + q(h.copied)
+	}
 	return fmt.Sprintf(`{ if [ -f %[1]s ]; then while IFS= read -r rl; do case "$rl" in ""|*/*|.|..) ;; *) rm -rf %[2]s/"$rl";; `+
 		`esac; done < %[1]s; fi && rm -f %[1]s; }`, q(h.copied), q(h.skills))
 }

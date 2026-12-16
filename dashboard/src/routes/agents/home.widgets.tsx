@@ -27,7 +27,7 @@ import {
   toneOf,
 } from "~/lib/seats.ts";
 import type { ScheduleRow } from "~/protocol/index.ts";
-import { scopeLabel } from "~/routes/agents/Schedules.tsx";
+import { scopeLabel } from "~/routes/agents/scheduleWords.ts";
 import {
   ChoiceNote,
   WidgetCard,

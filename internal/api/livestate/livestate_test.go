@@ -217,27 +217,6 @@ func TestAnExhaustedChainIsAFailedTurnNotAStop(t *testing.T) {
 	}
 }
 
-// Reflection is the trailing pass after a turn: it clears the phase the turn
-// was in and the call on screen. It does NOT end the turn — a parked turn is
-// reflected on too, and its run is still in flight — so what the seat is doing
-// stays the turn's to say.
-func TestReflectionClearsThePhaseItFollows(t *testing.T) {
-	t.Parallel()
-	s := livestate.New()
-	base := map[string]any{"agent_id": "Lead", "turn_id": "tn-1", "phase": "plan", "iteration": 0}
-	s.Apply(env("agent_phase_started", base))
-	s.Apply(env("reflection_completed", map[string]any{"agent_id": "Lead"},
-		at("2026-06-14T12:01:00+00:00")))
-
-	got := overlayOf(t, s, "Lead")
-	if got.CurrentPhase != nil {
-		t.Errorf("current phase = %v, want null", *got.CurrentPhase)
-	}
-	if soleCall(t, got.LiveCalls) != nil {
-		t.Error("a reflected turn left a live call on screen")
-	}
-}
-
 // A TERMINATED INSTANCE IS NOT A STATE OF ITS OWN. The instance on one node
 // ended, which takes its call off the screen; whether the SEAT runs anywhere is
 // the lease table's to say, so a seat a peer took over reads idle, and one no
@@ -328,13 +307,10 @@ func TestAnEventWithNoRoleIsHarmless(t *testing.T) {
 
 func TestATurnCompletingReturnsTheSeatToIdle(t *testing.T) {
 	t.Parallel()
-	// WITHOUT A REFLECTION BEHIND IT. reflection_completed was the only entry
-	// in the state map that anything publishes AND that returns a seat to
-	// idle, and the reflector returns without publishing it on five paths —
-	// among them "no workers configured", which is every turn of a company
-	// running with learning off. Those seats went to working on their first
-	// turn and stayed there for the life of the process, rendering mid-phase
-	// in a phase that had ended.
+	// THE COMPLETION ALONE: a seat whose end was read off a later record
+	// went to working on its first turn and stayed there for the life of the
+	// process wherever that record was not published, rendering mid-phase in
+	// a phase that had ended.
 	s := livestate.New()
 	base := map[string]any{"agent_id": "Lead", "turn_id": "tn-1", "phase": "review", "iteration": 1}
 	s.Apply(env("agent_phase_started", base))
@@ -357,12 +333,11 @@ func TestATurnCompletingReturnsTheSeatToIdle(t *testing.T) {
 
 func TestTheEndOfONETurnDoesNotClearTheNEXTOne(t *testing.T) {
 	t.Parallel()
-	// Both events that end a turn arrive asynchronously against the next
-	// turn's work: reflection runs on its own consumer seconds later. The
-	// clear used to be unconditional, so a seat several rounds into its next
-	// turn had the row a reader was watching wiped and its state reported as
-	// idle.
-	for _, ending := range []string{"agent_turn_completed", "reflection_completed"} {
+	// The event that ends a turn arrives asynchronously against the next
+	// turn's work. The clear used to be unconditional, so a seat several
+	// rounds into its next turn had the row a reader was watching wiped and
+	// its state reported as idle.
+	for _, ending := range []string{"agent_turn_completed"} {
 		t.Run(ending, func(t *testing.T) {
 			t.Parallel()
 			s := livestate.New()

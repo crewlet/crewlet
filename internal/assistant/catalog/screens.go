@@ -49,6 +49,8 @@ var writeScreens = sync.OnceValue(func() map[string]screenOf {
 		"pause_agent":               onArg("seat", "handle", "handle", "structure"),
 		"resume_agent":              onArg("seat", "handle", "handle", "structure"),
 		steerTurnTool:               onArg("turn", "id", "turn_id", "turns"),
+		"reset_agent_plans":         onArg("turn", "id", "turn_id", "turns"),
+		"delete_agent_memory":       onArg("seat", "handle", "handle", "structure"),
 		AnswerExecutorTool:          onArg("executors", "turn_id", "turn_id", "turns"),
 		"create_page":               onArg("container", "key", "container", "doclet"),
 		"edit_page":                 onArg("page", "id", "page", "doclet"),

@@ -47,12 +47,25 @@
 //
 // A harness counts as connected once it has LISTED the tools, not once it sent
 // `notifications/initialized`, which a client on a newer protocol revision never
-// sends. For a client that re-reads the list when told it changed (every harness
-// whose profile re-lists, and every box), the answer to a call that changed it is
-// held until the client has listed again, for two seconds at most
-// ([Server.HoldAnswersForRelist]): answered at once, Copilot and OpenCode
-// asked their model again first and offered an activated tool a request
-// late.
+// sends. The list is the phase's, built once with the server: no call changes
+// it, so a client is never told it changed.
+//
+// # A tool's schema, read where the harness reads one
+//
+// Every listed tool's schema is also a resource, [ToolSchemaURI] and its name:
+// a harness that defers a server's tools (Antigravity CLI 1.5.30 names them to
+// its model and has it read each schema) reads it there on a route with no file
+// tool, through its own MCP resource tool. A read answers only a tool the
+// session lists at that moment, as it lists it, decided by the same list that
+// decides a call: a model reads nothing it could not call. The schema files the
+// harness writes itself are never read on the engine host.
+//
+// The template is on every session's server, so every harness sees it. The
+// read is a second surface of the `crewlet` server, answered here and never
+// handed to the dispatcher: it is not a call (ADR-0049), since it hands over
+// nothing the listing has not already offered, so no gate decides it and no
+// spend or record follows it. Every other read of a resource, of any scheme or
+// session, is not found.
 //
 // # A running call's answer, kept going where its transport needs it
 //

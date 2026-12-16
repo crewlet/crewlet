@@ -62,14 +62,8 @@ import { useNow } from "~/lib/clock.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useGridPage } from "~/lib/gridPage.ts";
 import { useStableList } from "~/lib/useStableList.ts";
-import {
-  spanWords,
-  stepOf,
-  useTimeRange,
-  windowEdges,
-  windowLabel,
-  windowParam,
-} from "~/lib/range.ts";
+import { useTimeRange } from "~/lib/useTimeRange.ts";
+import { spanWords, stepOf, windowEdges, windowLabel, windowParam } from "~/lib/range.ts";
 import type { Offer } from "~/lib/range.ts";
 import { rangePickerProps } from "~/lib/rangePicker.ts";
 import { Histogram } from "~/ui/Histogram.tsx";

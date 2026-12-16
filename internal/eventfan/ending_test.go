@@ -12,16 +12,16 @@ import (
 )
 
 // A LONG TURN'S RECOVERED ENDING HOLDS ITS REVIEW PHASE, behind the busiest
-// tail a turn with learning enabled leaves.
+// tail a turn leaves.
 //
 // A turn past the read's cap loses its ending, and what is recovered beside
 // its opening is its last [eventfan.TurnClosingEvents] rows. The review phase
 // is the record a reader who came for "how did it end" wants, and everything
-// stamped after it sits between it and the end: its card's rewrite, the stop's
-// record, the wake triage spends of a turn that took thirteen messages while
-// its executor ran (flushed before its completion), the two completions, a
-// colleague's answer and the reflection pass — twenty rows. Twenty recovered rows, this
-// bound's old value, dropped the review for every one of them.
+// stamped after it sits between it and the end: the stop's record, the wake
+// triage spends of a turn that took sixteen messages while its executor ran
+// (flushed before its completion), the two completions and a colleague's
+// answer — twenty rows. Twenty recovered rows, this bound's old value, dropped
+// the review for every one of them.
 func TestALongTurnsRecoveredEndingHoldsItsReview(t *testing.T) {
 	t.Parallel()
 	broker := memory.NewBroker()
@@ -40,19 +40,17 @@ func TestALongTurnsRecoveredEndingHoldsItsReview(t *testing.T) {
 	}
 	row(opening, "review", "agent_phase_completed")
 	ending := []string{
-		"auxiliary_spend",                        // the card's rewrite
 		"turn.guard_breach",                      // the stop
 		"agent_turn_completed", "turn_completed", // the completions
-		"a2a_message",                             // the colleague's answer
-		"episode_written", "reflection_completed", // the reflection pass
+		"a2a_message", // the colleague's answer
 	}
 	// The wake triage spends, one record per message's model and entry: the
 	// ledger flushes them before the completions.
-	triage := make([]string, 13)
+	triage := make([]string, 16)
 	for i := range triage {
 		triage[i] = "auxiliary_spend"
 	}
-	ending = slices.Insert(ending, 2, triage...)
+	ending = slices.Insert(ending, 1, triage...)
 	for n, typ := range ending {
 		row(opening+1+n, fmt.Sprintf("end-%02d", n), typ)
 	}

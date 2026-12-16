@@ -21,8 +21,8 @@
 import { BarList, Card, DATA_COLOR_OTHER, DATA_COLORS, type BarPart } from "@crewlethq/ui";
 import { CoinsGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
-import { fmtCount, plural } from "~/lib/format.ts";
-import { spenderWords } from "~/lib/spend.ts";
+import { plural } from "~/lib/format.ts";
+import { spendFigure, spenderWords } from "~/lib/spend.ts";
 import { useSeatBadgeOf } from "~/lib/seats.ts";
 import type { QueryResult } from "~/lib/useQuery.ts";
 import type { SeriesPart, TokenSeries } from "~/protocol/index.ts";
@@ -51,7 +51,11 @@ export function TokensByTeam({
     <Card padding="none" className="home-card">
       <Card.Header
         icon={<CoinsGlyph size="sm" />}
-        subtitle={data ? `${window} · ${fmtCount(data.totals.total_tokens)} total` : window}
+        subtitle={
+          data
+            ? `${window} · ${spendFigure(data.totals.total_tokens, data.totals.gapped)} total`
+            : window
+        }
         actions={
           <a className="t-link" href={href(["settings", "spend"], { group: "unit" })}>
             Spend
@@ -89,7 +93,7 @@ export function TokensByTeam({
               label: b.other ? "Everyone else" : b.label || b.group,
               sub: b.other ? plural(b.folded, "team") : spenderWords(b.seats, b.people),
               value: b.total_tokens,
-              display: fmtCount(b.total_tokens),
+              display: spendFigure(b.total_tokens, b.gapped),
               // ONE HUE FOR A BAR THAT IS NOT SPLIT, the first data hue for a
               // team the engine answered without its seats and the residual
               // hue for the residual row, which is several teams.
@@ -121,15 +125,16 @@ export function seatParts(
     id: part.group,
     label: nameOf(part.handle || part.group),
     value: part.total_tokens,
-    display: fmtCount(part.total_tokens),
+    display: spendFigure(part.total_tokens, part.gapped),
   }));
   if (rest.length) {
     const value = rest.reduce((sum, part) => sum + part.total_tokens, 0);
+    const gapped = rest.reduce((sum, part) => sum + (part.gapped ?? 0), 0);
     out.push({
       id: REST_PART,
       label: plural(rest.length, "more agent"),
       value,
-      display: fmtCount(value),
+      display: spendFigure(value, gapped),
       color: DATA_COLOR_OTHER,
     });
   }

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
-	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
@@ -372,14 +371,12 @@ func (r engineRuntime) Builtins() queries.BuiltinOffer {
 	return builtinOffer(company.Tools.Snapshot(), r.engine.FleetTime())
 }
 
-// builtinOffer is snapshot's built-ins as catalogue rows with the discovery
-// pair, and the engine's one decision of what each agent seat is not offered.
+// builtinOffer is snapshot's built-ins as catalogue rows, and the engine's one
+// decision of what each agent seat is not offered.
 //
 // THE REGISTRY'S BUILT-INS, not every tool the engine could offer: a company on
 // Jira holds no Worklet tool, and listing one would claim what agents are never
-// offered. THE PAIR IS READ OFF THE RUNNER, which builds it and binds it to no
-// registry, so nothing withholds it; a description written here would drift.
-// THE WITHHOLDING IS engine.WithheldBuiltins, which every turn's surfaces are
+// offered. THE WITHHOLDING IS engine.WithheldBuiltins, which every turn's surfaces are
 // cut by, against the same snapshot the rows were read off.
 func builtinOffer(snapshot tools.Snapshot, fleet fleettime.Clock) queries.BuiltinOffer {
 	delivers := snapshot.Deliveries()
@@ -388,9 +385,6 @@ func builtinOffer(snapshot tools.Snapshot, fleet fleettime.Clock) queries.Builti
 		if entry.Origin == tools.OriginBuiltin {
 			rows = append(rows, queries.CatalogueRow(entry, delivers[entry.Name()]))
 		}
-	}
-	for _, entry := range runner.DiscoveryTools(func() *tools.Surface { return nil }) {
-		rows = append(rows, queries.CatalogueRow(entry, ""))
 	}
 	return queries.BuiltinOffer{Rows: rows,
 		Withheld: func(ctx context.Context, o *org.Organization, seat *org.Role) []string {

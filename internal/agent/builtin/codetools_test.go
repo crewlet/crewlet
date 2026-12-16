@@ -581,8 +581,8 @@ func TestEveryCodeToolIsAProvenRead(t *testing.T) {
 			entry.Annotations.Idempotent != mcp.Yes {
 			t.Errorf("%s is annotated %+v, want a proven, idempotent read", name, entry.Annotations)
 		}
-		if mcp.WritesToSharedSurface(entry.Annotations) {
-			t.Errorf("%s reads as a write to a shared surface, so no worker could be given it", name)
+		if actsOutside(entry.Annotations) {
+			t.Errorf("%s reads as acting where a person reads, so a turn of reads reads as one that acted", name)
 		}
 	}
 }
@@ -988,11 +988,12 @@ func TestATurnPaysOneBarrierPerRefItNames(t *testing.T) {
 		}
 	}
 
-	// A WORKER IS ITS PARENT'S TURN: it reuses what the executor resolved.
-	worker := turn.WithCalls(turnctx.NewCallLog())
-	callCode(t, reg, worker, builtin.CodeReadTool, map[string]any{"repo": "site", "rev": mainOID})
+	// A CALL ADMITTED SIDE BY SIDE IS ITS TURN'S: run on the log of its
+	// admission, it reuses what the turn resolved.
+	admitted := turn.WithCalls(turnctx.NewCallLog())
+	callCode(t, reg, admitted, builtin.CodeReadTool, map[string]any{"repo": "site", "rev": mainOID})
 	if reads, _, _ := host.asked(); len(reads) != 1 {
-		t.Errorf("a worker read the repository its parent resolved again: %+v", reads)
+		t.Errorf("an admitted call read the repository its turn resolved again: %+v", reads)
 	}
 
 	// THE OPERATOR SURFACE: no turn, so once a call.
@@ -2001,7 +2002,6 @@ func listedBytes(t *testing.T, offered []tools.Callable) int {
 			Annotations: builtin.AnnotationsFor(tool.Name())})
 	}
 	srv := toolsession.NewServer("crewlet", "Crewlet", "", catalogue)
-	srv.Sync()
 	ctx := t.Context()
 	serverEnd, clientEnd := sdkmcp.NewInMemoryTransports()
 	served, err := srv.MCP().Connect(ctx, serverEnd, nil)
@@ -2038,8 +2038,6 @@ func listedBytes(t *testing.T, offered []tools.Callable) int {
 type listedOnly []toolsession.Tool
 
 func (l listedOnly) Offered() []toolsession.Tool { return l }
-
-func (listedOnly) Revision() uint64 { return 1 }
 
 func (listedOnly) Call(toolsession.Call) toolsession.Result {
 	return toolsession.Result{Output: "this session lists tools and runs none", Failed: true}

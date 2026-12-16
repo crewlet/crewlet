@@ -100,21 +100,24 @@ var WakeDispositions = []WakeDisposition{DispositionStarted, DispositionHeld,
 func (d WakeDisposition) Valid() bool { return slices.Contains(WakeDispositions, d) }
 
 // TurnTokens is a turn's model spend: its own and delegated calls (Input,
-// Output and the cached share), and its in-turn auxiliary calls apart.
+// Output and the cached share). No auxiliary call is in it: a wake triage's
+// spend is its `auxiliary_spend` record's alone (ADR-0022).
 type TurnTokens struct {
 	Input      int `json:"input,omitempty"`
 	Output     int `json:"output,omitempty"`
 	CacheRead  int `json:"cache_read,omitempty"`
 	CacheWrite int `json:"cache_write,omitempty"`
-	AuxInput   int `json:"aux_input,omitempty"`
-	AuxOutput  int `json:"aux_output,omitempty"`
+	// Gapped is how many of the runs summed here had spend their runner could
+	// not read whole ([SpendGap]), so the figures are a lower bound, or
+	// unknown where they are zero.
+	Gapped int `json:"gapped,omitempty"` //wiregate:absent-is-zero no run went unread, so the figures are whole
 }
 
 // Plus is t and o summed.
 func (t TurnTokens) Plus(o TurnTokens) TurnTokens {
 	return TurnTokens{Input: t.Input + o.Input, Output: t.Output + o.Output,
 		CacheRead: t.CacheRead + o.CacheRead, CacheWrite: t.CacheWrite + o.CacheWrite,
-		AuxInput: t.AuxInput + o.AuxInput, AuxOutput: t.AuxOutput + o.AuxOutput}
+		Gapped: t.Gapped + o.Gapped}
 }
 
 // WakeOf is what woke a turn, as the turn ledger keys it: the object's kind and

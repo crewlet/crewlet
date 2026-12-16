@@ -6,7 +6,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -176,8 +175,8 @@ const (
 	//
 	// Nor the way to end a turn that ACTED outside the engine ([Acted]): that
 	// reports delivered. The live submission refuses its no_action and
-	// [Check] sends back any that reaches it; it would leave no episode and
-	// nothing reviewed.
+	// [Check] sends back any that reaches it; it would leave the act
+	// unreviewed.
 	OutcomeNoAction Outcome = "no_action"
 
 	// OutcomeBlocked — the work cannot proceed and the executor says why.
@@ -200,7 +199,7 @@ const (
 //
 // ONE MEMBERSHIP TEST, against [tools.Registry.Deliveries]: an MCP tool its own
 // annotations do not POSITIVELY call a read (fail closed), and a first-party
-// tool the engine registered as reaching somebody (a diary write does not;
+// tool the engine registered as reaching somebody (a write to its own pins does not;
 // origin is no test, since an in-process tracker comment reaches the asker).
 //
 // WHETHER, NOT WHERE: [Acted]'s and the ledger's question. The delivery gate's
@@ -322,54 +321,27 @@ func (w Work) Called() []ledger.Call {
 // Remedy is the sentence a delivery refusal ends with: how to deliver where
 // the waiting party actually is.
 //
-// IT NAMES THE TOOLS, not a discovery mechanism: a vendor's tools sit behind
-// discovery, but Worklet and Doclet are answered by first-party tools the
-// executor already holds, which no discovery call lists. Sent to discovery, a
-// seat woken by a work-item comment posted in a chat channel that could never
-// satisfy the check.
+// IT NAMES THE TOOLS: Worklet and Doclet are answered by first-party tools,
+// and a vendor's surface by its own server's, all on the seat's list. Told
+// only to deliver, a seat woken by a work-item comment posted in a chat
+// channel that could never satisfy the check.
 //
 // Where the asker's surface cannot be named ([DeliveredTo]'s two fallbacks)
 // any delivery counts, and the general instruction is the honest one.
 func Remedy(s Surface, reply Reply) string {
 	on := reply.Surface
 	if on == "" || !s.Reaches(on) {
-		// DISCOVERY ONLY WHERE THE PHASE HAS IT: an executor holds every
-		// tool it can reach, and was sent to two tools it does not hold.
-		if len(s.Discoverable) == 0 {
-			return "Call the tool that delivers on the surface the request came from."
-		}
-		return "Call the tool that delivers on the surface the request came from — " +
-			"`" + toolname.ListMCPServerTools + "` and `" + toolname.Activate +
-			"` will find one you do not have yet."
+		return "Call the tool that delivers on the surface the request came from."
 	}
 	var held []string
-	discoverable := false
 	for name, surface := range s.Deliveries {
-		switch {
-		case surface != on:
-		case slices.Contains(s.Discoverable, name):
-			discoverable = true
-		default:
+		if surface == on {
 			held = append(held, name)
 		}
 	}
 	slices.Sort(held)
-	// THE SERVER IS THE SURFACE: an MCP tool reaches the surface named after
-	// its own server, so `on` is also the server to look in.
-	const discover = "`" + toolname.ListMCPServerTools + "` lists and `" +
-		toolname.Activate + "` promotes"
-	switch {
-	case len(held) > 0 && discoverable:
-		return "Deliver on `" + on + "` with one of the tools already on your tool " +
-			"list — no discovery needed: " + strings.Join(held, ", ") + " — or with " +
-			"one from the `" + on + "` MCP server, which " + discover + "."
-	case len(held) > 0:
-		return "Deliver on `" + on + "` with one of the tools already on your tool " +
-			"list — no discovery needed: " + strings.Join(held, ", ") + "."
-	default:
-		return "Deliver on `" + on + "` with a tool from the `" + on + "` MCP " +
-			"server, which " + discover + "."
-	}
+	return "Deliver on `" + on + "` with one of the tools on your tool list: " +
+		strings.Join(held, ", ") + "."
 }
 
 // DeliverersFor names the tools on this surface that reach the waiting party,

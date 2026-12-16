@@ -857,6 +857,12 @@ func matches(doc map[string]any, conditions []harnessprofile.Match) bool {
 			}
 			continue
 		}
+		if len(c.OneOf) > 0 {
+			if s, ok := v.(string); !ok || !slices.Contains(c.OneOf, s) {
+				return false
+			}
+			continue
+		}
 		if !equalJSON(v, c.Equals) {
 			return false
 		}

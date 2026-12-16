@@ -54,10 +54,8 @@ func roster(company func() (*config.Company, *org.Organization)) []map[string]an
 		handle := role.Handle()
 		out = append(out, map[string]any{
 			// THE HANDLE IS THE CLIENT'S ONE IDENTIFIER FOR A SEAT. Every
-			// screen that addresses one sends `row.id`, and both answers
-			// behind it resolve from a handle: the diary is keyed by the
-			// agent id, which is DERIVED from the handle, and the
-			// episodes by the handle itself. Putting the derived uuid
+			// screen that addresses one sends `row.id`, and every answer
+			// behind it resolves from a handle. Putting the derived uuid
 			// here instead would give the seat page an identifier that
 			// links to the right page and answers nothing on it.
 			//

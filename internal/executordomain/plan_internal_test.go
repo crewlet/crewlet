@@ -34,7 +34,7 @@ func TestTheExecutorStatementsArePlanned(t *testing.T) {
 	covered := []string{"executor_sessions", "executor_session_tombs", "executor_seat_removals",
 		"executor_session_serves", "executor_session_media", "executor_session_summaries",
 		"executor_box_archives", "executor_harness_files", "executor_harness_entries",
-		"executor_harness_turns", "executor_harness_left_out"}
+		"executor_harness_turns", "executor_harness_left_out", "executor_plan_resets"}
 
 	used := map[string]bool{}
 	var planned []string
@@ -242,6 +242,12 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a seat's box archives by size":   inOrder(archiveMadeIdx, seatArchivesOldestStatement, seat),
 		"the box archives past their age": inOrder(archiveAgedIdx, agedBoxArchivesStatement, 1, 10),
 
+		// A CONVERSATION'S PLAN RESET, by its key: read with each row, dropped
+		// with its last row, which the conversation's index answers.
+		"a conversation's plan reset":         seek(planResetKey, planResetStatement, seat, key),
+		"a conversation's plan reset dropped": seek(planResetKey, dropPlanResetStatement, seat, key),
+		"a conversation's row held":           seek(conversationIdx, conversationRowStatement, seat, key),
+
 		// WHETHER A MINTED SESSION IS FRESH: any row naming its id.
 		"whether a session is held": seek(sessionIdx, sessionHeldStatement, "s-1"),
 
@@ -260,6 +266,7 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a harness set without contents":  inOrder(harnessFilesKey, harnessBareSetStatement, seat, "claude-code"),
 		"a harness file":                  seek(harnessFilesKey, harnessFileStatement, seat, "claude-code", "a.md"),
 		"a seat's next harness":           inOrder(harnessFilesKey, harnessNextStatement, seat, ""),
+		"a seat's next harness left out":  inOrder(harnessLeftKey, harnessNextLeftOutStatement, seat, ""),
 		"a harness set's versions":        inOrder(harnessFilesKey, harnessVersionsStatement, seat, "claude-code"),
 		"a harness file's version":        seek(harnessFilesKey, harnessFileVersionStatement, seat, "claude-code", "a.md"),
 		"a harness file removed":          seek(harnessFilesKey, removeHarnessFileStatement, seat, "claude-code", "a.md"),
@@ -328,7 +335,7 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 // updateCaptureArgs are updateCaptureStatement's arguments, in its order.
 func updateCaptureArgs() []any {
 	return []any{"w", "claude-code", "2.1", "entry", "session", "object", "hash", 1, "k1", 1, 1, 1,
-		"/home", "/work", 1, 0, 0, 0, 0, 1, 1, "", 1, 1, "ana", "turn", 1}
+		"/home", "/work", 1, 0, 0, "", 0, 0, 1, 1, "", 1, 1, "ana", "turn", 1}
 }
 
 // updateBeginArgs are updateBeginStatement's arguments, in its order.
@@ -362,6 +369,7 @@ func executorCensuses() map[string]executorPlanned {
 		"a removed seat's harness turns":       {seatHarnessTurnsStatement, []any{"ana"}},
 		"a removed seat's harness left-out":    {seatHarnessLeftOutStatement, []any{"ana"}},
 		"a removed seat's box archives":        {seatArchivesStatement, []any{"ana"}},
+		"a removed seat's plan resets":         {seatPlanResetsStatement, []any{"ana"}},
 	}
 }
 

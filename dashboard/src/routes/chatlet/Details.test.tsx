@@ -20,7 +20,8 @@ import { CHAT_ORG, SERVED, WRITE_READERS, heldWith } from "~/test/chatAccess.ts"
 import { DetailsPane, removalWords, withFollowing, withoutMember } from "./Details.tsx";
 import { ChatDialogHost } from "./Dialogs.tsx";
 import { mountInFrame } from "./frameKit.tsx";
-import { useChatNav, type DetailsTab } from "./nav.tsx";
+import { useChatNav } from "./nav.tsx";
+import type { DetailsTab } from "./places.ts";
 import { levelOf } from "./notify.tsx";
 import { ARCHIVE_HELD, keptFor } from "./roomLifecycle.ts";
 

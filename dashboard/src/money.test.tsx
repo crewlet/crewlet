@@ -622,17 +622,8 @@ function pricesOnScreen(): string[] {
   return found;
 }
 
-/** A seat's memory with nothing in it, for a screen that draws the seat's Memory. */
-const NO_MEMORY = {
-  id: "ceo",
-  diary: [],
-  diary_total: 0,
-  episodes: [],
-  episodes_total: 0,
-  latest_reflection: null,
-  onboarded_at: "",
-  held_by: "node-1",
-};
+/** A seat's harness memory with nothing kept, which the memory tab draws. */
+const NO_HARNESS_MEMORY = { handle: "ceo", harnesses: [], read_level: "stale" };
 
 /** A seat's executor sessions with none kept, which Memory lists under it. */
 const NO_SESSIONS = {
@@ -679,7 +670,7 @@ describe("the screens", () => {
       {
         tokens: rollup(),
         turns: { turns: [], next: null },
-        agent_memory: NO_MEMORY,
+        seat_harness_memory: NO_HARNESS_MEMORY,
         executor_sessions: NO_SESSIONS,
       },
     ],
@@ -709,7 +700,6 @@ describe("the screens", () => {
           ],
           quantile_resolution: 0.06,
         },
-        agent_memory: NO_MEMORY,
       },
     ],
     [

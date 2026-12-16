@@ -3,6 +3,8 @@ package artifactserve_test
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactserve"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -106,6 +109,32 @@ func TestAFileIsServedAsItsManifestSaysAndNoLongerThanTheTicket(t *testing.T) {
 	}
 }
 
+// A STREAMED FILE IS A SERVED READ: the viewer's client paces it, so it never
+// holds what the engine's own reads wait for (objstore.Store.OpenServed). The
+// page document, which the origin reads whole to fill in its runtime, is the
+// origin's own read.
+func TestAStreamedFileIsAServedRead(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	f := r.frame()
+	for _, c := range []struct {
+		req    request
+		served int64
+	}{
+		{request{url: base(f) + "logo.png", dest: "image"}, 1},
+		{request{url: root(f), dest: "iframe"}, 0},
+	} {
+		gets, served := r.holding.gets.Load(), r.holding.served.Load()
+		if res := r.do(c.req); res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", c.req.url, res.StatusCode)
+		}
+		if r.holding.gets.Load() != gets+1 || r.holding.served.Load() != served+c.served {
+			t.Errorf("%s read %d objects, %d of them served; want 1 and %d", c.req.url,
+				r.holding.gets.Load()-gets, r.holding.served.Load()-served, c.served)
+		}
+	}
+}
+
 // TestACompressibleFileIsGzippedForAClientThatAsks: kept compressed when small,
 // compressed as it streams when large, with its own validator, and identity
 // for a client that does not ask.
@@ -135,6 +164,62 @@ func TestACompressibleFileIsGzippedForAClientThatAsks(t *testing.T) {
 			t.Fatalf("%s: the identity answer: %v", path, identity.Header)
 		}
 	}
+}
+
+// A NODE GZIPS AT MOST objstore.StreamedGzips DOWNLOADS AS THEY STREAM: one
+// past them is the file's identity bytes at once, with the identity validator
+// and Vary, and a slot is free again once its download ends, whole or with its
+// client gone.
+//
+// Mutations, each red: take no slot; give no slot back.
+func TestADownloadPastTheNodesGzipSlotsIsSentPlain(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	f := r.frame()
+	big := request{url: base(f) + "big.css", dest: "style",
+		headers: map[string]string{"Accept-Encoding": "gzip"}}
+	identity := r.do(request{url: big.url, dest: big.dest}).Header.Get("ETag")
+	gzipped := func(ctx context.Context, what string) {
+		t.Helper()
+		if res := r.doIn(ctx, big); res.StatusCode != http.StatusOK || res.Header.Get("Content-Encoding") != "gzip" {
+			t.Fatalf("%s: %d %v, want it gzipped", what, res.StatusCode, res.Header)
+		}
+	}
+	for range objstore.StreamedGzips + 1 {
+		gzipped(t.Context(), "a download after others ended whole")
+	}
+	errOver := errors.New("the case is over")
+	kept := t.Context()
+	gone, leave := context.WithCancel(kept)
+	var hold func(n int)
+	hold = func(n int) {
+		ctx := kept
+		if n == 1 {
+			ctx = gone
+		}
+		r.whileHeld(ctx, big, func(fail chan<- error) {
+			switch n {
+			case 1:
+				res := r.doIn(kept, big)
+				if res.StatusCode != http.StatusOK || res.Header.Get("Content-Encoding") != "" ||
+					res.Header.Get("ETag") != identity || res.Header.Get("Vary") != "Accept-Encoding" ||
+					!bytes.Equal(res.data, r.files["big.css"]) {
+					t.Errorf("a download past the slots: %d %v, %d bytes; want the identity bytes, ETag %s",
+						res.StatusCode, res.Header, len(res.data), identity)
+				}
+				leave()
+				return
+			case 2:
+				hold(n - 1)
+				gzipped(kept, "a download once one's client left")
+			default:
+				hold(n - 1)
+			}
+			fail <- errOver
+		})
+	}
+	hold(objstore.StreamedGzips)
+	gzipped(kept, "a download once the held ones failed")
 }
 
 // TestARangeIsServedExactly: a single range, a suffix and an open end are 206

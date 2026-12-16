@@ -3,7 +3,6 @@ package runner
 import (
 	"context"
 	"fmt"
-	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
@@ -49,13 +48,12 @@ func recordedDays(t *testing.T, pub *collector) []types.SpendDay {
 // that charged nothing, and usage counts neither.
 func TestAPhaseRecordCarriesItsSpendPerDay(t *testing.T) {
 	t.Parallel()
-	var mu sync.Mutex
 	charged := []toolloop.DaySpend{
 		{Day: "2026-03-14", Usage: llm.Usage{Input: 100, Output: 10, CacheRead: 40}, Charges: 2},
 		{Day: "2026-03-15", Usage: llm.Usage{Input: 200, Output: 20}, Charges: 1},
 	}
 	pub := &collector{}
-	e := quietEmitter(pub, &mu)
+	e := quietEmitter(pub)
 	e.budget = dayOnlyMeter{day: "2026-03-16"}
 	e.completed(context.Background(), phaseRecord{Phase: phase.Review, Iteration: 1,
 		Result: toolloop.Result{InputTokens: 300, OutputTokens: 30, CacheRead: 40, Days: charged}})
@@ -68,7 +66,7 @@ func TestAPhaseRecordCarriesItsSpendPerDay(t *testing.T) {
 	}
 
 	pub = &collector{}
-	e = quietEmitter(pub, &mu)
+	e = quietEmitter(pub)
 	e.budget = dayOnlyMeter{day: "2026-03-16"}
 	e.completed(context.Background(), phaseRecord{Phase: phase.Review, Iteration: 1})
 	if got := recordedDays(t, pub); fmt.Sprint(got) != fmt.Sprint([]types.SpendDay{{Day: "2026-03-16"}}) {
@@ -84,7 +82,7 @@ func TestAPhaseRecordCarriesItsSpendPerDay(t *testing.T) {
 		long = append(long, toolloop.DaySpend{Day: fmt.Sprintf("2026-%03d", i), Usage: llm.Usage{Input: 1}, Charges: 1})
 	}
 	pub = &collector{}
-	e = quietEmitter(pub, &mu)
+	e = quietEmitter(pub)
 	e.metrics = rec
 	e.completed(context.Background(), phaseRecord{Phase: phase.Review, Iteration: 1,
 		Result: toolloop.Result{InputTokens: len(long), Days: long}})

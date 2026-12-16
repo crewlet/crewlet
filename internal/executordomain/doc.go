@@ -267,10 +267,9 @@
 // (`turn_engine.conversation_session.retention_days`, read off the fleet's
 // revision by the engine's retention duty, which never ages out a turn whose
 // run is still live), or until the mailbox retirement removes its seat. The
-// retention takes a row whether or not its turn ended — a turn with no end and
-// no live run is one whose end was lost — and takes its tombstone with it,
-// which is a departure from the rule that a delete leaves one: by the retention
-// no record decided before the delete can still land ([removeTurn]). A turn
+// retention takes a row whether or not its turn ended (with no end and no
+// live run, its end was lost), and its tombstone, unlike any other delete: by
+// the retention no record decided before the delete can land ([removeTurn]). A turn
 // whose end was lost holds its session against the seat's budget, or the base
 // its begin named against every release but a retirement, until the retention
 // duty ends it as lost, a day after its last record — its newest capture, or
@@ -279,29 +278,37 @@
 //
 // # What a reader is told of the session a row keeps
 //
-// Beside a row's fields, a reader is told one thing more of the session it
-// keeps, asked of the row's one shown form ([Session.Redacted]) so every
-// surface tells it alike. A row naming the
-// session of a turn that has not ended is IN PROGRESS ([Session.InProgress]):
-// the newest session its runs have kept, which its run may have gone on past
-// and whose last call may have no result yet, read as the turn's session and
-// never as an ended turn's, in the engine's words alone
-// ([Session.InProgressNote]); whether a relaunch continues it is the
-// relaunch's own decision, since a relaunch continues only the job it follows.
-// An ended row kept up to a session its turn went on past, or whose turn was
-// lost — at its last word or not — says so ([Session.WentOnNote]), with the
-// newer capture that was not kept and why, which quotes what refused it. The
-// two are carried apart, the first as the engine's and the second as words
-// somebody else wrote in part. Both are read off the row alone: nothing on the
-// log says what kind of capture landed a row, and no reader of it reads the
-// turn's run record.
+// Beside a row's fields, a reader is told one thing more, asked of the row's
+// one shown form ([Session.Redacted]) so every surface tells it alike. A row
+// naming the session of a turn that has not ended is IN PROGRESS
+// ([Session.InProgress]): its runs' newest kept session, which its run may
+// have gone past and whose last call may have no result yet, read as the
+// turn's and never an ended turn's, in the engine's words alone
+// ([Session.InProgressNote]); a relaunch decides itself whether to continue
+// it. An ended row kept up to a session its turn went past, or whose turn
+// was lost, says so ([Session.WentOnNote]), with the newer capture not kept
+// and why, quoting what refused it: carried apart from the first, as words
+// somebody else wrote in part. Both are read off the row alone: nothing on
+// the log says what kind of capture landed a row.
+//
+// # A person's plan reset
+//
+// A person resets a conversation's plans through the engine's port, named on
+// the record ([Writer.ResetPlans], ADR-0073). A conversation keeps its
+// newest reset, gone with its last row or its seat; a session whose turn read
+// before it ([Session.PlansResetBeforeRead]) restores without the plan files
+// its harness keeps apart. The sealed object is never rewritten.
 //
 // # A seat's harness files
 //
 // A seat's harness files are rows here, one subject per harness
 // ([HarnessSubject]), each change decided by the writer from one snapshot
 // ([Writer.ApplyHarnessTurn]); internal/executorkeep's "A seat's harness
-// files" has why.
+// files" has why. A launch restores one harness's set whole
+// ([Reader.HarnessSet]); a person reads a seat's sets without contents
+// ([Reader.HarnessSets]) and one file whole ([Reader.HarnessFile],
+// [SessionStore.OpenHarnessFile]) as the seat's trail (`audit.seat.read`,
+// internal/api/queries' harnessmemory.go): reads and an open, never a record.
 //
 // # A seat searches its own rows by their words
 //

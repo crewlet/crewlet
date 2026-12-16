@@ -18,54 +18,17 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// THE EXECUTOR NEVER REACHES mark_onboarded, by activation or by catalogue.
-//
-// A seat that marked itself onboarded from inside the executor would skip
-// orientation for ever; keeping it off the active list alone leaves it in the
-// catalogue and reachable by activate_tool.
-//
-// Mutation: return the snapshot whole from executorUniverse, and this goes
-// red.
-func TestTheExecutorCannotReachThePhaseScopedTools(t *testing.T) {
-	t.Parallel()
-	r, err := New(Config{
-		Registry: tools.NewRegistry(),
-		Models:   &phase.Registry{},
-		Launcher: stubLauncher{},
-		Sessions: testHost(t),
-		Seat: prompts.Seat{Org: &org.Organization{Name: "Acme"},
-			Role: &org.Role{Name: "Engineer"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := tools.NewRegistry().Snapshot().
-		With(tools.Entry{Tool: stubTool(toolname.MarkOnboarded), Origin: tools.OriginBuiltin})
-	if err != nil {
-		t.Fatal(err)
-	}
-	universe := r.executorUniverse(snapshot)
-	if _, held := universe.Lookup(toolname.MarkOnboarded); held {
-		t.Error("mark_onboarded is in the executor's snapshot, one activation away")
-	}
-	if strings.Contains(universe.Discoverable(nil), toolname.MarkOnboarded) {
-		t.Error("the executor's catalogue lists mark_onboarded")
-	}
-	if slices.Contains(executorActive(universe, nil), toolname.MarkOnboarded) {
-		t.Error("the executor's run is offered mark_onboarded")
-	}
-}
-
 // A TOOL THE SEAT IS WITHHELD IS ON NONE OF ITS SURFACES.
 //
 // The registry is the epoch's, so a tool only some seats may call (the health
 // tools a role's grant opens) is registered for every seat, and
 // Config.Withheld names what this seat's surfaces leave out. Every surface is
 // built from the seat's snapshot, so a withheld tool is not offered, listed or
-// activatable on any of them, while every other tool stays.
+// held for a person's approval to run on any of them, while every other tool
+// stays.
 //
 // Mutation: build any of them from the registry whole and the withheld tool is
-// one activation away there.
+// held there, one approval away.
 func TestAWithheldToolIsOnNoSurface(t *testing.T) {
 	t.Parallel()
 	reg := tools.NewRegistry()
@@ -85,64 +48,17 @@ func TestAWithheldToolIsOnNoSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, snapshot := range map[string]tools.Snapshot{
-		"the reviewer's and the onboarding pass's": r.seatSnapshot(),
-		"the executor's": r.executorUniverse(r.seatSnapshot()),
-	} {
-		for _, withheld := range []string{"fleet_health", "code_status"} {
-			if _, held := snapshot.Lookup(withheld); held {
-				t.Errorf("%s snapshot holds %s, one activation away", name, withheld)
-			}
-			if strings.Contains(snapshot.Discoverable(nil), withheld) {
-				t.Errorf("%s catalogue lists %s", name, withheld)
-			}
-		}
-		if _, held := snapshot.Lookup("lookup_colleague"); !held {
-			t.Errorf("%s snapshot lost lookup_colleague, which nothing withholds", name)
+	snapshot := r.seatSnapshot()
+	for _, withheld := range []string{"fleet_health", "code_status"} {
+		if _, held := snapshot.Lookup(withheld); held {
+			t.Errorf("the seat's snapshot holds %s, one approval away", withheld)
 		}
 	}
-	if got := executorActive(r.executorUniverse(r.seatSnapshot()), nil); slices.Contains(got, "fleet_health") {
+	if _, held := snapshot.Lookup("lookup_colleague"); !held {
+		t.Error("the seat's snapshot lost lookup_colleague, which nothing withholds")
+	}
+	if got := executorActive(snapshot, nil); slices.Contains(got, "fleet_health") {
 		t.Errorf("the executor is offered %v, the withheld tool among them", got)
-	}
-}
-
-// THE DISCOVERY PAIR REACHES A SURFACE PROVEN READ-ONLY, AS IT WAS BUILT.
-// The pair never passes through the registry: it carries only the hints
-// [DiscoveryTools] gives it, and only if the phase surface adds it as built.
-// Listing reads the phase's own universe and activating changes only what it
-// is offered; neither acts as the seat, so a reader of the hints (a worker's
-// guard, the phase's known reads) meeting it unannotated would take a read for
-// a write. The executor holds no pair (its surface holds every tool from
-// launch), so the surface read is the onboarding pass's.
-//
-// Mutation: rewrap the pair in surfaceWith as a bare builtin entry, or drop
-// the hints from DiscoveryTools — both tools read unproven — red.
-func TestTheDiscoveryPairIsProvenReadOnlyOnTheSurface(t *testing.T) {
-	t.Parallel()
-	r, err := New(Config{
-		Registry: tools.NewRegistry(),
-		Models:   &phase.Registry{},
-		Launcher: stubLauncher{},
-		Sessions: testHost(t),
-		Seat: prompts.Seat{Org: &org.Organization{Name: "Acme"},
-			Role: &org.Role{Name: "Engineer"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	surface, err := r.surfaceWith(context.Background(), r.ownMeter(), phase.Onboarding, 0,
-		r.seatSnapshot(), nil, nil)
-	if err != nil {
-		t.Fatalf("surfaceWith: %v", err)
-	}
-	for _, name := range toolname.Discovery() {
-		if !slices.Contains(surface.Active(), name) {
-			t.Errorf("%s is not on the onboarding surface", name)
-			continue
-		}
-		if hints := surface.AnnotationsOf(name); !mcp.ReadOnlyProven(hints) {
-			t.Errorf("%s reaches the surface as %+v, not proven read-only", name, hints)
-		}
 	}
 }
 
@@ -261,54 +177,9 @@ func TestTheSurfaceHandedToTheTurnSaysWhichWritesItPresumes(t *testing.T) {
 	}
 }
 
-// WHAT A SEAT HOLDS AND WHAT IT HAS TO GO AND FIND reach the turn too, or a
-// delivery refusal sends a seat to discovery for a first-party tool no
-// discovery call lists ([turn.Remedy]).
-//
-// AND A SURFACE WITH NO WAY TO DISCOVER HAS NOTHING BEHIND DISCOVERY: the
-// executor's holds every tool it can reach, and no discovery pair.
-//
-// Mutation: report the universe's MCP tools whatever the surface holds, and the
-// executor's surface says it has tools to discover.
-func TestTheSurfaceHandedToTheTurnSaysWhichToolsSitBehindDiscovery(t *testing.T) {
-	t.Parallel()
-	reg := tools.NewRegistry()
-	if err := reg.RegisterWith(stubTool("comment_on_work_item"), tools.OriginBuiltin,
-		tools.Annotations{}, tools.DeliversTo("work")); err != nil {
-		t.Fatal(err)
-	}
-	if err := reg.RegisterWith(stubTool("slack_post_message"), tools.Origin("slack"),
-		tools.Annotations{}); err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := reg.Snapshot().With(tools.Entry{Tool: stubTool(toolname.Activate),
-		Origin: tools.OriginBuiltin})
-	if err != nil {
-		t.Fatal(err)
-	}
-	surface := tools.NewSurface("onboarding", snapshot,
-		[]string{"comment_on_work_item", toolname.Activate})
-
-	got := describe(surface)
-	if !slices.Contains(got.Discoverable, "slack_post_message") {
-		t.Errorf("Discoverable = %v, want the MCP tool in it", got.Discoverable)
-	}
-	if slices.Contains(got.Discoverable, "comment_on_work_item") {
-		t.Error("a first-party tool the phase already holds was reported as one " +
-			"it has to discover")
-	}
-
-	held := tools.NewSurface("execute", reg.Snapshot(),
-		[]string{"comment_on_work_item", "slack_post_message"})
-	if got := describe(held).Discoverable; len(got) != 0 {
-		t.Errorf("Discoverable = %v on a surface that holds every tool and no way to discover one",
-			got)
-	}
-}
-
-// A GUARD IS ARMED ONLY WHERE ITS LOADER IS ACTIVE. Triggers match over the
-// surface's whole universe, so the catalogue and guard agree on an MCP tool
-// activated later; but a loader in the universe and not active may never be
+// A GUARD IS ARMED ONLY WHERE ITS LOADER IS OFFERED. Triggers match over the
+// surface's whole universe, so the catalogue and guard agree on a held tool a
+// person's approval runs; but a loader in the universe and not offered is never
 // reached, and a guard armed there would refuse a covered tool the model had
 // no way to unlock.
 //
@@ -333,7 +204,7 @@ func TestASkillGuardNeedsItsLoaderActive(t *testing.T) {
 
 	inactive := tools.NewSurface(phase.Execute.String(), reg.Snapshot(), []string{"slack_post"})
 	if g := r.guardFor(phase.Execute, 1, inactive, nil); g.guard != nil {
-		t.Error("a guard was armed over a loader the phase never activated")
+		t.Error("a guard was armed over a loader the phase never offers")
 	}
 	active := tools.NewSurface(phase.Execute.String(), reg.Snapshot(), []string{toolname.LoadToolSkill})
 	if g := r.guardFor(phase.Execute, 1, active, nil); g.guard == nil {
@@ -469,7 +340,7 @@ func TestARunTakenOverIsHeldToTheSessionItsBoxSaysItStarted(t *testing.T) {
 			}, []BridgedCall{
 				{Call: ledger.Call{Name: toolname.LoadToolSkill, Args: map[string]any{"key": "chat-conventions"},
 					Result: "Always thread your reply."}, Seq: 1},
-			}, nil, nil, nil, Bridged{}, false)
+			}, nil, nil, false)
 			if err != nil {
 				t.Fatalf("ReopenAgentRun: %v", err)
 			}

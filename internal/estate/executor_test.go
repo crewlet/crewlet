@@ -101,6 +101,8 @@ func sessionOf(handle, turn, conversationKey string) executordomain.Session {
 		PlainBytes: 9 << 20,
 		LaunchSeq:  2, CaptureSeq: 3,
 		Home: "/home/agent", Workspace: "/work", ContextTokens: 61_000, Interrupted: true, Trimmed: true,
+		ShedPlans:  &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "tasks/sess-1/1.json", Bytes: 2 << 20}}},
+		PlansReset: executordomain.PlanReset{Position: atLog(6), ByKind: "human", By: "ada", At: crossedAt},
 		CapturedAt: crossedAt, ReadThrough: atLog(4), Absorbs: []string{endedTurn},
 		BaseTurn: endedTurn, RetiredBy: endedTurn, RetiredLoss: executorkeep.LossRequestRefused,
 		EndedAt: crossedAt, EndedAtPosition: atLog(5),
@@ -118,7 +120,8 @@ func captureOf(turn string) executordomain.NewCapture {
 		SessionID: "sess-1", Object: objstore.Object{Key: sessionKey, Hash: objstore.HashOf([]byte(turn)), Size: 42},
 		ContentKey: "k1", ArchiveFormat: 1, LaunchSeq: 1, CaptureSeq: 2,
 		Home: "/home/agent", Workspace: "/work", ContextTokens: 61_000, Interrupted: true, Trimmed: true,
-		Media: []executordomain.NewMedia{{MediaObject: mediaOf(), Carried: true}}, ArchiveBytes: 3 << 20,
+		ShedPlans: &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "tasks/sess-1/1.json", Bytes: 2 << 20}}},
+		Media:     []executordomain.NewMedia{{MediaObject: mediaOf(), Carried: true}}, ArchiveBytes: 3 << 20,
 		PlainBytes:  9 << 20,
 		ReadThrough: atLog(4), Absorbs: []string{endedTurn},
 		SeatBudget: 64 << 20,
@@ -301,6 +304,10 @@ func (l *logbook) SealedKeys(context.Context) (executordomain.SealedCount, error
 // [sessionKey]'s reason.
 var boxKey = objstore.KeyAt(crossedAt)
 
+// memoryLaunch is the digest every case's sealed box names of its last
+// launch's memory record.
+const memoryLaunch = "5160bd218fe70bef87f3d0d7921cfeff02a4aff0c26e5ed115e46bdb2ed58cf6"
+
 // boxOf is the sealed box handle's turn left, with every field set.
 func boxOf(handle, turn string) executorkeep.BoxArchiveRow {
 	object := objstore.Object{Key: boxKey, Hash: objstore.HashOf([]byte("box/" + turn)), Size: 1 << 20}
@@ -308,7 +315,7 @@ func boxOf(handle, turn string) executorkeep.BoxArchiveRow {
 		Object: object, Base: executorkeep.BoxBaseDelta, BaseKey: "home-1", ImageID: "sha256:img",
 		Harness: "claude-code", Cell: "container", Setup: "setup-1", BoxSince: crossedAt,
 		MadeAt: crossedAt.Add(time.Hour), LeftOut: []string{".config/tool/token"}, LeftOutMore: 2,
-		TakenBy: liveTurn}
+		MemoryLaunch: memoryLaunch, TakenBy: liveTurn}
 }
 
 func (l *logbook) BoxArchive(_ context.Context, handle, turn string,
@@ -348,6 +355,17 @@ func (l *logbook) TakeBoxArchive(_ context.Context, c executordomain.Call, handl
 			handle, turn)
 	}
 	return l.wrote(fmt.Sprintf("take_box:%s:%s:%s:%s:%s", handle, conversationKey, turn, object, by), c), nil
+}
+
+func (l *logbook) ResetPlans(_ context.Context, c executordomain.Call, handle, conversationKey,
+	turn string) (executordomain.PlanResetResult, error) {
+	if turn == liveTurn {
+		return executordomain.PlanResetResult{}, fmt.Errorf("%w: %s's turn %s", executordomain.ErrNotFound,
+			handle, turn)
+	}
+	res := l.wrote(fmt.Sprintf("reset_plans:%s:%s:%s:%s:%s", handle, conversationKey, turn, c.By.Kind, c.By.Name), c)
+	return executordomain.PlanResetResult{Result: res, Recorded: true, Reset: executordomain.PlanReset{
+		Position: res.Position, ByKind: string(c.By.Kind), By: c.By.Name, At: crossedAt}}, nil
 }
 
 func (l *logbook) ReleaseBoxArchive(_ context.Context, c executordomain.Call, handle, conversationKey,
@@ -434,7 +452,7 @@ func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
 	prov := harnessProvenance()
 	return executordomain.HarnessFile{Handle: handle, Harness: harness, Path: path,
 		Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), Digest: "digest-1", Size: 5,
-		KeptBytes: 7, Inline: true, Content: "notes",
+		Executable: true, KeptBytes: 7, Inline: true, Content: "notes",
 		Object:     objstore.Object{Key: sessionKey, Hash: objstore.HashOf([]byte(path)), Size: 9},
 		ContentKey: "k1", WrittenBy: "engine", WrittenAt: crossedAt,
 		Entries: []executordomain.HarnessEntry{{Key: "memory/a.md", Turn: liveTurn, Provenance: &prov}}}
@@ -447,12 +465,20 @@ func harnessSetOf(handle, harness string) executordomain.HarnessSet {
 		LeftOut: &executordomain.HarnessLeftOut{Turn: liveTurn, At: crossedAt, LeftOuts: harnessLeftOuts()}}
 }
 
-// harnessTurnOf is a turn's capture with every field set.
+// harnessTurnOf is a turn's capture with every field set: its one change
+// carries its content inline and in an object at once, which no writer takes
+// and the router carries all the same.
 func harnessTurnOf(harness string) executordomain.HarnessTurn {
-	base, captured := "- memory/a.md a\n", "- memory/a.md a\n- memory/b.md b\n"
+	captured := "- memory/a.md a\n- memory/b.md b\n"
+	base := executorkeep.BaseOf(executorkeep.WholeFile, "- memory/a.md a\n")
+	base.Unsplit, base.Executable = true, true
+	sealed := executorkeep.SealedObject{Object: objstore.Object{Key: sessionKey,
+		Hash: objstore.HashOf([]byte(captured)), Size: int64(len(captured))}, ContentKey: "k1"}
 	return executordomain.HarnessTurn{Handle: "swe", Harness: harness, Provenance: harnessProvenance(),
 		Files: []executorkeep.FileChange{{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
-			Format: executorkeep.WholeFile.Name(), Base: &base, Captured: &captured}}}
+			Format: executorkeep.WholeFile.Name(), Base: &base, Digest: executorkeep.FileDigest(captured),
+			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed}},
+		LeftOut: harnessLeftOuts()}
 }
 
 func (l *logbook) HarnessSet(_ context.Context, handle, harness string,
@@ -494,12 +520,6 @@ func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,
 	l.turns = append(l.turns, t)
 	l.mu.Unlock()
 	return res, nil
-}
-
-func (l *logbook) PutHarnessFile(_ context.Context, c executordomain.Call, handle, harness string,
-	f executordomain.HarnessWrite) (executordomain.HarnessResult, error) {
-	return l.harnessWrote(fmt.Sprintf("put_harness_file:%s:%s:%s:%s:%s:%s", handle, harness, f.Path, f.Kind,
-		f.Format, f.Content), c), nil
 }
 
 func (l *logbook) RemoveHarnessFile(_ context.Context, c executordomain.Call,
@@ -747,7 +767,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	newBox := executordomain.NewBoxArchive{Handle: "swe", Turn: endedTurn, ConversationKey: conversation,
 		Object: boxOf("swe", endedTurn).Object, Base: executorkeep.BoxBaseDelta, BaseKey: "home-1",
 		ImageID: "sha256:img", Harness: "claude-code", Cell: "container", Setup: "setup-1",
-		BoxSince: crossedAt, Budget: 4 << 30, LeftOut: []string{".config/tool/token"}, LeftOutMore: 2}
+		BoxSince: crossedAt, Budget: 4 << 30, LeftOut: []string{".config/tool/token"}, LeftOutMore: 2,
+		MemoryLaunch: memoryLaunch}
 	whole(t, "the case's box", newBox)
 	for name, write := range map[string]func() (statelog.Result, error){
 		"end_lost:swe:" + conversation + ":" + liveTurn + ":2023-11-14T22:13:20Z": func() (statelog.Result, error) {
@@ -794,10 +815,31 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		t.Errorf("a box of a turn keeping no session crossed as %v", err)
 	}
 
+	person := executordomain.Call{By: iam.Actor{Name: "ada", Kind: iam.ActorHuman, OperatorID: "ada"},
+		OpID: call.OpID}
+	reset, err := writes.ResetPlans(ctx, person, "swe", conversation, endedTurn)
+	if err != nil || !reset.Recorded || reset.Outcome != statelog.OutcomeApplied {
+		t.Errorf("reset_plans = (%+v, %v)", reset, err)
+	}
+	whole(t, "a plan reset's answer", reset.Reset)
+	book.mu.Lock()
+	ranReset := slices.Contains(book.writes, "reset_plans:swe:"+conversation+":"+endedTurn+":human:ada")
+	book.mu.Unlock()
+	if !ranReset {
+		t.Errorf("the serving node never ran the reset with the person riding as the call's actor")
+	}
+	hereReset, err := hereWrites.ResetPlans(ctx, person, "swe", conversation, endedTurn)
+	sameHere(t, "reset_plans", reset, hereReset, err)
+	if _, err := writes.ResetPlans(ctx, person, "swe", conversation, liveTurn); !errors.Is(err,
+		executordomain.ErrNotFound) {
+		t.Errorf("a reset of a turn no conversation holds crossed as %v", err)
+	}
+
 	turn := harnessTurnOf("claude-code")
 	whole(t, "the case's harness turn", turn)
 	whole(t, "the case's turn provenance", turn.Provenance)
 	whole(t, "the case's file change", turn.Files[0])
+	whole(t, "the case's file base", *turn.Files[0].Base)
 	applied, err := writes.ApplyHarnessTurn(ctx, call, turn)
 	if err != nil || !applied.Recorded || applied.OpID != call.OpID || applied.Position != atLog(10) {
 		t.Errorf("harness turn = (%+v, %v)", applied, err)
@@ -810,14 +852,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		executordomain.ErrNoObjects) {
 		t.Errorf("a harness write on a node with no object store crossed as %v", err)
 	}
-	put := executordomain.HarnessWrite{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
-		Format: executorkeep.WholeFile.Name(), Content: "notes"}
-	whole(t, "the case's harness write", put)
 	for name, write := range map[string]func() (executordomain.HarnessResult, error){
-		"put_harness_file:swe:claude-code:MEMORY.md:memory:whole_file:notes": func() (executordomain.HarnessResult,
-			error) {
-			return writes.PutHarnessFile(ctx, call, "swe", "claude-code", put)
-		},
 		"remove_harness_file:swe:claude-code:memory/b.md": func() (executordomain.HarnessResult, error) {
 			return writes.RemoveHarnessFile(ctx, call, "swe", "claude-code", "memory/b.md")
 		},
@@ -872,6 +907,12 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		}
 	}
 	for i, got := range book.calls {
+		if strings.HasPrefix(book.writes[i], "reset_plans:") {
+			if got != person {
+				t.Errorf("write %s ran under %+v, want the person's call %+v", book.writes[i], got, person)
+			}
+			continue
+		}
 		if got.By != call.By || (got.OpID != call.OpID && got.OpID != endCall.OpID &&
 			got.OpID != beginCall.OpID) {
 			t.Errorf("write %s ran under %+v, want the engine's own call", book.writes[i], got)

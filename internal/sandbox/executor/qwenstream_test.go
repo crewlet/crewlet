@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -320,27 +321,56 @@ echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
 	}
 }
 
-// A QWEN SUBAGENT'S REQUEST IS THE RUN'S: its usage counts toward the run's
-// requests ([executor.Decoder.Requests]) as the main thread's does, while its
-// words stay out of the run's answer.
+// A QWEN SUBAGENT'S REQUEST IS THE RUN'S, as measured on 0.28.4 (fixture
+// subagent/, its measured.txt): the stream states each request of an inline
+// subagent under the call that started it, the chat file records every one, and
+// the run is charged what the stand-in model was asked, while the subagent's
+// words stay out of the run's answer. A run killed with a subagent working in
+// the background streams none of the subagent's: its chat file's count is the
+// run's.
 //
-// Mutation: pass a subagent's update over before its usage is counted, and the
-// run counts one request of two.
+// Mutation: pass a subagent's update over before its usage is counted, take its
+// words for the answer, or charge the stream alone, and a case goes red.
 func TestAQwenSubagentsRequestIsTheRuns(t *testing.T) {
 	t.Parallel()
-	chunk := func(text, meta string) string {
-		return `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk",` +
-			`"content":{"type":"text","text":"` + text + `"},"_meta":{` + meta + `"usage":{"inputTokens":10,"outputTokens":2}}}}}`
-	}
-	dec := executor.QwenCode{}.Events()
-	for _, l := range []string{
-		chunk("SUB WORDS", `"parentToolCallId":"call_1",`),
-		chunk("MAIN ANSWER", ``),
-		`{"type":"crewlet_qwen_end","stop_reason":"end_turn"}`,
+	for _, c := range []struct {
+		name                        string
+		streamed, requests, in, out int
+		text, exit                  string
+		gap                         types.SpendGap
+		why                         types.SpendGapWhy
+	}{
+		{name: "inline", streamed: 7, requests: 8, in: 404036, out: 428, text: "MAIN-DONE", exit: "0"},
+		{name: "killed", streamed: 2, requests: 4, in: 202010, out: 214, gap: types.SpendCut,
+			why: types.SpendWhyUsageLineMissing},
 	} {
-		dec.Line([]byte(l))
-	}
-	if res := dec.Result(); dec.Requests() != 2 || res.Text != "MAIN ANSWER" {
-		t.Fatalf("requests %d, answer %q; want 2 and the main thread's words alone", dec.Requests(), res.Text)
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			chat, stream := qwenRunFixture(t, "subagent", c.name)
+			if requests, in, _, out := qwenLineSums(t, chat); requests != c.requests || in != c.in || out != c.out {
+				t.Fatalf("the chat file records %d requests, %d in, %d out; want the model's %d, %d, %d", requests, in,
+					out, c.requests, c.in, c.out)
+			}
+			dec := executor.QwenCode{}.Events()
+			for _, l := range strings.Split(strings.TrimSpace(stream), "\n") {
+				dec.Line([]byte(l))
+			}
+			if res := dec.Result(); dec.Requests() != c.streamed || res.Text != c.text {
+				t.Errorf("the stream shows %d requests and answers %q; want %d and the main thread's %q", dec.Requests(),
+					res.Text, c.streamed, c.text)
+			}
+			runner := executor.New(executor.QwenCode{})
+			b := qwenChargeBox(t, runner, chat, 0, stream, c.exit)
+			p := executor.PathsFor(b)
+			b.Put(p.QwenUsageBefore(), "0\n")
+			if line, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "subagent", c.name+".usage.jsonl")); err == nil {
+				b.Put(p.QwenUsageRecord(), string(line))
+			}
+			res := qwenCharged(t, runner, b)
+			if res.InputTokens != c.in || res.OutputTokens != c.out || res.SpendGap != c.gap || res.SpendGapWhy != c.why {
+				t.Errorf("the run is charged %d in, %d out, marked %q (%q); want %d, %d, %q (%q)", res.InputTokens,
+					res.OutputTokens, res.SpendGap, res.SpendGapWhy, c.in, c.out, c.gap, c.why)
+			}
+		})
 	}
 }

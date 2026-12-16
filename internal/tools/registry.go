@@ -52,17 +52,17 @@
 //
 // What a tool's MCP server is FOR ([Entry].ServerDescription) is stamped at
 // registration from [Registry.DescribeServers] (each apply's revision, carried
-// by Clone) and kept ON THE ENTRY, so every
-// cut of a snapshot, a worker's grant rebuilt entry by entry included, keeps
-// it; [Snapshot].Discoverable prints it beside the server's name. A tool at
-// Needs approval is marked on its entry ([Entry].NeedsApproval) and the
-// SURFACE is the one place such a call is decided (ADR-0077): an executor's
-// hands it to its Holder, which records the run's question; a surface without
-// one refuses it forbidden; only [Surface.RunApproved], the call a person
-// approved, runs it. [Surface.AsksFirst] says whether a call MAY ask a person
-// first (Needs approval, or a definition a change can hold, [Entry].Unreviewed,
-// ADR-0078), so the entry a bridged call's run writes before it runs keeps no
-// digest of a call that may be held.
+// by Clone) and kept ON THE ENTRY, so every cut of a snapshot, one rebuilt
+// entry by entry included, keeps it; a seat's bridge hands it to the harness
+// as the server's instructions. A tool at Needs approval is marked on its
+// entry ([Entry].NeedsApproval) and the SURFACE is the one place such a call
+// is decided (ADR-0077): an executor's hands it to its Holder, which records
+// the run's question; a surface without one refuses it forbidden; only
+// [Surface.RunApproved], the call a person approved, runs it.
+// [Surface.AsksFirst] says whether a call MAY ask a person first (Needs
+// approval, or a definition a change can hold, [Entry].Unreviewed, ADR-0078),
+// so the entry a bridged call's run writes before it runs keeps no digest of a
+// call that may be held.
 package tools
 
 import (
@@ -71,7 +71,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/kept"
@@ -125,9 +124,9 @@ const (
 // The class is READ, never stored: a failed [Result] carries one value, its
 // [Result.Cause], and these are the only way anything above this package
 // learns its class or whether its write may have landed. Re-exported for the
-// reason the classes are — a builtin, the delegate tool and a reader of a
-// recorded [Call] name them without knowing MCP exists — and as the very
-// functions, so there is one definition to drift from rather than two.
+// reason the classes are — a builtin and a reader of a recorded [Call] name
+// them without knowing MCP exists — and as the very functions, so there is one
+// definition to drift from rather than two.
 var (
 	// Classify states a refusal's class beneath the error that decided it.
 	// See [mcp.Classify].
@@ -192,8 +191,8 @@ type Entry struct {
 	// its SERVER ([deliverySurface]). First-party because keying on ORIGIN
 	// fails for a builtin that reaches the asker (a work-item comment). Not
 	// derived from Annotations: a write (ReadOnly==No && OpenWorld!=No) is
-	// also reflect_and_persist, a turn's own diary, and a2a_ask would count
-	// though the engine carries its answer back.
+	// also a2a_ask, which would count though the engine carries its answer
+	// back.
 	Surface string
 
 	// ServerDescription is what the operator says this tool's MCP server is
@@ -204,7 +203,7 @@ type Entry struct {
 	//
 	// ON EVERY ENTRY rather than in a table beside them, because a phase's
 	// universe is a snapshot cut from the registry and recut again (a
-	// worker's grant is built entry by entry, [Snapshot.With]), and a table
+	// phase's own tools are added entry by entry, [Snapshot.With]), and a table
 	// kept beside the entries is one each cut would have to remember to
 	// carry. On the entry, it goes wherever the tool goes.
 	ServerDescription string
@@ -535,7 +534,7 @@ func (r *Registry) MCPNames() []string {
 // POSITIVELY say it is a read (fail closed), to its own SERVER, the name an
 // inbound notification from that vendor reports itself under. A first-party
 // tool delivers only when registered with [DeliversTo]: a work-item comment
-// reaches the tracker, a diary write nobody.
+// reaches the tracker, a2a_ask nobody (the engine carries its answer back).
 //
 // Not an origin test (a seat answering in in-process Worklet looped to
 // failure), nor a flat set of NAMES (a tracker write would discharge a Slack
@@ -574,8 +573,8 @@ func deliverySurface(e Entry) string {
 		// THE SERVER IS THE SURFACE. Nothing else about an MCP tool says
 		// where its call lands, and the server name is already the
 		// vocabulary the rest of the company uses for that vendor — it
-		// keys `role.mcp_env`, it is what `list_mcp_server_tools` takes,
-		// and it is what an inbound notification reports as its source.
+		// keys `role.mcp_env`, and it is what an inbound notification
+		// reports as its source.
 		return server
 	}
 	return e.Surface
@@ -621,10 +620,6 @@ func (r *Registry) KnownReads() []string {
 // not open-world, so this OVER-reports nothing and UNDER-reports a server that
 // annotates nothing: the right asymmetry for "can we PROVE this left the
 // engine", where a false positive would discard work that never went anywhere.
-//
-// Deliberately not [mcp.WritesToSharedSurface], whose default differs:
-// `ReadOnly == No` and an unknown OpenWorld reads true, so an agent's own diary
-// note counts. Right for the sub-agent guard it serves, wrong here.
 func (r *Registry) KnownOpenWorld() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -661,60 +656,6 @@ func (v *OriginView) RegisterWith(tool Callable, ann Annotations, opts ...Option
 
 // Unregister removes every tool this view registered.
 func (v *OriginView) Unregister() []string { return v.reg.UnregisterOrigin(v.origin) }
-
-// Discoverable renders what a phase can reach but does not yet hold: every
-// first-party tool of the snapshot that active does not name, by name and
-// description, and every MCP server with a tool active does not name, by name
-// and [Entry.ServerDescription], in registration order, or "" when none.
-// ONLY WHAT IS NOT ACTIVE: an active tool's definition already reaches the
-// model with every request, so a copy in the system prompt is the same words
-// paid twice. MCP servers are named rather than expanded: a server publishes
-// dozens of tools, and discovery being a tool call keeps the prompt prefix
-// stable while a catalogue changes. A server's description says which to look
-// in; a name like `internal` says nothing.
-//
-// OVER A SNAPSHOT: a tool its snapshot leaves out cannot be activated.
-func (s Snapshot) Discoverable(active []string) string {
-	held := make(map[string]bool, len(active))
-	for _, name := range active {
-		held[name] = true
-	}
-	var lines []string
-	servers := map[string]string{}
-	var serverOrder []string
-	for _, e := range s.entries {
-		if held[e.Name()] {
-			continue
-		}
-		if server, ok := e.FromMCP(); ok {
-			if _, seen := servers[server]; !seen {
-				servers[server] = strings.TrimSpace(e.ServerDescription)
-				serverOrder = append(serverOrder, server)
-			}
-			continue
-		}
-		lines = append(lines, CatalogueLine(e.Name(), e.Tool.Description()))
-	}
-	for _, server := range serverOrder {
-		line := "- MCP server `" + server + "`"
-		if description := servers[server]; description != "" {
-			line += ": " + description
-		}
-		lines = append(lines, line)
-	}
-	return strings.Join(lines, "\n")
-}
-
-// CatalogueLine renders one "- name: description" catalogue entry with the
-// description whole; see [mcp.CatalogueLine] for why.
-//
-// Re-exported rather than reimplemented. The registry's catalogue and the
-// discovery listings must render identically — a model sees both in one turn —
-// and this package already imports internal/mcp, which the dependency edge
-// does not allow in the other direction.
-func CatalogueLine(name, description string) string {
-	return mcp.CatalogueLine(name, description)
-}
 
 // Snapshot is an immutable view of the registry, taken once.
 //
@@ -854,9 +795,9 @@ func (s Snapshot) Entries() []Entry { return slices.Clone(s.entries) }
 // does not hold is ignored.
 //
 // A COPY, for [Snapshot.With]'s reason, and THE WAY A PHASE IS KEPT FROM A
-// TOOL: a surface activates anything in its snapshot by name, so a tool left
-// off a phase's active list alone is one discovery away — and one the
-// catalogue rendered from the same snapshot still lists.
+// TOOL: a surface runs a person's approved call of anything its snapshot
+// resolves ([Surface.RunApproved]), and skill triggers read the whole
+// snapshot, so a tool left off a phase's active list alone is still held.
 func (s Snapshot) Without(names ...string) Snapshot {
 	out := Snapshot{
 		entries: make([]Entry, 0, len(s.entries)),

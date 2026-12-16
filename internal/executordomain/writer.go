@@ -35,7 +35,9 @@ import (
 // Call is one write's caller: who is writing and under which operation.
 type Call struct {
 	// By is the author as iam.ActorFor records a principal: the engine, as
-	// `system`, for every record here.
+	// `system`, for the record of its own runs; the person, for a change a
+	// person asked of a seat's state, which the engine writes for them
+	// through a port (ADR-0073's amendment).
 	By iam.Actor
 
 	// OpID is the operation the record is published under, held to the
@@ -261,6 +263,10 @@ type NewCapture struct {
 	// ([Capture.Trimmed]).
 	Trimmed bool
 
+	// ShedPlans is the plan files the session's pack shed to fit the bound
+	// ([Capture.ShedPlans]), nil for none.
+	ShedPlans *executorkeep.ShedPlans
+
 	// ReadThrough is the position the turn's first launch read the
 	// conversation's head at, zero where it read none, and Absorbs the
 	// turns that read handed out in full ([Head.Absorbs]): both from the one
@@ -342,6 +348,12 @@ func (n NewCapture) validate() error {
 	if !plainSized(n.PlainBytes) {
 		return invalid("the capture's archive expands to %d bytes, outside the 0 to %d a take "+
 			"states", n.PlainBytes, executorkeep.SessionPlainMaxBytes)
+	}
+	if !shedWellFormed(n.ShedPlans) {
+		return invalid("the capture's shed plan files are not what a pack names: 1 to %d files, each a "+
+			"relative path of at most %d bytes of letters, digits, '.', '_', '-' and '/', with its size, and "+
+			"a count of the rest only beside a full list", executorkeep.ShedPlansMaxNamed,
+			executorkeep.ShedPathMaxBytes)
 	}
 	return checkMedia(n.Object, n.Media, n.ArchiveBytes)
 }
@@ -478,7 +490,7 @@ func (w *Writer) Capture(ctx context.Context, c Call, n NewCapture) (CaptureResu
 		LaunchSeq: n.LaunchSeq, CaptureSeq: n.CaptureSeq,
 		Home: n.Home, Workspace: n.Workspace, SeatBudget: n.SeatBudget,
 		ContextTokens: n.ContextTokens, Interrupted: n.Interrupted, Trimmed: n.Trimmed,
-		Absorbs: n.Absorbs,
+		ShedPlans: n.ShedPlans, Absorbs: n.Absorbs,
 	}
 	if n.ReadThrough.Seq > 0 {
 		p.ReadThrough = n.ReadThrough.Packed()

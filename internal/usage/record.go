@@ -42,7 +42,7 @@ import (
 // [versionedFields]), so a field a later build adds holds back only the records
 // that carry it. It moves only with the table, and exactly to the table's
 // highest version.
-const RecordVersion = 11
+const RecordVersion = 12
 
 // baseRecordVersion is version 1, the base format: what a record carrying no
 // versioned field is stamped at.
@@ -96,6 +96,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Record.Meters", Since: 10, Path: []string{"meters"}},
 	{Name: "Turns.WorkingMS", Since: 11, Path: []string{"turns", "working_ms"}},
 	{Name: "Meters.Agents", Since: 11, Path: []string{"meters", "agents"}},
+	{Name: "Tokens.Gapped", Since: 12, Path: []string{"tokens", "gapped"}},
+	{Name: "LedgerRow.Gapped", Since: 12, Path: []string{"ledger", "gapped"}},
 }
 
 // VersionedFields is the table, for the conformance suite.
@@ -570,6 +572,10 @@ type Tokens struct {
 	CacheWrite  int64  `json:"cache_write"`
 	Total       int64  `json:"total"`
 	Calls       int64  `json:"calls"`
+	// Gapped is how many of the cell's launches had spend their runner could
+	// not read whole, so its figures are a lower bound (types.SpendGap).
+	// A person's cell holds none: an auxiliary call is metered by the engine.
+	Gapped int64 `json:"gapped,omitempty"`
 }
 
 // Turns is a seat's turns that ended on its day, on its node.
@@ -615,8 +621,7 @@ type Read struct {
 
 // LedgerRow is a seat's wakes on its node's day under one wake and one
 // disposition: for `started`, the turns that ended under one outcome
-// ([types.TurnTally]) and what they spent, their in-turn auxiliary calls apart;
-// for `held`, how many notices told the seat and woke it not, with no outcome
+// ([types.TurnTally]) and what they spent; for `held`, how many notices told the seat and woke it not, with no outcome
 // and no spend. Each figure a lower bound on its own, as ToolCalls' are.
 type LedgerRow struct {
 	Wake        string `json:"wake"`
@@ -628,8 +633,9 @@ type LedgerRow struct {
 	Output     int64 `json:"output,omitempty"`
 	CacheRead  int64 `json:"cache_read,omitempty"`
 	CacheWrite int64 `json:"cache_write,omitempty"`
-	AuxInput   int64 `json:"aux_input,omitempty"`
-	AuxOutput  int64 `json:"aux_output,omitempty"`
+	// Gapped is how many of the turns' runs had spend their runner could not
+	// read whole ([types.TurnTokens.Gapped]).
+	Gapped int64 `json:"gapped,omitempty"`
 }
 
 // RefusalRow is a seat's calls to one tool the engine refused under one class
@@ -968,8 +974,7 @@ func (r Record) validateLedger() error {
 	for _, l := range r.Ledger {
 		k := keyOfLedger(l)
 		started := types.WakeDisposition(l.Disposition) == types.DispositionStarted
-		spent := l.Input != 0 || l.Output != 0 || l.CacheRead != 0 || l.CacheWrite != 0 ||
-			l.AuxInput != 0 || l.AuxOutput != 0
+		spent := l.Input != 0 || l.Output != 0 || l.CacheRead != 0 || l.CacheWrite != 0
 		switch {
 		case strings.TrimSpace(l.Wake) == "" || !types.WakeDisposition(l.Disposition).Valid():
 			return fmt.Errorf("usage: the seat record on %s carries a ledger row with no wake "+
@@ -983,8 +988,7 @@ func (r Record) validateLedger() error {
 		case seen[k]:
 			return fmt.Errorf("usage: the seat record on %s carries the ledger row %s/%s/%s twice",
 				r.Subject, l.Wake, l.Disposition, l.Outcome)
-		case l.Turns < 0 || l.Input < 0 || l.Output < 0 || l.CacheRead < 0 || l.CacheWrite < 0 ||
-			l.AuxInput < 0 || l.AuxOutput < 0:
+		case l.Turns < 0 || l.Input < 0 || l.Output < 0 || l.CacheRead < 0 || l.CacheWrite < 0:
 			return fmt.Errorf("usage: the seat record on %s counts a negative figure for %s/%s/%s",
 				r.Subject, l.Wake, l.Disposition, l.Outcome)
 		}

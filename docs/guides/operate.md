@@ -79,6 +79,7 @@ A write is recorded as `operate`, of kind `operator`: a name no login can take, 
   "observed_at": "2026-12-01T08:30:00Z",
   "meters": [{"name": "agent_runs", "total": 1840},
              {"name": "box_cpu_above_default_millicore_seconds", "total": 26400000},
+             {"name": "box_home_gib_seconds", "total": 2592000},
              {"name": "box_memory_above_default_mib_seconds", "total": 51200000},
              {"name": "box_seconds", "total": 96120}, {"name": "busy_seconds", "total": 1730415},
              {"name": "compute_seconds", "total": 512330},
@@ -94,6 +95,7 @@ A write is recorded as `operate`, of kind `operator`: a name no login can take, 
 |---|---|
 | `agent_runs` | Every agent turn that ended, failed ones included: the turns a seat's day counts. |
 | `box_cpu_above_default_millicore_seconds` | The CPU the [kubernetes boxes](../concepts/code-sandbox.md#counting-what-the-boxes-use) used above their default size, in millicore-seconds, from the cluster's resource metrics. |
+| `box_home_gib_seconds` | The storage the kubernetes boxes' homes held, in GiB-seconds: each home claim's size, its capacity once bound, from its creation to its deletion, kept homes waiting for their next turn included. |
 | `box_memory_above_default_mib_seconds` | The memory the kubernetes boxes held above their default size, in MiB-seconds. |
 | `box_seconds` | The time the kubernetes boxes' pods ran, from each pod's own record. |
 | `busy_seconds` | The time agent turns were in progress, from each turn's start to its end, less the time its run waited on a person's answer, in whole seconds: the time it held a seat and the time it was parked on its run, its executor running in its box or waiting on another run or its own calls, counted as it passes. The sum of `agents`' figures ([ADR-0207](../../adr/0207-busy-seconds-are-a-turns-wall-time-less-its-wait-on-a-person-counted-per-agent.md)). |
@@ -125,7 +127,7 @@ A write is recorded as `operate`, of kind `operator`: a name no login can take, 
 
 | Gauge | Counts |
 |---|---|
-| `running_turns` | The agent turns running now, on every node: a turn from its executor's launch until its run's ending is decided, while the executor works in its box, while it waits on its own calls and while the engine resumes it, but not while it waits on a person's answer or on another run (which counts itself). Read from the executors' run records in the coordination store, so it does not see a turn's first moments before its executor launches (a seat's first-turn onboarding pass), and a run on a node that stopped is counted until its seat's next holder takes it over. |
+| `running_turns` | The agent turns running now, on every node: a turn from its executor's launch until its run's ending is decided, while the executor works in its box, while it waits on its own calls and while the engine resumes it, but not while it waits on a person's answer or on another run (which counts itself). Read from the executors' run records in the coordination store, so it does not see a turn's first moments before its executor launches, and a run on a node that stopped is counted until its seat's next holder takes it over. |
 | `agent_seats` | The agent seats the active revision declares, in `roles:` and in every unit, as [`max_agent_seats`](#limits) counts them; human seats are not agent seats. 0 before the first revision. |
 | `people` | Every person in the directory but a retired one: invited, enrolling, active and suspended, the members [`GET /operate/v1/members`](#what-version-1-serves) lists less those who left. Not a service account, which is a credential, and not an open invitation, which is nobody until it is redeemed; so not what `max_people` counts, which keeps a retired person's place and counts open invitations. |
 

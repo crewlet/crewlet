@@ -1306,17 +1306,21 @@ type SessionContinuation struct {
 	// gone; Replaced in every other box.
 	Base bool
 
-	// Taken, Elsewhere, Gone, Unsealed and Unrestored are the run's prompt for
-	// a Base launch in a new box whose last turn's box another turn took first
-	// ([executorkeep.BoxTaken]), another node keeps ([executorkeep.BoxElsewhere]),
-	// whose home is gone ([executorkeep.BoxGone]), whose sealed home could not
-	// be read back ([executorkeep.BoxArchiveMissing]) or waited past the node's
-	// restores ([executorkeep.BoxRestoreBusy]): Replaced's, saying so. ""
-	// hands Replaced.
-	Taken, Elsewhere, Gone, Unsealed, Unrestored string
+	// Taken, Elsewhere, Gone, Unsealed, Unrestored, Mismatch, Unreachable and
+	// SetupUnknown are the run's prompt for a Base launch in a new box whose
+	// last turn's box another turn took first ([executorkeep.BoxTaken]), another
+	// node keeps ([executorkeep.BoxElsewhere]), whose home is gone
+	// ([executorkeep.BoxGone]), whose sealed home could not be read back
+	// ([executorkeep.BoxArchiveMissing]) or waited past the node's restores
+	// ([executorkeep.BoxRestoreBusy]), that no longer fits the launch
+	// ([executorkeep.BoxMismatch]), whose storage no node could mount in time
+	// ([executorkeep.BoxClaimUnreachable]), or that named no setup to bring back
+	// ([executorkeep.BoxSetupUnknown]): Replaced's, saying so. "" hands Replaced.
+	Taken, Elsewhere, Gone, Unsealed, Unrestored, Mismatch, Unreachable, SetupUnknown string
 
-	// Recreated is Brief where the box's container was made again over its
-	// home ([executorkeep.BoxRecreated]), saying what went with the old one,
+	// Recreated is Brief where the box was made again over its home (a
+	// container made again, [executorkeep.BoxRecreated], or a kubernetes
+	// home's new pod, [homeKeeper]), saying what went with the old one,
 	// and Restored where its home was restored into a new box from its sealed
 	// archive ([executorkeep.BoxRestored]). "" hands Brief, and for Restored,
 	// whose launch the caller wrote no lead for, the take restores nothing.
@@ -1326,6 +1330,11 @@ type SessionContinuation struct {
 	// caller read it for Restored's lead, nil for none: what the launch
 	// restores where it finds no box of that turn here (boxrestore.go).
 	Sealed *executorkeep.BoxArchiveRow
+
+	// Unmoved is why the box another node keeps was not moved here, where the
+	// caller asked that node to seal it: the launch's reason in its place
+	// ([executorkeep.BoxElsewhere]), handed Elsewhere. "" where none was asked.
+	Unmoved executorkeep.BoxLoss
 
 	// Brief is the run's prompt where the box is the one the session was last
 	// worked in, its working tree as the job before left it.
@@ -1464,17 +1473,21 @@ type LaunchDecision struct {
 	// Base says that session is the one the conversation's last turn left
 	// ([SessionContinuation.Base]); InPlace that the run continues it in the
 	// box that turn left, handed [SessionContinuation.Brief], or Recreated,
-	// that box's container made again, [SessionContinuation.Recreated], or
+	// that box made again over its home, [SessionContinuation.Recreated], or
 	// Restored, its home in a new box, [SessionContinuation.Restored].
 	Base, InPlace, Recreated, Restored bool
 
 	// Moved is why a Base launch's run is in a new box where its brief says so:
 	// [executorkeep.BoxTaken], handed [SessionContinuation.Taken],
-	// [executorkeep.BoxElsewhere], handed [SessionContinuation.Elsewhere],
+	// [executorkeep.BoxElsewhere] or [SessionContinuation.Unmoved]'s reason,
+	// handed [SessionContinuation.Elsewhere],
 	// [executorkeep.BoxGone], handed [SessionContinuation.Gone],
+	// [executorkeep.BoxClaimUnreachable], handed [SessionContinuation.Unreachable],
+	// [executorkeep.BoxMismatch], handed [SessionContinuation.Mismatch],
 	// [executorkeep.BoxArchiveMissing], handed [SessionContinuation.Unsealed],
-	// or [executorkeep.BoxRestoreBusy], handed [SessionContinuation.Unrestored];
-	// "" for every other brief.
+	// [executorkeep.BoxRestoreBusy], handed [SessionContinuation.Unrestored],
+	// or [executorkeep.BoxSetupUnknown], handed
+	// [SessionContinuation.SetupUnknown]; "" for every other brief.
 	Moved executorkeep.BoxLoss
 
 	// Exact says the brief handed is one told by a reading of what the session
@@ -1531,7 +1544,11 @@ type continuedLaunch struct {
 	// refuses a session at its script ([RunRequest.RefusedBrief]).
 	refused string
 	carried *CarriedSession
-	kind    BriefKind
+	// plansReset says a person reset the plans of the session continued since
+	// its turn read the conversation ([RunRequest.PlansReset]): the turn's own
+	// row's word for its own session, the base's row's for the base.
+	plansReset bool
+	kind       BriefKind
 	// told is what brief told of the round the launch carries on
 	// ([BriefTold]): the fresh brief's where it continues no session.
 	told BriefTold
@@ -1712,7 +1729,7 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 			// it ([PriorBox.Context]).
 			launch = continuedLaunch{brief: continued.Brief, fresh: req.Brief, session: continued.SessionID,
 				kind: BriefContinued, told: continued.Told, measure: opened.Prior.Context,
-				restart: opened.Prior.Restart, release: func() {}}
+				restart: opened.Prior.Restart, plansReset: c.ownPlansReset(ctx, req), release: func() {}}
 			// AN OPENCODE COPY'S FIRST REQUEST, judged in this box where the
 			// caller handed the summarized telling beside the held one (the
 			// package doc's "first request is judged in its box"): the point is
@@ -1737,6 +1754,31 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 		c.exactUnused(ctx, req, copyWentPastUnused)
 	}
 	return launch.toldFresh(req, opened, runner)
+}
+
+// ownPlansReset is whether a person reset the plans of the conversation req's
+// turn continues since the turn read it, off the turn's own row: the one row
+// an in-place continuation reads, its copy holding what the turn's jobs wrote
+// whatever was captured of it. False on a node built with no log to read, for
+// a turn the log holds no row of, which no reset can be past, and for a row
+// the estate does not answer now: the copy continues with its plans, as one
+// needing no read does, said once. The reset is not lost: the session's
+// ReadThrough stays the turn's read, before it, so the next launch that reads
+// the row drops them.
+func (c *Coordinator) ownPlansReset(ctx context.Context, req LaunchRequest) bool {
+	if c.restore == nil {
+		return false
+	}
+	row, err := c.restore.Session(ctx, req.Turn.AgentHandle, req.Turn.TurnID)
+	switch {
+	case errors.Is(err, ErrTurnRowNotFound):
+		return false
+	case err != nil:
+		log.WarnContext(ctx, "executor_session_plans_reset_unread", "turn_id", req.Turn.TurnID,
+			"agent", req.Turn.AgentHandle, "err", err)
+		return false
+	}
+	return row.PlansReset
 }
 
 // toldFresh is l with its fresh brief told under the verdict a run reading it
@@ -1952,7 +1994,7 @@ func (c *Coordinator) continueKept(ctx context.Context, req LaunchRequest, opene
 	if own {
 		return continuedLaunch{brief: brief, fresh: req.Brief, session: row.SessionID, kind: kind,
 			kept: true, unheld: unheld, summarized: summarized, measure: measure, restart: restart,
-			point: point, release: func() {}}, "", ""
+			point: point, plansReset: row.PlansReset, release: func() {}}, "", ""
 	}
 	fetched, err := c.fetchSession(ctx, row)
 	if err != nil {
@@ -1972,7 +2014,8 @@ func (c *Coordinator) continueKept(ctx context.Context, req LaunchRequest, opene
 	carried := &CarriedSession{Archive: archive, Body: body, Replace: kept.Interrupted}
 	return continuedLaunch{brief: brief, fresh: req.Brief, session: row.SessionID, kind: kind,
 		kept: true, exact: exact != "", unheld: unheld, summarized: summarized, carried: carried,
-		measure: measure, restart: restart, point: point, release: func() { _ = body.Close() }}, "", ""
+		measure: measure, restart: restart, point: point, plansReset: row.PlansReset,
+		release: func() { _ = body.Close() }}, "", ""
 }
 
 // continuedPoint is the save point of kept, the capture launch req hands its
@@ -2190,27 +2233,38 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 	switch {
 	case req.inKept && req.keptOutcome == executorkeep.BoxRestored:
 		brief, replace, inPlace, restored = want.Restored, true, true, true
-	case req.inKept && req.keptOutcome == executorkeep.BoxRecreated && want.Recreated != "":
+	case req.inKept && (req.keptOutcome == executorkeep.BoxRecreated || req.keptHomeOnly) && want.Recreated != "":
 		brief, replace, inPlace, recreated = want.Recreated, true, true, true
 	case req.inKept:
 		brief, replace, inPlace = want.Brief, true, true
+	case req.keptLoss != "" && req.keptLoss == want.Unmoved && want.Elsewhere != "":
+		brief, moved = want.Elsewhere, req.keptLoss
 	case req.keptLoss == executorkeep.BoxTaken && want.Taken != "":
 		brief, moved = want.Taken, executorkeep.BoxTaken
 	case req.keptLoss == executorkeep.BoxElsewhere && want.Elsewhere != "":
 		brief, moved = want.Elsewhere, executorkeep.BoxElsewhere
 	case req.keptLoss == executorkeep.BoxGone && want.Gone != "":
 		brief, moved = want.Gone, executorkeep.BoxGone
+	case req.keptLoss == executorkeep.BoxClaimUnreachable && want.Unreachable != "":
+		brief, moved = want.Unreachable, executorkeep.BoxClaimUnreachable
 	case req.keptLoss == executorkeep.BoxArchiveMissing && want.Unsealed != "":
 		brief, moved = want.Unsealed, executorkeep.BoxArchiveMissing
 	case req.keptLoss == executorkeep.BoxRestoreBusy && want.Unrestored != "":
 		brief, moved = want.Unrestored, executorkeep.BoxRestoreBusy
+	case req.keptLoss == executorkeep.BoxMismatch && want.Mismatch != "":
+		brief, moved = want.Mismatch, executorkeep.BoxMismatch
+	case req.keptLoss == executorkeep.BoxSetupUnknown && want.SetupUnknown != "":
+		brief, moved = want.SetupUnknown, executorkeep.BoxSetupUnknown
 	}
 	carried := &CarriedSession{Archive: archive, Body: body, Replace: replace}
 	return continuedLaunch{brief: brief, fresh: req.Brief, session: base.SessionID, inPlace: inPlace,
 		recreated: recreated, restored: restored, moved: moved,
 		kind: BriefContinuedConversation, kept: true, carried: carried,
 		measure: carriedMeasure(base.ContextTokens, MeasureBase, ""),
-		release: func() { _ = body.Close() }}, "", ""
+		// THE BASE'S ROW AS READ NOW, never as frozen: a reset since the
+		// turn's first read is past the base's read too.
+		plansReset: row.PlansReset,
+		release:    func() { _ = body.Close() }}, "", ""
 }
 
 // notContinued is the verdict of a launch that starts a session of its own

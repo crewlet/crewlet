@@ -10,6 +10,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
+	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/sourcetree"
@@ -81,8 +83,9 @@ func TestTheDeploymentGuideSaysTheLeastANodeWithNoBoxLineBootsAt(t *testing.T) {
 
 // THE PAGES SAY WHAT A SEAL AND A RESTORE KEEP: the runtime's line a node
 // that seals keeps for one seal and one restore at its floors
-// (nodebudget.ArchivesFloorLine), what each further restore adds, and what
-// each holds of the heap (executor.SealHeldBytes, executor.RestoreHeldBytes).
+// (nodebudget.ArchivesFloorLine), what each further restore adds, what each
+// holds of the heap (executor.SealHeldBytes, executor.RestoreHeldBytes), and
+// the parts its transfer takes from the object store's buffers.
 //
 // Mutation: change a figure the lines are made of, and a page goes stale.
 func TestThePagesSayWhatASealAndARestoreKeep(t *testing.T) {
@@ -96,8 +99,11 @@ func TestThePagesSayWhatASealAndARestoreKeep(t *testing.T) {
 		filepath.Join("docs", "guides", "deployment.md"): {fmt.Sprintf("so its floors keep one seal and one "+
 			"restore too, %d MiB of the runtime's line, and past them it keeps more restores at once, %d MiB "+
 			"each", mib(nodebudget.ArchivesFloorLine()), mib(executor.RestorePoolBytes()*10/9))},
-		filepath.Join("docs", "concepts", "code-sandbox.md"): {fmt.Sprintf("a seal holds at most %d MiB of the "+
-			"engine's heap and a restore %d MiB", mib(executor.SealHeldBytes), mib(executor.RestoreHeldBytes)),
+		filepath.Join("docs", "concepts", "code-sandbox.md"): {fmt.Sprintf("each transfer holds at most %s parts "+
+			"of %d MiB, taken from the object store's buffers", partsWord(t, s3obj.TransferBufferBytes/s3obj.PartBytes),
+			s3obj.PartBytes>>20),
+			fmt.Sprintf("a seal holds at most %d MiB of the "+
+				"engine's heap and a restore %d MiB", mib(executor.SealHeldBytes), mib(executor.RestoreHeldBytes)),
 			fmt.Sprintf("at most %d minutes, the slowest restore at the bound measured",
 				int(sandbox.RestoreWait/time.Minute))},
 	} {
@@ -112,4 +118,49 @@ func TestThePagesSayWhatASealAndARestoreKeep(t *testing.T) {
 			}
 		}
 	}
+}
+
+// THE PAGES SAY WHAT THE OBJECT STORE'S BUFFERS KEEP OF THE RUNTIME'S LINE on
+// each backend: the buffers objectBuffers counts for it in the executor's
+// pools, with the heap's room and the limit's tenth, as the deployment guide
+// and the concept page's migration pass state them.
+//
+// Mutation: count a backend's buffers without the heap's room, or change its
+// BufferBytes, and a page goes stale.
+func TestThePagesSayWhatTheObjectStoresBuffersKeep(t *testing.T) {
+	t.Parallel()
+	line := func(backend config.ObjectBackend) int64 {
+		buffers := objectBuffers(config.StoreObjects{Backend: backend})
+		kept := executor.NodeWork{ObjectBuffers: buffers}.MemoryPools(0) - executor.NodeWork{}.MemoryPools(0)
+		return (kept*10/9 + 1<<19) >> 20
+	}
+	s3, nats := line(config.ObjectBackendS3), line(config.ObjectBackendNATS)
+	if objectBuffers(config.StoreObjects{}) != natsobj.BufferBytes {
+		t.Fatalf("a node naming no backend counts %d bytes of buffers, not nats's %d: the pages size the "+
+			"default on nats", objectBuffers(config.StoreObjects{}), natsobj.BufferBytes)
+	}
+	for path, want := range map[string]string{
+		filepath.Join("docs", "guides", "deployment.md"): fmt.Sprintf("With the heap's room and the limit's "+
+			"tenth they are %d MiB and %d MiB of the line", s3, nats),
+		filepath.Join("docs", "concepts", "object-store.md"): fmt.Sprintf("%d MiB of the runtime's line on "+
+			"`s3`, %d MiB on `nats`", s3, nats),
+	} {
+		raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), path))
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		if !strings.Contains(strings.Join(strings.Fields(string(raw)), " "), want) {
+			t.Errorf("%s does not say %q", path, want)
+		}
+	}
+}
+
+// partsWord is n as the pages spell a count of parts.
+func partsWord(t *testing.T, n int) string {
+	t.Helper()
+	w, ok := map[int]string{2: "two", 4: "four", 8: "eight"}[n]
+	if !ok {
+		t.Fatalf("%d is no count the pages spell: write it on the page as a figure, and here", n)
+	}
+	return w
 }

@@ -31,14 +31,12 @@
 //   - the log fields, which decorate a line or do not.
 //   - the seat handle a model call belongs to (llm.WithSeat). Absent resolves
 //     to a named "shared" rather than an empty string, because the value
-//     becomes a home directory and auxiliary work — compaction, a learning
-//     pass — legitimately arrives unbound.
+//     becomes a home directory and auxiliary work — compaction — legitimately
+//     arrives unbound.
 //
 // The work key used to be a third, on the reasoning that store writers read it
-// from frames below the dispatch. They do not: the writes it guards run in the
-// reflection pass, a queue consumer on whichever node wins the delivery, and
-// they read the key off the event payload. The ambient channel had no
-// production reader at all and is gone; the key travels here, on [Turn].
+// from frames below the dispatch. They do not, and the ambient channel had no
+// production reader at all; the key travels here, on [Turn].
 //
 // The config pin is deliberately NOT one of them: a turn reading config through
 // an ambient channel is how a mid-turn reload gets observed halfway, which is
@@ -74,8 +72,8 @@ import (
 //
 // IMMUTABLE after construction: derive a new one, since a tool that could
 // rewrite its seat would make every authorization decision a suggestion. What
-// it POINTS AT that changes: [Turn.Written], [Turn.Calls], [Turn.AuxSpend],
-// [Turn.Holds] and [Turn.Told] only grow and authorize nothing; [Turn.Lookups] authorizes
+// it POINTS AT that changes: [Turn.Written], [Turn.Calls] and [Turn.Holds]
+// only grow and authorize nothing; [Turn.Lookups] authorizes
 // nothing either (each read is judged again where answered); [Turn.Budget] only
 // learns that a window is full, so a tool holding it can make a call refuse
 // sooner, never later.
@@ -98,7 +96,7 @@ type Turn struct {
 	//
 	// It is what a write must be idempotent against: only a key surviving a
 	// re-run collapses its repeated comment or tracker operation. EMPTY means
-	// "no ledgerable trigger" (a sub-agent), with no cross-run duplicate. A
+	// "no ledgerable trigger" (a sandbox resume), with no cross-run duplicate. A
 	// scheduled fire is ledgerable (internal/agent/inbox's ledgered set), so its
 	// key derives from the fire, and a merged run's from every fire it stands for.
 	WorkKey string
@@ -132,9 +130,8 @@ type Turn struct {
 	RebasedTo time.Time
 
 	// Seat is who is acting. THE authorization fact: a tool that speaks
-	// for a seat — asking a colleague, marking an onboarding step, writing
-	// a diary entry — reads it from here and never from its arguments,
-	// which the model controls.
+	// for a seat — asking a colleague, reading its own sessions — reads it
+	// from here and never from its arguments, which the model controls.
 	Seat *org.Role
 
 	// Org is the company this turn is running in, pinned. Read from the
@@ -160,9 +157,7 @@ type Turn struct {
 	// it came through. Both travel on the work this turn starts — an A2A
 	// ask, a detached executor — so the turn that work wakes inherits
 	// them and is refused at the cap before it runs, rather than the loop
-	// being discovered at runtime. A delegate worker is not a turn and
-	// inherits neither: it is a leaf that contacts nobody, which is what
-	// bounds that construct (see internal/agent/subagent).
+	// being discovered at runtime.
 	Depth int
 	Chain []string
 
@@ -185,13 +180,9 @@ type Turn struct {
 	Answered []string
 
 	// Written records the work items this turn's own writes committed to,
-	// shared by every tool call and every delegate worker of the turn — see
+	// shared by every tool call of the turn — see
 	// [Written] for why it is the one mutable thing a Turn points at.
 	Written *Written
-
-	// Told is where on the access log the turn was told through, settled by
-	// its first note or its first launch; nil reads as unknown ([Told]).
-	Told *Told
 
 	// ConversationKey is the conversation this turn is serving — the Slack
 	// thread, the issue, the page — or empty for a trigger that has none.
@@ -289,20 +280,17 @@ type Turn struct {
 	WorkingFor *types.WorkingFor
 
 	// Senders are the parties who triggered this turn, in the order they
-	// spoke — the people the turn-start memory block was read for, carried
-	// so the memory tools hold to the same rule: a preference note is shown
-	// only on a turn its person speaks in (refresh_memory), and kept only
-	// about one of them (reflect_and_persist). Empty for a turn no
-	// identifiable sender woke. A resumed turn re-reads no trigger, so it
-	// reads them off the interactions its turn PARKED with
-	// (execstate.State.Interactions).
+	// spoke, which a tool's ceiling is judged over (a sender the company does
+	// not know makes the turn a stranger's). Empty for a turn no identifiable
+	// sender woke. A resumed turn re-reads no trigger, so it reads them off
+	// the interactions its turn PARKED with (execstate.State.Interactions).
 	Senders []types.CanonicalIdentity
 
 	// Phase is the phase session this value was bound for, and empty on
 	// the Turn the engine built for the whole turn. Set only through
 	// [Turn.InPhase], by the frame that builds a phase's tool surface, so
 	// a tool reporting what it did can say WHICH phase did it — a read in
-	// the executor and one in a delegate worker are different acts — without
+	// the executor and one in the reviewer are different acts — without
 	// the phase travelling ambiently, which is exactly what this package
 	// refuses (an ambient phase attributes a call to whichever phase last
 	// wrote the context).
@@ -343,34 +331,19 @@ type Turn struct {
 	// it — the scratch repositories its code tools reached — and where its
 	// hold on each is kept: in this process, and on the run row once the turn
 	// has one; see [Holds]. Shared by every Turn derived from this one, like
-	// Calls, so a delegated worker's hold is its parent's. Only grows, and
+	// Calls. Only grows, and
 	// authorizes nothing. The engine builds every seat's turn with one; nil
 	// holds nothing, and a code tool asked to reach a scratch repository for
 	// such a turn refuses rather than reach it unheld.
 	Holds *Holds
 
-	// AuxSpend is what this turn SEGMENT's auxiliary calls have cost so far,
-	// which the segment's charge to its work item adds at the end
-	// (ADR-0022). Every call reaches it through [Turn.Aux], the attribution
-	// the auxiliary seam files the call under.
-	//
-	// A part of a turn that changes, and like the other two only by
-	// growing: the seam adds what a call cost after it returned, and nothing
-	// reads it to decide anything but the charge. Nil outside a turn, which
-	// tallies nothing.
-	AuxSpend *auxspend.Tally
-
 	// Budget is the meter this turn segment's rounds are charged through,
-	// which every in-turn auxiliary call is charged through too and asks
-	// before it is made ([auxspend.Budget]): a window an auxiliary call
-	// fills is then one the segment's next round is held on rather than
-	// sent, billed and refused, and a call made once a window is full is
-	// not made at all. Every call reaches it through [Turn.Aux].
+	// which an executor's launch reads what the turn has already charged in
+	// each window off (internal/engine's turnCharged).
 	//
 	// The last part of a turn that changes, and only toward refusing: it
 	// learns of full windows and forgets one only when the window turns
-	// over. Nil outside a turn, and wherever there is no counter to charge
-	// — the seat's spend is then charged, or not, as before.
+	// over. Nil outside a turn, and wherever there is no counter to charge.
 	Budget auxspend.Budget
 
 	// Boundary is the token every fence this turn writes carries: around
@@ -401,29 +374,11 @@ func (t *Turn) FenceBoundary() provenance.Boundary {
 	return t.Boundary
 }
 
-// Aux is the attribution an auxiliary call made for this turn states: the
-// TURN stage — part of the turn's cost and charged to its work item — this
-// run, its unit of work, the segment's tally and its budget meter, with the
-// call's own purpose added by the caller ([auxspend.Use.For]).
-//
-// AN ARGUMENT, never the context, for this package's own reason: a rewrite
-// started by a goroutine that outlives the turn would otherwise be charged to
-// whichever turn last wrote the context. Nil — a tool surface built outside a
-// turn — is the turn stage with no run, which files the call on the seat's day
-// alone.
-func (t *Turn) Aux() auxspend.Use {
-	if t == nil {
-		return auxspend.Use{Stage: types.AuxStageTurn}
-	}
-	return auxspend.Use{Stage: types.AuxStageTurn, TurnID: t.RunID, WorkKey: t.WorkKey,
-		Tally: t.AuxSpend, Budget: t.Budget}
-}
-
 // InPhase derives the Turn a phase session's tools see: this one, naming the
 // phase.
 //
 // A COPY rather than a write, because a Turn is immutable and the executor, the
-// reviewer and every delegate worker of one turn hold it at once. Everything
+// reviewer of one turn hold it at once. Everything
 // the copy points at is shared with the original — [Turn.Written] above all,
 // which is one set for the whole turn however many phases write into it, and
 // [Turn.Calls], which is one log for the run. Nil in, nil out, for a surface
@@ -434,26 +389,6 @@ func (t *Turn) InPhase(phase types.Phase) *Turn {
 	}
 	bound := *t
 	bound.Phase = phase
-	return &bound
-}
-
-// WithAuxSpend derives the Turn for calls a DIFFERENT segment pays for: this
-// one, its auxiliary calls tallied on spend rather than on [Turn.AuxSpend].
-//
-// One caller: an executor hands its tool surface to its harness over the
-// bridge, and the harness keeps calling after the launching segment ended and
-// charged its spend, so tallied there those calls would add to a number nothing
-// reads again. A copy, for [Turn.InPhase]'s reason; nil in, nil out.
-//
-// [Turn.Budget] is KEPT: the counters are the seat's and company's whichever
-// segment pays, and the harness's workers already charge the launching
-// segment's meter.
-func (t *Turn) WithAuxSpend(spend *auxspend.Tally) *Turn {
-	if t == nil {
-		return nil
-	}
-	bound := *t
-	bound.AuxSpend = spend
 	return &bound
 }
 
@@ -492,11 +427,11 @@ func (t *Turn) Answers() *Seen {
 	return t.Seen
 }
 
-// WithCalls is this turn with calls as its log — a delegated worker's view of
-// the run, on a fork of the run's own log ([CallLog.Fork]).
+// WithCalls is this turn with calls as its log: an admitted call's view of the
+// run, counting from the log as it stood at admission ([CallLog.Admit]).
 //
-// A DERIVED TURN, never this one changed: a worker's calls must not reach the
-// parent's log until its wave is done.
+// A DERIVED TURN, never this one changed: the run's own log keeps taking
+// admissions while the call runs.
 func (t *Turn) WithCalls(calls *CallLog) *Turn {
 	if t == nil {
 		return nil
@@ -539,9 +474,7 @@ func (t *Turn) WithholdsContacts(handle string) bool {
 // Derived, not carried: it is a pure function of the org's name and the seat's
 // handle, and a carried copy could disagree with the seat beside it. Empty for a
 // human seat, which has no agent id (see [org.Organization.AgentIDFor]), and
-// outside a turn. The sub-agent fan-out publishes events addressed by agent id
-// too, and needs it from here so a `provider_fallback` inside a delegate call
-// does not go out with the promoted column empty.
+// outside a turn.
 func (t *Turn) AgentID() string {
 	if t == nil || t.Seat == nil || t.Org == nil {
 		return ""
@@ -570,8 +503,8 @@ func (t *Turn) RequireSeat() (*org.Role, error) {
 // listing them and records only that there were more.
 //
 // 128 IS A BULK OPERATION'S THRESHOLD: a run that wrote a different item on
-// each of a hundred harness turns is still listed in full, with room left for
-// what the onboarding pass wrote before it, and a turn past 128 is a relabel
+// each of a hundred harness turns is still listed in full, with room to spare,
+// and a turn past 128 is a relabel
 // or a sweep whose list nobody reads item by item. The bound is what keeps
 // such a fan-out from growing one turn's record, and the parked run's row that
 // carries it, without limit — which matters the more because a run takes as
@@ -582,7 +515,7 @@ const MaxWritten = 128
 
 // Written is the set of work items a turn's writes committed to, in the order
 // each was first written. Shared, not copied (see [Turn]): it authorizes
-// nothing and only grows. Concurrent tool calls and delegate workers write to
+// nothing and only grows. Concurrent tool calls write to
 // it, and "did this turn write to exactly one item" asks about all, hence the
 // lock.
 //

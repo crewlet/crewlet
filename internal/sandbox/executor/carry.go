@@ -338,14 +338,14 @@ func (r *Runner) archives(rec sessionRecord) bool {
 }
 
 // archiveUnread is err, a read of rec's archive that failed, as
-// [Runner.archiveAt] answers it: nil for a path that is no regular file, said
-// in the log, which costs only the capture.
+// [Runner.archiveAt] answers it: nil for a path the box refused
+// ([refusedPiecePath]), said in the log, which costs only the capture.
 func (r *Runner) archiveUnread(ctx context.Context, rec sessionRecord, err error) error {
-	if !errors.Is(err, sandbox.ErrNotRegularFile) {
+	if _, reason := refusedPiecePath(err, "", ""); reason == "" {
 		return err
 	}
 	log.WarnContext(ctx, "harness_capture_unread", "harness", r.harness.Name(), "session", rec.id,
-		"detail", "the path the run's session is packed to holds something other than a file, "+
+		"detail", "the path the run's session is packed to holds no file the engine may read, "+
 			"so the session was not captured", "error", err.Error())
 	return nil
 }
@@ -433,10 +433,10 @@ func (r *Runner) CheckCarry(ctx context.Context, box sandbox.Sandbox, archive sa
 
 // inPlaceGate is a [carrier] whose box continues no session, not even the
 // copy it holds, on a release it was not read for: Codex, Kimi Code, Copilot,
-// Muse Code, Hermes Agent and Pi, whose one supported release alone continues
-// a session ([Codex.continuesInPlace], [Kimi.continuesInPlace],
+// Muse Code, Hermes Agent, Pi and Antigravity CLI, whose one supported release
+// alone continues a session ([Codex.continuesInPlace], [Kimi.continuesInPlace],
 // [Copilot.continuesInPlace], [Muse.continuesInPlace], [Hermes.continuesInPlace],
-// [Pi.continuesInPlace]).
+// [Pi.continuesInPlace], [AntigravityCLI.continuesInPlace]).
 type inPlaceGate interface {
 	carrier
 	continuesInPlace(box string) (bool, string)

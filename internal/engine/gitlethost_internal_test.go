@@ -19,6 +19,8 @@ import (
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
+	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -176,18 +178,46 @@ func TestTheExecutorsPoolsANodeKeepsFollowItsRoles(t *testing.T) {
 		maxConcurrent int
 		want          executor.NodeWork
 	}{
-		{[]string{"seats", "gitlet"}, 0,
-			executor.NodeWork{Boxes: true, Turns: node.DefaultMaxConcurrent, PeerReads: boxReadsHeld}},
-		{[]string{"data", "ingress", "gitlet"}, 0, executor.NodeWork{PersonReads: true}},
-		{[]string{"data", "seats", "ingress", "gitlet"}, 7,
-			executor.NodeWork{Boxes: true, Turns: 7, PeerReads: boxReadsHeld, PersonReads: true}},
-		{[]string{"gitlet"}, 7, executor.NodeWork{}},
+		{[]string{"seats", "gitlet"}, 0, executor.NodeWork{Boxes: true, Turns: node.DefaultMaxConcurrent,
+			PeerReads: boxReadsHeld, ObjectBuffers: natsobj.BufferBytes}},
+		{[]string{"data", "ingress", "gitlet"}, 0,
+			executor.NodeWork{PersonReads: true, ObjectBuffers: natsobj.BufferBytes}},
+		{[]string{"data", "seats", "ingress", "gitlet"}, 7, executor.NodeWork{Boxes: true, Turns: 7,
+			PeerReads: boxReadsHeld, PersonReads: true, ObjectBuffers: natsobj.BufferBytes}},
+		{[]string{"gitlet"}, 7, executor.NodeWork{ObjectBuffers: natsobj.BufferBytes}},
 	} {
 		boot := &config.Bootstrap{}
 		boot.Node.Roles, boot.Node.MaxConcurrent = tc.roles, tc.maxConcurrent
 		if got := gitWork(boot.Profile("node-a"), boot); got != tc.want {
 			t.Errorf("roles %v, node.max_concurrent %d: the node runs %+v of the executor's pools, want %+v",
 				tc.roles, tc.maxConcurrent, got, tc.want)
+		}
+	}
+}
+
+// EVERY NODE COUNTS ITS OBJECT STORE'S BUFFERS, its backend's own figure:
+// the s3 backend's part buffers on a node whose files are in a bucket, the
+// broker's put buffers and window elsewhere, whatever its roles.
+//
+// Mutations, each red: count none, count the s3 figure on the broker's
+// backend, or the broker's on a bucket.
+func TestEveryNodeCountsItsObjectStoresBuffers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		backend config.ObjectBackend
+		want    int64
+	}{
+		{"", natsobj.BufferBytes},
+		{config.ObjectBackendNATS, natsobj.BufferBytes},
+		{config.ObjectBackendS3, s3obj.BufferBytes},
+	} {
+		for _, roles := range [][]string{{"gitlet"}, {"data", "ingress"}, {"seats"}} {
+			boot := &config.Bootstrap{}
+			boot.Node.Roles, boot.Store.Objects.Backend = roles, tc.backend
+			if got := gitWork(boot.Profile("node-a"), boot).ObjectBuffers; got != tc.want || got == 0 {
+				t.Errorf("roles %v on the %q backend count %d bytes of object buffers, want %d", roles,
+					tc.backend, got, tc.want)
+			}
 		}
 	}
 }

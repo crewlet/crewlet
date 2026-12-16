@@ -139,7 +139,7 @@ func (l *agentLauncher) LaunchExecutor(ctx context.Context, req runner.AgentRunR
 	if err == nil {
 		// THE BRIEF REACHED A RUN, so what the dispatch told the seat is now
 		// told: recorded once, by the turn's first launch (capability.go).
-		l.engine.tellCapability(ctx, l.turn, l.told)
+		l.engine.tellCapability(ctx, l.told)
 	}
 	if err == nil || turn.Stopped(err) || errors.Is(err, seatpkg.ErrSeatMoved) {
 		return launched, err
@@ -311,10 +311,9 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		return runner.Launched{}, refused
 	}
 
-	// The run's calls, and with each what they have cost the engine so far,
-	// for the segment that resumes from the run to pay — bound to the run's
-	// job by the launch below, before the box that makes them exists.
-	ledger := newBridgeLedger(pending, req.Spend)
+	// The run's calls, bound to the run's job by the launch below, before the
+	// box that makes them exists.
+	ledger := newBridgeLedger(pending)
 	ledger.nudge = e.nudgeRun
 	// WHETHER THE LAUNCH CONTINUES A SESSION, decided once it has its box and
 	// before the run starts, and read on the run's first request to its
@@ -473,13 +472,17 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		Secrets: launchSecrets(agent, runEnv, run.env),
 		// AND THE PATHS ITS BOX FILES ARE NAMED BY, under the box's home,
 		// joined onto the box's own once the launch has one.
-		HomePaths:   run.homePaths,
-		Skills:      req.Skills.Box(),
-		Model:       run.model,
-		Effort:      run.effort,
-		WebDenied:   run.webDenied,
-		Browser:     browserLaunch(company, settings, cell),
-		ProviderKey: member.Key,
+		HomePaths: run.homePaths,
+		Skills:    req.Skills.Box(),
+		Model:     run.model,
+		Effort:    run.effort,
+		WebDenied: run.webDenied,
+		// THE SEAT'S OWN MEMORY FOR ITS HARNESS, and who woke the turn, for
+		// what the run then saves of it (harnessmemory.go).
+		Memory:        e.launchMemory(ctx, handle, agent.Harness()),
+		MemoryAuthors: memoryAuthors(l.turn),
+		Browser:       browserLaunch(company, settings, cell),
+		ProviderKey:   member.Key,
 		// THE SIGN-IN THE JOB'S HARNESS IS HANDED, on the job's record: what
 		// its collection compares the entry's against ([Engine.signInReplaced]).
 		SignInID: string(agent.SignInID()),
@@ -1010,9 +1013,9 @@ func signInOf(mode config.HarnessAuthMode) executor.SignIn {
 // [meter] wherever a counter counts the seat), nil where it has none.
 //
 // THAT METER, never one the launch builds: what reaches a window before the
-// launch reads it is the turn's own context assembly, its review and its
-// rewrites, every one charged through the turn's meter ([turnTelemetry.aux]),
-// and a meter of the launch's own has charged nothing.
+// launch reads it is the turn's own earlier rounds, its review among them,
+// each charged through the turn's meter, and a meter of the launch's own has
+// charged nothing.
 func turnCharged(t *turnctx.Turn, w coord.Windows) map[period.Period]int {
 	if t == nil {
 		return nil
@@ -1302,6 +1305,30 @@ func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,
 	return picked, picked.Provider.(*harness.Provider), pick, nil
 }
 
+var _ runner.MemoryNoter = (*agentLauncher)(nil)
+
+// MemoryNote is [runner.MemoryNoter]: the notes of the harnesses the seat's
+// executor chain runs ([executor.MemoryNotes]), whichever a launch picks.
+// None where the chain cannot be walked, which the launch then refuses with
+// its own reason.
+func (l *agentLauncher) MemoryNote(context.Context) string {
+	manager := l.company.catalogue
+	if manager == nil {
+		return ""
+	}
+	members, err := executorRunners(l.company, l.seat, manager)
+	if err != nil {
+		return ""
+	}
+	runners := make([]string, 0, len(members))
+	for _, m := range members {
+		if agent, ok := m.Provider.(*harness.Provider); ok {
+			runners = append(runners, agent.Harness())
+		}
+	}
+	return executor.MemoryNotes(runners)
+}
+
 // executorRunners is seat's executor chain as a launch can take it: every
 // member, in chain order, that is a harness with an in-box runner in
 // manager — the members [agentLauncher.member] picks among, and so every
@@ -1369,7 +1396,7 @@ func executorWalk(c *Company, seat *org.Role, manager *sandbox.Manager) (_ phase
 // rather than redeliver into the same refusal; a resumed segment has no
 // delivery to park and is held on the window ([Engine.budgetHold],
 // [sandbox.ErrResumeHeld]). An unreadable counter is retried by backoff.
-func executorHeadroom(ctx context.Context, remaining runner.Remaining, floor launchFloor) (err error) {
+func executorHeadroom(ctx context.Context, remaining headroom, floor launchFloor) (err error) {
 	defer origin.Stamp(&err)
 	if floor.needs() <= 0 || remaining == nil {
 		// No floor, or no counter anywhere in the epoch — a company with

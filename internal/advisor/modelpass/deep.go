@@ -380,8 +380,6 @@ const (
 	maxProgressLines = 60
 )
 
-func (s *deepSurface) Revision() uint64 { return 0 }
-
 func (s *deepSurface) AnnotationsOf(name string) mcp.Annotations {
 	if name == SubmitTool || name == ProgressTool || name == VerdictTool || name == AddTool {
 		return mcp.Annotations{}

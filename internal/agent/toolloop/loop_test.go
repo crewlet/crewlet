@@ -467,9 +467,7 @@ func TestTheFinishingCorrectiveNamesEveryOfferedTerminator(t *testing.T) {
 }
 
 // A CORRECTIVE NOTHING WILL READ IS NOT SENT. On the last round of the budget
-// no round follows, so the loop ends there; a FINISHING corrective is handed
-// back as Withheld, for a caller that may run the phase past this budget, and
-// an empty-answer one is not, since that loop's prose is a finish.
+// no round follows, so the loop ends there.
 func TestNoCorrectiveIsAppendedOnTheLastRound(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -477,11 +475,10 @@ func TestNoCorrectiveIsAppendedOnTheLastRound(t *testing.T) {
 		answer      string
 		terminators []string
 		declined    bool
-		withheld    bool
 	}{
-		{"finishing", writtenSubmission, []string{"submit_work"}, true, true},
-		{"finishing, empty", "", []string{"submit_work"}, false, true},
-		{"empty", "", nil, false, false},
+		{"finishing", writtenSubmission, []string{"submit_work"}, true},
+		{"finishing, empty", "", []string{"submit_work"}, false},
+		{"empty", "", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -500,48 +497,10 @@ func TestNoCorrectiveIsAppendedOnTheLastRound(t *testing.T) {
 			if tc.declined && (len(res.Narration) != 1 || !res.Narration[0].Declined) {
 				t.Errorf("narration = %+v, want the last round marked declined", res.Narration)
 			}
-			if got := res.Withheld != ""; got != tc.withheld {
-				t.Errorf("withheld = %q, want one: %v", res.Withheld, tc.withheld)
-			}
-			if tc.withheld && !strings.Contains(res.Withheld, "`submit_work`") {
-				t.Errorf("withheld = %q, want the finishing corrective", res.Withheld)
-			}
 			if res.ExhaustedRounds {
 				t.Error("a loop that stopped asking for tools reported itself exhausted")
 			}
 		})
-	}
-}
-
-// NOTHING IS WITHHELD ONCE THE ALLOWANCE IS SPENT: a run of declines that had
-// both its correctives inside the budget has none left to hand back.
-func TestNothingIsWithheldOnceTheAllowanceIsSpent(t *testing.T) {
-	t.Parallel()
-	ws := runOf(says(writtenSubmission))
-	res, err := run(t, toolloop.Config{Provider: script(ws, ws, ws), Surface: newSurface("submit_work"),
-		MaxRounds: 3, TerminateAfter: []string{"submit_work"}})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if res.Withheld != "" || res.CorrectivesSpent != 2 {
-		t.Errorf("withheld = %q spent = %d, want nothing withheld after both correctives",
-			res.Withheld, res.CorrectivesSpent)
-	}
-}
-
-// A CONTINUATION SHARES THE ALLOWANCE it was seeded with: one that picks up a
-// run of declines that already had both its correctives has none to send.
-func TestASeededAllowanceIsSharedNotReset(t *testing.T) {
-	t.Parallel()
-	ws := runOf(says(writtenSubmission))
-	res, err := run(t, toolloop.Config{Provider: script(ws, ws), Surface: newSurface("submit_work"),
-		MaxRounds: 5, TerminateAfter: []string{"submit_work"}, CorrectivesSpent: 2})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if res.RoundsUsed != 1 || finishingCorrectives(res.Messages) != 0 {
-		t.Errorf("rounds = %d correctives = %d, want the run to end on its first decline",
-			res.RoundsUsed, finishingCorrectives(res.Messages))
 	}
 }
 
@@ -607,9 +566,6 @@ func TestATerminatorTheSurfaceDoesNotOfferIsNotOwed(t *testing.T) {
 	if len(res.Narration) != 1 || res.Narration[0].Declined {
 		t.Errorf("narration = %+v, want the round not marked declined", res.Narration)
 	}
-	if res.Withheld != "" {
-		t.Errorf("withheld = %q, want nothing owed to a phase that could not call it", res.Withheld)
-	}
 }
 
 // A FAILED TERMINATOR DOES NOT END THE PHASE: its failure went back to the
@@ -649,15 +605,11 @@ func TestRunRefusesAConfigThatCannotWork(t *testing.T) {
 	h := host(t)
 	base := toolloop.Config{Provider: script(), Surface: newSurface(), Host: h, MaxRounds: 1}
 	for name, mangle := range map[string]func(*toolloop.Config){
-		"no provider":                func(c *toolloop.Config) { c.Provider = nil },
-		"no surface":                 func(c *toolloop.Config) { c.Surface = nil },
-		"no session host":            func(c *toolloop.Config) { c.Host = nil },
-		"no rounds":                  func(c *toolloop.Config) { c.MaxRounds = 0 },
-		"negative cap":               func(c *toolloop.Config) { c.MaxRounds = -1 },
-		"negative correctives spent": func(c *toolloop.Config) { c.CorrectivesSpent = -1 },
-		"more correctives spent than the bound": func(c *toolloop.Config) {
-			c.CorrectivesSpent = toolloop.MaxFinishingCorrectives + 1
-		},
+		"no provider":     func(c *toolloop.Config) { c.Provider = nil },
+		"no surface":      func(c *toolloop.Config) { c.Surface = nil },
+		"no session host": func(c *toolloop.Config) { c.Host = nil },
+		"no rounds":       func(c *toolloop.Config) { c.MaxRounds = 0 },
+		"negative cap":    func(c *toolloop.Config) { c.MaxRounds = -1 },
 	} {
 		cfg := base
 		mangle(&cfg)
@@ -711,31 +663,6 @@ func TestAFailingToolGoesBackToTheModelFlagged(t *testing.T) {
 	}
 	if !slices.Equal(flags, []bool{true, false}) {
 		t.Errorf("tool messages flagged %v, want only the failed one", flags)
-	}
-}
-
-// AN ACTIVATION IS OFFERED TO THE RUN'S NEXT REQUEST on a harness that re-lists: the
-// session's list moves with the surface, so the tool is callable at once and the
-// run is not ended for it.
-func TestAnActivatedToolIsCallableOnTheNextRequest(t *testing.T) {
-	t.Parallel()
-	surf := newSurface("activate_tool")
-	surf.activates = "activate_tool"
-	surf.adds = llm.ToolDef{Name: "newly_activated", Parameters: map[string]any{"type": "object"}}
-	prov := script(runOf(calling("", "activate_tool"), calling("", "newly_activated"), says("done")))
-	if _, err := run(t, toolloop.Config{Provider: prov, Surface: surf}); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if got := surf.calls(); !slices.Equal(got, []string{"activate_tool", "newly_activated"}) {
-		t.Errorf("the surface ran %v, want the activated tool called on the next request", got)
-	}
-	for _, r := range prov.Results() {
-		if r.Err != nil || r.Failed {
-			t.Errorf("the harness was answered %+v", r)
-		}
-	}
-	if n := len(prov.Seen()); n != 1 {
-		t.Errorf("%d runs, want one — a harness that re-lists needs no new run", n)
 	}
 }
 

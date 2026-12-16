@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/tools/toolargs"
 )
 
 // rowWriter is a run row as a turn's holds write to it: the keys it took, in
@@ -158,23 +159,23 @@ func TestASealedTakeEndsWithItsContext(t *testing.T) {
 	}
 }
 
-// A DERIVED TURN SHARES ITS HOLDS: a delegated worker's reads are its parent's
-// to hold, since the worker ends with the parent's call and the parent's turn
-// is what the expiry asks about.
+// A DERIVED TURN SHARES ITS HOLDS: an admitted call's reads are its turn's to
+// hold, since the call ends with the turn and the turn is what the expiry asks
+// about.
 //
 // Mutation: copy the set in a derive — red.
 func TestADerivedTurnSharesItsHolds(t *testing.T) {
 	t.Parallel()
 	parent := &turnctx.Turn{RunID: "run-1", Holds: turnctx.NewHolds(nil), Calls: turnctx.NewCallLog()}
-	worker := parent.WithCalls(parent.Calls.Fork())
+	admitted := parent.WithCalls(parent.Calls.Admit("read", toolargs.Of(nil, nil)))
 	phase := parent.InPhase("execute")
-	for _, derived := range []*turnctx.Turn{worker, phase} {
+	for _, derived := range []*turnctx.Turn{admitted, phase} {
 		if err := derived.Holding().Take(t.Context(), "repo-"+string(rune('a'+len(parent.Holds.IDs())))); err != nil {
 			t.Fatalf("a derived turn's Take: %v", err)
 		}
 	}
 	if got := parent.Holds.IDs(); !slices.Equal(got, []string{"repo-a", "repo-b"}) {
-		t.Errorf("the parent holds %v, want what its worker and its phase took: [repo-a repo-b]", got)
+		t.Errorf("the parent holds %v, want what its admitted call and its phase took: [repo-a repo-b]", got)
 	}
 }
 

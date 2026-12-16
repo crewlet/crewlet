@@ -90,7 +90,6 @@ import { menuHold, useWriteAccess } from "~/lib/useWriteAccess.ts";
 import type { PageDetail } from "~/protocol/index.ts";
 import {
   Face,
-  DocletBar,
   newPagePath,
   pagePath,
   usePeople,
@@ -99,6 +98,7 @@ import {
   NotInDoclet,
   PathSteps,
 } from "../parts.tsx";
+import { DocletBar } from "../bar.tsx";
 import { withoutRepeatedTitle } from "./body.ts";
 import { PageCommentThread } from "./CommentThread.tsx";
 import { Connections, Revisions } from "./Connections.tsx";
@@ -126,7 +126,6 @@ function kindOf(detail: PageDetail, who: Who): string {
   return [
     detail.page.status === "draft" ? "Draft" : "",
     detail.page.status === "trashed" ? "In the trash" : "",
-    detail.onboarding ? "Onboarding, read first by every new seat" : "",
     skill,
   ]
     .filter(Boolean)

@@ -705,7 +705,12 @@ func readBoundShape(t *testing.T, sh boundShape) {
 	before := liveNow()
 	fmt.Printf("%s %d %d\n", liveBytesMark, before, gcCycles())
 	reading()
-	fmt.Printf("%s %d\n", liveBytesMark, gcCycles())
+	// ONE MORE CYCLE BEFORE THE MARK, so the last counted cycle's trace line
+	// is written before the child exits (internal/sandbox's boxHeldStage has
+	// why).
+	to := gcCycles()
+	runtime.GC()
+	fmt.Printf("%s %d\n", liveBytesMark, to)
 }
 
 // liveBytesChild marks the child a live-bytes test ([holdsLiveBytes]) runs
@@ -785,7 +790,7 @@ func runLiveBytesChild(t *testing.T) shapeHeld {
 	for c := from + 1; c <= to; c++ {
 		mib, traced := live[c]
 		if !traced {
-			t.Fatalf("the child's GC trace has no line for cycle %d", c)
+			t.Fatalf("the child's GC trace has no line for cycle %d of the reading's %d to %d", c, from+1, to)
 		}
 		// THE TRACE'S MIB ARE CUT DOWN, so each is read one up.
 		shape.high = max(shape.high, (mib+1)<<20-shape.before)

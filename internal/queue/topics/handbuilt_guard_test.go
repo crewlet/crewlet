@@ -49,7 +49,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 	// derived.
 	for _, want := range []string{
 		"crewlet.agent", "crewlet.events", "crewlet.notifications",
-		"crewlet.config", "dlq.", ".inbox", ".control", ".reflect", "agent-",
+		"crewlet.config", "dlq.", ".inbox", ".control", "agent-",
 		"crewlet.tracker.log", "crewlet.pages.log", "crewlet.iam.log",
 		"crewlet.chat.log", "crewlet.executor.log", "crewlet.code.log",
 		"crewlet.access.log", "crewlet.atlas.log", "crewlet.advisor.log", "crewlet.rooms",
@@ -80,7 +80,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		"crewlet.browser.live.0f3c", "crewlet.browser.view.node-a", "crewlet.browser.input.node-a",
 		// A leaf suffix: the base of a concatenation, and the end of a
 		// format string a seat's subject would come from.
-		".inbox", "crewlet.agent.%s.control", "crewlet.agent.%s.reflect",
+		".inbox", "crewlet.agent.%s.control",
 	} {
 		if _, hit := violation(markers, positive); !hit {
 			t.Errorf("control: %q is a hand-built name and the matcher did not flag it", positive)
@@ -383,8 +383,7 @@ func violation(markers markerSet, value string) (string, bool) {
 // cries wolf is one somebody silences with an allowance entry.
 //
 // A LEAF SUFFIX ENDS ITS SUBJECT: a marker starting with a separator (`.inbox`,
-// `.control`, `.reflect`) names a seat's subject only where the value ends
-// with it. Followed by another segment it is some other grammar's dotted name,
+// `.control`) names a seat's subject only where the value ends with it. Followed by another segment it is some other grammar's dotted name,
 // like OpenCode's `session.inbox.list`.
 func containsSubject(value, marker string) bool {
 	if strings.HasPrefix(marker, ".") {

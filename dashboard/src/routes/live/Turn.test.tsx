@@ -6,7 +6,7 @@
  * and what word describes how it ended are decisions about records, and each
  * one was making a claim the rest of the same page contradicted — a badge
  * counting two problems over a panel holding one row, a duration that began
- * at the first worker rather than at the turn, and an em dash captioned "no
+ * at the first launch to land rather than at the turn, and an em dash captioned "no
  * turn record" printed above the panel rendering that record.
  */
 
@@ -88,15 +88,14 @@ describe("turnSpan", () => {
   const event = (timestamp: string) => ({ timestamp });
 
   test("opens at the earliest START, not at the earliest phase to land", () => {
-    // `phases` is ordered by when each phase LANDED, so a worker a delegate
-    // spawned at T+20s and that finished at T+30s sorts ahead of the execute
-    // round running T+0 → T+90 that spawned it. Reading `phases[0].startedAt`
-    // opened the window twenty seconds late and "Took" lost the whole stretch
-    // before the fan-out.
+    // `phases` is ordered by when each phase LANDED, so a launch the
+    // execute round made at T+20s and that finished at T+30s sorts ahead of the
+    // round running T+0 → T+90. Reading `phases[0].startedAt` opened the
+    // window twenty seconds late and "Took" lost the whole stretch before it.
     const span = turnSpan(
       [],
       [
-        phase("2026-09-13T10:00:30Z", 10_000), // the worker: T+20 → T+30
+        phase("2026-09-13T10:00:30Z", 10_000), // the launch: T+20 → T+30
         phase("2026-09-13T10:01:30Z", 90_000), // its host round: T+0 → T+90
       ],
     );
@@ -165,7 +164,7 @@ describe("outcomeOf", () => {
     // dash with no tone, captioned "no turn record".
     const out = outcomeOf({
       summary: record({ failed: true, error_kind: "guard_breach" }),
-      learning: undefined,
+      completed: undefined,
     });
     expect(out.word).toBe("failed");
     expect(out.tone).toBe("critical");
@@ -178,7 +177,7 @@ describe("outcomeOf", () => {
     // drawn as: the two call sites that read this compared against the glyph,
     // so the day the product settled on one absent mark the comparison would
     // have gone false and a running turn would have grown an Outcome fact.
-    expect(outcomeOf({ summary: undefined, learning: undefined })).toEqual({
+    expect(outcomeOf({ summary: undefined, completed: undefined })).toEqual({
       word: "",
       tone: undefined,
       sub: "",
@@ -187,9 +186,9 @@ describe("outcomeOf", () => {
 
   test("the reviewer's own `failed` is read even with no summary at all", () => {
     // The other half of the branch: a turn whose summary fell out of the
-    // store's window but whose learning record survived. Nothing else in the
+    // store's window but whose closing record survived. Nothing else in the
     // function can produce the critical tone from this input.
-    const out = outcomeOf({ summary: undefined, learning: record({ review_outcome: "failed" }) });
+    const out = outcomeOf({ summary: undefined, completed: record({ review_outcome: "failed" }) });
     expect(out.word).toBe("failed");
     expect(out.tone).toBe("critical");
     expect(out.sub).toBe("the turn will not retry");
@@ -198,7 +197,7 @@ describe("outcomeOf", () => {
   test("a turn that delivered reads as the executor's own word", () => {
     const out = outcomeOf({
       summary: record({ failed: false, decision: "done" }),
-      learning: record({ review_outcome: "done", outcome: "delivered" }),
+      completed: record({ review_outcome: "done", outcome: "delivered" }),
     });
     expect(out.word).toBe("done");
     expect(out.tone).toBe("positive");
@@ -212,7 +211,7 @@ describe("outcomeOf", () => {
  * the kind of claim that goes stale silently, because nothing on screen
  * contradicts it — so these pin the branches rather than the prose: a wall
  * clock is captioned only when it was NOT measured, a token figure only when
- * workers are outside it, and the cache only when a phase reported one.
+ * auxiliary spend is outside it, and the cache only when a phase reported one.
  */
 describe("turnFacts", () => {
   function view(over: Partial<TurnView>): TurnView {
@@ -226,7 +225,6 @@ describe("turnFacts", () => {
       cut: false,
       phases: [],
       own: [phaseRecord()],
-      nested: new Map(),
       launches: new Map(),
       rec: {} as TurnView["rec"],
       role: "",
@@ -236,8 +234,6 @@ describe("turnFacts", () => {
       durationMs: null,
       span: { from: 0, to: 0, timed: false },
       tokens: 0,
-      workerTokens: 0,
-      workerCount: 0,
       auxTokens: 0,
       iterations: 0,
       traceIds: [],
@@ -319,18 +315,13 @@ describe("turnFacts", () => {
     expect(f?.note).toBe(undefined);
   });
 
-  test("tokens are in and out, and name the workers outside them", () => {
-    // `subagent_tokens` is deliberately outside `total_tokens` at the engine,
-    // so the note is the only thing on either surface that answers "how much
-    // of this turn was fan-out".
+  // THE AUXILIARY SPEND INSIDE THE TURN IS ITS COST AND NO PHASE'S, so it is
+  // noted beside the figure, and the figure with its note is the turn list's
+  // for the same turn.
+  test("tokens are in and out, and name the auxiliary spend outside them", () => {
     const own = [phaseRecord({ inputTokens: 1_200, outputTokens: 300 })];
     expect(fact(view({ own }), "Tokens")?.value).toBe("1,200 in · 300 out");
-    expect(fact(view({ own, workerTokens: 400, workerCount: 1 }), "Tokens")?.note).toBe(
-      "+400 in 1 worker",
-    );
-    expect(fact(view({ own, workerTokens: 400, workerCount: 3 }), "Tokens")?.note).toBe(
-      "+400 in 3 workers",
-    );
+    expect(fact(view({ own, auxTokens: 400 }), "Tokens")?.note).toBe("+400 auxiliary");
     expect(fact(view({ own }), "Tokens")?.note).toBe(undefined);
   });
 
@@ -363,17 +354,6 @@ describe("turnFacts", () => {
       ],
     ]);
     expect(fact(view({ own, launches }), "Tokens")?.value).toBe("9,500 in · 750 out");
-  });
-
-  // THE AUXILIARY SPEND INSIDE THE TURN IS ITS COST AND NO PHASE'S, so it is
-  // noted beside the figure as the workers are — and the figure with its notes
-  // is the turn list's for the same turn.
-  test("tokens name the auxiliary spend inside the turn beside the workers", () => {
-    const own = [phaseRecord({ inputTokens: 1_200, outputTokens: 300 })];
-    expect(fact(view({ own, auxTokens: 640 }), "Tokens")?.note).toBe("+640 auxiliary");
-    expect(
-      fact(view({ own, workerTokens: 400, workerCount: 1, auxTokens: 640 }), "Tokens")?.note,
-    ).toBe("+400 in 1 worker · +640 auxiliary");
   });
 
   test("the cache is a share of the input, and absent — never 0% — when none was reported", () => {
@@ -441,7 +421,7 @@ describe("turnFacts", () => {
     // "0 tokens · 0 tool calls" is a claim the turn did nothing. A turn still
     // loading has not been shown to have done nothing — and a note hanging
     // under an absent value would outlive the value it qualifies.
-    const empty = view({ own: [], workerTokens: 400, workerCount: 2 });
+    const empty = view({ own: [], auxTokens: 400 });
     expect(fact(empty, "Tokens")?.value).toBe("");
     expect(fact(empty, "Tokens")?.note).toBe(undefined);
     expect(fact(empty, "Tool calls")?.value).toBe("");

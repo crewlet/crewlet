@@ -58,12 +58,6 @@ type ToolHost interface {
 // ServeOptions is what a backend tells the host about the harness it is about to
 // run, because the host decides with it.
 type ServeOptions struct {
-	// Relists says the harness re-reads the tool list when the server says it
-	// changed, mid-run. One that does not never sees a tool activated during
-	// the run, so the host ends the run after an activation and the next
-	// one starts with the new list.
-	Relists bool
-
 	// ToolTimeout is how long the harness waits for one call before it gives up
 	// on it and tells the model it failed. A call still running near it is
 	// answered by the host first (the run ends, and the next one is handed

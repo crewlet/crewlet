@@ -1,0 +1,333 @@
+/**
+ * A seat's harness memory: what a reader is shown of each file and of the
+ * turn that wrote each part. Mounted as units, as the seat's other sections
+ * are (`Memory.test.tsx`): the seat screen needs an org, a roster and four
+ * queries before it draws one.
+ */
+
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+
+import {
+  cutWords,
+  HarnessFileRow,
+  HarnessFileView,
+  HarnessSets,
+  TurnReadMarks,
+} from "./HarnessMemory.tsx";
+import { Router } from "~/app/router.tsx";
+import type { HarnessFileAnswer, HarnessMemoryFile } from "~/contract/harnessMemory.ts";
+
+// THE DELETE CONTROL STANDS IN AS WHAT IT DELETES: its own suite
+// (`HarnessMemoryDelete.test.tsx`) holds the dialog and the press; these hold
+// where the listing draws one.
+vi.mock("./HarnessMemoryDelete.tsx", () => ({
+  DeleteMemoryButton: ({
+    target,
+  }: {
+    target: { path: string; entry?: string; skill?: boolean };
+  }) => (
+    <button type="button">
+      {`delete ${target.skill ? "skill " : ""}${target.path}${target.entry ? ` # ${target.entry}` : ""}`}
+    </button>
+  ),
+}));
+
+afterEach(cleanup);
+
+const NOW = Date.parse("2026-12-14T10:00:00Z");
+const TURN = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c11";
+
+function file(over: Partial<HarnessMemoryFile> = {}): HarnessMemoryFile {
+  return {
+    path: "memory/MEMORY.md",
+    kind: "memory",
+    format: "whole_file",
+    size: 36,
+    written_by: "sandbox",
+    written_at: "2026-12-14T09:00:00Z",
+    entries: [{ key: "", turn_id: TURN, read: null }],
+    ...over,
+  };
+}
+
+function answer(over: Partial<HarnessFileAnswer> = {}): HarnessFileAnswer {
+  return {
+    handle: "ana",
+    harness: "claude-code",
+    parts: [
+      {
+        key: "",
+        text: "the release window moved to Thursday",
+        turn_id: TURN,
+        read: {
+          authors: [{ kind: "agent", seat: "bo" }],
+          more_authors: 0,
+          more_authors_past: false,
+          outside: false,
+          web: false,
+        },
+      },
+    ],
+    parts_omitted: 0,
+    cut: false,
+    file: file(),
+    read_level: "local",
+    ...over,
+  };
+}
+
+// A SEAT NO HARNESS HAS WRITTEN FOR says so, rather than drawing an empty panel
+// a reader takes for a failed read.
+test("a seat whose harnesses kept nothing says no harness has kept memory yet", () => {
+  render(
+    <Router>
+      <HarnessSets handle="ana" sets={[]} now={NOW} />
+    </Router>,
+  );
+  expect(screen.getByText("No harness has kept memory yet")).toBeTruthy();
+});
+
+// EACH HARNESS ITS OWN PANEL, each file named with its kind and size, and no
+// text until it is opened: the listing carries none.
+test("every harness lists its files by path, kind and writer, closed", () => {
+  render(
+    <Router>
+      <HarnessSets
+        handle="ana"
+        sets={[
+          {
+            harness: "claude-code",
+            files: [file(), file({ path: "skills/deploy/SKILL.md", kind: "skill" })],
+            left_out: null,
+          },
+          {
+            harness: "codex",
+            files: [file({ path: "AGENTS.md", kind: "instructions" })],
+            left_out: null,
+          },
+        ]}
+        now={NOW}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("claude-code")).toBeTruthy();
+  expect(screen.getByText("codex")).toBeTruthy();
+  expect(screen.getByText("skills/deploy/SKILL.md")).toBeTruthy();
+  expect(screen.getByText("Skill")).toBeTruthy();
+  expect(screen.getByText("Instructions")).toBeTruthy();
+  expect(screen.getAllByRole("button", { expanded: false })).toHaveLength(3);
+  expect(screen.queryByText(/the release window/)).toBeNull();
+});
+
+test("a file row names its writer and how many entries it holds", () => {
+  render(
+    <Router>
+      <HarnessFileRow
+        handle="ana"
+        harness="claude-code"
+        now={NOW}
+        file={file({
+          entries: [
+            { key: "a.md", read: null },
+            { key: "b.md", turn_id: TURN, read: null },
+          ],
+        })}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("2 entries")).toBeTruthy();
+  expect(screen.getByText(/sandbox ·/)).toBeTruthy();
+});
+
+// EACH PART NAMES THE TURN THAT WROTE IT, as a link to its session on this
+// page, and its text is drawn as the file holds it: markup is text.
+test("an entry links its turn's session and draws its text plain", () => {
+  render(
+    <Router>
+      <HarnessFileView
+        answer={answer({
+          parts: [{ key: "notes.md", text: "**bold** <img src=x>", turn_id: TURN, read: null }],
+        })}
+      />
+    </Router>,
+  );
+  const link = screen.getByRole("link", { name: TURN });
+  expect(link.getAttribute("href")).toContain(`session=${TURN}`);
+  expect(screen.getByText("notes.md")).toBeTruthy();
+  expect(screen.getByText("**bold** <img src=x>")).toBeTruthy();
+  expect(document.querySelector("img")).toBeNull();
+  expect(document.querySelector("strong")).toBeNull();
+});
+
+// WHAT THE WRITING TURN READ is why a reader trusts a note or checks it: its
+// authors, how many more, and the two marks.
+test("a turn's read names its authors, how many more, and marks outside and web", () => {
+  render(
+    <TurnReadMarks
+      read={{
+        authors: [{ kind: "agent", seat: "bo" }, { kind: "human" }],
+        more_authors: 3,
+        more_authors_past: false,
+        outside: true,
+        web: true,
+      }}
+    />,
+  );
+  expect(screen.getByText("Read words by bo, a person, +3 more")).toBeTruthy();
+  expect(screen.getByText("outside the company")).toBeTruthy();
+  expect(screen.getByText("read the web")).toBeTruthy();
+});
+
+test("a turn that read nothing of anybody's carries no mark", () => {
+  render(
+    <TurnReadMarks
+      read={{ authors: [], more_authors: 0, more_authors_past: false, outside: false, web: false }}
+    />,
+  );
+  expect(screen.getByText("Read nobody else's words")).toBeTruthy();
+  expect(screen.queryByText("outside the company")).toBeNull();
+  expect(screen.queryByText("read the web")).toBeNull();
+});
+
+// A FILE PAST WHAT ONE READ SHOWS says so, with its whole size and the
+// entries it leaves out: the parts on screen are not the file.
+test("a cut file says so with its whole size and the entries left out", () => {
+  const size = 3 << 20;
+  render(
+    <Router>
+      <HarnessFileView answer={answer({ cut: true, parts_omitted: 3, file: file({ size }) })} />
+    </Router>,
+  );
+  expect(screen.getByText(cutWords(36, size, 3))).toBeTruthy();
+  expect(cutWords(36, size, 3)).toContain("3 more entries");
+  expect(cutWords(36, size, 0)).not.toContain("entr");
+});
+
+test("a file read whole says why, and an unreadable one says why it shows nothing", () => {
+  render(
+    <Router>
+      <HarnessFileView answer={answer({ whole: "format line_list is not one this build knows" })} />
+    </Router>,
+  );
+  expect(screen.getByText(/Shown whole: format line_list/)).toBeTruthy();
+  cleanup();
+  render(
+    <Router>
+      <HarnessFileView answer={answer({ parts: [], unreadable: "its object is gone" })} />
+    </Router>,
+  );
+  expect(screen.getByText("Its content could not be read.")).toBeTruthy();
+  expect(screen.getByText(/its object is gone/)).toBeTruthy();
+});
+
+// PAST WHERE THE COUNT STOPPED, the screen says "over" that many: the engine
+// stopped telling authors apart there, so the number is a floor.
+test("a count that stopped says over that many more", () => {
+  render(
+    <TurnReadMarks
+      read={{ authors: [], more_authors: 56, more_authors_past: true, outside: false, web: false }}
+    />,
+  );
+  expect(screen.getByText("Read words by over 56 more")).toBeTruthy();
+});
+
+// WHAT A SET'S NEWEST APPLY LEFT OUT heads its panel, each file by why in
+// words (a newer build's reason as it came), with the turn whose take it was.
+test("a set's left-out files head its panel with their reasons and turn", () => {
+  render(
+    <Router>
+      <HarnessSets
+        handle="ana"
+        sets={[
+          {
+            harness: "claude-code",
+            files: [file()],
+            left_out: {
+              turn_id: TURN,
+              at: new Date(NOW).toISOString(),
+              files: [
+                { path: "skills/deploy/SKILL.md", why: "delivered" },
+                { path: "notes.md", why: "some_newer_reason" },
+              ],
+              more: 2,
+            },
+          },
+        ]}
+        now={NOW}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("Left out of the last apply")).toBeTruthy();
+  expect(screen.getByText(/the launch's own file, not the seat's/)).toBeTruthy();
+  expect(screen.getByText(/some_newer_reason/)).toBeTruthy();
+  expect(screen.getByText("and 2 files more")).toBeTruthy();
+  expect(screen.getByRole("link", { name: TURN }).getAttribute("href")).toContain(
+    `session=${TURN}`,
+  );
+});
+
+// A DELETE ON EVERY FILE, AND ON EVERY KEYED ENTRY OF ONE OPENED: a part with no
+// key is the whole file, deleted by the file's own control.
+test("every file row and every keyed entry carries its own delete", () => {
+  render(
+    <Router>
+      <HarnessFileRow handle="ana" harness="claude-code" now={NOW} file={file()} />
+      <HarnessFileView
+        answer={answer({
+          file: file({ path: "memory/MEMORY.md" }),
+          parts: [
+            { key: "", text: "# Memory", read: null },
+            { key: "notes.md", text: "- [notes](notes.md)", read: null },
+          ],
+        })}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("delete memory/MEMORY.md")).toBeTruthy();
+  expect(screen.getByText("delete memory/MEMORY.md # notes.md")).toBeTruthy();
+  expect(screen.getAllByText(/^delete /)).toHaveLength(2);
+});
+
+// A SKILL IS ONE ENTRY: its files are listed under its directory, whose one
+// delete takes the directory; a file of it, or a keyed entry of one, offers
+// none, since the engine refuses deleting part of a skill. A file of no skill
+// keeps its own.
+test("a skill lists its files under one delete of its directory, and they offer none", () => {
+  const inSkill = { skill: "skills/deploy", kind: "skill" as const };
+  render(
+    <Router>
+      <HarnessSets
+        handle="ana"
+        sets={[
+          {
+            harness: "claude-code",
+            files: [
+              file(),
+              file({ path: "skills/deploy/SKILL.md", ...inSkill }),
+              file({ path: "skills/deploy/run.sh", ...inSkill }),
+            ],
+            left_out: null,
+          },
+        ]}
+        now={NOW}
+      />
+      <HarnessFileView
+        skill="skills/deploy"
+        answer={answer({
+          file: file({ path: "skills/deploy/SKILL.md", kind: "skill" }),
+          parts: [{ key: "steps", text: "make deploy", read: null }],
+        })}
+      />
+    </Router>,
+  );
+  const skill = screen.getByRole("group", { name: "The skill skills/deploy" });
+  expect(within(skill).getByText("skills/deploy/SKILL.md")).toBeTruthy();
+  expect(within(skill).getByText("skills/deploy/run.sh")).toBeTruthy();
+  expect(within(skill).getByText("2 files")).toBeTruthy();
+  expect(screen.getByText("steps")).toBeTruthy();
+  expect(screen.getAllByText(/^delete /).map((b) => b.textContent)).toEqual([
+    "delete memory/MEMORY.md",
+    "delete skill skills/deploy",
+  ]);
+});

@@ -17,7 +17,7 @@ var GrokRouting = routeNames(grokRouting)
 const GrokArchiveFormat = grokArchiveFormat
 
 // grokFixture is testdata/grok/2.0.15/<name>: a real Grok Build 2.0.15 run's
-// stream, record, usage.json or archive, captured against a stand-in model
+// stream, record, daemon log or archive, captured against a stand-in model
 // and MCP server (no real key): each record is the session's store exported
 // by grok_helper.mjs, each archive packed in [grokArchiveFormat]'s layout,
 // notes.* a run whose hooks answered with take tokens, subagent-* runs whose

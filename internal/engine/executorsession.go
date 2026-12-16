@@ -94,6 +94,7 @@ func (r executorRecords) Capture(ctx context.Context, c sandbox.CaptureRecord) (
 		// row, which outlives it: a launch continuing the session after its
 		// turn ended has no run record to read them from.
 		ContextTokens: stamp.ContextTokens, Interrupted: stamp.Interrupted, Trimmed: stamp.Trimmed,
+		ShedPlans: stamp.ShedPlans,
 	}
 	if c.ReadThrough > 0 {
 		// THE TURN'S FIRST READ, as its first launch froze it: the log
@@ -220,6 +221,7 @@ func (k executorKeep) Policy(ctx context.Context) (sandbox.SessionPolicy, error)
 	policy.MediaApart, policy.MediaUnread, policy.MediaBelow = media.apart, media.unread, media.below
 	policy.KeptBound, policy.KeptBelow = media.kept, media.keptBelow
 	policy.PlainRead, policy.KeptOnRead, policy.BoxArchiveRead = media.plain, media.keptOn, media.boxArchive
+	policy.ShedRead = media.shed
 	return policy, nil
 }
 
@@ -254,9 +256,23 @@ type mediaAnswer struct {
 	// plain says every log reader reads a capture stating its plaintext
 	// (executordomain.PlainCaptureVersion), and keptOn an end naming the node
 	// that kept its box (executordomain.KeptOnEndVersion), and boxArchive a
-	// sealed box's records (executordomain.BoxArchiveVersion), whatever the
-	// rest answer.
-	plain, keptOn, boxArchive bool
+	// sealed box's records (executordomain.BoxArchiveVersion), and shed a
+	// capture naming the plan files its pack shed
+	// (executordomain.ShedCaptureVersion), whatever the rest answer.
+	plain, keptOn, boxArchive, shed bool
+
+	// harness is whether every log reader reads a record of a seat's
+	// harness files (executordomain.HarnessRecordVersion), which a take of
+	// its memory is applied only beside (harnessmemory.go).
+	harness harnessReaders
+}
+
+// harnessReaders is the media gate's three-valued answer for a record of a
+// seat's harness files: every log reader reads it, or below names the first
+// that reads short of it, or unread says why which could not be told.
+type harnessReaders struct {
+	reads         bool
+	below, unread string
 }
 
 // executorMediaRead says whether a take keeps its media apart: every node
@@ -315,8 +331,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	if err != nil {
 		return mediaAnswer{unread: mediaReadersUnread(ctx, room, what, err)}
 	}
-	readers := statelog.Readers(statelog.CountedSet(read.clock, reportedPositions(read.rows,
-		executordomain.Domain{}.Name()), presencesOf(dataNodesOf(read.held)), read.tombs))
+	readers := executorLogReaders(read)
 	if len(readers) == 0 {
 		return mediaAnswer{unread: "no node the executor log counts has said which record version it reads"}
 	}
@@ -324,8 +339,18 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	_, _, plainBelow := firstBelow(readers, 0, executordomain.PlainCaptureVersion)
 	_, _, keptOnBelow := firstBelow(readers, 0, executordomain.KeptOnEndVersion)
 	_, _, boxArchiveBelow := firstBelow(readers, 0, executordomain.BoxArchiveVersion)
+	_, _, shedBelow := firstBelow(readers, 0, executordomain.ShedCaptureVersion)
+	harness := harnessReaders{reads: true}
+	if node, version, ok := firstBelow(readers, 1, executordomain.HarnessRecordVersion); ok {
+		harness = harnessReaders{below: fmt.Sprintf("node %s reads the executor log to record version %d, "+
+			"below the %d a seat's harness files are recorded at", node, version, executordomain.HarnessRecordVersion)}
+	} else if node, _, ok := firstBelow(readers, 0, 1); ok {
+		harness = harnessReaders{unread: fmt.Sprintf("node %s has not said which record version it reads on "+
+			"the executor log", node)}
+	}
 	answer := func(a mediaAnswer) mediaAnswer {
-		a.plain, a.keptOn, a.boxArchive = !plainBelow, !keptOnBelow, !boxArchiveBelow
+		a.plain, a.keptOn, a.boxArchive, a.shed = !plainBelow, !keptOnBelow, !boxArchiveBelow, !shedBelow
+		a.harness = harness
 		return a
 	}
 	if node, version, ok := firstBelow(readers, 1, executordomain.MediaCaptureVersion); ok {
@@ -389,6 +414,13 @@ func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, err
 		return read, "the retired nodes could not be read", err
 	}
 	return read, "", nil
+}
+
+// executorLogReaders is the record version each node the executor log counts
+// reads, off the gate's one read ([statelog.Readers]).
+func executorLogReaders(read mediaReads) map[string]int {
+	return statelog.Readers(statelog.CountedSet(read.clock, reportedPositions(read.rows,
+		executordomain.Domain{}.Name()), presencesOf(dataNodesOf(read.held)), read.tombs))
 }
 
 // firstBelow is the first node, in node order, whose version is from or more
@@ -859,7 +891,7 @@ func deliverySurface(reg *tools.Registry) turn.Surface {
 	}
 	u := reg.Snapshot()
 	return turn.Surface{Catalogue: u.Names(), Deliveries: u.Deliveries(), KnownReads: u.KnownReads(),
-		KnownOpenWorld: u.KnownOpenWorld(), PresumedWrites: u.PresumedWrites(), Discoverable: u.MCPNames()}
+		KnownOpenWorld: u.KnownOpenWorld(), PresumedWrites: u.PresumedWrites()}
 }
 
 // runEnding is how a run's turn ended where the coordinator's ending, not the

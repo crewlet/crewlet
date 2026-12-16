@@ -193,9 +193,9 @@ node:
                                        #   knob as the providers.llm entry's own
                                        #   max_concurrent in the company YAML
                                        #   (4), which caps that entry's harness
-                                       #   processes on this host: a reviewer,
-                                       #   worker or side pass past it waits
-                                       #   in this process for a harness slot,
+                                       #   processes on this host: a reviewer
+                                       #   or side pass past it waits in this
+                                       #   process for a harness slot,
                                        #   while executor runs are not counted.
 
 api:

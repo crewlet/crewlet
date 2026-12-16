@@ -1,7 +1,9 @@
 package executor_test
 
 import (
+	"context"
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -44,17 +46,17 @@ func writtenQwen(t *testing.T, req sandbox.RunRequest) (settings, helper map[str
 }
 
 // A QWEN RUN'S SETTINGS ARE THE MEASURED SHAPES, AND ITS HOOK AND SKILLS
-// FOLLOW ITS WIRING: the key in the settings and the shell's environment;
-// the bridge as `httpUrl` held to the question hold, its tools always
-// offered; co-author trailer, memory, statistics and updates off, the chat
-// file kept; agent, ask and plan tools denied; the run's skills named, a hook
-// reporting a load; the note instruction last; the helper told the routes and
-// the bridge, nothing secret. A run wired to nothing has no hook, skills or
-// instruction; one handed no key signs in with the paid login.
+// FOLLOW ITS WIRING: the key in the settings and the shell's environment; the
+// bridge as `httpUrl` held to the question hold, its tools always offered;
+// managed memory on, its dream off; co-author trailer, statistics and updates
+// off, the chat file kept; ask and plan tools denied, agent offered; the run's
+// skills named, a hook reporting a load; the note instruction last; the helper
+// told the routes and the bridge, nothing secret. A run wired to nothing has
+// no hook, skills or instruction; one handed no key signs in with the paid login.
 //
 // Mutations, each red: key to OPENAI_API_KEY (or unset for the shell); drop
-// alwaysLoadTools; gitCoAuthor on; drop a denied tool; instruction or hook
-// unwired; the helper handed the key; a keyless run signed in as openai.
+// alwaysLoadTools; gitCoAuthor on; drop a denied tool, or deny agent; an
+// unwired instruction or hook; the helper handed the key; keyless as openai.
 func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	t.Parallel()
 	settings, helper, b, p := writtenQwen(t, qwenWired())
@@ -62,10 +64,11 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	for _, want := range []string{
 		`"apiKey":"key-placeholder"`,
 		`"httpUrl":"http://127.0.0.1:7/mcp/run-token-placeholder"`, `"timeout":300000`, `"alwaysLoadTools":true`,
-		`"gitCoAuthor":{"commit":false,"pr":false}`, `"enableManagedAutoMemory":false`,
-		`"enableManagedAutoDream":false`, `"usageStatisticsEnabled":false`, `"enableAutoUpdate":false`,
+		`"gitCoAuthor":{"commit":false,"pr":false}`, `"enableManagedAutoMemory":true`,
+		`"enableManagedAutoDream":false`, `"enableAutoSkill":false`, `"usageStatisticsEnabled":false`,
+		`"enableAutoUpdate":false`,
 		`"chatRecording":true`, `"enableFollowupSuggestions":false`,
-		`"directories":["` + p.QwenSkills() + `"]`, `"matcher":"skill"`, `"timeout":10,"type":"command"`,
+		`"directories":["` + p.QwenSkills() + `"]`, `"matcher":"skill"`, `"matcher":"^agent$"`, `"timeout":10,"type":"command"`,
 	} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("the settings lack %s:\n%s", want, raw)
@@ -76,7 +79,7 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	for _, d := range deny {
 		denied = append(denied, d.(string))
 	}
-	if want := []string{"agent", "ask_user_question", "enter_plan_mode", "exit_plan_mode"}; !slices.Equal(denied, want) {
+	if want := []string{"ask_user_question", "enter_plan_mode", "exit_plan_mode"}; !slices.Equal(denied, want) {
 		t.Errorf("the settings deny %v, want %v", denied, want)
 	}
 	if skill := boxFile(t, b, p.QwenSkills()+"/crewlet-probe/SKILL.md"); !strings.Contains(skill, `name: "crewlet-probe"`) {
@@ -103,8 +106,15 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 
 	bare := sandbox.RunRequest{System: "SYSTEM", Brief: "x"}
 	settings, helper, b, p = writtenQwen(t, bare)
-	if _, ok := settings["hooks"]; ok {
-		t.Errorf("a run wired to nothing has hooks: %v", settings["hooks"])
+	// EVERY RUN KEEPS ITS SUBAGENTS INLINE, wired or not: its one turn is all
+	// there is to hear one in.
+	inline := `{"PreToolUse":[{"hooks":[{"command":"node '` + p.QwenHelper() +
+		`' inline","timeout":10,"type":"command"}],"matcher":"^agent$"}]}`
+	if hooks, _ := json.Marshal(settings["hooks"]); string(hooks) != inline {
+		t.Errorf("a run wired to nothing has the hooks %s, want %s", hooks, inline)
+	}
+	if agents, _ := json.Marshal(settings["agents"]); string(agents) != `{"defaultBackground":false}` {
+		t.Errorf("the run's subagents are set %s, want them inline by default", agents)
 	}
 	if skills, _ := settings["skills"].(map[string]any); skills["directories"] != nil {
 		t.Errorf("a run handed no skills names a skill directory: %v", skills)
@@ -124,14 +134,14 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 // CODE'S PROMPT. The script publishes its pid and traps an end before it
 // starts `node <helper> run <config> <session> <new|load>`, its session the
 // one the gate named, so an end request reaches the helper as SIGTERM, which
-// it answers with session/cancel; the run's
-// text names QWEN_SYSTEM_IDENTITY_MD, the channel that keeps Qwen Code's own
-// prompt; the models.dev fetch is off; the entry's model is OPENAI_MODEL.
+// it answers with session/cancel; the run's text names QWEN_SYSTEM_IDENTITY_MD,
+// the channel that keeps Qwen Code's own prompt; models.dev is off; the
+// model is OPENAI_MODEL; memory has its own directory, keyed by the workspace.
 //
 // Mutations, each red: start the helper outside launchHarness (no end
 // protocol); leave the session or its mode off its command line; name a
 // session the gate did not; pin QWEN_SYSTEM_MD to a file, which replaces the
-// prompt the identity file keeps.
+// prompt the identity file keeps; drop either memory variable.
 func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 	t.Parallel()
 	q := executor.QwenCode{}
@@ -151,10 +161,86 @@ func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 		pins[pin.Name] = pin.Value
 	}
 	if pins["QWEN_SYSTEM_IDENTITY_MD"] != p.System() || pins["QWEN_CODE_MODELS_DEV"] != "off" ||
-		pins["OPENAI_MODEL"] != "qwen3-coder-plus" || pins["QWEN_SYSTEM_MD"] != "false" {
+		pins["OPENAI_MODEL"] != "qwen3-coder-plus" || pins["QWEN_SYSTEM_MD"] != "false" ||
+		pins["QWEN_CODE_MEMORY_BASE_DIR"] != p.QwenMemoryDir() || pins["QWEN_CODE_MEMORY_PROJECT_SCOPE"] != "workspace" {
 		t.Errorf("the run pins %v", pins)
 	}
 	if again := q.Session(req); again.ID == session.ID {
 		t.Errorf("two runs share the session %s, which Qwen Code refuses to create twice", again.ID)
+	}
+}
+
+// NO LOWER TIER CAN TURN ON A QWEN SIDE CALL THAT GOES UNCOUNTED. The dream
+// and auto-skill's review are requests neither a session/update nor the usage
+// file is read for; memory's extraction is one the usage file counts. The
+// run's settings are Qwen Code's system tier, which outranks the user's and a
+// checkout's .qwen/settings.json. The fixture records what 0.28.4 sent with
+// each system tier against a checkout turning every switch on: with the
+// memory switches the run writes, memory on or (where its key would end the
+// session) off, every side request must be one the usage file counted.
+//
+// Mutation, red: drop enableAutoSkill or enableManagedAutoDream (the
+// checkout's file then made a skill review, measured), or write memory's
+// switch as anything but the measured tier.
+func TestNoCheckoutTurnsOnAnUncountedQwenRequest(t *testing.T) {
+	t.Parallel()
+	var measured struct {
+		Cases []struct {
+			System    map[string]any `json:"system"`
+			Workspace map[string]any `json:"workspace"`
+			Counted   int            `json:"counted"`
+			Side      map[string]int `json:"side"`
+			UsageFile int            `json:"usage_file"`
+		} `json:"cases"`
+	}
+	raw, err := os.ReadFile("testdata/qwen/0.28.4/tiers.json")
+	if err != nil {
+		t.Fatalf("read the tiers fixture: %v", err)
+	}
+	if err := json.Unmarshal(raw, &measured); err != nil {
+		t.Fatalf("the tiers fixture does not decode: %v", err)
+	}
+	for name, workspace := range map[string]string{"memory on": "/home/user/workspace",
+		"memory off": "/" + strings.Repeat("w", 255)} {
+		req := qwenWired()
+		b := sandbox.NewFakeSandbox("box-1")
+		b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			if strings.HasSuffix(cmd, "pwd -P") {
+				return sandbox.ExecResult{Stdout: workspace + "\n"}, nil
+			}
+			return sandbox.ExecResult{}, nil
+		}
+		p := executor.PathsFor(b)
+		if _, err := (executor.QwenCode{}).WriteConfig(t.Context(), b, req, executor.Session{}, p); err != nil {
+			t.Fatalf("%s: WriteConfig: %v", name, err)
+		}
+		var settings map[string]any
+		if err := json.Unmarshal([]byte(boxFile(t, b, p.QwenSettings())), &settings); err != nil {
+			t.Fatalf("%s: the settings do not decode: %v", name, err)
+		}
+		ours, _ := json.Marshal(settings["memory"])
+		found := false
+		for _, c := range measured.Cases {
+			if c.System == nil || c.Workspace["enableAutoSkill"] != true || c.Workspace["enableManagedAutoMemory"] != true {
+				continue
+			}
+			if system, _ := json.Marshal(c.System); string(system) != string(ours) {
+				continue
+			}
+			found = true
+			side := 0
+			for _, n := range c.Side {
+				side += n
+			}
+			if side > 0 && c.UsageFile != c.Counted+side {
+				t.Errorf("%s: with the memory settings the run writes, %s, a checkout's .qwen/settings.json "+
+					"turning every switch on made side requests %v the usage file did not count (%d of %d)",
+					name, ours, c.Side, c.UsageFile, c.Counted+side)
+			}
+		}
+		if !found {
+			t.Errorf("%s: the run's memory settings %s are not a system tier the fixture measured against a "+
+				"checkout turning every switch on: measure them and record the case", name, ours)
+		}
 	}
 }

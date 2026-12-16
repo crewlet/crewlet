@@ -1,0 +1,3 @@
+# opencode 2.3.2, build agent
+offered: edit experimental_image_generate glob grep read shell skill subagent webfetch websearch write execute
+# opencode api session.todo --param sessionID=<session>: not found: session.todo

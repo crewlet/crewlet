@@ -122,11 +122,15 @@ import type {
   ReconcileFinding,
   ReconcileStatus,
 } from "../contract/integrations.ts";
-import type { AgentEpisode, AgentMemory, MemoryOverview } from "../contract/memory.ts";
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
-import type { ExecutorSessionAnswer, ExecutorSessionsAnswer } from "../contract/sessions.ts";
+import type {
+  ExecutorSessionAnswer,
+  ExecutorSessionPlansAnswer,
+  ExecutorSessionsAnswer,
+} from "../contract/sessions.ts";
+import type { HarnessFileAnswer, HarnessMemoryAnswer } from "../contract/harnessMemory.ts";
 import type {
   LinkedFromStatus,
   PageBacklinks,
@@ -599,7 +603,7 @@ export interface ProviderLimit {
 /** The newest turn a seat ended (`livestate.LastTurn`). */
 export interface LastTurn {
   turn_id: string;
-  /** The turn's newest event: its completion, or the reflection after it. */
+  /** The turn's newest event: its completion. */
   ended_at: string;
   /** `stopped` when a person ended it with a pause — never a failure. */
   outcome: "completed" | "failed" | "stopped";
@@ -687,10 +691,8 @@ export interface LiveCall {
    * it.
    */
   invocations?: PhaseInvocation[] | null;
-  /** The round cap currently GRANTED, which an extension raises mid-phase. */
+  /** The round cap this phase runs under; absent on a frame that did not state it. */
   max_rounds?: number;
-  /** The most any extension may raise that cap to. */
-  round_ceiling?: number;
   /**
    * When the LATEST round began its provider call: later than every entry in
    * `rounds` while that call is out, equal to the last one's start while the
@@ -791,7 +793,7 @@ export interface BudgetWindow {
   /** When the window last turned a call away, in UTC; absent while it has
    *  not: a charge it refused, or work turned away unsent because the window
    *  was already full (a turn's next call, a parked delivery, a person's
-   *  question, a reflection pass). The gate's own record, kept in the shared
+   *  question). The gate's own record, kept in the shared
    *  counter beside the spend, so every node reports the same one; it clears
    *  on the scope's next admitted charge or when the window turns over. */
   refused_at?: string;
@@ -960,6 +962,20 @@ export type ExecutorStatus =
   "launching" | "running" | "awaiting_clarification" | "reseed" | "answered" | "resumed";
 
 /** One executor's durable row, as the `executors` query answers it. */
+/** A file a take of a run's harness memory left out, and why (the engine's
+ *  `executorkeep.LeftOutReason`). */
+export interface MemoryLeftOutFile {
+  path: string;
+  why: string;
+}
+
+/** What a take of a run's harness memory left out: the files named, and how
+ *  many more. */
+export interface MemoryLeftOut {
+  files?: MemoryLeftOutFile[];
+  more: number;
+}
+
 export interface ExecutorRow {
   /** The turn this launch belongs to — one execution of a turn, and this
    *  record's own key. See `adr/0017`. */
@@ -1026,6 +1042,10 @@ export interface ExecutorRow {
   /** When the launch began waiting for its node's memory for its box's
    *  harness run, which other runs hold; empty on every other row. */
   memory_wait_since?: string;
+  /** What the newest take of the run's harness memory left out, each file by
+   *  why; null where it left nothing out. Absent for a reader the seat's
+   *  trail is withheld from. */
+  memory_left_out?: MemoryLeftOut | null;
   started_at: string;
   updated_at: string;
   answerable_in_chat: boolean;
@@ -1301,6 +1321,10 @@ export interface Bucket {
    */
   cache_read_tokens?: number;
   cache_write_tokens?: number;
+  /** How many of the runs summed here Crewlet could not read whole: with any,
+   *  the figure is a lower bound, or unknown at zero (`lib/spend.ts`'
+   *  `spendFigure`). Absent is none. */
+  gapped?: number;
 }
 
 export interface PhaseRow extends Bucket {
@@ -1621,16 +1645,11 @@ export interface ConfigRole {
   responsibilities?: string[];
   behavioral_guidelines?: string[];
   manages?: string[];
-  workers?: string[];
   /** This seat's own ceilings, per calendar window; absent is uncapped. */
   token_budget?: TokenBudget;
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
-  llm_subagent?: ProviderKeys;
-  llm_judge?: ProviderKeys;
   llm_triage?: ProviderKeys;
-  /** Unset means the company default, so this is three-valued. */
-  learning_enabled?: boolean | null;
   /** A human seat's identities: one per surface, keyed by [HumanContactKey]. */
   contact?: Record<string, string>;
   availability?: string;
@@ -1861,7 +1880,7 @@ export interface WriteResult {
  *
  *      llm: fast                        one provider for every phase
  *      llm: [fast, backup]              a fallback chain for every phase
- *      llm: {default: fast, judge: tiny} a chain per phase
+ *      llm: {default: fast, triage: tiny} a chain per phase
  *
  *  A phase left unset in the mapping form falls back to `default`. */
 export type ProviderKeys = string | string[];
@@ -1870,8 +1889,6 @@ export type PhaseLLM =
   | {
       default?: ProviderKeys;
       review?: ProviderKeys;
-      subagent?: ProviderKeys;
-      judge?: ProviderKeys;
       triage?: ProviderKeys;
     };
 
@@ -2055,8 +2072,6 @@ export interface DerivedSeat {
   reports: string[] | null;
   /** The subset of `reports` added by lead auto-management. */
   auto_reports: string[] | null;
-  /** The unit names whose change makes this seat onboard again. */
-  onboarding_chain: string[] | null;
 }
 
 export interface DerivedUnit {
@@ -2881,7 +2896,7 @@ export interface FleetAnswer {
 }
 
 // ---------------------------------------------------------------------------
-// Learning, knowledge
+// Knowledge
 // ---------------------------------------------------------------------------
 
 /** One open or closed agent-to-agent channel. */
@@ -3176,9 +3191,12 @@ export interface WorkFlowEntry {
 export interface WorkRowSpend {
   tokens: number;
   turns: number;
-  workers: number;
   sent_back: number;
   reopens: number;
+  /** How many of the runs summed here Crewlet could not read whole: with any,
+   *  the figure is a lower bound, or unknown at zero (`lib/spend.ts`'
+   *  `spendFigure`). Absent is none. */
+  gapped?: number;
 }
 
 /** Where `around=` placed one task in an answer's DRAWING order — the list's
@@ -3305,6 +3323,10 @@ export interface WorkTotal {
   value?: number;
   /** The instant, for a min or a max over a date column. */
   at?: string;
+  /** How many of the runs summed here Crewlet could not read whole: with any,
+   *  the figure is a lower bound, or unknown at zero (`lib/spend.ts`'
+   *  `spendFigure`). Absent is none. */
+  gapped?: number;
 }
 
 /** One column of a grouped answer.
@@ -3849,7 +3871,6 @@ export interface WorkItemTurn {
   cache_read: number;
   rounds: number;
   wall_ms: number;
-  workers?: number;
   sent_back?: number;
   /** How the turn ended, off its newest segment: its decision, `failed`,
    *  `stopped` where a person's pause ended it, or `suspended` while its
@@ -4061,10 +4082,13 @@ export interface WorkSpend {
   cache_write?: number;
   wall_ms?: number;
   tokens?: number;
-  /** How many delegated tasks its turns ran, and how many reviews sent the
-   *  work back — the two counts that say WHY a task was expensive. */
-  workers?: number;
+  /** How many reviews sent the work back — the count that says WHY a task
+   *  was expensive. */
   sent_back?: number;
+  /** How many of the runs summed here Crewlet could not read whole: with any,
+   *  the figure is a lower bound, or unknown at zero (`lib/spend.ts`'
+   *  `spendFigure`). Absent is none. */
+  gapped?: number;
 }
 
 /** One custom-field value with the declaration that explains it.
@@ -4246,7 +4270,6 @@ export interface PageSummary {
   /** A tool-skill page: machinery the sync publishes, not prose somebody
    *  wrote to be read. */
   skill?: boolean;
-  onboarding?: boolean;
   labels?: string[];
   updated_at: string;
   revision: number;
@@ -4391,11 +4414,9 @@ export interface PageRevisionBody {
 export interface PageDetail {
   page: Page;
   revision: number;
-  /** What the applier DERIVED the page as — a tool skill, the onboarding
-   *  page. Beside `page` rather than on it: neither is anything a writer
-   *  wrote. */
+  /** Whether the applier DERIVED the page as a tool skill. Beside `page`
+   *  rather than on it: it is nothing a writer wrote. */
   skill: boolean;
-  onboarding: boolean;
   /** The page's body is empty: a folder, a page that only groups pages. */
   folder?: boolean;
   /** For a tool-skill page: the seats it reached as a skill over thirty
@@ -6731,8 +6752,7 @@ export interface TurnRow {
   work_key?: string;
   agent_id?: string;
   role?: string;
-  /** The span of the turn's own EVENTS, which is not its duration: the span
-   *  covers the reflection pass that publishes after the turn ends. */
+  /** The span of the turn's own EVENTS, which is not its duration. */
   started_at: string;
   ended_at: string;
   /** The turn's OWN measurement: the sum of every completed segment's, so a
@@ -6774,8 +6794,10 @@ export interface TurnRow {
    *  stored — a BREAKDOWN of the input, never an addition to it. */
   cache_read_tokens?: number;
   cache_write_tokens?: number;
-  /** Every distinct model the turn used, comma-joined — a turn routinely uses
-   *  two, a cheap one for the extension judge and the seat's own. */
+  /** How many of the turn's runs Crewlet could not read whole: with any, its
+   *  tokens are a lower bound (`lib/spend.ts`' `spendFigure`). */
+  gapped?: number;
+  /** Every distinct model the turn used, comma-joined. */
   models?: string;
   summary?: string;
   trigger?: string;
@@ -7091,7 +7113,7 @@ export interface FeedWorkRow {
   title?: string;
   project?: string;
   /** On a completion: the task's running totals, tokens only. */
-  spend?: { tokens: number; turns: number };
+  spend?: { tokens: number; turns: number; gapped?: number };
   /** On a completion with a charged turn: no reviewer ever sent it back. */
   first_pass?: boolean;
   /** On a create: the chat surface and conversation it was filed from. */
@@ -8855,9 +8877,6 @@ export interface QueryMap {
   inbox: InboxAnswer;
   agent: AgentAnswer;
   live_call: LiveCallAnswer;
-  agent_memory: AgentMemory;
-  agent_episode: AgentEpisode;
-  memory_overview: MemoryOverview;
   events: EventsPage;
   event_series: EventSeries;
   event: EventRecord & { coverage: Coverage };
@@ -8904,6 +8923,13 @@ export interface QueryMap {
   executor_sessions: ExecutorSessionsAnswer;
   /** One turn's session and a page of its transcript. */
   executor_session: ExecutorSessionAnswer;
+  /** One turn's session and its plans and task lists. */
+  executor_session_plans: ExecutorSessionPlansAnswer;
+  /** The files a seat's harnesses keep in its home, a page of harnesses at a
+   *  time, no contents — its trail, as its sessions are. */
+  seat_harness_memory: HarnessMemoryAnswer;
+  /** One harness file's text, part by part with the turn that wrote each. */
+  seat_harness_file: HarnessFileAnswer;
   retention: RetentionReport;
   sign_in_policy: SignInPolicyAnswer;
   limits: LimitsAnswer;

@@ -45,7 +45,7 @@ seat's copy of the harness can see, and how its answer is read back.
 > ([Check the vendor's terms](#check-the-vendors-terms)). In return you
 > get the vendor's own harness for every model it ships, the day it ships:
 > its loop, tool calling and cache. A seat's phase runs in that loop, which calls
-> the seat's tools over MCP; a cheap side call (a summary, a judge) is a launch of
+> the seat's tools over MCP; a cheap side call (a summary, a triage) is a launch of
 > its own. See [Auxiliary work and latency](#auxiliary-work-and-latency).
 
 ---
@@ -92,7 +92,7 @@ Pick the harness by whose models you want, then the sign-in by how you pay:
 |---|---|---|---|
 | Anthropic's (Claude) | `claude-code` — the default | a Claude Pro / Max login, a headless `CLAUDE_CODE_OAUTH_TOKEN` minted from it, or an Anthropic API key (`auth.mode: api-key`) | yes |
 | OpenAI's (GPT) | `codex` | a ChatGPT Plus / Pro login, or an OpenAI API key (`auth.mode: api-key`) | yes |
-| Alibaba's (Qwen) | `qwen-code` | an OpenAI-compatible key (`OPENAI_API_KEY`), or a Qwen subscription login (not measured against Qwen's service) | yes; a note reaches its run between tool batches, never after the last ([Qwen Code's notes](code-sandbox.md#qwen-codes-notes)) |
+| Alibaba's (Qwen) | `qwen-code` | an OpenAI-compatible key (`OPENAI_API_KEY`), or a Qwen subscription login (not measured against Qwen's service) | yes; a note reaches its run between tool batches, never after the last nor while a subagent of its own runs ([Qwen Code's notes](code-sandbox.md#qwen-codes-notes)) |
 | Open models: OpenRouter, a hosted provider, a local server | `opencode` | the model provider's key in `env`, under that provider's own variable, or a login of OpenCode's own | yes |
 | GitHub's (Copilot) | `copilot` | a fine-grained PAT with Copilot Requests in `COPILOT_GITHUB_TOKEN` (`auth.mode: api-key`), or a login of Copilot's own | yes |
 | xAI's (Grok) | `grok` | an xAI API key (`XAI_API_KEY`, `auth.mode: api-key`), or a Grok login | yes — Grok Build 2.0.15 ([its runner](code-sandbox.md#grok-build)) |
@@ -100,15 +100,15 @@ Pick the harness by whose models you want, then the sign-in by how you pay:
 | Moonshot's (Kimi) | `kimi-code` | a Moonshot API key (`auth.mode: api-key`), or a Kimi Code login | yes, on Kimi Code 2.7.2 |
 | Nous Portal or any provider's, through Hermes | `hermes` | the provider's key in `env`, under that provider's own variable, or a login of Hermes's own | yes, on Hermes Agent 0.23.3 ([its runner](code-sandbox.md#hermes-agent)) |
 | Any provider's, through Pi | `pi` | the provider's key in `env`, under that provider's own variable, or a login of pi's own | yes, on Pi 1.6.0 ([its runner](code-sandbox.md#pi)) |
+| Google's (Gemini), through Antigravity | `antigravity-cli` | a Gemini API key (`GEMINI_API_KEY`, `auth.mode: api-key`), or Application Default Credentials (a login: `~/.config/gcloud/application_default_credentials.json`) | yes — Antigravity CLI 1.5.30 ([its runner](code-sandbox.md#antigravity-cli)) |
 
 Ran Cursor Agent? Use `grok`: Grok Build 2.0 runs Cursor's agent harness.
 
 Every agent seat's executor is its harness's own run in a [sandbox](code-sandbox.md),
 doing the seat's work and code work alike; this build has a harness runner for
-`claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` only, each listed by its built-in profile's
-`executor` block, which no `overrides` can set. Any other harness serves a seat's reviewer,
-workers and side passes (`llm_review`, `llm_subagent`,
-`llm_judge`, `llm_triage`) — its own loop on this host, shell and editor denied, the seat's tools
+`claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` only, each listed by its built-in profile's
+`executor` block, which no `overrides` can set. Any other harness serves a seat's reviewer
+and side passes (`llm_review`, `llm_triage`) — its own loop on this host, shell and editor denied, the seat's tools
 its only working tools. A seat whose `llm` chain holds no entry on one of those
 eleven is refused on the write ([Where the harness runs](#where-the-harness-runs)).
 
@@ -251,11 +251,11 @@ through a plugin the engine hands the run's server; measured on OpenCode 2.3.2
 
 ### The other harnesses
 
-Qwen Code, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent and Pi each
-run a seat's executor too ([Qwen Code](code-sandbox.md#qwen-code), [Copilot](code-sandbox.md#github-copilot-cli),
+Qwen Code, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi and
+Antigravity CLI each run a seat's executor too ([Qwen Code](code-sandbox.md#qwen-code), [Copilot](code-sandbox.md#github-copilot-cli),
 [Grok Build](code-sandbox.md#grok-build), [Muse Code](code-sandbox.md#muse-code),
 [Kimi Code](code-sandbox.md#kimi-code), [Hermes Agent](code-sandbox.md#hermes-agent),
-[Pi](code-sandbox.md#pi)) and serve the phases on this host through the same
+[Pi](code-sandbox.md#pi), [Antigravity CLI](code-sandbox.md#antigravity-cli)) and serve the phases on this host through the same
 profile. Each has a built-in profile: own login or key, own model grammar, own
 way of being handed the seat's tools ([per
 harness](#what-each-harness-does-with-the-seats-tools)). [Supported
@@ -294,6 +294,18 @@ yourself on the engine host and adopt the login with `crewlet llm login <entry>
 `~/.qwen/subscription_credentials.json`, copied into each seat's home and into a
 box. Its endpoint is fixed in Qwen Code (`api.qwen.ai`):
 no variable moves it. Free Qwen OAuth stays refused by the harness itself.
+
+**Antigravity CLI signs in with a Gemini API key, or with Application Default
+Credentials.** A key is `auth.mode: api-key`, put in `GEMINI_API_KEY`; the run
+hands agy `modelProvider: gemini` for that start alone. Application Default
+Credentials are the login: run `gcloud auth application-default login` on the
+engine host, adopt the file with `crewlet llm login <entry> -from-host`, and set
+`GOOGLE_CLOUD_PROJECT` in the entry's `env`; the entry is `auth.mode:
+subscription`, and the run sets `AGY_ADC_AUTH=true`. The file,
+`~/.config/gcloud/application_default_credentials.json`, is copied into each
+seat's home and into a box. An Antigravity account login lives in the operating
+system's keyring, which neither a seat's home nor a box has, so it is not
+offered. Neither sign-in is measured against Google's service.
 
 ---
 
@@ -383,14 +395,14 @@ tool call or exit — process launch, model answers and the harness's own retrie
 and backoff. The seat's tools are not on the clock (each has its own deadline), so
 a run driving a phase through many requests and calls is never cut for length, only
 for a stretch with no progress the engine could see. A text function (a summary, a
-judge) is one stretch from launch to exit. Ten minutes because a stretch is at
+triage) is one stretch from launch to exit. Ten minutes because a stretch is at
 least one answer of a current model, thinking against a 128K-token output cap,
 which runs that long at the tail; two minutes was measured cutting off the calls
 doing the most work. The launch comes on top of the first stretch. On breach the
 process *group* is terminated (helpers go too) and the call is reported as
 `timeout`, which the seat's fallback chain carries to its next entry. `0` takes the
 default; a negative value is refused. It bounds the **phases on this host** only
-(reviewer, worker, onboarding pass, side pass): an executor run is its harness's
+(reviewer, side pass): an executor run is its harness's
 own detached run in a box, never stopped on a clock, its rounds capped only where
 the seat or company sets a turn cap (`role.sandbox.max_turns`, else
 `providers.sandbox.default_max_turns`).
@@ -400,8 +412,7 @@ their peak memory: each harness is a full Node or Rust runtime, measured at 120
 to 630 MiB resident on one turn ([Each runner's
 memory](code-sandbox.md#each-runners-memory)), so four can hold about 2.5 GB,
 and seats starting turns together could exhaust a small host. A process holds its slot for its whole run, and a model call made from
-*inside* one of its tool calls on the same entry (a delegated worker, a memory
-filter) borrows the run's slot when no free one comes first, since the run is idle
+*inside* one of its tool calls on the same entry (a memory filter) borrows the run's slot when no free one comes first, since the run is idle
 until the call answers and waiting on a slot only its caller can free would wait
 for ever. Subscription plans throttle concurrency well below what an API key
 allows, so a much higher number mostly buys rate-limit errors. A call waiting for a
@@ -515,8 +526,8 @@ store, not on the profile.
 
 `effort` sets how hard the entry's model reasons, in the harness's own words.
 Absent, the engine passes nothing and the harness runs at its default. Set, it
-reaches every run on the entry: the phases on this host (reviewer, workers,
-onboarding, side passes, Ask Crewlet's questions, a model check) and an executor
+reaches every run on the entry: the phases on this host (reviewer,
+side passes, Ask Crewlet's questions, a model check) and an executor
 run in a box.
 
 Levels are each harness's own, not one vocabulary: Claude Code has no `none` or
@@ -536,6 +547,7 @@ being applied is warned about.
 | `muse-code` | `minimal` `low` `medium` `high` `xhigh` `max` | `--reasoning-effort` | Per model. |
 | `hermes` | `none` `minimal` `low` `medium` `high` `xhigh` `max` `ultra` | `--reasoning` | Lowered to the nearest level the route takes. |
 | `pi` | `off` `minimal` `low` `medium` `high` `xhigh` `max` | `--thinking` | Clamped to the model's levels. |
+| `antigravity-cli` | `none` `low` `medium` `high` `xhigh` `max` | `--effort` | As 1.5.30's own help lists them; `high` sends an unbounded thinking budget, no flag 1,024 tokens (measured). |
 | `kimi-code` | `low` `medium` `high` `xhigh` `max` | `KIMI_MODEL_THINKING_EFFORT` | Sent as given on Kimi's own provider type, unchecked by the harness (whether Moonshot's service refuses a level its model lacks is not measured); an OpenAI-shaped provider is sent none. |
 | `qwen-code` | none | | Read only from its settings file. |
 | `custom` | none | | Declare `overrides.effort`. |
@@ -564,7 +576,7 @@ for it:
 - **No effort and no thinking switch.** Thinking is the harness's configuration of
   the model, or the model you pick; change a model that spends its whole answer
   thinking with `model`.
-- **No output cap.** A caller needing a short answer (the round-cap judge, a
+- **No output cap.** A caller needing a short answer (a wake triage, a
   summary) asks in its prompt, the one channel every harness reads, and
   [token budgets](../getting-started/quickstart.md#token-budgets-optional) bound
   what a seat spends.
@@ -584,7 +596,7 @@ check it against the version `crewlet llm doctor` reports.
 
 ## Per-phase models
 
-Phase selection resolves by `providers.llm` **key**: `llm`, `llm_review`, `llm_subagent`, `llm_judge` and `llm_triage` each name an entry, including list-form fallback chains, or a [fleet](llm-fleets.md) as `fleet:<key>`. The seat's code work is its executor's run, so it runs on `llm`. See [Turn Engine — per-phase LLM models](turn-engine.md#per-phase-llm-models).
+Phase selection resolves by `providers.llm` **key**: `llm`, `llm_review` and `llm_triage` each name an entry, including list-form fallback chains, or a [fleet](llm-fleets.md) as `fleet:<key>`. The seat's code work is its executor's run, so it runs on `llm`. See [Turn Engine — per-phase LLM models](turn-engine.md#per-phase-llm-models).
 
 The model goes on the harness's `--model`, so one entry is one model; per-phase models mean one entry per model:
 
@@ -608,7 +620,6 @@ roles:
   - name: Engineer
     llm: [opus, claude-key]         # the executor: the plan first, the key when it is spent
     llm_review: sonnet              # the reviewer, on a cheaper model
-    llm_judge: haiku                # see the latency note below
     llm_triage: haiku               # a busy seat's wake triage
 ```
 
@@ -632,16 +643,15 @@ does for another harness's bundle, until it is replaced: sign the new harness in
 
 ### Auxiliary work and latency
 
-No turn waits on a side call before it starts: the turn-start blocks ask no model, and nothing after a turn asks one ([Agent Learning](agent-learning.md)). `llm_judge` serves the onboarding pass's round-cap [extension judge](turn-engine.md#round-cap-extension-judge), the one pass the engine extends; the executor is its harness's own run, capped by its `max_turns`. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester. Each call is one harness process, so each pays a launch, and each has a **fixed deadline** no entry setting widens:
+No turn waits on a side call before it starts: the turn-start blocks ask no model, and nothing after a turn asks one. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
 
 | Calls | Deadline |
 |---|---|
-| The extension judge | 30 s |
 | A busy seat's wake triage (`llm_triage`, [ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)), the whole decision | 90 s |
 
-The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. They are fixed because the judge runs on a phase already out of rounds and the triage holds the seat's router until it answers. A call cut off degrades rather than fails: the judge falls through to the rescue it was there to avoid, the triage leaves the wake for a turn of its own. A slow side model quietly does less.
+The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the triage holds the seat's router until it answers. A call cut off degrades rather than fails: the triage leaves the wake for a turn of its own. A slow side model quietly does less.
 
-**Point `llm_judge` and `llm_triage` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off at thirty seconds.
+**Point `llm_triage` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off.
 
 ---
 
@@ -653,7 +663,8 @@ A seat's `llm` (and every per-phase field) takes a **list**, tried in order for 
 - a missing or expired login (`auth`);
 - a `timeout`;
 - a run that failed for no reason the profile recognises (`server`: an error or overload the harness relayed from its vendor, a crash, a run not seen to its end; see [a helper that outlives the harness](#a-helper-that-outlives-the-harness));
-- output this build can no longer read (`profile_drift`), treated the same.
+- output this build can no longer read (`profile_drift`), treated the same;
+- standing instructions longer than the entry's harness keeps whole (`oversize`, its profile's [`file.max_bytes`](#a-channel-with-a-shape)), refused before the harness starts, and not sat out, since the next call may be shorter.
 
 Only a `fatal` failure stops the walk: a call the engine itself cannot make. That is a prompt it cannot render, a file of the call's it cannot write, or a harness it cannot start on this host (binary missing or not executable; no output file or process, refused before any harness exists; a `state_dir` whose filesystem keeps no lock per open file or whose volume could not reserve room for the harness's output; a process whose identity the engine could not read as it started, ended at once). Those are yours to fix. Apart from that last case, a harness that started is never `fatal`, however it ended.
 
@@ -750,7 +761,7 @@ A member's state comes from its plan, never from traffic: no call is sent to a m
 
 Both recognitions are `limit_markers` / `auth_markers` on the profile: a literal substring the vendor emits, plus (where it carries one) where the reset instant is and how to read it (`reset_separator` and `reset_unit`: `epoch`, `seconds`, or `clock` for a time of day followed by its zone in parentheses), so the sit-out is a datum, not a guess. A limit is also recognised, before any sentinel, by the harness's structured report (`limit_events`, below). Sentinels are matched against what the harness printed, which on a healthy call is **the model's own answer** (its prose and the arguments of every tool call), while a limit match throws the answer away, sits the entry out for every seat on the node and hands the seat to the next entry. So stdout is read on terms:
 
-- In a run the harness **reported failed** (a non-zero exit, or its own failure flag, `error_paths`), a sentinel counts anywhere in it: the harness has said this was no answer, so what it printed is its account of why.
+- In a run the harness **reported failed** (a non-zero exit, or its own failure flag, `error_paths` or `error_match`), a sentinel counts anywhere in it: the harness has said this was no answer, so what it printed is its account of why.
 - In a run it did **not**, a sentinel counts only where it **opens** what was said: the first non-empty line begins with it. That is the vendor's report standing where the answer should be (Claude Code's `Usage limit reached · resets …`); an answer that merely mentions a limit, or a tool call carrying one in its arguments, is the answer it is.
 
 Stderr is matched anywhere: the answer does not reach it. The anchoring is what makes the built-in profiles' generic sentinels safe to ship: Copilot's `rate limit` and `usage limit` are not measured vendor sentences, and on a clean run count only as the opening of a report. Under `marker_scope: events` a sentinel is instead the failure *class*, compared whole with the harness's own failure event and nothing else (see [harness flags drift](#harness-flags-drift--and-thats-a-config-edit-not-a-release)). Every sit-out logs `harness_limit_reported` with where its sentinel matched (`report`, `failed-run`, `stderr` or `event`) and the line it matched, so a doubtful one can be traced to what the vendor said.
@@ -817,15 +828,17 @@ home that the profile does not write: instructions, skills, commands, agents,
 hooks, shell start files and a model settings cache (`grok`'s). They are deleted whenever none of the seat's
 calls is in flight: as its first call opens a generation and as its last closes
 it ([Concurrency within a seat](#concurrency-within-a-seat)). This covers the
-engine-host calls (reviewer, delegated workers, onboarding, side passes); a
+engine-host calls (reviewer, side passes); a
 kept session would be a second, invisible memory, making calls non-reproducible
-and carrying one task's context into the next. Crewlet's memory is the
-[agent diary](agent-learning.md), the episode store and, for a seat's executor,
-its **sessions, kept per conversation**: taken out of the executor's box when
+and carrying one task's context into the next. What a seat's executor carries
+is its **sessions, kept per conversation**: taken out of the executor's box when
 its run ends, sealed into the object store under the turn's row of the executor
 log, and continued by the turn's relaunches and its conversation's next turn,
 whose brief says which session it continues and how earlier turns ended
-([Conversation Sessions](conversation-sessions.md)).
+([Conversation Sessions](conversation-sessions.md)). A seat's executor
+whose harness keeps a memory of its own carries that memory too: restored into
+every box its turns run in and merged back at each job's end
+([Where a seat's harness files are kept](code-sandbox.md#where-a-seats-harness-files-are-kept)).
 
 **The temporary directory is the engine's.** `TMPDIR` names `tmp` inside the
 seat's home, so what a harness spools stays with its seat. `tmp` is pruned with
@@ -892,6 +905,7 @@ other MCP server — the home's, a project's or a plugin's — starts beside it
 | `kimi-code` | `FetchURL`, and `WebSearch` where a Moonshot search service is configured (the agent file's allowlist) | The `.git` file ends the `AGENTS.md` chain and keeps the project's skills out of the prompt's `# Skills` list, which names them without a `Skill` tool. Telemetry off |
 | `hermes` | `web_search`, `web_extract` (`--toolsets web`) | The `.git` file ends its walk for `.hermes.md` and the `AGENTS.md` chain; it reads `CLAUDE.md` and `.cursorrules` from the call's directory alone. A seeded `config.yaml` turns off the coding brief a project marker within six levels above would switch on, the title request and memory |
 | `pi` | none — its built-in set has no web tool (`--no-tools`) | `--no-context-files`, because its `AGENTS.md` / `CLAUDE.md` walk goes up to `/` and ignores `.git`; `--no-approve` pins project trust to none; `--no-extensions`, `--no-skills` and the other discovery switches |
+| `antigravity-cli` | none — `search_web` is refused, since its model request is in no stream and would go uncharged, and 1.5.30 ships no fetch tool; a call that needs the web uses a web search MCP server the seat is granted, or another harness | The `.git` file ends its walk for rules, hooks and `.agents/mcp_config.json` at the call's directory, which holds the seat's server alone. `--settings` denies `read_file`, `write_file` and `command`, the only builtins a deny rule reaches; the call's `PreToolUse` hook refuses every other builtin by name, and a refused builtin's step that ran to `DONE` anyway fails the call (`error_match`). `--disable-slash-commands`, and `AGY_CLI_DISABLE_AUTO_UPDATE=true` |
 
 `crewlet llm doctor`'s shell probe is the measurement on your host: it asks the
 harness to run a command and believes only an answer it could not have guessed —
@@ -899,14 +913,14 @@ run it from the state directory you deploy with.
 
 ### Concurrency within a seat
 
-Delegated [workers](turn-engine.md#workers) run in parallel and belong to the
-*same* agent, so they share that seat's home. Pruning is keyed to the seat's
+A seat's calls on this host can run at once (its reviewer beside its wake's
+triage, or two of its turns), and they share that seat's home. Pruning is keyed to the seat's
 in-flight count crossing zero: the first concurrent call wipes and seeds, the
 last to finish wipes again. Each call takes one of the entry's `max_concurrent`
 slots while its harness lives, as does a seat's auxiliary command (an export, a
 usage report), inside the slot of the call it brackets. One exception: a model
-call made from *inside* a run's tool call on the same entry (the workers a
-`delegate` call starts) borrows that run's slot when
+call made from *inside* a run's tool call on the same entry (a memory filter)
+borrows that run's slot when
 the entry has none free, one borrower at a time, since the run's harness is idle
 until the call answers.
 
@@ -925,7 +939,7 @@ the seat's one login home and run in turn.
 sequenceDiagram
     participant P as Reviewer (seat A)
     participant W as Workspace
-    participant S as Worker (seat A, delegated by its executor run)
+    participant S as Wake triage (seat A)
     participant B as Reviewer (seat B)
     P->>W: acquire(A) — in-flight 0→1
     W->>W: prune A/home, seed settings + credentials
@@ -947,14 +961,14 @@ tool rides a prompt and no call is read out of a model's prose
 Where the loop runs, what else it may touch and how long it lives are the
 **phase's** to decide, never the entry's; there is no setting for it:
 
-| | A seat's executor | Every other phase — the reviewer, a delegated worker, the onboarding pass, a side pass |
+| | A seat's executor | Every other phase — the reviewer, a side pass |
 |---|---|---|
 | Where it runs | a sandbox box: the launching entry's `run_in`, else `providers.sandbox.default_run_in` | a subprocess of this engine |
 | The harness's shell and editor | **enabled** — the run is a fully permissioned harness | denied — the seat's tools are its only working tools |
 | How it reaches the seat's tools | over HTTP, the [MCP bridge](#the-tool-bridge) | a stdio relay into a unix socket this process serves for the run alone ([below](#the-seats-tools-as-one-mcp-server)); no listener |
 | Who decides each call | the bridge: grant, skill guard, fence, order and the run's end, per call; the rounds are the harness's alone | the phase's tool loop: grant, skill guard, fence, budget, round cap, terminator, a person's note ([every gate](#every-call-passes-the-phases-gates)) |
 | Lifetime | **detached** — outlives the turn, resumes it later | the turn's own: the phase starts a run, ends it when needed, and starts the next |
-| Needs | a sign-in *plus* a harness runner for the harness (`claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`), `providers.sandbox` and a bridge the box can reach | a sign-in on this host, and a tool route in the harness's profile (`mcp`) |
+| Needs | a sign-in *plus* a harness runner for the harness (`claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` or `antigravity-cli`), `providers.sandbox` and a bridge the box can reach | a sign-in on this host, and a tool route in the harness's profile (`mcp`) |
 
 **The executor is the vendor's whole harness**: a real shell, editor and
 checkout. **Every other phase is the turn's own**: every call passes the phase's
@@ -963,10 +977,10 @@ sandbox is needed. The reviewer stays on this host and a separate model call: a
 reviewer must not be the thing reviewed.
 
 So one entry serves both: a seat whose `llm` names a `claude-code` entry runs
-its executor as Claude Code in a box and its reviewer, workers and side passes
-as Claude Code on this host. A harness with no harness runner serves the second
+its executor as Claude Code in a box and its reviewer and side passes as
+Claude Code on this host. A harness with no harness runner serves the second
 column alone — a launch passes over it — and a seat whose executor chain holds
-no `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi` entry is refused on the write.
+no `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` or `antigravity-cli` entry is refused on the write.
 
 ### The executor's run in a box
 
@@ -1020,7 +1034,7 @@ off from is announced against the turn as `provider_fallback`, as a call's is.
 
 **The run names the model exactly as the entry's other calls do.** An entry's
 `model` is in its harness's own grammar, and every call the entry makes on this
-host (reviewer, worker, round-cap judge, wake triage, fallback), like an
+host (reviewer, wake triage, fallback), like an
 executor run, hands it to the harness as written (`${VAR}` resolved, through the
 profile's `model_args`). For `opencode` the grammar is `<provider>/<model>`,
 split at the first slash, so one value serves both:
@@ -1128,10 +1142,9 @@ own, so the engine's tool loop cannot see one end in prose or ask the model
 again: a run whose model writes its report as text instead of calling
 `submit_work` over the bridge comes back with no submission, and the phase is
 rescued as `incomplete` straight away. On this host a phase that finishes by a
-call — the reviewer by `submit_review`, a worker by `submit_result`, the
-onboarding pass by `mark_onboarded` — follows the same ending with another run,
-opened by a corrective naming its tool, up to twice (see
-[Turn Engine](turn-engine.md#round-cap-extension-judge)). The executor's run has
+call — the reviewer by `submit_review` — follows
+the same ending with another run, opened by a corrective naming its tool, up to
+twice (see [Turn Engine](turn-engine.md#finishing-correctives)). The executor's run has
 instead the seat's system prompt, which tells it the run ends with that call.
 Its requests are uncapped unless the seat's `role.sandbox.max_turns`, else
 `providers.sandbox.default_max_turns`, sets a turn cap, which its harness's own
@@ -1152,8 +1165,8 @@ and the failure shape are the same. The name `crewlet` is **reserved**: an
 `mcp_servers` entry may not use it, because the bridge is written into every
 executor run's server list under it. Each route's server is the one a phase on
 this host reaches through its relay (`internal/toolsession`), kept in step with
-the seat's *live* tool set. The run holds every tool its seat does from launch
-and no discovery pair: the harness keeps a large server's tools out of its
+the seat's *live* tool set. The run holds every tool its seat does from launch:
+the harness keeps a large server's tools out of its
 requests itself (Claude Code's tool search, OpenCode's Code Mode) and keeps
 `crewlet` in front of its model, which is why the engine's own tools and the
 seat's MCP servers are served apart ([The tool bridge](code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)).
@@ -1256,15 +1269,10 @@ Every bridged call is appended to the run's durable row, bounded at 200 with
 the **middle** dropped. That log is the whole record a resume has, since the
 process collecting a run may not be the one that launched it.
 
-Each append also carries what the run's bridged calls have cost the engine so
-far (the workers the harness delegated to), because they happen after the launching part of the turn
-ended and charged what it spent. The part of the turn that resumes from the run
-pays them to the turn's [work item](../guides/worklet.md#spend-is-on-the-task),
-beside the run's own tokens. Each call is recorded under the run it was made for
-and that run's round (the bridge session is given both before its box exists),
-so a call still in flight when the turn launches its next run (a delegated
-worker outliving its harness) costs nothing on any run's record, where the next
-run's resume would pay for it as its own. How such a call is listed:
+Each call is recorded under the run it was made for and that run's round (the
+bridge session is given both before its box exists), so a call still in flight
+when the turn launches its next run (a slow MCP call outliving its harness) is
+never filed as the next run's own. How such a call is listed:
 
 - It is listed in its round's log, marked late, where the next run carries the
   round on (a loss's relaunch, a person's answer's, a replaced sign-in's, a
@@ -1322,7 +1330,7 @@ A profile declares each of the two kinds its harness has:
 | Call | First | Then | Then |
 |---|---|---|---|
 | A seat's run — every harness run of a phase, the seat's tools served to it (an `llm.Request` with `Agent` set) | `append_system_prompt` | `system_prompt` | the transcript |
-| Every other call: a side pass the engine runs on the seat's behalf — the round-cap judge, the wake triage | `system_prompt` | `append_system_prompt` | the transcript |
+| Every other call: a side pass the engine runs on the seat's behalf — the wake triage | `system_prompt` | `append_system_prompt` | the transcript |
 
 **A seat keeps the vendor's prompt**: it is written for an agent and moves with
 every model the vendor ships, and the seat's prompt follows it. **A side pass
@@ -1360,6 +1368,9 @@ and, on a call that offers tools, one sentence more:
 
 > Act through Crewlet's tools, the `crewlet` MCP server's — never through the
 > coding tool's own file, shell or task tools.
+
+followed by the profile's `mcp.prompt_line` where it has one: Antigravity
+CLI's tells its model where a tool's schema is read.
 
 The vendor's prompt says what the model is, and says it first. Claude Code
 2.1.310 opens every request that appends with "You are Claude Code, Anthropic's
@@ -1403,6 +1414,7 @@ omits a whole `Goal` family it ships; Qwen Code reads its prompt from a file a
 | `kimi-code` | 2.7.2 | flag, agent file: `--agent-file`, body `{system}` | flag, agent file: `--agent-file`, body `{system}` then `${base_prompt}` | none: the vendor's per-call text follows the engine's |
 | `hermes` | 0.23.3 | — | — | — |
 | `pi` | 1.6.0 | flag, file: `--system-prompt` | flag, file: `--append-system-prompt` | none; the working directory follows the engine's text, in the same block |
+| `antigravity-cli` | 1.5.30 | — none | discovered file, read always: `AGENTS.md` in the call's directory, which agy places among its rules | the home's `GEMINI.md`, `AGENTS.md` and always-on rules, in the same rules block |
 
 Where a harness has one channel, both kinds of call take it: `copilot` and
 `muse-code` keep their prompt for a side pass too, and `hermes` carries the
@@ -1417,6 +1429,9 @@ text in the transcript for both.
   model whole with it, on 0.171.0). Not `developer_instructions`, although it would sit
   higher: it is a string, so it reaches codex on argv, or in a `--profile` file a
   seat's concurrent calls share.
+- `antigravity-cli` cuts each instruction file past 24,000 bytes (measured on
+  1.5.30). A seat's executor run whose standing instructions are longer is
+  refused, naming the bound ([Antigravity CLI](code-sandbox.md#antigravity-cli)).
 - `copilot` has no flag, variable or file that replaces its prompt in prompt
   mode. Its `AGENTS.md` text lands inside the system prompt as a custom
   instruction block, after the vendor's identity, tool guidance and environment
@@ -1491,8 +1506,8 @@ append_system_prompt:
   next.
 - `{system}` substitutes the text itself into argv, for a harness with no file
   variant. A seat's system prompt carries the org chart, policies, the seat's
-  backstory and roster, and its `## Personal memory` and `## Similar prior work`
-  prefetches; on argv all of it is readable by every account on the machine
+  backstory and roster, and its prefetched blocks (the chat thread it was woken
+  in, among them); on argv all of it is readable by every account on the machine
   through `/proc/<pid>/cmdline`, and bounded by `ARG_MAX` (256 KB on macOS, the
   limit `grok`'s channels live under).
 
@@ -1513,8 +1528,13 @@ is where the check matters.
 #### A channel with a shape
 
 **`file`** shapes the file a `{file}`, `env` or discovered channel writes:
-`{name, template, discovered}`. Without it the file is the system prompt alone,
-under a name no harness reads on its own.
+`{name, template, discovered, max_bytes}`. Without it the file is the system prompt alone,
+under a name no harness reads on its own. `max_bytes` is the most of the file, as
+written, the harness keeps whole: a call whose file would be longer is refused
+before the harness starts, as `oversize`, naming the bound, and the chain walks on
+([below](#falling-back-between-entries)), never running the call with its
+instructions cut unseen. `antigravity-cli` sets 24,000, where 1.5.30 cuts an
+`AGENTS.md` (measured).
 
 Kimi Code's only per-call channel is `--agent-file`, which takes an *agent
 definition*: YAML frontmatter naming the agent, describing it (required) and
@@ -1823,11 +1843,10 @@ The switch is `OPENCODE_CONFIG_PROJECT_DISABLE` because OpenCode 2 reads `OPENCO
 | `claude-code` | `WebFetch` and `WebSearch` move from `--allowedTools` to `--disallowedTools` | refused on 2.1.310 |
 | `codex` | `-c web_search="disabled"` in place of `"live"`; the read-only sandbox already cuts the shell's network | the request offers no `web_search` tool, on 0.171.0 |
 | `opencode` | the seeded policy keeps its deny-all rule and drops the two allow rules | measured on 2.3.2 against a stub provider: no tool offered; not measured on a host signed in |
-| `pi` | nothing changes: `--no-tools` already sends no tools | measured on 1.6.0 (no web tool exists) |
 | `copilot` | `web_fetch` and `web_search` leave `--available-tools`, which then names `crewlet` alone (an empty one offers every tool), and no URL is allowed | refused on 1.0.114: "Tool 'web_fetch' does not exist", with every URL allowed |
 | `kimi-code` | both channels' agent file lists `mcp__crewlet__*` alone, without `WebSearch` and `FetchURL` | refused on 2.7.2 |
 
-Every other profile has no `web_denial`, says why in `web_tools_note`, and refuses `web_tools: denied`, so it cannot serve Ask Crewlet until one is measured and added (an operator may supply their own `web_denial` in `overrides` and owns that claim). `crewlet llm doctor` runs its web probe on a denied entry and on the helper's run of an assigned entry, and reports a fetch that succeeded as a problem, as it does a shell that ran on a profile denying local tools.
+A harness with no web tool on any route has nothing to turn off, and its profile says so with `no_web_tools`: `web_tools: denied` runs it as it stands. That is `pi` (`--no-tools` sends no tools, measured on 1.6.0) and `antigravity-cli` (`search_web` is never declared, since its search is a model request no stream reports and would go unmetered, and 1.5.30 ships no fetch tool). Every other profile has no `web_denial`, says why in `web_tools_note`, and refuses `web_tools: denied`, so it cannot serve Ask Crewlet until one is measured and added (an operator may supply their own `web_denial` in `overrides` and owns that claim). `crewlet llm doctor` runs its web probe on a denied entry, on any entry of a `no_web_tools` profile and on the helper's run of an assigned entry, and reports a fetch that succeeded as a problem, as it does a shell that ran on a profile denying local tools.
 
 **Ask Crewlet needs no tool of its own, by construction.** Its tools are the person's own requests, served to its harness as the `crewlet` server like any phase's ([ADR-0049](https://github.com/crewlet/crewlet/blob/main/adr/0049-a-phases-tools-reach-its-cli-as-one-mcp-server.md)), and nothing else may be on offer. A deny list names the tools a release had: measured on Claude Code 2.1.310 with no login, the seats' deny list still left thirteen tools, Workflow, SendMessage and EnterWorktree among them. So a profile Ask Crewlet runs on declares `tools_off`: the argument runs that leave the harness with no built-in tool and no server but those its `mcp` block names, and the flags that would bring one back. A helper runs on an entry only when the argv its calls run (web denied) carries each run once and none of those flags, and its `mcp` allow list names the engine's tools alone, which an override cannot quietly undo:
 
@@ -1838,6 +1857,7 @@ Every other profile has no `web_denial`, says why in `web_tools_note`, and refus
 | `codex` | none: its shell is switched off, but `apply_patch` has no switch, and its patch check answers whether a file outside the call holds given lines | refused |
 | `opencode` | none the gate reads: the denial's deny-all offered no tool against a stub provider (measured on 2.3.2), but it is a seeded file, and `tools_off` checks the argv alone; the denial's run with tools (the crewlet tools allowed above the deny-all) is not yet measured to offer those alone | refused: needs a `tools_off` the gate can check against a seeded policy, and that measurement ([#1905](https://github.com/crewlet/crewlet/issues/1905)) |
 | `kimi-code` | none expressible: its denied agent file lists only `mcp__crewlet__*` and offered no tool on 2.7.2, but `tools_off` judges an argv, and Kimi's allowlist rides a file | refused |
+| `antigravity-cli` | none: it has no web tool (`no_web_tools`), but no argument run is measured to leave it with no tool of its own (`tools_off`) | refused |
 
 **`pi` is the one profile that denies every tool outright** (`--no-tools`), and honestly so: measured off its actual request, the baseline is `bash`, `edit`, `read` and `write`, with no web tool to keep, and `--no-tools` sends the tool array empty. The same flag on a harness that *has* a web tool would cut it silently, so a test refuses it for every other profile.
 
@@ -1845,7 +1865,7 @@ Both stances are profile fields, so an operator can override them: `overrides.lo
 
 ### The seat's tools, as one MCP server
 
-For one harness run, the phase's tools are served as an MCP server named `crewlet` (`internal/toolsession`), kept in step with what the phase offers *now*: a tool activated mid-run is added and the harness is told the list changed. The profile's [`mcp` block](#profile-fields) tells the harness to start it as `crewlet mcp-relay <socket>`, on its argv, in a configuration file in the call's own working directory, or through its environment, never in a file in the seat's home (shared by every call of the seat), and to let its model call the server's tools without asking: a headless run has nobody to ask, and a tool its policy does not allow is refused. The allowlist names the server rather than each tool (`mcp__crewlet__*`, Copilot's `crewlet`), so a mid-run tool is on it too. The model sees the tools under the harness's spelling (`mcp__crewlet__search` on most, `crewlet_search` on OpenCode, `crewlet-search` on Copilot) and every call is matched back to the engine's name.
+For one harness run, the phase's tools are served as an MCP server named `crewlet` (`internal/toolsession`), listing what the phase offers, fixed for the run. The profile's [`mcp` block](#profile-fields) tells the harness to start it as `crewlet mcp-relay <socket>`, on its argv, in a configuration file in the call's own working directory, or through its environment, never in a file in the seat's home (shared by every call of the seat), and to let its model call the server's tools without asking: a headless run has nobody to ask, and a tool its policy does not allow is refused. The allowlist names the server rather than each tool (`mcp__crewlet__*`, Copilot's `crewlet`). The model sees the tools under the harness's spelling (`mcp__crewlet__search` on most, `crewlet_search` on OpenCode, `crewlet-search` on Copilot, `search` with the server apart on Antigravity CLI) and every call is matched back to the engine's name.
 
 **The relay is a pipe.** [`crewlet mcp-relay`](../reference/cli.md#crewlet-mcp-relay) copies the harness's stdin to the run's unix socket and the socket back to stdout, and reads only the socket path on its command line: not the environment, which harnesses disagree about handing a server, and not a configuration file. It is no client of a node's API and carries no credential.
 
@@ -1857,7 +1877,9 @@ For one harness run, the phase's tools are served as an MCP server named `crewle
 
 **Each tool is advertised with its hints.** A tool's MCP annotations travel with it because harnesses decide with them: Claude Code and Qwen Code make two calls at once only when both are to read-only tools, and Codex runs a read-only tool its approval policy would otherwise refuse. A tool with none is treated as an unknown write.
 
-**A profile with no `mcp` block cannot be handed tools.** Its entry still answers a text function (a judge, classifier, summary), and a seat's phase on it is refused, naming `overrides.mcp`. Every built-in profile has one; `custom` starts without.
+**Each listed tool's schema is also a resource**, `crewlet-tool:///<tool>`, for a harness that names a tool to its model alone and has the model read its schema: Antigravity CLI, whose model reads it with `read_resource` on a phase with no file tool. A read answers only a tool the run lists, so a model reads nothing it could not call.
+
+**A profile with no `mcp` block cannot be handed tools.** Its entry still answers a text function (a triage, classifier, summary), and a seat's phase on it is refused, naming `overrides.mcp`. Every built-in profile has one; `custom` starts without.
 
 ### Every call passes the phase's gates
 
@@ -1866,11 +1888,10 @@ The harness decides *when* to call; the phase decides *whether*. Every call reac
 - **The grant and the skill guard** are the phase's tool surface. A call naming a tool the phase does not offer now is answered and runs nothing, as is a call made under another name than the model asked for: Hermes rewrites a name its list does not hold to a close one that it does, and runs that with the model's arguments.
 - **The seat fence** before every run and before and after every call, because calls are what reach outside the engine. A node whose lease on the seat moved stops there.
 - **The budget.** Each model request is charged as the harness's record shows it, before any call it asked for runs; a charge the counter refuses cuts the phase and none of that request's calls run. A full window is asked about only where the harness would ask its model again (once every call of a response is answered), never as a call is admitted, so the calls of the request that filled it still run, and a submission among them still finishes the phase.
-- **The round cap.** A round is one model request. The last allowed round's calls run, their answers are withheld, and the run ends with the phase out of rounds (`exhausted_rounds`), where the [round-cap judge](turn-engine.md#round-cap-extension-judge) takes over. A window the last round filled is a phase out of rounds, not one the budget refused.
+- **The round cap.** A round is one model request. The last allowed round's calls run, their answers are withheld, and the run ends with the phase out of rounds (`exhausted_rounds`), which is [rescued](turn-engine.md#finishing-correctives). A window the last round filled is a phase out of rounds, not one the budget refused.
 - **A call that ends or parks the phase runs alone**, a terminator (`submit_work`, `submit_review`, …) or a detached call (a proposal Ask Crewlet parks its turn on), after every other call of its response has run, so a delivery made beside a submission is recorded before the submission is judged. It waits only for calls the harness could be making beside it (the profile's `concurrency`), and at most two seconds.
 - **A call too long to hold the harness for**, still running a tenth of the harness's tool timeout (at least five seconds) before it would fire, is answered "still running". The run ends, the call goes on, and the next run is handed its result. (A harness giving up on a call the engine still ran would send its model to make it again.)
 - **A person's note** ends the run once the calls of the response it arrived during are answered, and the next run reads it as a **user message**, never inside a tool's result, which any tool's output could imitate (see [Steering a running turn](turn-engine.md#steering-a-running-turn)).
-- **A tool activated mid-run** is offered at once on a harness that re-reads the list (`mcp.relists`), the activation's answer held (at most two seconds) until it has, so the request it lets the harness make already offers the tool. Otherwise the run ends after the activation and the next starts with the new list.
 - **Arguments that did not parse** are answered with why, as a failed result the model can fix. The tool never runs on an empty object, nor on an object the harness made of what the model wrote where the harness's record shows the model wrote something else.
 - **A panic** in a tool cuts the phase, logged with its stack.
 - **A call is the phase's, not the connection's.** It runs under the phase's context, so a harness that gives up or dies cancels nothing a tool is half-way through writing; its result is recorded either way.
@@ -1894,7 +1915,7 @@ The engine sees every call the harness makes to its server and nothing between: 
 |---|---|
 | `end` | the model stopped: its last response called nothing, read as a round of prose always was, a finish or a [corrective](#when-the-harness-answers-with-nothing) |
 | `cap` | the harness's own turn cap (the profile's `cap`): the phase out of rounds by another name, never a failure; that round's stop reason is `cap` |
-| `stopped` | the engine: the phase finished, parked, paused for a note, handed a call to the next run, needed a re-list, ran out of rounds or was stopped |
+| `stopped` | the engine: the phase finished, parked, paused for a note, handed a call to the next run, ran out of rounds or was stopped |
 | `failed` | the harness failed, or never started |
 
 A failed run says why from its stderr and the harness's own failure events (`mcp.failure_events`) and nothing else: a run with tools prints every call's arguments and results, so its output is never quoted in an error or log line.
@@ -1921,6 +1942,7 @@ Measured per harness against the installed binary, through the engine's own code
 | `kimi-code` | the call's own `.kimi-code/mcp.json` (`KIMI_CODE_TRUST_WORKSPACE=1`); the agent file lists `mcp__crewlet__*` | its wire log in the seat's home, by the working directory its `profile.bind` names | name and arguments | one at a time | no | 600 s (`toolTimeoutMs`) | none, unless `KIMI_LOOP_MAX_STEPS_PER_TURN` is set |
 | `hermes` | the home's `config.yaml`, the run's relay and socket through its environment; `--toolsets web,crewlet` | a file in the call's directory a post-request hook appends each response to, under the names the model asked for | name and arguments | one at a time | no | 600 s (in that file) | none: the round cap stops it |
 | `pi` | `-e builtin:mcp` and an extension in the call's directory registering the server; `--tools mcp__crewlet__*` | its session file in the call's directory | name and arguments | at once | yes, a request or two late | 600 s (the registration's `timeout`) | none |
+| `antigravity-cli` | the call's own `.agents/mcp_config.json`; every other builtin refused by the call's `PreToolUse` hook | its `stream-json` output | name and arguments: every call through `call_mcp_tool` (its `ServerName`, `ToolName` and `Arguments`), each tool named to the model alone and its schema read with `read_resource` at `crewlet-tool:///<tool>` ([why](code-sandbox.md#antigravity-cli)) | one after another | yes, on `list_changed` | 600 s (the server's `timeoutSeconds`; 3 minutes unset) | none |
 
 **Where a harness departs from what the gates assume:**
 
@@ -1983,7 +2005,7 @@ Output that is not JSON is still an answer: a banner, a warning, or the vendor's
 A model that spends its whole output budget on hidden reasoning exits 0, reports success, bills output tokens and leaves the answer field **empty**. That is a *model* outcome, so the backend hands it back as an answer of nothing rather than an outage:
 
 - **The round is charged.** An empty answer costs tokens and reaches the budget.
-- **The tool loop asks again.** A run whose model stopped with nothing, or, in a phase that finishes by a call, with prose and no call, is followed by another run opened by a corrective. In every phase that finishes by a call (the reviewer, onboarding, a worker) it is the finishing corrective naming the phase's submission, up to twice in a row on one allowance with a round that answered in prose: a round without the call ends the phase only into its rescue, so a second identical send is worth its round. A loop that does not finish by a call gets a single corrective naming what went wrong: a prose answer is a legitimate finish there, and there is no rescue for a second nudge to beat.
+- **The tool loop asks again.** A run whose model stopped with nothing, or, in a phase that finishes by a call, with prose and no call, is followed by another run opened by a corrective. In every phase that finishes by a call (the reviewer) it is the finishing corrective naming the phase's submission, up to twice in a row on one allowance with a round that answered in prose: a round without the call ends the phase only into its rescue, so a second identical send is worth its round. A loop that does not finish by a call gets a single corrective naming what went wrong: a prose answer is a legitimate finish there, and there is no rescue for a second nudge to beat.
 - **It is counted.** `empty_answer_rounds` on the phase record is the number of rounds that reached nobody. It shows in `crewlet llm doctor`, which names an empty answer as such rather than `it said: ""`.
 
 If it repeats, change the entry's **`model`**. There is no per-call effort or thinking budget to turn down: a headless harness takes neither, and its own configuration of the model is the harness's (see [What an entry does not set](#what-an-entry-does-not-set)).
@@ -2765,6 +2787,7 @@ sidesteps all of this.
 | `kimi-code` | `kimi` | Kimi Code OAuth (Moonshot), or a Moonshot API key (`KIMI_MODEL_API_KEY`) | **MoonshotAI's own harness**, `@moonshot-ai/kimi-code`, not the unscoped `kimi-code` npm package, which wraps Claude Code behind a proxy and installs its own `kimi` (a `1.0.x` version is that one). `kimi login` runs a device-code flow; no logout or status subcommand. Under `auth.mode: api-key` the key goes in `KIMI_MODEL_API_KEY` and the entry's `model` in `KIMI_MODEL_NAME`, a model of the harness's own that refuses `--model` beside it; `KIMI_MODEL_BASE_URL` and `KIMI_MODEL_PROVIDER_TYPE` in `env` name another endpoint. Runs `--output-format stream-json`: the default `text` prefixes every line with `• ` and re-wraps it, so no profile can read an answer from it. Tools are denied in the **agent file** that also carries the system prompt (measured: 25 tools down to `FetchURL`, plus `WebSearch` where a Moonshot search service is configured). A seat's agent file puts its text ahead of Kimi's own prompt (`${base_prompt}`) and lists the seat's tools (`mcp__crewlet__*`); a side pass's replaces it. A text function's counts are estimated; a run with tools reads them from its wire log. Runs a seat's executor on 2.7.2, through `kimi web` ([its runner](code-sandbox.md#kimi-code)). |
 | `hermes` | `hermes` | Nous Portal, or any of 30+ providers it fronts | `hermes auth` for the credential wizard, `hermes status` for state; `hermes auth logout` needs a provider name, so no logout is declared. Runs `hermes -z`, whose contract is the final response text only, so tokens come from `--usage-file`. Tools are denied with `--toolsets web` on argv, replacing the run's enabled set; `--toolsets web,crewlet` on a run with tools, whose server is declared in the home's `config.yaml` with the run's relay and socket in its environment. **`-p` selects a profile on this harness**, not a prompt. No system-prompt channel: the seat's text rides the transcript, under the vendor's prompt. A provider key (`OPENROUTER_API_KEY`, …) goes in `env`, and `doctor` counts it ([A provider key in `env`](#6-a-provider-key-in-env-opencode-hermes-pi)). Each `-z` turn runs in a gateway Hermes starts per home, so a seat's calls run one at a time and the gateway is stopped as each ends (`home_daemon`). Runs a seat's executor ([Hermes Agent](code-sandbox.md#hermes-agent)). |
 | `pi` | `pi` | Claude Pro/Max, ChatGPT Plus/Pro, GitHub Copilot — whichever it is logged into | `@earendil-works/pi-coding-agent`. **No headless login**: `pi auth login` needs the provider's name and a terminal, so `crewlet llm login` starts its TUI in the credential directory and you type it there. `--no-tools` denies every tool, honest here because its built-in set has no web tool; a run with tools loads the seat's server as an extension and offers only its tools (`--tools mcp__crewlet__*`). Prompt on stdin; system prompt in a file on both channels: `--append-system-prompt` for a seat, which keeps pi's prompt, `--system-prompt` for a side pass. `--no-context-files`, because its `AGENTS.md` walk goes up to `/` past the `.git` marker. A text function's tokens are estimated, a run with tools reads them from its session file ([Token accounting](#token-accounting)). A provider key goes in `env` under that provider's own variable, and `doctor` counts it. Runs a seat's executor ([Pi](code-sandbox.md#pi)), on a key in `env` or its login. |
+| `antigravity-cli` | `agy` | a Gemini API key (`GEMINI_API_KEY`, `auth.mode: api-key`), or Application Default Credentials under `subscription` | **Google's static binary**, written for 1.5.30. No login subcommand: run `gcloud auth application-default login` and adopt `~/.config/gcloud/application_default_credentials.json` with `-from-host`; the profile then sets `AGY_ADC_AUTH=true`, and `GOOGLE_CLOUD_PROJECT` passes through. A key home's settings name `modelProvider: gemini`, which a key needs beside it. An Antigravity account login lives in the keyring and is not offered. Runs `--output-format stream-json --dangerously-skip-permissions --disable-slash-commands`, the prompt on stdin, with `AGY_CLI_DISABLE_AUTO_UPDATE=true`. Its own tools are what the agent `--agent crewlet` names declares: `.agents/agents/crewlet.md` in the call's directory, `tools: []`, leaves its model agy's MCP tools (`call_mcp_tool`, `list_resources`, `read_resource`) and `manage_task`, which agy always adds; a call that finds no such agent fails naming the file. After it come `--settings` deny rules for `read_file`, `write_file` and `command`, and a `PreToolUse` hook in the call's `.agents/hooks.json` refusing every builtin that reads, writes, runs or delegates. The seat's server is the call's `.agents/mcp_config.json`; the system prompt is the call's `AGENTS.md`, which agy places among its rules. Tokens are each `agent_response` step's own. **Runs a seat's executor** on 1.5.30 ([Antigravity CLI](code-sandbox.md#antigravity-cli)). |
 | `custom` | — | — | Ships nothing; declare everything under `overrides`. |
 
 **The binary has to be on the engine host.** A harness is a process the engine
@@ -2937,6 +2960,7 @@ removes a field.
 | `event_type_path` | Where a `jsonl` line names its event kind. |
 | `text_events` | The event kinds whose text is the answer. |
 | `error_paths` | A boolean the harness sets when it failed despite exiting zero. |
+| `error_match` | Each line the harness prints when the run failed despite exiting zero: its `match`, conditions by `path` and `equals` (or `prefix`, or `one_of`, a list of values), and what the run's error `says` of it, in the profile's own words, since a run with tools prints the tools' words. For a harness that says so by a value rather than a boolean: `antigravity-cli`'s `result` with `status: "ERROR"`, which a per-minute 429 it gave up on ends with, exit 0, and its step of a builtin the call refuses that ran to `DONE` anyway, the hook's refusal ending it `ERROR`. |
 | `usage` | `{input, output, cache_read, cache_write, reasoning, input_includes_cache}`: where the token counts are, each a list of paths tried in order. `reasoning` is added to output, for a harness that reports it apart. `input_includes_cache: true` says the input count already holds the cache reads and writes, which are then not added to it. A step spelled `*` sums over every member of the object or array there — usage paths only ([Token accounting](#token-accounting)). |
 | `usage_file_args` | The flag asking the harness to write its counts to a file, with `{usage_file}`. |
 | `session_args` | The flag naming the call's session, with `{session}` — 32 hex characters minted per call. |
@@ -2946,7 +2970,7 @@ removes a field.
 | `isolation_env` | A vendor's own switch that keeps the harness from reading configuration outside its seat's home and its call's directory, with the value that turns that reading off — set on every command the profile runs, and refused in `env`, `passthrough_env` and the entry's `env`, each of which is layered over it. The name the harness reads first, never a fallback spelling of it. Never empty (a harness that reads `1` as on reads an empty value as off), never a credential, `HOME`, an XDG home, `TMPDIR` or a relocated variable. |
 | `env` | Fixed child environment. Never a credential, never `token_env` or `api_key_env`, and never a variable the engine sets to isolate the call (`HOME`, the XDG homes, `TMPDIR`, a `config_env`, `work_config_env` or `isolation_env` variable). |
 | `passthrough_env` | Engine variables forwarded to the child. Never a credential, and never an isolation variable. |
-| `subscription_env` | Child environment set under `auth.mode: subscription` alone, over the entry's `env`: what tells a harness that picks its sign-in from its environment to use the login the seat's home holds (a variable that under `api-key` would overrule the key). Never a credential, `token_env`, `api_key_env`, an isolation variable or a variable `env` sets, and never empty; an entry under `subscription` whose `env` names one is refused. |
+| `subscription_env` | Child environment set under `auth.mode: subscription` alone, over the entry's `env`: what tells a harness that picks its sign-in from its environment to use the login the seat's home holds (a variable that under `api-key` would overrule the key; `antigravity-cli`'s `AGY_ADC_AUTH`). Never a credential (a credential-shaped name holding a boolean is a switch, and passes), `token_env`, `api_key_env`, an isolation variable or a variable `env` sets, and never empty; an entry under `subscription` whose `env` names one is refused. |
 | `token_env` | The variable a headless subscription token goes in (`auth.token`, or this variable itself, under `auth.mode: subscription`). An environment variable name, and refused otherwise ([above](#configuration-reference)). |
 | `api_key_env` | The variable a metered key goes in (`auth.api_key`, or this variable itself, under `auth.mode: api-key`). An environment variable name, and refused otherwise ([above](#configuration-reference)). |
 | `api_key_model_env` | Where the harness reads its model when the key in `api_key_env` signs it in, for a harness whose key is part of a model of its own (`kimi-code`'s `KIMI_MODEL_NAME`). Under `auth.mode: api-key` the entry's `model` goes there and `model_args` is not passed; under any other mode it is removed. An entry's `env` may not set it, and `inherit-env`, which forwards only the key, is refused. Needs `api_key_env`. |
@@ -2989,20 +3013,22 @@ removes a field.
 | `login_keys` | By a credential file's name, the key paths (dotted, into a JSON object or a `.toml` file's tables; a variable's name in a `.env` file) that are its login, for a **mixed** file the harness also reads its own settings from: `copilot`'s `config.json` (`copilotTokens` and `authTokens`, which Copilot keeps the same token under, and `lastLoggedInUser` and `loggedInUsers`), `kimi-code`'s `config.toml` (`default_model`, `default_provider`, `models`, `providers`, `services`, `thinking`), `hermes`'s `.env` (each provider's API key variable, never a base URL or another setting). A seat home on the engine host is seeded with only these fields, whatever else the shared copy holds, and a box with the file whole, its settings with its login, as a person's own home holds it; a refresh is judged changed, and the shared login moved, on these fields alone; what a refresh carries back is the file's `refresh_keys`. Holding none of them such a file is not a login: `doctor` does not report it, a bundle does not carry it, a logout leaves it, and it does not keep a configured bundle from being restored. JSON is read as written (with its `//` lines set aside where `comment_lines` names the file), and a `.env` file as Hermes reads one (comments, an `export` prefix, quoted values); a mixed file that does not read in its format counts as a login and is not seeded, and a key named twice in one object is no reading. A file not named here is a login whole. Each name must be a `credential_paths` file name. |
 | `comment_lines` | The JSON credential files the harness writes lines opening with `//` into (`copilot`'s `config.json`), read with those lines set aside. In any other JSON credential file such a line does not read, so nothing is carried from that copy. Each name must be a `credential_paths` file name. |
 | `refresh_keys` | By a credential file's name, the key paths (`*` for every key of an object or index of an array there) a refresh carries back from a seat's call or a box's run: the file's tokens and their expiry (`claude-code`'s `claudeAiOauth.accessToken`, `refreshToken` and `expiresAt`; `grok`'s `*.key`, `*.refresh_token` and `*.expires_at`). Every other byte, an endpoint, a provider or client choice, a key a call minted (`muse-code`'s `api_key`), stays as the shared login holds it: only a field the shared copy already holds takes the copy's value, a string for a string or a number for a number, and the file is written in the shared copy's layout, never as the copy's bytes. A file not named here carries nothing back. A copy that does not read in its format carries nothing, and the shared login stays. A login command (`crewlet llm login`) takes the whole file. Each name must be a `credential_paths` file name. |
-| `identity_keys` | By a credential file's name, the key paths (`*` stands for every key of the object there; a last `@subject` reads the value as a JWT and holds its subject claims, `sub` and any claim naming a user or account id) whose values say which login the file is, whose account at which provider: `codex`'s `auth.json` names its ChatGPT account at `tokens.account_id` and a stored key at `OPENAI_API_KEY`, `grok`'s `auth.json` each entry's `*.user_id`, `kimi-code`'s `config.toml` its `default_provider`, `providers` and `services`. A refresh a seat's call or a box's run carries back is written only where, in every file of the copy, changed or not, each holds what the shared login's does, absent from both included: a copy whose account fields or named token name another account, or that dropped a file holding them, is not written back, and the shared one stays. The token named is the ID token for `codex`, the access token for `qwen-code`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi`. The check does not bind the refresh token, or any token it does not name: a copy that keeps the named fields and token passes. Read as `login_keys` reads a file. A file naming no account (tokens and their expiry alone) has none. Each name must be a `credential_paths` file name. |
+| `identity_keys` | By a credential file's name, the key paths (`*` stands for every key of the object there; a last `@subject` reads the value as a JWT and holds its subject claims, `sub` and any claim naming a user or account id) whose values say which login the file is, whose account at which provider: `codex`'s `auth.json` names its ChatGPT account at `tokens.account_id` and a stored key at `OPENAI_API_KEY`, `grok`'s `auth.json` each entry's `*.user_id`, `kimi-code`'s `config.toml` its `default_provider`, `providers` and `services`. A refresh a seat's call or a box's run carries back is written only where, in every file of the copy, changed or not, each holds what the shared login's does, absent from both included: a copy whose account fields or named token name another account, or that dropped a file holding them, is not written back, and the shared one stays. The token named is the ID token for `codex`, the access token for `qwen-code`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli`. The check does not bind the refresh token, or any token it does not name: a copy that keeps the named fields and token passes. Read as `login_keys` reads a file. A file naming no account (tokens and their expiry alone) has none. Each name must be a `credential_paths` file name. |
 | `host_credential_paths` | Where the harness keeps its login in a person's own home, for `-from-host`: each names a file, under a file name `credential_paths` also has, because an adopted file is kept under its name and a seat is seeded only with those names. |
 | `local_tools` | The profile's stance on the harness's own tools: `denied` or `vendor-default`. |
 | `local_tools_note` | Why a `vendor-default` stance is one. |
-| `web_tools` | The entry's stance on the harness's own web tools: `allowed` (the default, and every seat's), `denied` or `search`. `denied` runs the harness through `web_denial`, and is refused on a profile that has none; `search` is Ask Crewlet's search run through `web_search`, set by the engine and never by an entry. |
+| `web_tools` | The entry's stance on the harness's own web tools: `allowed` (the default, and every seat's), `denied` or `search`. `denied` runs the harness through `web_denial`, and is refused on a profile that has none unless it sets `no_web_tools`; `search` is Ask Crewlet's search run through `web_search`, set by the engine and never by an entry. |
 | `web_tools_note` | How the profile's web denial was measured, or why it has none. |
 | `tools_off` | `{args, refuses, note}`: how the harness's run is left with no tool of its own, by construction. `args` are argument runs (`[["--tools", ""], ["--strict-mcp-config"]]`), each of which must appear adjacent and once in the argv; `refuses` are flags that bring a tool back in the call's own arguments; the `mcp` block's arguments are judged apart, and its `allow_args` may name only the engine's tools. Requires `local_tools: denied` and a `note` saying how it was measured. A helper runs only on an entry whose argv passes it. |
 | `web_denial` | `{complete_args, seed_files, system_prompt, append_system_prompt, mcp: {complete_args, seed}}`: what the run uses instead when `web_tools` is `denied`. Each field set replaces the profile field of that name whole; a field left unset keeps it. `system_prompt` and `append_system_prompt` replace the channels, for a harness whose allowlist rides the system prompt's file (`kimi-code`). `mcp` does the same for a run with tools, whose `mcp` block runs an argv or writes settings of its own: a denial that replaces `complete_args` or `seed_files` must replace the mcp block's own counterpart too, or an entry that denies the web is refused, since that run would keep it. Overriding `complete_args`, `seed_files`, `system_prompt` or `append_system_prompt` beside `web_tools: denied` is refused where the denial replaces it: override the `web_denial` field instead. |
+| `no_web_tools` | `true` where the harness has no web tool of its own on any route, by construction (`pi`, `antigravity-cli`): `web_tools: denied` runs the profile as it stands, and the doctor's web probe expects no fetch under either stance. Refused beside `web_denial` or `web_search`; `web_tools_note` says how it holds. |
 | `web_search` | `{complete_args, args, refuses, tool, format, note}`: Ask Crewlet's search run, the harness's own web search and no other tool, handed a query alone. `complete_args` replaces the profile's whole for that run; `args` are the runs it must carry once and `refuses` the flags it must not (checked when the profile loads); `tool` is the search tool its event stream names, and `format` (`claude-stream-json`) how the engine reads each search's title and URL from that stream, never from the model's prose. A profile without it offers no web search. Measured with the doctor's search probe; `note` names the release |
 | `image_input` | `{args, format, note}`: how a call hands the model images beside its prompt, the way Ask Crewlet hands it a question's attachments. `args` switch the harness's headless run to its structured input on stdin (`["--input-format", "stream-json"]`), and `format` names what is written there: `claude-stream-json`, one user message whose content is the prompt's text and then a base64 block per image. Requires `prompt_mode: stdin` and a `note`. Its `args` are judged with the rest of the argv by `tools_off`, so they can bring no tool back. Absent, a call carrying images is refused and Ask Crewlet tells the person its model takes none. Claude Code declares it. |
 | `seed_files` | `{path, in, content}` (`in` is `home` or `work`): settings files written before a call. `path` must name a file inside its scope, and never one another field needs: a login file, a system prompt file, a `config_env` or `work_config_env` directory, the call's `.git` project-root marker, or a directory above any of them. |
+| `deny_reasons` | A reason per key, for a seed file whose hooks refuse a call: `{deny_command_json:<key>}` in a seed file's `content` is written, as the profile loads, as the JSON string of a command printing `{"decision":"deny","reason":<reason>}`, encoded and shell-quoted by the engine, so a reason may hold any character. A key no reason declares is refused. `antigravity-cli` refuses `read_file` with one reason and its other builtins with another. |
 | `key_seed_files` | `{path, content}`: settings files written into a seat's **key** home alone — where its calls run when they sign in with a key — after `seed_files`, each over a `seed_files` entry at the same path. For a harness that picks its sign-in from settings before its environment, so no variable can tell it to use the key: settings naming the key sign-in, written into a login home, would send every subscription call to a key it does not have. The seat's home only. |
-| `mcp` | How a run is handed the seat's tools as the one MCP server `crewlet` ([Tool calls](#the-seats-tools-as-one-mcp-server)); absent, a seat's phase on the entry is refused and text functions still run. `args` (added after the model and session arguments) and `allow_args` (the harness's allowlist for the server's tools — prefer a wildcard, since a tool activated mid-run is on no argv written before it); `seed` (`{path, in: work, content}`: files written into the call's own directory — never the seat's home, which every call of the seat shares, while the socket is the run's alone); `env` (set on a run with tools over every other layer — never a credential or an isolation variable); `tool_timeout_seconds` (required: how long the harness waits for one call before giving up on it — the value the route sets or the harness's own fixed one; a call still running near it is answered "still running" by the engine first); `relists` (the harness re-reads the list when told it changed; false ends the run after an activation); `concurrency` (required: which of a response's calls the harness makes without waiting — `at_once`, `read_only` or `in_turn`); `failure_events` (`{match, fields}`: the harness's own failure reports, and the fields of each a failed run's error shows — `jsonl` only); `complete_args`, `usage_args` and `output` (a run with tools' own argv, usage command and output format, where they differ from a text function's); and `lifecycle` — `run` (the default: one process, which starts the server itself) or `serve`, with `serve` `{args, ready: [{prefix, as}], poll: {args, items, match, starting}}`: the harness's own server started first, the values it prints when up (an address, a password it mints) available to the rest of the route as `{<as>}`, and polled until it lists the crewlet server as started (OpenCode). Every string may carry `{relay_command}`, `{relay_command_json}`, `{relay_args_json}`, `{relay_argv_json}`, `{socket}`, `{tool_timeout_seconds}`, `{tool_timeout_ms}` and `{work}`; one naming no relay command or no relay arguments is refused, and so is a placeholder the field does not substitute. |
-| `requests` | How the harness's own record shows each model request of a run with tools ([Rounds, runs and the harness's record](#rounds-runs-and-the-harnesss-record)); absent, a run counts as one round. `source` (`stdout`, a `jsonl` stream; or `file`, tailed as the harness writes it, with `file` a glob relative to `in`, `home` or `work` — a glob under the seat's home names the run's file through `{session}` or says how its file is told apart: `owner`, `{match, path, equals}`, the value in the file's first line, or its first line matching `match`, equal to `{session}` or `{work}`); `events`, the rules every line is read by, each with a `match` and `opens`, `closes`, `id`, `model`, `text`, `delta`, `call` (`{id, name, args, namespace}`), `blocks` (`{path, each: [{match, text \| call}]}`), `stop`, `usage` (the `usage` shape above) or `tools` (what the harness offered its model, which `doctor` reports); `stops`, mapping the record's stop reasons to `end` or `tool_use`; `call_id_meta`, the `_meta` key the harness sends its call id under, which a box's tool bridge reads each call's id by too, off the built-in profile alone; `host_prefix` or `host_namespace`, how the harness spells or files the server's tools, so its own are told apart; and `late_calls`, a record that shows a request's calls only once they have run. A `match` condition is `{path, equals}`, compared as JSON values, or `{path, prefix}`, a string starting with it. |
+| `mcp` | How a run is handed the seat's tools as the one MCP server `crewlet` ([Tool calls](#the-seats-tools-as-one-mcp-server)); absent, a seat's phase on the entry is refused and text functions still run. `args` (added after the model and session arguments) and `allow_args` (the harness's allowlist for the server's tools — prefer a wildcard, since an argv naming each tool goes stale as the seat's tools change); `seed` (`{path, in: work, content}`: files written into the call's own directory — never the seat's home, which every call of the seat shares, while the socket is the run's alone); `env` (set on a run with tools over every other layer — never a credential or an isolation variable); `tool_timeout_seconds` (required: how long the harness waits for one call before giving up on it — the value the route sets or the harness's own fixed one; a call still running near it is answered "still running" by the engine first); `prompt_line` (one sentence the engine adds after its own note on a call with tools, for a harness whose model must be told how it reaches them: `antigravity-cli`'s says where a tool's schema is read); `concurrency` (required: which of a response's calls the harness makes without waiting — `at_once`, `read_only` or `in_turn`); `failure_events` (`{match, fields}`: the harness's own failure reports, and the fields of each a failed run's error shows — `jsonl` only); `complete_args`, `usage_args` and `output` (a run with tools' own argv, usage command and output format, where they differ from a text function's); and `lifecycle` — `run` (the default: one process, which starts the server itself) or `serve`, with `serve` `{args, ready: [{prefix, as}], poll: {args, items, match, starting}}`: the harness's own server started first, the values it prints when up (an address, a password it mints) available to the rest of the route as `{<as>}`, and polled until it lists the crewlet server as started (OpenCode). Every string may carry `{relay_command}`, `{relay_command_json}`, `{relay_args_json}`, `{relay_argv_json}`, `{socket}`, `{tool_timeout_seconds}`, `{tool_timeout_ms}` and `{work}`; one naming no relay command or no relay arguments is refused, and so is a placeholder the field does not substitute. |
+| `requests` | How the harness's own record shows each model request of a run with tools ([Rounds, runs and the harness's record](#rounds-runs-and-the-harnesss-record)); absent, a run counts as one round. `source` (`stdout`, a `jsonl` stream; or `file`, tailed as the harness writes it, with `file` a glob relative to `in`, `home` or `work` — a glob under the seat's home names the run's file through `{session}` or says how its file is told apart: `owner`, `{match, path, equals}`, the value in the file's first line, or its first line matching `match`, equal to `{session}` or `{work}`); `events`, the rules every line is read by, each with a `match` and `opens`, `closes`, `id`, `model`, `text`, `delta`, `call` (`{id, name, args, namespace}`), `blocks` (`{path, each: [{match, text \| call}]}`), `stop`, `usage` (the `usage` shape above) or `tools` (what the harness offered its model, which `doctor` reports); `stops`, mapping the record's stop reasons to `end` or `tool_use`; `call_id_meta`, the `_meta` key the harness sends its call id under, which a box's tool bridge reads each call's id by too, off the built-in profile alone; `host_prefix` or `host_namespace`, how the harness spells or files the server's tools, so its own are told apart, with `bare_names` where its model names a tool bare and the server apart (Antigravity CLI's `call_mcp_tool`); and `late_calls`, a record that shows a request's calls only once they have run. A `match` condition is `{path, equals}`, compared as JSON values, or `{path, prefix}`, a string starting with it. |
 | `cap` | `{exit_code, match}`: how a run the harness's own turn cap ended is told from a failure — its exit status, and an event matching every condition, where both are set. Read on a run with tools, where it ends the run `cap` and the phase out of rounds; absent, the harness has none the profile can tell. |
 | `failure_markers` | Sentinels the harness writes on stderr when its own confinement failed to load — a policy file it could not read — after which it would run on its vendor's defaults. Matched on every call as each stderr line arrives, and the run is stopped at once and fails: Grok reports that a headless run cannot ask for an approval. Held to the shape of a vendor's words, as a limit marker is. |
 
@@ -3021,7 +3047,7 @@ ready, an admin's week of tokens, and the fleets), then **Models**, every model'
 sign-in; **Fleets**, every LLM fleet with its members, their status and usage, its utilization
 strategy and who it serves now; and **Who runs on which model**, Ask Crewlet, the Advisor and every
 seat by name, each with its picker and its status. A seat opens to a row per job the engine resolves
-for it (its executor, then `review`, `subagent`, `judge` and `triage`), each with its
+for it (its executor, then `review` and `triage`), each with its
 own picker. Every picker lists **Fleets**, then **Models**, as the org editor's seat pickers do; a
 fleet with no members is an ordinary choice, and a seat on one reads *No members yet* until a member
 joins. A pick asks once, then writes: every job of a seat writes `llm` alone and clears the four
@@ -3060,9 +3086,9 @@ of each harness is held to its profile by
 `internal/config.TestTheModelsScreenKnowsEveryHarnessAsItsProfileReads`.
 
 A seat's field is written as one model or one fleet, never a chain: a fallback it named is dropped,
-and the confirm names each one dropped. The jobs with a fixed deadline (the
-round-cap judge and the wake triage, [Auxiliary work and latency](#auxiliary-work-and-latency))
-mark a fast model in their pickers and never refuse another. A helper's model takes effect when a
+and the confirm names each one dropped. The job with a fixed deadline (the wake
+triage, [Auxiliary work and latency](#auxiliary-work-and-latency)) marks a fast
+model in its picker and never refuses another. A helper's model takes effect when a
 node applies the revision, with no restart: Ask Crewlet and the Advisor read it from the revision the
 node runs on every call, and the dashboard asks again when the node applies one.
 
@@ -3261,7 +3287,7 @@ executor      : seats: swe, qa
 
 The **seats** line is which agent seats' executor chains hold this entry, resolved as the launch
 resolves them. The **runner** line is whether this build can drive that harness as a harness: there
-are ten runners, `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi`, and a member naming any other harness is skipped at
+are eleven runners, `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli`, and a member naming any other harness is skipped at
 launch rather than faulted (it still serves that seat's text calls). The **tool bridge** line is
 where the run's box dials the seat's tools, which turns on the entry's cell: a `direct` box dials
 the node's own listener on loopback where the node binds `api.port`, whatever its roles, and
@@ -3293,7 +3319,7 @@ reference](../reference/cli.md#crewlet-llm).
 `local tools`, `web` and `executor` are each one check (`binary`, `version`, `sign-in`, `usage`,
 `smoke`, `shell`, `web`, `executor`), kept as structure as well as text: whether it passed, what it
 found (the line), and for a failure its kind and remedy (the problems it raised). The kind is a
-failed call's (`auth`, `rate_limit`, `timeout`, `server`, `profile_drift`, `fatal`) where a probe's
+failed call's (`auth`, `rate_limit`, `timeout`, `server`, `profile_drift`, `oversize`, `fatal`) where a probe's
 call failed, and `config` where the entry or the harness's build is to change, so a client can tell
 a credential to replace from a setting to fix. The problems list is the checks' problems in line
 order. A skipped probe is no failure: the check that stopped it, a missing binary, carries the
@@ -3388,8 +3414,8 @@ skips all three and says so on each line.
   process. It is not a remote service, and the container image ships no harness; see
   [Installation](../getting-started/installation.md#a-harness).
 - **Latency.** Every harness run is a process launch before its first model call; a phase pays it
-  once per run, a side call once per call. Point `llm_judge` and `llm_triage` at a
-  fast, cheap model; their deadlines are fixed ([Auxiliary work and latency](#auxiliary-work-and-latency)).
+  once per run, a side call once per call. Point `llm_triage` at a fast, cheap
+  model; its deadline is fixed ([Auxiliary work and latency](#auxiliary-work-and-latency)).
 - **A seat's tools are separated from another user's, not from another seat's.** The session
   directory admits the engine's own user and every seat's harness runs as that user, so what keeps
   one seat's model off another's tools is its harness's tool confinement (no shell). A profile whose
@@ -3402,7 +3428,7 @@ skips all three and says so on each line.
   `crewlet llm doctor` checks all of it ([Operating it](#operating-it)).
 - **Code work is the executor's run.** A seat's [code sandbox](code-sandbox.md) work is its
   executor's own run, on the entry the launch picks from its `llm` chain, running *that entry's own
-  harness*, so only a `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi` entry can do it. What travels into the box is the entry's `env`
+  harness*, so only a `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` or `antigravity-cli` entry can do it. What travels into the box is the entry's `env`
   (a gateway's address, a cloud provider's switch, `opencode`'s
   [provider key](#6-a-provider-key-in-env-opencode-hermes-pi)) and what signs the harness in: a
   headless token (`crewlet llm login <key> -capture-token`, and Claude Code in the box bills your
@@ -3410,9 +3436,9 @@ skips all three and says so on each line.
   files, or OpenCode's exported login). A box in either cell on this host is
   [seeded with the login](code-sandbox.md#local-sandboxes) and, when it closes, writes back one its
   run refreshed, only while the shared login still holds what the box was seeded with, by the same
-  compare-and-swap a seat's refresh takes. A kubernetes box is never handed the login, so an entry run there signs in with a key ([Kubernetes boxes](code-sandbox.md#kubernetes-boxes)). A seat's `llm` points at a `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`
-  entry; any other harness (`custom`) serves its reviewer,
-  workers and side passes; see [Code Sandbox](code-sandbox.md#failure-modes).
+  compare-and-swap a seat's refresh takes. A kubernetes box is never handed the login, so an entry run there signs in with a key ([Kubernetes boxes](code-sandbox.md#kubernetes-boxes)). A seat's `llm` points at a `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` or `antigravity-cli`
+  entry; any other harness (`custom`) serves its reviewer
+  and side passes; see [Code Sandbox](code-sandbox.md#failure-modes).
 - **No per-call sampling, effort or output cap.** Each is the harness's own configuration of its
   model ([What an entry does not set](#what-an-entry-does-not-set)).
 

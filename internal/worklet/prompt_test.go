@@ -141,9 +141,9 @@ func TestALateNoticeSaysWhyItIsLate(t *testing.T) {
 }
 
 // EVERY COMMENT WAKE CARRIES THE COMMENT, whatever reason routed it: to the
-// assignee, reporter and watchers the change is the remark too, and the wake
-// reports itself as carrying its text, so quoting it only for the four
-// "somebody said something to you" reasons left the rest with nothing.
+// assignee, reporter and watchers the change is the remark too, so quoting it
+// only for the four "somebody said something to you" reasons left the rest
+// with nothing.
 func TestEveryCommentWakeCarriesTheComment(t *testing.T) {
 	t.Parallel()
 	const said = "please also cover the rollback path"
@@ -151,10 +151,6 @@ func TestEveryCommentWakeCarriesTheComment(t *testing.T) {
 		for _, reason := range worklet.Reasons {
 			n := promptNotification(reason, kind)
 			n.Body = said
-			if (worklet.Prompt{}).RequiresRecon(n) {
-				t.Errorf("a %s wake routed as %s asks for recon although it carries its text",
-					kind, reason)
-			}
 			if got := (worklet.Prompt{}).Build(n, nil); !strings.Contains(got, said) {
 				t.Errorf("a %s wake routed as %s does not say what was said:\n%s",
 					kind, reason, got)

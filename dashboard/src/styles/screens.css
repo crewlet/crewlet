@@ -30,10 +30,9 @@
   box-shadow: inset 2px 0 0 var(--color-feedback-danger);
 }
 /* A HEAD WRAPS, which is rule 15 of the design doc and the one place in this
-   file that was not keeping it. A phase's head is up to sixteen items — the
-   phase tag, the iteration, a delegated task id, a worker template, a role,
-   then the decision, the round cap, the empty-answer count, the count of
-   rounds answered in prose, the rescue, the
+   file that was not keeping it. A phase's head is up to fourteen items — the
+   phase tag, the iteration, a role, then the decision, the round cap, the
+   empty-answer count, the count of rounds answered in prose, the rescue, the
    sandbox, the failure, the live dot, the model, the rounds, the tokens, the
    duration and the time — and every one of them is a tag or a `nowrap` figure
    that cannot break its own label.
@@ -659,7 +658,7 @@
 }
 
 /* The ledger's own frame. It says where the transcript stops and the phase's
-   metadata — the prompt, the tool surface, the workers — begins, which
+   metadata — the prompt, the tool surface — begins, which
    nothing else did: `.phase-body`'s 12px gap put the last round's tool row
    closer to the `Prompt` disclosure below it than to the round it belonged
    to.
@@ -1620,56 +1619,6 @@ a.prof-row:hover {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-1);
-}
-.prof-memory {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-3);
-  padding: 0 var(--spacing-4) var(--spacing-4);
-}
-.prof-memory-totals {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-5);
-  margin: 0;
-}
-/* THE FIGURE OVER ITS NOUN, which is how the artboard reads the totals: the
-   `dt` follows the number in the reading order a screen reader takes too. */
-.prof-memory-totals > div {
-  display: flex;
-  flex-direction: column-reverse;
-}
-.prof-memory-totals dt {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-.prof-memory-totals dd {
-  margin: 0;
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
-  font-variant-numeric: tabular-nums;
-}
-.prof-reflection {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-  margin: 0;
-  padding: var(--spacing-3);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-inset);
-}
-.prof-reflection figcaption {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-.prof-reflection blockquote {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  line-height: 1.5;
-  color: var(--color-text-secondary);
 }
 .prof-sched {
   display: flex;
@@ -3314,16 +3263,6 @@ a.prof-row:hover {
   color: var(--color-text-tertiary);
 }
 
-/* A DIARY'S NEWEST NOTE: one line in a row, three on a phone's card, whose
-   stacking lifts every cell's cut. The whole note is on the diary's own page. */
-.diary-latest {
-  --clamp-lines: 1;
-  white-space: normal;
-}
-.crewlet-data-grid[data-stacked] .diary-latest {
-  --clamp-lines: 3;
-}
-
 /* A SPACE'S TRASH, under its outline: a heading and the trashed pages as
    links, set apart from the outline by the same gap the outline keeps. */
 .knowledge-trash {
@@ -3617,20 +3556,6 @@ a.knowledge-reader-how:hover {
   margin-top: var(--spacing-2);
 }
 
-/* The workers a phase delegated to, rendered INSIDE it.
-   Indented and rail-marked rather than merely stacked: a fan-out of eight
-   flush against its parent's edge reads as eight more phases of the turn,
-   which is the thing nesting them was supposed to stop. The rail is the
-   phase hue of a nested call — muted, like its tag — so the indent says
-   "under this" without competing with the phase colour above it. */
-.phase-nest {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-  margin-left: var(--spacing-3);
-  padding-left: var(--spacing-3);
-  border-left: 2px solid var(--color-border-hover);
-}
 .phase-card > .phase-body {
   padding-top: var(--spacing-2);
 }
@@ -8183,16 +8108,9 @@ ul.md-tasks > li > input[type="checkbox"] {
   font-family: var(--font-family-mono);
   font-size: var(--font-size-2xs);
 }
-/* A CONTAINER'S NAME IS WEIGHTED, its parts are not: a phase, a harness run, a
-   launch and the reflection pass read as the headings the rows under them
-   belong to. */
-.wf-row:is(
-    [data-kind="turn"],
-    [data-kind="phase"],
-    [data-kind="invocation"],
-    [data-kind="run"],
-    [data-kind="reflection"]
-  )
+/* A CONTAINER'S NAME IS WEIGHTED, its parts are not: a phase, a harness run
+   and a launch read as the headings the rows under them belong to. */
+.wf-row:is([data-kind="turn"], [data-kind="phase"], [data-kind="invocation"], [data-kind="run"])
   .wf-name {
   font-weight: var(--font-weight-medium);
 }
@@ -8288,10 +8206,10 @@ ul.md-tasks > li > input[type="checkbox"] {
   border-radius: var(--radius-xs);
   background: var(--color-text-secondary);
 }
-/* A TOOL CALL, A WORKER AND THE JUDGE are the lighter ink at a lower height —
-   the ink every chart here draws a secondary series in, which clears the
+/* A TOOL CALL is the lighter ink at a lower height — the ink every chart
+   here draws a secondary series in, which clears the
    graphic-contrast floor on both themes where a border colour did not. */
-.span-bar:is([data-kind="tool"], [data-kind="worker"], [data-kind="judge"]) {
+.span-bar[data-kind="tool"] {
   height: 8px;
   background: var(--color-text-tertiary);
 }
@@ -8300,7 +8218,6 @@ ul.md-tasks > li > input[type="checkbox"] {
   [data-kind="phase"],
   [data-kind="invocation"],
   [data-kind="run"],
-  [data-kind="reflection"],
   [data-kind="context"]
 ) {
   height: 3px;

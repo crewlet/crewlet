@@ -1,0 +1,152 @@
+/**
+ * A seat's harness memory, as `seat_harness_memory` and `seat_harness_file`
+ * send it: the files each harness the seat runs keeps in its home (a memory
+ * index and its notes, the skills it wrote, its instruction files), which the
+ * engine carries from one launch to the next, and one file's text a part at a
+ * time with the turn that wrote each part and what that turn had read.
+ *
+ * EXACTLY WHAT `internal/api/queries` SENDS, held there by
+ * `TestTheHarnessMemoryScreenReadsWhatTheAnswersSend` in both directions, the
+ * three unions the engine's own closed sets. Every text in it is the harness's
+ * or a model's words, redacted by the engine at the read: a screen shows it
+ * as plain text, never as markup.
+ */
+
+/** What a file is to its harness, in the engine's three words
+ *  (`executorkeep.FileKinds`). */
+export type HarnessFileKind = "memory" | "skill" | "instructions";
+
+/** Who wrote what a turn read, in the engine's four words (`iam.ActorKinds`). */
+export type HarnessAuthorKind = "agent" | "human" | "operator" | "system";
+
+/** One author of what a turn was served: a seat where it holds one. */
+interface HarnessAuthor {
+  kind: HarnessAuthorKind;
+  seat?: string;
+}
+
+/** What the turn that wrote an entry had read. */
+export interface HarnessTurnRead {
+  /** At most eight authors named; the rest are counted in `more_authors`. */
+  authors: HarnessAuthor[];
+  more_authors: number;
+  /** The count stopped at `more_authors`: more than that many. */
+  more_authors_past: boolean;
+  /** Something it read came from outside the company. */
+  outside: boolean;
+  /** It read web content nothing attributes. */
+  web: boolean;
+}
+
+/** One entry of a file as the listing shows it: its key in the file's format
+ *  ("" for a file kept whole) and the turn that wrote it, absent where a
+ *  record's actor wrote it rather than a turn. */
+interface HarnessMemoryEntry {
+  key: string;
+  turn_id?: string;
+  read: HarnessTurnRead | null;
+}
+
+/** What a harness file's row says of it, no contents. */
+interface HarnessFileRow {
+  /** Its path in its harness's home (`memory/MEMORY.md`). */
+  path: string;
+  kind: HarnessFileKind;
+  /** The format its entries are split by (`whole_file`). */
+  format: string;
+  size: number;
+  /** The actor of the record that last wrote it, and when. */
+  written_by: string;
+  written_at: string;
+}
+
+/** One harness file as a listing shows it: its row and its entries. */
+export interface HarnessMemoryFile extends HarnessFileRow {
+  /** The skill directory the file belongs to (`skills/deploy`), absent for a
+   *  file of none: a skill is one entry, deleted by its directory alone. */
+  skill?: string;
+  entries: HarnessMemoryEntry[];
+}
+
+/** Why an apply left a file out, in the engine's words
+ *  (`executorkeep.LeftOutReasons`). A newer build's reason is sent as it came,
+ *  so a file's `why` is read as text. */
+export type HarnessLeftOutWhy =
+  | "too_large"
+  | "not_text"
+  | "bad_path"
+  | "over_set"
+  | "no_room"
+  | "delivered"
+  | "unbased"
+  | "unapplied"
+  | "readers_unknown"
+  | "still_running"
+  | "unkeyed"
+  | "other_key"
+  | "in_checkout"
+  | "never_carried"
+  | "setup_unknown"
+  | "unlisted";
+
+/** One file an apply left out, and why. */
+interface HarnessLeftOutFile {
+  path: string;
+  why: string;
+}
+
+/** What a set's newest apply left out, kept on the executor log beside the
+ *  set: the turn whose take it was, when it was applied, the files named and
+ *  how many more. */
+export interface HarnessMemoryLeftOut {
+  turn_id: string;
+  at: string;
+  files: HarnessLeftOutFile[];
+  more: number;
+}
+
+/** One harness's files of a seat, in path order, and what its newest apply
+ *  left out (null where it left nothing out). */
+export interface HarnessMemorySet {
+  harness: string;
+  files: HarnessMemoryFile[];
+  left_out: HarnessMemoryLeftOut | null;
+}
+
+/** A page of a seat's harness memory, a harness at a time in name order. */
+export interface HarnessMemoryAnswer {
+  handle: string;
+  harnesses: HarnessMemorySet[];
+  next_cursor?: string;
+  read_level: string;
+}
+
+/** One part of a file's text, redacted: an entry's key, the turn that wrote it
+ *  and what that turn had read (null where no entry carries the key). */
+export interface HarnessFilePart {
+  key: string;
+  text: string;
+  turn_id?: string;
+  read: HarnessTurnRead | null;
+}
+
+/** One harness file's text, as its format splits it. */
+export interface HarnessFileAnswer {
+  handle: string;
+  harness: string;
+  /** In file order, each with its entry's turn and read; empty where
+   *  `unreadable` says why nothing was read. */
+  parts: HarnessFilePart[];
+  /** How many parts past the read's bound were left out whole. */
+  parts_omitted: number;
+  /** Why the file is shown whole rather than by entry, where the format did
+   *  not split it. */
+  whole?: string;
+  /** Why the file's content could not be read. */
+  unreadable?: string;
+  /** The parts end before the file does, at the read's bound; the file's
+   *  whole size is `file.size`. */
+  cut: boolean;
+  file: HarnessFileRow;
+  read_level: string;
+}

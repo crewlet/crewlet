@@ -30,7 +30,7 @@ type Section struct {
 
 	// Title is the part's heading text without its leading #'s, inline
 	// markdown kept — or, for a part with no heading of its own (the
-	// identity line, a worker's mandated rules), a title the builder chose.
+	// identity line), a title the builder chose.
 	Title string
 
 	// Bytes is the part's length in Text, in bytes of UTF-8.

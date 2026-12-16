@@ -1,6 +1,7 @@
 package harnessprofile
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -73,6 +74,77 @@ func TestWebDeniedIsRefusedOnAProfileWithNoDenial(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "has not been measured") {
 		t.Errorf("the refusal does not carry the profile's own note: %v", err)
+	}
+}
+
+// A HARNESS WITH NO WEB TOOL RUNS DENIED AS IT STANDS. A profile saying it has
+// none on any route (no_web_tools) has nothing for a denial to turn off, so an
+// entry's `web_tools: denied` is accepted and runs the seats' argv and seeds,
+// and the profile counts as one that can run without the web.
+//
+// Mutation: refuse denied on a profile with no web_denial whatever it says, and
+// both cases go red.
+func TestWebDeniedRunsAProfileWithNoWebToolAsItStands(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"antigravity-cli", "pi"} {
+		seat, _ := Builtin(name)
+		if !seat.NoWebTools || !seat.CanDenyWeb() {
+			t.Errorf("%s: no_web_tools %v, CanDenyWeb %v, want both", name, seat.NoWebTools, seat.CanDenyWeb())
+		}
+		denied, err := Load(name, map[string]any{"web_tools": "denied"})
+		if err != nil {
+			t.Errorf("%s: Load with web_tools denied: %v", name, err)
+			continue
+		}
+		if denied.EffectiveWebTools() != WebToolsDenied || !slices.Equal(denied.CompleteArgs, seat.CompleteArgs) ||
+			!slices.Equal(denied.SeedFiles, seat.SeedFiles) {
+			t.Errorf("%s: denied runs %q (%s), want the seats' run as it stands", name, denied.CompleteArgs,
+				denied.EffectiveWebTools())
+		}
+	}
+}
+
+// PI RUNS BYTE FOR BYTE AS IT DID when it said it had no web tool with a
+// web_denial restating its own argv: under either stance its argv, seeded
+// files and mcp block's run are those of the old spelling, rebuilt here as an
+// override, and it stays web-deniable and helper-eligible.
+//
+// Mutations, each red: CanDenyWeb ignores no_web_tools; Load refuses denied
+// on a profile with no web_denial whatever it says.
+func TestPiRunsAsItDidWithItsWebDenial(t *testing.T) {
+	t.Parallel()
+	seat, _ := Builtin("pi")
+	if seat.MCP == nil {
+		t.Fatal("pi has no mcp block")
+	}
+	strs := func(in []string) []any {
+		out := make([]any, len(in))
+		for i, s := range in {
+			out[i] = s
+		}
+		return out
+	}
+	for _, stance := range []string{"allowed", "denied"} {
+		now, err := Load("pi", map[string]any{"web_tools": stance})
+		if err != nil {
+			t.Fatalf("%s: %v", stance, err)
+		}
+		before, err := Load("pi", map[string]any{"web_tools": stance, "no_web_tools": false,
+			"web_denial": map[string]any{"complete_args": strs(seat.CompleteArgs),
+				"mcp": map[string]any{"complete_args": strs(seat.MCP.CompleteArgs)}}})
+		if err != nil {
+			t.Fatalf("%s, the old spelling: %v", stance, err)
+		}
+		if !reflect.DeepEqual(now.CompleteArgs, before.CompleteArgs) ||
+			!reflect.DeepEqual(now.SeedFiles, before.SeedFiles) ||
+			!reflect.DeepEqual(now.MCP.CompleteArgs, before.MCP.CompleteArgs) ||
+			!reflect.DeepEqual(now.MCP, before.MCP) {
+			t.Errorf("%s: pi runs %q (mcp %q), the old spelling %q (mcp %q)", stance, now.CompleteArgs,
+				now.MCP.CompleteArgs, before.CompleteArgs, before.MCP.CompleteArgs)
+		}
+	}
+	if !slices.Contains(WebDeniable(), "pi") || !slices.Contains(HelperEligible(), "pi") {
+		t.Errorf("pi: web-deniable %v, helper-eligible %v", WebDeniable(), HelperEligible())
 	}
 }
 
@@ -169,6 +241,11 @@ func TestTheWebStanceIsHeldToItsShape(t *testing.T) {
 	}{
 		"unknown stance": {map[string]any{"web_tools": "off"}, `web_tools "off" (want allowed, denied or search)`},
 		"empty denial":   {map[string]any{"web_tools": "denied", "web_denial": map[string]any{}}, "web_denial sets none of"},
+		"no web tool beside a denial": {map[string]any{"no_web_tools": true,
+			"web_denial": map[string]any{"complete_args": []any{"y"}}}, "web_denial has nothing to turn off"},
+		"no web tool beside a search": {map[string]any{"no_web_tools": true, "web_search": map[string]any{
+			"complete_args": []any{"y"}, "args": []any{[]any{"y"}}, "tool": "s", "format": "claude-stream-json",
+			"note": "n"}}, "but web_search runs its web search"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -230,7 +307,6 @@ func TestAWebDenialKeepsEverySeatArgumentButTheWeb(t *testing.T) {
 			}
 			return append(out, "WebFetch", "WebSearch")
 		},
-		"pi": slices.Clone[[]string],
 		// Copilot's web tools leave the allowlist, which then names the
 		// engine's server alone (an empty one is none), and no URL is allowed.
 		"copilot": func(seat []string) []string {

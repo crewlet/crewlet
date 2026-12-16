@@ -39,6 +39,10 @@
 //     node can reach and pauses it, as the collection it is part of does —
 //     so unsigned, anybody on the broker could have a run's box read back
 //     and paused;
+//   - an ASK TO SEAL A KEPT BOX asked of the node keeping it (internal/sandbox,
+//     `sandbox.box_archive`): the keeper seals the box to the object store and
+//     deletes it from its disk, so unsigned, anybody on the broker could have
+//     any conversation's kept box moved off its node;
 //   - the BOX BRIDGE'S RELAY (internal/httprelay, which internal/api/mcpbridge
 //     joins), on two channels: an OPEN has the node holding a box's session
 //     run its HTTP request AS WHOEVER ITS TOKEN NAMES, and each frame of the
@@ -140,7 +144,8 @@
 // be taken again: harmless for a read, and for a write the write runs again
 // as the actor it names. So a request whose replay would write names the
 // process it is for, its node as it runs now (`{node}:{boot}` for an estate
-// write, a broker removal and an Ask Crewlet stop), and only that process
+// write, a broker removal, an Ask Crewlet stop and an ask to seal a kept
+// box), and only that process
 // takes it, judged before the take ([Channel.AdmitTo]). A replay after a
 // restart names an earlier boot and is [NotAddressed], so what the old process
 // took, the new one never takes, and no id need outlive the process that
@@ -249,7 +254,7 @@
 // # What it does not cover
 //
 // The scatters whose answer is READ — the fleet's history, a search slice, a
-// held seat's memory, a sandbox's live tail, each handed back to the one
+// sandbox's live tail, each handed back to the one
 // caller that asked as the answer to its question — carry no instruction a
 // node carries out and nothing a node shows as another's content, so they are
 // not channels here; and the queue's own event envelopes, custody batches

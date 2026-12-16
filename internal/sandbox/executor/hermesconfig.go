@@ -71,8 +71,8 @@ const hermesSystemMaxBytes = 128<<10 - len("HERMES_EPHEMERAL_SYSTEM_PROMPT=") - 
 // ([crewletServers]) the leaves [hermesOwnLeaves] states; the toolsets it
 // disables, which the box adds its own to ([hermesInstallOverlay]):
 // [hermesWebToolsets] on a web-denied run, else [hermesBrowserToolset] on a
-// run handed no seat's browser; and where a server is always loaded, Hermes's
-// tool search off. JSON, which Hermes's YAML reader reads. Hermes merges it
+// run handed no seat's browser; its memory and skill reviews and its curator off; and where a
+// server is always loaded, Hermes's tool search off. JSON, which Hermes's YAML reader reads. Hermes merges it
 // over the box's configuration per leaf (measured on 0.23.3), so the box's own
 // servers stay. Tool search defers every MCP server's tools and exempts none by
 // server (0.23.3's is_deferrable_tool_name), so it goes whole: every tool on
@@ -117,6 +117,18 @@ func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool) ([]byte
 	case !seatBrowser:
 		overlay["agent"] = map[string]any{"disabled_toolsets": []string{hermesBrowserToolset}}
 	}
+	// NO MEMORY REVIEW: 0.23.3 forks a model call of its own to review its
+	// memory every memory.nudge_interval turns (10 by default), which a box's
+	// uncarried memory gains nothing from (harnessMemory's Hermes row).
+	overlay["memory"] = map[string]any{"nudge_interval": 0}
+	// NOR SKILL REVIEW, the same fork every skills.creation_nudge_interval
+	// turns (10 by default), whose spend no run's stream counts either.
+	overlay["skills"] = map[string]any{"creation_nudge_interval": 0}
+	// NOR EITHER FORK BY ITS OWN SWITCH, which a box's config.yaml could set
+	// beside the intervals (auxiliary.background_review.enabled), NOR THE
+	// CURATOR, an idle pass of model calls over the skills (curator.enabled).
+	overlay["auxiliary"] = map[string]any{"background_review": map[string]any{"enabled": false}}
+	overlay["curator"] = map[string]any{"enabled": false}
 	if slices.ContainsFunc(slices.Collect(maps.Values(servers)), func(s sandbox.MCPServer) bool { return s.AlwaysLoaded }) {
 		overlay["tools"] = map[string]any{"tool_search": map[string]any{"enabled": "off"}}
 	}
@@ -208,7 +220,7 @@ func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbo
 	}
 	if len(system) > hermesSystemMaxBytes {
 		return "", fmt.Errorf("executor: the run's standing instructions are %d bytes, and Hermes takes them in "+
-			"one environment variable, which holds %d; shorten the seat's instructions or memory", len(system),
+			"one environment variable, which holds %d; shorten the seat's prompt or policies", len(system),
 			hermesSystemMaxBytes)
 	}
 	overlay, err := hermesOverlay(req.MCPServers, req.WebDenied)

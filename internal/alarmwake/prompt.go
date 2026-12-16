@@ -42,11 +42,6 @@ var _ notify.Prompt = Prompt{}
 // Source implements [notify.Prompt].
 func (Prompt) Source() string { return Source }
 
-// RequiresRecon implements [notify.Prompt]: always. A transition is a pointer
-// at the fleet's current state, which the seat has to read before the
-// trigger means anything.
-func (Prompt) RequiresRecon(notify.Inbound) bool { return true }
-
 // SubjectIsLabel implements [notify.Prompt]: never — the subject names the
 // alarm, the node and what it did, which is the content.
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return false }

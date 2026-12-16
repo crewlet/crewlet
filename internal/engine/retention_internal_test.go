@@ -534,7 +534,7 @@ func trimmedTracker(t *testing.T) (*Engine, *Backends, *runningLog) {
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
 	}
-	back, err := OpenBackends(t.Context(), &b, cfg, nil)
+	back, err := OpenBackends(t.Context(), &b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}
@@ -1450,7 +1450,7 @@ func TestAPercentileInsideItsBudgetFiresNothing(t *testing.T) {
 				var reading statelog.Reading
 				r := onDutysClock(&retention{metrics: recorder})
 				window := r.measures().window()
-				r.measures().read(&reading, time.Now(), window)
+				r.measures().read(t.Context(), &reading, time.Now(), window)
 				r.observed(&reading, window)
 				if fired := firedKind(statelog.Evaluate(reading), tc.kind); fired != arm.fires {
 					t.Errorf("every observation at %v against a %v budget: %s fired = %v, want %v — the "+

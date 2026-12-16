@@ -39,10 +39,8 @@ import {
   peekClickHandler,
 } from "@crewlethq/ui";
 import { CheckGlyph, MessageSquareGlyph } from "@crewlethq/icons/glyphs";
-import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import { KIND_WORDS } from "~/lib/artifacts/words.ts";
-import type { AskAnswer } from "~/components/writes.tsx";
-import { NamedGlyph } from "@crewlethq/icons/glyphs/registry";
+import type { AskAnswer } from "~/components/answers.tsx";
 import { accessNote } from "~/lib/decisions.ts";
 import { TokenScope } from "~/components/InlineToken.tsx";
 import { renderQuoted, renderTokens, type RenderOptions } from "~/lib/markdown.ts";
@@ -70,9 +68,9 @@ import {
   shortWhen,
   type AnswerWords,
   type InboxRow,
-  type Who,
   titleBeside,
 } from "./model.ts";
+import { Badge } from "./Badge.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { href } from "~/app/router.tsx";
 import { inboxItemPath } from "~/app/routes.ts";
@@ -716,36 +714,4 @@ export function taskTitleOf(row: InboxRow): string | undefined {
   // A RUN'S QUESTION CARRIES NO TITLE for its task, which the screen reads.
   if (row.kind === "answered") return "run" in row.answered ? undefined : row.answered.ask.title;
   return row.kind === "decision" && row.subject.kind === "ask" ? row.subject.ask.title : undefined;
-}
-
-/** The badge a row leads with: its seat, the engine's mark for a condition, or nobody. */
-export function Badge({ row, who, size = 24 }: { row: InboxRow; who: Who | null; size?: number }) {
-  if (who) {
-    return (
-      <SeatAvatar name={who.name} kind={who.kind} avatar={who.avatar} size={size} decorative />
-    );
-  }
-  if (row.kind === "condition") {
-    return (
-      <span className="attention-icon inbox-badge" data-severity={row.item.severity}>
-        <NamedGlyph name={row.item.icon} size="sm" />
-      </span>
-    );
-  }
-  // A CODE NOTICE is about a change, which Gitlet's own mark draws.
-  if (row.kind === "change") {
-    return (
-      <span className="attention-icon inbox-badge" aria-hidden="true">
-        <NamedGlyph name="code" size="sm" />
-      </span>
-    );
-  }
-  // A CHANGE THE ENGINE MADE ITSELF names nobody: every person and every
-  // credential bound to no seat is named by the record ([rowWho]), so what is
-  // left is the engine's own mark.
-  return (
-    <span className="attention-icon inbox-badge" aria-hidden="true">
-      <NamedGlyph name="cpu" size="sm" />
-    </span>
-  );
 }

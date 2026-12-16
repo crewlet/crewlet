@@ -45,7 +45,8 @@ const (
 	// BoxElsewhere is when it is kept on another node than the one launching.
 	BoxElsewhere BoxLoss = "elsewhere"
 	// BoxGone is when it was kept here and its home is gone from the node's
-	// disk: a volume replaced or wiped, or a removal by hand.
+	// disk (a volume replaced or wiped, or a removal by hand), or when a
+	// kubernetes home's claim was deleted outside the engine.
 	BoxGone BoxLoss = "gone"
 	// BoxUnknownHost is when the launch cannot know where it is kept: while a
 	// node applying the executor log reads no end naming the keeping node, no
@@ -54,12 +55,14 @@ const (
 	// BoxMismatch is when the launch's harness, cell, image or setup no longer
 	// match the box's, so the box was deleted.
 	BoxMismatch BoxLoss = "mismatch"
-	// BoxEvicted is when the node's kept-box budget or free disk evicted it.
+	// BoxEvicted is when the node's kept-box budget or free disk evicted it,
+	// or a new box's claim the namespace's quota refused did.
 	BoxEvicted BoxLoss = "evicted"
 	// BoxAged is when it passed the age a box is continued in.
 	BoxAged BoxLoss = "aged"
-	// BoxFailed is when its record could not be read or taken, or the taken
-	// box could not be started and set up again.
+	// BoxFailed is when its record could not be read or taken, the taken box
+	// could not be started and set up again, or the node keeping it could not
+	// be asked to seal it.
 	BoxFailed BoxLoss = "failed"
 	// BoxArchiveMissing is when its sealed archive's object could not be
 	// read whole: gone from the store, or not what its record names.
@@ -74,6 +77,31 @@ const (
 	// launching node runs at once stayed busy past the launch's wait
 	// (internal/sandbox's RestoreWait).
 	BoxRestoreBusy BoxLoss = "restore_busy"
+	// BoxArchiveSlow is when it is kept on another node, which the launch
+	// asked to seal it to move, and no answer came within the launch's wait
+	// (internal/engine's boxArchiveWait).
+	BoxArchiveSlow BoxLoss = "archive_slow"
+	// BoxKeeperBusy is when the node keeping it sealed nothing for the ask:
+	// another asked seal waited there already, or the seals ahead of this one
+	// outlasted the wait.
+	BoxKeeperBusy BoxLoss = "keeper_busy"
+	// BoxKeeperRefused is when the node keeping it refused the ask, or
+	// answered with nothing the asking node believes.
+	BoxKeeperRefused BoxLoss = "keeper_refused"
+	// BoxKeeperWithdrawn is when the node keeping it stopped answering asks,
+	// draining or restarting, before it sealed it.
+	BoxKeeperWithdrawn BoxLoss = "keeper_withdrawn"
+	// BoxKeeperGone is when no process of the node keeping it took the ask:
+	// the node holds no presence, or its build seals no box on ask.
+	BoxKeeperGone BoxLoss = "keeper_gone"
+	// BoxSetupUnknown is when its last launch's listing of what its setup left
+	// in its harness's shared memory is unknown, so its take could not bring
+	// that memory back to the setup's.
+	BoxSetupUnknown BoxLoss = "setup_unknown"
+	// BoxClaimUnreachable is when its home is kept on a kubernetes claim and
+	// no pod mounting the claim started within the take's wait: its volume's
+	// node is gone or full, or its zone has no room. The claim is deleted.
+	BoxClaimUnreachable BoxLoss = "claim_unreachable"
 )
 
 // BoxArchiveMaxBytes is the most one sealed box archive may hold: 1,280 MiB,
@@ -85,7 +113,8 @@ const BoxArchiveMaxBytes int64 = 1280 << 20
 
 // BoxLosses are every reason this build names.
 var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
-	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff, BoxRestoreBusy}
+	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff, BoxRestoreBusy, BoxArchiveSlow, BoxKeeperBusy,
+	BoxKeeperRefused, BoxKeeperWithdrawn, BoxKeeperGone, BoxSetupUnknown, BoxClaimUnreachable}
 
 // Valid reports whether l is one this build names.
 func (l BoxLoss) Valid() bool { return slices.Contains(BoxLosses, l) }

@@ -21,7 +21,7 @@
 import { DATA_COLOR_OTHER, dataColor } from "@crewlethq/ui";
 import { BANDS, PHASE_BANDS } from "~/contract/spend.ts";
 import type { TokenSeries } from "~/protocol/types.ts";
-import { listed, plural } from "./format.ts";
+import { fmtCount, fmtExact, listed, plural } from "./format.ts";
 
 /**
  * The rows of a breakdown of WHERE TOKENS WENT: the buckets that spent some.
@@ -48,6 +48,42 @@ export function spentOnly<T extends { total_tokens: number }>(rows: readonly T[]
  */
 export const UNSPENT_CALLS = "A call that is refused or fails is counted and spends no tokens.";
 
+/**
+ * What a figure with runs Crewlet could not read whole costs a seat, in the
+ * engine's own words (`types.SpendUnreadWords`): the budgets guide, the
+ * `spend_unread` alarm and every tooltip below say it alike, which
+ * `TestTheUnreadSpendSentenceIsSaidAlike` holds.
+ */
+export const SPEND_UNREAD =
+  "Spend Crewlet could not read counts as zero against a seat's cap, so the seat can spend past its cap by that much.";
+
+/**
+ * A token figure as drawn, given how many of the runs it sums Crewlet could
+ * not read whole (`gapped`): the figure where none, "at least" it where some,
+ * and "unknown" where they left nothing read. A lower bound drawn bare reads
+ * as the whole spend, which is the mistake the mark exists to stop.
+ */
+export function spendFigure(
+  tokens: number | null | undefined,
+  gapped: number | null | undefined,
+  format: (n: number | null | undefined) => string = fmtCount,
+): string {
+  if (!gapped || gapped <= 0) return format(tokens);
+  if (!tokens) return "unknown";
+  return `at least ${format(tokens)}`;
+}
+
+/** The figure's tooltip: its exact tokens, and with any unread run, why it falls short. */
+export function spendTitle(
+  tokens: number | null | undefined,
+  gapped: number | null | undefined,
+): string {
+  const exact = `${fmtExact(tokens)} tokens`;
+  if (!gapped || gapped <= 0) return exact;
+  const figure = tokens ? `At least ${exact}` : "Unknown";
+  return `${figure}: ${plural(gapped, "run")} not read whole. ${SPEND_UNREAD}`;
+}
+
 /** "887 calls", or "887 calls, none spent tokens" where the calls spent nothing. */
 export function callsWords(calls: number, tokens: number): string {
   const count = plural(calls, "call");
@@ -57,7 +93,7 @@ export function callsWords(calls: number, tokens: number): string {
 /**
  * A phase band's colour: its data hue, from `BANDS`.
  *
- * The ENGINE folds every phase into one of four bands (`tokens.PhaseBand`) and
+ * The ENGINE folds every phase into one of three bands (`tokens.PhaseBand`) and
  * the contract gives each its hue, so a band is the same colour on every chart
  * whatever the window's biggest band was. Anything else is the residual.
  */

@@ -10,9 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -24,10 +22,6 @@ import (
 // completes once per segment — the dispatch, then a resume per collected run,
 // often on another node — each under [segmentOpID], so a re-run or redelivered
 // segment counts once, and only the dispatch counts a turn.
-//
-// REFLECTION IS NOT CHARGED: it runs after the turn, on the seat's behalf, and
-// charging it would make a task's cost depend on how much its seat had to
-// remember (ADR-0022's amendment).
 
 // segmentCharge is what one completed segment charges, decided once.
 type segmentCharge struct {
@@ -115,18 +109,17 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 	ended time.Time,
 ) segmentCharge {
 	item, _ := completedWorkItem(t.workItem, t.workItemBasis, t.written, res.Suspended)
-	job := t.jobEngine
 	tokens := t.segmentTokens(spend)
-	own := withAux(withAux(worklet.TurnSpend{
+	own := worklet.TurnSpend{
 		Rounds:     spend.Rounds,
 		Input:      tokens.Input,
 		Output:     tokens.Output,
 		CacheRead:  tokens.CacheRead,
 		CacheWrite: tokens.CacheWrite,
 		WallMs:     int(max(ended.Sub(t.startedAt), 0) / time.Millisecond),
-		Workers:    spend.Workers + job.Workers,
 		SentBack:   spend.SentBack,
-	}, t.auxSpent.Total()), auxSpentOf(job.Aux))
+		Gapped:     tokens.Gapped,
+	}
 	// ONE TURN, COUNTED BY ITS DISPATCH: a resumed segment and a stop's
 	// close are more of a turn already counted.
 	if t.segment() == segmentDispatch {
@@ -170,23 +163,24 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 // segmentTokens is the segment's model tokens, the one sum the turn's tally
 // and its item's charge both read: its phases as their records state them (a
 // phase resumed across a park is paid by the segment it finished in, never
-// twice), its delegated workers and extension judge, metered beside the
-// phases, and the run it collected — that run's usage and what the engine
-// spent on it while no segment ran ([runner.BridgedSpend],
-// [sandbox.ResumeRequest.Engine]). In-turn auxiliary calls come from
-// turnTelemetry.auxSpent, never the records the ledger flushes later.
+// twice) and the run it collected: that run's usage. No auxiliary call is in
+// it: a wake triage's spend is the ledger's alone (ADR-0022).
 func (t turnTelemetry) segmentTokens(spend runner.Spend) types.TurnTokens {
-	job, aux := t.jobEngine, t.auxSpent.Total()
 	return types.TurnTokens{
-		Input: spend.InputTokens + spend.WorkerInput + spend.JudgeInput + t.jobInput +
-			job.WorkerInput,
-		Output: spend.OutputTokens + spend.WorkerOutput + spend.JudgeOutput + t.jobOutput +
-			job.WorkerOutput,
+		Input:      spend.InputTokens + t.jobInput,
+		Output:     spend.OutputTokens + t.jobOutput,
 		CacheRead:  spend.CacheRead + t.jobCacheRead,
 		CacheWrite: spend.CacheWrite + t.jobCacheWrite,
-		AuxInput:   aux.Input + job.Aux.Input,
-		AuxOutput:  aux.Output + job.Aux.Output,
+		Gapped:     gapped(t.jobGap),
 	}
+}
+
+// gapped is how many runs g says fell short of what they spent: one or none.
+func gapped(g types.SpendGap) int {
+	if g.Gapped() {
+		return 1
+	}
+	return 0
 }
 
 // closingAfter is the telemetry of the segment that CLOSES a turn whose park a
@@ -195,8 +189,7 @@ func (t turnTelemetry) segmentTokens(spend runner.Spend) types.TurnTokens {
 // starting at the close, and what the parked segment handed on.
 func (t turnTelemetry) closingAfter(parked segmentCharge, at time.Time) turnTelemetry {
 	t.jobInput, t.jobOutput, t.jobCacheRead, t.jobCacheWrite = 0, 0, 0, 0
-	t.jobEngine = sandbox.EngineSpend{}
-	t.auxSpent = auxspend.NewTally()
+	t.jobGap = ""
 	t.startedAt = at
 	t.uncharged = parked.carry
 	t.soFar = parked.soFar
@@ -228,23 +221,6 @@ func segmentOutcome(res turn.Result, err error) string {
 // segmentStopped is the outcome of a segment a person's stop ended.
 const segmentStopped = "stopped"
 
-// withAux adds a segment's in-turn auxiliary spend to its charge. Tokens only:
-// an auxiliary call is not a round, and the cache counts are a breakdown of the
-// input it adds, as a phase's are.
-func withAux(s worklet.TurnSpend, aux auxspend.Spent) worklet.TurnSpend {
-	s.Input += aux.Input
-	s.Output += aux.Output
-	s.CacheRead += aux.CacheRead
-	s.CacheWrite += aux.CacheWrite
-	return s
-}
-
-// auxSpentOf is a run row's auxiliary figures as the tally's own shape.
-func auxSpentOf(a sandbox.AuxTokens) auxspend.Spent {
-	return auxspend.Spent{Input: a.Input, Output: a.Output,
-		CacheRead: a.CacheRead, CacheWrite: a.CacheWrite}
-}
-
 // addUncharged folds what an earlier segment handed on into this one's spend.
 func addUncharged(s worklet.TurnSpend, u *execstate.Uncharged) worklet.TurnSpend {
 	if u == nil {
@@ -257,8 +233,8 @@ func addUncharged(s worklet.TurnSpend, u *execstate.Uncharged) worklet.TurnSpend
 	s.CacheRead += u.CacheRead
 	s.CacheWrite += u.CacheWrite
 	s.WallMs += u.WallMs
-	s.Workers += u.Workers
 	s.SentBack += u.SentBack
+	s.Gapped += u.Gapped
 	return s
 }
 
@@ -267,7 +243,7 @@ func unchargedOf(s worklet.TurnSpend) *execstate.Uncharged {
 	return &execstate.Uncharged{
 		Turns: s.Turns, Rounds: s.Rounds, Input: s.Input, Output: s.Output,
 		CacheRead: s.CacheRead, CacheWrite: s.CacheWrite, WallMs: s.WallMs,
-		Workers: s.Workers, SentBack: s.SentBack,
+		SentBack: s.SentBack, Gapped: s.Gapped,
 	}
 }
 
@@ -279,21 +255,19 @@ type turnRecorder interface {
 
 // endSegment closes one segment of a turn — however it ended, so no path can
 // drift into another order — in the order its readers rely on: card fitted,
-// in-turn auxiliary records flushed, end published, charge written.
+// the turn's auxiliary records flushed, end published, charge written.
 //
 // THE END FOLLOWS ITS COST: the Turn screen refetches once when the turn ends,
-// so every in-turn record, the card's rewrite (the LAST auxiliary call,
-// [Engine.cardsFor]) included, must be on the stream before the completion
+// so every record the ledger holds under the turn (its wake triages, made while
+// its run was parked) must be on the stream before the completion
 // ([auxspend.Ledger.FlushTurn]). THE CHARGE FOLLOWS THE END, so the task's
 // turn row never links a turn still running. The order moves publishing, never
-// measuring: duration and wall time both end at [segmentCharge.ended]. The
-// rewrite only delays the completion, and the turn's frame holds the seat
-// until this returns either way.
+// measuring: duration and wall time both end at [segmentCharge.ended].
 func (e *Engine) endSegment(ctx context.Context, tel turnTelemetry, spend runner.Spend,
 	res turn.Result, err error, charge segmentCharge,
 ) {
 	// FROZEN AT ITS MEASURED END, which its record states, before the card
-	// rewrite and the flush below delay that record (ADR-0202).
+	// and the flush below delay that record (ADR-0202).
 	e.busy.end(tel, charge.ended)
 	ready := e.cardsFor(charge)
 	e.auxSpend.FlushTurn(ctx, tel.runID)

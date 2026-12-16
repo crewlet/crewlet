@@ -23,7 +23,7 @@ import (
 // harness, the directory its chat file sits under, and the file's member.
 type chatTrimHarness struct {
 	name   string
-	t      recordTrimmer
+	t      chatHarness
 	cfg    func(Paths) string
 	member string
 }

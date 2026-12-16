@@ -8,13 +8,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/extension"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/skills"
-	"github.com/crewlet/crewlet/internal/agent/subagent"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/config"
@@ -29,7 +27,6 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -316,8 +313,6 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		return nil, fmt.Errorf("engine: RunnerInput.Fleet is unset for %q: the seat's builtins are "+
 			"decided on the fleet's time; pass the engine's FleetTime()", handle)
 	}
-	te := c.Config.TurnEngine
-	del := te.Delegation
 	// A BROWSER SEAT'S RUN ALONE WAITS FOR ITS BROWSER: no other seat's box
 	// has one a person can take.
 	var browserWait tools.Callable
@@ -342,35 +337,9 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		// configuration.
 		Sessions: in.Sessions,
 		Metrics:  in.Metrics,
-		// The onboarding pass's extension policy, the only engine loop a cap
-		// is extended in: the executor's rounds are its harness's own and the
-		// reviewer's budget is structural.
-		Caps: runner.Caps{
-			ExtensionStep: te.ExtensionRoundStep,
-			ExtensionOn:   te.ExtensionEnabled.Or(true),
-		},
-		Budget: in.Budget,
-		Judge:  in.Judge,
+		Budget:   in.Budget,
 		// From the caller, for reg's reason: a fact about this node's leases.
-		Fence: in.Fence,
-		// Delegation caps and worker templates from the same pinned epoch,
-		// so a revision mid-turn cannot move a cap or add a worker to a
-		// planned graph.
-		Subagent: &runner.SubagentConfig{
-			Limits: subagent.Limits{
-				MaxTurns:         del.MaxTurns,
-				MaxTasksPerCall:  del.MaxTasksPerCall,
-				TaskTimeout:      seconds(del.TaskTimeoutSeconds),
-				CallTimeout:      seconds(del.CallTimeoutSeconds),
-				MaxParallel:      del.MaxParallel,
-				BudgetFraction:   del.BudgetFraction,
-				MinTokensPerTask: del.PerTaskFloor(),
-			},
-			// Cloned, so the turn never reads a map the next apply may
-			// mutate.
-			Workers:   config.CloneWorkers(c.Config.WorkersFor(handle)),
-			Remaining: in.Remaining,
-		},
+		Fence:        in.Fence,
 		Task:         in.Task,
 		Context:      in.Context,
 		Reply:        in.Reply,
@@ -380,16 +349,10 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		Access:            in.Access,
 		CapabilityChanges: in.CapabilityChanges,
 		Skills:            in.Skills,
-		SkipNames:         toolname.Discovery(),
 		Publisher:         in.Publisher,
 		Turn:              in.Turn,
 		OnPhase:           in.OnPhase,
-		Onboarding: runner.Onboarding{
-			Markers: in.Markers, Latch: in.Latch,
-			Rounds:  te.OnboardingRounds(),
-			Ceiling: te.OnboardingMaxToolRoundsCeiling,
-		},
-		Resume: in.Resume,
+		Resume:            in.Resume,
 		// From the caller: building it needs the engine and the turn, and
 		// one helper serves dispatch and resume alike ([Engine.agentRunFor]).
 		Launcher: in.Launcher,
@@ -451,20 +414,11 @@ type RunnerInput struct {
 	// embedded single-node case, where no counter is shared with anyone.
 	Budget toolloop.BudgetMeter
 
-	// Judge decides round-cap extensions. Nil sends every exhaustion
-	// straight to the rescue path.
-	Judge extension.Judge
-
 	// Fence stops the turn's tool loop the moment this node stops holding
 	// the seat's grant, or a person's pause asks the running turn to stop.
 	// Built by [Engine.seatFence]; nil is an open fence, which is every
 	// test that drives a runner directly.
 	Fence func() error
-
-	// Remaining reads the seat's token headroom for a sub-agent spawn. Nil
-	// means uncapped (no token budget), which is NOT a failed read: that
-	// refuses the spawn.
-	Remaining runner.Remaining
 
 	// Publisher receives the phase telemetry, and Turn identifies the turn
 	// it belongs to. Nil publishes nothing, as for a runner a test drives.
@@ -487,13 +441,6 @@ type RunnerInput struct {
 	// the runner refuses to be built without one.
 	Launcher runner.AgentLauncher
 
-	// Markers and Latch drive the first-turn onboarding pass. Nil markers
-	// disable it, or it would run every turn. The latch is the PROCESS's, so
-	// a transient marker-read failure cannot re-onboard a seat this process
-	// has already seen marked.
-	Markers runner.Markers
-	Latch   *runner.Latch
-
 	// Resume makes this runner's turn the COLLECTION of the executor run it
 	// parked on rather than a fresh turn. Nil is the ordinary case.
 	Resume *runner.Resume
@@ -515,7 +462,6 @@ func (c *Company) TurnSettings(deadline fleettime.Deadline, clock fleettime.Cloc
 	return turn.Settings{
 		MaxIterations:        te.MaxIterations,
 		DelegationDepthLimit: te.DelegationDepthLimit,
-		SkipNames:            toolname.Discovery(),
 		Deadline:             deadline,
 		Fleet:                clock,
 	}

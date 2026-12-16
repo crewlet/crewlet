@@ -339,41 +339,6 @@ describe("buildWaterfall", () => {
     expect([b.start - T0, b.end - T0]).toEqual([1_200, 1_500]);
   });
 
-  test("a delegate's workers nest under the round that spawned them", () => {
-    const { events, phases } = settledTurn();
-    const worker = phaseRecord({
-      key: "turn-1|subagent|1|task-a",
-      phase: "subagent",
-      worker: "researcher",
-      hostPhase: "execute",
-      hostIteration: 1,
-      hostRound: 2,
-      clockStart: iso(6_500),
-      durationMs: 1_000,
-    });
-    const orphan = phaseRecord({
-      key: "turn-1|subagent|1|task-b",
-      phase: "subagent",
-      worker: "writer",
-      hostPhase: "execute",
-      hostIteration: 1,
-      clockStart: iso(7_000),
-      durationMs: 1_000,
-    });
-    const w = buildWaterfall({
-      events,
-      phases: [...phases, worker, orphan],
-      now: T0,
-      running: false,
-      parked: false,
-    });
-    const order = w.spans.map((s) => `${s.depth}:${s.label}`);
-    const round2 = order.indexOf("2:Round 2");
-    expect(order[round2 + 1]).toBe("3:researcher");
-    // A worker whose record names no round sits under its phase, not a round.
-    expect(order).toContain("2:writer");
-  });
-
   // EVERY CALL IN FLIGHT IS A SPAN, each by its own id: a harness runs a
   // response's calls side by side, and a waterfall that drew one of them hid
   // the call the turn was actually waiting on.
@@ -469,25 +434,18 @@ describe("buildWaterfall", () => {
   });
 
   // ONE LENGTH FOR "THE TURN": the header's wall clock is the engine's own
-  // measurement, and the reflection pass runs after it.
-  test("the turn row ends at the turn's own measurement, with reflection trailing it", () => {
+  // measurement, and the bar ends there.
+  test("the turn row ends at the turn's own measurement", () => {
     const { events, phases } = settledTurn();
     const w = buildWaterfall({
-      events: [
-        ...events,
-        event("agent_turn_completed", 11_100),
-        event("reflection_completed", 11_500),
-      ],
+      events: [...events, event("agent_turn_completed", 11_100)],
       phases,
       now: T0 + 60_000,
       running: false,
       parked: false,
     });
-    const turn = byId(w.spans, "turn");
-    const reflection = byId(w.spans, "reflection");
-    expect(turn.end).toBe(T0 + 11_100);
-    expect(reflection.end).toBe(T0 + 11_500);
-    expect(w.to).toBe(T0 + 11_500);
+    expect(byId(w.spans, "turn").end).toBe(T0 + 11_100);
+    expect(w.to).toBe(T0 + 11_100);
   });
 
   // A CHILD NEVER OUTRUNS ITS PARENT: a phase whose record ends after the closing
@@ -507,10 +465,9 @@ describe("buildWaterfall", () => {
     expect(byId(w.spans, "turn").end).toBe(review.end);
   });
 
-  // THE REFLECTION CALLS NO MODEL: its lane runs from the turn's completion
-  // to its own record, with nothing under it — an in-turn spend record is the
-  // turn's, never the reflection's.
-  test("the reflection lane spans the reflection alone, and no spend record is drawn under it", () => {
+  // AN AUXILIARY CALL IS NO SPAN OF THE TURN: wake triage is the ledger's
+  // alone, so its spend record draws no worker under any phase.
+  test("an auxiliary spend record is drawn as no span of the turn", () => {
     const { events, phases } = settledTurn();
     const w = buildWaterfall({
       events: [
@@ -524,16 +481,13 @@ describe("buildWaterfall", () => {
           started_at: iso(500),
           ended_at: iso(900),
         }),
-        event("reflection_completed", 11_500),
       ],
       phases,
       now: T0 + 60_000,
       running: false,
       parked: false,
     });
-    expect(w.spans.filter((s) => s.kind === "worker")).toEqual([]);
-    const reflection = byId(w.spans, "reflection");
-    expect([reflection.start, reflection.end]).toEqual([T0 + 11_100, T0 + 11_500]);
+    expect(w.spans.filter((s) => s.sub === "haiku")).toEqual([]);
   });
 
   test("a record with no instants is listed as untimed, never drawn at an invented place", () => {

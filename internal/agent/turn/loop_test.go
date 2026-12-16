@@ -446,17 +446,17 @@ func TestAnUnannotatedMCPToolCountsAsADelivery(t *testing.T) {
 	}
 }
 
-// A FIRST-PARTY BUILTIN NEVER DELIVERS, however much it writes: an agent's own
-// diary is not an answer anybody is waiting for.
+// A FIRST-PARTY BUILTIN NEVER DELIVERS, however much it writes: a seat's own
+// pins are not an answer anybody is waiting for.
 func TestABuiltinIsNeverADelivery(t *testing.T) {
 	t.Parallel()
 	f := &fake{
 		works: []turn.Work{{
-			Outcome: turn.OutcomeBlocked, Summary: "wrote a note", Evidence: "no channel tool",
-			Calls: []ledger.Call{{Name: "reflect_and_persist"}},
+			Outcome: turn.OutcomeBlocked, Summary: "pinned the item", Evidence: "no channel tool",
+			Calls: []ledger.Call{{Name: "set_pins"}},
 		}},
 		surfaces: []turn.Surface{{
-			Catalogue:  []string{"reflect_and_persist", "slack_post"},
+			Catalogue:  []string{"set_pins", "slack_post"},
 			Deliveries: map[string]string{"slack_post": "test"},
 		}},
 		reviews: []turn.Review{{Decision: phase.Done}},
@@ -754,21 +754,19 @@ func TestAClosedRoundKeepsNoSuccessfulOutput(t *testing.T) {
 }
 
 // A CLOSED ROUND KEEPS THE CALLS ITS RECORD DID NOT LIST. A long round's run
-// keeps its calls' head and tail and a tally of the middle it dropped (Elided),
-// and of the calls its calls' own work made (Absorbed): the round the loop
-// closes carries both into the history every later round is handed, where the
-// next segment's call log is seeded from them and a delivery check reads the
-// dropped ones as calls the round made.
+// keeps its calls' head and tail and a tally of the middle it dropped (Elided):
+// the round the loop closes carries it into the history every later round is
+// handed, where the next segment's call log is seeded from it and a delivery
+// check reads the dropped calls as calls the round made.
 //
-// Mutation: close the round without either tally, and the next round's seed
+// Mutation: close the round without the tally, and the next round's seed
 // is short of every call the record dropped — a later call derives an earlier
 // one's operation id — and a reply among them is no delivery.
 func TestAClosedRoundKeepsTheCallsItsRecordDidNotList(t *testing.T) {
 	t.Parallel()
 	elided := []ledger.Elided{{Name: "slack_post", Digest: "d1", Calls: 60, Failed: 2}}
-	absorbed := []ledger.Elided{{Name: "leave_channel", Digest: "w1", Calls: 1}}
 	first := delivered("first")
-	first.Elided, first.Absorbed = elided, absorbed
+	first.Elided = elided
 	f := &fake{
 		works:    []turn.Work{first, delivered("second")},
 		surfaces: []turn.Surface{slackSurface()},
@@ -779,13 +777,11 @@ func TestAClosedRoundKeepsTheCallsItsRecordDidNotList(t *testing.T) {
 	if len(res.Iterations) != 1 {
 		t.Fatalf("ledger = %d entries, want the one closed round", len(res.Iterations))
 	}
-	if rec := res.Iterations[0]; !slices.Equal(rec.Elided, elided) || !slices.Equal(rec.Absorbed, absorbed) {
-		t.Errorf("the closed round carries %+v dropped and %+v absorbed, want %+v and %+v", rec.Elided,
-			rec.Absorbed, elided, absorbed)
+	if rec := res.Iterations[0]; !slices.Equal(rec.Elided, elided) {
+		t.Errorf("the closed round carries %+v dropped, want %+v", rec.Elided, elided)
 	}
-	if len(f.historySeen) < 2 || len(f.historySeen[1]) != 1 ||
-		!slices.Equal(f.historySeen[1][0].Elided, elided) || !slices.Equal(f.historySeen[1][0].Absorbed, absorbed) {
-		t.Errorf("the next round was handed %+v, want the closed round with both tallies", f.historySeen)
+	if len(f.historySeen) < 2 || len(f.historySeen[1]) != 1 || !slices.Equal(f.historySeen[1][0].Elided, elided) {
+		t.Errorf("the next round was handed %+v, want the closed round with its tally", f.historySeen)
 	}
 }
 
@@ -1331,8 +1327,8 @@ func TestAnUnknownReplyValueIsRefused(t *testing.T) {
 }
 
 // THE SURFACE THE PHASE REPORTS is what the check judges, not one assumed in
-// advance: activating a tool mid-run changes the catalogue, and judging a real
-// delivery against a stale one reads it as no delivery at all.
+// advance: the phase builds its own surface as it runs, and judging a real
+// delivery against a catalogue built before reads it as no delivery at all.
 func TestTheReportedSurfaceIsWhatTheCheckJudges(t *testing.T) {
 	t.Parallel()
 	f := &fake{
@@ -1341,8 +1337,8 @@ func TestTheReportedSurfaceIsWhatTheCheckJudges(t *testing.T) {
 			Deliveries: []string{"discovered_post"},
 			Calls:      []ledger.Call{{Name: "discovered_post"}},
 		}},
-		// The tool was activated mid-run, so it is on the surface the phase
-		// reports and on no list built before it.
+		// The tool is on the surface the phase reports and on no list built
+		// before it.
 		surfaces: []turn.Surface{{
 			Catalogue:  []string{"discovered_post"},
 			Deliveries: map[string]string{"discovered_post": "test"},

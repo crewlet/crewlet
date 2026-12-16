@@ -26,8 +26,6 @@
  * every screen carry the arithmetic of "which of these three wins".
  */
 
-import { useCallback, useMemo } from "react";
-import { useKeptRange } from "~/lib/keptRange.ts";
 import { fmtMinute, parseUTC } from "~/lib/format.ts";
 import { dateTimeFormat, type DateShape } from "~/lib/formatters.ts";
 import { companyZone, dateIn, dayLabelIn } from "~/lib/companyDay.ts";
@@ -464,55 +462,6 @@ function shiftDay(label: string, n: number): string {
   // date is not an instant, and stepping an instant by 86,400,000 across a
   // clock change lands on the wrong side of a midnight.
   return new Date(Date.parse(`${label}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-}
-
-/**
- * `window=` as two instants, and the setter that moves it.
- *
- * `align` is what separates a chart from a list: a chart asks for edges on the
- * bucket it draws so the query changes once per column, and a list asks for
- * the clock so its newest row is the newest row.
- */
-export function useTimeRange(now: number, offer: Offer, align = true): TimeRange {
-  const { screen, ranges, custom, fallback, buckets, today, zone, customDays } = offer;
-  // WHAT IS KEPT IS A NAMED WINDOW THIS SCREEN HAS, and never an interval:
-  // see `lib/keptRange.ts`.
-  const named = useCallback(
-    (word: string) =>
-      (ranges as readonly string[]).includes(word) || (today === true && word === TODAY),
-    [ranges, today],
-  );
-  const [raw, setRaw] = useKeptRange("window", screen, fallback, named, "section");
-  // Rebuilt from the fields rather than held by identity: every caller writes
-  // its offer inline, so a new object arrives on every render and an offer in
-  // the dependency list would rebuild the window on every one of them.
-  const settled = useMemo(
-    () => ({ screen, ranges, custom, fallback, buckets, today, zone, customDays }),
-    [screen, ranges, custom, fallback, buckets, today, zone, customDays],
-  );
-  const window = parseWindow(raw, settled, now);
-  const bucket = bucketFor(window, buckets);
-  const step = align ? stepOf(bucket) : 0;
-  // THE WINDOW AS A STRING is what the memo holds, because `parseWindow`
-  // returns a fresh object for an interval and a dependency compared by
-  // identity would rebuild on every render.
-  const key = windowParam(window);
-  // AND A RANGE'S ANCHOR IS THE CLOCK WHILE AN INTERVAL'S IS NOTHING. A
-  // reader who named two instants asked for those instants, so the tick that
-  // advances every other clock on the screen must not give this one a new
-  // identity — which is what makes a custom window stable to link to and to
-  // hold a query open on.
-  const anchor = isRange(window) || window.today ? now : 0;
-  return useMemo(() => {
-    const w = parseWindow(key, settled, anchor);
-    return {
-      window: w,
-      ...windowEdges(w, anchor, step, customDays ? { zone } : undefined),
-      bucket,
-      offer: settled,
-      set: (next: Window) => setRaw(windowParam(next), isRange(next) || next.today === true),
-    };
-  }, [key, settled, anchor, step, bucket, setRaw, customDays, zone]);
 }
 
 /**

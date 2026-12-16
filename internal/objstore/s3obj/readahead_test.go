@@ -552,15 +552,15 @@ func TestClosingALargeReadStopsItsRanges(t *testing.T) {
 }
 
 // NO RANGE IS STILL BEING WRITTEN WHEN CLOSE RETURNS: every buffer a read held
-// goes back to the node's pool, and the next upload or read writes into it, so
-// a range's goroutine still reading its body into one would write under
-// somebody else's bytes. Close waits for every range's goroutine first.
+// is kept for the node's next spare, which the next upload or read writes
+// into, so a range's goroutine still reading its body into one would write
+// under somebody else's bytes. Close waits for every range's goroutine first.
 //
 // NOT PARALLEL: it looks for any goroutine of this package still filling a
 // range, and a parallel case's reads would be found too. The ranges are held
 // mid-body by a bucket sending a second a range, each taking a third of a
 // second to let go once cancelled ([s3obj.LateToLetGo]); after the close an
-// upload writes every pooled buffer whole, which the race detector reports
+// upload writes every kept buffer whole, which the race detector reports
 // against any range still filling one.
 func TestAClosedReadFillsNoBufferAfterClose(t *testing.T) {
 	srv := s3fake.Start(t, "files")
@@ -586,7 +586,7 @@ func TestAClosedReadFillsNoBufferAfterClose(t *testing.T) {
 	}
 	if n := goroutinesIn("s3obj.(*wideRead).fill("); n != 0 {
 		t.Fatalf("%d ranges were still filling their buffers when Close returned, and those "+
-			"buffers were back in the node's pool", n)
+			"buffers were kept for the node's next spares", n)
 	}
 	putBytes(t, b, "drawn", seeded((s3obj.PartsInFlight+1)*part, 12))
 }

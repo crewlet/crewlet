@@ -88,9 +88,9 @@
 // together, and an object the bucket gives no tag is refused past its first
 // range.
 //
-// A READ IS AS WIDE AS ITS READER. Ranges are read ahead into buffers from the
-// SAME allowance the uploads draw on ([spareParts]), never waited for, and
-// handed out a piece at a time as they land, so the store's stall watchdog
+// A READ IS AS WIDE AS ITS READER. Ranges are read ahead into buffers from its
+// reach's allowance (below), never waited for, and handed out a piece at a
+// time as they land, so the store's stall watchdog
 // sees a moving read moving. A read holds one to begin with and then as many
 // as its reader keeps busy, up to [partsInFlight]: more while the reader waits
 // on the bucket, one fewer once a range read ahead had landed whole before
@@ -106,9 +106,24 @@
 // the read asks for nothing more. Closing a read cancels every range in
 // flight, waits for each, and gives its buffers back before it returns.
 //
+// # Two reaches, by pacing
+//
+// NOTHING THE ENGINE'S OWN WORK WAITS FOR IS HELD AT AN OUTSIDE CLIENT'S PACE.
+// The bucket is reached two ways, each a client over a transport of its own,
+// sharing the throttle gate, the judge and the stall bound: the ENGINE's, for
+// every write and every read the engine consumes itself, and the SERVED one
+// ([Backend.GetServed]), for a read whose bytes go to a person's client at its
+// pace. Only the engine's reads take spares and read ahead; a served read is
+// ONE STREAMING REQUEST, holding its connection and nothing else. Each
+// transport caps its connections ([engineConns], [servedConns]), and a request
+// past its cap waits for one in arrival order: a wait neither the stall watch
+// nor any budget counts ([objstore.WaitingTurn]). The served cap is the
+// store's admission of served reads, which they wait for first, and
+// [BufferBytes] counts every connection both caps allow.
+//
 // # Every request is bounded
 //
-// The bucket is reached through a clone of the engine's shared transport with
+// The bucket is reached through clones of the engine's shared transport with
 // no client-wide timeout (internal/httpx), which is right only where every
 // request is bounded some other way — so every request is: a request that
 // moves no body gets [callBudget]; a body sent as one put gets that plus its
@@ -321,9 +336,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -404,8 +421,10 @@ const maxParts = 10_000
 const partsInFlight = 4
 
 // TransferBufferBytes is the most part buffers one upload or one read holds
-// at once: [partsInFlight] of [PartBytes], 32 MiB. A caller budgeting the
-// memory of the transfers it runs at once counts each at this.
+// at once: [partsInFlight] of [PartBytes], 32 MiB, every one of them taken
+// from the node's ([BufferBytes]). A caller counts them there, never again
+// for a transfer of its own; a measure of the heap one transfer holds finds
+// them beside the caller's own bytes.
 const TransferBufferBytes = partsInFlight * PartBytes
 
 // spareParts is the most part buffers the node's uploads hold BEYOND each
@@ -420,6 +439,78 @@ const TransferBufferBytes = partsInFlight * PartBytes
 // waited on the bucket ([wideRead.fit]). A slow download holds ONE spare; a
 // read taking four regardless let three hold the whole allowance.
 const spareParts = 3 * partsInFlight
+
+// firstPartsAtOnce is how many whole first parts the node's puts hold at once
+// ([Backend.firsts]): every put holds its first buffer for its whole life,
+// beside the spares, and waits its turn for it.
+//
+// EIGHT, TWICE THE FIRST PARTS OF THE FOUR FULL-WIDTH UPLOADS THE 12 SPARES
+// ALLOW: [spareParts] lend four uploads their three parts past the first, so
+// four first parts keep the spares busy, and four more let small puts, each
+// holding only its size, go by while four large ones run. A put of a known
+// size under a part holds that size alone, so many small puts share one
+// part's worth. Each part is charged with its request too, so the budget is
+// 65.1 MiB, not 64.
+const firstPartsAtOnce = 2 * spareParts / (partsInFlight - 1)
+
+// engineConns is the most connections the node's own work holds to the bucket
+// at once ([Backend.engine]): a request for every part the buffers allow
+// ([firstPartsAtOnce], [spareParts]) and the widest fan-out of reads the
+// engine makes itself, [httpx.MaxIdleConnsPerHost] (the git cache's fetches,
+// a backup's). A request past them waits for one in arrival order.
+const engineConns = firstPartsAtOnce + spareParts + httpx.MaxIdleConnsPerHost
+
+// servedConns is the most connections the node's served reads hold to the
+// bucket at once ([Backend.served]), each one request on one connection: the
+// store's admission ([objstore.ServedReads]), so a read past it waits its turn
+// there, never a second time here.
+const servedConns = objstore.ServedReads
+
+// servedGetHeldBytes is what a download holds beside its connection while a
+// slow client drains it, the serving API's part included: measured, about 44
+// KiB of the connection's TLS read buffers streaming, paced.Send's 64 KiB
+// piece, the client's connection's buffers and the SDK's request.
+//
+// 184 KiB, half again the most measured, rounded up to the KiB: 122.5 KiB a
+// download, the most of 32 served to clients reading 160 KiB/s held in ten
+// runs of each build (154,037 bytes), less its connection's 27.9 KiB.
+const servedGetHeldBytes = 184 << 10
+
+// connectionHeldBytes is what a warm connection to the bucket holds: its TLS
+// state and its transport's buffers, counted for every connection the caps
+// allow ([engineConns], [servedConns]).
+//
+// 42 KiB, half again the most measured, rounded up to the KiB: 27.9 KiB a
+// connection, the live heap after two collections with 31 connections more
+// left warm by 200 one-byte puts over TLS, less the heap before them.
+const connectionHeldBytes = 42 << 10
+
+// requestHeldBytes is what a request in flight holds beside its body and its
+// connection: the SDK's request and its answer, which every part buffer is
+// charged with, a put of a few bytes as much as a whole part.
+//
+// 139 KiB, half again the most measured, rounded up to the KiB: 92.0 KiB a
+// request, the most twenty whole parts at once held over TLS in ten runs of
+// each build (166,239 KiB), less their buffers and twenty connections.
+const requestHeldBytes = 139 << 10
+
+// BufferBytes is the most a node's s3 backend holds at once, its two reaches'
+// together ([engineBufferBytes], [servedBufferBytes]). internal/nodebudget
+// counts it.
+const BufferBytes = engineBufferBytes + servedBufferBytes
+
+// engineBufferBytes is the most the engine's reach holds: [firstPartsAtOnce]
+// first parts and [spareParts] spares, kept buffers among them
+// ([spareBuffers]), each with its request, and its [engineConns] connections.
+const engineBufferBytes = (firstPartsAtOnce+spareParts)*(PartBytes+requestHeldBytes) +
+	engineConns*connectionHeldBytes
+
+// servedBufferBytes is the most the served reads' reach holds: its
+// [servedConns] connections, each with the streaming request it carries, and
+// the compressors of the downloads gzipped as they stream
+// ([objstore.StreamedGzips]).
+const servedBufferBytes = servedConns*(connectionHeldBytes+servedGetHeldBytes) +
+	objstore.StreamedGzips*objstore.GzipHeldBytes
 
 // callBudget bounds a request that carries no object's bytes: a head, a
 // delete, a batch deletion — whose body is at most a thousand keys, a hundred
@@ -462,14 +553,21 @@ func partBudget(size int64) time.Duration { return sendBudget(size * partsInFlig
 
 // Backend is the objects in a bucket.
 type Backend struct {
-	client *s3.Client
+	// engine is how the node's own work reaches the bucket: every write, and
+	// every read the engine consumes itself. served is how a read a person's
+	// client paces does ([Backend.GetServed]): connections apart and no
+	// spares, so a slow client holds nothing the engine's work waits for.
+	engine, served reach
+	// spares is the engine's allowance of part buffers beyond each upload's
+	// first ([spareParts]), and the buffers given back to it.
+	spares *spareBuffers
+
 	bucket string
 	prefix string
 
-	// presigner signs the puts a client makes itself, and http is the
-	// client the probe makes them through: the bucket's own transport.
+	// presigner signs the puts a client makes itself, which the probe makes
+	// through the engine's transport.
 	presigner *s3.PresignClient
-	http      *http.Client
 
 	// unpaced is the client's API options as the SDK and the configuration
 	// gave them, before the client's own steps ([paced]) were added: what
@@ -493,18 +591,9 @@ type Backend struct {
 	// at one size under test and another in production.
 	partBytes int
 
-	// parts recycles part buffers of partBytes between uploads, so a node
-	// storing many small objects does not allocate a part for each.
-	//
-	// A BUFFER GOES BACK ONLY AFTER A PUT THAT SUCCEEDED. A request that
-	// failed may still have its body read by the transport after it returns
-	// — the standard library says so of RoundTrip — and a buffer handed
-	// straight to the next upload would be written under that read.
-	parts *sync.Pool
-
-	// spare is the node's allowance of part buffers beyond each upload's
-	// first ([spareParts]): a token in it is one taken.
-	spare chan struct{}
+	// firsts is the budget every put's first buffer is taken from, waited
+	// for in arrival order ([firstPartsAtOnce] parts).
+	firsts *objstore.Buffers
 
 	// gate is how many attempts the client lets the bucket hold at once:
 	// every request of the node's, slowed together once the bucket has
@@ -525,8 +614,15 @@ type Backend struct {
 	// by both through one pointer, so this package's cases shorten both at
 	// once (export_test.go) as [Backend.partBytes] is for the part.
 	stall stallBound
+}
 
-	// watched is the bucket's HTTP client, every attempt watched.
+// reach is one way to the bucket: a client over an HTTP transport of its own,
+// whose connections are capped.
+type reach struct {
+	client *s3.Client
+	// http is the transport's client, and watched the same with every
+	// attempt watched ([watchedClient]), which the client sends through.
+	http    *http.Client
 	watched *watchedClient
 }
 
@@ -534,35 +630,67 @@ type Backend struct {
 // hold them.
 func (b *Backend) cutParts(n int) {
 	b.partBytes = n
-	b.parts = &sync.Pool{New: func() any {
-		buf := make([]byte, n)
-		return &buf
-	}}
-	b.spare = make(chan struct{}, spareParts)
+	b.spares = &spareBuffers{partBytes: n, most: spareParts}
+	b.firsts = objstore.NewBuffers(int64(firstPartsAtOnce * (n + requestHeldBytes)))
 }
 
-// takeSpare takes one buffer of the node's spare allowance, or answers false
-// when none is free — never waiting for one.
-func (b *Backend) takeSpare() bool {
-	select {
-	case b.spare <- struct{}{}:
-		return true
-	default:
-		return false
-	}
-}
-
-// returnSpares gives n buffers back to the node's spare allowance.
+// spareBuffers is an allowance of part buffers ([spareParts]), and the
+// buffers of spares given back, kept for the next
+// spare taken.
 //
-// AT THE UPLOAD'S END, whatever became of it, because the allowance counts
-// memory rather than vouching for it: a buffer a failed part's request may
-// still be read from is dropped rather than pooled, and is the collector's
-// once the transport lets go — a moment over the allowance, never a buffer
-// written under a read.
-func (b *Backend) returnSpares(n int) {
-	for range n {
-		<-b.spare
+// A SPARE IS ITS BUFFER: one is allocated only while none is kept, so the
+// buffers alive, taken or kept, are never more than the allowance, and a kept
+// buffer is counted as held ([BufferBytes]). NOT A [sync.Pool], which keeps a
+// buffer per processor out of the others' reach and so allocates past the
+// allowance.
+type spareBuffers struct {
+	partBytes int
+	// most is the allowance: how many spares may be taken at once.
+	most int
+
+	mu    sync.Mutex
+	taken int
+	kept  []*[]byte
+}
+
+// take takes one spare and its buffer, or answers false when none is free —
+// never waiting for one.
+func (s *spareBuffers) take() (*[]byte, bool) {
+	s.mu.Lock()
+	if s.taken == s.most {
+		s.mu.Unlock()
+		return nil, false
 	}
+	s.taken++
+	var buf *[]byte
+	if k := len(s.kept); k > 0 {
+		buf, s.kept = s.kept[k-1], s.kept[:k-1]
+	}
+	s.mu.Unlock()
+	if buf == nil {
+		b := make([]byte, s.partBytes)
+		buf = &b
+	}
+	return buf, true
+}
+
+// give gives a spare back, with its buffer to keep, or with nil to drop it.
+// A put's buffer is kept whether its put succeeded or not: no request reads
+// it once its bodies are recalled ([lent]).
+func (s *spareBuffers) give(buf *[]byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.taken--
+	if buf != nil {
+		s.kept = append(s.kept, buf)
+	}
+}
+
+// held is how many spares are taken now.
+func (s *spareBuffers) held() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.taken
 }
 
 // Open builds the client and runs the boot probe under the prefix (see
@@ -619,10 +747,6 @@ func open(ctx context.Context, cfg Config, backoff retry.BackoffDelayer, c clock
 	if err != nil {
 		return nil, fmt.Errorf("s3obj: load the S3 credentials: %w", err)
 	}
-	httpClient, err := bucketClient(os.Getenv("AWS_CA_BUNDLE"))
-	if err != nil {
-		return nil, err
-	}
 	b := &Backend{bucket: cfg.Bucket, prefix: cfg.Prefix, stall: newStallBound(objstore.Stall)}
 	count := counted{rec: cfg.Metrics}
 	b.gate = newGate(c, count)
@@ -631,44 +755,23 @@ func open(ctx context.Context, cfg Config, backoff retry.BackoffDelayer, c clock
 	// would ask again.
 	retryer := newRetryer(backoff)
 	b.judge = &judge{now: c.now, retryer: retryer, stall: &b.stall, count: count}
-	b.watched = watching(httpClient, &b.stall, c.now)
-	b.client = s3.NewFromConfig(base, func(o *s3.Options) {
-		// THE BUCKET IS REACHED THROUGH THE ENGINE'S OWN TRANSPORT
-		// (internal/httpx), never a pool of the SDK's — every attempt
-		// WATCHED, so one the bucket stops moving ends a stall after it
-		// last moved ([watchedClient]).
-		o.HTTPClient = b.watched
-		if cfg.Endpoint != "" {
-			o.BaseEndpoint = aws.String(cfg.Endpoint)
+	// TWO CLIENTS, ONE OF EACH PACING, alike but for their transports and
+	// sharing the gate, the judge and the stall bound: one bucket's.
+	configure := func(r *reach) func(o *s3.Options) {
+		return func(o *s3.Options) { b.configure(o, r, cfg, retryer, count) }
+	}
+	for _, r := range []struct {
+		reach *reach
+		conns int
+	}{{&b.engine, engineConns}, {&b.served, servedConns}} {
+		httpClient, cerr := bucketClient(os.Getenv("AWS_CA_BUNDLE"), r.conns)
+		if cerr != nil {
+			return nil, cerr
 		}
-		o.UsePathStyle = cfg.PathStyle
-		// CHECKSUMS ONLY WHERE AN OPERATION REQUIRES ONE. The SDK's default
-		// sends a trailing checksum on every put and every part, which
-		// providers that are not Amazon refuse or mishandle, and buys
-		// nothing here: every object is checked against the SHA-256 its
-		// row records on every read (objstore.Store), which no part's
-		// checksum could stand in for.
-		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
-		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
-		// NOTHING COUNTS ATTEMPTS ([newRetryer]). RetryMaxAttempts is
-		// zeroed as well as the retryer's own count, because the SDK
-		// copies AWS_MAX_ATTEMPTS — or a shared profile's max_attempts —
-		// into it and, after every option here has run, wraps the
-		// retryer in that count: an operator's environment would
-		// silently put back the cap that failed requests a bucket would
-		// have answered.
-		o.Retryer = retryer
-		o.RetryMaxAttempts = 0
-		// A THROTTLE SLOWS THE WHOLE CLIENT ([gate]), a request the bucket
-		// keeps failing is given up within a minute ([judge]), and a
-		// request its deadline ends names the bucket's last answer — each
-		// counted into the node's recorder as it happens. Every presign is
-		// built from the options before these ([Backend.withoutAttempts]).
-		b.unpaced = slices.Clip(slices.Clone(o.APIOptions))
-		o.APIOptions = append(o.APIOptions, paced(follows(count, &b.stall), b.gate, b.judge))
-	})
-	b.presigner = s3.NewPresignClient(b.client)
-	b.http = httpClient
+		r.reach.http, r.reach.watched = httpClient, watching(httpClient, &b.stall, c.now)
+		r.reach.client = s3.NewFromConfig(base, configure(r.reach))
+	}
+	b.presigner = s3.NewPresignClient(b.engine.client)
 	b.cutParts(PartBytes)
 	caps, err := b.probe(ctx)
 	if err != nil {
@@ -676,6 +779,44 @@ func open(ctx context.Context, cfg Config, backoff retry.BackoffDelayer, c clock
 	}
 	b.caps = caps
 	return b, nil
+}
+
+// configure sets a client of r's to reach the bucket cfg names.
+func (b *Backend) configure(o *s3.Options, r *reach, cfg Config, retryer aws.Retryer, count counted) {
+	// THE BUCKET IS REACHED THROUGH THE ENGINE'S OWN TRANSPORT (internal/httpx),
+	// never a pool of the SDK's — every attempt WATCHED, so one the bucket
+	// stops moving ends a stall after it last moved ([watchedClient]).
+	o.HTTPClient = r.watched
+	if cfg.Endpoint != "" {
+		o.BaseEndpoint = aws.String(cfg.Endpoint)
+	}
+	o.UsePathStyle = cfg.PathStyle
+	// CHECKSUMS ONLY WHERE AN OPERATION REQUIRES ONE. The SDK's default
+	// sends a trailing checksum on every put and every part, which
+	// providers that are not Amazon refuse or mishandle, and buys
+	// nothing here: every object is checked against the SHA-256 its
+	// row records on every read (objstore.Store), which no part's
+	// checksum could stand in for.
+	o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+	o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
+	// NOTHING COUNTS ATTEMPTS ([newRetryer]). RetryMaxAttempts is
+	// zeroed as well as the retryer's own count, because the SDK
+	// copies AWS_MAX_ATTEMPTS — or a shared profile's max_attempts —
+	// into it and, after every option here has run, wraps the
+	// retryer in that count: an operator's environment would
+	// silently put back the cap that failed requests a bucket would
+	// have answered.
+	o.Retryer = retryer
+	o.RetryMaxAttempts = 0
+	// A THROTTLE SLOWS THE WHOLE CLIENT ([gate]), a request the bucket
+	// keeps failing is given up within a minute ([judge]), and a
+	// request its deadline ends names the bucket's last answer — each
+	// counted into the node's recorder as it happens. Every presign is
+	// built from the engine's options before these ([Backend.withoutAttempts]).
+	if r == &b.engine {
+		b.unpaced = slices.Clip(slices.Clone(o.APIOptions))
+	}
+	o.APIOptions = append(o.APIOptions, paced(follows(count, &b.stall), b.gate, b.judge))
 }
 
 func (b *Backend) key(name string) string { return b.prefix + name }
@@ -709,23 +850,41 @@ const FullRemedy = "an operator makes room in the bucket — frees space on the 
 	"collector remove what nothing names"
 
 // put stores one object, from a body of any length ([Backend.Put]).
+//
+// ITS FIRST BUFFER IS TAKEN FROM [Backend.firsts] BEFORE IT IS ALLOCATED, and
+// given back when the put lets it go: a whole part, or one byte past the body
+// where the body says it is shorter ([objstore.MostOf]), so the charge is
+// what is allocated and the byte past it shows the body ended.
 func (b *Backend) put(ctx context.Context, name string, r io.Reader, m objstore.PutMeta) error {
+	size := b.partBytes
+	if most, ok := objstore.MostOf(r); ok && most < int64(size) {
+		size = int(most) + 1
+	}
+	release, err := b.firsts.Take(ctx, int64(size+requestHeldBytes))
+	if err != nil {
+		return fmt.Errorf("s3obj: put %s: %w", name, err)
+	}
+	defer release()
 	r = objstore.ContextReader(ctx, r)
-	buf := b.parts.Get().(*[]byte)
+	// ITS OWN BUFFER, DROPPED WHEN THE PUT RETURNS, the moment its share is
+	// given back: a body of unknown length that ends inside its first part is
+	// sent from the whole part, which stays charged until the request ends,
+	// and a buffer kept for the next put would be held with no share at all.
+	first := make([]byte, size)
+	buf := &first
 	n, end, err := objstore.Fill(r, *buf)
 	switch {
 	case err != nil:
 		return fmt.Errorf("s3obj: read %s: %w", name, err)
+	case !end && size < b.partBytes:
+		return fmt.Errorf("s3obj: read %s: the body yielded more than the %d bytes it said it holds", name,
+			size-1)
 	case !end:
-		// THE UPLOAD OWNS THE BUFFER from here, beside the others it
-		// takes, and gives them all back when it succeeds.
+		// THE UPLOAD SENDS FROM THE BUFFER from here, beside the spares it
+		// takes and gives back when it ends.
 		return b.putParts(ctx, name, r, buf, m)
 	}
-	if err := b.putObject(ctx, name, (*buf)[:n], m); err != nil {
-		return err
-	}
-	b.parts.Put(buf)
-	return nil
+	return b.putObject(ctx, name, (*buf)[:n], m)
 }
 
 // contentType is a put's media type as the API takes it: nil records none.
@@ -754,16 +913,79 @@ func (b *Backend) putObject(ctx context.Context, name string, data []byte, m obj
 	if b.caps.checksums {
 		in.ChecksumSHA256 = aws.String(checksumOf(data))
 	}
+	var bodies lending
+	defer bodies.recall()
 	_, err := call(ctx, sendBudget(int64(len(data))), func(ctx context.Context) (*s3.PutObjectOutput, error) {
 		// A FRESH READER PER ATTEMPT, so the SDK's retry of a failed
 		// request sends the body from its start.
-		in.Body = bytes.NewReader(data)
-		return b.client.PutObject(ctx, in)
+		in.Body = bodies.lend(data)
+		return b.engine.client.PutObject(ctx, in)
 	})
 	if err != nil {
 		return fmt.Errorf("s3obj: put %s: %w", name, err)
 	}
 	return nil
+}
+
+// lending is the bodies a request's attempts were lent from one buffer
+// ([lent]), each taken back by recall once the request has returned.
+type lending []*lent
+
+// lend is a body of data for one attempt.
+func (l *lending) lend(data []byte) io.ReadSeeker {
+	body := &lent{r: bytes.NewReader(data)}
+	*l = append(*l, body)
+	return body
+}
+
+// recall takes every body lent back: from here no attempt reads the buffer.
+// ON THE POINTER, so a deferred recall takes back the bodies lent after it
+// was deferred, where a copy of the slice would take back none.
+func (l *lending) recall() {
+	for _, body := range *l {
+		body.recall()
+	}
+}
+
+// lent is a body read out of a buffer a put holds, until the put takes it
+// back ([lending.recall]) and before it gives the buffer's share back.
+//
+// AN OPERATION'S INPUT OUTLIVES IT: the SDK keeps it in every attempt's
+// context, which a watch's sampling timer ([watch]) holds, stopped, until the
+// timer was due. Unrecalled, a finished put's buffer stayed live with its
+// share given back: measured, up to three of twenty 4 MiB puts' buffers after
+// every put returned. Recalled, a body holds nothing, and a late read fails
+// rather than read a buffer another part has been written into.
+type lent struct {
+	mu sync.Mutex
+	r  *bytes.Reader // nil once recalled
+}
+
+// errRecalled is a read of a body after its put took it back.
+var errRecalled = errors.New("s3obj: the body was read after its request returned")
+
+func (l *lent) Read(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.r == nil {
+		return 0, errRecalled
+	}
+	return l.r.Read(p)
+}
+
+func (l *lent) Seek(offset int64, whence int) (int64, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.r == nil {
+		return 0, errRecalled
+	}
+	return l.r.Seek(offset, whence)
+}
+
+func (l *lent) recall() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.r = nil
 }
 
 // putParts streams a body longer than one part as a multipart upload whose
@@ -783,7 +1005,7 @@ func (b *Backend) putParts(ctx context.Context, name string, r io.Reader, first 
 
 	key := b.key(name)
 	started, err := call(ctx, callBudget, func(ctx context.Context) (*s3.CreateMultipartUploadOutput, error) {
-		return b.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+		return b.engine.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
 			Bucket: aws.String(b.bucket), Key: aws.String(key), ContentType: contentType(m),
 		})
 	})
@@ -804,7 +1026,6 @@ func (b *Backend) putParts(ctx context.Context, name string, r io.Reader, first 
 		held     = []*[]byte{first} // every buffer this upload holds
 		idle     []*[]byte          // held buffers whose part has landed
 		inFlight int
-		spares   int
 		done     []types.CompletedPart
 	)
 	defer func() {
@@ -812,16 +1033,18 @@ func (b *Backend) putParts(ctx context.Context, name string, r io.Reader, first 
 		for ; inFlight > 0; inFlight-- {
 			<-landed
 		}
-		b.returnSpares(spares)
+		// ONE BUFFER PER SPARE TAKEN goes back, whichever part it last
+		// held, every part's body recalled ([lent]): the rest is the put's
+		// first, dropped with its share.
+		for _, buf := range held[1:] {
+			b.spares.give(buf)
+		}
 		if err == nil {
-			for _, buf := range held {
-				b.parts.Put(buf)
-			}
 			return
 		}
-		abort, cancel := context.WithTimeout(context.WithoutCancel(ctx), callBudget)
+		abort, cancel := objstore.WithBudget(context.WithoutCancel(ctx), callBudget)
 		defer cancel()
-		_, aerr := b.client.AbortMultipartUpload(abort, &s3.AbortMultipartUploadInput{
+		_, aerr := b.engine.client.AbortMultipartUpload(abort, &s3.AbortMultipartUploadInput{
 			Bucket: aws.String(b.bucket), Key: aws.String(key), UploadId: upload,
 		})
 		if aerr != nil && !missing(aerr) {
@@ -844,13 +1067,15 @@ func (b *Backend) putParts(ctx context.Context, name string, r io.Reader, first 
 	send := func(number int32, buf *[]byte, size int) {
 		inFlight++
 		go func() {
+			var bodies lending
 			sent, serr := call(parts, partBudget(int64(size)), func(ctx context.Context) (*s3.UploadPartOutput, error) {
-				return b.client.UploadPart(ctx, &s3.UploadPartInput{
+				return b.engine.client.UploadPart(ctx, &s3.UploadPartInput{
 					Bucket: aws.String(b.bucket), Key: aws.String(key), UploadId: upload,
-					PartNumber: aws.Int32(number), Body: bytes.NewReader((*buf)[:size]),
+					PartNumber: aws.Int32(number), Body: bodies.lend((*buf)[:size]),
 					ContentLength: aws.Int64(int64(size)),
 				})
 			})
+			bodies.recall()
 			p := sentPart{number: number, buf: buf, err: serr}
 			if serr != nil {
 				// THE UPLOAD ENDS BEFORE THE ANSWER LANDS, so whatever
@@ -911,9 +1136,15 @@ func (b *Backend) putParts(ctx context.Context, name string, r io.Reader, first 
 			switch {
 			case len(idle) > 0:
 				buf, idle = idle[len(idle)-1], idle[:len(idle)-1]
-			case len(held) < partsInFlight && b.takeSpare():
-				spares++
-				buf = b.parts.Get().(*[]byte)
+			case len(held) < partsInFlight:
+				spare, ok := b.spares.take()
+				if !ok {
+					if lerr := settle(<-landed); lerr != nil {
+						return lerr
+					}
+					continue
+				}
+				buf = spare
 				held = append(held, buf)
 			default:
 				if lerr := settle(<-landed); lerr != nil {
@@ -945,7 +1176,7 @@ func (b *Backend) putParts(ctx context.Context, name string, r io.Reader, first 
 		return cmp.Compare(aws.ToInt32(a.PartNumber), aws.ToInt32(b.PartNumber))
 	})
 	_, err = call(ctx, completeBudget, func(ctx context.Context) (*s3.CompleteMultipartUploadOutput, error) {
-		return b.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+		return b.engine.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
 			Bucket: aws.String(b.bucket), Key: aws.String(key), UploadId: upload,
 			MultipartUpload: &types.CompletedMultipartUpload{Parts: done},
 		})
@@ -980,9 +1211,10 @@ func (e *partError) Error() string {
 
 func (e *partError) Unwrap() error { return e.err }
 
-// call runs one request under its own budget.
+// call runs one request under its own budget, its wait for a connection not
+// counted ([objstore.WithBudget]).
 func call[T any](ctx context.Context, budget time.Duration, fn func(context.Context) (T, error)) (T, error) {
-	ctx, cancel := context.WithTimeout(ctx, budget)
+	ctx, cancel := objstore.WithBudget(ctx, budget)
 	defer cancel()
 	return fn(ctx)
 }
@@ -997,13 +1229,54 @@ func call[T any](ctx context.Context, budget time.Duration, fn func(context.Cont
 // an empty object's whole read included, since every range of one is — and
 // answered as the empty stream the contract says it is.
 func (b *Backend) Get(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
+	return b.get(ctx, name, off, n)
+}
+
+// GetServed implements [objstore.Served]: ONE STREAMING REQUEST through the
+// served reach ([servedConns]), its answer handed to the reader as the bucket
+// sends it. It takes no buffer: a client paces it, and a buffer it held would
+// be held at that pace ([Backend.served]).
+func (b *Backend) GetServed(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
+	if err := objstore.CheckRead(ctx, off, n); err != nil {
+		return nil, fmt.Errorf("s3obj: get %s: %w", name, err)
+	}
+	most, last := int64(math.MaxInt64), ""
+	if n > 0 {
+		most, last = n, strconv.FormatInt(off+n-1, 10)
+	}
+	out, err := b.served.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(b.bucket), Key: aws.String(b.key(name)),
+		Range: aws.String(fmt.Sprintf("bytes=%d-%s", off, last)),
+	})
+	switch {
+	case missing(err):
+		return nil, objstore.ErrNotFound
+	case status(err) == http.StatusRequestedRangeNotSatisfiable:
+		// A READ AT OR PAST THE END, an empty object's whole read included:
+		// the empty stream the contract says it is.
+		return io.NopCloser(bytes.NewReader(nil)), nil
+	case err != nil:
+		return nil, fmt.Errorf("s3obj: get %s: %w", name, err)
+	}
+	if _, _, err := spanOf(aws.ToString(out.ContentRange), off, most, -1); err != nil {
+		_ = out.Body.Close()
+		return nil, fmt.Errorf("s3obj: get %s: %w", name, err)
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{objstore.ContextReader(ctx, out.Body), out.Body}, nil
+}
+
+// get is [Backend.Get].
+func (b *Backend) get(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
 	if err := objstore.CheckRead(ctx, off, n); err != nil {
 		return nil, fmt.Errorf("s3obj: get %s: %w", name, err)
 	}
 	if n < 0 || n > int64(b.partBytes) {
 		return b.getWide(ctx, name, off, n)
 	}
-	out, err := b.client.GetObject(ctx, b.rangeInput(name, off, n, nil))
+	out, err := b.engine.client.GetObject(ctx, b.rangeInput(name, off, n, nil))
 	switch {
 	case missing(err):
 		return nil, objstore.ErrNotFound
@@ -1031,7 +1304,7 @@ func (b *Backend) Stat(ctx context.Context, name string) (objstore.Info, error) 
 		in.ChecksumMode = types.ChecksumModeEnabled
 	}
 	out, err := call(ctx, callBudget, func(ctx context.Context) (*s3.HeadObjectOutput, error) {
-		return b.client.HeadObject(ctx, in)
+		return b.engine.client.HeadObject(ctx, in)
 	})
 	if missing(err) {
 		return objstore.Info{}, objstore.ErrNotFound
@@ -1047,7 +1320,7 @@ func (b *Backend) Stat(ctx context.Context, name string) (objstore.Info, error) 
 // Delete implements [objstore.Backend].
 func (b *Backend) Delete(ctx context.Context, name string) error {
 	_, err := call(ctx, callBudget, func(ctx context.Context) (*s3.DeleteObjectOutput, error) {
-		return b.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		return b.engine.client.DeleteObject(ctx, &s3.DeleteObjectInput{
 			Bucket: aws.String(b.bucket), Key: aws.String(b.key(name)),
 		})
 	})
@@ -1082,7 +1355,7 @@ func (b *Backend) DeleteBatch(ctx context.Context, names []string) error {
 		objects[i] = types.ObjectIdentifier{Key: aws.String(b.key(name))}
 	}
 	out, err := call(ctx, callBudget, func(ctx context.Context) (*s3.DeleteObjectsOutput, error) {
-		return b.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+		return b.engine.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
 			Bucket: aws.String(b.bucket),
 			Delete: &types.Delete{Objects: objects, Quiet: aws.Bool(true)},
 		}, s3.WithAPIOptions(smithyhttp.AddContentChecksumMiddleware))
@@ -1112,7 +1385,7 @@ func (b *Backend) DeleteBatch(ctx context.Context, names []string) error {
 // time, each named by what follows the prefix — verbatim, since what a name
 // means is not this backend's to judge.
 func (b *Backend) List(ctx context.Context, visit func(objstore.Info) error) error {
-	pages := s3.NewListObjectsV2Paginator(b.client, &s3.ListObjectsV2Input{
+	pages := s3.NewListObjectsV2Paginator(b.engine.client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(b.bucket),
 		Prefix: aws.String(b.prefix),
 	})
@@ -1164,7 +1437,7 @@ func (b *Backend) ListRange(ctx context.Context, after, through string, visit fu
 		in.StartAfter = aws.String(b.key(after))
 	}
 	last := b.key(through)
-	pages := s3.NewListObjectsV2Paginator(b.client, in)
+	pages := s3.NewListObjectsV2Paginator(b.engine.client, in)
 	var undated undatedCount
 	for pages.HasMorePages() {
 		page, err := call(ctx, callBudget, func(ctx context.Context) (*s3.ListObjectsV2Output, error) {
@@ -1246,7 +1519,7 @@ func (u undatedCount) err(what, field, remedy string) error {
 // `s3:ListBucketMultipartUploads`, which an identity granted only the object
 // verbs lacks: the listing then fails, and says so.
 func (b *Backend) Pending(ctx context.Context, visit func(objstore.Pending) error) error {
-	pages := s3.NewListMultipartUploadsPaginator(b.client, &s3.ListMultipartUploadsInput{
+	pages := s3.NewListMultipartUploadsPaginator(b.engine.client, &s3.ListMultipartUploadsInput{
 		Bucket: aws.String(b.bucket),
 		Prefix: aws.String(b.prefix),
 	})
@@ -1288,7 +1561,7 @@ func (b *Backend) Abandon(ctx context.Context, p objstore.Pending) error {
 		return fmt.Errorf("s3obj: abandon %q: an upload names no upload id", p.Name)
 	}
 	_, err := call(ctx, callBudget, func(ctx context.Context) (*s3.AbortMultipartUploadOutput, error) {
-		return b.client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
+		return b.engine.client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
 			Bucket: aws.String(b.bucket), Key: aws.String(b.key(p.Name)), UploadId: aws.String(p.ID),
 		})
 	})
@@ -1312,7 +1585,7 @@ func (b *Backend) Abandon(ctx context.Context, p objstore.Pending) error {
 // newest stands still, and nothing would ever age past it.
 func (b *Backend) Clock(ctx context.Context) (time.Time, error) {
 	out, err := call(ctx, callBudget, func(ctx context.Context) (*s3.ListObjectsV2Output, error) {
-		return b.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+		return b.engine.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
 			Bucket: aws.String(b.bucket), Prefix: aws.String(b.prefix), MaxKeys: aws.Int32(1),
 		})
 	})
@@ -1334,12 +1607,12 @@ func (b *Backend) Clock(ctx context.Context) (time.Time, error) {
 // HTTP/1.1, SO A SOCKET IS ONE REQUEST'S: every attempt is watched at its own
 // socket ([watchedClient]); over HTTP/2 another request's acknowledgements
 // would read as this one's movement, so a stalled stream would never be ended
-// while its siblings moved. The cost is four parts on four connections, not
-// four streams on one. The pool keeps httpx.MaxIdleConnsPerHost (32), the
-// width the git cache, backup and collector are held to. Where the default
-// transport is not one httpx can clone (a test harness) the client is the
-// shared one, and a stall sharing a socket is ended only by its deadline.
-func bucketClient(bundle string) (*http.Client, error) {
+// while its siblings moved. The pool keeps httpx.MaxIdleConnsPerHost (32) and
+// opens at most conns ([engineConns], [servedConns]); a request past them
+// waits its turn, a wait no budget counts. A default transport httpx cannot
+// clone is refused: [BufferBytes] counts connections by the cap, which the
+// shared transport lacks.
+func bucketClient(bundle string, conns int) (*http.Client, error) {
 	var roots *x509.CertPool
 	if bundle != "" {
 		pem, err := os.ReadFile(bundle)
@@ -1353,7 +1626,8 @@ func bucketClient(bundle string) (*http.Client, error) {
 			return nil, fmt.Errorf("s3obj: AWS_CA_BUNDLE %s holds no PEM certificate", bundle)
 		}
 	}
-	return httpx.Customized(0, func(t *http.Transport) {
+	c := httpx.Customized(0, func(t *http.Transport) {
+		t.MaxConnsPerHost = conns
 		t.Protocols = new(http.Protocols)
 		t.Protocols.SetHTTP1(true)
 		if t.TLSClientConfig == nil {
@@ -1369,7 +1643,12 @@ func bucketClient(bundle string) (*http.Client, error) {
 		if roots != nil {
 			t.TLSClientConfig.RootCAs = roots
 		}
-	}), nil
+	})
+	if t, ok := c.Transport.(*http.Transport); !ok || t.MaxConnsPerHost != conns {
+		return nil, fmt.Errorf("s3obj: the process's default HTTP transport is a %T, not one the "+
+			"bucket's can be cloned from, so its connections could not be capped", c.Transport)
+	}
+	return c, nil
 }
 
 // missing reports an answer that the key — or an upload being abandoned — is

@@ -98,6 +98,8 @@ var previews = map[string]func(t Tool) proposal.Previewer{
 	"pause_agent":               seatPreview(true),
 	"resume_agent":              seatPreview(false),
 	steerTurnTool:               steerPreview,
+	"reset_agent_plans":         plansResetPreview,
+	"delete_agent_memory":       memoryDeletePreview,
 	AnswerExecutorTool:          runAnswerPreview,
 	"create_page":               createPagePreview,
 	"edit_page":                 editPagePreview,
@@ -1069,6 +1071,47 @@ func steerPreview(t Tool) proposal.Previewer {
 				"own loop, or a step of its executor in its box) and keeps to it for the rest of " +
 				"the turn; an executor waiting on a person's answer reads it once that is answered."),
 			ApproveLabel: "Approve and send", Changes: c.rows(), Request: req}, nil
+	}
+}
+
+func plansResetPreview(t Tool) proposal.Previewer {
+	return func(_ context.Context, _ proposal.Read, _ time.Time, args map[string]any) (proposal.Preview, error) {
+		req, err := built(t, args)
+		if err != nil {
+			return proposal.Preview{}, err
+		}
+		a := Args(args)
+		var c changes
+		c.factOf("seat", "Seat", naming(wire.ResourceSeat, a.String("handle"), a.String("handle")))
+		c.factOf("turn", "Turn", naming(wire.ResourceTurn, a.String("turn_id"), a.String("turn_id")))
+		return proposal.Preview{Title: "Reset agent plans", Target: a.String("turn_id"),
+			Note: wire.Plain("The conversation's next launch, on any node, starts without the plans and " +
+				"task lists it carried; its transcript is kept. A job running now keeps them until it ends."),
+			ApproveLabel: "Approve and reset", Changes: c.rows(), Request: req}, nil
+	}
+}
+
+func memoryDeletePreview(t Tool) proposal.Previewer {
+	return func(_ context.Context, _ proposal.Read, _ time.Time, args map[string]any) (proposal.Preview, error) {
+		req, err := built(t, args)
+		if err != nil {
+			return proposal.Preview{}, err
+		}
+		a := Args(args)
+		var c changes
+		c.factOf("seat", "Seat", naming(wire.ResourceSeat, a.String("handle"), a.String("handle")))
+		c.fact("harness", "Harness", a.String("harness"))
+		c.fact("path", "File", a.String("path"))
+		note := "The seat's next launch, on any node, starts without the file, and every index line " +
+			"pointing to it goes too."
+		if entry := a.String("entry"); entry != "" {
+			c.fact("entry", "Entry", entry)
+			note = "The seat's next launch, on any node, starts without the entry; a file left with no " +
+				"entry goes too."
+		}
+		return proposal.Preview{Title: "Delete agent memory", Target: a.String("path"),
+			Note:         wire.Plain(note + " A job running now keeps what its harness loaded until it ends."),
+			ApproveLabel: "Approve and delete", Changes: c.rows(), Request: req}, nil
 	}
 }
 

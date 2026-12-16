@@ -943,7 +943,7 @@ export const WORKSPACES: WorkspaceRow[] = [
     // CHATLET OPENS ON ACTIVITY, what named the reader since they last
     // looked, and owns all of `#/chatlet`: a room is under it, and the bare
     // address is Activity said differently, which the screen replaces with
-    // this one (`routes/chatlet/nav.tsx`'s `placeOf`).
+    // this one (`routes/chatlet/places.ts`'s `placeOf`).
     path: ["chatlet", "activity"],
     owns: ["chatlet"],
     hint: "The company's own rooms, threads and direct messages",
@@ -1062,16 +1062,6 @@ export const WORKSPACES: WorkspaceRow[] = [
         icon: "wand-sparkles",
         path: ["doclet", "skills"],
         hint: "Skills agents use and learn",
-      },
-      {
-        key: "diaries",
-        label: "Agent diaries",
-        icon: "brain",
-        path: ["doclet", "diaries"],
-        hint: "What each agent remembers",
-        // EVERY SEAT'S MEMORY AT ONCE is admin's; a lead reads their own
-        // seats' memory on each seat's page.
-        grants: ["admin"],
       },
     ],
   },

@@ -26,7 +26,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -76,10 +75,11 @@ import (
 // fails the apply, because the alternative publishes a company whose seats
 // cannot run a single turn.
 //
-// play is what a `providers.sandbox.fake` company's runs do ([fakeRunners]), nil the double's demonstration;
-// owner names this node's off-host boxes ([fleetBoxOwner]); uses keeps what kubernetes boxes used.
+// fake is the engine's double ([fakeCell]); owner names this node's off-host
+// boxes ([fleetBoxOwner]); uses keeps what kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
-	play fakePlayer, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (*sandbox.Manager, error) {
+	fake fakeCell, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses,
+	activated time.Time) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
 	if spec == nil || !spec.Enabled() {
 		return nil, nil
@@ -89,7 +89,8 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 	// container backend for a company whose seats all run direct, and failed
 	// the apply demanding an image the validator had just refused as a field
 	// nothing would read.
-	providers, err := buildSandboxProviders(spec, env, c.SandboxPlacements(), homes, owner, uses)
+	providers, err := buildSandboxProviders(spec, env, c.SandboxPlacements(), fake.boxes, homes, owner, uses,
+		activated)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +99,7 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 	}
 	runners := sandboxRunners()
 	if spec.Fake {
-		runners = fakeRunners(play)
+		runners = fakeRunners(fake.play)
 	}
 	return sandbox.NewManager(sandbox.ManagerOptions{
 		Providers:         providers,
@@ -135,6 +136,28 @@ var _ sandbox.SessionSaver = (*executor.Runner)(nil)
 // with the request it was started with, answering its result. See
 // [sandbox.FakeRunner.Player].
 type fakePlayer = func(ctx context.Context, req sandbox.RunRequest) sandbox.Result
+
+// fakeCell is the double as one engine holds it: what its runs do, and one
+// provider per cell that every catalogue an apply builds hands its boxes to.
+//
+// BUILT ONCE PER ENGINE, as a real box outlives a manager swap (a local box is
+// a directory, a container or pod lives outside the process): a double minted
+// per apply forgot every box a live run was in, so the next apply made each
+// one "gone". Per engine, never a package global: two engines in one process
+// are two hosts, and a host never reaches another's boxes.
+type fakeCell struct {
+	play  fakePlayer
+	boxes map[config.Placement]*sandbox.FakeProvider
+}
+
+// newFakeCell is the double for an engine whose fake runs play play.
+func newFakeCell(play fakePlayer) fakeCell {
+	boxes := make(map[config.Placement]*sandbox.FakeProvider, len(config.Placements))
+	for _, placement := range config.Placements {
+		boxes[placement] = sandbox.NewFakeProvider()
+	}
+	return fakeCell{play: play, boxes: boxes}
+}
 
 // fakeRunners is every runner [sandboxRunners] registers, as the in-process
 // double, each playing its runs with play.
@@ -188,7 +211,8 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 // have to be told which cell it serves on every call, a block-wide mode in
 // disguise.
 func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, reached map[config.Placement]string,
-	homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (map[sandbox.Placement]sandbox.Provider, error) {
+	doubles map[config.Placement]*sandbox.FakeProvider, homes sandbox.HomeMeter, owner string,
+	uses sandbox.KubeUses, activated time.Time) (map[sandbox.Placement]sandbox.Provider, error) {
 	built := make(map[sandbox.Placement]sandbox.Provider, len(reached))
 	// WALKED IN THE CLOSED SET'S ORDER, not the map's: a map iterates
 	// randomly, and an error naming whichever backend happened to come
@@ -197,7 +221,7 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 		if _, want := reached[placement]; !want {
 			continue
 		}
-		provider, err := buildSandboxProvider(spec, env, placement, homes, owner, uses)
+		provider, err := buildSandboxProvider(spec, env, placement, doubles[placement], homes, owner, uses, activated)
 		if err != nil {
 			return nil, err
 		}
@@ -206,15 +230,21 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 	return built, nil
 }
 
+// activated is the instant the revision was activated ([Company.ActivatedAt]),
+// which a kubernetes home's claim records beside its setup key.
 func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (sandbox.Provider, error) {
+	double *sandbox.FakeProvider, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses,
+	activated time.Time) (sandbox.Provider, error) {
 	if spec.Fake {
 		// The in-process double, for a deployment demonstrating the flow
 		// without a real box. Named in config rather than inferred, so
 		// nobody runs one by accident — and it answers every placement,
 		// so a demonstration config differs from a real one in exactly
-		// one line.
-		return sandbox.NewFakeProvider(), nil
+		// one line. The engine's own, never a fresh one ([fakeCell]).
+		if double == nil {
+			return nil, fmt.Errorf("engine: no double for run_in %q to hand the fake sandbox's boxes to", placement)
+		}
+		return double, nil
 	}
 	switch placement {
 	case config.PlacementDirect, config.PlacementContainer:
@@ -230,8 +260,19 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
 		}
 		opts := kubeOptions(spec.Kubernetes, owner, spec.HostGrace())
-		opts.API, opts.Uses = api, uses
-		return sandbox.NewKubeBoxes(opts)
+		opts.API, opts.Uses, opts.Activated = api, uses, activated
+		boxes, err := sandbox.NewKubeBoxes(opts)
+		switch {
+		case err != nil:
+			return nil, err
+		case opts.StorageClass == "":
+			return boxes, nil
+		}
+		homes, err := sandbox.NewKubeHomes(boxes)
+		if err != nil {
+			return nil, err
+		}
+		return homes, nil
 	default:
 		// UNREACHABLE THROUGH A PARSED CONFIG, because the closed set and
 		// this switch are the same list.
@@ -260,6 +301,7 @@ func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration)
 		DefaultSize:   sandbox.KubeSize{CPUMillicores: k.DefaultSize.CPUMillicores, MemoryMiB: k.DefaultSize.MemoryMiB},
 		Ceiling:       sandbox.KubeSize{CPUMillicores: k.Ceiling.CPUMillicores, MemoryMiB: k.Ceiling.MemoryMiB},
 		MaxRunSeconds: k.MaxRunSeconds, Owner: owner, HostGrace: grace,
+		StorageClass: k.StorageClass, HomeBytes: k.HomeSize(),
 	}
 }
 
@@ -975,8 +1017,8 @@ func (r *resumer) resume(ctx context.Context, req sandbox.ResumeRequest) error {
 		OutputTokens: req.OutputTokens,
 		CacheRead:    req.CacheReadTokens,
 		CacheWrite:   req.CacheWriteTokens,
+		SpendGap:     req.SpendGap,
 		Begin:        req.Begin,
-		Engine:       req.Engine,
 		Ended:        req.Ended,
 		Asked:        req.Asked,
 		Lost:         req.Lost,
@@ -1096,7 +1138,7 @@ func resumedTurn(run sandbox.PendingRun, seat *org.Role, organization *org.Organ
 // as the dispatch path binds it for a fresh turn. A harness keeps a home of
 // its own per seat — its transcripts, its sign-in — and a call that names no
 // seat runs in the one home every unbound call shares: a resumed turn's
-// executor, its reviewer and a worker a box delegated to all did, beside each
+// executor and its reviewer both did, beside each
 // other's transcripts and on whichever login that home last held.
 func parkedRunContext(ctx context.Context, run sandbox.PendingRun) context.Context {
 	ctx = tracing.WithRemote(ctx, events.TraceContext{TraceID: run.TraceID, SpanID: run.SpanID})
@@ -1176,17 +1218,15 @@ type resumeInput struct {
 	// [sandbox.ResumeRequest.CacheReadTokens].
 	CacheRead  int
 	CacheWrite int
+	// SpendGap is how those figures fall short of what the job spent
+	// ([sandbox.ResumeRequest.SpendGap]).
+	SpendGap types.SpendGap
 
 	// Begin is the coordinator's commit, called once the segment is certain
 	// to run and before any of it does, with what the segment does with the
 	// round of the job it resumes from — see [sandbox.ResumeRequest.Begin].
 	// Nil commits nothing.
 	Begin func(ctx context.Context, carry sandbox.ResumeCarry) error
-
-	// Engine is what the engine spent on the job between segments — its
-	// bridged calls and the condensation of its collection — which this
-	// segment's charge includes too: see [sandbox.ResumeRequest.Engine].
-	Engine sandbox.EngineSpend
 
 	// Ended is how the collected run's harness said it ended, verbatim — see
 	// [sandbox.ResumeRequest.Ended] and [Engine.noteRunEnded].
@@ -1345,9 +1385,6 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// a reader watching the thread should see them move when the box's answer
 	// lands.
 	input.OnPhase = func(ph phase.Phase) { status.Phase(ph.String()) }
-	// NO onboarding on a resume. The pass is a seat's FIRST turn, and this
-	// turn already ran its first phase — running it here would spend the
-	// resumed turn's opening on orientation for a seat that is mid-task.
 	input.Resume = runnerResume(in, e.runSteers.carried(in.Run), sandbox.NewCallSeal(e.cipher), e.leads)
 	// AND EVERY WAKE A CONTINUATION OF THE RUN'S SESSION MAY HOLD, off the same
 	// record: each one read, and each its job was served and never read.
@@ -1626,9 +1663,6 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 	// identity, which carries it to every auxiliary call the segment makes
 	// ([turnTelemetry.budget]).
 	tel.budget = e.resumeMeterFor(ctx, company, in.Turn.Handle())
-	// WHERE THE TURN WAS TOLD THROUGH: its own told record, which its first
-	// launch wrote before it parked; this segment tells it nothing.
-	tel.told = e.resumedTold(ctx, in.Turn.Handle(), tel.runID)
 	turnIdentity := tel.runnerTurn(company, in.Run.DelegationDepth,
 		in.Run.DelegationChain, resumeTask(in), resumedReply, e.WithheldContacts())
 	refusedIn := in.Run.Launch.RelaunchRefusedIn
@@ -1660,11 +1694,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		Launcher: e.agentRunFor(company, in.Turn.Handle(), turnIdentity.Context, in.Run.ColleagueAsk, nil, nil,
 			nil, notes, &refusedIn),
 		Budget: tel.budget.budget(),
-		// NO ROUND-CAP JUDGE: the only engine loop a resumed segment runs is
-		// the reviewer's, whose budget is one submission and its correctives
-		// rather than a cap to extend, and the onboarding pass — the one
-		// phase with a cap — never runs on a resume.
-		Remaining: e.remainingFor(company, in.Turn.Handle()),
+
 		// THE SAME FENCE THE DISPATCH PATH GETS, and a parked run needs it
 		// more than a fresh turn does: its turn was parked across a launch
 		// that may have taken an hour, and the node that picks it up is
@@ -1797,9 +1827,8 @@ func runnerResume(in resumeInput, steered []steer.Read, seal *sandbox.CallSeal,
 		Unfinished: unfinishedCalls(in.Bridged.InFlight),
 		// AND WHAT THE LOG COUNTS WITHOUT LISTING, by identity, which the
 		// turn's call log is seeded with beside them: the round's calls it
-		// dropped, and the calls the log absorbed from their own work.
-		Elided:   identitiesOf(in.Bridged.Unlisted()),
-		Absorbed: identitiesOf(in.Bridged.Absorbed()),
+		// dropped.
+		Elided: identitiesOf(in.Bridged.Unlisted()),
 		// AND HOW MANY OF THE DROPPED WERE LATE, which a continuation is
 		// told past whatever its save point: no save point holds a late
 		// call, and a dropped one keeps no mark.
@@ -2806,8 +2835,8 @@ func (e *Engine) sandboxCoordinator() *sandbox.Coordinator {
 // An apply builds the catalogue itself, earlier, so that a revision whose
 // catalogue cannot be built is refused before anything else moves.
 func (e *Engine) startSandboxFor(ctx context.Context, c *Company) error {
-	manager, err := buildSandbox(c.Config, e.resolver(), e.sandboxOtel, e.fakePlay, homeMeter{metrics: e.metrics},
-		e.boxOwner, e.kubeUses())
+	manager, err := buildSandbox(c.Config, e.resolver(), e.sandboxOtel, e.fake, homeMeter{metrics: e.metrics},
+		e.boxOwner, e.kubeUses(), c.ActivatedAt)
 	if err != nil {
 		return err
 	}
@@ -3016,6 +3045,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// minting and sealed upload beside them. See executorsession.go.
 		Sessions: executorRecordsOf(e.executorLog),
 		Keep:     executorKeep{engine: e},
+		// AND EVERY TURN'S TAKE OF ITS SEAT'S HARNESS MEMORY, applied through the
+		// same router. See harnessmemory.go.
+		Memory: harnessMemoryOf(e),
 		// AND A RELAUNCH CONTINUES THE TURN'S KEPT SESSION in whatever box it
 		// gets, its row read through the same router's reads and its object
 		// fetched through the same store. See executorrestore.go.
@@ -3147,12 +3179,6 @@ func (e *Engine) answerWorked(ctx context.Context, handle string, ev *events.Eve
 		return false
 	}
 	return e.dispatch.AnswerWorked(ctx, handle, ev)
-}
-
-// auxTokensOf is an auxiliary tally in the shape a run's row carries.
-func auxTokensOf(s auxspend.Spent) sandbox.AuxTokens {
-	return sandbox.AuxTokens{Input: s.Input, Output: s.Output,
-		CacheRead: s.CacheRead, CacheWrite: s.CacheWrite}
 }
 
 // startSandboxWaiter starts this node's completion poll, once the node exists
@@ -3886,27 +3912,6 @@ func (e *Engine) prepareSeat(ctx context.Context, seat placement.Seat, epoch int
 	// once an apply that landed while they were starting has been folded in.
 	e.startSeatServers(ctx, handle)
 
-	// THE SEAT'S MEMORY, before it can take a turn. Its diary, episodes,
-	// counterparties and skills were written on whichever nodes ran it
-	// before, and placement moves seats — so without this the seat opens
-	// its mailbox against a store that has never heard of it and runs its
-	// first turn having forgotten everything it learned elsewhere.
-	//
-	// A failure REFUSES the seat, like every other step here. A peer that
-	// takes it instead may hydrate cleanly, and a seat serving with
-	// amnesia produces work its own history contradicts — which is worse
-	// than the seat waiting for the next placement sweep.
-	if e.memory != nil {
-		if _, err := e.memory.Hydrate(ctx, handle); err != nil {
-			return fmt.Errorf("carrying the seat's memory: %w", err)
-		}
-	}
-	// AND WHAT IT HAS STILL TO LEARN: reflection runs where the seat is held,
-	// on the memory just hydrated.
-	if err := e.attachSeatReflection(ctx, seat); err != nil {
-		return err
-	}
-
 	if rt := e.sandbox.Load(); rt != nil {
 		if err := e.prepareSeatSandbox(ctx, rt, seat, epoch, owner); err != nil {
 			return err
@@ -4191,25 +4196,6 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	// bounds each request itself ([notify.StatusDriver.ClearFor]).
 	e.Status().ClearFor(ctx, handle)
 	e.waitsTold.forgetSeat(handle)
-
-	// REFLECTION FIRST, so nothing new writes the seat's memory here after
-	// the flush below.
-	e.detachSeatReflection(ctx, seat)
-
-	// A LAST TURN, then forget the seat ([releaseSeatMemory]). The holding turns
-	// to releasing first, so the sync cycle stops publishing it and the flush
-	// alone carries it; a seat whose hydration failed has no holding and flushes
-	// nothing. The flush sends, from the cycles' marks and before the successor
-	// hydrates, what the seat wrote or changed here, then, while the bound has
-	// time, the rows this node held when it took the seat ([flushSeatMemory]).
-	// It has [memoryFlushTimeout]; what it does not reach is lost as a crash
-	// loses it.
-	// Forgetting drops the marks and boundary, so the seat's next holding here
-	// takes a new boundary and carries back everything this node holds for it, as
-	// a restart does, which restores rows onto a changelog an operator recreated.
-	if e.memory != nil {
-		releaseSeatMemory(ctx, e.memory, handle)
-	}
 
 	rt := e.sandbox.Load()
 	if rt == nil {

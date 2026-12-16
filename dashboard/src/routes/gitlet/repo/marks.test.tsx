@@ -10,7 +10,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { CODE_POSITION, jsonAnswer, stubCodeEngine } from "~/test/codeScreens.tsx";
 import { engineJson } from "~/test/engineAnswer.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
-import { MARKS_POLL_MS, useCommitMarks } from "./marks.ts";
+import { CODE_LOG_POLL_MS } from "../logPoll.ts";
+import { useCommitMarks } from "./marks.ts";
 
 afterEach(() => {
   cleanup();
@@ -77,13 +78,13 @@ test("a running check is asked again and a settled one is not", async () => {
   expect(rows()).toEqual(["a running"]);
   state = "passed";
   act(() => {
-    vi.advanceTimersByTime(MARKS_POLL_MS);
+    vi.advanceTimersByTime(CODE_LOG_POLL_MS);
   });
   await afterMicrotasks();
   expect(asked).toHaveLength(2);
   expect(rows()).toEqual(["a passed"]);
   act(() => {
-    vi.advanceTimersByTime(5 * MARKS_POLL_MS);
+    vi.advanceTimersByTime(5 * CODE_LOG_POLL_MS);
   });
   await afterMicrotasks();
   expect(asked).toHaveLength(2);
@@ -111,13 +112,13 @@ test("a failed re-ask keeps the marks already drawn", async () => {
   expect(rows()).toEqual(["a running"]);
   fail = true;
   act(() => {
-    vi.advanceTimersByTime(MARKS_POLL_MS);
+    vi.advanceTimersByTime(CODE_LOG_POLL_MS);
   });
   await afterMicrotasks();
   expect(asked).toHaveLength(2);
   expect(rows()).toEqual(["a running"]);
   act(() => {
-    vi.advanceTimersByTime(MARKS_POLL_MS);
+    vi.advanceTimersByTime(CODE_LOG_POLL_MS);
   });
   await afterMicrotasks();
   expect(asked).toHaveLength(3);
@@ -161,7 +162,7 @@ test("a re-ask the node could not answer yet is asked again on the wait it named
   render(<Marks pages={[[A]]} />);
   await afterMicrotasks();
   refuse = engineJson({ error: "unavailable", detail: "catching up" }, 503, { "Retry-After": "7" });
-  await advance(MARKS_POLL_MS);
+  await advance(CODE_LOG_POLL_MS);
   expect(asked).toHaveLength(2);
   refuse = null;
   await advance(7_000 - 1);
@@ -170,7 +171,7 @@ test("a re-ask the node could not answer yet is asked again on the wait it named
   expect(asked).toHaveLength(3);
   expect(rows()).toEqual(["a running"]);
   // ANSWERED, the minute asks again as before.
-  await advance(MARKS_POLL_MS - 7_000);
+  await advance(CODE_LOG_POLL_MS - 7_000);
   expect(asked).toHaveLength(4);
 });
 
@@ -227,7 +228,7 @@ test("the minute does not ask inside a wait the engine named", async () => {
   refusing = true;
   // The minute's ask at 60 s, then the engine's at 90 s and 115 s; the last
   // names thirty seconds, across the minute's tick at 120 s.
-  await advance(MARKS_POLL_MS + 30_000 + 25_000);
+  await advance(CODE_LOG_POLL_MS + 30_000 + 25_000);
   expect(asked).toHaveLength(4);
   await advance(145_000 - 115_000 - 1);
   expect(asked).toHaveLength(4);
@@ -245,9 +246,9 @@ test("a re-ask the node says no wait answers is said, and leaves the minute's as
   render(<Marks pages={[[A]]} />);
   await afterMicrotasks();
   refuse = engineJson({ error: "unavailable", detail: "the code log is full" }, 503);
-  await advance(MARKS_POLL_MS);
+  await advance(CODE_LOG_POLL_MS);
   expect(rows()).toEqual(["a running", "failed unavailable: the code log is full"]);
-  await advance(5 * MARKS_POLL_MS);
+  await advance(5 * CODE_LOG_POLL_MS);
   expect(asked).toHaveLength(2);
 });
 

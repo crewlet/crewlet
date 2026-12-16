@@ -46,8 +46,7 @@ type BuiltinGroupKey =
   | "servers"
   | "growth"
   | "colleagues"
-  | "memory"
-  | "discovery";
+  | "memory";
 
 /**
  * Who may call a built-in: what its authority row asks of the caller, named

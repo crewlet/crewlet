@@ -170,8 +170,8 @@ func TestARefusedDocumentCarriesLocatedProblems(t *testing.T) {
 		s.seed(t, companyDoc)
 		body := refusalOf(t, s.do(t, http.MethodPost, "/config/revisions/"+refused+"/revert", "", nil),
 			http.StatusBadRequest, "validation_error")
-		if p := problemAt(t, body, "workers.researcher.model"); p.Kind != "unknown_value" {
-			t.Errorf("problem = %+v, want it about the worker's model", p)
+		if p := problemAt(t, body, "roles[0].llm"); p.Kind != "unknown_value" {
+			t.Errorf("problem = %+v, want it about the seat's model", p)
 		}
 		if !strings.Contains(body.Hint, refused) {
 			t.Errorf("hint = %q, want the revision named", body.Hint)

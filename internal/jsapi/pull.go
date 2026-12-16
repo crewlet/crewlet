@@ -19,8 +19,8 @@ import (
 // A CONSUMER'S PULLS, ASKED BY HAND ON ONE INBOX THE READER HOLDS.
 //
 // A reader of a consumer it made for one read (internal/queue/jetstream's copy
-// reads and dead-letter listings, internal/learning/memsync's replays) asks the
-// pulls itself (`CONSUMER.MSG.NEXT`), all on ONE INBOX it holds until done
+// reads and dead-letter listings, internal/objstore/natsobj's downloads and
+// walks) asks the pulls itself (`CONSUMER.MSG.NEXT`), all on ONE INBOX it holds until done
 // ([Pulls]), not through the client's fetch, which drops its inbox when the
 // CLIENT decides the pull is over: a delivery the server made before then,
 // still crossing a link, lands on an inbox nobody holds and a read counted it
@@ -498,8 +498,7 @@ func (p *Pulls) Owed(info *jetstream.ConsumerInfo) uint64 {
 // FirstPullRemakes is how many times a reader makes its consumer again after
 // one never got its first pull ([Unpulled]), before it waits for that
 // consumer's delivery like any other. Every reader of one holds it
-// (internal/queue/jetstream, internal/learning/memsync,
-// internal/objstore/natsobj), since the drop is the cluster's whoever reads.
+// (internal/queue/jetstream, internal/objstore/natsobj), since the drop is the cluster's whoever reads.
 //
 // THREE: a cluster dropped a first pull one read in twenty-five at the worst
 // measured, and a remade consumer's pull as often, so after two remakes one

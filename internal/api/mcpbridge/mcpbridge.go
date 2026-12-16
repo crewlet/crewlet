@@ -197,10 +197,9 @@
 // [endAnswerWait] is FIVE SECONDS. The end's own answers are written at once, so the
 // bound is sized for a call whose tool returned just before the end, whose answer
 // follows its record: the entry's update and retries (internal/engine's
-// appendRetryWaits, 1.75 s) and, after an activation, the box's re-list hold
-// (internal/toolsession's relistWait, two seconds). FIVE, as internal/engine's
-// beginBudget. NOTHING HOLDS THE SUM TO THE BOUND: both waits live in other packages, so
-// moving either is reading this again. A hook's take is bounded by [steerTakeBudget],
+// appendRetryWaits, 1.75 s). FIVE, as internal/engine's beginBudget, nearly three
+// times that wait. NOTHING HOLDS IT TO THE BOUND: the wait lives in another package, so
+// moving it is reading this again. A hook's take is bounded by [steerTakeBudget],
 // the same five.
 //
 // # A hook's answer, held for the end
@@ -348,6 +347,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/panics"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -496,8 +496,6 @@ type Session struct {
 type Surface interface {
 	// ToolDefs is the set to advertise.
 	ToolDefs() []llm.ToolDef
-	// Revision moves whenever the advertised set may have changed.
-	Revision() uint64
 	// AnnotationsOf is one tool's hints.
 	AnnotationsOf(name string) crewletmcp.Annotations
 	// Admit fixes one call's place in the run's call log and returns it,
@@ -638,6 +636,10 @@ type Call struct {
 	Origin string
 	Server string
 
+	// Read is who wrote what the call handed over fenced
+	// ([toolloop.ToolResult.Read]), for the run's record of what its turn read.
+	Read []provenance.Author
+
 	// Source is whose tool the call named ([toolloop.ToolResult.Source]); empty
 	// where nothing resolved it.
 	Source string
@@ -666,11 +668,6 @@ type Call struct {
 	// whole (sandbox.ValidCallID), no key is declared, or a hook reported a skill
 	// load. The box's word, NO PART OF THE CALL'S IDENTITY.
 	CallID string
-
-	// Absorbed is the calls the run's call log took from the call's OWN WORK (a
-	// `delegate`'s workers), recorded with it so a later segment's log counts them
-	// ([toolloop.ToolResult.Absorbed]).
-	Absorbed []toolloop.Called
 
 	// Committed is the kinds of change the call committed to the run's turn
 	// (turnctx.Written), which its collection settles the turn's outcome by.
@@ -1629,13 +1626,6 @@ func newBinding(ctx context.Context, s *Session, where route, calls *bridgedCall
 	// AND THE HARNESS'S LIST OF THESE TOOLS, its word that it connected its bridge
 	// (connected.go): on the engine's own server alone.
 	own.MCP().AddReceivingMiddleware(opened.listMiddleware)
-	// THE ANSWER TO AN ACTIVATION WAITS FOR THE BOX'S RE-LIST
-	// ([toolsession.Server.HoldAnswersForRelist]): Claude Code and OpenCode
-	// re-read their tool list when told it changed, and answered at once one asks
-	// its model again before the re-list lands, offering the activated tool a
-	// request late. Unconditional, the bridge not knowing which harness dials; a
-	// harness that never re-lists pays only the hold's short bound.
-	own.HoldAnswersForRelist()
 	return opened
 }
 
@@ -1694,10 +1684,6 @@ func (o *binding) Offered() []toolsession.Tool {
 	}
 	return out
 }
-
-// Revision is the surface's: an activation over the bridge is the only thing
-// that moves it while the run is in its box.
-func (o *binding) Revision() uint64 { return o.session.Surface.Revision() }
 
 // The answers a call gets when it is not run. None of them says more than the
 // run needs to stop: what stopped it is in the engine's log.
@@ -2260,7 +2246,7 @@ func (o *binding) conclude(c *bridgedCall, r ran) (answer, func()) {
 			"seat", s.Handle, "tool", r.name, "panic", r.broke.Value, "stack", r.broke.Stack)
 		o.stop(r.broke)
 		res = toolloop.ToolResult{Output: failedInsideNote, Failed: true,
-			Cause: tools.RefusalInternalError, Absorbed: res.Absorbed}
+			Cause: tools.RefusalInternalError}
 	case r.err != nil:
 		// The surface errors only for a call that could not run at all (its turn torn
 		// down), and nothing was recorded.
@@ -2288,7 +2274,7 @@ func (o *binding) conclude(c *bridgedCall, r ran) (answer, func()) {
 			"run_id", s.RunID, "seat", s.Handle, "tool", r.name)
 		res = toolloop.ToolResult{Output: suspendNote, Failed: true,
 			Cause: tools.RefusalForbidden, Origin: res.Origin, Server: res.Server,
-			Source: res.Source, Absorbed: res.Absorbed}
+			Source: res.Source}
 	}
 
 	// AND THE FENCE AGAIN ONCE THE TOOL HAS RETURNED. What it did is done,
@@ -2321,8 +2307,8 @@ func (o *binding) conclude(c *bridgedCall, r ran) (answer, func()) {
 			Images: crewletmcp.ImageRecords(res.Images), Cause: res.Cause},
 		Seq: r.seq, StartedAt: r.started.UTC(), Duration: r.took,
 		Origin: res.Origin, Server: res.Server, Source: res.Source, Held: res.Held,
-		Digest: digest, CallID: r.callID, Absorbed: res.Absorbed, Committed: r.written.Since(r.before),
-		Wrote: r.written.RecordsSince(r.wroteBefore), Abandoned: abandoned,
+		Digest: digest, CallID: r.callID, Committed: r.written.Since(r.before),
+		Wrote: r.written.RecordsSince(r.wroteBefore), Abandoned: abandoned, Read: res.Read,
 	}, r.until)
 	return answer{result: toolsession.Result{Output: res.Output, Failed: res.Failed, Images: res.Images},
 		own: own}, after
@@ -2355,11 +2341,8 @@ func (o *binding) execute(admitted toolloop.Admitted, name string, args map[stri
 ) (res toolloop.ToolResult, broke *turn.PanicError, err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			// WHAT THE CALL'S OWN WORK HAD RECORDED when it broke stays on the run's log;
-			// keep it for the call's record ([toolloop.CallPanic]).
-			value, absorbed := toolloop.PanicValue(v)
-			broke = turn.Recovered(panics.ScopeToolCall, value)
-			res, err = toolloop.ToolResult{Absorbed: absorbed}, nil
+			broke = turn.Recovered(panics.ScopeToolCall, v)
+			res, err = toolloop.ToolResult{}, nil
 		}
 	}()
 	// THE SESSION'S JOB rides the call, so a tool writing the run's own row (a

@@ -81,10 +81,7 @@ func (a boxArchives) Put(ctx context.Context, handle, turn string, archive io.Re
 // is [sandbox.ErrNoBoxArchive].
 func (a boxArchives) Name(ctx context.Context, row executorkeep.BoxArchiveRow, budget int64) error {
 	_, err := a.engine.router.ExecutorWrites().NameBoxArchive(ctx, boxCall(row, executordomain.BoxArchiveName, ""),
-		executordomain.NewBoxArchive{Handle: row.Handle, Turn: row.Turn, ConversationKey: row.ConversationKey,
-			Object: row.Object, Base: row.Base, BaseKey: row.BaseKey, ImageID: row.ImageID, Harness: row.Harness,
-			Cell: row.Cell, Setup: row.Setup, BoxSince: row.BoxSince, Budget: budget, LeftOut: row.LeftOut,
-			LeftOutMore: row.LeftOutMore})
+		executordomain.NewBoxArchiveOf(row, budget))
 	if errors.Is(err, executordomain.ErrBoxArchiveNamed) {
 		return fmt.Errorf("%w: %w", sandbox.ErrNoBoxArchive, err)
 	}

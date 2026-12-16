@@ -671,7 +671,7 @@ func TestOnlyALeadOfANamedJobInItsKindsShapeIsSealedOrOpened(t *testing.T) {
 			Answer: &LeadAnswer{Waited: &types.RunWaited{Turn: "run-t"}}},
 		"calls returned naming no call": {Kind: LeadKindCalled, Job: "job-1", Seq: 1, Round: 1, Answer: words},
 		"calls returned with a held call": {Kind: LeadKindCalled, Job: "job-1", Seq: 1, Round: 1,
-			Answer: &LeadAnswer{Called: []types.CallReturned{{Tool: "delegate", Seq: 4}}, Held: &LeadHeld{}}},
+			Answer: &LeadAnswer{Called: []types.CallReturned{{Tool: "run_report", Seq: 4}}, Held: &LeadHeld{}}},
 		"a wait without its account": {Kind: LeadKindWaited, Job: "job-1", Seq: 1, Round: 1, Answer: words},
 	} {
 		if kept, err := rigLeads().Seal("t1", lead); err == nil {
@@ -702,10 +702,10 @@ func TestOnlyALeadOfANamedJobInItsKindsShapeIsSealedOrOpened(t *testing.T) {
 // not seal or open.
 func TestTheEnginesOwnAnswersAreSealedUnderKindsOfTheirOwn(t *testing.T) {
 	t.Parallel()
-	called := []types.CallReturned{{Tool: "delegate", Seq: 4}}
+	called := []types.CallReturned{{Tool: "run_report", Seq: 4}}
 	for name, lead := range map[string]Lead{
 		"calls returned": {Kind: LeadKindCalled, Round: 1, Answer: &LeadAnswer{
-			Question: "Waiting for its call to return: delegate", Called: called, Returned: "It returned: done"}},
+			Question: "Waiting for its call to return: run_report", Called: called, Returned: "It returned: done"}},
 		"a wait answered": {Kind: LeadKindWaited, Round: 1, Answer: &LeadAnswer{Question: "Waiting for another run",
 			Waited: &types.RunWaited{Turn: "run-t", Seat: "swe", Left: types.RunLeftEnded, Outcome: "completed"},
 			Called: called, Returned: "It returned: done"}},

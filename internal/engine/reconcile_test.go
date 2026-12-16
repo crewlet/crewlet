@@ -44,14 +44,13 @@ var anOrigin = coord.RevisionOrigin{
 	CreatedAt: pinnedNow.Add(-time.Hour),
 }
 
-// brokenRevision is well-formed JSON that cannot be built: a delegate template
-// naming a provider the document does not configure. The provider block is
+// brokenRevision is well-formed JSON that cannot be built: a seat naming a
+// provider the document does not configure. The provider block is
 // non-empty because a company with no models is a supported state and would
 // apply (nomodels_test.go).
 var brokenRevision = json.RawMessage(`{"name":"Acme",
   "providers":{"sandbox":{"fake":true},"llm":{"zulu":{"model":"m"}}},
-  "workers":{"researcher":{"description":"reads sources and reports findings",
-    "system_prompt":"You research.","model":"nonexistent"}}}`)
+  "roles":[{"name":"CEO","handle":"ceo","llm":"nonexistent"}]}`)
 
 // unbuildableCompanyDoc meets every runnable rule and is refused by the
 // engine's own build: its seat's model is a ${VAR} nothing on the node
@@ -2203,14 +2202,6 @@ func TestAnApplyLeavesADurableTrail(t *testing.T) {
 	}
 	if !slices.Contains(got.AppliedSubsystems, "epoch") {
 		t.Errorf("subsystems = %v, want the epoch publish among them", got.AppliedSubsystems)
-	}
-	// The episode retention is handed over AFTER the swap: its loop holds
-	// the seats to the current company's bounds, and handed over before it a
-	// later refusal would leave it on a revision this node never served.
-	if at, swap := slices.Index(got.AppliedSubsystems, "episode_retention"),
-		slices.Index(got.AppliedSubsystems, "epoch"); at < swap {
-		t.Errorf("subsystems = %v, want episode_retention after the epoch swap",
-			got.AppliedSubsystems)
 	}
 }
 

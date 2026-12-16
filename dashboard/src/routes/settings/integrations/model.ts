@@ -3,8 +3,9 @@
  *
  * NOTHING HERE IS NEW STATE. Each value is read off the two answers the page
  * reads (the `integrations` question and `/setup/integrations`) through the
- * helpers in `catalogue.tsx`, which the peek and the Home widget read too,
- * so no surface claims something about a tool another does not. The one judgement made here is
+ * helpers in `entries.ts` (each tool and its state, which the Home widget reads
+ * too) and `catalogue.tsx` (which the peek reads too), so no surface claims
+ * something about a tool another does not. The one judgement made here is
  * the bucket a tool falls in (`Tool.bucket`), which is the engine's roll-up
  * state renamed for a person, and the issues a tool raises (`Tool.issues`),
  * which are the reconcile loop's own findings, each paired with the one
@@ -28,17 +29,14 @@ import type { IntegrationRow, IntegrationTool, ReconcileFinding } from "~/contra
 import type { VendorTextPart } from "~/contract/vendortext.ts";
 import type { SetupRequirement, SetupSeatState, SetupToolState } from "~/protocol/types.ts";
 import {
-  CATALOG,
   IN_FLIGHT,
   ROTATE_FINDINGS,
   actionFor,
   advisory,
   credentialFindings,
   disconnectOrder,
-  entryState,
   formBlocked,
   heldProducts,
-  presentSurfaces,
   rosterOf,
   sectionsFor,
   stuckDisconnecting,
@@ -46,10 +44,9 @@ import {
   toolsOf,
   total,
   useSetup,
-  type Entry,
-  type EntryState,
   type TileAction,
 } from "./catalogue.tsx";
+import { CATALOG, entryState, presentSurfaces, type Entry, type EntryState } from "./entries.ts";
 import { useRecheck } from "~/routes/settings/recheck.ts";
 import { workspaceRow, type Workspace } from "~/app/nav.ts";
 import { splitFields } from "../SetupForm.tsx";
@@ -833,8 +830,7 @@ export function builtIns(
       vendor: "Crewlet",
       known: knowledge !== undefined,
       on: knowledge === "doclet",
-      sentence:
-        knowledge === undefined ? NO_COMPANY : "Spaces and pages, agent skills and diaries.",
+      sentence: knowledge === undefined ? NO_COMPANY : "Spaces and pages and agent skills.",
       ...(knowledge === "confluence"
         ? { replacedBy: { keys: ["confluence"], name: "Confluence" } }
         : {}),

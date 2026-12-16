@@ -108,6 +108,10 @@ type Ask struct {
 	// the page to the entries it keeps, every entry counted all the same.
 	By     executor.Reader
 	Filter executor.TranscriptFilter
+
+	// Plans reads the session's plans and task lists in place of its
+	// transcript ([executor.ReadPlans]): whole, with no cursor or filter.
+	Plans bool
 }
 
 // Page is one read of a kept session: the row it was read from, what reading
@@ -125,6 +129,10 @@ type Page struct {
 	// [TranscriptRead] — the ordinal they start from, and why it ends where
 	// it does.
 	Transcript executor.Transcript
+
+	// Plans is what a read of the session's plans came to ([Ask.Plans]):
+	// their kind, and the files only where State is [TranscriptRead].
+	Plans executor.Plans
 
 	// Next is the cursor the page after this one is read from, "" where none
 	// follows.
@@ -211,6 +219,9 @@ func Read(ctx context.Context, ask Ask, src Source) (Page, error) {
 		return Page{}, fmt.Errorf("executorread: a read of a session says whose it is, one of %s, "+
 			"and %q is none", words.Or(executor.Readers), ask.By)
 	}
+	if ask.Plans && (ask.Cursor != "" || len(ask.Filter.Kinds) > 0 || len(ask.Filter.Terms) > 0) {
+		return Page{}, errors.New("executorread: a session's plans are read whole, with no cursor or filter")
+	}
 	reading := ask.Cursor != ""
 	read, err := src.Rows.Session(ctx, ask.Handle, ask.Turn, ask.Fresh)
 	switch {
@@ -288,6 +299,9 @@ func readPage(ctx context.Context, ask Ask, read executordomain.SessionRead, fro
 	row := read.Session
 	page := Page{Read: read, Transcript: executor.Transcript{Entries: []executor.TranscriptEntry{},
 		Places: []executor.EntryPlace{}, From: from, Next: from}}
+	if ask.Plans {
+		return plansPage(ctx, ask, page, objects)
+	}
 	if !row.HasObject() {
 		// REDACTED: why a capture was not kept quotes what refused it.
 		page.State, page.Why = TranscriptNone, redact.Secrets(row.NotKept())
@@ -318,6 +332,40 @@ func readPage(ctx context.Context, ask Ask, read executordomain.SessionRead, fro
 	if transcript.More() {
 		page.Next = Cursor(row.Object.Key, transcript.Next)
 	}
+	return page, nil
+}
+
+// plansPage is page holding the plans of its row's session, as ask reads them:
+// what its harness keeps them as, said before any object is opened, so a
+// session of a harness keeping none, or whose object is gone, still says why
+// it shows none; the files where its object reads ([unread] says why not).
+func plansPage(ctx context.Context, ask Ask, page Page, objects Objects) (Page, error) {
+	row := page.Read.Session
+	plans, known := executor.PlanStoreOf(row.Harness)
+	page.Plans = plans
+	switch {
+	case !known:
+		page.State, page.Why = TranscriptUnsupported, fmt.Sprintf("this build carries no session of "+
+			"the harness %q", row.Harness)
+		return page, nil
+	case plans.Kind == executor.PlanNone:
+		page.State = TranscriptRead
+		return page, nil
+	case !row.HasObject():
+		// REDACTED: why a capture was not kept quotes what refused it.
+		page.State, page.Why = TranscriptNone, redact.Secrets(row.NotKept())
+		return page, nil
+	}
+	if ok, why := executor.Carries(row.Harness, row.ArchiveFormat); !ok {
+		page.State, page.Why = TranscriptUnsupported, why
+		return page, nil
+	}
+	open := func(ctx context.Context) (io.ReadCloser, error) { return objects.Open(ctx, row) }
+	read, err := executor.ReadPlans(ctx, ask.By, row.Harness, row.ArchiveFormat, open)
+	if err != nil {
+		return page, err
+	}
+	page.State, page.Plans = TranscriptRead, read
 	return page, nil
 }
 
@@ -394,6 +442,7 @@ func unread(page Page, err error) (Page, error) {
 			"%s: %w", ErrUnavailable, row.Handle, row.Turn, err)
 	}
 	page.Transcript.Entries, page.Transcript.Places = []executor.TranscriptEntry{}, []executor.EntryPlace{}
+	page.Plans.Files, page.Plans.Cut = []executor.PlanFile{}, ""
 	return page, nil
 }
 

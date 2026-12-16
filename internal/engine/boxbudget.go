@@ -8,7 +8,7 @@ import (
 )
 
 // boxBudget is the node's box budget, sized by the line it kept for its boxes'
-// harness runs as it started ([Engine.keepBoxes]): what every launch the
+// harness runs as it started ([Engine.limitMemory]): what every launch the
 // engine weighed waits for ([agentLauncher.boxWeight]). A node that kept no
 // line admits every launch at once.
 func (e *Engine) boxBudget() *sandbox.BoxBudget {

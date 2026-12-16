@@ -46,13 +46,13 @@ func TestEveryFirstPartyRefusalIsClassified(t *testing.T) {
 	for _, offence := range scan.offences {
 		t.Error(offence)
 	}
-	// NOT VACUOUS: the builtins, the delegate tool, the discovery
-	// meta-tools and the structured submission tool each build at least
-	// one classified literal, so a walk that stopped recognising the type
-	// would find none rather than pass on zero.
-	if scan.classified < 4 {
+	// NOT VACUOUS: the builtins, the discovery meta-tools and the
+	// structured submission tool each build at least one classified
+	// literal, so a walk that stopped recognising the type would find none
+	// rather than pass on zero.
+	if scan.classified < 3 {
 		t.Fatalf("the walk found %d classified failed Results, want at least "+
-			"4 — it no longer recognises the type it is checking", scan.classified)
+			"3 — it no longer recognises the type it is checking", scan.classified)
 	}
 }
 

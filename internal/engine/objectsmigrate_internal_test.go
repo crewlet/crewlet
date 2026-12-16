@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -188,5 +190,175 @@ func TestAMigrationTargetIsRefusedByName(t *testing.T) {
 	}
 	if _, err := e.MigrateObjects(t.Context(), ObjectMigration{Target: nats}); !errors.Is(err, ErrMigrationRefused) {
 		t.Fatalf("a target naming no bucket answered %v", err)
+	}
+}
+
+// sizedOn makes e a node of roles on the from store, sized as it booted on a
+// node of memory bytes (Gitlet's two cores where it serves it).
+func sizedOn(t *testing.T, e *Engine, roles []string, from config.StoreObjects, memory int64) {
+	t.Helper()
+	boot := testBootstrap(t)
+	boot.Node.Roles, boot.Store.Objects = roles, from
+	e.boot, e.profile, e.gitCores = &boot, boot.Profile("node-a"), 2
+	e.boxMemory.Store(&boxMemory{memory: memory, from: "/sys/fs/cgroup/memory.max",
+		gitlet: slices.Contains(roles, "gitlet")})
+}
+
+// floorsOn is the least memory a seats node of e's keeps its floors on while
+// it copies its files to objects, from nodebudget's lines at their floors.
+func floorsOn(t *testing.T, e *Engine, objects config.StoreObjects) int64 {
+	t.Helper()
+	return nodeFloor(t, e.migrationBudget(objects))
+}
+
+// nodeFloor is the least memory a seats node whose work is n keeps its floors
+// on, from nodebudget's lines at their floors.
+func nodeFloor(t *testing.T, n nodebudget.Node) int64 {
+	t.Helper()
+	at := n.Of(0, 0)
+	floor, _ := n.BoxFloor()
+	memory := at.Kept() - at.Boxes + floor
+	if l := n.Of(memory, 0); l.Kept() != memory {
+		t.Fatalf("the premise: the lines at the floors keep %d at %d bytes", l.Kept(), memory)
+	}
+	return memory
+}
+
+// targetAlone is the least memory a seats node of e's keeps its floors on
+// holding objects' buffers in place of its own store's: the node once moved.
+func targetAlone(t *testing.T, e *Engine, objects config.StoreObjects) int64 {
+	t.Helper()
+	boot := *e.boot
+	boot.Store.Objects = objects
+	return nodeFloor(t, e.budgetNode(&boot))
+}
+
+// A MIGRATION IS REFUSED WHERE THE NODE COULD NOT KEEP ITS FLOORS THROUGH THE
+// PASS, before a byte is copied: its lines sized on the memory it booted with,
+// its own store's buffers and the target's both counted, since the pass reads
+// through the one and writes through the other. A MiB short of those floors is
+// refused naming the shortfall and the memory to raise; at them the pass runs.
+// From either backend to the bucket, and toward the smaller buffers alike.
+//
+// Mutations, each red: drop the check from migrateTo, and the pass a MiB short
+// copies; count the target's buffers alone, and a MiB short of both fits.
+func TestAMigrationIsRefusedWhereTheNodeCouldNotKeepItsFloorsOnTheTarget(t *testing.T) {
+	t.Parallel()
+	nats := config.StoreObjects{Backend: config.ObjectBackendNATS}
+	var other config.StoreObjects
+	other.Backend = config.ObjectBackendS3
+	other.S3 = config.ObjectsS3{Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "old",
+		AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret"}
+	for _, from := range []config.StoreObjects{nats, other} {
+		e, _, src, objects, srv := migrationNode(t, statelog.ModeNormal)
+		sizedOn(t, e, []string{"data", "seats"}, from, 0)
+		at := floorsOn(t, e, objects)
+		if alone := targetAlone(t, e, objects); at-alone <= 1<<20 {
+			t.Fatalf("the premise: the pass's floors, %d bytes, are within a MiB of the moved node's, %d", at, alone)
+		}
+		report := ObjectMigrationReport{From: from.Identity(), To: objects.Identity()}
+		e.boxMemory.Store(&boxMemory{memory: at - 1<<20, from: "/sys/fs/cgroup/memory.max"})
+		_, err := e.migrateTo(t.Context(), false, objects, collect.References{src}, report)
+		if !errors.Is(err, ErrMigrationRefused) || !errors.Is(err, ErrRunsFloorShort) {
+			t.Fatalf("from %s a MiB short of the pass's floors: %v, want a refusal for the floors", from.Identity(), err)
+		}
+		for _, says := range []string{"1 MiB short", "give the node more memory", "/sys/fs/cgroup/memory.max"} {
+			if !strings.Contains(err.Error(), says) {
+				t.Errorf("from %s the refusal %q does not say %q", from.Identity(), err, says)
+			}
+		}
+		if keys := srv.Keys(); len(keys) != 0 {
+			t.Fatalf("from %s a refused pass copied %v", from.Identity(), keys)
+		}
+		e.boxMemory.Store(&boxMemory{memory: at, from: "/sys/fs/cgroup/memory.max"})
+		if copied, err := e.migrateTo(t.Context(), false, objects, collect.References{src}, report); err != nil ||
+			copied.Pass.Copied != 3 {
+			t.Fatalf("from %s at the pass's floors it = %+v, %v; want three files copied", from.Identity(),
+				copied, err)
+		}
+	}
+	// TOWARD THE SMALLER BUFFERS, the same function: a node on the bucket
+	// copying to nats at the floors of both keeps them, a MiB short does not.
+	e := &Engine{}
+	sizedOn(t, e, []string{"data", "seats"}, other, 0)
+	at := floorsOn(t, e, nats)
+	for memory, fits := range map[int64]bool{at: true, at - 1<<20: false} {
+		e.boxMemory.Store(&boxMemory{memory: memory, from: "/sys/fs/cgroup/memory.max"})
+		if err := e.objectsFit(nats); (err == nil) != fits {
+			t.Errorf("a node of %d bytes on the bucket judged for nats: %v, want fitting %v", memory, err, fits)
+		}
+	}
+}
+
+// A MIGRATION IS JUDGED ON THE PASS AND THE MOVED NODE TOGETHER, each term at
+// the larger of the two: both stores' buffers, which the pass holds at once,
+// and a seal and its restores where either store is a bucket, which a seats
+// node keeps on the bucket before the move or after it. So a node the check
+// passes is never refused as it restarts on the target, after the final pass
+// has sealed the old store; whatever the figures, not because one store's
+// buffers happen to outweigh a seal.
+//
+// Mutations, each red: leave the moved node's seal and restores out (nats to
+// the bucket); leave the source's buffers or the target's out.
+func TestAMigrationIsJudgedOnThePassAndTheMovedNodeTogether(t *testing.T) {
+	t.Parallel()
+	nats := config.StoreObjects{Backend: config.ObjectBackendNATS}
+	var bucket config.StoreObjects
+	bucket.Backend = config.ObjectBackendS3
+	bucket.S3 = config.ObjectsS3{Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "files",
+		AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret"}
+	onBucket := func(o config.StoreObjects) bool { return o.BackendOrDefault() == config.ObjectBackendS3 }
+	for _, c := range []struct{ from, to config.StoreObjects }{
+		{nats, bucket}, {bucket, nats}, {bucket, bucket}, {nats, nats},
+	} {
+		e := &Engine{}
+		sizedOn(t, e, []string{"data", "seats"}, c.from, 0)
+		judged := e.migrationBudget(c.to)
+		want := e.budgetNode(e.boot).Work
+		want.ObjectBuffers = objectBuffers(c.from) + objectBuffers(c.to)
+		want.Archives = onBucket(c.from) || onBucket(c.to)
+		if judged.Work != want {
+			t.Errorf("from %s to %s the pass is judged on %+v, want %+v: both stores' buffers, and a seal "+
+				"and its restores where either is a bucket", c.from.Identity(), c.to.Identity(), judged.Work, want)
+		}
+		moved := targetAlone(t, e, c.to)
+		if at := nodeFloor(t, judged); at < moved {
+			t.Errorf("from %s to %s the pass's floors, %d bytes, are short of the moved node's, %d",
+				c.from.Identity(), c.to.Identity(), at, moved)
+		}
+	}
+}
+
+// A GITLET NODE IS JUDGED ON THE LANES IT WOULD SIZE THROUGH THE PASS: at the
+// least memory it keeps its floors on copying to nats, copying to the bucket,
+// whose buffers are larger, is refused naming its background work's floor,
+// and well past it fits.
+func TestAGitletNodesMigrationIsJudgedOnItsLanes(t *testing.T) {
+	t.Parallel()
+	nats := config.StoreObjects{Backend: config.ObjectBackendNATS}
+	var bucket config.StoreObjects
+	bucket.Backend = config.ObjectBackendS3
+	bucket.S3 = config.ObjectsS3{Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "files",
+		AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret"}
+	e := &Engine{}
+	sizedOn(t, e, []string{"data", "gitlet"}, nats, 0)
+	fits := func(memory int64, objects config.StoreObjects) error {
+		e.boxMemory.Store(&boxMemory{memory: memory, from: "/sys/fs/cgroup/memory.max", gitlet: true})
+		return e.objectsFit(objects)
+	}
+	lo, hi := int64(0), int64(16)<<30
+	if err := fits(hi, bucket); err != nil {
+		t.Fatalf("a Gitlet node of 16 GiB judged for the bucket: %v", err)
+	}
+	for hi-lo > 1<<20 {
+		if mid := (lo + hi) / 2; fits(mid, nats) == nil {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	if err := fits(hi, bucket); !errors.Is(err, ErrMigrationRefused) || !errors.Is(err, ErrMaintenanceFloorShort) {
+		t.Fatalf("a Gitlet node at nats' floors, %d bytes, judged for the bucket: %v, want its background's "+
+			"floor refused", hi, err)
 	}
 }

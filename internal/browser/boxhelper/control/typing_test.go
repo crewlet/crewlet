@@ -14,8 +14,8 @@ import (
 // at 20, 20, a textarea #notes at 20, 80 and a password field #pin at 20,
 // 200, each 300 wide, #pin labelled at 340, 205, 80 by 20, and focuses focus:
 // at each input a field beacons its id, how many keys went down on the page
-// so far, and its value; and Control-K, the page's own shortcut, focuses
-// #pin.
+// so far, and its value; and Control-K, the page's own shortcut, and
+// PageDown, its own answer to a key, focus #pin.
 func typingPage(focus string) string {
 	return `() => {
 		const at = (top, height) => 'position:absolute;left:20px;width:300px;top:' + top + 'px;height:' + height + 'px'
@@ -24,7 +24,8 @@ func typingPage(focus string) string {
 			'<label for=pin style="position:absolute;left:340px;top:205px;width:80px;height:20px">PIN</label>'
 		let downs = 0
 		addEventListener('keydown', () => downs++, true)
-		addEventListener('keydown', (e) => e.ctrlKey && e.code === 'KeyK' && document.getElementById('pin').focus())
+		addEventListener('keydown', (e) => (e.ctrlKey && e.code === 'KeyK' || e.key === 'PageDown') &&
+			document.getElementById('pin').focus())
 		for (const f of document.querySelectorAll('input, textarea')) {
 			f.addEventListener('input', () => fetch('/beacon/' + f.id + '-' + downs + '-' + encodeURIComponent(f.value)))
 		}
@@ -128,18 +129,17 @@ func TestTextReachesNoFieldTheFocusLeft(t *testing.T) {
 	})
 }
 
-// THE GUARD READS THE FIELD AGAIN ONCE THE FOCUS MAY MOVE: in one batch a Tab
-// from a textarea, in another a click, in a third a shortcut the page answers
-// itself, and in two more a press on the password field's label let go by
-// its release or by a release event, where the browser clicks the label,
-// move the focus from a safe field to a password field, and the text after
-// each is refused sensitive_field at its index, the text before it typed: the
-// guard's finding is kept through a batch only until an event that may move
-// the focus (M-3), a key between the press and its release read on the safe
-// field. On each pin with its Node.
+// THE GUARD READS THE FIELD AGAIN ONCE THE FOCUS MAY MOVE: a Tab from a
+// textarea, a click, a shortcut the page answers, a press on the password
+// field's label let go by its release or by a release event, where the
+// browser clicks the label, and a PageDown the page answers by focusing it,
+// each in a batch of its own, move the focus from a safe field to a password
+// field, and the text after each is refused sensitive_field, the text before
+// it typed: a finding is kept only until an event that may move the focus,
+// for text until any the page heard. On each pin with its Node.
 //
 // Mutations, each red: keep the finding through a batch; keep it past a key
-// under Control; past a release; past a release event.
+// under Control; past a release; past a release event; for text past a key.
 func TestTheGuardReadsTheFieldAgainOnceTheFocusMayMove(t *testing.T) {
 	shortcut := browser.Event{Kind: browser.EventKey, Action: string(browser.KeyPress), Code: browser.CodeKeyK,
 		Modifiers: []browser.Modifier{browser.ModifierControl}}
@@ -160,7 +160,9 @@ func TestTheGuardReadsTheFieldAgainOnceTheFocusMayMove(t *testing.T) {
 		refusedAt(t, "the text after a release event let go of a press on its label", c.apply(t, f,
 			clickAt(100, 35), label(browser.MouseDown), pressed(browser.KeyArrowLeft),
 			browser.Event{Kind: browser.EventRelease}, typed("e")), 4, browser.RefusedSensitiveField)
-		if got := c.beaconed(0, 3); !slices.Equal(got, []string{"name-1-a", "name-1-ac", "notes-0-a"}) {
+		refusedAt(t, "the text after a key the page answered by focusing it", c.apply(t, f, clickAt(100, 35),
+			typed("f"), pressed(browser.KeyPageDown), typed("g")), 3, browser.RefusedSensitiveField)
+		if got := c.beaconed(0, 4); !slices.Equal(got, []string{"name-1-a", "name-1-ac", "name-5-acf", "notes-0-a"}) {
 			t.Errorf("the fields took %q, want the text before each move alone", got)
 		}
 	})

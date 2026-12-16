@@ -27,8 +27,6 @@ type outlined struct {
 func outlineCorpus() []outlined {
 	rescued := richReviewInput()
 	rescued.Rescued, rescued.Outcome = true, "incomplete"
-	prose := richSubagentInput()
-	prose.Submits, prose.Skills, prose.Discoverable = false, nil, ""
 	return []outlined{
 		{
 			name:   "executor, every block",
@@ -36,22 +34,20 @@ func outlineCorpus() []outlined {
 			keys: []string{
 				"identity", "company_context", "background", "responsibilities",
 				"behavioral_guidelines", "unit", "policies", KeyAccess, "team", "human_colleagues",
-				"your_turn", "escalation", KeyUntrustedText,
-				KeyThreadContext, KeyOpenAsks, KeySystems, KeyPersonalMemory, KeyEpisodeRecall,
-				"workers", KeyCodeHistory, KeyCodeSearch, KeyCodeWrites, KeyCodeMerging,
+				"your_turn", "escalation", KeyUntrustedText, KeyYourMemory,
+				KeyThreadContext, KeyOpenAsks, KeySystems,
+				KeyCodeHistory, KeyCodeSearch, KeyCodeWrites, KeyCodeMerging,
 			},
 			nested: map[string][]string{
-				KeyThreadContext:  {"## not a heading of ours"},
-				KeyPersonalMemory: {"# Diary"},
-				KeyEpisodeRecall:  {"### 2026-09-30 — deploy 2.2"},
+				KeyThreadContext: {"## not a heading of ours"},
 			},
 		},
-		{name: "executor, no seat", prompt: BuildExecutor(Seat{}, ExecutorInput{}), keys: []string{"your_turn", KeyUntrustedText}},
+		{name: "executor, no seat", prompt: BuildExecutor(Seat{}, ExecutorInput{}), keys: []string{"your_turn", KeyUntrustedText, KeyYourMemory}},
 		{
 			name:   "executor, a plain seat",
 			prompt: BuildExecutor(engineer(), ExecutorInput{}),
 			keys: []string{"identity", "company_context", "responsibilities",
-				"behavioral_guidelines", "unit", "policies", "your_turn", KeyUntrustedText},
+				"behavioral_guidelines", "unit", "policies", "your_turn", KeyUntrustedText, KeyYourMemory},
 		},
 		{
 			name:   "review, every piece of evidence",
@@ -73,24 +69,6 @@ func outlineCorpus() []outlined {
 				"produced", "delivered_refs"},
 		},
 		{name: "review, nothing", prompt: BuildReview(Seat{}, ReviewInput{}), keys: []string{"review_phase", "tool_log"}},
-		{
-			name: "onboarding",
-			prompt: BuildOnboarding(richSeat(), OnboardingInput{
-				Hint: "## Pages\n- handbook ✅", Discoverable: "- atlassian",
-			}),
-			keys:   []string{"identity", "onboarding_phase", "what_to_do", KeyDiscoverableTools},
-			nested: map[string][]string{"what_to_do": {"## Pages"}},
-		},
-		{name: "onboarding, no seat", prompt: BuildOnboarding(Seat{}, OnboardingInput{}), keys: []string{"onboarding_phase"}},
-		{name: "onboarding, the ask", prompt: BuildOnboardingUserMessage(), keys: []string{"instruction"}},
-		{
-			name:   "worker",
-			prompt: BuildSubagent(richSeat(), richSubagentInput()),
-			keys:   []string{"task", "tool_skills", KeyDiscoverableTools, "worker_rules"},
-			nested: map[string][]string{"task": {"## Steps", "all of it"}},
-		},
-		{name: "worker, prose", prompt: BuildSubagent(richSeat(), prose), keys: []string{"task", "worker_rules"}},
-		{name: "worker, nothing", prompt: BuildSubagent(Seat{}, SubagentInput{}), keys: []string{"worker_rules"}},
 		{
 			name:   "user message, both ledgers",
 			prompt: BuildPhaseUserMessage(richUserMessage()),
@@ -265,9 +243,7 @@ func TestThePrefetchKeysAreThePrefetchSummarysOwn(t *testing.T) {
 			want = append(want, name)
 		}
 	}
-	got := []string{
-		KeyThreadContext, KeyOpenAsks, KeySystems, KeyPersonalMemory, KeyEpisodeRecall,
-	}
+	got := []string{KeyThreadContext, KeyOpenAsks, KeySystems}
 	slices.Sort(want)
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
@@ -313,7 +289,7 @@ func TestABuilderTextIsExactlyTheJoinOfItsParts(t *testing.T) {
 }
 
 // HEADED IS THE BUILDER'S WORD, NEVER THE TEXT'S. A lead part carrying
-// somebody else's markdown (a worker persona, a task) often opens on a heading
+// somebody else's markdown (a task) often opens on a heading
 // that is the content's, under the builder's title for the part.
 func TestALeadIsNeverHeadedWhateverItsTextOpensWith(t *testing.T) {
 	t.Parallel()
@@ -369,8 +345,7 @@ func TestValidRefusesAnOutlineThatDoesNotTile(t *testing.T) {
 // A PROMPT TOLD AS A PART OF ANOTHER MOVES ITS BUILDER'S HEADINGS AND NOTHING
 // ELSE ([Prompt.Nested]): every heading a builder opened a section with moves
 // one level, by its recorded outline; somebody else's words (a trigger's "##
-// Triage", a code block's "#include", a worker's task opening on "# Fix the
-// login bug") stay byte for byte; the outline still tiles, each section
+// Triage", a code block's "#include") stay byte for byte; the outline still tiles, each section
 // keeping its key, title and Headed. A prompt with no outline, or one that
 // does not tile, is returned as it is.
 //
@@ -388,10 +363,7 @@ func TestNestingAPromptMovesOnlyTheHeadingsItsBuilderWrote(t *testing.T) {
 			prompt: BuildContinuedRound(ContinuedRound{Task: words, Review: words})},
 		outlined{name: "a task and a ledger holding somebody's headings",
 			prompt: BuildPhaseUserMessage(UserMessage{TaskDescription: words,
-				PriorWork: "### Iteration 1\nProduced: " + words})},
-		// A lead part opening on its writer's heading, not the builder's.
-		outlined{name: "a worker's task opening on its writer's heading",
-			prompt: BuildSubagent(Seat{}, SubagentInput{ParentSystemPrompt: "# Fix the login bug\n" + words})})
+				PriorWork: "### Iteration 1\nProduced: " + words})})
 	for _, tc := range corpus {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

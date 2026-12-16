@@ -31,8 +31,7 @@ vision: >
 
 policies:
   - "Communicate decisions in writing"
-  - "Capture personal-context facts you need to recall later (delegation context, stakeholder preferences, ongoing operational state) via `reflect_and_persist` — pass `ttl_days` for facts that age out naturally (e.g. delegation context lasts the change's lifetime)"
-  - "Document team-shared knowledge (decisions, conventions, runbooks) as pages in the company knowledge base so other agents can read it — `reflect_and_persist` writes are personal-only"
+  - "Document team-shared knowledge (decisions, conventions, runbooks) as pages in the company knowledge base so other agents can read it"
   - "Use work items to manage all product backlog items — never track tasks only in memory"
   - "Use pages to document architecture decisions, runbooks, and meeting notes — search before creating new docs"
   - "Each engineering role owns specific repositories (see the `Repo Ownership` page in the LEAD space); in a repository you do not own, work only on your own branch and propose it as a change for its owner to review"
@@ -65,7 +64,7 @@ sign_in:
 
 # Company-wide token budget — ceilings on total LLM tokens across EVERY
 # agent (CEO, CTO, PM, DevRel, the three engineers, their sub-agents, and
-# the learning/aux passes), one per calendar WINDOW on the company clock
+# the side passes), one per calendar WINDOW on the company clock
 # above.  Every model round is charged against the company's ceilings
 # BEFORE a seat's own; the first completion that would push a window past
 # its ceiling stops that turn and emits a ``budget_exhausted`` event
@@ -127,8 +126,8 @@ providers:
     # plan.  `harness: codex` (OpenAI's models) and `harness: opencode` run a
     # seat's executor too; opencode reads `model` in its own grammar,
     # <provider>/<model> (anthropic/claude-sonnet-5).  The rest serve only a
-    # seat's reviewer, workers and side passes, through llm_review /
-    # llm_subagent / llm_judge / llm_triage.
+    # seat's reviewer and side passes, through llm_review /
+    # llm_triage.
     #
     # PREREQUISITE: the `claude` binary on the machine running
     # `crewlet run`, and one of these, once, with the keyring and founder
@@ -213,7 +212,7 @@ providers:
       # when the engine runs in an ephemeral container.
       state_dir: "./nimbus-data/llm-harness/claude"
       max_concurrent: 4             # harness processes on this host at once (the
-                                    #   reviewer, workers, side passes),
+                                    #   reviewer, side passes),
                                     #   ACROSS the whole company; executor
                                     #   runs are not counted — each seat
                                     #   runs one at a time.  Written out rather than
@@ -228,9 +227,9 @@ providers:
                                     #   number mostly buys rate-limit errors.
                                     #   Note it is a SEPARATE ceiling from
                                     #   Tier A's node.max_concurrent (32
-                                    #   turn segments): a reviewer, worker
-                                    #   or side pass past this queues for a
-                                    #   harness slot.
+                                    #   turn segments): a reviewer or side
+                                    #   pass past this queues for a harness
+                                    #   slot.
       auth:
         mode: subscription          # subscription (default) | api-key | inherit-env | env.
                                     #   Deliberately not inherit-env: a
@@ -398,98 +397,6 @@ providers:
 #   token_budget: { day: 200000 }
 #   instructions: { length: brief }
 
-# Turn engine — executor/reviewer settings.  Includes the round-cap
-# extension judge for the first-turn onboarding pass: when the pass
-# exhausts its base round cap without finishing, a cheap LLM judge
-# inspects the tool log and decides whether to grant more rounds (the
-# agent is making progress) or fall through to the existing rescue path
-# (the agent is thrashing).  See
-# docs/concepts/turn-engine.md#round-cap-extension-judge.
-turn_engine:
-  extension_enabled: true                 # round-cap extension judge
-  extension_round_step: 8                 # max rounds the judge may grant per call
-  # llm_judge per role is not set — the judge falls back to the role's
-  # main ``llm`` (here: the org-wide ``default`` provider).
-  # Delegation bounds are left at their defaults here; the two templates
-  # below are what a seat actually reaches for.
-
-# Worker templates — the reusable delegates a seat's executor hands work
-# to with ``delegate``.  A template holds the half of a worker that does
-# not change per task (persona, tools, model, answer shape) so the seat
-# writes only the task itself.  NAMING A TOOL HERE GRANTS NOTHING: every
-# name still passes the worker filter — the caller's own live tools,
-# minus the engine-control denylist, minus anything that writes to a
-# shared surface.  See docs/concepts/turn-engine.md#workers.
-workers:
-  researcher:
-    description: >-
-      reads the team's own pages and reports what they actually say,
-      with the page titles it read
-    system_prompt: |
-      You research a narrow question against the team's knowledge base.
-
-      Report only what you can point at. Where the pages do not answer
-      the question, say so plainly rather than filling the gap — the
-      agent that delegated this cannot tell your inference from what a
-      page said, and will act on both.
-    tools: [search_knowledge, get_page]
-    max_turns: 10
-    output:
-      type: object
-      properties:
-        findings:
-          type: string
-          description: What the pages say about the question, in your own words.
-        sources:
-          type: array
-          items: {type: string}
-          description: The titles of the pages you actually read.
-        gaps:
-          type: string
-          description: What the question asked that the pages do not answer.
-      required: [findings]
-
-  synthesist:
-    description: >-
-      reconciles several workers' findings into one recommendation with
-      its open questions
-    system_prompt: |
-      You are given other workers' answers as your input. Reconcile them
-      into one recommendation.
-
-      Where they disagree, say so and say which you believe and why —
-      the agent reading you has to act on ONE answer, and averaging two
-      contradictory ones produces a third that neither worker supports.
-    # No ``tools:`` at all — a synthesist reasons over what it was given.
-    # A worker with no tools cannot go looking for anything, and that
-    # bound is worth having on purpose.
-    max_turns: 4
-    output:
-      type: object
-      properties:
-        recommendation:
-          type: string
-          description: The single answer the parent should act on.
-        disagreements:
-          type: string
-          description: Where the inputs conflicted, and which you believed.
-        open_questions:
-          type: string
-          description: What nobody answered and somebody has to.
-      required: [recommendation]
-
-# Agent-learning subsystem: each seat's own notes (reflect_and_persist) and
-# an episode per finished turn it can search (query_episodes).  No model runs
-# after a turn.  See docs/concepts/agent-learning.md.
-learning:
-  enabled: true
-  episodic:
-    retrieval_limit: 5                     # query_episodes hits by default
-  episode_lifecycle:
-    # An hourly pass on each node over the seats it holds; no model runs.
-    max_raw_episodes_per_agent: 500        # the oldest past this are deleted
-    non_terminal_max_age_days: 14          # drop self_iterate past this
-    tool_free_max_age_days: 90             # drop turns that called no tool past this
 
 # Scheduler — role/unit-scoped recurring work (cron analogue).  Auto-enabled
 # because the org below declares ``schedules:`` and a database is configured.
@@ -806,7 +713,7 @@ units:
               - When asked for a decision, respond with a clear verdict and reasoning — avoid ambiguous or deferred answers.
               - Delegate execution details to the CTO (technical) and PM (product backlog) — focus on strategic alignment, not implementation specifics.
               - Regularly check in on progress by reviewing the boards and team updates rather than requesting ad-hoc status reports.
-              - Store strategic insights, competitive intelligence, and key decisions in your personal knowledge base for future reference.
+              - Publish strategic insights, competitive intelligence, and key decisions as pages in your team's space for future reference.
               - When documenting strategic decisions or company-wide announcements, publish them as pages in the LEAD space so all team members can reference them — the knowledge base is the company's own, so every agent's ``search_knowledge`` reaches them.
             # Role-scoped recurring work: a weekday-morning backlog review.
             # Fires a TaskAssigned to the CEO's own inbox on the cron.
@@ -848,7 +755,7 @@ units:
               - "Maintain the engineering backlog — ensure stories are properly estimated, labeled, and linked to their parent epics"
               - "Watch the team's queue — flag blockers, re-scope stories if needed, and ensure the team is on track for delivery"
               - "Escalate to the CEO when a decision has strategic, budgetary, or cross-team implications beyond engineering"
-              - "Store architectural decisions, technical patterns, and infrastructure insights in your personal knowledge base"
+              - "Publish architectural decisions, technical patterns, and infrastructure insights as pages in your team's space"
             behavioral_guidelines:
               - When receiving a new epic or feature request from the PM, break it down into concrete engineering stories before assigning work — never assign vague or unbounded tasks to the SWE.
               - For each engineering story you create, include clear acceptance criteria, technical approach notes, and links to relevant ADRs or design docs.
@@ -1009,19 +916,17 @@ units:
           # ``each`` again, but for coaching: every direct member runs its own
           # weekly 1:1 with its manager (the CTO).  The engine does the fan-out,
           # so there is no long manager turn opening N channels.  A 1:1 is
-          # private, so it runs on an A2A channel (a2a_ask) — NOT chat or a work item; each
-          # report keeps what it learns with reflect_and_persist.  See
-          # the "Manager 1:1" playbook page (LEAD project) and docs/concepts/one-on-ones.md.
+          # private, so it runs on an A2A channel (a2a_ask) — NOT chat or a work item.
+          # See the "Manager 1:1" playbook page (LEAD project) and
+          # docs/concepts/one-on-ones.md.
           - name: weekly-1on1
             cron: "0 14 * * 4"            # 14:00 every Thursday
             task: >
               Hold your weekly 1:1 with your manager. Open it on a private A2A
-              channel with a2a_ask (a 1:1 is private — do NOT use chat or a work item):
-              use query_episodes to recall what you shipped and where you got
-              stuck, and put the whole review in the one brief — what you shipped,
-              where you are blocked, and the feedback you want — because your
-              manager answers it in one reply. Note the action items you agree on,
-              and keep what you learned with reflect_and_persist.
+              channel with a2a_ask (a 1:1 is private — do NOT use chat or a work item),
+              and put the whole review in the one brief — what you shipped, where
+              you are blocked, and the feedback you want — because your manager
+              answers it in one reply. Note the action items you agree on.
               Follow the "Manager 1:1" playbook page (LEAD project).
         roles:
           - name: Agent SWE
@@ -1055,7 +960,7 @@ units:
               - "Update or create documentation (code comments, ADRs, runbooks) for any non-trivial implementation decisions"
               - "Escalate blockers to the CTO promptly with a clear description of the problem, what you've tried, and what you need"
               - "Do not touch ``console``, ``website``, or ``nimbusflow`` — those are owned by Frontend SWE and AI Systems Engineer respectively; coordinate on the work item rather than crossing repository boundaries"
-              - "Store implementation learnings, architectural decisions, and debugging insights in your personal knowledge base for future reference"
+              - "Publish implementation learnings, architectural decisions, and debugging insights as pages in your team's space for future reference"
               - "When writing runbooks or implementation docs, publish them as pages and link from the work item"
             behavioral_guidelines:
               - When you receive a task, first read the full work item including description, acceptance criteria, and any linked work items or epics before starting work.

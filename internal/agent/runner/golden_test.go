@@ -26,7 +26,7 @@ import (
 // either cannot see.
 
 func settings() turn.Settings {
-	return turn.Settings{MaxIterations: 4, SkipNames: []string{"activate_tool"}}
+	return turn.Settings{MaxIterations: 4}
 }
 
 // played is one executor run of a golden turn: what it was launched with and

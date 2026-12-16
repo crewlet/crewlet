@@ -20,28 +20,22 @@ import (
 // prompt does not fix that; refusing the call does.
 //
 // "Loaded" is tracked per LLM SESSION (one phase's message history), because
-// that decides whether the body is in the model's context: onboarding, the
-// executor, the reviewer and each worker have separate histories. A round-cap
-// extension continues the same history and surface, so the loaded set carries
-// across it; a self_iterate starts a fresh session and therefore a fresh guard.
+// that decides whether the body is in the model's context: the executor and
+// the reviewer have separate histories; a self_iterate starts a fresh session
+// and therefore a fresh guard.
 
 // ExemptTools are never blocked, whatever a trigger says.
 //
-// Three kinds, each for a reason that is about DEADLOCK rather than policy:
-// the unlock itself (gating it would make the session unrecoverable), the
-// discovery meta-tools (the model may need them to reach the guarded tool at
-// all, so blocking them adds rounds and protects nothing), and the phase
+// Two kinds, each for a reason that is about DEADLOCK rather than policy: the
+// unlock itself (gating it would make the session unrecoverable) and the phase
 // submitters (blocking one bricks the phase — the rescue paths force them).
 //
 // A misauthored trigger can then cost a phase some tools; it can never cost
 // the phase.
 var ExemptTools = []string{
 	toolname.LoadToolSkill,
-	toolname.Activate,
-	toolname.ListMCPServerTools,
 	toolname.SubmitWork,
 	toolname.SubmitReview,
-	toolname.MarkOnboarded,
 }
 
 // Blocked is a refused call, and what the model must do to proceed.

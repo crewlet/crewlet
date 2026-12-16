@@ -74,10 +74,12 @@ import { useOrg } from "~/lib/store-hooks.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { indexOrg, nameOfIn, useSeatBadgeOf, type NameOf } from "~/lib/seats.ts";
 import { useRuns } from "~/lib/runs.ts";
+import { leftOutWords } from "~/lib/memoryLeftOut.ts";
 import { RunQuestionLine } from "~/components/RunQuestion.tsx";
 import { deliveredLine, fromPhaseEvent, type PhaseRecord, type PushedRef } from "~/lib/phases.ts";
 import { changePath, parseChangeRef, refName } from "~/lib/code.ts";
-import { AnswerRunButton } from "~/components/writes.tsx";
+import { AnswerRunButton } from "~/components/answers.tsx";
+import { RunStatus, runTitle, taskTitle } from "./runStatus.tsx";
 import { LiveOutput } from "./trace/Waterfall.tsx";
 import { BrowserPanel } from "./browser/BrowserPanel.tsx";
 import { BrowserState } from "./browser/BrowserState.tsx";
@@ -101,7 +103,7 @@ import {
 import { useNow } from "~/lib/clock.ts";
 import { andList } from "~/lib/words.ts";
 import { indentJSON } from "~/lib/jsontext.ts";
-import { firstBlockText, plainText } from "~/lib/markdownText.ts";
+import { plainText } from "~/lib/markdownText.ts";
 import { droppedWords } from "~/lib/dropped.ts";
 import { argumentsInPlace, SEALED_RESULT } from "~/lib/withheld.ts";
 import type { ArgumentsUnknown } from "~/contract/calls.ts";
@@ -117,30 +119,6 @@ import { PageActions } from "~/app/frame/PageActions.tsx";
 import { DelegateWaitNote, DelegatedMark } from "~/components/Delegation.tsx";
 import { delegatedRuleOf, delegationWaiting, withDelegateWords } from "~/lib/delegation.ts";
 import type { HeldDelegation } from "~/contract/delegated.ts";
-
-/**
- * THE ENGINE'S OWN SEVEN WORDS, and only those.
- *
- * This map used to name `awaiting_input`, `succeeded`, `completed`,
- * `cancelled` and `reclaimed` — five values `sandbox.PendingRun` cannot write.
- * So the two states this screen exists to show, `awaiting_clarification` and
- * `reseed`, fell through to the neutral default and read as unremarkable,
- * while five entries could never match anything. `internal/sandbox/pending.go`
- * is the list.
- */
-const STATUS_TONE: Record<ExecutorStatus, "success" | "warning" | "danger" | "info" | "neutral"> = {
-  launching: "info",
-  running: "info",
-  resumed: "info",
-  // A person is being waited on. `reseed` is the same fact one step worse:
-  // the box was reaped past its pause TTL, so the work is gone and only the
-  // question survives.
-  awaiting_clarification: "warning",
-  reseed: "warning",
-  // A person's reply is recorded as the answer and the engine is launching
-  // the executor again with it: nobody is waited on any more.
-  answered: "info",
-};
 
 /** The statuses that mean a person is being waited on — `sandbox.Awaiting`. */
 const AWAITING: ExecutorStatus[] = ["awaiting_clarification", "reseed"];
@@ -164,34 +142,6 @@ function waitsOnAPerson(run: ExecutorRow): boolean {
  */
 function withDelegate(run: ExecutorRow): HeldDelegation | null {
   return run.ending || !AWAITING.includes(run.status) ? null : delegationWaiting(run.held_call);
-}
-
-/**
- * What to call one executor in a header, which always needs a word in the
- * slot — the page's, the peek's and Live now's alike, so they cannot drift. A
- * task the engine withheld from this reader says so: "no task was recorded"
- * about an executor whose task the reader may not read is a claim about it.
- *
- * The placeholder is deliberately NOT what this screen publishes as the
- * executor's label: see the `usePageLabels` call below.
- */
-export function runTitle(run: ExecutorRow): string {
-  const task = taskTitle(run.task_description);
-  if (task) return task;
-  return run.body_withheld ? `Task ${WITHHELD_WORDS.toLowerCase()}` : "No task was recorded";
-}
-
-/**
- * An executor's task in ONE LINE: the first thing its text says, in plain
- * words ([firstBlockText]). The task is the trigger that woke the seat, a line
- * naming the work and then the work's body in markdown, and every one-line
- * place that drew it whole (the Task column, In a box, a header, the
- * breadcrumb) ran the line, its headings' hashes, its bold marks and its list
- * together. The whole text is the turn's to show ("Woken by"), and the Task
- * column's hover says it in plain words.
- */
-export function taskTitle(task: string | undefined): string {
-  return task ? firstBlockText(task) : "";
 }
 
 /**
@@ -241,40 +191,6 @@ function runFacts(run: ExecutorRow, nameOf: NameOf): Fact[] {
     // is always present and always says which.
     { label: "Box", value: run.box_exists ? "up" : "reclaimed" },
   ];
-}
-
-/**
- * The engine's own status word, toned.
- *
- * Exported for the same reason `lib/runs.ts`' [useRuns] is shared: Live now draws these executors too,
- * and a second spelling of one status is how one screen comes to call a
- * `reseed` unremarkable while this one calls it a caution.
- */
-export function RunStatus({
-  status,
-  ending,
-}: {
-  status: ExecutorStatus;
-  /**
-   * The run's decided ending. REQUIRED, null where there is none, so no screen
-   * draws an ended run as the status it was ended in by forgetting to say.
-   */
-  ending: ExecutorEnding | null | undefined;
-}) {
-  if (ending) {
-    // OVER, whatever status it was ended in: the engine's own word for it
-    // (the row's `ending`), and nothing to act on.
-    return (
-      <Tag variant="neutral" dot>
-        ending
-      </Tag>
-    );
-  }
-  return (
-    <Tag variant={STATUS_TONE[status] ?? "neutral"} dot>
-      {status.replace(/_/g, " ")}
-    </Tag>
-  );
 }
 
 /**
@@ -487,6 +403,30 @@ export function BridgeSummary({ run }: { run: ExecutorRow }) {
 }
 
 /**
+ * What the take of a run's harness memory left out, file by file. What an
+ * applied take left out also stays on the seat's Memory tab; one no data node
+ * applied is read here and in a node's log alone. Nothing where the take left
+ * nothing out.
+ */
+export function MemoryLeftOutSummary({ run }: { run: ExecutorRow }) {
+  const left = run.memory_left_out;
+  const files = left?.files ?? [];
+  const more = left?.more ?? 0;
+  if (files.length === 0 && more === 0) return null;
+  return (
+    <section className="col gap-2">
+      <div className="t-label">Memory left out</div>
+      {files.map((f) => (
+        <span key={f.path} className="t-caption">
+          <InlineCode close=":">{f.path}</InlineCode> {leftOutWords(f.why)}
+        </span>
+      ))}
+      {more > 0 && <span className="t-caption">and {plural(more, "file")} more</span>}
+    </section>
+  );
+}
+
+/**
  * One executor, beside the list it was found in.
  *
  * # It finds its own row
@@ -586,6 +526,7 @@ export function RunPeek({ turnId }: { turnId: string }) {
               </section>
 
               <BridgeSummary run={run} />
+              <MemoryLeftOutSummary run={run} />
             </div>
           </>
         )}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/caveat"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // Result is what one tool call produced.
@@ -92,6 +93,12 @@ type Result struct {
 	// whom a fence is a model's concern (ADR-0040): read off Output, a topic
 	// reached a person wrapped in a fence's two lines.
 	PersonReceipt json.RawMessage
+
+	// Read is who wrote the words a call that LANDED hands over fenced
+	// (ADR-0040): the authors its answer names. NEVER RENDERED, for Cause's
+	// reason: it is for the run's record of what its turn read, which a
+	// seat's harness memory is attributed by (ADR-0211).
+	Read []provenance.Author
 }
 
 // Callable is the least a phase surface needs to offer something to a model
@@ -334,9 +341,8 @@ func (t *Tool) Unreviewed() bool {
 // "github::Engineer" for a per-role child. It identifies the PROCESS.
 func (t *Tool) Instance() string { return t.srv.spec().Name }
 
-// Server is the bare server name, which is what the model is shown and what it
-// types into list_mcp_server_tools. Two seats' children of one template are
-// the same server to a reader.
+// Server is the bare server name, which is what the model is shown. Two seats'
+// children of one template are the same server to a reader.
 func (t *Tool) Server() string { return ServerName(t.srv.spec().Name) }
 
 // Origin is this tool's entry in the tool-origin grammar, ready for whatever

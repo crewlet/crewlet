@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -17,10 +21,106 @@ import (
 // codexRolloutName is a rollout's file name, `rollout-<time>-<thread>.jsonl`.
 var codexRolloutName = regexp.MustCompile(`^rollout-[0-9A-Za-z.:-]+\.jsonl$`)
 
+// codexRolloutPlace is where Codex keeps its rollouts.
+func codexRolloutPlace(paths Paths) recordPlace {
+	return recordPlace{root: paths.CodexSessions(), depth: 3, name: codexRolloutName}
+}
+
 // liveRecord implements [recordCounted]: the rollout the script found for the
 // run's thread, and its lines before the run began ([codexPointer]).
 func (Codex) liveRecord(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, int, bool, error) {
-	return recordPlace{root: paths.CodexSessions(), depth: 3, name: codexRolloutName}.named(ctx, box, paths)
+	return codexRolloutPlace(paths).named(ctx, box, paths)
+}
+
+// threadsCount implements [threadsCounted].
+func (Codex) threadsCount(root *recordCount) boxCount { return &codexThreadsCount{root: root} }
+
+// codexThreadsCount is a Codex run's live count: its own thread's rollout, and
+// each rollout of a sub-agent's the script named ([codexSpawnedPointer]), summed
+// by the collection's rule ([codexResponses]): a sub-agent's response counts
+// under one of the run's own turns, so an earlier run's never does, however
+// many of its lines the rollout holds.
+type codexThreadsCount struct {
+	root    *recordCount
+	spawned []*recordCount
+	most    sandbox.RequestCount
+}
+
+// Read implements [boxCount]: a rollout that could not be read fails the read,
+// the others' count still standing.
+func (c *codexThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
+	_, err := c.root.Read(ctx, box)
+	errs := []error{err, c.name(ctx, box)}
+	for _, s := range c.spawned {
+		_, err := s.Read(ctx, box)
+		errs = append(errs, err)
+	}
+	own, _ := c.root.rec.(*codexRolloutCount)
+	if own == nil {
+		return c.most, errors.Join(errs...)
+	}
+	requests, undecided := own.requests(), own.undecided()
+	for _, s := range c.spawned {
+		if sub, _ := s.rec.(*codexRolloutCount); sub != nil {
+			requests += sub.responses.spawnedUnder(own.responses.turns) + sub.skipped
+			undecided += sub.undecided()
+		}
+	}
+	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.root.inFlight,
+		Undecided: max(c.most.Undecided, undecided)}
+	return c.most, errors.Join(errs...)
+}
+
+// name starts a count of each sub-agent's rollout the script newly named, held
+// to the place Codex keeps them ([recordPlace.holds]), as the run can write the
+// names too; and to [codexSpawnedMost] of them.
+func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error {
+	paths := PathsFor(box)
+	raw, err := box.ReadFile(ctx, paths.CodexSpawnedRecords())
+	if err != nil {
+		return fmt.Errorf("executor: reading the names of the run's sub-agents' rollouts: %w", err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	session := lines[0]
+	if !codexSessionID.MatchString(session) {
+		return nil
+	}
+	for _, path := range lines[1:] {
+		if len(c.spawned) >= codexSpawnedMost {
+			return nil
+		}
+		if !codexRolloutPlace(paths).holds(path) || path == c.root.path || slices.ContainsFunc(c.spawned,
+			func(s *recordCount) bool { return s.path == path }) {
+			continue
+		}
+		c.spawned = append(c.spawned, &recordCount{harness: codexSpawnedRollout{session: session}, path: path,
+			bound: c.root.bound, readBytes: c.root.readBytes, inFlight: c.root.inFlight})
+	}
+	return nil
+}
+
+// codexSessionID is a session's id as the script names one.
+var codexSessionID = regexp.MustCompile(`^[0-9A-Za-z-]+$`)
+
+// codexSpawnedMost is how many sub-agents' rollouts a live count reads, each
+// opened at every 2-second read of the watch. Each has made a request, so a run
+// of 256 is past any cap but one larger still, and the bound is what a run that
+// writes the names itself can cost its node. The collection counts every one.
+const codexSpawnedMost = 256
+
+// codexSpawnedRollout is a sub-agent's rollout as a record: its place is in the
+// names the script wrote, and it counts the session's records alone, as the
+// script appends them ([codexSpawned]).
+type codexSpawnedRollout struct{ session string }
+
+// liveRecord implements [recordCounted]; a count of one starts at its path.
+func (codexSpawnedRollout) liveRecord(context.Context, sandbox.Sandbox, Paths) (string, int, bool, error) {
+	return "", 0, false, nil
+}
+
+// recordTally implements [recordCounted].
+func (r codexSpawnedRollout) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, error) {
+	return &codexRolloutCount{session: []byte(`"session_id":"` + r.session + `"`)}, nil
 }
 
 // recordTally implements [recordCounted].
@@ -29,32 +129,38 @@ func (Codex) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, 
 }
 
 // codexRolloutCount counts a rollout's responses as the collection counts the lines
-// the script appends of it ([codexEvents.keepRollout], [codexRolloutSkipped]).
-type codexRolloutCount struct{ responses, unread int }
+// the script appends of it ([codexEvents.keepRollout], [codexRolloutSkipped]):
+// skipped, those of lines past the bound. session is what a sub-agent's line
+// holds to be the run's, nil for the run's own thread's.
+type codexRolloutCount struct {
+	responses       codexResponses
+	skipped, unread int
+	session         []byte
+}
 
 // Line counts a response the script would append ([codexKept]).
 func (c *codexRolloutCount) Line(line []byte) {
-	if codexKept.Match(line) && codexResponseLine(line) {
-		c.responses++
+	if codexKept.Match(line) && bytes.Contains(line, c.session) {
+		c.responses.add(line)
 	}
 }
 
 // Skipped judges the line as the script wraps it, and only where the script
 // would append it: its kind opens it ([codexRolloutKinds]).
 func (c *codexRolloutCount) Skipped(line LongLine) {
-	if !codexKept.Match(line.Head) {
+	if !codexKept.Match(line.Head) || !bytes.Contains(line.Head, c.session) {
 		return
 	}
 	response, undecided := codexRolloutSkipped(wrapped(line, `{"type":"`+codexRolloutEvent+`","line":`, "}"))
 	if response {
-		c.responses++
+		c.skipped++
 	}
 	if undecided {
 		c.unread++
 	}
 }
 
-func (c *codexRolloutCount) requests() int  { return c.responses }
+func (c *codexRolloutCount) requests() int  { return c.responses.count() + c.skipped }
 func (c *codexRolloutCount) undecided() int { return c.unread }
 
 // liveRecord implements [recordCounted]: the session's events.jsonl, and its
@@ -131,12 +237,18 @@ func (Muse) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, e
 }
 
 // museTraceCount counts a session's model requests as the collection counts the
-// lines the script appends of it ([museTraceLine], [museTraceSkipped]).
-type museTraceCount struct{ n, unread int }
+// lines the script appends of it: its traces ([museTraceLine]) and its
+// compactions' summaries ([museCompactions]).
+type museTraceCount struct {
+	n, unread   int
+	compactions museCompactions
+}
 
 func (m *museTraceCount) Line(line []byte) {
 	if museTraceLine(line) {
 		m.n++
+	} else {
+		m.compactions.line(line)
 	}
 }
 
@@ -154,16 +266,17 @@ func (m *museTraceCount) Skipped(line LongLine) {
 	}
 }
 
-func (m *museTraceCount) requests() int  { return m.n }
+func (m *museTraceCount) requests() int  { return m.n + m.compactions.calls }
 func (m *museTraceCount) undecided() int { return m.unread }
 
 // countedRecords implements [recordsCounted]: the chat file beside the stream.
 // The stream shows the driver's usage of each request but none of a
-// compression's side requests (measured on 0.28.4: 1 of 2); the chat file
-// writes an api_response line for every answered request, side requests
-// included, a few milliseconds after it (3 ms median, measured: 31 for 31, 6
-// for 6 beside a 429 and a 500 its api_error lines record apart, 3 for 3 with
-// a compression's 2). So the count is their larger, live and at collection.
+// compression's (measured on 0.28.4: 18 of 46 with a compression every three
+// requests); the chat file writes an api_response line for every answered
+// request, compressions included, as it is answered (measured: 31 for 31, 6
+// for 6 beside a 429 and a 500 its api_error lines record apart, 5 for 5 left
+// by a kill -9). So the count is their larger, live and at collection, and the
+// run's spend is the chat file's ([qwenChatCount.recordSpend]).
 func (QwenCode) countedRecords() []recordCounted { return []recordCounted{qwenChatRecord{}} }
 
 // qwenChatRecord is a Qwen Code run's chat file as a record its requests are
@@ -192,35 +305,67 @@ func (qwenChatRecord) collectsFromRecord() {}
 // written whole by Qwen Code with its keys in this order (0.28.4).
 const qwenResponseHead = `"subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_response"`
 
-// qwenChatCount is a chat file's count of its answered requests.
-type qwenChatCount struct{ n, unread int }
+// qwenChatCount is a chat file's count of its answered requests and what they
+// spent: uncharged is the requests it counted whose tokens it could not read.
+type qwenChatCount struct {
+	n, unread, uncharged int
+	spend                runSpend
+}
 
+// Line counts an answered request's line and charges its tokens, which hold
+// what the stream's usage of the same request holds (measured on 0.28.4:
+// input_token_count is inputTokens, the whole prompt, the cache inside it;
+// cached_content_token_count is cachedReadTokens; output_token_count is
+// outputTokens, the thoughts inside it), so [qwenEvents.countRequest]'s
+// accounting. A line holding the event's head that does not decode may be a
+// request the count cannot read; none is charged.
 func (q *qwenChatCount) Line(line []byte) {
 	var entry struct {
 		Type          string `json:"type"`
 		Subtype       string `json:"subtype"`
 		SystemPayload struct {
 			UIEvent struct {
-				Name string `json:"event.name"`
+				Name   string          `json:"event.name"`
+				Input  json.RawMessage `json:"input_token_count"`
+				Output json.RawMessage `json:"output_token_count"`
+				Cached json.RawMessage `json:"cached_content_token_count"`
 			} `json:"uiEvent"`
 		} `json:"systemPayload"`
 	}
-	if json.Unmarshal(line, &entry) == nil && entry.Type == "system" && entry.Subtype == "ui_telemetry" &&
-		entry.SystemPayload.UIEvent.Name == "qwen-code.api_response" {
-		q.n++
+	if json.Unmarshal(line, &entry) != nil {
+		if bytes.Contains(line, []byte(qwenResponseHead)) {
+			q.unread++
+		}
+		return
 	}
+	ev := entry.SystemPayload.UIEvent
+	if entry.Type != "system" || entry.Subtype != "ui_telemetry" || ev.Name != "qwen-code.api_response" {
+		return
+	}
+	q.n++
+	input, cached := int(looseInt(ev.Input)), int(looseInt(ev.Cached))
+	q.spend.input += max(0, input-cached)
+	q.spend.cacheRead += max(0, cached)
+	q.spend.output += max(0, int(looseInt(ev.Output)))
 }
 
 // Skipped reads a line too long to decode at its head: an answered request's
-// line names its event there, any other line its type; a head naming neither
-// may be one the count cannot read.
+// line names its event there, and is counted but not charged, its tokens
+// unread; any other line its type; a head naming neither may be one the count
+// cannot read.
 func (q *qwenChatCount) Skipped(line LongLine) {
 	switch {
 	case bytes.Contains(line.Head, []byte(`"type":"system"`)) && bytes.Contains(line.Head, []byte(qwenResponseHead)):
 		q.n++
+		q.uncharged++
 	case windowField(line.Head, "type", false) == "":
 		q.unread++
 	}
+}
+
+// recordSpend implements [recordSpender].
+func (q *qwenChatCount) recordSpend() recordSpend {
+	return recordSpend{spend: q.spend, requests: q.n, uncharged: q.uncharged, unread: q.unread}
 }
 
 func (q *qwenChatCount) requests() int  { return q.n }

@@ -47,7 +47,7 @@ func sampleTurn(task string) worklet.TurnRecord {
 		Outcome: "done", Phases: []string{"execute", "review"},
 		Spend: worklet.TurnSpend{
 			Turns: 1, Rounds: 3, Input: 1000, Output: 400, CacheRead: 600,
-			CacheWrite: 50, WallMs: 9000, Workers: 2, SentBack: 1,
+			CacheWrite: 50, WallMs: 9000, SentBack: 1, Gapped: 1,
 		},
 	}
 }
@@ -74,8 +74,7 @@ func TestTheWriterAndApplierShareOneTurnShape(t *testing.T) {
 	for column, want := range map[string]int64{
 		"spend_turns": 1, "spend_rounds": 3, "spend_input": 1000,
 		"spend_output": 400, "spend_cache_read": 600, "spend_cache_write": 50,
-		"spend_wall_ms": 9000, "spend_tokens": 1400, "spend_workers": 2,
-		"spend_sent_back": 1,
+		"spend_wall_ms": 9000, "spend_tokens": 1400, "spend_sent_back": 1, "spend_gapped": 1,
 	} {
 		if got[column] != want {
 			t.Errorf("%s = %d after one turn, want %d", column, got[column], want)
@@ -146,7 +145,7 @@ func TestARedeliveredTurnCountsOnce(t *testing.T) {
 	r.redeliver(first.Position.Seq)
 
 	if got := r.taskSpend("t-1"); got["spend_turns"] != 1 || got["spend_input"] != 1000 ||
-		got["spend_workers"] != 2 {
+		got["spend_sent_back"] != 1 {
 		t.Fatalf("one segment recorded twice and delivered three times reads %v — "+
 			"the insert of the turn's own row is what gates the addition", got)
 	}
@@ -429,7 +428,7 @@ func TestADetailReadsTheSpendItsTurnsAdded(t *testing.T) {
 		t.Fatalf("read the task: %v", err)
 	}
 	want := worklet.Spend{Turns: 2, Rounds: 6, Input: 2000, Output: 800, CacheRead: 1200,
-		CacheWrite: 100, WallMs: 18000, Tokens: 2800, Workers: 4, SentBack: 2}
+		CacheWrite: 100, WallMs: 18000, Tokens: 2800, SentBack: 2, Gapped: 2}
 	if detail.Task.Spend != want {
 		t.Fatalf("the task reads spend %+v after two turns, want %+v — the columns "+
 			"the turns added to", detail.Task.Spend, want)

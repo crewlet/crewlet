@@ -257,7 +257,7 @@ A value the deciding node's build does not know (one a newer build wrote) counts
 
 A scratch repository with no push, rename, settings change or restore for `code.scratch.idle_days` (7 unless set) is **deleted** by the `code-retention` duty, restorable for `code.deleted_retention_days` like any deletion, then purged. Reading is no activity; an archived repository is kept.
 
-**A scratch repository a live turn has named is never expired.** Every request a seat's turn makes about a repository (read, write or lifecycle, through its own tools, a delegated worker's or its executor run's bridge) first takes the turn's **hold** on it. A turn holds what it named until it ends: while it runs, in the memory of the node running it; once it has a [executor](code-sandbox.md)'s row, on the row as well, unioned at every launch and released with the row when the run ends. So a turn parked for days keeps its experiment. A hold moves no clock: once the turn ends, the repository is expired at the next pass if still idle.
+**A scratch repository a live turn has named is never expired.** Every request a seat's turn makes about a repository (read, write or lifecycle, through its own tools or its executor run's bridge) first takes the turn's **hold** on it. A turn holds what it named until it ends: while it runs, in the memory of the node running it; once it has a [executor](code-sandbox.md)'s row, on the row as well, unioned at every launch and released with the row when the run ends. So a turn parked for days keeps its experiment. A hold moves no clock: once the turn ends, the repository is expired at the next pass if still idle.
 
 Each pass fixes its cutoff, and the position its page of due repositories was read at, **before** it reads the holds: every run row the fleet holds, whatever its status, and the running turns of every node holding a seat lease, each required to answer within two seconds. The rows are read again once the nodes have answered, since a turn's first executor moves its holds from node memory onto the run's new row meanwhile. Each expiry is decided against that page: a repository with any record on it since, or active since the cutoff, is kept.
 
@@ -2118,9 +2118,10 @@ for the broker, the engine's own heap and the rest of the store. Both count only
 Before both it keeps the Go runtime's share for the executor's own pools it
 runs: each pool at its worst, half again for the heap's room under the
 engine's [memory limit](../guides/deployment.md#the-engines-memory-limit), over
-that limit's nine tenths: 107 MiB for the
-[transcript reads](code-sandbox.md#reading-a-seats-sessions) its API answers,
-and on a node running seats too 2 195 MiB at the default `node.max_concurrent`
+that limit's nine tenths: 167 MiB for the
+[transcript reads](code-sandbox.md#reading-a-seats-sessions) its API answers
+and its [object store](object-store.md)'s buffers,
+and on a node running seats too 2 275 MiB at the default `node.max_concurrent`
 (its collections of runs and reads of its boxes for its peers, 8.5 MiB a
 turn, the sessions it takes from boxes, the
 [readings of its runs](../guides/deployment.md#the-boxes-line), a budget of
@@ -2148,7 +2149,7 @@ seats also holds its harness calls
 runs on its own host keep a line of their own, sized after one run and Gitlet's
 shape ([The boxes' line](../guides/deployment.md#the-boxes-line)): with Claude
 Code's 216 MiB runs, a seats node of 8 GiB on four cores keeps Gitlet 4 GiB, two
-cores' shape, and its boxes 458 MiB.
+cores' shape, and its boxes 378 MiB.
 The rest is the budget of its background work, never less than its
 **floor**: one compaction of a repository of 100 000 objects at the default
 limits, 375 MiB, the repository its transfer lane is sized for, whose merges
@@ -2223,24 +2224,38 @@ cannot be read refuses to serve git rather than guess it.
 
 At the default lanes, with and without seats beside Gitlet (MiB, rounded):
 
-| Node | Seats | Executor's pools | Answers in flight | Store's page cache | Read lane | Transfers | Most `gitlet.max_transfers` | Kept for the broker, the engine's own heap and the rest of the store | Background budget | Largest repository maintained (objects) |
+| Node | Seats | Executor's pools and object buffers | Answers in flight | Store's page cache | Read lane | Transfers | Most `gitlet.max_transfers` | Kept for the broker, the engine's own heap and the rest of the store | Background budget | Largest repository maintained (objects) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1 GiB, one core | no | 107 | 284 | 64 | 128 | 1 | none | 0 | 217 | refused at boot |
-| 2 GiB, one core | no | 107 | 284 | 128 | 128 | 2 | 4 | 578 | 375 | about 100 000 |
-| 2 GiB, one core | yes | 2 195 | 284 | 128 | 128 | 1 | none | 0 | 0 | refused at boot |
-| 4 GiB, two cores | no | 107 | 284 | 256 | 256 | 6 | 12 | 1 397 | 452 | about 201 000 |
-| 4 GiB, two cores | yes | 2 469 | 284 | 256 | 256 | 2 | 3 | 7 | 375 | about 100 000 |
-| 8 GiB, four cores | no | 107 | 284 | 512 | 512 | 13 | 28 | 2 965 | 900 | about 796 000 |
-| 8 GiB, four cores | yes | 2 917 | 284 | 512 | 512 | 9 | 19 | 1 575 | 375 | about 100 000 |
-| 16 GiB, eight cores | no | 107 | 284 | 1 024 | 1 024 | 27 | 60 | 6 101 | 1 796 | about 1 985 000 |
-| 16 GiB, eight cores | yes | 3 071 | 284 | 1 024 | 1 024 | 23 | 51 | 4 804 | 1 025 | about 961 000 |
+| 1 GiB, one core | no | 167 | 284 | 64 | 128 | 1 | none | 0 | 157 | refused at boot |
+| 2 GiB, one core | no | 167 | 284 | 128 | 128 | 2 | 4 | 518 | 375 | about 100 000 |
+| 2 GiB, one core | yes | 2 275 | 284 | 128 | 128 | 1 | none | 0 | 0 | refused at boot |
+| 4 GiB, two cores | no | 167 | 284 | 256 | 256 | 6 | 12 | 1 371 | 418 | about 157 000 |
+| 4 GiB, two cores | yes | 2 470 | 284 | 256 | 256 | 2 | 2 | 7 | 375 | about 100 000 |
+| 8 GiB, four cores | no | 167 | 284 | 512 | 512 | 13 | 28 | 2 939 | 866 | about 751 000 |
+| 8 GiB, four cores | yes | 2 997 | 284 | 512 | 512 | 9 | 18 | 1 495 | 375 | about 100 000 |
+| 16 GiB, eight cores | no | 167 | 284 | 1 024 | 1 024 | 27 | 60 | 6 075 | 1 762 | about 1 940 000 |
+| 16 GiB, eight cores | yes | 3 150 | 284 | 1 024 | 1 024 | 23 | 50 | 4 769 | 980 | about 902 000 |
 
 Its pools, page cache and read lane alone outgrow 2 GiB, and a node keeps at
 least one transfer, so 2 GiB running seats beside Gitlet is refused at boot,
-1 287 MiB short of its lines, its one transfer and its background budget's floor,
-and 1 GiB without seats, 158 MiB short:
+1 366 MiB short of its lines, its one transfer and its background budget's floor,
+and 1 GiB without seats, 218 MiB short:
 at the default `node.max_concurrent`, a node running seats beside Gitlet needs
 4 GiB of memory or more in all, or Gitlet on a node of its own.
+
+The table is sized on the default object store, `nats`. On `s3`, whose buffers
+are larger, a node's lanes differ on these rows, derived as the table's are, at
+its shapes and defaults:
+
+| Node | Seats | Transfers | Most `gitlet.max_transfers` |
+|---|---|---|---|
+| 2 GiB, one core | no | 2 | 3 |
+| 4 GiB, two cores | no | 5 | 11 |
+| 4 GiB, two cores | yes | 1 | 1 |
+| 8 GiB, four cores | no | 12 | 27 |
+| 8 GiB, four cores | yes | 8 | 17 |
+| 16 GiB, eight cores | no | 26 | 59 |
+| 16 GiB, eight cores | yes | 22 | 49 |
 
 The budget does not bound the clones themselves, which take the node's git
 transfer slots, four a core and no more than one for each 512 MiB of the memory the
@@ -2794,8 +2809,7 @@ full bridge log of 200 calls:
   and the launch's id). A read takes 0.38 ms and a raise 0.90 ms at the median
   (0.61 and 2.40 at the 99th percentile), on the benchmark's 37 941-byte record.
 - The log beside it is 478 374 bytes; only calls that use it move it. An append
-  takes 10.6 ms (15.6), or 10.8 ms (15.3) for a call that moved what the job's
-  bridged calls cost, which also writes the new total to the record.
+  takes 10.6 ms (15.6).
 - Every bridged call writes its entry on that log before it runs ([Code
   Sandbox](code-sandbox.md#what-a-runs-record-and-its-log-keep)). Measured
   2026-11-11, a thousand writes an arm, on a 481 440-byte log: 11.89 ms at the
@@ -3175,7 +3189,7 @@ The repository's grant is the relation half of the ceiling. The app half holds e
 
 **So does what the merge queue records about a seat's enqueue**: its landing, its removal of a change from the queue and a close of the landed change's work item it could not make each read whom the enqueue was made for back from the entry's row, and wake their seats in turns worked for them. That includes the two that name nobody, since a seat they wake for itself would queue the change again, or close the item its requester could not, with every app the seat holds. The queue's [close of a landed change's work item](#what-the-home-does-with-a-queue) is written for them and decided within the apps they use, as the seat's own merge would be in their turn.
 
-Not carried: the home's own records that name no earlier write (a conflict, a change ready to merge) stay nobody's, and so does what a seat writes on a vendor's surface. Nor does the ceiling reach what a seat already holds: its memory, or what it read in a turn nobody woke. What a seat was refused for somebody can therefore still reach them through such a write or the seat's memory: the ceiling decides what a turn reads for somebody, not what a seat may go on to tell them.
+Not carried: the home's own records that name no earlier write (a conflict, a change ready to merge) stay nobody's, and so does what a seat writes on a vendor's surface. Nor does the ceiling reach what a seat already holds: its executor sessions, or what it read in a turn nobody woke. What a seat was refused for somebody can therefore still reach them through such a write or the seat's sessions: the ceiling decides what a turn reads for somebody, not what a seat may go on to tell them.
 
 ### Writes made for somebody else
 

@@ -58,7 +58,6 @@ type TaskTurn struct {
 	CacheRead int `json:"cache_read"`
 	Rounds    int `json:"rounds"`
 	WallMs    int `json:"wall_ms"`
-	Workers   int `json:"workers,omitempty"`
 	SentBack  int `json:"sent_back,omitempty"`
 
 	// Outcome is how the turn ended, off its newest segment: the turn's
@@ -286,7 +285,6 @@ func readTaskTurns(ctx context.Context, tx *sql.Tx, task string, below int64,
 		turn.CacheRead += cacheRead
 		turn.Rounds += rounds
 		turn.WallMs += wallMs
-		turn.Workers += record.Spend.Workers
 		turn.SentBack += record.Spend.SentBack
 		for _, name := range phases {
 			if !slices.Contains(turn.Phases, name) {

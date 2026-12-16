@@ -22,7 +22,6 @@ func routed() map[string]any {
 			"args":                 []any{"--mcp-config", "{work}/crewlet-mcp.json"},
 			"allow_args":           []any{"--allowedTools", "mcp__crewlet__*"},
 			"tool_timeout_seconds": 600,
-			"relists":              true,
 			"concurrency":          "read_only",
 			"failure_events": []any{map[string]any{
 				"match":  []any{map[string]any{"path": []any{"type"}, "equals": "result"}, map[string]any{"path": []any{"is_error"}, "equals": true}},
@@ -168,7 +167,15 @@ func TestABrokenToolRouteIsRefusedByName(t *testing.T) {
 			"source": "file", "file": ".cli/*.jsonl", "in": "home",
 			"owner": map[string]any{"path": []any{"cwd"}, "equals": "{work}",
 				"match": []any{map[string]any{"path": []any{"type"}, "equals": "bind", "prefix": "bi"}}},
-		}}, "requests.owner.match[0] sets both equals and prefix"},
+		}}, "requests.owner.match[0] sets more than one of equals, prefix and one_of"},
+		"a condition that is both a value and a set": {map[string]any{"error_match": []any{map[string]any{
+			"match": []any{map[string]any{"path": []any{"type"}, "equals": "x", "one_of": []any{"x", "y"}}}}},
+		}, "error_match[0].match[0] sets more than one of equals, prefix and one_of"},
+		"a set with an empty name": {map[string]any{"error_match": []any{map[string]any{
+			"match": []any{map[string]any{"path": []any{"type"}, "one_of": []any{"x", ""}}}}},
+		}, "error_match[0].match[0].one_of holds an empty string"},
+		"an error line that is every line": {map[string]any{"error_match": []any{map[string]any{"says": "x"}}},
+			"error_match[0].match is empty"},
 		"an owner the run cannot know": {map[string]any{"requests": map[string]any{
 			"source": "file", "file": ".cli/*.jsonl", "in": "home",
 			"owner": map[string]any{"path": []any{"thread"}, "equals": "{thread}"},
@@ -236,7 +243,7 @@ func TestTheToolRouteMergesLikeEveryOtherField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if p.MCP.ToolTimeoutSeconds != 900 || len(p.MCP.Seed) != 1 || len(p.MCP.Args) != 2 || !p.MCP.Relists {
+	if p.MCP.ToolTimeoutSeconds != 900 || len(p.MCP.Seed) != 1 || len(p.MCP.Args) != 2 {
 		t.Errorf("mcp after the override = %+v, want the declared route with the new timeout", p.MCP)
 	}
 	bare, err := load(map[string]any{"mcp": nil, "requests": nil})

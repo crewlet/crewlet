@@ -402,21 +402,31 @@ func serviceInstruments() []Instrument {
 				"`recreated`, that box with its container made again over its home " +
 				"(the runtime had lost it or refused its start); `restored`, one " +
 				"restored from its archived box; `fresh`, a new box on a fresh " +
-				"checkout, by `reason`: `not_kept`, `taken` (another turn took " +
+				"checkout, by `reason`: `not_kept` (none was: its cell keeps none, " +
+				"as `kubernetes` with no `storage_class`, its keep was refused, or " +
+				"it was released with its session), `taken` (another turn took " +
 				"it first), `elsewhere` (kept on another node), `gone` (its home " +
-				"left this node's disk), `unknown_host` (no record here, and a " +
+				"left this node's disk, or a kubernetes home's claim was deleted " +
+				"outside the engine), `unknown_host` (no record here, and a " +
 				"node applying the executor log, mid rolling upgrade, reads no " +
 				"end naming the keeping node), `mismatch` (its harness, cell, " +
 				"image or setup changed), `evicted` (the node's kept-box budget " +
-				"or free disk), `aged` (past seven days), `failed` (logged as " +
+				"or free disk, or a kubernetes namespace's claim quota), `aged` (past seven days), `failed` (logged as " +
 				"`sandbox_kept_take_failed`), `archive_missing` (its sealed home could " +
 				"not be read back whole), " +
 				"`too_large` (it sealed past 1,280 MiB), `archive_off` (kept on " +
-				"another node, and the object store is not s3) or `restore_busy` " +
+				"another node, and the object store is not s3), `restore_busy` " +
 				"(sealed, and the node's restores stayed busy past the launch's " +
-				"wait). Mostly " +
-				"`evicted` is a node whose `kept_boxes_max_bytes` is too small " +
-				"for its conversations.",
+				"wait), or kept on another node, asked to seal it, and " +
+				"`archive_slow` (no answer within the launch's wait), " +
+				"`keeper_busy`, `keeper_refused`, `keeper_withdrawn` or " +
+				"`keeper_gone` (no process of that node took the ask), " +
+				"`setup_unknown` (its last launch's listing of what its setup left " +
+				"in its harness's shared memory is unknown), or " +
+				"`claim_unreachable` (a kubernetes home whose claim no pod could " +
+				"mount within the take's wait). Mostly " +
+				"`evicted` is a node whose `kept_boxes_max_bytes`, or a namespace " +
+				"whose claim quota, is too small for its conversations.",
 		},
 		{
 			Name: ExecutorBoxArchiveBytes, Kind: KindHistogram, Unit: UnitBytes,
@@ -437,6 +447,19 @@ func serviceInstruments() []Instrument {
 				"live, by `base` (`delta` or `whole`). A box at its bound " +
 				"restores in about 45 s on two cores; much longer is a slow " +
 				"object store or box disk.",
+		},
+		{
+			Name: ExecutorBoxArchiveWait, Kind: KindHistogram, Unit: UnitMilliseconds,
+			Attributes: []string{"answer"},
+			Shows: "How long a conversation's next turn launched on this node " +
+				"waited for the node keeping its last turn's box to seal it to " +
+				"move here, by `answer`: `sealed` (restored next), `unsealed` (no " +
+				"box to move, its reason counted on `crewlet.executor.next_turn.box`), " +
+				"`busy`, `refused`, `withdrawn` (the keeper draining or restarting), " +
+				"`none` (no answer within the six minutes a launch waits), " +
+				"`unserved` (no process of that node serves the ask: gone, or an " +
+				"older build) or `unsent`. Near six minutes is a keeper sealing at " +
+				"the bound against an object store slower than 22 MB/s.",
 		},
 		{
 			Name: ExecutorKeptBoxesBytes, Kind: KindGauge, Unit: UnitBytes,
@@ -486,6 +509,15 @@ func serviceInstruments() []Instrument {
 				"`executor_session_not_kept` lines, which name it.",
 		},
 		{
+			Name: ExecutorSpendGaps, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"kind", "harness"},
+			Shows: "Launches whose spend this node published short of what they spent, by `kind` " +
+				"(`unknown`, no figure: the launch counts zero; `cut`, the figure is a lower bound) and " +
+				"`harness`. Either kind raises `spend_unread`; a `cut` draws as \"at least\" its figure. " +
+				"The launch's record names which read fell short in `spend_gap_why`. " +
+				"Rising for one harness is a release whose usage this build does not read.",
+		},
+		{
 			Name: ExecutorCollectWithheld, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"piece", "reason"},
 			Shows: "Pieces of a run's box this node's reads of it refused or did not " +
@@ -498,8 +530,10 @@ func serviceInstruments() []Instrument {
 				"stream refused the text; `changed`, the file was cut or written over " +
 				"while it was read, or read short; `grown`, a file read whole grew " +
 				"meanwhile; `too_large`, past the whole-read cap; `not_regular`; " +
+				"`unreachable`, a path that leads out of the box, loops or is closed by its permissions; " +
 				"`unsettled`, a stream still being written whose redaction had settled " +
-				"too little to show its end). The " +
+				"too little to show its end; `unreached`, a record the run's own script " +
+				"ended before reading). The " +
 				"failure or transcript says each, never quoting the piece. `bound` " +
 				"rising is boxes or redaction slower than a collection's room; " +
 				"`changed` or `grown` above zero is something in a box still writing " +
@@ -607,7 +641,7 @@ func serviceInstruments() []Instrument {
 				"for a peer waited for its weight of the node's answer budget " +
 				"(256 MiB, every payload answer on the node sharing it, in " +
 				"arrival order), and every collection of a run's box, by " +
-				"`answer` (`box_read`, `history`, `memory`, `replay`, " +
+				"`answer` (`box_read`, `history`, `replay`, " +
 				"`live_relay`, `bridge`, `tail`, `codesearch`, " +
 				"`search_slice`, `mcp_check`, `estate`, `browser_view`) and " +
 				"`outcome`: `admitted`, at once or after waiting; `ended`, " +
@@ -694,7 +728,8 @@ func serviceInstruments() []Instrument {
 				"`channel` (`estate`, `code.search`, `mcp.check`, `live.relay`, " +
 				"`seat.steer`, `mcpbridge.open`, `mcpbridge.frame`, " +
 				"`assistant.replay`, `assistant.stop`, `fleet.broker`, " +
-				"`browser.view`, `browser.input`, `sandbox.box_read`). Each costs " +
+				"`browser.view`, `browser.input`, `sandbox.box_read`, " +
+				"`sandbox.box_archive`). Each costs " +
 				"about 20 bytes until its window ends, and there is no cap, so " +
 				"the count is the channel's request rate times its window: a " +
 				"climb with flat traffic is ids held past their window, and a " +

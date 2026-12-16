@@ -23,10 +23,6 @@
  * Admin's: for anybody else they are drawn locked and asked nothing, because
  * a feed the engine never pushes them reads as a quiet company.
  *
- * The spend panels and the onboarding cards that used to sit here went: the
- * spend is Spend's, on the replicated usage domain, and the onboarding cards
- * pointed at screens the sidebar already names.
- *
  * # The two conditions whose home is here
  *
  * `lib/attention.ts` gives Live two subjects — a ROUND that has stopped moving
@@ -80,7 +76,7 @@ import { DecisionRow } from "~/components/DecisionRow.tsx";
 import { LiveDot, LiveRoom, LiveTurnRow } from "~/components/LiveTurnRow.tsx";
 import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { PageActions } from "~/app/frame/PageActions.tsx";
-import { RunStatus, runTitle } from "./Executors.tsx";
+import { RunStatus, runTitle } from "./runStatus.tsx";
 import { useRuns } from "~/lib/runs.ts";
 import { RecentPhases } from "./RecentPhases.tsx";
 import { useAgents, useEngineHealth, useEvents, useOrg } from "~/lib/store-hooks.ts";
@@ -94,7 +90,8 @@ import { turnIdOf } from "~/lib/turns.ts";
 import { phaseKey, type PhaseRecord } from "~/lib/phases.ts";
 import { plural, relTime } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
-import { cutInto, spanOf, useTimeRange, windowEdges, windowLabel } from "~/lib/range.ts";
+import { useTimeRange } from "~/lib/useTimeRange.ts";
+import { cutInto, spanOf, windowEdges, windowLabel } from "~/lib/range.ts";
 import type { Offer } from "~/lib/range.ts";
 import { rangePickerProps } from "~/lib/rangePicker.ts";
 import type { AgentRow, EventSeries, ExecutorRow, InboxWaiting } from "~/protocol/index.ts";
@@ -154,12 +151,12 @@ const SEAT_EVENTS_POLL_MS = 15_000;
  * of the executor a phase of its own: it is its round's work, filed and
  * filtered as `execute`.
  */
-const PHASES = ["context", "execute", "review", "onboarding", "subagent", "judge"] as const;
+const PHASES = ["context", "execute", "review"] as const;
 
 /**
  * The phase picker's options, IN THE WORDS a running turn's steps say them
  * ([phaseWord]: "Context", "Execute", "Review"): the picker listed the engine's
- * ids ("execute", "review", "subagent") beside cards naming the same phases in
+ * ids ("execute", "review") beside cards naming the same phases in
  * words, and had no Context at all, the step a turn spends gathering its
  * context in. Context is no model call, so it keeps running turns and no
  * settled phase.

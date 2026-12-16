@@ -35,19 +35,7 @@ function row(over: Partial<LimitRow> & Pick<LimitRow, "key">): LimitRow {
   };
 }
 
-const SHARE = row({
-  key: "turn_engine.delegation.budget_fraction",
-  group: "delegation",
-  unit: "fraction",
-  value: 0.2,
-  default: 0.2,
-});
-
-test("a share is typed and shown as a percentage", () => {
-  expect(limitText(SHARE, 0.35)).toBe("35");
-  expect(readLimit(SHARE, "35")).toEqual({ ok: true, value: 0.35 });
-  expect(readLimit(SHARE, " 12.5% ")).toEqual({ ok: true, value: 0.125 });
-});
+const ROUNDS = row({ key: "turn_engine.max_iterations" });
 
 test("a count takes a whole number and a duration any number of seconds", () => {
   const count = row({ key: "turn_engine.max_iterations", range: { min: 1 } });
@@ -55,24 +43,24 @@ test("a count takes a whole number and a duration any number of seconds", () => 
   expect(readLimit(count, "2.5")).toEqual({ ok: false, error: "“2.5” is not a whole number." });
   expect(readLimit(count, "-1")).toEqual({ ok: false, error: "At least 1." });
   expect(readLimit(count, "five")).toEqual({ ok: false, error: "“five” is not a whole number." });
-  const seconds = row({ key: "turn_engine.delegation.task_timeout_seconds", unit: "seconds" });
+  const seconds = row({ key: "atlas.refresh_interval_seconds", group: "atlas", unit: "seconds" });
   expect(readLimit(seconds, "90.5")).toEqual({ ok: true, value: 90.5 });
 });
 
 test("an empty field is the default, which is no value at all", () => {
-  expect(readLimit(SHARE, "  ")).toEqual({ ok: true, value: null });
+  expect(readLimit(ROUNDS, "  ")).toEqual({ ok: true, value: null });
 });
 
 test("a key's patch nests by its path, and null removes it", () => {
-  expect(limitPatch("turn_engine.delegation.max_parallel", 2)).toEqual({
-    turn_engine: { delegation: { max_parallel: 2 } },
+  expect(limitPatch("code.scratch.max_per_seat", 2)).toEqual({
+    code: { scratch: { max_per_seat: 2 } },
   });
   expect(limitPatch("notification_rate_limit", null)).toEqual({ notification_rate_limit: null });
 });
 
 test("the document's own value is read by the key's path", () => {
-  const doc = { name: "Acme", turn_engine: { delegation: { max_parallel: 2 } } };
-  expect(documentLimit(doc, "turn_engine.delegation.max_parallel")).toBe(2);
+  const doc = { name: "Acme", code: { scratch: { max_per_seat: 2 } } };
+  expect(documentLimit(doc, "code.scratch.max_per_seat")).toBe(2);
   expect(documentLimit(doc, "turn_engine.max_iterations")).toBeUndefined();
   expect(documentLimit(doc, "notification_rate_limit")).toBeUndefined();
 });
@@ -89,12 +77,10 @@ test("a change is worked out against the document as it is now", () => {
     patch: { turn_engine: { max_iterations: null } },
     summary: "Limits: Review rounds per turn back to the default (turn_engine.max_iterations)",
   });
-  expect(
-    limitPlan(SHARE, "Share of the budget a call may spend", 0.35, "Limits")({ name: "Acme" }),
-  ).toEqual({
-    patch: { turn_engine: { delegation: { budget_fraction: 0.35 } } },
-    summary:
-      "Limits: Share of the budget a call may spend set to 35% (turn_engine.delegation.budget_fraction)",
+  const scratch = row({ key: "code.scratch.max_per_seat", group: "code" });
+  expect(limitPlan(scratch, "Scratch repositories per seat", 4, "Code")({ name: "Acme" })).toEqual({
+    patch: { code: { scratch: { max_per_seat: 4 } } },
+    summary: "Code: Scratch repositories per seat set to 4 (code.scratch.max_per_seat)",
   });
 });
 
@@ -108,15 +94,9 @@ test("a value outside the cap's range is refused in the cap's unit", () => {
   expect(readLimit(rounds, "999999")).toEqual({ ok: true, value: 999999 });
   const batch = row({ key: "notification_coalesce_max_batch", range: { min: 1, max: 100 } });
   expect(readLimit(batch, "999999")).toEqual({ ok: false, error: "From 1 to 100." });
-  const share = { ...SHARE, range: { min: 0, min_exclusive: true, max: 1 } };
-  expect(readLimit(share, "0")).toEqual({ ok: false, error: "More than 0%, and at most 100%." });
-  expect(readLimit(share, "150")).toEqual({
-    ok: false,
-    error: "More than 0%, and at most 100%.",
-  });
-  expect(readLimit(share, "100")).toEqual({ ok: true, value: 1 });
   const timeout = row({
-    key: "turn_engine.delegation.task_timeout_seconds",
+    key: "atlas.refresh_interval_seconds",
+    group: "atlas",
     unit: "seconds",
     range: { min: 0, min_exclusive: true },
   });
@@ -133,7 +113,6 @@ test("a value is unchanged when it is the one in force, the default for an empty
   expect(limitUnchanged(rounds, 4)).toBe(false);
   const set = row({ key: "turn_engine.max_iterations", value: 5, default: 3 });
   expect(limitUnchanged(set, null)).toBe(false);
-  expect(limitUnchanged({ ...SHARE, value: 0.2 }, 0.2)).toBe(true);
 });
 
 // A PERSON'S WORDS, NEVER THE DOCUMENT'S: a range at this cap as the field
@@ -152,7 +131,7 @@ test("the engine's refusal of a cap is said without the document's keys", () => 
   );
   expect(
     limitRefusal(rounds, [
-      at("turn_engine.onboarding_max_tool_rounds_ceiling", { said: "Rounds can be at most 20." }),
+      at("turn_engine.delegation.max_turns", { said: "Rounds can be at most 20." }),
     ]),
   ).toBe("Rounds can be at most 20.");
   expect(limitRefusal(rounds, [at("mcp_servers.0.name")])).toBe(
@@ -255,8 +234,8 @@ test("a cap's bounds are said short under its field", () => {
       "0 to keep them for ever",
     ),
   ).toBe("30 to 3,650 days, or 0 to keep them for ever");
-  expect(limitHint({ ...SHARE, range: { min: 0, min_exclusive: true, max: 1 } })).toBe(
-    "More than 0%, up to 100%",
+  expect(limitHint(row({ key: "c", range: { min: 0, min_exclusive: true, max: 10 } }))).toBe(
+    "More than 0, up to 10",
   );
   expect(limitHint(row({ key: "c", range: { min: 1, max: 5, operator_max: true } }))).toBe(
     "1 to 5 (this node’s limit)",
@@ -265,12 +244,12 @@ test("a cap's bounds are said short under its field", () => {
 });
 
 // A STEPPER IS HELD WHERE THE ENGINE HOLDS THE VALUE, in the field's unit: a
-// share in percent, an exclusive least a step above it, a hole's 0 reachable.
+// an exclusive least a step above it, a hole's 0 reachable.
 test("a cap's field steps within the engine's range, in the unit it is typed in", () => {
   expect(limitBounds(row({ key: "c", range: { min: 1, max: 10 } }))).toEqual({ min: 1, max: 10 });
-  expect(limitBounds({ ...SHARE, range: { min: 0, min_exclusive: true, max: 1 } })).toEqual({
+  expect(limitBounds(row({ key: "c", range: { min: 0, min_exclusive: true, max: 10 } }))).toEqual({
     min: 1,
-    max: 100,
+    max: 10,
   });
   expect(
     limitBounds(row({ key: "h", unit: "days", range: { min: 30, max: 3650, or_zero: true } })),
@@ -291,9 +270,6 @@ test("a cap offers common values near its default that its range admits", () => 
     range: { min: 900, max: 2_592_000 },
   });
   expect(limitPresets(idle)).toEqual([7_200, 21_600, 86_400, 259_200]);
-  expect(limitPresets({ ...SHARE, range: { min: 0, min_exclusive: true, max: 1 } })).toEqual([
-    0.1, 0.25, 0.5, 0.75,
-  ]);
   expect(limitPresets(row({ key: "c", range: { min: 1, max: 10 } }))).toEqual([]);
 });
 

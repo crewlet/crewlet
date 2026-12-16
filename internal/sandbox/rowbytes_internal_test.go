@@ -426,12 +426,12 @@ func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 			Digest: fmt.Sprintf("%064x", i),
 			Failed: i%7 == 0,
 		}
-		ids = fold(ids, identity(call), elidedTally)
+		ids = fold(ids, identity(call))
 		calls++
 		if call.Failed {
 			failed++
 		}
-		if n := tallyBytes(ids, elidedTally); n > MaxElidedIdentityBytes {
+		if n := tallyBytes(ids); n > MaxElidedIdentityBytes {
 			t.Fatalf("after %d drops the tally weighs %d, past its %d", calls, n, MaxElidedIdentityBytes)
 		}
 	}
@@ -451,8 +451,7 @@ func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 	// AN EXACT TALLY WHILE IT FITS: a few identities, each counted apart.
 	var few []ElidedCall
 	for i := range 30 {
-		few = fold(few, identity(BridgeCall{Name: "read_file", Digest: fmt.Sprintf("%064x", i%3)}),
-			elidedTally)
+		few = fold(few, identity(BridgeCall{Name: "read_file", Digest: fmt.Sprintf("%064x", i%3)}))
 	}
 	if len(few) != 3 || few[0].Calls != 10 || few[0].Digest == "" {
 		t.Errorf("thirty drops of three identities tally %+v, want three exact entries of ten", few)
@@ -723,6 +722,11 @@ func worstRow(t *testing.T) PendingRun {
 	}
 	capture.ArchiveBytes, capture.MediaCount = executorkeep.ArchiveMaxBytes, executorkeep.MediaMaxCount
 	capture.PlainBytes = executorkeep.SessionPlainMaxBytes
+	capture.ShedPlans = &executorkeep.ShedPlans{More: math.MaxInt64, MoreBytes: math.MaxInt64}
+	for i := range executorkeep.ShedPlansMaxNamed {
+		capture.ShedPlans.Files = append(capture.ShedPlans.Files, executorkeep.ShedPlan{
+			Path: fmt.Sprintf("%0*d", executorkeep.ShedPathMaxBytes, i), Bytes: math.MaxInt64})
+	}
 	if err := capture.Bounded(); err != nil {
 		t.Fatalf("the worst capture is past what the row carries: %v", err)
 	}
@@ -864,7 +868,7 @@ func worstRow(t *testing.T) PendingRun {
 		TurnCap: math.MaxInt, Brief: BriefKind(plain(32)), NotContinued: worstVerdict(),
 		Handover: SummaryHandover(plain(32)), FreshHandover: SummaryHandover(plain(32)),
 		BriefOmitted: omitted, FreshOmitted: omitted, BriefLateOmitted: lateOmitted, FreshLateOmitted: lateOmitted,
-		LeadMarks: marks, FreshSessionID: plain(128), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
+		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(),
@@ -911,9 +915,7 @@ func worstRow(t *testing.T) PendingRun {
 			Node: plain(64), Helper: plain(16), Pin: plain(64)},
 		// AND WHAT THE HARNESS ESTIMATES ITS NEXT REQUEST AT, nineteen digits
 		// at each rate ([LaunchRecord.NextRequestTokens]).
-		NextRequestTokens: math.MaxInt64, NextRequestOlderTokens: math.MaxInt64,
-		Bridged: EngineSpend{Aux: AuxTokens{Input: math.MaxInt, Output: math.MaxInt, CacheRead: math.MaxInt,
-			CacheWrite: math.MaxInt}, Workers: math.MaxInt, WorkerInput: math.MaxInt, WorkerOutput: math.MaxInt}}
+		NextRequestTokens: math.MaxInt64, NextRequestOlderTokens: math.MaxInt64}
 	// THE PARKED STATE AT ITS SHARE, whatever it holds: the park condenses a
 	// state's closed rounds to fit and refuses one still past it
 	// (internal/agent/execstate's EncodeWithin), and what no park condenses —
@@ -1069,14 +1071,14 @@ func worstRow(t *testing.T) PendingRun {
 		HeldCall:          held,
 		OwedCall:          &OwedCall{Round: uuid.NewString(), Call: approved},
 		ParkedInputTokens: math.MaxInt, ParkedOutputTokens: math.MaxInt,
-		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt,
+		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt, ParkedSpendGap: types.SpendUnknown,
 		AskedAt: worstAt, Answer: &answer, AnswerRefusal: refusal, DeclinedAnswers: handles(maxDeclinedAnswers),
 		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds,
 		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Reason: plain(64), Detail: markup(1 << 10),
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
 			Collected: true, InputTokens: math.MaxInt, OutputTokens: math.MaxInt, CacheReadTokens: math.MaxInt,
-			CacheWriteTokens: math.MaxInt},
+			CacheWriteTokens: math.MaxInt, SpendGap: types.SpendUnknown},
 		// THE LONGEST TRACKER A WORK ITEM LIVES IN, `github` and `gitlab`.
 		WorkItem: &types.WorkItem{Backend: types.WorkGitHub, ID: plain(64), Key: plain(64),
 			Project: plain(64)},
@@ -1092,6 +1094,7 @@ func worstRow(t *testing.T) PendingRun {
 		// The widest labels each period spells.
 		ChargedIn: []BudgetWindow{{Period: period.Day, Label: "2026-09-23"},
 			{Period: period.Week, Label: "2026-W39"}, {Period: period.Month, Label: "2026-09"}},
+		MemoryAuthors: worstMemoryAuthors(), MemoryLeftOut: worstMemoryLeftOut(),
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
 		PausedAt: worstAt, Deadline: fleettime.StoredDeadline(worstAt), LaunchNode: plain(64),
@@ -1145,9 +1148,7 @@ func worstLog(t *testing.T) BridgeLog {
 			// ([submitted]), so the log's worst is its own job's.
 			call.Name, call.Failed, call.Late = SubmitWorkTool, false, false
 		}
-		worker := []ElidedCall{{Name: fmt.Sprintf("worker_%04d_%s", i, strings.Repeat("<", 300)),
-			Digest: fmt.Sprintf("%064x", i), Calls: 1, Failed: 1}}
-		bridged.appendCall(call, worker)
+		bridged.appendCall(call)
 	}
 	for i := range MaxCallsInFlight {
 		bridged.InFlight = append(bridged.InFlight, worstEntry(t, i))
@@ -1307,6 +1308,8 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 // set, and its name a reason that no longer holds.
 var zeroInTheWorstRow = func() map[string]string {
 	zero := map[string]string{
+		"MemoryAuthors.TurnProvenance.Turn": "the row is the turn's, so its memory ledger names none (PendingRun.MemoryAuthors); " +
+			"the take names it as it applies",
 		"Repos[0].Change": "a change the job works on is never beside an ask to open one (RunRepo.ValidateFor " +
 			"refuses the two together), and the ask, which the worst row sets, weighs more",
 		"Steer.Notes[0].Read.Retold.Retold": "a brief that tells a note again keeps the marked take's read " +
@@ -1460,7 +1463,7 @@ func TestTheWorstLeadsPartSetsEveryField(t *testing.T) {
 
 // THE WHOLE LOG FITS ITS BUDGET: the log is a value of its own beside the row,
 // held to [RowBytes] as the row is, its calls to their share of it. 200 worst
-// calls with both tallies at their shares weigh no more than [BridgeLogBytes],
+// calls with their tally at its share weigh no more than [BridgeLogBytes],
 // and the whole log, with the most prior names and widest identifiers, no more
 // than [RowBytes]; the rest is room for a later build's keys. Its calls carry
 // every kind of change, and its union holds every kind. AND [MaxCallsInFlight]
@@ -1475,7 +1478,7 @@ func TestTheWholeLogFitsItsBudget(t *testing.T) {
 	bridged := worstLog(t)
 	whole := logEncoded(t, bridged)
 	withoutCalls := bridged
-	withoutCalls.Calls, withoutCalls.Elided, withoutCalls.ElidedCalls, withoutCalls.AbsorbedCalls = nil, 0, nil, nil
+	withoutCalls.Calls, withoutCalls.Elided, withoutCalls.ElidedCalls = nil, 0, nil
 	withoutInFlight := withoutCalls
 	withoutInFlight.InFlight = nil
 	others := logEncoded(t, withoutInFlight)
@@ -1498,8 +1501,7 @@ func TestTheWholeLogFitsItsBudget(t *testing.T) {
 	}
 	// EVERY DROPPED CALL COUNTED, the tally folded as far as its share made it
 	// fold: names that escape the most leave none of them a tool, so the
-	// record is incomplete for a reader of whether the turn replied. And the
-	// calls the log's calls made, each counted.
+	// record is incomplete for a reader of whether the turn replied.
 	if len(bridged.Calls) != MaxBridgeCalls || bridged.Elided != elidedWorst ||
 		elidedCount(bridged.Unlisted()) != elidedWorst || bridged.ElisionKnown() {
 		t.Errorf("the log keeps %d calls with %d dropped and %d counted (known %v), want %d with %d "+
@@ -1518,12 +1520,6 @@ func TestTheWholeLogFitsItsBudget(t *testing.T) {
 		t.Errorf("the log's union of what its calls committed holds %d kinds, want every one of the %d: the "+
 			"union is measured at its most", len(bridged.Committed), len(types.CommittedChanges))
 	}
-	if n := elidedCount(bridged.Absorbed()); n != MaxBridgeCalls+elidedWorst {
-		t.Errorf("the calls' own work is counted %d times, want %d", n, MaxBridgeCalls+elidedWorst)
-	}
-	if n := tallyBytes(bridged.AbsorbedCalls, absorbedTally); n > MaxAbsorbedIdentityBytes {
-		t.Errorf("the absorbed tally weighs %d, past its %d", n, MaxAbsorbedIdentityBytes)
-	}
 }
 
 // zeroInTheWorstLog is [zeroInTheWorstRow] for the log beside the row
@@ -1536,21 +1532,16 @@ var zeroInTheWorstLog = func() map[string]string {
 	folded := "the worst log's dropped calls are named in the bytes that escape the most, so the tally of " +
 		"them folds to its entry with no name, which sorts first (fold): the elision TestTheWholeLogFitsItsBudget " +
 		"reads as unknown, with the tally's bound held by the fold and counted at its share in rowbytes.go"
-	absorbed := "the calls' own work is tallied the same way, and " + folded
 	zero := map[string]string{
 		"Calls[0].Held":     withheld,
 		"Calls[0].Approved": withheld,
 		"Calls[0].ArgsUnparsed": "the worst call carries its arguments, and a call whose arguments did not " +
 			"parse carries none (BridgeCall.ArgsUnparsed), so it weighs less (worstCall)",
-		"Calls[0].Runner":         finished,
-		"Calls[0].Until":          finished,
-		"Calls[0].UntilClock":     finished,
-		"ElidedCalls[0].Name":     folded,
-		"ElidedCalls[0].Digest":   folded,
-		"AbsorbedCalls[0].Name":   absorbed,
-		"AbsorbedCalls[0].Digest": absorbed,
-		"AbsorbedCalls[0].Failed": "the log takes a call's own work in by its tool and identity alone, never " +
-			"its failures (appendCall)",
+		"Calls[0].Runner":       finished,
+		"Calls[0].Until":        finished,
+		"Calls[0].UntilClock":   finished,
+		"ElidedCalls[0].Name":   folded,
+		"ElidedCalls[0].Digest": folded,
 	}
 	// AN ENTRY IN FLIGHT, as keptEntry keeps it from a call with every field
 	// set ([worstEntry]).
@@ -1771,4 +1762,50 @@ func TestAnAnswerIsMeasuredAsTheRowWillHoldIt(t *testing.T) {
 func worstCount() *ResumedCount {
 	return &ResumedCount{Tokens: math.MaxInt64, Mark: CountMark(strings.Repeat("a", maxCountMarkBytes)),
 		Window: math.MaxInt64, Restart: new(strings.Repeat("<", RestartIDMaxBytes))}
+}
+
+// worstMemoryAuthors is a turn's memory ledger at its widest: every named
+// author of the longest kind at a seat handle's bound, every hash past them,
+// the count at its widest, and both flags.
+func worstMemoryAuthors() executorkeep.AuthorLedger {
+	l := executorkeep.AuthorLedger{TurnProvenance: executorkeep.TurnProvenance{MoreAuthors: math.MaxInt,
+		Outside: true, Web: true}}
+	for range executorkeep.TurnAuthorsMax {
+		l.Authors = append(l.Authors, executorkeep.EntryAuthor{Kind: iam.ActorOperator,
+			Seat: strings.Repeat("a", iam.MaxLogin)})
+	}
+	for range executorkeep.TurnMoreAuthorsMax {
+		l.Seen = append(l.Seen, strings.Repeat("f", 16))
+	}
+	return l
+}
+
+// worstMemoryLeftOut is a take's left-out files at their widest: as many as
+// are named, each path at its bound in the byte that escapes the most, the
+// longest reason, and the count past them at its widest.
+func worstMemoryLeftOut() *executorkeep.LeftOuts {
+	left := &executorkeep.LeftOuts{More: math.MaxInt}
+	for range executorkeep.LeftOutNamedMax {
+		left.Files = append(left.Files, executorkeep.LeftOut{Path: strings.Repeat("<", executorkeep.HarnessPathMaxBytes),
+			Why: executorkeep.LeftDelivered})
+	}
+	return left
+}
+
+// A TAKE'S MEMORY FIELDS FIT THE FIGURE MOVED OUT FOR THEM: the run's memory
+// ledger, what its newest take left out and its launch's record digest, each
+// at its widest, weigh no more than memoryRowBytes.
+//
+// Mutation: raise TurnAuthorsMax or LeftOutNamedMax, or lower
+// memoryRowBytes, and this goes red.
+func TestARunsMemoryFieldsFitTheirFigure(t *testing.T) {
+	t.Parallel()
+	run := worstRow(t)
+	without := run
+	without.MemoryAuthors, without.MemoryLeftOut, without.Launch.MemoryLaunch = executorkeep.AuthorLedger{}, nil, ""
+	weight := encoded(t, run) - encoded(t, without)
+	t.Logf("a run's memory fields weigh %d of their %d", weight, memoryRowBytes)
+	if weight > memoryRowBytes {
+		t.Errorf("a run's memory fields weigh %d, past the %d moved out for them", weight, memoryRowBytes)
+	}
 }

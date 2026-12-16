@@ -398,11 +398,10 @@ func TestAPersonIsNeverOfferedASeatsSessions(t *testing.T) {
 }
 
 // THE SESSION TOOLS ARE READS: each is annotated read-only and idempotent, so
-// a worker its parent grants one inherits it and the delivery check counts a
-// call as a read, never as a write somebody reads.
+// the delivery check counts a call as a read, never as a write somebody reads.
 //
-// Mutation: drop either from annotationsFor's read arm, and it reads as a
-// shared write.
+// Mutation: drop either from annotationsFor's read arm, and it reads as no
+// read.
 func TestTheSessionToolsAreReads(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{builtin.ListSessionsTool, builtin.ReadSessionTool} {
@@ -410,7 +409,7 @@ func TestTheSessionToolsAreReads(t *testing.T) {
 		if a.ReadOnly != mcp.Yes || a.Idempotent != mcp.Yes {
 			t.Errorf("%s is annotated %+v, want a read-only, idempotent read", name, a)
 		}
-		if mcp.WritesToSharedSurface(a) {
+		if actsOutside(a) {
 			t.Errorf("%s reads as a write to a surface a person reads", name)
 		}
 	}
@@ -592,6 +591,11 @@ func TestAPageOfSessionsAtItsWorstFitsOneAnswer(t *testing.T) {
 			Loss: executorkeep.Loss(letters(executorkeep.WordMaxBytes))}
 	}
 	turnOf := func(i int) string { return fmt.Sprintf("%0*d", executorkeep.TurnIDMaxBytes, i) }
+	shed := make([]executorkeep.ShedPlan, executorkeep.ShedPlansMaxNamed)
+	for i := range shed {
+		shed[i] = executorkeep.ShedPlan{Path: fmt.Sprintf("%0*d", executorkeep.ShedPathMaxBytes, i),
+			Bytes: math.MaxInt64}
+	}
 	worst := func(i int) executordomain.SearchHit {
 		row := executordomain.Session{Handle: "agent-cto", Turn: turnOf(i),
 			ConversationKey: key, Harness: letters(executorkeep.HarnessMaxBytes),
@@ -602,6 +606,7 @@ func TestAPageOfSessionsAtItsWorstFitsOneAnswer(t *testing.T) {
 				Object: objstore.Object{Key: objstore.KeyAt(at), Hash: objstore.Hash(strings.Repeat("b", 64)),
 					Size: executorkeep.KeptSealedMaxBytes - executorkeep.SealedMaxBytes}}},
 			LaunchSeq: 1, CaptureSeq: 1, CapturedAt: at, EndedAt: at.Add(time.Minute), Trimmed: true,
+			ShedPlans:  &executorkeep.ShedPlans{Files: shed, More: math.MaxInt64, MoreBytes: math.MaxInt64},
 			BaseTurn:   letters(executorkeep.TurnIDMaxBytes),
 			AskExcerpt: letters(executordomain.AskExcerptMaxBytes),
 			Summary:    &executorkeep.Summary{Bytes: math.MaxInt64, Kept: executorkeep.SummaryMaxBytes},

@@ -48,8 +48,8 @@ func (l *Lookups) Store(key, value any) {
 
 // LoadOrStore is what key was looked up as in this turn, storing value first
 // where it held nothing, and whether it held something already — under the
-// set's one lock, so two callers racing to be first (a turn's tools and its
-// workers run at once) both answer the ONE value kept, never each its own: an
+// set's one lock, so two callers racing to be first (a turn's tools run side
+// by side) both answer the ONE value kept, never each its own: an
 // entry a consumer goes on to change in place under a lock of its own (a
 // position it only raises) loses no caller's change to the other's store. A nil
 // set stores nothing, and answers value.

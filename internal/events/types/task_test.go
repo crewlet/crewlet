@@ -23,11 +23,9 @@ func TestAScheduledBriefIsTheTaskWithoutTheFiresID(t *testing.T) {
 	}
 }
 
-// A FIRE'S LABEL NAMES ITS SCHEDULE, NOT ITS ID, for the brief's reason and
-// one more: the label is the trigger's summary, so it is the recalled
-// episode's "woken by" line and the first paragraph its vector is made of.
-// Led by the id, every fire of one schedule was unalike to a similarity
-// search, and every recall handed the seat a key that names no item.
+// A FIRE'S LABEL NAMES ITS SCHEDULE, NOT ITS ID, for the brief's reason: the
+// label is the trigger's summary, so it is the line the turn's record shows
+// for what woke it, and led by the id it names a key that names no item.
 func TestAFiresLabelNamesItsScheduleNotItsID(t *testing.T) {
 	t.Parallel()
 	fire := func(instant string) TaskAssigned {

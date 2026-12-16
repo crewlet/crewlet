@@ -409,8 +409,7 @@ func askNative(t *testing.T, s queries.Sources, what string, params map[string]a
 }
 
 // askTranscripts is askNative for the questions that serve what a turn SAID:
-// prompts, tool arguments, diary entries, a seat's notes on who it has worked
-// with. Every seat's at once is the company-wide trail, which is admin's —
+// prompts, tool arguments, a seat's channels with who it has worked with. Every seat's at once is the company-wide trail, which is admin's —
 // somebody who uses the company's apps must not reach it (ADR-0033).
 func askTranscripts(t *testing.T, s queries.Sources, what string,
 	params map[string]any) (any, error) {

@@ -122,8 +122,6 @@ const Pages = lazyScreen("doclet", (m) => m.Pages);
 const PageView = lazyScreen("doclet", (m) => m.PageView);
 const Composer = lazyScreen("doclet", (m) => m.Composer);
 const Skills = lazyScreen("doclet", (m) => m.Skills);
-const Diaries = lazyScreen("doclet", (m) => m.Diaries);
-const Diary = lazyScreen("doclet", (m) => m.Diary);
 const ArtifactGallery = lazyScreen("artifacts", (m) => m.ArtifactGallery);
 const ArtifactPage = lazyScreen("artifacts", (m) => m.ArtifactPage);
 const ArtifactFolders = lazyScreen("artifacts", (m) => m.ArtifactFolders);
@@ -153,12 +151,12 @@ const AskPage = lazyScreen("assistant", (m) => m.AskPage);
 const GeneralSettings = lazyScreen("settings", (m) => m.GeneralSettings);
 const AskCrewletSettings = lazyScreen("settings", (m) => m.AskCrewletSettings);
 const Models = lazyScreen("settings", (m) => m.Models);
-const McpTools = lazyScreen("settings", (m) => m.McpTools);
+const McpTools = lazyScreen("mcp-tools", (m) => m.McpTools);
 const Secrets = lazyScreen("settings", (m) => m.Secrets);
 const Limits = lazyScreen("settings", (m) => m.Limits);
-const People = lazyScreen("settings", (m) => m.People);
-const ServiceAccounts = lazyScreen("settings", (m) => m.ServiceAccounts);
-const ApiTokens = lazyScreen("settings", (m) => m.ApiTokens);
+const People = lazyScreen("access", (m) => m.People);
+const ServiceAccounts = lazyScreen("access", (m) => m.ServiceAccounts);
+const ApiTokens = lazyScreen("access", (m) => m.ApiTokens);
 const SignInPolicy = lazyScreen("settings", (m) => m.SignInPolicy);
 const Audit = lazyScreen("settings", (m) => m.Audit);
 const DelegatedDecisions = lazyScreen("settings", (m) => m.DelegatedDecisions);
@@ -287,10 +285,6 @@ export function screenFor(route: Resolved): ReactNode {
       return <Composer />;
     case "skills":
       return <Skills />;
-    case "diaries":
-      return <Diaries />;
-    case "diary":
-      return <Diary key={route.handle} handle={route.handle} />;
     case "artifacts":
       return <ArtifactGallery key={route.section} section={route.section} />;
     case "artifact-folders":

@@ -83,14 +83,14 @@ func TestTheEnginesWritesOfARunsRowAreGivenItsCrossing(t *testing.T) {
 		{
 			name: "the session a job's box started", mark: "MarkSessionStart", reason: sessionStartRecordBudget,
 			write: func(ctx context.Context, store sandbox.PendingStore) {
-				newBridgeLedger(store, nil).recordStart(ctx, "t-session-start", "launch-1",
+				newBridgeLedger(store).recordStart(ctx, "t-session-start", "launch-1",
 					sandbox.SessionStartContinued)
 			},
 		},
 		{
 			name: "a job's harness connecting its bridge", mark: "MarkBridgeConnected", reason: sessionStartRecordBudget,
 			write: func(ctx context.Context, store sandbox.PendingStore) {
-				newBridgeLedger(store, nil).recordConnected(ctx, "t-bridge-connected", "launch-1")
+				newBridgeLedger(store).recordConnected(ctx, "t-bridge-connected", "launch-1")
 			},
 		},
 		{

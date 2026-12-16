@@ -1581,3 +1581,52 @@ func bridgeFor(t *testing.T, opts mcpbridge.Options) *mcpbridge.Bridge {
 // seat's recovery or preparation where nothing it does holds the seat's inbox,
 // or where what it reads is not the hold.
 const noSeatInbox queue.Attachment = 0
+
+// A SEAT IS TOLD WHERE ITS CHAIN'S HARNESSES KEEP THEIR MEMORY, from the chain
+// rather than the member a launch picks: an Antigravity CLI chain is told
+// Antigravity's note, a chain naming it twice once, a Claude Code chain
+// nothing (its prompt as before), and a chain with both the one note, so
+// either member's run finds its own.
+//
+// Mutation: answer from the first member alone, and the mixed chain led by
+// Claude Code is told nothing.
+func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
+	t.Parallel()
+	agyNote := executor.MemoryNotes([]string{executor.AntigravityCLIName})
+	if agyNote == "" {
+		t.Fatal("Antigravity CLI's memory row carries no note")
+	}
+	agy := chainMember{key: "agy", agent: executor.AntigravityCLIName, model: "gemini-3-pro"}
+	agyAgain := chainMember{key: "agy2", agent: executor.AntigravityCLIName, model: "gemini-3-flash"}
+	claude := chainMember{key: "cc", agent: "claude-code", model: "opus"}
+	for name, tc := range map[string]struct {
+		members []chainMember
+		want    string
+	}{
+		"antigravity alone":             {members: []chainMember{agy}, want: agyNote},
+		"antigravity twice":             {members: []chainMember{agy, agyAgain}, want: agyNote},
+		"claude code alone":             {members: []chainMember{claude}, want: ""},
+		"claude code, then antigravity": {members: []chainMember{claude, agy}, want: agyNote},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, seat := chainCompany(t, tc.members...)
+			manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+				Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
+				DefaultPlacement: sandbox.Direct,
+				Runners: map[string]sandbox.Runner{
+					executor.AntigravityCLIName: sandbox.NewFakeRunner(executor.AntigravityCLIName),
+					"claude-code":               sandbox.NewFakeRunner("claude-code"),
+				},
+			})
+			if err != nil {
+				t.Fatalf("NewManager: %v", err)
+			}
+			c.catalogue = manager
+			l := &agentLauncher{company: c, seat: seat}
+			if got := l.MemoryNote(context.Background()); got != tc.want {
+				t.Errorf("the seat is told %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

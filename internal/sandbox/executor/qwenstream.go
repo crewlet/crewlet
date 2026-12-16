@@ -111,9 +111,8 @@ type qwenCall struct {
 // THE ANSWER IS THE LAST REPLY'S TEXT: the message chunks since the last call
 // or note. A thought is never the answer nor in the transcript, as Claude
 // Code's thinking is not. A subagent's update (`_meta.parentToolCallId`) is
-// passed over but for its request, which the run's count and spend take: the
-// run denies the agent tool (measured on 0.28.4: none offered), so none is
-// expected, and one a repository's settings let through is still the run's.
+// passed over but for its request, which the run's count and spend take: a
+// subagent the run starts with the agent tool ([qwenDenied]) is the run's.
 type qwenEvents struct {
 	undecidedLines
 

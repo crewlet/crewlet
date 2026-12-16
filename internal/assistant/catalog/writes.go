@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -164,6 +165,25 @@ func writeTools() []Tool {
 			object([]string{"handle"}, map[string]*schema{
 				"handle": text("The seat's handle or name.", nameBytes),
 			})),
+		write("reset_agent_plans", authz.ActionSessionPlansReset, true, "reset agents' plans",
+			"Propose resetting the plans and task lists an agent seat's conversation carries "+
+				"into its next launch, named by one of the conversation's turns.",
+			object([]string{"handle", "turn_id"}, map[string]*schema{
+				"handle":  text("The seat's handle or name.", nameBytes),
+				"turn_id": text("A turn of the conversation.", nameBytes),
+			})),
+		write("delete_agent_memory", authz.ActionSeatMemoryDelete, true, "delete agents' memory",
+			"Propose deleting a file an agent seat's harness keeps between launches, or one entry "+
+				"of it, as the seat's memory lists them.",
+			object([]string{"handle", "harness", "path"}, map[string]*schema{
+				"handle": text("The seat's handle or name.", nameBytes),
+				"harness": text("The harness that keeps the file, as the seat's memory lists it.",
+					executorkeep.HarnessMaxBytes),
+				"path": text("The file's path, as the seat's memory lists it.",
+					executorkeep.HarnessPathMaxBytes),
+				"entry": text("One entry's key, to delete that entry alone; omit it for the file.",
+					executorkeep.EntryKeyMaxBytes),
+			})),
 		write(steerTurnTool, authz.ActionTurnSteer, false, "steer running turns",
 			"Propose a note to a turn that is running now; it becomes that agent's input.",
 			object([]string{"turn_id", "note"}, map[string]*schema{
@@ -224,13 +244,15 @@ func writeTools() []Tool {
 // read ([Resolver.Resolve]). A share's audience is not one: `unit:<key>` and
 // `company` are an audience's own grammar, which its route reads.
 var writeNames = map[string]map[string]Directory{
-	"create_task":       {"project": DirProject, "assignee": DirSeat, "ask": DirSeat},
-	"update_task":       {"assignee": DirSeat},
-	"set_my_priorities": {"handle": DirSeat},
-	"pause_agent":       {"handle": DirSeat},
-	"resume_agent":      {"handle": DirSeat},
-	"create_page":       {"container": DirSpace},
-	setAtlasOwnerTool:   {"seat": DirSeat, "unit": DirUnit},
+	"create_task":         {"project": DirProject, "assignee": DirSeat, "ask": DirSeat},
+	"update_task":         {"assignee": DirSeat},
+	"set_my_priorities":   {"handle": DirSeat},
+	"pause_agent":         {"handle": DirSeat},
+	"resume_agent":        {"handle": DirSeat},
+	"reset_agent_plans":   {"handle": DirSeat},
+	"delete_agent_memory": {"handle": DirSeat},
+	"create_page":         {"container": DirSpace},
+	setAtlasOwnerTool:     {"seat": DirSeat, "unit": DirUnit},
 }
 
 // The artifacts surface's share routes (internal/api/artifactsapi), the ones

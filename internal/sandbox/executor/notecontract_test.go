@@ -119,6 +119,14 @@ var noteFixtures = map[string]noteFixture{
 		// Not measured on 0.23.3: a later reply is required.
 		trailing: trailingNote{held: executor.HermesTrailingNoteHeld},
 	},
+	executor.AntigravityCLIName: {
+		reads:    true,
+		wakeRead: executor.AgyWakeRead,
+		confirms: executor.AgyConfirmsATake,
+		reaches:  agyReachesTheBridgesRoute,
+		// Not measured on 1.5.30: a later reply is required.
+		trailing: trailingNote{held: executor.AgyTrailingNoteHeld},
+	},
 	executor.PiName: {
 		reads:    true,
 		wakeRead: executor.PiWakeRead,

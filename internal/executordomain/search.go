@@ -182,7 +182,7 @@ func (r *Reader) Search(ctx context.Context, handle string, ask SessionSearch,
 		for i, f := range found {
 			sessions[i] = f.hit.Session
 		}
-		if mediaErr := withMedia(ctx, tx, sessions); mediaErr != nil {
+		if mediaErr := withJoined(ctx, tx, sessions); mediaErr != nil {
 			return mediaErr
 		}
 		if summaryErr := withSummaries(ctx, tx, sessions); summaryErr != nil {

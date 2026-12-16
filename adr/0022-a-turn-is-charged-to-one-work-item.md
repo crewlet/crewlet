@@ -20,9 +20,8 @@ its launches is collected, so each segment charges what it spent under an
 operation id naming the segment — `turn/<run>/dispatch` or
 `turn/<run>/resume/<launch>` — which is also the id of the turn's row on the
 task. Only the dispatch segment counts a turn. A segment's tokens are its own
-phases as their records state them, its delegated workers, the round-cap judge
-and, on a resumed segment, the launch it collected; learning after the turn
-is not charged to the item. A parked segment charged to nothing hands what it
+phases as their records state them and, on a resumed segment, the launch it
+collected. A parked segment charged to nothing hands what it
 spent on with the suspended conversation, and the segment that finishes the
 turn pays it when a sole write charges the turn.
 
@@ -49,40 +48,25 @@ scan of the event log behind every board sort by spend, and no one node's event
 log holds the company's turns: each data node's holds what it ran and what it
 keeps in custody for nodes without `data` (ADR-0025).
 
-## Amendment — a segment pays for its auxiliary calls
+## Amendment — an auxiliary call is the ledger's alone
 
-A segment's tokens also include the **auxiliary calls made inside it**: every
-rewrite its ledgers, its judge's evidence, its tools and its
-delegated workers' answers needed, and its card's own rewrite. They are the
-turn's work, spent on its behalf mid-turn, and the history files them as the
-`turn` stage of `auxiliary_spend` under the turn's run, so a task that left them
-out would cost less than the turn that worked on it.
+A segment's tokens include **no auxiliary call**. Every one is filed in the
+auxiliary ledger (`internal/auxspend`) under its stage, as an `auxiliary_spend`
+record, and that record is its only account; no segment carries a tally of
+them. The one call of the `turn` stage, a busy seat's triage of a wake, runs
+while the turn's run is parked, when no segment is open to pay it. It is filed
+under the run and its unit of work, so the turn's cost as the history reads it
+includes it and the item's does not: the item can fall short of the turn's cost
+and never exceed it. Charging it to the segment that resumes would mean reading
+the ledger's records back in the process deciding the charge, and they are the
+fleet's, flushed after the call and read at query time.
 
-They reach the charge through an **explicit per-segment tally**
-(`auxspend.Tally`, carried on the turn context and stated with every call's
-attribution), never by reading the records back: the charge is decided in the
-process that ran the segment, at its end, before the ledger has flushed the
-segment's last calls, and the records are the fleet's, read at query time. The
-card is rewritten after that decision, so its call is tallied on its own and
-added as the charge is written.
-
-A seat's memory costs the item nothing: what a turn leaves (its episode, its
-notes) asks no model after the turn, so a task's cost does not depend on how
-much its seat had to remember.
-
-The turn's own spend while **no segment is running** is the segment that
-resumes from the executor's to pay, as it pays the executor's own tokens: its
-calls through the tool bridge, which go on after the segment that launched it
-has suspended and charged — the auxiliary calls its tools make and the workers
-it delegates to. It is counted on a tally of its own rather than a segment's:
-the bridge session's meter, whose running total rides every bridged call onto
-the run's row (the job's own record, named to the session before its box
-exists, so a relaunch never hands one job's spend to the next), and is read
-from the run's record by the resume, including the resume a person's answer
-drives for a run that parked on a question. A bridged call that finishes after its job was claimed for
-the resume stays on that job's record unpaid, and one that finishes after the
-next launch is not recorded at all. So the item can fall short of the turn's
-cost and never exceed it.
+The executor's run spends while **no segment is running**, and the segment
+that resumes from it (the resume a person's answer drives for a run that
+parked on a question included) pays what the run's harness reports, the
+harness's own sub-agents included. Its calls through the tool bridge, which go on after
+the segment that launched it has suspended and charged, cost the engine no
+model call, so nothing of the run is counted beside its harness's report.
 
 ## Amendment: every turn parks on its executor
 
@@ -93,31 +77,26 @@ collected: the segments above are every turn's, not only those of a turn that
 chose to detach one. What a parked segment charged to nothing hands on rides
 the turn's parked state (`internal/agent/execstate`, its `Uncharged`), which
 carries no conversation, where the decision above says the suspended
-conversation. And the round-cap judge a segment's tokens include is the
-onboarding pass's, the one pass a judge extends.
+conversation.
 
-## Amendment: a call that outlives its job is listed in its round, and paid by nobody
+## Amendment: a call that outlives its job is listed in its round
 
 A bridged call that finishes after the next launch is no longer unrecorded
 where that launch carried the call's round on — a loss's relaunch, a person's
 answer's, a replaced sign-in's: its round's log lists it, marked late, so a
 continuation of the round can be told it
 ([ADR-0073](0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md),
-its amendment on a call the log took after its job's relaunch). What it cost
-is still on no job's record — the next job's resume would pay it as its own —
-so the item can fall short of the turn's cost and never exceed it, as above. A
-call that finishes after a launch that started a new round is not recorded at
-all, as before.
+its amendment on a call the log took after its job's relaunch). A call that
+finishes after a launch that started a new round is not recorded at all, as
+before.
 
-## Amendment: a call that outlives its round's collection is listed in the round after, and paid by nobody
+## Amendment: a call that outlives its round's collection is listed in the round after
 
 A bridged call still running as its round's collection read the log, whose
 record lands after a launch that started a new round, is no longer unrecorded:
 the new round's log lists it, marked late and with no place
 ([ADR-0073](0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md),
-its amendment on a call that outlives its round's collection). What it cost is
-on no job's record, as a late call's is, so the item can fall short of the
-turn's cost and never exceed it, as above.
+its amendment on a call that outlives its round's collection).
 
 ## What this does not decide
 

@@ -249,14 +249,14 @@ func TestAGenericChangeIsPreviewedFromTheResource(t *testing.T) {
 	t.Parallel()
 	_, _, change := generic(t, admin)
 	document := map[string]any{"name": "Acme", "mission": "Make every invoice add up.",
-		"turn_engine": map[string]any{"onboarding_max_tool_rounds": 16, "temperature": 0.2},
+		"turn_engine": map[string]any{"max_iterations": 16, "temperature": 0.2},
 		"roles":       []any{map[string]any{"handle": "ceo", "name": "CEO"}},
 		"labels":      []any{"billing", "core"}}
 	read := resource("/config", `"rev-7"`, document)
 	secret := "ghp_" + strings.Repeat("b", 36)
 	p, err := change.Preview(t.Context(), read, wednesday, map[string]any{
 		"route": "PATCH /config", "body": map[string]any{
-			"turn_engine": map[string]any{"onboarding_max_tool_rounds": 32, "temperature": nil},
+			"turn_engine": map[string]any{"max_iterations": 32, "temperature": nil},
 			"roles": []any{map[string]any{"handle": "ceo", "name": "CEO"},
 				map[string]any{"handle": "crewlet-swe", "name": "crewlet-swe",
 					"responsibilities": []any{"Build", "Review"}}},
@@ -270,12 +270,12 @@ func TestAGenericChangeIsPreviewedFromTheResource(t *testing.T) {
 		kind     wire.ChangeKind
 		from, to string
 	}{
-		"turn_engine.onboarding_max_tool_rounds": {wire.ChangeChanged, "16", "32"},
-		"turn_engine.temperature":                {wire.ChangeRemoved, "0.2", ""},
-		"roles.crewlet-swe.name":                 {wire.ChangeAdded, "", "crewlet-swe"},
-		"roles.crewlet-swe.responsibilities":     {wire.ChangeAdded, "", "Build, Review"},
-		"labels":                                 {wire.ChangeChanged, "billing, core", "billing, growth"},
-		"_summary":                               {wire.ChangeAdded, "", "raise the cap with [REDACTED:github-token]"},
+		"turn_engine.max_iterations":         {wire.ChangeChanged, "16", "32"},
+		"turn_engine.temperature":            {wire.ChangeRemoved, "0.2", ""},
+		"roles.crewlet-swe.name":             {wire.ChangeAdded, "", "crewlet-swe"},
+		"roles.crewlet-swe.responsibilities": {wire.ChangeAdded, "", "Build, Review"},
+		"labels":                             {wire.ChangeChanged, "billing, core", "billing, growth"},
+		"_summary":                           {wire.ChangeAdded, "", "raise the cap with [REDACTED:github-token]"},
 	} {
 		c, ok := got[field]
 		if !ok || c.Kind != want.kind || c.From.Text() != want.from || c.To.Text() != want.to {
@@ -298,7 +298,7 @@ func TestAGenericChangeIsPreviewedFromTheResource(t *testing.T) {
 	}
 	if p.Technical == nil || p.Technical.Method != http.MethodPatch || p.Technical.Path != "/config" ||
 		strings.Contains(p.Technical.Body, secret) ||
-		!strings.Contains(p.Technical.Body, `"onboarding_max_tool_rounds": 32`) {
+		!strings.Contains(p.Technical.Body, `"max_iterations": 32`) {
 		t.Errorf("the card's technical details are %+v, not the request redacted", p.Technical)
 	}
 	for field := range got {
@@ -947,8 +947,8 @@ func TestTheRequestIsAnAdministratorsToRead(t *testing.T) {
 // kept, and a route that takes none is sent as asked. A SEAT'S READ IS THE
 // SEAT ALONE: the route answers its call history by default, for the
 // dashboard, so the assistant's read asks for none of it unless the model
-// names history itself. Mutation: drop either default and the bare reads
-// carry no bound.
+// names history itself. A HARNESS FILE'S TEXT IS ITS OPENING, cut to what one
+// step reads. Mutation: drop any default and the bare reads carry no bound.
 func TestAGenericListReadIsOnePage(t *testing.T) {
 	t.Parallel()
 	table, err := catalog.NewRouteTable([]catalog.Route{
@@ -956,6 +956,7 @@ func TestAGenericListReadIsOnePage(t *testing.T) {
 		{Pattern: "GET /turns", Action: authz.ActionWorkRead},
 		{Pattern: "GET /config", Action: authz.ActionWorkRead},
 		{Pattern: "GET /agents/{id}", Action: authz.ActionWorkRead},
+		{Pattern: "GET /agents/{id}/memory/harness/{harness}/file", Action: authz.ActionWorkRead},
 		// A WRITE TOO, since the generic tools are built as a set and the
 		// change tool needs a route to name.
 		{Pattern: "POST /worklet/items", Action: authz.ActionWorkCreate},
@@ -975,6 +976,9 @@ func TestAGenericListReadIsOnePage(t *testing.T) {
 		{map[string]any{"route": "GET /agents/{id}", "path": map[string]any{"id": "qa"}}, "history=false"},
 		{map[string]any{"route": "GET /agents/{id}", "path": map[string]any{"id": "qa"},
 			"query": map[string]any{"history": "true"}}, "history=true"},
+		{map[string]any{"route": "GET /agents/{id}/memory/harness/{harness}/file",
+			"path":  map[string]any{"id": "qa", "harness": "codex"},
+			"query": map[string]any{"path": "AGENTS.md"}}, "parts_bytes=4096&path=AGENTS.md"},
 	} {
 		req, err := read.Request(c.args)
 		if err != nil {

@@ -15,7 +15,7 @@ import (
 // ([TestEveryListedRunnerIsRegisteredInProfileOrder]).
 var runnerSections = map[string]string{
 	"claude-code": "Claude Code", "opencode": "OpenCode", "codex": "Codex", "qwen-code": "Qwen Code", "copilot": "GitHub Copilot CLI", "grok": "Grok Build", "muse-code": "Muse Code",
-	"kimi-code": "Kimi Code", "hermes": "Hermes Agent", "pi": "Pi",
+	"kimi-code": "Kimi Code", "hermes": "Hermes Agent", "pi": "Pi", "antigravity-cli": "Antigravity CLI",
 }
 
 // EVERY LISTED RUNNER IS REGISTERED, IN THE PROFILES' ORDER: a harness whose

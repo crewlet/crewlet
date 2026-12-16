@@ -29,7 +29,7 @@ func sessionTools(t *testing.T, reg *tools.Registry) {
 // record, never the executor's memory, so it is offered only its submission
 // and a call to a session tool is refused by its harness.
 //
-// Mutation: activate the seat's registry on the review's surface, and every
+// Mutation: offer the seat's registry on the review's surface, and every
 // review request offers the session tools.
 func TestTheReviewerIsOfferedNoSessionTool(t *testing.T) {
 	t.Parallel()

@@ -36,7 +36,7 @@ func TestTheBoxMeterCountsTheCellOnlyUnderItsDuty(t *testing.T) {
 		RuntimeClass: "gvisor", DefaultSize: config.BoxSize{CPUMillicores: 500, MemoryMiB: 1024},
 		Ceiling: config.BoxSize{CPUMillicores: 1000, MemoryMiB: 2048}, MaxRunSeconds: 3600,
 	}}
-	provider, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, "node-1", fleet)
+	provider, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, nil, "node-1", fleet, time.Time{})
 	if err != nil {
 		t.Fatalf("build the kubernetes cell: %v", err)
 	}
@@ -65,5 +65,36 @@ func TestTheBoxMeterCountsTheCellOnlyUnderItsDuty(t *testing.T) {
 	meterManager(t.Context(), manager, held(true), nil)
 	if got, err := coord.BoxMeterTotals(t.Context(), fleet); err != nil || got.BoxMS != 60_000 {
 		t.Fatalf("a pass holding the duty counted %+v (%v); want the pod's minute", got, err)
+	}
+}
+
+// A KUBERNETES CELL KEEPING HOMES IS BUILT UNDER ITS REVISION'S ACTIVATION,
+// which each home's claim records beside its setup key, so a node's watch
+// leaves a home kept under a later revision than its own.
+//
+// NOT PARALLEL: it stands in for the cluster through kubeAPI.
+func TestAKubernetesHomesCellIsBuiltUnderItsRevisionsActivation(t *testing.T) {
+	cluster := kubetest.New(t)
+	inCluster := kubeAPI
+	kubeAPI = func() (*sandbox.KubeAPI, error) { return cluster.API(), nil }
+	t.Cleanup(func() { kubeAPI = inCluster })
+
+	spec := &config.SandboxProvider{Kubernetes: &config.KubernetesSandbox{
+		Namespace: "acme-box", Image: "registry.example/box@sha256:" + strings.Repeat("a", 64),
+		RuntimeClass: "gvisor", DefaultSize: config.BoxSize{CPUMillicores: 500, MemoryMiB: 1024},
+		Ceiling: config.BoxSize{CPUMillicores: 1000, MemoryMiB: 2048}, MaxRunSeconds: 3600,
+		StorageClass: "gp3-encrypted",
+	}}
+	activated := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	provider, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, nil, "node-1", nil, activated)
+	if err != nil {
+		t.Fatalf("build the kubernetes cell: %v", err)
+	}
+	homes, ok := provider.(*sandbox.KubeHomes)
+	if !ok {
+		t.Fatalf("the cell built is a %T, want one keeping homes", provider)
+	}
+	if !homes.Activated().Equal(activated) {
+		t.Errorf("the cell was built under %v, want its revision's activation %v", homes.Activated(), activated)
 	}
 }

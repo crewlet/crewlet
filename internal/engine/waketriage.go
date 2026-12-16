@@ -174,7 +174,6 @@ func (*triageSurface) ToolDefs() []llm.ToolDef {
 			}}}}
 }
 
-func (*triageSurface) Revision() uint64                     { return 0 }
 func (*triageSurface) AnnotationsOf(string) mcp.Annotations { return mcp.Annotations{} }
 func (*triageSurface) Phase() string                        { return string(phase.Triage) }
 
@@ -226,6 +225,9 @@ func (e *Engine) triageDepsFor(ctx context.Context, handle string, run sandbox.P
 	}
 	members := walk.Members
 	seam, _ := e.seamFor(company)
+	// ITS SPEND IS THE LEDGER'S ALONE, filed under the parked run's turn and
+	// unit of work: it runs while no segment of the turn is open, so no
+	// segment's charge to its work item holds it (ADR-0022).
 	use := auxspend.Use{Stage: types.AuxStageTurn, Purpose: types.AuxWakeTriage, TurnID: run.TurnID,
 		WorkKey: run.WorkKey}
 	// THE SEAT'S METER ON THE WRAPPER ALONE: the loop is handed no Budget, or

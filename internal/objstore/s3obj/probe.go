@@ -73,7 +73,7 @@ func (b *Backend) probe(ctx context.Context) (capabilities, error) {
 	// the caller's cannot end: a boot that gave up is the likeliest moment
 	// to leave one.
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), callBudget)
+		cleanup, cancel := objstore.WithBudget(context.WithoutCancel(ctx), callBudget)
 		defer cancel()
 		_ = b.Delete(cleanup, name)
 	}()
@@ -165,7 +165,7 @@ func (b *Backend) presignedPut(ctx context.Context, name string, body []byte,
 	if err != nil {
 		return 0, "", fmt.Errorf("s3obj: sign the probe's put: %w", err)
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, callBudget)
+	reqCtx, cancel := objstore.WithBudget(ctx, callBudget)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, signed.Method, signed.URL, bytes.NewReader(body))
 	if err != nil {
@@ -177,7 +177,7 @@ func (b *Backend) presignedPut(ctx context.Context, name string, body []byte,
 		}
 		req.Header.Set(k, v)
 	}
-	resp, err := b.http.Do(req)
+	resp, err := b.engine.http.Do(req)
 	if err != nil {
 		return 0, "", fmt.Errorf("s3obj: reach bucket %q with the probe's put: %w", b.bucket, err)
 	}

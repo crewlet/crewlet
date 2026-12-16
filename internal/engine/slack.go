@@ -135,7 +135,6 @@ func (e *Engine) reconcileSlack(ctx context.Context, c *Company) {
 // the registry keys on the phase strings the turn engine reports.
 func statusPhrases(p config.StatusPhrases) map[string][]string {
 	return map[string][]string{
-		"onboarding":        p.Onboarding,
 		"execute":           p.Execute,
 		"review":            p.Review,
 		notify.DefaultPhase: p.Default,

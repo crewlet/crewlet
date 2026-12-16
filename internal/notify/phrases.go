@@ -23,16 +23,6 @@ const DefaultPhase = "default"
 
 // PhasePhrases are the shipped pools. Treat as immutable.
 var PhasePhrases = map[string][]string{
-	"onboarding": {
-		"is getting crewleted in...",
-		"is getting up to speed...",
-		"is settling in...",
-		"is getting its bearings...",
-		"is finding its feet...",
-		"is learning the secret handshake...",
-		"is finding the coffee machine...",
-		"is unpacking its desk...",
-	},
 	// One pool where there were two. The turn's own work is one phase now,
 	// and it thinks and acts inside it — so the planning lines are not
 	// stale, they are the first half of what `execute` covers, and both

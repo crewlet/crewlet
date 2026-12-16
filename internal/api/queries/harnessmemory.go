@@ -1,0 +1,463 @@
+package queries
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// A SEAT'S HARNESS MEMORY, read by a person.
+//
+// The files a seat's harness keeps between turns (memory, skills,
+// instructions; executorkeep's package doc, "A seat's harness files"), as the
+// executor log holds them. `seat_harness_memory` lists a seat's harnesses a
+// page at a time, each file with the keys of its entries and, per entry, the
+// turn that wrote it and what that turn had read: no contents.
+// `seat_harness_file` reads one file's text, split into entries by the format
+// its row names, through the registry the writer splits by
+// ([executorkeep.BuiltinFormats]), so a format a later build registers shows
+// split here unchanged. A format this build does not know, one with no
+// entries and a Split that fails each show the file whole, the failure named.
+
+// Both are a seat's TRAIL, decided per seat by [authz.ActionSeatTrailRead]
+// through [Sources.trailSeat], as its transcripts are: what a
+// harness kept is what its runs read and wrote. Rows come through the estate
+// router, so any node answers; a file past its record's room opens out of its
+// sealed object on this node. Text passes [redact.Secrets] at this read and is
+// held to [SeatHarnessFileViewMaxBytes].
+
+// THE HOPS A FILE'S BYTES TAKE, and the bound on each. The estate router
+// answers `executor.harness_file` and `executor.harness_sets` with the STORED
+// rows, never this view: content inline to a record's cap
+// (executordomain.HarnessInlineMaxBytes), entries at theirs, within one read's
+// answer (statelog.AnswerBytes), which P1's caps keep it in (estate's
+// TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter). Content in an
+// object opens on this node out of the object store and crosses no router.
+// The view is built here, after those hops, so only the reply to the person
+// carries it, and [SeatHarnessFileViewMaxBytes] binds that hop alone.
+
+// SeatHarnessFileViewMaxBytes is the most a read hands out of one harness
+// file's parts, measured as the answer sends them: each part's JSON, its text
+// escaped and its key, turn and read beside it ([harnessParts]). Counted
+// encoded, so the bound holds the answer whatever the text escapes to and
+// however many entries the file holds.
+//
+// SEVEN MEBIBYTES: the 8 MiB reply a message carries, the API's to the person
+// (queue.MaxPayloadBytes), less one for the file's row and the reply's own
+// fields, which take a few KiB. The largest file a seat keeps
+// ([executorkeep.HarnessFileMaxBytes]), every byte escaped six times, beside
+// every entry its set may hold at their caps, is sent whole
+// (TestAHarnessFileAtItsCapsIsSentWhole).
+const SeatHarnessFileViewMaxBytes = queue.MaxPayloadBytes - 1<<20
+
+// SeatHarnessMemory is a seat's harness files as this surface reads them: a
+// page of its sets without contents and one file whole through the estate
+// router (estate.ExecutorReads), and a file's content out of the sealed
+// object its row names where the row does not hold it
+// (executordomain.SessionStore). Reads only.
+type SeatHarnessMemory interface {
+	HarnessSets(ctx context.Context, handle, after string,
+		fresh statelog.Freshness) (executordomain.HarnessPage, error)
+	HarnessFile(ctx context.Context, handle, harness, path string,
+		fresh statelog.Freshness) (executordomain.HarnessFile, error)
+	OpenHarnessFile(ctx context.Context, f executordomain.HarnessFile) (string, error)
+}
+
+// HarnessMemoryAnswer is a page of a seat's harness memory, a harness at a
+// time in name order.
+type HarnessMemoryAnswer struct {
+	Handle    string             `json:"handle"`
+	Harnesses []HarnessMemorySet `json:"harnesses"`
+	Next      string             `json:"next_cursor,omitempty"`
+	ReadLevel statelog.ReadLevel `json:"read_level"`
+}
+
+// HarnessMemorySet is one harness's files of a seat, in path order, and what
+// its newest apply left out (null where it left nothing out): kept on the
+// executor log beside the set, so it outlives the run whose take it was.
+type HarnessMemorySet struct {
+	Harness string                `json:"harness"`
+	Files   []HarnessMemoryFile   `json:"files"`
+	LeftOut *HarnessMemoryLeftOut `json:"left_out"`
+}
+
+// HarnessMemoryLeftOut is what a set's newest apply left out: each file by
+// why (executorkeep.LeftOutReason, a newer build's said as it came), how many
+// more, the turn whose take it was, and when the log applied it.
+type HarnessMemoryLeftOut struct {
+	Turn  string               `json:"turn_id"`
+	At    time.Time            `json:"at"`
+	Files []HarnessLeftOutFile `json:"files"`
+	More  int                  `json:"more"`
+}
+
+// HarnessLeftOutFile is one file an apply left out, and why.
+type HarnessLeftOutFile struct {
+	Path string                     `json:"path" untrusted:"name"`
+	Why  executorkeep.LeftOutReason `json:"why"`
+}
+
+// HarnessFileRow is what a harness file's row says of it, no contents.
+type HarnessFileRow struct {
+	// Path is the file's path in its harness's home, which the harness
+	// named.
+	Path   string                `json:"path" untrusted:"name"`
+	Kind   executorkeep.FileKind `json:"kind"`
+	Format string                `json:"format"`
+	Size   int64                 `json:"size"`
+
+	// WrittenBy is the actor of the record that last wrote the file, and
+	// WrittenAt the log's instant of it.
+	WrittenBy string    `json:"written_by" untrusted:"name"`
+	WrittenAt time.Time `json:"written_at"`
+}
+
+// HarnessMemoryFile is one harness file as a listing shows it: its row, and
+// its entries' keys and turns.
+type HarnessMemoryFile struct {
+	HarnessFileRow
+
+	// Skill is the skill directory the file belongs to, "" for a file of
+	// none: a skill is one entry, deleted by its directory alone
+	// ([executorkeep.SkillDir]).
+	Skill string `json:"skill,omitempty" untrusted:"name"`
+
+	Entries []HarnessMemoryEntry `json:"entries"`
+}
+
+// HarnessMemoryEntry is one entry of a harness file: its key in the file's
+// format ("" for a file kept whole), the turn that wrote it (absent for one a
+// record's actor wrote whole) and what that turn had read (null where the
+// log names none).
+type HarnessMemoryEntry struct {
+	Key  string           `json:"key" untrusted:"name"`
+	Turn string           `json:"turn_id,omitempty"`
+	Read *HarnessTurnRead `json:"read"`
+}
+
+// HarnessTurnRead is what the turn that wrote an entry had read: the authors
+// of what it was served, at most executorkeep.TurnAuthorsMax named and the
+// rest counted in MoreAuthors, up to where the count stops; whether any is
+// outside the company; whether it read web content nothing attributes.
+type HarnessTurnRead struct {
+	Authors     []HarnessAuthor `json:"authors"`
+	MoreAuthors int             `json:"more_authors"`
+	// MorePast says MoreAuthors is where the count stopped
+	// (executorkeep.TurnMoreAuthorsMax): more than that many.
+	MorePast bool `json:"more_authors_past"`
+	Outside  bool `json:"outside"`
+	Web      bool `json:"web"`
+}
+
+// HarnessAuthor is one author a turn read: its kind, and its seat where it
+// holds one.
+type HarnessAuthor struct {
+	Kind iam.ActorKind `json:"kind"`
+	Seat string        `json:"seat,omitempty" untrusted:"name"`
+}
+
+// HarnessFileAnswer is one harness file's text, as its format splits it.
+type HarnessFileAnswer struct {
+	Handle  string `json:"handle"`
+	Harness string `json:"harness"`
+
+	// Parts are the file's text in file order: its entries as its format
+	// splits them, or the file whole as one part (key "") where Whole says
+	// why. Empty where Unreadable says why nothing was read. Each carries
+	// its entry's turn and read, so no other list of entries rides along.
+	Parts []HarnessFilePart `json:"parts"`
+
+	// PartsOmitted counts the parts past the read's bound, none of whose
+	// text is in Parts.
+	PartsOmitted int `json:"parts_omitted"`
+
+	// Whole says, in the engine's words, why the file is shown whole rather
+	// than by entry: a format this build does not know, or the format's own
+	// failure to split it, which can quote the file. Absent where the
+	// format split it, or keeps it whole by design.
+	Whole string `json:"whole,omitempty" untrusted:"fence"`
+
+	// Unreadable says, in the engine's words, why the file's content could
+	// not be read: its object gone, sealed under a key this node lacks, or
+	// on a node that opens no object. Absent where it was read.
+	Unreadable string `json:"unreadable,omitempty" untrusted:"fence"`
+
+	// Cut says Parts end before the file does, at the read's bound
+	// (`parts_bytes`, [SeatHarnessFileViewMaxBytes]); the file's whole size
+	// is File.Size.
+	Cut bool `json:"cut"`
+
+	File HarnessFileRow `json:"file"`
+
+	ReadLevel statelog.ReadLevel `json:"read_level"`
+}
+
+// HarnessFilePart is one part of a file's text: an entry's key, its text
+// redacted, and the turn that wrote it with what that turn had read (absent
+// and null where no entry of the row carries the key).
+type HarnessFilePart struct {
+	Key  string           `json:"key" untrusted:"name"`
+	Text string           `json:"text" untrusted:"fence"`
+	Turn string           `json:"turn_id,omitempty"`
+	Read *HarnessTurnRead `json:"read"`
+}
+
+// seatHarnessMemory answers a page of a seat's harness sets after the
+// harness `cursor`, contents left out, at the caller's freshness.
+func (s Sources) seatHarnessMemory(ctx context.Context, p Params) (any, error) {
+	seat, err := s.trailSeat(ctx, strings.TrimSpace(p.String("id")))
+	if err != nil {
+		return nil, err
+	}
+	fresh, err := Freshness(p)
+	if err != nil {
+		return nil, err
+	}
+	page, err := s.HarnessMemory.HarnessSets(ctx, seat.Handle, strings.TrimSpace(p.String("cursor")), fresh)
+	if err != nil {
+		return nil, harnessRefusal(err)
+	}
+	sets := make([]HarnessMemorySet, 0, len(page.Sets))
+	for _, set := range page.Sets {
+		files := make([]HarnessMemoryFile, 0, len(set.Files))
+		skills := make(map[string]bool)
+		for _, f := range set.Files {
+			if f.Kind == executorkeep.FileSkill {
+				skills[f.Path] = true
+			}
+		}
+		for _, f := range set.Files {
+			row := harnessFileRow(f)
+			if f.Kind == executorkeep.FileSkill {
+				row.Skill, _ = executorkeep.SkillDir(f.Path, func(p string) bool { return skills[p] })
+			}
+			files = append(files, row)
+		}
+		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files, LeftOut: leftOutRow(set.LeftOut)})
+	}
+	return HarnessMemoryAnswer{Handle: seat.Handle, Harnesses: sets, Next: page.Next,
+		ReadLevel: fresh.Level}, nil
+}
+
+// seatHarnessFile answers one of a seat's harness files, `harness` and
+// `path`, its text split by its format and redacted, at the caller's
+// freshness, held to `parts_bytes` (at most and by default
+// [SeatHarnessFileViewMaxBytes]): a reader of one step, the assistant's
+// generic read, asks for less.
+func (s Sources) seatHarnessFile(ctx context.Context, p Params) (any, error) {
+	seat, err := s.trailSeat(ctx, strings.TrimSpace(p.String("id")))
+	if err != nil {
+		return nil, err
+	}
+	harness, path := strings.TrimSpace(p.String("harness")), p.String("path")
+	switch {
+	case harness == "":
+		return nil, badParams("harness", "", nil)
+	case path == "":
+		return nil, badParams("path", "", nil)
+	}
+	fresh, err := Freshness(p)
+	if err != nil {
+		return nil, err
+	}
+	f, err := s.HarnessMemory.HarnessFile(ctx, seat.Handle, harness, path, fresh)
+	if err != nil {
+		return nil, harnessRefusal(err)
+	}
+	out := HarnessFileAnswer{Handle: seat.Handle, Harness: harness, File: harnessFileRow(f).HarnessFileRow,
+		Parts: []HarnessFilePart{}, ReadLevel: fresh.Level}
+	content, err := s.HarnessMemory.OpenHarnessFile(ctx, f)
+	switch {
+	case errors.Is(err, executordomain.ErrUnreadable), errors.Is(err, executordomain.ErrNoObjects):
+		// AN ANSWER, NOT A FAILURE, as a transcript's object is: the
+		// listing still names the file and its entries.
+		out.Unreadable = redact.Secrets(err.Error())
+		return out, nil
+	case err != nil:
+		return nil, fmt.Errorf("%w: open %s's %s file: %w", ErrUnavailable, seat.Handle, harness, err)
+	}
+	var parts []executorkeep.Entry
+	formats := s.HarnessFormats
+	if formats == nil {
+		formats = executorkeep.BuiltinFormats()
+	}
+	parts, out.Whole = splitHarnessFile(formats, f.Format, content)
+	bound := Clamp(p.Int("parts_bytes", 0), SeatHarnessFileViewMaxBytes, SeatHarnessFileViewMaxBytes)
+	if out.Parts, out.PartsOmitted, out.Cut, err = harnessParts(parts, f.Entries, bound); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// splitHarnessFile is content's parts as the format named splits it, or the
+// content whole as one part, with why, where formats holds no such format or
+// it fails to split it. A format that answers no entry for content that is
+// not empty fails it too: the text would otherwise be shown as nothing.
+func splitHarnessFile(formats executorkeep.Formats, format, content string) ([]executorkeep.Entry, string) {
+	whole := []executorkeep.Entry{{Text: content}}
+	f, ok := formats[format]
+	if !ok {
+		return whole, fmt.Sprintf("this build does not know the file's format %q, so it is shown whole", format)
+	}
+	parts, err := f.Split(content)
+	switch {
+	case err != nil:
+		return whole, fmt.Sprintf("the file's format %q could not split it, so it is shown whole: %v",
+			format, err)
+	case len(parts) == 0 && content != "":
+		return whole, fmt.Sprintf("the file's format %q found no entry in it, so it is shown whole", format)
+	}
+	return parts, ""
+}
+
+// harnessParts is parts redacted and paired with their row entries by key,
+// held to bound bytes of their JSON, each part and its comma: what a part
+// costs is what the answer sends of it, its text escaped and its key, turn
+// and read beside it. The part that crosses the bound is cut on a rune
+// boundary (dropped where nothing of its text fits), the rest counted, not
+// sent, and cut says the bound was reached with text left over.
+func harnessParts(parts []executorkeep.Entry, entries []executordomain.HarnessEntry,
+	bound int) (out []HarnessFilePart, omitted int, cut bool, err error) {
+
+	byKey := make(map[string]executordomain.HarnessEntry, len(entries))
+	for _, e := range entries {
+		byKey[e.Key] = e
+	}
+	out = make([]HarnessFilePart, 0, len(parts))
+	left := bound
+	for i, p := range parts {
+		part := HarnessFilePart{Key: p.Key, Text: redact.Secrets(p.Text)}
+		if e, ok := byKey[p.Key]; ok {
+			part.Turn, part.Read = e.Turn, turnRead(e.Provenance)
+		}
+		cost, measureErr := partBytes(part)
+		if measureErr != nil {
+			return nil, 0, false, measureErr
+		}
+		if cost > left {
+			if part.Text, measureErr = fittedText(part, left); measureErr != nil {
+				return nil, 0, false, measureErr
+			}
+			if part.Text == "" {
+				return out, len(parts) - i, true, nil
+			}
+			return append(out, part), len(parts) - i - 1, true, nil
+		}
+		out = append(out, part)
+		left -= cost
+	}
+	return out, 0, false, nil
+}
+
+// partBytes is what part costs an answer: its JSON and the comma after it.
+func partBytes(part HarnessFilePart) (int, error) {
+	encoded, err := json.Marshal(part)
+	if err != nil {
+		return 0, fmt.Errorf("measure harness file part %q: %w", part.Key, err)
+	}
+	return len(encoded) + 1, nil
+}
+
+// fittedText is the longest prefix of part's text, on a rune boundary, with
+// which part costs at most left, "" where none does: searched by halves, as a
+// prefix costs more the longer it is and a byte of text costs one to six as
+// JSON escapes it.
+func fittedText(part HarnessFilePart, left int) (string, error) {
+	text := part.Text
+	fits := func(n int) (bool, error) {
+		part.Text = runePrefix(text, n)
+		cost, err := partBytes(part)
+		return cost <= left, err
+	}
+	lo, hi := 0, len(text)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		ok, err := fits(mid)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	if ok, err := fits(lo); err != nil || !ok {
+		return "", err
+	}
+	return runePrefix(text, lo), nil
+}
+
+// runePrefix is s's longest prefix of at most n bytes that ends on a rune
+// boundary.
+func runePrefix(s string, n int) string {
+	if n >= len(s) {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// harnessFileRow is a file's row as a listing shows it.
+func harnessFileRow(f executordomain.HarnessFile) HarnessMemoryFile {
+	entries := make([]HarnessMemoryEntry, 0, len(f.Entries))
+	for _, e := range f.Entries {
+		entries = append(entries, HarnessMemoryEntry{Key: e.Key, Turn: e.Turn, Read: turnRead(e.Provenance)})
+	}
+	return HarnessMemoryFile{HarnessFileRow: HarnessFileRow{Path: f.Path, Kind: f.Kind, Format: f.Format,
+		Size: f.Size, WrittenBy: f.WrittenBy, WrittenAt: f.WrittenAt.UTC()}, Entries: entries}
+}
+
+// leftOutRow is what a set's newest apply left out as this surface shows it,
+// or nil where it left nothing out.
+func leftOutRow(l *executordomain.HarnessLeftOut) *HarnessMemoryLeftOut {
+	if l == nil {
+		return nil
+	}
+	files := make([]HarnessLeftOutFile, 0, len(l.Files))
+	for _, f := range l.Files {
+		files = append(files, HarnessLeftOutFile{Path: f.Path, Why: f.Why})
+	}
+	return &HarnessMemoryLeftOut{Turn: l.Turn, At: l.At, Files: files, More: l.More}
+}
+
+// turnRead is what a turn had read as this surface shows it, or nil where the
+// log names nothing of it.
+func turnRead(p *executorkeep.TurnProvenance) *HarnessTurnRead {
+	if p == nil {
+		return nil
+	}
+	authors := make([]HarnessAuthor, 0, len(p.Authors))
+	for _, a := range p.Authors {
+		authors = append(authors, HarnessAuthor{Kind: a.Kind, Seat: a.Seat})
+	}
+	return &HarnessTurnRead{Authors: authors, MoreAuthors: min(p.MoreAuthors, executorkeep.TurnMoreAuthorsMax),
+		MorePast: p.MorePast(), Outside: p.Outside, Web: p.Web}
+}
+
+// harnessRefusal is a failed read of a seat's harness files in this surface's
+// words: a file the set does not hold is not found; a listing this node's
+// rows cannot answer whole is unavailable here, which another node or a later
+// read answers; anything else is [executorRefusal]'s.
+func harnessRefusal(err error) error {
+	switch {
+	case errors.Is(err, executordomain.ErrNotFound):
+		return fmt.Errorf("%w: %s", ErrNotFound, errorTail(err, executordomain.ErrNotFound))
+	case errors.Is(err, executordomain.ErrIncomplete):
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return executorRefusal(err)
+}

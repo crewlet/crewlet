@@ -115,7 +115,8 @@ import {
 import { PageActions } from "~/app/frame/PageActions.tsx";
 import { useTab } from "~/app/frame/tabs.ts";
 import { usePageLabels, usePageMenu } from "~/app/Shell.tsx";
-import { AnswerRunButton, AssignToSeatButton, MessageSeatButton } from "~/components/writes.tsx";
+import { AnswerRunButton } from "~/components/answers.tsx";
+import { AssignToSeatButton, MessageSeatButton } from "~/components/writes.tsx";
 import { useSeatMessage } from "~/lib/seatMessage.ts";
 import {
   SeatControlButtons,
@@ -155,10 +156,10 @@ import { runStanding } from "~/lib/runStanding.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { ADMIN, GITLET, WORKLET } from "~/lib/access.ts";
 import { RunQuestionNotice } from "~/components/RunQuestion.tsx";
+import { useHumanSeats } from "~/lib/directory.ts";
 import {
   canManagePeople,
   SeatHolding,
-  useHumanSeats,
   useSeatGesture,
   type SeatGesture,
 } from "~/components/people.tsx";
@@ -172,7 +173,7 @@ import type { RowChrome } from "~/components/work.tsx";
 import type { AgentRow } from "~/protocol/index.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import { Access } from "./seat/Access.tsx";
-import { Memory } from "./seat/Memory.tsx";
+import { HarnessMemory } from "./seat/HarnessMemory.tsx";
 import { Overview } from "./seat/Overview.tsx";
 import {
   ACTIVITY_JUMPS,
@@ -607,7 +608,7 @@ export function SeatScreen({ handle }: { handle: string }) {
                 <ActivityJumps />
                 <Turns seat={seat} agent={agent} now={now} />
                 <SeatSectionBlock section="memory" title="Memory">
-                  <Memory seat={seat} now={now} />
+                  <HarnessMemory seat={seat} now={now} />
                 </SeatSectionBlock>
                 <section id={seatSectionId("sessions")} className="prof-section">
                   <Sessions seat={seat} now={now} />

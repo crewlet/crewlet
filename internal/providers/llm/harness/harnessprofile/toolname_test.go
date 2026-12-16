@@ -11,8 +11,8 @@ import (
 // a profile that spells the tools longer lowers it with nothing else told.
 //
 // Mutation: add 9 to toolNameRoom's longest prefix, or count a namespace
-// without its separator, and this is red; drop Muse Code's name_prefix back
-// into its host_prefix and the limit reads 45.
+// without its separator, or a bare-named one's namespace, and this is red;
+// drop Muse Code's name_prefix back into its host_prefix and the limit reads 45.
 func TestTheToolNameLimitFollowsTheLongestHarnessPrefix(t *testing.T) {
 	t.Parallel()
 	longest, by := 0, ""
@@ -46,6 +46,12 @@ func TestTheToolNameLimitFollowsTheLongestHarnessPrefix(t *testing.T) {
 	if got, want := toolNameRoom([]Profile{namespaced}), ModelToolNameMax-len("mcp__crewlet_with_a_long_namespace__"); got != want {
 		t.Errorf("a namespaced profile leaves %d, want %d: the namespace and the separator are the model's", got, want)
 	}
+	bare := namespaced.Clone()
+	bare.Requests.BareNames = true
+	if got := toolNameRoom([]Profile{bare}); got != ModelToolNameMax {
+		t.Errorf("a profile whose model names a tool bare leaves %d, want all %d: no name of its "+
+			"model's holds the server's", got, ModelToolNameMax)
+	}
 }
 
 // EVERY HARNESS SPELLS THE ENGINE'S TOOLS IN A MODEL'S OWN CHARACTERS: the prefix a
@@ -62,7 +68,7 @@ func TestEveryHarnessSpellsTheEnginesToolsAsItsModelReadsThem(t *testing.T) {
 		p, _ := Builtin(name)
 		prefix := p.ModelToolPrefix()
 		if prefix == "" {
-			if p.MCP != nil {
+			if p.MCP != nil && (p.Requests == nil || !p.Requests.BareNames) {
 				t.Errorf("%s runs the engine's tools and says nothing of how its model reads them", name)
 			}
 			continue

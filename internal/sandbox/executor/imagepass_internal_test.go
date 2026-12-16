@@ -426,7 +426,7 @@ func TestACodexRunsFiguresAreReadOffTheLinesOfTheirKinds(t *testing.T) {
 			got, strings.Contains(out, "mcp_tool_call_end"))
 	}
 	d := &codexEvents{}
-	decodeAll(d, append(codexStream(t, "stream-mcp.jsonl"), out...))
+	decodeAll(d, append(codexStream(t, "stream-mcp.jsonl"), recordsAdded(t, []byte(out))...))
 	figures, ok := d.figures()
 	if spent, stated := d.runSpend(); !ok || !stated || spent.output != 40 || figures.model != "gpt-6.2-sol" ||
 		!d.interrupted {

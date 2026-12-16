@@ -310,6 +310,11 @@ var subjectOf = map[string]subject{
 	SteerTurnTool:      {kind: authz.KindPerson, inTool: true},
 	AnswerExecutorTool: {kind: authz.KindPerson, inTool: true},
 	RunScheduleTool:    {kind: authz.KindPerson, inTool: true},
+	// A plan reset resolves its typed handle as a pause does
+	// (sessionplanreset.go).
+	ResetSessionPlansTool: {kind: authz.KindPerson, inTool: true},
+	// A memory delete too (seatmemory.go).
+	DeleteSeatMemoryTool: {kind: authz.KindPerson, inTool: true},
 
 	// An artifact is decided on its stored row (owner, shares, whether an
 	// agent owns it) and, in a turn somebody woke, again for them, so each
@@ -576,7 +581,7 @@ func (g *gatedSeat) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 // admit is what every call of a gated tool passes on all three paths — the
 // ARGUMENTS, then the AUTHORITY — answering nil to run the tool or the result
 // to answer instead. Arguments are checked here because every caller (a turn,
-// a worker, an executor's bridge, the operator's assistant, the HTTP surface)
+// an executor's bridge, the operator's assistant, the HTTP surface)
 // reaches a builtin through this wrapper ([ErrUndeclaredArgument]).
 func (g *gated) admit(ctx context.Context, args map[string]any) *mcp.Result {
 	if unread := undeclared(g.Callable, args); len(unread) > 0 {

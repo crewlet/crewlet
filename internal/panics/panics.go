@@ -37,10 +37,6 @@ const (
 	ScopeToolCall Scope = "tool_call"
 	// ScopePrefetch is a block of a turn's prefetched context.
 	ScopePrefetch Scope = "prefetch"
-	// ScopeSubagent is a worker a seat delegated a task to.
-	ScopeSubagent Scope = "subagent"
-	// ScopeReflection is the learning pass after a turn.
-	ScopeReflection Scope = "reflection"
 	// ScopeSeat is a seat host's tick, hook, sweep or gate.
 	ScopeSeat Scope = "seat"
 	// ScopeQueue is a queue handler, listener, answerer or stream handler.
@@ -58,8 +54,8 @@ const (
 	ScopeSessionTake Scope = "session_take"
 )
 
-var scopes = []Scope{ScopeTurn, ScopeToolCall, ScopePrefetch, ScopeSubagent, ScopeReflection,
-	ScopeSeat, ScopeQueue, ScopeCoordination, ScopeCodeHook, ScopeRelay, ScopeAPI, ScopeSessionTake}
+var scopes = []Scope{ScopeTurn, ScopeToolCall, ScopePrefetch, ScopeSeat, ScopeQueue,
+	ScopeCoordination, ScopeCodeHook, ScopeRelay, ScopeAPI, ScopeSessionTake}
 
 // Scopes is every scope, in a fixed order.
 func Scopes() []Scope { return slices.Clone(scopes) }

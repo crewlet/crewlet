@@ -17,8 +17,8 @@ import (
 //
 // internal/toolname's walk holds every string literal in the module to the
 // tool names a model is offered ([toolnametest.Names]). A phase surface also
-// offers tools no registry row names (the submissions, the discovery pair,
-// `delegate`, `ask_and_wait`, `wait_for_browser`); one the set lacks is a name
+// offers tools no registry row names (the submissions, `ask_and_wait`,
+// `wait_for_browser`); one the set lacks is a name
 // the walk never reads, so a literal copy of it passes. So each is held to
 // the set here, where the surfaces are built.
 //
@@ -36,7 +36,6 @@ func TestEveryToolAPhaseSurfaceOffersOfItsOwnIsANameTheWalkReads(t *testing.T) {
 	r, reg := buildWith(t, []phase.Entry{{Key: "default", Provider: prov}}, buildOpts{
 		launcher: launcher,
 		ask:      builtin.NewAskAndWait(builtin.RunAskDeps{Desk: noAsks{}}),
-		subagent: &runner.SubagentConfig{Limits: shipped()},
 		browser:  builtin.NewWaitForBrowser(noBrowserWaits{}),
 	})
 	if _, _, err := r.Execute(context.Background(), 1, "", nil); err != nil {
@@ -50,16 +49,6 @@ func TestEveryToolAPhaseSurfaceOffersOfItsOwnIsANameTheWalkReads(t *testing.T) {
 		t.Fatal("the reviewer made no model request, so its surface was never read")
 	}
 
-	onboarding := marking()
-	onboarded := onboardingRunner(t, &markers{claimHeld: true}, runner.NewLatch(), onboarding)
-	if _, err := onboarded.Onboard(context.Background()); err != nil {
-		t.Fatalf("Onboard: %v", err)
-	}
-	onboard := onboarding.offeredFor("onboarding")
-	if len(onboard) == 0 {
-		t.Fatal("the onboarding pass made no model request, so its surface was never read")
-	}
-
 	for _, surface := range []struct {
 		phase    string
 		offered  []string
@@ -67,7 +56,6 @@ func TestEveryToolAPhaseSurfaceOffersOfItsOwnIsANameTheWalkReads(t *testing.T) {
 	}{
 		{"the executor's run", toolNames(launcher.last(t).Surface.ToolDefs()), reg.Names()},
 		{"the reviewer", reviewed[0], reg.Names()},
-		{"the onboarding pass", onboard[0], []string{"reflect_and_persist", "mark_onboarded"}},
 	} {
 		var own []string
 		for _, name := range surface.offered {

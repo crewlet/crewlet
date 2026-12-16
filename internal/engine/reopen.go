@@ -73,8 +73,7 @@ func (e *Engine) reopenAgentRun(ctx context.Context, run sandbox.PendingRun) {
 	}
 
 	// THE RUN'S CONTEXT, as its launch had it: its trace, and the seat a
-	// model call made inside one of its calls — a delegated worker's — runs
-	// its harness as.
+	// model call made inside one of its calls runs its harness as.
 	ctx = parkedRunContext(ctx, run)
 
 	input, _, err := e.parkedTurnRunner(ctx, company, resumeInput{
@@ -108,13 +107,12 @@ func (e *Engine) reopenAgentRun(ctx context.Context, run sandbox.PendingRun) {
 	// still runs, whose update has not landed, is counted by the reopened
 	// call log, so no call made here derives its operation id.
 	reopened, err := r.ReopenAgentRun(ctx, state, bridgedCalls(calls.Calls), unfinishedCalls(calls.InFlight),
-		identitiesOf(calls.Unlisted()), identitiesOf(calls.Absorbed()),
-		bridgedOf(run.Launch.Bridged), run.Launch.SessionStart == sandbox.SessionStartContinued)
+		identitiesOf(calls.Unlisted()), run.Launch.SessionStart == sandbox.SessionStartContinued)
 	if err != nil {
 		refuse("the run's tool surface could not be rebuilt", "error", err.Error())
 		return
 	}
-	ledger := newBridgeLedger(rt.pending, reopened.Meter)
+	ledger := newBridgeLedger(rt.pending)
 	ledger.nudge = e.nudgeRun
 	// THE RUN'S CALLS GO ON IN ITS OWN ORDER: the session numbers its calls
 	// after the last one the log records, a call still in flight there among
@@ -127,7 +125,7 @@ func (e *Engine) reopenAgentRun(ctx context.Context, run sandbox.PendingRun) {
 	// reading the box's calls from here on is this build's, whatever the
 	// launch's was, and the row records neither.
 	manager := rt.coordinator.Manager()
-	job := run.NamedJob(calls.LastSeq(), manager.CallIDMeta(run.Harness), manager.MCPCallCeiling(run.Harness))
+	job := run.NamedJob(calls.LastSeq(), manager.JobTerms(run.Harness))
 	session := &mcpbridge.Session{
 		RunID: run.TurnID, Handle: handle, Role: seat.Name,
 		Surface: reopened.Surface, Ledger: ledger,

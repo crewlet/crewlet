@@ -1,0 +1,99 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+)
+
+// THE ANTIGRAVITY CLI HOOK ADAPTER (-adapter agy-hook), a one-shot one: the
+// run directory's `.agents/hooks.json` runs the helper once per firing of its
+// PreInvocation and Stop hooks, the hook's JSON on stdin (measured on 1.5.30).
+// A PreInvocation at or past -step-cap, which counts the turn's main-loop
+// requests from 0 (`invocationNum`, carried across a Stop's continue), ends
+// the turn ([agyCapAnswer]); one after the first takes at the bridge's
+// after-a-batch boundary, as its request follows a step's results; a Stop
+// takes at the finish. The answer goes on stdout, the token on stderr. The
+// engine's own count of the stream's requests holds the cap too, a
+// checkpoint's included, which fires no PreInvocation (measured); this is
+// its fast stop.
+
+// agyInputBytes bounds the hook's input read: ids, paths, the model's name and
+// the turn's last user input, which is the brief.
+const agyInputBytes = 16 << 20
+
+// agyHookInput is the part of an Antigravity CLI hook's input the adapter reads.
+type agyHookInput struct {
+	Event      string `json:"hookEventName"`
+	Invocation int    `json:"invocationNum"`
+}
+
+// agyCapWords is the error the cap's stop writes, which 1.5.30 hands on as its
+// result's error: internal/sandbox/executor's agyCapWords, which reads it.
+const agyCapWords = "crewlet: the run reached its turn cap"
+
+// agyCapAnswer is the answer that ends a turn: an error step, and the
+// termination 1.5.30 ends the turn on (measured).
+var agyCapAnswer = func() string {
+	answer, _ := json.Marshal(map[string]any{
+		"injectSteps":         []any{map[string]any{"errorMessage": map[string]string{"userMessage": agyCapWords}}},
+		"terminationBehavior": "terminate"})
+	return string(answer) // strings alone cannot fail to encode
+}()
+
+// runAgyHook is one firing: the exit status, the answer on stdout and the
+// take's token on stderr. Every failure exits 0 with nothing on stdout, so the
+// harness goes on with nothing handed over and the note is told again.
+func runAgyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
+	_ func(string) string) int {
+
+	logger := log.New(stderr, "notehelper: ", 0)
+	raw, err := io.ReadAll(io.LimitReader(stdin, agyInputBytes))
+	if err != nil {
+		logger.Print("the hook's input could not be read")
+		return exitDone
+	}
+	var in agyHookInput
+	if json.Unmarshal(raw, &in) != nil {
+		logger.Print("the hook's input is not the JSON object Antigravity CLI hands a hook")
+		return exitDone
+	}
+	var boundary string
+	switch {
+	case in.Event == "PreInvocation" && f.stepCap > 0 && in.Invocation >= f.stepCap:
+		_, _ = io.WriteString(stdout, agyCapAnswer)
+		return exitDone
+	case in.Event == "PreInvocation" && in.Invocation > 0:
+		boundary = boundaryBatch
+	case in.Event == "Stop":
+		boundary = boundaryFinish
+	default:
+		return exitDone
+	}
+	cfg, err := readTakeConfig(f.config)
+	if err != nil {
+		logger.Print(err)
+		return exitDone
+	}
+	if cfg.Endpoint == "" {
+		return exitDone
+	}
+	ctx, cancel := context.WithTimeout(ctx, onceBudget)
+	defer cancel()
+	answer, token, err := take(ctx, cfg, boundary)
+	switch {
+	case err != nil:
+		logger.Printf("no note was taken: %v", err)
+		return exitDone
+	case answer == "":
+		return exitDone
+	}
+	// THE ANSWER FIRST, then its token: a token on the record stands for an
+	// answer written whole.
+	if _, err := io.WriteString(stdout, answer); err != nil {
+		return exitDone
+	}
+	_, _ = io.WriteString(stderr, token+"\n")
+	return exitDone
+}

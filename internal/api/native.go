@@ -707,6 +707,10 @@ func NativeOperatorHalves(e *engine.Engine) func() (operator.Halves, bool) {
 		halves.Instructions = engine.InstructionsToolDeps(e)
 		// AND A SCHEDULE RUN NOW, claimed on the fleet and sent from here.
 		halves.ScheduleRuns = engine.ScheduleRunToolDeps(e)
+		// AND A RESET OF A SEAT'S CONVERSATION'S PLANS, the engine's write.
+		halves.PlanResets = engine.SessionPlanResetToolDeps(e)
+		// AND A DELETE OF A SEAT'S HARNESS MEMORY, the engine's write too.
+		halves.SeatMemory = engine.SeatMemoryDeleteToolDeps(e)
 		if c := e.Company(); c != nil && c.Config != nil {
 			halves.Company = c.Config.Name
 		}

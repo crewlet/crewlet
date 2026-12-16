@@ -25,8 +25,8 @@ import (
 // bound to its job and the round that job works in and names both on every
 // append. So a call answered only after a relaunch carried the round on (the
 // log opened to the next job meanwhile) is listed in the round's log, marked
-// late, rather than dropped; the next job's resume hands the runner the call
-// with its mark; and the next job's record is not charged for it.
+// late, rather than dropped; and the next job's resume hands the runner the
+// call with its mark.
 //
 // Mutation: append under the job alone, or bind the ledger to the job without
 // its round, and the call is dropped; carry no mark to the runner, and the
@@ -39,8 +39,8 @@ func TestALateCallReachesItsRoundsLogThroughItsSessionsLedger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
-	l := &bridgeLedger{store: store, spend: &steppingMeter{}}
-	l.bind(first.NamedJob(first.OpenedAfter, "", 0))
+	l := &bridgeLedger{store: store}
+	l.bind(first.NamedJob(first.OpenedAfter, sandbox.JobTerms{}))
 
 	next, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe", Continues: true},
 		sandbox.Fence{})
@@ -51,7 +51,7 @@ func TestALateCallReachesItsRoundsLogThroughItsSessionsLedger(t *testing.T) {
 		t.Fatalf("the relaunch works in round %q, want the one it carried on, %q", next.Round, first.Round)
 	}
 	started := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
-	if err := l.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "delegate"}, Seq: 1,
+	if err := l.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "a2a_ask"}, Seq: 1,
 		StartedAt: started}); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestALateCallReachesItsRoundsLogThroughItsSessionsLedger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BridgeLog: %v", err)
 	}
-	if len(logged.Calls) != 1 || logged.Calls[0].Name != "delegate" || !logged.Calls[0].Late {
+	if len(logged.Calls) != 1 || logged.Calls[0].Name != "a2a_ask" || !logged.Calls[0].Late {
 		t.Fatalf("the round's log lists %+v, want the old session's late call, marked", logged.Calls)
 	}
 	// AND A RESUME OF THE NEXT JOB HANDS THE RUNNER THE CALL MARKED, which no
@@ -68,14 +68,6 @@ func TestALateCallReachesItsRoundsLogThroughItsSessionsLedger(t *testing.T) {
 	if resumed := runnerResume(resumeInput{Run: next, Bridged: logged}, nil, nil, nil); len(resumed.Bridged) != 1 ||
 		!resumed.Bridged[0].Late {
 		t.Errorf("the next job's resume hands the runner %+v, want the late call marked", resumed.Bridged)
-	}
-	row, found, err := store.Get(ctx, "run-1")
-	if err != nil || !found {
-		t.Fatalf("Get: found %v, %v", found, err)
-	}
-	if row.Launch.Bridged != (sandbox.EngineSpend{}) {
-		t.Errorf("the next job's record holds a bridged spend of %+v, want none: the late call's is no job's",
-			row.Launch.Bridged)
 	}
 }
 
@@ -109,7 +101,7 @@ func TestARecordOfAnEarlierRoundReachesTheNextRoundsLogThroughItsSessionsLedger(
 		t.Fatalf("BeginLaunch: %v", err)
 	}
 	l, logs := readingLedger(store)
-	l.bind(first.NamedJob(first.OpenedAfter, "", 0))
+	l.bind(first.NamedJob(first.OpenedAfter, sandbox.JobTerms{}))
 	next, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe"}, sandbox.Fence{})
 	if err != nil {
 		t.Fatalf("the send-back's launch: %v", err)
@@ -118,7 +110,7 @@ func TestARecordOfAnEarlierRoundReachesTheNextRoundsLogThroughItsSessionsLedger(
 		t.Fatalf("the send-back works in round %q, the one before it: the case exercises nothing", next.Round)
 	}
 	started := time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC)
-	if err := l.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "delegate"}, Seq: 4,
+	if err := l.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "a2a_ask"}, Seq: 4,
 		StartedAt: started, Abandoned: true}); err != nil {
 		t.Fatalf("the record of the earlier round answered %v, want no error", err)
 	}
@@ -129,7 +121,7 @@ func TestARecordOfAnEarlierRoundReachesTheNextRoundsLogThroughItsSessionsLedger(
 	if err != nil {
 		t.Fatalf("BridgeLog: %v", err)
 	}
-	if len(logged.Calls) != 1 || logged.Calls[0].Name != "delegate" || !logged.Calls[0].Late ||
+	if len(logged.Calls) != 1 || logged.Calls[0].Name != "a2a_ask" || !logged.Calls[0].Late ||
 		logged.Calls[0].Seq != 0 {
 		t.Errorf("the next round's log lists %+v, want the earlier round's call, late with no place", logged.Calls)
 	}
@@ -188,26 +180,26 @@ func TestAResumeHandsTheRunnerHowManyLateCallsItsLogDropped(t *testing.T) {
 // A LAUNCHED SESSION'S CALL THAT OUTLIVES ITS JOB IS LISTED IN ITS ROUND. The
 // launch binds its session to the job and its round, as the store opened them,
 // before the job's box exists, so a call still running when a relaunch carries
-// the round on (a delegated worker, here) is listed in the round's log, marked
-// late, and the job the row now holds is charged none of it.
+// the round on (a question to a colleague, here) is listed in the round's log,
+// marked late.
 //
 // Mutation: bind the session to its job without its round, and the call is
 // dropped.
 func TestALaunchedSessionsCallOutlivingItsJobIsListedInItsRound(t *testing.T) {
 	t.Parallel()
-	delegate := newHeldTool("delegate")
-	run := launchBridged(t, "t-late-round", delegate)
+	asked := newHeldTool("a2a_ask")
+	run := launchBridged(t, "t-late-round", asked)
 	first := run.row(t, "t-late-round")
 
 	answered := make(chan struct{})
 	go func() {
 		defer close(answered)
-		run.call(t, "delegate")
+		run.call(t, "a2a_ask")
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	select {
-	case <-delegate.entered:
+	case <-asked.entered:
 	case <-ctx.Done():
 		t.Fatal("the bridged call never reached its tool")
 	}
@@ -217,15 +209,12 @@ func TestALaunchedSessionsCallOutlivingItsJobIsListedInItsRound(t *testing.T) {
 	if err != nil || next.Round != first.Round {
 		t.Fatalf("the relaunch that carries the round on = round %q, %v; want %q", next.Round, err, first.Round)
 	}
-	close(delegate.release)
+	close(asked.release)
 	<-answered
 
 	logged := run.calls(t, "t-late-round")
-	if len(logged.Calls) != 1 || logged.Calls[0].Name != "delegate" || !logged.Calls[0].Late {
-		t.Fatalf("the round's log lists %+v, want the worker that outlived its job, marked late", logged.Calls)
-	}
-	if spent := run.row(t, "t-late-round").Launch.Bridged; spent != (sandbox.EngineSpend{}) {
-		t.Errorf("the job the row holds is charged %+v of the call that outlived the job before it", spent)
+	if len(logged.Calls) != 1 || logged.Calls[0].Name != "a2a_ask" || !logged.Calls[0].Late {
+		t.Fatalf("the round's log lists %+v, want the call that outlived its job, marked late", logged.Calls)
 	}
 }
 
@@ -304,7 +293,7 @@ func TestALateCallsAppendIsAskedOnceAndAnswersNoError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &replacedStore{}
 		l, _ := readingLedger(store)
-		if err := l.Record(t.Context(), "run-1", mcpbridge.Call{Call: tools.Call{Name: "delegate"}, Seq: 1}); err != nil {
+		if err := l.Record(t.Context(), "run-1", mcpbridge.Call{Call: tools.Call{Name: "a2a_ask"}, Seq: 1}); err != nil {
 			t.Errorf("a late call's update answered %v, want no error: an error is one its bridge says, and "+
 				"an owed one it asks for again", err)
 		}

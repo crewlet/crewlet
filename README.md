@@ -10,7 +10,7 @@ Crewlet is a source-available Go engine for orchestrating hierarchically organiz
 AI agent companies. You describe a company in YAML — mission, org chart, roles,
 policies, integrations — and Crewlet runs it: one persistent agent per seat,
 planning and executing real work in chat, your issue tracker, and your code host,
-learning from what it did, and escalating to the humans in the org chart when stuck.
+and escalating to the humans in the org chart when stuck.
 
 [![Release](https://img.shields.io/github/v/release/crewlet/crewlet?style=flat-square&color=7c56ff&label=release)](https://github.com/crewlet/crewlet/releases)
 [![CI](https://github.com/crewlet/crewlet/actions/workflows/ci.yml/badge.svg)](https://github.com/crewlet/crewlet/actions/workflows/ci.yml)
@@ -58,8 +58,8 @@ Identity, delegation, communication and knowledge are scoped by a seat's place i
 </td>
 <td width="33%" align="center" valign="top">
 <img src="docs/assets/knowledge.svg" width="64" alt=""><br>
-<b>Memory that compounds</b><br>
-<sub>Agents search the team knowledge base at query time, keep a private diary, recall similar past turns and synthesize reusable skills.</sub>
+<b>Knowledge and continuity</b><br>
+<sub>Agents search the team knowledge base at query time and carry each conversation's session from one turn to the next.</sub>
 </td>
 <td width="33%" align="center" valign="top">
 <img src="docs/assets/human-in-loop.svg" width="64" alt=""><br>
@@ -174,12 +174,12 @@ Crewlet is the engine; you choose the surfaces your agents work on: [Choosing yo
 
 | | Options |
 |---|---|
-| **LLM** | Every model through the vendor's own [harness](docs/concepts/llm-backends.md): Claude Code for Anthropic's (Claude plan or API key), Codex for OpenAI's, **OpenCode for open models** on OpenRouter, a hosted provider or your own server. Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent or Pi runs each seat's executor |
+| **LLM** | Every model through the vendor's own [harness](docs/concepts/llm-backends.md): Claude Code for Anthropic's (Claude plan or API key), Codex for OpenAI's, **OpenCode for open models** on OpenRouter, a hosted provider or your own server. Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI runs each seat's executor |
 | **Tracker** | [Jira](docs/integrations/jira.md) (Cloud or Data Center) or [GitLab](docs/integrations/gitlab.md) / [GitHub](docs/integrations/github.md) issues |
 | **Knowledge base** | [Confluence](docs/integrations/confluence.md) (searched at turn start and on demand, as the asking seat) |
 | **Code host** | [Gitlet, the engine's own](docs/concepts/gitlet.md) (clone and push over HTTPS, changes reviewed in the dashboard, can run beside a vendor), [GitLab](docs/integrations/gitlab.md) (gitlab.com or self-hosted) or [GitHub](docs/integrations/github.md) (github.com or Enterprise Server) |
 | **Chat** | [Chatlet, the engine's own](docs/concepts/chatlet.md) (dashboard rooms; the default where no vendor is declared) or [Slack](docs/integrations/slack.md) (one app per agent) |
-| **Code sandbox** | [The engine host](docs/concepts/code-sandbox.md), as a process tree or a container, with Claude Code, Codex, Qwen Code, OpenCode, GitHub Copilot CLI, Grok Build, Muse Code, Kimi Code, Hermes Agent or Pi as the harness |
+| **Code sandbox** | [The engine host](docs/concepts/code-sandbox.md), as a process tree or a container, with Claude Code, Codex, Qwen Code, OpenCode, GitHub Copilot CLI, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI as the harness |
 
 The knowledge base is **single-homed**: one searcher per company, because two would make the answer to "what do we already know about this" depend on which was asked. It sits behind the backend-neutral `knowledge.Searcher` seam, so a second backend is a new implementation. Everything else composes: a company can run GitHub beside GitLab (a migration, an open-source presence).
 
@@ -264,7 +264,7 @@ Full reference: [CLI](docs/reference/cli.md) ·
 **Core concepts**
 - [Overview](docs/concepts/overview.md) · [Organization model](docs/concepts/organization-model.md) · [Humans in the org chart](docs/concepts/humans-in-the-org.md)
 - [Agent runtime](docs/concepts/agent-runtime.md) · [Turn engine](docs/concepts/turn-engine.md) · [LLM backends](docs/concepts/llm-backends.md) · [Code sandbox](docs/concepts/code-sandbox.md)
-- [Knowledge system](docs/concepts/knowledge-system.md) · [Chatlet](docs/concepts/chatlet.md) · [Agent learning](docs/concepts/agent-learning.md) · [Tool skills](docs/concepts/tool-skills.md)
+- [Knowledge system](docs/concepts/knowledge-system.md) · [Chatlet](docs/concepts/chatlet.md) · [Tool skills](docs/concepts/tool-skills.md)
 - [Event system](docs/concepts/event-system.md) · [Scheduling](docs/concepts/scheduling.md) · [Configuration](docs/concepts/configuration.md)
 - [Ask Crewlet](docs/concepts/assistant.md): ask questions and approve changes, acting as you
 

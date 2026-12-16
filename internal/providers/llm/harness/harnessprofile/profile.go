@@ -5,6 +5,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -273,6 +274,17 @@ func (p *Profile) ReadsRecordEvents() bool {
 		slices.ContainsFunc(p.AuthEvents, func(e AuthEvent) bool { return e.In == EventsInRecord })
 }
 
+// ErrorMatch is one line a harness prints for a run that failed despite
+// exiting zero ([Profile.ErrorMatch]).
+type ErrorMatch struct {
+	// Match picks the line out — see [Match].
+	Match []Match `yaml:"match"`
+	// Says is what the run's error says of it, the profile's own words: a
+	// line a run with tools prints may carry the tools' words, which no
+	// error quotes. Empty says only that the harness reported a failure.
+	Says string `yaml:"says,omitempty"`
+}
+
 // MarkerScope says WHERE a harness's failure prose can appear, and therefore
 // where [LimitMarker] and [AuthMarker] sentinels may be matched.
 type MarkerScope string
@@ -282,7 +294,7 @@ const (
 	// default, required where a harness reports a spent plan AS its answer
 	// (Claude Code, on a ZERO exit).
 	//
-	// On a run not reported failed (non-zero exit or [Profile.ErrorPaths]) the
+	// On a run not reported failed (non-zero exit, [Profile.ErrorPaths] or [Profile.ErrorMatch]) the
 	// answer is the model's own words, so a sentinel counts only where it BEGINS
 	// the answer's first non-empty line; anywhere in a failed run. Stderr is
 	// matched anywhere. Without the anchoring a seat asked about its quota
@@ -349,7 +361,8 @@ const (
 	WebToolsAllowed WebTools = "allowed"
 	// WebToolsDenied runs the harness with web off through the profile's
 	// [WebDenial]; Load refuses it on a profile with none rather than run a
-	// harness that still fetches.
+	// harness that still fetches, unless the harness has no web tool to turn
+	// off ([Profile.NoWebTools]).
 	WebToolsDenied WebTools = "denied"
 	// WebToolsSearch runs the harness with its vendor's web search and no
 	// other tool, through the profile's [WebSearch]: Ask Crewlet's search run,
@@ -666,6 +679,13 @@ type SystemPromptFile struct {
 	// Discovered says the harness FINDS the file by location instead of being
 	// handed its path ([Discovery]).
 	Discovered Discovery `yaml:"discovered,omitempty"`
+
+	// MaxBytes is the most of the file, as written, the harness keeps whole:
+	// a call whose file would be longer is refused before the harness starts
+	// (an oversize failure), never run with its instructions cut unseen. Zero
+	// is no bound. Antigravity CLI cuts an AGENTS.md past 24,000 bytes
+	// (measured on 1.5.30).
+	MaxBytes int `yaml:"max_bytes,omitempty"`
 }
 
 // Discovery is how a harness comes to read a file it finds by location.
@@ -896,6 +916,14 @@ type Profile struct {
 	// ErrorPaths locates a boolean the harness sets when it failed despite
 	// exiting zero.
 	ErrorPaths []Path `yaml:"error_paths,omitempty"`
+
+	// ErrorMatch is each line the harness prints when the run failed despite
+	// exiting zero, for a harness that says so by a value rather than a
+	// boolean ErrorPaths could read: Antigravity CLI's `result` with `status:
+	// "ERROR"`, which a per-minute 429 ends on, exit 0 (measured on 1.5.30),
+	// or its step of a builtin the call refuses that ran to DONE anyway. A
+	// line meeting every condition of any one marks the run failed.
+	ErrorMatch []ErrorMatch `yaml:"error_match,omitempty"`
 
 	// Usage locates the token counts in stdout, or in the report
 	// [Profile.UsageFileArgs] or [Profile.UsageArgs] names.
@@ -1210,6 +1238,12 @@ type Profile struct {
 	// tool policy from a file ([SeedFile]).
 	SeedFiles []SeedFile `yaml:"seed_files,omitempty"`
 
+	// DenyReasons are the reasons a seed file's hooks refuse a call with, by
+	// key: `{deny_command_json:<key>}` in a seed file's content is filled, as
+	// the profile loads, with the JSON string of a command printing the
+	// [Refusal] ([shellword.PrintJSON]), so no reason is quoted by hand.
+	DenyReasons map[string]string `yaml:"deny_reasons,omitempty"`
+
 	// WebTools is the stance on the harness's own web tools ([WebTools]); empty
 	// reads as allowed. Set per entry through overrides; no built-in sets it.
 	WebTools WebTools `yaml:"web_tools,omitempty"`
@@ -1221,6 +1255,11 @@ type Profile struct {
 	// WebDenial is how the harness turns its web tools off, or nil where no
 	// measured way exists ([WebDenial]).
 	WebDenial *WebDenial `yaml:"web_denial,omitempty"`
+	// NoWebTools says the harness's runs have no web tool of their own on any
+	// route, by construction, so there is nothing for a [WebDenial] to turn
+	// off: `web_tools: denied` is the run as it stands, and allowed keeps no
+	// web either. WebToolsNote says how that holds.
+	NoWebTools bool `yaml:"no_web_tools,omitempty"`
 	// WebSearch is this harness's search-only run, or nil where it has no
 	// measured one. See [WebSearch].
 	WebSearch *WebSearch `yaml:"web_search,omitempty"`
@@ -1381,8 +1420,9 @@ func (p *Profile) EffectiveWebTools() WebTools {
 	return p.WebTools
 }
 
-// CanDenyWeb reports whether the profile has a way to turn its web tools off.
-func (p *Profile) CanDenyWeb() bool { return p.WebDenial.changes() }
+// CanDenyWeb reports whether the profile can run with no web tool: it has a
+// way to turn them off, or none to turn off ([Profile.NoWebTools]).
+func (p *Profile) CanDenyWeb() bool { return p.NoWebTools || p.WebDenial.changes() }
 
 // withWebDenied is the profile run with web off: stance set, every field the
 // denial names replaced. The denial is kept (the doctor prints it), so applying
@@ -1746,6 +1786,9 @@ func (p *Profile) problems() []string {
 			"only exists in a jsonl stream", p.EffectiveOutput())
 	}
 	p.validateEveryStep(add)
+	for i, m := range p.ErrorMatch {
+		validateMatches(add, fmt.Sprintf("error_match[%d].match", i), m.Match)
+	}
 	for _, ch := range p.channels() {
 		ch.validate(add)
 	}
@@ -1966,6 +2009,14 @@ func (p *Profile) validateWebStance(add func(string, ...any)) {
 		add("web_tools is search but the profile has no web_search, so this harness has " +
 			"no measured search-only run")
 	}
+	if p.NoWebTools && p.WebDenial != nil {
+		add("no_web_tools says the harness has no web tool, so web_denial has nothing to " +
+			"turn off: remove one of them")
+	}
+	if p.NoWebTools && p.WebSearch != nil {
+		add("no_web_tools says the harness has no web tool, but web_search runs its web " +
+			"search: remove one of them")
+	}
 	if p.WebDenial != nil && !p.WebDenial.changes() {
 		add("web_denial sets none of complete_args, seed_files, system_prompt and " +
 			"append_system_prompt, so it turns nothing off; say what the harness runs with " +
@@ -1976,7 +2027,7 @@ func (p *Profile) validateWebStance(add func(string, ...any)) {
 		add("web_denial.mcp is set but the profile has no mcp block to replace it in")
 	}
 	switch {
-	case p.EffectiveWebTools() == WebToolsDenied && p.WebDenial == nil:
+	case p.EffectiveWebTools() == WebToolsDenied && p.WebDenial == nil && !p.NoWebTools:
 		// Refused rather than run: a helper runs an entry on exactly this
 		// claim, which the harness would not honour.
 		add("web_tools is denied but the profile has no web_denial, so this harness "+
@@ -2727,6 +2778,10 @@ func (ch namedChannel) validate(add func(string, ...any)) {
 		add("%s.file is set but the channel writes no file — give %s.args a {file} "+
 			"placeholder, set %s.env, or make the file discovered", f, f, f)
 	}
+	if ch.File.MaxBytes < 0 {
+		add("%s.file.max_bytes is %d — give the most bytes the harness keeps of the "+
+			"file, or leave it unset for no bound", f, ch.File.MaxBytes)
+	}
 	if tpl := ch.File.Template; tpl != "" && !strings.Contains(tpl, "{system}") {
 		add("%s.file.template has no {system} placeholder — every call would hand "+
 			"the harness the same fixed file and no seat's identity", f)
@@ -2818,8 +2873,10 @@ func (p *Profile) ValidateCredentials(name string) error {
 	for _, env := range slices.Sorted(maps.Keys(p.SubscriptionEnv)) {
 		// Set under subscription alone, where auth supplies the token: a
 		// credential here would sign in with a value no auth field names,
-		// stored unredacted.
-		if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || IsCredentialName(env)) {
+		// stored unredacted. A credential-shaped name holding a boolean is a
+		// switch, which carries no secret (Antigravity CLI's AGY_ADC_AUTH).
+		_, notSwitch := strconv.ParseBool(p.SubscriptionEnv[env])
+		if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || IsCredentialName(env) && notSwitch != nil) {
 			add("subscription_env names %q, which is a credential variable — it selects "+
 				"the login a subscription call signs in with and carries no secret; give "+
 				"a credential through the entry's auth", env)

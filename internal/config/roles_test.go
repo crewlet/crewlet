@@ -70,8 +70,6 @@ roles:
     llm:
       default: fast
       review: [big, bigger]
-      judge: cheap
-      triage: cheaper
 `).Roles[0].Seat()
 		if !slices.Equal(seat.LLM, org.ProviderKeys{"fast"}) {
 			t.Fatalf("default = %v", seat.LLM)
@@ -79,16 +77,10 @@ roles:
 		if !slices.Equal(seat.LLMReview, org.ProviderKeys{"big", "bigger"}) {
 			t.Fatalf("review = %v", seat.LLMReview)
 		}
-		if !slices.Equal(seat.LLMJudge, org.ProviderKeys{"cheap"}) {
-			t.Fatalf("judge = %v", seat.LLMJudge)
-		}
-		if !slices.Equal(seat.LLMTriage, org.ProviderKeys{"cheaper"}) {
-			t.Fatalf("triage = %v", seat.LLMTriage)
-		}
 		// A phase the mapping did not name stays unset, so the runtime
 		// falls back to the default chain rather than to a fabricated one.
-		if seat.LLMSubagent != nil {
-			t.Fatalf("subagent = %v", seat.LLMSubagent)
+		if seat.LLMTriage != nil {
+			t.Fatalf("triage = %v", seat.LLMTriage)
 		}
 	})
 
@@ -383,12 +375,15 @@ roles:
 // not the same answer as false.
 func TestToggleKeepsItsThirdState(t *testing.T) {
 	t.Parallel()
-	unset := mustCompany(t, "name: Acme\nroles:\n  - {name: CEO}\n").Roles[0]
-	if unset.LearningEnabled.IsSet() {
+	schedule := func(extra string) org.Schedule {
+		t.Helper()
+		return mustCompany(t, "name: Acme\nroles:\n  - name: CEO\n    schedules:\n"+
+			"      - {name: digest, cron: \"0 9 * * *\", task: post"+extra+"}\n").Roles[0].Schedules[0]
+	}
+	if schedule("").Enabled.IsSet() {
 		t.Fatal("an unstated toggle must read as unset")
 	}
-	off := mustCompany(t, "name: Acme\nroles:\n  - {name: CEO, learning_enabled: false}\n").Roles[0]
-	if !off.LearningEnabled.IsSet() || off.LearningEnabled.Or(true) {
+	if off := schedule(", enabled: false"); !off.Enabled.IsSet() || off.Enabled.Or(true) {
 		t.Fatal("an explicit false must be distinguishable from unset")
 	}
 }

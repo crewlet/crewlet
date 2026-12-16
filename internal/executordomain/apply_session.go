@@ -203,9 +203,9 @@ const (
 		INSERT INTO executor_sessions (
 			agent_handle, turn_id, conversation_key, work_key, harness, harness_version,
 			entry, session_id, object, object_hash, object_size, content_key, archive_format,
-			launch_seq, capture_seq, home, workspace, context_tokens, interrupted, trimmed,
+			launch_seq, capture_seq, home, workspace, context_tokens, interrupted, trimmed, shed_plans,
 			archive_bytes, plain_bytes, captured_at, read_through, absorbs, last_at, first_seq, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, turn_id) DO NOTHING`
 
 	// updateCaptureStatement is a later capture of a live turn, or its first
@@ -216,7 +216,7 @@ const (
 		UPDATE executor_sessions INDEXED BY ` + sessionKey + ` SET work_key = ?, harness = ?, harness_version = ?,
 			entry = ?, session_id = ?, object = ?, object_hash = ?, object_size = ?,
 			content_key = ?, archive_format = ?, launch_seq = ?, capture_seq = ?,
-			home = ?, workspace = ?, context_tokens = ?, interrupted = ?, trimmed = ?, archive_bytes = ?,
+			home = ?, workspace = ?, context_tokens = ?, interrupted = ?, trimmed = ?, shed_plans = ?, archive_bytes = ?,
 			plain_bytes = ?, captured_at = ?, read_through = ?, absorbs = ?, last_at = ?, version = ?
 		WHERE agent_handle = ? AND turn_id = ? AND end_seq IS NULL AND version < ?`
 
@@ -742,6 +742,23 @@ func archiveSized(media int, archiveBytes int64) bool {
 	return archiveBytes >= 0 && archiveBytes <= executorkeep.ArchiveMaxBytes && (archiveBytes > 0) == (media > 0)
 }
 
+// shedWellFormed reports whether a capture's shed plan files are what a pack
+// names ([executorkeep.ShedPlans.Within]), or none.
+func shedWellFormed(shed *executorkeep.ShedPlans) bool { return shed == nil || shed.Within() }
+
+// shedColumn is the shed_plans column's value of shed: its JSON, "" for none.
+// A well-formed shed always marshals ([shedWellFormed] is checked first).
+func shedColumn(shed *executorkeep.ShedPlans) string {
+	if shed == nil {
+		return ""
+	}
+	b, err := json.Marshal(shed)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
 // plainSized reports whether a capture states its plaintext as a take does
 // ([Capture.PlainBytes]): 0 to [executorkeep.SessionPlainMaxBytes].
 func plainSized(plain int64) bool { return plain >= 0 && plain <= executorkeep.SessionPlainMaxBytes }
@@ -954,6 +971,11 @@ func applyConversation(ctx context.Context, tx *sql.Tx, c applyContext, payload 
 			return 0, nil
 		}
 		return applyBoxArchive(ctx, tx, c, p)
+	case PlansReset:
+		if !c.on(ConversationSubject(p.Handle, p.ConversationKey, p.Turn)) {
+			return 0, nil
+		}
+		return applyPlansReset(ctx, tx, c, p)
 	}
 	return 0, fmt.Errorf("executordomain: the %s record at %s carries a %T",
 		c.record.Op, c.position, payload)
@@ -980,7 +1002,7 @@ func applyCapture(ctx context.Context, tx *sql.Tx, c applyContext, p Capture) (i
 	absorbs, wellFormed := absorbsOf(p.Absorbs, p.Turn, p.ReadThrough)
 	if !present(p.Handle) || !present(p.Turn) || p.ObjectSize <= 0 || p.SeatBudget <= 0 ||
 		p.ContextTokens < 0 || !plainSized(p.PlainBytes) || !nameable(p.Object, p.ObjectHash) || !wellFormed ||
-		!mediaWellFormed(p) {
+		!mediaWellFormed(p) || !shedWellFormed(p.ShedPlans) {
 		return 0, nil
 	}
 	// THE SEAT'S REMOVAL FIRST: a capture decided before a removal it did
@@ -1044,14 +1066,15 @@ func applyCapture(ctx context.Context, tx *sql.Tx, c applyContext, p Capture) (i
 		res, err = tx.ExecContext(ctx, updateCaptureStatement,
 			work, p.Harness, p.HarnessVersion, p.Entry, p.SessionID, p.Object, p.ObjectHash, p.ObjectSize,
 			p.ContentKey, p.ArchiveFormat, p.LaunchSeq, p.CaptureSeq, p.Home, p.Workspace,
-			p.ContextTokens, flag(p.Interrupted), flag(p.Trimmed), p.ArchiveBytes, p.PlainBytes, c.at(), readThrough,
-			absorbed, c.at(), c.packed, p.Handle, p.Turn, c.packed)
+			p.ContextTokens, flag(p.Interrupted), flag(p.Trimmed), shedColumn(p.ShedPlans), p.ArchiveBytes,
+			p.PlainBytes, c.at(), readThrough, absorbed, c.at(), c.packed, p.Handle, p.Turn, c.packed)
 	} else {
 		res, err = tx.ExecContext(ctx, insertCaptureStatement,
 			p.Handle, p.Turn, p.ConversationKey, work, p.Harness, p.HarnessVersion, p.Entry,
 			p.SessionID, p.Object, p.ObjectHash, p.ObjectSize, p.ContentKey, p.ArchiveFormat,
 			p.LaunchSeq, p.CaptureSeq, p.Home, p.Workspace, p.ContextTokens, flag(p.Interrupted),
-			flag(p.Trimmed), p.ArchiveBytes, p.PlainBytes, c.at(), readThrough, absorbed, c.at(), c.packed, c.packed)
+			flag(p.Trimmed), shedColumn(p.ShedPlans), p.ArchiveBytes, p.PlainBytes, c.at(), readThrough, absorbed,
+			c.at(), c.packed, c.packed)
 	}
 	if err != nil {
 		return written, fmt.Errorf("executordomain: record %s's capture of turn %s at %s: %w",
@@ -1541,6 +1564,10 @@ func applyDelete(ctx context.Context, tx *sql.Tx, c applyContext, p Delete) (int
 // late-retried `end` writes an ending-only row the retention takes in its
 // turn; a kept tombstone would only be one more row to take a term later.
 func removeTurn(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn string) (int, error) {
+	row, _, readErr := readSession(ctx, tx, handle, turn)
+	if readErr != nil {
+		return 0, readErr
+	}
 	written := 0
 	for _, statement := range []string{deleteSessionStatement, deleteTombStatement, turnServedStatement,
 		releaseSummaryStatement} {
@@ -1552,7 +1579,13 @@ func removeTurn(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn st
 		written += affected(res)
 	}
 	n, err := releaseSessionObjects(ctx, tx, c, handle, turn)
-	return written + n, err
+	if err != nil {
+		return written + n, err
+	}
+	// THE CONVERSATION'S RESET GOES WITH ITS LAST ROW: nothing is left for it
+	// to hide, and a key used again starts a new conversation.
+	dropped, err := dropPlanReset(ctx, tx, c, handle, row.conversationKey)
+	return written + n + dropped, err
 }
 
 // applySeat dispatches a record on a seat's subject: the seat's removal, or the
@@ -1627,6 +1660,7 @@ func removeSeat(ctx context.Context, tx *sql.Tx, c applyContext, handle string) 
 		{seatHarnessEntriesStatement, []any{handle}},
 		{seatHarnessTurnsStatement, []any{handle}},
 		{seatHarnessLeftOutStatement, []any{handle}},
+		{seatPlanResetsStatement, []any{handle}},
 		{removeSeatStatement, []any{handle, c.packed, c.at()}},
 	} {
 		res, execErr := tx.ExecContext(ctx, statement.sql, statement.args...)

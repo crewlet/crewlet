@@ -938,20 +938,16 @@ describe("seat fields", () => {
   });
 
   // THE ADVANCED FACTS ARE FIELDS NOW: the per-phase models on Model, and
-  // learning, workers, placement and the executor box's three numbers on
+  // placement and the executor box's three numbers on
   // Advanced. What the builder still does not edit (the box's setup and
   // environment, the tool credentials, the Datadog fallback) is shown with
   // where it is edited instead.
   test("the advanced settings are fields, and what stays the document's says where it is edited", () => {
     const doc = fixtureCompany();
-    Object.assign(doc, { workers: { researcher: {}, writer: {}, auditor: {} } });
     Object.assign(doc.units![0]!.roles![1]!, {
       llm_review: ["smart", "fast"],
-      llm_judge: "fast",
       llm_triage: "smart",
       sandbox: { env: { KEY: "__redacted__" }, max_turns: 40 },
-      workers: ["researcher", "writer"],
-      learning_enabled: false,
       placement: { labels: { region: "eu" } },
     });
     edit(keyedState(doc), "seat:dev");
@@ -960,16 +956,9 @@ describe("seat fields", () => {
     expect(reviewer.textContent).toContain("smart");
     expect(reviewer.textContent).toContain("fast");
     expect(
-      screen.getByRole("list", { name: "Chosen: Round-cap judge model providers" }).textContent,
-    ).toContain("fast");
-    expect(
       screen.getByRole("list", { name: "Chosen: Wake triage model providers" }).textContent,
     ).toContain("smart");
     tab("Advanced");
-    expect(field("Learning").textContent).toContain("Off");
-    expect(screen.getByRole("list", { name: "Chosen: Delegate templates" }).textContent).toContain(
-      "researcher",
-    );
     expect(screen.getByRole("list", { name: "Chosen: Node labels" }).textContent).toContain(
       "region=eu",
     );
@@ -982,8 +971,6 @@ describe("seat fields", () => {
     expect(fact("Executor box setup").textContent).toContain("1 variable · up to 40 turns");
     expect(fact("Executor box setup").textContent).toContain("edited in the configuration file");
     expect(fact("Datadog fallback").textContent).toContain("Another seat");
-    expect(within(section).queryByText("Workers")).toBeNull();
-    expect(within(section).queryByText("Learning")).toBeNull();
     expect(section.innerHTML).not.toContain("__redacted__");
   });
 
@@ -1014,7 +1001,6 @@ describe("seat fields", () => {
     });
     const view = edit(keyedState(doc), "seat:dev");
     tab("Advanced");
-    choose("Learning", "On");
     type("Pinned to node", "node-a");
     type("Rounds per run", "25");
     type("Paused for, in seconds", "0");
@@ -1022,7 +1008,6 @@ describe("seat fields", () => {
     apply();
     expect(view.state().log.ops).toHaveLength(1);
     const data = seatData(view.state(), "seat:dev");
-    expect(data.learning_enabled).toBe(true);
     expect(data.placement).toEqual({ node: "node-a", labels: { region: "eu" } });
     // THE BOX KEEPS WHAT IT DOES NOT EDIT, and 0 is a setting, never "unset".
     expect(data.sandbox).toEqual({
@@ -1506,8 +1491,8 @@ describe("problems", () => {
     const state = checkWithProblems(keyedState(fixtureCompany()), [
       problemAt(["units", 0, "roles", 1, "goal"], "units[0].roles[1].goal: too vague to act on"),
       problemAt(
-        ["units", 0, "roles", 1, "workers"],
-        "units[0].roles[1].workers: names no template",
+        ["units", 0, "roles", 1, "mcp_limits"],
+        "units[0].roles[1].mcp_limits: names no server",
       ),
     ]);
     edit(state, "seat:dev");
@@ -1515,7 +1500,7 @@ describe("problems", () => {
     // AND THE REST ARE LISTED AT THE TOP: an alert no field points at.
     const top = screen
       .getAllByRole("alert")
-      .find((alert) => alert.textContent?.includes("names no template"));
+      .find((alert) => alert.textContent?.includes("names no server"));
     expect(top).toBeDefined();
     expect(describesAControl(top!)).toBe(false);
     // And the one that DOES sit beside a field answers the other way, which is

@@ -91,11 +91,10 @@ jobs:
     permissions:
       contents: read
 
-    # A hang detector: the rebuild is `npm ci` and the three Vite builds
-    # `npm run build` chains, five seconds warm inside a 21-second job
-    # (2026-11-02), and a dependency that stalls an install script must not
-    # hold the runner for GitHub's six-hour default.
-    timeout-minutes: 10
+    # The rebuild is `npm ci` and the three Vite builds `npm run build`
+    # chains; a dependency that stalls an install script must not hold the
+    # runner for GitHub's six-hour default.
+    timeout-minutes: 5 # slowest green 1.2 (ci.yml's THE TIMEOUTS)
 
     outputs:
       changed: ${{ steps.drift.outputs.changed }}
@@ -202,7 +201,7 @@ jobs:
     # access token.
     permissions: {}
 
-    timeout-minutes: 5
+    timeout-minutes: 5 # slowest green 0.6 (ci.yml's THE TIMEOUTS)
 
     steps:
       # A missing secret is the failure this job is expected to meet on its first

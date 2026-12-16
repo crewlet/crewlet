@@ -15,7 +15,7 @@ import (
 )
 
 // waitedTool is a tool that declares the longest one call of it runs, as
-// `delegate` and a seat's MCP server's tools do ([mcpbridge.Bridge.CallTimeout]).
+// a seat's MCP server's tools do ([mcpbridge.Bridge.CallTimeout]).
 type waitedTool struct {
 	name  string
 	bound time.Duration
@@ -55,7 +55,7 @@ func TestEveryServerABoxIsHandedWaitsAsLongAsItsBridgeCanTakeToAnswer(t *testing
 	if err := reg.Register(waitedTool{name: "create_issue"}, tools.Origin("github")); err != nil {
 		t.Fatalf("Register(create_issue): %v", err)
 	}
-	req.Surface = tools.NewSurface("execute", reg.Snapshot(), []string{"create_issue"}).ForTurn(l.turn)
+	req.Surface = tools.NewSurface("execute", reg.Snapshot(), []string{"long_report", "create_issue"}).ForTurn(l.turn)
 	if _, err := l.LaunchExecutor(t.Context(), req); err != nil {
 		t.Fatalf("LaunchExecutor: %v", err)
 	}

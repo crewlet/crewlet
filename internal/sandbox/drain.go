@@ -136,27 +136,25 @@ type unfinishedCall struct {
 // drainCalls ends job run's session on the bridge to new calls
 // ([CoordinatorOptions.Ended]) and waits for every call of its round its log
 // holds in flight ([Coordinator.awaitCalls]), naming each it stopped waiting for
-// (`sandbox_calls_unfinished`); and reports whether the log held any, so the
-// caller reads what their updates wrote to the run's record — their spend —
-// again. An error is the wait's: its context ended, which the collection
+// (`sandbox_calls_unfinished`). An error is the wait's: its context ended, which the collection
 // judges as it judges every read its context ended; or the store could not be
 // watched ([ErrStoreSilent]), which hands the collection back uncounted, since
 // the store's silence is no failure of the box ([Coordinator.collectFailed]).
-func (c *Coordinator) drainCalls(ctx context.Context, run PendingRun) (bool, error) {
+func (c *Coordinator) drainCalls(ctx context.Context, run PendingRun) error {
 	if c.ended != nil {
 		c.ended(run.TurnID)
 	}
 	began := c.now()
 	left, held, err := c.awaitCalls(ctx, run)
 	if err != nil {
-		return held > 0, err
+		return err
 	}
 	if held > 0 {
 		log.InfoContext(ctx, "sandbox_calls_drained", "turn_id", run.TurnID, "launch_id", run.LaunchID,
 			"calls", held, "unfinished", len(left), "waited_s", c.now().Sub(began).Seconds())
 	}
 	c.nameUnfinished(ctx, run, left)
-	return held > 0, nil
+	return nil
 }
 
 // nameUnfinished names, at warning, each call a collection of run stopped
@@ -424,7 +422,7 @@ func (c *Coordinator) callsStillRunning(ctx context.Context, run PendingRun,
 // ending waited, and nothing here knows of a call to wait for.
 func (c *Coordinator) drainEnding(ctx context.Context, run PendingRun, mayAsk bool) error {
 	if mayAsk {
-		if _, err := c.drainCalls(ctx, run); err != nil {
+		if err := c.drainCalls(ctx, run); err != nil {
 			return fmt.Errorf("sandbox: ending run %s, whose calls in flight could not be waited for: %w",
 				run.TurnID, err)
 		}

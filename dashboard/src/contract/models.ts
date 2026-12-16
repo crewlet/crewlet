@@ -38,6 +38,7 @@ export type HarnessAuthMode = "subscription" | "api-key" | "inherit-env" | "env"
  * harness of its own and is called by its key.
  */
 export const HARNESS_PRODUCTS: Readonly<Record<string, string>> = {
+  "antigravity-cli": "Antigravity CLI",
   "claude-code": "Claude Code",
   codex: "Codex",
   copilot: "GitHub Copilot",
@@ -146,8 +147,7 @@ export type ModelCheckName =
  * against `config.ProviderJobs` by
  * `internal/config.TestTheModelsScreenReadsAnEntryAsTheEngineDoes`.
  */
-export type ModelJob =
-  "executor" | "review" | "subagent" | "judge" | "triage" | "assistant" | "advisor";
+export type ModelJob = "executor" | "review" | "triage" | "assistant" | "advisor";
 
 /**
  * The seat field each seat job is written in, as the page writes it: the
@@ -158,8 +158,6 @@ export type ModelJob =
 export const SEAT_JOB_FIELDS = {
   executor: "llm",
   review: "llm_review",
-  subagent: "llm_subagent",
-  judge: "llm_judge",
   triage: "llm_triage",
 } as const;
 

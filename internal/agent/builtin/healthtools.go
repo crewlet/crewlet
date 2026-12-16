@@ -157,8 +157,8 @@ func healthCandidates(deps HealthDeps) []candidate {
 
 // healthAnnotations classifies one health tool; false for a name that is not
 // one. Proven idempotent reads: a turn that only looked at the fleet delivered
-// nothing (the delivery check), a worker may be handed them (the guard), and
-// the operator catalogue audits no call to one.
+// nothing (the delivery check), and the operator catalogue audits no call to
+// one.
 func healthAnnotations(name string) (tools.Annotations, bool) {
 	if slices.Contains(HealthToolNames(), name) {
 		return tools.Annotations{ReadOnly: mcp.Yes, Idempotent: mcp.Yes}, true

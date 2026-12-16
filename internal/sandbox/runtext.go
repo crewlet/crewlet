@@ -93,7 +93,8 @@ func readLimit(capped int) int {
 //
 // It refuses that piece, not the box: what the path names is fixed, so a retry
 // would be refused until the run was settled as lost, its spend uncharged. A
-// collection describes the piece, as for [MaxFileBytes], and collects the rest.
+// collection describes the piece, as for [MaxFileBytes], and collects the rest;
+// so it does for a path the box will not follow ([PathRefusedError]).
 var ErrNotRegularFile = errors.New("sandbox: the path is not a regular file")
 
 // NotRegularFileError is [ErrNotRegularFile] with what the path was found to
@@ -258,6 +259,10 @@ func boundBox(result Result) Result {
 	}
 	if len(result.Limits) > MaxRunEventBytes {
 		result.Limits = ""
+	}
+	// A REASON stands only beside the gap it explains.
+	if !result.SpendGap.Gapped() {
+		result.SpendGapWhy = ""
 	}
 	return result
 }

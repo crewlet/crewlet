@@ -135,13 +135,6 @@ type Run struct {
 	Stop llm.StopReason
 }
 
-// relist re-reads the tool list when the server says it changed, as a harness that
-// re-lists does — and as the host waits for before it answers the call that
-// changed it.
-func relist(ctx context.Context, req *mcp.ToolListChangedRequest) {
-	_, _ = req.Session.ListTools(ctx, nil)
-}
-
 // CallIDKey is the `_meta` key the script sends a call's id under, as Codex
 // does.
 const CallIDKey = "callId"
@@ -176,9 +169,6 @@ type Script struct {
 	// Unobserved makes the harness one whose record shows no requests: the host
 	// is told nothing per response, and the whole run's cost at the end.
 	Unobserved bool
-
-	// NoRelist makes the harness one that never re-lists its tools mid-run.
-	NoRelist bool
 
 	// ToolTimeout is the harness's own per-call timeout, told to the host.
 	ToolTimeout time.Duration
@@ -326,7 +316,7 @@ func (s *Script) modelOf(r Response) string {
 func (s *Script) play(ctx context.Context, req llm.Request, run Run, n int) (*llm.Completion, error) {
 	host := req.Tools
 	served, err := host.Serve(ctx, llm.ServeOptions{
-		Relists: !s.NoRelist, ToolTimeout: s.ToolTimeout, ObservesRequests: !s.Unobserved,
+		ToolTimeout: s.ToolTimeout, ObservesRequests: !s.Unobserved,
 		Concurrency: s.Concurrency, CallIDMeta: s.callIDMeta(), RecordsCallsLate: s.LateRecord,
 		OnCall: func(busy bool) {
 			if s.OnCall != nil {
@@ -373,11 +363,7 @@ func (s *Script) play(ctx context.Context, req llm.Request, run Run, n int) (*ll
 	if err != nil {
 		return nil, fmt.Errorf("llmtest: reach the session: %w", err)
 	}
-	var copts *mcp.ClientOptions
-	if !s.NoRelist {
-		copts = &mcp.ClientOptions{ToolListChangedHandler: relist}
-	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "llmtest", Version: "1"}, copts)
+	client := mcp.NewClient(&mcp.Implementation{Name: "llmtest", Version: "1"}, nil)
 	cs, err := client.Connect(ctx, &mcp.IOTransport{Reader: conn, Writer: conn}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("llmtest: connect: %w", err)

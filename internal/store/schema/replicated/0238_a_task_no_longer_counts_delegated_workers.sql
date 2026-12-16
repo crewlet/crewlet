@@ -1,0 +1,11 @@
+-- A task no longer counts the workers its turns delegated to: the engine's own
+-- sub-agents are gone, and a seat fans out with its harness's own, whose spend
+-- its executor's harness reports with the run's.
+--
+-- WHO HAS TO AGREE ON IT: every data node, identically. The column was a
+-- counter the tracker applier added from each turn record; no record carries
+-- it any more, and no reader is left. 0025 IS NOT EDITED: `schema_migrations`
+-- keys on the filename. tracker_tasks has no trigger and no index on the
+-- column, so a plain DROP COLUMN reparses nothing (as 0228 does on
+-- tracker_relations).
+ALTER TABLE tracker_tasks DROP COLUMN spend_workers;

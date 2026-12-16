@@ -284,7 +284,7 @@ func TestAHubWhoseOpeningIsRefusedIsClosed(t *testing.T) {
 	refused := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key")}),
 		screenLimits: screen.NewLimits(nil), screenPublisher: screenPublisherOn(t, memory.New())}
 	session := screenSession(seat)
-	if _, err := refused.openBridge(t.Context(), session, newBridgeLedger(nil, nil), nil,
+	if _, err := refused.openBridge(t.Context(), session, newBridgeLedger(nil), nil,
 		sandbox.OpenedJob{LaunchID: screenJob, Browser: sandbox.JobBrowserAsked}); err == nil {
 		t.Fatal("a bridge nothing reaches opened the job's session")
 	}
@@ -300,7 +300,7 @@ func TestAHubWhoseOpeningIsRefusedIsClosed(t *testing.T) {
 		screenPublisher: screenPublisherOn(t, memory.New())}
 	_ = served.bridge.Handler()
 	bare := screenSession(seat)
-	opening, err := served.openBridge(t.Context(), bare, newBridgeLedger(nil, nil), nil,
+	opening, err := served.openBridge(t.Context(), bare, newBridgeLedger(nil), nil,
 		sandbox.OpenedJob{LaunchID: screenJob})
 	if err != nil {
 		t.Fatalf("openBridge: %v", err)
@@ -357,7 +357,7 @@ func TestANodeFollowsItsSeatsBrowsersControlOnlyWhereItsStoreOffersTheClass(t *t
 			}
 			epoch := takeScreenJobsBrowser(t, leases)
 			session := screenSession(&org.Role{Name: "Engineer", DeclaredHandle: "swe"})
-			if _, err := e.openBridge(t.Context(), session, newBridgeLedger(nil, nil), nil,
+			if _, err := e.openBridge(t.Context(), session, newBridgeLedger(nil), nil,
 				sandbox.OpenedJob{LaunchID: screenJob, Browser: sandbox.JobBrowserReady}); err != nil {
 				t.Fatalf("openBridge: %v", err)
 			}
@@ -508,7 +508,7 @@ func TestEveryJobsScreenOnANodeSharesItsLimits(t *testing.T) {
 	for _, job := range []string{screenJob, otherScreenJob} {
 		session := screenSession(seat)
 		session.RunID = "run-" + job
-		if _, err := e.openBridge(t.Context(), session, newBridgeLedger(nil, nil), nil,
+		if _, err := e.openBridge(t.Context(), session, newBridgeLedger(nil), nil,
 			sandbox.OpenedJob{LaunchID: job, Browser: sandbox.JobBrowserReady}); err != nil {
 			t.Fatalf("openBridge: %v", err)
 		}

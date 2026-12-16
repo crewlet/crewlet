@@ -238,6 +238,33 @@ func TestEveryWriteNamesItsOperation(t *testing.T) {
 	}
 }
 
+// A DOWNLOAD IS A SERVED READ, a version's file and a brand file alike: the
+// client paces it, so it never holds what the engine's own reads wait for
+// (objstore.Store.OpenServed). A doc's source, which the service reads whole
+// before it answers, is the engine's own read.
+func TestADownloadIsAServedRead(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true)
+	g.estate.adoption = adopted(t)
+	for _, c := range []struct{ who, path string }{{"bob", at(page, "/versions/2/files/chart.png")},
+		{"kim", "/brand/files/" + string(entryLogo.Object.Hash)}} {
+		path := c.path
+		opened, served := g.objects.opens(), g.objects.servedOpens()
+		if w := g.do(person(c.who), "GET", path, ``); w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+		if g.objects.opens() != opened+1 || g.objects.servedOpens() != served+1 {
+			t.Errorf("%s read %d objects, %d of them served; want one, served",
+				path, g.objects.opens()-opened, g.objects.servedOpens()-served)
+		}
+	}
+	served := g.objects.servedOpens()
+	if w := g.do(person("bob"), "GET", at(notes, "/versions/1/source"), ``); w.Code != http.StatusOK ||
+		g.objects.servedOpens() != served {
+		t.Errorf("a doc's source: %d, %d reads served", w.Code, g.objects.servedOpens()-served)
+	}
+}
+
 // THE API ORIGIN NEVER RENDERS AN ARTIFACT: a version's file
 // is an attachment, any text and anything a browser could run is plain text,
 // and the API's own policy forbids it loading or being framed; a page is

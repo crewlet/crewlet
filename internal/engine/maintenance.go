@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/incarnation"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
@@ -71,7 +70,6 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// so an operator reading the job list sees that company_config,
 		// the one table of configuration rows, is swept.
 		jobs = append(jobs, maintenance.ConfigJobs(db)...)
-		jobs = append(jobs, maintenance.LearningJobs(learning.NewDiary(db), e.FleetTime())...)
 		jobs = append(jobs, maintenance.ScheduleJobs(sqlledger.New(db.SQL()))...)
 	}
 	// THE FLEET'S MCP LISTINGS, which no age may forget: what a node that
@@ -124,6 +122,10 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// says: no outbox drops what a fleet that removed `platform_mail`
 		// left queued. See [maintenance.PlatformMailJobs].
 		jobs = append(jobs, maintenance.PlatformMailJobs(fleet)...)
+		// AND WHY EACH KEPT KUBERNETES HOME WENT, whatever cells this node
+		// runs: the records outlive a storage class or a cell the company
+		// dropped. See [maintenance.KeptHomeJobs].
+		jobs = append(jobs, maintenance.KeptHomeJobs(fleet, sandbox.KeptBoxMaxAge)...)
 		// The NATIVE backends' records: only some of their classes age out,
 		// so no bucket age expresses the retention. Contributed only where
 		// THIS node runs the backend; the duty is a singleton, so one node's

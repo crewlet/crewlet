@@ -134,8 +134,6 @@ var fleetJobs = []struct {
 }{
 	{config.JobExecutor, phase.Execute},
 	{config.JobReview, phase.Review},
-	{config.JobSubagent, phase.Subagent},
-	{config.JobJudge, phase.Judge},
 	{config.JobTriage, phase.Triage},
 }
 
@@ -356,11 +354,10 @@ func reported(reports []nodeModels, key string) bool {
 }
 
 // jobOfPhase is the engine's job name for a phase's work in flight: the
-// executor's for onboarding, which runs on the seat's `llm`; a helper's work
-// is named by the helper.
+// executor's for the execute phase, which runs on the seat's `llm`; a
+// helper's work is named by the helper.
 func jobOfPhase(ph string) string {
-	switch phase.Phase(ph) {
-	case phase.Execute, phase.Onboarding:
+	if phase.Phase(ph) == phase.Execute {
 		return string(config.JobExecutor)
 	}
 	return ph

@@ -24,7 +24,6 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/queue"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -40,7 +39,7 @@ import (
 // the dispatcher as a harness record, each call the tools over MCP
 // (llmtest.Conn).
 type scriptedProvider struct {
-	review, onboarding []llmtest.Response
+	review []llmtest.Response
 
 	mu   sync.Mutex
 	runs []*scriptedRun
@@ -53,8 +52,8 @@ type scriptedRun struct {
 	req   llm.Request
 	conn  *llmtest.Conn
 
-	// offered is the tool list read before each response, one per request,
-	// an activation's effect included.
+	// offered is the tool list the harness holds at each response, one per
+	// request.
 	offered [][]llm.ToolDef
 }
 
@@ -66,10 +65,7 @@ func (p *scriptedProvider) Complete(ctx context.Context, req llm.Request) (*llm.
 	}
 	var run *scriptedRun
 	return llmtest.Drive(ctx, req, llmtest.ConnOptions{}, func(c *llmtest.Conn) (llmtest.Response, error) {
-		offered, err := c.Relist(ctx)
-		if err != nil {
-			return llmtest.Response{}, err
-		}
+		offered := c.Offered()
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if run == nil {
@@ -95,8 +91,6 @@ func phaseOffering(offered []string) string {
 	switch {
 	case slices.Contains(offered, runner.SubmitReviewTool):
 		return "review"
-	case slices.Contains(offered, toolname.MarkOnboarded):
-		return "onboarding"
 	default:
 		// A phase this fixture does not know (the executor is its harness's
 		// own run): answered with nothing a phase could take for a decision.
@@ -108,8 +102,6 @@ func (p *scriptedProvider) scriptOf(which string) []llmtest.Response {
 	switch which {
 	case "review":
 		return p.review
-	case "onboarding":
-		return p.onboarding
 	default:
 		return nil
 	}
@@ -222,12 +214,6 @@ func submitWork(t *testing.T) llm.ToolCall {
 		`{"outcome":"blocked","summary":"nothing to do here","evidence":"no write tool yet"}`)
 }
 
-// activating is an engine-driven phase (onboarding) promoting one tool onto its
-// surface by discovery; an executor holds every seat tool from launch.
-func activating(name string) llmtest.Response {
-	return calling(llmtest.Call{Name: toolname.Activate, Args: `{"name":"` + name + `"}`})
-}
-
 // deliver is the ordinary delivery a run makes: call, report.
 func deliver(t *testing.T, summary string) run {
 	t.Helper()
@@ -307,8 +293,6 @@ type buildOpts struct {
 	register func(t *testing.T, reg *tools.Registry)
 	// steer is where the turn's notes wait: a box, or a source a case plays.
 	steer runner.SteerSource
-	// subagent arms delegate on the executor's surface.
-	subagent *runner.SubagentConfig
 	// ask is the tool the executor asks a person through, from outside the
 	// seat's registry ([runner.Config.Ask]). Nil offers none.
 	ask runner.RunAsk
@@ -350,8 +334,6 @@ type buildOpts struct {
 	// (runner.Config.PickupAnswer).
 	answer func(context.Context) (types.PickupAnswer, error)
 
-	// skip is the meta-tools no record renders (runner.Config.SkipNames).
-	skip []string
 	// runs is the runs in flight around the run ([runner.Config.Runs]).
 	runs runner.RunsAround
 }
@@ -443,7 +425,6 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 		Publisher:         opts.pub,
 		OnPhase:           opts.onPhase,
 		Steer:             opts.steer,
-		Subagent:          opts.subagent,
 		Ask:               opts.ask,
 		Checkout:          opts.checkout,
 		Browser:           opts.browser,
@@ -452,7 +433,6 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 		Budget:            opts.budget,
 		Sessions:          sessions,
 		Withheld:          opts.withheld,
-		SkipNames:         opts.skip,
 	})
 	if err != nil {
 		t.Fatalf("runner.New: %v", err)
@@ -498,21 +478,18 @@ func TestTheExecutorReturnsWhatTheModelSubmitted(t *testing.T) {
 		t.Errorf("surface deliveries = %v, want slack_post on its own server",
 			surface.Deliveries)
 	}
-	// The executor holds no discovery pair ([TestTheExecutorHoldsEveryToolItsSeatDoes]),
-	// so none of it is among the reads.
 	if !slices.Equal(surface.KnownReads, []string{"slack_history"}) {
 		t.Errorf("surface known reads = %v", surface.KnownReads)
 	}
 }
 
 // THE EXECUTOR HOLDS EVERY TOOL ITS SEAT DOES, from its launch: first-party and
-// every MCP server's, with no discovery pair, since its harness keeps a large
-// server's tools out of requests itself (Claude Code's tool search, OpenCode's
+// every MCP server's, since its harness keeps a large server's tools out of
+// requests itself (Claude Code's tool search, OpenCode's
 // Code Mode). The prompt names none: each definition reaches the run over the
 // bridge, under its server.
 //
-// Mutation: put the discovery pair back on the executor's surface, or offer the
-// first-party tools alone, and this goes red.
+// Mutation: offer the first-party tools alone, and this goes red.
 func TestTheExecutorHoldsEveryToolItsSeatDoes(t *testing.T) {
 	t.Parallel()
 	launcher := &playLauncher{}
@@ -532,7 +509,7 @@ func TestTheExecutorHoldsEveryToolItsSeatDoes(t *testing.T) {
 	if !slices.Equal(offered, want) {
 		t.Errorf("offered %v, want %v", offered, want)
 	}
-	if strings.Contains(req.System, "slack_post") || strings.Contains(req.System, "## Tools to discover") {
+	if strings.Contains(req.System, "slack_post") {
 		t.Errorf("the prompt lists what the surface already offers:\n%s", req.System)
 	}
 }
@@ -606,7 +583,7 @@ func TestAnEarlierRoundsDeliveryIsCitableInALaterOne(t *testing.T) {
 func TestTheReviewersCorrectionReachesTheNextRoundWithoutRewritingTheAsk(t *testing.T) {
 	t.Parallel()
 	// The correction is prefixed to the BRIEF, not merged into the task:
-	// knowledge search and the episode record want the requester's own ask.
+	// knowledge search and the turn's record want the requester's own ask.
 	launcher := &playLauncher{}
 	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
 		buildOpts{launcher: launcher})
@@ -630,26 +607,6 @@ func TestTheReviewersCorrectionReachesTheNextRoundWithoutRewritingTheAsk(t *test
 	}
 	if got := plain.last(t).Brief; strings.Contains(got, "reviewed") {
 		t.Errorf("a blank correction left scaffolding behind:\n%s", got)
-	}
-}
-
-// mark_onboarded is the whole phase-scoped list: a seat that could mark itself
-// from the executor would skip orientation for good. Registered here, so the
-// case tests the narrowing, not a registry that never held it.
-func TestTheExecutorIsNotOfferedTheOnboardingMarker(t *testing.T) {
-	t.Parallel()
-	launcher := &playLauncher{}
-	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
-		buildOpts{launcher: launcher, register: func(t *testing.T, reg *tools.Registry) {
-			if err := reg.Register(stubTool{name: toolname.MarkOnboarded}, tools.OriginBuiltin); err != nil {
-				t.Fatalf("Register: %v", err)
-			}
-		}})
-	if _, _, err := r.Execute(context.Background(), 1, "", nil); err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if slices.Contains(toolNames(launcher.last(t).Surface.ToolDefs()), toolname.MarkOnboarded) {
-		t.Error("the executor's run was offered mark_onboarded")
 	}
 }
 
@@ -710,25 +667,23 @@ func TestAReviewerIsToldWhatTheRunsRecordDropped(t *testing.T) {
 // marks a call its log took after the job that made it was replaced
 // (ledger.Call.Late), and the reviewer's log ends that call's line with
 // prompts.ReviewLateCall: read as the reviewed run's own, the run is judged on
-// a call it never made. The words go by the call's place, so the skipped name
-// before the late posts moves them onto no other line.
+// a call it never made.
 //
 // Mutation: pass reviewLog no notes, and no late line says so; put the notes
-// at each call's shown position, and the first late post's words are lost
-// while the second's land on the run's own post.
+// on every call, and the run's own post reads as an earlier run's.
 func TestTheReviewerReadsALateCallAsAnEarlierRunsCall(t *testing.T) {
 	t.Parallel()
 	prov := &scriptedProvider{
 		review: []llmtest.Response{submitCall(t, runner.SubmitReviewTool, `{"decision":"done"}`)},
 	}
-	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: prov}}, buildOpts{skip: []string{"activate_tool"}})
+	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: prov}}, buildOpts{})
 	post := func(text string, late bool) ledger.Call {
 		return ledger.Call{Name: "slack_post", Args: map[string]any{"text": text}, Result: "posted", Late: late}
 	}
 	w := turn.Work{
 		Outcome: turn.OutcomeDelivered, Summary: "post it", Text: "posted",
-		Calls: []ledger.Call{{Name: "activate_tool", Result: "activated"},
-			post("the earlier run's first", true), post("the run's own", false), post("the earlier run's second", true)},
+		Calls: []ledger.Call{post("the earlier run's first", true), post("the run's own", false),
+			post("the earlier run's second", true)},
 	}
 	if _, err := r.Review(context.Background(), 1, w, nil); err != nil {
 		t.Fatalf("Review: %v", err)
@@ -908,7 +863,7 @@ func TestACollectionHandedASecondContextIsRefused(t *testing.T) {
 	t.Parallel()
 	resume := &runner.Resume{State: execstate.State{Version: execstate.Version, Round: 1}}
 	for name, cfg := range map[string]runner.Config{
-		"prefetched blocks": {Context: prefetch.Blocks{PersonalMemory: "- fetched again"}},
+		"prefetched blocks": {Context: prefetch.Blocks{OpenAsks: "- fetched again"}},
 		"endings":           {Endings: "## How this conversation's earlier turns ended\nread again"},
 	} {
 		cfg.Registry, cfg.Models, cfg.Launcher, cfg.Resume, cfg.Sessions =

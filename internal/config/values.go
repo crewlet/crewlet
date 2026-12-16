@@ -13,12 +13,11 @@ import (
 // rather than false.
 //
 // It is the org model's type, aliased rather than redeclared: a config's
-// learning_enabled and a seat's are the same value moving between layers.
+// schedule toggles and a seat's are the same value moving between layers.
 //
-// A plain bool would be a bug in every field that uses it: an unset
-// learning_enabled means "inherit the system setting" while false means "opt
-// this seat out", and extension_enabled and the schedule toggles default to
-// TRUE, so a bare bool would silently disable everything not annotated.
+// A plain bool would be a bug in every field that uses it: the schedule
+// toggles and conversation_session.enabled default to TRUE, so a bare bool
+// would silently disable everything not annotated.
 type Toggle = org.Toggle
 
 // ProviderKeys is an ordered LLM provider fallback chain, written as a bare
@@ -35,16 +34,14 @@ type ProviderKeys = org.ProviderKeys
 //	llm: [fast, backup]               # a fallback chain for every phase
 //	llm: {default: fast, review: big} # a chain per phase
 //
-// Phases differ in kind of work (reviewing wants a strong model, the extension
-// judge a cheap one), and four flat fields leave one stale. It decodes to ONE
+// Phases differ in kind of work (reviewing wants a strong model, triage a
+// cheap one), and two flat fields leave one stale. It decodes to ONE
 // type, not an `any`, so no consumer type-switches. A phase unset here falls
 // back to Default; a flat llm_<phase> field on the seat wins over both.
 type PhaseLLM struct {
-	Default  ProviderKeys `yaml:"default,omitempty" json:"default,omitzero"`
-	Review   ProviderKeys `yaml:"review,omitempty" json:"review,omitzero"`
-	Subagent ProviderKeys `yaml:"subagent,omitempty" json:"subagent,omitzero"`
-	Judge    ProviderKeys `yaml:"judge,omitempty" json:"judge,omitzero"`
-	Triage   ProviderKeys `yaml:"triage,omitempty" json:"triage,omitzero"`
+	Default ProviderKeys `yaml:"default,omitempty" json:"default,omitzero"`
+	Review  ProviderKeys `yaml:"review,omitempty" json:"review,omitzero"`
+	Triage  ProviderKeys `yaml:"triage,omitempty" json:"triage,omitzero"`
 }
 
 // phaseLLMFields decodes the mapping form without re-entering PhaseLLM's
@@ -93,6 +90,12 @@ func (p *PhaseLLM) UnmarshalYAML(node *yaml.Node) error {
 
 // UnmarshalJSON accepts the same three shapes, so a config that round-trips
 // through the store keeps the form its author wrote.
+//
+// The mapping decodes LENIENTLY, as the rest of a stored revision does
+// ([DecodeCompany]): JSON is only ever the stored form, and a phase key this
+// build does not know is a newer peer's, so refusing it fails the whole
+// company on every node of this build. The authored YAML keeps the strict
+// decode ([PhaseLLM.UnmarshalYAML]), where an unknown key is a typo.
 func (p *PhaseLLM) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
@@ -101,9 +104,7 @@ func (p *PhaseLLM) UnmarshalJSON(data []byte) error {
 	}
 	if trimmed[0] == '{' {
 		var fields phaseLLMFields
-		dec := json.NewDecoder(bytes.NewReader(trimmed))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&fields); err != nil {
+		if err := json.Unmarshal(trimmed, &fields); err != nil {
 			return err
 		}
 		*p = PhaseLLM(fields)
@@ -144,7 +145,7 @@ func (p PhaseLLM) MarshalJSON() ([]byte, error) {
 // phases lists every chain in the order a per-phase mapping declares them,
 // so IsZero, the fallback resolution and the schema all read one list.
 func (p *PhaseLLM) phases() []ProviderKeys {
-	return []ProviderKeys{p.Default, p.Review, p.Subagent, p.Judge, p.Triage}
+	return []ProviderKeys{p.Default, p.Review, p.Triage}
 }
 
 // IsZero reports that nothing was configured, which is what lets both

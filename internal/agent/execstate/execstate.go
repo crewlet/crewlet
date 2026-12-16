@@ -119,11 +119,10 @@ const Version = 4
 type State struct {
 	Version int `json:"version"`
 
-	// ActiveTools is the tool surface the run was offered, including
-	// anything activated before it launched. Replayed rather than
-	// re-derived: the run's bridged calls are collected against the
-	// surface it was given, and one rebuilt from the plan would lose every
-	// activation the turn made.
+	// ActiveTools is the tool surface the run was offered. Replayed rather
+	// than re-derived: the run's bridged calls are collected against the
+	// surface it was given, and one rebuilt from the registry now would
+	// carry whatever the company changed since.
 	ActiveTools []string `json:"active_tool_names"`
 
 	// LoadedSkills is the skill-guard state, replayed for the same reason:
@@ -254,9 +253,8 @@ type State struct {
 	// the wrapping Task carries — for the segment that finishes the turn to
 	// record ([types.TurnCompleted.Ask]): it is woken by the run's
 	// completion or a person's reply, not by the trigger, so without this
-	// the episode of every coding turn knew it only by its collection's
-	// label. Empty for a turn that was told nothing, whose episode is then
-	// embedded as its label and what it did.
+	// every coding turn's record knew it only by its collection's label.
+	// Empty for a turn that was told nothing.
 	Ask string `json:"ask,omitempty"`
 
 	// AskProvenance is who wrote Ask ([types.TurnCompleted.AskProvenance]),
@@ -272,10 +270,9 @@ type State struct {
 	// keeps the label its body was read under
 	// ([types.InboundInteraction.Provenance]), as AskProvenance does.
 	//
-	// Two readers, both in that segment: its completed-turn event, which the
-	// episode is written from, and who ASKED, read off them as a dispatch
-	// does (turnctx.Turn.Senders) for refresh_memory's per-subject memory
-	// filter. Empty for a turn no interaction woke.
+	// Two readers, both in that segment: its completed-turn event, and who
+	// ASKED, read off them as a dispatch does (turnctx.Turn.Senders). Empty
+	// for a turn no interaction woke.
 	Interactions []types.InboundInteraction `json:"interactions,omitempty"`
 
 	// Context is what the turn fetched and rendered ONCE, at its start, that
@@ -284,8 +281,8 @@ type State struct {
 	//
 	// HERE because the turn's later launches are made by the segment that
 	// collected this run, often in another process, and the freeze is the
-	// point of these strings: re-fetched there, the seat's memory, its
-	// company's pages and its thread would answer differently, so a turn
+	// point of these strings: re-fetched there, the seat's open asks, its
+	// company's atlas and its thread would answer differently, so a turn
 	// sent back for another iteration would launch on a system prompt that
 	// moved underneath work already in hand — and pay a provider's whole
 	// prompt again, since a cache keys on an exact prefix. The zero value is
@@ -304,11 +301,9 @@ type State struct {
 // endings by internal/agent/prompts' EndingsMaxBytes (measured as [Encode]
 // writes them, escapes included).
 type Frozen struct {
-	ThreadContext  string `json:"thread_context,omitempty"`
-	PersonalMemory string `json:"personal_memory,omitempty"`
-	EpisodeRecall  string `json:"episode_recall,omitempty"`
-	OpenAsks       string `json:"open_asks,omitempty"`
-	Systems        string `json:"systems,omitempty"`
+	ThreadContext string `json:"thread_context,omitempty"`
+	OpenAsks      string `json:"open_asks,omitempty"`
+	Systems       string `json:"systems,omitempty"`
 
 	// Endings is how the conversation's earlier turns ended, rendered once at
 	// the turn's dispatch under its token (internal/agent/prompts'
@@ -338,8 +333,8 @@ type Uncharged struct {
 	CacheRead  int `json:"cache_read,omitempty"`
 	CacheWrite int `json:"cache_write,omitempty"`
 	WallMs     int `json:"wall_ms,omitempty"`
-	Workers    int `json:"workers,omitempty"`
 	SentBack   int `json:"sent_back,omitempty"`
+	Gapped     int `json:"gapped,omitempty"`
 }
 
 // TurnSoFar is a turn's own measurement carried across a park, in the terms

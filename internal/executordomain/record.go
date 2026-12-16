@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = boxArchiveVersion
+const RecordVersion = boxArchiveMemoryVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -109,16 +109,18 @@ const plainBytesVersion = 14
 const keptOnVersion = 15
 
 // harnessVersion stamps every record of a seat's harness files ([OpHarnessApply],
-// [OpHarnessPut], [OpHarnessRemove], [OpHarnessRemoveEntry]). An older build
+// [OpHarnessRemove], [OpHarnessRemoveEntry]). An older build
 // retains each: it has no rows to apply one to, and its seat's later records
 // wait behind it (the seat is every such record's scope, [harnessScope]).
 const harnessVersion = 16
 
-// HarnessRecordVersion is what every record of a seat's harness files is
-// stamped at, exported for the gate that writes them only once every node
-// applying the log reads them (statelog.Readers), so a rolling upgrade defers
-// none of a seat's records behind one.
-const HarnessRecordVersion = harnessVersion
+// HarnessRecordVersion is the highest version a record of a seat's harness
+// files is stamped at: the op's own ([harnessVersion]) or, where it writes an
+// executable file, that field's ([harnessExecutableVersion]). Exported for the
+// gate that writes any of them only once every node applying the log reads
+// them all (statelog.Readers), so a rolling upgrade defers none of a seat's
+// records behind one.
+const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion)
 
 // boxArchiveVersion stamps every record of a sealed box ([OpBoxArchive],
 // [BoxArchive]). An older build retains it: applied without it, its estate
@@ -128,14 +130,57 @@ const HarnessRecordVersion = harnessVersion
 // a rolling upgrade defers no record.
 const boxArchiveVersion = 17
 
-// BoxArchiveVersion is what a sealed box's every record is stamped at,
-// exported for the gate that archives a box only once every reader reads it.
-const BoxArchiveVersion = boxArchiveVersion
+// shedPlansVersion stamps a capture whose pack shed plan files to keep its
+// session within the bound ([Capture.ShedPlans]), which the apply keeps on the
+// turn's row. An older build retains it: applied without it, its row would show
+// the session's plans as whole, and its readers would not say which were left
+// out. Written only once every node applying the log reads it
+// (internal/sandbox's SessionPolicy.ShedRead, from statelog.Readers): a node
+// still reading 17 would hold the capture, and its seat's continuation with
+// it, so until then a shed pack is kept as a version 17 capture naming no
+// shed, and the node that took it logs the files.
+const shedPlansVersion = 18
+
+// planResetVersion stamps a person's reset of a conversation's plans
+// ([OpPlansReset]). An older build retains it: applied without it, its next
+// turn would restore plans a person reset. Written only once every node
+// applying the log reads it (statelog.Readers, internal/engine's reset port),
+// so a rolling upgrade defers none of a conversation's records behind one.
+const planResetVersion = 19
+
+// harnessExecutableVersion stamps a record writing a harness file that is
+// executable ([HarnessPut.Executable]), which the apply keeps on the file's
+// row. An older build retains it: applied without it, its row would say the
+// file is not, and a launch restoring from it would hand the run a skill whose
+// script does not run. Gated as [HarnessRecordVersion] is.
+const harnessExecutableVersion = 20
+
+// boxArchiveMemoryVersion stamps a sealed box's name carrying the digest of
+// its last launch's memory record ([BoxArchive.MemoryLaunch]), which the apply
+// keeps on the archive's row. An older build retains it: applied without it,
+// its row would name no record, and no restore from it would be taken. Gated
+// as [BoxArchiveVersion] is.
+const boxArchiveMemoryVersion = 21
+
+// PlanResetRecordVersion is what a plan reset is stamped at, exported for the
+// gate that writes one only once every reader reads it.
+const PlanResetRecordVersion = planResetVersion
+
+// BoxArchiveVersion is the highest version a sealed box's record is stamped
+// at: the op's own ([boxArchiveVersion]) or, for a name carrying its memory
+// record's digest, that field's ([boxArchiveMemoryVersion]). Exported for the
+// gate that archives a box only once every reader reads them all.
+const BoxArchiveVersion = max(boxArchiveVersion, boxArchiveMemoryVersion)
 
 // KeptOnEndVersion is what an end naming the node that kept its box is stamped
 // at, exported for the gate that writes the field only once every reader reads
 // it.
 const KeptOnEndVersion = keptOnVersion
+
+// ShedCaptureVersion is what a capture naming the plan files its pack shed is
+// stamped at, exported for the gate that keeps a shed only once every reader
+// reads it.
+const ShedCaptureVersion = shedPlansVersion
 
 // PlainCaptureVersion is what a capture stating its plaintext is stamped at,
 // exported for the gate that writes the field only once every reader reads it.
@@ -196,14 +241,20 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "ending", "kept_on"}},
 	{Name: "RecordEnvelope.Op harness_apply", Since: harnessVersion, Path: []string{"op"},
 		Equals: string(OpHarnessApply)},
-	{Name: "RecordEnvelope.Op harness_put", Since: harnessVersion, Path: []string{"op"},
-		Equals: string(OpHarnessPut)},
 	{Name: "RecordEnvelope.Op harness_remove", Since: harnessVersion, Path: []string{"op"},
 		Equals: string(OpHarnessRemove)},
 	{Name: "RecordEnvelope.Op harness_remove_entry", Since: harnessVersion, Path: []string{"op"},
 		Equals: string(OpHarnessRemoveEntry)},
 	{Name: "RecordEnvelope.Op box_archive", Since: boxArchiveVersion, Path: []string{"op"},
 		Equals: string(OpBoxArchive)},
+	{Name: "Capture.ShedPlans", Since: shedPlansVersion, Op: string(OpCapture),
+		Path: []string{"mutation", "shed_plans"}},
+	{Name: "RecordEnvelope.Op plans_reset", Since: planResetVersion, Path: []string{"op"},
+		Equals: string(OpPlansReset)},
+	{Name: "HarnessFiles.Put.Executable", Since: harnessExecutableVersion,
+		Path: []string{"mutation", "put", "executable"}},
+	{Name: "BoxArchive.MemoryLaunch", Since: boxArchiveMemoryVersion, Op: string(OpBoxArchive),
+		Path: []string{"mutation", "memory_launch"}},
 }
 
 // VersionedFields is the table, for the conformance suite.
@@ -255,9 +306,6 @@ const (
 	// harness's subject.
 	OpHarnessApply OpKind = "harness_apply"
 
-	// OpHarnessPut writes one of a seat's harness files whole.
-	OpHarnessPut OpKind = "harness_put"
-
 	// OpHarnessRemove removes one of a seat's harness files, and the
 	// entries of its harness's indexes that name it.
 	OpHarnessRemove OpKind = "harness_remove"
@@ -270,13 +318,18 @@ const (
 	// OpBoxArchive names, takes or releases the sealed box a turn left
 	// ([BoxArchive]), on its conversation's subject.
 	OpBoxArchive OpKind = "box_archive"
+
+	// OpPlansReset is a person's reset of a conversation's plans
+	// ([PlansReset]), on its conversation's subject: every session its turns
+	// read before it restores without its plans.
+	OpPlansReset OpKind = "plans_reset"
 )
 
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
 	OpBegin, OpCapture, OpEnd, OpDelete, OpSeatDelete, OpEviction, OpGeneration, OpBarrier,
-	OpTrimmed, OpHarnessApply, OpHarnessPut, OpHarnessRemove, OpHarnessRemoveEntry,
-	OpBoxArchive,
+	OpTrimmed, OpHarnessApply, OpHarnessRemove, OpHarnessRemoveEntry,
+	OpBoxArchive, OpPlansReset,
 }
 
 // Valid reports whether an op off the wire is one this build knows.

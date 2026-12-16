@@ -3,8 +3,8 @@
 //
 // # Who asks for one, and what each does with it
 //
-// Its callers, in two kinds — the ones that send BATCHES (the knowledge corpus,
-// a diary's fill) and the ones that embed one text while something waits:
+// Its callers, in two kinds — the one that sends BATCHES (the knowledge corpus)
+// and the one that embeds one text while something waits:
 //
 //   - The knowledge corpus duty (internal/search) embeds the company's own
 //     pages and work items, once for the fleet, and publishes each vector on
@@ -14,21 +14,12 @@
 //   - A knowledge search's QUERY VECTOR (internal/search) puts the query in
 //     the corpus's space, under a two-second budget; a failure serves the
 //     keyword half and says so.
-//   - Diary and episode recall (internal/agent/prefetch, internal/learning)
-//     embed a turn's ask and each completed turn, and rank a seat's own
-//     memories against it; a failure is "no similarity search this turn".
-//   - A seat's diary and episodes (internal/learning, internal/engine) embed
-//     each note and each completed turn as it is written, and the node
-//     holding the seat fills the rows left with no vector of the current
-//     model, one [Pass] a minute: a refusal is split until the row it refuses
-//     is alone and that row held back, any other failure ends the pass, and
-//     the next pass is the retry.
 //
 // # Nothing here retries, and what it does instead
 //
-// What a failure COSTS differs by caller — relevance for a turn starting, a
-// backlog for the corpus — and so does the right answer to one: a turn cannot
-// wait for a retry, and the corpus retries every minute on its own tick. A
+// What a failure COSTS differs by caller — relevance for a search, a backlog
+// for the corpus — and so does the right answer to one: a search cannot wait
+// for a retry, and the corpus retries every minute on its own tick. A
 // retry inside this package would spend the first caller's latency and
 // duplicate the second's schedule, so there is none, and the SDK's own is
 // switched off. What this package owes every caller instead is the FACT of
@@ -37,7 +28,7 @@
 // [ErrConfiguration] (no request will succeed until the operator fixes
 // something) are errors.Is-comparable, so the corpus duty can set aside the
 // one input a provider will never accept rather than resend its whole batch
-// for ever, and a turn can tell "nothing similar" from "could not ask".
+// for ever, and a search can tell "nothing similar" from "could not ask".
 //
 // # The limits are the model's, and they are enforced HERE
 //
@@ -49,7 +40,7 @@
 // past the bound is refused locally ([ErrTooLong]), and [BatchEmbedder]'s
 // EmbedBatch packs a batch into as many requests as the limits need. A
 // caller decides what a text too long for one input MEANS — the corpus
-// embeds its [Opening], a turn's ask is represented [EmbedWhole] — and this
+// embeds its [Opening], a search's query is represented [EmbedWhole] — and this
 // package owns only the fact of where the bound is.
 //
 // # One preparation, and a digest is over it
@@ -64,11 +55,12 @@
 // be taken over the PREPARED text that was sent, or it answers a question
 // about bytes the provider never saw.
 //
-// # The width is a contract with the STORE, not with the model
+// # The width is a contract with SEARCH, not with the model
 //
-// The vector columns are sized once, at open, from providers.embeddings
-// .dimensions. A model that produces a different width does not degrade a
-// search — it writes rows that cannot be read back. So the width is checked
+// Search keeps each (model, providers.embeddings.dimensions) pair as a space
+// of its own and compares a query only with vectors of its width. A model that
+// produces a different width does not degrade a search — it writes vectors no
+// query compares. So the width is checked
 // against what the provider actually returns, on every call, and a mismatch
 // is refused loudly rather than stored. It is also ASKED FOR, in the request's
 // `dimensions`, wherever the endpoint takes that parameter; which endpoint
@@ -301,7 +293,7 @@ func asSent(s string) string {
 // This exists rather than a cut at each caller: a cut between words ends in a
 // space the embedder drops, so a digest over it would cover one byte more than
 // was embedded. Representing a too-long text by its opening is the caller's
-// policy: the knowledge corpus does, a turn's ask does not ([EmbedWhole]).
+// policy: the knowledge corpus does, a search's query does not ([EmbedWhole]).
 // Unmarked, since a marker would be a token in the vector.
 func Opening(text string, maxBytes int) string {
 	prepared := Prepare(text)

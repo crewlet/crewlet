@@ -334,7 +334,7 @@ func (c *Coordinator) carryOnAdmitted(adm admitted, run PendingRun, asked *Asked
 		InputTokens: claimed.ParkedInputTokens, OutputTokens: claimed.ParkedOutputTokens,
 		CacheReadTokens:  claimed.ParkedCacheReadTokens,
 		CacheWriteTokens: claimed.ParkedCacheWriteTokens,
-		Engine:           parkedEngineSpend(claimed),
+		SpendGap:         claimed.ParkedSpendGap,
 		Asked:            asked,
 	}, nil)
 	if refusal, refused := waitingRefusal(err); refused {

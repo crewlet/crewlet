@@ -200,8 +200,8 @@ func TestAnEndNamesItsKeepingNodeOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 
 // A BOX IS SEALED TO MOVE ONLY ONCE EVERY LOG READER READS ITS RECORDS: every
 // node the executor log counts at executordomain.BoxArchiveVersion, read in the
-// media gate's pass; a reader below it (one reading an end naming its keeping
-// node, the version before) or one that has not said seals no box, so no
+// media gate's pass; a reader below it (the version before, or one reading an
+// end naming its keeping node) or one that has not said seals no box, so no
 // older applier defers the record naming one and leaves it unrestorable.
 //
 // Mutation: tie the answer to the keeping node's version, or read a reader at
@@ -216,6 +216,8 @@ func TestABoxIsSealedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	}{
 		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", sealed),
 			mediaRow("data-b", sealed+1)}, want: true},
+		"a log reader at the version before": {rows: []coord.NodePositions{mediaRow("data-a", sealed),
+			mediaRow("data-b", sealed-1)}},
 		"a log reader at the keeping node's": {rows: []coord.NodePositions{mediaRow("data-a", sealed),
 			mediaRow("data-b", executordomain.KeptOnEndVersion)}},
 		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", sealed)}},
@@ -298,7 +300,27 @@ func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 // tie plain to the media answer, and a case goes red.
 func TestATakeCountsItsPlaintextOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	t.Parallel()
-	plain, stamp := executordomain.PlainCaptureVersion, sandbox.MediaStampVersion
+	logReaderGate(t, executordomain.PlainCaptureVersion, func(p sandbox.SessionPolicy) bool { return p.PlainRead })
+}
+
+// A TAKE NAMES A SHED ONLY ONCE EVERY LOG READER READS IT: every node the
+// executor log counts at executordomain.ShedCaptureVersion, as the plaintext's
+// gate reads them; a reader below it, or one that has not said, keeps every
+// capture of a shed pack naming none, so no older applier defers the capture
+// and its seat's continuation with it.
+//
+// Mutation: answer shed whatever, read it off another version, or tie it to
+// the media answer, and a case goes red.
+func TestATakeNamesAShedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	logReaderGate(t, executordomain.ShedCaptureVersion, func(p sandbox.SessionPolicy) bool { return p.ShedRead })
+}
+
+// logReaderGate holds the policy's answer got to the executor log's readers
+// at plain, the version a gated field is stamped at, whatever the stamp
+// readers answer.
+func logReaderGate(t *testing.T, plain int, got func(sandbox.SessionPolicy) bool) {
+	stamp := sandbox.MediaStampVersion
 	data, seats := placement.Roles(placement.RoleData, placement.RoleSeats), placement.Roles(placement.RoleSeats)
 	for name, tc := range map[string]struct {
 		rows      []coord.NodePositions
@@ -327,8 +349,8 @@ func TestATakeCountsItsPlaintextOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 			sayStamp(t, leases, "seats-c", seats, tc.seatStamp)
 			e := mediaNode(t, fleet, leases)
 			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
-			if got := mediaPolicy(t, e); got.PlainRead != tc.want {
-				t.Errorf("the take counts its plaintext: %v, want %v (%+v)", got.PlainRead, tc.want, got)
+			if policy := mediaPolicy(t, e); got(policy) != tc.want {
+				t.Errorf("the gate answers %v at version %d, want %v (%+v)", got(policy), plain, tc.want, policy)
 			}
 		})
 	}
@@ -759,5 +781,47 @@ func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
 			t.Errorf("%s: the media gate answers %+v, want the evicted reader still counted below "+
 				"inside the window on the executor log", name, got)
 		}
+	}
+}
+
+// THE HARNESS FILES' GATE IS THREE-VALUED: every log reader at
+// executordomain.HarnessRecordVersion reads them; one that said a lower
+// version is below, named; one that has not said is unknown, never below, so
+// its take's files are named for what was not known rather than for an older
+// node that is not there.
+//
+// Mutation: read a reader at zero as below, or answer reads past one below,
+// and a case goes red.
+func TestTheHarnessGateTellsBelowFromUnknown(t *testing.T) {
+	t.Parallel()
+	v := executordomain.HarnessRecordVersion
+	data := placement.Roles(placement.RoleData, placement.RoleSeats)
+	for name, tc := range map[string]struct {
+		rows                 []coord.NodePositions
+		reads, below, unread bool
+	}{
+		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", v),
+			mediaRow("data-b", v+1)}, reads: true},
+		"a log reader below it": {rows: []coord.NodePositions{mediaRow("data-a", v),
+			mediaRow("data-b", v-1)}, below: true},
+		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", v)}, unread: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
+			for _, row := range tc.rows {
+				if err := fleet.PutPositions(t.Context(), row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sayStamp(t, leases, "data-a", data, sandbox.MediaStampVersion)
+			sayStamp(t, leases, "data-b", data, sandbox.MediaStampVersion)
+			e := mediaNode(t, fleet, leases)
+			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+			got := e.executorMediaReaders(t.Context()).harness
+			if got.reads != tc.reads || (got.below != "") != tc.below || (got.unread != "") != tc.unread {
+				t.Errorf("the gate answers %+v", got)
+			}
+		})
 	}
 }

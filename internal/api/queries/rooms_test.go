@@ -29,7 +29,6 @@ import (
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/issuereport"
-	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/research"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/search"
@@ -143,7 +142,6 @@ func everySeam(t *testing.T) queries.Sources {
 		Company:  companySource(t, cfg),
 		Coord:    coordmemory.New(),
 		Plane:    coordmemory.NewFleet(),
-		Memory:   &memread.Reader{},
 		Channels: fakeChannels{},
 		Budget:   coordmemory.NewFleet(),
 		Sandbox:  memorySandbox{},
@@ -163,9 +161,11 @@ func everySeam(t *testing.T) queries.Sources {
 		// store still lists the rows.
 		ExecutorSessions: &stubSessions{},
 		SessionObjects:   failingObjects{},
-		Config:           surface,
-		Work:             emptyWork{},
-		Pages:            emptyPages{},
+		// A SEAT'S HARNESS MEMORY, holding none.
+		HarnessMemory: emptyHarness{},
+		Config:        surface,
+		Work:          emptyWork{},
+		Pages:         emptyPages{},
 		// THE SEARCH INDEX IS ITS OWN SEAM, so a node with a board and
 		// no index is a real shape this sweep can describe.
 		WorkSearch: emptyWork{},
@@ -731,7 +731,7 @@ func TestTheScreenOffersAnAdminsSplitsToAnAdminAlone(t *testing.T) {
 
 // AND THE CHART DRAWS EXACTLY THE ENGINE'S PHASE BANDS, IN ITS ORDER.
 //
-// `group=phase` answers four bands the engine folds every phase into ONCE
+// `group=phase` answers three bands the engine folds every phase into ONCE
 // (tokens.PhaseBand), and the dashboard's `BANDS` gives each its hue and its
 // place in the stack. A band the engine answers and the table lacks is drawn in
 // no colour; a band the table carries and the engine dropped is a legend entry

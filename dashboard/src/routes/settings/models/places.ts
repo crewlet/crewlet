@@ -13,15 +13,13 @@ import type { Seat } from "~/lib/seats.ts";
 
 /**
  * Each job as a sentence names it, in the words its category's label uses
- * (`CATEGORY_WORDS`), so "Backend Engineer, delegations" reads as part of the
+ * (`CATEGORY_WORDS`), so "Backend Engineer, reviewing" reads as part of the
  * category the page offers it under, whichever category that is.
  */
 export const JOB_WORDS: Record<ModelJob, string> = {
   executor: "coding",
   review: "reviewing",
-  judge: "evaluations",
   triage: "message sorting",
-  subagent: "delegations",
   assistant: "Ask Crewlet's chat",
   advisor: "the Advisor's findings",
 };

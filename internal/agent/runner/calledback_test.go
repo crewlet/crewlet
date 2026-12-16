@@ -22,11 +22,11 @@ import (
 func TestARunParkedOnItsOwnCallIsToldTheCallReturnedNeverAnAnswer(t *testing.T) {
 	t.Parallel()
 	b := provenance.NewBoundary()
-	asked := runner.Asked{Question: "Waiting for its call to return: delegate", BoxKept: true,
-		Answer: "Your call to delegate returned.", Called: []types.CallReturned{{Tool: "delegate", Seq: 4}},
+	asked := runner.Asked{Question: "Waiting for its call to return: run_report", BoxKept: true,
+		Answer: "Your call to run_report returned.", Called: []types.CallReturned{{Tool: "run_report", Seq: 4}},
 		CallsReturned: true}
 	for name, said := range map[string]string{"continued": asked.Continuation(b), "reseeded": asked.Reseed(b)} {
-		for _, want := range []string{"called `delegate`", "still running", "do not make it again",
+		for _, want := range []string{"called `run_report`", "still running", "do not make it again",
 			"no longer on the run's record"} {
 			if !strings.Contains(said, want) {
 				t.Errorf("%s: the run is not told %q:\n%s", name, want, said)
@@ -50,14 +50,14 @@ func TestARunParkedOnItsOwnCallIsToldTheCallReturnedNeverAnAnswer(t *testing.T) 
 func TestEveryCallParkedUnderThePromiseReachesTheSession(t *testing.T) {
 	t.Parallel()
 	b := provenance.NewBoundary()
-	two := []types.CallReturned{{Tool: "delegate", Seq: 3}, {Tool: "post_report", Seq: 5}}
+	two := []types.CallReturned{{Tool: "run_report", Seq: 3}, {Tool: "post_report", Seq: 5}}
 	for name, asked := range map[string]runner.Asked{
-		"its calls returned": {Question: "Waiting for its call to return: delegate", BoxKept: true,
-			Answer: "Your calls to `delegate` and `post_report` returned.", Called: two, CallsReturned: true},
+		"its calls returned": {Question: "Waiting for its call to return: run_report", BoxKept: true,
+			Answer: "Your calls to `run_report` and `post_report` returned.", Called: two, CallsReturned: true},
 		"a person answered": {Question: "Which branch?", Answer: "Use main.", BoxKept: true, Called: two},
 	} {
 		for kind, said := range map[string]string{"continued": asked.Continuation(b), "reseeded": asked.Reseed(b)} {
-			for _, tool := range []string{"called `delegate`", "called `post_report`"} {
+			for _, tool := range []string{"called `run_report`", "called `post_report`"} {
 				if strings.Count(said, tool) != 1 {
 					t.Errorf("%s, %s: the run is told %q %d times, want once:\n%s", name, kind, tool,
 						strings.Count(said, tool), said)

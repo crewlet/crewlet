@@ -146,7 +146,7 @@ func TestALevelChangeAsksForExactlyOneReview(t *testing.T) {
 	e, _ := aRunningNode(t)
 	withReviews(t, e)
 	first, turnID := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
-	launchTurn(t, e, first, turnID)
+	launchTurn(t, e, first)
 	after := capabilityCompany(t, "Ship small changes.", "Only the SRE operates production.")
 	pub := &captured{}
 	seams := seamsOf(e, someWork, pub)
@@ -176,8 +176,8 @@ func TestAChangeRevertedAndMadeAgainIsReviewedAgain(t *testing.T) {
 	e, _ := aRunningNode(t)
 	withReviews(t, e)
 	before := capabilityCompany(t, "Ship small changes.")
-	first, turnID := dispatchTurn(t, e, before)
-	launchTurn(t, e, first, turnID)
+	first, _ := dispatchTurn(t, e, before)
+	launchTurn(t, e, first)
 	after := capabilityCompany(t, "Ship small changes.", "Only the SRE operates production.")
 	pub := &captured{}
 	seams := seamsOf(e, someWork, pub)
@@ -337,8 +337,8 @@ func reviewWake() *events.Event {
 func TestAReviewTurnsToldRecordStopsTheNextTurnRepeatingIt(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
-	first, turnID := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
-	launchTurn(t, e, first, turnID)
+	first, _ := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
+	launchTurn(t, e, first)
 	after := capabilityCompany(t, "Ship small changes.", "Only the SRE operates production.")
 	if _, owed, err := e.measureAccess(t.Context(), after, "ceo"); err != nil || !owed {
 		t.Fatalf("the premise: the changed seat owes no review (%v)", err)
@@ -346,11 +346,11 @@ func TestAReviewTurnsToldRecordStopsTheNextTurnRepeatingIt(t *testing.T) {
 	if e.reviewSettled(t.Context(), after, "ceo") {
 		t.Fatal("the premise: a review with a change to tell reads as settled")
 	}
-	review, reviewTurn := dispatchTurn(t, e, after)
+	review, _ := dispatchTurn(t, e, after)
 	if !strings.Contains(review.changes, "Only the SRE operates production.") {
 		t.Fatalf("the review turn is told:\n%s", review.changes)
 	}
-	launchTurn(t, e, review, reviewTurn)
+	launchTurn(t, e, review)
 	if _, owed, err := e.measureAccess(t.Context(), after, "ceo"); err != nil || owed {
 		t.Errorf("after the review turn launched the seat owes a review (%v)", err)
 	}
@@ -375,7 +375,7 @@ func TestAnAskRaisedBeforeAChangeCarriesTheNoteUntilAskedAgain(t *testing.T) {
 	e, _ := aRunningNode(t)
 	withReviews(t, e)
 	first, turnID := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
-	launchTurn(t, e, first, turnID)
+	launchTurn(t, e, first)
 	asked := time.Now().UTC()
 	after := capabilityCompany(t, "Ship small changes.", "Only the SRE operates production.")
 	pub := &captured{}
@@ -389,7 +389,7 @@ func TestAnAskRaisedBeforeAChangeCarriesTheNoteUntilAskedAgain(t *testing.T) {
 			pending, found, err)
 	}
 	review, reviewTurn := dispatchTurn(t, e, after)
-	launchTurn(t, e, review, reviewTurn)
+	launchTurn(t, e, review)
 	if pending, _, _ = e.PendingAccessReview(t.Context(), "ceo"); pending.ToldTurn != reviewTurn ||
 		!pending.Stale(asked) || pending.Stale(pending.ToldAt.Add(time.Second)) {
 		t.Fatalf("after the review turn launched the record is %+v, want it told to %s", pending, reviewTurn)
@@ -479,8 +479,8 @@ func TestASeatWithNothingOpenIsAskedForNoReview(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
 	withReviews(t, e)
-	first, turnID := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
-	launchTurn(t, e, first, turnID)
+	first, _ := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
+	launchTurn(t, e, first)
 	after := capabilityCompany(t, "Ship small changes.", "Only the SRE operates production.")
 	pub := &captured{}
 	if err := e.reviewSeat(t.Context(), after, "ceo", seamsOf(e, noWork, pub)); err != nil {
@@ -510,7 +510,7 @@ func TestAToldRecordIsClearedOnceItsTurnEnded(t *testing.T) {
 		t.Fatalf("reviewSeat: %v", err)
 	}
 	review, reviewTurn := dispatchTurn(t, e, after)
-	launchTurn(t, e, review, reviewTurn)
+	launchTurn(t, e, review)
 	if pending, found, err := e.PendingAccessReview(t.Context(), "ceo"); err != nil || !found ||
 		pending.ToldTurn != reviewTurn {
 		t.Fatalf("the premise: the record is %+v (%v, %v), want it told to %s", pending, found, err, reviewTurn)

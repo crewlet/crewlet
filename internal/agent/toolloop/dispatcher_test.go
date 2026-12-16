@@ -120,34 +120,6 @@ func TestACallNamingAToolNeverOfferedIsNotWaitedFor(t *testing.T) {
 	}
 }
 
-// A CALL NAMING A TOOL NO LONGER ACTIVE IS REFUSED, NOT RUN: a session that
-// listed the tool before the surface stopped offering it still routes the name
-// to the engine, and the engine runs only what it offers now.
-func TestACallNamingAnInactiveToolIsRefused(t *testing.T) {
-	t.Parallel()
-	surf := newSurface("post", "retired")
-	prov := script(runOf(calling("", "retired"), says("done")))
-	prov.Before = func(name string) {
-		if name == "retired" {
-			surf.remove("retired")
-		}
-	}
-	res, err := run(t, toolloop.Config{Provider: prov, Surface: surf})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if got := surf.calls(); len(got) != 0 {
-		t.Errorf("the surface ran %v, a tool it no longer offers", got)
-	}
-	got := prov.Results()
-	if len(got) != 1 || !got[0].Failed || !strings.Contains(got[0].Output, "not one of") {
-		t.Errorf("the harness was answered %+v, want the call refused as not offered", got)
-	}
-	if len(res.Executions) != 1 || !res.Executions[0].Failed || !res.Executions[0].StartedAt.IsZero() {
-		t.Errorf("executions %+v, want the refusal recorded, untimed", res.Executions)
-	}
-}
-
 // A CALL THE HARNESS REWROTE IS REFUSED: a harness that maps a name the model wrote,
 // and its list does not hold, to one it does, then runs it with the model's
 // arguments, makes a call the model never asked for. Joined to the model's own
@@ -300,36 +272,19 @@ func TestACallTheHarnessDiedUnderRunsOutAndIsRecorded(t *testing.T) {
 }
 
 // AN ANSWER WITHHELD FROM AN ENDING RUN REACHES THE NEXT RUN. A run ended for a
-// reason the next one answers — a person's note, a tool its harness could not see —
-// never handed its harness the result of the call that ended it, so the model never
+// reason the next one answers (a person's note) never handed its harness the result of the call that ended it, so the model never
 // read it there; the next run is handed it, as that call's answer.
 func TestAWithheldAnswerReachesTheNextRun(t *testing.T) {
 	t.Parallel()
-	t.Run("a note", func(t *testing.T) {
-		t.Parallel()
-		box := &stepBox{log: &stepLog{}}
-		surf := newSurface("look")
-		surf.results["look"] = toolloop.ToolResult{Output: "the real result"}
-		surf.hook = offerDuring(box, "look", "the note")
-		prov := script(runOf(calling("", "look"), says("never")), runOf(says("done")))
-		if _, err := run(t, toolloop.Config{Provider: prov, Surface: surf, Steer: box}); err != nil {
-			t.Fatalf("Run: %v", err)
-		}
-		withheldAndHanded(t, prov, "the real result")
-	})
-	t.Run("an activation the harness cannot see", func(t *testing.T) {
-		t.Parallel()
-		surf := newSurface("activate_tool")
-		surf.activates = "activate_tool"
-		surf.adds = llm.ToolDef{Name: "post", Parameters: map[string]any{"type": "object"}}
-		surf.results["activate_tool"] = toolloop.ToolResult{Output: "the real result"}
-		prov := script(runOf(calling("", "activate_tool"), says("never")), runOf(says("done")))
-		prov.NoRelist = true
-		if _, err := run(t, toolloop.Config{Provider: prov, Surface: surf}); err != nil {
-			t.Fatalf("Run: %v", err)
-		}
-		withheldAndHanded(t, prov, "the real result")
-	})
+	box := &stepBox{log: &stepLog{}}
+	surf := newSurface("look")
+	surf.results["look"] = toolloop.ToolResult{Output: "the real result"}
+	surf.hook = offerDuring(box, "look", "the note")
+	prov := script(runOf(calling("", "look"), says("never")), runOf(says("done")))
+	if _, err := run(t, toolloop.Config{Provider: prov, Surface: surf, Steer: box}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	withheldAndHanded(t, prov, "the real result")
 }
 
 // withheldAndHanded checks the first run's harness never read result and the second
@@ -879,7 +834,7 @@ func TestASubmissionThatOutlivesItsRunStillFinishesThePhase(t *testing.T) {
 	if n := len(prov.Seen()); n != 1 {
 		t.Errorf("%d runs, want none after the submission finished the phase", n)
 	}
-	if res.ExhaustedRounds || res.Withheld != "" {
+	if res.ExhaustedRounds {
 		t.Errorf("result %+v, want a finished phase", res)
 	}
 }

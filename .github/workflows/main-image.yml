@@ -54,9 +54,8 @@ jobs:
     runs-on: ubuntu-24.04
     # goreleaser's four builds and one two-platform image whose arm64 leg
     # runs its package install under QEMU: release-check.yml's snapshot, which
-    # also archives, takes 15-29 minutes. Not the six-hour default, under which
-    # a hung step holds `main` back until the next push cancels it.
-    timeout-minutes: 45
+    # also archives, takes 15-29 minutes, and this job measured 23.7 at most.
+    timeout-minutes: 60 # slowest green 29, the snapshot's (ci.yml's THE TIMEOUTS)
     permissions:
       contents: read
       # The image, to this repository's own GHCR namespace, untagged.
@@ -125,7 +124,7 @@ jobs:
     name: scan main's image (${{ matrix.platform }})
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5 # slowest green 0.4 (ci.yml's THE TIMEOUTS)
     permissions:
       contents: read
     strategy:
@@ -148,7 +147,7 @@ jobs:
     name: sign main's image and move main to it
     needs: [build, scan]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5 # slowest green 1.1 (ci.yml's THE TIMEOUTS)
     permissions:
       contents: read
       # Tagging the image, and deleting the ones it replaces (which the

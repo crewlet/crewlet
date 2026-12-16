@@ -103,14 +103,10 @@ type Record struct {
 	// [PhaseAuxiliary] on an auxiliary record, the `auxiliary_spend` event,
 	// for the same reason.
 	Phase string `json:"phase"`
-	// HostPhase is the phase a nested call ran under: a delegated worker,
-	// or the round-cap extension judge.
-	HostPhase string `json:"host_phase"`
 	// Worker names what an auxiliary record's calls were FOR — its
 	// purpose, `wake_triage` or `provider_probe` — and is set only when
 	// Phase is "auxiliary", which is why the worker rollup keys on the
-	// pair. A delegated worker's template rides the same field on its
-	// `subagent` phase, and is kept out of that rollup by the pair.
+	// pair.
 	Worker string `json:"worker"`
 	Model  string `json:"model"`
 	// ProviderKey is the configured provider entry that served the call.
@@ -135,6 +131,12 @@ type Record struct {
 	// launch's, which are always their turn's. It decides one thing here:
 	// whether the record is part of its turn's cost ([Record.InTurn]).
 	Stage string `json:"stage,omitempty"`
+
+	// Gap is how a launch's figures fall short of what it spent (the
+	// events' SpendGap, `unknown` or `cut`), "" where they are whole and on
+	// every phase's and auxiliary record, which the engine metered itself. A
+	// string, so this package stays a leaf; any value but "" marks a gap.
+	Gap string `json:"gap,omitempty"`
 
 	// Calls is how many provider calls the record covers: a phase's model
 	// rounds, an executor launch's own harness turns, an auxiliary record's
@@ -200,7 +202,7 @@ type PhaseCounts struct {
 //     counted on each launch's record ([LaunchCalls]); counting the round too
 //     would add a call nobody made.
 //   - Every other phase covers its rounds: its `rounds` list's length, else
-//     its `rounds_used`, else one (a judge's single call).
+//     its `rounds_used`, else one (a single call).
 //
 // ONE RULE FOR BOTH PRODUCERS (the event store's writer and the live
 // projection). The executor's phase name is spelled here so this package stays
@@ -263,6 +265,11 @@ type Bucket struct {
 	// dollar figure over PricedCalls == 0 is stating a price nobody quoted.
 	CostUSD     float64 `json:"cost_usd"`
 	PricedCalls int     `json:"priced_calls"`
+
+	// Gapped is how many of the records in this bucket had spend their runner
+	// could not read whole ([Record.Gap]): the figures are then a lower bound,
+	// or unknown where they are zero (types.SpendGap).
+	Gapped int `json:"gapped,omitempty"` //wiregate:absent-is-zero no run went unread, so the figures are whole
 }
 
 func (b *Bucket) add(r Record) {
@@ -272,6 +279,9 @@ func (b *Bucket) add(r Record) {
 	b.CacheReadTokens += r.CacheReadTokens
 	b.CacheWriteTokens += r.CacheWriteTokens
 	b.Calls += r.Calls
+	if r.Gap != "" {
+		b.Gapped++
+	}
 	// A NEGATIVE price is not a rebate, it is a bad payload, and summing it
 	// would silently reduce a company's reported spend. Only a positive one
 	// counts, and only a positive one is priced.
@@ -297,6 +307,7 @@ func (b *Bucket) Merge(o Bucket) {
 	b.Calls += o.Calls
 	b.CostUSD += o.CostUSD
 	b.PricedCalls += o.PricedCalls
+	b.Gapped += o.Gapped
 }
 
 // WithoutEntries is the rollup for a reader who may not read the company's
@@ -364,9 +375,8 @@ const TopProviderSeats = 3
 // calls outside a phase were for — a busy seat's wake triage, a parked model's
 // probe, Ask Crewlet, the Advisor. Its rows sum to the records of the `auxiliary` phase
 // ([PhaseAuxiliary]), which is PART of the Auxiliary band and not the whole of
-// it: [PhaseBand] also files the round-cap judge's phase, the first-turn
-// onboarding and any phase this build does not know there, and none of those
-// is a purpose here — so the band is this breakdown plus those phases.
+// it: [PhaseBand] also files any phase this build does not know there, which
+// is no purpose here — so the band is this breakdown plus those phases.
 type WorkerRow struct {
 	Worker string `json:"worker"`
 	Bucket

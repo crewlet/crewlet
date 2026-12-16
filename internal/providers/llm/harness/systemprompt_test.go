@@ -100,7 +100,7 @@ func TestTheClaudeProfileKeepsTheSystemPromptOffArgv(t *testing.T) {
 		joined := strings.Join(tc.args, " ")
 		if !strings.Contains(joined, "{file}") {
 			t.Errorf("%s.args = %v, want a {file} substitution: {system} puts the "+
-				"company's org chart and the seat's memory on argv", tc.field, tc.args)
+				"company's org chart and its policies on argv", tc.field, tc.args)
 		}
 		if strings.Contains(joined, "{system}") {
 			t.Errorf("%s.args = %v puts the prompt text on argv", tc.field, tc.args)
@@ -147,7 +147,7 @@ func TestEveryProfileWithASystemPromptChannelNamesASubstitutionWeMake(t *testing
 	// Checked against each harness's own --help — or, where the vendor
 	// documents its flags rather than printing them all, against that — at
 	// the version named in docs/concepts/llm-backends.md.
-	// Seven of the twelve have no such flag at all — two of those read a
+	// Seven of the eleven have no such flag at all — one of those reads a
 	// file named by an environment variable instead, and one discovers an
 	// agent file the working directory holds — and an empty entry here is
 	// that fact rather than an omission.
@@ -208,6 +208,10 @@ func TestEveryProfileWithASystemPromptChannelNamesASubstitutionWeMake(t *testing
 		// written before the harness starts. --append-system-prompt reads it
 		// the same way.
 		"pi": "{file}",
+		// 1.5.30: no replacing channel, no flag and no variable; the
+		// engine's text is an AGENTS.md in the call's directory, which
+		// lands in its system instruction's rules (append_system_prompt).
+		"antigravity-cli": "",
 	}
 	// THE TABLE IS THE SHIPPED SET. Without this, a profile added later is
 	// simply absent from the map and covered by nothing — the failure is

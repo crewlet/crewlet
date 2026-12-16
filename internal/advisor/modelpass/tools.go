@@ -44,7 +44,7 @@ var tools = map[string]tool{
 		"entries it runs on, its round cap and token budgets, and its schedules; the model entries; " +
 		"the delegation rules.", outlineOf},
 	"seat_turns": {"Each agent's turns in the last 7 days by what woke it and what the turn did " +
-		"(moved, words, nothing), with tokens and auxiliary tokens.", seatTurnsOf},
+		"(moved, words, nothing), with tokens.", seatTurnsOf},
 	"executor_runs": {"Executor runs in the last 7 days that ended on their round cap or for " +
 		"memory, with the turn, tokens and rounds.", runsOf},
 	"budget_stops": {"Turns a token budget refused in the last 7 days: the seat, whether the " +
@@ -122,8 +122,6 @@ func (s *surface) ToolDefs() []llm.ToolDef {
 	return append(out, llm.ToolDef{Name: ExplainTool, Description: explainDescription, Parameters: explainSchema()},
 		llm.ToolDef{Name: SubmitTool, Description: submitDescription, Parameters: submitSchema()})
 }
-
-func (s *surface) Revision() uint64 { return 0 }
 
 func (s *surface) AnnotationsOf(name string) mcp.Annotations {
 	if name == SubmitTool || name == ExplainTool {
@@ -301,12 +299,12 @@ func budgetOf(b config.TokenBudget) map[string]int {
 func seatTurnsOf(d Data) (any, []advisor.Record) {
 	type row struct {
 		Seat, Wake, Disposition, Outcome string
-		Turns, Tokens, AuxiliaryTokens   int64
+		Turns, Tokens                    int64
 	}
 	rows := []row{}
 	for _, r := range d.Evidence.Ledger {
 		rows = append(rows, row{Seat: cmp.Or(r.Handle, r.AgentID), Wake: r.Wake, Disposition: r.Disposition,
-			Outcome: r.Outcome, Turns: r.Turns, Tokens: r.Tokens(), AuxiliaryTokens: r.AuxInput + r.AuxOutput})
+			Outcome: r.Outcome, Turns: r.Turns, Tokens: r.Tokens()})
 	}
 	return map[string]any{"rows": rows}, nil
 }

@@ -19,17 +19,10 @@ describe("PhaseTag", () => {
   // A PHASE IS A CATEGORY, AND A CATEGORY HAS NO COLOUR. The design system
   // removed its phase family: beside a state badge the state is the one
   // coloured thing on the row, and the phase is the word that says where the
-  // work is. So every phase — the engine's six and one a later build sends —
+  // work is. So every phase — the engine's own and one a later build sends —
   // is the same neutral pill, and the word is the whole of what it says.
   test("every phase is the neutral pill with its word", () => {
-    const drawn = [
-      "onboarding",
-      "execute",
-      "review",
-      "subagent",
-      "judge",
-      "a_phase_from_a_later_build",
-    ].map((phase) => {
+    const drawn = ["context", "execute", "review", "a_phase_from_a_later_build"].map((phase) => {
       const { container, unmount } = render(<PhaseTag phase={phase} />);
       const pill = container.querySelector(".crewlet-tag")!;
       expect(pill.classList.contains("crewlet-tag--neutral"), phase).toBe(true);

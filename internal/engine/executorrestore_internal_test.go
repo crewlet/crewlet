@@ -1055,8 +1055,8 @@ func TestARunTakenOverIsHeldToWhatItsBoxSaysAsItsRecordNamesTheBrief(t *testing.
 				t.Fatalf("BeginLaunch: %v", err)
 			}
 			run.Launch.Brief = tc.brief
-			ledger := newBridgeLedger(store, nil)
-			ledger.bind(run.NamedJob(run.OpenedAfter, "", 0))
+			ledger := newBridgeLedger(store)
+			ledger.bind(run.NamedJob(run.OpenedAfter, sandbox.JobTerms{}))
 			var armed []bool
 			reopenedStarted(ledger, run, func(continued bool) { armed = append(armed, continued) })(ctx,
 				tc.fellBack)

@@ -819,16 +819,13 @@ func modelHealth(e ModelEntry, now time.Time) ModelHealth {
 	return HealthReady
 }
 
-// usedByPhases are the jobs `used_by` reports, each the phase it resolves:
-// onboarding runs on its seat's executor chain and is reported as that.
+// usedByPhases are the jobs `used_by` reports, each the phase it resolves.
 var usedByPhases = []struct {
 	phase phase.Phase
 	job   config.ProviderJob
 }{
 	{phase.Execute, config.JobExecutor},
 	{phase.Review, config.JobReview},
-	{phase.Subagent, config.JobSubagent},
-	{phase.Judge, config.JobJudge},
 	{phase.Triage, config.JobTriage},
 }
 

@@ -25,7 +25,7 @@
  *
  * An agent's figures, its state and its setup's public half are the
  * overview's. Its open work and the task its turn is on are Worklet's,
- * asked only with Worklet; its memory and its turns' tokens are its trail,
+ * asked only with Worklet; its turns' tokens are its trail,
  * asked only by an admin or its lead (`profile.ts`' `mayReadTrail`) — and
  * each part a reader may not read is drawn locked, saying what opens it.
  */
@@ -49,7 +49,7 @@ import {
   Text,
   useScreenBelow,
 } from "@crewlethq/ui";
-import { BrainGlyph, ClockGlyph } from "@crewlethq/icons/glyphs";
+import { ClockGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { QueryState } from "~/components/common.tsx";
@@ -59,12 +59,10 @@ import {
   civilAt,
   companyDateLabel,
   fmtCount,
-  fmtDate,
   fmtDuration,
   fmtElapsed,
   fmtTime,
   plural,
-  relTime,
 } from "~/lib/format.ts";
 import {
   awaitingPerson,
@@ -93,7 +91,6 @@ import { useViewer } from "~/lib/viewer.ts";
 import { canManagePeople, SeatHolding, type SeatGesture } from "~/components/people.tsx";
 import type { HumanSeat } from "~/contract/identity.ts";
 import type { RestResult } from "~/lib/useRest.ts";
-import type { AgentMemory } from "~/contract/memory.ts";
 import type {
   AgentRow,
   SeatActivityAnswer,
@@ -120,13 +117,11 @@ import {
   signed,
   tokensTile,
   turnTokens,
-  TRAIL_WORDS,
-  workersWords,
   type FeedRow,
   type SeatSection,
   type SeatTab,
 } from "./profile.ts";
-import { ADMIN, WORKLET, WITHHELD_WHY, needsWords } from "~/lib/access.ts";
+import { WORKLET, WITHHELD_WHY, needsWords } from "~/lib/access.ts";
 import { RunQuestionNotice } from "~/components/RunQuestion.tsx";
 import { GrantRequired } from "~/app/frame/GrantRequired.tsx";
 import { ModelChain, YourAccount } from "./shared.tsx";
@@ -198,15 +193,6 @@ function AgentOverview({ seat, agent, index, work, reading, now }: OverviewProps
     { enabled: handle !== "", pollMs: 60_000 },
   );
   const row = activity.data?.seats?.find((r) => r.handle === handle);
-  // THE TOTALS AND THE NEWEST REFLECTION, from the node HOLDING the seat —
-  // one row of each list is all this card draws, and the totals are counted
-  // there rather than read off a page.
-  // ITS TRAIL: asked only by a reader the engine answers it to.
-  const memory = useQuery(
-    "agent_memory",
-    { id: handle, limit: 1 },
-    { enabled: handle !== "" && trail, pollMs: 60_000 },
-  );
   return (
     <div className="prof-overview">
       <div className="prof-main">
@@ -230,9 +216,8 @@ function AgentOverview({ seat, agent, index, work, reading, now }: OverviewProps
         <Reports seat={seat} />
       </div>
       <aside className="prof-side" aria-label={`About ${seat.name}`}>
-        <About seat={seat} onboardedAt={memory.data?.onboarded_at} />
+        <About seat={seat} />
         <Setup seat={seat} agent={agent} reading={reading} />
-        <MemoryCard seat={seat} memory={memory} trail={trail} now={now} />
         <SchedulesCard seat={seat} now={now} />
       </aside>
     </div>
@@ -601,8 +586,8 @@ function CallFeed({ rows, label, now }: { rows: FeedRow[]; label: string; now: n
           key: "call",
           header: "Call",
           // AS WIDE AS THE LONGEST NAME THE PHASE CALLED, up to 22ch, which
-          // holds the longest builtin (`list_mcp_server_tools`, 21): a
-          // shrink column's fifth of the card cut `comment_on_work_item`.
+          // holds a builtin's name: a shrink column's fifth of the card cut
+          // `comment_on_work_item`.
           width: "fit-content(22ch)",
           phoneLead: true,
           cell: (r) => <TableKeyCell value={r.name} />,
@@ -849,7 +834,7 @@ function Reports({ seat }: { seat: Seat }) {
  * responsibility naming ``nimbuscore`` meant a code span, and drawn as plain
  * text it read as two pairs of stray backticks.
  */
-function About({ seat, onboardedAt }: { seat: Seat; onboardedAt?: string | undefined }) {
+function About({ seat }: { seat: Seat }) {
   const human = seat.kind === "human";
   const empty = !seat.goal && seat.responsibilities.length === 0;
   const [whole, setWhole] = useState(false);
@@ -908,7 +893,6 @@ function About({ seat, onboardedAt }: { seat: Seat; onboardedAt?: string | undef
           </p>
         )}
         {human && seat.availability && <p className="t-caption">Available {seat.availability}</p>}
-        {onboardedAt && <p className="t-caption">Onboarded {fmtDate(onboardedAt)}</p>}
       </div>
     </Card>
   );
@@ -917,9 +901,9 @@ function About({ seat, onboardedAt }: { seat: Seat; onboardedAt?: string | undef
 /**
  * How the seat is set up: the model it runs on and the tools it is granted —
  * both on the org projection, which carries them only to an admin because
- * both are derived from the company document — and where its code runs,
- * which nodes may hold it and which workers it may delegate to, which are the
- * company document's and read only with Admin (or by the seat's lead).
+ * both are derived from the company document — and where its code runs and
+ * which nodes may hold it, which are the company document's and read only
+ * with Admin (or by the seat's lead).
  *
  * AN ABSENT CHAIN OR TOOL LIST IS THE SEAT'S OWN ONLY FOR A READER THE ENGINE
  * WOULD HAVE SENT IT TO ([resolvedAbsence]): "No provider configured" and
@@ -992,22 +976,16 @@ function Setup({
               {placementWords(reading.role)}
               {holder && <span className="muted"> · now {holder}</span>}
             </dd>
-            <dt>Workers</dt>
-            <dd>{workersWords(reading.role)}</dd>
           </>
         ) : reading.state === "unread" ? (
-          // THE ANSWER'S FIVE ROWS WHILE IT IS IN FLIGHT: three rows and a note
-          // grew to five as it landed, pushing Memory and Schedules down.
+          // THE ANSWER'S ROWS WHILE IT IS IN FLIGHT: three rows and a note grew
+          // to four as it landed, pushing Memory and Schedules down.
           <>
             <dt>Sandbox</dt>
             <dd>
               <Skeleton variant="text" rows={1} label="Loading setup" />
             </dd>
             <dt>Runs on</dt>
-            <dd>
-              <Skeleton variant="text" rows={1} />
-            </dd>
-            <dt>Workers</dt>
             <dd>
               <Skeleton variant="text" rows={1} />
             </dd>
@@ -1044,87 +1022,6 @@ function Setup({
               "Some setup is only visible to admins."}
         </p>
       )}
-    </Card>
-  );
-}
-
-/** What the seat remembers, counted, and the newest thing it chose to keep. */
-function MemoryCard({
-  seat,
-  memory,
-  trail,
-  now,
-}: {
-  seat: Seat;
-  memory: QueryResult<AgentMemory>;
-  /** The reader may read this seat's trail; otherwise the card is drawn locked. */
-  trail: boolean;
-  now: number;
-}) {
-  const viewer = useViewer();
-  const data = memory.data;
-  const reflection = data?.latest_reflection ?? null;
-  return (
-    <Card padding="none" className="prof-card">
-      <Card.Header
-        divided={false}
-        actions={
-          <a className="t-link" href={tabHref(seat, "memory")}>
-            Open
-          </a>
-        }
-      >
-        <Card.Title as="h3">Memory</Card.Title>
-      </Card.Header>
-      <div className="prof-memory">
-        {!trail &&
-          (viewer.loading ? (
-            <Skeleton variant="text" rows={3} label="Checking your access" />
-          ) : (
-            <GrantRequired
-              size="compact"
-              grants={[ADMIN]}
-              reader={viewer.login}
-              also={TRAIL_WORDS}
-            />
-          ))}
-        {memory.loading && !data && (
-          <Skeleton variant="text" rows={5} label="Loading this seat's memory" />
-        )}
-        <QueryState error={memory.error} refusal={memory.refusal} loading={memory.loading && !data}>
-          {data && (
-            <>
-              {/* THE TOTALS, counted by the node holding the seat — never the
-                  length of the page it sent, which is one row here. */}
-              <dl className="prof-memory-totals">
-                <div>
-                  <dt>diary</dt>
-                  <dd>{data.diary_total.toLocaleString()}</dd>
-                </div>
-                <div>
-                  <dt>episodes</dt>
-                  <dd>{data.episodes_total.toLocaleString()}</dd>
-                </div>
-              </dl>
-              {reflection ? (
-                <figure className="prof-reflection">
-                  <figcaption>
-                    <BrainGlyph size="xs" aria-hidden="true" />
-                    Latest reflection · {relTime(reflection.created_at, now)}
-                  </figcaption>
-                  <blockquote>“{reflection.content}”</blockquote>
-                </figure>
-              ) : (
-                <p className="t-caption">
-                  {data.held_by === "none"
-                    ? "No node is running this seat."
-                    : "Nothing written yet."}
-                </p>
-              )}
-            </>
-          )}
-        </QueryState>
-      </div>
     </Card>
   );
 }

@@ -5,7 +5,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -51,33 +50,5 @@ func TestAReconcilerAcrossASlowLinkAppliesARevisionAtItsBound(t *testing.T) {
 	if got := dayCeiling(e.Company()); got != grownDayCeiling {
 		t.Errorf("the node runs a company with a day ceiling of %d, want the activated one's %d",
 			got, grownDayCeiling)
-	}
-}
-
-// A POSTURE ACROSS A SLOW LINK IS READ, NOT ASSUMED. Every probe and heartbeat
-// reads the activation pointer inside internal/engine's ProbeReadBudget; with
-// the body in it, a node across a leaf's link could not read it in time while a
-// large company was active, and its posture fell back to a fail-open serve it
-// had not concluded. The pointer alone crosses in milliseconds.
-//
-// Mutation: carry the body in the pointer again, and the read errors.
-func TestAPostureAcrossASlowLinkIsReadNotAssumed(t *testing.T) {
-	t.Parallel()
-	across := kvtest.SlowLeaf(t, pointerLinkRate)
-	e := newEngine(t, engine.Options{})
-	p := planeFor(t, e, func(o *engine.ReconcilerOptions) { o.Fleet = across.Leaf })
-	if _, err := across.Member.Activate(t.Context(), coord.ActivationRequest{
-		RevisionID: uuid.NewString(), Summary: "a company at its bound",
-		Payload: kvtest.AtTheBound(t, []byte(`{"name":"Acme"}`), bodyRoom), At: pinnedNow,
-		Origin: anOrigin}); err != nil {
-		t.Fatalf("activate a body at its bound through the member: %v", err)
-	}
-	posture, err := p.recon.ReadPosture(t.Context())
-	if err != nil {
-		t.Fatalf("the posture across the leaf's link was not read: %v", err)
-	}
-	if posture != configplane.PostureWait {
-		t.Errorf("a node that has not applied the epoch it just read concludes %s, want %s",
-			posture, configplane.PostureWait)
 	}
 }

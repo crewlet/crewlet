@@ -270,8 +270,8 @@ export function RecentPhases({
               {r.decision}
             </Tag>
           ) : (
-            // NOT "done": a settled phase with no decision is an onboarding
-            // pass that did not mark itself onboarded.
+            // NOT "done": a settled phase with no decision said nothing of
+            // how it went, and a pill would say it for it.
             <EmptyValue label="This phase recorded no decision" />
           ),
         sortValue: (r) => (r.failed ? 0 : 1),

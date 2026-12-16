@@ -134,7 +134,8 @@
 //     file's body without frontmatter or HTML comments, none if empty, and
 //     `paths` read as Qwen Code reads them (qwenrule.go). `grok` (1.0):
 //     files directly in dir, dot files too, s in any case, a file link
-//     inside followed, none scoped.
+//     inside followed, none scoped. `agy` (1.5.30): as `grok`, s case-exact,
+//     no link, a file only if always_on (agyrule.go).
 //     A tree past 8 directories deep, 1,024 entries or 32 MiB is left out
 //     whole, said: Copilot walks 9 levels and Claude Code 10 at least
 //     (measured), so a deeper tree is the gap. Names as {"names": [...],
@@ -201,7 +202,8 @@
 // qwen-nested each instruction file and
 // rule framed as Qwen Code frames a context file, then the listing; grok-nested
 // each file as Grok's `## From: <path>` within its hook cut of 10,000 code
-// points, checkouts whole while they fit, the rest named by path; muse-nested
+// points, checkouts whole while they fit, the rest named by path; agy-nested
+// each in agy's `<RULE[path]>`, as a system message; muse-nested
 // as codex-nested in Muse's rules-file wrap, in its 16,384-byte hook bound,
 // main loop only (muserepo.go); pi-nested the same as codex-nested with each
 // file in Pi's `<project_instructions path=...>`, on stdout for the run's
@@ -293,8 +295,9 @@
 // over); 1 when the harness cannot be reached; 2 for a command line or
 // environment it cannot run with; checkout-launch exits 1 where it could not
 // write the instructions, codex-renew where it could not renew them, and
-// codex-bridge where the run may not start or it cannot tell, and
-// codex-materialize where a compressed rollout is left. A route that refuses
+// codex-bridge where the run may not start or it cannot tell,
+// codex-materialize where a compressed rollout is left, and agy-save where it
+// wrote no store. A route that refuses
 // the helper (401 or 404: its token no longer resolves, or the run has no such
 // route) ends only what that route is for, logged: the notes route its polls,
 // the skill route its reports, the cap and the other route going on.
@@ -388,6 +391,8 @@ type flags struct {
 	// naming those it keeps.
 	keep int
 	kept string
+	// agy-save's: the conversation's store, and the file its save is written to.
+	db, out string
 }
 
 // run is the whole program: the exit status for args, the environment

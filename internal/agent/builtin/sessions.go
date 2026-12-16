@@ -29,7 +29,7 @@ import (
 // Neither takes a seat: both read the bound turn's ([turnctx.Turn.Handle]),
 // which the tool bridge sets whatever the request carried, so another seat's
 // turn id reads a row that does not exist and is answered as one nobody has.
-// The seat reads them whoever the reading turn acts for, as it does its diary.
+// The seat reads them whoever the reading turn acts for.
 // Each call is one linearizable read of the executor log at the seat's level,
 // which executordomain.LinearizableReadsPerSeatDay counts. A read writes no
 // record and no hold: a hold would be a write a model originates, and would keep
@@ -117,8 +117,9 @@ const (
 	listedSessionsMax = 9
 
 	// listedProseBytes cuts each of a listed row's words (its ask, its
-	// ending's accounts, its went-on note), on a rune boundary and marked:
-	// THREE HUNDRED BYTES, about three lines, enough to tell sessions apart.
+	// ending's accounts, its went-on and shed notes), on a rune boundary and
+	// marked: THREE HUNDRED BYTES, about three lines, enough to tell sessions
+	// apart.
 	// A read's first page shows the row whole, and the in-progress sentence,
 	// the engine's and bounded by it, is always whole.
 	listedProseBytes = 300
@@ -180,6 +181,11 @@ type sessionRow struct {
 	// what its harness's resume loads: the engine's words alone, never fenced.
 	TrimmedNote string `json:"trimmed_note,omitempty"`
 
+	// ShedNote is executordomain.Session.ShedNote, on a session whose pack left
+	// plan files out to fit the bound: it quotes paths the harness's model may
+	// have named (executorkeep.ShedPlan), so it is somebody's words.
+	ShedNote string `json:"shed_note,omitempty" untrusted:"fence"`
+
 	// BaseTurn is the session the turn's first launch was handed to
 	// continue, where it was handed one.
 	BaseTurn string `json:"base_turn,omitempty"`
@@ -214,6 +220,7 @@ func shownRow(s executordomain.Session, turn *turnctx.Turn, cut int) sessionRow 
 		Kept: s.HasObject(), BaseTurn: s.BaseTurn, Asked: shorten(s.AskExcerpt),
 		InProgress: s.InProgress(), InProgressNote: s.InProgressNote(),
 		KeptNote: shorten(s.WentOnNote()), TrimmedNote: s.TrimmedNote(),
+		ShedNote: shorten(s.ShedNote()),
 	}
 	if row.Kept {
 		row.KeptBytes = s.Object.Size + s.MediaBytes()
@@ -257,13 +264,14 @@ func sessionInstant(at time.Time) *time.Time {
 }
 
 // fenceRow fences row's words at path in read's answer as a kept session's
-// naming nobody (the row keeps no writer, and its ending and note quote a box,
+// naming nobody (the row keeps no writer, and its ending and notes quote a box,
 // a tool or a person), and whoever stopped it as a name defused in place, on
 // the envelope. Never the in-progress sentence, which is the engine's own.
 func fenceRow(read *foreignRead, path fieldPath, row sessionRow) {
 	nobody := sessionLabel("")
 	fenceSession(read, path.key("asked"), nobody, row.Asked)
 	fenceSession(read, path.key("kept_note"), nobody, row.KeptNote)
+	fenceSession(read, path.key("shed_note"), nobody, row.ShedNote)
 	fenceSession(read, path.key("snippet"), nobody, row.Snippet)
 	e := row.Ending
 	if e == nil {
@@ -535,7 +543,8 @@ func (t *readSession) Description() string {
 		"`match` finds the entries that hold every word, anywhere in their text. An `unread` " +
 		"entry marks a part of the record that could not be read, shown whatever `kinds` or `match` " +
 		"ask. A session that was not kept is read as its harness's newest summary of it, where that " +
-		"was kept (`summary_kept`). Text from a session is the record of a past run."
+		"was kept (`summary_kept`). `plans` reads the session's plans and task lists instead. Text " +
+		"from a session is the record of a past run."
 }
 
 func (t *readSession) Parameters() map[string]any {
@@ -565,6 +574,11 @@ func (t *readSession) Parameters() map[string]any {
 				"type":        "array",
 				"items":       map[string]any{"type": "string", "enum": kinds},
 				"description": "Optional: only entries of these kinds.",
+			},
+			"plans": map[string]any{
+				"type": "boolean",
+				"description": "Optional: read the session's plans and task lists, as its harness kept " +
+					"them, in place of its transcript: whole, with no `cursor`, `match` or `kinds`.",
 			},
 		},
 		"required": []any{"turn_id"},
@@ -630,18 +644,83 @@ func (t *readSession) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return *refusal, nil
 	}
 	cursor := strings.TrimSpace(argString(args, "cursor"))
+	plans := argBool(args, "plans")
+	if plans && (cursor != "" || len(filter.Kinds) > 0 || len(filter.Terms) > 0) {
+		return failed(ReadSessionTool + ": `plans` reads a session's plans whole: leave out `cursor`, " +
+			"`match` and `kinds`."), nil
+	}
 	within, cancel := context.WithTimeout(ctx, t.within)
 	defer cancel()
 	page, err := executorread.Read(within, executorread.Ask{
 		Handle: seat, Turn: turnID, Cursor: cursor, Fresh: seatRead,
-		By: executor.ReadBySeat, Filter: filter,
+		By: executor.ReadBySeat, Filter: filter, Plans: plans,
 	}, executorread.Source{Rows: t.deps.Rows, Objects: t.deps.Objects})
 	if err != nil {
 		// THIS CALL'S OWN BOUND, with its caller still waiting.
 		bounded := within.Err() != nil && ctx.Err() == nil
 		return t.failure(ctx, turnID, page, err, bounded), nil
 	}
+	if plans {
+		return t.renderPlans(ctx, turn, turnID, page)
+	}
 	return t.render(ctx, turn, turnID, cursor == "", filter, page)
+}
+
+// sessionPlansPage is one session's plans and task lists as a seat reads them.
+type sessionPlansPage struct {
+	Turn    string      `json:"turn_id"`
+	Session *sessionRow `json:"session"`
+
+	// State and Why are what reading the session came to, as a page's.
+	State executorread.TranscriptState `json:"state"`
+	Why   string                       `json:"why,omitempty"`
+
+	// Plans are what its harness keeps them as and the files read, those past
+	// one answer left out, which Note says.
+	Plans executor.Plans `json:"plans"`
+	Note  string         `json:"note,omitempty"`
+}
+
+// renderPlans answers page's plans as [readSession.render] answers a page:
+// every text fenced under the seat whose run kept it, the row's words and a
+// `none` page's reason naming nobody, the files trimmed from the end to one
+// tool answer and the row cut as a listing cuts it where it alone fills it.
+// The read already holds their text to a seat's page ([executor.ReadPlans]).
+func (t *readSession) renderPlans(ctx context.Context, turn *turnctx.Turn, turnID string,
+	page executorread.Page) (tools.Result, error) {
+
+	files := page.Plans.Files
+	build := func(cut int) func(k int) (*foreignRead, any) {
+		return func(k int) (*foreignRead, any) {
+			answer := sessionPlansPage{Turn: turnID, State: page.State, Why: page.Why, Plans: page.Plans}
+			answer.Plans.Files = files[:k]
+			if k < len(files) {
+				answer.Note = fmt.Sprintf("%d of the session's %d plan files did not fit one answer and "+
+					"are left out.", len(files)-k, len(files))
+			}
+			read := newForeignRead(turn, turn.Handle())
+			row := shownRow(page.Read.Session, turn, cut)
+			answer.Session = &row
+			fenceRow(read, fieldPath{}.key("session"), row)
+			if page.State == executorread.TranscriptNone {
+				fenceSession(read, fieldPath{}.key("why"), sessionLabel(""), answer.Why)
+			}
+			kept := sessionLabel(page.Read.Session.Handle)
+			for i, f := range answer.Plans.Files {
+				fenceSession(read, fieldPath{}.key("plans").key("files").index(i).key("text"), kept, f.Text)
+				read.adopt(kept)
+			}
+			return read, answer
+		}
+	}
+	k, rendered, err := fitLabelled(len(files), build(0))
+	if err == nil && k == 0 && len(rendered) > ToolAnswerBytes {
+		_, rendered, err = fitLabelled(len(files), build(listedProseBytes))
+	}
+	if err != nil {
+		return labelFault(ctx, ReadSessionTool, err), nil
+	}
+	return compactAnswer(rendered, "Read the transcript with `"+ReadSessionTool+"` for what the run did.")
 }
 
 // sessionFilter is the entries a call asks for (its `kinds`, each one of
@@ -888,4 +967,13 @@ func wantedOf(filter executor.TranscriptFilter) string {
 		return "holds every word of `match`"
 	}
 	return "is of the kinds asked"
+}
+
+// clampInt bounds a model-supplied count into what a prompt can carry.
+//
+// The floor stays a parameter: the ceiling is about prompt weight, the floor
+// about a tool that returns nothing, and folding one in hides which a caller
+// means.
+func clampInt(v, lo, hi int) int { //nolint:unparam // see the doc comment
+	return min(max(v, lo), hi)
 }

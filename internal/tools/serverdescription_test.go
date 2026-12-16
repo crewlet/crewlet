@@ -1,17 +1,18 @@
 package tools_test
 
 import (
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// A SERVER'S DESCRIPTION IS LISTED BESIDE ITS NAME, which is all a phase is
-// shown of a server before it spends a call listing the server's tools. A
-// server nobody described keeps the bare line.
-func TestAServerIsListedWithWhatItIsFor(t *testing.T) {
+// A SERVER'S DESCRIPTION IS STAMPED ON ITS OWN SERVER'S TOOLS ALONE: a seat's
+// bridge hands it to the harness as that server's instructions, so a tool of a
+// server nobody described, or a builtin, carries none.
+//
+// Mutation: stamp every MCP tool with any description, and github's tool
+// carries the handbook's.
+func TestAServerDescriptionIsStampedOnItsServersToolsAlone(t *testing.T) {
 	t.Parallel()
 	r := tools.NewRegistry()
 	r.DescribeServers(map[string]string{"handbook": "Searches the engineering handbook"})
@@ -19,17 +20,12 @@ func TestAServerIsListedWithWhatItIsFor(t *testing.T) {
 	mustRegister(t, r, tool("gh_a"), tools.Origin("github"))
 	mustRegister(t, r, tool("lookup"), tools.OriginBuiltin)
 
-	lines := strings.Split(r.Snapshot().Discoverable(nil), "\n")
-	for _, want := range []string{
-		"- MCP server `handbook`: Searches the engineering handbook",
-		"- MCP server `github`",
+	for name, want := range map[string]string{
+		"hb_search": "Searches the engineering handbook", "gh_a": "", "lookup": "",
 	} {
-		if !slices.Contains(lines, want) {
-			t.Errorf("the list has no line %q:\n%s", want, strings.Join(lines, "\n"))
+		if entry, _ := r.Lookup(name); entry.ServerDescription != want {
+			t.Errorf("%s carries the server description %q, want %q", name, entry.ServerDescription, want)
 		}
-	}
-	if entry, _ := r.Lookup("lookup"); entry.ServerDescription != "" {
-		t.Errorf("a builtin carries the server description %q", entry.ServerDescription)
 	}
 }
 
@@ -62,8 +58,11 @@ func TestAServerDescriptionGoesWhereverItsToolGoes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := rebuilt.Discoverable(nil); got != "- MCP server `handbook`: Searches the handbook" {
-		t.Errorf("a rebuilt snapshot lists %q, want the server with its description", got)
+	for _, name := range []string{"hb_after", "hb_seat"} {
+		if entry, _ := rebuilt.Lookup(name); entry.ServerDescription != "Searches the handbook" {
+			t.Errorf("a rebuilt snapshot's %s carries %q, want its server's description", name,
+				entry.ServerDescription)
+		}
 	}
 
 	// DESCRIBED AGAIN, as each apply's new registry is: what a revision

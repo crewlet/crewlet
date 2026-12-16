@@ -34,7 +34,8 @@ func TestTheExecutorDomainIsACertifiedDomain(t *testing.T) {
 			// THE VERSIONED-FIELD TABLE, and a record carrying each field alone: a
 			// begin, a capture's context and cut-off (version 2); an end's sessions that
 			// ran out of context (3); an end's went_on and last word (4); the other
-			// conversations an end served (5); each op on a seat's harness files (16).
+			// conversations an end served (5); each op on a seat's harness files (16), and an
+			// executable one (20).
 			// A build reading a lower version retains each rather than applies it.
 			Fields:     executordomain.VersionedFields(),
 			Carrying:   carryingSuiteRecord,
@@ -217,11 +218,11 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	case "RecordEnvelope.Op harness_apply":
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), harnessOf(id)
-	case "RecordEnvelope.Op harness_put":
+	case "HarnessFiles.Put.Executable":
 		h := harnessOf(id)
-		h.Turn, h.Put[0].Entries[0].Turn = nil, ""
+		h.Put[0].Executable = true
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
-			executordomain.OpHarnessPut, seatScope(id), h
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "RecordEnvelope.Op harness_remove":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id)
@@ -249,6 +250,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	case "Capture.Trimmed":
 		c := captureOf(id, 1)
 		c.Trimmed = true
+		op, scope, payload = executordomain.OpCapture, seatScope(id), c
+	case "Capture.ShedPlans":
+		// A SESSION WHOSE PACK SHED A PLAN FILE to fit the bound: an older build
+		// retains the capture rather than show the session's plans as whole.
+		c := captureOf(id, 1)
+		c.ShedPlans = &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "tasks/" + id + "/1.json",
+			Bytes: 2 << 20}}}
 		op, scope, payload = executordomain.OpCapture, seatScope(id), c
 	case "Capture.Media":
 		// A SESSION KEEPING A PAYLOAD APART: an older build retains the capture
@@ -303,6 +311,23 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		payload = executordomain.BoxArchive{V: 1, Handle: id, Turn: suiteTurn(id),
 			ConversationKey: suiteConversation, Act: executordomain.BoxArchiveRelease,
 			Object: objstore.KeyAt(suiteStamped).String(), Reason: executorkeep.BoxReleaseRestored}
+	case "BoxArchive.MemoryLaunch":
+		// A SEALED BOX NAMING ITS LAST LAUNCH'S MEMORY RECORD: an older build
+		// retains the name rather than keep a row no restore is brought back
+		// to that launch's setup by.
+		op, scope = executordomain.OpBoxArchive, seatScope(id)
+		payload = executordomain.BoxArchive{V: 1, Handle: id, Turn: suiteTurn(id),
+			ConversationKey: suiteConversation, Act: executordomain.BoxArchiveName,
+			Object: objstore.KeyAt(suiteStamped).String(), ObjectHash: string(objstore.HashOf([]byte(id))),
+			ObjectSize: 1 << 20, Base: executorkeep.BoxBaseWhole, Harness: "claude-code", Cell: "container",
+			Setup: "setup-1", BoxSince: suiteStamped, Budget: executorkeep.BoxArchiveMaxBytes,
+			MemoryLaunch: strings.Repeat("ab", 32)}
+	case "RecordEnvelope.Op plans_reset":
+		// A PERSON'S RESET OF A CONVERSATION'S PLANS: an older build retains the
+		// record rather than restore the plans the person reset.
+		op, scope = executordomain.OpPlansReset, seatScope(id)
+		payload = executordomain.PlansReset{V: 1, Handle: id, ConversationKey: suiteConversation,
+			Turn: suiteTurn(id)}
 	case "End.Ending.WentOn":
 		// A STOP WHOSE BOX WAS GONE, its turn having gone on past the session
 		// its row names: the end that says so, and nothing else newer.
@@ -432,27 +457,38 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 	return err
 }
 
-// EVERY RECORD OF A SEAT'S HARNESS FILES IS STAMPED HarnessRecordVersion, above
-// every build before them, so such a build defers the seat's records rather
-// than apply an op it has no case for. Mutation: drop one op's row from the
-// versioned-field table, and its record is stamped where an older build reads
-// it.
+// EVERY RECORD OF A SEAT'S HARNESS FILES IS STAMPED ABOVE THE BUILDS THAT WOULD
+// APPLY IT WRONG, AND NONE ABOVE HarnessRecordVersion, what their writers'
+// gate asks of every reader: each op at the version that brought it, so a
+// build before them defers the seat's records rather than apply an op it has
+// no case for, and one writing an executable file at HarnessRecordVersion
+// itself, so a build with no column for the bit never applies it without.
+// Mutations, each red: drop one op's row from the versioned-field table; drop
+// the executable file's; leave HarnessRecordVersion at the ops'.
 func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	t.Parallel()
-	for _, op := range []executordomain.OpKind{executordomain.OpHarnessApply, executordomain.OpHarnessPut,
-		executordomain.OpHarnessRemove, executordomain.OpHarnessRemoveEntry} {
-		field := statelog.VersionedField{Name: "RecordEnvelope.Op " + string(op)}
-		raw, err := carryingSuiteRecord(field)
+	const ops = 16
+	for name, want := range map[string]int{
+		"RecordEnvelope.Op " + string(executordomain.OpHarnessApply):       ops,
+		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemove):      ops,
+		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemoveEntry): ops,
+		"HarnessFiles.Put.Executable":                                      executordomain.HarnessRecordVersion,
+	} {
+		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})
 		if err != nil {
-			t.Fatalf("%s: %v", op, err)
+			t.Fatalf("%s: %v", name, err)
 		}
 		env, err := executordomain.DecodeEnvelope(raw)
 		if err != nil {
-			t.Fatalf("%s: decode: %v", op, err)
+			t.Fatalf("%s: decode: %v", name, err)
 		}
-		if env.Op != op || env.V != executordomain.HarnessRecordVersion {
-			t.Errorf("a %s record is stamped %d (op %s); want %d", op, env.V, env.Op,
-				executordomain.HarnessRecordVersion)
+		if env.V != want || env.V > executordomain.HarnessRecordVersion {
+			t.Errorf("a record carrying %s is stamped %d; want %d, at most the %d its writers' gate asks",
+				name, env.V, want, executordomain.HarnessRecordVersion)
 		}
+	}
+	if executordomain.HarnessRecordVersion <= ops {
+		t.Errorf("HarnessRecordVersion is %d, where a build with no column for an executable file reads it",
+			executordomain.HarnessRecordVersion)
 	}
 }

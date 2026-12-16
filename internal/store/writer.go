@@ -225,8 +225,6 @@ func SpendFor(eventType string, payload []byte) *Spend {
 	}
 	spend := &Spend{
 		Phase:        jsonString(body["phase"]),
-		HostPhase:    jsonString(body["host_phase"]),
-		Worker:       jsonString(body["worker"]),
 		Model:        jsonString(body["model"]),
 		TurnID:       jsonString(body["turn_id"]),
 		WorkKey:      jsonString(body["work_key"]),
@@ -244,17 +242,20 @@ func SpendFor(eventType string, payload []byte) *Spend {
 	case launchSpendType:
 		// THE EXECUTOR'S SPEND, filed where every reader already looks for
 		// it: phase `execute`, under the round that launched it — the
-		// record's own `iteration` — and nested under nothing. Its calls are
-		// its harness's own turns, by the rule the live projection counts it by.
-		spend.Phase, spend.HostPhase, spend.Worker = phaseExecute, "", ""
+		// record's own `iteration`. Its calls are its harness's own turns, by
+		// the rule the live projection counts it by.
+		spend.Phase, spend.Worker = phaseExecute, ""
 		spend.Calls = tokens.LaunchCalls(jsonInt(body["harness_turns"]))
+		// WHAT OF IT WENT UNREAD, kept as written: a kind a newer build writes
+		// still marks the figure short ([types.SpendGap.Gapped]).
+		spend.Gap = types.SpendGap(jsonString(body["spend_gap"]))
 	case auxiliarySpendType:
 		// AUXILIARY SPEND, filed where every reader already
 		// looks for it: phase `auxiliary`, its purpose as the worker. The
-		// record names no phase, host phase or iteration of its own, and its
+		// record names no phase or iteration of its own, and its
 		// calls are the ones it coalesced: none on an earlier day's share of
 		// a call that ended on a later one (internal/auxspend).
-		spend.Phase, spend.HostPhase, spend.Iteration = phaseAuxiliary, "", 0
+		spend.Phase, spend.Iteration = phaseAuxiliary, 0
 		spend.Worker = jsonString(body["purpose"])
 		spend.Stage = jsonString(body["stage"])
 		spend.Calls = jsonInt(body["calls"])

@@ -107,8 +107,8 @@ func TestTurnsFoldOneRowPerTurn(t *testing.T) {
 		t.Errorf("t-1's seat is %q", one.AgentRole)
 	}
 	// THE SPAN IS THE EVENTS', which is a different fact from the
-	// duration: the span covers the reflection pass that publishes after
-	// the turn ends, and the duration is what the turn itself measured.
+	// duration: the span covers every event the turn's records carry, and
+	// the duration is what the turn itself measured.
 	if !one.EndedAt.After(one.StartedAt) {
 		t.Errorf("t-1's span is %s..%s", one.StartedAt, one.EndedAt)
 	}
@@ -178,7 +178,7 @@ func TestATurnSumsItsTokensAndNamesEveryModel(t *testing.T) {
 			"self-iterate rounds, not a phase's tool rounds", one.Iterations)
 	}
 	// EVERY MODEL AND NOTHING ELSE, because a turn routinely uses two — a
-	// cheap one for the extension judge and the seat's own for the work —
+	// cheap one for its reviewer and the seat's own for the work —
 	// and naming one makes a cost reader attribute the whole turn to it.
 	//
 	// THE WHOLE LIST, not `Contains` over it: `model` is NOT NULL with an
@@ -583,8 +583,7 @@ func TestATurnThatDiedOnAFailureTypeReportsFailed(t *testing.T) {
 // A TURN LISTS THE ITEM ITS COMPLETION WAS CHARGED TO, AND NO OTHER.
 //
 // A completion with no `work_item` is a turn on nothing, and a `task_id` on it
-// is never read as one: that key means a delegated worker's task or a schedule
-// fire's run, and the row that joined it to the tracker listed an item for
+// is never read as one: that key means a schedule fire's run, and the row that joined it to the tracker listed an item for
 // turns that were on none.
 func TestATurnWithNoItemListsNone(t *testing.T) {
 	t.Parallel()
@@ -1007,71 +1006,5 @@ func TestATurnStoppedOnAnotherNodeIsStoppedWhenTheHalvesFold(t *testing.T) {
 			t.Fatalf("folded %v: stopped=%v complete=%v parked=%v, want the turn stopped and over",
 				order, got.Stopped, got.Complete, got.Parked)
 		}
-	}
-}
-
-// A WORKER'S FAILURE IS ITS OWN, not its turn's: its record nests under the execute phase
-// (`host_phase`), so the turn did not fail, as the live projection says. Mutation: fold nested
-// failed rows into the turn's failure, and the turn reads failed with the worker's reason.
-func TestANestedRecordsFailureIsNotItsTurns(t *testing.T) {
-	t.Parallel()
-	log := open(t).Events()
-	at := time.Now().UTC().Add(-time.Hour)
-	payload := func(v map[string]any) json.RawMessage {
-		raw, err := json.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return raw
-	}
-	tags := func(turn string, failed bool) map[string]string {
-		out := map[string]string{"turn_id": turn, "agent_role": "Dev", "agent_id": "id-dev"}
-		if failed {
-			out["failed"] = "true"
-		}
-		return out
-	}
-	for _, rec := range []store.EventRecord{
-		{ID: "w-p0", Type: "agent_phase_completed", Time: at, Tags: tags("worked", true),
-			Payload: payload(map[string]any{"turn_id": "worked", "phase": "subagent",
-				"host_phase": "execute", "failed": true, "error_kind": "no_result",
-				"error": "the worker never submitted"})},
-		{ID: "w-p1", Type: "agent_phase_completed", Time: at.Add(time.Second),
-			Tags:    tags("worked", false),
-			Payload: payload(map[string]any{"turn_id": "worked", "phase": "execute"})},
-		{ID: "w-done", Type: "agent_turn_completed", Time: at.Add(2 * time.Second),
-			Tags: tags("worked", false), Payload: payload(map[string]any{"turn_id": "worked"})},
-		{ID: "f-p0", Type: "agent_phase_completed", Time: at.Add(time.Minute),
-			Tags: tags("broke", true),
-			Payload: payload(map[string]any{"turn_id": "broke", "phase": "execute",
-				"failed": true, "error_kind": "timeout", "error": "write timed out"})},
-	} {
-		rec.Category, rec.Actor = "lifecycle", "Dev"
-		if err := log.Append(t.Context(), rec); err != nil {
-			t.Fatalf("append %s: %v", rec.ID, err)
-		}
-	}
-
-	rows, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-dev"})
-	if err != nil {
-		t.Fatalf("Turns: %v", err)
-	}
-	got := map[string]store.Turn{}
-	for _, row := range rows {
-		got[row.TurnID] = row
-	}
-	if w := got["worked"]; w.Failed || w.Error != "" || w.ErrorKind != "" {
-		t.Errorf("turn with a failed worker = failed %v, %q (%q), want clean", w.Failed, w.Error, w.ErrorKind)
-	}
-	if b := got["broke"]; !b.Failed || b.ErrorKind != "timeout" {
-		t.Errorf("turn whose own phase failed = failed %v, kind %q, want failed timeout", b.Failed, b.ErrorKind)
-	}
-	yes := true
-	failed, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-dev", Failed: &yes})
-	if err != nil {
-		t.Fatalf("Turns(failed=true): %v", err)
-	}
-	if len(failed) != 1 || failed[0].TurnID != "broke" {
-		t.Errorf("failed=true selected %+v, want broke alone", failed)
 	}
 }

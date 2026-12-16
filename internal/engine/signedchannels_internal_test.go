@@ -30,13 +30,13 @@ import (
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
-// EVERY CHANNEL A NODE SIGNS ON HAS KEY DOMAINS OF ITS OWN, none a state
-// log's: the instruction channels (the estate service, broker membership, a
-// note to a running turn, a box read, the tool bridge's relay, the Dashboard
-// Assistant's replays and stops, a code search, an MCP server's test, a parked
-// run's answer, a run's kept leads, a note on a run record, its seat anchor, a
-// wake on it, another run's message, a watch of a seat's browser and a
-// person's hand-back of it) and the sealed ones that are no instruction
+// EVERY CHANNEL A NODE SIGNS ON HAS KEY DOMAINS OF ITS OWN, none a state log's:
+// the instruction channels (the estate service, broker membership, a note to a
+// running turn, a box read, an ask to seal a kept box, the tool bridge's relay,
+// the Dashboard Assistant's replays and stops, a code search, an MCP server's
+// test, a parked run's answer, a run's kept leads, a note on a run record, its
+// seat anchor, a wake on it, another run's message, a watch of a seat's browser
+// and a person's hand-back of it) and the sealed ones that are no instruction
 // (presence, the live relay, the assistant's frames, a seat's browser screen).
 // The domain is in the derived key and the MAC, so two channels sharing one
 // verify each other's frames (an estate reply as a broker request, a state-log
@@ -44,7 +44,7 @@ import (
 // TestEverySignedChannelTheTreeBuildsIsClaimed holds the tree to this list.
 func TestEveryInstructionChannelSignsInDomainsOfItsOwn(t *testing.T) {
 	t.Parallel()
-	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+35 {
+	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+37 {
 		t.Fatalf("%d domains claimed: %v", len(owner), owner)
 	}
 }
@@ -68,6 +68,11 @@ func claimedDomains(t *testing.T) map[string]string {
 		t.Fatal(err)
 	}
 	boxReads, err := newBoxReads(ring, "node-a", nil, func() *sandbox.Coordinator { return nil }, signedasktest.Uncounted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveAsks, err := newArchiveAsks(ring, "node-a", "node-a:1", func() askedSealer { return nil },
+		nil, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +141,7 @@ func claimedDomains(t *testing.T) map[string]string {
 		"the fleet broker":                     pair(broker.Domains()),
 		"a note to a running turn":             pair(desk.wire.Domains()),
 		"a box read asked of its host":         pair(boxReads.wire.Domains()),
+		"an ask to seal a kept box":            pair(archiveAsks.wire.Domains()),
 		"the assistant's replay":               pair(assistant.replays.Domains()),
 		"the assistant's stop":                 pair(assistant.stops.Domains()),
 		"the live relay":                       pair(liveWire.Domains()),

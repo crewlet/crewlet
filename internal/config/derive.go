@@ -62,11 +62,6 @@ type DerivedSeat struct {
 	// AutoReports is the subset of Reports this seat manages because it leads
 	// their unit, not because anyone wrote it.
 	AutoReports []string `json:"auto_reports"`
-	// OnboardingChain is the names of the units above the seat, outermost
-	// first: with the company's name and the seat's own, what its onboarding
-	// marker is hashed from, so a change to any of them makes the seat
-	// onboard again.
-	OnboardingChain []string `json:"onboarding_chain"`
 }
 
 // DerivedUnit is one unit as the engine runs it.
@@ -206,9 +201,6 @@ func deriveFrom(o *org.Organization, paths *identityIndex) Derived {
 			if report := chart.Role(handle); report != nil {
 				seat.AutoReports = append(seat.AutoReports, report.Handle())
 			}
-		}
-		for _, u := range chart.UnitChainFor(r) {
-			seat.OnboardingChain = append(seat.OnboardingChain, u.Name)
 		}
 		out.Seats = append(out.Seats, seat)
 	}

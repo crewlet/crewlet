@@ -123,12 +123,12 @@ func TestAWaitThatEndsNamesTheNodesAnswerBudget(t *testing.T) {
 		defer release()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		_, err = b.Acquire(ctx, AnswerMemory, 1<<20)
+		_, err = b.Acquire(ctx, AnswerHistory, 1<<20)
 		switch {
 		case !errors.Is(err, ErrAnswerBudget) || !errors.Is(err, context.DeadlineExceeded):
 			t.Fatalf("a wait past its deadline: %v, want ErrAnswerBudget beside the deadline", err)
 		case !strings.Contains(err.Error(), "queue.AnswerBudgetBytes") ||
-			!strings.Contains(err.Error(), "memory answer"):
+			!strings.Contains(err.Error(), "history answer"):
 			t.Errorf("the refusal %q names neither the budget nor the answer", err)
 		}
 		if got := meter.bytes(); got != AnswerBudgetBytes {

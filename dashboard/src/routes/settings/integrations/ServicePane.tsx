@@ -9,8 +9,7 @@
  *    (`iam.Apps`), so the Agents tab lists every agent rather than a roster
  *    of who connected. What it adds per agent is what the engine counts:
  *    open, blocked and overdue work and its load (`work_workload`), and the
- *    space an agent writes in and the pages it reads at onboarding (the
- *    company document and the derived chart).
+ *    space an agent writes in (the company document).
  *  - THE COUNTS. Projects and their open tasks (`work_projects`), spaces and
  *    their pages (`containers`), and the newest change on each log
  *    (`work_activity`, `page_activity`), in the header. The projects and the
@@ -88,7 +87,7 @@ const GIVES: Record<BuiltInService["key"], string[]> = {
   doclet: [
     "Spaces and pages, with every revision kept",
     "Search across pages and work, by words and meaning",
-    "Skills and diaries the agents read before they act",
+    "Skills the agents read before they act",
   ],
   chat: [
     "Talk with any agent from inside Crewlet",
@@ -634,7 +633,7 @@ const DOCLET_SETTINGS: readonly {
   {
     key: "knowledge.root_space",
     label: "Company pages",
-    hint: "Holds the Onboarding page every agent reads first.",
+    hint: "Holds what is true of the whole company.",
   },
   {
     key: "knowledge.skills_container",
@@ -662,10 +661,6 @@ function DocletPane({ service, head }: { service: BuiltInService; head: Head }) 
   const org = useOrg();
   const index = useMemo(() => indexOrg(org), [org]);
   const agents = useMemo(() => index.seats.filter((s) => s.kind === "agent"), [index]);
-  const chains = useMemo(
-    () => new Map((org?.derived?.seats ?? []).map((s) => [s.handle, s.onboarding_chain ?? []])),
-    [org],
-  );
   const containers = useQuery("containers", undefined, { enabled, pollMs: 60_000 });
   const feed = useQuery("page_activity", { limit: 20 }, { enabled, pollMs: 60_000 });
   const config = useQuery("config", undefined, { enabled: viewer.admin });
@@ -736,19 +731,11 @@ function DocletPane({ service, head }: { service: BuiltInService; head: Head }) 
               rows={agents.map((a) => {
                 const home = homeOf(config.data, a.handle);
                 const space = home.space ? spaces.find((c) => c.key === home.space) : undefined;
-                const chain = chains.get(a.handle) ?? [];
                 return {
                   seat: a,
-                  detail: [
-                    home.space
-                      ? `Writes in ${home.space}${space ? ` (${plural(space.pages, "page")})` : ""}`
-                      : "",
-                    chain.length > 0
-                      ? `Reads ${plural(chain.length, "onboarding page")} first`
-                      : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
+                  detail: home.space
+                    ? `Writes in ${home.space}${space ? ` (${plural(space.pages, "page")})` : ""}`
+                    : "",
                   rank: home.space ? 0 : 1,
                   state: (
                     <StatusDot tone={home.space || !viewer.admin ? "success" : "neutral"}>

@@ -1050,7 +1050,7 @@ export function schedulesOf(settings: SeatSettings): ScheduleSpec[] {
  * The provider keys a seat's `llm:` names, in declaration order.
  *
  * THREE SHAPES REACH THIS BROWSER, because `config.PhaseLLM` accepts three:
- * `llm: fast`, `llm: [fast, backup]`, and `llm: {default: fast, judge: tiny}`.
+ * `llm: fast`, `llm: [fast, backup]`, and `llm: {default: fast, triage: tiny}`.
  * The type declared a string, so the other two were rendered by whatever
  * happened to be asked of them — an array as `fast,backup`, a mapping as
  * `[object Object]` — and any consumer that called a string method on one
@@ -1058,7 +1058,7 @@ export function schedulesOf(settings: SeatSettings): ScheduleSpec[] {
  *
  * The mapping form flattens in PHASE ORDER with `default` first, because the
  * question a reader has on a seat page is "which models does this seat run
- * on", not "which model runs its judge". Duplicates are dropped: a chain that
+ * on", not "which model runs its triage". Duplicates are dropped: a chain that
  * lists one key twice is one key, and the same key reached through two phases
  * is not two models.
  *
@@ -1067,7 +1067,7 @@ export function schedulesOf(settings: SeatSettings): ScheduleSpec[] {
  */
 export function llmChain(
   llm: PhaseLLM | undefined,
-  phase?: "default" | "review" | "subagent" | "judge" | "triage",
+  phase?: "default" | "review" | "triage",
 ): string[] {
   const keys = (value: ProviderKeys | undefined): string[] =>
     typeof value === "string"
@@ -1087,8 +1087,6 @@ export function llmChain(
   return dedupe([
     ...keys(mapping["default"]),
     ...keys(mapping["review"]),
-    ...keys(mapping["subagent"]),
-    ...keys(mapping["judge"]),
     ...keys(mapping["triage"]),
   ]);
 }
@@ -1596,6 +1594,10 @@ const FAILURE_WORDS: Record<ProviderErrorKind, FailureWords> = {
     tag: "Tool update needed",
     sentence: "The engine could not read the answer from this release of its coding tool.",
   },
+  oversize: {
+    tag: "Instructions too long",
+    sentence: "Its instructions are longer than its coding tool keeps, so the call was refused.",
+  },
   fatal: {
     tag: "Engine fault",
     sentence: "The engine could not start the model call. An operator needs to check the setup.",
@@ -1662,7 +1664,6 @@ export function labelOf(
  */
 const PHASE_DOING: Record<string, { alone: string; on: string }> = {
   context: { alone: "Reading context", on: "Reading context for" },
-  onboarding: { alone: "Onboarding", on: "Onboarding on" },
   execute: { alone: "Executing", on: "Executing" },
   review: { alone: "Reviewing", on: "Reviewing" },
 };
@@ -1675,11 +1676,10 @@ const PHASE_DOING: Record<string, { alone: string; on: string }> = {
  * engine charges the turn to — and never a `work_key` a prompt happened to
  * mention. A human seat is not run by the engine and says so.
  *
- * NO WORKER COUNT, and none can be read off the row: `delegate` is the
- * executor's alone, and the executor is its harness, running in its box,
- * which calls it over the bridge while its turn is parked. The engine streams
- * no call the executor makes, so the line says it is executing, and each
- * worker is on the turn's record once it finishes.
+ * NO SUB-AGENT COUNT, and none can be read off the row: the executor is its
+ * harness, running in its box while its turn is parked, and its sub-agents
+ * are the harness's own. The engine streams no call the executor makes, so
+ * the line says it is executing.
  */
 export function stateLine(
   row: AgentRow | null | undefined,

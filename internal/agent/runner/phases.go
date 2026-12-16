@@ -12,7 +12,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/crewlet/crewlet/internal/agent/execstate"
-	"github.com/crewlet/crewlet/internal/agent/extension"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
@@ -40,16 +39,6 @@ import (
 
 var log = logging.Get("agent.runner")
 
-// Caps are the round-cap extension's switch and step, for the one phase it can
-// reach: onboarding, the only engine-driven phase with a ceiling above its
-// budget ([Onboarding.Ceiling]). The executor is bounded by its run's turn cap
-// (role.sandbox.max_turns, else providers.sandbox.default_max_turns), not
-// rounds; the reviewer holds one submission tool, so its budget is structural.
-type Caps struct {
-	ExtensionStep int
-	ExtensionOn   bool
-}
-
 // reviewRounds is the reviewer's whole budget: one submission, the tool loop's
 // two finishing correctives when a model answers without calling it, and one
 // spare. The correctives are what a reviewer that stopped gets INSTEAD of the
@@ -61,7 +50,6 @@ type Config struct {
 	Seat     prompts.Seat
 	Registry *tools.Registry
 	Models   *phase.Registry
-	Caps     Caps
 
 	// Withheld are the first-party tools of Registry this seat is not offered on
 	// any surface of the turn ([Runner.seatSnapshot]): those the authority table
@@ -74,15 +62,6 @@ type Config struct {
 	// offered and refused at every call, a model would reach for it round after
 	// round. Nil withholds nothing.
 	Withheld []string
-
-	// Judge decides round-cap extensions. Nil means every exhaustion goes
-	// straight to the rescue path.
-	Judge extension.Judge
-
-	// Subagent is what this turn needs to spawn sub-agents: the company's caps and
-	// a way to read the seat's remaining allowance. Nil leaves spawn_subagent off
-	// every surface.
-	Subagent *SubagentConfig
 
 	// Budget is the shared token counter a turn charges. Nil disables the
 	// per-round charge (embedded single-node).
@@ -148,13 +127,9 @@ type Config struct {
 	// required-skill guard too: nothing to enforce.
 	Skills *skills.Registry
 
-	// SkipNames are the meta-tools the ledger filters out.
-	SkipNames []string
-
 	// Publisher receives the phase telemetry (telemetry.go), the ONLY source of
 	// every agent_* event: without it a seat renders idle for the whole turn and
-	// leaves no durable record it ran. Nil publishes nothing (direct tests, and
-	// sub-agents, whose host phase is the visible one).
+	// leaves no durable record it ran. Nil publishes nothing (direct tests).
 	Publisher queue.Publisher
 
 	// Turn identifies the turn these events belong to.
@@ -171,11 +146,6 @@ type Config struct {
 	// read cannot drift; it fires with no publisher too, since a person is still
 	// waiting.
 	OnPhase func(phase.Phase)
-
-	// Onboarding wires the dedicated first-turn pass. Zero disables it, as a node
-	// with no marker store has: a pass that could never be marked would run every
-	// turn.
-	Onboarding Onboarding
 
 	// Resume collects the executor run the turn parked on. Non-nil makes
 	// this runner's turn a RESUME: its first round collects what the run
@@ -217,10 +187,7 @@ type Config struct {
 
 	// Steer is where the turn's notes from a person wait (internal/agent/steer):
 	// taken at the opening of every run of the REVIEWER and by the brief of every
-	// launch of the executor. Never a worker's (a leaf its parent directs), the
-	// onboarding pass's (orientation) or the extension judge's (a question about
-	// the phase): a note waiting while one of those runs is read by the next step
-	// of the turn's own.
+	// launch of the executor.
 	//
 	// A note read once is carried into every later phase of the turn as the same
 	// message, so a correction binds later work and the reviewer judging it
@@ -420,12 +387,6 @@ type Resume struct {
 	// round: seeded into the call log ([seedCalls]), counted by the delivery checks
 	// and carried on in the record ([turn.Work.Elided]).
 	Elided []ledger.Elided
-
-	// Absorbed is the calls the run's call log took from the round's calls' work (a
-	// delegated worker's under a bridged `delegate`), by identity
-	// (sandbox.BridgeLog.Absorbed): seeded beside the round's calls ([seedCalls])
-	// and carried on in the record ([turn.Work.Absorbed]), read by nothing else.
-	Absorbed []ledger.Elided
 
 	// LateElided is how many of Elided's calls the log took late
 	// (sandbox.BridgeLog.LateElided): dropped, they keep no mark, so every
@@ -876,29 +837,26 @@ func (r *Runner) pickupAnswer(ctx context.Context) types.PickupAnswer {
 // runs ([AgentRunRequest]).
 //
 // THE BUILT SURFACE, not the snapshot: it also holds what [Runner.surfaceWith]
-// adds (submit_work, `delegate`), so every section gated on a tool being
-// offered reads built's names; from the snapshot `## Your workers` was rendered
-// for no seat. No tool is listed (definitions reach the run over the bridge)
+// adds (submit_work), so every section gated on a tool being offered reads
+// built's names. No tool is listed (definitions reach the run over the bridge)
 // and NO TOOL SKILL either: they are the harness's own ([Runner.handSkills]).
-func (r *Runner) executorPrompt(notes string,
+func (r *Runner) executorPrompt(ctx context.Context, notes string,
 	history []ledger.Iteration, built *tools.Surface, fresh []steer.Note,
 ) (system, user prompts.Prompt) {
-	return r.executorSystem(built), r.executorBrief(notes, history, fresh)
+	return r.executorSystem(ctx, built), r.executorBrief(notes, history, fresh)
 }
 
 // executorSystem is the executor's system prompt, over the surface it is
 // launched with — see [Runner.executorPrompt].
-func (r *Runner) executorSystem(built *tools.Surface) prompts.Prompt {
+func (r *Runner) executorSystem(ctx context.Context, built *tools.Surface) prompts.Prompt {
 	return prompts.BuildExecutor(r.cfg.Seat, prompts.ExecutorInput{
 		AvailableTools: built.Universe().Names(),
+		MemoryNote:     r.memoryNote(ctx),
 
-		ThreadContext:  r.cfg.Context.ThreadContext,
-		PersonalMemory: r.cfg.Context.PersonalMemory,
-		EpisodeRecall:  r.cfg.Context.EpisodeRecall,
-		OpenAsks:       r.cfg.Context.OpenAsks,
-		Systems:        r.cfg.Context.Systems,
-		Workers:        r.workerCatalogue(),
-		Access:         r.cfg.Access,
+		ThreadContext: r.cfg.Context.ThreadContext,
+		OpenAsks:      r.cfg.Context.OpenAsks,
+		Systems:       r.cfg.Context.Systems,
+		Access:        r.cfg.Access,
 	})
 }
 
@@ -951,7 +909,7 @@ func renderedNotes(notes []steer.Note) []string {
 // not when the round closed: the record keeps payloads whole, so the bound is a
 // property of what this prompt can carry.
 func (r *Runner) priorWork(history []ledger.Iteration) string {
-	return ledger.RenderIterations(history, r.cfg.SkipNames)
+	return ledger.RenderIterations(history)
 }
 
 // work is one collected executor run, assembled for reporting.
@@ -1022,16 +980,6 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 	}, describe(w.surface)
 }
 
-// discoverable is every MCP-served tool of a surface's universe where the
-// surface can discover one (it holds `activate_tool`), and nothing where it
-// cannot.
-func discoverable(s *tools.Surface) []string {
-	if !slices.Contains(s.Active(), toolname.Activate) {
-		return nil
-	}
-	return s.Universe().MCPNames()
-}
-
 // Review judges the round.
 //
 // It is given the tool LOG as evidence and told the narration is not: shown
@@ -1048,7 +996,7 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 	snapshot := r.seatSnapshot()
 	_, offersA2A := snapshot.Lookup(toolname.A2AAsk)
 	submit := structured.New(SubmitReviewTool, submitReviewDescription, reviewSchema, decodeReview)
-	surface, err := r.surfaceWith(ctx, r.ownMeter(), phase.Review, round, snapshot, submit, nil)
+	surface, err := r.surfaceWith(phase.Review, round, snapshot, submit, nil)
 	if err != nil {
 		return turn.Review{}, err
 	}
@@ -1064,7 +1012,7 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 		Evidence:          w.Evidence,
 		OpenQuestions:     w.OpenQuestions,
 		Produced:          reviewArtifact(w),
-		ToolLog:           reviewLog(w, r.cfg.SkipNames),
+		ToolLog:           reviewLog(w),
 		BrowserHolds:      browserHolds(w.BrowserHolds, w.BrowserHoldsDropped),
 		RefusedReplies:    refusedReplies(w.RefusedReplies),
 		Delivered:         prompts.DeliveredRefs(w.Refs, w.RefsElided),
@@ -1160,17 +1108,12 @@ func reviewRecord(round int, system, user prompts.Prompt, res phaseResult,
 	}
 }
 
-// runPhase drives one engine-loop phase, extending it when the judge allows:
-// the reviewer and the onboarding pass. Never the executor, which is its
-// harness's own run.
+// runPhase drives one engine-loop phase: the reviewer. Never the executor,
+// which is its harness's own run.
 //
-// The extension loop lives here, not in the extension package, because only the
-// caller knows what FINISHING looks like for its phase (the reviewer's
-// submission, onboarding's mark_onboarded).
-//
-// phaseRun is one phase's inputs: a struct, since three adjacent ints (rounds,
-// ceiling, iteration) and two strings make a signature where a transposition
-// compiles and runs the phase with the wrong budget.
+// phaseRun is one phase's inputs: a struct, since adjacent ints (rounds,
+// iteration) and two strings make a signature where a transposition compiles
+// and runs the phase with the wrong budget.
 type phaseRun struct {
 	phase   phase.Phase
 	surface *tools.Surface
@@ -1180,7 +1123,6 @@ type phaseRun struct {
 	user   prompts.Prompt
 
 	rounds    int
-	ceiling   int
 	iteration int
 
 	// terminateAfter names tools that end the loop once they have run
@@ -1190,8 +1132,7 @@ type phaseRun struct {
 	// That is what makes a phase end in its submission: a request cannot force a
 	// call ([llm.Request.Tools]), and a forced choice is ignored by some endpoints
 	// and refused with a 400 by several current models, which is not retried down
-	// the chain and failed every review and onboarding pass before the corrective
-	// could run.
+	// the chain and failed every review before the corrective could run.
 	terminateAfter []string
 
 	// steerable is whether a person's notes are drained into this phase's
@@ -1209,9 +1150,6 @@ type phaseRun struct {
 func (r *Runner) runPhase(ctx context.Context, in phaseRun) (_ context.Context, _ phaseResult, err error) {
 	defer origin.Stamp(&err)
 	ph, surface := in.phase, in.surface
-	// ONE SPAN PER PHASE, wrapping the WHOLE extension loop, not each
-	// toolloop.Run: an extended phase is one phase that ran longer.
-	//
 	// The attributes are thin: everything about what a phase DID is on
 	// agent_phase_completed, and duplicating it would send whole prompts to a
 	// collector that is not the event store. What no event records is DURATION.
@@ -1224,30 +1162,14 @@ func (r *Runner) runPhase(ctx context.Context, in phaseRun) (_ context.Context, 
 	// correction cannot report a negative duration.
 	began := time.Now()
 	segment := began.UTC()
-	system, user := in.system, in.user
-	iteration, ceiling := in.iteration, in.ceiling
-	terminateAfter := in.terminateAfter
+	system, user, iteration := in.system, in.user, in.iteration
+	caps := roundCaps{max: in.rounds}
 	// The phase's own record of what it managed, so the FAILURE path has something
 	// to report: a phase that dies returns no Result, leaving a dashboard with an
 	// in-flight call and no reason.
 	emit := r.emitter()
 	progress := &toolloop.Progress{}
-	// The PHASE's record, accumulated across every tool-loop invocation; the
-	// failure path reports it too.
 	var out phaseResult
-	// The extension policy: every record this phase publishes states its ceiling.
-	policy := extension.Policy{
-		Enabled: r.cfg.Caps.ExtensionOn, RoundStep: r.cfg.Caps.ExtensionStep, Ceiling: ceiling,
-	}
-	// The phase's own wall clock, stamped on the way out. A closure, not a line per
-	// `return`: a measurement written at one of the two success returns and not the
-	// other leaves only the EXTENDED phases without a duration.
-	done := func() (context.Context, phaseResult, error) {
-		out.Elapsed = time.Since(began)
-		out.StartedAt = segment
-		out.Caps = capsOf(policy, out.Result.MaxRounds)
-		return ctx, out, nil
-	}
 	// Returns the phase context too, so `return fail(err)` stays one line.
 	fail := func(err error) (context.Context, phaseResult, error) {
 		// The span carries the failure too: the event records WHAT broke, the span
@@ -1255,19 +1177,13 @@ func (r *Runner) runPhase(ctx context.Context, in phaseRun) (_ context.Context, 
 		tracing.Fail(span, err)
 		emit.completed(ctx, phaseRecord{
 			Phase: ph, Iteration: iteration, System: system, User: user, Picks: out.Picks,
-			// FOLDED onto what the phase already had, as the success path folds it.
-			// `progress` is reused across invocations and `record` REPLACES, so it holds
-			// only the invocation that died: a phase that ran twenty rounds, was extended
-			// and failed on extension round 2 published a record of two rounds with only
-			// their tokens. `out` is read here, not captured: the closure sees what the
-			// loop has accumulated when it fails.
-			Result: foldOnto(out, progress.Snapshot()), Available: surface.Active(),
+			Result: progress.Snapshot(), Available: surface.Active(),
 			// A PHASE THAT DIED STILL TOOK TIME, and on a timeout it says so: a provider
 			// hanging four minutes and one refusing in fifty milliseconds are otherwise the
 			// same record.
 			Elapsed:   time.Since(began),
 			StartedAt: segment,
-			Caps:      capsOf(policy, maxRounds(out, in.rounds)),
+			Caps:      caps,
 			// A PHASE A PERSON STOPPED DID NOT FAIL: it carries the stop as its error but
 			// is not marked failed, since a turn is listed failed when any row is.
 			Failed: !turn.Stopped(err), Err: err,
@@ -1308,8 +1224,7 @@ func (r *Runner) runPhase(ctx context.Context, in phaseRun) (_ context.Context, 
 	// THE SURFACE TRAVELS WITH THE TEXT: every request carries the tool
 	// definitions, which the harness lists from the phase's session and the vendor
 	// bills as input.
-	emit.started(ctx, ph, iteration, system, user, surface,
-		capsOf(policy, out.Rounds+in.rounds))
+	emit.started(ctx, ph, iteration, system, user, surface, caps)
 
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: system.Text},
@@ -1320,347 +1235,47 @@ func (r *Runner) runPhase(ctx context.Context, in phaseRun) (_ context.Context, 
 	for _, note := range r.carriedSteers() {
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: note})
 	}
-	budget := in.rounds
-	// The finishing correctives the run of declines being CONTINUED has already
-	// had: nonzero only for an invocation picking up a corrective the last one
-	// withheld (toolloop.Config.CorrectivesSpent).
-	correctivesSpent := 0
-	// Rounds run past an invocation's budget WITHOUT the judge to read a withheld
-	// corrective: a phase's own allowance of finishing correctives and no more,
-	// else a phase working and declining by turns extends itself on nobody's
-	// decision.
-	unjudged := 0
-	// WHAT THE PHASE'S FRAMES HAVE REDACTED, across its invocations, which fold
-	// onto one another: every frame shows the phase's words again.
+	var steering toolloop.Steerer
+	if in.steerable && r.cfg.Steer != nil {
+		steering = phaseSteer{r: r, ctx: ctx, ph: ph, iteration: iteration}
+	}
+	// WHAT THE PHASE'S FRAMES HAVE REDACTED: every frame shows the phase's words
+	// again.
 	words := new(liveWords)
-	for {
-		// What the phase holds BEFORE this invocation, by value: the loop calls
-		// OnProgress from inside Run, and `out` is written only after it returns.
-		//
-		// The loop numbers rounds per INVOCATION from 1, so every publish is folded
-		// onto what came before, and BOTH halves of the fold matter. Without the
-		// offset the second invocation restarts at 1 and consumers ordering on the
-		// round number see the phase run backwards (the live projection's stale-round
-		// guard dropped the extension; the ledger merged extension round 1 into round
-		// 1). Without the prefix the live view, which rebuilds a call per frame,
-		// collapsed a twenty-round ledger to one round when the extension's first
-		// frame landed.
-		prior := out
-		// The rounds already behind this invocation, so a tool asking which round it is
-		// in hears the PHASE's number, as the records are renumbered onto.
-		loopCtx := toolloop.WithRoundOffset(ctx, prior.Rounds)
-		var steering toolloop.Steerer
-		if in.steerable && r.cfg.Steer != nil {
-			steering = phaseSteer{r: r, ctx: ctx, ph: ph, iteration: iteration, offset: prior.Rounds}
-		}
-		res, err := toolloop.Run(loopCtx, toolloop.Config{
-			Provider: provider, Messages: messages, Surface: surface,
-			Host: r.cfg.Sessions, ServerTitle: sessionTitle(r.cfg.Seat, ph),
-			// The chain's head, standing in until a completion names the serving member
-			// (toolloop.Config).
-			ProviderKey: members[0].Key,
-			MaxRounds:   budget, Budget: r.cfg.Budget,
-			Fence:            r.cfg.Fence,
-			CorrectivesSpent: correctivesSpent,
-			// A phase that has SUBMITTED is finished: without this the loop asks again and
-			// the phase spends its round budget re-deciding.
-			TerminateAfter: terminateAfter,
-			// Progress feeds the failure path; OnProgress the live view: one is read after
-			// the loop returns nothing, the other while it runs.
-			Progress: progress,
-			// The live view is the only reason to stream.
-			StreamPartials: true,
-			// A person's notes, into the reviewer's rounds only.
-			Steer: steering,
-			OnProgress: func(live toolloop.Result) {
-				folded := foldOnto(prior, live)
-				emit.progress(ctx, ph, iteration, words, folded, capsOf(policy, folded.MaxRounds))
-			},
-		})
-		if err != nil {
-			return fail(fmt.Errorf("runner: %s: %w", ph, err))
-		}
-		out.Text = res.Text
-		out.Exhausted = res.ExhaustedRounds
-		// The same fold the live view got, so the record and the frames describe one
-		// phase.
-		out.Result = foldOnto(prior, *res)
-		out.Rounds = prior.Rounds + res.RoundsUsed
-		messages = res.Messages
-
-		// A CORRECTIVE THE LOOP WITHHELD IS SENT HERE, when the phase may run past
-		// this invocation's budget. Its last round ended without the submission and had
-		// no round left to be asked in (the round a phase most naturally submits on),
-		// so the outcome turned on WHICH round a decline landed on: the same fenced
-		// JSON was re-asked and submitted a round before the cap, but on the cap was
-		// rescued as incomplete with the ceiling's rounds unspent.
-		//
-		// No judge: its question is whether a phase still working deserves more
-		// rounds, and this one has finished and lacks only the reporting call. Bounded
-		// instead by the allowance the loop would have spent inside the budget, shared
-		// with it (CorrectivesSpent), and the phase's ceiling, which an operator who
-		// turned extensions off sets to the budget.
-		if res.Withheld != "" && policy.Enabled {
-			room := min(toolloop.MaxFinishingCorrectives-res.CorrectivesSpent,
-				toolloop.MaxFinishingCorrectives-unjudged, policy.Headroom(out.Rounds))
-			if room > 0 {
-				log.InfoContext(ctx, "phase_asked_for_submission_past_budget", "phase", ph,
-					"iteration", iteration, "rounds_used", out.Rounds, "granted", room)
-				messages = append(messages, llm.Message{Role: llm.RoleUser, Content: res.Withheld})
-				budget, unjudged = room, unjudged+room
-				correctivesSpent = res.CorrectivesSpent + 1
-				continue
-			}
-		}
-
-		if !res.ExhaustedRounds {
-			// Read off the phase TOTALS, never `res`: an extended phase ran the loop more
-			// than once.
-			span.SetAttributes(attribute.Int("crewlet.rounds", out.Rounds))
-			return done()
-		}
-		fence := surface.Turn().FenceBoundary()
-		granted, decision := r.consider(ctx, ph, iteration, out.Rounds, policy, extension.Request{
-			Phase: ph, Task: r.cfg.Task,
-			Calls: calls(surface), LastText: res.Text, RoundsUsed: out.Rounds,
-			Boundary: fence,
-		})
-		if granted <= 0 {
-			log.InfoContext(ctx, "phase_not_extended", "phase", ph, "iteration", iteration,
-				"rounds_used", out.Rounds, "reason", decision.Reason)
-			return done()
-		}
-		log.InfoContext(ctx, "phase_extended", "phase", ph, "iteration", iteration,
-			"granted", granted, "rounds_used", out.Rounds, "reason", decision.Reason)
-		messages = append(messages, llm.Message{
-			Role:    llm.RoleUser,
-			Content: extension.Nudge(fence, ph, granted, decision.Reason),
-		})
-		// An exhausted phase was still calling tools: no run of declines is being
-		// continued.
-		budget, correctivesSpent = granted, 0
-	}
-}
-
-// offsetRounds renumbers one loop invocation's rounds onto the phase's own
-// scale, so an extension continues the count.
-//
-// Copies rather than mutates: the caller's Result is the loop's live snapshot,
-// published from another goroutine.
-func offsetRounds(res toolloop.Result, prior int) toolloop.Result {
-	if prior <= 0 {
-		return res
-	}
-	res.RoundsUsed += prior
-	execs := make([]toolloop.Execution, len(res.Executions))
-	for i, ex := range res.Executions {
-		ex.Round += prior
-		execs[i] = ex
-	}
-	res.Executions = execs
-	narration := make([]toolloop.Narration, len(res.Narration))
-	for i, n := range res.Narration {
-		n.Round += prior
-		narration[i] = n
-	}
-	res.Narration = narration
-	timed := make([]toolloop.Round, len(res.Rounds))
-	for i, r := range res.Rounds {
-		r.Round += prior
-		timed[i] = r
-	}
-	res.Rounds = timed
-	// A note's round too, or one read in extension round 1 is drawn beside the
-	// phase's first.
-	steers := make([]toolloop.SteerMark, len(res.Steers))
-	for i, m := range res.Steers {
-		m.Round += prior
-		steers[i] = m
-	}
-	res.Steers = steers
-	// A harness run's rounds too; a run that made no request names none (zero),
-	// which stays zero.
-	invocations := make([]toolloop.Invocation, len(res.Invocations))
-	for i, inv := range res.Invocations {
-		if inv.FirstRound > 0 {
-			inv.FirstRound += prior
-			inv.LastRound += prior
-		}
-		invocations[i] = inv
-	}
-	res.Invocations = invocations
-	// The calls in flight are on the same scale.
-	running := make([]toolloop.RunningCall, len(res.Running))
-	for i, c := range res.Running {
-		c.Round += prior
-		running[i] = c
-	}
-	res.Running = running
-	// The round IN FLIGHT is on the same scale, or it COLLIDES with a committed
-	// one: a consumer keys the ledger on the round number (the dashboard's
-	// `rounds()` builds one block per number), so an unshifted partial from
-	// extension round 1 would overwrite the phase's committed round 1 while the
-	// running round got no block. The abandoned attempts carry the same number.
-	if res.Partial != nil {
-		shifted := *res.Partial
-		shifted.Round += prior
-		abandoned := make([]toolloop.Narration, len(res.Partial.Abandoned))
-		for i, a := range res.Partial.Abandoned {
-			a.Round += prior
-			abandoned[i] = a
-		}
-		shifted.Abandoned = abandoned
-		res.Partial = &shifted
-	}
-	return res
-}
-
-// consider asks the round-cap judge, and makes the call visible.
-//
-// The judge is a model call outside the tool loop, where every other call is
-// metered, so it is wrapped here, not in [extension.Consider] (policy plus a
-// model, knowing nothing of spans, meters or events).
-//
-// A CHARGE THAT REFUSES DOES NOT FAIL THE PHASE: an extension is a generosity on
-// a phase already out of rounds, so an over-budget judgement is logged,
-// published and treated as "no extension". Its tokens are on the counter
-// anyway ([toolloop.BudgetMeter]), so the next phase's first call is refused
-// before it is made. AND NO JUDGE IS CALLED ON A REFUSAL ALREADY CERTAIN (a
-// delegated worker refused inside the last round): it would be billed then refused.
-func (r *Runner) consider(ctx context.Context, ph phase.Phase, iteration, hostRound int,
-	policy extension.Policy, req extension.Request,
-) (int, extension.Decision) {
-	// One span per judge call, nested under the phase: the only place a reader sees
-	// what the judgement COST IN TIME, which no event records, and a judge on a
-	// slow cheap model is a stall mid-phase.
-	ctx, span := tracing.Start(ctx, "agent.runner", "agent.turn.judge",
-		attribute.String("crewlet.phase", string(ph)),
-		attribute.Int("crewlet.iteration", iteration),
-		attribute.Int("crewlet.rounds", req.RoundsUsed))
-	defer span.End()
-
-	// A REFUSAL ALREADY CERTAIN calls no judge, only where the judge WOULD be
-	// called: a policy declining to ask, or a seat with no judge, costs nothing and
-	// its own reason is the truer account.
-	if asks, _ := policy.ShouldAsk(req.RoundsUsed); asks && r.cfg.Judge != nil {
-		if refused := toolloop.Refusal(ctx, r.cfg.Budget); refused != nil {
-			log.WarnContext(ctx, "extension_judge_over_budget", "phase", ph,
-				"iteration", iteration, "tokens", 0, "error", refused.Error(),
-				"detail", "the budget had already refused this turn, so the judge was not called")
-			span.SetAttributes(attribute.Bool("crewlet.judge_called", false))
-			return 0, extension.Rescue(extension.ReasonBudgetExhausted)
-		}
-	}
-
-	// THE JUDGE'S OWN WALL CLOCK, bracketed here for the span's reason: it
-	// separates a judge stalling a phase from one that simply said no, otherwise
-	// the same record.
-	began := time.Now()
-	granted, decision := extension.Consider(ctx, r.cfg.Judge, policy, req)
-	judged := time.Since(began)
-	if !decision.Asked {
-		// The policy declined to ask, or there is no judge: nothing was called to
-		// report or charge, and an event would claim a call that never happened.
-		span.SetAttributes(attribute.Bool("crewlet.judge_called", false))
-		return granted, decision
-	}
-	span.SetAttributes(
-		attribute.Bool("crewlet.judge_called", true),
-		attribute.String("crewlet.model", decision.Model),
-		attribute.Bool("crewlet.extended", granted > 0),
-		attribute.Int("crewlet.granted", granted),
-		attribute.Int("crewlet.total_tokens", decision.Tokens()))
-
-	day, err := charge(ctx, r.cfg.Budget, decision.Tokens())
+	res, err := toolloop.Run(ctx, toolloop.Config{
+		Provider: provider, Messages: messages, Surface: surface,
+		Host: r.cfg.Sessions, ServerTitle: sessionTitle(r.cfg.Seat, ph),
+		// The chain's head, standing in until a completion names the serving member
+		// (toolloop.Config).
+		ProviderKey: members[0].Key,
+		MaxRounds:   in.rounds, Budget: r.cfg.Budget,
+		Fence: r.cfg.Fence,
+		// A phase that has SUBMITTED is finished: without this the loop asks again and
+		// the phase spends its round budget re-deciding.
+		TerminateAfter: in.terminateAfter,
+		// Progress feeds the failure path; OnProgress the live view: one is read after
+		// the loop returns nothing, the other while it runs.
+		Progress: progress,
+		// The live view is the only reason to stream.
+		StreamPartials: true,
+		// A person's notes, into the reviewer's rounds only.
+		Steer: steering,
+		OnProgress: func(live toolloop.Result) {
+			emit.progress(ctx, ph, iteration, words, live, caps)
+		},
+	})
 	if err != nil {
-		log.WarnContext(ctx, "extension_judge_over_budget", "phase", ph,
-			"iteration", iteration, "tokens", decision.Tokens(), "error", err.Error())
-		granted = 0
+		return fail(fmt.Errorf("runner: %s: %w", ph, err))
 	}
-	r.emitter().judged(ctx, ph, iteration, hostRound, granted, decision, began, judged, day)
-	return granted, decision
-}
-
-// charge meters a model call the tool loop did not make, once made: the meter
-// records it whether or not it fits, and the day it counted in is answered
-// either way. A call that charged no tokens names the day the meter would
-// charge now ([toolloop.BudgetMeter.Day]), so its record counts it somewhere.
-//
-// An unreachable counter is NOT a refusal (the loop's own three-valued rule),
-// but here both end the same way: the caller declines to extend and says why.
-func charge(ctx context.Context, meter toolloop.BudgetMeter, tokens int) (string, error) {
-	if meter == nil {
-		return "", nil
-	}
-	if tokens <= 0 {
-		return meter.Day(), nil
-	}
-	outcome, err := meter.Spend(ctx, tokens)
-	if err != nil {
-		return outcome.Day, fmt.Errorf("charging the extension judge: %w", err)
-	}
-	if outcome.OK {
-		return outcome.Day, nil
-	}
-	scope := outcome.Scope
-	if scope == "" {
-		scope = "org"
-	}
-	return outcome.Day, fmt.Errorf("the %s budget refused %d tokens (%d of %d used)",
-		scope, tokens, outcome.Used, outcome.Limit)
-}
-
-// maxRounds is the cap a phase is under when it has no invocation of its own to
-// read it from — the failure path, which can die before the loop echoed one.
-func maxRounds(out phaseResult, base int) int {
-	if out.Result.MaxRounds > 0 {
-		return out.Result.MaxRounds
-	}
-	return out.Rounds + base
-}
-
-// foldOnto merges one loop invocation's record onto the rounds already behind
-// it, producing the record of the PHASE.
-//
-// One function for the live frame, the completed record and the failure record,
-// which must agree on what an extended phase is. Anything a loop invocation
-// counts from zero is folded here; anything that carries across (the
-// conversation, so `Text`) is taken from the invocation as it stands.
-func foldOnto(done phaseResult, live toolloop.Result) toolloop.Result {
-	res := offsetRounds(live, done.Rounds)
-	res.Executions = append(
-		append([]toolloop.Execution(nil), done.Result.Executions...), res.Executions...)
-	res.Narration = append(
-		append([]toolloop.Narration(nil), done.Result.Narration...), res.Narration...)
-	res.Rounds = append(
-		append([]toolloop.Round(nil), done.Result.Rounds...), res.Rounds...)
-	res.Steers = append(
-		append([]toolloop.SteerMark(nil), done.Result.Steers...), res.Steers...)
-	// Every harness run of the phase, the extension's after the original's.
-	res.Invocations = append(
-		append([]toolloop.Invocation(nil), done.Result.Invocations...), res.Invocations...)
-	res.RoundsUsed = done.Rounds + live.RoundsUsed
-	// The cap the PHASE is under: every round behind it plus what this invocation
-	// was granted.
-	res.MaxRounds = done.Rounds + live.MaxRounds
-	res.InputTokens += done.Result.InputTokens
-	res.OutputTokens += done.Result.OutputTokens
-	res.CacheRead += done.Result.CacheRead
-	res.CacheWrite += done.Result.CacheWrite
-	// Accumulated like the token counts: an EXTENDED phase's second invocation
-	// counts only its own rounds.
-	res.EmptyAnswers += done.Result.EmptyAnswers
-	// The model that served the phase, not the round that died: an invocation
-	// failing before its first completion names nobody, reading as a phase that
-	// never reached a provider.
-	if res.Model == "" {
-		res.Model = done.Result.Model
-	}
-	// The entry, by the same rule and for the same reason.
-	if res.ProviderKey == "" {
-		res.ProviderKey = done.Result.ProviderKey
-	}
-	return res
+	out.Text = res.Text
+	out.Exhausted = res.ExhaustedRounds
+	out.Result = *res
+	out.Rounds = res.RoundsUsed
+	span.SetAttributes(attribute.Int("crewlet.rounds", out.Rounds))
+	out.Elapsed = time.Since(began)
+	out.StartedAt = segment
+	out.Caps = roundCaps{max: res.MaxRounds}
+	return ctx, out, nil
 }
 
 type phaseResult struct {
@@ -1668,8 +1283,7 @@ type phaseResult struct {
 	Rounds    int
 	Exhausted bool
 
-	// Elapsed is the phase's own wall clock, around the whole extension loop, not
-	// one invocation: an extended phase is one phase that ran longer, as its span is.
+	// Elapsed is the phase's own wall clock, as its span is.
 	//
 	// Measured here because this is the only frame that brackets the phase;
 	// callers assemble the record AFTER decoding a payload, and a clock read there
@@ -1706,15 +1320,7 @@ type phaseResult struct {
 // surfaceWith builds a phase surface, registering the phase's submission tool
 // on a PRIVATE copy of the snapshot: the tool is per-phase state, and the shared
 // registry would show one phase's submission to the next.
-//
-// The `extra` set is per-TURN: today the sub-agent spawner, bound to one parent
-// turn's grant, which must reach the surface a run is collected against as well
-// as the one it launched with. Injected in this single funnel, so a phase losing
-// the tool mid-turn is not representable.
-//
-// m is where the surface's own calls are charged: the runner's own segment for
-// every surface but the executor's ([meter]).
-func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round int,
+func (r *Runner) surfaceWith(ph phase.Phase, round int,
 	snapshot tools.Snapshot, submit tools.Callable, active []string, loaded ...string,
 ) (_ *tools.Surface, err error) {
 	defer origin.Stamp(&err)
@@ -1778,49 +1384,12 @@ func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round
 		active = append(active, r.cfg.Browser.Name())
 	}
 
-	// The discovery pair reaches its surface through a closure, a real cycle:
-	// activate must mutate the Surface the loop reads definitions from, so the
-	// tools cannot exist before it, and it cannot resolve them until they are in
-	// its snapshot. The closure is read at call time.
 	var surface *tools.Surface
-	if discovers(ph) {
-		// AS THE ENTRIES DiscoveryTools BUILDS, hints and all: rewrapped, the pair
-		// would reach the surface unannotated and every reader of the hints (a
-		// worker's guard) would refuse discovery as an unclassifiable write.
-		for _, entry := range DiscoveryTools(func() *tools.Surface { return surface }) {
-			var err error
-			snapshot, err = snapshot.With(entry)
-			if err != nil {
-				return nil, fmt.Errorf("runner: %s: %w", ph, err)
-			}
-			active = append(active, entry.Name())
-		}
-	}
-
-	// The sub-agent spawner, on the same closure: the child inherits the parent's
-	// LIVE active list, which does not exist until this surface does. Built HERE,
-	// the single funnel, so launch and collection get it from one place and a
-	// collection losing the tool mid-run is not representable.
-	if entry := r.spawnEntry(ctx, m, ph, round, snapshot,
-		func() *tools.Surface { return surface }); entry.Tool != nil {
-		next, err := snapshot.With(entry)
-		if err != nil {
-			// A collision here is an operator's MCP server publishing a first-party tool
-			// name. LOSING THE SPAWNER is the proportionate answer: failing the surface
-			// would kill every Execute phase on that seat while the server is configured.
-			// The subagent package makes the same choice one level down.
-			log.WarnContext(ctx, "spawn_tool_skipped", "phase", ph,
-				"tool", entry.Tool.Name(), "error", err.Error())
-		} else {
-			snapshot = next
-			active = append(active, entry.Tool.Name())
-		}
-	}
 	// Bound to the turn, so a seat-scoped tool knows who is calling without the
 	// seat travelling through the model's arguments, AS THIS PHASE so a tool can
 	// say which leg did it ([turnctx.Turn.InPhase]).
 	surface = tools.NewSurface(ph.String(), snapshot, active).
-		ForTurn(m.turn.InPhase(types.Phase(ph)))
+		ForTurn(r.cfg.Turn.Context.InPhase(types.Phase(ph)))
 	if hold := r.holderFor(ph); hold != nil {
 		surface = surface.WithHolder(hold)
 	}
@@ -1832,10 +1401,6 @@ func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round
 	// (catalogueSurface), and the catalogue's "required" marker is the promise this
 	// keeps.
 	guard := r.guardFor(ph, round, surface, loaded)
-	// RECORDED ONLY HERE, which keeps it the TURN's guard: a sub-agent's child
-	// surface is built elsewhere, and recording inside guardFor would let a child
-	// spawned mid-run overwrite the executor's loaded set, so a park would persist
-	// the worker's.
 	r.mu.Lock()
 	r.guard = guard.skills()
 	r.mu.Unlock()
@@ -1851,20 +1416,6 @@ func (r *Runner) holderFor(ph phase.Phase) tools.Holder {
 		return nil
 	}
 	return r.cfg.Hold
-}
-
-// discovers reports whether a phase is offered the discovery pair,
-// list_mcp_server_tools and activate_tool.
-//
-// Onboarding is: its prompt lists the tools it can still discover and tells the
-// model how. The executor is not: it holds every tool from launch, each MCP
-// server under its own name, and its harness defers them by its own mechanism
-// (Claude Code's tool search, OpenCode's Code Mode; internal/api/mcpbridge,
-// servers.go). The reviewer must not be: activate_tool reaches every tool in the
-// snapshot, MCP writes included, so a reviewer offered the pair could post to a
-// thread or edit a ticket while grading whether the executor should have.
-func discovers(ph phase.Phase) bool {
-	return ph == phase.Onboarding
 }
 
 // armedGuard is one built gate: the concrete guard for the runner's
@@ -1884,10 +1435,8 @@ func (a armedGuard) tools() tools.Guard    { return a.wrap }
 // guardFor arms the required-skill gate for one phase session, or nil.
 //
 // PER SESSION: "loaded" means "the body is in this model's context", and the
-// executor, reviewer and each sub-agent are separate histories. A round-cap
-// extension continues the same session AND surface, so a load carries across; a
-// self_iterate launches a fresh run and so a fresh guard, as its context started
-// over too.
+// executor and the reviewer are separate histories. A self_iterate
+// launches a fresh run and so a fresh guard, as its context started over too.
 //
 // The loaded keys are a PARKED RUN'S seed: what its guard held at launch, which
 // every later segment's rebuild restores before replaying what the run loaded
@@ -1919,47 +1468,33 @@ func promptPhase(ph phase.Phase) prompts.Phase {
 		return prompts.PhaseExecute
 	case phase.Review:
 		return prompts.PhaseReview
-	case phase.Subagent:
-		return prompts.PhaseSubagent
 	default:
-		// Onboarding and anything later: not a phase skills are scoped to; the empty
-		// value matches none, the honest answer.
+		// Anything later: not a phase skills are scoped to; the empty value matches
+		// none, the honest answer.
 		return ""
 	}
 }
 
 // catalogueSurface is the tool surface as skill triggers see it: every tool in
-// the surface's UNIVERSE (held and discoverable), never its active list alone.
-// A surface activates anything in its universe by name and an executor starts
-// with no MCP tool active, so a guard armed over the active list let an
-// activated MCP tool through without its required skill.
+// the surface's UNIVERSE, never its offer alone. A person's approval runs a
+// held tool the surface does not offer (tools.RunApproved), so a guard armed
+// over the offer alone let that tool through without its required skill.
 func catalogueSurface(surface *tools.Surface) prompts.Surface {
 	universe := surface.Universe()
 	return prompts.Surface{Tools: universe.Names(), MCPServers: universe.MCPServers()}
 }
 
 // seatSnapshot is the registry as THIS SEAT is offered it: every surface of the
-// turn is built from it, so a withheld tool ([Config.Withheld]) is on none: not
-// offered, not discoverable, not activatable.
+// turn is built from it, so a withheld tool ([Config.Withheld]) is on none:
+// not offered, and not held for a person's approval to run.
 func (r *Runner) seatSnapshot() tools.Snapshot {
 	return r.cfg.Registry.Snapshot().Without(r.cfg.Withheld...)
 }
 
-// executorUniverse is the snapshot an executor's surface is built from: the
-// registry less the phase-scoped tools it must never reach.
-//
-// THE UNIVERSE, NOT ONLY THE ACTIVE LIST: it is what skill triggers match over,
-// a worker's grant is cut from and the delivery check names tools from, so a
-// tool off the active list alone was still in front of the executor
-// (mark_onboarded, which phaseScoped exists to keep away).
-func (r *Runner) executorUniverse(snapshot tools.Snapshot) tools.Snapshot {
-	return snapshot.Without(phaseScoped...)
-}
-
-// executorActive is what the executor is offered: every tool in its universe
-// ([Runner.executorUniverse]) but the tools of a server that runs in its box
-// (inBox, [Runner.boxServers]), which its harness reaches there under the same
-// name rather than over the bridge.
+// executorActive is what the executor is offered: every tool in the seat's
+// snapshot ([Runner.seatSnapshot]) but the tools of a server that runs in its
+// box (inBox, [Runner.boxServers]), which its harness reaches there under the
+// same name rather than over the bridge.
 //
 // THE WHOLE SURFACE, not a slice chosen in advance: that was the planner's
 // choice, against a catalogue it never saw, and every wrong guess left the
@@ -1988,20 +1523,8 @@ func (r *Runner) boxServers() []string {
 	return nil
 }
 
-// phaseScoped names the first-party tools that belong to ONE phase and must not
-// be offered by the others.
-//
-// mark_onboarded is the whole list: onboarding is its own pass, and a seat that
-// could mark itself from inside the executor would permanently skip
-// orientation, since the marker suppresses the pass for ever after.
-//
-// Everything else stays available on purpose: lookup_colleague,
-// query_episodes and refresh_memory are recon the executor does itself, and
-// reflect_and_persist lets an agent keep what it learns mid-turn.
-var phaseScoped = []string{toolname.MarkOnboarded}
-
 // taskFor prefixes the reviewer's correction to the ask: PREFIXED to the brief,
-// not the task description, which also feeds knowledge search and the episode
+// not the task description, which also feeds knowledge search and the turn's
 // record, both wanting the requester's actual ask.
 func (r *Runner) taskFor(notes string) string {
 	if strings.TrimSpace(notes) == "" {
@@ -2017,9 +1540,9 @@ func (r *Runner) taskFor(notes string) string {
 // elision and calls it the run. A value the record left out reads as left out
 // in the line it stands in, and a late call's line says an earlier run made
 // it ([lateNotes]).
-func reviewLog(w turn.Work, skip []string) string {
-	text := ledger.FormatCalls(w.Calls, ledger.FormatOptions{Skip: skip, Notes: lateNotes(w.Calls)})
-	if elided := ledger.FormatElided(w.Elided, skip); elided != "" {
+func reviewLog(w turn.Work) string {
+	text := ledger.FormatCalls(w.Calls, ledger.FormatOptions{Notes: lateNotes(w.Calls)})
+	if elided := ledger.FormatElided(w.Elided); elided != "" {
 		text += "\n" + elided
 	}
 	return text
@@ -2027,8 +1550,7 @@ func reviewLog(w turn.Work, skip []string) string {
 
 // lateNotes ends each late call's line ([ledger.Call.Late]) with
 // [prompts.ReviewLateCall], BY ITS PLACE in calls, as [ledger.FormatOptions.Notes]
-// reads them, so a skipped name before it moves the words onto no other line;
-// nil where none is late. Only the reviewer's reading tells the round's own
+// reads them; nil where none is late. Only the reviewer's reading tells the round's own
 // calls apart: delivery checks and citations count a late call as the turn's.
 func lateNotes(calls []ledger.Call) [][]string {
 	var notes []string
@@ -2087,10 +1609,6 @@ func describe(s *tools.Surface) turn.Surface {
 		KnownReads:     u.KnownReads(),
 		KnownOpenWorld: u.KnownOpenWorld(),
 		PresumedWrites: u.PresumedWrites(),
-		// Every MCP-served tool, on a phase that reaches one only by discovering it, so
-		// a refusal can tell held tools from ones to find ([turn.Surface.Discoverable]).
-		// NONE where no discovery exists: the executor holds every tool it can reach.
-		Discoverable: discoverable(s),
 	}
 }
 
@@ -2111,10 +1629,6 @@ func reviewArtifact(w turn.Work) string {
 	return w.Text
 }
 
-// Caps returns the runner's extension settings, so an assembler can assert on
-// what it actually wired rather than on what it meant to.
-func (r *Runner) Caps() Caps { return r.cfg.Caps }
-
 // phaseSteer is the turn's note box as one phase's loop reads it: each note
 // rendered as the message the model reads, recorded as read, carried into the
 // turn's later phases and announced as delivered at the round that read it.
@@ -2123,14 +1637,11 @@ type phaseSteer struct {
 	ctx       context.Context
 	ph        phase.Phase
 	iteration int
-	// offset is the rounds this phase ran before this invocation, so a note is
-	// announced on the PHASE's scale.
-	offset int
 }
 
 func (s phaseSteer) Drain(round int) []toolloop.SteerNote {
 	at := steer.Reading{
-		Phase: types.Phase(s.ph), Iteration: s.iteration, Round: s.offset + round,
+		Phase: types.Phase(s.ph), Iteration: s.iteration, Round: round,
 		Boundary: types.SteerBoundaryRound, At: time.Now().UTC(),
 	}
 	notes := s.r.cfg.Steer.Take(s.ctx, at)

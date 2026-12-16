@@ -22,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -208,33 +207,24 @@ func TestEveryBuiltinDeclaresWhetherItIsARead(t *testing.T) {
 	}
 }
 
-// EVERY BUILTIN ALSO SAYS WHETHER IT WRITES WHERE A HUMAN CAN READ, for a
-// different consumer: the sub-agent guard, not the delivery gate.
+// EVERY BUILTIN ALSO SAYS WHETHER IT ACTS WHERE A HUMAN CAN READ, for the
+// delivery verifier: a turn that called one acted, whatever it delivered
+// (internal/agent/turn's actsOutside).
 //
-// mcp.WritesToSharedSurface's rule is `ReadOnly == No` AND `OpenWorld != No`,
-// and OpenWorld is a TRI-STATE: a private-state write that leaves it unset is
-// classified as public, and denied to a worker its parent granted it.
+// The verifier's rule is POSITIVE: OpenWorld Yes and ReadOnly not Yes. A
+// shared write that leaves OpenWorld unset is one whose act the verifier
+// misses, and a private write saying Yes is one it counts as acting.
 //
 // The table is EVERY builtin, so a new one cannot be added without deciding
-// which side of the guard it is on.
+// which side of the rule it is on.
 func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 	t.Parallel()
 	shared := map[string]bool{
-		// Leaves the process. ALSO denied to a worker by name, for a
-		// reason narrower than open-world — see the denylist in
-		// internal/agent/subagent.
+		// Leaves the process.
 		builtin.A2AAskTool: true,
-
-		// Private state: read back by this seat's own next turn and by
-		// nobody else. A worker writing one of these writes to its
-		// parent's own memory, which is whose turn it is running.
-		builtin.ReflectAndPersistTool: false,
-		builtin.MarkOnboardedTool:     false,
 
 		// Pure reads, short-circuited before OpenWorld is consulted.
 		builtin.LookupColleagueTool: false,
-		builtin.QueryEpisodesTool:   false,
-		builtin.RefreshMemoryTool:   false,
 		builtin.LoadToolSkillTool:   false,
 		builtin.SearchKnowledgeTool: false,
 
@@ -251,8 +241,7 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 
 		// And their writes, every one of which a colleague reads: an
 		// item, a comment, a page and a page comment are all surfaces a
-		// human opens, so a worker acting under its parent's name is
-		// kept away from all of them.
+		// human opens.
 		builtin.CreateWorkItemTool: true,
 		builtin.UpdateWorkItemTool: true,
 		builtin.CommentOnWorkTool:  true,
@@ -280,7 +269,7 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		worklet.WatchWorkItemTool: true,
 
 		// AND THE RANKED SEARCH IS A READ, declared so: the default arm's
-		// ReadOnly=No with OpenWorld unset reads as a shared write.
+		// ReadOnly=No would make a turn of searches read as one that wrote.
 		worklet.SearchWorkItemsTool: false,
 
 		// A PROJECT'S FILES: reading one is a read, and writing or
@@ -324,8 +313,7 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.WriteArtifactDataTool: true,
 		builtin.SetArtifactSchemaTool: true,
 
-		// GITLET'S READS, every one a proven read: a worker may be
-		// handed any of them.
+		// GITLET'S READS, every one a proven read.
 		builtin.CodeListReposTool: false,
 		builtin.CodeGetRepoTool:   false,
 		builtin.CodeResolveTool:   false,
@@ -335,13 +323,12 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.CodeLandedInTool:  false,
 		builtin.CodeLogTool:       false,
 		builtin.CodeBlameTool:     false,
-		// A repository's changes are read the same way: a worker handed a
-		// change's findings to weigh reads them as its parent would.
+		// A repository's changes are read the same way.
 		builtin.CodeListChangesTool: false,
 		builtin.CodeGetChangeTool:   false,
 
 		// AND ITS WRITES, every one a branch or a repository every colleague
-		// reads: a worker writing one would write with its parent's grant.
+		// reads.
 		builtin.CodeCommitFilesTool:   true,
 		builtin.CodeRevertTool:        true,
 		builtin.CodeCherryPickTool:    true,
@@ -355,14 +342,11 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.CodeRestoreRepoTool:   true,
 		builtin.CodeProtectBranchTool: true,
 		// A CHANGE'S WRITES, a change every colleague reads and whose
-		// reviewers are woken: a worker opening or closing one would steer
-		// it with its parent's grant.
+		// reviewers are woken.
 		builtin.CodeOpenChangeTool:   true,
 		builtin.CodeUpdateChangeTool: true,
 		builtin.CodeCloseChangeTool:  true,
-		// AND ITS CONVERSATION, which wakes the change's people: a worker
-		// reviewing or dismissing a finding would judge under its parent's
-		// name.
+		// AND ITS CONVERSATION, which wakes the change's people.
 		builtin.CodeRequestReviewTool:   true,
 		builtin.CodeReviewChangeTool:    true,
 		builtin.CodeCommentOnChangeTool: true,
@@ -376,12 +360,11 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.CodeMergeChangeTool:   true,
 		builtin.CodeDequeueChangeTool: true,
 		builtin.CodeRevertChangeTool:  true,
-		// A COMMIT'S CHECKS: what one said is a read a worker may be handed;
-		// a rerun queues an attempt every colleague's change readiness reads,
-		// and a report is a check result on the same rows — neither a
-		// worker's to make under its parent's grant.
+		// A COMMIT'S CHECKS: what one said is a read; a rerun queues an
+		// attempt every colleague's change readiness reads, and a report is a
+		// check result on the same rows.
 		builtin.CodeGetCheckFailuresTool: false,
-		// A SEARCH OF THE COMPANY'S CODE: a read, and a worker's to make.
+		// A SEARCH OF THE COMPANY'S CODE: a read.
 		builtin.CodeSearchTool:      false,
 		builtin.CodeRerunChecksTool: true,
 		builtin.CodeReportCheckTool: true,
@@ -393,21 +376,19 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.CodeImportRepoTool: true,
 
 		// THE DEPLOYMENT'S HEALTH: two reads of what the fleet already
-		// publishes, which a worker of a granted seat may be handed.
+		// publishes.
 		builtin.FleetHealthTool: false,
 		builtin.CodeStatusTool:  false,
-		// THE ATLAS: reads, narrowed to the seat's own reach, which its
-		// worker reads within as the seat's delegate.
+		// THE ATLAS: reads, narrowed to the seat's own reach.
 		builtin.AtlasSearchTool: false,
 		builtin.AtlasGetTool:    false,
 		builtin.AtlasTraceTool:  false,
 		// AN AGENT'S RECORD IN THE ATLAS, and its dispute: written where
-		// every holder of Atlas and every agent reads, so a worker is never
-		// handed one.
+		// every holder of Atlas and every agent reads.
 		builtin.AtlasRecordTool:  true,
 		builtin.AtlasDisputeTool: true,
 		// A server's read changes nothing; an operate command can change
-		// anything on a server, so a worker is never handed it.
+		// anything on a server.
 		builtin.SSHReadTool:    false,
 		builtin.SSHOperateTool: true,
 		// An approval asked for posts a question the person it asks reads,
@@ -415,7 +396,7 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.SSHAskOperateTool:   true,
 		builtin.ReviewDelegatedTool: true,
 		// A merge or a deploy asked for carries out, once approved, what
-		// reaches production, so a worker is never handed one.
+		// reaches production.
 		builtin.AskToMergeTool:  true,
 		builtin.AskToDeployTool: true,
 		// CHATLET. Its reads are reads; saying something and
@@ -430,8 +411,7 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.ReactToMessageTool: true,
 		builtin.JoinChannelTool:    false,
 		builtin.LeaveChannelTool:   false,
-		// THE SEAT'S OWN SESSIONS: reads of its own record, which a worker
-		// its parent grants one reads as the seat's delegate.
+		// THE SEAT'S OWN SESSIONS: reads of its own record.
 		builtin.ListSessionsTool: false,
 		builtin.ReadSessionTool:  false,
 		// A GROWTH PRODUCT'S: its reads are reads; every other class changes
@@ -452,15 +432,15 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		want, classified := shared[name]
 		if !classified {
 			t.Errorf("builtin %q is registered and this table does not say whether "+
-				"a sub-agent may call it — decide, then add it", name)
+				"a call of it acts where a person reads — decide, then add it", name)
 			continue
 		}
 		entry, ok := snapshot.Lookup(name)
 		if !ok {
 			t.Fatalf("%q registered but is not in the snapshot", name)
 		}
-		if got := mcp.WritesToSharedSurface(entry.Annotations); got != want {
-			t.Errorf("WritesToSharedSurface(%q) = %v, want %v (annotations %+v)",
+		if got := actsOutside(entry.Annotations); got != want {
+			t.Errorf("%q acts where a person reads = %v, want %v (annotations %+v)",
 				name, got, want, entry.Annotations)
 		}
 	}
@@ -470,21 +450,11 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 	}
 }
 
-// AN UNSET OPEN-WORLD HINT IS NOT "PRIVATE": the classifier's fail-closed
-// default, held here because a fix in the other direction would quietly
-// remove it.
-func TestAnUnsetOpenWorldHintStillReadsAsAPublicWrite(t *testing.T) {
-	t.Parallel()
-	unset := tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No}
-	if !mcp.WritesToSharedSurface(unset) {
-		t.Error("a write that never said whether it leaves the process was treated " +
-			"as private — the fail-closed default for an unclassified tool is gone")
-	}
-	said := tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No}
-	if mcp.WritesToSharedSurface(said) {
-		t.Error("a write that explicitly said it does not leave the process was " +
-			"still treated as public, so the tri-state buys nothing")
-	}
+// actsOutside is the delivery verifier's rule over one tool's annotations
+// (internal/agent/turn's actsOutside): positively open-world and not
+// positively a read. An unset hint is no act, so a shared write must say Yes.
+func actsOutside(a tools.Annotations) bool {
+	return a.OpenWorld == mcp.Yes && a.ReadOnly != mcp.Yes
 }
 
 // --- lookup_colleague ----------------------------------------------------- //
@@ -785,214 +755,6 @@ func TestAnEmptyBriefIsRefusedWithTheReason(t *testing.T) {
 	}
 }
 
-// --- the memory tools ----------------------------------------------------- //
-
-type diaryStore struct{ wrote []learning.DiaryEntry }
-
-func (d *diaryStore) Write(_ context.Context, e learning.DiaryEntry) error {
-	d.wrote = append(d.wrote, e)
-	return nil
-}
-
-func (d *diaryStore) RecentHeldTo(_ context.Context, agentID string, c learning.Currency, _ fleettime.Clock,
-	limit int) ([]learning.DiaryEntry, error) {
-	var out []learning.DiaryEntry
-	for _, e := range d.wrote {
-		if e.AgentID == agentID && e.ShownTo(c.Senders) && len(out) < limit {
-			out = append(out, e)
-		}
-	}
-	return out, nil
-}
-
-func TestANoteIsKeptAgainstTheDerivedAgentID(t *testing.T) {
-	t.Parallel()
-	// The DERIVED id, never the handle: a seat removed and created again
-	// under another handle is another seat, with a memory of its own.
-	d := &diaryStore{}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
-	turn := turnFor(t, "agent-ceo")
-	if res := callFor(t, tool, turn, map[string]any{
-		"content": "Deploys go out on Thursdays.",
-	}); res.Failed {
-		t.Fatalf("failed: %s", res.Output)
-	}
-	if len(d.wrote) != 1 {
-		t.Fatalf("wrote %d", len(d.wrote))
-	}
-	want, _ := turn.Org.AgentIDFor(turn.Seat)
-	if d.wrote[0].AgentID != want.String() {
-		t.Errorf("agent id = %q, want the derived one", d.wrote[0].AgentID)
-	}
-	if d.wrote[0].AgentID == turn.Handle() {
-		t.Error("the note was keyed on the handle")
-	}
-	// Attributed to the tool, so an operator reading the diary can tell
-	// what the agent CHOSE to keep from what a worker decided for it.
-	if !strings.Contains(d.wrote[0].Source, builtin.ReflectAndPersistTool) {
-		t.Errorf("source = %q", d.wrote[0].Source)
-	}
-}
-
-// A NOTE SAYS WHAT IT IS ABOUT, AS THE SEAT NAMES IT. The class is stored with
-// the note, company where the seat names none, and one outside the closed set
-// is refused naming the set, never kept as something else.
-//
-// Mutation: drop the class, default it to anything but company, or keep an
-// unknown one, and this goes red.
-func TestANoteSaysWhatItIsAboutAsTheSeatNamesIt(t *testing.T) {
-	t.Parallel()
-	d := &diaryStore{}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
-	turn := turnFor(t, "agent-ceo")
-	for _, args := range []map[string]any{
-		{"content": "My box has no browser.", "about": "capability"},
-		{"content": "Deploys go out on Thursdays."},
-	} {
-		if res := callFor(t, tool, turn, args); res.Failed {
-			t.Fatalf("%v failed: %s", args, res.Output)
-		}
-	}
-	if len(d.wrote) != 2 || d.wrote[0].About != learning.AboutCapability || d.wrote[1].About != learning.AboutCompany {
-		t.Fatalf("kept %+v, want a capability note and a company note", d.wrote)
-	}
-	res := callFor(t, tool, turn, map[string]any{"content": "A guess.", "about": "rumour"})
-	if !res.Failed || len(d.wrote) != 2 || !strings.Contains(res.Output, "platform") {
-		t.Errorf("an unknown class answered %+v and kept %d notes, want a refusal naming the set", res, len(d.wrote))
-	}
-}
-
-func TestAnOverlongNoteIsRefusedWithTheReason(t *testing.T) {
-	t.Parallel()
-	// A note is re-read in later prompts, so its cost is paid on every turn
-	// that recalls it — not once.
-	d := &diaryStore{}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"),
-		map[string]any{"content": strings.Repeat("x", 5000)})
-	if !res.Failed || len(d.wrote) != 0 {
-		t.Errorf("res = %+v, wrote %d", res, len(d.wrote))
-	}
-	if !strings.Contains(res.Output, "knowledge base") {
-		t.Errorf("the refusal does not say where the long version belongs:\n%s", res.Output)
-	}
-}
-
-func TestRefreshReadsOnlyThisSeatsNotes(t *testing.T) {
-	t.Parallel()
-	d := &diaryStore{}
-	write := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
-	read := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.RefreshMemoryTool)
-
-	callFor(t, write, turnFor(t, "agent-ceo"), map[string]any{"content": "ceo fact"})
-	callFor(t, write, turnFor(t, "agent-cto"), map[string]any{"content": "cto fact"})
-
-	res := callFor(t, read, turnFor(t, "agent-ceo"), nil)
-	if strings.Contains(res.Output, "cto fact") {
-		t.Errorf("one seat read another's notes:\n%s", res.Output)
-	}
-	if !strings.Contains(res.Output, "ceo fact") {
-		t.Errorf("a seat could not read its own notes:\n%s", res.Output)
-	}
-}
-
-type episodeStore struct{ episodes []learning.Episode }
-
-func (e *episodeStore) Recent(_ context.Context, handle string, limit int) ([]learning.Episode, error) {
-	var out []learning.Episode
-	for _, ep := range e.episodes {
-		if ep.Handle == handle && len(out) < limit {
-			out = append(out, ep)
-		}
-	}
-	return out, nil
-}
-
-func (e *episodeStore) Get(_ context.Context, handle, id string) (learning.Episode, bool, error) {
-	for _, ep := range e.episodes {
-		if ep.Handle == handle && ep.ID == id {
-			return ep, true, nil
-		}
-	}
-	return learning.Episode{}, false, nil
-}
-
-func (e *episodeStore) ForConversation(_ context.Context, handle, conv string, limit int) ([]learning.Episode, error) {
-	var out []learning.Episode
-	for _, ep := range e.episodes {
-		if ep.Handle == handle && ep.ConversationKey == conv && len(out) < limit {
-			out = append(out, ep)
-		}
-	}
-	return out, nil
-}
-
-func TestRecallIsBoundedByWhatAModelWillRead(t *testing.T) {
-	t.Parallel()
-	// Recall goes into a prompt, and a tool that honoured "limit: 500"
-	// would let one call spend a phase's whole context on history.
-	store := &episodeStore{}
-	for i := range 100 {
-		store.episodes = append(store.episodes, learning.Episode{
-			ID: string(rune('a' + i%26)), Handle: "agent-ceo",
-			TaskSummary: "did a thing", StartedAt: time.Now().UTC(),
-		})
-	}
-	tool := registered(t, builtin.Deps{Episodes: store}, builtin.QueryEpisodesTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"limit": 500})
-	if res.Failed {
-		t.Fatalf("failed: %s", res.Output)
-	}
-	if n := strings.Count(res.Output, "did a thing"); n > 25 {
-		t.Errorf("recalled %d turns; the cap is 25", n)
-	}
-}
-
-func TestNoEarlierTurnsIsAnAnswerNotAFailure(t *testing.T) {
-	t.Parallel()
-	// "This is new work" is useful. A failed result would make the model
-	// treat its own fresh start as a broken tool.
-	tool := registered(t, builtin.Deps{Episodes: &episodeStore{}}, builtin.QueryEpisodesTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), nil)
-	if res.Failed {
-		t.Errorf("an empty history was reported as a failure: %s", res.Output)
-	}
-}
-
-type onboardingStore struct{ marks []learning.Marker }
-
-func (o *onboardingStore) Mark(_ context.Context, m learning.Marker, _ time.Time) error {
-	o.marks = append(o.marks, m)
-	return nil
-}
-
-func TestOnboardingIsMarkedAgainstTheChainItWasDoneFor(t *testing.T) {
-	t.Parallel()
-	// The chain hash makes the marker specific to THIS org shape: a company
-	// whose management chain changed is a different orientation, and a
-	// marker that ignored it would leave a seat permanently un-onboarded to
-	// its new context.
-	store := &onboardingStore{}
-	tool := registered(t, builtin.Deps{Onboarding: store}, builtin.MarkOnboardedTool)
-	turn := turnFor(t, "agent-ceo")
-	if res := callFor(t, tool, turn, map[string]any{"notes": "read the charter"}); res.Failed {
-		t.Fatalf("failed: %s", res.Output)
-	}
-	if len(store.marks) != 1 {
-		t.Fatalf("marks = %d", len(store.marks))
-	}
-	got := store.marks[0]
-	if got.Handle != "agent-ceo" || got.Role != "Agent CEO" {
-		t.Errorf("marker = %+v", got)
-	}
-	if got.ChainHash == "" || got.ChainHash != learning.ChainHash(turn.Org, turn.Seat) {
-		t.Errorf("chain hash = %q", got.ChainHash)
-	}
-	if got.Summary != "read the charter" {
-		t.Errorf("summary = %q", got.Summary)
-	}
-}
-
 // --- the seat boundary ---------------------------------------------------- //
 
 func TestEverySeatScopedToolRefusesWithoutASeat(t *testing.T) {
@@ -1038,9 +800,7 @@ func (searcher) Search(context.Context, knowledge.Query) knowledge.Result {
 
 func fullDeps(t *testing.T) builtin.Deps {
 	t.Helper()
-	return builtin.Deps{Fleet: fleettime.New(nil, nil),
-		A2A: &asker{}, Episodes: &episodeStore{}, Diary: &diaryStore{},
-		Onboarding: &onboardingStore{},
+	return builtin.Deps{A2A: &asker{},
 		// AND THE WITHDRAWAL, both its halves.
 		Withdraw: builtin.WithdrawDeps{Clock: fleettime.New(nil, nil), Resolver: (&resolverFake{}).as, Desk: &deskFake{}},
 		// EVERY builtin, so a test that asks "is each one classified" asks

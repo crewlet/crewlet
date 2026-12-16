@@ -5,9 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
@@ -122,24 +120,4 @@ func TestTheWatchdogIsDisarmedBeforeTheDrain(t *testing.T) {
 	}
 	// Idempotent: a failed Start's cleanup runs Stop a second time.
 	e.Stop(t.Context())
-}
-
-// THE ENGINE SUPPLIES A ROUND-CAP EXTENSION JUDGE: without one,
-// extension.Consider rescues with "no_judge" on every exhaustion, so the
-// per-phase ceilings, round step, enable switch and llm_judge model role go
-// unread and a phase making progress is rescued like one thrashing.
-func TestTheEngineSuppliesAnExtensionJudge(t *testing.T) {
-	t.Parallel()
-	e := watchdogEngine(t)
-	if got := e.judgeFor(e.Company(), "ceo", auxspend.Use{Stage: types.AuxStageTurn}); got == nil {
-		t.Error("no judge for a seat whose company configures a model")
-	}
-	// A handle that is no seat here has no chain and no judge: an ordinary
-	// answer, which Consider reads as "do not ask", not a failure.
-	if got := e.judgeFor(e.Company(), "nobody", auxspend.Use{Stage: types.AuxStageTurn}); got != nil {
-		t.Error("a judge for a handle that is not a seat")
-	}
-	if got := e.judgeFor(nil, "ceo", auxspend.Use{Stage: types.AuxStageTurn}); got != nil {
-		t.Error("a judge built from no epoch")
-	}
 }

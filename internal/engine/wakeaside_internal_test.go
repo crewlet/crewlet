@@ -263,7 +263,7 @@ func TestAWakeAboutWhatARunWroteWaitsAsideOnIt(t *testing.T) {
 	}
 
 	row := mustRow(t, r.store, "run-1")
-	ledger := newBridgeLedger(r.store, nil)
+	ledger := newBridgeLedger(r.store)
 	ledger.bind(sandbox.OpenedJob{LaunchID: r.job, Round: row.Round})
 	opened := mcpbridge.Call{Call: tools.Call{Name: "code_open_change"}, Seq: 1,
 		StartedAt: time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC),

@@ -55,8 +55,7 @@ func TestExecutorPromptListsNoToolAndCarriesItsIdentity(t *testing.T) {
 		AvailableTools: []string{"submit_work", "post_message", "create_issue"},
 	}).Text
 	contains(t, p, "## Your turn", "Engineer", "Acme")
-	excludes(t, p, "## Tools to discover", "## Available tools", "MCP server `github`",
-		"create_issue")
+	excludes(t, p, "## Available tools", "MCP server `github`", "create_issue")
 }
 
 // THE ACT RULE: the failure it prevents is a turn ending on a composed reply
@@ -72,8 +71,7 @@ func TestExecutorPromptSaysWritingIsNotDoing(t *testing.T) {
 
 // THE SEARCH SENTENCE stops an executor giving up on a tool its harness shows
 // only once the model looks for it. ONE SENTENCE, naming no engine tool: how to
-// look is the harness's to teach, and the discovery pair is on no executor's
-// surface.
+// look is the harness's to teach.
 func TestExecutorPromptSaysToSearchBeforeGivingUp(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(engineer(), ExecutorInput{}).Text
@@ -81,7 +79,6 @@ func TestExecutorPromptSaysToSearchBeforeGivingUp(t *testing.T) {
 		"search your tools for it",
 		"before reporting that you cannot act",
 	)
-	excludes(t, p, "list_mcp_server_tools", "activate_tool")
 	// No declared tool list, no warning about one, no vendor tool channel.
 	excludes(t, p, "tools_needed", "Heads-up", "tools=[", "next message")
 }
@@ -176,7 +173,7 @@ func TestTheCodeHistoryGuidanceNeedsACodeTool(t *testing.T) {
 	const heading = "## Reading the company's code"
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{}).Text, heading, "code_*")
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{
-		AvailableTools: []string{"submit_work", "delegate"}}).Text, heading)
+		AvailableTools: []string{"submit_work", "comment_on_work_item"}}).Text, heading)
 
 	held := append([]string{"submit_work"}, CodeHistoryTools()...)
 	p := BuildExecutor(engineer(), ExecutorInput{AvailableTools: held})
@@ -258,9 +255,9 @@ func TestExecutorPromptDropsEmptySections(t *testing.T) {
 func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 	t.Parallel()
 	in := ExecutorInput{
-		ThreadContext:  "- **Ana Ruiz (ana)**: staging redirects in a loop",
-		PersonalMemory: "- prefers short replies",
-		EpisodeRecall:  "- last month's latency spike",
+		ThreadContext: "- **Ana Ruiz (ana)**: staging redirects in a loop",
+		OpenAsks:      "To Ana Lind (ana), 1 open:",
+		Systems:       "- billing (service)",
 	}
 	p := BuildExecutor(engineer(), in).Text
 	// The thread leads, being the trigger's own context rather than
@@ -270,8 +267,8 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 	// rendering no block.
 	order(t, p,
 		"\n## The thread so far\n",
-		"\n## Personal memory\n",
-		"\n## Similar prior work\n",
+		"\n## Your open questions to them\n",
+		"\n## Systems in this work\n",
 	)
 	// NOT `## Thread context`: the chat prompt titles its section in the
 	// user message so, and two sections under one heading leave the model
@@ -280,7 +277,7 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 	// Each block is dropped whole when empty.
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{}).Text,
 		"\n## The thread so far\n",
-		"\n## Personal memory\n", "\n## Similar prior work\n")
+		"\n## Your open questions to them\n", "\n## Systems in this work\n")
 }
 
 // THE CONTRACT IS THE SAME WHATEVER WAS PREFETCHED: the block's heading says
@@ -288,7 +285,7 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 // and would move between two turns of one seat.
 func TestTheContractIsTheSameWhateverWasPrefetched(t *testing.T) {
 	t.Parallel()
-	with := BuildExecutor(engineer(), ExecutorInput{EpisodeRecall: "- fixed the runbook's steps."})
+	with := BuildExecutor(engineer(), ExecutorInput{Systems: "- billing (service)"})
 	without := BuildExecutor(engineer(), ExecutorInput{})
 	a, okA := slice(with, "your_turn")
 	b, okB := slice(without, "your_turn")
@@ -365,5 +362,43 @@ func TestPhaseContractHeadersNameNoSpecificPlatforms(t *testing.T) {
 		if strings.Contains(review, product) {
 			t.Errorf("the review header names %q", product)
 		}
+	}
+}
+
+// A HARNESS'S MEMORY NOTE IS PART OF "## Your memory", after its rule: a note
+// anywhere else reads as a section of its own, or as the prefetched context
+// after it, and the rule it qualifies is no longer beside it.
+func TestAHarnessMemoryNoteSitsInsideYourMemoryAfterItsRule(t *testing.T) {
+	t.Parallel()
+	const note = "Antigravity CLI keeps NOTE-MARK."
+	p := BuildExecutor(lead(), ExecutorInput{MemoryNote: note, ThreadContext: "the thread"})
+	section, ok := slice(p, KeyYourMemory)
+	if !ok {
+		t.Fatal("no your_memory section")
+	}
+	rule := yourMemorySection[len(yourMemorySection)-1]
+	order(t, section, rule, note)
+	if n := strings.Count(p.Text, note); n != 1 {
+		t.Errorf("the note is in the prompt %d times, want once, inside your_memory", n)
+	}
+}
+
+// NO NOTE, NO CHANGE: a seat whose harness has no note (every runner but the
+// ones that carry memory and name where) gets the prompt it got before notes
+// existed, byte for byte, so its prompt cache is untouched.
+func TestNoMemoryNoteLeavesThePromptAsItWas(t *testing.T) {
+	t.Parallel()
+	const note = "a harness's note"
+	in := referenceExecutor(t)
+	in.MemoryNote = note
+	with := BuildExecutor(lead(), in).Text
+	in.MemoryNote = ""
+	if bare := BuildExecutor(lead(), in).Text; strings.Replace(with, "\n"+note, "", 1) != bare {
+		t.Error("the note changed the prompt beyond its own line")
+	}
+	section, _ := slice(BuildExecutor(lead(), in), KeyYourMemory)
+	rule := yourMemorySection[len(yourMemorySection)-1]
+	if at := strings.Index(section, rule); at < 0 || strings.Trim(section[at+len(rule):], "\n") != "" {
+		t.Errorf("with no note, your_memory is %q, want its rule last", section)
 	}
 }

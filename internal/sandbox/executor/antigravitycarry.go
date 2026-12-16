@@ -1,0 +1,304 @@
+package executor
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// agyArchiveFormat is the layout an Antigravity CLI run packs its conversation
+// in ([agyPackAt]) and restores ([agySessionGate]): one gzipped tar, first
+// `conversations/<id>.db`, the conversation's store, which a resume reads
+// whole in any home; then, where the box holds it,
+// `brain/<id>/.system_generated/logs/transcript.jsonl`, the conversation's
+// record, which a resume appends to where it finds it and starts afresh where
+// it does not (measured on 1.5.30), and which the engine reads
+// ([agyTranscriptMember]); then its plan files ([sessionPlans]). The store
+// passes the scrub at its own length ([rewriteStore]). A layout an older
+// reader cannot read is a new format.
+const agyArchiveFormat = 1
+
+// ArchiveFormat is the layout a run packs its conversation in ([carrier]).
+func (AntigravityCLI) ArchiveFormat() int { return agyArchiveFormat }
+
+// VersionCommand prints a box's Antigravity CLI release ([carrier]).
+func (AntigravityCLI) VersionCommand() string { return "agy --version" }
+
+// layout is a gzipped tar of the conversation's files.
+func (AntigravityCLI) layout() archiveLayout { return archiveTar }
+
+// charges is false: its meter counts nothing ([carrier.charges]).
+func (AntigravityCLI) charges(string, string) bool { return false }
+
+// meter is the take's meter of an archive ([carrier.meter]): no figure. This
+// build reads no count or estimate of a conversation's next request off its
+// archive. The archive is left to the caller, which drains it ([startMeter]).
+func (AntigravityCLI) meter(context.Context, io.Reader, string, string, *passBudget) (meterReading, error) {
+	return meterReading{}, nil
+}
+
+// Continues reports whether a conversation release writer wrote can be
+// continued in a box of release box ([carrier]): only from [agySupported] to
+// it, the one release the runner drives ([exactCarry]).
+func (AntigravityCLI) Continues(box, writer string) (bool, string) {
+	return exactCarry("Antigravity CLI", agySupported(), box, writer)
+}
+
+// ContinuesWriter is [AntigravityCLI.Continues] judged of the writer alone.
+func (AntigravityCLI) ContinuesWriter(writer string) (bool, string) {
+	return exactWriter("Antigravity CLI", agySupported(), writer)
+}
+
+// continuesInPlace is [AntigravityCLI.Continues] judged of the box alone
+// ([inPlaceGate]): its script refuses any other release before it starts.
+func (AntigravityCLI) continuesInPlace(box string) (bool, string) {
+	return exactInPlace("Antigravity CLI", agySupported(), box)
+}
+
+// agyConversation is the shell word of the store of the conversation whose id
+// the shell variable s holds.
+func agyConversation(paths Paths) string {
+	return shellword.Quote(paths.AgyConversations()) + `/"$s".db`
+}
+
+// agyTranscriptDir is the shell word of the directory the record of the
+// conversation "$s" names is written in.
+func agyTranscriptDir(paths Paths) string {
+	return shellword.Quote(paths.AgyBrain()) + `/"$s"/.system_generated/logs`
+}
+
+// agyIDShape is the shell pattern an id the runner reads off its harness
+// must not match: anything but a uuid's characters, so no id names a path.
+const agyIDShape = `''|*[!0-9a-f-]*`
+
+// agySessionGate is the part of a run's script that names the conversation
+// its harness continues (s, empty for one it mints), whether it continues
+// the one asked (k) and, where it could not, why (w). As [grokSessionGate]:
+// the box's copy is continued unless a carried archive holds what it does
+// not (a digest not in [Paths.SessionDigests]), restored once it holds the
+// store as a plain file and no link anywhere, its digest recorded; neither,
+// the run starts a conversation of its own and says why, on the brief and
+// the wiring a new session is handed. Continued after a person's reset, its
+// plan files go first ([planDrop]).
+func agySessionGate(session Session, paths Paths, rewired bool) string {
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	q := shellword.Quote
+	if !session.Continues {
+		line(`s= k=no w=`)
+		return b.String()
+	}
+	carried := q(paths.SessionCarried())
+	line(`s=%s k=yes w= h= d=`, q(session.ID))
+	line(`case "$s" in %s) w='its id is no conversation id of Antigravity CLI';; esac`, agyIDShape)
+	line(`[ -n "$w" ] || { [ -s %[1]s ] && [ ! -L %[1]s ] && h=1; }`, agyConversation(paths))
+	line(`if [ -s %s ]; then d=$(cksum < %s 2> /dev/null) || d=; fi`, carried, carried)
+	if session.Replaces {
+		line(`if [ -n "$h" ] && [ -s %s ]; then h=; fi`, carried)
+	} else {
+		line(`if [ -n "$h" ] && [ -n "$d" ] && ! grep -qxF "$s $d" %s 2> /dev/null; then h=; fi`,
+			q(paths.SessionDigests()))
+	}
+	line(`if [ -z "$w" ] && [ -z "$h" ]; then`)
+	line(`  if [ ! -s %s ]; then w='it is not in this box, and no archive of it was carried here'`, carried)
+	line(`  elif ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
+	line(`  elif ! { %s; }; then w='its archive could not be restored'`, agyRestore(paths))
+	line(`  elif ! { %s; }; then w=%s`, recordDigest(paths, "s"), q(restoreDigestUnrecorded))
+	line(`  fi`)
+	line(`  rm -rf %s`, q(paths.SessionStaging()))
+	line(`fi`)
+	line(`rm -f %s`, carried)
+	if session.DropsPlans {
+		line(`if [ -z "$w" ]; then %s; fi`, planDrop(AntigravityCLIName, paths))
+	}
+	line(`if [ -n "$w" ]; then`)
+	line(`  printf '%%s%%s\n' %s "$w" >&2`, q("crewlet: this run was asked to continue the Antigravity CLI "+
+		"conversation "+session.ID+", and starts a new one instead: "))
+	line(`  s= k=no`)
+	line(`  [ ! -s %s ] || p=%s`, q(paths.AgyFreshBrief()), q(paths.AgyFreshBrief()))
+	if rewired {
+		// THE NEW CONVERSATION WIRED TO ITS OWN TOKEN, or not started:
+		// [claudeSessionGate]'s reason.
+		line(`  st=%s`, q(paths.AgyStageFresh()))
+		line(`  if [ -f %s ]; then mv -f %s %s || { echo 'crewlet: the new conversation could not be wired to its notes, so the run does not start' >&2; exit 1; }; fi`,
+			q(paths.AgyTakeConfigFresh()), q(paths.AgyTakeConfigFresh()), q(paths.AgyTakeConfig()))
+	}
+	line(`fi`)
+	return b.String()
+}
+
+// agyRestore is the restore of a carried archive of the conversation "$s":
+// unpacked in staging; its store a plain file and no link anywhere in it,
+// since its files are moved into the home and written by the harness; the
+// box's copy, its write-ahead log and the record's directory removed; the
+// store moved in, the record where the archive holds one, and its plan files
+// over the box's ([planRestore]).
+func agyRestore(paths Paths) string {
+	q := shellword.Quote
+	in := paths.SessionStaging() + "/in"
+	logs := agyTranscriptDir(paths)
+	return strings.Join([]string{
+		"rm -rf " + q(paths.SessionStaging()),
+		"mkdir -p " + q(in) + " " + q(paths.AgyConversations()),
+		"tar -xzf " + q(paths.SessionCarried()) + " -C " + q(in) + " < /dev/null > /dev/null 2>&1",
+		`y=` + q(in) + `/conversations/"$s".db`, `[ -f "$y" ]`, `[ ! -L "$y" ]`,
+		`[ -z "$(find ` + q(in) + ` -type l 2> /dev/null)" ]`,
+		`rm -f ` + agyConversation(paths) + ` ` + agyConversation(paths) + `-wal ` + agyConversation(paths) + `-shm`,
+		`rm -rf ` + logs,
+		`mv "$y" ` + agyConversation(paths),
+		`t=` + q(in) + `/brain/"$s"/.system_generated/logs/transcript.jsonl`,
+		`{ [ ! -f "$t" ] || { mkdir -p ` + logs + ` && mv "$t" ` + logs + `/transcript.jsonl; }; }`,
+		planRestore(AntigravityCLIName, paths, q(in)),
+	}, " && ")
+}
+
+// agyCapture is the part of a run's script that packs its conversation once
+// its harness has exited ([agyPackAt]): nothing to pack is said nowhere, a
+// failed pack on the error stream, and the run's status is never the pack's.
+func agyCapture(paths Paths) string {
+	return agyPackAt(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()}, trimAt())
+}
+
+// agyPackAt packs the conversation "$s" names into at.staged and moves it over
+// at.dest, its digest kept ([packDigest]): its store, then its record where
+// the box holds it, then its plan files ([agyArchiveFormat]), shed past shed's
+// bound ([planShed]); packed=1 where it did. NEVER BESIDE A
+// WORKING HARNESS, nor where a write-ahead log is left beside the store (a
+// harness killed before it checkpointed): 1.5.30 keeps the store in WAL mode,
+// writing the log while it runs and folding it in as it exits (measured), so a
+// copy of the store alone then lacks the conversation's last steps, and one
+// of both may be torn. Either is said and packs nothing; a save beside a
+// working harness folds the log in instead ([agySaveAt]).
+func agyPackAt(paths Paths, at packAt, shed trimPoints) string {
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	q := shellword.Quote
+	capture, errFile := q(at.staged+"/capture"), q(at.staged+"/error")
+	db := agyConversation(paths)
+	logs := agyTranscriptDir(paths)
+	line(`case "$s" in %s) ;; *) if [ -s %s ] && [ ! -L %s ]; then`, agyIDShape, db, db)
+	switch {
+	case at.working:
+		line(`  echo "crewlet: the conversation $s was not packed to be continued in another box: Antigravity CLI is still writing it, and its store cannot be copied whole beside its writer" >&2`)
+	default:
+		line(`  if [ -s %s-wal ]; then`, db)
+		line(`    echo "crewlet: the conversation $s was not packed to be continued in another box: Antigravity CLI ended before it folded its write-ahead log into its store" >&2`)
+		line(`  elif command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
+		line(`    set -- conversations/"$s".db`)
+		line(`    if [ -f %[1]s/transcript.jsonl ] && [ ! -L %[1]s/transcript.jsonl ]; then set -- "$@" brain/"$s"/.system_generated/logs/transcript.jsonl; fi`, logs)
+		b.WriteString(planMembers(AntigravityCLIName, paths, "    "))
+		line(`    rm -rf %[1]s; if mkdir -p %[1]s && tar -czf %[2]s -C %[3]s "$@" < /dev/null > /dev/null 2>> %[4]s && %[5]s && %[6]s && %[7]s && mv -f %[2]s %[8]s; then packed=1; %[9]s; else echo "crewlet: the conversation $s was not packed to be continued in another box: $(cat %[4]s 2> /dev/null)" >&2; fi`,
+			q(at.staged), capture, q(paths.AgyHome()), errFile, planShed(AntigravityCLIName, paths, shed, at.staged),
+			packDigest(paths, "s", at.staged), packUnmark(at.dest), q(at.dest), planShedMarked(at.dest))
+		line(`    rm -rf %s`, q(at.staged))
+		line(`  else`)
+		line(`    echo 'crewlet: this box has no tar and gzip, so the conversation was not packed to be continued in another box' >&2`)
+		line(`  fi`)
+	}
+	line(`fi;; esac`)
+	return b.String()
+}
+
+// Pack packs session now ([carrier]), as the run's script does once its
+// harness exits: [packNothing] where the box holds no store of it,
+// [packFailed] where no archive was made, a working harness's among them
+// ([agyPackAt]); a save beside a working harness is [AntigravityCLI.PackSave].
+func (AntigravityCLI) Pack(paths Paths, session, staged, dest string, working bool) string {
+	return "s=" + shellword.Quote(session) + " packed=\n" +
+		agyPackAt(paths, packAt{staged: staged, dest: dest, working: working}, trimAt()) +
+		fmt.Sprintf("case \"$s\" in %s) exit %d;; esac\n[ -s %s ] || exit %d\n[ -n \"$packed\" ] || exit %d\n",
+			agyIDShape, packNothing, agyConversation(paths), packNothing, packFailed)
+}
+
+// PackSave packs rec's conversation beside a harness that may still be
+// writing it ([saver]), in the layout of [agyArchiveFormat]: its store as the
+// note helper's agy-save folds it, a crash-consistent copy at the store's last
+// commit, then copies of its record and plan files. Refused unpacked: a record
+// naming no conversation, or a release other than the one whose store the
+// fold was measured on.
+func (AntigravityCLI) PackSave(paths Paths, rec sessionRecord, staged, dest string) (string, error) {
+	if !sandbox.ValidSessionID(rec.id) {
+		return "", fmt.Errorf("executor: the run names no Antigravity CLI conversation %q, so none is saved", rec.id)
+	}
+	if ok, why := (AntigravityCLI{}).ContinuesWriter(releaseOf(rec.release)); !ok {
+		return "", fmt.Errorf("executor: the conversation %s is not saved beside its working harness: %s", rec.id, why)
+	}
+	return "s=" + shellword.Quote(rec.id) + " packed=\n" + agySaveAt(paths, staged, dest, trimAt()), nil
+}
+
+// agySaveAt is the save of the conversation "$s" into staged, moved over
+// dest, its digest kept ([packDigest]): the note helper's fold of the store
+// ([agyNoteSaver]) and copies of the record and plan files under staged/tree,
+// packed from there in [agyArchiveFormat]'s order, plan files shed past shed's
+// bound ([planShed]). Copies, so a file the harness appends to is packed as one
+// prefix of it. Exits [packNothing] where the box holds no store of it, and
+// [packFailed] where no save was made, saying why.
+func agySaveAt(paths Paths, staged, dest string, shed trimPoints) string {
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	q := shellword.Quote
+	tree, capture, errFile := q(staged+"/tree"), q(staged+"/capture"), q(staged+"/error")
+	db, home := agyConversation(paths), q(paths.AgyHome())
+	logs := agyTranscriptDir(paths)
+	line(`case "$s" in %s) exit %d;; esac`, agyIDShape, packNothing)
+	line(`if [ ! -s %s ] || [ -L %s ]; then exit %d; fi`, db, db, packNothing)
+	line(`if [ ! -f %s ]; then echo %s >&2; exit %d; fi`, q(paths.AgyNoteHelper()),
+		q("crewlet: the conversation was not saved: "+agyNoSaver), packFailed)
+	line(`if ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then echo 'crewlet: this box has no tar and gzip, so the conversation was not saved' >&2; exit %d; fi`, packFailed)
+	line(`set --`)
+	line(`if [ -f %[1]s/transcript.jsonl ] && [ ! -L %[1]s/transcript.jsonl ]; then set -- "$@" brain/"$s"/.system_generated/logs/transcript.jsonl; fi`, logs)
+	b.WriteString(planMembers(AntigravityCLIName, paths, ""))
+	line(`rm -rf %[1]s; if mkdir -p %[2]s/conversations && ( for m do mkdir -p %[2]s/"${m%%/*}" && cp %[3]s/"$m" %[2]s/"$m" || exit 1; done ) 2>> %[4]s && %[5]s && set -- conversations/"$s".db "$@" && tar -czf %[6]s -C %[2]s "$@" < /dev/null > /dev/null 2>> %[4]s && %[7]s && %[8]s && %[9]s && mv -f %[6]s %[10]s; then packed=1; %[11]s; else echo "crewlet: the conversation $s was not saved: $(cat %[4]s 2> /dev/null)" >&2; fi`,
+		q(staged), tree, home, errFile, agyNoteSaver(paths, tree+`/conversations/"$s".db`, errFile), capture,
+		planShed(AntigravityCLIName, paths, shed, staged), packDigest(paths, "s", staged), packUnmark(dest), q(dest),
+		planShedMarked(dest))
+	line(`rm -rf %s`, q(staged))
+	line(`[ -n "$packed" ] || exit %d`, packFailed)
+	return b.String()
+}
+
+// agyNoSaver is why a box with no note helper saves no conversation: the
+// helper is what copies the store beside its working harness.
+const agyNoSaver = "this box has no note helper for its machine, which copies Antigravity CLI's store " +
+	"beside its working harness"
+
+// agyNoteSaver is the shell that has the box's note helper write out, the
+// store of the conversation "$s" folded at its last commit (its agy-save),
+// its error on errFile.
+func agyNoteSaver(paths Paths, out, errFile string) string {
+	h := shellword.Quote(paths.AgyNoteHelper())
+	return "chmod 700 " + h + " && " + h + " -adapter agy-save -db " + agyConversation(paths) + " -out " + out +
+		" < /dev/null > /dev/null 2>> " + errFile
+}
+
+// transcript reads an archive ([agyArchiveFormat]): its record, a line at a
+// time ([transcriptBuilder.agyRecord]); the store is passed unread.
+func (AntigravityCLI) transcript(ctx context.Context, b *transcriptBuilder, archive io.Reader) error {
+	return b.chatArchive(ctx, archive, agyTranscriptMember, b.agyRecord)
+}
+
+// agyTranscriptMember reports whether an archive's member named name is a
+// conversation's record: `brain/<id>/.system_generated/logs/transcript.jsonl`.
+func agyTranscriptMember(name string) bool {
+	parts := strings.Split(name, "/")
+	return len(parts) == 5 && parts[0] == "brain" && parts[1] != "" && parts[1] != "." && parts[1] != ".." &&
+		parts[2] == ".system_generated" && parts[3] == "logs" && parts[4] == "transcript.jsonl"
+}
+
+// agyChargeBytes is the fewest bytes an Antigravity CLI conversation's brief
+// is counted at a token: one, the most tokens any estimate can make of n
+// bytes, since 1.5.30's own estimate was not read.
+const agyChargeBytes sandbox.Charge = 1
+
+// sessionTraits is how a relaunch judges a continued conversation, each value
+// the one that never under-counts its next request, since 1.5.30 compacts at
+// a window its record does not state: in its box (its profile's
+// first_request), with no point its box can say; CallKeyingNone, as the
+// bridge is handed no id of a call (measured); [agyChargeBytes].
+func (AntigravityCLI) sessionTraits() sandbox.SessionTraits {
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: agyChargeBytes}
+}

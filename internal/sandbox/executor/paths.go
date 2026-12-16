@@ -385,14 +385,14 @@
 // # The memory a node keeps for these pools
 //
 // [NodeWork.MemoryPools] adds up the pools a node runs, each at its worst by
-// the constant beside its measurement, half again, the heap's room under the
-// memory limit: where it hosts boxes, the base tier at its turns
-// (node.max_concurrent) and its peers' reads, the takes, the large slot
-// ([largeReadHeldBytes]), holdings' reads at a chain, and its runs' readings
-// (internal/nodebudget's count); and the transcript reads its API or its seats
-// make. A Gitlet node keeps them first (gitproc's Options.Reserve), from the
-// engine, which alone reads the roles: a registry filled at run time would size
-// them by whichever pools had started first.
+// its measured constant, half again, the heap's room under the memory limit:
+// with boxes, the base tier at its turns (node.max_concurrent) and its peers'
+// reads, the takes, the large slot ([largeReadHeldBytes]), holdings' reads at
+// a chain and its runs' readings (internal/nodebudget's count); the transcript
+// reads of its API or seats; and everywhere its object store's buffers. A
+// Gitlet node keeps them first (gitproc's Options.Reserve), from the engine,
+// which alone reads the roles: a registry filled at run time would size them
+// by the pools started first.
 //
 // # A hook's note, confirmed off its job's main thread
 //
@@ -681,8 +681,7 @@
 //     its environment's credentials, is taken out wherever it appears, in its
 //     raw form and in the form a JSON string holds it in, so a value redact's
 //     rules would never recognise (an operator's opaque token) is gone too.
-//     First, so the second pass sees the marker where the value was rather
-//     than a half it could not place.
+//     First, so the second pass sees a marker, not a half it cannot place.
 //  2. BY SHAPE: redact.Secrets, the one denylist every surface uses, which
 //     catches what the engine did not put there: a key the run printed.
 //
@@ -709,8 +708,10 @@
 //     nothing ([rewriteDocument]), since blanks hold nothing a harness reads.
 //     A `.json` file the rewrite cannot read as one JSON value (a task file
 //     its harness was killed writing) is redacted as text, as a transcript's
-//     torn line is, rather than costing the session; an export read on
-//     internal/jsonscan holds none of its strings.
+//     torn line is; an export read on internal/jsonscan holds none of its
+//     strings.
+//   - A DATABASE (`.db`, `.sqlite`): as text, each marker at the length it
+//     replaces ([rewriteStore]), since its pages place records by offset.
 //   - ANYTHING ELSE, as text, scrubbed and redacted as it streams, so a rule
 //     that reads across lines sees them all.
 //
@@ -718,8 +719,7 @@
 // as the transcript's paths to it are ([memberName]), its header carries
 // nothing but its kind, name, mode, size and time (no owner, link target or
 // extended record of the box's), and a member that is neither a file nor a
-// directory (a link the box's own code made) is left out, since no harness
-// keeps its session in one.
+// directory is left out: no session is kept in one.
 //
 // A CREDENTIAL'S KEY ([credentialKey]) is read on the key's own words,
 // lowercase: a password's, as redact names them (redact.NamesPassword);
@@ -737,9 +737,8 @@
 // commit's author and a server's OAuth settings are no credential (`author`,
 // `oauth_provider`); an ID token's `id` is read only as a word of its own,
 // since `paid_tokens` spells it. The rule has ONE implementation,
-// [keyReading], handed a key's decoded text a piece at a time, cut anywhere,
-// its state never growing with the key; [credentialKey] is a keyReading handed
-// the whole key.
+// [keyReading], handed a key's decoded text a piece at a time, its state
+// never growing with the key; [credentialKey] hands it the whole key.
 //
 // # The scrub holds no value whole
 //
@@ -1266,7 +1265,11 @@ func PathsFor(box sandbox.Sandbox) Paths {
 // WorkDir is the side directory for the detached artefacts.
 //
 // Outside the checkout, so a `git clean` in the brief cannot wipe them.
-func (p Paths) WorkDir() string { return p.Home + "/.crewlet" }
+func (p Paths) WorkDir() string { return p.Home + "/" + workDirName }
+
+// workDirName is [Paths.WorkDir]'s name under the box's home, never memory
+// ([memoryStore.neverCarried]).
+const workDirName = ".crewlet"
 
 // Result is where the agent's RESULT is read from whole: its stdout, for a
 // harness whose stdout is its result or its event stream; the stream's last line,

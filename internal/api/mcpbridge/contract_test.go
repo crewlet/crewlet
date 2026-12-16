@@ -130,17 +130,16 @@ func contractSurface(t *testing.T, spec toolsessiontest.Spec) parking {
 	t.Helper()
 	turn := seatTurn()
 	turn.Calls = turnctx.NewCallLog()
-	var surf *tools.Surface
 	reg := tools.NewRegistry()
 	parks := map[string]bool{}
 	for _, tool := range spec.Tools {
-		seat := &suiteTool{tool: tool, surface: func() *tools.Surface { return surf }}
+		seat := &suiteTool{tool: tool}
 		if err := reg.Register(seat, tools.OriginBuiltin); err != nil {
 			t.Fatalf("Register(%s): %v", tool.Name, err)
 		}
 		parks[tool.Name] = tool.Suspends
 	}
-	surf = tools.NewSurface("execute", reg.Snapshot(), spec.Offered).ForTurn(turn)
+	surf := tools.NewSurface("execute", reg.Snapshot(), spec.Offered).ForTurn(turn)
 	return parking{Surface: surf, parks: parks}
 }
 
@@ -166,8 +165,7 @@ func (p parking) Admit(name string, args map[string]any) toolloop.Admitted {
 
 // suiteTool is one of the suite's tools as a seat tool.
 type suiteTool struct {
-	tool    toolsessiontest.Tool
-	surface func() *tools.Surface
+	tool toolsessiontest.Tool
 }
 
 func (s *suiteTool) Name() string        { return s.tool.Name }
@@ -185,7 +183,7 @@ func (s *suiteTool) Call(context.Context, map[string]any) (tools.Result, error) 
 func (s *suiteTool) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	args map[string]any) (tools.Result, error) {
 	out := s.tool.Run(ctx, toolsessiontest.ToolCall{
-		Args: args, Ordinal: turn.CallLog().Ordinal(s.tool.Name, args), Activate: s.surface().Activate,
+		Args: args, Ordinal: turn.CallLog().Ordinal(s.tool.Name, args),
 	})
 	return tools.Result{Output: out, Images: s.tool.Images}, nil
 }

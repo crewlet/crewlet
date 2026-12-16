@@ -21,6 +21,10 @@
 //     The PostToolUse hook on the `skill` tool: reports the skill loaded to
 //     the run's skill route by the name the engine handed it under.
 //
+//   node qwen-helper.mjs inline
+//     The PreToolUse hook on the `agent` tool: has every subagent answer
+//     inline, whatever the call asked for (qwen.go, qwenInlineAgents).
+//
 //   node qwen-helper.mjs restore <config> <session id> <chat file>
 //     Files a session carried from another box (qwencarry.go) under this
 //     working directory's key, its first line's cwd rewritten to the
@@ -147,6 +151,24 @@ async function skill() {
     }
   } catch {
     // Said above: the load is reported again.
+  }
+  process.stdout.write("{}")
+}
+
+// ---- the subagent hook ----------------------------------------------------
+
+// inline hands the `agent` call back with run_in_background false. NOTHING
+// FAILS THE CALL: an input that does not read goes on as it came.
+function inline() {
+  try {
+    const input = JSON.parse(fs.readFileSync(0, "utf8"))?.tool_input
+    if (input && typeof input === "object") {
+      const updatedInput = { ...input, run_in_background: false }
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput } }))
+      return
+    }
+  } catch {
+    // Said above: the call goes on as it came.
   }
   process.stdout.write("{}")
 }
@@ -1124,6 +1146,8 @@ function realpath(dir) {
 // run's Host would not yet exist where the mode is read.
 if (mode === "skill") {
   await skill()
+} else if (mode === "inline") {
+  inline()
 } else if (mode === "run") {
   process.exitCode = await run()
 } else if (mode === "restore") {

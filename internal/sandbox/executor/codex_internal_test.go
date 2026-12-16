@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"slices"
 	"strconv"
@@ -352,4 +354,100 @@ func TestAWebDeniedCodexRunHasNoWebTool(t *testing.T) {
 	}) {
 		t.Errorf("a run that keeps the web sets web search: %q", kept)
 	}
+}
+
+// A CODEX RUN IS COUNTED ONE REQUEST A RESPONSE, a compaction's included, off
+// its token_usage_records, live off the rollout and at collection off the
+// lines the script appends alike: never off its token_count lines, which
+// 0.171.0 writes twice before an inline compaction and zeroed after it. The
+// fixture is a measured rollout of 10 requests against a stand-in on a custom
+// provider, 3 of them compactions, holding 10 records and 16 token_counts.
+//
+// Mutation: count token_count lines, or a record that names no response, and
+// a count is not 10.
+func TestACodexRunIsCountedOneRequestAResponse(t *testing.T) {
+	t.Parallel()
+	rollout := codexFixture(t, "compacted-inline.rollout.jsonl")
+	live := &codexRolloutCount{}
+	var stream bytes.Buffer
+	for line := range bytes.SplitSeq(bytes.TrimSpace(rollout), []byte("\n")) {
+		live.Line(line)
+		if codexKept.Match(line) {
+			stream.WriteString(`{"type":"` + codexRolloutEvent + `","line":` + string(line) + "}\n")
+		}
+	}
+	collected := &codexEvents{}
+	if err := eachLine(&stream, collected, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	if live.requests() != 10 || collected.Requests() != 10 {
+		t.Errorf("counted %d live and %d at collection, want the 10 requests", live.requests(), collected.Requests())
+	}
+	if codexResponseLine([]byte(codexUsageLine("t1", 300, 40))) {
+		t.Error("a record that names no response counted as one")
+	}
+}
+
+// codexResponseRecord is a rollout's token_usage_record of one response, n,
+// made in turn by thread, under root where a sub-agent's ("" for the root
+// thread's own), keys in the order given.
+func codexResponseRecord(n int, thread, turn, root string) string {
+	rootKey := ""
+	if root != "" {
+		rootKey = `,"root_turn_id":"` + root + `"`
+	}
+	return fmt.Sprintf(`{"timestamp":"2026-11-22T09:00:05.000Z","ordinal":%d,"type":"token_usage_record",`+
+		`"payload":{"thread_id":%q,"turn_id":%q,"session_id":"SESSION"%s,"response_id":"resp_%d",`+
+		`"usage":{"input_tokens":10,"output_tokens":1},"turn_token_usage":{"input_tokens":%d,"output_tokens":1}}}`,
+		n, thread, turn, rootKey, n, 10*n)
+}
+
+// A CODEX RUN COUNTS A SUB-AGENT'S RESPONSES ONLY UNDER ITS OWN TURNS, as it is
+// charged their spend ([codexRollout.Usage]): a sub-agent's thread an earlier
+// run spawned keeps that run's records in its rollout, which the script appends
+// whole once the thread writes again, so they would join this run's count, and
+// so its cap's verdict, and mark it cut where the bound drops them. Whichever
+// order the lines come in.
+//
+// Mutation: count every sub-agent record, or one whose own turn comes after it,
+// and the count is not 5; mark a lost earlier one, and the run's spend is cut.
+func TestACodexRunCountsASubAgentsResponsesOnlyUnderItsOwnTurns(t *testing.T) {
+	t.Parallel()
+	own := []string{codexResponseRecord(1, "root", "t9", ""), codexResponseRecord(2, "root", "t9", "")}
+	spawned := []string{codexResponseRecord(3, "sub", "s1", "t9"), codexResponseRecord(4, "sub", "s1", "t9"),
+		codexResponseRecord(5, "sub2", "s2", "t9")}
+	earlier := []string{codexResponseRecord(6, "sub", "s0", "t0"), codexResponseRecord(7, "sub", "s0", "t0")}
+	for name, lines := range map[string][]string{
+		"own lines first":         slices.Concat(own, earlier, spawned),
+		"sub-agents' lines first": slices.Concat(spawned, earlier, own),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var stream bytes.Buffer
+			for _, l := range lines {
+				stream.WriteString(`{"type":"` + codexRolloutEvent + `","line":` + l + "}\n")
+			}
+			collected := &codexEvents{}
+			if err := eachLine(&stream, collected, maxLineBytes); err != nil {
+				t.Fatal(err)
+			}
+			if got := collected.Requests(); got != 5 {
+				t.Errorf("counted %d requests, want the run's 2 and its sub-agents' 3 under its turn", got)
+			}
+		})
+	}
+	t.Run("an earlier run's line past the bound", func(t *testing.T) {
+		t.Parallel()
+		var stream bytes.Buffer
+		for _, l := range slices.Concat(own, earlier) {
+			stream.WriteString(`{"type":"` + codexRolloutEvent + `","line":` + l + "}\n")
+		}
+		collected := &codexEvents{readBound: len(own[0]) + len(own[1]) + 2}
+		if err := eachLine(&stream, collected, maxLineBytes); err != nil {
+			t.Fatal(err)
+		}
+		if gap, why := collected.spendGap(); gap != "" {
+			t.Errorf("the run's spend is %s (%s) for an earlier run's lines the bound dropped", gap, why)
+		}
+	})
 }

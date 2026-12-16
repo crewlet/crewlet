@@ -14,8 +14,7 @@ import { afterEach, expect, test } from "vitest";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import type { ReactNode } from "react";
-import { Button, Card, DataGrid, LayerHost, List, ListItem } from "@crewlethq/ui";
-import { BrainGlyph } from "@crewlethq/icons/glyphs";
+import { Button, DataGrid, LayerHost } from "@crewlethq/ui";
 import { NamedGlyph } from "@crewlethq/icons/glyphs/registry";
 
 import { ago } from "~/lib/ago.ts";
@@ -49,39 +48,8 @@ function mount(node: ReactNode, width = PHONE): HTMLElement {
   return host;
 }
 
-test("Doclet's diaries row keeps its newest reflection inside the tile", () => {
-  expect(WIDEST).toBe("on Dec 31, 2025");
-  const box = mount(
-    <Card as="section" padding="none" className="knowledge-agents">
-      <Card.Header divided={false}>
-        <Card.Title>For the agents</Card.Title>
-      </Card.Header>
-      <div className="knowledge-tile-rows">
-        <List variant="plain">
-          <ListItem
-            href="#/doclet/diaries"
-            leading={<BrainGlyph size="sm" />}
-            trailing={
-              <span className="knowledge-tile-meta" data-testid="meta">
-                {`12 agents · newest ${WIDEST}`}
-              </span>
-            }
-          >
-            Agent diaries
-          </ListItem>
-        </List>
-      </div>
-    </Card>,
-    PHONE_CONTENT,
-  );
-  const card = box.querySelector(".knowledge-agents")!;
-  expect(sidewaysScrollers(box)).toEqual([]);
-  expect(overflowing(card)).toEqual([]);
-  const meta = box.querySelector('[data-testid="meta"]')!.getBoundingClientRect();
-  expect(meta.right).toBeLessThanOrEqual(card.getBoundingClientRect().right);
-});
-
 test("Chatlet's thread card keeps its last reply and Unfollow inside the card", () => {
+  expect(WIDEST).toBe("on Dec 31, 2025");
   // Nested as ThreadsView draws it, its room name behind the room's mark.
   const box = mount(
     <section className="chat-view">

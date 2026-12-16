@@ -19,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -40,39 +39,21 @@ func (s *appendingStore) AppendBridgeCall(_ context.Context, _ string, a sandbox
 	return a.Launch == "launch-1", nil
 }
 
-// steppingMeter is a bridged meter whose total grows by one call each read.
-type steppingMeter struct {
-	mu sync.Mutex
-	n  int
-}
-
-func (m *steppingMeter) Total() runner.Bridged {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.n++
-	return runner.Bridged{Aux: auxspend.Spent{Calls: m.n, Input: 100 * m.n, Output: 10 * m.n,
-		CacheRead: 30 * m.n, CacheWrite: 2 * m.n}, Workers: m.n, WorkerInput: 500 * m.n,
-		WorkerOutput: 40 * m.n}
-}
-
-// A SESSION'S CALLS ARE FILED UNDER THE JOB IT WAS BOUND TO, AND CARRY ITS
-// METER. Every append, the first included, names the job the launch bound the
-// session to before its box existed, so a call outliving its job never lands on
-// the next job's record as that job's (the store lists it late, in its own
-// round or the one after it). Every append carries the meter's
-// running total, every figure (cache shares, workers) included, for the
-// resuming segment to pay.
+// A SESSION'S CALLS ARE FILED UNDER THE JOB IT WAS BOUND TO. Every append,
+// the first included, names the job the launch bound the session to before its
+// box existed, so a call outliving its job never lands on the next job's
+// record as that job's (the store lists it late, in its own round or the one
+// after it).
 //
-// Mutations: leave the first append unnamed (a ledger learning its job from
-// the row), or send an empty total, and this goes red.
-func TestABridgeSessionsCallsAreFiledUnderItsBoundJobAndCarryItsSpend(t *testing.T) {
+// Mutation: leave the first append unnamed (a ledger learning its job from the
+// row), and this goes red.
+func TestABridgeSessionsCallsAreFiledUnderItsBoundJob(t *testing.T) {
 	t.Parallel()
 	store := &appendingStore{}
-	meter := &steppingMeter{}
-	l := &bridgeLedger{store: store, spend: meter}
+	l := &bridgeLedger{store: store}
 	l.bind(sandbox.OpenedJob{LaunchID: "launch-1"})
 	for range 3 {
-		if err := l.Record(t.Context(), "run-1", mcpbridge.Call{Call: tools.Call{Name: "query_episodes"}}); err != nil {
+		if err := l.Record(t.Context(), "run-1", mcpbridge.Call{Call: tools.Call{Name: "lookup_colleague"}}); err != nil {
 			t.Fatalf("Record: %v", err)
 		}
 	}
@@ -83,14 +64,6 @@ func TestABridgeSessionsCallsAreFiledUnderItsBoundJobAndCarryItsSpend(t *testing
 		if a.Launch != "launch-1" {
 			t.Errorf("append %d named job %q, want the one the session was bound to", i+1, a.Launch)
 		}
-	}
-	n := 3
-	want := sandbox.EngineSpend{
-		Aux:     sandbox.AuxTokens{Input: 100 * n, Output: 10 * n, CacheRead: 30 * n, CacheWrite: 2 * n},
-		Workers: n, WorkerInput: 500 * n, WorkerOutput: 40 * n,
-	}
-	if got := store.appends[2].Spent; got != want {
-		t.Errorf("the third append carried %+v, want the meter's running total %+v", got, want)
 	}
 }
 
@@ -104,7 +77,7 @@ func TestABridgeSessionsCallsAreFiledUnderItsBoundJobAndCarryItsSpend(t *testing
 func TestAnUnboundBridgeSessionFilesNothing(t *testing.T) {
 	t.Parallel()
 	store := &appendingStore{}
-	l := newBridgeLedger(store, nil)
+	l := newBridgeLedger(store)
 	if err := l.Begin(t.Context(), "run-1", mcpbridge.Begun{Name: "read_page", Seq: 1}); err == nil {
 		t.Error("the entry of a call on an unbound session was taken, so the call would run off the record")
 	}
@@ -127,7 +100,7 @@ func TestAnUnboundBridgeSessionFilesNothing(t *testing.T) {
 func TestABridgedCallsRowCarriesItsTimingAndWhoAnswered(t *testing.T) {
 	t.Parallel()
 	store := &appendingStore{}
-	l := newBridgeLedger(store, nil)
+	l := newBridgeLedger(store)
 	l.bind(sandbox.OpenedJob{LaunchID: "launch-1"})
 	started := time.Date(2026, 10, 25, 9, 30, 0, 0, time.UTC)
 	if err := l.Record(t.Context(), "run-1", mcpbridge.Call{
@@ -190,7 +163,7 @@ func TestACallWhoseRecordedArgumentsDoNotReadBackIsMarkedSo(t *testing.T) {
 		`- jira_create({"summary":"a"}) → success`,
 		"- jira_create(arguments in text that could not be read) → error: not run: its arguments did not parse",
 	}, "\n")
-	if lines := ledger.FormatCalls(calls, ledger.Format(nil, nil)); lines != want {
+	if lines := ledger.FormatCalls(calls, ledger.Format(nil)); lines != want {
 		t.Errorf("the resumed turn draws the calls\n%s\nwant\n%s", lines, want)
 	}
 	for i, unread := range []bool{true, true, false, false, true} {
@@ -313,23 +286,20 @@ func TestAResumeHandsTheRunnerTheRoundsCallsAsItsLogNumberedThem(t *testing.T) {
 	}
 }
 
-// A SESSION WITH NO METER SENDS NO SPEND, and a call its round no longer takes
-// is not an error to the box: the store's "not recorded" is the ordinary end
-// of a round.
-func TestABridgeSessionWithNoMeterSendsNoSpend(t *testing.T) {
+// A CALL ITS ROUND NO LONGER TAKES IS NOT AN ERROR TO THE BOX: the store's
+// "not recorded" is the ordinary end of a round.
+func TestACallItsRoundNoLongerTakesIsNoErrorToTheBox(t *testing.T) {
 	t.Parallel()
 	store := &appendingStore{}
-	l := newBridgeLedger(store, nil)
+	l := newBridgeLedger(store)
 	l.bind(sandbox.OpenedJob{LaunchID: "launch-0"})
 	for range 2 {
 		if err := l.Record(t.Context(), "run-1", mcpbridge.Call{Call: tools.Call{Name: "read_page"}}); err != nil {
 			t.Fatalf("Record on a job the row no longer holds: %v", err)
 		}
 	}
-	for i, a := range store.appends {
-		if a.Spent != (sandbox.EngineSpend{}) {
-			t.Errorf("append %d carried spend %+v from a session with no meter", i+1, a.Spent)
-		}
+	if len(store.appends) != 2 {
+		t.Errorf("%d appends reached the store, want both", len(store.appends))
 	}
 }
 
@@ -362,7 +332,7 @@ func TestARecordedSubmissionTellsTheRunsWaiterToLookNow(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var got []sandbox.Nudge
-			l := newBridgeLedger(&appendingStore{}, nil)
+			l := newBridgeLedger(&appendingStore{})
 			l.nudge = func(_ context.Context, n sandbox.Nudge) { got = append(got, n) }
 			l.bind(sandbox.OpenedJob{LaunchID: tc.launch})
 			if err := l.Record(t.Context(), "run-1", mcpbridge.Call{Call: tc.call}); err != nil {
@@ -379,52 +349,51 @@ func TestARecordedSubmissionTellsTheRunsWaiterToLookNow(t *testing.T) {
 	}
 }
 
-// errSpendRefused is what a store answers beside a record its log took and
-// whose spend its record refused ([sandbox.PendingStore.AppendBridgeCall]
-// answers both).
-var errSpendRefused = errors.New("the record took the call's log but not its spend")
+// errFoldRefused is what a store answers beside a record its log took and
+// whose fold of what the log's calls wrote its row refused
+// ([sandbox.PendingStore.AppendBridgeCall] answers both).
+var errFoldRefused = errors.New("the record took the call's log but its row refused the fold")
 
-// spendlessStore is a pending store whose log takes the first attempt of the
-// first record while its record refuses the spend beside it, and which answers
-// every later attempt as then does: the spend refused again, the store out of
+// foldlessStore is a pending store whose log takes the first attempt of the
+// first record while its row refuses the fold beside it, and which answers
+// every later attempt as then does: the fold refused again, the store out of
 // reach, the run's log gone, or the job replaced (by a later job, of its own
 // round or a new one, that lists the call).
-type spendlessStore struct {
+type foldlessStore struct {
 	sandbox.PendingStore
 	then  func() (bool, error)
 	mu    sync.Mutex
 	asked []sandbox.BridgeAppend
 }
 
-func (s *spendlessStore) AppendBridgeCall(_ context.Context, _ string, a sandbox.BridgeAppend) (bool, error) {
+func (s *foldlessStore) AppendBridgeCall(_ context.Context, _ string, a sandbox.BridgeAppend) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.asked = append(s.asked, a)
 	if len(s.asked) == 1 {
-		return true, errSpendRefused
+		return true, errFoldRefused
 	}
 	return s.then()
 }
 
 // A CALL THE LOG TOOK IS NEVER ANSWERED AS AN UPDATE STILL OWED, WHATEVER
-// BECAME OF ITS SPEND. An update writes the run's log, then the job's spend on
-// its record; a store taking the first and refusing the second answers the
-// call recorded beside the error, and later attempts are for the spend alone,
-// so whatever they meet the call is never [mcpbridge.ErrUnrecorded] and a
-// landed submission's waiter is still nudged. The cumulative spend rides the
-// next record that lands. The error answered is the spend's, whichever
-// relaunch replaced the job, never the store's word that it was replaced.
+// BECAME OF ITS FOLD. An update writes the run's log, then folds what the
+// log's calls wrote onto the row; a store taking the first and refusing the
+// second answers the call recorded beside the error, and later attempts are
+// for the fold alone, so whatever they meet the call is never
+// [mcpbridge.ErrUnrecorded] and a landed submission's waiter is still nudged.
+// The error answered is the fold's, whichever relaunch replaced the job.
 //
 // Mutation: answer a record as its last attempt alone (the call is owed, its
 // waiter never told); nudge only on no error; or take the store's word that the
-// job was replaced for another write's failure (the spend's error is lost).
-func TestACallTheLogTookIsNeverSaidToHaveLostItsOutcomeWhateverBecameOfItsSpend(t *testing.T) {
+// job was replaced for another write's failure (the fold's error is lost).
+func TestACallTheLogTookIsNeverSaidToHaveLostItsOutcomeWhateverBecameOfItsFold(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		then func() (bool, error)
 	}{
-		{"its spend refused at every attempt", func() (bool, error) { return true, errSpendRefused }},
+		{"its fold refused at every attempt", func() (bool, error) { return true, errFoldRefused }},
 		{"the store out of reach after the attempt the log took", func() (bool, error) {
 			return false, errors.New("the coordination store is electing a leader")
 		}},
@@ -436,14 +405,14 @@ func TestACallTheLogTookIsNeverSaidToHaveLostItsOutcomeWhateverBecameOfItsSpend(
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				store := &spendlessStore{then: tc.then}
+				store := &foldlessStore{then: tc.then}
 				l, _ := readingLedger(store)
 				var nudged []sandbox.Nudge
 				l.nudge = func(_ context.Context, n sandbox.Nudge) { nudged = append(nudged, n) }
 				err := l.Record(t.Context(), "run-1", mcpbridge.Call{
 					Call: tools.Call{Name: sandbox.SubmitWorkTool}, Seq: 2, Digest: strings.Repeat("d2", 32)})
-				if !errors.Is(err, errSpendRefused) {
-					t.Errorf("a record whose spend never reached the row answered %v, want the spend's error", err)
+				if !errors.Is(err, errFoldRefused) {
+					t.Errorf("a record whose fold never reached the row answered %v, want the fold's error", err)
 				}
 				if len(nudged) != 1 || nudged[0].Why != sandbox.NudgeSubmitted {
 					t.Errorf("the waiter was nudged %+v, want once for the submission that landed", nudged)
@@ -487,9 +456,9 @@ func ledgerOn(t *testing.T, store sandbox.PendingStore) (*bridgeLedger, *bytes.B
 		t.Fatalf("BeginLaunch: %v", err)
 	}
 	var logs bytes.Buffer
-	l := newBridgeLedger(store, nil)
+	l := newBridgeLedger(store)
 	l.log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	l.bind(launched.NamedJob(0, "", 0))
+	l.bind(launched.NamedJob(0, sandbox.JobTerms{}))
 	return l, &logs, launched
 }
 
@@ -609,7 +578,7 @@ func TestABridgedCallsWritesOutlastALeadersReElection(t *testing.T) {
 			},
 		} {
 			store := &electingStore{}
-			l := newBridgeLedger(store, nil)
+			l := newBridgeLedger(store)
 			l.bind(sandbox.OpenedJob{LaunchID: "launch-1"})
 			if err := write(l); err != nil {
 				t.Errorf("%s, written as the stream's leader stepped down, failed after %d attempts (%v); "+
@@ -695,7 +664,7 @@ func (s *movingStore) AppendBridgeCall(context.Context, string, sandbox.BridgeAp
 // answers, as JSON lines.
 func readingLedger(store sandbox.PendingStore) (*bridgeLedger, *bytes.Buffer) {
 	var logs bytes.Buffer
-	l := newBridgeLedger(store, nil)
+	l := newBridgeLedger(store)
 	l.log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	l.bind(sandbox.OpenedJob{LaunchID: "launch-1"})
 	return l, &logs

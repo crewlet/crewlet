@@ -1,9 +1,8 @@
 /**
  * One turn: its phases, in the order they ran.
  *
- * A turn is read FORWARDS — execute, then review, with a first-turn
- * onboarding pass ahead of both — which is the opposite of the feed it sits
- * in. The turn list is newest first; inside a turn, oldest first.
+ * A turn is read FORWARDS — execute, then review — which is the opposite of
+ * the feed it sits in. The turn list is newest first; inside a turn, oldest first.
  *
  * The card's open state is latched, like a phase's. The previous surface
  * derived it (`isLive || is the newest failed turn`), recomputed on every
@@ -204,7 +203,6 @@ export function TurnCard({
             <PhaseCard
               key={p.key}
               record={p}
-              nested={group.nested.get(p.key)}
               launches={group.launches.get(p.key)}
               // A TURN OF ONE PHASE OPENS IT, and a running turn opens the
               // phase it is on — "Running now" on a seat's Turns tab is where

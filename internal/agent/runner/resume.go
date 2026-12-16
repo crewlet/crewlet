@@ -38,9 +38,9 @@ func (r *Runner) Suspended() (Suspension, bool) {
 // A COMPLETION COLLECTS THE RUN ([Runner.resumeAgentRun]): its submission,
 // bridged calls and deliveries, never launching the round again, which would
 // pay for the run twice. Its surface and skill guard are rebuilt as the run
-// left them: the launch's recorded tools and skills plus every tool it
-// activated and skill it loaded over the bridge ([Runner.rebuiltSurface]),
-// the surface its calls were made against.
+// left them: the launch's recorded tools and skills plus every skill it
+// loaded over the bridge ([Runner.rebuiltSurface]), the surface its calls
+// were made against.
 //
 // A person's answer, a lost job and the other carried cases relaunch the same
 // round with what the run did so far ([Runner.continueAgentRun]); which ones,
@@ -127,8 +127,7 @@ func submitted(calls []ledger.Call) bool {
 // in the bridge's admission order (a late append included); unfinished, begun
 // but not finished as the log was read, so of unknown outcome
 // ([ledger.Call.Unfinished]); and, by identity only, the round's calls dropped
-// from the middle (elided; lateElided of them taken late, [Resume.LateElided])
-// and those its calls' own work made (absorbed).
+// from the middle (elided; lateElided of them taken late, [Resume.LateElided]).
 //
 // of is the round they belong to: the open round on a relaunch, the collected
 // one (also last in the closed rounds) on a send-back, else the round reopened
@@ -141,7 +140,6 @@ type roundCalls struct {
 	unfinished []BridgedCall
 	elided     []ledger.Elided
 	lateElided int
-	absorbed   []ledger.Elided
 }
 
 // UnfinishedNote is what every record of a round keeps as the answer of a call
@@ -158,7 +156,7 @@ const UnfinishedNote = "This call's outcome is unknown: its turn stopped waiting
 // before this segment, or a repeat after a different call takes its first
 // copy's operation id ([turnctx.CallLog]): the round's bridged and in-flight
 // calls (begun is made, even if still running on the node the run left),
-// the closed rounds' calls, and the elided and absorbed tallies. Over-counting
+// the closed rounds' calls, and the elided tallies. Over-counting
 // is the safe direction. Each is seeded by digest ([ledger.Call.Digest]), not
 // by the args a record kept, which may be cut and let a different call derive
 // its operation id and be answered `applied` without landing. A call no record
@@ -168,10 +166,10 @@ const UnfinishedNote = "This call's outcome is unknown: its turn stopped waiting
 // calls are: records keep the model's spelling ("Draft" after "draft").
 func seedCalls(calls *turnctx.CallLog, surface *tools.Surface, history []ledger.Iteration, round roundCalls) {
 	groups := [][]ledger.Call{bridgedLedger(round.bridged), bridgedLedger(round.unfinished)}
-	tallies := [][]ledger.Elided{round.elided, round.absorbed}
+	tallies := [][]ledger.Elided{round.elided}
 	for _, iteration := range history {
 		groups = append(groups, iteration.Calls)
-		tallies = append(tallies, iteration.Elided, iteration.Absorbed)
+		tallies = append(tallies, iteration.Elided)
 	}
 	universe := surface.Universe()
 	for _, group := range groups {

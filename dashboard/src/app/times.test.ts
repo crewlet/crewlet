@@ -41,7 +41,7 @@ const OPEN_SENTENCE = /(^|\/)lib\/format(\.ts)?$|^\.\/format(\.ts)?$/;
 
 /** Each excused time, keyed by module and enclosing function, with its reason. */
 const EXCEPTIONS: Record<string, { form: Form; why: string }> = {
-  "routes/gitlet/ui.tsx#Byline": { form: "words", why: "the verb arrives as a prop" },
+  "routes/gitlet/pageMarks.tsx#Byline": { form: "words", why: "the verb arrives as a prop" },
   "routes/gitlet/change/ChangePage.tsx#ChangeHeader": {
     form: "words",
     why: "the header sentence's time, after its verb, in a time element of its own",

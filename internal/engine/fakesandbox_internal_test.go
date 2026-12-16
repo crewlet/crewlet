@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -30,7 +31,7 @@ func TestAFakeCatalogueCompletesEveryHarnessRuns(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			manager, err := buildSandbox(cfg, nil, nil, tc.play, nil, "node-1", nil)
+			manager, err := buildSandbox(cfg, nil, nil, newFakeCell(tc.play), nil, "node-1", nil, time.Time{})
 			if err != nil || manager == nil {
 				t.Fatalf("buildSandbox = %v, %v", manager, err)
 			}

@@ -697,7 +697,8 @@ func keyOpensAnother(key, id string) string {
 const taskDocumentStatement = `
 		SELECT document, status_entered_at, rank, spend_turns, spend_rounds,
 		       spend_input, spend_output, spend_cache_read, spend_cache_write,
-		       spend_wall_ms, spend_tokens, spend_workers, spend_sent_back
+		       spend_wall_ms, spend_tokens, spend_sent_back,
+		       spend_gapped
 		  FROM tracker_tasks WHERE id = ?`
 
 // readTaskDocument decodes the task's own record from the DOCUMENT, not the
@@ -718,7 +719,7 @@ func readTaskDocument(ctx context.Context, tx *sql.Tx, id string) (Task, error) 
 	err := tx.QueryRowContext(ctx, taskDocumentStatement,
 		id).Scan(&body, &entered, &rank, &spend.Turns, &spend.Rounds, &spend.Input,
 		&spend.Output, &spend.CacheRead, &spend.CacheWrite, &spend.WallMs,
-		&spend.Tokens, &spend.Workers, &spend.SentBack)
+		&spend.Tokens, &spend.SentBack, &spend.Gapped)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return Task{}, fmt.Errorf("%w: %s", ErrNoTask, id)

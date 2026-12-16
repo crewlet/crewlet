@@ -10,7 +10,7 @@ Illustrations and icons used by the README and the documentation.
 | `company-as-code.svg` | Feature icon — the company as versioned config |
 | `turn-engine.svg` | Feature icon — the executor → reviewer loop |
 | `code-sandbox.svg` | Feature icon — sandboxed code authoring |
-| `knowledge.svg` | Feature icon — knowledge and agent learning |
+| `knowledge.svg` | Feature icon — knowledge |
 | `human-in-loop.svg` | Feature icon — human seats in the org chart |
 
 These come from the Crewlet design system; the mark, the character, and the

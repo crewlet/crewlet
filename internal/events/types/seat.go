@@ -27,6 +27,91 @@ func init() {
 	events.Register[AgentTurnJoined]()
 	events.Register[SeatPlaced]()
 	events.Register[SeatReleased]()
+	events.Register[SessionPlansReset]()
+	events.Register[SeatMemoryDeleted]()
+}
+
+// SeatMemoryDeleted records that a person deleted a file a seat's harness
+// keeps between launches, or one entry of it: the seat's next launch, on any
+// node, starts without it. Published once the executor log's record lands, by
+// the node that wrote it.
+type SeatMemoryDeleted struct {
+	Agent       string `json:"agent_id"`
+	AgentHandle string `json:"agent_handle"`
+	RoleName    string `json:"role"`
+
+	// Harness is the harness keeping it, Path the file's path in its home,
+	// and Entry the entry's key in the file's format, empty where the whole
+	// file went. The path and key are the harness's own words.
+	Harness string `json:"harness"`
+	Path    string `json:"path" untrusted:"name"`
+	Entry   string `json:"entry,omitempty" untrusted:"name"`
+
+	// By, ByKind and OperatorID are who deleted it — see the file's doc for
+	// the three halves.
+	By         string `json:"deleted_by"`
+	ByKind     string `json:"deleted_by_kind"`
+	OperatorID string `json:"operator_id,omitempty"`
+
+	// Position is the executor log's record of it.
+	Position string `json:"position"`
+}
+
+// EventType is the "seat_memory_deleted" wire type.
+func (SeatMemoryDeleted) EventType() string { return "seat_memory_deleted" }
+
+// Role is the seat whose harness kept it.
+func (e SeatMemoryDeleted) Role() string { return e.RoleName }
+
+// AgentID is that seat's instance.
+func (e SeatMemoryDeleted) AgentID() string { return e.Agent }
+
+// SummaryFor names who deleted it.
+func (e SeatMemoryDeleted) SummaryFor(actor string) string {
+	what := "a file of its " + e.Harness + " memory"
+	if e.Entry != "" {
+		what = "an entry of its " + e.Harness + " memory"
+	}
+	return lead(actor, "had "+what+" deleted by "+e.By)
+}
+
+// SessionPlansReset records that a person reset the plans and task lists a
+// seat's conversation carries: every later launch continuing it, on any node,
+// starts without them. Published once the executor log's record lands, by the
+// node that wrote it.
+type SessionPlansReset struct {
+	Agent       string `json:"agent_id"`
+	AgentHandle string `json:"agent_handle"`
+	RoleName    string `json:"role"`
+
+	// ConversationKey is the conversation reset, Turn the turn it was named
+	// by: never `turn_id`, since the reset is no event of that turn's, and the
+	// Turn screen draws every event carrying one as the turn's.
+	ConversationKey string `json:"conversation_key"`
+	Turn            string `json:"named_turn"`
+
+	// By, ByKind and OperatorID are who reset it — see the file's doc for
+	// the three halves.
+	By         string `json:"reset_by"`
+	ByKind     string `json:"reset_by_kind"`
+	OperatorID string `json:"operator_id,omitempty"`
+
+	// Position is the executor log's record of it.
+	Position string `json:"position"`
+}
+
+// EventType is the "session_plans_reset" wire type.
+func (SessionPlansReset) EventType() string { return "session_plans_reset" }
+
+// Role is the seat whose conversation it is.
+func (e SessionPlansReset) Role() string { return e.RoleName }
+
+// AgentID is that seat's instance.
+func (e SessionPlansReset) AgentID() string { return e.Agent }
+
+// SummaryFor names who reset the plans.
+func (e SessionPlansReset) SummaryFor(actor string) string {
+	return lead(actor, "had a conversation's plans reset by "+e.By)
 }
 
 // SeatPaused records that a person paused a seat: it takes no new work until

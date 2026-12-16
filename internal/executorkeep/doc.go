@@ -84,7 +84,9 @@
 // not touch stays as kept — so a person's delete during the turn sticks unless
 // the turn rewrote that entry, and two runs of one seat each land their own
 // change onto the other's. A copy its format cannot key ([ErrUnsplit]) merges
-// whole rather than lose an entry. An index loses every entry naming a file
+// whole rather than lose an entry. A file's executable bit merges by the same
+// rule ([MergeExecutable]), so a skill's script still runs where it is
+// restored; no other part of a mode is kept. An index loses every entry naming a file
 // the change removed or left out ([Format]'s Refers, [Unlink]), so no line
 // names a file the seat does not keep.
 //
@@ -106,4 +108,8 @@
 // it ("" for a person's edit) and each turn what it read ([TurnProvenance]),
 // so a reader tells a memory written from an outsider's words apart. Nothing
 // ages the files out: a person deletes them, or they go with the seat.
+//
+// THE HARNESS READS THEM UNFENCED, as it loaded them, so the memory is an
+// exception to ADR-0040 that this provenance, the executor prompt's rule and
+// a person's delete stand in for (ADR-0211).
 package executorkeep

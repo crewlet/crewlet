@@ -3,8 +3,8 @@
 // It is the innermost loop of the engine: the model asks for tools, they run,
 // their results go back, until it stops asking or the round budget runs out.
 // Every phase the ENGINE drives is this loop with a different surface and a
-// different prompt: the reviewer, a delegated worker, the onboarding pass and
-// its extension judge, and the Dashboard Assistant's turn. A seat's executor
+// different prompt: the reviewer and the Dashboard Assistant's turn. A
+// seat's executor
 // is not one of them — it is its harness's own agentic run, in a box, which
 // reaches the seat's tools over the tool bridge rather than through a loop
 // here.
@@ -37,7 +37,7 @@
 //     used to be assembled separately, so the live view streamed a round's
 //     tool calls against an empty response and its prose appeared only when
 //     the phase ended. The per-call frame is what makes a round's calls
-//     visible WHILE they run: a delegated worker or a slow MCP server takes
+//     visible WHILE they run: a slow MCP server takes
 //     minutes, and a live view that learned of a call only once it returned
 //     showed a seat doing nothing for exactly the stretch somebody was
 //     watching it.
@@ -97,6 +97,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/toolsession"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -105,15 +106,12 @@ import (
 
 // MaxFinishingCorrectives bounds the FINISHING correctives: the re-prompts a
 // loop that declares terminators issues when a round ended without the call
-// that finishes it. Exported because the bound is the PHASE's: a caller
-// continuing past a withheld corrective ([Result.Withheld]) seeds
-// [Config.CorrectivesSpent], so a split phase is asked no more than a whole one.
+// that finishes it.
 //
 // Two, each IDENTICAL: a round without the call ends the phase only into its
-// caller's rescue (an executor run, `no_result`, an onboarding re-run), so a
-// second send is worth it, but a model that cannot emit the call in three
-// attempts will not in ten. A `max_turns: 1` worker gets none: no corrective
-// is sent on a round with none after it. PER RUN OF DECLINED ROUNDS: a round
+// caller's rescue (an executor run, `no_result`), so a second send is worth it, but a model that cannot emit the call in three
+// attempts will not in ten. No corrective is sent on a round with none after
+// it. PER RUN OF DECLINED ROUNDS: a round
 // that emits a call clears the count.
 const MaxFinishingCorrectives = 2
 
@@ -126,8 +124,8 @@ const ReviewRounds = 2
 // hidden reasoning) in a loop that does NOT finish by a call; one that does
 // gets the finishing corrective, under [MaxFinishingCorrectives].
 //
-// One, not two: here a prose answer is a legitimate finish (today only a worker
-// whose submission tool a granted tool shadowed), so what the model writes next
+// One, not two: here a prose answer is a legitimate finish (Ask Crewlet's
+// answer is its prose), so what the model writes next
 // IS the result and the rescue a second nudge is bought against does not exist.
 //
 // PER RUN OF EMPTY ROUNDS, like the finishing allowance. Counted for the
@@ -139,19 +137,11 @@ const maxEmptyAnswerRetries = 1
 //
 // An interface rather than a concrete registry because the phases differ in
 // what they expose and the loop must not know which phase it is running: the
-// reviewer sees only the tool it submits its decision with, a worker sees a
-// subset of its parent's, onboarding sees the seat's own. Its offer is re-read
-// whenever its [Surface.Revision] moves, so a surface mutated mid-run — a
-// meta-tool activating another tool — is listed to the harness before its next
-// request, or the run is ended for a harness that never re-lists.
+// reviewer sees only the tool it submits its decision with. Its offer is the
+// phase's: listed to the harness once per run and never changed mid-run.
 type Surface interface {
-	// ToolDefs returns the tools to offer the model now.
+	// ToolDefs returns the tools to offer the model.
 	ToolDefs() []llm.ToolDef
-
-	// Revision changes whenever ToolDefs would answer differently — an
-	// activation — so a session re-lists only when something moved, and a
-	// run whose harness never re-lists is ended after one.
-	Revision() uint64
 
 	// AnnotationsOf is one tool's behavioural hints, which the session
 	// advertises to the harness beside it: whether a call is read-only decides,
@@ -254,6 +244,10 @@ type ToolResult struct {
 	// ended the job, as a submission or a question does.
 	Held bool
 
+	// Read is who wrote the words the call handed over fenced
+	// ([mcp.Result.Read]), carried for the run's record as Origin is.
+	Read []provenance.Author
+
 	// Unkept is an output the model reads and no record keeps: a record of
 	// the call keeps its size and digest alone (tools.Entry.OutputUnkept).
 	Unkept bool
@@ -285,50 +279,6 @@ type ToolResult struct {
 	// refused calls is filed under. On a call a tool answered they are one
 	// value.
 	Source string
-
-	// Absorbed is the calls the run's call log took in from this call's
-	// OWN WORK once it returned — a `delegate`'s workers, each counting its
-	// calls on a fork of the call's own (internal/agent/turnctx's
-	// CallLog.Own) — set by a surface that admitted the call
-	// ([Surface.Admit]). This loop never reads it, since its run's log holds
-	// them already: it is for a caller that records the call where a LATER
-	// segment's log is seeded from — a bridged run's tool log, kept beside its
-	// row — and has to record them with it, or that segment counts fewer calls
-	// than the run made.
-	Absorbed []Called
-}
-
-// Called is one call as a run's call log counts it: its tool, and the digest
-// of what it asked for — a call [ToolResult.Absorbed] hands on.
-//
-// THIS PACKAGE'S OWN TYPE, not the call log's: the loop is the Dashboard
-// Assistant's too, which reaches nothing of a seat's turn
-// (internal/assistant's import gate), so it names a call by the two strings a
-// call log counts it by rather than by the turn context's type.
-type Called struct {
-	Tool   string
-	Digest string
-}
-
-// CallPanic is a panic an admitted call raised, raised again by the surface
-// that admitted it ([Surface.Admit]) carrying what the call's own work had
-// added to the run's call log by then ([ToolResult.Absorbed]) — which the
-// run's log absorbs whether or not the call returns, so a caller that records
-// the call where a later segment's log is seeded from records that work beside
-// the call that broke, as it would have beside one that answered. Value is
-// what the call panicked with; [PanicValue] is what a recovery logs.
-type CallPanic struct {
-	Value    any
-	Absorbed []Called
-}
-
-// PanicValue is a recovered panic as the call raised it, and what its own work
-// absorbed where a surface carried that out with it ([CallPanic]).
-func PanicValue(recovered any) (any, []Called) {
-	if p, ok := recovered.(*CallPanic); ok {
-		return p.Value, p.Absorbed
-	}
-	return recovered, nil
 }
 
 // Refusal is the call's class, read out of [ToolResult.Cause] by
@@ -628,50 +578,21 @@ type SteerMark struct {
 // handed; see [CallRound].
 type roundKey struct{}
 
-// roundOffsetKey carries the rounds a caller's phase already ran before this
-// invocation of the loop; see [WithRoundOffset].
-type roundOffsetKey struct{}
-
-// WithRoundOffset declares that the phase this loop runs for has already run
-// `prior` rounds before this invocation, so the round [CallRound] reports to a
-// tool is on the PHASE's scale rather than the invocation's.
-//
-// It exists because a phase can run the loop more than once — an extension
-// continues it, and a corrective the last invocation withheld is read past its
-// budget (internal/agent/runner) — and the loop numbers its own rounds from 1
-// every time. The records it returns are renumbered by the caller afterwards
-// ([Result] is a value it can shift), but a tool that asks its round mid-call
-// cannot wait for that: a call in the first round of an extension continuing
-// a twenty-round phase would be told round 1 while the phase's record states
-// it in round 21.
-func WithRoundOffset(ctx context.Context, prior int) context.Context {
-	if prior <= 0 {
-		return ctx
-	}
-	return context.WithValue(ctx, roundOffsetKey{}, prior)
-}
-
-// CallRound is the round the calling tool runs in, on the phase's scale (the
-// one-based scale its records state the call on, which a caller that runs the
-// loop again declares with [WithRoundOffset]), and false outside a tool call
-// this loop made.
+// CallRound is the round the calling tool runs in, on the one-based scale its
+// records state the call on, and false outside a tool call this loop made.
 //
 // Read by a tool whose answer depends on which round asked, never by the loop
 // itself: the assistant's brief turn refuses a read in a round kept for its
 // answer, says so on the last round that may read, and makes a refused answer
-// in the last round final (internal/assistant). A worker spawned by a delegate
-// call is told its parent's round by its caller ([subagent.Config]) instead:
-// the delegate tool is served only on an executor run's surface, whose calls
-// arrive over the tool bridge, where no loop stamps one.
+// in the last round final (internal/assistant).
 func CallRound(ctx context.Context) (int, bool) {
 	round, ok := ctx.Value(roundKey{}).(int)
 	return round, ok
 }
 
-// withCallRound stamps the round a call runs in, offset onto the phase's scale.
+// withCallRound stamps the round a call runs in.
 func withCallRound(ctx context.Context, round int) context.Context {
-	prior, _ := ctx.Value(roundOffsetKey{}).(int)
-	return context.WithValue(ctx, roundKey{}, prior+round)
+	return context.WithValue(ctx, roundKey{}, round)
 }
 
 // modelKey carries the model a tool call was made on; see [CallModel].
@@ -740,7 +661,7 @@ type Narration struct {
 // again. Period, Window and ResetsAt are the refusing window as the counter
 // named it, the one ending last where several refused (when the scope next
 // admits the charge without a ceiling being raised); all are empty for a
-// refusal with no calendar window, a sub-agent call's own slice.
+// refusal with no calendar window, an Advisor pass's own ceiling.
 type SpendOutcome struct {
 	OK    bool
 	Scope string
@@ -776,7 +697,7 @@ type SpendOutcome struct {
 // for a single token, by ceilings fixed for the meter's life on a counter
 // nothing takes spend back from, so every later charge in it is refused. It
 // stops at the window's turnover ([SpendOutcome.ResetsAt]); a calendar-less
-// window (a worker's slice) never turns over. The meter is told of EVERY
+// ceiling (an Advisor pass's own) never turns over. The meter is told of EVERY
 // charge its turn makes, so it misses only spend outside it (another seat, a
 // background pass), left to the next charge, the gate. It judges ON THE
 // FLEET'S TIME, the end never early: a peer may roll the shared counter to the
@@ -799,8 +720,8 @@ type BudgetMeter interface {
 	// Refused reports a refusal every further charge is CERTAIN to meet, from
 	// what this meter has already been told, asking the counter nothing. A
 	// caller asks it immediately before each model call it is about to make
-	// (the next run, the round-cap judge, the next phase, a sibling worker, the
-	// executor's launch) and makes none on true, which the vendor would bill
+	// (the next run, the next phase, the executor's launch) and makes none on
+	// true, which the vendor would bill
 	// and then refuse. It is a refusal, NOT A FORECAST: a meter whose counter
 	// records refusals records this one there too (hence the context), once per
 	// window and never changing the answer, so ask only where a call is about
@@ -822,7 +743,7 @@ type BudgetMeter interface {
 //
 // It is the question the loop asks before every run and every call, exported
 // because the loop is not the only frame that calls a model on a turn's meter:
-// the round-cap judge, the executor's launch and the engine's auxiliary
+// the executor's launch and the engine's auxiliary
 // seam before each of the turn's auxiliary calls ask it too, so every call in
 // a turn is stopped by the same answer — and, since a true answer is a
 // refusal of the call the caller was about to make, recorded by the same
@@ -1047,32 +968,13 @@ type Result struct {
 
 	// ExhaustedRounds means the loop hit MaxRounds with the model still
 	// asking for tools. Distinct from a clean finish, because the caller
-	// may extend the cap rather than accept a truncated phase.
+	// rescues a truncated phase rather than accepting it.
 	//
 	// NEVER SET ON A LOOP A TERMINATOR ENDED, even on the budget's last
 	// round, where the round's last message is still a call: a phase that
-	// submitted is finished, and reporting it exhausted had its caller pay
-	// the extension judge, and then run granted rounds, for a phase that
-	// had nothing left to do.
+	// submitted is finished, and reporting it exhausted would have its caller
+	// rescue a phase that had nothing left to do.
 	ExhaustedRounds bool
-
-	// Withheld is the finishing corrective this invocation EARNED AND DID
-	// NOT SEND: its last round ended without the finishing call, the run of
-	// declines still had allowance, and no round was left to read it in.
-	// Empty otherwise, including in a loop with no terminators.
-	//
-	// Not appended to Messages, because nothing may be on the record that
-	// nothing answered. Handed back because the round the budget ended on is
-	// where a phase most naturally SUBMITS, and only the caller knows whether
-	// it may run past this budget: one that can appends this as a user
-	// message and continues, one that cannot ends there and rescues.
-	Withheld string
-
-	// CorrectivesSpent is the finishing allowance the current run of
-	// declined rounds has used, as the loop ended — the count a
-	// continuation passes back as [Config.CorrectivesSpent], plus the one
-	// it sends.
-	CorrectivesSpent int
 
 	// EmptyAnswers counts the rounds that produced neither prose nor a tool
 	// call — a model that spent its output on hidden reasoning and stopped.
@@ -1180,15 +1082,6 @@ type Config struct {
 	// before are answered, as for a person's note. Empty says nothing.
 	LastRoundNote string
 
-	// CorrectivesSpent is how many finishing correctives the run of
-	// declines this invocation CONTINUES has already been sent — by an
-	// earlier invocation of the same phase, the withheld one its caller
-	// appended included. It seeds the allowance, so a continuation shares
-	// [MaxFinishingCorrectives] with the invocation before it rather than
-	// starting a fresh pair. Zero for every invocation that does not
-	// continue a run of declines.
-	CorrectivesSpent int
-
 	// Review reads a run that ended in prose, once per invocation: a
 	// non-empty note is said to the model as a user message, and
 	// [ReviewRounds] past MaxRounds answer it. Nil reviews nothing.
@@ -1241,7 +1134,7 @@ type Config struct {
 	// its runs are sent as calls that replace a vendor harness's own prompt
 	// rather than keep it ([llm.Request.Agent] false). The zero value is a
 	// seat at work, whose runs keep the harness's prompt and add the seat's
-	// after it: every phase of a turn and every worker.
+	// after it: every phase of a turn.
 	//
 	// The Dashboard Assistant sets it. It is not a seat: it acts as a
 	// person, its harness is run with no tool of its own beside the engine's
@@ -1268,9 +1161,7 @@ type Config struct {
 	// never as part of a tool's result, which any tool's output could
 	// imitate.
 	//
-	// Nil is a loop nobody can steer: every sub-agent worker, the
-	// extension judge and the onboarding pass. A worker is a leaf its
-	// parent directs, and a note meant for the turn is read by the turn.
+	// Nil is a loop nobody can steer.
 	Steer Steerer
 }
 
@@ -1289,10 +1180,6 @@ func (c Config) validate() (err error) {
 	}
 	if c.MaxRounds <= 0 {
 		errs = append(errs, fmt.Errorf("toolloop: MaxRounds must be positive, got %d", c.MaxRounds))
-	}
-	if c.CorrectivesSpent < 0 || c.CorrectivesSpent > MaxFinishingCorrectives {
-		errs = append(errs, fmt.Errorf("toolloop: CorrectivesSpent must be within 0..%d, got %d",
-			MaxFinishingCorrectives, c.CorrectivesSpent))
 	}
 	return errors.Join(errs...)
 }
@@ -1330,11 +1217,10 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 	var partial *Partial
 	var runStarted time.Time
 
-	finishingRetries := cfg.CorrectivesSpent
+	finishingRetries := 0
 	emptyRetries := 0
 	emptyAnswers := 0
 	terminated, exhausted := false, false
-	withheld := ""
 	lastNoted := false
 	// maxRounds is the budget, grown by the rounds a review grants.
 	maxRounds, reviewed := cfg.MaxRounds, false
@@ -1475,8 +1361,8 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 			Messages: msgs,
 			Images:   cfg.Images,
 			Tools:    d,
-			// A seat at work (a phase of its turn or a worker it
-			// delegated to) unless the loop's prompt is its own.
+			// A seat at work (a phase of its turn) unless the loop's
+			// prompt is its own.
 			Agent:   !cfg.OwnPrompt,
 			OnDelta: onDelta,
 		})
@@ -1542,10 +1428,10 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 			return nil, cutErr
 		case stateExhausted:
 			exhausted = true
-		case stateLocalPark, statePausing, stateRelist:
+		case stateLocalPark, statePausing:
 			// The run was ended for a reason the next run answers: a
-			// call's result, a person's note, a tool the harness could not
-			// see. Not a decline, and no corrective.
+			// call's result or a person's note. Not a decline, and no
+			// corrective.
 			continue
 		}
 		if terminated || exhausted {
@@ -1617,11 +1503,8 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 			break
 		}
 		if lastRound {
-			// A CORRECTIVE NOTHING WILL READ IS NOT SENT — see
-			// [Result.Withheld].
-			if allowance == &finishingRetries {
-				withheld = corrective
-			}
+			// A CORRECTIVE NOTHING WILL READ IS NOT SENT: nothing may be on the
+			// record that nothing answered.
 			break
 		}
 		*allowance++
@@ -1636,8 +1519,6 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 	out.ExhaustedRounds = !terminated && (exhausted ||
 		(d.roundsUsed() >= maxRounds && lastAskedForTools(msgs)))
 	out.EmptyAnswers = emptyAnswers
-	out.Withheld = withheld
-	out.CorrectivesSpent = finishingRetries
 	return &out, nil
 }
 

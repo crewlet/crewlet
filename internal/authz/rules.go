@@ -40,11 +40,7 @@ const (
 	ActionFileRead Action = "read_project_file"
 
 	// --- the caller's own working state ----------------------------- //
-	ActionSkillLoad     Action = toolname.LoadToolSkill
-	ActionEpisodesQuery Action = "query_episodes"
-	ActionMemoryRefresh Action = "refresh_memory"
-	ActionMemoryPersist Action = toolname.ReflectAndPersist
-	ActionOnboardedMark Action = toolname.MarkOnboarded
+	ActionSkillLoad Action = toolname.LoadToolSkill
 	// AN AGENT SEAT'S OWN EXECUTOR SESSIONS: the caller's own state, an
 	// agent's alone — see [rule.seatOnly].
 	ActionSessionsList Action = "list_sessions"
@@ -335,6 +331,12 @@ const (
 	// ActionScheduleRun is the tool `run_schedule`: a person running a schedule
 	// now. It wakes the runner seats, so it is decided on each, as a pause is.
 	ActionScheduleRun Action = "run_schedule"
+	// ActionSessionPlansReset is the tool `reset_session_plans`: a person
+	// dropping the plans a seat's conversation carries into its next launch.
+	ActionSessionPlansReset Action = "reset_session_plans"
+	// ActionSeatMemoryDelete is the tool `delete_seat_memory`: a person
+	// deleting a file, or one entry of it, a seat's harness keeps.
+	ActionSeatMemoryDelete Action = "delete_seat_memory"
 
 	// --- using the chat ---------------------------------------------- //
 	//
@@ -536,12 +538,11 @@ const (
 
 	// --- one seat's own trail, read by somebody else ----------------- //
 	//
-	// A SEAT'S MEMORY, SESSIONS AND TURNS, read over the API (diary, what it
-	// learned, each turn's session and ending, prompts and responses). DOTTED:
-	// no tool reads another seat's trail (a seat's own memory tools take no
-	// handle, [ClassSelf]); and ITS OWN VERB rather than [ActionAuditRead]
-	// because the object is ONE seat: a question naming one asks this, the
-	// company-wide trail asks the other.
+	// A SEAT'S SESSIONS AND TURNS, read over the API (each turn's session and
+	// ending, prompts and responses). DOTTED: no tool reads another seat's
+	// trail (a seat's own tools take no handle, [ClassSelf]); and ITS OWN VERB
+	// rather than [ActionAuditRead] because the object is ONE seat: a question
+	// naming one asks this, the company-wide trail asks the other.
 	ActionSeatTrailRead Action = "audit.seat.read"
 	// ActionBrowserWatch is a person's live view of ONE SEAT'S BROWSER, as its
 	// box shows it, and the state it is in (internal/browser/screen). DOTTED:
@@ -1480,11 +1481,7 @@ var rules = map[Action]rule{
 	// --- an agent's own ---------------------------------------------- //
 	//
 	// THE CALLER'S OWN WORKING STATE, no permission and no admin path.
-	ActionSkillLoad:     {class: ClassSelf, recency: iam.RecencyAny, assist: AssistRead},
-	ActionEpisodesQuery: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistRead},
-	ActionMemoryRefresh: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistRead},
-	ActionMemoryPersist: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistApprove},
-	ActionOnboardedMark: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistApprove},
+	ActionSkillLoad: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistRead},
 	// A SEAT'S OWN EXECUTOR SESSIONS: its own state, an agent's alone; a person
 	// reads them as the trail ([ActionSeatTrailRead]) — see [rule.seatOnly].
 	ActionSessionsList: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
@@ -1519,6 +1516,14 @@ var rules = map[Action]rule{
 	// row about each of those seats.
 	ActionScheduleRun: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
+	// A CONVERSATION'S PLANS ARE WHAT ITS SEAT WORKS TOWARD NEXT: resetting
+	// them redirects the work as a note to its turn does, so its lead's too.
+	ActionSessionPlansReset: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
+		assist: AssistApprove},
+	// WHAT A SEAT'S HARNESS REMEMBERS is what its next run starts knowing:
+	// deleting it changes that run as a note to its turn does, so its lead's.
+	ActionSeatMemoryDelete: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
+		assist: AssistApprove},
 	// A RUN'S QUESTION IS ITS REQUESTER'S TO ANSWER, or the run's seat's lead's:
 	// the tool asks this row about the REQUESTER's seat when the caller is that
 	// requester (the self arm), else about the run's seat, so whoever asked for
@@ -1526,8 +1531,8 @@ var rules = map[Action]rule{
 	ActionExecutorAnswer: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 
-	// A SEAT'S TRAIL IS ITS LEAD'S TO READ, and admin's (diary, episodes,
-	// threads, its turns' prompts and responses): a lead steers, pauses and
+	// A SEAT'S TRAIL IS ITS LEAD'S TO READ, and admin's (threads, its turns'
+	// prompts and responses): a lead steers, pauses and
 	// answers for their agents and could not without reading what they did;
 	// somebody who merely shares the company does not read every prompt. The
 	// COMPANY-WIDE trail stays admin's ([ActionAuditRead]).

@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-24.04
     # 15-29 minutes over thirty pull requests' runs, nearly all of it the
     # four cold builds and the arm64 image under QEMU.
-    timeout-minutes: 45
+    timeout-minutes: 60 # slowest green 29 (ci.yml's THE TIMEOUTS)
     steps:
       # Full history and tags, as release.yml checks out: goreleaser reads the
       # newest tag and the history behind it in snapshot mode too.

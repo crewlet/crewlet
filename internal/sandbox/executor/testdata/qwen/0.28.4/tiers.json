@@ -1,0 +1,35 @@
+{
+  "measured": "Qwen Code 0.28.4 under ACP against a stand-in model, one turn of 21 glob calls (past its auto-skill threshold of 20), 25 s kept open after the turn; side lists every request no session/update counted, by kind; usage_file, where recorded, is the requests the run's usage_record.jsonl line counted (the last case, s0-qwen19)",
+  "cases": [
+    {
+      "system": {"enableManagedAutoMemory": false, "enableManagedAutoDream": false, "enableAutoSkill": false},
+      "user": {"enableManagedAutoMemory": true, "enableAutoSkill": true, "autoSkillConfirm": false},
+      "workspace": {"enableManagedAutoMemory": true, "enableAutoSkill": true, "autoSkillConfirm": false},
+      "counted": 23,
+      "side": {}
+    },
+    {
+      "system": {"enableManagedAutoMemory": false, "enableManagedAutoDream": false},
+      "workspace": {"enableManagedAutoMemory": true, "enableAutoSkill": true, "autoSkillConfirm": false},
+      "counted": 23,
+      "side": {"skill-review": 1}
+    },
+    {
+      "workspace": {"enableManagedAutoMemory": true, "enableAutoSkill": true, "autoSkillConfirm": false},
+      "counted": 23,
+      "side": {"skill-review": 1, "extraction": 1}
+    },
+    {
+      "user": {"enableManagedAutoMemory": true, "enableAutoSkill": true, "autoSkillConfirm": false},
+      "counted": 23,
+      "side": {"skill-review": 1, "extraction": 1}
+    },
+    {
+      "system": {"enableManagedAutoMemory": true, "enableManagedAutoDream": false, "enableAutoSkill": false},
+      "workspace": {"enableManagedAutoMemory": true, "enableManagedAutoDream": true, "enableAutoSkill": true, "autoSkillConfirm": false},
+      "counted": 23,
+      "side": {"extraction": 1},
+      "usage_file": 24
+    }
+  ]
+}

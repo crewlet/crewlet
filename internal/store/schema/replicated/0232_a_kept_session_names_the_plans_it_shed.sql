@@ -1,0 +1,12 @@
+-- A kept session names the plan files its pack shed (ADR-0073's amendment "a
+-- session's plans and task lists travel with it").
+--
+-- WHO HAS TO AGREE ON IT: every data node, identically, derived from the
+-- CREWLET_EXECUTOR_LOG stream by its one applier, as 0073 states for the rest of
+-- executor_sessions.
+--
+-- `shed_plans` is the JSON of the plan files the row's newest capture's pack
+-- left out, largest first, to keep the session within the bound once its record
+-- was cut: each file's path and size, and a count of those past the named ones.
+-- '' for every other capture and for a row nothing was captured into.
+ALTER TABLE executor_sessions ADD COLUMN shed_plans TEXT NOT NULL DEFAULT '';

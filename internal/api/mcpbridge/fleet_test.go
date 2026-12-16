@@ -158,16 +158,9 @@ func (f *fleetOf) takeOver(t *testing.T, m *member, s *mcpbridge.Session) string
 }
 
 // dialWith connects a box's MCP client to url.
-func dialWith(t *testing.T, url string, relisted *atomic.Int32) *mcp.ClientSession {
+func dialWith(t *testing.T, url string) *mcp.ClientSession {
 	t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "coding-agent", Version: "1"}, &mcp.ClientOptions{
-		ToolListChangedHandler: func(ctx context.Context, req *mcp.ToolListChangedRequest) {
-			if relisted != nil {
-				relisted.Add(1)
-			}
-			_, _ = req.Session.ListTools(ctx, nil)
-		},
-	})
+	client := mcp.NewClient(&mcp.Implementation{Name: "coding-agent", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{
@@ -184,7 +177,7 @@ func dialWith(t *testing.T, url string, relisted *atomic.Int32) *mcp.ClientSessi
 
 // A RELAYED BRIDGE KEEPS THE WHOLE TOOL SESSION CONTRACT. Every case dials the
 // fleet's address — one node — while the run's session lives on another, so
-// every gate, every activation's re-list and every cut box crosses the relay,
+// every gate and every cut box crosses the relay,
 // event stream included, and is held to exactly what a box dialling its
 // holder directly is. The suite's surface is the seat's own wrapped to park
 // ([parking]), so its call is relayed to the seat's holder; the cases below
@@ -246,7 +239,7 @@ func TestARunWhoseSeatMovedIsServedByItsNewHolder(t *testing.T) {
 		Surface: fx.surface, Ledger: fx.ledger}
 	url := f.takeOver(t, launcher, session)
 
-	box := dialWith(t, url, nil)
+	box := dialWith(t, url)
 	if res := callTool(t, box, "read_page", map[string]any{}); res.IsError {
 		t.Fatalf("the launcher did not serve its own run: %s", text(res))
 	}
@@ -265,7 +258,7 @@ func TestARunWhoseSeatMovedIsServedByItsNewHolder(t *testing.T) {
 	if _, err := box.CallTool(ctx, &mcp.CallToolParams{Name: "read_page", Arguments: map[string]any{}}); err == nil {
 		t.Error("the box's MCP session survived its seat's move; it lived on the node that let it go")
 	}
-	again := dialWith(t, url, nil)
+	again := dialWith(t, url)
 	if res := callTool(t, again, "post_message", map[string]any{}); res.IsError {
 		t.Fatalf("the box could not reach its run's new holder: %s", text(res))
 	}
@@ -294,7 +287,7 @@ func TestABoxsCallIsRelayedToItsHolderFromANodeWhoseClockRunsAhead(t *testing.T)
 	if !strings.HasPrefix(url, f.members[0].server.URL) {
 		t.Fatalf("the endpoint %q is not the fleet's address", url)
 	}
-	if res := callTool(t, dialWith(t, url, nil), "read_page", map[string]any{}); res.IsError {
+	if res := callTool(t, dialWith(t, url), "read_page", map[string]any{}); res.IsError {
 		t.Fatalf("the call through the entry was refused: %s", text(res))
 	}
 	if rows := fx.ledger.rows(); len(rows) != 1 || rows[0].Name != "read_page" {
@@ -320,7 +313,7 @@ func TestEachOfASeatsServersIsRelayedToItsHolder(t *testing.T) {
 		t.Fatalf("the endpoint %q is not the fleet's address", url)
 	}
 
-	box := dialWith(t, mcpbridge.ServerURL(url, "github"), nil)
+	box := dialWith(t, mcpbridge.ServerURL(url, "github"))
 	if res := callTool(t, box, "create_issue", map[string]any{}); res.IsError {
 		t.Fatalf("github's endpoint, relayed, refused the call: %s", text(res))
 	}
@@ -351,7 +344,7 @@ func TestACallWaitsForAHolderStillTakingTheSeat(t *testing.T) {
 			Handle: "dev", Role: "Engineer", Surface: fx.surface, Ledger: fx.ledger})
 		holder.bridge.SeatReady(seat())
 	}()
-	if res := callTool(t, dialWith(t, url, nil), "read_page", map[string]any{}); res.IsError {
+	if res := callTool(t, dialWith(t, url), "read_page", map[string]any{}); res.IsError {
 		t.Fatalf("a call during the takeover was refused: %s", text(res))
 	}
 }
@@ -760,7 +753,7 @@ func TestAFencedOpeningDefersToTheSeatsHolder(t *testing.T) {
 	recovered := &ledger{}
 	f.takeOver(t, peer, &mcpbridge.Session{RunID: "run-1", Launch: "job-1", Handle: "dev",
 		Role: "Engineer", Surface: fx.surface, Ledger: recovered})
-	if res := callTool(t, dialWith(t, url, nil), "read_page", map[string]any{}); res.IsError {
+	if res := callTool(t, dialWith(t, url), "read_page", map[string]any{}); res.IsError {
 		t.Fatalf("the call was refused by the node that lost the seat: %s", text(res))
 	}
 	if rows := recovered.rows(); len(rows) != 1 {

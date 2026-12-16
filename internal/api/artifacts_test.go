@@ -200,6 +200,11 @@ func (apiArtifacts) Open(_ context.Context, o objstore.Object) (io.ReadCloser, e
 	return io.NopCloser(bytes.NewReader(apiPageBytes)), nil
 }
 
+// OpenServed is the page a client downloads: the same bytes Open reads.
+func (a apiArtifacts) OpenServed(ctx context.Context, o objstore.Object) (io.ReadCloser, error) {
+	return a.Open(ctx, o)
+}
+
 func (apiArtifacts) Units(context.Context) ([]string, error)                  { return nil, nil }
 func (apiArtifacts) Seats(context.Context) ([]artifactsapi.RosterSeat, error) { return nil, nil }
 

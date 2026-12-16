@@ -187,8 +187,7 @@ func releaseCandidates(deps ReleaseDeps) []candidate {
 }
 
 // releaseAnnotations classifies one release tool; false for a name that is
-// not one. Each carries out what reaches production, so a worker never holds
-// one.
+// not one. Each carries out what reaches production, so a call of one acts.
 func releaseAnnotations(name string) (tools.Annotations, bool) {
 	switch name {
 	case AskToMergeTool, AskToDeployTool:

@@ -21,7 +21,7 @@ func rec(role, phase, model, turn, at string, in, out int) tokens.Record {
 func TestOneTurnFoldsIntoEveryDimension(t *testing.T) {
 	t.Parallel()
 	got := tokens.Aggregate([]tokens.Record{
-		rec("CEO", "onboarding", "sonnet", "t1", "2026-06-14T12:00:00Z", 60, 20),
+		rec("CEO", "subagent", "sonnet", "t1", "2026-06-14T12:00:00Z", 60, 20),
 		rec("CEO", "execute", "sonnet", "t1", "2026-06-14T12:00:05Z", 90, 30),
 		rec("CEO", "review", "haiku", "t1", "2026-06-14T12:00:09Z", 40, 10),
 	}, tokens.Options{Seats: tokens.Seats{"id-CEO": {Handle: "ceo", Name: "CEO"}}, Since: since, Until: until})
@@ -38,8 +38,8 @@ func TestOneTurnFoldsIntoEveryDimension(t *testing.T) {
 	if len(got.ByAgent) != 1 || got.ByAgent[0].Handle != "ceo" {
 		t.Errorf("by_agent = %+v", got.ByAgent)
 	}
-	if n := got.ByAgent[0].ByPhase["onboarding"].TotalTokens; n != 80 {
-		t.Errorf("the agent's onboarding bucket = %d, want 80", n)
+	if n := got.ByAgent[0].ByPhase["subagent"].TotalTokens; n != 80 {
+		t.Errorf("the agent's subagent bucket = %d, want 80", n)
 	}
 	if len(got.ByTurn) != 1 {
 		t.Fatalf("by_turn = %+v", got.ByTurn)
@@ -68,12 +68,12 @@ func TestOrderOfArrivalDoesNotChangeTheAnswer(t *testing.T) {
 	//
 	// Mutation: take a turn's work key, or its role, from its first record
 	// only, and the forward order lists t1 with no key and t2 as "unknown".
-	keyless := rec("CEO", "onboarding", "sonnet", "t1", "2026-06-14T12:00:00Z", 60, 20)
+	keyless := rec("CEO", "subagent", "sonnet", "t1", "2026-06-14T12:00:00Z", 60, 20)
 	keyed := rec("CEO", "execute", "sonnet", "t1", "2026-06-14T12:00:05Z", 90, 30)
 	keyed.WorkKey = "wk-1"
 	roleless := rec("", "review", "haiku", "t2", "2026-06-14T12:00:06Z", 4, 1)
 	roleless.AgentID = "id-CTO"
-	cto := rec("CTO", "onboarding", "haiku", "t2", "2026-06-14T12:00:07Z", 10, 5)
+	cto := rec("CTO", "subagent", "haiku", "t2", "2026-06-14T12:00:07Z", 10, 5)
 	cto.WorkKey = "wk-2"
 	forward := []tokens.Record{keyless, keyed, roleless, cto}
 	backward := []tokens.Record{cto, roleless, keyed, keyless}
@@ -110,7 +110,7 @@ func TestTiesBreakOnANameRatherThanOnMapOrder(t *testing.T) {
 	// differently on every call — which makes a diff of two captures
 	// unreadable and a golden test impossible.
 	records := []tokens.Record{
-		rec("A", "onboarding", "m", "t1", "2026-06-14T12:00:00Z", 5, 5),
+		rec("A", "subagent", "m", "t1", "2026-06-14T12:00:00Z", 5, 5),
 		rec("B", "execute", "m", "t2", "2026-06-14T12:00:00Z", 5, 5),
 		rec("C", "review", "m", "t3", "2026-06-14T12:00:00Z", 5, 5),
 	}
@@ -157,12 +157,12 @@ func TestAWorkerCountsOnlyOnItsOwnPhase(t *testing.T) {
 	t.Parallel()
 	// Worker is set only on an auxiliary phase. Keying on a non-empty
 	// worker alone would fold a stray value on some other phase into a
-	// worker's total, which reads as a learning worker spending tokens it
+	// worker's total, which reads as an auxiliary worker spending tokens it
 	// never spent.
 	aux := rec("CEO", "auxiliary", "haiku", "t1", "2026-06-14T12:00:00Z", 10, 5)
-	aux.Worker = "reflect"
+	aux.Worker = "wake_triage"
 	stray := rec("CEO", "execute", "sonnet", "t1", "2026-06-14T12:00:01Z", 100, 50)
-	stray.Worker = "reflect"
+	stray.Worker = "wake_triage"
 
 	got := tokens.Aggregate([]tokens.Record{aux, stray}, tokens.Options{})
 	if len(got.ByWorker) != 1 {
@@ -179,7 +179,7 @@ func TestARecordWithNoTurnStillCountsTowardEverythingElse(t *testing.T) {
 	// It is real spend. Dropping it would understate the totals; inventing
 	// a turn key for it would make one row per phase in the turn table.
 	got := tokens.Aggregate([]tokens.Record{
-		rec("CEO", "onboarding", "sonnet", "", "2026-06-14T12:00:00Z", 60, 20),
+		rec("CEO", "subagent", "sonnet", "", "2026-06-14T12:00:00Z", 60, 20),
 	}, tokens.Options{})
 
 	if got.Totals.TotalTokens != 80 {
@@ -217,7 +217,7 @@ func TestTurnsAreNewestFirstAndCapped(t *testing.T) {
 	for i, at := range []string{
 		"2026-06-14T12:00:01Z", "2026-06-14T12:00:02Z", "2026-06-14T12:00:03Z",
 	} {
-		records = append(records, rec("CEO", "onboarding", "m", string(rune('a'+i)), at, 100-i*10, 0))
+		records = append(records, rec("CEO", "subagent", "m", string(rune('a'+i)), at, 100-i*10, 0))
 	}
 	got := tokens.Aggregate(records, tokens.Options{RecentTurns: 2})
 	if len(got.ByTurn) != 2 {
@@ -248,7 +248,7 @@ func TestTurnOrderIsByInstantNotByBytes(t *testing.T) {
 		"2026-06-14T12:00:05.5Z",
 		"2026-06-14T12:00:05Z", // the oldest instant, the highest bytes
 	} {
-		records = append(records, rec("CEO", "onboarding", "m", string(rune('a'+i)), at, 10, 0))
+		records = append(records, rec("CEO", "subagent", "m", string(rune('a'+i)), at, 10, 0))
 	}
 
 	got := tokens.Aggregate(records, tokens.Options{RecentTurns: 3})
@@ -322,7 +322,7 @@ func TestTheWireKeysAreTheOnesTheClientReads(t *testing.T) {
 	// These are the exact keys views/spend.js and store.js index by name —
 	// a renamed field here is a blank panel there, with no error anywhere.
 	raw, _ := json.Marshal(tokens.Aggregate([]tokens.Record{
-		rec("CEO", "onboarding", "sonnet", "t1", "2026-06-14T12:00:00Z", 60, 20),
+		rec("CEO", "subagent", "sonnet", "t1", "2026-06-14T12:00:00Z", 60, 20),
 	}, tokens.Options{Seats: tokens.Seats{"id-CEO": {Handle: "ceo", Name: "CEO"}}, Since: since, Until: until}))
 
 	var body map[string]any
@@ -556,8 +556,8 @@ func TestAPhaseRecordCountsTheProviderCallsItCovers(t *testing.T) {
 		want int
 	}{
 		{"a phase's timed rounds", tokens.PhaseCounts{Phase: "review", Rounds: 3, RoundsUsed: 4}, 3},
-		{"rounds counted but not listed", tokens.PhaseCounts{Phase: "subagent", RoundsUsed: 5}, 5},
-		{"a judge's single call", tokens.PhaseCounts{Phase: "judge"}, 1},
+		{"rounds counted but not listed", tokens.PhaseCounts{Phase: "onboarding", RoundsUsed: 5}, 5},
+		{"a phase that reported nothing of its rounds", tokens.PhaseCounts{Phase: "review"}, 1},
 		{"an executor's collected run", tokens.PhaseCounts{Phase: "execute", Rounds: 1, RoundsUsed: 1}, 0},
 		{"an executor whose launch was refused", tokens.PhaseCounts{Phase: "execute"}, 0},
 	} {

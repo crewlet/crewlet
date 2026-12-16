@@ -251,6 +251,16 @@ type Halves struct {
 	// the schedule is named in are set per call.
 	ScheduleRuns builtin.ScheduleRunDeps
 
+	// PlanResets is the half a person resets a seat's conversation's plans
+	// through, or the zero value on a node with no executor log to write.
+	// Who resets and the chart the seat is named in are set per call.
+	PlanResets builtin.SessionPlanResetDeps
+
+	// SeatMemory is the half a person deletes a seat's harness memory
+	// through, or the zero value on a node with no executor log to write.
+	// Who deletes and the chart the seat is named in are set per call.
+	SeatMemory builtin.SeatMemoryDeleteDeps
+
 	// Company names the company in the MCP server's own title, so an
 	// operator with two of these connected can tell which is which.
 	Company string
@@ -457,6 +467,10 @@ func (s *Server) catalogueFor() (catalogue, bool) {
 	instructions.Actor = workActor
 	scheduleRuns := halves.ScheduleRuns
 	scheduleRuns.Actor, scheduleRuns.Org = workActor, s.org
+	planResets := halves.PlanResets
+	planResets.Actor, planResets.Org = workActor, s.org
+	seatMemory := halves.SeatMemory
+	seatMemory.Actor, seatMemory.Org = workActor, s.org
 	runs, pauses, steer := s.runs, s.pauses, s.steer
 	runs.Actor, pauses.Actor, steer.Actor = workActor, workActor, workActor
 	callables := builtin.OperatorTools(builtin.OperatorDeps{
@@ -466,7 +480,7 @@ func (s *Server) catalogueFor() (catalogue, bool) {
 		AtlasRefresh: atlasRefresh, HomeBoard: homeBoard, Instructions: instructions,
 		ScheduleRuns: scheduleRuns, Org: s.org,
 		Authorize: s.authorize, Runs: runs, Pauses: pauses,
-		Steer: steer,
+		Steer: steer, PlanResets: planResets, SeatMemory: seatMemory,
 	})
 	c := catalogue{
 		byName:  make(map[string]tools.Callable, len(callables)),

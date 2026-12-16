@@ -84,11 +84,10 @@ type MCPServer struct {
 
 	// Description says what the server is for, in the operator's words: all a
 	// model is shown of a server before it asks for its tools, so it is what
-	// tells the model which server to look in. A phase that discovers tools
-	// sees it beside the server's name under "## Tools to discover", as an
-	// executor's environment brief lists it for a server the executor's box
-	// runs itself; the tool bridge says it as the server's own MCP
-	// instructions. See [MaxMCPDescription] for its bound.
+	// tells the model which server to look in. An executor's environment
+	// brief lists it for a server the executor's box runs itself; the tool
+	// bridge says it as the server's own MCP instructions. See
+	// [MaxMCPDescription] for its bound.
 	Description string `yaml:"description,omitempty" json:"description,omitempty" js:"maxlen=200" desc:"What this server is for, one line of at most 200 characters; listed beside its name in each agent's prompt."`
 
 	Transport MCPTransport `yaml:"transport,omitempty" json:"transport,omitempty" js:"enum=stdio|http" desc:"stdio (default) or http."`
@@ -154,9 +153,8 @@ type MCPServer struct {
 	// ToolAnnotations corrects behavioural hints per TOOL, keyed by bare
 	// tool name.
 	//
-	// The engine derives what a tool may be used for — whether a sub-agent
-	// may call it, whether it writes to a shared surface — from the hints
-	// the server advertises. A server that under-annotates its tools can
+	// The engine derives what a call does — whether it only reads, whether
+	// it acts outside the company — from the hints the server advertises. A server that under-annotates its tools can
 	// be corrected here without touching engine code, and an override wins
 	// over what the server said.
 	ToolAnnotations map[string]ToolAnnotations `yaml:"tool_annotations,omitempty" json:"tool_annotations,omitempty" desc:"Per-tool behavioural-hint overrides, keyed by bare tool name."`
@@ -387,12 +385,11 @@ func breaksALine(r rune) bool {
 //
 // Each is a [Toggle] because UNSET is a real third answer: it means "take
 // whatever the server advertised". A plain bool would make every unset hint
-// an assertion that the tool is not read-only, which is the strictest
-// possible reading of silence and would quietly withdraw tools from
-// sub-agents.
+// an assertion that the tool is not read-only, the strictest possible
+// reading of silence.
 type ToolAnnotations struct {
-	// ReadOnly marks a tool that changes nothing, which is what makes it
-	// safe to hand to a sub-agent.
+	// ReadOnly marks a tool that changes nothing, which is what makes a call
+	// of it count as a read.
 	ReadOnly Toggle `yaml:"read_only,omitempty" json:"read_only,omitzero" desc:"The tool changes nothing."`
 	// Destructive marks a tool whose effect cannot be undone.
 	Destructive Toggle `yaml:"destructive,omitempty" json:"destructive,omitzero" desc:"The tool's effect cannot be undone."`

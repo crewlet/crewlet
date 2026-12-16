@@ -1980,12 +1980,12 @@ roles:
 	row := mustRow(t, store, "run-1")
 	inbox := runs.inbox(identityOfRun(row), 1, row.Harness)
 	t.Cleanup(inbox.Close)
-	ledger := newBridgeLedger(store, nil)
+	ledger := newBridgeLedger(store)
 	session := &mcpbridge.Session{RunID: "run-1", Handle: "swe", Role: swe.Name, Surface: surface,
 		Ledger: ledger, Steer: inbox}
 	opened := make(chan error, 1)
 	go func() {
-		_, err := e.openBridge(ctx, session, ledger, inbox, row.NamedJob(0, "", 0))
+		_, err := e.openBridge(ctx, session, ledger, inbox, row.NamedJob(0, sandbox.JobTerms{}))
 		opened <- err
 	}()
 	select {

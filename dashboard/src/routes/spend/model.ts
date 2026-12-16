@@ -194,14 +194,13 @@ export function usedByWords(
 
 /**
  * What drove a task's spend, as the line under its title: "22 turns ·
- * reopened 4 times · 3 workers · sent back 2 times". A fact at zero is left
+ * reopened 4 times · sent back 2 times". A fact at zero is left
  * out — "reopened 0 times" on every row is a column of noise that hides the
  * row where it is not zero — except the turns, which every charged task has.
  */
 export function taskFacts(spend: WorkRowSpend): string {
   const facts = [plural(spend.turns, "turn")];
   if (spend.reopens > 0) facts.push(`reopened ${plural(spend.reopens, "time")}`);
-  if (spend.workers > 0) facts.push(plural(spend.workers, "worker"));
   if (spend.sent_back > 0) facts.push(`sent back ${plural(spend.sent_back, "time")}`);
   return facts.join(" · ");
 }

@@ -40,7 +40,7 @@ func TestAJobsOpeningSaysHowManyToolsItsServersList(t *testing.T) {
 		BaseURL: "https://engine.example.com"})}
 	// MOUNTED, as a node serves it, or the bridge opens no session at all.
 	_ = e.bridge.Handler()
-	ledger := newBridgeLedger(nil, nil)
+	ledger := newBridgeLedger(nil)
 	session := &mcpbridge.Session{RunID: "run-1", Handle: "swe", Role: seat.Name, Surface: surface, Ledger: ledger}
 	opening, err := e.openBridge(t.Context(), session, ledger, nil, sandbox.OpenedJob{LaunchID: "job-1"})
 	if err != nil {

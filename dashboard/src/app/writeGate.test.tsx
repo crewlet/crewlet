@@ -23,9 +23,11 @@ import type { ComponentType } from "react";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import * as answers from "~/components/answers.tsx";
 import * as writes from "~/components/writes.tsx";
 import * as seatControls from "~/components/seatControls.tsx";
 import * as foldIn from "~/components/FoldInButtons.tsx";
+import * as harnessMemoryDelete from "~/routes/agents/seat/HarnessMemoryDelete.tsx";
 import { AppAnnouncer } from "~/app/announcer.tsx";
 import { Router } from "~/app/router.tsx";
 import type { ActionTool } from "~/protocol/act.ts";
@@ -52,6 +54,10 @@ vi.mock("~/lib/viewer.ts", () => ({ useViewer: vi.fn() }));
 const WRITE_MODULES: Readonly<Record<string, { why: string; suite: string | null }>> = {
   "components/writes.tsx": {
     why: "the write controls every screen draws, each rendered below",
+    suite: null,
+  },
+  "components/answers.tsx": {
+    why: "the answers a decision row offers in place, Home's among them, each rendered below",
     suite: null,
   },
   "components/seatControls.tsx": {
@@ -114,13 +120,19 @@ const WRITE_MODULES: Readonly<Record<string, { why: string; suite: string | null
   "routes/inbox/InboxPane.tsx": {
     why:
       "a parked run's answer, made in the pane, and the read that marks an answered " +
-      "question's notices (an ask is answered through components/writes.tsx)",
+      "question's notices (an ask is answered through components/answers.tsx)",
     suite: "routes/inbox/Inbox.test.tsx",
   },
   "components/FoldInButtons.tsx": {
     why:
       "a fold-in's two answers, whether another person's request joins a running executor's " +
       "work, drawn in a decision row and the Inbox's pane, each rendered below",
+    suite: null,
+  },
+  "routes/agents/seat/HarnessMemoryDelete.tsx": {
+    why:
+      "the Delete on each file and keyed entry of a seat's Memory section, and the dialog " +
+      "it opens, rendered below",
     suite: null,
   },
   "components/Composer.tsx": {
@@ -203,6 +215,12 @@ const WRITE_MODULES: Readonly<Record<string, { why: string; suite: string | null
       "a schedule's Run now (run_schedule), on its page and its peek, held with the " +
       "schedule's own reason where it is paused or nobody can run it",
     suite: "routes/agents/Schedules.test.tsx",
+  },
+  "routes/agents/seat/SessionPlans.tsx": {
+    why:
+      "a session's Reset plans (reset_session_plans), drawn only where its harness keeps " +
+      "plans as files, held with the reason a reader cannot reset",
+    suite: "routes/agents/seat/SessionPlans.test.tsx",
   },
   "routes/artifacts/new/fileTask.ts": {
     why:
@@ -490,11 +508,6 @@ const CONTROLS: seatControls.SeatControls = {
 
 /** How each control of `components/writes.tsx` is mounted. */
 const WRITES: Readonly<Record<keyof typeof writes, Fixture>> = {
-  AssignButton: {
-    props: { item: "ENG-1", version: 3, assignee: "" },
-    name: /^Assign$/,
-    tool: "update_work_item",
-  },
   RestoreButton: { props: { item: "ENG-1" }, name: /^Restore ENG-1$/, tool: "restore_work_item" },
   StopWatchButton: {
     props: { item: "ENG-1", watch: "w-1", label: "watching github workflow run of acme/web" },
@@ -516,30 +529,6 @@ const WRITES: Readonly<Record<keyof typeof writes, Fixture>> = {
     props: { view: "v1", name: "Triage", pinned: false },
     name: /^Pin$/,
     tool: "set_pins",
-  },
-  AnswerAsk: {
-    props: {
-      item: "LEAD-12",
-      comment: "c-1",
-      asker: "CEO",
-      options: [{ id: "hold", label: "Hold release" }],
-      recommended: "hold",
-      open: false,
-      onOpenChange: () => {},
-      onAnswered: () => {},
-    },
-    name: /^Accept$/,
-    tool: "comment_on_work_item",
-  },
-  AnswerRunButton: {
-    props: {
-      run: { agent_handle: "swe", turn_id: "run-1", question: "Drop the fallback?" },
-      seat: "Frontend SWE",
-    },
-    name: /^Answer$/,
-    tool: "answer_executor",
-    notServed: ANSWER_SEAT_HELD,
-    seatRule: true,
   },
   EditViewButton: {
     props: {
@@ -591,6 +580,39 @@ const WRITES: Readonly<Record<keyof typeof writes, Fixture>> = {
     handed: true,
     fill: () =>
       fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Ship it first." } }),
+  },
+};
+
+/** How each control of `components/answers.tsx` is mounted. */
+const ANSWERS: Readonly<Record<keyof typeof answers, Fixture>> = {
+  AssignButton: {
+    props: { item: "ENG-1", version: 3, assignee: "" },
+    name: /^Assign$/,
+    tool: "update_work_item",
+  },
+  AnswerAsk: {
+    props: {
+      item: "LEAD-12",
+      comment: "c-1",
+      asker: "CEO",
+      options: [{ id: "hold", label: "Hold release" }],
+      recommended: "hold",
+      open: false,
+      onOpenChange: () => {},
+      onAnswered: () => {},
+    },
+    name: /^Accept$/,
+    tool: "comment_on_work_item",
+  },
+  AnswerRunButton: {
+    props: {
+      run: { agent_handle: "swe", turn_id: "run-1", question: "Drop the fallback?" },
+      seat: "Frontend SWE",
+    },
+    name: /^Answer$/,
+    tool: "answer_executor",
+    notServed: ANSWER_SEAT_HELD,
+    seatRule: true,
   },
 };
 
@@ -661,6 +683,15 @@ const FOLD_IN: Readonly<Record<string, Fixture>> = {
   },
 };
 
+/** How the control of `routes/agents/seat/HarnessMemoryDelete.tsx` is mounted. */
+const HARNESS_MEMORY_DELETE: Readonly<Record<string, Fixture>> = {
+  DeleteMemoryButton: {
+    props: { target: { handle: "swe", harness: "claude-code", path: "notes.md" } },
+    name: /^Delete notes\.md$/,
+    tool: "delete_seat_memory",
+  },
+};
+
 /** The modules whose controls are rendered below, each with a fixture for every control it exports. */
 const RENDERED: readonly {
   path: string;
@@ -668,8 +699,14 @@ const RENDERED: readonly {
   fixtures: Readonly<Record<string, Fixture>>;
 }[] = [
   { path: "components/writes.tsx", module: writes, fixtures: WRITES },
+  { path: "components/answers.tsx", module: answers, fixtures: ANSWERS },
   { path: "components/seatControls.tsx", module: seatControls, fixtures: SEAT_CONTROLS },
   { path: "components/FoldInButtons.tsx", module: foldIn, fixtures: FOLD_IN },
+  {
+    path: "routes/agents/seat/HarnessMemoryDelete.tsx",
+    module: harnessMemoryDelete,
+    fixtures: HARNESS_MEMORY_DELETE,
+  },
 ];
 
 /** The controls a module exports: its components, by their capitalised names. */

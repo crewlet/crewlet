@@ -113,7 +113,6 @@ type fakeSkill struct {
 	key       string
 	summary   string
 	body      string
-	required  bool
 	tool      string
 	mcpServer string
 	phases    []Phase
@@ -134,7 +133,7 @@ func (c *fakeCatalogue) SkillsFor(phase Phase, surface Surface) []Skill {
 		if !fires {
 			continue
 		}
-		out = append(out, Skill{Key: s.key, Summary: s.summary, Required: s.required})
+		out = append(out, Skill{Key: s.key, Summary: s.summary})
 	}
 	return out
 }

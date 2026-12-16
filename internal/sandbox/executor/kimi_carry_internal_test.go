@@ -358,8 +358,8 @@ func TestAContinuedKimiRunIsChargedItsOwnRecordsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(out); got != `{"type":"crewlet.usage"}`+"\n"+record("2") {
-		t.Fatalf("the script added:\n%s\nwant the mark and the run's own record", got)
+	if got := string(out); got != `{"type":"crewlet.usage"}`+"\n"+record("2")+"\n"+recordsReadMark+"\n" {
+		t.Fatalf("the script added:\n%s\nwant the mark, the run's own record and that it read them", got)
 	}
 }
 

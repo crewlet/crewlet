@@ -454,21 +454,20 @@ func claudeSessionGate(session Session, paths Paths, rewired bool) string {
 	digests := q(paths.SessionDigests())
 	in := staged + "/in"
 	from := in + "/projects/" + claudeProjectDir + "/" + session.ID
-	tasks := in + "/tasks/" + session.ID
 	restore := strings.Join([]string{
 		"rm -rf " + q(staged),
-		"mkdir -p " + q(in) + " " + q(project) + " " + q(cfg+"/tasks"),
+		"mkdir -p " + q(in) + " " + q(project),
 		"tar -xzf " + carried + " -C " + q(in) + " < /dev/null > /dev/null 2>&1",
 		"[ -f " + q(from+".jsonl") + " ]",
 		"[ ! -L " + q(from+".jsonl") + " ]",
 		// THE BOX'S OWN COPY GOES only now, once the archive is known to
-		// hold a transcript: wherever a release filed it, and its task list.
+		// hold a transcript: wherever a release filed it.
 		"rm -rf " + q(cfg) + "/projects/*/" + q(session.ID+".jsonl") + " " + q(cfg) + "/projects/*/" +
-			q(session.ID) + " " + q(cfg+"/tasks/"+session.ID),
+			q(session.ID),
 		"{ [ ! -d " + q(from) + " ] || [ -L " + q(from) + " ] || mv " + q(from) + " " +
 			q(project+"/"+session.ID) + "; }",
-		"{ [ ! -d " + q(tasks) + " ] || [ -L " + q(tasks) + " ] || mv " + q(tasks) + " " +
-			q(cfg+"/tasks/"+session.ID) + "; }",
+		// ITS PLANS AND TASK LISTS ([sessionPlans]), the box's copy replaced.
+		planRestore(ClaudeCodeName, paths, q(in)),
 		// THE TRANSCRIPT LAST, so a box that holds it holds the whole of
 		// what was restored with it.
 		"mv " + q(from+".jsonl") + " " + q(project+"/"+session.ID+".jsonl"),
@@ -511,6 +510,9 @@ func claudeSessionGate(session Session, paths Paths, rewired bool) string {
 	line(`fi`)
 	line(`rm -f %s`, carried)
 	line(`if [ -z "$w" ]; then`)
+	if session.DropsPlans {
+		line(`  %s`, planDrop(ClaudeCodeName, paths))
+	}
 	// A TRANSCRIPT CUT OFF MID-LINE is cut back to its last whole record: the
 	// session's own and EVERY THREAD UNDER ITS SIDECAR DIRECTORY, at any depth. A
 	// harness killed mid-append, or a pack made while it worked, leaves a line with
@@ -575,7 +577,7 @@ func claudeSessionGate(session Session, paths Paths, rewired bool) string {
 // run that crashed at its start. A failed pack is said on the error stream; the
 // run's status is never the pack's.
 func claudeCapture(paths Paths) string {
-	return claudePack(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()})
+	return claudePack(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()}, trimAt())
 }
 
 // packAt is where one of [claudePack]'s packs is made and kept, and which rule
@@ -606,7 +608,7 @@ type packAt struct {
 // as a whole archive: the only writer left outlived the harness. A pack of a job
 // that may still be working is held to [claudeHeldTar]'s rule instead, which
 // reads none of tar's words.
-func claudePack(paths Paths, at packAt) string {
+func claudePack(paths Paths, at packAt, shed trimPoints) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
@@ -619,16 +621,16 @@ func claudePack(paths Paths, at packAt) string {
 	line(`    set -- %s/"$s".jsonl`, q(project))
 	line(`    if [ -d %s/"$s" ] && [ ! -L %s/"$s" ]; then set -- "$@" %s/"$s"; fi`,
 		q(cfg+"/"+project), q(cfg+"/"+project), q(project))
-	line(`    if [ -d %s/"$s" ] && [ ! -L %s/"$s" ]; then set -- "$@" tasks/"$s"; fi`,
-		q(cfg+"/tasks"), q(cfg+"/tasks"))
+	b.WriteString(planMembers(ClaudeCodeName, paths, "    "))
 	tar := fmt.Sprintf(`{ tar -czf %s -C %s "$@" < /dev/null > /dev/null 2> %s; t=$?; [ "$t" = 0 ] || { [ "$t" = 1 ] && grep -q 'changed as we read it' %s; }; }`,
 		q(at.staged+"/capture"), q(cfg), q(at.staged+"/error"), q(at.staged+"/error"))
 	if at.working {
 		tar = claudeHeldTar(cfg, at.staged)
 	}
-	line(`    rm -rf %s; if mkdir -p %s && %s && %s && mv -f %s %s; then packed=1; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
-		q(at.staged), q(at.staged), tar, packDigest(paths, "s", at.staged), q(at.staged+"/capture"), q(at.dest),
-		q(at.staged+"/error"))
+	line(`    rm -rf %s; if mkdir -p %s && %s && %s && %s && %s && mv -f %s %s; then packed=1; %s; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
+		q(at.staged), q(at.staged), tar, planShed(ClaudeCodeName, paths, shed, at.staged),
+		packDigest(paths, "s", at.staged), packUnmark(at.dest), q(at.staged+"/capture"), q(at.dest),
+		planShedMarked(at.dest), q(at.staged+"/error"))
 	line(`    rm -rf %s`, q(at.staged))
 	line(`  else`)
 	line(`    echo 'crewlet: this box has no tar and gzip, so the session was not packed to be continued in another box' >&2`)
@@ -859,7 +861,7 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	pin := claudeSettingsPin(claudeCodeWindow(req.Model))
 	maps.Copy(pin, bypass)
 	if err = writeClaudeSettingsPair(ctx, box, paths.ClaudeSettings(), paths.ClaudeSettingsPinned(),
-		newClaudeSettings(bypass), newClaudeSettings(pin)); err != nil {
+		newClaudeSettings(bypass), newClaudePinnedSettings(pin)); err != nil {
 		return "", err
 	}
 	if len(req.Skills) > 0 {
@@ -894,7 +896,8 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	}
 	if req.Steer.Set() {
 		if err = writeClaudeSettingsPair(ctx, box, paths.ClaudeNotesSettings(), paths.ClaudeNotesSettingsPinned(),
-			claudeSteerSettings(req.Steer, bypass), claudeSteerSettings(req.Steer, pin)); err != nil {
+			claudeSteerSettings(req.Steer, newClaudeSettings(bypass)),
+			claudeSteerSettings(req.Steer, newClaudePinnedSettings(pin))); err != nil {
 			return "", err
 		}
 		told := withNoteInstruction(req.System, c.NoteInstruction())
@@ -1014,7 +1017,8 @@ func claudeCodeMCP(s sandbox.MCPServer) map[string]any {
 // [ClaudeCode.Pins] to pin the session's layout over.
 func (ClaudeCode) Output(paths Paths) Output {
 	return Output{Stdout: paths.Stream(), Events: true, Result: paths.Result(),
-		BriefOnStdin: true, Unset: slices.Concat(claudeSwitchesOff, claudeHostedOff, claudeCompactionOff)}
+		BriefOnStdin: true, Unset: slices.Concat(claudeSwitchesOff, claudeHostedOff, claudeCompactionOff,
+			claudeMemoryPassOff)}
 }
 
 // claudeVertexRegions is the per-model Vertex region variables 2.1.330 reads
@@ -1083,17 +1087,18 @@ const claudeProjectDir = "crewlet"
 // home's own, [claudeStateLink]; the login stays at `.claude/.credentials.json`,
 // where a local box is seeded); CLAUDE_CODE_PROJECT_DIR_NAME, [claudeProjectDir],
 // so a transcript is `<config>/projects/crewlet/<session>.jsonl` whatever the
-// working directory (2.1.234+); auto memory off; the compaction window; and
-// DISABLE_AUTOUPDATER 1 (the package doc's "A box's release is pinned"). The
+// working directory (2.1.234+); auto memory off below the pinned settings; the
+// compaction window; and DISABLE_AUTOUPDATER 1 (the package doc's "A box's release is pinned"). The
 // transcript's trim is the script's, by release ([claudeLocalGCFloor]); the
 // retention sweep is held off by [claudeSettings], since no variable reaches it.
 func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow) []Pinned {
 	return []Pinned{
 		{Name: "CLAUDE_CONFIG_DIR", Value: paths.ClaudeConfigDir()},
 		{Name: "CLAUDE_CODE_PROJECT_DIR_NAME", Value: claudeProjectDir},
-		// Auto memory writes notes a later run reads back unhanded: the invisible
-		// second memory the engine's calls are kept from (docs/concepts/llm-backends.md,
-		// "Between turns").
+		// OFF FOR A RELEASE HANDED NO PINNED SETTINGS: the pinned copy turns the
+		// seat's memory on ([newClaudePinnedSettings], [claudeSettingsPin]), and
+		// a release before [claudeSettingsPinFloor] would run the consolidation
+		// pass on its server's default, which no run's stream counts.
 		{Name: "CLAUDE_CODE_DISABLE_AUTO_MEMORY", Value: "1"},
 		// The model's window ([claudeCodeWindow]), compacted at less the
 		// harness's headroom; a subagent's `autoCompactWindow` can only LOWER it
@@ -1136,12 +1141,31 @@ type claudeSettings struct {
 	// Env is the settings pin ([claudeSettingsPin]) in a file's pinned copy,
 	// and nil, so left out, in the file itself.
 	Env map[string]string `json:"env,omitempty"`
+
+	// AutoDreamEnabled is false in a pinned copy alone
+	// ([newClaudePinnedSettings]), left out of the file itself.
+	AutoDreamEnabled *bool `json:"autoDreamEnabled,omitempty"`
 }
 
 // newClaudeSettings is every Claude Code run's settings, with env as its `env`
-// block: the pin in a pinned copy, nil otherwise.
+// block: nil in the file itself, which a release older than the pin's floor
+// reads.
 func newClaudeSettings(env map[string]string) claudeSettings {
 	return claudeSettings{CleanupPeriodDays: claudeRetentionDays, Env: env}
+}
+
+// newClaudePinnedSettings is a pinned copy's settings ([claudeSettingsPinFloor]):
+// the pin as its `env` block, which turns the seat's memory on
+// ([claudeSettingsPin]), and that memory's background consolidation off
+// (`autoDreamEnabled` false, which no repository's settings outrank): the pass
+// is a model call on the server's default, whose spend no run's stream counts.
+// The key is in the settings schema from 2.1.310, the pin's floor, to 2.1.330
+// (read from each binary).
+func newClaudePinnedSettings(env map[string]string) claudeSettings {
+	off := false
+	s := newClaudeSettings(env)
+	s.AutoDreamEnabled = &off
+	return s
 }
 
 // claudeSettingsPin is the `env` block of every pinned settings file
@@ -1161,12 +1185,28 @@ func claudeSettingsPin(window sandbox.ExecutorWindow) map[string]string {
 		"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":     "",
 		"CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE": "",
 		"DISABLE_AUTOUPDATER":                 "1",
+		// THE SEAT'S MEMORY ON (ADR-0211), over the wrapper's "1"
+		// ([claudeSessionLayout]) and whatever a repository's settings say: a
+		// defined, false value is "forced_on", which no setting outranks
+		// (2.1.310 to 2.1.330, read from each binary). So autoMemoryEnabled
+		// is not set: the env outranks it (read from 2.1.330).
+		"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0",
 	}
 	for _, name := range claudeResumeSwitches {
 		pin[name] = ""
 	}
+	for _, name := range claudeMemoryPassOff {
+		pin[name] = ""
+	}
 	return pin
 }
+
+// claudeMemoryPassOff is the post-turn memory pass's switches, unset by the
+// wrapper and blank in every pinned copy: set, the harness runs a model call
+// after a turn to write memory, whose spend no run's stream counts; unset, it
+// runs none (2.1.330, read: the pass is configured from these alone).
+var claudeMemoryPassOff = []string{"CLAUDE_CODE_POST_TURN_MEMORY", "CLAUDE_CODE_POST_TURN_MEMORY_CONFIG",
+	"CLAUDE_CODE_POST_TURN_MEMORY_SYNC"}
 
 // claudeArchiveFormat is the layout a Claude Code run packs its session in
 // ([claudeCapture]), and the one it restores ([claudeSessionGate]): one
@@ -1217,7 +1257,7 @@ func claudeOnDemand(paths Paths, session string, at packAt) string {
 	transcript := paths.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/" + session + ".jsonl"
 	return "s=" + shellword.Quote(session) + " packed=\n" +
 		fmt.Sprintf("[ -s %s ] || exit %d\n", shellword.Quote(transcript), packNothing) +
-		claudePack(paths, at) +
+		claudePack(paths, at, trimAt()) +
 		fmt.Sprintf("[ -n \"$packed\" ] || exit %d\n", packFailed)
 }
 

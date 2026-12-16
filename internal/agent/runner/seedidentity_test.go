@@ -113,8 +113,7 @@ func TestAResumePastADroppedCallAndACutOneDerivesTheIdsOfARunThatNeverParked(t *
 		calls := turnctx.NewCallLog()
 		r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
 			buildOpts{calls: calls, register: register})
-		if _, err := r.ReopenAgentRun(context.Background(), state, bridged, nil, dropped, nil, runner.Bridged{},
-			false); err != nil {
+		if _, err := r.ReopenAgentRun(context.Background(), state, bridged, nil, dropped, false); err != nil {
 			t.Fatalf("ReopenAgentRun: %v", err)
 		}
 		check(t, calls)
@@ -128,8 +127,7 @@ func TestAResumePastADroppedCallAndACutOneDerivesTheIdsOfARunThatNeverParked(t *
 		closed.Round = 2
 		r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
 			buildOpts{calls: calls, register: register})
-		if _, err := r.ReopenAgentRun(context.Background(), closed, nil, nil, nil, nil, runner.Bridged{},
-			false); err != nil {
+		if _, err := r.ReopenAgentRun(context.Background(), closed, nil, nil, nil, false); err != nil {
 			t.Fatalf("ReopenAgentRun: %v", err)
 		}
 		check(t, calls)
@@ -139,7 +137,7 @@ func TestAResumePastADroppedCallAndACutOneDerivesTheIdsOfARunThatNeverParked(t *
 // reopenedLog is the call log a reopened run seeds: bridged, the calls the
 // log lists; elided and absorbed, identities counted without listing; closed,
 // the turn's closed rounds.
-func reopenedLog(t *testing.T, bridged []runner.BridgedCall, elided, absorbed []ledger.Elided,
+func reopenedLog(t *testing.T, bridged []runner.BridgedCall, elided []ledger.Elided,
 	closed []ledger.Iteration) *turnctx.CallLog {
 
 	t.Helper()
@@ -153,8 +151,7 @@ func reopenedLog(t *testing.T, bridged []runner.BridgedCall, elided, absorbed []
 		}})
 	state := execstate.State{Version: execstate.Version, Round: len(closed) + 1,
 		ActiveTools: []string{"set_status"}, Iterations: closed}
-	if _, err := r.ReopenAgentRun(context.Background(), state, bridged, nil, elided, absorbed, runner.Bridged{},
-		false); err != nil {
+	if _, err := r.ReopenAgentRun(context.Background(), state, bridged, nil, elided, false); err != nil {
 		t.Fatalf("ReopenAgentRun: %v", err)
 	}
 	return calls
@@ -171,41 +168,17 @@ func reopenedLog(t *testing.T, bridged []runner.BridgedCall, elided, absorbed []
 // and a dropped repeat of the later call counts as another call.
 func TestATallysCountsAreSeededAsTheCallsTheyWere(t *testing.T) {
 	t.Parallel()
-	unnamed := reopenedLog(t, nil, []ledger.Elided{{Calls: 2}}, nil, nil)
+	unnamed := reopenedLog(t, nil, []ledger.Elided{{Calls: 2}}, nil)
 	if got := unnamed.Ordinal("set_status", published); got != 2 {
 		t.Errorf("two dropped calls whose tool is not known count %d against a later call, want 2", got)
 	}
 	repeat := reopenedLog(t, nil,
-		[]ledger.Elided{{Name: "set_status", Digest: turnctx.ArgsDigest(published), Calls: 1}}, nil, nil)
+		[]ledger.Elided{{Name: "set_status", Digest: turnctx.ArgsDigest(published), Calls: 1}}, nil)
 	if got := repeat.Ordinal("set_status", published); got != 0 {
 		t.Errorf("a dropped call repeated with nothing between counts %d, want 0: it is the same call", got)
 	}
 	if got := repeat.Ordinal("set_status", noted); got != 1 {
 		t.Errorf("a dropped call counts %d against a later call that asks for something else, want 1", got)
-	}
-}
-
-// A WORKER'S CALLS ARE SEEDED FROM THE ROUND'S RECORD. A bridged `delegate`'s
-// workers run on forks of the call log, absorbed once the wave is done, so the
-// record keeps them as identities (open round and closed rounds alike), and a
-// worker's set_status between two of the run's own makes the second a
-// different operation, never the first one's retry.
-//
-// Mutation: leave the absorbed identities out of the seed — the open round's
-// or a closed round's — and the repeat counts 0: the first call's operation,
-// answered `applied` without landing.
-func TestAWorkersCallsAreSeededFromTheRoundsRecord(t *testing.T) {
-	t.Parallel()
-	first := loggedCall(t, 1, noted)
-	worker := []ledger.Elided{{Name: "set_status", Digest: turnctx.ArgsDigest(published), Calls: 1}}
-	open := reopenedLog(t, []runner.BridgedCall{first}, nil, worker, nil)
-	if got := open.Ordinal("set_status", noted); got != 1 {
-		t.Errorf("the open round's worker call counts %d against the run's repeat, want 1", got)
-	}
-	closed := reopenedLog(t, nil, nil, nil, []ledger.Iteration{{Iteration: 1,
-		Calls: []ledger.Call{first.Call}, Absorbed: worker}})
-	if got := closed.Ordinal("set_status", noted); got != 1 {
-		t.Errorf("a closed round's worker call counts %d against the run's repeat, want 1", got)
 	}
 }
 
@@ -222,7 +195,7 @@ func TestACallWhoseArgumentsAreWithheldIsSeededAsOneNoLaterCallRepeats(t *testin
 		{Call: ledger.Call{Name: "set_status", Result: "asked a person", Failed: true, Withheld: true}, Seq: 1},
 		{Call: ledger.Call{Name: "set_status", Withheld: true}, Seq: 2},
 	}
-	log := reopenedLog(t, withheld, nil, nil, nil)
+	log := reopenedLog(t, withheld, nil, nil)
 	if got := log.Ordinal("set_status", map[string]any{}); got != 2 {
 		t.Errorf("a held call and its approval count %d against a later call with no arguments, want 2", got)
 	}
@@ -239,12 +212,12 @@ func TestACallWhoseArgumentsDidNotReadBackIsSeededAsOneNoLaterCallRepeats(t *tes
 	t.Parallel()
 	unread := []runner.BridgedCall{{Call: ledger.Call{Name: "set_status", Result: "applied", ArgsUnread: true},
 		Seq: 1}}
-	open := reopenedLog(t, unread, nil, nil, nil)
+	open := reopenedLog(t, unread, nil, nil)
 	if got := open.Ordinal("set_status", map[string]any{}); got != 1 {
 		t.Errorf("the open round's call whose arguments did not read back counts %d against a later call with "+
 			"no arguments, want 1", got)
 	}
-	closed := reopenedLog(t, nil, nil, nil, []ledger.Iteration{{Iteration: 1, Calls: []ledger.Call{unread[0].Call}}})
+	closed := reopenedLog(t, nil, nil, []ledger.Iteration{{Iteration: 1, Calls: []ledger.Call{unread[0].Call}}})
 	if got := closed.Ordinal("set_status", map[string]any{}); got != 1 {
 		t.Errorf("a closed round's call whose arguments did not read back counts %d against a later call with "+
 			"no arguments, want 1", got)
@@ -298,7 +271,7 @@ func TestALiveSubmissionPastWhatTheLogKeepsIsRefused(t *testing.T) {
 	t.Parallel()
 	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}, buildOpts{})
 	reopened, err := r.ReopenAgentRun(context.Background(), execstate.State{Version: execstate.Version, Round: 1},
-		nil, nil, nil, nil, runner.Bridged{}, false)
+		nil, nil, nil, false)
 	if err != nil {
 		t.Fatalf("ReopenAgentRun: %v", err)
 	}

@@ -88,7 +88,7 @@ import { useClient } from "~/lib/store-hooks.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { andList } from "~/lib/words.ts";
 import { WORKLET, needsWords } from "~/lib/access.ts";
-import { AnswerAsk } from "~/components/writes.tsx";
+import { AnswerAsk } from "~/components/answers.tsx";
 import { turnIdOf, watchHref } from "~/lib/turns.ts";
 import { renderMarkdown } from "~/lib/markdown.ts";
 import { plainText } from "~/lib/markdownText.ts";
@@ -873,9 +873,6 @@ function CommentRow({
 const PHASE_WORD: Record<string, string> = {
   execute: "Execute",
   review: "Review",
-  subagent: "Workers",
-  judge: "Judge",
-  onboarding: "Onboarding",
 };
 
 /** The pills a turn wears for how it went — only for what is worth a pill. */

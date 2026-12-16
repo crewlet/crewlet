@@ -62,11 +62,9 @@ func TestExecutorPromptIsByteStableAcrossRounds(t *testing.T) {
 	frozen := ExecutorInput{
 		// comment_on_work_item and the code tools, so the escalation and
 		// code guidance they gate are inside the bytes held stable.
-		AvailableTools: append([]string{"post_message", "refresh_memory", "comment_on_work_item"},
+		AvailableTools: append([]string{"post_message", "search_knowledge", "comment_on_work_item"},
 			slices.Concat(CodeHistoryTools(), CodeSearchTools(), CodeWriteTools(), CodeMergeTools())...),
-		ThreadContext:  "- **Ana Ruiz (ana)**: staging redirects in a loop",
-		PersonalMemory: "- prefers short replies",
-		EpisodeRecall:  "- fixed the runbook's steps",
+		ThreadContext: "- **Ana Ruiz (ana)**: staging redirects in a loop",
 	}
 	// What a round actually changes, and where it goes: the user message.
 	var userMessages []string
@@ -140,20 +138,20 @@ func TestAssemblyIsDeterministic(t *testing.T) {
 	t.Parallel()
 	// A wide MCP surface, out of order, so a leaked order shows.
 	seat := seatIn(acme(), "eng")
-	worker := []Phase{PhaseSubagent}
+	review := []Phase{PhaseReview}
 	cat := &fakeCatalogue{skills: []fakeSkill{
-		{key: "mcp:slack", mcpServer: "slack", summary: "S", phases: worker},
-		{key: "mcp:github", mcpServer: "github", summary: "G", phases: worker},
-		{key: "mcp:atlassian", mcpServer: "atlassian", summary: "A", phases: worker},
+		{key: "mcp:slack", mcpServer: "slack", summary: "S", phases: review},
+		{key: "mcp:github", mcpServer: "github", summary: "G", phases: review},
+		{key: "mcp:atlassian", mcpServer: "atlassian", summary: "A", phases: review},
 	}}
-	in := SubagentInput{ParentSystemPrompt: "P", Skills: cat, MCPServers: []string{
+	in := ReviewInput{Skills: cat, MCPServers: []string{
 		"slack", "custom-b", "github", "gitlab", "custom-a", "atlassian",
 	}}
 
 	const builds = 200
-	first := BuildSubagent(seat, in).Text
+	first := BuildReview(seat, in).Text
 	for i := 2; i <= builds; i++ {
-		if got := BuildSubagent(seat, in).Text; got != first {
+		if got := BuildReview(seat, in).Text; got != first {
 			t.Fatalf("build %d of %d differs from the first\n%s", i, builds, firstDiff(first, got))
 		}
 	}
@@ -169,7 +167,7 @@ func TestAssemblyIsDeterministic(t *testing.T) {
 func TestNoPhaseInputCarriesARoundCounter(t *testing.T) {
 	t.Parallel()
 	banned := []string{"round", "attempt", "retry"}
-	for _, in := range []any{ExecutorInput{}, ReviewInput{}, OnboardingInput{}, SubagentInput{}} {
+	for _, in := range []any{ExecutorInput{}, ReviewInput{}} {
 		typ := reflect.TypeOf(in)
 		for i := range typ.NumField() {
 			name := strings.ToLower(typ.Field(i).Name)

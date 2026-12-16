@@ -231,7 +231,7 @@ func (e *Engine) embedModel() (embeddings.BatchEmbedder, string, bool) {
 	}
 	if !company.Config.VectorsEnabled() {
 		// `knowledge.vectors: false` is read here alone: a company keeping
-		// a provider for its diary without its corpus embedded. The duty,
+		// a provider configured without its corpus embedded. The duty,
 		// the coverage gauge and the query vector all read this function,
 		// so it stops all three.
 		return nil, "", false

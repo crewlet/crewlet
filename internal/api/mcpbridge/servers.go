@@ -74,9 +74,9 @@ func Servers(surface Surface) []string {
 // opens, by name, sorted: each tool the surface offers that no server of the
 // opening's own serves ([Servers], [binding.endpointOf]), under its alias where
 // it has one ([aliased]), by the rule each server lists by ([Session.lists]).
-// A surface only adds tools ([tools.Surface.Activate]), so a run's harness
-// lists every one of them for as long as the run lasts: what a runner holds
-// the harness's offer to ([sandbox.MCPServer.Tools]).
+// A surface's offer is fixed when it is built ([tools.NewSurface]), so a run's
+// harness lists every one of them for as long as the run lasts: what a runner
+// holds the harness's offer to ([sandbox.MCPServer.Tools]).
 func Listed(s *Session) []string {
 	served := Servers(s.Surface)
 	seat := seatOf(s.Surface)
@@ -167,13 +167,7 @@ func (e *endpoint) Offered() []toolsession.Tool {
 	return out
 }
 
-// Revision is the surface's: whatever moves what the surface offers may move
-// what this endpoint offers.
-func (e *endpoint) Revision() uint64 { return e.opening.Revision() }
-
-// Call is the opening's, through whichever endpoint the harness reached. The
-// calling endpoint syncs its own list once answered ([toolsession.Server]); the
-// others are synced here, since a call on one can move what another offers.
+// Call is the opening's, through whichever endpoint the harness reached.
 //
 // A call on an alias is made as the tool it names, so the surface, the record
 // and the seat's guards see the tool's own name.
@@ -183,13 +177,7 @@ func (e *endpoint) Call(in toolsession.Call) toolsession.Result {
 		in.Name = name
 	}
 	e.mu.Unlock()
-	res := e.opening.Call(in)
-	for _, other := range e.opening.order {
-		if other != e {
-			other.server.Sync()
-		}
-	}
-	return res
+	return e.opening.Call(in)
 }
 
 // listedName is the name the endpoint's server is listed under.

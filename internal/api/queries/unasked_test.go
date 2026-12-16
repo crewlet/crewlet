@@ -3,20 +3,13 @@
 package queries_test
 
 import (
-	"context"
 	"errors"
-	"fmt"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
-	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
-	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -242,39 +235,11 @@ func TestARoutingReadWithNoRecordIsRefusedNamingTheParameter(t *testing.T) {
 	}
 }
 
-// ---- a seat's memory ---------------------------------------------------- //
-
-// stubMemory records what it was asked and answers fixtures: the holder's
-// routing and the pages are memread's, and what is asserted here is only what
-// this surface hands it and hands back.
-type stubMemory struct {
-	memory memread.Memory
-	err    error
-
-	seat    memread.Seat
-	episode string
-	limit   int
-	seats   []memread.Seat
-}
-
-func (s *stubMemory) Memory(_ context.Context, seat memread.Seat, q memread.MemoryQuery) (memread.Memory, error) {
-	s.seat, s.limit = seat, q.Limit
-	return s.memory, s.err
-}
-
-func (s *stubMemory) Episode(_ context.Context, seat memread.Seat, id string) (memread.EpisodeDetail, error) {
-	s.seat, s.episode = seat, id
-	return memread.EpisodeDetail{Handle: seat.Handle}, s.err
-}
-
-func (s *stubMemory) Overview(_ context.Context, seats []memread.Seat) (memread.Overview, error) {
-	s.seats = seats
-	return memread.Overview{}, s.err
-}
+// ---- a seat's trail ----------------------------------------------------- //
 
 // trailCompany holds three AGENT seats, since a seat's trail is an agent's —
-// a person keeps no memory and says nothing on a surface through the engine —
-// and three so a lead of one has a seat beside it they do not lead.
+// a person says nothing on a surface through the engine — and three so a lead
+// of one has a seat beside it they do not lead.
 const trailCompany = `
 name: Acme
 providers:
@@ -292,101 +257,3 @@ roles:
     handle: cy
     llm: p
 `
-
-// trailSources is [viewerSources] over [trailCompany].
-func trailSources(t *testing.T, memory *stubMemory) queries.Sources {
-	t.Helper()
-	cfg, err := config.ParseCompany([]byte(trailCompany))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	return queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg), Memory: memory, Chart: flatChart{}}
-}
-
-// A LEAD READS THEIR OWN SEATS' TRAIL, AND NO ONE ELSE'S (ADR-0033).
-//
-// A seat's trail is read under one verb ([authz.ActionSeatTrailRead]) by the
-// seat itself, whoever leads it, and an admin, and by nobody else whatever
-// apps they hold: an admin with no relation reads it; a lead holding NO
-// permission reads the seat they lead (a trail belongs to no app); that lead
-// is refused a seat they do not lead, as is a caller holding every app.
-//
-// Mutation: make `audit.seat.read` admin-only and the lead's row goes red;
-// drop the lead arm's chart check and the refused rows do.
-func TestALeadReadsTheirSeatsTrailAndNoOneElses(t *testing.T) {
-	t.Parallel()
-	for _, question := range []struct{ what, param string }{
-		{"agent_memory", "id"},
-	} {
-		admin := &stubMemory{}
-		if _, err := askHolding(t, trailSources(t, admin), "pat", question.what,
-			map[string]any{question.param: "bo"}, iam.GrantAdmin); err != nil {
-			t.Fatalf("%s: an admin with no relation to bo was refused: %v", question.what, err)
-		}
-		if admin.seat.Handle != "bo" {
-			t.Errorf("%s: the holder was asked about %q, want the seat the admin named",
-				question.what, admin.seat.Handle)
-		}
-
-		led := &stubMemory{}
-		s := trailSources(t, led)
-		s.Chart = leadsChart{lead: "ana", report: "bo"}
-		if _, err := askHolding(t, s, "ana", question.what,
-			map[string]any{question.param: "bo"}); err != nil {
-			t.Fatalf("%s: bo's lead, holding no permission, was refused bo's trail: %v",
-				question.what, err)
-		}
-		if led.seat.Handle != "bo" {
-			t.Errorf("%s: the holder was asked about %q, want bo", question.what,
-				led.seat.Handle)
-		}
-
-		for _, c := range []struct {
-			name   string
-			chart  authz.Chart
-			asked  string
-			grants []iam.Grant
-		}{
-			{"a lead asking for a seat they do not lead",
-				leadsChart{lead: "ana", report: "bo"}, "cy", nil},
-			{"a caller holding every app and leading nobody", flatChart{}, "bo",
-				slices.Clone(iam.Apps)},
-		} {
-			refusedStub := &stubMemory{}
-			s := trailSources(t, refusedStub)
-			s.Chart = c.chart
-			_, err := askHolding(t, s, "ana", question.what,
-				map[string]any{question.param: c.asked}, c.grants...)
-			var refusal *queries.Refusal
-			if !errors.As(err, &refusal) || !errors.Is(err, queries.ErrUnauthorized) {
-				t.Errorf("%s: %s read %s's trail: %v", question.what, c.name, c.asked, err)
-				continue
-			}
-			if !slices.Equal(refusal.Grants, []iam.Grant{iam.GrantAdmin}) {
-				t.Errorf("%s: %s was refused naming %v, want admin, which would "+
-					"have admitted them", question.what, c.name, refusal.Grants)
-			}
-			if refusedStub.seat.Handle != "" {
-				t.Errorf("%s: %s: the holder was asked about %q anyway", question.what,
-					c.name, refusedStub.seat.Handle)
-			}
-		}
-	}
-}
-
-// A HOLDER THAT COULD NOT ANSWER IS UNAVAILABLE, which a client retries —
-// never an empty memory and never a failure it reports as a bug. Its lease
-// unreadable, its node silent, or the seat still arriving on it: each clears
-// by waiting.
-//
-// Mutation: map memread.ErrUnavailable to a plain error in agent_memory and
-// this goes red.
-func TestAMemoryReadTheHolderCouldNotAnswerIsUnavailable(t *testing.T) {
-	t.Parallel()
-	s := trailSources(t, &stubMemory{err: fmt.Errorf("%w: node-b holds ana and did not answer",
-		memread.ErrUnavailable)})
-	_, err := askAsSeat(t, s, "ana", "agent_memory", map[string]any{"id": "ana"})
-	if !errors.Is(err, queries.ErrUnavailable) {
-		t.Errorf("agent_memory answered %v, want ErrUnavailable", err)
-	}
-}

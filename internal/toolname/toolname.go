@@ -4,19 +4,15 @@
 //
 // # Why a leaf
 //
-// A tool's name is its owner's: the runner implements the discovery pair, and
-// a package that can import the runner reads the name off it. But most of the
-// packages that must name these tools sit BELOW their owner. The skill guard
-// exempts the discovery pair from every trigger and the runner imports the
-// skill guard; the worker deny list keeps a child off its parent's pair and
-// the runner imports the worker package; the prompts that tell a model to
-// call them import only the org model and the provenance fence; and the
-// delivery remedy in the turn loop imports neither. Each of them spelled the
-// names again, as a literal, with nothing comparing the copies — so a rename
-// would have stopped exempting the pair from the skill guard, let a worker
-// inherit the parent's `activate_tool` (the one escalation its deny list
-// exists to stop), and told every model to call tools that no longer exist,
-// all of it compiling.
+// A tool's name is its owner's: the runner implements the phase submissions,
+// and a package that can import the runner reads the name off it. But most of
+// the packages that must name these tools sit BELOW their owner. The skill
+// guard exempts the submissions from every trigger and the runner imports the
+// skill guard; the prompts that tell a model to call them import only the org
+// model and the provenance fence. Each of them spelled the names again, as a
+// literal, with nothing comparing the copies — so a rename would have stopped
+// exempting them from the skill guard and told every model to call tools that
+// no longer exist, all of it compiling.
 //
 // So the name lives here, importing nothing, and every package above or below
 // the owner reads it from one place. A name EVERY reader can import stays
@@ -37,8 +33,8 @@
 // tool name the engine offers a model: every tool-shaped verb of the authority
 // table, which internal/agent/builtin holds equal to the tools its registry
 // and the operator catalogue register, and every name declared here, among
-// them the tools a phase surface offers of its own (the submissions, the
-// discovery pair, `delegate` and the executor's [AskAndWait]), which no row
+// them the tools a phase surface offers of its own (the submissions and the
+// executor's [AskAndWait]), which no row
 // names. A string literal carrying one, as a word of its own, is either that
 // name's one declaration (a constant's whole value, in its owner) or a copy
 // that fails the build. A prompt, a description or a refusal that names a tool
@@ -52,8 +48,9 @@
 // another vocabulary (an estate operation's wire name, an event payload's
 // value, the inbox question's name, the Dashboard Assistant's own name for a
 // tool), which a tool's rename must not move, is a reviewed exemption in the
-// suite, and a stale entry fails. `delegate` is also an English word, so the
-// walk reads it as the tool only where the text marks it as code.
+// suite, and a stale entry fails. A name with no underscore is also an
+// English word, so the walk reads it as the tool only where the text marks it
+// as code.
 //
 // THE SET FAILS CLOSED: the runner's suite holds every tool a phase surface
 // offers beyond the seat's registry to the same set
@@ -62,21 +59,6 @@
 // that no surface lists to a model, the tool bridge's `steer_take`, which a
 // harness's hook calls, is no tool of a surface, and stays with its owner.
 package toolname
-
-// The discovery pair: the two meta-tools the executor reaches MCP tools
-// through, since it is shown a server's name rather than its catalogue.
-const (
-	// ListMCPServerTools lists the tools one MCP server publishes.
-	ListMCPServerTools = "list_mcp_server_tools"
-	// Activate promotes a tool from the role's catalogue onto the next round.
-	Activate = "activate_tool"
-)
-
-// Discovery is the discovery pair, in a slice of its own: a caller may keep or
-// change what it is handed without reaching any other caller's copy.
-func Discovery() []string {
-	return []string{Activate, ListMCPServerTools}
-}
 
 // The phase submissions, which the runner implements. The skill guard exempts
 // both (blocking one would brick its phase), and the prompts and the round-cap
@@ -122,19 +104,8 @@ const (
 // it.
 const WaitForBrowser = "wait_for_browser"
 
-// The onboarding pass's two tools, which the builtins implement. The runner
-// offers them without discovery, the skill guard exempts the terminator, and
-// the prompts, the learning store's brief and the round-cap extension name
-// them to the model.
-const (
-	// ReflectAndPersist writes a fact into the seat's own memory.
-	ReflectAndPersist = "reflect_and_persist"
-	// MarkOnboarded ends the onboarding pass.
-	MarkOnboarded = "mark_onboarded"
-)
-
-// A2AAsk asks a colleague agent one question. The builtins implement it; the
-// worker deny list keeps it from a worker, the authority table names its row,
+// A2AAsk asks a colleague agent one question. The builtins implement it, the
+// authority table names its row,
 // and the review prompt tells a reviewer the next round can reach a colleague
 // with it.
 const A2AAsk = "a2a_ask"
@@ -145,17 +116,9 @@ const A2AAsk = "a2a_ask"
 // session it could read, where the run's surface carries it.
 const ReadSession = "read_session"
 
-// LoadToolSkill unlocks a tool skill. The skill guard watches for it, a worker
-// is granted it, and the prompts' skill catalogue tells a model to call it.
+// LoadToolSkill unlocks a tool skill. The skill guard watches for it, and the
+// executor's bridge lists it to a harness with no skill tool of its own.
 const LoadToolSkill = "load_tool_skill"
-
-// Delegate hands work to short-lived workers. The executor's prompt renders
-// its workers only when the seat holds it.
-//
-// THE ONE NAME HERE THAT IS ALSO AN ENGLISH WORD — "Do not delegate further"
-// is prose about the act, not the tool — so the walk reads it as the tool's
-// name only where the text marks it as code (see the suite).
-const Delegate = "delegate"
 
 // The tracker's tools the escalation guidance and the work pickup's brief
 // name. The tracker owns its vocabulary; these are here because the prompts,
@@ -250,18 +213,6 @@ const (
 // LookupColleague resolves a name to a seat. The roster and the human
 // colleagues section of a prompt tell a model to call it.
 const LookupColleague = "lookup_colleague"
-
-// QueryEpisodes recalls a seat's own past turns. The builtins implement it,
-// and a shortened past turn names it as the read that shows the turn whole.
-const QueryEpisodes = "query_episodes"
-
-// RefreshMemory reads a seat's own notes again mid-turn. The builtins implement
-// it, and the turn-start memory block names it for the notes it did not show.
-const RefreshMemory = "refresh_memory"
-
-// SubmitResult is how a delegated worker answers. The worker package owns it
-// and imports the prompts, whose worker preamble tells a model to call it.
-const SubmitResult = "submit_result"
 
 // Gitlet's tools that the executor prompt's code
 // sections, Gitlet's refusals and its wake prompt name. The authority

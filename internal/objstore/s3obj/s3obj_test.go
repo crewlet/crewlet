@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+	"weak"
 
 	"github.com/aws/smithy-go"
 
@@ -106,7 +108,7 @@ func TestContract(t *testing.T) {
 		b := open(t, srv, "crewlet/")
 		servers.Store(objstore.Backend(b), srv)
 		return b
-	}, objstoretest.Options{Piece: part, Ranged: true, BatchDeletes: true, Stalling: stallingBackend,
+	}, objstoretest.Options{Piece: part, Ranged: true, BatchDeletes: true, Served: true, Stalling: stallingBackend,
 		// A MULTIPART UPLOAD BEGUN AND NEVER COMPLETED, under the
 		// prefix: what a process killed mid-upload leaves, named by
 		// what follows the prefix.
@@ -925,5 +927,94 @@ func TestABatchTheBucketRefusesAsARequestIsNoBatch(t *testing.T) {
 				t.Fatalf("a batch the bucket answered at last left it holding %q", got)
 			}
 		})
+	}
+}
+
+// A BODY THAT YIELDS MORE THAN IT SAID IS REFUSED, and leaves nothing: its put
+// took a buffer of the length the body gave, never a whole part.
+func TestABodyThatYieldsMoreThanItSaidIsRefused(t *testing.T) {
+	t.Parallel()
+	srv := s3fake.Start(t, "files")
+	b := open(t, srv, "")
+	err := b.Put(t.Context(), "lies", &understated{r: bytes.NewReader(make([]byte, 100)), says: 10},
+		objstore.PutMeta{})
+	if err == nil || !strings.Contains(err.Error(), "said it holds") {
+		t.Fatalf("a body that said 10 bytes and yielded 100 was stored: %v", err)
+	}
+	if _, err := b.Stat(t.Context(), "lies"); !errors.Is(err, objstore.ErrNotFound) {
+		t.Fatalf("the refused put left an object: %v", err)
+	}
+}
+
+// understated is a body that says it holds says bytes, whatever it yields.
+type understated struct {
+	r    io.Reader
+	says int
+}
+
+func (u *understated) Len() int                   { return u.says }
+func (u *understated) Read(p []byte) (int, error) { return u.r.Read(p) }
+
+// lendABuffer lends a body of a buffer only the body holds, and the buffer's
+// weak pointer.
+func lendABuffer() (io.ReadSeeker, func(), weak.Pointer[[1 << 20]byte]) {
+	buf := new([1 << 20]byte)
+	copy(buf[:], "a part's bytes")
+	body, recall := s3obj.Lend(buf[:])
+	return body, recall, weak.Make(buf)
+}
+
+// EVERY BODY A PUT LENDS IS RECALLED BY ITS RETURN, whole or in parts: the
+// SDK keeps an operation's input, body and all, past its return.
+//
+// Mutation, red: copy the lent bodies when the recall is deferred.
+func TestEveryBodyAPutLendsIsRecalledByItsReturn(t *testing.T) {
+	t.Parallel()
+	srv := s3fake.Start(t, "files")
+	b := open(t, srv, "crewlet/")
+	kept := s3obj.KeepBodies(b)
+	for name, size := range map[string]int{"whole": part / 2, "parts": 3*part + 5} {
+		if err := b.Put(t.Context(), name, bytes.NewReader(bytes.Repeat([]byte{'x'}, size)),
+			objstore.PutMeta{}); err != nil {
+			t.Fatalf("put %s: %v", name, err)
+		}
+	}
+	bodies := kept()
+	if len(bodies) < 1+4 {
+		t.Fatalf("the puts sent %d bodies, want at least the whole one and four parts", len(bodies))
+	}
+	for i, body := range bodies {
+		if n, err := body.Read(make([]byte, 8)); n != 0 || err == nil || errors.Is(err, io.EOF) {
+			t.Errorf("body %d read %d bytes, %v once its put returned; want a recalled body's failure",
+				i, n, err)
+		}
+	}
+}
+
+// A RECALLED BODY HOLDS NO BUFFER, and reads nothing: whatever keeps a request
+// past its return (an idle connection held its last one's) keeps a reader of
+// nothing, so a put's buffer is released when its share is given back, and a
+// read the transport makes of a failed request's body after it returned
+// fails rather than read a buffer the next part was written into.
+func TestARecalledBodyHoldsNoBuffer(t *testing.T) {
+	t.Parallel()
+	body, recall, gone := lendABuffer()
+	got := make([]byte, 6)
+	if _, err := io.ReadFull(body, got); err != nil || string(got) != "a part" {
+		t.Fatalf("the lent body read %q, %v", got, err)
+	}
+	if _, err := body.Seek(0, io.SeekStart); err != nil {
+		t.Fatalf("the lent body could not be rewound for a retry: %v", err)
+	}
+	recall()
+	runtime.GC()
+	if gone.Value() != nil {
+		t.Fatal("the recalled body still holds its buffer, which the request keeping it keeps live")
+	}
+	if n, err := body.Read(got); n != 0 || err == nil || errors.Is(err, io.EOF) {
+		t.Fatalf("a read of the recalled body = %d, %v; want a failure, never bytes or a clean end", n, err)
+	}
+	if _, err := body.Seek(0, io.SeekStart); err == nil {
+		t.Fatal("the recalled body was rewound, for a retry to send nothing")
 	}
 }

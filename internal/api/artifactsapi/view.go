@@ -217,7 +217,7 @@ func (s *Service) file(w http.ResponseWriter, r *http.Request) {
 		gone(w, "version "+strconv.Itoa(n)+" holds no file at "+want)
 		return
 	}
-	body, err := s.objects.Open(r.Context(), entry.Object)
+	body, err := s.objects.OpenServed(r.Context(), entry.Object)
 	if err == nil {
 		defer body.Close()
 		head := make([]byte, min(int64(downloadHead), entry.Object.Size))

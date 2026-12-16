@@ -7,9 +7,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -18,8 +16,7 @@ import (
 // by every seat, so a tool only some seats may call (fleet_health, opened by a
 // role's grant) is registered for all, and the engine names what this seat's
 // surfaces leave out: it is absent from the executor's offer, bridge and
-// prompt, the reviewer's offer and the onboarding catalogue. Every other tool
-// stays.
+// prompt, and the reviewer's offer. Every other tool stays.
 //
 // Mutation: build any phase's surface from the registry whole rather than the
 // seat's snapshot, and that phase offers or lists fleet_health.
@@ -50,11 +47,11 @@ func TestAWithheldToolIsOfferedOnNoPhase(t *testing.T) {
 		if slices.Contains(offered, name) {
 			t.Errorf("the executor's run was offered %s", name)
 		}
-		if req.Surface.Activate(name) {
-			t.Errorf("the executor's run activated %s over the bridge", name)
+		if _, held := req.Surface.Universe().Lookup(name); held {
+			t.Errorf("the executor's surface holds %s, so a person's approval could run it", name)
 		}
 		if strings.Contains(req.System, name) {
-			t.Errorf("the executor's catalogue lists %s to discover", name)
+			t.Errorf("the executor's prompt names %s", name)
 		}
 	}
 	if !slices.Contains(offered, "lookup_colleague") {
@@ -73,40 +70,6 @@ func TestAWithheldToolIsOfferedOnNoPhase(t *testing.T) {
 			if slices.Contains(names, name) {
 				t.Errorf("review request %d was offered %s", i+1, name)
 			}
-		}
-	}
-
-	onboard := marking()
-	reg := tools.NewRegistry()
-	for _, name := range []string{"reflect_and_persist", "mark_onboarded", "fleet_health"} {
-		if err := reg.Register(stubTool{name: name, out: "ok"}, tools.OriginBuiltin); err != nil {
-			t.Fatalf("Register: %v", err)
-		}
-	}
-	models, err := phase.NewRegistry([]phase.Entry{{Key: "default", Provider: onboard}})
-	if err != nil {
-		t.Fatalf("NewRegistry: %v", err)
-	}
-	role := &org.Role{Name: "CTO", DeclaredHandle: "cto"}
-	pass, err := runner.New(runner.Config{
-		Seat:     prompts.Seat{Org: &org.Organization{Name: "Acme", Roles: []*org.Role{role}}, Role: role},
-		Registry: reg, Models: models, Launcher: &playLauncher{}, Sessions: sessions,
-		Onboarding: runner.Onboarding{Markers: &markers{claimHeld: true}, Latch: runner.NewLatch(),
-			Rounds: 3},
-		Withheld: []string{"fleet_health"},
-	})
-	if err != nil {
-		t.Fatalf("runner.New: %v", err)
-	}
-	if _, err := pass.Onboard(context.Background()); err != nil {
-		t.Fatalf("Onboard: %v", err)
-	}
-	if system := systemOf(t, onboard, "onboarding"); strings.Contains(system, "fleet_health") {
-		t.Error("the onboarding pass's catalogue lists fleet_health")
-	}
-	for i, names := range onboard.offeredFor("onboarding") {
-		if slices.Contains(names, "fleet_health") {
-			t.Errorf("onboarding request %d was offered fleet_health", i+1)
 		}
 	}
 }

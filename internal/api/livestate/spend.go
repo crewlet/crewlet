@@ -79,8 +79,6 @@ func (s *LiveState) foldSpend(env Envelope, payload map[string]any) bool {
 		AgentID:   str(payload, "agent_id"),
 		AgentRole: str(payload, "role"),
 		Phase:     str(payload, "phase"),
-		HostPhase: str(payload, "host_phase"),
-		Worker:    str(payload, "worker"),
 		// THE MODEL ALONE, never the entry in its place: an entry's key
 		// is the company's configuration, and the store's usage rows,
 		// which a named window folds, carry no such fallback either.
@@ -109,17 +107,20 @@ func (s *LiveState) foldSpend(env Envelope, payload map[string]any) bool {
 	switch env.Type {
 	case launchType:
 		// THE EXECUTOR'S SPEND, filed as the store's writer files it: the
-		// executor's phase, under the round that launched it, nested under
-		// nothing, its calls its harness's own turns.
-		rec.Phase, rec.HostPhase, rec.Worker = tokens.PhaseExecute, "", ""
+		// executor's phase, under the round that launched it, its calls its
+		// harness's own turns.
+		rec.Phase = tokens.PhaseExecute
 		rec.Calls = tokens.LaunchCalls(num(payload, "harness_turns"))
+		// ITS GAP, as the store's `spend_gap` column holds it, so the live
+		// window draws the same "at least" a named one does.
+		rec.Gap = str(payload, "spend_gap")
 	case auxiliarySpendType:
 		// AUXILIARY SPEND, filed as the store's writer files
 		// it: the auxiliary phase, its purpose as the worker, its stage,
 		// the calls it coalesced (none on an earlier day's share of a call
 		// that ended on a later one) — and a PERSON's as the person, under
 		// their seat's role, since a person is no agent role.
-		rec.Phase, rec.HostPhase, rec.Iteration = tokens.PhaseAuxiliary, "", 0
+		rec.Phase, rec.Iteration = tokens.PhaseAuxiliary, 0
 		rec.Worker = str(payload, "purpose")
 		rec.Stage = str(payload, "stage")
 		rec.Calls = num(payload, "calls")

@@ -521,20 +521,9 @@ type scriptedModel struct {
 	// ([modelRequest.Channel]).
 	channels []string
 
-	// engages makes the executor file a work item before answering: a call
-	// that reaches outside the engine, which the reflect dispatcher's
-	// engagement gate reads. A read alone is not engagement, and this
-	// document configures no chat integration to reply on.
-	// Opt-in rather than default because the phase-count assertions
-	// elsewhere are written against a one-request Execute.
-	engages bool
-	// engaged records whether the extra call has already been made this
-	// turn, so the executor calls the tool once and then answers.
-	engaged bool
-
 	// searchQuery makes the executor call search_knowledge once with that
-	// query. Opt-in for the same reason engages is: the phase-count
-	// assertions elsewhere are written against a one-request executor.
+	// query. Opt-in rather than default because the phase-count assertions
+	// elsewhere are written against a one-request executor.
 	searchQuery string
 	searched    bool
 
@@ -596,13 +585,6 @@ func (m *scriptedModel) nextCall() (scriptedCall, bool) {
 	return call, true
 }
 
-// engageOnExecute makes the next turn's executor file a work item.
-func (m *scriptedModel) engageOnExecute() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.engages, m.engaged = true, false
-}
-
 // searchOnExecute makes the next turn's executor call search_knowledge once
 // before it submits, which is what a real seat does when its turn-start
 // knowledge block came back empty.
@@ -622,18 +604,6 @@ func (m *scriptedModel) shouldSearch() (string, bool) {
 	}
 	m.searched = true
 	return m.searchQuery, true
-}
-
-// shouldEngage reports whether this Execute request is the tool-calling one,
-// and marks it spent.
-func (m *scriptedModel) shouldEngage() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.engages || m.engaged {
-		return false
-	}
-	m.engaged = true
-	return true
 }
 
 // newScriptedModel is a scripted model whose harness keeps its state in a
@@ -713,9 +683,7 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 	saw := func(phase string) { m.sawRequest(phase, req) }
 
 	// Keyed on the tool that DISTINGUISHES each phase, in the order that
-	// makes each one unambiguous. submit_* first, because those name one
-	// phase each; onboarding is then the pass that offers mark_onboarded
-	// and neither submit tool.
+	// makes each one unambiguous: submit_* name one phase each.
 	var reply modelReply
 	switch {
 	case offered["submit_review"]:
@@ -760,16 +728,6 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 			reply = toolUse("search_knowledge", map[string]any{"query": query})
 			break
 		}
-		if m.shouldEngage() {
-			// The request that REACHES OUTSIDE the engine. Recorded as execute
-			// like the submitting one, since it is the same phase. A read
-			// alone is not engagement.
-			saw("execute")
-			reply = toolUse("create_work_item", map[string]any{
-				"title": "Send the numbers", "project": "ENG",
-			})
-			break
-		}
 		saw("execute")
 		reply = toolUse("submit_work", map[string]any{
 			// `delivered` with no cited call, which is honest for the
@@ -783,15 +741,6 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 			// rounds run out and the engine writes the outcome itself.
 			"outcome": "delivered",
 			"summary": "Three PRs merged, one incident, zero regressions.",
-		})
-	case offered["mark_onboarded"]:
-		// The first-turn pass, before the executor and on its own budget.
-		// A model that never marked would burn all ten rounds and retry
-		// next turn — correct behaviour, and thirty seconds of it in a
-		// test, which is how this case came to exist.
-		saw("onboarding")
-		reply = toolUse("mark_onboarded", map[string]any{
-			"notes": "Read the team pages; deploys go out on Thursdays.",
 		})
 	default:
 		saw("execute")
@@ -834,7 +783,7 @@ func (m *scriptedModel) misrouted() []string {
 	var bad []string
 	for i, phase := range m.calls {
 		phased := slices.ContainsFunc(strings.Split(m.offered[i], "+"), func(tool string) bool {
-			return tool == "submit_work" || tool == "submit_review" || tool == "mark_onboarded"
+			return tool == "submit_work" || tool == "submit_review"
 		})
 		if phased && m.channels[i] != channelAppend {
 			bad = append(bad, fmt.Sprintf("request %d (%s) on %q, want %q", i, phase, m.channels[i],

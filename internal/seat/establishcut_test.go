@@ -17,8 +17,7 @@ import (
 // A seat enters the held set before its acquire hook runs, so the heartbeat
 // renews its lease throughout ([heldSeat]), and the hook runs under the seat's
 // own lock for as long as it takes. A hook has no total of its own — it spawns
-// MCP children, hydrates the seat's memory and recovers an interrupted
-// executor — so anything that had to wait for that lock waited for the hook:
+// MCP children and recovers an interrupted executor — so anything that had to wait for that lock waited for the hook:
 // the heartbeat dropping a lease it lost, and a drain giving its seats back.
 // These cases hold the host to the rule that replaced the wait: a lost lease
 // and a drain CUT the hook through its context, the seat is never established
@@ -163,8 +162,8 @@ func TestACutSeatWhoseHookReturnedNilIsGivenBack(t *testing.T) {
 
 // TestACutSeatIsNotHeld holds the cut seat out of what the rest of the node
 // reads as held. Its lease is lost or being given back, so nothing may act on
-// it as held: the memory cycle would publish it, a drain's ReleaseAll would
-// wait on its lock, and a sandbox apply would prepare it.
+// it as held: a drain's ReleaseAll would wait on its lock, and a sandbox
+// apply would prepare it.
 //
 // Red before the cut: a drain cuts nothing, and a seat still establishing is
 // listed by both.

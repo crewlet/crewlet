@@ -1,4 +1,18 @@
 {
+  "antigravity-cli": {
+    "carried": {
+      "application_default_credentials.json": "{\n  \"account\": \"\",\n  \"client_id\": \"example-client.apps.googleusercontent.com\",\n  \"client_secret\": \"example-secret\",\n  \"quota_project_id\": \"example-project\",\n  \"refresh_token\": \"refresh-1\",\n  \"type\": \"authorized_user\",\n  \"universe_domain\": \"googleapis.com\"\n}\n"
+    },
+    "other": {
+      "application_default_credentials.json": "{\n  \"account\": \"\",\n  \"client_id\": \"example-client.apps.googleusercontent.com\",\n  \"client_secret\": \"example-secret\",\n  \"quota_project_id\": \"example-project\",\n  \"refresh_token\": \"refresh-other\",\n  \"type\": \"authorized_user\",\n  \"universe_domain\": \"googleapis.com\"\n}\n"
+    },
+    "refresh": {
+      "application_default_credentials.json": "{\n  \"account\": \"\",\n  \"client_id\": \"example-client.apps.googleusercontent.com\",\n  \"client_secret\": \"example-secret\",\n  \"quota_project_id\": \"example-project\",\n  \"refresh_token\": \"refresh-1\",\n  \"type\": \"authorized_user\",\n  \"universe_domain\": \"googleapis.com\"\n}\n"
+    },
+    "seed": {
+      "application_default_credentials.json": "{\n  \"account\": \"\",\n  \"client_id\": \"example-client.apps.googleusercontent.com\",\n  \"client_secret\": \"example-secret\",\n  \"quota_project_id\": \"example-project\",\n  \"refresh_token\": \"refresh-1\",\n  \"type\": \"authorized_user\",\n  \"universe_domain\": \"googleapis.com\"\n}\n"
+    }
+  },
   "claude-code": {
     "carried": {
       ".credentials.json": "{\n  \"claudeAiOauth\": {\n    \"accessToken\": \"access-2\",\n    \"expiresAt\": 1795003600000,\n    \"refreshToken\": \"refresh-2\",\n    \"scopes\": [\n      \"user:inference\"\n    ],\n    \"subscriptionType\": \"max\"\n  }\n}\n"

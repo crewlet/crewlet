@@ -133,14 +133,6 @@
 // (mcpCheckChannel) with values sealed to the request. A draft is tested as a
 // write would leave it; a saved server's latest is kept (coord.MCPCheck).
 //
-// # Memory sync cycles
-//
-// A cycle ([memorySyncInterval]) laps each held seat's pass, then a backlogs'
-// turn of their own, never the cycle's leftovers, which a burst leaves none of.
-// The next starts at the cut turn, or after it if that turn
-// had the whole cycle ([nextStart]): always the cut lets one turn keep every
-// cycle, always the next starves. No seat waits more than 2k + 2 cycles.
-//
 // # Dispatch's order
 //
 // internal/agent/inbox owns the guards. [Dispatcher.Dispatch] reads completion
@@ -548,8 +540,8 @@ var log = logging.Get("engine")
 //
 // Only boot and apply call it, never [NewCompany]: `crewlet validate` must
 // neither write a login nor wait on its lock. It runs before anything calls the
-// epoch's models ([Engine.prepareReflection] on an apply) and, on an apply, after
-// every stage that can refuse the revision, so a refused one leaves no login
+// epoch's models and, on an apply, after every stage that can refuse the
+// revision, so a refused one leaves no login
 // behind. A failure only warns (a node can be logged in by hand); an entry
 // `crewlet llm logout` emptied ([harness.ErrLoggedOut]) warns as
 // `harness_bundle_withheld`.

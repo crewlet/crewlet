@@ -60,9 +60,6 @@ test("a turn walks three steps, and a parked one is in Execute, in its box", () 
   );
   expect(parked.current).toBe("execute");
   expect(parked.steps.map((s) => s.label)).toEqual(["Context", "Execute · in its box", "Review"]);
-  const onboarding = turnSteps(row({ phase: "onboarding" }));
-  expect(onboarding.current).toBe("context");
-  expect(onboarding.steps[0]?.label).toBe("Onboarding");
   expect(turnSteps(row({ phase: "review" })).current).toBe("review");
 });
 
@@ -143,7 +140,6 @@ test("with no word in a step, the steps are the same at every stage of a turn", 
   };
   const steps = ["Context", "Execute", "Review"];
   expect(words({ current_phase: "context" })).toEqual({ steps, detail: "" });
-  expect(words({ current_phase: "onboarding" })).toEqual({ steps, detail: "onboarding" });
   expect(words({ current_phase: "review" })).toEqual({ steps, detail: "" });
   expect(words({ turns: [{ turn_id: "t", started_at: "", stage: "parked" }] })).toEqual({
     steps,

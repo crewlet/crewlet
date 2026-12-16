@@ -66,7 +66,8 @@ import { needsWords } from "~/lib/access.ts";
 import { authorityWords } from "~/lib/refusal.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { goSignIn } from "~/lib/session.ts";
-import { CATALOG, appHeading, type Entry } from "./catalogue.tsx";
+import { appHeading } from "./catalogue.tsx";
+import { CATALOG, type Entry } from "./entries.ts";
 import {
   BUCKET_WORDS,
   useBuiltIns,

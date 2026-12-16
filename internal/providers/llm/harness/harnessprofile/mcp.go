@@ -42,8 +42,8 @@ type MCP struct {
 	// Args: a harness run headless asks nobody, so a tool its permission policy
 	// does not allow is refused rather than run, and a seat that was offered
 	// its tools would find it could call none of them. Prefer a wildcard over
-	// naming each tool, because a tool activated mid-run is not on an argv
-	// written before it.
+	// naming each tool: the seat's tools differ from seat to seat and from one
+	// revision to the next, and an argv naming each goes stale with them.
 	AllowArgs []string `yaml:"allow_args,omitempty"`
 
 	// Seed are files written into the call's working directory for a run
@@ -66,11 +66,13 @@ type MCP struct {
 	// make it again.
 	ToolTimeoutSeconds int `yaml:"tool_timeout_seconds,omitempty"`
 
-	// Relists declares that the harness re-reads the server's tool list when the
-	// server says it changed, mid-run. One that does not never sees a tool
-	// activated during the run, so the engine ends the run after an
-	// activation and starts the next with the new list.
-	Relists bool `yaml:"relists,omitempty"`
+	// PromptLine is one sentence the engine adds after its own note on a call
+	// with tools, which tells the model to act through the `crewlet` server's
+	// tools: for a harness whose model must also be told how it reaches them.
+	// Antigravity CLI names each tool alone and hands its model the schema as a
+	// file, which a phase on the engine host may not read, so its line says
+	// where the schema is read instead.
+	PromptLine string `yaml:"prompt_line,omitempty"`
 
 	// Concurrency is which of one response's calls the harness makes without
 	// waiting for the one before it to be answered. Required, because no
@@ -278,8 +280,8 @@ type FailureEvent struct {
 
 // Match is one condition an event must meet: the value at Path equals Equals,
 // compared as JSON values — a string with a string, a boolean with a boolean, a
-// number with a number — or, where Prefix is set in its place, is a string
-// that begins with Prefix.
+// number with a number — or, where Prefix or OneOf is set in its place, is a
+// string that begins with Prefix, or is one of OneOf.
 type Match struct {
 	Path   Path `yaml:"path,omitempty"`
 	Equals any  `yaml:"equals,omitempty"`
@@ -288,6 +290,9 @@ type Match struct {
 	// `tool:<the tool's name>` beside the `model.meta.response` of a model
 	// request, and no one value tells every tool's from the model's.
 	Prefix string `yaml:"prefix,omitempty"`
+	// OneOf is for a set of names one condition stands for: the builtins an
+	// Antigravity CLI call is refused, any of which ran fails it.
+	OneOf []string `yaml:"one_of,omitempty"`
 }
 
 // ToolTimeout is [MCP.ToolTimeoutSeconds] as a duration.
@@ -411,7 +416,7 @@ func cloneMatches(in []Match) []Match {
 	}
 	out := make([]Match, len(in))
 	for i, m := range in {
-		out[i] = Match{Path: slices.Clone(m.Path), Equals: m.Equals, Prefix: m.Prefix}
+		out[i] = Match{Path: slices.Clone(m.Path), Equals: m.Equals, Prefix: m.Prefix, OneOf: slices.Clone(m.OneOf)}
 	}
 	return out
 }
@@ -446,6 +451,10 @@ func (p *Profile) validateMCP(add func(string, ...any)) {
 			"Claude Code) or in_turn (one at a time). The engine holds a call that ends a phase "+
 			"until the calls beside it have run, and on a harness that makes them in turn those "+
 			"never come until it is answered", m.Concurrency)
+	}
+	if strings.ContainsAny(m.PromptLine, "\r\n") {
+		add("mcp.prompt_line spans lines — write one sentence: it follows the engine's own note " +
+			"on the same line")
 	}
 	if m.ToolTimeoutSeconds <= 0 {
 		add("mcp.tool_timeout_seconds is %d — say how long the harness waits for one call, the "+
@@ -673,9 +682,22 @@ func validateMatches(add func(string, ...any), label string, matches []Match) {
 	}
 	for i, m := range matches {
 		validatePath(add, fmt.Sprintf("%s[%d].path", label, i), m.Path)
+		set := 0
+		for _, given := range []bool{m.Equals != nil, m.Prefix != "", len(m.OneOf) > 0} {
+			if given {
+				set++
+			}
+		}
+		if set > 1 {
+			add("%s[%d] sets more than one of equals, prefix and one_of — a condition is one of them", label, i)
+			continue
+		}
 		if m.Prefix != "" {
-			if m.Equals != nil {
-				add("%s[%d] sets both equals and prefix — a condition is one or the other", label, i)
+			continue
+		}
+		if len(m.OneOf) > 0 {
+			if slices.Contains(m.OneOf, "") {
+				add("%s[%d].one_of holds an empty string — name each value it stands for", label, i)
 			}
 			continue
 		}
@@ -820,6 +842,13 @@ type Requests struct {
 	// `search`. A call in it is the host's, reported by its name; any other
 	// is one of the harness's own.
 	HostNamespace string `yaml:"host_namespace,omitempty"`
+
+	// BareNames says the model names one of the server's tools bare and the
+	// server apart, as arguments to one tool of the harness's own: Antigravity
+	// CLI's call_mcp_tool takes ServerName and ToolName. Its record files the
+	// call under [Requests.HostNamespace], and no tool name of the model's
+	// holds the server's ([Profile.ModelToolPrefix] is empty).
+	BareNames bool `yaml:"bare_names,omitempty"`
 
 	// Owner says which file is this run's record, for a file record under
 	// the seat's home whose name the engine does not choose — see
@@ -1105,6 +1134,10 @@ func (p *Profile) validateRequests(add func(string, ...any)) {
 	case !namespaced && strings.TrimSpace(r.HostNamespace) != "":
 		add("requests.host_namespace is set but no call rule reads a namespace — give the " +
 			"call its namespace path, or drop host_namespace")
+	case r.BareNames && (r.HostNamespace == "" || r.HostPrefix != ""):
+		add("requests.bare_names is set with host_namespace %q and host_prefix %q — a model that "+
+			"names a tool bare has the server apart, so name its namespace and no prefix",
+			r.HostNamespace, r.HostPrefix)
 	}
 	for _, from := range slices.Sorted(maps.Keys(r.Stops)) {
 		if !slices.Contains(StopValues, r.Stops[from]) {

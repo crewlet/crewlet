@@ -71,8 +71,6 @@ type ExecutorWriter interface {
 	DeleteSeat(ctx context.Context, c executordomain.Call, handle string) (statelog.Result, error)
 	ApplyHarnessTurn(ctx context.Context, c executordomain.Call,
 		t executordomain.HarnessTurn) (executordomain.HarnessResult, error)
-	PutHarnessFile(ctx context.Context, c executordomain.Call, handle, harness string,
-		f executordomain.HarnessWrite) (executordomain.HarnessResult, error)
 	RemoveHarnessFile(ctx context.Context, c executordomain.Call,
 		handle, harness, path string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
@@ -83,6 +81,8 @@ type ExecutorWriter interface {
 		object objstore.Key, by string) (statelog.Result, error)
 	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
 		object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error)
+	ResetPlans(ctx context.Context, c executordomain.Call, handle, conversationKey,
+		turn string) (executordomain.PlanResetResult, error)
 }
 
 // The domain's own sides are what a data node serves the log with.
@@ -461,22 +461,6 @@ var opExecutorApplyHarnessTurn = define("executor.apply_harness_turn", opIdempot
 		return w.ApplyHarnessTurn(ctx, a.Call, a.Turn)
 	}).byEngine()
 
-type executorHarnessPutArgs struct {
-	Call    executordomain.Call
-	Handle  string
-	Harness string
-	File    executordomain.HarnessWrite
-}
-
-var opExecutorPutHarnessFile = define("executor.put_harness_file", opIdempotentWrite, executorDomain, false,
-	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessPutArgs) (executordomain.HarnessResult, error) {
-		w, err := b.executorWriter()
-		if err != nil {
-			return executordomain.HarnessResult{}, err
-		}
-		return w.PutHarnessFile(ctx, a.Call, a.Handle, a.Harness, a.File)
-	}).byEngine()
-
 // executorHarnessRemoveArgs names a file, or one entry of it where Key is set.
 type executorHarnessRemoveArgs struct {
 	Call    executordomain.Call
@@ -517,6 +501,25 @@ var opExecutorNameBoxArchive = define("executor.name_box_archive", opIdempotentW
 			return statelog.Result{}, err
 		}
 		return w.NameBoxArchive(ctx, a.Call, a.Box)
+	}).byEngine()
+
+type executorResetPlansArgs struct {
+	Call            executordomain.Call
+	Handle          string
+	ConversationKey string
+	Turn            string
+}
+
+// A person's reset of a conversation's plans is still the ENGINE'S write: its
+// port (internal/engine's SessionPlanResetter) publishes it, the person riding
+// as the Call's actor (package doc, "Who originates a write").
+var opExecutorResetPlans = define("executor.reset_plans", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorResetPlansArgs) (executordomain.PlanResetResult, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return executordomain.PlanResetResult{}, err
+		}
+		return w.ResetPlans(ctx, a.Call, a.Handle, a.ConversationKey, a.Turn)
 	}).byEngine()
 
 type executorBoxActArgs struct {
@@ -770,13 +773,6 @@ func (x ExecutorWrites) ApplyHarnessTurn(ctx context.Context, c executordomain.C
 	return x.harness(call(ctx, x.r, opExecutorApplyHarnessTurn, nil, executorHarnessTurnArgs{Call: c, Turn: t}))
 }
 
-// PutHarnessFile writes one of a seat's harness files whole.
-func (x ExecutorWrites) PutHarnessFile(ctx context.Context, c executordomain.Call, handle, harness string,
-	f executordomain.HarnessWrite) (executordomain.HarnessResult, error) {
-	return x.harness(call(ctx, x.r, opExecutorPutHarnessFile, nil,
-		executorHarnessPutArgs{Call: c, Handle: handle, Harness: harness, File: f}))
-}
-
 // RemoveHarnessFile removes one of a seat's harness files.
 func (x ExecutorWrites) RemoveHarnessFile(ctx context.Context, c executordomain.Call,
 	handle, harness, path string) (executordomain.HarnessResult, error) {
@@ -816,6 +812,15 @@ func (x ExecutorWrites) ReleaseBoxArchive(ctx context.Context, c executordomain.
 	conversationKey, turn string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
 	return x.written(call(ctx, x.r, opExecutorReleaseBoxArchive, nil, executorBoxActArgs{Call: c,
 		Handle: handle, ConversationKey: conversationKey, Turn: turn, Object: object.String(), Reason: reason}))
+}
+
+// ResetPlans records a person's reset of a conversation's plans.
+func (x ExecutorWrites) ResetPlans(ctx context.Context, c executordomain.Call, handle, conversationKey,
+	turn string) (executordomain.PlanResetResult, error) {
+	out, err := call(ctx, x.r, opExecutorResetPlans, nil, executorResetPlansArgs{Call: c, Handle: handle,
+		ConversationKey: conversationKey, Turn: turn})
+	x.r.Observe(out.Position)
+	return out, err
 }
 
 // written observes a write's position as the next read's floor.

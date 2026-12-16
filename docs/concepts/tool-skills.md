@@ -4,8 +4,8 @@ Tool Skills are prompt fragments that teach an agent *how to use* a tool or MCP 
 
 **Two tiers:**
 
-- A short **summary** (≤240 bytes) is always in front of the model: in a delegate worker's and the reviewer's prompt as a catalogue line, and in a seat's executor as the description its harness lists the skill under.
-- A rich **body** (≤32 KB) loads on demand: a worker loads it with the `load_tool_skill(key)` builtin, the executor with its harness's own skill tool (see [The executor's skills are its harness's own](#the-executors-skills-are-its-harnesss-own)).
+- A short **summary** (≤240 bytes) is always in front of the model: in the reviewer's prompt as a catalogue line, and in a seat's executor as the description its harness lists the skill under.
+- A rich **body** (≤32 KB) loads on demand: the executor loads it with its harness's own skill tool (see [The executor's skills are its harness's own](#the-executors-skills-are-its-harnesss-own)).
 
 The prompt prefix stays small (no eager body inlining) and rich content is there the moment the agent needs it.
 
@@ -17,7 +17,7 @@ Skills are **enforced by default**: the engine blocks calls to the tools a skill
 
 The engine hardcodes no tool-specific guidance (no per-tool prompt constants, no per-MCP-server hint sections). It all lives in the knowledge backend: adding an MCP server or tweaking its guidance is a page edit, with no engine change or release.
 
-The structural half of tool decoupling (phase contracts, sub-agent guard and builtins not naming concrete tools) is in [Tool Capabilities](tool-capabilities.md): prompts describe a tool by its *capability*, and the engine derives runtime tool classification from MCP annotations, not a tool-name list.
+The structural half of tool decoupling (phase contracts and builtins not naming concrete tools) is in [Tool Capabilities](tool-capabilities.md): prompts describe a tool by its *capability*, and the engine derives runtime tool classification from MCP annotations, not a tool-name list.
 
 ---
 
@@ -81,7 +81,7 @@ A walk or page read that finds the container as the registry was built from it c
 
 ## Skill file format
 
-Skills are markdown files with YAML frontmatter, the format backend pages round-trip to via the per-backend codec ([below](#page-representation)). The repository ships ten bundled examples under `examples/tool-skills/`.
+Skills are markdown files with YAML frontmatter, the format backend pages round-trip to via the per-backend codec ([below](#page-representation)). The repository ships eight bundled examples under `examples/tool-skills/`.
 
 ```markdown
 ---
@@ -107,7 +107,7 @@ You have access to GitHub via MCP. Capabilities:
 |---|---|---|
 | `key` | yes | Stable identifier. By convention `mcp:<server>`, `tool:<name>`, or `skill:<descriptive>`. Used for idempotency on re-import, prefix-cache ordering, and as the argument to `load_tool_skill`. |
 | `trigger` | yes | A discriminated expression; see *Triggers* below. |
-| `phases` | yes | Turn phases this skill is **catalogued** in: any subset of `execute`, `review`, `subagent`. |
+| `phases` | yes | Turn phases this skill is **catalogued** in: `execute`, `review` or both. |
 | `title` | yes | Header when the body loads. |
 | `summary` | yes | ≤240-byte one-liner, always inline in the per-phase catalogue. Keep it tight. |
 | `required` | no (default `true`) | Load-before-use safeguard. When `true`, the engine **rejects** calls to the tools the trigger covers until the LLM has loaded this skill via `load_tool_skill` in the current session. `false` is advisory. See *Required skills* below. |
@@ -133,9 +133,8 @@ trigger:
 # Several tools that share guidance
 trigger:
   any_of:
-    - tool: query_episodes
+    - tool: search_knowledge
     - tool: confluence_search
-    - tool: refresh_memory
 
 # Composite: only when an agent has both atlassian AND slack
 trigger:
@@ -203,15 +202,14 @@ A skill is **catalogued** in a phase's prompt when its declared `phases` include
 |---|---|---|
 | **Execute** | every tool the executor can reach (first-party and every MCP server's), and the names of the MCP servers whose tools reach the seat | Matched once, at each launch of the run, and the guard is armed over the same names, so a required skill for an MCP tool is enforced as the run was told. Handed to the run's harness as its own skills, not listed in its prompt ([below](#the-executors-skills-are-its-harnesss-own)). |
 | **Review** | empty (Review has no domain tools) | MCP-server-keyed skills still appear when an operator lists Review in the skill's `phases`. |
-| **Sub-agent** | the delegated task's allowlist | Same matching as Execute, against the worker's narrower surface. `subagent` is the wire name of the worker phase |
 
-`execute`, `review` and `subagent` are the only names `phases:` accepts; an unrecognised one is a parse error.
+`execute` and `review` are the only names `phases:` accepts; an unrecognised one is a parse error.
 
 Within a phase, catalogue entries are sorted in **alphabetical key order** so the prompt prefix stays byte-stable across turns (prefix-cache stability).
 
-Catalogue position: right after a worker's task, and **immediately after the review header** in Review, so guidance precedes the evidence it is weighed against. Review's catalogue has its own header asking the reviewer to weigh the work against the conventions listed; it names no loader, since the reviewer's only tool is its submission. The executor's prompt carries no catalogue.
+Catalogue position: **immediately after the review header** in Review, so guidance precedes the evidence it is weighed against. Review's catalogue has its own header asking the reviewer to weigh the work against the conventions listed; it names no loader, since the reviewer's only tool is its submission. The executor's prompt carries no catalogue.
 
-**Every offer is recorded.** Each prompt that carries a catalogue (the reviewer's and each delegate worker's) and each launch that hands the executor's harness its skills publishes one [`knowledge_read`](knowledge-system.md#what-agents-read) with `via: skill_injected`, naming the page behind every skill offered, so "which skill pages reach our agents" counts pages shown as well as loaded.
+**Every offer is recorded.** Each prompt that carries a catalogue (the reviewer's) and each launch that hands the executor's harness its skills publishes one [`knowledge_read`](knowledge-system.md#what-agents-read) with `via: skill_injected`, naming the page behind every skill offered, so "which skill pages reach our agents" counts pages shown as well as loaded.
 
 ### The executor's skills are its harness's own
 
@@ -221,19 +219,19 @@ Every executor harness loads skills of its own: Claude Code with its `Skill` too
 - **Its description** is its summary, ending with "Required: load this skill before you call the tools it covers." for a required skill.
 - **Its body** is what `load_tool_skill` answers: title, summary and body, with [skill variables](#skill-variables) substituted. Claude Code reads it as any skill of its own, so a `` !`command` `` there runs as the skill loads and `$ARGUMENTS` is a placeholder; Codex and OpenCode hand it to their model as written. Write a body for every phase that reads it, or keep that syntax to skills only a Claude Code executor loads.
 
-**A load is the engine's own.** The run's harness reports each load to the run's [tool bridge](code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box) (a hook on Claude Code, a plugin on OpenCode, the note helper on Codex, which sees the shell command that read the skill's `SKILL.md`), and the bridge records it as the run's own `load_tool_skill` call of the skill's key. So the [guard](#required-skills--load-before-use-enforcement) unlocks the skill's tools, the skill's page records the load (`skill_used`, and a `knowledge_read` with `via: skill_loaded`), the run's record lists it, and every later segment of the run replays it, as for a worker's load. `load_tool_skill` is never listed to the executor's harness: its own skill tool is the loader its model knows.
+**A load is the engine's own.** The run's harness reports each load to the run's [tool bridge](code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box) (a hook on Claude Code, a plugin on OpenCode, the note helper on Codex, which sees the shell command that read the skill's `SKILL.md`), and the bridge records it as the run's own `load_tool_skill` call of the skill's key. So the [guard](#required-skills--load-before-use-enforcement) unlocks the skill's tools, the skill's page records the load (`skill_used`, and a `knowledge_read` with `via: skill_loaded`), the run's record lists it, and every later segment of the run replays it. `load_tool_skill` is never listed to the executor's harness: its own skill tool is the loader its model knows.
 
 ---
 
 ## Body loading
 
-Catalogue entries carry only the summary. The full body reaches the LLM via `load_tool_skill(key)`, a built-in tool registered alongside `lookup_colleague` / `query_episodes` / etc.:
+Catalogue entries carry only the summary. The full body reaches the LLM via `load_tool_skill(key)`, a built-in tool registered alongside `lookup_colleague` / `search_knowledge` / etc.:
 
 ```
 load_tool_skill(key="mcp:github") → returns the full body as a tool result
 ```
 
-Available in **Sub-agent**, and on the executor's surface, where it is the call the run's bridge records a load its harness reports as (never listed to the executor's harness, whose own skill tool loads the skill ([above](#the-executors-skills-are-its-harnesss-own))). A key that does not exist is refused `not_found` with the keys that hold it first ("did you mean `skill:artifacts`?" for `artifacts`) and then every registered key, at most 30, so the LLM recovers in one step.
+Available on the executor's surface, where it is the call the run's bridge records a load its harness reports as (never listed to the executor's harness, whose own skill tool loads the skill ([above](#the-executors-skills-are-its-harnesss-own))). A key that does not exist is refused `not_found` with the keys that hold it first ("did you mean `skill:artifacts`?" for `artifacts`) and then every registered key, at most 30, so the LLM recovers in one step.
 
 Review has no `load_tool_skill`: its contract is the decision enum, not domain action.
 
@@ -245,7 +243,7 @@ Each load publishes a `skill_used` naming the page the skill was read from (`sou
 
 ## Required skills — load-before-use enforcement
 
-Models sometimes skip `load_tool_skill` and use a tool without reading its practices. Skills are therefore **enforced by default** (`required: true`), **in code, not in prompts**: every tool call in Execute and Sub-agent sessions passes the engine's dispatch gate, and a call to a tool the skill's trigger covers is rejected until the LLM has successfully called `load_tool_skill(key)` **in the same session**:
+Models sometimes skip `load_tool_skill` and use a tool without reading its practices. Skills are therefore **enforced by default** (`required: true`), **in code, not in prompts**: every tool call in Execute sessions passes the engine's dispatch gate, and a call to a tool the skill's trigger covers is rejected until the LLM has successfully called `load_tool_skill(key)` **in the same session**:
 
 ```
 Tool 'create_pull_request' is gated behind a required tool skill you
@@ -266,9 +264,9 @@ crewlet:mcp-github with your skill tool first, then retry
 create_pull_request.
 ```
 
-**Session scope.** "Loaded" means the body is in *this model's context*, so the executor, reviewer and each worker load a skill themselves; details in [Session scope](#session-scope--why-per-phase-not-per-turn).
+**Session scope.** "Loaded" means the body is in *this model's context*, so the executor and the reviewer load a skill themselves; details in [Session scope](#session-scope--why-per-phase-not-per-turn).
 
-**The exempt set is about deadlock, not policy.** `load_tool_skill` itself, the discovery meta-tools, and the phase submitters are never blocked, whatever a trigger says: gating the unlock would make a session unrecoverable, gating discovery adds rounds without protecting anything, and gating a submitter would brick the phase. A misauthored trigger can cost a phase some tools, never the phase. Every block publishes a `phase.tool_skill_blocked` event (agent, phase, tool, skill keys, turn id) so operators can see agents attempting to skip required practices.
+**The exempt set is about deadlock, not policy.** `load_tool_skill` itself and the phase submitters are never blocked, whatever a trigger says: gating the unlock would make a session unrecoverable, and gating a submitter would brick the phase. A misauthored trigger can cost a phase some tools, never the phase. Every block publishes a `phase.tool_skill_blocked` event (agent, phase, tool, skill keys, turn id) so operators can see agents attempting to skip required practices.
 
 ### Opting out — advisory skills
 
@@ -295,9 +293,9 @@ Enforcement gates exactly the tools the trigger names:
 
 ### Session scope — why "per phase", not "per turn"
 
-"Loaded" is tracked per **LLM session**, one phase's message history. A body a worker loaded is *not in its parent's context*, which is the point: the practices must be in the context of the model making the call.
+"Loaded" is tracked per **LLM session**, one phase's message history. The practices must be in the context of the model making the call.
 
-- **Kept:** a round-cap extension continues the same history. So does a `self_iterate` whose executor run continues the turn's session, and a relaunch (a person's answer, a loss, a replaced sign-in, a session its provider refused, a reviewer's send-back) that [continues the turn's harness session](code-sandbox.md#a-relaunch-continues-the-turns-session), from the job's kept capture in whatever box: its guard holds the keys that job's launch was armed with and the job's own loads, never another session's ([Runtime invariants](turn-engine.md#runtime-invariants), 8). Where the capture is what is restored, loads count through the point it was saved at; where its own box's copy is, only if the job's harness ended its own run, since a cut-off copy may lack a load it never wrote.
+- **Kept:** a `self_iterate` whose executor run continues the turn's session keeps the same history, and so does a relaunch (a person's answer, a loss, a replaced sign-in, a session its provider refused, a reviewer's send-back) that [continues the turn's harness session](code-sandbox.md#a-relaunch-continues-the-turns-session), from the job's kept capture in whatever box: its guard holds the keys that job's launch was armed with and the job's own loads, never another session's ([Runtime invariants](turn-engine.md#runtime-invariants), 8). Where the capture is what is restored, loads count through the point it was saved at; where its own box's copy is, only if the job's harness ended its own run, since a cut-off copy may lack a load it never wrote.
 - **Fresh (empty guard):** a `self_iterate` iteration whose executor run starts a harness session of its own, and a relaunch that starts one. A launch that cannot continue the session after all arms an empty guard. A run whose box finds only as it starts that it cannot restore the session (an archive that does not unpack, an import OpenCode refuses) starts its own and says so by the bridge token its harness dials, before its first call, so the guard is put back to empty. The run's record keeps what the box said, so later rebuilds hold the launch's skills only where the box took the session up ([Which session the box started](code-sandbox.md#which-session-the-box-started)).
 - **Parked executor run:** the guard outlives its launching segment. The parked turn's state carries the keys the launch armed it with, as armed before the run started (never a load the harness reported while the launch was still returning). The run's own job's loads (every load its harness reported, recorded as a bridged call on its row) are replayed by every rebuild, never an earlier job's of the round, beside the names the harness was handed them under, so a refusal after a restart names the skill as the harness lists it. Rebuilds happen when a node reopens a working run's session after a restart or seat move and when the run is collected, possibly on another node; collection makes no gated call so it refuses nothing, but is rebuilt the same way so segments cannot drift.
 
@@ -305,12 +303,12 @@ The guard is armed once the launch has decided which session its run takes up, b
 
 ### Discoverability and guardrails
 
-- Catalogued required skills carry a visible `(required — load before use)` marker plus a one-line enforcement note in the `## Tool skills` section, and a required skill handed to the executor's harness says so in its description, so the model learns the contract up front; the block message is the recovery path, not discovery. Review renders required skills *unmarked*: it has no domain tools and no `load_tool_skill`, so nothing is enforced there.
-- Engine plumbing is exempt (`load_tool_skill` itself, `activate_tool`, `list_mcp_server_tools`, `submit_work`, `submit_review`).
-- The guard only arms when the session can satisfy it: `load_tool_skill` is always on the executor's surface (a load its harness reports is recorded as that call) and rides along on every worker surface that can reach it. A surface without it (e.g. a custom always-on override that removed the loader) disables enforcement for that session rather than soft-locking the LLM, with a `skill_guard_disabled_no_loader` warning.
+- A required skill handed to the executor's harness says so in its description, so the model learns the contract up front; the block message is the recovery path, not discovery. Review renders required skills *unmarked*: it has no domain tools and no `load_tool_skill`, so nothing is enforced there.
+- Engine plumbing is exempt (`load_tool_skill` itself, `submit_work`, `submit_review`).
+- The guard only arms when the session can satisfy it: `load_tool_skill` is always on the executor's surface (a load its harness reports is recorded as that call). A surface without it (e.g. a custom always-on override that removed the loader) disables enforcement for that session rather than soft-locking the LLM, with a `skill_guard_disabled_no_loader` warning.
 - A failed `load_tool_skill` call (wrong key, registry error) does **not** unlock anything.
 
-An enforced skill costs one extra tool round plus the body tokens, only in sessions that use a covered tool. When several enforced skills cover the same tool, the block message lists every missing key and the LLM can load them all in one round of parallel `load_tool_skill` calls. **Most bundled examples ship enforced**: narrow practices like `skill:platform_mentions` gate only their exact tools (and `skill:artifacts`, the artifact design contract, gates only `create_artifact`, `publish_artifact` and `upload_artifact_asset`, never the reads), and the server-wide enforced skills (`mcp:github` / `mcp:gitlab`) keep ~100-token one-pager bodies. Two bundled skills are advisory (`required: false`): `skill:getting_unstuck` and `skill:retrieval_research`, practice prose triggered on the commonest calls a seat makes (every post on the company's own chat or Slack, work-item and page comment and `a2a_ask` for the first; every knowledge search, work-item read, episode query and memory refresh for the second). Enforcing either would make those calls wait on judgement rather than on markup a call can get wrong, inverting the trigger-width rule above.
+An enforced skill costs one extra tool round plus the body tokens, only in sessions that use a covered tool. When several enforced skills cover the same tool, the block message lists every missing key and the LLM can load them all in one round of parallel `load_tool_skill` calls. **Most bundled examples ship enforced**: narrow practices like `skill:platform_mentions` gate only their exact tools (and `skill:artifacts`, the artifact design contract, gates only `create_artifact`, `publish_artifact` and `upload_artifact_asset`, never the reads), and the server-wide enforced skills (`mcp:github` / `mcp:gitlab`) keep ~100-token one-pager bodies. Two bundled skills are advisory (`required: false`): `skill:getting_unstuck` and `skill:retrieval_research`, practice prose triggered on the commonest calls a seat makes (every post on the company's own chat or Slack, work-item and page comment and `a2a_ask` for the first; every knowledge search and work-item read for the second). Enforcing either would make those calls wait on judgement rather than on markup a call can get wrong, inverting the trigger-width rule above.
 
 ---
 
@@ -407,7 +405,7 @@ The container is also **excluded from notification routing**. Its webhooks still
 | Two pages declare the same key | The lower id (on Confluence, the older page) is served on every node, and `skill_key_duplicated` names both. Give the shadowed page its own key or remove it. |
 | Misauthored skill body | Degrades every agent on the matching tool/MCP surface on the next webhook tick. Roll back with Confluence page history, or re-push the source with `crewlet confluence import`. |
 | Chronic `phase.tool_skill_blocked` events on one skill | The model keeps trying the tool before loading the required skill. Recovery works (the block message names the key) but each block wastes a round: rewrite the catalogue `summary` so the load happens proactively, or narrow the `trigger` if over-scoped. |
-| Required skill on a surface without `load_tool_skill` | The guard is not armed for that session, rather than soft-locking it. Execute always carries the loader and a worker gets it whenever its parent can reach it, so this affects a worker whose parent lacks it and the reviewer (no domain tools to gate). |
+| Required skill on a surface without `load_tool_skill` | The guard is not armed for that session, rather than soft-locking it. Execute always carries the loader, so this affects the reviewer (no domain tools to gate). |
 | An executor's harness never reports a load | Its covered tools stay refused, each refusal naming the skill to load. A Claude Code release older than 2.1.118 has no hook to report one, so a run with a required skill is refused on it before it starts ([A run's own skills](code-sandbox.md#a-runs-own-skills)); a harness that loaded a skill under a name nobody filled in logs `mcp_bridge_skill_unsubstituted` once. |
 | Skill references a `${var}` missing from `skill_variables` | A literal `${name}` would reach an LLM prompt, so the registry logs `skill_variable_unresolved` (skill key, variable, field) whenever a walk or single-page update registers the skill, and re-checks every skill on each config apply. |
 | Trigger names a tool that exists nowhere (e.g. an upstream MCP server renamed it) | Matching is exact-string, so the skill silently stops cataloguing and, if required, gating. The engine checks every skill against the current epoch's tool surface (`skills.Registry.Audit`) after every registry change the skill sync makes and whenever an epoch becomes current (boot and every config apply), always against the epoch serving at that moment, not one an apply is still building. A **partially live** skill with a dangling tool name logs `skill_trigger_partially_dangling` (warning: near-certain name drift); a skill whose whole trigger matches nothing logs `skill_trigger_matches_nothing` (info: plausibly for a stack this org doesn't run). |

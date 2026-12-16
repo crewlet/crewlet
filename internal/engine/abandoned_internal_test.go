@@ -12,7 +12,7 @@ import (
 )
 
 // A CALL NOBODY WAITED FOR IS TOLD TO THE COPY IN ITS BOX, end to end: a
-// `delegate` the job's harness gave up on (mcpbridge.Call.Abandoned) reaches the
+// call the job's harness gave up on (mcpbridge.Call.Abandoned) reaches the
 // session's ledger while the job is parked on its question, before the answer's
 // resume reads the round's log; it is logged as the job's own call, numbered
 // below every read the relaunch makes, and marked. The copy relaunched in its
@@ -42,7 +42,7 @@ func TestACallNobodyWaitedForIsToldToTheCopyInItsBox(t *testing.T) {
 			// THE JOB'S SESSION'S LEDGER, bound to the job and its round as the
 			// launch binds the bridge's own.
 			l := &bridgeLedger{store: asking.pending}
-			l.bind(row.NamedJob(0, "", 0))
+			l.bind(row.NamedJob(0, sandbox.JobTerms{}))
 			parkedOnAHeldCall(t, asking.pending, turnID, row.LaunchID)
 
 			// THE CALL ITS HARNESS GAVE UP ON LANDS DURING THE PARK, recorded as

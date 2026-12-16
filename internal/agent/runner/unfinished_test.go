@@ -76,8 +76,7 @@ func TestACallStillInFlightIsCountedByItsIdentityOnEveryPath(t *testing.T) {
 		calls := turnctx.NewCallLog()
 		r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
 			buildOpts{calls: calls, register: register})
-		if _, err := r.ReopenAgentRun(context.Background(), state, nil, inFlight, nil, nil, runner.Bridged{},
-			false); err != nil {
+		if _, err := r.ReopenAgentRun(context.Background(), state, nil, inFlight, nil, false); err != nil {
 			t.Fatalf("ReopenAgentRun: %v", err)
 		}
 		check(t, calls)
@@ -91,8 +90,7 @@ func TestACallStillInFlightIsCountedByItsIdentityOnEveryPath(t *testing.T) {
 			Result: runner.UnfinishedNote, Failed: true, Unfinished: true}}}}
 		r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
 			buildOpts{calls: calls, register: register})
-		if _, err := r.ReopenAgentRun(context.Background(), closed, nil, nil, nil, nil, runner.Bridged{},
-			false); err != nil {
+		if _, err := r.ReopenAgentRun(context.Background(), closed, nil, nil, nil, false); err != nil {
 			t.Fatalf("ReopenAgentRun: %v", err)
 		}
 		if got := calls.Ordinal("set_status", map[string]any{}); got != 1 {

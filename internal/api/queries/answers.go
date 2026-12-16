@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/insights"
@@ -309,18 +310,6 @@ type Sources struct {
 	// question unregistered.
 	FleetBroker BrokerLister
 
-	// Memory is a seat's memory — its diary, episodes, the skills it drafted
-	// and what it learned about the people it works with — ANSWERED BY THE
-	// NODE HOLDING THE SEAT (internal/learning/memread). Every node keeps a
-	// copy of every seat it ever ran and only the holder keeps it current,
-	// so any other node describes the seat as of its last run there.
-	//
-	// HANDED THE SEAT WHOLE ([memread.Seat]: agent id and handle), resolved
-	// here from the org the answer is made of: the node that answers may
-	// hold a different org from the node that asked. Nil leaves
-	// `agent_memory`, `agent_episode` and `memory_overview` unregistered.
-	Memory SeatMemory
-
 	// Channels is the fleet's agent-to-agent authorization record. A
 	// consumer-defined interface rather than the whole coord.Fleet: this
 	// surface reads open channels and nothing else, and a source that could
@@ -408,6 +397,17 @@ type Sources struct {
 	// ESTATE ROUTER, so a node without `data` answers as a data node does.
 	// Nil leaves `executor_sessions` and `executor_session` unregistered.
 	ExecutorSessions ExecutorSessions
+
+	// HarnessMemory is the files each seat's harness keeps between turns,
+	// read through the estate router and opened out of their sealed objects
+	// on this node (harnessmemory.go). Nil leaves `seat_harness_memory` and
+	// `seat_harness_file` unregistered.
+	HarnessMemory SeatHarnessMemory
+
+	// HarnessFormats splits a harness file into entries by the format its
+	// row names, as the executor log's writer does (executordomain.WriterDeps):
+	// nil is the builtin set.
+	HarnessFormats executorkeep.Formats
 
 	// SessionObjects opens a session's sealed object in the fleet's one
 	// object store, which every node reaches. Nil — a node with no object
@@ -1033,6 +1033,9 @@ func Register(r *Registry, s Sources) {
 		r.Register("executor_sessions", DecidedBy(authz.ActionSeatTrailRead), s.executorSessions)
 		if s.SessionObjects != nil {
 			r.Register("executor_session", DecidedBy(authz.ActionSeatTrailRead), s.executorSession)
+			// ITS PLANS AND TASK LISTS, the harness's model's words read from the
+			// same object: the trail too (see executorsessionplans.go).
+			r.Register("executor_session_plans", DecidedBy(authz.ActionSeatTrailRead), s.executorSessionPlans)
 		}
 	}
 	if s.Retention != nil {
@@ -1213,26 +1216,13 @@ func Register(r *Registry, s Sources) {
 			r.Register("chat_reach", Requires(iam.GrantChatlet), s.chatReach)
 		}
 	}
-	if s.Memory != nil {
-		// A SEAT'S TRAIL — what it remembers and what it said — ANSWERED
-		// BY THE HOLDER, and saying which node that was (see
-		// [Sources.Memory]). Decided per seat by
-		// [authz.ActionSeatTrailRead] — the seat, its lead, or an admin —
-		// the one verb these and a seat's executor sessions ask, so the
-		// halves of what a seat has said and remembered cannot answer one
-		// reader differently.
-		r.Register("agent_memory", DecidedBy(authz.ActionSeatTrailRead), s.agentMemory)
-		// ONE EPISODE WHOLE, which the listing carries the openings of —
-		// a page of fifty whole asks could be more than the transport
-		// takes. Half of the same trail, so decided per seat by the same
-		// verb.
-		r.Register("agent_episode", DecidedBy(authz.ActionSeatTrailRead), s.agentEpisode)
-		// EVERY AGENT SEAT'S TOTALS IN ONE ANSWER, each counted by its
-		// holder in one scatter — what the diaries list draws, where a
-		// read per seat would be a lease read and a scatter per row.
-		// Decided per seat too, so the list holds the seats the caller's
-		// trail reaches and no others.
-		r.Register("memory_overview", DecidedBy(authz.ActionSeatTrailRead), s.memoryOverview)
+	if s.HarnessMemory != nil {
+		// WHAT A SEAT'S HARNESS KEEPS BETWEEN TURNS, so decided per seat by
+		// the verb the rest of its trail is: the seat, its lead, or an admin.
+		// Its listing names files and entries, never their text; one file's
+		// text is its own question.
+		r.Register("seat_harness_memory", DecidedBy(authz.ActionSeatTrailRead), s.seatHarnessMemory)
+		r.Register("seat_harness_file", DecidedBy(authz.ActionSeatTrailRead), s.seatHarnessFile)
 	}
 	if s.Channels != nil {
 		// EVERY SEAT'S ASKS OF EVERY OTHER: the company-wide trail, so

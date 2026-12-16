@@ -29,7 +29,7 @@ import (
 // The executor is its harness's own run in a box: its loop, shell and edits.
 // Its tools reach it over the MCP bridge, through the SAME tools.Surface every
 // engine-driven phase calls; the engine keeps the rest, refusing to fork it:
-//   - the PROMPT (identity, chart, memory, skills, workers), built once here;
+//   - the PROMPT (identity, chart, memory, skills), built once here;
 //   - the SURFACE and its skill guard: a tool denied to the seat is denied it;
 //   - the SUBMISSION (submit_work over the bridge), its outcomes and rescue;
 //   - the REVIEWER, the engine's own loop: it is not the thing reviewed.
@@ -147,12 +147,6 @@ type AgentRunRequest struct {
 	// recorded on the run's bridge session as the run's load_tool_skill
 	// call of the skill's key ([HandedSkills.Listed]). Nil hands none.
 	Skills HandedSkills
-
-	// Spend is what the calls Surface serves cost the engine, counted
-	// apart from this segment because they happen after it — see
-	// [BridgedSpend]. The launcher records its running total with every
-	// bridged call, for the segment that resumes from the run to pay.
-	Spend *BridgedSpend
 
 	// Round is the turn iteration this executor is, so the run's record and
 	// the resumed phase agree about which round they are in.
@@ -359,8 +353,8 @@ type SessionDecision struct {
 	// Base says the session is the one the conversation's last turn left
 	// ([SessionBasis.Base]) — never one whose skills this turn's guard holds,
 	// so the guard is armed empty; InPlace that it is continued in the box
-	// that turn left ([SessionContinuation.Brief]), Recreated that box's
-	// container made again ([SessionContinuation.Recreated]), Restored its home
+	// that turn left ([SessionContinuation.Brief]), Recreated that box made
+	// again over its home ([SessionContinuation.Recreated]), Restored its home
 	// restored into a new box ([SessionContinuation.Restored]); and Moved why it
 	// is not, where the brief handed says so ([SessionContinuation.Taken],
 	// [SessionContinuation.Elsewhere], [SessionContinuation.Gone],
@@ -405,18 +399,19 @@ type SessionContinuation struct {
 	// ([SessionProber]); the launch takes up exactly that one.
 	Basis SessionBasis
 
-	// Brief is the run's prompt in the box the session was last worked in,
-	// and Replaced in any other — Brief and what a box that replaced that
-	// one changes (continued.go). Of a session the conversation's last turn
-	// left, Brief is for the box that turn left, kept where it ran, "" where
-	// none is kept on this node ([BaseBasis.Box]), and Recreated for it with
-	// its container made again; Restored for its home restored into a new box,
-	// "" where the log names no sealed box of it ([BaseBasis.Sealed]); Taken
-	// for a new box where another turn took that one first, Gone where its
-	// home is gone, Unsealed where its sealed home could not be read back,
-	// Unrestored where the node's restores stayed busy past the launch's wait,
-	// and Elsewhere where another node keeps it ([BaseBasis.KeptOn]).
-	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Unrestored string
+	// Brief is the run's prompt in the box the session was last worked in, and
+	// Replaced in any other: Brief and what a box that replaced that one
+	// changes (continued.go). Of a session the last turn left, Brief is for the
+	// box it left, kept here, "" where none is ([BaseBasis.Box]); Recreated for
+	// it made again over its home; Restored for its home restored into a new
+	// box, "" where the log names no sealed box ([BaseBasis.Sealed]). A new
+	// box's, where another turn took it first, is Taken; its home gone, Gone;
+	// its seal unread, Unsealed; the restores busy past the wait, Unrestored;
+	// no longer fitting, Mismatch; its storage mounted by no node in time,
+	// Unreachable; naming no setup record to bring its shared memory back to,
+	// SetupUnknown; kept by another node, Elsewhere ([BaseBasis.KeptOn]).
+	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Unrestored, Mismatch,
+	Unreachable, SetupUnknown string
 
 	// Told is what Brief and Replaced told of the round the launch carries
 	// on, which is the same for both: the reads they counted without listing
@@ -776,10 +771,18 @@ type BaseBasis struct {
 	// is the node its end says keeps it, "" for none. Sealed is that box's
 	// home sealed to move, as the executor log names it (internal/sandbox's
 	// SealedBoxOf), nil where it does not: read once, for its lead here and
-	// for the launch's restore.
-	Box    *KeptBoxBasis
-	KeptOn string
-	Sealed *executorkeep.BoxArchiveRow
+	// for the launch's restore. BoxLost says the box was kept and went on with
+	// another turn or is gone, or its record could not be read: which, the
+	// launch's to say.
+	Box     *KeptBoxBasis
+	KeptOn  string
+	Sealed  *executorkeep.BoxArchiveRow
+	BoxLost bool
+
+	// Unmoved is why the box KeptOn names was not moved here, where the
+	// launch asked that node to seal it (internal/engine's
+	// boxarchiveasker.go): "" where it was, or where nothing was asked.
+	Unmoved executorkeep.BoxLoss
 }
 
 // KeptBoxBasis is the box a conversation's last turn left, kept where it ran:
@@ -802,6 +805,25 @@ type KeptBoxBasis struct {
 // and every launch starts fresh, or in place.
 type SessionProber interface {
 	ProbeSession(ctx context.Context) SessionBasis
+}
+
+// MemoryNoter is an [AgentLauncher] that names where the harnesses of the
+// seat's executor chain keep their own memory, the note "## Your memory"
+// carries ([prompts.ExecutorInput.MemoryNote]): asked before the prompt is
+// rendered, so the prompt recorded is the prompt sent. From the chain, not the
+// member a launch picks, so a fallback's harness finds its own note there.
+// OPTIONAL: a launcher without it is asked nothing, and the section carries
+// its rule alone.
+type MemoryNoter interface {
+	MemoryNote(ctx context.Context) string
+}
+
+// memoryNote is the launcher's [MemoryNoter] answer, "" where it has none.
+func (r *Runner) memoryNote(ctx context.Context) string {
+	if n, ok := r.cfg.Launcher.(MemoryNoter); ok {
+		return n.MemoryNote(ctx)
+	}
+	return ""
 }
 
 // HoldingsAsker is an [AgentLauncher] that reads which of a round's calls the
@@ -835,7 +857,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	history []ledger.Iteration,
 ) (_ turn.Work, _ turn.Surface, err error) {
 	defer origin.Stamp(&err)
-	snapshot := r.executorUniverse(r.seatSnapshot())
+	snapshot := r.seatSnapshot()
 
 	// The submission tool is on the surface because it is how the executor
 	// says what it did. The harness calls it over the bridge, and the value it
@@ -849,11 +871,6 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		typedPickup(r.cfg.Reply, r.pickupAnswer, keptWhole(makingWork(r.cfg.Reply,
 			func() []ledger.Call { return turn.Record(history, calls(surface)) },
 			func() turn.Surface { return describe(surface) }))))
-
-	// ITS OWN METER: every call this surface serves is the harness's, made
-	// over the bridge after this segment has suspended and charged what it
-	// spent — see [BridgedSpend].
-	bridged := NewBridgedSpend()
 
 	// THE NOTES THIS BRIEF IS THE FIRST TO READ, after every one the turn
 	// read before — and the launch's from here: handed back on every way out
@@ -887,7 +904,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	// whether its surface offers the tools that reach them.
 	around := r.runsAround(ctx)
 	user = user.Then(prompts.KeyRunsAround, prompts.RunsAround(around, r.cfg.Turn.Context.FenceBoundary()))
-	built, err := r.surfaceWith(ctx, r.meterFor(bridged), phase.Execute, round, snapshot, submit,
+	built, err := r.surfaceWith(phase.Execute, round, snapshot, submit,
 		append(executorActive(snapshot, r.boxServers()), r.runTools(around)...))
 	if err != nil {
 		r.steerReturn(ctx, Launched{}, fresh)
@@ -904,7 +921,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		// middle among them: the session continued is that round's job's.
 		collected := roundCalls{of: r.cfg.Resume.State.Round, bridged: r.cfg.Resume.Bridged,
 			unfinished: r.cfg.Resume.Unfinished, elided: r.cfg.Resume.Elided,
-			lateElided: r.cfg.Resume.LateElided, absorbed: r.cfg.Resume.Absorbed}
+			lateElided: r.cfg.Resume.LateElided}
 		// A SEND-BACK'S LEAD TELLS NO HELD CALL, so every call a person
 		// approved after the save is told among the rest, but one a lead it
 		// tells again tells ([Runner.keptSession]).
@@ -950,7 +967,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		return r.lostSection(basis, v, built, false)
 	}, freshVerdict)
 	user, _ = briefs.fresh.now()
-	system := r.executorSystem(built)
+	system := r.executorSystem(ctx, built)
 	// ITS TOOL SKILLS, handed to its harness as the harness's own rather
 	// than listed in its prompt (handedskills.go), matched against the
 	// surface it is launched with.
@@ -968,7 +985,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	// bounded by `max_turns`. See [agentRunResult].
 	emit := r.emitter()
 	began := time.Now()
-	caps := roundCaps{max: runRound, ceiling: runRound}
+	caps := roundCaps{max: runRound}
 	emit.started(ctx, phase.Execute, round, system, user, surface, caps)
 	decided := &launchDecided{}
 
@@ -992,7 +1009,6 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		Started:      r.sessionStarted(ctx, emit, round, system, surface, caps, briefs, decided),
 		Surface:      surface,
 		Skills:       handed,
-		Spend:        bridged,
 		Round:        round,
 		OnFallback:   func(f chain.Fallback) { emit.fallback(ctx, phase.Execute, round, f) },
 		OnFleetPick:  func(p *fleet.Pick) { emit.fleetPicked(ctx, phase.Execute, p) },
@@ -1055,9 +1071,9 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 		carry = asked.withReturned(bridgedCalls, r.cfg.Resume.Unfinished)
 	}
 	logged := bridgedLedger(bridgedCalls)
-	elided, absorbed := r.cfg.Resume.Elided, r.cfg.Resume.Absorbed
+	elided := r.cfg.Resume.Elided
 	read := r.cfg.Resume.BridgedRead
-	snapshot := r.executorUniverse(r.seatSnapshot())
+	snapshot := r.seatSnapshot()
 	var surface *tools.Surface
 	// A SUBMISSION CITES THE CARRIED RUN'S CALLS TOO: the relaunched run is
 	// the same round, and the collection judges its submission against
@@ -1072,21 +1088,20 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 				return turn.Record(history, append(carried, calls(surface)...))
 			},
 			func() turn.Surface { return describe(surface) }))))
-	bridged := NewBridgedSpend()
 	// THE TURN'S CALL LOG STARTS FROM WHAT THE TURN ALREADY CALLED, the
 	// carried run's calls included, as the surface is rebuilt and so BEFORE
 	// the launch: the relaunched run's bridged calls are admitted against
 	// this log from its first one.
 	round := roundCalls{of: state.Round, bridged: bridgedCalls, unfinished: inAdmissionOrder(r.cfg.Resume.Unfinished),
-		elided: elided, lateElided: r.cfg.Resume.LateElided, absorbed: absorbed}
-	built, err := r.rebuiltSurface(ctx, r.meterFor(bridged), state, snapshot, submit, history, round)
+		elided: elided, lateElided: r.cfg.Resume.LateElided}
+	built, err := r.rebuiltSurface(state, snapshot, submit, history, round)
 	if err != nil {
 		return turn.Work{}, turn.Surface{}, err
 	}
 	surface = built
 
 	emit := r.emitter()
-	caps := roundCaps{max: runRound, ceiling: runRound}
+	caps := roundCaps{max: runRound}
 	if refused := carry.refusal(); refused != nil {
 		// THE ROUND ENDS HERE, and its phase with it: it was opened when the
 		// round first launched, and nothing else will close it now.
@@ -1108,7 +1123,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 		// record of every round lists them ([Resume.Unfinished]): all of
 		// them an earlier attempt's ([turn.Work.Inherited]).
 		calls := append(slices.Clone(logged), bridgedLedger(round.unfinished)...)
-		return turn.Work{Calls: calls, Inherited: len(calls), Elided: elided, Absorbed: absorbed},
+		return turn.Work{Calls: calls, Inherited: len(calls), Elided: elided},
 			describe(surface), refusedErr
 	}
 
@@ -1120,7 +1135,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// harness ended its own run holds every note it read, and its brief's,
 	// but a read its record marks unanswered or restarted.
 	fresh := r.steerBrief(ctx)
-	system, user := r.executorPrompt("", history, built, fresh)
+	system, user := r.executorPrompt(ctx, "", history, built, fresh)
 	// ITS TOOL SKILLS HANDED AGAIN, as every launch hands them: the box's
 	// copy is the run's artefact, written afresh at every start, and a
 	// session carried on keeps what it loaded, which the rebuilt guard
@@ -1197,7 +1212,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	if asked, ok := carry.(*Asked); ok && asked.Held != nil {
 		if heldErr := makeHeld(ctx, surface, asked.Held); heldErr != nil {
 			r.steerReturn(ctx, Launched{}, fresh)
-			return turn.Work{Calls: logged, Inherited: len(logged), Elided: elided, Absorbed: absorbed},
+			return turn.Work{Calls: logged, Inherited: len(logged), Elided: elided},
 				describe(surface),
 				fmt.Errorf("runner: %s: %s: %w", phase.Execute, carry.what(), heldErr)
 		}
@@ -1356,7 +1371,6 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 		Started:      r.sessionStarted(ctx, emit, state.Round, system, surface, caps, briefs, decided),
 		Surface:      surface,
 		Skills:       handed,
-		Spend:        bridged,
 		Round:        state.Round,
 		OnFallback:   func(f chain.Fallback) { emit.fallback(ctx, phase.Execute, state.Round, f) },
 		Fence:        r.cfg.Fence,
@@ -1372,7 +1386,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 			Failed: !turn.Stopped(err), Err: err,
 		})
 		// The asking run's calls, an earlier attempt's: see below.
-		return turn.Work{Calls: logged, Inherited: len(logged), Elided: elided, Absorbed: absorbed},
+		return turn.Work{Calls: logged, Inherited: len(logged), Elided: elided},
 			describe(surface), err
 	}
 	r.steerBriefed(ctx, state.Round, launched.LaunchID, fresh)
@@ -1388,7 +1402,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// ([turn.Work.Inherited]) — the job before made them, and a retry of this
 	// continuation relaunches the run rather than making them again.
 	return turn.Work{
-		Calls: logged, Inherited: len(logged), Elided: elided, Absorbed: absorbed, Suspended: true,
+		Calls: logged, Inherited: len(logged), Elided: elided, Suspended: true,
 	}, describe(surface), nil
 }
 
@@ -1443,23 +1457,21 @@ func (r *Runner) recordAgentSuspension(round int, surface *tools.Surface, histor
 
 // ReopenAgentRun rebuilds the tool surface an executor run's box is still
 // calling, for a node that has taken the run over, so the bridge session can
-// be reopened (internal/api/mcpbridge). It returns the surface and the meter.
+// be reopened (internal/api/mcpbridge).
 //
 // Built from the run's own state by the one rebuild every re-entering segment
-// makes ([Runner.rebuiltSurface]): from the launch's record alone, tools the
-// run activated would be gone and skill-unlocked ones refused again. The call
-// log is seeded with every bridged call, elided and absorbed ones included
-// ([seedCalls]), so a call made here counts repeats across the whole run and
-// derives the operation id the run's own process would have. The meter starts
-// from spent, the row's bridged cost ([NewBridgedSpendFrom]).
+// makes ([Runner.rebuiltSurface]): from the launch's record alone, tools its
+// own job's skill loads unlocked would be refused again. The call
+// log is seeded with every bridged call, elided ones included ([seedCalls]), so a call made here counts repeats across the whole run and
+// derives the operation id the run's own process would have.
 func (r *Runner) ReopenAgentRun(ctx context.Context, state execstate.State,
-	bridged, unfinished []BridgedCall, elided, absorbed []ledger.Elided, spent Bridged, continued bool,
+	bridged, unfinished []BridgedCall, elided []ledger.Elided, continued bool,
 ) (ReopenedRun, error) {
 	history := state.Iterations
 	called := append(bridgedLedger(inAdmissionOrder(bridged)), ledger.Called(elided)...)
 	held := Resume{State: state, Continued: continued}.parked()
 
-	snapshot := r.executorUniverse(r.seatSnapshot())
+	snapshot := r.seatSnapshot()
 	var surface *tools.Surface
 	// THE SUBMISSION IT CAPTURES IS NEVER READ: every collection replays
 	// submit_work from the durable log ([Runner.resumeAgentRun]), which skips a
@@ -1471,13 +1483,12 @@ func (r *Runner) ReopenAgentRun(ctx context.Context, state execstate.State,
 			},
 			func() turn.Surface { return describe(surface) }))))
 
-	meter := NewBridgedSpendFrom(spent)
 	// UNFINISHED CALLS ([Resume.Unfinished]) count by identity: one still
 	// running on the node it left is a call made, and a different call made
 	// here must not derive its operation id.
-	built, err := r.rebuiltSurface(ctx, r.meterFor(meter), held, snapshot, submit, history,
+	built, err := r.rebuiltSurface(held, snapshot, submit, history,
 		roundCalls{of: state.Round, bridged: inAdmissionOrder(bridged), unfinished: inAdmissionOrder(unfinished),
-			elided: elided, absorbed: absorbed})
+			elided: elided})
 	if err != nil {
 		return ReopenedRun{}, err
 	}
@@ -1487,7 +1498,7 @@ func (r *Runner) ReopenAgentRun(ctx context.Context, state execstate.State,
 	// only where the box took up the continued session ([Resume.Continued]),
 	// else only its own loads ([Resume.parked]). A box that has not said yet
 	// says it on its first request, before any call is made.
-	return ReopenedRun{Surface: surface, Meter: meter,
+	return ReopenedRun{Surface: surface,
 		Started: func(boxContinued bool) {
 			var loaded []string
 			if boxContinued {
@@ -1498,12 +1509,10 @@ func (r *Runner) ReopenAgentRun(ctx context.Context, state execstate.State,
 }
 
 // ReopenedRun is an executor run's tool surface as a node that took the run
-// over rebuilt it ([Runner.ReopenAgentRun]): the surface, the meter its
-// session's calls are counted on, and what its guard is held to once the run's
-// box says which session it started.
+// over rebuilt it ([Runner.ReopenAgentRun]): the surface, and what its guard
+// is held to once the run's box says which session it started.
 type ReopenedRun struct {
 	Surface *tools.Surface
-	Meter   *BridgedSpend
 
 	// Started holds the run's guard to the session its box says it started,
 	// on its first request to the opening this node serves, before any call
@@ -1527,11 +1536,11 @@ type ReopenedRun struct {
 // ([Runner.observeLoads]) past [execstate.State.BridgeFrom], never an earlier
 // job's. The closed rounds and the round's calls are seeded through it
 // ([seedCalls]).
-func (r *Runner) rebuiltSurface(ctx context.Context, m meter, state execstate.State,
+func (r *Runner) rebuiltSurface(state execstate.State,
 	snapshot tools.Snapshot, submit tools.Callable, history []ledger.Iteration, round roundCalls,
 ) (_ *tools.Surface, err error) {
 	defer origin.Stamp(&err)
-	surface, err := r.surfaceWith(ctx, m, phase.Execute, state.Round, snapshot, submit,
+	surface, err := r.surfaceWith(phase.Execute, state.Round, snapshot, submit,
 		state.ActiveTools, state.LoadedSkills...)
 	if err != nil {
 		return nil, err
@@ -1578,8 +1587,6 @@ func (c Config) dispatched() dispatched {
 func frozen(blocks prefetch.Blocks, d dispatched) execstate.Frozen {
 	return execstate.Frozen{
 		ThreadContext:     blocks.ThreadContext,
-		PersonalMemory:    blocks.PersonalMemory,
-		EpisodeRecall:     blocks.EpisodeRecall,
 		OpenAsks:          blocks.OpenAsks,
 		Systems:           blocks.Systems,
 		Endings:           d.endings,
@@ -1592,11 +1599,9 @@ func frozen(blocks prefetch.Blocks, d dispatched) execstate.Frozen {
 // prompts read: the inverse of [frozen].
 func thawed(f execstate.Frozen) (prefetch.Blocks, dispatched) {
 	return prefetch.Blocks{
-		ThreadContext:  f.ThreadContext,
-		PersonalMemory: f.PersonalMemory,
-		EpisodeRecall:  f.EpisodeRecall,
-		OpenAsks:       f.OpenAsks,
-		Systems:        f.Systems,
+		ThreadContext: f.ThreadContext,
+		OpenAsks:      f.OpenAsks,
+		Systems:       f.Systems,
 	}, dispatched{endings: f.Endings, access: f.Access, changes: f.CapabilityChanges}
 }
 
@@ -1623,9 +1628,9 @@ func (r *Runner) resumeAgentRun(ctx context.Context, history []ledger.Iteration,
 	// never the run between them, which is each launch's own fact, on its
 	// types.ExecutorCollected. See types.AgentPhaseCompleted.
 	began := time.Now()
-	snapshot := r.executorUniverse(r.seatSnapshot())
+	snapshot := r.seatSnapshot()
 	logged := bridgedLedger(bridged)
-	elided, absorbed := r.cfg.Resume.Elided, r.cfg.Resume.Absorbed
+	elided := r.cfg.Resume.Elided
 	unfinished := inAdmissionOrder(r.cfg.Resume.Unfinished)
 
 	// THE REPLAY'S DECODER IS NOT HELD TO WHAT THE LOG KEEPS WHOLE
@@ -1642,12 +1647,11 @@ func (r *Runner) resumeAgentRun(ctx context.Context, history []ledger.Iteration,
 			},
 			func() turn.Surface { return describe(surface) })))
 
-	// THE SURFACE THE RUN LEFT, the tools it activated over the bridge
-	// included, which the round's record states as what the run held and
-	// what it could still have discovered ([Runner.finishWork]); and the
-	// turn's call log, which starts from what the turn already called.
-	built, err := r.rebuiltSurface(ctx, r.ownMeter(), state, snapshot, submit, history,
-		roundCalls{of: state.Round, bridged: bridged, unfinished: unfinished, elided: elided, absorbed: absorbed})
+	// THE SURFACE THE RUN LEFT, which the round's record states as what the
+	// run held ([Runner.finishWork]); and the turn's call log, which starts
+	// from what the turn already called.
+	built, err := r.rebuiltSurface(state, snapshot, submit, history,
+		roundCalls{of: state.Round, bridged: bridged, unfinished: unfinished, elided: elided})
 	if err != nil {
 		return turn.Work{}, turn.Surface{}, err
 	}
@@ -1689,10 +1693,8 @@ func (r *Runner) resumeAgentRun(ctx context.Context, history []ledger.Iteration,
 	work.Inherited = len(work.Calls)
 	// AND THE CALLS THE LOG DID NOT KEEP, by identity: the round's all the
 	// same, for the delivery checks, the closed round's record and the
-	// reviewer, who is told how many there were — and the ones the round's
-	// own calls' work made, which the closed round's record carries for the
-	// next segment's call log and nothing else reads.
-	work.Elided, work.Absorbed = elided, absorbed
+	// reviewer, who is told how many there were.
+	work.Elided = elided
 	// A JOB ITS PROVIDER REFUSED DID NO WORK TO JUDGE: the round carries the
 	// provider's message, and the loop ends the turn on it.
 	work.RequestRefused = r.cfg.Resume.RequestRefused
@@ -1753,7 +1755,7 @@ func agentRunResult(answer string, bridged []BridgedCall, elided []ledger.Elided
 		res.Narration = []toolloop.Narration{{Round: runRound, Content: copied}}
 	}
 	return phaseResult{Text: answer, Rounds: runRound, Result: res,
-		Caps: roundCaps{max: runRound, ceiling: runRound}, RunElided: elided}
+		Caps: roundCaps{max: runRound}, RunElided: elided}
 }
 
 // argsUnknown is why the record of an executor run's call does not say what
@@ -1801,8 +1803,6 @@ func runReads(reads []steer.Read, iteration int) []types.PhaseSteer {
 
 // runRound is the one round an executor run's record has, which every call
 // the run makes is recorded on — see [agentRunResult] for why there is one.
-// The workers a run's delegate call spawns nest under it too, so they sit
-// under the call that spawned them.
 const runRound = 1
 
 // sinceAnswer is the calls of a round its submission may be read from, for the

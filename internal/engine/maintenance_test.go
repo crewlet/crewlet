@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -16,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -53,13 +53,6 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		"activation_bodies",
 		// The advisor log's operation ledger (see pages_ops).
 		"advisor_ops",
-		// The diary's Expire has no other caller: unswept, expired
-		// short-term memories stay rows every recall scans.
-		"agent_diary",
-		// Notes an upgrade or an access change held back, retired a held
-		// note's life later (learning.HeldNoteLife).
-		"agent_diary_held",
-		"agent_diary_long",
 		// A comment record's notices to people, divergent, each node's own,
 		// swept at the company's inbox horizon (artifactsdomain.NoticeJobs).
 		"artifact_notifications",
@@ -118,6 +111,10 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// re-asks after the request), in a job of its own so its deletions
 		// are counted by name.
 		"iam_ops_session",
+		// Why each kept kubernetes home went, in the ageless positions
+		// register: registered whatever cells this node runs, so a company
+		// that dropped its storage class keeps none for ever.
+		"kept_homes",
 		// The fleet's MCP listings in the positions register, which no clock
 		// may age: a listing no reader counts and a schema no listing named
 		// for two sweeps. Nothing else removes them (ADR-0074).
@@ -229,7 +226,7 @@ func TestAStoppedEngineGivesItsDutiesBackAndKeepsItsHolds(t *testing.T) {
 		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	})
 	company := parsedCompany(t, companyDoc)
-	backends, err := engine.OpenBackends(t.Context(), boot, company, nil)
+	backends, err := engine.OpenBackends(t.Context(), boot, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}
@@ -281,23 +278,21 @@ func TestAStoppedEngineGivesItsDutiesBackAndKeepsItsHolds(t *testing.T) {
 // The idle sweep closes a channel quiet for [maintenance.ChannelIdleTimeout]
 // unless its ask waits where the engine can see it. An ask in flight it cannot
 // see: a dead node's unacknowledged delivery (the broker's ack wait),
-// redelivered once the seat's next holder takes its lease, then up to two
-// dispatch segments, each bounded by an onboarding pass, before a run's record
-// is written. A shorter timeout closes the channel of an ask about to be
-// answered, and the answer is refused.
+// redelivered once the seat's next holder takes its lease, whose dispatch
+// writes the run's record. A shorter timeout closes the channel of an ask about
+// to be answered, and the answer is refused.
 //
-// Four constants in four packages, nothing else connecting them; only the
+// Three constants in three packages, nothing else connecting them; only the
 // order is asserted, for TestARevisionOutlivesTheAuditRowThatNamesIt's reason.
 func TestAnIdleAskOutlastsTheSilenceOfOneStillOwed(t *testing.T) {
 	t.Parallel()
-	silence := jetstream.DefaultAckWait + seat.SeatLeaseTTL + 2*runner.ClaimTTL
+	silence := jetstream.DefaultAckWait + seat.SeatLeaseTTL
 	if maintenance.ChannelIdleTimeout <= silence {
 		t.Errorf("an idle A2A channel is closed after %v, and an ask still owed its answer can "+
-			"be silent for %v (the broker's ack wait %v, a seat lease %v, two onboarding claims "+
-			"of %v).\nThe sweep would close the channel of an ask about to be answered, and the "+
-			"answer would be refused. Raise ChannelIdleTimeout, or shorten what it outlasts.",
-			maintenance.ChannelIdleTimeout, silence, jetstream.DefaultAckWait, seat.SeatLeaseTTL,
-			runner.ClaimTTL)
+			"be silent for %v (the broker's ack wait %v, a seat lease %v).\nThe sweep would "+
+			"close the channel of an ask about to be answered, and the answer would be refused. "+
+			"Raise ChannelIdleTimeout, or shorten what it outlasts.",
+			maintenance.ChannelIdleTimeout, silence, jetstream.DefaultAckWait, seat.SeatLeaseTTL)
 	}
 }
 
@@ -318,6 +313,7 @@ func TestEveryRetentionOutlastsTheSweepInterval(t *testing.T) {
 		"home_board":             maintenance.HomeBoardForgetGrace,
 		"assistant_instructions": maintenance.HomeBoardForgetGrace,
 		"platform_mail":          maintenance.PlatformMailExpiredGrace,
+		"kept_homes":             sandbox.KeptBoxMaxAge,
 		// No native backend has a row sweep: an applier writes its rows,
 		// and chat's message horizon is a prune record a fleet duty
 		// publishes. Their operation ledgers are the exception, one entry

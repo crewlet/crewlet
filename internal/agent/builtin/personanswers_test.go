@@ -188,6 +188,12 @@ func everyLandedAnswer(t *testing.T) map[string]tools.Result {
 	out[builtin.ResumeSeatTool], _ = pauses.call(t, builtin.ResumeSeatTool,
 		map[string]any{"handle": "agent-cto"})
 	out[builtin.RunScheduleTool], _ = newScheduleRig(t, "").run(t, boundTo("jane"), "unit", "quality", "standup")
+	resets, resetAs := resetTool(t, &resetter{}, boundTo("jane"))
+	out[builtin.ResetSessionPlansTool], _ = resets.Call(resetAs,
+		map[string]any{"handle": "agent-cto", "turn_id": "t1"})
+	deletes, deleteAs := memoryTool(t, &remover{}, boundTo("jane"))
+	out[builtin.DeleteSeatMemoryTool], _ = deletes.Call(deleteAs,
+		map[string]any{"handle": "agent-cto", "harness": "claude-code", "path": "notes.md"})
 	_, refresh := refreshRig(t)
 	out[builtin.AtlasRefreshTool], _ = callRefresh(refreshAs(boundTo("ada", iam.GrantAtlas)), t, refresh, "cloudflare")
 	asker := &fleetAsker{replies: []steer.Reply{{Version: 1, TurnID: "run-1",

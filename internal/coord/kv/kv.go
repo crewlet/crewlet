@@ -1401,14 +1401,20 @@ func (s *Store) renewKnown(ctx context.Context, l *lane, key string, known entry
 // deleting the key, and never touches the epochs bucket: the counter must be
 // monotonic for the RESOURCE's lifetime, not a record's.
 func (s *Store) Release(ctx context.Context, resource, owner string, epoch int64) (bool, error) {
-	w, err := s.release(ctx, resource, owner, epoch, nil)
+	w, err := s.release(ctx, resource, owner, epoch, nil, nil)
 	return w != nil, err
 }
 
+// spareRule reports a record a release leaves as it is, judged on the record
+// it read, at the revision it would write at.
+type spareRule func(prior entry) (bool, error)
+
 // release is [Store.Release] with mark, where set, editing the tombstone before
 // its write, answering the tombstone it wrote, or nil where the lease was not
-// the caller's to give up.
-func (s *Store) release(ctx context.Context, resource, owner string, epoch int64, mark tombMark) (*writtenRecord, error) {
+// the caller's to give up, or spare, where set, spares the record.
+func (s *Store) release(ctx context.Context, resource, owner string, epoch int64, mark tombMark,
+	spare spareRule) (*writtenRecord, error) {
+
 	if err := validate(resource, owner); err != nil {
 		return nil, err
 	}
@@ -1430,6 +1436,12 @@ func (s *Store) release(ctx context.Context, resource, owner string, epoch int64
 		live, err := s.tenure(ctx, *e, s.newClock())
 		if err != nil || !live {
 			return nil, err
+		}
+		if spare != nil {
+			var spared bool
+			if spared, err = spare(*e); err != nil || spared {
+				return nil, err
+			}
 		}
 		tomb := e.value
 		tomb.Owner = ""

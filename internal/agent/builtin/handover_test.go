@@ -33,7 +33,6 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -85,7 +84,6 @@ var handsOverWords = map[string]string{
 	worklet.MyWorkTool:               "TestEveryUntrustedReadIsFenced/my_work",
 	builtin.PublishArtifactTool:      "TestEveryArtifactToolResultIsFenced/publish_artifact on a stale base",
 	builtin.QueryArtifactDataTool:    "TestEveryDataToolResultIsFenced",
-	builtin.QueryEpisodesTool:        "TestQueryEpisodesFencesWhatAPastTurnWasAskedAsWhoeverWroteIt",
 	builtin.ReadArtifactDataTool:     "TestEveryDataToolResultIsFenced",
 	builtin.ReadChannelTool:          "TestEveryUntrustedReadIsFenced/read_channel",
 	builtin.ReadSessionTool:          "TestEveryUntrustedReadIsFenced/read_session",
@@ -410,13 +408,6 @@ func newSweepRig(t *testing.T) *sweepRig {
 	}
 	data.row("notes", "d1", founder, string(row))
 
-	// A PAST TURN ASKED BY SOMEBODY, as the turn recorded who: an ask with no
-	// label is the company's own instruction, which is read unfenced.
-	askedBy := provenance.LabelForHosted("agent-cto", provenance.SourceChatThread,
-		[]provenance.Author{{Kind: iam.ActorHuman, Seat: "founder"}}, true)
-	episodes := &episodeStore{episodes: []learning.Episode{{Handle: "agent-cto",
-		Ask: words, AskProvenance: &askedBy}}}
-
 	// GITLET: the scratch repository [holdingCall] names, its change !7, and
 	// writes that land but for a revert or pick onto [sweepConflicted]; a code
 	// search and a check's kept log holding the sweep's words; and the
@@ -438,8 +429,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	poison(t, reflect.ValueOf(&session).Elem(), words)
 	kept.replace("agent-cto", session.Turn, &session)
 
-	deps := builtin.Deps{Fleet: fleettime.New(nil, nil),
-		A2A: &asker{}, Episodes: episodes, Diary: &diaryStore{}, Onboarding: &onboardingStore{},
+	deps := builtin.Deps{A2A: &asker{},
 		Sessions:   kept.deps(),
 		ToolSkills: sweepToolSkills{}, Knowledge: sweepSearcher{words: words},
 		Work: builtin.WorkDeps{
@@ -503,6 +493,8 @@ func newSweepRig(t *testing.T) *sweepRig {
 	op.Code.Actor = builtin.PrincipalActor
 	op.Health.Code = op.Code
 	op.Pauses.Org = op.Org
+	op.PlanResets.Org = op.Org
+	op.SeatMemory.Org = op.Org
 	// A SCHEDULE TO RUN NOW, on the seat the sweep names, and a runner that
 	// sends it: what the answer carries is the seats it reached.
 	company.Role("agent-ceo").Schedules = append(company.Role("agent-ceo").Schedules,
@@ -611,10 +603,11 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		worklet.ReadProjectFileTool:      {"project": "ENG", "path": "notes.md"},
 		builtin.RequestAccessTool: {"item": "ENG-1", "ask": "founder", "access": string(advisor.AccessHealth),
 			"why": "plain"},
-		builtin.ReflectAndPersistTool:   {"content": "a plain fact"},
 		worklet.RemoveProjectFileTool:   {"project": "ENG", "path": "notes.md"},
 		builtin.ResumeSeatTool:          {"handle": "agent-ceo"},
 		builtin.RunScheduleTool:         {"scope_type": "role", "scope": "agent-ceo", "name": "standup"},
+		builtin.ResetSessionPlansTool:   {"handle": "agent-ceo", "turn_id": "turn-1"},
+		builtin.DeleteSeatMemoryTool:    {"handle": "agent-ceo", "harness": "claude-code", "path": "notes.md"},
 		builtin.SearchKnowledgeTool:     {"query": "deploy"},
 		builtin.SearchMessagesTool:      {"text": "backoff"},
 		builtin.SearchWorkItemsTool:     {"text": "checkout"},

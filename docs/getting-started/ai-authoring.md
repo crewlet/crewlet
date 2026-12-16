@@ -41,7 +41,7 @@ It asks what the company does, who is on it, where *you* sit in the chart,
 which surfaces the work lives on, and what model and budget to use: whose
 models, and whether you pay with a plan or a key, since every model runs
 through that vendor's own harness (Claude Code, Codex, or OpenCode for open
-models; only Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent and Pi can run a seat's executor, in a box from
+models; only Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi and Antigravity CLI can run a seat's executor, in a box from
 `providers.sandbox`, which the company then needs; see
 [LLM Backends](../concepts/llm-backends.md#picking-a-harness)). Rough answers
 are fine: it proposes an org chart and you correct it. Unasked, it should:
@@ -120,8 +120,7 @@ schedules:
 ```
 
 Within five minutes the CEO goes `Working`, steps through **Execute →
-Review** (with **Onboarding** before them on its first turn), and returns to
-`Idle`, every prompt and tool call inspectable. That confirms the engine, your
+Review**, and returns to `Idle`, every prompt and tool call inspectable. That confirms the engine, your
 model and your config, with no external account. Delete the schedule once real
 work arrives: every fire continues, and pays for, the session the last one
 left ([Scheduling](../concepts/scheduling.md#each-fire-continues-the-last-fires-session)),
@@ -405,10 +404,10 @@ be.
 
 **Handles are effectively permanent.** An agent's durable id is a UUIDv5 over
 `"<company name>:<handle>"` (`org.DeriveAgentID`), so renaming a seat's
-`handle`, *or the company `name`*, mints a new id and orphans what the agent
-keeps under it: its diary and onboarding markers. A `handle` rename also
-orphans what is kept under the handle itself (episodes, conversations'
-sessions), so the seat starts with no memory at all.
+`handle`, *or the company `name`*, mints a new id and orphans what is keyed on
+it: the seat's mailbox, with the mail waiting in it, and its budget counters.
+A `handle` rename also orphans what is kept under the handle itself (its
+conversations' sessions), so the seat starts with no past turns to continue.
 Either way the seat keeps working, without what was orphaned.
 
 Settle the company name and each handle before the company runs. See

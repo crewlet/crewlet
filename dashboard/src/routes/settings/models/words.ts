@@ -134,11 +134,11 @@ const WORDS = {
     short: "Coding",
   },
   reviews: {
-    label: "Reviewing and delegations",
+    label: "Reviewing",
     short: "Reviews",
   },
   routines: {
-    label: "Routines and evaluations",
+    label: "Routines",
     short: "Routines",
   },
 } as const satisfies Record<JobCategory, CategoryWords>;
@@ -170,19 +170,18 @@ export const ADVISOR_USE = {
 /** Every seat job at once. */
 export const EVERYTHING = {
   label: "Everything",
-  hint: "Use this model for every seat job: coding, reviewing and delegations, and routines and evaluations.",
+  hint: "Use this model for every seat job: coding, reviewing, and routines.",
 } as const;
 
 /**
  * The category whose jobs have a fixed deadline, and the quiet note shown when
  * the model chosen is not a fast one. The deadlines are the engine's
- * (llm-backends.md, "Auxiliary work and latency"): the onboarding extension
- * judge has 30 seconds; the turn-start prefetch 30, condensing and the
- * reflection passes 60. A note, never a block: a slow model is cut off and
+ * (llm-backends.md, "Auxiliary work and latency"): a busy seat's wake triage
+ * has 90 seconds. A note, never a block: a slow model is cut off and
  * does less, it does not stall a turn.
  */
 export const FAST_NOTE: Partial<Record<JobCategory, string>> = {
-  routines: "These run on a deadline (30 to 60 s), so pick a fast model.",
+  routines: "These run on a deadline (90 s), so pick a fast model.",
 };
 
 /** Whether a model name reads as a vendor's fast tier. */

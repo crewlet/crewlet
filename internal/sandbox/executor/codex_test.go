@@ -4,9 +4,11 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -109,6 +112,87 @@ func TestACodexRunReportsTheThreadItsHarnessMintedAndIsChargedItsRollout(t *test
 		if !strings.Contains(cfg, want) {
 			t.Errorf("the configuration lacks %q:\n%s", want, cfg)
 		}
+	}
+}
+
+// A CODEX RUN IS CHARGED ITS SUB-AGENTS' THREADS: each is a thread of its own
+// whose spend is in its own rollout, naming the run's thread as its session and
+// the run's turn as its root (Codex 0.171.0's TokenUsageRecord), a sub-agent's
+// sub-agent too. So the run pays each such turn's last record once, beside its
+// own; never a turn under an earlier run's, nor another session's.
+//
+// Mutation: append no other rollout's records, read them as the run's own
+// turns, keep a turn's every record, or count one under another turn or
+// session, and this goes red.
+func TestACodexRunIsChargedItsSubAgentsThreads(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexBox(t, "0.171.0")
+	rec := func(thread, turn, session, root string, in, out int) string {
+		return fmt.Sprintf(`%s|{"timestamp":"2026-11-22T09:00:05.000Z","ordinal":5,"type":"token_usage_record",`+
+			`"payload":{"thread_id":%q,"turn_id":%q,"session_id":%q,"root_turn_id":%q,"turn_token_usage":`+
+			`{"input_tokens":%d,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":%d,`+
+			`"reasoning_output_tokens":0,"total_tokens":%d}}}`, thread, thread, turn, session, root, in, out, in+out)
+	}
+	spawn := strings.Join([]string{
+		`c1|{"timestamp":"2026-11-22T09:00:04.000Z","ordinal":1,"type":"turn_context","payload":{"turn_id":"ct1","model":"gpt-test"}}`,
+		rec("c1", "ct0", "SESSION", "t0", 50000, 5000),
+		rec("c1", "ct1", "SESSION", "t9", 100, 10),
+		rec("c1", "ct1", "SESSION", "t9", 1000, 100),
+		rec("g1", "gt1", "SESSION", "t9", 2000, 200),
+		rec("o1", "ot1", "019a1f00-0000-7000-8000-00000000000f", "t9", 70000, 7000),
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(record, "spawn"), []byte(spawn), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out"})
+	if !res.Success {
+		t.Fatalf("the run failed: %s", res.Error)
+	}
+	if res.InputTokens != 300+1000+2000 || res.CacheReadTokens != 200 || res.OutputTokens != 40+100+200 {
+		t.Errorf("the run is charged %d in (%d cached), %d out; want its turn's and its sub-agents' last "+
+			"records, 3300 (200), 340", res.InputTokens, res.CacheReadTokens, res.OutputTokens)
+	}
+}
+
+// A CODEX SUB-AGENT'S RECORD IS THE RUN'S BY ITS SESSION, WHEREVER ITS KEYS
+// STAND, and one Codex left torn marks the run: a release that writes the
+// record's keys in another order is charged as 0.171.0's order is, and a
+// sub-agent's last line torn before its session_id (Codex killed mid-write)
+// still reaches the result, which marks the spend cut beside the turns it read.
+//
+// Mutation: select a sub-agent's records by their keys' order, or pass over a
+// rollout's torn last line, and a row goes red.
+func TestACodexSubAgentsRecordIsTheRunsWhateverItsKeyOrderAndATornOneMarksIt(t *testing.T) {
+	t.Parallel()
+	const envelope = `{"timestamp":"2026-11-22T09:00:05.000Z","ordinal":5,"type":"token_usage_record","payload":`
+	reordered := `c1|` + envelope + `{"session_id":"SESSION","root_turn_id":"t9","turn_id":"ct1","thread_id":"c1",` +
+		`"turn_token_usage":{"input_tokens":1000,"cached_input_tokens":0,"cache_write_input_tokens":0,` +
+		`"output_tokens":100,"reasoning_output_tokens":0,"total_tokens":1100}}}`
+	for _, tc := range []struct {
+		name, spawn string
+		in, out     int
+		gap         types.SpendGap
+		why         types.SpendGapWhy
+	}{
+		{"keys in another order", reordered, 300 + 1000, 40 + 100, "", ""},
+		{"a line torn before its session", reordered + "\nc2!|" + envelope + `{"thread_id":"c2","turn_id":"ct`,
+			300 + 1000, 40 + 100, types.SpendCut, types.SpendWhyRolloutLineTorn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexBox(t, "0.171.0")
+			if err := os.WriteFile(filepath.Join(record, "spawn"), []byte(tc.spawn+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out"})
+			if res.InputTokens != tc.in || res.OutputTokens != tc.out {
+				t.Errorf("the run is charged %d in, %d out; want %d, %d", res.InputTokens, res.OutputTokens,
+					tc.in, tc.out)
+			}
+			if res.SpendGap != tc.gap || res.SpendGapWhy != tc.why {
+				t.Errorf("the spend is marked %q (%q), want %q (%q)", res.SpendGap, res.SpendGapWhy, tc.gap, tc.why)
+			}
+		})
 	}
 }
 
@@ -832,6 +916,82 @@ func TestACodexRunEndsAtItsRoundCapAndItsSessionGoesOn(t *testing.T) {
 	_, again := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go on", Resume: res.SessionID})
 	if exec := recorded(t, record, "exec-argv"); !slices.Contains(exec, "resume") || !again.Success {
 		t.Errorf("the capped session was not continued: %q, success %v (%q)", exec, again.Success, again.Error)
+	}
+}
+
+// A CODEX RUN'S SUB-AGENTS COUNT TOWARD ITS TURN CAP WHILE IT WORKS: the note
+// helper hears the run's own thread alone, so a run whose thread made 2
+// requests of its 3 and whose sub-agents made 5 is ended by the engine's count,
+// which reads each sub-agent's rollout as the script names it, by the rule the
+// collection judges the same run by: an earlier run's records in one, and
+// another session's rollout, count for nothing.
+//
+// Mutation: name no sub-agent's rollout, read the run's own alone, or count one
+// whatever turn or session it ran under, and the count is never 7.
+func TestACodexRunsSubAgentsCountTowardItsTurnCapWhileItWorks(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexBox(t, "0.171.0")
+	n := 0
+	rec := func(thread, turn, session, root string) string {
+		n++
+		return fmt.Sprintf(`%s|{"timestamp":"2026-11-22T09:00:05.000Z","ordinal":%d,"type":"token_usage_record",`+
+			`"payload":{"thread_id":%q,"turn_id":%q,"session_id":%q,"root_turn_id":%q,"response_id":"sub_%d",`+
+			`"usage":{"input_tokens":10,"output_tokens":1}}}`, thread, n, thread, turn, session, root, n)
+	}
+	const other = "019a1f00-0000-7000-8000-00000000000f"
+	for name, body := range map[string]string{"block": "", "spawn": strings.Join([]string{
+		rec("c1", "ct0", "SESSION", "t0"), rec("c1", "ct1", "SESSION", "t9"), rec("c1", "ct1", "SESSION", "t9"),
+		rec("c1", "ct1", "SESSION", "t9"), rec("g1", "gt1", "SESSION", "t9"), rec("g1", "gt1", "SESSION", "t9"),
+		rec("o1", "ot1", other, "t9"), rec("o1", "ot1", other, "t9"),
+	}, "\n") + "\n"} {
+		plantFile(t, filepath.Join(record, name), body)
+	}
+	const turnCap = 3
+	handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "fan out",
+		Limits: sandbox.Limits{MaxTurns: turnCap}})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	handle.TurnCap = turnCap // as the manager stamps it
+	waitForFile(t, filepath.Join(record, "working"), "the stand-in to work")
+	rollouts, err := filepath.Glob(executor.PathsFor(box).CodexSessions() + "/*/*/*/rollout-*-" + codexStandInThread + ".jsonl")
+	if err != nil || len(rollouts) != 1 {
+		t.Fatalf("the run's own rollout: %q, %v", rollouts, err)
+	}
+	own, err := os.OpenFile(rollouts[0], os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, second, _ := strings.Cut(rec("", "t9", codexStandInThread, "t9"), "|")
+	if _, err := own.WriteString(second + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := own.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	count, want := executor.Watch(runner, runner.Count(handle)), sandbox.RequestCount{Requests: 2 + 5, InFlight: 1}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	var got sandbox.RequestCount
+	for got != want {
+		if got, err = count.Read(ctx, box); err != nil || ctx.Err() != nil {
+			t.Fatalf("counting the run: %v, %v (it read %+v, want %+v)", err, ctx.Err(), got, want)
+		}
+		time.Sleep(20 * time.Millisecond) //fixedwait:liveness
+	}
+	// THE WATCH'S OWN PREDICATE, on which it ends the run.
+	if !got.Exceeds(turnCap) {
+		t.Fatalf("the watch leaves a run of %+v to its cap of %d", got, turnCap)
+	}
+	askEnd(t, runner, box, handle)
+	awaitOver(t, runner, box, handle, 15*time.Second, "the watch ended it at its cap")
+	res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if !res.TurnCapExceeded || !strings.Contains(res.Error, "the run made 7 model requests") {
+		t.Errorf("the run collects past its cap %v (%q), want the live count's 7 requests", res.TurnCapExceeded, res.Error)
 	}
 }
 

@@ -114,6 +114,18 @@ var standingRoutes = map[string]standingProbe{
 			t.Error("a continued run's instructions file is not this launch's text")
 		}
 	}},
+	// Antigravity CLI loads its roots' AGENTS.md as each process starts, a
+	// resumed one too (measured on 1.5.30), and the run directory's, a root,
+	// is staged fresh with this launch's text.
+	AntigravityCLIName: {routeReload, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
+		box, p := standingWritten(t, h, req, session)
+		if got := standingFile(t, box, p.AgyStage()+"/AGENTS.md"); !strings.Contains(got, req.System) {
+			t.Errorf("a continued run's AGENTS.md is %q, not this launch's text", got)
+		}
+		if cmd := h.Command(req, session, p, ""); !strings.Contains(cmd, "--resume") {
+			t.Error("a continued run's script resumes nothing")
+		}
+	}},
 	// Muse Code re-reads run.system_prompt_append on every resume (measured
 	// on 1.4.25).
 	MuseName: {routeReload, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
@@ -289,9 +301,11 @@ func section(t *testing.T) string {
 // read as current.
 //
 // Mutation: drop Claude Code's snapshot switch; Codex's, Kimi's, Grok Build's
-// or Hermes Agent's renew; the reload channel of Qwen Code, Copilot or Muse
-// Code; OpenCode's re-import or Pi's fixed section name; and that runner's row
-// goes red. Register a runner with no row, and the table does.
+// or Hermes Agent's renew; the reload channel of Qwen Code, Copilot, Muse
+// Code or Antigravity CLI; OpenCode's re-import or Pi's fixed
+// section name; and that runner's row
+// goes red. Register a runner with no
+// row, and the table does.
 func TestAContinuedRunHandsItsModelThisLaunchsStandingInstructions(t *testing.T) {
 	t.Parallel()
 	seen := map[string]bool{}

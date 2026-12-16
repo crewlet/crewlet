@@ -294,7 +294,7 @@ is no such work.
 | **linked pages** | knowledge-base pages the task names, set with `linked_pages` on `update_work_item`. `linked_page=<page id>` lists the tasks that name a page. |
 | **atlas entries** | the entries of the company's [atlas](atlas.md) the task touches (servers, services, databases, domains and accounts the work changes), set with `linked_entries` on `update_work_item`. Up to 32, each kept by the entry's id. See [The atlas entries a task touches](#the-atlas-entries-a-task-touches). |
 | **references** | other tasks the description mentions by key (`ENG-12`), derived by the applier on every data node from the first 64 distinct keys named, where a former key resolves like the current one. `references=<key>` lists the tasks whose description mentions it. A comment's mentions are not references. |
-| **spend** | turns, rounds, tokens, cache, wall-clock, delegated workers and review send-backs this task has cost; see [Spend is on the task](#spend-is-on-the-task). |
+| **spend** | turns, rounds, tokens, cache, wall-clock and review send-backs this task has cost; see [Spend is on the task](#spend-is-on-the-task). |
 | **reopens** | how many times the task left a finished status for an unfinished one. |
 | **updated** | when the task last changed: the fleet-agreed instant of the newest record that changed it (the same instant its newest history entry carries), never a writer's clock. `sort=-updated`, `updated=` and every list's Updated column read it. |
 
@@ -329,13 +329,11 @@ touched, if exactly one. A chat message leading to no task write is charged to
 nothing. Only the engine's own tasks carry counters: a turn on a Jira issue is
 attributed on its events and adds to no row here.
 
-**What a turn's tokens include.** Its own phases, delegated workers, the
-round-cap judge, executor launches, and the **auxiliary** model calls it made, in input and output with the prompt cache's share
-beside them. That includes the engine's spend on the executor while no part of
-the turn runs (its tool-bridge calls and delegated workers, paid by the part of
-the turn that resumes from it). What the seat keeps afterwards (its episode, its notes) asks no model
-and costs the task nothing. `spend_workers` (delegated
-tasks its turns ran) and `spend_sent_back` (reviews that returned the work) say
+**What a turn's tokens include.** Its own phases and executor launches (its
+harness's own sub-agents included), in input and output with the prompt
+cache's share beside them. No **auxiliary** model call is charged to the task: a wake's
+triage runs while the turn is parked, and is in the turn's cost on the Turn page
+and the turn list only. `spend_sent_back` (reviews that returned the work) says
 *why* a task was expensive.
 
 **A turn that parks is charged per segment.** A turn launching its executor
@@ -379,9 +377,16 @@ trace, which the card links to.
 The counters are `spend_turns`, `spend_rounds`, `spend_input`, `spend_output`,
 `spend_cache_read`, `spend_cache_write`, `spend_wall_ms`, `spend_tokens`
 (input plus output; the `sort=spend_tokens` key, named after the column like
-every total), `spend_workers` and `spend_sent_back`. Every one can be totalled
+every total), `spend_sent_back` and `spend_gapped`. Every one can be totalled
 over a board, including as a `median` or `p90`, which answer the value a task
 actually holds rather than an average of two.
+
+**Spend Crewlet could not read.** `spend_gapped` counts the task's turns with
+a run whose spend Crewlet could not read whole. A task with any shows its tokens
+as "at least" that figure, or "unknown" where it is zero, and so does a total
+over `spend_tokens`, `spend_input`, `spend_output`, `spend_cache_read` or
+`spend_cache_write`, which carries the set's count as `gapped`
+([Spend Crewlet could not read](budgets-and-spend.md#spend-crewlet-could-not-read)).
 
 ## The catalogue
 
@@ -539,7 +544,7 @@ Three keys serve screens that draw a board:
 - **`around=<task>`** asks where one task (its key, a former key or its id) sits in this answer. The answer carries `around: {position, prev, next,
 total_hint}`: its 1-based place, the keys of the tasks drawn before and after it, and the order's length.
 The order is the **drawing** order over the whole answer, not the page: a list's own sort, or a board read column by column, lane by lane inside a column, rows in row order. So the task after the last card in To do is the first in In progress, even when each column carried twenty rows. On a label board, where a task is on several columns, the order counts **cards** and a task is placed at the first column it is on. A task the answer does not hold (filtered out, finished, or in a column the board did not draw) is `around: null`, never a refusal, and `position` is null past the 10 000 the total stops counting at. Neighbours and position are found by seeking the order outwards from the task, through the order's index wherever one serves it, so stepping through a long board reads the cards beside the open one, not the board. A saved view cannot carry `around`: where somebody stands is theirs.
-- **`fields=tags,dependents_count,open_asks,spend`** puts facts a board CARD draws on each row, only on an answer that asked: its labels; how many live tasks wait on it (the authored `waiting_on` edges `blocking=` reads); how many of its questions are unanswered (the test `has_open_asks=` makes); and `spend: {tokens, turns, workers, sent_back,
+- **`fields=tags,dependents_count,open_asks,spend`** puts facts a board CARD draws on each row, only on an answer that asked: its labels; how many live tasks wait on it (the authored `waiting_on` edges `blocking=` reads); how many of its questions are unanswered (the test `has_open_asks=` makes); and `spend: {tokens, turns, sent_back,
 reopens}`. A fact that was asked for is always present, `0` and `[]` included.
 They are opt-in because an agent reads the same row through `list_work_items`, where every byte is context on every listing; `list_work_items` never asks for them, even through a saved view that does. `sort=-spend_tokens` with `fields=spend` is the most expensive work.
 

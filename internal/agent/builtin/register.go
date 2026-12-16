@@ -8,9 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -37,35 +35,10 @@ type Deps struct {
 	// so a person a notification mentions is also found by a lookup.
 	Env org.EnvLookup
 
-	// Episodes, Diary and Onboarding are the learning stores. Each nil omits
-	// the tools that need it; the diary's need Fleet too.
-	Episodes EpisodeStore
-	Diary    DiaryStore
-
-	// Fleet is the fleet's time a note is stamped and a short note's lapse
-	// judged at: the engine's FleetTime(). Zero omits the diary's tools.
-	Fleet      fleettime.Clock
-	Onboarding OnboardingStore
-
 	// ToolSkills is the operator-authored tool guidance. Nil omits
 	// load_tool_skill and disarms the required-skill guard, since a guard
 	// with no unlock would refuse tools the model cannot free.
 	ToolSkills ToolSkills
-
-	// EpisodeLimit is how many turns query_episodes returns when the model
-	// names no limit: learning.episodic.retrieval_limit. Zero takes
-	// [DefaultEpisodeLimit].
-	EpisodeLimit int
-
-	// Retention is the seat's episode retention (learning.episode_lifecycle),
-	// which query_episodes states so a seat knows what it can still recall.
-	// Zero fields take the shipped defaults ([learning.Options.WithDefaults]).
-	Retention learning.Options
-
-	// Recall is the turn-start prefetch's semantic search, re-run on demand.
-	// Nil leaves query_episodes on recency and conversation and refresh_memory
-	// on recency, as a company with no embeddings has.
-	Recall Recaller
 
 	// Events is where a tool skill load's skill_used goes. Nil publishes
 	// nothing, as a registry built outside an engine has.
@@ -180,7 +153,7 @@ type Deps struct {
 // Register adds every builtin the given dependencies can support.
 //
 // It returns the names registered, so a caller can log what a seat can
-// reach: "the model never called query_episodes" and "query_episodes was
+// reach: "the model never called search_knowledge" and "search_knowledge was
 // not there" send a reader to opposite places.
 //
 // A tool whose dependency is absent is omitted, never registered and
@@ -210,23 +183,10 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 	candidates := []candidate{
 		{&lookupColleague{env: deps.Env}, true},
 		{&a2aAsk{svc: deps.A2A, env: deps.Env, requesters: deps.Requesters}, deps.A2A != nil},
-		{&queryEpisodes{
-			episodes: deps.Episodes,
-			recall:   deps.Recall,
-			limit:    orDefault(deps.EpisodeLimit, DefaultEpisodeLimit),
-			kept:     deps.Retention.WithDefaults(),
-		}, deps.Episodes != nil},
-		{&refreshMemory{
-			diary:  deps.Diary,
-			recall: deps.Recall,
-			fleet:  deps.Fleet,
-		}, deps.Diary != nil && !deps.Fleet.IsZero()},
-		{&reflectAndPersist{diary: deps.Diary, fleet: deps.Fleet}, deps.Diary != nil && !deps.Fleet.IsZero()},
 		// THE SEAT'S OWN SESSIONS, all three parts or neither: missing any one,
 		// neither tool can answer a call. See sessions.go.
 		{&listSessions{deps: deps.Sessions}, deps.Sessions.serves()},
 		{&readSession{deps: deps.Sessions, within: SessionReadWithin}, deps.Sessions.serves()},
-		{&markOnboarded{onboarding: deps.Onboarding}, deps.Onboarding != nil},
 		{&loadToolSkill{skills: deps.ToolSkills, events: deps.Events}, deps.ToolSkills != nil},
 		{&searchKnowledge{search: deps.Knowledge, events: deps.Events, granted: deps.GrantHeld},
 			deps.Knowledge != nil},
@@ -381,17 +341,17 @@ type candidate struct {
 	on   bool
 }
 
-// annotationsFor classifies a builtin for the delivery gate and the
-// sub-agent guard, and [AnnotationsFor] for the MCP surfaces this engine
-// serves (docs/concepts/tool-capabilities.md).
+// annotationsFor classifies a builtin for the delivery gate and the delivery
+// verifier, and [AnnotationsFor] for the MCP surfaces this engine serves
+// (docs/concepts/tool-capabilities.md).
 //
 // ReadOnly lets the delivery check see a turn that only read: unannotated
 // is not a known read, so an unannotated read-only builtin would make
 // every recall look like a delivery.
 //
-// OpenWorld is a tri-state: [mcp.WritesToSharedSurface] is `ReadOnly == No`
-// AND `OpenWorld != No`, so a write to private state only (a seat's or a
-// person's own) says `OpenWorld: mcp.No`, or a sub-agent is denied it.
+// OpenWorld is what the verifier counts a call as acting by (positively Yes,
+// and no read), so a write somebody else reads says `OpenWorld: mcp.Yes` and
+// a write to private state only (a seat's or a person's own) says No.
 func annotationsFor(name string) tools.Annotations {
 	if a, ok := growthAnnotations(name); ok {
 		return a
@@ -424,27 +384,20 @@ func annotationsFor(name string) tools.Annotations {
 		return reviewAnnotations()
 	}
 	switch name {
-	case LookupColleagueTool, QueryEpisodesTool, RefreshMemoryTool,
-		LoadToolSkillTool, SearchKnowledgeTool, ListSessionsTool, ReadSessionTool, AtlasSearchTool, AtlasGetTool,
+	case LookupColleagueTool, LoadToolSkillTool, SearchKnowledgeTool, ListSessionsTool, ReadSessionTool, AtlasSearchTool, AtlasGetTool,
 		AtlasTraceTool:
 		// Reads, and idempotent, so a phase may retry one. The session tools
 		// read the seat's own record and take no hold.
 		return tools.Annotations{ReadOnly: mcp.Yes, Idempotent: mcp.Yes}
 	case A2AAskTool:
 		// It leaves this process. Not destructive (a message, not an edit), and
-		// not idempotent: asking twice spends two of a colleague's turns. A worker
-		// is also denied it by name; see internal/agent/subagent.
+		// not idempotent: asking twice spends two of a colleague's turns.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
-	case MarkOnboardedTool:
-		// Setting it again sets the same fact about this seat: idempotent.
-		// Private state, so OpenWorld is No.
-		return tools.Annotations{
-			ReadOnly: mcp.No, Destructive: mcp.No, Idempotent: mcp.Yes, OpenWorld: mcp.No,
-		}
-	case ReflectAndPersistTool:
-		// The agent's own diary: each call is another note, so not idempotent.
-		// Read only by this seat's next turn, so OpenWorld is No.
-		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No}
+	case WithdrawAskTool, RequestAccessTool, SSHAskOperateTool:
+		// A QUESTION TO A PERSON, or its withdrawal, posted where they read
+		// it: a call of one acts, as a2a_ask's does. Not idempotent: a second
+		// call is a second question, or a withdrawal refused.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
 	case ReadChannelTool, ListChannelsTool, SearchMessagesTool,
 		ListWorkItemsTool, GetWorkItemTool, ListPagesTool, GetPageTool,
 		worklet.GetWorkCatalogueTool, worklet.ListProjectsTool,
@@ -559,12 +512,11 @@ func annotationsFor(name string) tools.Annotations {
 		// flip riding the same tool does not make the tool safe.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes, OpenWorld: mcp.Yes}
 	case PostMessageTool, ReplyInThreadTool, SendDMTool:
-		// WORDS ON SOMEBODY ELSE'S SCREEN, a DM's included (it reaches exactly one
-		// second party): shared, so a worker cannot speak in its parent's voice
-		// where the room has no way to tell. Not destructive (no seat is offered
-		// an edit) and not idempotent: a second call is a second message. The
-		// derived key that makes a re-run turn post once is the engine's
-		// protection, not a licence to repeat.
+		// WORDS ON SOMEBODY ELSE'S SCREEN, a DM's included (it reaches exactly
+		// one second party): shared, so a call of one acts. Not destructive (no
+		// seat is offered an edit) and not idempotent: a second call is a second
+		// message. The derived key that makes a re-run turn post once is the
+		// engine's protection, not a licence to repeat.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
 	case ReactToMessageTool:
 		// SHARED, but idempotent where the three above are not: a reaction is
@@ -654,6 +606,18 @@ func annotationsFor(name string) tools.Annotations {
 		// call is a second run, unless it is the same request sent again.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No,
 			Idempotent: mcp.No, OpenWorld: mcp.Yes}
+	case ResetSessionPlansTool:
+		// DESTRUCTIVE: the plans the conversation carried are gone from its
+		// next launch, and nothing restores them. Idempotent: a second reset
+		// drops nothing more. Closed-world: only the seat's next launch reads it.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes,
+			Idempotent: mcp.Yes, OpenWorld: mcp.No}
+	case DeleteSeatMemoryTool:
+		// DESTRUCTIVE: what the harness remembered is gone from the seat's
+		// next launch, and nothing restores it. Not idempotent: a second call
+		// finds it gone and says so. Closed-world: only the seat's launch reads it.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes,
+			Idempotent: mcp.No, OpenWorld: mcp.No}
 	case PauseSeatTool:
 		// DESTRUCTIVE: `stop_running` ends a turn and its executor mid-flight,
 		// and what they had not done is lost. Otherwise reversible, and
@@ -672,27 +636,11 @@ func annotationsFor(name string) tools.Annotations {
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No,
 			Idempotent: mcp.Yes, OpenWorld: mcp.No}
 	default:
-		// NO MEMBERS, deliberately: an unclassified builtin is a shared write
-		// until somebody says which it is, the fail-closed direction.
+		// NO MEMBERS, deliberately: an unclassified builtin is no read until
+		// somebody says which it is, so the delivery check never takes a turn
+		// of it for one that only read.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No}
 	}
-}
-
-// The shipped values for the knobs a caller may leave at zero.
-//
-// They match config.DefaultLearning: this package does not import
-// internal/config, and a registry built directly (a test, an embedder)
-// must land on the same numbers, not a zero that refuses everything.
-const (
-	// DefaultEpisodeLimit is learning.episodic.retrieval_limit's default.
-	DefaultEpisodeLimit = 5
-)
-
-func orDefault(value, fallback int) int {
-	if value <= 0 {
-		return fallback
-	}
-	return value
 }
 
 // projectReads reports whether this build's reader answers the project seam.

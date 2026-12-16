@@ -227,11 +227,11 @@ const (
 	// DefaultAccessLogMaxBytes is the access log's ceiling when unset (what each
 	// seat was told about its access, and every SSH certificate and command:
 	// internal/accessdomain). THE LOG GROWS WITH WHAT SEATS ARE TOLD AND THE SSH
-	// THEY USE, NOT THE DISK. At 100 seats: sixty linearizable reads a seat a day
-	// (accessdomain.LinearizableReadsPerSeatDay) at about 140 bytes, 840 KB a day; a
+	// THEY USE, NOT THE DISK. At 100 seats: thirty linearizable reads a seat a day
+	// (accessdomain.LinearizableReadsPerSeatDay) at about 140 bytes, 420 KB a day; a
 	// told record of about 8 KiB a few times a week; ten seats at SSH, about one
-	// certificate and three commands a turn, 1.5 MB a day. About 2.4 MB a day, so
-	// 128 MiB is about seven weeks of a COMPLETELY BLOCKED trim against a
+	// certificate and three commands a turn, 1.5 MB a day. About 2 MB a day, so
+	// 128 MiB is about nine weeks of a COMPLETELY BLOCKED trim against a
 	// `trim_blocked` alarm after a day. Records go with
 	// `access_history.retention_days`.
 	DefaultAccessLogMaxBytes int64 = 128 << 20

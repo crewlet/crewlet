@@ -59,8 +59,8 @@ func (f recordFixture) of(name string) string {
 	return name
 }
 
-func codexTokenCount(i int) string {
-	return fmt.Sprintf(`{"timestamp":"t","ordinal":%[1]d,"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%[1]d,"output_tokens":1,"total_tokens":3}}}}`, i)
+func codexUsageRecord(i int) string {
+	return fmt.Sprintf(`{"timestamp":"t","ordinal":%[1]d,"type":"token_usage_record","payload":{"turn_id":"t","response_id":"resp_%[1]d","usage":{"input_tokens":%[1]d,"output_tokens":1}}}`, i)
 }
 
 func copilotUsage(i int) string {
@@ -88,10 +88,10 @@ var recordFixtures = map[string]recordFixture{
 			return p.CodexSessions() + "/2026/11/25/rollout-2026-11-25T00-00-00-01a20286-faf2-7490-a21d-7f1215273287.jsonl"
 		},
 		pointed: true, depth: 3,
-		earlier: []string{codexTokenCount(91), codexTokenCount(92)},
+		earlier: []string{codexUsageRecord(91), codexUsageRecord(92)},
 		request: func(i int) []string {
 			return []string{fmt.Sprintf(`{"timestamp":"t","ordinal":%d,"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{}"}}`, 1000+i),
-				codexTokenCount(i)}
+				codexUsageRecord(i)}
 		},
 		stream: func(own []string) string {
 			kept := regexp.MustCompile(executor.CodexRolloutKinds)

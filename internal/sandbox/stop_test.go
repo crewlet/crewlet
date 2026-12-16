@@ -247,7 +247,11 @@ func TestAStoppedRunsSpendIsChargedAndPublishedBeforeItsBoxGoes(t *testing.T) {
 
 // A BOX THAT CANNOT BE READ DOES NOT HOLD THE STOP UP: the run is ended all the
 // same, with nothing charged, because a stop that waited on a dead box would
-// never finish.
+// never finish. Its spend is unknown, not nothing: its launch is published
+// unread, and the turn's close is told so.
+//
+// Mutation: publish nothing for the unread run, or close its turn with no gap,
+// and this goes red.
 func TestAStopWhoseBoxCannotBeReadStillEndsTheRun(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
@@ -261,11 +265,19 @@ func TestAStopWhoseBoxCannotBeReadStillEndsTheRun(t *testing.T) {
 	if _, found, _ := rig.pending.Get(t.Context(), "t1"); found {
 		t.Fatal("a stop whose box could not be read left its run in place")
 	}
-	if rig.accountant.asked() != 0 || len(rig.collected()) != 0 {
-		t.Fatal("charged or published a spend nobody read")
+	if rig.accountant.asked() != 0 {
+		t.Fatal("charged a spend nobody read")
 	}
-	if len(rig.stopAnnouncements()) != 1 || len(spies.closedTurns()) != 1 {
+	if launches := rig.collected(); len(launches) != 1 || launches[0].SpendGap != types.SpendUnknown ||
+		launches[0].TotalTokens != 0 {
+		t.Fatalf("published %+v; want one launch record of no tokens, its spend unknown", launches)
+	}
+	closed := spies.closedTurns()
+	if len(rig.stopAnnouncements()) != 1 || len(closed) != 1 {
 		t.Fatal("a stop whose box could not be read was not announced, or its turn not closed")
+	}
+	if stop := closed[0].Stop; stop == nil || stop.SpendGap != types.SpendUnknown {
+		t.Fatalf("the turn was closed on %+v, want its spend unknown", closed[0].Stop)
 	}
 }
 

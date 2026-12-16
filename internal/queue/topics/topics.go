@@ -42,8 +42,6 @@ const (
 	AgentInboxSuffix = ".inbox"
 	// AgentControlSuffix suffixes a seat's sandbox-control subject.
 	AgentControlSuffix = ".control"
-	// AgentReflectSuffix suffixes a seat's reflection subject.
-	AgentReflectSuffix = ".reflect"
 
 	// AgentGroupPrefix prefixes every per-seat durable consumer group.
 	//
@@ -64,48 +62,9 @@ const (
 	// and the two pairs differ in their topic. See
 	// TestGroupNamesAreNotUniqueOnTheirOwn.
 	AgentControlGroupSuffix = "-control"
-	// AgentReflectGroupSuffix distinguishes a seat's reflection group from
-	// its inbox and control groups — unique only with its topic, for the
-	// reason AgentControlGroupSuffix states.
-	AgentReflectGroupSuffix = "-reflect"
 
 	// EventsPrefix prefixes the engine's fleet-wide routing subjects.
 	EventsPrefix = "crewlet.events."
-
-	// MemoryPrefix carries a seat's memory rows, one subject per row:
-	// crewlet.memory.<seat-id>.<table>.<key-digest>; and beside them one
-	// subject per seat that is no row's, its barrier:
-	// crewlet.memory.<seat-id>.<MemoryBarrierToken>.
-	//
-	// A SUBJECT PER ROW is the whole design. The stream retains one message
-	// per subject, so it holds the current value of every row rather than a
-	// log of every write — which is what lets a node acquiring a seat read
-	// each of that seat's rows once, a table at a time, instead of folding a
-	// history. See internal/learning/memsync.
-	MemoryPrefix = "crewlet.memory."
-
-	// MemoryBarrierToken names a seat's barrier on the memory changelog:
-	// crewlet.memory.<seat-id>.hydration-barrier. A hydration publishes one
-	// empty message there first, past every row acknowledged before it; each
-	// table's replay ends once it has delivered a barrier at or past that one
-	// (memsync, Syncer.replay). FOUR TOKENS, a row's has five, so no table
-	// filter matches it and a replay's two filters never overlap. A hyphen is no
-	// part of a SQL table name (TestTheBarrierTokenIsNoTablesName). ONE PER SEAT
-	// (one message per subject): racing hydrations both end, the later barrier
-	// replacing the earlier, each replay accepting one at or past its own
-	// (TestTwoHydrationsOfASeatRacingEachOtherBothEnd). IT PUSHES NO ROW OUT:
-	// the changelog has no age, byte, count or size limit
-	// (TestABarrierPushesNoRowOut).
-	MemoryBarrierToken = "hydration-barrier"
-
-	// MemoryStream is the stream those subjects live on.
-	//
-	// Named HERE rather than beside the other stream names, because it is
-	// the one stream a package outside the queue has to address by name:
-	// internal/learning/memsync opens a replay consumer on it directly,
-	// over the coordination store's connection and outside the queue
-	// contract. Two spellings of it would be two things to keep equal.
-	MemoryStream = "CREWLET_MEMORY"
 
 	// EventsWildcard matches every engine event, for broadcast streams.
 	EventsWildcard = EventsPrefix + ">"
@@ -189,15 +148,22 @@ const (
 	// on an engine host is its launching node's, and every other node asks
 	// that one.
 	//
-	// NOT EVENTS, for SearchPrefix's reason: a box read is the ephemeral
-	// request and reply of [queue.EventQueue.Ask], and a nudge an ephemeral
-	// broadcast, both worth nothing once their moment has passed — the
-	// run's row is the record, and the poll the guarantee.
+	// NOT EVENTS, for SearchPrefix's reason: a box read and an archive ask
+	// are the ephemeral request and reply of [queue.EventQueue.Ask], and a
+	// nudge an ephemeral broadcast, all worth nothing once their moment has
+	// passed — the run's row is the record, and the poll the guarantee; an
+	// archive ask's record is the sealed box's row on the executor log.
 	SandboxPrefix = "crewlet.sandbox."
 	// SandboxBoxRead is where a read of a run's box is asked of the node
 	// whose host the box is on. Every node serves it and only that node
 	// answers.
 	SandboxBoxRead = SandboxPrefix + "box_read"
+	// SandboxBoxArchivePrefix prefixes one node's archive-ask subject,
+	// followed by the node's id escaped as a token: where a conversation's
+	// next turn asks the node keeping its last turn's box to seal it, and
+	// only that node serves it, so a node that cannot answer has no
+	// responder.
+	SandboxBoxArchivePrefix = SandboxPrefix + "box_archive."
 	// SandboxNudge is where a node tells whichever waiter drives a run to
 	// look at it now ([queue.EventQueue.Broadcast]): its work was just
 	// submitted, or its box just left to its host.
@@ -232,20 +198,15 @@ const (
 	SeatSteer = SteerPrefix + "note"
 
 	// HeldPrefix prefixes the subjects a question only a seat's HOLDER can
-	// answer truthfully crosses: a seat's memory, which every node copies and
-	// only the holder keeps current (internal/learning/memread); what a
-	// relaunch or a conversation's next turn would be launched on, which the
-	// holder's bench of spent plans decides (internal/engine, relaunchtarget.go);
-	// and whether a park holds its inbox, which lives in the holder's process
-	// alone (internal/engine, parkheld.go).
+	// answer truthfully crosses: what a relaunch or a conversation's next
+	// turn would be launched on, which the holder's bench of spent plans
+	// decides (internal/engine, relaunchtarget.go); and whether a park holds
+	// its inbox, which lives in the holder's process alone (internal/engine,
+	// parkheld.go).
 	//
 	// NOT EVENTS, for SearchPrefix's reason: the ephemeral request and reply of
-	// [queue.EventQueue.Ask]. NOT under MemoryPrefix, whose `>` is a stream's
-	// subject set: a request there would be retained as a memory row.
+	// [queue.EventQueue.Ask].
 	HeldPrefix = "crewlet.held."
-	// HeldRead is where one such read is scattered. Every node serves it
-	// and only the incarnation the seat's lease names answers.
-	HeldRead = HeldPrefix + "read"
 	// HeldRelaunch is where a reader of a seat's executor sessions asks what
 	// a relaunch of the seat's turns, or a conversation's next turn, would be
 	// launched on now. Every node serves it and only the incarnation the
@@ -342,31 +303,6 @@ func AgentControlGroup(seat uuid.UUID) string {
 	return AgentGroupPrefix + seat.String() + AgentControlGroupSuffix
 }
 
-// AgentReflect returns the seat's reflection subject: where the turn it ran is
-// put for post-turn reflection, by the node that ran it.
-//
-// A SEAT'S OWN SUBJECT rather than one fleet-wide group, because reflection
-// writes the seat's memory into the store of the node that runs it, and only
-// the node HOLDING the seat carries that memory to the next holder
-// (internal/learning/memsync). A fleet-wide group handed most reflections to a
-// node that held nothing of the seat, whose rows nobody ever read. Attached
-// and detached with the seat, like its control subject.
-func AgentReflect(seat uuid.UUID) string {
-	if seat == uuid.Nil {
-		return ""
-	}
-	return AgentInboxPrefix + seat.String() + AgentReflectSuffix
-}
-
-// AgentReflectGroup returns the durable consumer group for a seat's reflection
-// subject.
-func AgentReflectGroup(seat uuid.UUID) string {
-	if seat == uuid.Nil {
-		return ""
-	}
-	return AgentGroupPrefix + seat.String() + AgentReflectGroupSuffix
-}
-
 // SeatFromInbox recovers the seat id from an inbox subject, reporting whether
 // the subject was one: the exact inverse of [AgentInbox], true only for a
 // subject it could have produced. The suffix is matched against what is LEFT
@@ -402,15 +338,15 @@ func parseSeat(token string) (uuid.UUID, bool) {
 }
 
 // MailboxSeat reports the seat whose mailbox a durable subscription is, for
-// the three subscriptions a seat's mailbox comprises: its inbox, its
-// sandbox-control subscription and its reflection subscription.
+// the two subscriptions a seat's mailbox comprises: its inbox and its
+// sandbox-control subscription.
 //
 // The PAIR decides, never the topic alone: a subscription on a seat's inbox
 // subject under any other group is not that seat's mailbox, and deleting it as
 // one would destroy somebody else's consumer. It is the exact inverse of
-// [AgentInbox] with [AgentInboxGroup], of [AgentControl] with
-// [AgentControlGroup] and of [AgentReflect] with [AgentReflectGroup], so it
-// reports true only for a pair those could have produced.
+// [AgentInbox] with [AgentInboxGroup] and of [AgentControl] with
+// [AgentControlGroup], so it reports true only for a pair those could have
+// produced.
 func MailboxSeat(topic, group string) (uuid.UUID, bool) {
 	if id, ok := SeatFromInbox(topic); ok {
 		return id, group == AgentInboxGroup(id)
@@ -419,17 +355,12 @@ func MailboxSeat(topic, group string) (uuid.UUID, bool) {
 	if !ok {
 		return uuid.Nil, false
 	}
-	for _, pair := range []struct {
-		suffix string
-		group  func(uuid.UUID) string
-	}{{AgentControlSuffix, AgentControlGroup}, {AgentReflectSuffix, AgentReflectGroup}} {
-		token, ok := strings.CutSuffix(rest, pair.suffix)
-		if !ok {
-			continue
-		}
-		if id, ok := parseSeat(token); ok && group == pair.group(id) {
-			return id, true
-		}
+	token, ok := strings.CutSuffix(rest, AgentControlSuffix)
+	if !ok {
+		return uuid.Nil, false
+	}
+	if id, ok := parseSeat(token); ok && group == AgentControlGroup(id) {
+		return id, true
 	}
 	return uuid.Nil, false
 }

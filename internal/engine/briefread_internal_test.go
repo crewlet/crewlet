@@ -63,11 +63,9 @@ func TestAResumeHandsTheRunnerTheCountItsReadSaw(t *testing.T) {
 		{Name: "post_message", Seq: 2, Appended: 2},
 		{Name: "add_issue_comment", Seq: 3, Appended: 3, Approved: true},
 	}}
-	read := sandbox.LogRead{Launch: "job-1", Took: 2,
-		Absorbed: []sandbox.ElidedCall{{Name: "read_file", Digest: "d1", Calls: 2}}}
+	read := sandbox.LogRead{Launch: "job-1", Took: 2}
 	got := runnerResume(resumeInput{Bridged: logged, BridgedRead: read}, nil, nil, nil).BridgedRead
-	if got.Launch != read.Launch || got.Took != read.Took || len(got.Absorbed) != 1 ||
-		got.Absorbed[0].Calls != 2 {
+	if got != read {
 		t.Errorf("the runner is handed the read %+v, want the collection's %+v, never the 3 calls the resume "+
 			"lists", got, read)
 	}
@@ -75,10 +73,10 @@ func TestAResumeHandsTheRunnerTheCountItsReadSaw(t *testing.T) {
 
 // A CALL LANDING WHILE A RELAUNCH IS READIED IS TOLD TO THE NEXT CONTINUATION,
 // AND THE CALL A PERSON APPROVED NEVER AS LATE, through the real launcher and
-// coordination store. The worker's call and then the approved call land after
-// the resume's read and before the relaunch's opening, which marks only the
-// first late. The next relaunch, in the carried-on job's box, is told the
-// worker's call once under the late calls' words and the approved call never
+// coordination store. A question to a colleague and then the approved call
+// land after the resume's read and before the relaunch's opening, which marks
+// only the first late. The next relaunch, in the carried-on job's box, is told
+// the question once under the late calls' words and the approved call never
 // there: once where its harness was cut off, not at all where it ended its own
 // run (the copy holds the brief that told it; [collectedFarBelow]).
 //
@@ -97,16 +95,16 @@ func TestACallLandingWhileARelaunchIsReadiedIsToldToTheNextContinuation(t *testi
 			const turnID = "t-landed-while-readied"
 			read := newHeldTool("read_page")
 			close(read.release)
-			worker := newHeldTool("delegate")
-			asking := bridgedRig(t, turnID, read, worker).launch(t, nil)
+			asked := newHeldTool("a2a_ask")
+			asking := bridgedRig(t, turnID, read, asked).launch(t, nil)
 			asking.call(t, "read_page")
-			// THE ASKING JOB'S WORKER, still running as the answer is claimed.
+			// THE ASKING JOB'S QUESTION, still running as the answer is claimed.
 			landed := make(chan struct{})
 			go func() {
 				defer close(landed)
-				asking.call(t, "delegate")
+				asking.call(t, "a2a_ask")
 			}()
-			<-worker.entered
+			<-asked.entered
 			launch := asking.row(t, turnID).LaunchID
 			parkedOnAHeldCall(t, asking.pending, turnID, launch)
 			if _, ok, err := asking.pending.ClaimForResume(ctx, turnID, sandbox.RecordedAnswerTail(launch),
@@ -119,9 +117,9 @@ func TestACallLandingWhileARelaunchIsReadiedIsToldToTheNextContinuation(t *testi
 			resumed := runnerResume(resumeInput{Run: asking.row(t, turnID), Bridged: logged,
 				BridgedRead: logged.Read()}, nil, nil, nil)
 
-			// WHILE THE RELAUNCH IS READIED: the worker lands as the asking
+			// WHILE THE RELAUNCH IS READIED: the question lands as the asking
 			// job's own, and the call the person approved is made.
-			close(worker.release)
+			close(asked.release)
 			<-landed
 			if _, first, err := asking.pending.MarkHeldCall(ctx, turnID, launch, sandbox.Fence{}); err != nil ||
 				!first {
@@ -142,9 +140,9 @@ func TestACallLandingWhileARelaunchIsReadiedIsToldToTheNextContinuation(t *testi
 			for _, call := range next.Calls {
 				listed[call.Name] = call
 			}
-			if len(next.Calls) != 3 || listed["read_page"].Late || !listed["delegate"].Late ||
+			if len(next.Calls) != 3 || listed["read_page"].Late || !listed["a2a_ask"].Late ||
 				listed["vendor_post"].Late || !listed["vendor_post"].Approved {
-				t.Fatalf("the round's log lists %+v, want the call the read saw as it was, the worker's call "+
+				t.Fatalf("the round's log lists %+v, want the call the read saw as it was, the colleague question "+
 					"late and the approved call not", next.Calls)
 			}
 
@@ -159,8 +157,8 @@ func TestACallLandingWhileARelaunchIsReadiedIsToldToTheNextContinuation(t *testi
 					SessionID: "sess-carried", BoxKept: true}}, nil, nil, nil))
 			const lateHeading = "## Calls the run that made them stopped waiting for, or whose outcome is unknown"
 			at := strings.Index(brief, lateHeading)
-			if at < 0 || !strings.Contains(brief[at:], "- delegate(") || strings.Count(brief, "- delegate(") != 1 {
-				t.Errorf("the next continuation is not told the worker's call once, under the late calls' "+
+			if at < 0 || !strings.Contains(brief[at:], "- a2a_ask(") || strings.Count(brief, "- a2a_ask(") != 1 {
+				t.Errorf("the next continuation is not told the colleague question once, under the late calls' "+
 					"words:\n%s", brief)
 			}
 			approved := strings.Count(brief, "- vendor_post(")

@@ -6,7 +6,7 @@
 import { expect, test } from "vitest";
 
 import { messageAddress } from "./MessageRow.tsx";
-import { placeHref } from "./nav.tsx";
+import { placeHref } from "./places.ts";
 
 test("a room post links to the room at the post", () => {
   const { place, pane } = messageAddress("room-1", { id: "m-1", thread_root: "" });

@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
-	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -1124,9 +1123,10 @@ func TestAnArtifactWriteWhoseOutcomeIsUnknownIsNotReportedDone(t *testing.T) {
 	}
 }
 
-// EVERY WRITE IS A SHARED ONE TO THE SUB-AGENT GUARD, and the six reads are
-// reads, so a worker reads artifacts (and the company's brand) and writes none.
-func TestAWorkerReadsArtifactsAndWritesNone(t *testing.T) {
+// EVERY WRITE ACTS WHERE A PERSON READS, and the six reads are reads, so the
+// delivery verifier counts a turn that wrote an artifact as one that acted and
+// one that only read artifacts (and the company's brand) as one that did not.
+func TestEveryArtifactWriteActsAndEveryReadDoesNot(t *testing.T) {
 	t.Parallel()
 	r := newArtifactRig(t, artifactChart{}, requesters{}, nil)
 	for _, name := range builtin.ArtifactTools() {
@@ -1137,8 +1137,8 @@ func TestAWorkerReadsArtifactsAndWritesNone(t *testing.T) {
 		read := name == builtin.ListArtifactsTool || name == builtin.GetArtifactTool ||
 			name == builtin.DashboardSourcesTool || name == builtin.ArtifactFormatTool ||
 			name == builtin.CompanyBrandTool || name == builtin.ListArtifactCommentsTool
-		if mcp.WritesToSharedSurface(entry.Annotations) == read {
-			t.Errorf("%s: WritesToSharedSurface = %v", name, !read)
+		if actsOutside(entry.Annotations) == read {
+			t.Errorf("%s: acts where a person reads = %v", name, !read)
 		}
 		// A COMMENT AND A RESOLVE ANSWER ON THE ARTIFACT; publishing reaches nobody by itself.
 		answers := name == builtin.CommentOnArtifactTool || name == builtin.ResolveArtifactCommentTool

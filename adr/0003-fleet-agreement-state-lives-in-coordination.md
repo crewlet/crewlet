@@ -18,8 +18,8 @@ compare-and-set store the broker already provides.
 The test is a single question, asked of every new table: **who has to agree on
 this?** Three answers are legitimate and one is not:
 
-- *this node alone* — the store. Its own audit log, a seat's memory, an index
-  it rebuilds locally, an observation about shared infrastructure that two
+- *this node alone* — the store. Its own audit log, an index it rebuilds
+  locally, an observation about shared infrastructure that two
   nodes may legitimately differ on.
 - *every node, identically, derived from an ordered log* — the replicated
   estate, which is [ADR-0002](0002-the-stream-is-the-write-ahead-log.md).

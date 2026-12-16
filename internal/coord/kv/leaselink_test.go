@@ -64,6 +64,15 @@ func newLeafOverSharedLink(t *testing.T) overSharedLink {
 		t.Fatalf("start the leaf: %v", err)
 	}
 	t.Cleanup(leaf.Shutdown)
+	// EACH LINK BEFORE ITS CONNECTION'S FIRST REQUEST, as a node's boot and
+	// its lease dial wait: one sent earlier is answered by the leaf's own
+	// server, which runs no JetStream.
+	if err := leaf.AwaitLeafReady(t.Context()); err != nil {
+		t.Fatalf("the leaf's data link: %v", err)
+	}
+	if err := leaf.AwaitLeaseLink(t.Context()); err != nil {
+		t.Fatalf("the leaf's lease link: %v", err)
+	}
 	f := overSharedLink{link: link, dataAccount: server.DEFAULT_GLOBAL_ACCOUNT,
 		api: jsapi.Embedded().Client}
 	for _, c := range []struct {

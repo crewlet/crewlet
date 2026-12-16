@@ -425,17 +425,18 @@ func TestTheDocsListEveryProfileField(t *testing.T) {
 func TestEachProfileNamesTheVariablesItsHarnessReads(t *testing.T) {
 	t.Parallel()
 	want := map[string][2]string{ // agent: {api_key_env, token_env}
-		"claude-code": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
-		"codex":       {"CODEX_API_KEY", ""},
-		"qwen-code":   {"OPENAI_API_KEY", ""},
-		"opencode":    {"", ""},
-		"copilot":     {"COPILOT_GITHUB_TOKEN", ""},
-		"grok":        {"XAI_API_KEY", ""},
-		"muse-code":   {"META_API_KEY", ""},
-		"kimi-code":   {"KIMI_MODEL_API_KEY", ""},
-		"hermes":      {"", ""},
-		"pi":          {"", ""},
-		"custom":      {"", ""},
+		"claude-code":     {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
+		"codex":           {"CODEX_API_KEY", ""},
+		"qwen-code":       {"OPENAI_API_KEY", ""},
+		"opencode":        {"", ""},
+		"copilot":         {"COPILOT_GITHUB_TOKEN", ""},
+		"grok":            {"XAI_API_KEY", ""},
+		"muse-code":       {"META_API_KEY", ""},
+		"kimi-code":       {"KIMI_MODEL_API_KEY", ""},
+		"hermes":          {"", ""},
+		"pi":              {"", ""},
+		"custom":          {"", ""},
+		"antigravity-cli": {"GEMINI_API_KEY", ""},
 	}
 	for _, name := range BuiltinNames() {
 		p, _ := Builtin(name)
@@ -528,31 +529,39 @@ func TestASubscriptionVariableIsRefusedWhereItWouldClash(t *testing.T) {
 		overrides map[string]any
 		says      string
 	}{
-		"an empty value": {map[string]any{"subscription_env": map[string]any{"QWEN_LOGIN": ""}},
-			"subscription_env.QWEN_LOGIN is empty"},
+		"an empty value": {map[string]any{"subscription_env": map[string]any{"AGY_LOGIN": ""}},
+			"subscription_env.AGY_LOGIN is empty"},
 		"an isolation variable": {map[string]any{"subscription_env": map[string]any{"HOME": "/elsewhere"}},
 			"subscription_env names HOME, which the engine sets"},
-		"a variable env sets too": {map[string]any{"subscription_env": map[string]any{"QWEN_CODE_MODELS_DEV": "on"}},
-			"subscription_env and env both name QWEN_CODE_MODELS_DEV"},
+		"a variable env sets too": {map[string]any{"subscription_env": map[string]any{"AGY_CLI_DISABLE_AUTO_UPDATE": "1"}},
+			"subscription_env and env both name AGY_CLI_DISABLE_AUTO_UPDATE"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := Load("qwen-code", tc.overrides)
+			_, err := Load("antigravity-cli", tc.overrides)
 			if err == nil || !strings.Contains(err.Error(), tc.says) {
 				t.Errorf("err = %v, want one saying %q", err, tc.says)
 			}
 		})
 	}
-	for _, variable := range []string{"OPENAI_API_KEY", "VENDOR_SECRET_TOKEN"} {
-		p, ok := Builtin("qwen-code")
+	for variable, value := range map[string]string{"GEMINI_API_KEY": "true", "VENDOR_SECRET_TOKEN": "x",
+		"VENDOR_AUTH": "sk-ant-..."} {
+		p, ok := Builtin("antigravity-cli")
 		if !ok {
-			t.Fatal("no built-in qwen-code profile")
+			t.Fatal("no built-in antigravity-cli profile")
 		}
-		p.SubscriptionEnv = map[string]string{variable: "x"}
-		if err := p.ValidateCredentials("qwen-code"); err == nil ||
+		p.SubscriptionEnv = map[string]string{variable: value}
+		if err := p.ValidateCredentials("antigravity-cli"); err == nil ||
 			!strings.Contains(err.Error(), "subscription_env names \""+variable+"\", which is a credential variable") {
 			t.Errorf("subscription_env naming %s: err = %v", variable, err)
 		}
+	}
+	// A credential-shaped name holding a boolean is a switch selecting the
+	// login, as Antigravity CLI's AGY_ADC_AUTH is: it carries no secret.
+	p, _ := Builtin("antigravity-cli")
+	p.SubscriptionEnv = map[string]string{"VENDOR_AUTH": "true"}
+	if err := p.ValidateCredentials("antigravity-cli"); err != nil {
+		t.Errorf("a credential-shaped switch is refused: %v", err)
 	}
 }
 

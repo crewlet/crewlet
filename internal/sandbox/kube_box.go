@@ -167,6 +167,7 @@ func (b *kubeBox) inHome(p string) (string, error) {
 const (
 	kubeAbsent     = "crewlet-absent"
 	kubeNotRegular = "crewlet-notregular"
+	kubeDenied     = "crewlet-denied"
 	kubeFile       = "crewlet-file"
 )
 

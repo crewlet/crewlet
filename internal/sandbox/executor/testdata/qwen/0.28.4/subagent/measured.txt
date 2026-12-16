@@ -1,0 +1,13 @@
+# qwen code 0.28.4 under ACP (qwen_helper.mjs run) with its agent tool allowed, against a stand-in model that logs
+# each request and answers it with a usage of its own: the main agent's 100000 + n prompt tokens and 100 reply
+# tokens, a subagent's 1000 + n and 7, n the request's place. The main agent starts one subagent, which makes three
+# shell calls and answers. The streams here leave out Qwen Code's available_commands_update lines.
+#
+# requests the model answered, then those each record states
+run	model	chat file	usage file	stream	what
+inline	8	8	8	7	run_in_background true asked, turned inline by the run's hook; the stream lacks the memory extractor's
+definition	8	8	8	7	a subagent whose own file says background: true, under the same hook
+default	9	9	9	4	no setting, no hook: in the background; the stream states none of the subagent's
+two	13	13	13	4	two subagents in the background, each in its turn
+cut	6	6	6	3	in the background, its third request still open as the main agent's turn ended: the run ended, its work lost
+killed	4	4	none	2	in the background, kill -9 with a request of each agent open, which no record states

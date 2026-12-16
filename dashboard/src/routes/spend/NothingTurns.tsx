@@ -15,6 +15,7 @@ import { useSeatBadgeOf } from "~/lib/seats.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { wakeWords } from "~/lib/wakes.ts";
 import type { TurnOutcomeRow } from "~/protocol/turnOutcomes.ts";
+import { spendFigure } from "~/lib/spend.ts";
 
 export function NothingTurns({ params }: { params: Record<string, unknown> }) {
   const answer = useQuery("turn_outcomes", params);
@@ -83,7 +84,12 @@ export function NothingTurns({ params }: { params: Record<string, unknown> }) {
               align: "right",
               shrink: true,
               sortValue: (r) => r.nothing_tokens,
-              cell: (r) => <TableNumberCell value={r.nothing_tokens} format={fmtCount} />,
+              cell: (r) => (
+                <TableNumberCell
+                  value={r.nothing_tokens}
+                  format={(n) => spendFigure(n, r.nothing_gapped)}
+                />
+              ),
             },
             {
               key: "who",

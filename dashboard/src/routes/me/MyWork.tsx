@@ -97,7 +97,7 @@ import { changeObject } from "~/routes/gitlet/paths.ts";
 import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import type { CodeChangeSummary } from "~/protocol/index.ts";
 import { QueryState } from "~/components/common.tsx";
-import { UnboundRemedy } from "~/components/people.tsx";
+import { UnboundRemedy } from "~/components/UnboundRemedy.tsx";
 import { usePageCoverage, usePageMenu, useSectionCounts } from "~/app/Shell.tsx";
 import { Coverage, type RowChrome } from "~/components/work.tsx";
 import { ChecklistClaims, HoldingList, RowList } from "~/components/workGrid.tsx";

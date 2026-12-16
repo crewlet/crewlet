@@ -308,16 +308,15 @@ describe("ordering", () => {
   });
 
   test("a turn is read FORWARDS while the list of turns is newest first", () => {
-    const onboarding = fromPhaseEvent(phaseEvent({ phase: "onboarding" }, "2026-01-01T00:00:01Z"))!;
     const exec = fromPhaseEvent(phaseEvent({ phase: "execute" }, "2026-01-01T00:00:02Z"))!;
     const review = fromPhaseEvent(phaseEvent({ phase: "review" }, "2026-01-01T00:00:03Z"))!;
     const older = fromPhaseEvent(
       phaseEvent({ turn_id: "t0", phase: "execute" }, "2025-12-31T00:00:00Z"),
     )!;
 
-    const groups = groupTurns([review, onboarding, exec, older]);
+    const groups = groupTurns([review, exec, older]);
     expect(groups.map((g) => g.turnId)).toEqual(["t1", "t0"]);
-    expect(groups[0]?.phases.map((p) => p.phase)).toEqual(["onboarding", "execute", "review"]);
+    expect(groups[0]?.phases.map((p) => p.phase)).toEqual(["execute", "review"]);
   });
 
   test("a turn group reports live and failed from its phases", () => {
@@ -346,19 +345,6 @@ describe("ordering", () => {
     expect(group!.span!).toBeGreaterThanOrEqual(
       Math.max(...group!.phases.map((p) => p.durationMs)),
     );
-  });
-
-  // AND ITS ITERATION COUNT IS ITS OWN PHASES', which is the same quantity
-  // `store.Turns` reports as `MAX(iteration)` — so the turns table above the
-  // cards and the card itself state one number. A worker's iteration belongs to
-  // the delegate call that spawned it, not to this turn.
-  test("a turn's iteration count is the highest its OWN phases reached", () => {
-    const exec = fromPhaseEvent(phaseEvent({ phase: "execute", iteration: 2 }))!;
-    const worker = fromPhaseEvent(
-      phaseEvent({ phase: "subagent", iteration: 7, host_phase: "execute", host_iteration: 2 }),
-    )!;
-    const [group] = groupTurns([exec, worker]);
-    expect(group?.iterations).toBe(2);
   });
 });
 
@@ -692,91 +678,11 @@ describe("a round being written is not a round that is finished", () => {
   });
 });
 
-describe("delegated workers", () => {
-  // EIGHT WORKERS IN ONE ROUND SHARE turn|phase|iteration. Without the task
-  // id in the key the map keeps the last one to arrive, and seven workers —
-  // their prompts, their tools, their failures — are simply not on the page.
-  test("every worker of one call keeps its own row", () => {
-    const call = [1, 2, 3].map((n) =>
-      fromPhaseEvent(
-        phaseEvent({
-          phase: "subagent",
-          iteration: 1,
-          task_id: `task-${n}`,
-          worker: "researcher",
-          host_phase: "execute",
-          host_iteration: 1,
-        }),
-      ),
-    );
-    const keys = new Set(call.map((r) => r!.key));
-    expect(keys.size).toBe(3);
-  });
-
-  // A NESTED CALL BELONGS UNDER THE PHASE THAT MADE IT. host_phase and
-  // host_iteration have always been on the wire and nothing read them, so a
-  // fan-out rendered as siblings of the turn's own phases and the reader had
-  // to work out which round each belonged to.
-  test("workers hang off their host phase, not beside it", () => {
-    const exec = fromPhaseEvent(
-      phaseEvent({ phase: "execute", iteration: 1 }, "2026-01-01T00:00:02Z"),
-    )!;
-    const review = fromPhaseEvent(
-      phaseEvent({ phase: "review", iteration: 1 }, "2026-01-01T00:00:09Z"),
-    )!;
-    const workers = ["a", "b"].map((id) =>
-      fromPhaseEvent(
-        phaseEvent(
-          {
-            phase: "subagent",
-            iteration: 1,
-            task_id: id,
-            host_phase: "execute",
-            host_iteration: 1,
-          },
-          "2026-01-01T00:00:05Z",
-        ),
-      )!,
-    );
-
-    const [group] = groupTurns([exec, review, ...workers]);
-    // The turn's OWN phases are the two it ran.
-    expect(group?.phases.map((p) => p.phase)).toEqual(["execute", "review"]);
-    const nested = group?.nested.get(phaseKey("t1", "execute", 1)) ?? [];
-    expect(nested.map((p) => p.taskId)).toEqual(["a", "b"]);
-    // And nothing hangs off the phase that made no calls.
-    expect(group?.nested.get(phaseKey("t1", "review", 1))).toBeUndefined();
-  });
-
-  // A WORKER'S FAILURE IS THE WORKER'S: the run reads it as an answer, so the
-  // turn's card is not marked failed for it, as the engine's turn list is not.
-  test("a failed worker marks its own row, not its turn", () => {
-    const exec = fromPhaseEvent(
-      phaseEvent({ phase: "execute", iteration: 1 }, "2026-01-01T00:00:02Z"),
-    )!;
-    const worker = fromPhaseEvent(
-      phaseEvent(
-        {
-          phase: "subagent",
-          iteration: 1,
-          task_id: "spec",
-          host_phase: "execute",
-          host_iteration: 1,
-          failed: true,
-        },
-        "2026-01-01T00:00:05Z",
-      ),
-    )!;
-    const [group] = groupTurns([exec, worker]);
-    expect(group?.nested.get(phaseKey("t1", "execute", 1))?.[0]?.failed).toBe(true);
-    expect(group?.failed).toBe(false);
-  });
-
-  // A TURN'S OWN PHASES KEEP THE THREE-PART KEY they have always had, so a
-  // live call and its completed event still resolve to one row.
-  test("a phase with no task id keeps its original identity", () => {
+describe("phase identity", () => {
+  // A PHASE'S KEY IS turn|phase|iteration, so a live call and its completed
+  // event resolve to one row.
+  test("a live call and its completed event share one identity", () => {
     expect(phaseKey("t1", "execute", 1)).toBe("t1|execute|1");
-    expect(phaseKey("t1", "subagent", 1, "gather")).toBe("t1|subagent|1|gather");
     const live = fromLiveCall(liveCall({ phase: "execute", iteration: 1 }), "PM");
     const done = fromPhaseEvent(phaseEvent({ phase: "execute", iteration: 1 }))!;
     expect(live.key).toBe(done.key);
@@ -977,13 +883,11 @@ describe("what a collected run's record did not keep", () => {
       phaseEvent({
         rounds_elided: 12,
         tools_available_elided: 41,
-        tool_catalogue_elided: 7,
         calls_elided: 30,
       }),
     )!;
     expect(record.roundsElided).toBe(12);
     expect(record.toolsAvailableElided).toBe(41);
-    expect(record.toolCatalogueElided).toBe(7);
     expect(record.callsElided).toBe(30);
   });
 
@@ -1020,13 +924,10 @@ describe("the phases that finish while a tab is watching", () => {
   });
 
   test("a turn survives its own last phase completing", () => {
-    // The seat page's exact sequence on a FIRST turn, where the mount-time
-    // history is empty: onboarding and execute have landed on the stream, the
-    // review is live, then the review lands too and the overlay clears.
-    const events = [
-      phaseEvent({ phase: "onboarding", iteration: 0 }, "2026-01-01T00:00:01Z"),
-      phaseEvent({ phase: "execute", iteration: 1 }, "2026-01-01T00:00:05Z"),
-    ];
+    // The seat page's exact sequence where the mount-time history is empty:
+    // execute has landed on the stream, the review is live, then the review
+    // lands too and the overlay clears.
+    const events = [phaseEvent({ phase: "execute", iteration: 1 }, "2026-01-01T00:00:05Z")];
     const liveReview = fromLiveCall(liveCall({ phase: "review", iteration: 1 }), "PM");
 
     const during = groupTurns(
@@ -1037,7 +938,7 @@ describe("the phases that finish while a tab is watching", () => {
     );
     expect(during).toHaveLength(1);
     expect(during[0]?.live).toBe(true);
-    expect(during[0]?.phases.map((p) => p.phase)).toEqual(["onboarding", "execute", "review"]);
+    expect(during[0]?.phases.map((p) => p.phase)).toEqual(["execute", "review"]);
 
     const after = groupTurns(
       mergePhases(
@@ -1053,7 +954,7 @@ describe("the phases that finish while a tab is watching", () => {
     // The turn is STILL THERE, with every phase it ran, and is no longer live.
     expect(after).toHaveLength(1);
     expect(after[0]?.live).toBe(false);
-    expect(after[0]?.phases.map((p) => p.phase)).toEqual(["onboarding", "execute", "review"]);
+    expect(after[0]?.phases.map((p) => p.phase)).toEqual(["execute", "review"]);
   });
 
   test("the scope filter reads the record, not the envelope", () => {
@@ -1087,22 +988,6 @@ describe("a phase's duration", () => {
     // …and the instant it BEGAN is the landing less the measurement, which is
     // what opens the Turn screen's window on a turn still running.
     expect(phaseStart(done)).toBe(Date.parse("2026-01-01T00:00:00Z"));
-  });
-
-  test("a NESTED call reports one too, which the pairing could never give it", () => {
-    // A delegate's worker and the round-cap judge publish no
-    // `agent_phase_started` — they nest under a host phase that is already
-    // showing one — so no worker of a fan-out of eight had a duration
-    // anywhere, and "which one was slow" had no answer on any screen.
-    const worker = fromPhaseEvent(
-      phaseEvent({
-        phase: "subagent",
-        host_phase: "execute",
-        host_iteration: 1,
-        duration_ms: 12_000,
-      }),
-    )!;
-    expect(phaseDuration(worker)).toBe(12_000);
   });
 
   test("an unmeasured phase reports nothing rather than zero", () => {
@@ -1172,11 +1057,11 @@ describe("a decision carries its own tone", () => {
 
   test("a decision this build cannot read takes no hue", () => {
     // A newer build's decision still renders, and a hue it was never given is
-    // not invented for it. `subagent` is deliberately in
-    // here: every status but `ok` already sets the record's `failed` flag and
-    // draws a danger pill, so a second one beside it reports one stop twice.
+    // not invented for it. `judge` is deliberately in here: a judge that
+    // failed already sets the record's `failed` flag and draws a danger pill,
+    // so a second one beside it reports one stop twice.
     expect(decisionTone("teleport", "beamed")).toBe("neutral");
-    expect(decisionTone("subagent", "timed_out")).toBe("neutral");
+    expect(decisionTone("judge", "timed_out")).toBe("neutral");
     expect(decisionTone("execute", "")).toBe("neutral");
     expect(decisionTone("", "blocked")).toBe("neutral");
   });

@@ -364,25 +364,24 @@ func TestACarriedOnRunsCallsAreNumberedAfterTheAskingRuns(t *testing.T) {
 }
 
 // A SESSION'S FIRST CALL, OUTLIVING ITS JOB, IS NOT THE NEXT JOB'S. The
-// harness opens with a delegate call still running when the reviewer relaunches
+// harness opens with a long call still running when the reviewer relaunches
 // the run and the row holds the next job. A session learning its job from the
-// row would file the late call and its spend on the next job's record, whose
-// resume would pay for it; bound before its box existed, the session names its
-// own job and round, and the store lists the call late in the next round, with
-// no place, its spend nobody's.
+// row would file the late call on the next job's record as that job's own;
+// bound before its box existed, the session names its own job and round, and
+// the store lists the call late in the next round, with no place.
 func TestABridgedSessionsFirstCallOutlivingItsJobIsNotTheNextJobs(t *testing.T) {
 	t.Parallel()
-	delegate := newHeldTool("delegate")
-	run := launchBridged(t, "t-late", delegate)
+	report := newHeldTool("run_report")
+	run := launchBridged(t, "t-late", report)
 	first := run.row(t, "t-late").LaunchID
 
 	answered := make(chan struct{})
 	go func() {
 		defer close(answered)
-		run.call(t, "delegate")
+		run.call(t, "run_report")
 	}()
 	select {
-	case <-delegate.entered:
+	case <-report.entered:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the bridged call never reached its tool")
 	}
@@ -393,7 +392,7 @@ func TestABridgedSessionsFirstCallOutlivingItsJobIsNotTheNextJobs(t *testing.T) 
 	if err != nil || next.LaunchID == first {
 		t.Fatalf("relaunch = %q, %v (first job %q)", next.LaunchID, err, first)
 	}
-	close(delegate.release)
+	close(report.release)
 	<-answered
 
 	row := run.row(t, "t-late")
@@ -401,9 +400,8 @@ func TestABridgedSessionsFirstCallOutlivingItsJobIsNotTheNextJobs(t *testing.T) 
 	if row.LaunchID != next.LaunchID {
 		t.Fatalf("the row holds job %q, want the relaunch's %q", row.LaunchID, next.LaunchID)
 	}
-	if len(logged.Calls) != 1 || !logged.Calls[0].Late || logged.Calls[0].Seq != 0 ||
-		row.Launch.Bridged != (sandbox.EngineSpend{}) {
-		t.Fatalf("the next job took the last one's late call as its own: calls %+v, spend %+v; want it "+
-			"listed late with no place, its spend nobody's", logged.Calls, row.Launch.Bridged)
+	if len(logged.Calls) != 1 || !logged.Calls[0].Late || logged.Calls[0].Seq != 0 {
+		t.Fatalf("the next job took the last one's late call as its own: calls %+v; want it "+
+			"listed late with no place", logged.Calls)
 	}
 }

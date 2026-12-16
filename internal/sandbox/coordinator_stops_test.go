@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // THE ONE PROPERTY: a call that takes a run out of the set of things that will
@@ -476,7 +477,7 @@ var coordinatorEntries = map[string][]entryDrive{
 	}},
 	"KeptBoxOf": {{
 		name: "a next turn's launch reading the box its last turn left",
-		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.KeptBoxOf(t.Context(), "t1") },
+		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.KeptBoxOf(t.Context(), "t1", "") },
 	}},
 	// A read of the log moves no run, so neither drive can stop one: the
 	// property holds trivially, sealing off or naming a box.
@@ -491,6 +492,19 @@ var coordinatorEntries = map[string][]entryDrive{
 			rig.coordinator.kept.archives = log
 		},
 		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.SealedBoxOf(t.Context(), "swe", "t1") },
+	}},
+	// AN ASK TO SEAL A KEPT BOX MOVES NO RUN: it reads kept_boxes and the
+	// executor log, and seals only a waiting box, a settled run's, so the run
+	// in front of it, in whatever status, is answered from the log as no box
+	// kept here and left as it was.
+	"SealAsked": {{
+		name: "a next turn's ask on another node to seal the box this turn left",
+		call: func(t *testing.T, rig *coordRig) {
+			_ = rig.coordinator.SealAsked(t.Context(), ArchiveAsk{Request: BoxArchiveRequest{
+				Version: BoxArchiveWireVersion, ID: "ask-t1", Node: "node-a:1", From: "node-b:1", Handle: "swe",
+				BaseTurn: "t1", Turn: "t2", ConversationKey: "chat:D1"}, AnswerBy: time.Now(),
+				Holds: func(context.Context) error { return nil }})
+		},
 	}},
 	"KickKeptWatch": {{
 		name: "a launch asking the kept-box watch for a pass",
@@ -1245,6 +1259,22 @@ func (s *refusingStore) AddCodeHolds(ctx context.Context, turnID string, keys []
 		return false, errRefusedCall
 	}
 	return s.inner.AddCodeHolds(ctx, turnID, keys)
+}
+
+func (s *refusingStore) AddMemoryAuthors(ctx context.Context, turnID string,
+	authors []provenance.Author) (bool, error) {
+	if s.called("AddMemoryAuthors") {
+		return false, errRefusedCall
+	}
+	return s.inner.AddMemoryAuthors(ctx, turnID, authors)
+}
+
+func (s *refusingStore) RecordMemoryLeftOut(ctx context.Context, turnID, launch string,
+	left executorkeep.LeftOuts) (bool, error) {
+	if s.called("RecordMemoryLeftOut") {
+		return false, errRefusedCall
+	}
+	return s.inner.RecordMemoryLeftOut(ctx, turnID, launch, left)
 }
 
 func (s *refusingStore) RecordBrowserHold(ctx context.Context, turnID string, hold BrowserHold) (bool, error) {

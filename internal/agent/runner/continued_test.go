@@ -1046,8 +1046,6 @@ type guarded struct {
 	// reads is the reading of what a cut-off session holds the launcher
 	// answers ([readingLauncher]); nil for a launcher that reads none.
 	reads *reading
-	// skip is the meta-tools no list of a brief tells ([runner.Config.SkipNames]).
-	skip []string
 	// pub is where the runner publishes the turn's events; nil publishes none.
 	pub *capture
 }
@@ -1112,7 +1110,7 @@ func (g guarded) relaunched(t *testing.T) (*runner.Runner, runner.AgentRunReques
 		Seat:     prompts.Seat{Org: organization, Role: role},
 		Registry: reg, Models: models, Skills: registry,
 		Launcher: asked, Task: "post the summary",
-		Resume: resume, SkipNames: g.skip,
+		Resume: resume,
 		Turn: runner.Turn{RunID: "t-guard", WorkKey: "wk-t-guard", AgentID: "agent-1",
 			Context: &turnctx.Turn{RunID: "t-guard", WorkKey: "wk-t-guard", Seat: role, Org: organization}},
 		Sessions: sessions,

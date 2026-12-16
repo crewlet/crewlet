@@ -156,13 +156,20 @@ type OperateSources struct {
 	// Totals is the series the usage totals are counted in
 	// ([coord.UsageTotalsRecords]).
 	Totals coord.UsageTotalsRecords
-	// Boxes is the box meter's shards ([coord.BoxMeters]), which the totals'
-	// box meters sum; nil lists them at zero, as a company with no
-	// kubernetes boxes counts.
-	Boxes coord.BoxMeters
+	// Boxes is the box meter's and the box home meter's shards
+	// ([coord.BoxMeters], [coord.BoxHomeMeters]), which the totals' box
+	// meters sum; nil lists them at zero, as a company with no kubernetes
+	// boxes counts.
+	Boxes operateBoxes
 	// Runs is the fleet's record of its executors' runs
 	// ([sandbox.CoordStore]), which the gauges count turns running from.
 	Runs operateRuns
+}
+
+// operateBoxes is what the kubernetes boxes and their homes used.
+type operateBoxes interface {
+	coord.BoxMeters
+	coord.BoxHomeMeters
 }
 
 // operateDocument is the active company document and its revision, redacted.

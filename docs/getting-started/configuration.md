@@ -4,7 +4,7 @@
 Crewlet companies are defined across **two tiers** (design: [Configuration concept page](../concepts/configuration.md)).
 
 - **Tier A** (`crewlet.yaml`, restart-only): this node's identity and roles, the store's files, the stream and coordination slots, API host/port/auth, the secret keyring, logging (level, shape, optional rotating log file), and on a node that serves git its repository cache and git processes.
-- **Tier B** (`company.yaml` imported into the store, live-editable): everything else: identity, providers, integrations, MCP servers, roles, units, turn engine, learning, budgets, scheduling.
+- **Tier B** (`company.yaml` imported into the store, live-editable): everything else: identity, providers, integrations, MCP servers, roles, units, turn engine, budgets, scheduling.
 
 This page documents **Tier B**. For Tier A see [Configuration concept page §"Tier A example"](../concepts/configuration.md#tier-a-example-crewletyaml).
 
@@ -71,7 +71,6 @@ policies:                               # optional — org-wide policies (full t
   - "All code must be reviewed before merging"
   - "Communicate decisions in writing"
 
-workers: {...}                          # optional — reusable delegate templates (see below)
 
 roles: [...]                            # optional — root-level org-wide agents (see below)
 units: [...]                            # optional — org structure tree (see below)
@@ -119,18 +118,6 @@ turn_engine:                            # optional — executor/reviewer turn co
                                         #   where role.sandbox.max_turns / providers.sandbox.
                                         #   default_max_turns sets a cap: the run is its
                                         #   harness's loop)
-  onboarding_max_tool_rounds: 10        # dedicated first-turn onboarding pass (0 = disabled)
-  delegation:                           # bounds on every `delegate` call — see Turn Engine § Workers
-    max_parallel: 3                     # workers running at once within one call
-    max_tasks_per_call: 8               # tasks one call may contain; over it the call is REFUSED
-    max_turns: 20                       # tool rounds one worker may run (a request above it is clamped)
-    max_turns_ceiling: 40               # highest max_turns a worker template may declare
-    budget_fraction: 0.2                # ONE slice for the whole call, shared by every task in it
-    min_tokens_per_task: 500            # call refused up front if the per-task share falls below this; 0 = no floor
-    task_timeout_seconds: 300           # wall-clock cap on one worker
-    call_timeout_seconds: 900           # wall-clock cap on the whole call, dependency waves included;
-                                        #   also counts toward how long an executor's box waits
-                                        #   for a call (Code Sandbox § The tool bridge)
   executor_min_budget_tokens: 65000     # refuse an executor launch, and park the seat, below
                                         #   this remaining budget with the launch's brief
                                         #   beside it (0 = no floor for a launch whose
@@ -140,11 +127,6 @@ turn_engine:                            # optional — executor/reviewer turn co
                                         #   continues its turn's session needs the larger of
                                         #   that and the session's context with its brief
   delegation_depth_limit: 3             # max colleague-handoff chain depth before depth_cap guard breach
-  extension_enabled: true               # round-cap extension judge for the onboarding pass
-                                        #   (an executor run is its harness's loop, which no
-                                        #   judge extends)
-  onboarding_max_tool_rounds_ceiling: 20  # hard ceiling for onboarding rounds across extensions (2x base 10)
-  extension_round_step: 8               # max rounds the judge may grant per extension call
   conversation_session:                 # each executor launch's session, kept and continued
                                         #   by the turn's relaunches and by its conversation's
                                         #   next turn — ONE thread / issue / PR, or one
@@ -185,48 +167,25 @@ turn_engine:                            # optional — executor/reviewer turn co
                                         #   take, longer where a seat's saves are paced
                                         #   by size, about 27 min per sealed MiB past
                                         #   0.4 MiB (see concepts/code-sandbox.md)
-
-learning:                               # optional — agent-learning subsystem.
-                                        #   No model runs here: a seat keeps notes
-                                        #   with reflect_and_persist, and every
-                                        #   turn leaves an episode it can search
-  enabled: true                         # master switch (auto-disables without DB + embeddings)
-  episodic:
-    retrieval_limit: 5                  # default hits query_episodes returns when the
-                                        # model names no limit (1-20)
-  episode_lifecycle:
-    # An hourly pass on every node over the seats it holds, three indexed
-    # deletes in this order; query_episodes tells each seat these bounds.
-    non_terminal_max_age_days: 14       # drop mid-state (self_iterate) rows past this age
-    tool_free_max_age_days: 90          # drop turns that called no tool past this age
-    max_raw_episodes_per_agent: 500     # then the oldest rows past this count. It
-                                        #   bounds the turn-start recall scan
 ```
 
-Per-role models for the side calls:
+Per-role model for the side call:
 
 ```yaml
 roles:
   - name: Engineer
     llm: sonnet                         # the seat's own model — what the executor runs on
-    llm_judge: haiku                    # cheap/fast model for the round-cap extension judge
     llm_triage: haiku                   # cheap/fast model for a busy seat's wake triage
 ```
 
-Each names a `providers.llm` key (see [Providers](#providers)). The satellite
-calls run under a fixed deadline and pay a harness launch each, which is why they
-want a fast model rather than the seat's own — see
+It names a `providers.llm` key (see [Providers](#providers)). The triage runs
+under a fixed deadline and pays a harness launch each call, which is why it
+wants a fast model rather than the seat's own — see
 [Auxiliary work and latency](../concepts/llm-backends.md#auxiliary-work-and-latency).
+An executor run is its harness's own loop, uncapped unless
+`role.sandbox.max_turns` (else `providers.sandbox.default_max_turns`) sets a cap.
 
-`llm_judge` is invoked when the first-turn onboarding pass exhausts its tool-round cap;
-it decides whether the pass is making progress (extend) or thrashing
-(fall through to rescue).  Falls back to `llm` -> `"default"` if unset. An
-executor run is its harness's own loop, uncapped unless `role.sandbox.max_turns`
-(else `providers.sandbox.default_max_turns`) sets a cap, which no judge extends.
-See the [Turn Engine extension judge](../concepts/turn-engine.md#round-cap-extension-judge)
-section for details.
-
-See the [Turn Engine](../concepts/turn-engine.md) and [Agent Learning](../concepts/agent-learning.md) docs for what each field controls.
+See the [Turn Engine](../concepts/turn-engine.md) for what each field controls.
 
 ### The company's clock
 
@@ -401,12 +360,12 @@ providers:
                                         #   a missing model has no such tell
       run_in: ""                        # optional — where a seat's executor runs when it launches
                                         #   on this entry: direct | container | kubernetes; empty takes
-                                        #   providers.sandbox.default_run_in. Only the ten harnesses
+                                        #   providers.sandbox.default_run_in. Only the eleven harnesses
                                         #   with an in-box runner (claude-code, codex, qwen-code,
-                                        #   opencode, copilot, grok, muse-code, kimi-code, hermes,
-                                        #   pi) run an executor, so the field is REFUSED on any other
+                                        #   opencode, copilot, grok, muse-code, kimi-code, hermes, pi,
+                                        #   antigravity-cli) run an executor, so the field is REFUSED on any other
                                         #   harness's entry, where nothing would read it; any
-                                        #   harness serves the reviewer, workers and side passes
+                                        #   harness serves the reviewer and side passes
       state_dir: ""                     # optional — the login + per-seat harness homes, each harness
                                         #   under <state_dir>/<harness>. Empty:
                                         #   $CREWLET_LLM_HARNESS_HOME/<key>, else ~/.crewlet/llm-harness/<key>.
@@ -522,6 +481,9 @@ providers:
     #   default_size: {cpu_millicores: 500, memory_mib: 1024}
     #   ceiling: {cpu_millicores: 2000, memory_mib: 4096}
     #   max_run_seconds: 21600          # each box pod's hard time limit, at least 600
+    #   storage_class: gp3-encrypted    # keeps a conversation's box home on a claim for its
+    #                                   #   next turn on any node; unset keeps none
+    #   home_bytes: 10737418240         # each claim's size: 1 GiB to 1 TiB, 10 GiB unset
     #   chromium_sandbox: required      # or waived: Chromium's own sandbox in a browser seat's
     #                                   #   kubernetes box (code-sandbox.md)
     # fake: true                        # the in-process double, for demonstrations;
@@ -564,15 +526,9 @@ The harness itself must be installed on the engine host: see
 providers:
   embeddings:                           # optional: the semantic half of Doclet's
                                         #   and Worklet's search (the company's pages and
-                                        #   work items, embedded once for the fleet)
-                                        #   and similarity search for the
-                                        #   agent-learning subsystem (agent_diary
-                                        #   candidate selection AND episode recall).
-                                        #   Omit it and search is keyword only,
-                                        #   the diary's candidates are its recent
-                                        #   notes alone and episode recall renders
-                                        #   nothing (recent turns are not similar
-                                        #   work); nothing else changes.
+                                        #   work items, embedded once for the fleet).
+                                        #   Omit it and search is keyword only;
+                                        #   nothing else changes.
     type: openai                        # openai | openai-compatible
     model: text-embedding-3-large       # required, and it DECIDES THE WIDTH: this
                                         #   one emits 3072, text-embedding-3-small
@@ -636,21 +592,17 @@ Google's and Cohere's OpenAI-compatible endpoints document no per-request limit 
 
 **A company that needs a limit states it.** A stored company naming `gemini-embedding-001`, `embed-v4.0` or an unknown model without the limits it needs is refused at boot as well as at an apply, as is a model with no known width, and `embed-v4.0` at any `dimensions` but 1536. No node starts on that revision, so state the limits in the same edit that names the model.
 
-The engine counts **bytes** against token limits instead of shipping a tokenizer per vendor: every tokenizer these models use emits at most one token per byte, plus the few special tokens a server wraps an input in (none for OpenAI; sixteen set aside for every other model). So 8 192 bytes is always inside OpenAI's 8 192-token window in any language, at the price that ordinary prose (three to four bytes a token) is held to about a quarter of the window. An input past the bound is refused *before* anything is sent; a batch is sent as many requests as the limits need. A text too long for one input is each caller's choice: the knowledge corpus embeds a document's opening; a turn's ask and an episode are split between words into pieces that each fit, embedded in one call and pooled into one vector, so a long ask is still searched by meaning.
+The engine counts **bytes** against token limits instead of shipping a tokenizer per vendor: every tokenizer these models use emits at most one token per byte, plus the few special tokens a server wraps an input in (none for OpenAI; sixteen set aside for every other model). So 8 192 bytes is always inside OpenAI's 8 192-token window in any language, at the price that ordinary prose (three to four bytes a token) is held to about a quarter of the window. An input past the bound is refused *before* anything is sent; a batch is sent as many requests as the limits need. A text too long for one input is each caller's choice: the knowledge corpus embeds a document's opening; a search's query is split between words into pieces that each fit, embedded in one call and pooled into one vector, so a long query is still searched by meaning.
 
-**The width is a contract with the store, not the model.** Vectors of different widths cannot be compared, so a row written at the wrong one can be written and never read back, silently and permanently. Three checks, all refusing rather than adapting:
+**A width or model is a space of its own.** Vectors of different widths, or of two models at one width (`text-embedding-3-small` and `embed-v4.0` both answer 1 536 floats), cannot be compared, so search stores each vector with its model and width and ranks only the query's space. Changing either is an ordinary apply: the knowledge corpus re-embeds itself into the new space ([where the vectors come from](../concepts/knowledge-system.md#where-the-vectors-come-from)). A vector at the wrong width is refused rather than stored, on every call, because a gateway or aggregator can move models mid-deployment.
 
-- **At the apply.** A revision whose `dimensions` differs from the width the store already holds is rejected, with an error naming both. Changing the width is a restart, for an operator who is watching: after it the knowledge corpus re-embeds itself and each seat's diary and episodes are re-filled by the node holding the seat.
-- **Per model, at recall.** Two models of one width are two spaces (`text-embedding-3-small` and `embed-v4.0` both answer 1 536 floats), so every diary and episode vector is stored with its model and recall compares only rows of the query's model. Changing `model` at the same width is an ordinary apply: each seat's diary and episodes are re-filled in the new space by the node holding it (about a million bytes of text a minute across the company). Until a row is, it is reached by recency and by conversation rather than ranked, and `query_episodes` says how many of a seat's turns its search could not reach.
-- **On every call.** A vector at the wrong width is refused rather than stored, on every call, because a gateway or aggregator can move models mid-deployment.
-
-**Nothing in the provider retries, because a failure's cost depends on who asked.** For a turn starting (diary and episode recall, a search's query vector) a timed-out or refused call is *no vector*: personal memory keeps its recent half, `## Similar prior work` renders nothing, `query_episodes` says its search could not run, and a hybrid search serves its keyword half; a retry would be spent inside a prefetch somebody waits on. For the knowledge corpus a failure is a backlog, and the duty asks again on its next tick. Every caller gets *which* failure it was, in three classes:
+**Nothing in the provider retries, because a failure's cost depends on who asked.** For a search's query vector a timed-out or refused call is *no vector*: a hybrid search serves its keyword half; a retry would be spent inside a search somebody waits on. For the knowledge corpus a failure is a backlog, and the duty asks again on its next tick. Every caller gets *which* failure it was, in three classes:
 
 - **refused**: HTTP 400, 413 or 422, or an input past the bound. Resent unchanged it is refused again, so a caller can set that input aside rather than resend its whole batch for ever.
 - **transient**: 408, 409, 425, 429 and 5xx, a timeout or a network failure. Asking again later may succeed.
 - **configuration**: 401, 402, 403, 404 and the remaining 4xx, or a vector of the wrong width. Nothing succeeds until `providers.embeddings` is fixed.
 
-**Ceilings differ by caller.** A single embedding is held to 15 seconds where nothing tighter bounds it (an episode embedded after its turn). What a person or a turn waits on is held to two seconds: a search's query vector (a person's or a seat's `search_knowledge`); a turn's ask as the turn starts; the hint `query_episodes` or `refresh_memory` passes; and a note `reflect_and_persist` keeps, which the seat's model waits on mid-turn (a note the post-turn reflection keeps has the same two seconds). Past it each degrades rather than waits: a hybrid search serves its keyword half and a semantic one answers nothing, each saying why; personal memory is chosen from the recent half of its candidate pool alone; similar prior work renders nothing and `query_episodes` says its search could not run (a recent turn is not similar work, and the block would offer it as precedent); the note is kept without a vector until the node holding the seat fills it. So a slow embeddings server shows up as `embedding_failed` searches, personal memory from recent notes only and no similar prior work, not as slow searches, slow turn starts and stalled tool calls.
+**Ceilings differ by caller.** What a person or a turn waits on, a search's query vector (a person's or a seat's `search_knowledge`), is held to two seconds. Past it a hybrid search serves its keyword half and a semantic one answers nothing, each saying why, so a slow embeddings server shows up as `embedding_failed` searches, not as slow searches.
 
 A batch request carries up to the model's request total (300 000 tokens on OpenAI) and is held to 60 seconds, a fifth of the five minutes a corpus tick may go without progress. Nothing has measured how long a server takes over a full request (OpenAI's, or a self-hosted one on CPU, the likeliest to need longer). If batches time out against a slow server, lower `max_batch_tokens`: a smaller request is a shorter one, and the ceiling a stuck call is held to does not move. Keep it at or above the model's per-input window (`max_input_tokens`, or the model's own): one input must fit one request, so a request total below the window is also the most one input may hold, and the knowledge corpus would embed a shorter opening of every long source, each under a new digest and so embedded again.
 
@@ -1790,13 +1742,10 @@ units:
                                         #   that already has work filed against
                                         #   it rewrites nothing: a filter on a
                                         #   unit matches its id and its name.
-                                        #   IT DOES NOT STOP A RENAME
-                                        #   RE-ONBOARDING the seats beneath it —
-                                        #   onboarding turns on the NAME, which
-                                        #   is what an agent reads as its team,
-                                        #   so changing the name changes the
-                                        #   context those seats were introduced
-                                        #   with, id or no id.
+                                        #   IT DOES NOT STOP A RENAME changing
+                                        #   what the seats beneath it read as
+                                        #   their team: an agent reads the
+                                        #   NAME, id or no id.
                                         #   WRITE ONE. Omitted, the engine mints
                                         #   it from the name when the document
                                         #   is read — deterministically, so a
@@ -1877,12 +1826,10 @@ units:
 | `avatar` | dict | no | **Agent seats only.** How the dashboard draws the seat: `character`, one of the thirty Crewlet characters (`crewlet`, `hexlet`, `peaklet`, `prismlet`, `towerlet`, `bricklet`, `gemlet`, `coglet`, `pluslet`, `shieldlet`, `stacklet`, `sparklet`, `cloudlet`, `foxlet`, `rocketlet`, `crownlet`, `cactlet`, `wisplet`, `heartlet`, `flasklet`, `chiplet`, `duolet`, `chatlet`, `pagelet`, `archlet`, `dashlet`, `octlet`, `conelet`, `hivelet`, `folderlet`), and `color`, one of `purple`, `cyan`, `green`, `amber`, `rose` or `blue`. Either may be omitted: the engine picks the absent part from the seat's handle (minted once, never changes), so a renamed seat keeps its look. Every read that serves a seat to the dashboard serves the resolved look. Presentation only: no prompt, route or placement reads it. An id outside those lists, or the block on a human seat, is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to). The org builder offers both as pickers in the seat's editor and Add dialog, which suggests a character no agent wears yet |
 | `goal` | string | no | Individual mission statement |
 | `backstory` | string | no | Personality, background, expertise |
-| `llm` | string or dict | no | Named LLM provider key: **the executor's**, so the seat's own model. Dict form adds `default`, `review`, `subagent`, `judge`, `triage` keys for the [per-phase model split](../concepts/turn-engine.md#per-phase-llm-models); there is no `execute` key (`llm` is it) and no `sandbox` key (the executor's run is the seat's code work). Only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` entries can run the executor: a seat whose chain holds none of them is refused at its `llm` (a seat naming no `llm`, at the fallback entry's `agent`), naming both remedies. A chain mixing one with another harness validates with an advisory warning: a launch skips the other harness, which still serves the reviewer, workers and side passes |
-| `llm_review` / `llm_subagent` | string | no | Per-phase overrides (alternative to the dict-shaped `llm`) |
-| `llm_judge` | string | no | Cheap/fast model for the [round-cap extension judge](../concepts/turn-engine.md#round-cap-extension-judge) of the onboarding pass; falls back to `llm` |
+| `llm` | string or dict | no | Named LLM provider key: **the executor's**, so the seat's own model. Dict form adds `default`, `review`, `triage` keys for the [per-phase model split](../concepts/turn-engine.md#per-phase-llm-models); there is no `execute` key (`llm` is it) and no `sandbox` key (the executor's run is the seat's code work). Only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` entries can run the executor: a seat whose chain holds none of them is refused at its `llm` (a seat naming no `llm`, at the fallback entry's `agent`), naming both remedies. A chain mixing one with another harness validates with an advisory warning: a launch skips the other harness, which still serves the reviewer and side passes |
+| `llm_review` | string | no | Per-phase override (alternative to the dict-shaped `llm`) |
 | `llm_triage` | string | no | Cheap/fast model for the [triage](../concepts/turn-engine.md#per-phase-llm-models) of a wake that reaches the seat while its run works, from somebody other than the run's requester ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)); falls back to `llm` |
 | `token_budget` | dict | no | This seat's own token ceilings per calendar window (`day`, `week`, `month`, each optional), on top of the company's. See [Token budgets](#token-budgets) |
-| `learning_enabled` | bool | no | Overrides the company's [learning](../concepts/agent-learning.md) setting for this seat. Unset inherits; `false` skips reflection for its turns, so they leave no episode; its own `reflect_and_persist` notes are unaffected |
 | `handle` | string | no | Custom identity slug (default: auto-derived) |
 | `email` | string | no | Seat email address. **No two seats may declare the same one**: the party registry keys on it and the first seat wins, so the others stop being findable by address and mail resolves to the wrong person. Compared case-insensitively |
 | `unit` | string | no | **Root-level seats only.** The **key** of the unit this seat belongs to; the seat is moved into that unit's members before anything reads the org chart, as if written under the unit. It is what `PUT /config/roles/{handle}` writes, so an API-created seat can land in a team without rewriting the unit's block; a hand-written file normally nests the seat instead. A name matching no unit leaves the seat at the root and `crewlet validate` reports a dangling reference. On a seat already nested in a unit it moves nothing, and one naming a *different* unit is refused |
@@ -1897,42 +1844,9 @@ units:
 | `integrations.slack` | dict | no | This seat's own Slack app: `enabled`, and for an app created by hand its `bot_token` and `signing_secret` as whole `${VAR}`s. With an app configuration token on the company block the engine creates the app and seals both under names derived from the handle, so a block of only `enabled: true` is the ordinary one; the seat speaks in its unit's `channel` |
 | `project` | string | no | **Authored on a unit or root-level role** (→ `org.Unit.Project` / `org.Role.Project`). The team's tracker project as identity: an item naming nobody in the org chart routes to the unit lead, it is the project the team files work under, and on Worklet it is what an item filed with no `unit` belongs to, whoever filed it (see [Worklet](../guides/worklet.md#which-team-an-item-belongs-to)). **Vendor-neutral**: names a Worklet or Jira project, whichever [`tracker.backend`](#tracker) the company runs, so switching backends does not rewrite the org chart. **Not** an MCP credential, and it does **not** scope knowledge reads. Keys are an upper-case letter plus 1–9 upper-case letters or digits (`ENG`, `PROD`), the shape every backend accepts |
 | `space` | string | no | **Authored on a unit or root-level role** (→ `org.Unit.Space` / `org.Role.Space`). The team's knowledge container as identity: a page change naming nobody routes to the unit lead, and it is where the team writes. Vendor-neutral and shaped like `project`. It does **not** scope reads (read scope is the org-wide `knowledge.scope` only). The reserved containers (`knowledge.skills_container`, default `TS`, and `knowledge.root_space`, default `HOME`) are refused here |
-| `workers` | list[string] | no | Which [worker templates](#worker-templates) this seat may delegate to. **Empty means every one**: requiring each seat to opt in turns a shared library into per-seat copy-paste. A name no template defines is refused at load |
 | `sandbox` | dict | no | What this seat's [executor box](../concepts/code-sandbox.md#a-seats-own-box-settings--rolesandbox) reads beyond `providers.sandbox`. Every agent seat's executor is its harness's own run in a box, placed by the `run_in` of the `providers.llm` entry the launch picks (empty takes `providers.sandbox.default_run_in`), so the block places and gates nothing: **absent means the engine-wide settings alone**. Eight keys: `setup`, per-seat provisioning applied after `providers.sandbox.setup`; `env`, the environment injected into the run, where external-service tokens are declared (a `${VAR}` resolving to nothing is left out and the run still starts, logging `sandbox_env_unresolved` naming the key; see [credentials and the run environment](../concepts/code-sandbox.md#credentials-and-the-run-environment)); `optional_keys`, the keys of `env` whose absence is expected, left out without that line (a setup step declares its own `optional_keys`, over its `env` and the paths of its `files`); `mcp.servers`, which of the seat's MCP servers the harness gets beside its tool bridge; `pause_ttl_seconds`, how long a box blocked on a person's answer stays paused (unset inherits `providers.sandbox.default_pause_ttl_seconds`, `0` never holds a paused box, negative refused); `max_turns`, the agentic-round cap on one of the seat's runs (unset inherits `providers.sandbox.default_max_turns`, uncapped when that is unset too; `0` uncapped; negative refused; no ceiling of Crewlet's ([the round cap](../concepts/code-sandbox.md#engine-provider--providerssandbox))); `max_concurrent_runs`, how many of the seat's runs hold it at once, at most one per conversation (unset is 2; below 1 refused; see [how a coding task runs](../concepts/code-sandbox.md#how-a-coding-task-runs)); and `browser`, a headless Chromium in the seat's box that its harness drives, refused unless every run of the seat lands in a `container` box off its host's network, on an entry that keeps the web, and withheld at a launch whose box runs on another kernel than the engine's or may reach the host's loopback, or whose harness would then hide the seat's own tools behind its search (see [a seat's browser](../concepts/code-sandbox.md#a-seats-browser)). Any other key is refused as unknown. A setup step's `files` entry (the seat's or an engine-wide one) that a box the seat runs in would refuse is refused on the write, naming the step, path and seat. A `direct` box writes a file only inside its own home (minted per box), so it takes a relative path and refuses every absolute one; a `container` box writes only under its home mount at `/home/user`; either refuses another account's home (`~name/…`), a backslash after a leading `~` (`~\…`), the home itself and a directory above it. Name such a file relative to the box's home (`.npmrc`, or `~/.npmrc`), which every cell writes under its home, or have a step command write it under `"$HOME"` ([setup steps](../concepts/code-sandbox.md#setup-steps--provisioning-the-box)) |
 | `placement` | dict | no | Which nodes may run this seat; absent means any node that runs seats (see [Placement](../guides/fleet.md#placement)). Agent seats only: a human seat carrying one is refused. `node` pins it to one node id and `labels` names pairs a node must **all** carry under [`node.labels`](../concepts/configuration.md#nodelabels); give both and both must hold. Compared exactly against what a node advertises, so each part takes the shape a node's own is held to. A **label key**: not empty, at most 63 bytes, no whitespace or unprintable character (`zone`, `topology.example.com/rack`). A **label value**: at most 64 bytes of printable characters; may hold inner spaces or be empty, but none around it (a node's values are trimmed). A selector names **at most 16 labels**, as many as a node can carry. **`node`** is a node id: starts with a letter or digit, holds only letters, digits, `.`, `_` or `-`, at most 64 characters, compared as written, so a `${VAR}` is not resolved here. A selector outside these shapes could never match a node, so it is refused at validation naming the field, not left for the fleet to report as `seats_unplaceable` |
 | `schedules` | list | no | Role-scoped recurring tasks, see [Schedules](#schedules) |
-
-### Worker templates
-
-`workers:` holds the reusable delegates a seat's executor hands work to with the `delegate` tool, keyed by the name typed into that call. A template carries the part of a worker that does not change per task (persona, tool set, model, answer shape), so a seat writes only the task.
-
-```yaml
-workers:
-  researcher:
-    description: reads sources and reports findings with citations
-    system_prompt: |
-      You research things carefully and report only what you can point at.
-    tools: [confluence_search, confluence_get_page]   # a REQUEST, not a grant — see below
-    model: fast                                       # a providers.llm key; omit for llm_subagent
-    max_turns: 12                                     # omit for turn_engine.delegation.max_turns
-    output:                                           # omit for the default {result, notes}
-      type: object
-      properties:
-        findings:  {type: string}
-        citations: {type: array, items: {type: string}}
-      required: [findings]
-```
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `description` | string | yes | What this worker is for, written for the **executor choosing one**. The only part of the template that reaches the parent's prompt |
-| `system_prompt` | string | yes | The worker's persona and standing instructions. The runtime preamble (no nesting, no colleague contact, how to answer) is appended, so a template cannot weaken the boundary by forgetting it |
-| `tools` | list[string] | no | Tools this worker asks for. Empty means none (right for a summariser). **Naming a tool grants nothing**: every name still passes the worker filter (the caller's own live tools, minus the engine-control denylist, minus shared-surface writes), so `workers:` is never a privilege-escalation path |
-| `model` | string | no | A `providers.llm` key. An explicit key gets **no fallback chain**: a cheap-model choice that quietly ran elsewhere is worse than a refusal. Omit to take the seat's `llm_subagent` chain |
-| `max_turns` | int | no | Tool rounds this worker may run. Refused at load, not clamped, above `turn_engine.delegation.max_turns_ceiling`: a silent clamp would overrule the operator with a number nothing in the file mentions |
-| `output` | dict | no | The JSON Schema the worker's `submit_result` publishes, so the answer returns as fields the parent can index. Must be an object schema with 1–12 named properties, at most 3 levels deep, whose `required` entries are properties it has; keywords the engine does not read pass through to the provider untouched |
-
-See [Turn Engine — Workers](../concepts/turn-engine.md#workers) for what a `delegate` call looks like and how dependency waves work.
 
 ### Schedules
 
@@ -2060,7 +1974,7 @@ knowledge:
   backend: confluence                    # doclet (default) | confluence | none
   scope: ["ENG", "HANDBOOK"]             # org-wide containers every agent can search (optional)
   skills_container: TS                   # tool-skill pages; excluded from routing and search
-  root_space: HOME                       # the organisation's own pages, e.g. the root Onboarding page
+  root_space: HOME                       # the organisation's own pages
   vectors: true                          # fuse semantic recall; unset derives from providers.embeddings
 ```
 
@@ -2068,7 +1982,7 @@ knowledge:
 
 `knowledge.scope` is the org-wide read scope, materialised onto `org.Organization.KnowledgeScope` and read by whichever searcher is wired. **Empty means unscoped, which differs by backend:** on Doclet it is the whole company (every reader is a seat of one company). On Confluence it is whatever the asking seat's own account can read, so a credential-less seat searching unscoped there gets nothing (an unscoped query on the shared org token would let one seat read a page its own account never could). Set it only to **narrow** to a curated floor.
 
-`knowledge.skills_container` (default `TS`) holds [tool-skill](../concepts/tool-skills.md) pages; `knowledge.root_space` (default `HOME`) holds the organisation's own pages, starting with the root Onboarding page every seat reads first. Both are **reserved**: refused as a unit's own `space` and held back from agents' writes, but differently ([who may write where](../concepts/knowledge-system.md#who-may-write-where)). The skills container is machinery: excluded from knowledge search and routing, closed to every agent write, written by a person only with `admin`. The root is the company's canon: searched and routed like any container, closed only to an agent adding a new page. `skills_container` is three-valued: absent takes the default, a name takes that container, and an explicit `""` turns tool skills **off**.
+`knowledge.skills_container` (default `TS`) holds [tool-skill](../concepts/tool-skills.md) pages; `knowledge.root_space` (default `HOME`) holds the organisation's own pages. Both are **reserved**: refused as a unit's own `space` and held back from agents' writes, but differently ([who may write where](../concepts/knowledge-system.md#who-may-write-where)). The skills container is machinery: excluded from knowledge search and routing, closed to every agent write, written by a person only with `admin`. The root is the company's canon: searched and routed like any container, closed only to an agent adding a new page. `skills_container` is three-valued: absent takes the default, a name takes that container, and an explicit `""` turns tool skills **off**.
 
 `knowledge.vectors` fuses semantic recall into the search. **Unset derives** from whether `providers.embeddings` is configured; an explicit `true` with no provider is refused.
 

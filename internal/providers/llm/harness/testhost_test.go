@@ -40,7 +40,6 @@ type testHost struct {
 	runCtx   context.Context
 	pending  []llm.Message
 	released []bool
-	revision uint64
 
 	done     chan struct{}
 	doneOnce sync.Once
@@ -152,12 +151,6 @@ func (h *testHost) Offered() []toolsession.Tool {
 		out = append(out, toolsession.Tool{Def: def, Annotations: mcp.Annotations{}})
 	}
 	return out
-}
-
-func (h *testHost) Revision() uint64 {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.revision
 }
 
 func (h *testHost) Call(call toolsession.Call) toolsession.Result {

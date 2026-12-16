@@ -16,7 +16,12 @@ var _ coord.BrowserControls = (*Store)(nil)
 
 // TakeBrowserControl takes a launch's browser for t's owner: a claim of its
 // lease whose Meta is the take's record, and whose give-back keeps how the
-// tenure it covers ended ([coord.BrowserControlKeptEnd]).
+// tenure it covers ended ([coord.BrowserControlKeptEnd]). A record carrying
+// the owner's answered end refuses the claim's Meta before its round writes
+// anything ([coord.BrowserControlOver]), and is the answer, ended: a record
+// the claim read from the leader, since this store remembers none of the duty
+// lane's ([liveWhilePresent]), so the answer that writes nothing rests on no
+// copy older than the claim.
 func (s *Store) TakeBrowserControl(ctx context.Context, t coord.BrowserControlTake,
 	ttl time.Duration) (coord.BrowserControl, coord.BrowserControlTaken, error) {
 
@@ -29,7 +34,10 @@ func (s *Store) TakeBrowserControl(ctx context.Context, t coord.BrowserControlTa
 		// gesture holds none; it must work through a rolling upgrade.
 		Ungated: true,
 	}, takeMeta(t), keepEnd)
+	var over *coord.BrowserControlOver
 	switch {
+	case errors.As(err, &over):
+		return over.Control, coord.ControlEnded, nil
 	case err != nil:
 		return coord.BrowserControl{}, "", err
 	case c.lease != nil:
@@ -42,9 +50,11 @@ func (s *Store) TakeBrowserControl(ctx context.Context, t coord.BrowserControlTa
 }
 
 // heldAgainst answers a take the store refused held from the record that
-// refused it, judged on the clock it was judged on. Only another owner's live
-// tenure is an answer: a claim of another owner still minting, or a record
-// superseded inside one round trip, is unknown, never held naming nobody.
+// refused it, judged on the clock it was judged on: held, or ended where that
+// record carries the owner's answered end ([coord.BrowserControlRefused]).
+// Only another owner's live tenure is an answer: a claim of another owner
+// still minting, or a record superseded inside one round trip, is unknown,
+// never held naming nobody.
 func (s *Store) heldAgainst(ctx context.Context, t coord.BrowserControlTake,
 	snap snapshot) (coord.BrowserControl, coord.BrowserControlTaken, error) {
 
@@ -63,7 +73,7 @@ func (s *Store) heldAgainst(ctx context.Context, t coord.BrowserControlTake,
 	if err != nil {
 		return coord.BrowserControl{}, "", err
 	}
-	return control, coord.ControlHeld, nil
+	return control, coord.BrowserControlRefused(t.Owner, control), nil
 }
 
 // heldByNobody is a take refused over a record that holds no other owner's
@@ -105,8 +115,33 @@ func (s *Store) EndBrowserControl(ctx context.Context, launch uuid.UUID, owner c
 	if err := coord.CheckBrowserControlTenure(launch, owner, epoch); err != nil {
 		return coord.BrowserControl{}, false, err
 	}
+	return s.end(ctx, launch, owner, epoch, by, nil)
+}
+
+// WithdrawBrowserControl ends the owner's live tenure at epoch released where
+// it is not answered: an end whose release spares a record whose tenure reads
+// answered, judged on the record the release would write over.
+func (s *Store) WithdrawBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner,
+	epoch int64) (coord.BrowserControl, bool, error) {
+
+	if err := coord.CheckBrowserControlTenure(launch, owner, epoch); err != nil {
+		return coord.BrowserControl{}, false, err
+	}
+	return s.end(ctx, launch, owner, epoch, coord.ControlReleased, func(prior entry) (bool, error) {
+		held, err := coord.DecodeBrowserControl(launch, prior.value.Meta, coord.BrowserControlJudged{
+			Epoch: prior.value.Epoch, TakenAt: prior.value.AcquiredAt, Live: true,
+		})
+		return err == nil && held.Current.Answered, err
+	})
+}
+
+// end is an end of the owner's live tenure at epoch as by, past its checks,
+// spared where spare says.
+func (s *Store) end(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner, epoch int64,
+	by coord.BrowserControlEnd, spare spareRule) (coord.BrowserControl, bool, error) {
+
 	resource := coord.BrowserControlResource(launch)
-	w, err := s.release(ctx, resource, owner.Key(), epoch, endMark(by))
+	w, err := s.release(ctx, resource, owner.Key(), epoch, endMark(by), spare)
 	switch {
 	case err != nil:
 		return coord.BrowserControl{}, false, err
@@ -114,6 +149,72 @@ func (s *Store) EndBrowserControl(ctx context.Context, launch uuid.UUID, owner c
 		return s.refusedWith(ctx, launch)
 	}
 	return s.endedAt(ctx, launch, w.revision)
+}
+
+// AnswerBrowserControl marks the owner's live tenure at epoch answered: a
+// write of its lease at the revision read, holding it for ttl, whose record
+// marks the tenure so, or none where the record reads marked already.
+func (s *Store) AnswerBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner,
+	epoch int64, ttl time.Duration) (coord.BrowserControl, bool, error) {
+
+	if err := coord.CheckBrowserControlTenure(launch, owner, epoch); err != nil {
+		return coord.BrowserControl{}, false, err
+	}
+	resource := coord.BrowserControlResource(launch)
+	l := s.laneFor(resource)
+	if err := s.validateTTL(l, resource, owner.Key(), ttl); err != nil {
+		return coord.BrowserControl{}, false, err
+	}
+	if err := s.carried(); err != nil {
+		return coord.BrowserControl{}, false, err
+	}
+	key := encodeResource(resource)
+	for range casAttempts {
+		e, err := s.readOne(ctx, l, resource)
+		if err != nil {
+			return coord.BrowserControl{}, false, err
+		}
+		if e == nil || e.value.Owner != owner.Key() || e.value.Epoch != epoch {
+			return s.refusedWith(ctx, launch)
+		}
+		live, err := s.tenure(ctx, *e, s.newClock())
+		switch {
+		case err != nil:
+			return coord.BrowserControl{}, false, err
+		case !live:
+			return s.refusedWith(ctx, launch)
+		}
+		was := coord.BrowserControlJudged{Epoch: e.value.Epoch, TakenAt: e.value.AcquiredAt, Live: true}
+		control, err := coord.DecodeBrowserControl(launch, e.value.Meta, was)
+		switch {
+		case err != nil:
+			return coord.BrowserControl{}, false, err
+		case control.Current.Answered:
+			return control, true, nil
+		}
+		value := e.value
+		value.TTLNanos = int64(ttl)
+		if value.Meta, err = coord.BrowserControlAnswerMeta(e.value.Meta); err != nil {
+			return coord.BrowserControl{}, false, err
+		}
+		if err = coord.HoldLeaseMeta(resource, value.Meta); err != nil {
+			return coord.BrowserControl{}, false, err
+		}
+		data, err := encodeValue(value)
+		if err != nil {
+			return coord.BrowserControl{}, false, err
+		}
+		rev, err := l.kv.Update(ctx, key, data, e.revision)
+		if err != nil {
+			if errors.Is(err, jetstream.ErrKeyRevisionMismatch) {
+				continue
+			}
+			return coord.BrowserControl{}, false, unavailable("answer "+resource, err)
+		}
+		s.known.remember(l, resource, rev, value)
+		return answered(coord.DecodeBrowserControl(launch, value.Meta, was))
+	}
+	return coord.BrowserControl{}, false, contended("AnswerBrowserControl", resource)
 }
 
 // endedAt answers an end that wrote launch's tombstone at revision, read back

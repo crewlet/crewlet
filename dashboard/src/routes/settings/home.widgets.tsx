@@ -25,7 +25,7 @@ import {
   WrenchGlyph,
 } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
-import { DIRECTORY_READ, useHumanSeats } from "~/components/people.tsx";
+import { DIRECTORY_READ, useHumanSeats } from "~/lib/directory.ts";
 import { alarmTitle, alarmsLink } from "~/lib/alarms.ts";
 import { useNow } from "~/lib/clock.ts";
 import { plural, relTime } from "~/lib/format.ts";
@@ -38,17 +38,13 @@ import { useRest } from "~/lib/useRest.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { rest, type SecretRow } from "~/protocol/index.ts";
 import { OPERATOR_SOURCE } from "~/contract/audit.ts";
-import { CATALOG, entryState } from "~/routes/settings/integrations/catalogue.tsx";
+import { CATALOG, entryState } from "~/routes/settings/integrations/entries.ts";
 import { ADMIN } from "~/lib/access.ts";
-import { useRetentionReport } from "~/routes/settings/Retention.tsx";
-import { MODELS_POLL_MS } from "~/routes/settings/models/data.ts";
+import { useRetentionReport } from "~/routes/settings/retentionReport.ts";
+import { MODELS_POLL_MS } from "~/routes/settings/models/poll.ts";
 import { HEALTH, product } from "~/routes/settings/models/words.ts";
-import {
-  FINDING_WORDS,
-  type DirectoryCheck,
-  type DirectoryRow,
-} from "~/routes/settings/Access.tsx";
-import { FINDING_KINDS } from "~/contract/identity.ts";
+import type { DirectoryCheck, DirectoryRow } from "~/routes/settings/Access.tsx";
+import { findingWords } from "~/routes/settings/findingWords.ts";
 import {
   WIDGET_PAGE,
   WidgetCard,
@@ -591,11 +587,6 @@ function AuditLogRows() {
 }
 
 // ---- People ---------------------------------------------------------------------------------
-
-const findingWords = (kind: string) =>
-  (FINDING_KINDS as readonly string[]).includes(kind)
-    ? FINDING_WORDS[kind as (typeof FINDING_KINDS)[number]]
-    : undefined;
 
 function PeopleWidget() {
   // One page of the directory is enough to count: a Home says "200+" past it.

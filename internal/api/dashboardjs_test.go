@@ -1037,10 +1037,9 @@ func mustFetch(t *testing.T, a *api.App, url, wantType string) []byte {
 }
 
 // The dashboard's size budget: ONE set of numbers, and this file is where
-// they live. dashboard/vite.config.ts's chunkSizeWarningLimit is derived from
-// lazyChunkBudget and names this test as its authority; the prose in
-// docs/reference/dashboard-design.md ("How it is built") quotes these values,
-// and TestTheDesignReferenceQuotesTheBudgets holds its table to them.
+// they live. The prose in docs/reference/dashboard-design.md ("How it is
+// built") quotes these values, and TestTheDesignReferenceQuotesTheBudgets
+// holds its table to them.
 //
 // Script and stylesheet sizes are what the engine SENDS a browser that asks
 // for gzip, read off its own answer (servedSize): the file compressed at

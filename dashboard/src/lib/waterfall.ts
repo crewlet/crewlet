@@ -29,14 +29,9 @@
  *    SERIALLY from the model's answer, in the order the round made them, and
  *    marked `placed`, so a reader can tell a stamped instant from an arranged
  *    one;
- *  - a delegate's WORKERS and the round-cap JUDGE under the round whose call
- *    spawned them (`host_round`), or under their phase where the record does
- *    not say which round;
  *  - each LAUNCH of the executor in its box as its own span, keyed by its
  *    `launch_id` — two launches in one turn are two spans — from its
  *    announcement to its published record, or to now while it is still out;
- *  - the REFLECTION pass after the last phase, from the turn's completion to
- *    its sentinel (it calls no model, so nothing is drawn under it);
  *  - "review pending" between an executor that finished and a reviewer that
  *    has not started, while the turn runs.
  *
@@ -66,17 +61,7 @@ import { tsKey } from "./format.ts";
 import { phaseStart, type Invocation, type PhaseRecord, type ToolCall } from "./phases.ts";
 
 export type SpanKind =
-  | "turn"
-  | "context"
-  | "phase"
-  | "invocation"
-  | "model"
-  | "tool"
-  | "worker"
-  | "judge"
-  | "run"
-  | "reflection"
-  | "pending";
+  "turn" | "context" | "phase" | "invocation" | "model" | "tool" | "run" | "pending";
 
 export interface Span {
   /** Stable across renders and pushes, and what `span=` names. */
@@ -96,7 +81,7 @@ export interface Span {
   failed: boolean;
   /** The phase record this span is part of, "" for a turn-level span. */
   phaseKey: string;
-  /** The round, for a model, tool, worker or judge span; 0 otherwise. */
+  /** The round, for a model or tool span; 0 otherwise. */
   round: number;
   /** The call's index in its phase's `tools`, for a tool span; -1 otherwise. */
   toolIndex: number;
@@ -140,7 +125,7 @@ export interface Waterfall {
 export interface WaterfallInput {
   /** The turn's own events, in any order. */
   events: readonly EventRecord[];
-  /** Every phase record in hand, workers and launches included. */
+  /** Every phase record in hand, launches included. */
   phases: readonly PhaseRecord[];
   /** The instant open spans end at. */
   now: number;
@@ -224,12 +209,7 @@ function phaseBegan(p: PhaseRecord): number {
  * A phase and everything timed under it, or null where nothing about it is
  * timed.
  */
-function phaseNode(
-  p: PhaseRecord,
-  workers: readonly PhaseRecord[],
-  now: number,
-  untimed: Untimed[],
-): Node | null {
+function phaseNode(p: PhaseRecord, now: number, untimed: Untimed[]): Node | null {
   const began = phaseBegan(p);
   const children: Node[] = [];
   const byRound = new Map<number, Node>();
@@ -365,36 +345,6 @@ function phaseNode(
       (host ? host.children : children).push(node);
     });
   }
-  // THE WORKERS AND THE JUDGE, under the round that spawned them.
-  for (const w of workers) {
-    if (w.hostPhase !== p.phase || w.hostIteration !== p.iteration) continue;
-    const wBegan = phaseBegan(w);
-    const kind: SpanKind = w.phase === "judge" ? "judge" : "worker";
-    const label = kind === "judge" ? "Round-cap judge" : w.worker || w.taskId || "Worker";
-    const wEnd = w.live ? now : w.durationMs > 0 ? wBegan + w.durationMs : 0;
-    if (wBegan <= 0 || wEnd <= 0) {
-      untimed.push({ id: w.key, kind, label, sub: w.model, phaseKey: w.key });
-      continue;
-    }
-    const node: Node = {
-      span: span({
-        id: w.key,
-        kind,
-        label,
-        sub: w.model,
-        start: wBegan,
-        end: Math.max(wBegan, wEnd),
-        open: w.live,
-        failed: w.failed,
-        phaseKey: w.key,
-        round: w.hostRound,
-      }),
-      children: [],
-    };
-    const host = w.hostRound > 0 ? byRound.get(w.hostRound) : undefined;
-    (host ? host.children : children).push(node);
-  }
-
   cliRuns(p, children, now, untimed);
 
   const ownEnd = p.live ? now : p.durationMs > 0 && began > 0 ? began + p.durationMs : 0;
@@ -446,7 +396,7 @@ function runOf(runs: readonly Invocation[], round: number): Invocation | undefin
  */
 function cliRuns(p: PhaseRecord, children: Node[], now: number, untimed: Untimed[]) {
   // A round's model call, and whatever of that round hangs under the phase
-  // for want of one — a call or a worker whose round nothing timed.
+  // for want of one — a call whose round nothing timed.
   const ofRound = (n: Node) => n.span.round > 0 && n.span.kind !== "invocation";
   const claimed = (run: Invocation) => (n: Node) =>
     ofRound(n) &&
@@ -667,11 +617,10 @@ export function buildWaterfall(input: WaterfallInput): Waterfall {
   const untimed: Untimed[] = [];
   const top: Node[] = [];
 
-  const workers = phases.filter((p) => p.hostPhase);
   // THE LAUNCHES ARE RECORDS OF THEIR OWN: each launch of the executor in its
   // box is collected off it as one, and the phases are everything else.
   const runs = phases.filter((p) => p.launch);
-  const own = phases.filter((p) => !p.hostPhase && !p.launch);
+  const own = phases.filter((p) => !p.launch);
 
   // THE CONTEXT: every prefetch the turn ran, from its own clock.
   for (const ev of events) {
@@ -703,30 +652,10 @@ export function buildWaterfall(input: WaterfallInput): Waterfall {
   }
 
   for (const p of own) {
-    const node = phaseNode(p, workers, now, untimed);
+    const node = phaseNode(p, now, untimed);
     if (node) top.push(node);
   }
   top.push(...runNodes(events, runs, now, parked, untimed));
-
-  // THE REFLECTION, after the last phase: from the turn's completion to the
-  // reflection's own record that it wrote the episode. It calls no model, so
-  // it has no spend records to draw under it.
-  const closed = events.find((e) => e.type === "reflection_completed");
-  const opened = events.find((e) => e.type === "agent_turn_completed");
-  if (closed && at(opened?.timestamp) > 0 && at(closed.timestamp) > 0) {
-    const start = at(opened?.timestamp);
-    top.push({
-      span: span({
-        id: "reflection",
-        kind: "reflection",
-        label: "Reflection",
-        sub: "after the last phase",
-        start,
-        end: Math.max(start, at(closed.timestamp)),
-      }),
-      children: [],
-    });
-  }
 
   // REVIEW PENDING: the executor has finished, nothing is in flight, and no
   // reviewer has started — while the turn runs and is not parked on its executor.
@@ -773,15 +702,12 @@ export function buildWaterfall(input: WaterfallInput): Waterfall {
   const to = running
     ? Math.max(now, ...timed.map((s) => s.end))
     : Math.max(from, ...closing, ...timed.map((s) => s.end));
-  // THE TURN ENDS WHERE THE ENGINE SAYS IT DID. Its own record measures the
-  // turn (`turn_completed`), and the reflection pass runs AFTER that — so a
-  // turn row stretched to cover it printed one length beside a header whose
-  // wall clock printed the measured one, two durations for "the turn" on one
-  // screen. The window still reaches the reflection, which trails the bar.
+  // THE TURN ENDS WHERE THE ENGINE SAYS IT DID: its own record measures the
+  // turn (`turn_completed`), so the bar and the header print one duration.
   const measured = closing.length ? Math.max(...closing) : 0;
   // AND NEVER BEFORE ITS OWN WORK ENDS: an Execute span ending after the closing
-  // record drew a child past its parent. Only the reflection trails the bar.
-  const worked = Math.max(0, ...top.filter((n) => n.span.kind !== "reflection").map(nodeEnd));
+  // record drew a child past its parent.
+  const worked = Math.max(0, ...top.map(nodeEnd));
   const turn = span({
     id: "turn",
     kind: "turn",

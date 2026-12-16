@@ -169,13 +169,11 @@ func (a *Applier) applyRename(ctx context.Context, tx *sql.Tx, at applyContext,
 		}
 		n, _ = res.RowsAffected()
 		rows += int(n)
-		// AND WHAT THE PAGE IS DERIVED AS MOVES WITH ITS TITLE, because one
-		// of the marks is a function of it: a page is the onboarding page
-		// when its title is [OnboardingTitle]. Left to the next save, a
-		// page renamed to that title was not the page every seat reads
-		// first, and the page renamed away from it went on being one. Only
-		// when the head write landed: a guard that skipped it is a record
-		// already past this one, whose own apply derived the row.
+		// AND THE DERIVED ROW'S `updated_at` MOVES WITH THE HEAD'S, which
+		// the newest-first skills listing is ordered by
+		// ([Applier.writeSkillRow]). Only when the head write landed: a
+		// guard that skipped it is a record already past this one, whose
+		// own apply derived the row.
 		if n > 0 {
 			derived, deriveErr := a.writeSkillRow(ctx, tx, head)
 			if deriveErr != nil {
@@ -824,10 +822,6 @@ func (a *Applier) writeSkillRow(ctx context.Context, tx *sql.Tx, head Page) (int
 	if a.skills != nil && a.skills.IsSkill(head.Body) {
 		skill = 1
 	}
-	onboarding := 0
-	if NormalizeTitle(head.Title) == NormalizeTitle(OnboardingTitle) {
-		onboarding = 1
-	}
 	var was int
 	err := tx.QueryRowContext(ctx, skillFlagStatement, head.ID).Scan(&was)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -842,12 +836,11 @@ func (a *Applier) writeSkillRow(ctx context.Context, tx *sql.Tx, head Page) (int
 		a.skillMoved = true
 	}
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO pages_skills (page_id, skill, onboarding, updated_at)
-		VALUES (?, ?, ?, ?)
+		INSERT INTO pages_skills (page_id, skill, updated_at)
+		VALUES (?, ?, ?)
 		ON CONFLICT (page_id) DO UPDATE SET
-			skill = excluded.skill, onboarding = excluded.onboarding,
-			updated_at = excluded.updated_at`,
-		head.ID, skill, onboarding, store.EncodeTime(head.UpdatedAt))
+			skill = excluded.skill, updated_at = excluded.updated_at`,
+		head.ID, skill, store.EncodeTime(head.UpdatedAt))
 	if err != nil {
 		return 0, fmt.Errorf("doclet: record %s's skill flag: %w", head.ID, err)
 	}

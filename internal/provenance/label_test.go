@@ -100,7 +100,7 @@ func TestMergedLabelsKeepTheLeastTrustAndEveryWriter(t *testing.T) {
 }
 
 // TestALabelTravelsAsWritten: a label crosses JSON — a record of what a turn
-// was asked, an episode's row, a search hit between nodes — unchanged.
+// was asked, a search hit between nodes — unchanged.
 func TestALabelTravelsAsWritten(t *testing.T) {
 	in := Label{Source: SourcePageBody, Trust: TrustColleague,
 		Authors: []Author{{Kind: iam.ActorHuman, Seat: "ana"}, {Kind: iam.ActorOperator}}}

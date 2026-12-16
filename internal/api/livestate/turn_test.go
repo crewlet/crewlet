@@ -118,55 +118,6 @@ func parked(t *testing.T) *livestate.LiveState {
 	return s
 }
 
-// A WORKER THE RUN DELEGATED TO LEAVES ITS TURN PARKED. `delegate` is the
-// executor's alone and every executor is its harness's run in a box, so
-// every worker runs while its turn is parked, and its record — nested under
-// the execute phase — is the only event the turn publishes until the run is
-// collected. Read as one of the turn's own phases it un-parked the turn: the
-// seat stopped saying its executor was working, and the seat's next spawn,
-// which spares a parked turn alone, took the turn off the seat while the run
-// worked on.
-//
-// Mutation: stage every phase record as `phase`, and the turn reads phase.
-func TestAWorkerItsRunDelegatedToLeavesItsTurnParked(t *testing.T) {
-	t.Parallel()
-	s := parked(t)
-	s.Apply(env("agent_phase_completed", turnPayload("tn-1", map[string]any{
-		"phase": "subagent", "iteration": 1, "host_phase": "execute", "host_iteration": 1,
-		"task_id": "survey", "node": "core-2", "failed": true,
-	}), at("2026-06-14T12:03:00Z")))
-
-	o := overlayOf(t, s, "Lead")
-	if soleTurn(t, o.Turns) == nil || soleTurn(t, o.Turns).Stage != livestate.StageParked {
-		t.Fatalf("turn = %+v, want tn-1 still parked on its run", soleTurn(t, o.Turns))
-	}
-	if soleTurn(t, o.Turns).Node != "core-2" {
-		t.Errorf("node = %q, want core-2, the node that published the turn's newest event", soleTurn(t, o.Turns).Node)
-	}
-	// NOT WORK OF ITS OWN: a parked turn is working only through its run's
-	// record, and this case holds none. Un-parked by its worker's report, the
-	// turn kept the seat working for as long as the turn lasted, over a run
-	// whose loss no event may ever report.
-	if o.Activity != livestate.ActivityIdle {
-		t.Errorf("activity = %q, want idle: no run of the seat's is on the record", o.Activity)
-	}
-
-	// The seat's next instance finds the turn still parked on its run.
-	s.Apply(env("agent_spawned", map[string]any{"agent_id": "Lead"}, at("2026-06-14T12:04:00Z")))
-	if turn := soleTurn(t, overlayOf(t, s, "Lead").Turns); turn == nil || turn.Stage != livestate.StageParked {
-		t.Fatalf("turn = %+v, want tn-1 to outlive the spawn, parked", turn)
-	}
-
-	// THE WORKER'S FAILURE IS ITS OWN: the run read it as an answer, and the
-	// turn that goes on to complete did not fail.
-	s.Apply(env("agent_turn_started", turnPayload("tn-1", map[string]any{"resumed": true}),
-		at("2026-06-14T13:00:00Z")))
-	s.Apply(env("agent_turn_completed", turnPayload("tn-1", nil), at("2026-06-14T13:00:09Z")))
-	if last := overlayOf(t, s, "Lead").LastTurn; last == nil || last.Outcome != livestate.OutcomeCompleted {
-		t.Errorf("last turn = %+v, want tn-1 completed despite its failed worker", last)
-	}
-}
-
 // A COLLECTED LAUNCH LEAVES ITS TURN PARKED, and the turn's own segment is
 // what moves it on. The collection publishes the launch's own record
 // (`executor_collected`) before it resumes the turn, and a resume can wait — on
@@ -253,41 +204,6 @@ func TestAFailedLaunchIsTheSeatsLastError(t *testing.T) {
 	}
 }
 
-// A NESTED RECORD OPENS A TURN THE SEAT DOES NOT HOLD AT THE STAGE ITS HOST
-// IMPLIES: a projection that missed the park — it started after it, and its
-// seed read no parked turn — still learns of the turn from its worker, and
-// learns it parked, since a worker runs only while its turn is parked on the
-// executor's run; a judge consulted by a phase the engine drives is in that
-// phase.
-//
-// Mutation: open every nested record's turn in a phase, and the worker's
-// reads phase.
-func TestANestedRecordOpensItsTurnAtTheStageItsHostImplies(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		payload map[string]any
-		want    livestate.Stage
-	}{
-		"a worker under the executor's run": {
-			payload: map[string]any{"phase": "subagent", "iteration": 1, "host_phase": "execute"},
-			want:    livestate.StageParked,
-		},
-		"the judge under the onboarding pass": {
-			payload: map[string]any{"phase": "judge", "iteration": 0, "host_phase": "onboarding"},
-			want:    livestate.StagePhase,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			s := livestate.New()
-			s.Apply(env("agent_phase_completed", turnPayload("tn-1", tc.payload), at("2026-06-14T12:03:00Z")))
-			if turn := soleTurn(t, overlayOf(t, s, "Lead").Turns); turn == nil || turn.TurnID != "tn-1" || turn.Stage != tc.want {
-				t.Errorf("turn = %+v, want tn-1 at %s", turn, tc.want)
-			}
-		})
-	}
-}
-
 func TestAFailureDuringATurnIsItsOutcome(t *testing.T) {
 	t.Parallel()
 	// The turn list calls a turn failed when ANY of its events was a
@@ -366,17 +282,18 @@ func TestALostRunEndsItsParkedTurn(t *testing.T) {
 	}
 }
 
-func TestTheReflectionPassExtendsTheLastTurnsEnd(t *testing.T) {
+func TestTheTurnRecordExtendsTheLastTurnsEnd(t *testing.T) {
 	t.Parallel()
 	// The turn list's ended_at is the turn's newest event, which is the
-	// reflection pass after the completion: a seeded seat and a watched one
-	// say the same instant.
+	// turn_completed record after the completion: a seeded seat and a
+	// watched one say the same instant. Another turn's record moves nothing.
 	s := livestate.New()
 	s.Apply(env("agent_turn_completed", turnPayload("tn-1", nil), at("2026-06-14T12:00:09Z")))
-	s.Apply(env("reflection_completed", turnPayload("tn-1", nil), at("2026-06-14T12:00:15Z")))
+	s.Apply(env("turn_completed", turnPayload("tn-0", nil), at("2026-06-14T12:00:10Z")))
+	s.Apply(env("turn_completed", turnPayload("tn-1", nil), at("2026-06-14T12:00:11Z")))
 
-	if last := overlayOf(t, s, "Lead").LastTurn; last == nil || last.EndedAt != "2026-06-14T12:00:15Z" {
-		t.Errorf("last turn = %+v, want it ended at the reflection", last)
+	if last := overlayOf(t, s, "Lead").LastTurn; last == nil || last.EndedAt != "2026-06-14T12:00:11Z" {
+		t.Errorf("last turn = %+v, want it ended at its turn_completed record", last)
 	}
 }
 

@@ -1,5 +1,7 @@
 package sandbox
 
+import "github.com/crewlet/crewlet/internal/events/types"
+
 // A Withholding is a piece of a run's box a read of it refused, or did not
 // show, and why: counted by the node's [CollectMeter], so what a collection
 // gives up is seen beside what it reads.
@@ -56,16 +58,22 @@ const (
 	WithheldTooLarge WithheldReason = "too_large"
 	// WithheldNotRegular is a path that is no regular file.
 	WithheldNotRegular WithheldReason = "not_regular"
+	// WithheldUnreachable is a path the box refused to follow: one that leads
+	// out of it, that loops, or that its permissions close ([PathRefusedError]).
+	WithheldUnreachable WithheldReason = "unreachable"
 	// WithheldUnsettled is a stream still being written whose redaction had
 	// settled too little of what was read to show its end.
 	WithheldUnsettled WithheldReason = "unsettled"
+	// WithheldUnreached is a record the run's own script was to read, and ended
+	// before it did.
+	WithheldUnreached WithheldReason = "unreached"
 )
 
 // Valid reports whether r is a reason a read gives.
 func (r WithheldReason) Valid() bool {
 	switch r {
 	case WithheldPastBound, WithheldRefused, WithheldChanged, WithheldGrown, WithheldTooLarge,
-		WithheldNotRegular, WithheldUnsettled:
+		WithheldNotRegular, WithheldUnreachable, WithheldUnsettled, WithheldUnreached:
 		return true
 	}
 	return false
@@ -75,6 +83,9 @@ func (r WithheldReason) Valid() bool {
 // ([CoordinatorOptions.Collects]).
 type CollectMeter interface {
 	Withheld(Withholding)
+	// SpendGap counts one launch whose record says its spend falls short of
+	// what it spent ([Result.SpendGap]), by gap and harness.
+	SpendGap(gap types.SpendGap, harness string)
 }
 
 // countWithheld hands each of withheld to meter, where there is one: a read returns

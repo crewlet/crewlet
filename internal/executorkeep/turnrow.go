@@ -111,6 +111,12 @@ type TurnRow struct {
 	// KeptOn is the node that kept the turn's box for its conversation's next
 	// turn ([Ending.KeptOn]), "" where none did.
 	KeptOn string
+
+	// PlansReset says a person reset the plans of the turn's conversation
+	// after the turn read it (internal/executordomain's
+	// Session.PlansResetBeforeRead): a continuation of its session starts
+	// without the plan files its harness keeps apart from the transcript.
+	PlansReset bool
 }
 
 // BaseHeld reports whether a turn's row, by what it says, still holds the base

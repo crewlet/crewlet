@@ -122,7 +122,7 @@ func aNodeOf(t *testing.T, doc string, mode statelog.MaintenanceMode) (*Engine, 
 		t.Fatalf("parse the company: %v", err)
 	}
 	RequireNodeGit(t, &b, cfg)
-	back, err := OpenBackends(t.Context(), &b, cfg, nil)
+	back, err := OpenBackends(t.Context(), &b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}

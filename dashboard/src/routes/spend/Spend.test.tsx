@@ -116,7 +116,7 @@ function task(key: string, tokens: number, spend: Partial<WorkSummary["spend"]> 
     status: "in_progress",
     updated: "2026-09-28T00:00:00Z",
     version: 1,
-    spend: { tokens, turns: 22, workers: 0, sent_back: 0, reopens: 0, ...spend },
+    spend: { tokens, turns: 22, sent_back: 0, reopens: 0, ...spend },
   } as WorkSummary;
 }
 
@@ -672,11 +672,11 @@ test("the daily chart fills its card, and its plot is never under 12rem", async 
   expect(figure.nextElementSibling?.classList.contains("spend-chart-foot")).toBe(true);
 });
 
-// THE FOUR PHASE BANDS ARE ALWAYS THE LEGEND. The engine answers all four by
+// THE THREE PHASE BANDS ARE ALWAYS THE LEGEND. The engine answers all three by
 // phase, a band the window never spent in at zero, and the chart keeps it: the
-// sentence under the title names review, workers and auxiliary, and a legend
-// that lost Workers in a month without one disagreed with it.
-test("the phase legend is all four bands, a band nothing spent in included", async () => {
+// sentence under the title names review and auxiliary, and a legend that lost
+// Review in a month without one disagreed with it.
+test("the phase legend is all three bands, a band nothing spent in included", async () => {
   const band = (group: string, total: number) => ({
     ...bucket(total),
     group,
@@ -693,11 +693,11 @@ test("the phase legend is all four bands, a band nothing spent in included", asy
           at: "2026-09-01T00:00:00Z",
           window: "2026-09-01",
           days: 1,
-          groups: { execute: bucket(80), review: bucket(15), auxiliary: bucket(5) },
+          groups: { execute: bucket(80), auxiliary: bucket(20) },
           other: bucket(0),
         },
       ],
-      by_group: [band("execute", 80), band("review", 15), band("workers", 0), band("auxiliary", 5)],
+      by_group: [band("execute", 80), band("review", 0), band("auxiliary", 20)],
     },
     viewer: VIEWER,
   });
@@ -705,7 +705,7 @@ test("the phase legend is all four bands, a band nothing spent in included", asy
   const chart = screen
     .getByRole("heading", { name: "Daily tokens by phase" })
     .closest(".spend-chart");
-  for (const name of ["Execute", "Review", "Workers", "Auxiliary"]) {
+  for (const name of ["Execute", "Review", "Auxiliary"]) {
     expect(within(chart as HTMLElement).getAllByText(name).length).toBeGreaterThan(0);
   }
 });
@@ -836,7 +836,7 @@ test("the expensive tasks are the engine's order, with their reopens", async () 
     viewer: VIEWER,
     work_items: items([
       task("ENG-401", 3_400_000, { reopens: 4 }),
-      task("ENG-405", 2_100_000, { workers: 3, turns: 14 }),
+      task("ENG-405", 2_100_000, { turns: 14 }),
       task("PROD-91", 1_200_000, { sent_back: 3, turns: 9 }),
     ]),
   });
@@ -844,7 +844,7 @@ test("the expensive tasks are the engine's order, with their reopens", async () 
   const keys = screen.getAllByText(/^(ENG|PROD)-\d+$/).map((el) => el.textContent);
   expect(keys).toEqual(["ENG-401", "ENG-405", "PROD-91"]);
   expect(screen.getByText("22 turns · reopened 4 times")).toBeTruthy();
-  expect(screen.getByText("14 turns · 3 workers")).toBeTruthy();
+  expect(screen.getByText("14 turns")).toBeTruthy();
   expect(screen.getByText("9 turns · sent back 3 times")).toBeTruthy();
   expect(params("work_items")[0]).toEqual({
     sort: "-spend_tokens",
@@ -1045,6 +1045,7 @@ test("every Spend card with a subtitle stacks it under its title", async () => {
     "ByUnit.tsx",
     "Workers.tsx",
     "ExpensiveTasks.tsx",
+    "ExpensiveTasksCard.tsx",
   ]) {
     const source = readFileSync(join(process.cwd(), "src/routes/spend", file), "utf8");
     const subtitles = source.match(/\bsubtitle=/g)?.length ?? 0;

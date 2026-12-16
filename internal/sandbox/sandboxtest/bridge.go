@@ -203,39 +203,6 @@ func testBridgeCallsDropTheMiddleNotTheStart(t *testing.T, s sandbox.PendingStor
 	}
 }
 
-// bridged is a session's running total after n calls, every figure distinct.
-func bridged(n int) sandbox.EngineSpend {
-	return sandbox.EngineSpend{
-		Aux:     sandbox.AuxTokens{Input: 100 * n, Output: 10 * n, CacheRead: 40 * n, CacheWrite: 4 * n},
-		Workers: n, WorkerInput: 1000 * n, WorkerOutput: 70 * n,
-	}
-}
-
-// WHAT A BRIDGED RUN'S CALLS COST THE ENGINE RIDES ITS CALLS, AS THE NEWEST
-// TOTAL. Each append carries the session's running total, and two calls that
-// finish together race to the row — so the total an earlier call read can land
-// after a later one's. The job's record keeps the largest of each figure, which
-// within one session is the latest, and no append moves it backwards. The
-// segment that resumes from the job pays it; without it on the row, a resume on
-// another node or after a restart would have nothing to pay from.
-func testABridgedRunsSpendIsTheNewestTotal(t *testing.T, s sandbox.PendingStore) {
-	ctx := t.Context()
-	r := run("t-bridge-spend")
-	launch := mustLaunched(t, s, r)
-
-	// The third call's total lands before the second's.
-	for _, n := range []int{1, 3, 2} {
-		if recorded, err := s.AppendBridgeCall(ctx, r.TurnID, sandbox.BridgeAppend{
-			Launch: launch, Call: sandbox.BridgeCall{Name: "refresh_memory"}, Spent: bridged(n),
-		}); err != nil || !recorded {
-			t.Fatalf("append %d = %v, %v; want it recorded on job %q", n, recorded, err, launch)
-		}
-	}
-	if got := mustGet(t, s, r.TurnID).Launch.Bridged; got != bridged(3) {
-		t.Fatalf("the job's bridged spend = %+v, want the newest total %+v", got, bridged(3))
-	}
-}
-
 // A ROW A LATER JOB MOVED ON READS NONE OF ITS CALLS. A reader holds the row it
 // read — a resume's claim, a board's listing — and reads the log after it, by
 // which time a relaunch may have opened the log to the next job and that job
@@ -273,46 +240,39 @@ func testABridgedCallNamingNoJobIsNotRecorded(t *testing.T, s sandbox.PendingSto
 	r := run("t-bridge-unnamed")
 	mustLaunched(t, s, r)
 	recorded, err := s.AppendBridgeCall(t.Context(), r.TurnID, sandbox.BridgeAppend{
-		Call: sandbox.BridgeCall{Name: "read_page"}, Spent: bridged(1)})
+		Call: sandbox.BridgeCall{Name: "read_page"}})
 	if err != nil {
 		t.Fatalf("an unnamed append was an error: %v", err)
 	}
 	got := mustLogged(t, s, r.TurnID)
-	if recorded || len(got.Log.Calls) != 0 || got.Launch.Bridged != (sandbox.EngineSpend{}) {
-		t.Fatalf("an append naming no job was recorded (%v): calls %+v, spend %+v",
-			recorded, got.Log.Calls, got.Launch.Bridged)
+	if recorded || len(got.Log.Calls) != 0 {
+		t.Fatalf("an append naming no job was recorded (%v): calls %+v", recorded, got.Log.Calls)
 	}
 }
 
 // A CALL THAT FINISHES AFTER ITS JOB'S RESUME CLAIMED IT, and before any
 // relaunch, stays on its own job: the row still holds that job, and the call is
 // evidence — a resume that fails and hands its claim back is collected again,
-// and that claim reads it. What the claim that already won read is what its
-// segment pays, so this call's spend is not in it: a late call leaves the task
-// short of the turn's cost, never past it.
+// and that claim reads it.
 func testABridgedCallAfterItsJobsClaimStaysOnItsJob(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	r := run("t-bridge-after-claim")
 	launch := mustLaunched(t, s, r)
 	if recorded, err := s.AppendBridgeCall(ctx, r.TurnID, sandbox.BridgeAppend{
-		Launch: launch, Call: sandbox.BridgeCall{Name: "read_page"}, Spent: bridged(1),
+		Launch: launch, Call: sandbox.BridgeCall{Name: "read_page"},
 	}); err != nil || !recorded {
 		t.Fatalf("the job's own call = %v, %v", recorded, err)
 	}
-	claimed := mustClaim(t, s, r.TurnID)
+	mustClaim(t, s, r.TurnID)
 
 	recorded, err := s.AppendBridgeCall(ctx, r.TurnID, sandbox.BridgeAppend{
-		Launch: launch, Call: sandbox.BridgeCall{Name: "delegate"}, Spent: bridged(2)})
+		Launch: launch, Call: sandbox.BridgeCall{Name: "read_file"}})
 	if err != nil || !recorded {
 		t.Fatalf("a call after the claim, before any relaunch = %v, %v; want it on its own job",
 			recorded, err)
 	}
-	if got := claimed.Launch.Bridged; got != bridged(1) {
-		t.Errorf("the claim read %+v, want what the job held when it was claimed: %+v", got, bridged(1))
-	}
-	got := mustLogged(t, s, r.TurnID)
-	if len(got.Log.Calls) != 2 || got.Launch.Bridged != bridged(2) {
-		t.Fatalf("the job's record after the late call: calls %d, spend %+v; want 2 and %+v",
-			len(got.Log.Calls), got.Launch.Bridged, bridged(2))
+	if got := mustLogged(t, s, r.TurnID); len(got.Log.Calls) != 2 || got.Log.Launch != launch {
+		t.Fatalf("the job's log after the late call: %d calls under %q; want 2 under its own job %q",
+			len(got.Log.Calls), got.Log.Launch, launch)
 	}
 }

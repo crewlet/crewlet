@@ -107,10 +107,10 @@ func absorbed(seat string, wakes int64) usage.TurnLedgerRow {
 		Disposition: "absorbed", Turns: wakes}
 }
 
-// spent is a seat's started turn that spent tokens of its own and auxiliary.
-func spent(seat string, own, aux int64) usage.TurnLedgerRow {
+// spent is a seat's started turn that spent in input and out output tokens.
+func spent(seat string, in, out int64) usage.TurnLedgerRow {
 	r := started(seat, "chat:message", "moved", 1)
-	r.Input, r.AuxInput = own, aux
+	r.Input, r.Output = in, out
 	return r
 }
 
@@ -271,8 +271,7 @@ func TestNoDetectorCallsAModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, imp := range pkg.Imports {
-		for _, banned := range []string{"internal/providers", "internal/assistant", "internal/agent",
-			"internal/learning"} {
+		for _, banned := range []string{"internal/providers", "internal/assistant", "internal/agent"} {
 			if strings.Contains(imp, banned) {
 				t.Errorf("internal/advisor imports %s: a detector reads records and calls no model", imp)
 			}

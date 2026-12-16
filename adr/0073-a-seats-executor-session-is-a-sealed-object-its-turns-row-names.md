@@ -368,7 +368,7 @@
   - `internal/engine.TestALaunchedSessionsCallOutlivingItsJobIsListedInItsRound`
   - `internal/engine.TestAReopenedSessionsLateCallIsListedInItsRound`
   - `internal/engine.TestALateCallsAppendIsAskedOnceAndAnswersNoError`
-  - `internal/engine.TestACallTheLogTookIsNeverSaidToHaveLostItsOutcomeWhateverBecameOfItsSpend`
+  - `internal/engine.TestACallTheLogTookIsNeverSaidToHaveLostItsOutcomeWhateverBecameOfItsFold`
   - `internal/engine.TestAResumeHandsTheRunnerHowManyLateCallsItsLogDropped`
   - `internal/sandbox.TestAnOpeningCountsLateTheCallsTakenAfterItsReadThatTheMiddleDropped`
   - `internal/sandbox.TestALaterAttemptAtAnAnswerIsHandedTheCallTheFirstMade`
@@ -544,15 +544,14 @@
   - `internal/agent/prompts.TestACountedHeldCallIsOneOfItsEntrysCalls`
   - `internal/agent/prompts.TestAReviewNotKeptIsSaidAsGoneNeverAsACopyTheEngineHolds`
   - `internal/sandbox/sandboxtest`
-  - `ALateCallOfTheRoundIsListedMarkedAndPaidByNoJob`
+  - `ALateCallOfTheRoundIsListedAndMarked`
   - `ALateCallAskedAgainIsListedOnce`
   - `ALateCallKeepsItsMarkThroughEveryWriteOfItsRound`
-  - `ALateCallWritesNoJobsSpend`
   - `ALateSubmissionNeverTakesTheRoundsWholeShare`
   - `OfTwoSubmissionsAtOnePlaceTheOneTakenLastIsKeptWhole`
   - `TheCallAPersonApprovedIsNeverLate`
   - `ACallTakenAfterTheBriefsReadIsMarkedLateByTheOpening`
-  - `ACallNobodyWaitedForKeepsItsMarkAndIsPaidByItsJob`
+  - `ACallNobodyWaitedForKeepsItsMark`
   - `ACallsEntryIsUpdatedOnceByItsIdentity`
   - `ALogAtItsCallsInFlightRefusesTheNextBegin`
   - `ALaterCallIsNumberedAfterACallStillInFlight`
@@ -563,7 +562,6 @@
   - `AnEarlierRoundsCallMovesNoPlaceOfTheRound`
   - `WhatAnEarlierRoundsCallCommittedIsTheNextRounds`
   - `ANewRoundCarriesTheCallsItsCollectionDidNotRead`
-  - `ANewRoundCarriesTheAbsorbedCallsItsCollectionDidNotRead`
   - `ANewRoundStartsWithTheTallyOfTheRoundBefore`
   - `ACallCarriesItsHarnessIDWholeAndIsNeverFoundByIt`
   - `TheCallAPersonApprovedIsACallOfItsRound`
@@ -739,7 +737,6 @@
   - `internal/agent/runner.TestASessionThatMayHoldAnEarlierTurnIsToldItsCallsAreNoneListed`
   - `internal/agent/runner.TestCallsTheRecordNoLongerListsAreNamedByTheToolsTold`
   - `internal/agent/runner.TestASessionThatMayHoldItsEarlierRoundsAsASummaryIsToldSo`
-  - `internal/agent/runner.TestCallsWorkersMadeAreNamedByTheToolsTold`
   - `internal/agent/runner.TestTheOtherCallsAreToldOnlyBesideWordsThatSayACallMayBeShownTwice`
   - `internal/agent/runner.TestAFreshRunIsToldNoOtherCalls`
   - `internal/agent/runner.TestAValueEitherLineShowsAsAPieceReadsAlikeAnything`
@@ -1165,6 +1162,13 @@
   - `internal/sandbox/executor.TestOnlyClaudeCodesTakeCutsALoadedDefinition`
   - `internal/sandbox/executor.FuzzATakeKeepsInlineNoMoreThanTheBoxEstimates`
   - `internal/sandbox/executor.TestTheWholeArchivesRoomIsStatedAsItIsDerived`
+  - `internal/executordomain.TestAResetRecordsThePersonWhoMadeIt`
+  - `internal/executordomain.TestAResetHidesPlansOfEverySessionReadBeforeIt`
+  - `internal/executordomain.TestAResetIsRetainedByAnOlderReader`
+  - `internal/engine.TestTheResetGateWaitsForEveryReader`
+  - `internal/agent/builtin.TestTheResetIsTheSeatLeadsAlone`
+  - `internal/sandbox/executor.TestEveryPlanStoreDropsItsFilesOnReset`
+  - `internal/sandbox/executor.TestTheResetRefusesARunnerWithoutPlanFiles`
 - **Measured:** a harness's session of a day's work compresses to one or two mebibytes, and one that read a whole 20 MiB PDF, Claude Code's limit, to 40.1 MiB as kept; bounded here at 48 MiB of text and 94 MiB in all, so a session holding more than that is not kept (crewlet/crewlet#1626); at the reference company's 3 000 turns a day the log that names the sessions grows about 32 MB a day, about a kibibyte of it each turn's first read of its conversation (its `begin`), while the sessions themselves would be gigabytes; crewlet-operator's smallest data volumes leave 448 MiB (12Gi with the objects in S3, and 16Gi beside the nats bucket) above the other logs at their floors, and this log, scaled to its 64 MiB floor there, still fits both — the minimum classes do not move, but the least a fresh node boots in rises by 64 MiB of logs (12348030975 bytes of broker on nats, up 85.3 MiB with the bucket's quarter beside it, and 64 MiB on S3), which is what the operator's own floors follow. At that floor the log holds about two days at the reference company's rate, under the seven-day `min_age` a healthy trim keeps, so a company above about thirty seats on those volumes sets `stream.executor_log_max_bytes` or a larger volume, and `log_ceiling_short` says so; a continued session's first request: Claude Code 2.1.310 and 2.1.322 compact before it at 167,000 tokens under a 200,000-token window (a count of 165,922 sent whole, one of 167,834 compacted, the harness's own count of it replicated to the token on both), and a resume adds at most 2,597 bytes of records beside its brief and its turn's attachments at most 2,232; the count's rule matched the harness's recorded count to 73 tokens at 186 real compactions, each just before its boundary, and the bound read at or above that replica at 376,937 cut points of real sessions; the take's meter walks a 118 MiB thread in 1.61 to 1.75 s beside its scrub's 10.7 to 10.8 s, and the collection's read of a main thread at its 256 MiB bound of ordinary lines takes 1.96 to 2.00 s (`BenchmarkTheMeterAtItsBounds`, `BenchmarkTheMainThreadReadAtItsBound`, on two dedicated cores), within the 15 s wait at twice its figure; a continued Claude Code session hands its model what a reading of its kept archive counts on, as probe T measured 2.1.310 and 2.1.322 continue one: 14 continuations a release, 25 whole-line results after the last restart among them and 4 of those off the chain parallel calls leave, every one carried once with its call, and a result the harness wrote itself only for a call its file held none of; five continuations each carrying a seat server's call and its result whatever its server's state; a task notification carried verbatim; every path behind a flag Anthropic's servers set read in both releases' shipped code, not run; the chain a resume hands its model, its leaf and what it recovers off it read in both releases' shipped code, and the rule the reading builds on it reading every one of the 402 of the probes' 432 main sessions that hold a call (no reading for none) and leaving not whole three of the 80 subagent threads it reads there: P2(d)'s torn thread in its two copies, whose line 25 is no record, and its box's copy cut back whole, a record of its own on a branch its own load does not hand (the strict rule); and a reading holds what its readers read of a line, never the line: a whole PDF's Read, 55,924,056 bytes on one line, is read in 26 to 35 ms holding 146.5 to 151.5 KiB (`BenchmarkAReaderAtALineOfAnyLength`), 255 MiB of ordinary lines, the plaintext's bound, in 3.1 to 3.2 s, four prompts of about 64 MiB to it in 1.09 to 1.11 s, the slowest archive measured, a subagent's lines of blocks to the plaintext's and the lines' bounds (2^20 lines, past which a reading fails closed), in 21.4 to 22.6 s, inside the reading's 30 s wait, a thread at both bounds of the model of the resume in 2.3 to 2.5 s, holding 43 MiB, a reading's worst, and an ordinary session in 72 to 88 ms (`BenchmarkAReadingAtItsBounds`, on a dedicated two-core build slot); a seat's saves of its running sessions hold at most its session budget again in the object store while they wait for the collector; a Codex 0.171.0 rollout cut to its first line and everything from its newest `compacted` line (17 lines, 36,975 bytes of 514,791) resumed from a fresh `CODEX_HOME` with the same request as the whole one, 8 input items and 38,769 bytes each with the same instructions and tools, only the new message's minted id differing; a Hermes Agent 0.23.3 dump cut to all but its inactive messages below its newest compaction summary, each settled admission's stored result slimmed (125,568 bytes of 900,353), resumed in a fresh home with the same requests as the whole one, over 13 request pairs in three cases, one that compacted again included, only a UTC time Hermes writes into a file's name differing; a Claude Code transcript gzips 10.4 to one, past the 5.33 of the plaintext and archive bounds, so text meets the plaintext bound first
 - **Tag-status:** unreleased
 
@@ -1222,8 +1226,8 @@ mount every other's, and would be a second,
 Kubernetes-only store the object collector, its audit and the backup cannot
 see — the store per node ADR-0026 already refused.
 
-**The memory changelog.** A seat's memory is a compacted subject per row with
-no ordering across subjects, and the rules here are over a whole conversation
+**A compacted changelog** (ADR-0014). It keeps a subject per row with no
+ordering across subjects, and the rules here are over a whole conversation
 in log order: which ended turn is the head, which rows a turn's end absorbs,
 which attempt at one unit of work survives. A compacted log cannot decide
 those, and it declares no barrier, so a launch could not read the head at
@@ -1914,7 +1918,7 @@ carried. Another seat's turn id reads the calling seat's row of that turn, which
 does not exist, and is answered as a turn id nobody has. The reviewer's surface
 offers neither, no person's surface registers them, and their authority rows are
 an agent seat's own verbs of the self class. They read whoever the reading turn
-acts for, as a seat's diary and its past turns are read: a transcript keeps no
+acts for, as its past turns are read: a transcript keeps no
 record of which entry needed whose permission.
 
 **Rows at the seat's level, through the router; the search where the rows are.**
@@ -2983,18 +2987,16 @@ round on: a loss's, a person's answer's, a replaced sign-in's. A call the round
 made, whose effect happened, was on no record of the round, and no
 continuation, by save point or otherwise, could ever be told it.
 
-**Listed, marked, and paid by nobody.** Every append names its job and the
+**Listed and marked.** Every append names its job and the
 round that job works in (`sandbox.BridgeAppend.Round`, as the launch names the
 job, `OpenedJob.Round`, and a recovery's reopen names it off the same row,
 `PendingRun.NamedJob`), and the store decides once, on the log the append
-lands on (`sandbox.BridgeLog.take`): a call of the log's own job is listed and
-its spend written, as before; a call of an earlier job of the log's round is
+lands on (`sandbox.BridgeLog.take`): a call of the log's own job is listed, as
+before; a call of an earlier job of the log's round is
 listed — its entry, written before it ran, updated — numbered as every call is,
-and marked late (`sandbox.BridgeCall.Late`, `late` on the wire), its spend written
-to no record, since the next job's resume would pay it as its own — answered
-recorded beside `sandbox.ErrJobReplaced`, so the ledger asks no more for a
-spend no record can take, and answers an earlier attempt's failed spend the
-same whichever relaunch replaced the job; and a call of another round is
+and marked late (`sandbox.BridgeCall.Late`, `late` on the wire), answered
+recorded beside `sandbox.ErrJobReplaced`, so the ledger asks no more whichever
+relaunch replaced the job; and a call of another round is
 dropped, as before, the new round numbering its own calls. The mark is the
 log's to give, as a call's number is, and never the call a person approved,
 which the store appends for its own round. It is kept through every write of
@@ -3213,8 +3215,7 @@ counts a load such a call made, whose body never reached the session; and the
 log's dropped middle keeps such a call while an ordinary one is left there and
 counts one it gives up beside the late ones it drops (`BridgeLog.LateElided`,
 `sandbox.BridgeCall.unheld`), since a dropped call keeps no mark. Unlike a late
-call it is its job's own: its spend is written to the job's record, and a
-successful `submit_work` among such calls can be the round's submission, though
+call it is its job's own: a successful `submit_work` among such calls can be the round's submission, though
 a continuation told one is told, as of a late one, to make its own, which the
 collection replays over it. What it committed counts in the turn's outcome as
 a late call's does, whether the log lists it or has dropped it from its middle
@@ -3310,8 +3311,7 @@ same write (`sandbox.AppendRecord`), finding it by its place, its instant and
 its tool, never its digest: so the log never holds two records of one call,
 and every mark a call carries — late, which the log gives, and nobody waited
 for, which the bridge gives — rides that one update. `AppendBridgeCall` stays
-the one writer of every step and of a call's spend, which only a record of the
-log's own job writes. A digest is on an entry only where the call's tool can
+the one writer of every step. A digest is on an entry only where the call's tool can
 never ask a person first (`tools.Surface.AsksFirst`): a held call's arguments
 ride sealed (ADR-0077), and the entry is written before anything knows the call
 will be held. A call a person approved never passes the bridge: its resume
@@ -4424,7 +4424,7 @@ renders, a run of its own's among them, whose late calls' words
 (`prompts.lateBeforeHeader`) say each is ONE call, made once. And the session
 may show calls the engine holds no line of to list again: an earlier turn's,
 an earlier round's where the session may hold it only in a summary's words,
-one the log no longer lists one by one, and a worker's under a delegation.
+one the log no longer lists one by one.
 Three mechanisms answer it, chosen by what the engine can know of the other
 call: listed again where it holds the call and the session may show it, a told
 line marked where the same message tells the other call, and a section that
@@ -4558,18 +4558,14 @@ calls the log no longer lists one by one, of the round where some of them may
 be in the session (`runner.droppedMayShow`: never where the log this build
 numbered puts every dropped call past a point the session ends at, under words
 that say its calls are not in it) and of every closed tally where the closed
-rounds are not told as a summary's; and the workers' calls under a delegation,
-the round's and every closed round's (`roundCalls.absorbed`,
-`ledger.Iteration.Absorbed`), which reach the session only in a worker's
-report. Told only beside words that say a told call may be shown twice (the
+rounds are not told as a summary's. Told only beside words that say a told call may be shown twice (the
 late section, listed or holding only a count of dropped late calls, and the
 calls after the point told as calls the session may already show), and never
 on a run of its own or its base form: their lists name no session above, and
 the base form's session holds only earlier turns, every one of them above the
 boundary its own lead draws at the top of the same message. A schedule's
 conversation says it of its fires. True of every part: the record lists a call
-or counts it, never both; an earlier turn's call is never this turn's; a
-worker's call is never one of the run's own; and an earlier round's call alike
+or counts it, never both; an earlier turn's call is never this turn's; and an earlier round's call alike
 a told one is listed again, so the part names only the rest.
 
 **A summary's words, read from the session's restarts**
@@ -4608,8 +4604,8 @@ brief and so in its launch's floor. A brief is
 byte for byte what it was only where its held, closed and told calls, the
 leads' held calls and the work already done it renders read apart, no call of
 the round has unknown arguments, and no part of the calls no list holds one by
-one is told: no earlier turn's session under it, no dropped, tallied or
-delegated call of a told tool the session may show, and no closed round under
+one is told: no earlier turn's session under it, no dropped or tallied
+call of a told tool the session may show, and no closed round under
 a summary's words, OpenCode's among them. The earlier-turns part alone prints
 on every continuation of a turn that continued its conversation's session,
 with a late call or a list of calls the session may already show. That is not
@@ -5699,7 +5695,7 @@ a copy of the call as the log listed it, held to an ordinary call's share
 writes that decide the call is late or nobody waited for it, and nowhere else
 (`sandbox.CoordStore.fileLateItems`): the append that lists a late call, for the
 job the log is open to, and a call its own job's harness gave up on, for that
-job once its spend is written; and the opening of a job's log that carries the
+job; and the opening of a job's log that carries the
 round on, for every call it walks past the read the relaunch's briefs were built
 from, late already or not, for the job it opens. The log's job, never the
 caller's: the round runs on the job the log's own compare-and-swap read. Pinned
@@ -6024,8 +6020,7 @@ told to nobody, and what it committed in no outcome.
 any earlier round and an earlier run's under the same turn id included, is
 taken by the log as a late call of the round it holds (`sandbox.takeEarlier`):
 listed, numbered in the round's order of appends, marked late, what it committed
-and what its own work called folded into the round's tallies, its spend
-nobody's, answered recorded beside `sandbox.ErrJobReplaced`. The append files
+counted in the round's, answered recorded beside `sandbox.ErrJobReplaced`. The append files
 its item for the round's job, as for a late call of the round, and every
 continuation of the round tells it. A begin or a withdrawal of an earlier round
 is still taken for nothing, so no call of a closed round starts. Any earlier
@@ -6050,14 +6045,12 @@ on a call the log took after its job's relaunch.
 collection's read and the next round's opening the log is still the old round's,
 and takes the record as a call of that round past the read. So the read rides
 every relaunch's launch, a send-back's as much as one carrying the round on
-(`sandbox.LogRead`: the job the log was open to, how many calls it had taken and
-what it had absorbed; `runner.AgentRunRequest.BriefRead`, `sandbox.LaunchRequest.BriefRead`,
+(`sandbox.LogRead`: the job the log was open to, and how many calls it had
+taken; `runner.AgentRunRequest.BriefRead`, `sandbox.LaunchRequest.BriefRead`,
 built by the coordinator at the read), and a new round's opening carries every
 call the log took past it but the call a person approved, which the collection
 read with the round: late, with no place, its nobody-waited mark kept, each
-handed to the job the opening opens (`sandbox.BridgeLog.carried`). The new
-round's absorbed tally starts with only what the old one absorbed past the
-read, since the collection seeded the rest into the turn's call log; and every
+handed to the job the opening opens (`sandbox.BridgeLog.carried`). Every
 new round starts with the old round's committed kinds whole, a set the next
 collection folds into the turn's outcome. A read is applied only while the log
 is open to the job it read, so while no opening has moved it since: the store
@@ -7009,3 +7002,83 @@ keep inline what its box counted; the cut is Claude Code's alone
   (sizes only), 99.1 % hold text within 6.8 MiB, 96.8 % of those past 1 MiB,
   70.0 % of those past 4 MiB; none held a payload of 1 MiB, so the payload
   half is the tests'.
+
+## Amendment: a session's plans and task lists travel with it
+
+A harness's plan and task list are part of the session a continued turn
+takes up. Each runner declares where it keeps them, measured at the release
+it drives, in one table (`sessionPlans` in `internal/sandbox/executor`): as
+files beside its record, which its pack carries as members and its session
+gate restores; inside the record the pack already carries; or nowhere a pack
+can take. A test holds every registered runner to a row and a committed
+fixture of what was measured, so a runner added or moved to another release
+is measured before it ships.
+
+**Packed whole, shed before refused, read bounded.** A plan file is packed
+as the plain file or directory its session names, never a link, under the
+session's bound (`SessionMaxBytes`): no display limit cuts a list. A pack
+past the bound cuts its record's lines first. One still past it sheds plan
+files, largest first, until it fits, keeping the record and every other
+member, and names each file it shed with its size beside the archive, or
+counts one whose name no word holds safely (a byte outside
+`A-Za-z0-9._/-`, a newline among them, or past 192 bytes); the
+capture keeps them (`Capture.ShedPlans`, record version 18, the
+`shed_plans` column), and Sessions, `read_session` and the dashboard say
+them. A plan is worth less than its conversation: one runaway plan write
+would otherwise make the whole session `too_large`. Only a pack still past
+the bound with every plan file shed is refused whole, as `too_large`. The
+capture names a shed only once every node applying the executor log reads
+version 18 (`SessionPolicy.ShedRead`, from `statelog.Readers`): an older
+applier would retain the capture, and the seat's continuation with it, so
+until then a shed pack is kept all the same as a version 17 capture naming
+no shed, and the node that took it logs the files
+(`executor_session_plans_shed`, `recorded=false`): no version 17 field says
+a shed honestly. Refusing it would lose a session main keeps, over plans
+main never carried. The paths are the harness's, which its model may have named: a shed
+path is somebody's name (`untrusted:"name"`), its note fenced, and the box's
+word on it is held to the pack's shape and the archive's size, never
+trusted past them. A read of a session's plans is held to a transcript
+page's size (`executorkeep.SessionPlansMaxBytes`, 1 MiB, the read's path the
+transcript's).
+
+**Disjoint from the seat's files.** No plan path lies in or around a run's
+settings, a hook, a login or Claude Code's memory: those are the seat's, and
+an archive restored in another box would carry them across.
+
+**Qwen Code's archive is format 2**: format 1's chat file and `todos/<id>.json`
+beside it. A box of this build refuses format 1, which no tag has shipped.
+
+- **Measured:** each runner at its pin under a stand-in model that planted a
+  list and a goal and asked for them after a carry
+  (`testdata/<runner>/<release>/plans`). Codex's and Muse Code's goals live
+  in a SQLite file no pack carries, and a resume elsewhere answered no goal;
+  Copilot's todos are rows of the `session.db` its pack leaves out.
+
+## Amendment: a person's change to a seat's executor-log state is engine-originated through a port and records the person
+
+The log's writes stay the engine's class (the router amendment above): no
+surface names its writer, and every write is declared the engine's. A person
+may still change what the log holds of a seat: reset the plans its
+conversation carries, or remove what its harness remembers. Such a
+change is a builtin tool, human-only under an authority action of its own,
+that calls a port the engine implements; the engine writes the record with
+the PERSON as the call's actor, never `system`, and the row keeps who made
+it. So the surfaces still hold no writer, and the log still says who decided.
+
+**A conversation's plan reset** (`reset_session_plans`,
+`authz.ActionSessionPlansReset`, the seat's lead or an admin) is one record
+on the conversation's subject (`plans_reset`, record version 19), decided in
+log order with its turns' reads and ends: the table
+`executor_plan_resets` keeps each conversation's newest, its position and
+the person, and goes with the conversation's last row and with a removed
+seat. A session read before the reset's position is continued without its
+plans: the row says so (`TurnRow.PlansReset`, one method for the launch and
+the dashboard), and the session gate of a runner keeping its plans as files
+removes them, restored or its box's own, before its harness starts. A turn
+running at the reset keeps what its harness holds until its job ends; every
+session it seals afterwards is continued without them. A runner keeping its
+plans inside its record, or none, is refused, saying why: the record is
+never rewritten. The engine records the reset only once every node the log
+counts reads version 19 (`statelog.Readers`), and announces it once it lands
+(`session_plans_reset`).
+

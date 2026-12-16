@@ -38,9 +38,9 @@ const (
 	// harnessColumns are a file row's columns, its content included, and
 	// harnessBareColumns the same with the content left out, its presence
 	// alone told.
-	harnessColumns = `path, kind, format, digest, size, kept_bytes, content IS NOT NULL, content, object,
+	harnessColumns = `path, kind, format, digest, size, executable, kept_bytes, content IS NOT NULL, content, object,
 		object_hash, object_size, content_key, written_by, written_at`
-	harnessBareColumns = `path, kind, format, digest, size, kept_bytes, content IS NOT NULL, '', object,
+	harnessBareColumns = `path, kind, format, digest, size, executable, kept_bytes, content IS NOT NULL, '', object,
 		object_hash, object_size, content_key, written_by, written_at`
 
 	// harnessSetStatement is one harness's files of a seat, in path order;
@@ -54,10 +54,14 @@ const (
 	harnessFileStatement = `SELECT ` + harnessColumns + ` FROM executor_harness_files INDEXED BY ` +
 		harnessFilesKey + ` WHERE agent_handle = ? AND harness = ? AND path = ?`
 
-	// harnessNextStatement is the first harness of a seat after one: a seat's
-	// harnesses, one seek each.
+	// harnessNextStatement is the first harness of a seat after one that keeps
+	// a file, and harnessNextLeftOutStatement the first that names a file left
+	// out: a seat's harnesses are both, one seek each, since a harness whose
+	// every change was left out (a first take of delivered files) keeps none.
 	harnessNextStatement = `SELECT harness FROM executor_harness_files INDEXED BY ` + harnessFilesKey + `
 		WHERE agent_handle = ? AND harness > ? ORDER BY harness LIMIT 1`
+	harnessNextLeftOutStatement = `SELECT harness FROM executor_harness_left_out INDEXED BY ` +
+		harnessLeftKey + ` WHERE agent_handle = ? AND harness > ? ORDER BY harness LIMIT 1`
 
 	// harnessEntriesStatement is a set's entries in path then key order, and
 	// harnessFileEntriesStatement one file's.
@@ -91,6 +95,9 @@ type HarnessFile struct {
 	Digest    string
 	Size      int64
 	KeptBytes int64
+
+	// Executable is whether a launch restores it with its executable bit.
+	Executable bool
 
 	// Inline says the row holds the content, which Content then is, unless
 	// the read left contents out. Otherwise Object names the sealed object
@@ -182,7 +189,8 @@ type HarnessPage struct {
 }
 
 // HarnessSets reads a seat's harness sets after the harness `after` (empty for
-// the first), their files' contents left out, as many whole sets as one answer
+// the first), a harness that names files left out and keeps none among them,
+// their files' contents left out, as many whole sets as one answer
 // holds ([statelog.RowsOf]), at the level fresh asks for: what a person's view
 // of a seat's harness memory lists. An answer that may be missing a set is
 // [ErrIncomplete].
@@ -197,12 +205,8 @@ func (r *Reader) HarnessSets(ctx context.Context, handle, after string,
 		out = HarnessPage{}
 		held := statelog.RowsOf(ctx)
 		for at := after; ; {
-			var harness string
-			err := tx.QueryRowContext(ctx, harnessNextStatement, handle, at).Scan(&harness)
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil
-			}
-			if err != nil {
+			harness, err := nextHarness(ctx, tx, handle, at)
+			if err != nil || harness == "" {
 				return err
 			}
 			set, err := readHarnessSet(ctx, tx, handle, harness, harnessBareSetStatement)
@@ -224,6 +228,24 @@ func (r *Reader) HarnessSets(ctx context.Context, handle, after string,
 		return HarnessPage{}, fmt.Errorf("%w: list %s's harness files", ErrIncomplete, handle)
 	}
 	return out, nil
+}
+
+// nextHarness is the first of handle's harnesses after `after` that keeps a
+// file or names one left out, "" past the last.
+func nextHarness(ctx context.Context, tx *sql.Tx, handle, after string) (string, error) {
+	next := ""
+	for _, statement := range []string{harnessNextStatement, harnessNextLeftOutStatement} {
+		var harness string
+		err := tx.QueryRowContext(ctx, statement, handle, after).Scan(&harness)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return "", err
+		case next == "" || harness < next:
+			next = harness
+		}
+	}
+	return next, nil
 }
 
 // HarnessFile reads one of a seat's harness files whole, at the level fresh
@@ -301,8 +323,8 @@ func scanHarnessFile(row rowScanner, handle, harness string) (HarnessFile, error
 		objectSize, at  int64
 		inline          bool
 	)
-	if err := row.Scan(&f.Path, &kind, &f.Format, &f.Digest, &f.Size, &f.KeptBytes, &inline, &content,
-		&object, &objectHash, &objectSize, &f.ContentKey, &f.WrittenBy, &at); err != nil {
+	if err := row.Scan(&f.Path, &kind, &f.Format, &f.Digest, &f.Size, &f.Executable, &f.KeptBytes, &inline,
+		&content, &object, &objectHash, &objectSize, &f.ContentKey, &f.WrittenBy, &at); err != nil {
 		return HarnessFile{}, err
 	}
 	f.Kind, f.Inline, f.Content, f.WrittenAt = executorkeep.FileKind(kind), inline, content.String, store.DecodeTime(at)

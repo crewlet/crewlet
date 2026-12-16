@@ -47,12 +47,11 @@ test("a problem's own words for a person are said in place of its line for an op
     kind: "problems",
     problems: [
       {
-        path: "turn_engine.delegation.task_timeout_seconds",
-        segments: ["turn_engine", "delegation", "task_timeout_seconds"],
-        kind: "conflict",
-        message:
-          "turn_engine.delegation.task_timeout_seconds: conflict: is 1000, above call_timeout_seconds (900)",
-        said: "One task’s time limit (1000 seconds) can’t be longer than one call’s (15 minutes): a worker would outlive the call waiting for it.",
+        path: "code.scratch.max_per_seat",
+        segments: ["code", "scratch", "max_per_seat"],
+        kind: "out_of_range",
+        message: "code.scratch.max_per_seat: out_of_range: is -1, want at least 0",
+        said: "Scratch repositories per seat can’t be fewer than none.",
       },
     ],
     derived: null,

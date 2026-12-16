@@ -25,7 +25,6 @@ import {
   signed,
   tokensTile,
   turnTokens,
-  workersWords,
   seatTabs,
 } from "./profile.ts";
 import { indexOrg } from "~/lib/seats.ts";
@@ -344,12 +343,6 @@ describe("the setup card's words", () => {
     );
     expect(placementWords(role({}))).toBe("Any node");
   });
-
-  // `workers:` NARROWS the company's templates; empty is every one, not none.
-  test("an empty worker list is every template, never none", () => {
-    expect(workersWords(role({}))).toBe("Every template the company defines");
-    expect(workersWords(role({ workers: ["test-writer"] }))).toBe("test-writer");
-  });
 });
 
 describe("the recurring work", () => {
@@ -429,7 +422,6 @@ describe("whose record this page asks for", () => {
     managers: managers.length ? managers : null,
     reports: reports.length ? reports : null,
     auto_reports: null,
-    onboarding_chain: null,
   });
   const roles = ["ana", "ceo", "bo"].map((handle) => ({ name: handle, handle, kind: "human" }));
   // Ana leads the CEO; Bo leads nobody.
@@ -482,7 +474,6 @@ describe("mayReadTrail", () => {
     managers: managers.length ? managers : null,
     reports: reports.length ? reports : null,
     auto_reports: null,
-    onboarding_chain: null,
   });
   // Ana leads the agent; Bo leads nobody.
   const roles = ["ana", "agent", "bo"].map((handle) => ({

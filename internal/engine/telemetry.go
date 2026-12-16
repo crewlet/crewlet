@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -29,7 +28,6 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redact"
-	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tracing"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -42,8 +40,8 @@ import (
 //
 //   - agent_turn_completed is the DASHBOARD's summary and ends a seat's live
 //     row: a turn that fails to publish it leaves a working indicator up.
-//   - turn_completed is the LEARNING subsystem's record; one event serving
-//     both would be the union of two schemas.
+//   - turn_completed is the turn's own RECORD, which the stored turn list
+//     reads; one event serving both would be the union of two schemas.
 //
 // Published from the engine, not the loop: only this frame knows what woke the
 // turn, which conversation it served, how long it took, and that it ended.
@@ -69,7 +67,7 @@ type turnTelemetry struct {
 	trigger   types.Trigger
 
 	// convKey is the CONVERSATION IDENTITY: what every event this turn
-	// publishes is tagged with, the episode row is filed under, and a person's
+	// publishes is tagged with, and a person's
 	// answer is matched back to a detached run on. partKey is the inbox
 	// PARTITION the trigger arrived in, carried so a detached executor's row
 	// states its batch, which tells two runs parked on one direct message
@@ -126,8 +124,8 @@ type turnTelemetry struct {
 	title string
 
 	// senders is who spoke to this seat ([sendersSpoken] over the
-	// interactions, on every segment), whom the memory tools show a
-	// preference note to and keep one about ([turnctx.Turn.Senders]).
+	// interactions, on every segment), whom a tool's ceiling is judged over
+	// ([turnctx.Turn.Senders]).
 	senders []types.CanonicalIdentity
 
 	// requester is the seat whose wake started this turn
@@ -145,11 +143,6 @@ type turnTelemetry struct {
 	requesterLogin string
 	requesterApps  []iam.Grant
 
-	// told is where on the access log the turn was told through, set before
-	// the turn's identity is: the dispatch's handle, or a resume's read of
-	// the turn's own told record. Nil reads as unknown.
-	told *turnctx.Told
-
 	// workItem is the item this turn is on as dispatch resolved it — the
 	// trigger's, the asker's or the parked row's — and workItemBasis the
 	// rule that named it; both empty for a turn nothing named an item for.
@@ -160,7 +153,7 @@ type turnTelemetry struct {
 	workItemBasis types.WorkItemBasis
 
 	// written is the set of items this turn's writes commit to, shared with
-	// every tool call and delegate worker through the turn context and read
+	// every tool call through the turn context and read
 	// back at completion for the one rule dispatch cannot decide.
 	written *turnctx.Written
 
@@ -174,13 +167,13 @@ type turnTelemetry struct {
 	// launch it collected: together they name the segment its charge is
 	// recorded under (turnspend.go). jobInput/jobOutput are that run's tokens,
 	// which the segment pays, jobCacheRead/jobCacheWrite their cached share,
-	// jobEngine what the engine spent on the run between segments (paid here
-	// too), and uncharged what earlier segments spent and charged to nothing.
+	// and uncharged what earlier segments spent and charged to nothing.
+	// jobGap is how the job's figures fall short ([sandbox.ResumeRequest.SpendGap]).
 	resumed                     bool
 	launchID                    string
 	jobInput, jobOutput         int
 	jobCacheRead, jobCacheWrite int
-	jobEngine                   sandbox.EngineSpend
+	jobGap                      types.SpendGap
 	uncharged                   *execstate.Uncharged
 
 	// soFar is what earlier segments measured (spans, reviews), carried on the
@@ -189,20 +182,13 @@ type turnTelemetry struct {
 	// states it whole ([turnTelemetry.measured]).
 	soFar *execstate.TurnSoFar
 
-	// auxSpent is what this segment's in-turn auxiliary calls have cost,
-	// shared through the turn context ([turnctx.Turn.AuxSpend]); fresh per
-	// segment, since each is charged what IT spent (turnspend.go).
-	auxSpent *auxspend.Tally
-
 	// boundary is the token every fence this segment writes carries
 	// ([turnctx.Turn.Boundary]): minted per segment, a resumed one included,
 	// and kept here because the prompt and the tools must agree on it.
 	boundary provenance.Boundary
 
-	// budget is the meter this segment is charged through (rounds, judge,
-	// workers and, via [turnTelemetry.aux], every in-turn auxiliary call), nil
-	// without a counter. Set BEFORE the segment's first auxiliary call, the
-	// context assembly: a meter built after it never hears of that window.
+	// budget is the meter this segment is charged through (rounds and
+	// workers), nil without a counter.
 	budget *meter
 
 	// closesStop marks the segment that only CLOSES a turn a person
@@ -240,14 +226,6 @@ func (t turnTelemetry) stamp(ev *events.Event) *events.Event {
 		[]byte(t.closing.turnID+"/"+t.closing.ending+"/"+ev.Type))
 	ev.Timestamp = t.closing.at.UTC()
 	return ev
-}
-
-// aux is the attribution this segment's in-turn auxiliary calls state: the one
-// its tools read off the turn context, derived by the turn context's own rule
-// so the engine's calls and the tools' cannot be filed differently.
-func (t turnTelemetry) aux() auxspend.Use {
-	return (&turnctx.Turn{RunID: t.runID, WorkKey: t.workKey, AuxSpend: t.auxSpent,
-		Budget: t.budget.auxiliary()}).Aux()
 }
 
 // newRunID mints the identity of ONE EXECUTION of a turn.
@@ -331,7 +309,6 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 	// held in this process's memory while the turn runs, which this node
 	// answers Gitlet's expiry for ([Engine.codeHolds]).
 	t.holds = turnctx.NewHolds(nil)
-	t.auxSpent = auxspend.NewTally()
 	t.boundary = provenance.NewBoundary()
 	t.task = DescribeTrigger(req.Ask(), t.boundary)
 	rebased, err := rebaseFor(ctx, e.rebases(), builtin.Actor{
@@ -381,8 +358,6 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			Seen: turnctx.NewSeen(),
 			// The turn's deadline, for the runs it launches to carry.
 			Deadline: t.deadline,
-			// Where the turn was told through, which its notes carry.
-			Told: t.told,
 			// Both off the pinned epoch, so a colleague lookup mid-turn
 			// resolves against the roster the turn started under.
 			Seat: company.Org.AgentSeatByHandle(t.handle),
@@ -434,11 +409,9 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			// AND WHAT IT HOLDS FROM GITLET'S EXPIRY, which every
 			// tool call takes its hold in before its request.
 			Holds: t.holds,
-			// AND THE SEGMENT'S AUXILIARY TALLY, which every in-turn
-			// auxiliary call adds to through the turn's attribution, and
-			// the meter every one of them is charged through and asks.
-			AuxSpend: t.auxSpent,
-			Budget:   t.budget.auxiliary(),
+			// AND THE METER the segment is charged through, which its
+			// executor's launch reads what the turn has charged off.
+			Budget: t.budget.carried(),
 			// AND THE FENCE TOKEN the prompt's thread was written with,
 			// so every tool answer of the segment is fenced alike.
 			Boundary: t.boundary,
@@ -534,14 +507,6 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		WorkKey:        t.workKey,
 		ExecuteModel:   spend.ExecuteModel,
 		ReviewModel:    spend.ReviewModel,
-		// What this turn DELEGATED, kept apart from TotalTokens: a worker's
-		// tokens are already charged through the shared meter, and the split
-		// answers "how much was fan-out". A RESUMED SEGMENT adds the workers its
-		// run delegated over the tool bridge, since it pays for them (turnspend.go).
-		SubagentCount:        spend.Workers + t.jobEngine.Workers,
-		SubagentTokens:       spend.WorkerTokens() + t.jobEngine.WorkerInput + t.jobEngine.WorkerOutput,
-		SubagentInputTokens:  spend.WorkerInput + t.jobEngine.WorkerInput,
-		SubagentOutputTokens: spend.WorkerOutput + t.jobEngine.WorkerOutput,
 		// The cache's share of InputTokens over the turn's own phases,
 		// as the phase records state it.
 		CacheReadTokens:  spend.CacheRead,
@@ -610,23 +575,12 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		// decision except where a guard ended it first — so it is read off
 		// the result rather than off the last review, and the two differ
 		// exactly when the engine overrode the reviewer.
-		ReviewOutcome: decision,
-		Iterations:    res.Rounds,
-		// EVERYTHING THE REFLECT DISPATCHER GATES ON: its workers may run on
-		// another node, so a fact left off this payload is one no worker can
-		// consult, and an absent tool sequence reads as "engaged with nothing",
-		// silently skipping the successful turns worth learning from.
-		ToolSequence:    spend.ExecuteTools,
+		ReviewOutcome:   decision,
+		Iterations:      res.Rounds,
 		Outcome:         spend.Outcome,
-		Acted:           actedOutside(calls, deliverySurface(e.ToolsFor(t.handle))),
 		PickupAnswer:    res.PickupAnswer,
 		Interactions:    recordedInteractions(t.interactions),
 		ConversationKey: t.convKey,
-	}
-	// WHERE THE TURN WAS TOLD THROUGH, which its reflection's notes carry;
-	// read, never written: a completion tells the seat nothing.
-	if at := t.told.Settled(); at.Ordered() {
-		completed.ToldThrough = &at
 	}
 	if !res.Suspended && t.measuredWhole() {
 		// THE WHOLE TURN, on the record that ends it: every segment's measurement
@@ -642,26 +596,6 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 			Outcome: types.OutcomeOfPickup(t.written.Outcome(), res.PickupAnswer)}
 	}
 	e.publishEvent(ctx, t.stamp(events.New(completed, t.trace)), t.role)
-	e.publishReflectionDue(ctx, completed, t)
-}
-
-// actedOutside reports whether a successful call of the turn's could reach
-// somebody outside the engine on the seat's surface ([turn.Deliverable]):
-// one its record lists, or one it counts by tool without listing — a call that
-// succeeded acted whether or not the record had room to list it.
-func actedOutside(calls runner.RecordCalls, s turn.Surface) bool {
-	for _, ex := range calls.Rows {
-		name, _ := ex["name"].(string)
-		if ok, _ := ex["success"].(bool); ok && turn.Deliverable(name, s) {
-			return true
-		}
-	}
-	for _, e := range calls.ByTool {
-		if e.Calls > e.Failed && e.Name != "" && turn.Deliverable(e.Name, s) {
-			return true
-		}
-	}
-	return false
 }
 
 // measuredWhole reports whether this segment knows the whole turn before it: a
@@ -706,32 +640,6 @@ func (t turnTelemetry) measured(spend runner.Spend, ended time.Time) execstate.T
 		}
 	}
 	return out
-}
-
-// publishReflectionDue wakes reflection ON THE SEAT'S HOLDER: a
-// [types.ReflectionDue] on the seat's reflection subject, which only the node
-// holding the seat attaches (this one, or the one it moved to, which has
-// hydrated its memory). A wake, not turn_completed again: every event is
-// published once, by one node.
-//
-// ADDRESSED BY THE SEAT'S ID (ADR-0013): a seat the company does not name as
-// an agent seat has no id and no reflection subject.
-func (e *Engine) publishReflectionDue(ctx context.Context, completed types.TurnCompleted, t turnTelemetry) {
-	seat, err := uuid.Parse(t.agentID)
-	if err != nil {
-		return
-	}
-	subject := topics.AgentReflect(seat)
-	if subject == "" {
-		return
-	}
-	ev := t.stamp(events.New(types.ReflectionDue{Turn: completed}, t.trace))
-	ev.Source = t.role
-	if err := e.backends.Queue.Publish(ctx, subject, ev); err != nil {
-		log.WarnContext(ctx, "reflection_due_publish_failed", "seat", t.handle,
-			"turn_id", t.runID, "error", err,
-			"detail", "the turn ran and is recorded; nothing will reflect on it")
-	}
 }
 
 // publishFailure publishes the DEDICATED record of why a turn stopped, as
@@ -861,10 +769,9 @@ func recordedInteractions(in []types.InboundInteraction) []types.InboundInteract
 // planSummary is the reviewer's account of the turn, or the artifact,
 // REDACTED, as the turn's answer on its record is: both are the model's words.
 //
-// The learning subsystem reads this to build an episode. The LAST review's
-// completed-work prose is the better source where it exists — it is the
-// semantic layer over the engine-built call ledger — and the artifact is what
-// a turn that never reached Review has instead.
+// The LAST review's completed-work prose is the better source where it exists
+// — it is the semantic layer over the engine-built call ledger — and the
+// artifact is what a turn that never reached Review has instead.
 func planSummary(res turn.Result) string {
 	if res.LastReview != nil && res.LastReview.CompletedWork != "" {
 		return redact.Secrets(res.LastReview.CompletedWork)
@@ -975,9 +882,6 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 	// unit of work is (resumedTurn read the row into it, with the row's
 	// writer attached): the same turn, holding what it named before it parked.
 	t.holds = in.Turn.Holds
-	// A FRESH TALLY, never the parked one's: what the segments before this
-	// one spent on auxiliary calls is in what they charged or carried.
-	t.auxSpent = auxspend.NewTally()
 	// AND A FRESH FENCE TOKEN: the parked conversation's fences keep the
 	// token they were written with, and their content carries none.
 	t.boundary = provenance.NewBoundary()
@@ -986,7 +890,7 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 	t.resumed, t.launchID = true, in.Run.LaunchID
 	t.jobInput, t.jobOutput = in.InputTokens, in.OutputTokens
 	t.jobCacheRead, t.jobCacheWrite = in.CacheRead, in.CacheWrite
-	t.jobEngine = in.Engine
+	t.jobGap = in.SpendGap
 	t.uncharged = in.State.Uncharged
 	t.soFar = in.State.SoFar
 	// Re-derived from the org, so a resumed turn names its seat's role as

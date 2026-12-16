@@ -54,7 +54,7 @@ func (s *heldConnection) attempts() int {
 // marks in marks, its seat "ceo".
 func connectedLedger(t *testing.T, store sandbox.PendingStore, marks *connectMarks) {
 	t.Helper()
-	ledger := newBridgeLedger(store, nil)
+	ledger := newBridgeLedger(store)
 	ledger.marks, ledger.seat = marks, "ceo"
 	ledger.log = slog.New(slog.DiscardHandler)
 	ledger.bind(sandbox.OpenedJob{LaunchID: "launch-1", Round: "1"})

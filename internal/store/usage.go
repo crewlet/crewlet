@@ -201,6 +201,10 @@ type UsageTokens struct {
 	Phase, Worker, Model, ProviderKey string
 
 	Input, Output, CacheRead, CacheWrite, Total, Calls int64
+
+	// Gapped is how many of the cell's records had spend their runner could
+	// not read whole ([Spend.Gap]), so its figures are a lower bound.
+	Gapped int64
 }
 
 // UsageTurns is a seat's turns that ENDED in the window on this node.
@@ -902,7 +906,7 @@ func (d *DB) usageTokens(ctx context.Context, w UsageWindow,
 			t        UsageTokens
 		)
 		if err := rows.Scan(&id, &role, &t.Phase, &t.Worker, &t.Model, &t.ProviderKey,
-			&t.Input, &t.Output, &t.CacheRead, &t.CacheWrite, &t.Total, &t.Calls); err != nil {
+			&t.Input, &t.Output, &t.CacheRead, &t.CacheWrite, &t.Total, &t.Calls, &t.Gapped); err != nil {
 			return fmt.Errorf("store: scan the usage day's spend: %w", err)
 		}
 		s := seat(id)
@@ -925,7 +929,7 @@ func usageTokensSQL(w UsageWindow) (string, []any) {
 		SELECT e.agent_id, MAX(e.agent_role), e.phase, e.worker, e.model, e.provider_key,
 		       SUM(d.input_tokens), SUM(d.output_tokens),
 		       SUM(d.cache_read_tokens), SUM(d.cache_write_tokens),
-		       SUM(d.total_tokens), SUM(d.calls)
+		       SUM(d.total_tokens), SUM(d.calls), SUM(e.spend_gap != '')
 		  FROM crewlet_spend_days AS d CROSS JOIN crewlet_events AS e INDEXED BY sqlite_autoindex_crewlet_events_1
 		 WHERE d.charge_day = ?
 		   AND e.event_time = d.event_time AND e.event_id = d.event_id
@@ -1027,7 +1031,7 @@ func (d *DB) usageTurns(ctx context.Context, w UsageWindow,
 			if err := rows.Scan(&e.id, &e.agent, &e.at, &e.handle, &e.role, &e.durationMS,
 				&e.failed, &e.reviews, &e.sentBack, &e.unaccepted, &e.tallied, &e.wake, &e.outcome,
 				&e.tokens.Input, &e.tokens.Output, &e.tokens.CacheRead, &e.tokens.CacheWrite,
-				&e.tokens.AuxInput, &e.tokens.AuxOutput, &e.refusals); err != nil {
+				&e.tokens.Gapped, &e.refusals); err != nil {
 				return nil, fmt.Errorf("store: scan the usage day's ended turns: %w", err)
 			}
 			out = append(out, e)
@@ -1215,8 +1219,7 @@ func usageEndedTurnsSQL(w UsageWindow) (string, []any) {
 		       MAX(COALESCE(json_extract(e.payload, '$.turn.tokens.output'), 0)),
 		       MAX(COALESCE(json_extract(e.payload, '$.turn.tokens.cache_read'), 0)),
 		       MAX(COALESCE(json_extract(e.payload, '$.turn.tokens.cache_write'), 0)),
-		       MAX(COALESCE(json_extract(e.payload, '$.turn.tokens.aux_input'), 0)),
-		       MAX(COALESCE(json_extract(e.payload, '$.turn.tokens.aux_output'), 0)),
+		       MAX(COALESCE(json_extract(e.payload, '$.turn.tokens.gapped'), 0)),
 		       MAX(COALESCE(json_extract(e.payload, '$.turn.refusals'), ''))
 		  FROM crewlet_events AS e
 		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?

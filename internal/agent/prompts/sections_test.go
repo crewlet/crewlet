@@ -154,7 +154,6 @@ func TestZeroSeatRendersTheContractWithoutPanicking(t *testing.T) {
 	var s Seat
 	contains(t, BuildExecutor(s, ExecutorInput{}).Text, "## Your turn")
 	contains(t, BuildReview(s, ReviewInput{}).Text, "## REVIEW phase")
-	contains(t, BuildOnboarding(s, OnboardingInput{}).Text, "## ONBOARDING phase")
 	excludes(t, BuildExecutor(s, ExecutorInput{}).Text, "## Your Identity")
 }
 
@@ -315,15 +314,13 @@ func TestEveryHeadingAPromptBuilderEmitsIsASibling(t *testing.T) {
 	// Zero inputs, so every heading counted below is one a builder in this
 	// package wrote — not one a caller passed in a catalogue or a skill body.
 	for name, prompt := range map[string]string{
-		"executor":   BuildExecutor(seat, ExecutorInput{}).Text,
-		"review":     BuildReview(seat, ReviewInput{}).Text,
-		"onboarding": BuildOnboarding(seat, OnboardingInput{}).Text,
-		"subagent":   BuildSubagent(seat, SubagentInput{}).Text,
+		"executor": BuildExecutor(seat, ExecutorInput{}).Text,
+		"review":   BuildReview(seat, ReviewInput{}).Text,
 	} {
 		found := headingsIn(prompt)
 		// Guard the guard: a builder that emitted no heading at all would
 		// satisfy "every heading is level 2" without meaning anything.
-		if name != "subagent" && len(found) == 0 {
+		if len(found) == 0 {
 			t.Errorf("%s: no headings at all — this case would pass on an empty prompt", name)
 		}
 		for _, h := range found {

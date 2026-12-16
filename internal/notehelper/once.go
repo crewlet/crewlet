@@ -28,6 +28,8 @@ import (
 var oneShots = map[string]oneShot{
 	"muse-hook":         {run: runMuseHook, config: true},
 	"grok-hook":         {run: runGrokHook, config: true},
+	"agy-hook":          {run: runAgyHook, config: true},
+	"agy-nested":        {run: runAgyNested, config: true},
 	"checkout-launch":   {run: runCheckoutLaunch, config: true},
 	"codex-nested":      {run: runCodexNested, config: true},
 	"claude-nested":     {run: runClaudeNested, config: true},
@@ -42,6 +44,7 @@ var oneShots = map[string]oneShot{
 	"opencode-nested":   {run: runOpenCodeNested, config: true},
 	"codex-renew":       {run: runCodexRenew, config: true},
 	"codex-materialize": {run: runCodexMaterialize},
+	"agy-save":          {run: runAgySave},
 	"copilot-launch":    {run: runCopilotLaunch, config: true},
 	"copilot-nested":    {run: runCopilotNested, config: true},
 }
@@ -68,6 +71,7 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.BoolVar(&f.skillLoads, "skill-loads", false, "")
 	set.BoolVar(&f.loadsOnly, "loads-only", false, "")
 	set.IntVar(&f.slot, "slot", 0, "")
+	set.IntVar(&f.stepCap, "step-cap", 0, "")
 	set.IntVar(&f.room, "room", 0, "")
 	set.BoolVar(&f.left, "left", false, "")
 	set.StringVar(&f.threadFile, "thread-file", "", "")
@@ -78,6 +82,8 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.thread, "thread", "", "")
 	set.IntVar(&f.keep, "keep", -1, "")
 	set.StringVar(&f.kept, "kept", "", "")
+	set.StringVar(&f.db, "db", "", "")
+	set.StringVar(&f.out, "out", "", "")
 	if set.Parse(args) != nil {
 		return 0, false
 	}

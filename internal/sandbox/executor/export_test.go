@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
@@ -117,6 +118,10 @@ const OpenCodeCursorTail = openCodeCursorTail
 // reaches it while its harness runs, at the waits Command runs it at
 // ([openCodeEndPath]).
 func OpenCodeEndPath() time.Duration { return openCodeEndPath(openCodeRunTimes()) }
+
+// OpenCodeTreeSessions is the most sessions a run's usage line lists
+// ([openCodeTreeSessions]).
+const OpenCodeTreeSessions = openCodeTreeSessions
 
 // OpenCodeEndCallTags is the tags of every call a run's script makes to its own
 // server that no end request ends ([openCodeEndCalls]), sorted.
@@ -430,8 +435,11 @@ func CountingBy(r *Runner, readBytes int64) *Watched {
 	c := r.Count(sandbox.RunHandle{})
 	switch c := c.(type) {
 	case boxOnly:
-		if rc, ok := c.part.(*recordCount); ok {
-			rc.readBytes = readBytes
+		switch part := c.part.(type) {
+		case *recordCount:
+			part.readBytes = readBytes
+		case *codexThreadsCount:
+			part.root.readBytes = readBytes
 		}
 	case *maxCount:
 		for _, part := range c.parts {
@@ -472,8 +480,8 @@ func CollectedRecordCount(ctx context.Context, r *Runner, box sandbox.Sandbox) (
 	if !countedBeside(r.harness) {
 		return sandbox.RequestCount{}, false, nil
 	}
-	count, _, _, changed, err := r.collectedRecords(ctx, box, sandbox.RequestCount{}, 0)
-	return count, changed, err
+	got, err := r.collectedRecords(ctx, box, sandbox.RequestCount{}, 0)
+	return got.count, got.unread == sandbox.WithheldChanged, err
 }
 
 // StoreCounted reports whether h is counted off its session store, asked
@@ -550,4 +558,58 @@ func KeptAlone(kept *sandbox.KeptCount, box sandbox.Sandbox) uint64 {
 	runtime.ReadMemStats(&without)
 	runtime.KeepAlive(box)
 	return with.HeapAlloc - min(with.HeapAlloc, without.HeapAlloc)
+}
+
+// HermesCharged is what a Hermes run whose stream is stdout is charged, as its
+// collection charges it ([hermesEvents.runSpend]) on the decoder's result.
+func HermesCharged(stdout []byte) sandbox.Result {
+	dec := &hermesEvents{}
+	res := decodeAll(dec, stdout)
+	spent, _ := dec.runSpend()
+	return spent.on(res)
+}
+
+// HermesCarryScript is the carry script a Hermes run's box holds.
+var HermesCarryScript = hermesCarryScript
+
+// RecordsDueMark and RecordsReadMark are the lines a script that reads its
+// run's records writes before its harness starts and once it has read them.
+const (
+	RecordsDueMark  = recordsDueMark
+	RecordsReadMark = recordsReadMark
+)
+
+// RecordParts is the parts of h's script that read what the run of session
+// spent off its own records: before its harness starts, and once it exits.
+func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
+	before, after = recordParts(t, h, p, session)
+	return before + recordsDue(), after
+}
+
+func recordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
+	t.Helper()
+	q := shellword.Quote
+	s := "s=" + q(session) + "\n"
+	switch h.Name() {
+	case CodexName:
+		// The record, as the launch writes it before the run: a sub-agent's
+		// rollout older than it is an earlier run's ([codexSpawned]).
+		return "sid=" + q(session) + " tid= before=0 r=\nprintf 'id %s\\n' \"$sid\" > " + q(p.SessionRecord()) + "\n" +
+			codexRunStart(p, session), codexFinish(p) + "finish\n"
+	case CopilotName:
+		return "ev=" + q(p.CopilotHome()+"/"+copilotSessionState+"/"+session+"/events.jsonl") + "\n" +
+			copilotJournalAtLaunch(), copilotUsage()
+	case GrokName:
+		return grokRunStart(p), grokDaemonUsage(p)
+	case HermesName:
+		return "", hermesRecordLines(p)
+	case KimiName:
+		return s + kimiLinesBefore(p), kimiUsage(p)
+	case MuseName:
+		childrenBefore, children := museChildUsage(p)
+		tracesBefore, traces := museTraces(p)
+		return s + childrenBefore + tracesBefore, traces + children
+	}
+	t.Fatalf("%s reads no record by its script", h.Name())
+	return "", ""
 }

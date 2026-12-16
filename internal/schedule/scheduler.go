@@ -14,8 +14,7 @@
 // runner seats, CLAIMS the fire in the dispatch ledger, and publishes an
 // ordinary TaskAssigned into the runner's inbox. Nothing about the agent
 // runtime path differs from work that arrived any other way: a scheduled turn
-// runs its executor and reviewer like any other, and the whole learning loop
-// runs on it. Periodic work is more worth learning from, not less.
+// runs its executor and reviewer like any other.
 //
 // # The three things that carry the correctness
 //

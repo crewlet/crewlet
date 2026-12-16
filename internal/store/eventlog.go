@@ -171,13 +171,11 @@ type EventRecord struct {
 // type out of dozens, and flattening it would put thirteen always-empty fields on
 // every row the dashboard renders.
 type Spend struct {
-	// Phase is which phase ran; HostPhase is the phase a nested call ran
-	// under, and Worker names the auxiliary worker when Phase is
+	// Phase is which phase ran, and Worker names the auxiliary worker when Phase is
 	// "auxiliary" — which is why the worker rollup keys on the pair.
-	Phase     string `json:"phase,omitempty"`
-	HostPhase string `json:"host_phase,omitempty"`
-	Worker    string `json:"worker,omitempty"`
-	Model     string `json:"model,omitempty"`
+	Phase  string `json:"phase,omitempty"`
+	Worker string `json:"worker,omitempty"`
+	Model  string `json:"model,omitempty"`
 
 	// TurnID and WorkKey are IDENTITY rather than cost, and they are here
 	// because this type is the carrier for every promoted column — see
@@ -214,6 +212,10 @@ type Spend struct {
 	// empty on every other row. schema/0040.
 	Calls int    `json:"calls,omitempty"`
 	Stage string `json:"stage,omitempty"`
+
+	// Gap is a launch record's spend gap ([types.SpendGap]), "" on every
+	// other row and on a launch read whole. node/0082.
+	Gap types.SpendGap `json:"gap,omitempty"`
 
 	// Days is the record's spend per company day its charges counted in, the
 	// oldest first, its calls summing to Calls ([SpendFor]): what a usage day
@@ -448,15 +450,15 @@ INSERT INTO crewlet_events (
 	trace_id, span_id, parent_span_id,
 	agent_id, agent_role, task_id, channel_id, sender,
 	summary, refs, actor, tags, payload,
-	phase, host_phase, worker, model, turn_id, work_key, iteration,
+	phase, worker, model, turn_id, work_key, iteration,
 	input_tokens, output_tokens, total_tokens,
 	cache_read_tokens, cache_write_tokens, provider_key, work_item,
 	calls, spend_stage, answered_by, node,
 	read_repo_id, read_principal_kind, read_principal, read_via, read_seat, read_bytes, read_reads,
-	segment_start, segment_ms, work_start, work_ms, wait_from_ms, wait_ms
+	segment_start, segment_ms, work_start, work_ms, wait_from_ms, wait_ms, spend_gap
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (event_time, event_id) DO NOTHING`
 
 // ErrIncompleteRecord reports a record missing part of its identity.
@@ -628,7 +630,7 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 		tags["agent_id"], tags["agent_role"], tags["task_id"],
 		tags["channel_id"], tags["sender"],
 		rec.Summary, r.refs, rec.Actor, r.tagJSON, r.payload,
-		spend.Phase, spend.HostPhase, spend.Worker, spend.Model,
+		spend.Phase, spend.Worker, spend.Model,
 		spend.TurnID, spend.WorkKey, spend.Iteration,
 		spend.InputTokens, spend.OutputTokens, spend.TotalTokens,
 		spend.CacheReadTokens, spend.CacheWriteTokens, spend.ProviderKey,
@@ -648,6 +650,7 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 		read.repo, read.kind, read.principal, read.via, read.seat, read.bytes, read.reads,
 		r.segment.start, r.segment.ms,
 		r.segment.work.start, r.segment.work.ms, r.segment.work.waitFrom, r.segment.work.waitMS,
+		string(spend.Gap),
 	); err != nil {
 		return err
 	}
@@ -1766,11 +1769,11 @@ SELECT event_time, event_id, agent_id,
             THEN COALESCE(json_extract(payload, '$.actor_role'), '')
             ELSE agent_role END,
        CASE WHEN agent_id = '' AND event_type = 'auxiliary_spend' THEN actor ELSE '' END,
-       phase, host_phase, worker, model, turn_id, work_key, iteration,
+       phase, worker, model, turn_id, work_key, iteration,
        input_tokens, output_tokens, total_tokens,
        cache_read_tokens, cache_write_tokens, provider_key,
        COALESCE(json_extract(payload, '$.cost_usd'), 0),
-       calls, spend_stage
+       calls, spend_stage, spend_gap
 FROM crewlet_events
 WHERE event_type = ? AND event_time >= ?`
 
@@ -2082,11 +2085,11 @@ func scanSpend(ctx context.Context, q querier, query string, args []any) ([]stam
 		var h stampedSpend
 		rec := &h.rec
 		if err := rows.Scan(&h.at, &rec.EventID, &rec.AgentID, &rec.AgentRole, &rec.Person,
-			&rec.Phase, &rec.HostPhase, &rec.Worker, &rec.Model,
+			&rec.Phase, &rec.Worker, &rec.Model,
 			&rec.TurnID, &rec.WorkKey, &rec.Iteration,
 			&rec.InputTokens, &rec.OutputTokens, &rec.TotalTokens,
 			&rec.CacheReadTokens, &rec.CacheWriteTokens, &rec.ProviderKey,
-			&rec.CostUSD, &rec.Calls, &rec.Stage,
+			&rec.CostUSD, &rec.Calls, &rec.Stage, &rec.Gap,
 		); err != nil {
 			return nil, fmt.Errorf("store: phase tokens: scan: %w", err)
 		}

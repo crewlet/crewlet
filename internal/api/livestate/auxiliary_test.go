@@ -28,7 +28,7 @@ func auxiliaryEnv(t *testing.T, rec types.AuxiliarySpend, opts ...func(*livestat
 
 // AN AUXILIARY RECORD MOVES NO SEAT.
 //
-// It is the one spend record a seat's reflection files AFTER its turn ended,
+// It is a spend record a ledger flush can file AFTER its turn ended,
 // and the phase record it replaced the plan for would have cleared a held
 // provider stop, on every node. This record is no state event: arriving after
 // the end, with a failed call on it, it leaves the turn ended, the hold held

@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/executorread"
-	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -58,9 +57,9 @@ import (
 // `kept_note` ([executordomain.Session.WentOnNote], quoting what refused a
 // capture, declared so). An ended row whose runs did not continue a session
 // says so in `not_continued_note` ([executordomain.Session.NotContinuedNote],
-// the engine's sentence of each verdict), and one whose session was trimmed in
-// `trimmed_note` ([executordomain.Session.TrimmedNote]). The screen words none
-// of them.
+// the engine's sentence of each verdict), a trimmed one in `trimmed_note`, and
+// one whose pack shed plan files in `shed_note` (each its Session method). The
+// screen words none of them.
 
 // Each row says which launch would continue its session (`continued_by`: a
 // relaunch while the turn is live; its conversation's next turn once it has
@@ -124,7 +123,8 @@ import (
 // estate router so every node answers (estate.ExecutorReads).
 //
 // Consumer-defined like every other seam here, and over the domain's own row
-// type for the reason [SeatMemory] is over memread's: the row stays one shape.
+// type: the row stays one shape rather than a copy this package would have to
+// keep matching.
 type ExecutorSessions interface {
 	Sessions(ctx context.Context, handle, cursor string, limit int,
 		fresh statelog.Freshness) (executordomain.Page, error)
@@ -239,6 +239,13 @@ type SessionRow struct {
 	// one sentence of it (executordomain.Session.TrimmedNote): the engine's
 	// words alone, absent on any other row.
 	TrimmedNote string `json:"trimmed_note,omitempty"`
+
+	// ShedNote names the plan files the session's pack left out to keep it
+	// within the bound, each with its size, in the domain's one sentence of it
+	// (executordomain.Session.ShedNote): the engine's words around paths the
+	// harness's model may have named (executorkeep.ShedPlan), so somebody's
+	// words in it. Absent on any other row.
+	ShedNote string `json:"shed_note,omitempty" untrusted:"fence"`
 
 	// BaseTurn is the ended turn whose session the turn's first launch was
 	// handed to continue — its conversation's head as the turn's dispatch
@@ -401,7 +408,7 @@ const laterTranscriptPage = "said on the transcript's first page, which a later 
 // it — or, on a node wired with nothing to ask ([Sources.RelaunchTargets]), a
 // target that cannot be said: every row that asks is then undecided, as a live
 // one whose run record could not be read is.
-func (s Sources) relaunchTargets(ctx context.Context, seat memread.Seat,
+func (s Sources) relaunchTargets(ctx context.Context, seat trailedSeat,
 	rows []rowContinuity) []sandbox.RelaunchTarget {
 
 	targets := make([]sandbox.RelaunchTarget, len(rows))
@@ -701,7 +708,7 @@ func sessionRowOf(s executordomain.Session) SessionRow {
 		CapturedAt: sessionInstant(s.CapturedAt), EndedAt: sessionInstant(s.EndedAt),
 		AskExcerpt: s.AskExcerpt, Kept: s.HasObject(), BaseTurn: s.BaseTurn, Ending: s.Ending,
 		InProgress: s.InProgress(), InProgressNote: s.InProgressNote(), KeptNote: s.WentOnNote(),
-		NotContinuedNote: s.NotContinuedNote(), TrimmedNote: s.TrimmedNote(),
+		NotContinuedNote: s.NotContinuedNote(), TrimmedNote: s.TrimmedNote(), ShedNote: s.ShedNote(),
 	}
 	if row.Kept {
 		row.ObjectBytes, row.MediaBytes = s.Object.Size, s.MediaBytes()

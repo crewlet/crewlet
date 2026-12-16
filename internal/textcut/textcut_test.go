@@ -239,8 +239,7 @@ func TestACutReadsAtMostOneBytePastItsBound(t *testing.T) {
 }
 
 // AN OMITTED TEXT SHOWS NO FRAGMENT OF ITSELF, and two different texts are
-// still told apart: the property the round-cap judge's repetition question
-// rests on.
+// still told apart: the property a ledger's repetition question rests on.
 func TestOmittedNamesSizeAndIdentityNeverContent(t *testing.T) {
 	t.Parallel()
 	a := strings.Repeat("secret body one ", 300)

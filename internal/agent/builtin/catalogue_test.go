@@ -6,7 +6,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -29,7 +28,7 @@ func TestEveryToolASeatIsOfferedIsFiledOnce(t *testing.T) {
 		humanOnly, _ := authz.HumanOnlyOf(authz.Action(name))
 		return humanOnly
 	})
-	offered := slices.Concat(registered, toolname.Discovery())
+	offered := registered
 	catalogued := slices.DeleteFunc(builtin.Catalogued(), unwiredGrowthTool)
 
 	for _, name := range offered {

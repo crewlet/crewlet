@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,8 +23,8 @@ import (
 // tools its registry and the operator catalogue register, in both directions)
 // and every name this package declares, read off its own source so a name is
 // covered the day it is added here. Among those are the tools a phase surface
-// offers of its own (the submissions, the discovery pair, `delegate` and the
-// executor's `ask_and_wait`), which no row names. ONE SET, read in
+// offers of its own (the submissions and the executor's
+// `ask_and_wait`), which no row names. ONE SET, read in
 // [toolnametest.Names], which the runner's suite holds every such tool to as
 // well, so a surface that offers a tool neither source names fails there
 // rather than the walk passing over it unread.
@@ -280,9 +279,8 @@ func TestNoToolNameIsSpelledTwice(t *testing.T) {
 
 // structTags is every struct tag in a file. A tag is no literal a constant
 // could replace — the language takes a literal there — so a tag may not spell
-// a tool name at all: a config field's `desc` tag named `query_episodes`, and
-// a rename would have left the published schema naming a tool that no longer
-// exists. Whoever reads the tag derives that text from the constant instead
+// a tool name at all: a config field's `desc` tag naming a tool would leave
+// the published schema naming one that no longer exists after a rename. Whoever reads the tag derives that text from the constant instead
 // (internal/config's fieldDescriptions).
 func structTags(file *ast.File) map[*ast.BasicLit]bool {
 	out := map[*ast.BasicLit]bool{}
@@ -316,13 +314,13 @@ func constantLiterals(file *ast.File) map[*ast.BasicLit]bool {
 }
 
 // spells reports whether text carries name as a word of its own: a name
-// inside a longer identifier (`activate_tools`, `xactivate_tool`) is another
+// inside a longer identifier (`submit_works`, `xsubmit_work`) is another
 // word, and a check that matched it would refuse names nobody shares.
 //
-// A NAME WITH NO UNDERSCORE IS ALSO AN ENGLISH WORD ("delegate"), so it counts
+// A NAME WITH NO UNDERSCORE IS ALSO AN ENGLISH WORD ("deploy"), so it counts
 // only where the text marks it as code: the whole literal, in backticks, or
-// called with a parenthesis. "Do not delegate further" is prose about the act,
-// and a walk that refused it would make every sentence about delegating spell
+// called with a parenthesis. "Do not deploy on Fridays" is prose about the act,
+// and a walk that refused it would make every sentence about deploying spell
 // the tool's name. A snake_case name is never prose, so any word of it counts.
 func spells(text, name string) bool {
 	if !strings.Contains(name, "_") {
@@ -352,27 +350,27 @@ func wordByte(b byte) bool {
 func TestANameIsMatchedAsAWordOfItsOwn(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]bool{
-		"activate_tool":                true,
-		"call `activate_tool(name=…)`": true,
-		"activate_tools":               false,
-		"preactivate_tool":             false,
-		"x activate_tool":              true,
-		"":                             false,
+		"submit_work":               true,
+		"call `submit_work(ref=…)`": true,
+		"submit_works":              false,
+		"resubmit_work":             false,
+		"x submit_work":             true,
+		"":                          false,
 	} {
-		if got := spells(text, toolname.Activate); got != want {
+		if got := spells(text, toolname.SubmitWork); got != want {
 			t.Errorf("spells(%q) = %v, want %v", text, got, want)
 		}
 	}
 	// AND A NAME THAT IS ALSO A WORD COUNTS ONLY AS CODE.
 	for text, want := range map[string]bool{
-		"delegate":                    true,
-		"call `delegate` with tasks":  true,
-		"`delegate(tasks=...)`":       true,
-		"Do not delegate further.":    false,
-		"delegate: two tasks share":   false,
-		"one delegate call may carry": false,
+		"deploy":                    true,
+		"call `deploy` with a ref":  true,
+		"`deploy(ref=...)`":         true,
+		"Do not deploy on Fridays.": false,
+		"deploy: two refs share":    false,
+		"one deploy call may carry": false,
 	} {
-		if got := spells(text, toolname.Delegate); got != want {
+		if got := spells(text, "deploy"); got != want {
 			t.Errorf("spells(%q) = %v, want %v", text, got, want)
 		}
 	}
@@ -397,16 +395,5 @@ func TestThePackageImportsNothing(t *testing.T) {
 	if len(pkg.Imports) > 0 {
 		t.Errorf("the package imports %v: a leaf every caller reaches imports nothing",
 			pkg.Imports)
-	}
-}
-
-// DISCOVERY IS A FRESH SLICE EACH CALL: one caller sorting or appending to
-// what it was handed must not change another's list.
-func TestDiscoveryHandsEachCallerItsOwnSlice(t *testing.T) {
-	t.Parallel()
-	first := toolname.Discovery()
-	first[0] = "changed"
-	if second := toolname.Discovery(); slices.Contains(second, "changed") {
-		t.Errorf("a change to one caller's slice reached the next: %v", second)
 	}
 }

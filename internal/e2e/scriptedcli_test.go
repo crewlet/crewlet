@@ -1067,7 +1067,6 @@ func (s *phaseTools) ToolDefs() []llm.ToolDef {
 	}
 	return defs
 }
-func (s *phaseTools) Revision() uint64                     { return 0 }
 func (s *phaseTools) AnnotationsOf(string) mcp.Annotations { return mcp.Annotations{} }
 func (s *phaseTools) Phase() string                        { return "execute" }
 

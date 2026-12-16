@@ -102,13 +102,14 @@ type TaskRow struct {
 }
 
 // RowSpend is what one task has cost: the applier's running totals ([Spend]),
-// narrowed to the five a row draws. Tokens only — nothing here is a price.
+// narrowed to the four a row draws. Tokens only — nothing here is a price.
 type RowSpend struct {
 	Tokens   int `json:"tokens"`
 	Turns    int `json:"turns"`
-	Workers  int `json:"workers"`
 	SentBack int `json:"sent_back"`
 	Reopens  int `json:"reopens"`
+	// Gapped is [Spend.Gapped]: with any, Tokens is a lower bound.
+	Gapped int `json:"gapped,omitempty"` //wiregate:absent-is-zero no run went unread, so the figures are whole
 }
 
 // Address is the reference that opens this row's task. See [ItemAddress].

@@ -1,11 +1,6 @@
 # Knowledge System
 
-The knowledge system (`internal/knowledge`) is the read path agents use to find context not in their system prompt. It is two reads composed into the agent runtime:
-
-- **Shared knowledge**: the team knowledge base. **Exactly one backend per company**, chosen by `knowledge.backend`, behind a `knowledge.Searcher` seam every consumer reads through. A `Searcher` takes plain text (never a backend fragment or space key) and answers ranked hits. The executor writes that text itself and searches with `search_knowledge`; no turn-start block carries pages.
-- **`agent_diary`** (a vector column, scanned per agent; no vector index): the agent's private observation log. One row per declarative fact the agent captured via `reflect_and_persist` scoped to the agent's id. Each row says what it is about (`company`, `preference`, `capability` or `platform`, named by its writer) and which engine build wrote it. Each row also says where on the access log its turn was told through: the turn's own told record, else what its dispatch read through. Held back from `## Personal memory` and from a memory refresh, with a line counting them, until the agent keeps the fact again: a `capability` note told through a place before the seat was last told its access (its newest told record, however old, or the turn itself where it tells a change), by the log's order and never by two nodes' clocks, so a note with no place on the log's current stream is held by nothing; and a `platform` note another build wrote. The hold is part of each read's query, so a held note never takes a current note's place. A note is marked the first time it is held; the retention sweep retires one held for thirty days (`agent_diary_held`). Rows are embedded on write, and the node holding the seat fills any note without a vector of the current model. The `## Personal memory` prefetch picks candidates by **hybrid selection**: a vector top-K (semantic matches) union a recency top-K (broadly applicable operational rules that may not match topically), deduped by row id (50 each, so the union is the bound), ranked in code, similarity hits first, and shows the first eight. A `preference` note names its person and is shown only on a turn that person is a sender of.
-
-**A diary is read where it is kept current.** It is written to the store of the node running the agent and follows the agent when placement moves it. The dashboard's **Doclet › Agent diaries** reads every diary from the node HOLDING its agent: the list (`memory_overview`) counts every agent in the chart at its holder in one round; one agent's page (`agent_memory`) is its holder's answer, naming that node. An agent no node holds shows nothing rather than a copy of unknown age. See [seat ownership](seat-ownership.md#a-seats-memory-follows-it).
+The knowledge system (`internal/knowledge`) is the read path agents use to find context not in their system prompt: the team knowledge base. **Exactly one backend per company**, chosen by `knowledge.backend`, behind a `knowledge.Searcher` seam every consumer reads through. A `Searcher` takes plain text (never a backend fragment or space key) and answers ranked hits. The executor writes that text itself and searches with `search_knowledge`; no turn-start block carries pages.
 
 **One backend is a rule, not a limitation.** "What do we already know about this" must not depend on which searcher was asked, so the config refuses a company that wires two.
 
@@ -207,20 +202,15 @@ There is no shared vector index and no scope ladder for shared docs on this back
 
 ```mermaid
 flowchart TD
-    RP["reflect_and_persist<br/>(the seat's own call, embeds on write)"]
-    DIARY["agent_diary<br/>vector column + agent_id + kind/ttl"]
-    SEL["hybrid candidate selection:<br/>vector top-50 ∪ recency top-50,<br/>deduped by row id,<br/>ranked in code, first eight shown"]
-    PROMPT["Turn-start prefetch block<br/>'## Personal memory'"]
     KS["KnowledgeSearcher<br/>search_knowledge: the seat's own query"]
     DOCLET["doclet: this node's own rows<br/>BM25 index ∪ two-stage vectors,<br/>fused by reciprocal rank"]
     CQL["confluence: live CQL at the site,<br/>as the seat's own user"]
     RESULT["tool result"]
-    RP --> DIARY --> SEL --> PROMPT
     KS --> DOCLET --> RESULT
     KS --> CQL --> RESULT
 ```
 
-The two reads are independent. The diary is read by hybrid candidate selection (vector top-K ∪ recency top-K, ranked in code), scoped to the calling agent, into the executor's prompt. The knowledge base is read on demand, by `search_knowledge`, through the backend the company wired (this node's own applied rows on Doclet, a live query at the site on Confluence), scoped to the role's accessible containers.
+The knowledge base is read on demand, by `search_knowledge`, through the backend the company wired (this node's own applied rows on Doclet, a live query at the site on Confluence), scoped to the role's accessible containers.
 
 ---
 
@@ -425,7 +415,7 @@ Reading and authoring pages (`get_page`, `list_pages`, `search_knowledge`, `writ
 | Container | What it holds | What an agent may not do there |
 |---|---|---|
 | The tool-skills container (`knowledge.skills_container`) | Pages the engine injects into a phase of every seat's turn as instructions. Excluded from knowledge search and routing | **Anything**: create, save or rename a page, or add, edit or remove a remark. A page a seat wrote there would never be read, or be read by every seat as an order |
-| The org root (`knowledge.root_space`) | What is true of the whole company, starting with the Onboarding page every seat reads first. Searched and routed like any other container | **Add a page.** A new page at the top of the company is a person's decision; a seat publishes into its own team's space. Keeping a root page current, renaming it and remarking on it is ordinary upkeep, not refused |
+| The org root (`knowledge.root_space`) | What is true of the whole company. Searched and routed like any other container | **Add a page.** A new page at the top of the company is a person's decision; a seat publishes into its own team's space. Keeping a root page current, renaming it and remarking on it is ordinary upkeep, not refused |
 
 The rule is in the store because it was once one check on `write_page`, and a seat barred from creating in the skills container could still save over, rename and comment on one. It is about the **actor**, not capability: an agent cannot see that a page is machinery or a container is the company's canon, while a person publishing into either on purpose (through their own assistant over [`/operator/mcp`](#on-doclet-your-own-assistant)) is what they are for. Container keys are read off the configuration current at each write, so an apply that moves `skills_container` or `root_space` moves the rule.
 
@@ -481,17 +471,16 @@ Set `knowledge.scope` only to *narrow* reads to a curated floor (e.g. a company 
 
 ## Where content comes from
 
-Shared knowledge **is** the backend; there is no separate engine-managed store to populate. The writers feeding the two reads:
+Shared knowledge **is** the backend; there is no separate engine-managed store to populate. The writers feeding the read:
 
 | Writer | Read by | Reach |
 |---|---|---|
 | Humans + agents via the backend's MCP tools (`confluence_create_page` / `confluence_update_page` / `confluence_add_comment`) | `knowledge.Searcher` (live query) | Whoever the page's backend permissions allow |
 | `crewlet confluence import` ([below](#publishing-knowledge-docs)) | `knowledge.Searcher` (live query) | Same |
-| Agents via `reflect_and_persist` | `agent_diary` (hybrid vector ∪ recency selection, ranked in code) | The writing agent only |
 
 **The company's chat is not in this corpus, by design.** Chat has its own index and tool (`search_messages`); a knowledge query never reaches it. A work item's comment thread is not indexed either: a thread is a conversation *about* something, and one busy conversation would outrank every page written on purpose for any word said in passing. Also, chat has no semantic half: a year of it at the declared census needs several times the whole supported vector corpus. See [Chatlet § Search](chatlet.md#search) and [ADR-0071](../../adr/0071-chat-is-a-keyword-corpus-and-takes-no-vectors.md).
 
-Static org configuration (mission, vision, policies, role profile, team roster, unit context, integration hints) is a third source but not "knowledge" in the read-path sense: it renders straight into the executor's system prompt via the section builders in `internal/agent/prompts`, with no seed step or reconcile pass, because the prompt **is** the configuration. Documents that change often (procedures, ADRs, runbooks) belong in the knowledge base.
+Static org configuration (mission, vision, policies, role profile, team roster, unit context, integration hints) is another source but not "knowledge" in the read-path sense: it renders straight into the executor's system prompt via the section builders in `internal/agent/prompts`, with no seed step or reconcile pass, because the prompt **is** the configuration. Documents that change often (procedures, ADRs, runbooks) belong in the knowledge base.
 
 ---
 
@@ -510,7 +499,7 @@ with your API token and tell it what to publish:
 
 It calls `write_page` per file, and each page names its author as every write through that surface does, with the credential beside it: the seat you hold (every person holds one) through a token you minted for yourself (`crewlet iam token -login`), or the deployment token's own login (`token:<id>`) through a Tier A token bound to no seat. It handles what a flag-driven CLI handles badly: the parent chain, a title that already exists (`save_page` with the version it read), and a file that turns out to be a [tool skill](tool-skills.md) rather than prose.
 
-The [reserved containers](#who-may-write-where) are **not** refused to it, unlike a seat: publishing the tool skills and the onboarding tree on purpose is what a person does there. The onboarding tree takes the token's ordinary `doclet`; the tool skills take **`admin`**, because each is injected into every seat's turn. It is also how [tool skills](tool-skills.md) are seeded on Doclet: a file with a `trigger:` in its frontmatter belongs in the skills container, where it is injected into a phase as an instruction, and every other file belongs anywhere else. Which containers those are is read from the running company at each write, so a revision that moves `knowledge.skills_container` or `knowledge.root_space` moves the rule with no restart.
+The [reserved containers](#who-may-write-where) are **not** refused to it, unlike a seat: publishing the tool skills and the company's root pages on purpose is what a person does there. The root takes the token's ordinary `doclet`; the tool skills take **`admin`**, because each is injected into every seat's turn. It is also how [tool skills](tool-skills.md) are seeded on Doclet: a file with a `trigger:` in its frontmatter belongs in the skills container, where it is injected into a phase as an instruction, and every other file belongs anywhere else. Which containers those are is read from the running company at each write, so a revision that moves `knowledge.skills_container` or `knowledge.root_space` moves the rule with no restart.
 ### On Confluence: the import CLI
 
 ```
@@ -529,8 +518,8 @@ Knowledge docs follow a **directory-based convention**; files are pure prose, no
 ```
 examples/nimbus-docs/
 ├── HOME/
-│   └── Onboarding.md          → the ROOT container: the page every seat
-│                                reads before its own team's
+│   └── Onboarding.md          → the ROOT container: what is true of the
+│                                whole company
 ├── ENG/
 │   └── Onboarding.md          → space ENG,  title "Onboarding"
 ├── LEAD/
@@ -554,7 +543,7 @@ Optional frontmatter is for **overrides only**:
 
 | Field | Required | Description |
 |---|---|---|
-| `title` | no | Overrides the H1 as page title. Onboarding pages must be titled exactly `Onboarding` ([onboarding convention](organization-model.md#onboarding-convention)); naming the file `Onboarding.md` gives that from the H1. |
+| `title` | no | Overrides the H1 as page title. |
 | `space` | no | Overrides the container for a doc the tree cannot place. |
 | `parent` | no | Title of a page in the same space to nest under. Parents publish first, so one published by the **same run** resolves; a `parent:` cycle stops the walk naming the files. A parent nobody publishes is a note and a page at the space root. An *existing* page is **never re-parented**: people move pages deliberately. |
 | `labels` | no | The author's page labels, lower-cased and de-duplicated (as Confluence stores them). Attached on every run, not only create; a label that will not attach is a note, not a page failure. |
@@ -571,12 +560,7 @@ Key properties:
 
 ## Wiring it up
 
-There is no orchestrator object; engine start wires the two reads independently:
-
-- **The `knowledge.Searcher`** is built from the backend `knowledge.backend` names (see [the seam](#the-knowledgesearcher-seam)). Confluence's needs the site connection and nothing local; Doclet's needs this node's own store and lexical index, and fuses the [semantic half](#semantic-search-two-stages-the-first-one-indexed-no-new-dependency) whenever `knowledge.vectors` is on, embedding each query through `providers.embeddings` (a vector model, not an LLM). Neither takes an LLM: `search_knowledge` searches by the executor's own words. With `backend: none`, or a `confluence` company missing its integration, no searcher is wired and `search_knowledge` is not offered.
-- **`learning.Diary`** is built over the node's store (`learning.NewDiary`); a node with no store has no diary and the `## Personal memory` block stays empty without error. Writes are embedded when `providers.embeddings` is configured, and the node holding a seat fills notes written without a vector or under another model. Without it the diary is a pure recency list (vector candidate selection is a no-op); writes and recency reads still work.
-
-The two are independent: knowledge search without reflection, or the reverse.
+There is no orchestrator object. Engine start builds **the `knowledge.Searcher`** from the backend `knowledge.backend` names (see [the seam](#the-knowledgesearcher-seam)). Confluence's needs the site connection and nothing local; Doclet's needs this node's own store and lexical index, and fuses the [semantic half](#semantic-search-two-stages-the-first-one-indexed-no-new-dependency) whenever `knowledge.vectors` is on, embedding each query through `providers.embeddings` (a vector model, not an LLM). Neither takes an LLM: `search_knowledge` searches by the executor's own words. With `backend: none`, or a `confluence` company missing its integration, no searcher is wired and `search_knowledge` is not offered.
 
 ---
 
@@ -585,8 +569,6 @@ The two are independent: knowledge search without reflection, or the reverse.
 There is none: the executor's prompt carries no knowledge-base pages, and the executor searches with `search_knowledge` on a query it writes once it knows what the task needs. The searcher runs it live (scoped to the role's accessible containers), and the executor sees title + snippet bullets, inside one [fence](agent-runtime.md#text-somebody-else-wrote) of the turn's token, under the label the backend stamped on each hit (`knowledge.Hit.Provenance`: a Doclet page is a colleague's with nobody named, a Confluence page `external` with nobody named). The search runs as the agent's own backend user, so restricted pages it cannot see never appear; no draft or restriction filter is applied engine-side.
 
 Full page bodies open via the backend's page-read MCP tool, further searches via its search tool (`confluence_get_page` / `confluence_search`).
-
-See [Agent Learning § Relevant-knowledge prefetch](agent-learning.md#relevant-knowledge-prefetch) for why.
 
 ## What agents read
 
@@ -599,7 +581,7 @@ A read names the pages it reached (`pages[{id, container, title, rank}]`), the b
 | `get_page` | The seat read one page in full with `get_page` (Doclet). | the phase that called it |
 | `search` | The seat ran `search_knowledge`; `pages` are the ranked hits shown, `query` what it searched for. | the phase that called it |
 | `skill_loaded` | The seat loaded a [tool skill](tool-skills.md)'s body with `load_tool_skill`; the page is the skill's source. | the phase that loaded it |
-| `skill_injected` | A phase was offered tool skills: its prompt carried the catalogue, or its harness was handed them as its own; `pages` are the pages behind each skill offered. One read per rendered catalogue (the reviewer's and each delegate worker's) and per launch of the executor's run. | the phase offered them |
+| `skill_injected` | A phase was offered tool skills: its prompt carried the catalogue, or its harness was handed them as its own; `pages` are the pages behind each skill offered. One read per rendered catalogue (the reviewer's) and per launch of the executor's run. | the phase offered them |
 
 Rules:
 
@@ -607,13 +589,7 @@ Rules:
 - **Nothing is recorded for nothing.** A search with no hits, a page not found and a catalogue listing no skill publish no event; an empty row would count toward every "read today" total.
 - **Only a seat reads.** The operator surface serves `get_page` and `search_knowledge` to people too, but those calls are audited by its own `operator_acted` record, never a `knowledge_read`.
 
-A search's `query` is clipped to 200 bytes on a character boundary (trailing `…` when cut); it is a label, not an input anything re-runs. The event is stored under the `learning` category beside `skill_used`; see [Event System](event-system.md) for the catalogue entry.
-
----
-
-## Onboarding markers
-
-The `mark_onboarded` builtin records that an agent has read its team's Onboarding pages, so the dedicated onboarding pass does not run for it again. Markers live in their own table, `agent_onboarding_markers`, keyed by `agent_id` with UPSERT semantics (re-onboarding never accumulates stale rows); one indexed equality lookup answers `learning.Onboarding.Onboarded`. The marker carries a `chain_hash` over the agent's org chain (`learning.ChainHash`); a chain change (role moved units, an ancestor unit replaced by one under another key, a new unit inserted) silently invalidates it, and the pass runs again until the agent re-reads and re-marks. The same row holds the cross-process pass lease that stops two turns onboarding one seat at once.
+A search's `query` is clipped to 200 bytes on a character boundary (trailing `…` when cut); it is a label, not an input anything re-runs. The event is stored under its category beside `skill_used`; see [Event System](event-system.md) for the catalogue entry.
 
 ---
 
@@ -622,6 +598,6 @@ The `mark_onboarded` builtin records that an agent has read its team's Onboardin
 The block is `knowledge.backend`, `knowledge.scope`, `knowledge.skills_container`, `knowledge.root_space` and `knowledge.vectors`, field by field in [Configuration](../getting-started/configuration.md#knowledge). On Doclet an administrator changes the last four in place on Settings under Company › Integrations (**Company pages**, **Tool skills**, **Search reaches**, **Search by meaning**), each shown as applied beside its default (the derived one included) and checked by the engine before storing. Two upstream configs determine the rest:
 
 - **`integrations.confluence`**: required by `backend: confluence`, and refused beside `backend: doclet` (pages would live in two places with nothing keeping them in step). The query-time search authenticates with each role's per-agent token (`mcp_env.atlassian`), falling back to the org-level `confluence.token`; a `confluence` company missing both has no searcher, so `search_knowledge` answers that the knowledge base is not searchable from the seat. Doclet needs none of it: it searches as the engine, over this node's applied rows.
-- **`providers.embeddings`**: required for the diary's vector path (the vector half of the `## Personal memory` prefetch's hybrid selection, plus write-side embedding), for `episodes` vector recall (`query_episodes` and the `## Similar prior work` prefetch), **and** for the [semantic half](#semantic-search-two-stages-the-first-one-indexed-no-new-dependency) of Doclet's search. `knowledge.vectors` switches that half on and **derives** from whether this block is configured; an explicit `vectors: true` with no provider is refused at validation. An explicit `vectors: false` turns off everything that embeds the corpus: the embedding duty stops (no provider bill for documents), the coverage gauge measures nothing, and every search is keyword and says so; diary and episode recall keep using the provider. Without a provider, Doclet's search is lexical only (BM25 over this node's index), the diary is recency-only, and episodic recall is disabled. On `backend: confluence` the question does not arise: its search is a live CQL query that embeds nothing.
+- **`providers.embeddings`**: required for the [semantic half](#semantic-search-two-stages-the-first-one-indexed-no-new-dependency) of Doclet's search. `knowledge.vectors` switches that half on and **derives** from whether this block is configured; an explicit `vectors: true` with no provider is refused at validation. An explicit `vectors: false` turns off everything that embeds the corpus: the embedding duty stops (no provider bill for documents), the coverage gauge measures nothing, and every search is keyword and says so. Without a provider, Doclet's search is lexical only (BM25 over this node's index). On `backend: confluence` the question does not arise: its search is a live CQL query that embeds nothing.
 
-See [Configuration](../getting-started/configuration.md) for the YAML shape, [Confluence integration](../integrations/confluence.md) for setup, and [Agent Learning](agent-learning.md) for diary mechanics.
+See [Configuration](../getting-started/configuration.md) for the YAML shape and [Confluence integration](../integrations/confluence.md) for setup.

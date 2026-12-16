@@ -23,7 +23,6 @@
   - `internal/sandbox/executor.TestABridgedEntryTellsEitherHarnessHowLongToWait`
   - `internal/engine.TestEveryServerABoxIsHandedWaitsAsLongAsItsBridgeCanTakeToAnswer`
   - `internal/mcp.TestAToolIsBoundByItsServersRequestTimeout`
-  - `internal/agent/subagent.TestTheDelegateToolIsBoundByItsCallCap`
   - `internal/engine.TestARelaunchsBoxWaitsAsLongAsItsBridgeCanTakeToAnswerWhicheverSessionItStarts`
   - `internal/toolsession.TestARunningCallsAnswerWaitsForAProgressAlreadyOnItsWay`
   - `internal/toolsession.TestACancelledCallIsSentNoMoreProgress`
@@ -198,7 +197,7 @@ Claude Code's `timeout` and OpenCode's `timeout.execution`; past it the
 harness gives the call up and cancels it, whatever progress flows (measured on
 Claude Code 2.1.310, and on OpenCode 2.3.2 with none flowing). The bound is the two seat-lease
 lifetimes a call may wait for a holder, plus the longest bound the surface's
-tools declare (a seat MCP server's request timeout, `delegate`'s call cap),
+tools declare (a seat MCP server's request timeout),
 never under the engine's one-call ceiling, plus a minute for the bridge's own
 work around a call. The bridge cuts nothing at it: a call past every bound the
 engine sets is a defect or a hang, and a tool half-way through a write is the
@@ -227,8 +226,8 @@ could take the seat over meanwhile, and the box's next calls waited for a
 holder, up to two seat-lease lifetimes, and past that were answered 503. And
 with the previous amendment's progress, which the SDK still writes on a session
 that is closing while a call is in flight on it, the call's harness waited for
-that answer until the box's own wait for a call ran out: 1050 seconds at the
-defaults on a seat that can `delegate`, 450 on one that cannot.
+that answer until the box's own wait for a call ran out: 997 seconds at the
+defaults on a seat with an MCP server, 450 on one without.
 
 **An ending answers every call still running, then closes.** Under the
 opening's lock it refuses every later call and answers each call it admitted
@@ -256,8 +255,8 @@ which is refused and told what the end means. Only then does it close the box's
 sessions, which by then hold no request a tool is behind. A call that reaches
 the opening as that close begins is refused all the same, and its box reads the
 close's failure in place of the refusal. Five seconds covers that record's
-retries (1.75 seconds of waits between four attempts) and an activation's hold
-for the box's re-list (two seconds) on a coordination store that answers. Past
+retries (1.75 seconds of waits between four attempts) on a coordination store
+that answers. Past
 the bound the ending waits no longer, since an answer still on its way is one a
 box is not reading: it returns, and the bridge closes the sessions once those
 answers are out, at the latest when the box's connection ends.

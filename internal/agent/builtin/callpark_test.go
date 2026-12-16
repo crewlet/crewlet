@@ -25,17 +25,17 @@ import (
 // job that asked a person is told of a call instead.
 func TestAJobParkedOnItsOwnCallIsToldSoIfItAsks(t *testing.T) {
 	t.Parallel()
-	call := sandbox.CallWait{Tool: "delegate", Seq: 2}
+	call := sandbox.CallWait{Tool: "run_report", Seq: 2}
 	for name, c := range map[string]struct {
 		first   sandbox.Ask
 		want    []string
 		without string
 	}{
 		"parked on its call": {first: sandbox.Ask{Call: &call},
-			want:    []string{"call to `delegate` is still running", "END YOUR TURN NOW"},
+			want:    []string{"call to `run_report` is still running", "END YOUR TURN NOW"},
 			without: "already asked a question"},
 		"asked a person": {first: sandboxtest.Question("Which branch?", sandbox.AskToRequester),
-			want: []string{"already asked a question"}, without: "delegate"},
+			want: []string{"already asked a question"}, without: "run_report"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

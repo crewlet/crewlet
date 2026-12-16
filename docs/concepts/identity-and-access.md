@@ -226,7 +226,7 @@ field. The body is what a turn *said*: prompts and prompt messages, responses,
 tool calls and arguments, round narration, `llm_history` payloads, the text
 that triggered a live call, and an executor's task, question, reply and
 bridged calls. It goes to **an administrator**, to **whoever leads that
-seat** (`audit.seat.read`, the rule that decides who reads a seat's diary),
+seat** (`audit.seat.read`, the rule that decides who reads a seat's trail),
 and, for an executor's question, to **the person it is put to**. Everybody
 else gets the status alone, with `body_withheld: true` and the body's version
 counters at zero, so a screen says "not shown to you" and never re-asks.
@@ -445,13 +445,12 @@ everybody did:
   an administrator reaches a departed person's inbox, any project's policy and
   anybody's saved view.
 
-**A lead reads their own agents' trail.** One seat's diary, episodes, threads,
-memory overview, turns, phases, live bodies and executor sessions (the session
-each turn's harness kept, the whole record of what the run read, called and
+**A lead reads their own agents' trail.** One seat's threads, turns, phases,
+live bodies and executor sessions (the session each turn's harness kept, the whole record of what the run read, called and
 wrote) are its **lead's** to read as well as an administrator's, since a lead
 steers, pauses and answers for their agents. It is `audit.seat.read`, decided
 per seat and limited to questions about **one seat** (its turns and phases,
-its memory, the executor it launched, and that executor's sessions). An
+the executor it launched, and that executor's sessions). An
 executor session holds **more** than the live output showed (a tool call's
 subject, whole only within 8 KiB, and a failed result's first line): its
 transcript holds every call's whole input, each result's text to an entry's
@@ -468,7 +467,7 @@ engine runs; every agent seat's executor is its harness's fully permissioned
 run, which `run_in: direct` on a `providers.llm` entry (or
 `providers.sandbox.default_run_in: direct`) runs, setup steps included, on the
 engine host as that user; a seat's `mcp_env` decides which credentials its
-children get; a seat's worker grants decide which tools a worker holds. A
+children get. A
 holder can run anything on every engine host and read whatever the engine's
 user can: the Tier A file, the keyring every session cookie is signed under,
 and every credential the store holds. A separate "runtime" permission would
@@ -1775,7 +1774,7 @@ client must reach it to obtain a credential.
 | `/auth/logout` | Signing out of **this** session clears the cookie whatever the node can read; guarded, a node unable to read its identity estate answered `503` and left a person on a shared machine signed in. It verifies every bearer the browser holds itself, ends only a session its rows hold, and the origin check still judges it. Signing out everywhere and ending a named session stay guarded, because they act on a caller the guard resolved. |
 
 Everything else needs a credential, **reads included**: `/events`,
-`/agents/{id}/memory` and `/ws/stream` serve full LLM transcripts and the
+`/agents/{id}/sessions` and `/ws/stream` serve full LLM transcripts and the
 roster. `allow_anonymous_read` is removed: an `omitempty` bool whose safe value
 was its zero, so `false` did not survive `PUT /config`.
 
@@ -1877,9 +1876,9 @@ the same answer from every surface.
 | **Everybody** | The overview's reads a tool or route asks about: `lookup_colleague`, `GET /iam/seats`; `work.thread` (admits the request; `comment_on_work_item` decides once the item is read); `fleet.health.read`, which `fleet_health` asks of whoever woke a granted seat's turn before reading anything, so a seat whose role carries the health grant reads it for anybody of the company who may act, nobody else; `list_artifacts` (a filter answering only what reading admits); `list_dashboard_sources` (names reads, holds no row); a browser's report that an artifact finished rendering (`artifacts.ready`) | Any principal whose stage may act |
 | **App** | Every Worklet and Doclet read and write: the board, a project, its files, views and reading its catalogue (writing it is Admin's); filing, updating, merging and placing work, a project's tags; reading, listing, searching, writing, saving and commenting on pages. The chat: reading and searching rooms, saying something, reacting, moving one's own membership, and, a person's, making a room, opening a conversation, a room's topic, purpose and whole membership. And the company's code ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)): every code verb admits a holder of the app and leaves the decision to the repository's grant where it is decided; inside a turn a colleague seat woke, the colleague's grant too (writes: only for the seat's own work, at the access the write needs; [Reads made for somebody else](gitlet.md#reads-made-for-somebody-else), [Writes made for somebody else](gitlet.md#writes-made-for-somebody-else)). **Reads**: `code.read`, `code.git` (git transport), and thirteen tools (`code_list_repos`, `code_get_repo`, `code_resolve`, `code_read`, `code_diff`, `code_compare`, `code_landed_in`, `code_log`, `code_blame`, `code_list_changes`, `code_get_change`, `code_get_check_failures`, `code_search`, which leaves each repository to the Gitlet node that answers it), decided on the node that answers ([Who may read and push](gitlet.md#who-may-read-and-push)). **Branch and repository changes**: ten tools (`code_commit_files`, `code_revert`, `code_cherry_pick`, `code_create_branch`, `code_delete_branch`, `code_create_repo`, `code_update_repo`, `code_delete_repo`, `code_restore_repo`, `code_protect_branch`), on the git transport's footing: a token bound to nobody is refused by the tool before routing; decided by the Gitlet node and the repository's committer for a commit, the data node for a repository's lifecycle ([Engine-built commits](gitlet.md#engine-built-commits), [Repositories made by tools](gitlet.md#repositories-made-by-tools)). **Changes**: `code_open_change`, `code_update_change`, `code_close_change`, decided by the repository's committer from its own chart: whoever may push a branch opens a change from it; its owner, a maintainer or any person steers it ([Opening, editing and closing a change](gitlet.md#opening-editing-and-closing-a-change)). **A change's conversation**: `code_request_review`, `code_review_change`, `code_comment_on_change`, `code_resolve_finding`, `code_apply_suggestions`, `code_rebase_change` and `code_revert_change` (engine writes and forced pushes judged as every engine write; a revert's push opens its own change), decided by the data node that commits the repository: who reviews the repository and did not write the change reviews it; a person is asked to review only where they hold the app; an author answers a finding and its raiser, a maintainer or a person dismisses one ([Reviews and findings](gitlet.md#reviews-and-findings)); `code_merge_change` and `code_dequeue_change`, decided by the committer from the target's gate. **Checks**: `code_get_check_failures` (as the code reads) and `code_rerun_checks`, decided by the repository's checks writer from its own chart: a person reruns any ended attempt, a seat only one its infrastructure ended and only where it may write the repository or wrote the change ([Who records a check](gitlet.md#who-records-a-check)). **Human-only** beside the class: `code_report_check` (a seat runs no CI); `code_import_repo` (Gitlet dials another host; the grant is no question, every person holding the app creates a project for any owner the chart holds); `code_purge_unreachable` (asks a recent proof, by whoever maintains the repository) | The row's app (`worklet`, `doclet`, `chatlet` or `gitlet`), which an administrator holds through `Expand`. WHICH room is the chat's own rule, decided where the write lands: a private room is its members'. WHICH repository, and what on it, is the repository's grant: a person holding `gitlet` maintains every repository, a credential bound to no seat reads every one, and a seat holds the lower of its `code.access` tier and its relation on the chart. Inside a turn somebody woke, the app is decided for them too ([An agent uses only the apps of the person it works for](#an-agent-uses-only-the-apps-of-the-person-it-works-for)) |
 | **App or asked** | Reading one work item, and commenting on it (`get_work_item`, `comment_on_work_item`) | `worklet`, or the person an open ask on the item names, and on the comment only their answer ([You may answer what you were asked](#what-each-app-opens)) |
-| **Self** | The caller's own diary, episodes, skills and onboarding marker, and an agent seat's own executor sessions (`list_sessions`, `read_session`) | The caller, **nobody else**, not even admin |
+| **Self** | The caller's own tool skills (`load_tool_skill`), and an agent seat's own executor sessions (`list_sessions`, `read_session`) | The caller, **nobody else**, not even admin |
 | **Own record** | Marking an inbox, pinned views; `mark_chat_read`, marks over one's own code notices (`code_mark_inbox`) and comment notices (`artifact_mark_inbox`, no app), files of a change marked viewed (`code_mark_viewed`), one's own Home board (`save_home_board`, no app, a seated person's) | The owner, or admin, with the row's app |
-| **Own or lead** | Priorities, a person's day and queue (`set_priorities`, `my_work`, `work_inbox`, `get_person`); whether a seat works (`pause_seat`, `resume_seat`, `steer_turn`); `run_schedule` (decided on every seat the schedule wakes); `answer_executor`; one seat's own trail (`audit.seat.read`: memory, turns, executor's live output, executor sessions with transcripts); watching one seat's browser, its state and its screen (`executors.browser.watch`, a person's alone); and taking that browser from its agent and acting in it while holding it (`executors.browser.control`, a person's alone, in their own dashboard session; [Code Sandbox](code-sandbox.md#taking-control-of-a-seats-browser)) | The owner, whoever leads them, or admin, with `worklet` on the four Worklet verbs and no app on the rest (a lead who uses no app still runs their team). A seat's owner is the person bound to it; for a note to a turn whose executor is in its box, or a take of its browser, the seat the executor's record names under its sealed anchor, which the asking node reads itself ([ADR-0067](https://github.com/crewlet/crewlet/blob/main/adr/0067-a-note-to-an-executor-waits-sealed-on-its-record.md)). An executor's question: its **requester** (the person whose message woke the turn that launched it), otherwise whoever leads the executor's seat, so nobody who merely leads the requester answers it |
+| **Own or lead** | Priorities, a person's day and queue (`set_priorities`, `my_work`, `work_inbox`, `get_person`); whether a seat works (`pause_seat`, `resume_seat`, `steer_turn`); what its conversation carries into its next launch (`reset_session_plans`); what its harness remembers (`delete_seat_memory`); `run_schedule` (decided on every seat the schedule wakes); `answer_executor`; one seat's own trail (`audit.seat.read`: turns, executor's live output, executor sessions with transcripts); watching one seat's browser, its state and its screen (`executors.browser.watch`, a person's alone); and taking that browser from its agent and acting in it while holding it (`executors.browser.control`, a person's alone, in their own dashboard session; [Code Sandbox](code-sandbox.md#taking-control-of-a-seats-browser)) | The owner, whoever leads them, or admin, with `worklet` on the four Worklet verbs and no app on the rest (a lead who uses no app still runs their team). A seat's owner is the person bound to it; for a note to a turn whose executor is in its box, or a take of its browser, the seat the executor's record names under its sealed anchor, which the asking node reads itself ([ADR-0067](https://github.com/crewlet/crewlet/blob/main/adr/0067-a-note-to-an-executor-waits-sealed-on-its-record.md)). An executor's question: its **requester** (the person whose message woke the turn that launched it), otherwise whoever leads the executor's seat, so nobody who merely leads the requester answers it |
 | **Saved view** | Saving a view | With `worklet`: a **personal** view (naming an owner) is its owner's, or admin's; a **shared** one is its container's lead's (a project's, a unit's, or the page owner and whoever leads them) or admin's, the only way to a workspace-wide tab. Replacing a stored view asks twice: for the view written and for the one it overwrites as it stands |
 | **Container** | A project's policy (fields, default assignee, tag renames and archives, archiving it) and re-routing a task to another team | The project's lead, or admin, with `worklet` |
 | **Tidy** | Removing and restoring a work item; renaming, trashing and restoring a page; archiving a chat room and opening it again (`chat.channel.archive`, asked inside `update_channel` once the room is read) | The container's lead, the item's **reporter**, the page's or room's **creator**, or admin, with the app. A unit's room has its unit as container (that unit's lead, or a lead above, archives it); a named room has none, so only its creator and admin do. An author tidies their own item, never a subtree beneath it |
@@ -2009,11 +2008,11 @@ answers correctly only for a company that spelled its keys the same, and
 refuses a lead everywhere else with no error to notice.
 
 **Self has no admin path, and that is why it is its own rule.** A seat's
-memory tools take no handle, because an agent recalling another's episodes
-would make per-seat memory shared. Somebody else *reading* a seat's memory is
-`audit.seat.read`, the seat's lead or an administrator, decided per seat over
-`/agents/{id}/memory`, `/agents/{id}/sessions` (and each session's transcript)
-and the seat's own turns; admitting it here too would be a second answer to
+session tools take no handle, because an agent reading another's sessions
+would make what each seat's runs read shared. Somebody else *reading* a seat's
+sessions is `audit.seat.read`, the seat's lead or an administrator, decided
+per seat over `/agents/{id}/sessions` (and each session's transcript) and the
+seat's own turns; admitting it here too would be a second answer to
 one question.
 
 ### A lead edits their own team

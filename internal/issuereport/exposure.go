@@ -47,11 +47,10 @@ var executesToolCalls = []Component{
 	"internal/api/mcpbridge",
 	"internal/toolsession",
 	// The engine's own tools, the discovery tools the runner offers, a
-	// structured answer, a delegation and a tool server's.
+	// structured answer and a tool server's.
 	"internal/agent/builtin",
 	"internal/agent/runner",
 	"internal/agent/structured",
-	"internal/agent/subagent",
 	"internal/mcp",
 }
 

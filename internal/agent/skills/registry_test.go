@@ -62,11 +62,11 @@ func TestOnlyTheSkillsForThisSurfaceAreOffered(t *testing.T) {
 	r := registry(t,
 		skill("chat", skills.Trigger{MCPServer: "slack"}, true),
 		skill("code", skills.Trigger{MCPServer: "gitlab"}, true),
-		skill("recall", skills.Trigger{Tool: "query_episodes"}, false),
+		skill("roster", skills.Trigger{Tool: "lookup_colleague"}, false),
 	)
 	got := keysOf(r.Matching(prompts.PhaseExecute,
-		prompts.Surface{Tools: []string{"query_episodes"}, MCPServers: []string{"gitlab"}}))
-	if !slices.Equal(got, []string{"code", "recall"}) {
+		prompts.Surface{Tools: []string{"lookup_colleague"}, MCPServers: []string{"gitlab"}}))
+	if !slices.Equal(got, []string{"code", "roster"}) {
 		t.Fatalf("offered %v", got)
 	}
 }
@@ -459,7 +459,7 @@ func TestAnOfferRecordsEachRenderOnce(t *testing.T) {
 	if got := cat.SkillsFor(prompts.PhaseExecute, surface); len(got) != 2 {
 		t.Fatalf("the catalogue offered %d skills, want both", len(got))
 	}
-	cat.SkillsFor(prompts.PhaseSubagent, prompts.Surface{Tools: []string{"post"}})
+	cat.SkillsFor(prompts.PhaseReview, prompts.Surface{Tools: []string{"post"}})
 	// A render that matched nothing is not an offer.
 	cat.SkillsFor(prompts.PhaseExecute, prompts.Surface{Tools: []string{"none"}})
 

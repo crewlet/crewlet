@@ -601,6 +601,10 @@ func TestAContinuedClaudeSessionRunsUnderTheEnginesWindow(t *testing.T) {
 		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN": "",
 		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP": "",
 		"DISABLE_AUTOUPDATER":                 "1",
+		"CLAUDE_CODE_DISABLE_AUTO_MEMORY":     "0",
+		"CLAUDE_CODE_POST_TURN_MEMORY":        "",
+		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG": "",
+		"CLAUDE_CODE_POST_TURN_MEMORY_SYNC":   "",
 	}; !maps.Equal(settings.Env, want) {
 		got, _ := json.Marshal(settings.Env)
 		t.Errorf("the settings the harness was handed, %q, hold env %s, want the window pinned and both "+

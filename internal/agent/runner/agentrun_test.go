@@ -16,9 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -98,30 +96,6 @@ func TestTheExecutorsPromptTravelsInItsTwoHalves(t *testing.T) {
 	}
 	if strings.Contains(req.System, "post the weekly summary") {
 		t.Errorf("the turn's ask rides the system half:\n%s", req.System)
-	}
-}
-
-// THE COLLECTION REACHES ONLY WHAT THE LAUNCH DID.
-//
-// A resume rebuilds the executor's surface from the registry, so the narrowing
-// must hold there too: built from the whole registry it could reach
-// mark_onboarded, and a replayed citation would be judged against a surface
-// the run never had.
-func TestACollectedRunReachesOnlyWhatItsLaunchDid(t *testing.T) {
-	t.Parallel()
-	marker := func(t *testing.T, reg *tools.Registry) {
-		if err := reg.Register(stubTool{name: toolname.MarkOnboarded, out: "ok"}, tools.OriginBuiltin); err != nil {
-			t.Fatalf("Register: %v", err)
-		}
-	}
-	got := executeRound(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
-		buildOpts{register: marker}, 1, "", nil,
-		run{calls: []llm.ToolCall{{ID: "s", Name: "slack_post"}}, text: "done"}, runner.RunRecord{})
-	if slices.Contains(got.surface.Catalogue, toolname.MarkOnboarded) {
-		t.Error("the collected executor can reach mark_onboarded")
-	}
-	if slices.Contains(toolNames(got.launch.Surface.ToolDefs()), toolname.MarkOnboarded) {
-		t.Error("the launched run was offered mark_onboarded")
 	}
 }
 
@@ -686,14 +660,12 @@ func TestAResumedAgentRunPublishesWhatTheRunDid(t *testing.T) {
 // before its first push.
 const zeroOID = "0000000000000000000000000000000000000000"
 
-// A COLLECTED RUN LISTS EVERY TOOL IT HELD, AND NOTHING LEFT TO DISCOVER. The
-// round's record states what the run held (tools_available): every tool its
-// launch recorded, MCP servers' included. It carries no tool_catalogue: the
-// harness defers a large server's tools by itself, so nothing is left to
-// discover, and such a list would read as tools the run never had.
+// A COLLECTED RUN LISTS EVERY TOOL IT HELD. The round's record states what the
+// run held (tools_available): every tool its launch recorded, MCP servers'
+// included.
 //
-// Mutation: put a catalogue back on the executor's record, or rebuild the
-// collection's surface without the launch's record, and this goes red.
+// Mutation: rebuild the collection's surface without the launch's record, and
+// this goes red.
 func TestACollectedRunListsEveryToolItHeld(t *testing.T) {
 	t.Parallel()
 	pub := newCapture()
@@ -725,10 +697,6 @@ func TestACollectedRunListsEveryToolItHeld(t *testing.T) {
 				done.ToolsAvailable, tool)
 		}
 	}
-	if len(done.ToolCatalogue) != 0 {
-		t.Errorf("tool_catalogue = %v, on a run that held every tool it could reach",
-			done.ToolCatalogue)
-	}
 }
 
 // A PHASE THAT RAN HERE NAMES NO BOX. The harness and the box are facts about the
@@ -748,5 +716,41 @@ func TestAPhaseThatRanHereNamesNoBox(t *testing.T) {
 	done := completedPhase(t, pub, "review")
 	if done.Harness != "" || done.SandboxID != "" {
 		t.Errorf("a phase that ran here named a box: agent=%q id=%q", done.Harness, done.SandboxID)
+	}
+}
+
+// notingLauncher is a [playLauncher] that names, as an engine's launcher does,
+// where the harnesses of the seat's chain keep their memory
+// ([runner.MemoryNoter]).
+type notingLauncher struct {
+	playLauncher
+	note string
+}
+
+func (l *notingLauncher) MemoryNote(context.Context) string { return l.note }
+
+// THE LAUNCHER'S MEMORY NOTE REACHES THE PROMPT SENT, inside "## Your memory":
+// it is asked before the prompt renders, so the started record and the run
+// carry the same prompt, and a launcher with no note sends the section's
+// rule alone.
+func TestTheLaunchersMemoryNoteRidesTheSystemPromptSent(t *testing.T) {
+	t.Parallel()
+	const note = "Antigravity CLI keeps NOTE-MARK."
+	noting := &notingLauncher{note: note}
+	if _, _, err := agentFixture(t, noting, nil).Execute(context.Background(), 1, "", nil); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	system := noting.last(t).System
+	memory := strings.Index(system, "## Your memory")
+	at := strings.Index(system, note)
+	if memory < 0 || at < memory || strings.Contains(system[memory:at], "\n## ") {
+		t.Errorf("the note is not inside \"## Your memory\":\n%s", system)
+	}
+	plain := &playLauncher{}
+	if _, _, err := agentFixture(t, plain, nil).Execute(context.Background(), 1, "", nil); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got := plain.last(t).System; got != strings.Replace(system, "\n"+note, "", 1) {
+		t.Errorf("a launcher with no note changed the prompt beyond the note:\n%s", got)
 	}
 }

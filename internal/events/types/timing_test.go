@@ -29,7 +29,7 @@ func TestARecordThatMeasuredNothingSaysSoByOmission(t *testing.T) {
 		t.Fatalf("Unmarshal: %v", err)
 	}
 	if !rec.StartedAt.IsZero() || rec.Rounds != nil || rec.WorkItem != nil ||
-		rec.MaxRounds != 0 || rec.HostRound != 0 {
+		rec.MaxRounds != 0 {
 		t.Errorf("an untimed record decoded with timing it never carried: %+v", rec)
 	}
 	again, err := json.Marshal(rec)
@@ -37,7 +37,7 @@ func TestARecordThatMeasuredNothingSaysSoByOmission(t *testing.T) {
 		t.Fatalf("Marshal: %v", err)
 	}
 	for _, key := range []string{`"started_at"`, `"rounds"`, `"invocations"`, `"work_item"`,
-		`"max_rounds"`, `"round_ceiling"`, `"host_round"`} {
+		`"max_rounds"`} {
 		if strings.Contains(string(again), key) {
 			t.Errorf("re-encoding an untimed record invented %s: %s", key, again)
 		}
@@ -84,7 +84,7 @@ func TestAPhaseRecordsTimingSurvivesTheWire(t *testing.T) {
 	at := time.Date(2026, 9, 24, 10, 0, 0, 123_000_000, time.UTC)
 	rec := AgentPhaseCompleted{
 		TurnID: "t1", Phase: PhaseExecute, StartedAt: at,
-		CacheReadTokens: 800, CacheWriteTokens: 50, MaxRounds: 12, RoundCeiling: 48,
+		CacheReadTokens: 800, CacheWriteTokens: 50, MaxRounds: 12,
 		LaunchID: "launch-2",
 		WorkItem: &WorkItem{Backend: WorkWorklet, ID: "task-7", Key: "ENG-7"},
 		Rounds: []PhaseRound{{
@@ -108,7 +108,7 @@ func TestAPhaseRecordsTimingSurvivesTheWire(t *testing.T) {
 	}
 	if !back.StartedAt.Equal(at) || len(back.Rounds) != 1 || back.Rounds[0] != rec.Rounds[0] ||
 		len(back.Invocations) != 1 || back.Invocations[0] != rec.Invocations[0] ||
-		back.CacheReadTokens != 800 || back.MaxRounds != 12 || back.RoundCeiling != 48 ||
+		back.CacheReadTokens != 800 || back.MaxRounds != 12 ||
 		back.LaunchID != "launch-2" || back.WorkItem == nil || *back.WorkItem != *rec.WorkItem {
 		t.Errorf("the record came back as %+v", back)
 	}

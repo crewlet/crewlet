@@ -82,9 +82,6 @@ type Filter struct {
 	// everything but skills (an ordinary browse), and everything.
 	Skills *bool
 
-	// Onboarding narrows to the pages a seat's reading chain starts at.
-	Onboarding bool
-
 	// Order is the order the listing is read in: [OrderTitle], the knowledge
 	// base's own, when empty.
 	Order ListOrder
@@ -143,18 +140,17 @@ const (
 // Summary is one page as a listing renders it. The BODY IS ABSENT: fifty
 // pages at 512 KiB each is twenty-five megabytes to draw a list of titles.
 type Summary struct {
-	ID         string    `json:"id"`
-	Container  string    `json:"container"`
-	ParentID   string    `json:"parent_id,omitempty"`
-	Title      string    `json:"title" untrusted:"name"`
-	Status     Status    `json:"status"`
-	Author     string    `json:"author,omitempty"`
-	Version    int       `json:"version"`
-	Skill      bool      `json:"skill,omitempty"`
-	Onboarding bool      `json:"onboarding,omitempty"`
-	Labels     []string  `json:"labels,omitempty" untrusted:"name"`
-	Updated    time.Time `json:"updated_at"`
-	Revision   uint64    `json:"revision"`
+	ID        string    `json:"id"`
+	Container string    `json:"container"`
+	ParentID  string    `json:"parent_id,omitempty"`
+	Title     string    `json:"title" untrusted:"name"`
+	Status    Status    `json:"status"`
+	Author    string    `json:"author,omitempty"`
+	Version   int       `json:"version"`
+	Skill     bool      `json:"skill,omitempty"`
+	Labels    []string  `json:"labels,omitempty" untrusted:"name"`
+	Updated   time.Time `json:"updated_at"`
+	Revision  uint64    `json:"revision"`
 
 	// Children is how many pages sit directly under this one that the SAME
 	// listing would show — its status and skill narrowing applied to them,
@@ -375,9 +371,6 @@ func compileListing(f Filter) (spec, child listSpec) {
 			where = append(where, "COALESCE(k.skill, 0) = 0")
 			child.where = append(child.where, "COALESCE(ck.skill, 0) = 0")
 		}
-	}
-	if f.Onboarding {
-		where = append(where, "COALESCE(k.onboarding, 0) = 1")
 	}
 	if f.Roots {
 		where = append(where, "p.parent_id = ''")
@@ -640,7 +633,7 @@ func listRowsStatement(spec, from listSpec, limit int) (string, []any) {
 	}
 	return `
 		SELECT p.id, p.container, p.parent_id, p.title, p.status, p.author,
-		       p.edit_version, COALESCE(k.skill, 0), COALESCE(k.onboarding, 0),
+		       p.edit_version, COALESCE(k.skill, 0),
 		       ` + updated + `, MAX(p.version, p.scoped_through),
 		       p.body = '',` + summarySaved + `
 		  FROM ` + listFrom(spec) + `
@@ -660,17 +653,17 @@ func listRows(ctx context.Context, tx *sql.Tx, statement string, args []any) ([]
 	var out []Summary
 	for rows.Next() {
 		var (
-			s                         Summary
-			skill, onboarding, folder int
-			updated, revision         int64
-			savedID                   sql.NullString
+			s                 Summary
+			skill, folder     int
+			updated, revision int64
+			savedID           sql.NullString
 		)
 		if err := rows.Scan(&s.ID, &s.Container, &s.ParentID, &s.Title, &s.Status,
-			&s.Author, &s.Version, &skill, &onboarding, &updated, &revision,
+			&s.Author, &s.Version, &skill, &updated, &revision,
 			&folder, &savedID); err != nil {
 			return nil, fmt.Errorf("doclet: scan page: %w", err)
 		}
-		s.Skill, s.Onboarding, s.Folder = skill != 0, onboarding != 0, folder != 0
+		s.Skill, s.Folder = skill != 0, folder != 0
 		s.savedID = savedID.String
 		s.Updated = store.DecodeTime(updated)
 		s.Revision = uint64(revision)
@@ -800,16 +793,13 @@ type Detail struct {
 	Page     Page   `json:"page"`
 	Revision uint64 `json:"revision"`
 
-	// Skill and Onboarding are what the applier DERIVED from the page —
-	// whether its body parses as a tool skill, whether it is the onboarding
-	// page — read from `pages_skills` in the same transaction. They sit
-	// beside the page rather than on it because [Page] is the record's own
-	// document and neither flag is anything a writer wrote. They were
-	// missing from this answer altogether, so a tool-skill page's own screen
-	// never said what it was: a listing row carried the mark and the page it
-	// opened did not.
-	Skill      bool `json:"skill"`
-	Onboarding bool `json:"onboarding"`
+	// Skill is what the applier DERIVED from the page, whether its body
+	// parses as a tool skill, read from `pages_skills` in the same
+	// transaction. Beside the page rather than on it because [Page] is the
+	// record's own document and the flag is nothing a writer wrote, and on
+	// this answer so a tool-skill page's own screen says what it is, as its
+	// listing row does.
+	Skill bool `json:"skill"`
 
 	// Folder is [Summary.Folder]: the page's body is empty, so it is a page
 	// that only groups pages.
@@ -886,14 +876,14 @@ func (r *Reader) Get(ctx context.Context, ref string, fresh statelog.Freshness) 
 			return err
 		}
 		detail = Detail{Page: page, Revision: revision}
-		var skill, onboarding int
+		var skill int
 		switch serr := tx.QueryRowContext(ctx, derivedAsStatement, id).
-			Scan(&skill, &onboarding); {
+			Scan(&skill); {
 		case errors.Is(serr, sql.ErrNoRows):
 		case serr != nil:
 			return fmt.Errorf("doclet: read what %s was derived as: %w", id, serr)
 		}
-		detail.Skill, detail.Onboarding = skill != 0, onboarding != 0
+		detail.Skill = skill != 0
 		detail.Folder = page.Body == ""
 		if detail.Comments, err = r.comments(ctx, tx, id); err != nil {
 			return err
@@ -1128,18 +1118,18 @@ func (r *Reader) ancestors(ctx context.Context, tx *sql.Tx, parentID string) ([]
 	var chain []Summary
 	for id := parentID; id != "" && len(chain) < ancestorDepth; {
 		var s Summary
-		var skill, onboarding int
+		var skill int
 		var updated, revision int64
 		err := tx.QueryRowContext(ctx, ancestorStatement, id).
 			Scan(&s.ID, &s.Container, &s.ParentID, &s.Title, &s.Status, &s.Author,
-				&s.Version, &skill, &onboarding, &updated, &revision)
+				&s.Version, &skill, &updated, &revision)
 		if errors.Is(err, sql.ErrNoRows) {
 			break
 		}
 		if err != nil {
 			return nil, fmt.Errorf("doclet: walk the parent chain: %w", err)
 		}
-		s.Skill, s.Onboarding = skill != 0, onboarding != 0
+		s.Skill = skill != 0
 		s.Updated = store.DecodeTime(updated)
 		s.Revision = uint64(revision)
 		chain = append(chain, s)
@@ -1439,7 +1429,7 @@ func pageLabelsStatement(n int) string {
 // (revision N is the body at version N, so it is the log order too); ordered by
 // the position column, which no index holds, it sorted every revision.
 const (
-	derivedAsStatement       = `SELECT skill, onboarding FROM pages_skills WHERE page_id = ?`
+	derivedAsStatement       = `SELECT skill FROM pages_skills WHERE page_id = ?`
 	scopeByIDStatement       = `SELECT id, container FROM pages_heads WHERE id = ?`
 	scopeByAddressStatement  = `SELECT id, container FROM pages_heads WHERE container = ? AND title_norm = ?`
 	locateByIDStatement      = `SELECT id, document, ` + HeadRevision + ` FROM pages_heads WHERE id = ?`
@@ -1451,7 +1441,7 @@ const (
 		  WHERE page_id = ? ORDER BY edit_version DESC LIMIT ?`
 	ancestorStatement = `
 			SELECT p.id, p.container, p.parent_id, p.title, p.status, p.author,
-			       p.edit_version, COALESCE(k.skill, 0), COALESCE(k.onboarding, 0),
+			       p.edit_version, COALESCE(k.skill, 0),
 			       p.updated_at, MAX(p.version, p.scoped_through)
 			  FROM pages_heads p
 			  LEFT JOIN pages_skills k ON k.page_id = p.id

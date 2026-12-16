@@ -491,7 +491,7 @@ func (t *reviewDelegated) undelivered(ctx context.Context, err error) tools.Resu
 }
 
 // reviewAnnotations classifies the verdict tool: an allow carries out what a
-// person's approval would, so it is never a worker's.
+// person's approval would, so a call of it acts.
 func reviewAnnotations() tools.Annotations {
 	return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes, Idempotent: mcp.No, OpenWorld: mcp.Yes}
 }

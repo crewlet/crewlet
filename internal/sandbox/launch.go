@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/origin"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -248,6 +249,12 @@ type LaunchRequest struct {
 	// ([RunRequest.WebDenied]).
 	WebDenied bool
 
+	// Memory is the seat's memory for its harness ([RunRequest.Memory]), and
+	// MemoryAuthors the senders that woke its turn, for that memory's
+	// provenance ([PendingRun.MemoryAuthors]).
+	Memory        *HarnessMemory
+	MemoryAuthors []provenance.Author
+
 	// Browser is a browser seat's setting for the browser the launch readies
 	// in its box, nil for a seat with no browser; see [EnsureBrowser].
 	Browser *BrowserLaunch
@@ -462,11 +469,13 @@ type LaunchRequest struct {
 	Now func() time.Time
 
 	// inKept says the launch took the box its conversation's last turn left,
-	// keptOutcome which box that is, and keptLoss why not where it did not
+	// keptOutcome which box that is, keptHomeOnly whether its home alone
+	// came with it ([homeKeeper]), and keptLoss why not where it did not
 	// ([Coordinator.takeKept]); set by [Coordinator.Launch] alone.
-	inKept      bool
-	keptOutcome executorkeep.BoxOutcome
-	keptLoss    executorkeep.BoxLoss
+	inKept       bool
+	keptOutcome  executorkeep.BoxOutcome
+	keptHomeOnly bool
+	keptLoss     executorkeep.BoxLoss
 }
 
 // withServers is base with named's servers added, a name both hold taking
@@ -510,7 +519,7 @@ type OpenedJob struct {
 
 	// CallIDMeta is the `_meta` key the job's harness sends each of its calls'
 	// own ids under, as the runner that starts the job's box declares it
-	// ([CallIdentifier], [Manager.CallIDMeta]): what serves the box records
+	// ([CallIdentifier], [Manager.JobTerms]): what serves the box records
 	// each call's id by ([BridgeCall.CallID]), and "" where the runner
 	// declares none, which records every call with none.
 	//
@@ -522,7 +531,7 @@ type OpenedJob struct {
 
 	// CallCeiling is how long the job's harness waits for one call whatever
 	// its box's settings say, as the runner that starts the job's box states
-	// it ([CallCeilinged], [Manager.MCPCallCeiling]): what serves the box
+	// it ([CallCeilinged], [Manager.JobTerms]): what serves the box
 	// answers a call still running before it, and zero answers none early.
 	// THE RUNNER'S, NEVER THE ROW'S, as CallIDMeta is.
 	CallCeiling time.Duration
@@ -553,19 +562,25 @@ const (
 	JobBrowserReady JobBrowser = "ready"
 )
 
+// JobTerms is what the runner of a job's box states of its harness's calls
+// ([Manager.JobTerms]): the key each call's id is read under and the wait
+// each is answered before ([OpenedJob]). The zero value states neither.
+type JobTerms struct {
+	CallIDMeta  string
+	CallCeiling time.Duration
+}
+
 // NamedJob is the job r's row names, as what serves its box is told it
-// ([OpenedJob]), its calls numbered after lastSeq, each call's id read under
-// callIDMeta, the key the runner of the job's box declares
-// ([OpenedJob.CallIDMeta], "" for none), and each call answered before
-// ceiling, the wait that runner states ([OpenedJob.CallCeiling], zero for
-// none): the job, the round it works in, the calls it is parked on and its
-// browser where it relays its screen, off the one row. ONE CONSTRUCTOR for the
-// launch that opens the job and for a node that serves it again after taking
-// its seat over (internal/engine's reopenAgentRun), so neither names a job
-// without its round, nor without what its runner states of its calls.
-func (r PendingRun) NamedJob(lastSeq int, callIDMeta string, ceiling time.Duration) OpenedJob {
-	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: callIDMeta,
-		CallCeiling: ceiling, ParkedCalls: len(r.ParkedCalls)}
+// ([OpenedJob]), its calls numbered after lastSeq and served on terms, what
+// the runner of the job's box states ([JobTerms]): the job, the round it
+// works in, the calls it is parked on and its browser where it relays its
+// screen, off the one row. ONE CONSTRUCTOR for the launch that opens the job
+// and for a node that serves it again after taking its seat over
+// (internal/engine's reopenAgentRun), so neither names a job without its
+// round, nor without what its runner states of its calls.
+func (r PendingRun) NamedJob(lastSeq int, terms JobTerms) OpenedJob {
+	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: terms.CallIDMeta,
+		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls)}
 	if RelaysScreen(r.Launch.Browser) {
 		job.Browser = JobBrowserReady
 	}
@@ -1042,8 +1057,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// started on declares it: m's, which the spec was built with and
 		// which starts the box. A BROWSER SEAT'S JOB IS NAMED ASKED: what
 		// serves its box waits for its ensure.
-		job := opened.NamedJob(opened.OpenedAfter, m.CallIDMeta(req.Spec.Harness),
-			m.MCPCallCeiling(req.Spec.Harness))
+		job := opened.NamedJob(opened.OpenedAfter, m.JobTerms(req.Spec.Harness))
 		if req.Browser != nil {
 			job.Browser = JobBrowserAsked
 		}
@@ -1093,6 +1107,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	req.Spec.TurnID = req.Turn.TurnID
 	// AND FOR ITS SEAT, which a kubernetes box is sized by ([Spec.Seat]).
 	req.Spec.Seat = req.Turn.AgentID
+	// AND FOR ITS CONVERSATION, whose next turn a kept home serves ([Spec.Conversation]).
+	req.Spec.Conversation = req.Turn.ConversationKey
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,
 	// the scrub's, whole and by its JSON strings.
 	req.Spec.Secrets = handedSecrets(req, req.Spec.Env).Values
@@ -1114,7 +1130,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		reused bool
 	)
 	took := c.takeKept(ctx, m, req, opened)
-	req.inKept, req.keptOutcome, req.keptLoss = took.box != nil, took.outcome, took.reason
+	req.inKept, req.keptOutcome, req.keptHomeOnly, req.keptLoss = took.box != nil, took.outcome, took.homeOnly, took.reason
 	if took.box != nil {
 		box, runner = took.box, took.runner
 	} else {
@@ -1269,17 +1285,22 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		FreshWiring:  freshWiring,
 		Resume:       continued.session,
 		Carried:      continued.carried,
+		PlansReset:   continued.plansReset,
 		Env:          jobEnv,
 		// FROM THE SPEC, which is where the provider default and the
 		// seat's override have already been reconciled. A Limits the
 		// caller passed alongside would be a second answer to the same
 		// question, and it was the one nobody filled in: every launch
 		// went out uncapped while the field looked wired.
-		Limits:     Limits{MaxTurns: req.Spec.MaxTurns},
-		Model:      req.Model,
-		Effort:     req.Effort,
-		WebDenied:  req.WebDenied,
-		MCPServers: req.MCPServers,
+		Limits:    Limits{MaxTurns: req.Spec.MaxTurns},
+		Model:     req.Model,
+		Effort:    req.Effort,
+		WebDenied: req.WebDenied,
+		Memory:    req.Memory,
+		// WHERE THE LISTING OF WHAT THE BOX'S SETUP LEFT COMES FROM: the box,
+		// made for this job, or the record of the job it was made for.
+		MemorySetup: memorySetupOf(took, reused, opened.Prior),
+		MCPServers:  req.MCPServers,
 		// WHERE THE JOB'S HARNESS ASKS FOR ITS TURN'S NOTES, as the job's own
 		// opening answered it — see [Opening.Steer].
 		Steer: steer,
@@ -1324,7 +1345,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Placement: string(req.Spec.Placement), Node: c.node,
 		Harness: req.Spec.Harness, SessionID: handle.SessionID,
 		FreshSessionID: handle.FreshSessionID,
-		PauseTTLSec:    req.Spec.PauseTTLSec,
+		MemoryLaunch:   handle.MemoryLaunch, MemoryAuthors: req.MemoryAuthors,
+		PauseTTLSec: req.Spec.PauseTTLSec,
 		// AND WHAT THE JOB WAS HANDED, sealed, for its session's scrub —
 		// with what the jobs before it handed this box, where it continues
 		// in it: the box holds them still, and the session it resumes their
@@ -1840,4 +1862,19 @@ func followUpOf(c *Continuation) FollowUpReason {
 		return ""
 	}
 	return c.Reason
+}
+
+// memorySetupOf is where a job's listing of what its box's setup left comes
+// from ([MemorySetup]): a box made for it, or one kept or restored from its
+// seal that its take ran the steps again in, lists it, with the scopes that
+// take's revert lost; the turn's own carries the record of the job it was made
+// for.
+func memorySetupOf(took keptTake, reused bool, prior PriorBox) MemorySetup {
+	switch {
+	case took.box != nil:
+		return MemorySetup{Made: true, Lost: took.setupLost}
+	case reused:
+		return MemorySetup{From: prior.MemoryLaunch}
+	}
+	return MemorySetup{Made: true}
 }

@@ -58,8 +58,8 @@ has the mechanism):
   the session was kept, with what it did after and how it ended told below, and
   where the turn was then lost; for a lost turn whose end said nothing of going
   on, through it, the session perhaps not holding the last of what it did); a new
-  message has woken it; what it read above may be stale; tools it activated and
-  skills it loaded were set up anew, so its
+  message has woken it; what it read above may be stale; skills it loaded were
+  set up anew, so its
   [skill guard](tool-skills.md#session-scope--why-per-phase-not-per-turn) starts
   empty.
 - **Which box it is in.** Where the base's turn left its box kept on this node,
@@ -413,6 +413,33 @@ earlier history. A session whose bulk is large payloads (files the harness read
 whole) and whose text fits is kept whole instead, at the kept bound, and reads as
 any other ([At the kept bound](code-sandbox.md#each-launchs-session-kept)).
 
+**A session whose plans were shed says which.** A pack still past the bound once
+trimmed leaves plan files out, largest first, until it fits ([A session's plans
+and task lists](code-sandbox.md#a-sessions-plans-and-task-lists)). Its row names
+each file and its size in the engine's one sentence (`shed_note`), eight at most
+and a count of the rest, once every node applying the executor log reads it
+(until then, mid-upgrade, only the log of the node that took it does); a seat's `read_session` and `list_sessions` say the
+same, fenced as somebody's words since the paths are the harness's, and
+`list_sessions` cuts it as its other words. The session is kept and
+continues without those files.
+
+**A person can reset a conversation's plans.** The seat's lead, or an
+administrator, drops the plans and task lists a conversation carries with
+`reset_session_plans`, naming the seat and one of its turns: every launch that
+continues a session read before the reset, on any node, starts without them,
+while its transcript is kept; a job running at the reset keeps what its harness
+holds until it ends ([Resetting a conversation's plans](code-sandbox.md#resetting-a-conversations-plans)).
+
+**A session's plans and task lists are read beside its transcript.** The
+Sessions view shows them under the open session's transcript, and
+[`GET /agents/{id}/sessions/{turn_id}/plans`](../reference/api-endpoints.md#get-agentsidsessionsturn_idplans)
+answers them: the plan and task files of a harness keeping them apart from its
+record, the newest plan call of one keeping them in its record, read-only, or why
+a harness keeps none; who last reset the conversation's plans and whether this
+session's next launch drops them; and the row's `shed_note`. The reset is offered
+there only for a harness keeping its plans as files. A seat reads its own with
+`read_session` and `plans`, each text fenced as its session's words.
+
 ## Schedules
 
 A schedule is a **conversation of each seat that runs it**. The scheduler stamps
@@ -577,7 +604,6 @@ node driving the box.
 
 - [Code Sandbox](code-sandbox.md) — where a session is kept, continued and read
 - [Turn Engine](turn-engine.md) — the phases, the within-turn prior-work ledger, and how a turn ends on the executor log
-- [Agent Learning](agent-learning.md) — episodes and the diary
 - [Event System](event-system.md) — the two keys, and inbox coalescing
 - [Scheduling](scheduling.md#each-fire-continues-the-last-fires-session) — a schedule as a conversation of each seat that runs it
 - [Architecture](architecture.md#5-where-state-lives) — where state lives, and the replicated domains the executor log is one of

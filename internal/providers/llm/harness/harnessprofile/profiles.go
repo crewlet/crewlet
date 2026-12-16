@@ -53,6 +53,13 @@ func decodeTable(raw []byte) (map[string]Profile, error) {
 	}
 	table := make(map[string]Profile, len(entries))
 	for name, entry := range entries {
+		// The table keeps each template ([Profile.DenyReasons]), so an
+		// override of a reason reaches the command; every copy handed out is
+		// filled ([Builtin], [Load]), and a key a template names is checked here.
+		filled := entry.Profile.Clone()
+		if err := filled.fillRefusals(); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
 		table[name] = entry.Profile
 	}
 	return table, nil
@@ -104,7 +111,11 @@ func Builtin(name string) (Profile, bool) {
 	if !ok {
 		return Profile{}, false
 	}
-	return p.Clone(), true
+	out := p.Clone()
+	if err := out.fillRefusals(); err != nil {
+		panic(fmt.Sprintf("harnessprofile: profiles.yaml: %s: %v", name, err)) // checked at decode
+	}
+	return out, true
 }
 
 // Clone deep-copies a profile. Every slice and map is copied because
@@ -134,6 +145,12 @@ func (p Profile) Clone() Profile {
 	out.HostCredentialPaths = append([]string(nil), p.HostCredentialPaths...)
 	out.TextPaths = clonePaths(p.TextPaths)
 	out.ErrorPaths = clonePaths(p.ErrorPaths)
+	if p.ErrorMatch != nil {
+		out.ErrorMatch = make([]ErrorMatch, len(p.ErrorMatch))
+		for i, m := range p.ErrorMatch {
+			out.ErrorMatch[i] = ErrorMatch{Match: cloneMatches(m.Match), Says: m.Says}
+		}
+	}
 	out.Usage = UsagePaths{
 		Input:      clonePaths(p.Usage.Input),
 		Output:     clonePaths(p.Usage.Output),
@@ -157,6 +174,7 @@ func (p Profile) Clone() Profile {
 	out.MarkerEvents = append([]string(nil), p.MarkerEvents...)
 	out.MarkerPath = append(Path(nil), p.MarkerPath...)
 	out.SeedFiles = append([]SeedFile(nil), p.SeedFiles...)
+	out.DenyReasons = cloneMap(p.DenyReasons)
 	out.KeySeedFiles = append([]SeedFile(nil), p.KeySeedFiles...)
 	out.ConfigEnv = cloneMap(p.ConfigEnv)
 	out.WorkConfigEnv = cloneMap(p.WorkConfigEnv)
@@ -296,7 +314,7 @@ func Load(name string, overrides map[string]any) (Profile, error) {
 		}
 		return builtin, nil
 	}
-	merged, err := applyOverrides(builtin, overrides)
+	merged, err := applyOverrides(builtins()[name].Clone(), overrides)
 	if err != nil {
 		return Profile{}, fmt.Errorf("harness %q: %w: %w", name, ErrOverrides, err)
 	}
@@ -388,6 +406,9 @@ func applyOverrides(base Profile, overrides map[string]any) (Profile, error) {
 	if err := dec.Decode(&merged); err != nil {
 		return Profile{}, fmt.Errorf("%w — the fields are listed under "+
 			"\"Profile fields\" in docs/concepts/llm-backends.md", err)
+	}
+	if err := merged.fillRefusals(); err != nil {
+		return Profile{}, err
 	}
 	return merged, nil
 }

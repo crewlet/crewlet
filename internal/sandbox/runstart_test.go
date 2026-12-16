@@ -155,6 +155,54 @@ func TestACaptureStatesItsPlaintextOnlyWhereEveryReaderReadsIt(t *testing.T) {
 	}
 }
 
+// A CAPTURE NAMES THE PLAN FILES ITS PACK SHED ONLY WHERE EVERY READER READS
+// IT ([SessionPolicy.ShedRead]): every take is asked whether it may name a
+// shed, and one that may stamps the capture with it; where a node applying
+// the executor log does not read it, the shed pack is kept all the same, its
+// capture naming no shed, so no older applier defers it and its seat's
+// continuation with it, and main's keep of a session without plans holds.
+//
+// Mutation: ask every take to name a shed, leave the shed off the stamp, or
+// refuse the pack with a reader below, and a case goes red.
+func TestACaptureNamesItsShedOnlyWhereEveryReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	shed := &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "tasks/s-1/1.json", Bytes: 4 << 20}}}
+	for _, read := range []bool{true, false} {
+		t.Run(fmt.Sprintf("read %v", read), func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, writes, keep := keepingRig(t)
+				keep.mu.Lock()
+				keep.policy.ShedRead = read
+				keep.mu.Unlock()
+				rig.runner.Session.Archive.Trim.Shed = shed
+				rig.launchKept(t, "t1")
+				session := rig.runner.Session
+				rig.runner.Finish(Result{Success: true, Text: "done", SessionID: "s-1",
+					HarnessVersion: "2.1.310", Captured: &session.Archive})
+				collectHeld(t, rig, "t1")
+				for _, take := range rig.runner.Takes() {
+					if take.ShedRead != read {
+						t.Errorf("a take was asked to name a shed: %v, want %v", take.ShedRead, read)
+					}
+				}
+				captures := writes.captured()
+				if len(captures) != 1 {
+					t.Fatalf("a shed pack recorded %d captures (row %+v), want 1, kept", len(captures),
+						rig.get("t1").Capture)
+				}
+				want := shed
+				if !read {
+					want = nil
+				}
+				if got := captures[0].CaptureRecord.Stamp.ShedPlans; !reflect.DeepEqual(got, want) {
+					t.Errorf("the capture names the shed %+v, want %+v", got, want)
+				}
+			})
+		})
+	}
+}
+
 // AN OLDER BUILD'S WRITE CARRIES WHERE A RUN BEGAN: mid-upgrade, a build that
 // does not know the start rewrites the row, so the start rides under keys of
 // its own that such a build keeps verbatim and writes back (wirekeys.go).

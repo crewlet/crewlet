@@ -199,7 +199,7 @@ func TestEachAgentIsCountedTheBuiltinsItIsOffered(t *testing.T) {
 		shelved += len(g.Tools)
 	}
 	if shelved != 4 {
-		t.Fatalf("the premise: the answer shelves %d built-ins, want 4 (list and create, share, activate)",
+		t.Fatalf("the premise: the answer shelves %d built-ins, want 4 (list and create, share, load a skill)",
 			shelved)
 	}
 	for seat, want := range map[string]int{"chief": 4, "dev": 3, "lead": 3} {

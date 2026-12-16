@@ -158,34 +158,10 @@ func (a Annotations) Merge(override Annotations) Annotations {
 	return out
 }
 
-// WritesToSharedSurface reports whether a tool writes somewhere outside the
-// local engine — a channel, an issue, a pull request, anything a human reads.
-//
-// It is the SUB-AGENT GUARD's question: a sub-agent must not post under its
-// parent's identity. ReadOnly == Yes is false; Destructive == Yes is true;
-// ReadOnly == No with OpenWorld != No is true; anything else, all-unknown
-// included, is false.
-//
-// FALSE IS NOT "READ-ONLY": an unannotated tool answers false. That suits the
-// guard, since the parent's allowlist already curates the surface, and is
-// wrong as a read-only fence, where !WritesToSharedSurface(a) would admit
-// every under-annotated write tool. Use ReadOnlyProven.
-func WritesToSharedSurface(a Annotations) bool {
-	if a.ReadOnly == Yes {
-		return false
-	}
-	if a.Destructive == Yes {
-		return true
-	}
-	return a.ReadOnly == No && a.OpenWorld != No
-}
-
 // ReadOnlyProven reports whether the tool was ASSERTED read-only.
 //
 // It exists so a caller that needs a fence has one that fails closed: an
-// unannotated tool is not proven read-only and this says so. It is not the
-// negation of WritesToSharedSurface and the two disagree for every
-// unannotated tool, which is the whole point.
+// unannotated tool is not proven read-only and this says so.
 func ReadOnlyProven(a Annotations) bool { return a.ReadOnly == Yes }
 
 // SDKAnnotations is the OUTBOUND conversion of the engine's tri-state to the

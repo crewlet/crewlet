@@ -2048,10 +2048,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// agreed with the fleet, through the reader the collector's duty
 			// resumes from, so one left by a move of the files is none here.
 			Objects: e.Backends(),
-			// A seat's memory, answered by the node holding the seat: the
-			// engine's reader, since the registered answerer on every node is
-			// the protocol's other half and a node without an API may hold it.
-			Memory: memoryReads(e),
 			// The fleet's agent-to-agent authorization record, not this node's:
 			// a channel is opened by the node owning the requester's seat, so
 			// a per-node read would differ by answerer.
@@ -2137,6 +2133,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// through the fleet's object store under this node's keyring.
 			ExecutorSessions: executorSessionReads(e),
 			SessionObjects:   sessionObjects(e, log),
+			// A seat's harness files: rows through the estate router, a
+			// file kept in an object opened under this node's keyring.
+			HarnessMemory: harnessMemoryReads(e),
 			// Whether a launch continues each one (a relaunch of its turn or
 			// its conversation's next), decided as the launch decides: off the
 			// fleet's run records and the member the node holding the seat
@@ -3070,21 +3069,21 @@ func feedDeadLetters(e *engine.Engine) api.FeedDeadLetters {
 	return nil
 }
 
-// memoryReads is the engine's memory reader as the read surface's seam, or
-// nil when none: a typed nil would register `agent_memory` over a reader
-// that cannot answer.
-func memoryReads(e *engine.Engine) queries.SeatMemory {
-	if r := e.MemoryReads(); r != nil {
-		return r
-	}
-	return nil
-}
-
 // executorSessionReads is the executor log's reads through this node's estate
 // router, or nil on an engine with no router, leaving the sessions questions
 // unregistered rather than registered over a reader that cannot answer.
 func executorSessionReads(e *engine.Engine) queries.ExecutorSessions {
 	if reads, ok := engine.ExecutorSessionReads(e); ok {
+		return reads
+	}
+	return nil
+}
+
+// harnessMemoryReads is a seat's harness files through this node's estate
+// router, or nil (for [executorSessionReads]' reason) on an engine with no
+// router.
+func harnessMemoryReads(e *engine.Engine) queries.SeatHarnessMemory {
+	if reads, ok := engine.SeatHarnessMemoryReads(e); ok {
 		return reads
 	}
 	return nil

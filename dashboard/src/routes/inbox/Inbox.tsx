@@ -94,7 +94,7 @@ import { PHONE_BREAKPOINT } from "~/app/layout.ts";
 import { RefusalNote, WriteButton } from "~/components/WriteButton.tsx";
 import { decisionSubjects, seatConditionsOf } from "~/lib/decisions.ts";
 import { QueryState } from "~/components/common.tsx";
-import { UnboundRemedy } from "~/components/people.tsx";
+import { UnboundRemedy } from "~/components/UnboundRemedy.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useAct } from "~/lib/useAct.ts";
 import { useViewer } from "~/lib/viewer.ts";
@@ -114,7 +114,7 @@ import {
   titleOf,
   type Settled as Given,
 } from "./InboxColumn.tsx";
-import type { AskAnswer } from "~/components/writes.tsx";
+import type { AskAnswer } from "~/components/answers.tsx";
 import { InboxPane } from "./InboxPane.tsx";
 import { usePagedInbox } from "./pages.ts";
 import {
