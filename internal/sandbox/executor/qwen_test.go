@@ -46,14 +46,13 @@ func writtenQwen(t *testing.T, req sandbox.RunRequest) (settings, helper map[str
 }
 
 // A QWEN RUN'S SETTINGS ARE THE MEASURED SHAPES, AND ITS HOOK AND SKILLS
-// FOLLOW ITS WIRING: the key in the settings and the shell's environment;
-// the bridge as `httpUrl` held to the question hold, its tools always
-// offered; managed memory on, its dream off; co-author trailer, statistics
-// and updates off, the chat file kept; ask and plan tools denied, the agent
-// tool offered; the run's skills named, a hook reporting a load; the note
-// instruction last; the helper told the routes and the bridge, nothing
-// secret. A run wired to nothing has no hook, skills or instruction; one
-// handed no key signs in with the paid login.
+// FOLLOW ITS WIRING: the key in the settings and the shell's environment; the
+// bridge as `httpUrl` held to the question hold, its tools always offered;
+// managed memory on, its dream off; co-author trailer, statistics and updates
+// off, the chat file kept; ask and plan tools denied, agent offered; the run's
+// skills named, a hook reporting a load; the note instruction last; the helper
+// told the routes and the bridge, nothing secret. A run wired to nothing has
+// no hook, skills or instruction; one handed no key signs in with the paid login.
 //
 // Mutations, each red: key to OPENAI_API_KEY (or unset for the shell); drop
 // alwaysLoadTools; gitCoAuthor on; drop a denied tool, or deny agent; an
