@@ -445,7 +445,8 @@ func TestAContinuedOpenCodeRunIsChargedWhatItsSessionGained(t *testing.T) {
 // list is charged what was listed, cut. Each says why.
 //
 // Mutation: drop the walk, stop at the children, count a child listed twice
-// twice, charge a session the run's does not lead to, or mark either short
+// twice, charge a session the run's does not lead to, mark a full list only
+// where it ends in the run's own, or mark either short
 // list as its closing report missing or not at all, and a case goes red.
 func TestAnOpenCodeRunIsChargedEverySessionUnderItsOwn(t *testing.T) {
 	t.Parallel()
@@ -483,6 +484,18 @@ func TestAnOpenCodeRunIsChargedEverySessionUnderItsOwn(t *testing.T) {
 			note: fmt.Sprintf("this run's sessions may run past the %d its server listed",
 				executor.OpenCodeTreeSessions),
 			gap: types.SpendCut, why: types.SpendWhySessionsPastList},
+		"a full list ending in another's": {stream: []string{usage("ses_run", fullListOf("ses_old", run, child)...)},
+			want: spend{input: 1100 + 2*12, output: 220 + 2, cacheRead: 20, cacheWrite: 4, cost: 0.75},
+			note: fmt.Sprintf("this run's sessions may run past the %d its server listed",
+				executor.OpenCodeTreeSessions),
+			gap: types.SpendCut, why: types.SpendWhySessionsPastList},
+		"continued, a full list ending in another's": {stream: []string{`{"type":"crewlet.usage_before","report":` +
+			`{"data":{"id":"ses_run","cost":0.5,"tokens":{"input":100,"output":20,"reasoning":1,` +
+			`"cache":{"read":10,"write":2}}}}}`, usage("ses_run", fullListOf("ses_old", run, child)...)},
+			want: spend{input: 1000 + 12, output: 200 + 1, cacheRead: 10, cacheWrite: 2, cost: 0.25},
+			note: fmt.Sprintf("this run's sessions may run past the %d its server listed",
+				executor.OpenCodeTreeSessions),
+			gap: types.SpendCut, why: types.SpendWhySessionsPastList},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -505,13 +518,16 @@ func TestAnOpenCodeRunIsChargedEverySessionUnderItsOwn(t *testing.T) {
 	}
 }
 
-// fullList is sessions then unrelated ones to the usage line's bound, the last
-// a child of the first, so the list's oldest entry is still the run's.
-func fullList(sessions ...string) []string {
+// fullList is [fullListOf] a list whose oldest entry is still the run's.
+func fullList(sessions ...string) []string { return fullListOf("ses_run", sessions...) }
+
+// fullListOf is sessions then unrelated ones to the usage line's bound, the
+// last a child of parent's.
+func fullListOf(parent string, sessions ...string) []string {
 	for i := len(sessions); i < executor.OpenCodeTreeSessions-1; i++ {
 		sessions = append(sessions, fmt.Sprintf(`{"id":"ses_x%d"}`, i))
 	}
-	return append(sessions, `{"id":"ses_last","parentID":"ses_run"}`)
+	return append(sessions, fmt.Sprintf(`{"id":"ses_last","parentID":%q}`, parent))
 }
 
 // A CONTINUED OPENCODE RUN'S SCRIPT ASKS FOR THE REPORT BEFORE THE RUN, of the

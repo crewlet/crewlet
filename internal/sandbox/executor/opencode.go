@@ -42,12 +42,11 @@ const transcriptDetailLimit = activityline.DetailLimit
 // type, so nothing it emits is read as it.
 const openCodeUsageEvent = "crewlet.usage"
 
-// openCodeTreeSessions is the most sessions that line lists: the run's own and
-// every one under it were updated during the run, so they lead any older one
-// the box holds. A THOUSAND: about 450 bytes an entry on 2.3.2, so near half a
-// MiB, one call inside [openCodeCallWait]. A run whose sessions may run past
-// it (a thousand subagents' in one run) says so in its transcript rather than
-// being charged short in silence.
+// openCodeTreeSessions is the most sessions that line lists, newest first. A
+// THOUSAND: about 450 bytes an entry on 2.3.2, so near half a MiB, one call
+// inside [openCodeCallWait]. A run whose server fills the list, from this run
+// or from a home that outlives its turns, is charged what was listed and
+// marked cut, in its transcript too, rather than charged short in silence.
 const openCodeTreeSessions = 1000
 
 // openCodeUsageBefore is the type of the line a run that CONTINUES a session
@@ -1854,9 +1853,11 @@ func (t *openCodeTotals) add(o openCodeTotals) {
 // server's sessions: that session's totals and those of every session under
 // it, each counted once, a subagent's child included. The walk is bounded by
 // the list, itself at most [openCodeTreeSessions]. Where the spend is unknown
-// (the session not listed) or may be short (a full list whose oldest entry is
-// still the run's, so a child session may lie past it), it says why
-// ([openCodeEvents.spendGap]) and, for the transcript, in words; else "", "".
+// (the session not listed) or may be short (a full list, whatever its oldest
+// entry: a session another wrote to while this run worked stands before one of
+// the run's, so nothing in the list says none of the run's lies past it), it
+// says why ([openCodeEvents.spendGap]) and, for the transcript, in words; else
+// "", "".
 func openCodeRunUsage(sid string, sessions []openCodeTotals) (*openCodeReport, types.SpendGapWhy, string) {
 	children := map[string][]openCodeTotals{}
 	var run *openCodeTotals
@@ -1883,7 +1884,7 @@ func openCodeRunUsage(sid string, sessions []openCodeTotals) (*openCodeReport, t
 			}
 		}
 	}
-	if n := len(sessions); n >= openCodeTreeSessions && seen[sessions[n-1].ID] {
+	if n := len(sessions); n >= openCodeTreeSessions {
 		return report, types.SpendWhySessionsPastList, fmt.Sprintf("this run's sessions may run past the %d "+
 			"its server listed, so it is charged what those spent", n)
 	}
