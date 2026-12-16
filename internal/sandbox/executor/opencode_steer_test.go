@@ -885,21 +885,22 @@ func (p *openCodePlugin) UnmarshalJSON(raw []byte) error {
 	return json.Unmarshal(raw, (*entry)(p))
 }
 
-// runPlugins is plugins without the removals of OpenCode's own plugins, the
-// tool-environment plugin every run's configuration names last
-// ([Paths.OpenCodeToolEnvPlugin]) and the checkouts plugin a run on a box
+// runPlugins is plugins without the removals of OpenCode's own plugins, the two
+// every run's configuration names, its count plugin ([Paths.OpenCodeCountPlugin])
+// and, last, its tool-environment plugin ([Paths.OpenCodeToolEnvPlugin]), and the checkouts plugin a run on a box
 // with the note helper names ([Paths.OpenCodeCheckoutsPlugin]), which their
 // own cases hold (opencode_config_test.go, toolenv_test.go,
 // opencode_checkout_test.go).
 func runPlugins(plugins []openCodePlugin) []openCodePlugin {
 	return slices.DeleteFunc(slices.Clone(plugins), func(p openCodePlugin) bool {
 		return p.Removes != "" || path.Base(p.Package) == "opencode-tool-env" ||
+			path.Base(p.Package) == "opencode-count" ||
 			path.Base(p.Package) == "opencode-checkouts-plugin"
 	})
 }
 
 // steerPluginOf is the one plugin the run's configuration at path names, but
-// the tool-environment one ([runPlugins]).
+// those every run's does ([runPlugins]).
 func steerPluginOf(t *testing.T, path string) openCodePlugin {
 	t.Helper()
 	raw, err := os.ReadFile(path) //nolint:gosec // the run's configuration, under the test's box

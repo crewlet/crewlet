@@ -1,13 +1,14 @@
-// crewlet.count — the plugin a capped OpenCode run's server loads so its model
-// requests are counted for its turn cap: one for each `session.usage.updated`
+// crewlet.count — the plugin every OpenCode run's server loads so its model
+// requests are counted, for its turn cap where it has one: one for each `session.usage.updated`
 // the server emits, every session's (measured on 2.3.2: one an answered request,
 // a retried one once). It keeps the count as one line rewritten whole,
 // {"started":true,"requests":N,"undecided":0}, written as it loads, so a capped
 // run that never loaded it reads as such (docs/concepts/code-sandbox.md,
-// "OpenCode"; opencodecountplugin.go). A count it cannot write ends the server,
-// marked beside the counter (.lost), failing the run. The engine writes
-// this file as index.js in a directory its configuration names, the counter's
-// path as the `file` option.
+// "OpenCode"; opencodecountplugin.go). A count it cannot write ends a capped run's
+// server, marked beside the counter (.lost), failing the run; a run with no cap
+// (the `capped` option false) goes on, its count left where it stood. The engine
+// writes this file as index.js in a directory its configuration names, the
+// counter's path as the `file` option.
 
 import { renameSync, writeFileSync } from "node:fs"
 
@@ -27,16 +28,21 @@ const SEEN_IDS = 4096
 // only end a capped run early, never let it run uncounted.
 const counters = (globalThis[Symbol.for("crewlet.count")] ??= new Map())
 
-const counterFor = (file) => {
+const counterFor = (file, capped) => {
   let counter = counters.get(file)
   if (counter) return counter
-  counter = { requests: 0, seen: new Set(), order: [] }
+  counter = { requests: 0, seen: new Set(), order: [], said: false }
   counter.keep = () => {
     try {
       writeFileSync(file + ".next", JSON.stringify({ started: true, requests: counter.requests, undecided: 0 }) + "\n")
       renameSync(file + ".next", file)
     } catch (err) {
-      const why = `crewlet: the round cap's count could not be written to ${file}: ${err.message}\n`
+      const why = `crewlet: the count of this run's model requests could not be written to ${file}: ${err.message}\n`
+      if (!capped) {
+        if (!counter.said) process.stderr.write(why)
+        counter.said = true
+        return
+      }
       try {
         writeFileSync(file + ".lost", why)
       } catch {
@@ -67,7 +73,8 @@ export default {
   async setup(ctx) {
     const file = ctx?.options?.file
     if (typeof file !== "string" || file === "") return undefined
-    const counter = counterFor(file)
+    // ANYTHING BUT false IS CAPPED: a run is never let past its cap uncounted.
+    const counter = counterFor(file, ctx.options.capped !== false)
     // LISTENS FOR THE SERVER'S WHOLE LIFE, subscribing again after a pause
     // where the subscription ends unasked. setup does not wait on it: OpenCode
     // holds every prompt until each plugin's setup has resolved.

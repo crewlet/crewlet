@@ -50,16 +50,16 @@ func (p Paths) OpenCodeSteerPlugin() string { return p.WorkDir() + "/opencode-st
 // ([Paths.OpenCodeSteerPlugin]), and for the same reasons a directory of its own.
 func (p Paths) OpenCodeToolEnvPlugin() string { return p.WorkDir() + "/opencode-tool-env" }
 
-// OpenCodeCountPlugin is the directory a capped OpenCode run's count plugin is
+// OpenCodeCountPlugin is the directory an OpenCode run's count plugin is
 // written in ([openCodeCountPlugin]).
 func (p Paths) OpenCodeCountPlugin() string { return p.WorkDir() + "/opencode-count" }
 
-// OpenCodeCount is the counter a capped OpenCode run's count plugin keeps of
+// OpenCodeCount is the counter an OpenCode run's count plugin keeps of
 // the requests its server answered ([openCodeCountCounter]): under the work
 // directory, which no pack reads, cleared with every run.
 func (p Paths) OpenCodeCount() string { return p.WorkDir() + "/opencode-count.json" }
 
-// OpenCodeCountLost marks that the count plugin ended its server for a count
+// OpenCodeCountLost marks that the count plugin ended a capped run's server for a count
 // it could not write ([openCodeCountLostEvent]).
 func (p Paths) OpenCodeCountLost() string { return p.OpenCodeCount() + ".lost" }
 

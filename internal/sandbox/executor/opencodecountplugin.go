@@ -5,8 +5,8 @@ import (
 	"fmt"
 )
 
-// openCodeCountPlugin is opencode_count.js, which counts a capped OpenCode
-// run's model requests off its server's own events for its turn cap
+// openCodeCountPlugin is opencode_count.js, which counts an OpenCode run's
+// model requests off its server's own events, for its turn cap where it has one
 // ([openCodeCountCounter]). Written as its directory's `index` module
 // ([Paths.OpenCodeCountPlugin], [openCodeSteerEntry]).
 //

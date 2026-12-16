@@ -2,7 +2,9 @@ package executor_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,6 +91,28 @@ func TestAnOpenCodeCountPluginThatCannotWriteEndsTheServer(t *testing.T) {
 	if mark, err := os.ReadFile(filepath.Join(dir, "count.json.lost")); err != nil ||
 		!strings.Contains(string(mark), "could not be written") {
 		t.Errorf("the plugin left no mark beside its counter for the run's script (%v): %q", err, mark)
+	}
+}
+
+// A RUN WITH NO CAP GOES ON WHERE ITS COUNT CANNOT BE WRITTEN: nothing is judged
+// on it, so a full disk costs the count, never the run, and no mark is left for
+// the script to fail it on.
+//
+// Mutation: end the server whatever the cap, or leave the mark, and it goes red.
+func TestAnUncappedOpenCodeRunOutlivesACountItCannotWrite(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "count.json.next"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	options, _ := json.Marshal(map[string]any{"file": filepath.Join(dir, "count.json"), "capped": false})
+	out, err := exec.CommandContext(t.Context(), nodeForNotes(t), "opencode_count_probe.mjs", "opencode_count.js", //nolint:gosec // the probe under test
+		string(options), `[{"type":"session.usage.updated"},{"type":"session.usage.updated"}]`).CombinedOutput()
+	if err != nil || strings.Count(string(out), "could not be written") != 1 {
+		t.Errorf("an uncapped run's server ended %v, saying %q; want it to go on, saying so once", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "count.json.lost")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("an uncapped run left the mark that fails one (%v)", err)
 	}
 }
 
