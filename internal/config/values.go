@@ -90,6 +90,12 @@ func (p *PhaseLLM) UnmarshalYAML(node *yaml.Node) error {
 
 // UnmarshalJSON accepts the same three shapes, so a config that round-trips
 // through the store keeps the form its author wrote.
+//
+// The mapping decodes LENIENTLY, as the rest of a stored revision does
+// ([DecodeCompany]): JSON is only ever the stored form, and a phase key this
+// build does not know is a newer peer's, so refusing it fails the whole
+// company on every node of this build. The authored YAML keeps the strict
+// decode ([PhaseLLM.UnmarshalYAML]), where an unknown key is a typo.
 func (p *PhaseLLM) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
@@ -98,9 +104,7 @@ func (p *PhaseLLM) UnmarshalJSON(data []byte) error {
 	}
 	if trimmed[0] == '{' {
 		var fields phaseLLMFields
-		dec := json.NewDecoder(bytes.NewReader(trimmed))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&fields); err != nil {
+		if err := json.Unmarshal(trimmed, &fields); err != nil {
 			return err
 		}
 		*p = PhaseLLM(fields)
