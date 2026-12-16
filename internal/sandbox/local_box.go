@@ -445,27 +445,30 @@ func (b *directBox) homeRel(path string) (string, error) {
 // says why: where rel leads as the host's links stand now ([hostbox.SafeJoin])
 // tells an escape ([directBox.escapeError]) from a path that cannot be
 // resolved at all (one under a file, say, which reported as an escape sends
-// its reader hunting a symlink). Any other failure (absence, not a regular
-// file, past its cap) is the access's own and passes through.
+// its reader hunting a symlink). Absence, not a regular file and past its cap
+// are the access's own and pass through. A refusal the path itself earned is a
+// [PathRefusedError], which no retry clears; what is left is the host's.
 func (b *directBox) explain(path, rel string, err error) error {
 	if err == nil || absent(err) || errors.Is(err, ErrNotRegularFile) || errors.Is(err, ErrFileTooLarge) {
 		return err
 	}
 	switch _, check := hostbox.SafeJoin(b.layout.home(), rel); {
-	case errors.Is(check, hostbox.ErrEscape):
+	case errors.Is(check, hostbox.ErrEscape), leftRoot(err):
 		return b.escapeError(path)
 	case check != nil:
-		return localErrorf("local sandbox %s could not resolve %q: %v", b.layout.id, path, check)
+		return refusedPath(path, localErrorf("local sandbox %s could not resolve %q: %v",
+			b.layout.id, path, check), check, err)
 	}
-	return err
+	return refusedPath(path, err, err)
 }
 
 func (b *directBox) escapeError(path string) error {
-	return localErrorf("local sandbox (run_in %q) refuses to touch %q: it is outside "+
+	return &PathRefusedError{Path: path, Refusal: PathOutside, err: localErrorf("local sandbox (run_in %q) "+
+		"refuses to touch %q: it is outside "+
 		"the box at %s. Direct mode has no filesystem virtualisation, so this would write to "+
 		"the engine host itself. Put the file under the box's home: name it relative to the "+
 		"home (\".npmrc\", \".local/bin/tool\"), which every cell writes under its home, or "+
-		"have a setup command write it under \"$HOME\".", Direct, path, b.layout.home())
+		"have a setup command write it under \"$HOME\".", Direct, path, b.layout.home())}
 }
 
 func (b *directBox) WriteFile(ctx context.Context, path string, content []byte) error {
@@ -667,15 +670,15 @@ func (b *containerBox) explain(path, rel string, err error) error {
 		return err
 	}
 	switch _, check := hostbox.SafeJoin(b.layout.home(), rel); {
-	case errors.Is(check, hostbox.ErrEscape):
-		return localErrorf("%q resolves outside the sandbox home mount at %s — it would be "+
-			"written to the engine host itself", path, b.layout.home())
+	case errors.Is(check, hostbox.ErrEscape), leftRoot(err):
+		return &PathRefusedError{Path: path, Refusal: PathOutside, err: localErrorf("%q resolves outside the "+
+			"sandbox home mount at %s — it would be written to the engine host itself", path, b.layout.home())}
 	case check != nil:
 		// Not an escape — see [directBox.explain].
-		return localErrorf("%q could not be resolved under the sandbox home mount at %s: %v",
-			path, b.layout.home(), check)
+		return refusedPath(path, localErrorf("%q could not be resolved under the sandbox home mount at %s: %v",
+			path, b.layout.home(), check), check, err)
 	}
-	return err
+	return refusedPath(path, err, err)
 }
 
 // envArgs renders the run env as --env-file arguments.
@@ -1150,8 +1153,8 @@ func readHomeTail(l boxLayout, rel, path string, n int) (FileTail, error) {
 //
 // ONLY ABSENCE IS EMPTY, as for [openHomeFile]: a findings report the engine
 // may not read (a container writing its mount as another user) answered empty
-// would collect as a run that wrote none; an error is what a collection
-// retries and a person can act on.
+// would collect as a run that wrote none; refused ([PathDenied]), the
+// collection says so where a person can act on it.
 func readHomeFile(l boxLayout, rel, path string, limit int) ([]byte, error) {
 	f, err := openHomeRegular(l, rel)
 	switch {

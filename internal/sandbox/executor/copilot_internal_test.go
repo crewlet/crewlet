@@ -56,7 +56,7 @@ func copilotScriptUsage(t *testing.T, events []byte, before int) []byte {
 	if err != nil {
 		t.Fatalf("the usage part of the script failed: %v", err)
 	}
-	return out
+	return recordsAdded(t, out)
 }
 
 // copilotScriptUsageOver is [copilotScriptUsage] over a session directory that
@@ -83,7 +83,7 @@ func copilotScriptUsageOver(t *testing.T, launch, after map[string][]byte) []byt
 	if len(kept) != 2 {
 		t.Fatalf("the launch kept %q, want a line count and a file number", kept)
 	}
-	return run(after, "el="+kept[0]+" en="+kept[1]+"\n"+copilotUsage())
+	return recordsAdded(t, run(after, "el="+kept[0]+" en="+kept[1]+"\n"+copilotUsage()))
 }
 
 // copilotCollected is what a run whose harness wrote stream and whose session
@@ -1692,7 +1692,7 @@ func TestEveryCopilotCompactionIsChargedAndCountedOnce(t *testing.T) {
 			t.Fatalf("the usage part of the script failed: %v", err)
 		}
 		dec := &copilotEvents{}
-		stream := append(copilotFixture(t, "compacted-each-request.stream.jsonl"), out...)
+		stream := append(copilotFixture(t, "compacted-each-request.stream.jsonl"), recordsAdded(t, out)...)
 		if err := eachLine(bytes.NewReader(stream), dec, maxLineBytes); err != nil {
 			t.Fatal(err)
 		}

@@ -170,11 +170,12 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// THE HOME'S OWN CONFIGURATION BACK once the server is gone ([codexRestoreHome]).
 	line(`stop() { end "$tpid"; end "$gpid"; end "$hpid"; end "$apid" again; tpid= gpid= hpid= apid=; rm -f %s; %s; %s; }`,
 		sock, Codex{}.checkoutHome(paths).saySkipped(), codexRestoreHome(paths))
-	// THE THREAD, off the stream's first line, the one `exec --json` prints as
-	// the server starts the thread, before its turn: written for the helper
-	// and reported for collection, with where the run began in its rollout
-	// ([Paths.CodexRunStart]). Whole lines only: the pattern ends the line.
-	line(`thread() { t=$(head -n 1 %s 2> /dev/null | sed -n 's/^{"type": *"thread.started", *"thread_id": *"\([0-9A-Za-z-]*\)"}$/\1/p'); [ -n "$t" ] || return 1; tid=$t; printf '%%s %%s\n' "$tid" "$before" > %s && mv -f %s %s && printf '%%s\n' "$tid" > %s && mv -f %s %s && %s; }`,
+	// THE THREAD, off the stream's first line past [recordsDueMark], the one
+	// `exec --json` prints as the server starts the thread, before its turn:
+	// written for the helper and reported for collection, with where the run
+	// began in its rollout ([Paths.CodexRunStart]). Whole lines only: the
+	// pattern ends the line.
+	line(`thread() { t=$(head -n 2 %s 2> /dev/null | sed -n 's/^{"type": *"thread.started", *"thread_id": *"\([0-9A-Za-z-]*\)"}$/\1/p'); [ -n "$t" ] || return 1; tid=$t; printf '%%s %%s\n' "$tid" "$before" > %s && mv -f %s %s && printf '%%s\n' "$tid" > %s && mv -f %s %s && %s; }`,
 		stream, runStartNext, runStartNext, runStart, threadNext, threadNext, thread, reportSession(paths, "tid"))
 	b.WriteString(codexFinish(paths))
 	b.WriteString(codexAborted(paths))
@@ -249,6 +250,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 		line(`set --`)
 	}
 	// THE BRIEF ON STDIN (`-`), as `exec --remote` reads it (measured on 0.171.0).
+	b.WriteString(recordsDue())
 	b.WriteString(launchHarness(fmt.Sprintf(`codex exec --json --remote %s "$@" -`,
 		q("unix://"+paths.CodexSocket())), paths))
 	if helped {
@@ -421,7 +423,7 @@ const codexGuardPoll = "0.5"
 // written plain, [codexSessionGate]): every line past it is the run's own,
 // which is all the result reads.
 func codexRunStart(paths Paths, thread string) string {
-	return fmt.Sprintf(`if [ "$k" = yes ]; then r=$(%s); [ -z "$r" ] || { lc=$(wc -l < "$r" | tr -d " ") && [ -n "$lc" ] && before=$lc; } || before=0; fi`+"\n",
+	return fmt.Sprintf(`if [ "$k" = yes ]; then r=$(%s); before=; [ -z "$r" ] || before=$(wc -l < "$r" | tr -d " "); fi`+"\n",
 		codexRolloutPath(paths, thread))
 }
 
@@ -441,15 +443,20 @@ func codexAborted(paths Paths) string {
 // collection reads it ([Runner.ReportedSession]); the rollout lines the run
 // appended of the kinds the result reads go to the stream
 // ([codexRolloutEvent]), each told by the kind its line opens with, as
-// [codexRolloutKinds] matches it; and the session is packed ([codexCapture]).
+// [codexRolloutKinds] matches it, a rollout that is there and cannot be read
+// said ([unreadRecordShell]); and the session is packed ([codexCapture]).
 func codexFinish(paths Paths) string {
 	var b strings.Builder
+	b.WriteString(unreadRecordShell)
 	b.WriteString("finish() {\n")
 	b.WriteString(`[ -z "$tid" ] || sid=$tid` + "\n")
 	fmt.Fprintf(&b, `r=; [ -z "$sid" ] || r=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1)`+"\n",
 		shellword.Quote(paths.CodexSessions()))
-	fmt.Fprintf(&b, `[ -z "$r" ] || `+linesPast("before", `"$r"`)+` | grep -E '%s' | sed 's/^/{"type":"%s","line":/; s/$/}/'`+"\n",
-		codexRolloutKinds, codexRolloutEvent)
+	fmt.Fprintf(&b, `if [ -n "$sid" ] && crrecords %[1]s; then cu=$(find %[1]s -name "rollout-*-$sid.jsonl" 2> /dev/null)
+if [ -n "$r" ]; then ! crrecord "$r" || crpast "$before" "$r" | grep -E -e '%[2]s' -e '%[3]s' | %[4]s; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`+"\n",
+		shellword.Quote(paths.CodexSessions()), codexRolloutKinds, unreadRecordERE,
+		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
+	b.WriteString(recordsRead())
 	b.WriteString(codexCapture(paths))
 	b.WriteString("}\n")
 	return b.String()

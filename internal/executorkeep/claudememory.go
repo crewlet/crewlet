@@ -24,19 +24,26 @@ var ClaudeMemoryIndex Format = claudeMemoryIndex{}
 type claudeMemoryIndex struct{}
 
 // claudeMemoryLine is an index line naming a file: a list item opening with a
-// Markdown link whose target has no space.
-var claudeMemoryLine = regexp.MustCompile(`^\s*[-*+]\s+\[[^\]\n]*\]\(([^)\s]+)\)`)
+// Markdown link whose target has no space. Its title holds brackets only in
+// pairs, as Markdown's do, so a checkbox before a link is no title.
+var claudeMemoryLine = regexp.MustCompile(`^\s*[-*+]\s+\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\]\(([^)\s]+)\)`)
 
 func (claudeMemoryIndex) Name() string { return "claude_memory_index" }
 
 func (claudeMemoryIndex) Split(content string) ([]Entry, error) {
+	return splitMemoryIndex(content, claudeMemoryTarget)
+}
+
+// splitMemoryIndex is an index's entries, a line opening one where link finds
+// the file it names, as its harness writes such a line.
+func splitMemoryIndex(content string, link func(line string) (string, bool)) ([]Entry, error) {
 	var out []Entry
 	seen := map[string]bool{}
 	for _, line := range strings.SplitAfter(content, "\n") {
 		if line == "" {
 			continue
 		}
-		target, ok := claudeMemoryTarget(line)
+		target, ok := link(line)
 		switch {
 		case ok && seen[target]:
 			return nil, fmt.Errorf("the index names %q twice", target)
@@ -81,8 +88,14 @@ func claudeMemoryTarget(line string) (string, bool) {
 	if m == nil {
 		return "", false
 	}
-	target := path.Clean(strings.TrimPrefix(m[1], "./"))
-	if strings.Contains(m[1], "://") || strings.HasPrefix(target, "/") || target == ".." ||
+	return memoryTarget(m[1])
+}
+
+// memoryTarget is a link's target, clean, where it names a file beneath its
+// index's directory.
+func memoryTarget(link string) (string, bool) {
+	target := path.Clean(strings.TrimPrefix(link, "./"))
+	if strings.Contains(link, "://") || strings.HasPrefix(target, "/") || target == ".." ||
 		strings.HasPrefix(target, "../") || target == "." {
 		return "", false
 	}

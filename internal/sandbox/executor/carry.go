@@ -360,14 +360,14 @@ func (r *Runner) archives(rec sessionRecord) bool {
 }
 
 // archiveUnread is err, a read of rec's archive that failed, as
-// [Runner.archiveAt] answers it: nil for a path that is no regular file, said
-// in the log, which costs only the capture.
+// [Runner.archiveAt] answers it: nil for a path the box refused
+// ([refusedPiecePath]), said in the log, which costs only the capture.
 func (r *Runner) archiveUnread(ctx context.Context, rec sessionRecord, err error) error {
-	if !errors.Is(err, sandbox.ErrNotRegularFile) {
+	if _, reason := refusedPiecePath(err, "", ""); reason == "" {
 		return err
 	}
 	log.WarnContext(ctx, "harness_capture_unread", "harness", r.harness.Name(), "session", rec.id,
-		"detail", "the path the run's session is packed to holds something other than a file, "+
+		"detail", "the path the run's session is packed to holds no file the engine may read, "+
 			"so the session was not captured", "error", err.Error())
 	return nil
 }

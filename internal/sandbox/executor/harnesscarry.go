@@ -178,9 +178,11 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 
 // setupRecordRefused is a read of a launch's memory record the box refused
 // for what stands at its path, not for being unreachable: no regular file, one
-// past what a read takes whole, or one its mode closes.
+// past what a read takes whole, or a path its links or modes close
+// ([sandbox.PathRefusedError], a kubernetes box's denial among them).
 func setupRecordRefused(err error) bool {
-	return errors.Is(err, sandbox.ErrNotRegularFile) || errors.Is(err, sandbox.ErrFileTooLarge) ||
+	_, refused := errors.AsType[*sandbox.PathRefusedError](err)
+	return refused || errors.Is(err, sandbox.ErrNotRegularFile) || errors.Is(err, sandbox.ErrFileTooLarge) ||
 		errors.Is(err, fs.ErrPermission)
 }
 
@@ -926,21 +928,31 @@ func memoryKeys(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 			continue
 		}
 		if !resolved {
-			ws := shellword.Quote(path.Join(paths.Home, sandbox.WorkspaceSubdir))
-			res, err := box.Exec(ctx, "mkdir -p -- "+ws+" && cd -- "+ws+" && pwd -P", sandbox.ExecOptions{})
-			if err == nil && res.ExitCode != 0 {
-				err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+			var err error
+			if realpath, err = boxWorkspace(ctx, box, paths); err != nil {
+				return nil, err
 			}
-			if err != nil {
-				return nil, fmt.Errorf("executor: resolving the box's workspace for its memory: %w", err)
-			}
-			realpath, resolved = strings.TrimSuffix(res.Stdout, "\n"), true
+			resolved = true
 		}
 		if k, ok := s.Key(realpath); ok {
 			keys[s.Dir] = k
 		}
 	}
 	return keys, nil
+}
+
+// boxWorkspace is the realpath of the box's workspace, made if missing: the
+// working directory a harness that keys by its path keys by.
+func boxWorkspace(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
+	ws := shellword.Quote(path.Join(paths.Home, sandbox.WorkspaceSubdir))
+	res, err := box.Exec(ctx, "mkdir -p -- "+ws+" && cd -- "+ws+" && pwd -P", sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return "", fmt.Errorf("executor: resolving the box's workspace: %w", err)
+	}
+	return strings.TrimSuffix(res.Stdout, "\n"), nil
 }
 
 // recordedKeys is what of recorded, a launch record's keys, names a keyed
