@@ -147,7 +147,7 @@ func TestEveryProfileWithASystemPromptChannelNamesASubstitutionWeMake(t *testing
 	// Checked against each harness's own --help — or, where the vendor
 	// documents its flags rather than printing them all, against that — at
 	// the version named in docs/concepts/llm-backends.md.
-	// Seven of the eleven have no such flag at all — one of those reads a
+	// Six of the eleven have no such flag at all — one of those reads a
 	// file named by an environment variable instead, and one discovers an
 	// agent file the working directory holds — and an empty entry here is
 	// that fact rather than an omission.

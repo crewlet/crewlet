@@ -478,8 +478,8 @@ func TestLogoutRemovesTheCredentialEvenIfTheVendorCommandFails(t *testing.T) {
 	}
 }
 
-// The three harnesses whose login is browser OAuth must say so in a sentence an
-// operator can act on, rather than hanging on a prompt or failing obscurely.
+// A harness whose login is browser OAuth must say so in a sentence an operator
+// can act on, rather than hanging on a prompt or failing obscurely.
 func TestAHarnessWithNoCredentialLoginExplainsItself(t *testing.T) {
 	t.Parallel()
 	p := loginProvider(t)
