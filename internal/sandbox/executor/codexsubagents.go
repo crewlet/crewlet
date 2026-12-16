@@ -71,13 +71,13 @@ while [ "$c" = 0 ] && [ ! -s %[2]s ]; do
 thread || :; rollout || :
 %[3]s -rollout "$(sed -n 1p %[7]s)" -after "$(sed -n 2p %[7]s)" > %[4]s.next & cp=$!
 wait "$cp" && mv -f %[4]s.next %[4]s && read -r _ _ _ _ _ su _ sr < %[4]s || break
-[ "$su" -gt 0 ] && { [ %[8]d = 0 ] || [ "$sr" -lt %[8]d ]; } || break
+{ %[11]s && [ "$su" -gt 0 ]; } && { [ %[8]d = 0 ] || { %[12]s && [ "$sr" -lt %[8]d ]; }; } || break
 printf '%%s\n' %[5]s > %[6]s && printf '{"type":"%[9]s"}\n' && { codex exec --json --remote %[1]s resume "$tid" - < %[6]s & cp=$!; wait "$cp"; fc=$?; }
 [ "$fc" = 0 ] || { printf '{"type":"%[10]s"}\n'; break; }
 done
 exit "$c"; }
 `, sock, q(paths.CodexCapFired()), codexSettle(paths), settled, q(codexSubagentsFollowUp), follow, pointer, limit,
-		codexFurtherEvent, codexFurtherFailedEvent)
+		codexFurtherEvent, codexFurtherFailedEvent, countHeld("su"), countHeld("sr"))
 }
 
 // codexSettle is the note helper's codex-settle on the run's app-server and
