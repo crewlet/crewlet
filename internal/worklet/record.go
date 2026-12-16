@@ -222,7 +222,6 @@ type Spend struct {
 	CacheWrite int `json:"cache_write,omitempty"`
 	WallMs     int `json:"wall_ms,omitempty"`
 	Tokens     int `json:"tokens,omitempty"`
-	Workers    int `json:"workers,omitempty"`
 	SentBack   int `json:"sent_back,omitempty"`
 	// Gapped is how many of the task's turns Crewlet could not read whole
 	// ([TurnSpend.Gapped]): with any, the figures above are a lower bound.

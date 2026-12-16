@@ -389,7 +389,7 @@ func TestPageWritesAreAttributedAndFailuresAreHonest(t *testing.T) {
 	}
 }
 
-// The annotations are what the sub-agent guard reads.
+// The annotations are what the delivery verifier reads ([actsOutside]).
 func TestThePageWritesAreClassifiedAsSharedWrites(t *testing.T) {
 	t.Parallel()
 	kb := newFakeKB()
@@ -399,7 +399,7 @@ func TestThePageWritesAreClassifiedAsSharedWrites(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s is not registered", name)
 		}
-		if !mcp.WritesToSharedSurface(entry.Annotations) {
+		if !actsOutside(entry.Annotations) {
 			t.Errorf("%s is not classified as a shared write", name)
 		}
 	}

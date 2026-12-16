@@ -27,8 +27,8 @@ import (
 // attribution its caller must state, so every spend figure read from events
 // holds what the counters hold. The Dashboard Assistant's and the Advisor's
 // models wrap [recordedProvider] on their own pick. Charged elsewhere: the turn
-// loop's rounds and delegated workers through meterFor's meter, and an
-// executor's launch when its spend is collected.
+// loop's rounds through meterFor's meter, and an executor's launch when its
+// spend is collected.
 
 // spendRecorder records tokens a completion has ALREADY spent, refusing
 // nothing, in the windows the fleet's time at, pinned when it returned, cuts

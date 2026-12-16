@@ -25,13 +25,13 @@ var lateCases = []struct {
 	name string
 	fn   func(*testing.T, sandbox.PendingStore)
 }{
-	{"ALateCallOfTheRoundIsListedMarkedAndPaidByNoJob", testALateCallOfTheRoundIsListedMarkedAndPaidByNoJob},
+	{"ALateCallOfTheRoundIsListedAndMarked", testALateCallOfTheRoundIsListedAndMarked},
 	{"ALateCallAskedAgainIsListedOnce", testALateCallAskedAgainIsListedOnce},
 	{"ALateCallKeepsItsMarkThroughEveryWriteOfItsRound", testALateCallKeepsItsMarkThroughEveryWriteOfItsRound},
 	{"ALateSubmissionNeverTakesTheRoundsWholeShare", testALateSubmissionNeverTakesTheRoundsWholeShare},
 	{"OfTwoSubmissionsAtOnePlaceTheOneTakenLastIsKeptWhole", testOfTwoSubmissionsAtOnePlaceTheOneTakenLastIsKeptWhole},
 	{"TheCallAPersonApprovedIsNeverLate", testTheCallAPersonApprovedIsNeverLate},
-	{"ACallNobodyWaitedForKeepsItsMarkAndIsPaidByItsJob", testACallNobodyWaitedForKeepsItsMarkAndIsPaidByItsJob},
+	{"ACallNobodyWaitedForKeepsItsMark", testACallNobodyWaitedForKeepsItsMark},
 	{"WhatALateCallOrOneNobodyWaitedForCommittedIsTheRounds",
 		testWhatALateCallOrOneNobodyWaitedForCommittedIsTheRounds},
 	{"ARecordOfAnEarlierRoundIsListedLateInTheRoundAfterIt", testARecordOfAnEarlierRoundIsListedLateInTheRoundAfterIt},
@@ -42,8 +42,6 @@ var lateCases = []struct {
 	{"AnEarlierRoundsCallMovesNoPlaceOfTheRound", testAnEarlierRoundsCallMovesNoPlaceOfTheRound},
 	{"WhatAnEarlierRoundsCallCommittedIsTheNextRounds", testWhatAnEarlierRoundsCallCommittedIsTheNextRounds},
 	{"ANewRoundCarriesTheCallsItsCollectionDidNotRead", testANewRoundCarriesTheCallsItsCollectionDidNotRead},
-	{"ANewRoundCarriesTheAbsorbedCallsItsCollectionDidNotRead",
-		testANewRoundCarriesTheAbsorbedCallsItsCollectionDidNotRead},
 	{"ANewRoundStartsWithTheTallyOfTheRoundBefore", testANewRoundStartsWithTheTallyOfTheRoundBefore},
 	{"ACarriedCallAskedAgainIsListedOnce", testACarriedCallAskedAgainIsListedOnce},
 }
@@ -55,7 +53,6 @@ var lateStagedCases = []struct {
 	name string
 	fn   func(*testing.T, *stagedRuns, sandbox.PendingStore)
 }{
-	{"ALateCallWritesNoJobsSpend", testALateCallWritesNoJobsSpend},
 	{"AReadIsAppliedOnlyToTheLogOfTheJobItRead", testAReadIsAppliedOnlyToTheLogOfTheJobItRead},
 }
 
@@ -155,54 +152,47 @@ func listsExactly(t *testing.T, calls []sandbox.BridgeCall, want []wantCall) {
 	}
 }
 
-// A LATE CALL OF THE ROUND IS LISTED, MARKED, AND PAID BY NO JOB. A call still
+// A LATE CALL OF THE ROUND IS LISTED AND MARKED. A call still
 // running when a relaunch carried its round on finishes after the log was
 // opened to the next job. It is a call of the round and its effect happened:
 // the log lists it at the place the bridge gave it, numbered past every call
 // the log took before it, and MARKS it, so no save point of the round holds it.
-// Its spend is nobody's: the next job's record keeps its own total, which that
-// job's resume pays, and the job it was made in is over. The next job's own
-// call is listed unmarked, its spend written. An append naming no round is
+// The next job's own call is listed unmarked. An append naming no round is
 // dropped once its job is replaced.
 //
 // Mutation: take a late append by the job alone, and it is not listed; list it
 // without its mark, and this goes red.
-func testALateCallOfTheRoundIsListedMarkedAndPaidByNoJob(t *testing.T, s sandbox.PendingStore) {
+func testALateCallOfTheRoundIsListedAndMarked(t *testing.T, s sandbox.PendingStore) {
 	const turn = "t-late-listed"
 	first := mustLaunched(t, s, run(turn))
 	round := mustGet(t, s, turn).Round
 	if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round,
-		Call: madeAt("read_page", 1, 1), Spent: bridged(1)}) {
+		Call: madeAt("read_page", 1, 1)}) {
 		t.Fatal("the first job's own call was not recorded")
 	}
 	next := carryRoundOn(t, s, turn)
 
-	// THE FIRST JOB'S CALL STILL IN FLIGHT AS THE ROUND WAS CARRIED ON, its
-	// session's running total past the next job's.
+	// THE FIRST JOB'S CALL STILL IN FLIGHT AS THE ROUND WAS CARRIED ON.
 	if !recordLate(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round,
-		Call: madeAt("delegate", 2, 2), Spent: bridged(5)}) {
+		Call: madeAt("run_report", 2, 2)}) {
 		t.Error("a late call of the round was not recorded")
 	}
 	if recordCall(t, s, turn, sandbox.BridgeAppend{Launch: first,
-		Call: madeAt("read_file", 3, 3), Spent: bridged(6)}) {
+		Call: madeAt("read_file", 3, 3)}) {
 		t.Error("a late call naming no round was recorded")
 	}
 	// AND THE NEXT JOB'S OWN, numbered after what the log held at its opening.
 	if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: next, Round: round,
-		Call: madeAt("post_message", 2, 4), Spent: bridged(1)}) {
+		Call: madeAt("post_message", 2, 4)}) {
 		t.Fatal("the next job's own call was not recorded")
 	}
 
 	got := mustLogged(t, s, turn)
 	listsExactly(t, got.Log.Calls, []wantCall{
 		{"read_page", 1, 1, false},
-		{"delegate", 2, 2, true},
+		{"run_report", 2, 2, true},
 		{"post_message", 2, 3, false},
 	})
-	if got.Launch.Bridged != bridged(1) {
-		t.Errorf("the next job's record holds a bridged spend of %+v, want its own %+v: a late call's "+
-			"spend is no job's", got.Launch.Bridged, bridged(1))
-	}
 }
 
 // A LATE CALL ASKED AGAIN IS LISTED ONCE. A session that cannot tell an append
@@ -225,7 +215,7 @@ func testALateCallAskedAgainIsListedOnce(t *testing.T, s sandbox.PendingStore) {
 	}
 	carryRoundOn(t, s, turn)
 
-	late := sandbox.BridgeAppend{Launch: first, Round: round, Call: madeAt("delegate", 2, 2)}
+	late := sandbox.BridgeAppend{Launch: first, Round: round, Call: madeAt("run_report", 2, 2)}
 	for ask := 1; ask <= 2; ask++ {
 		if !recordLate(t, s, turn, late) {
 			t.Errorf("ask %d of a late call was not answered recorded", ask)
@@ -238,7 +228,7 @@ func testALateCallAskedAgainIsListedOnce(t *testing.T, s sandbox.PendingStore) {
 	got := mustLogged(t, s, turn)
 	listsExactly(t, got.Log.Calls, []wantCall{
 		{"read_page", 1, 1, false},
-		{"delegate", 2, 2, true},
+		{"run_report", 2, 2, true},
 	})
 	if n := got.Log.Appends(); n != 2 {
 		t.Errorf("the log counts %d appends, want the 2 calls it took", n)
@@ -260,7 +250,7 @@ func testALateCallKeepsItsMarkThroughEveryWriteOfItsRound(t *testing.T, s sandbo
 	round := mustGet(t, s, turn).Round
 	second := carryRoundOn(t, s, turn)
 	if !recordLate(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round,
-		Call: madeAt("delegate", 1, 1)}) {
+		Call: madeAt("run_report", 1, 1)}) {
 		t.Fatal("a late call of the round was not recorded")
 	}
 	for n := 1; n <= 3; n++ {
@@ -277,54 +267,12 @@ func testALateCallKeepsItsMarkThroughEveryWriteOfItsRound(t *testing.T, s sandbo
 
 	got := mustLogged(t, s, turn)
 	listsExactly(t, got.Log.Calls, []wantCall{
-		{"delegate", 1, 1, true},
+		{"run_report", 1, 1, true},
 		{"read_file", 1, 2, false},
 		{"read_file", 2, 3, false},
 		{"read_file", 3, 4, false},
 		{"post_message", 4, 5, false},
 	})
-}
-
-// A LATE CALL WRITES NO JOB'S SPEND. An append reads and writes the run's log,
-// and the run's record to write its job's spend, where the total moved. A late
-// call of the round has no job to pay it — the one the row holds would pay it
-// as its own, and its own is over — so the store decides as it takes the call
-// that its spend is nobody's, and asks the record for it only ONCE, to hand
-// the call to the job working on the round as an item
-// ([sandbox.RunNote.LateCall]): never to write its spend. The next job's own
-// call beside it still writes its spend.
-//
-// Mutation: write a late call's spend as a job's own call's is, guarded by the
-// row's job alone, and the record is asked for it a second time.
-func testALateCallWritesNoJobsSpend(t *testing.T, runs *stagedRuns, s sandbox.PendingStore) {
-	const turn = "t-late-no-record"
-	first := mustLaunched(t, s, run(turn))
-	round := mustGet(t, s, turn).Round
-	next := carryRoundOn(t, s, turn)
-
-	before := runs.rowAsks.Load()
-	if !recordLate(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round,
-		Call: madeAt("delegate", 1, 1), Spent: bridged(3)}) {
-		t.Fatal("a late call of the round was not recorded")
-	}
-	if asked := runs.rowAsks.Load() - before; asked != 1 {
-		t.Errorf("a late call asked the run's record %d times, want once, for its item: its spend is no job's",
-			asked)
-	}
-	if got := mustGet(t, s, turn).Launch.Bridged; got != (sandbox.EngineSpend{}) {
-		t.Errorf("the next job's record holds %+v after the late call, want no spend", got)
-	}
-	before = runs.rowAsks.Load()
-	if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: next, Round: round,
-		Call: madeAt("read_file", 1, 2), Spent: bridged(1)}) {
-		t.Fatal("the next job's own call was not recorded")
-	}
-	if runs.rowAsks.Load() == before {
-		t.Error("the next job's own call asked the record nothing: the case does not see the record")
-	}
-	if got := mustGet(t, s, turn).Launch.Bridged; got != bridged(1) {
-		t.Errorf("the next job's record holds %+v, want its own spend %+v", got, bridged(1))
-	}
 }
 
 // bigSubmission is the arguments of a successful `submit_work` past every call's
@@ -474,42 +422,35 @@ func testTheCallAPersonApprovedIsNeverLate(t *testing.T, s sandbox.PendingStore)
 	}
 }
 
-// A CALL NOBODY WAITED FOR KEEPS ITS MARK, AND IS PAID BY ITS JOB. The bridge
+// A CALL NOBODY WAITED FOR KEEPS ITS MARK. The bridge
 // marks a call whose harness had stopped waiting for it by the time it returned
 // (given up on, or still running as its opening ended,
 // [sandbox.BridgeCall.Abandoned]), whose effect happened while its job's
 // session holds no outcome of it, so no save point may hold it. The log keeps
 // the bridge's mark as handed, in the call's ONE UPDATE of the entry written
-// ahead of it: on a call of the log's own job, whose spend is written to the
-// job's record as any call's is; and on a call landing after a relaunch carried
+// ahead of it: on a call of the log's own job; and on a call landing after a
+// relaunch carried
 // the round on, which the log marks late beside it in the same write. A call
 // not marked is listed unmarked, and no entry is left in flight.
 //
 // Mutation: drop the mark as the log takes a call, and this goes red.
-func testACallNobodyWaitedForKeepsItsMarkAndIsPaidByItsJob(t *testing.T, s sandbox.PendingStore) {
+func testACallNobodyWaitedForKeepsItsMark(t *testing.T, s sandbox.PendingStore) {
 	const turn = "t-abandoned-kept"
 	first := mustLaunched(t, s, run(turn))
 	round := mustGet(t, s, turn).Round
-	gaveUp, ended, outlived := madeAt("delegate", 1, 1), madeAt("slack_post", 2, 2), madeAt("delegate", 4, 4)
+	gaveUp, ended, outlived := madeAt("run_report", 1, 1), madeAt("slack_post", 2, 2), madeAt("run_report", 4, 4)
 	gaveUp.Abandoned, ended.Abandoned, outlived.Abandoned = true, true, true
-	if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round, Call: gaveUp,
-		Spent: bridged(1)}) {
+	if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round, Call: gaveUp}) {
 		t.Fatal("the job's call nobody waited for was not recorded")
 	}
 	beginCall(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round, Call: madeAt("slack_post", 2, 2)})
-	if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round, Call: ended,
-		Spent: bridged(2)}) {
+	if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round, Call: ended}) {
 		t.Fatal("the update of the job's call its opening's end answered was not recorded")
 	}
-	if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round, Call: madeAt("read_file", 3, 3),
-		Spent: bridged(2)}) {
+	if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round, Call: madeAt("read_file", 3, 3)}) {
 		t.Fatal("the job's ordinary call was not recorded")
 	}
-	if got := mustGet(t, s, turn).Launch.Bridged; got != bridged(2) {
-		t.Errorf("the job's bridged spend = %+v, want its newest total %+v: a call nobody waited for is "+
-			"its job's", got, bridged(2))
-	}
-	beginCall(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round, Call: madeAt("delegate", 4, 4)})
+	beginCall(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round, Call: madeAt("run_report", 4, 4)})
 	carryRoundOn(t, s, turn)
 	if !recordLate(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round, Call: outlived}) {
 		t.Fatal("the job's call that outlived its opening was not recorded")
@@ -517,10 +458,10 @@ func testACallNobodyWaitedForKeepsItsMarkAndIsPaidByItsJob(t *testing.T, s sandb
 
 	got := mustLogged(t, s, turn)
 	listsExactly(t, got.Log.Calls, []wantCall{
-		{"delegate", 1, 1, false},
+		{"run_report", 1, 1, false},
 		{"slack_post", 2, 2, false},
 		{"read_file", 3, 3, false},
-		{"delegate", 4, 4, true},
+		{"run_report", 4, 4, true},
 	})
 	for i, want := range []bool{true, true, false, true} {
 		if c := got.Log.Calls[i]; c.Abandoned != want {
@@ -610,12 +551,11 @@ func testWhatALateCallOrOneNobodyWaitedForCommittedIsTheRounds(t *testing.T, s s
 // send-back's opening moved the log on to a new round, or two: listed late in
 // the round the log holds, with NO PLACE (its place was its own round's),
 // numbered as that round's next append, the bridge's mark that nobody waited
-// for it kept, what its own work called folded into the round's absorbed
-// tally, its spend nobody's and answered so. The new job's own call keeps the
-// round's order: the log's last place is its.
+// for it kept, and answered so. The new job's own call
+// keeps the round's order: the log's last place is its.
 //
-// Mutation: answer an earlier round's record as taken for nothing, fold none
-// of what it absorbed, or clear its Abandoned mark, and this goes red.
+// Mutation: answer an earlier round's record as taken for nothing, or clear
+// its Abandoned mark, and this goes red.
 func testARecordOfAnEarlierRoundIsListedLateInTheRoundAfterIt(t *testing.T, s sandbox.PendingStore) {
 	for _, sendBacks := range []int{1, 2} {
 		t.Run(fmt.Sprintf("after %d send-backs", sendBacks), func(t *testing.T) {
@@ -623,7 +563,7 @@ func testARecordOfAnEarlierRoundIsListedLateInTheRoundAfterIt(t *testing.T, s sa
 			first := mustLaunched(t, s, run(turn))
 			round := mustGet(t, s, turn).Round
 			if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round,
-				Call: madeAt("read_page", 1, 1), Spent: bridged(1)}) {
+				Call: madeAt("read_page", 1, 1)}) {
 				t.Fatal("the first job's own call was not recorded")
 			}
 			var next string
@@ -631,34 +571,25 @@ func testARecordOfAnEarlierRoundIsListedLateInTheRoundAfterIt(t *testing.T, s sa
 				next = sendBack(t, s, turn)
 			}
 			if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: next, Round: mustGet(t, s, turn).Round,
-				Call: madeAt("post_message", 1, 3), Spent: bridged(2)}) {
+				Call: madeAt("post_message", 1, 3)}) {
 				t.Fatal("the sent-back job's own call was not recorded")
 			}
-			outlived := madeAt("delegate", 2, 2)
+			outlived := madeAt("run_report", 2, 2)
 			outlived.Abandoned = true
-			if !recordLate(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round, Call: outlived,
-				Absorbed: []sandbox.ElidedCall{{Name: "read_file", Digest: "d1", Calls: 2}}, Spent: bridged(7)}) {
+			if !recordLate(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round, Call: outlived}) {
 				t.Fatal("the record of the earlier round was not recorded")
 			}
 
 			got := mustLogged(t, s, turn)
 			listsExactly(t, got.Log.Calls, []wantCall{
 				{"post_message", 1, 1, false},
-				{"delegate", 0, 2, true},
+				{"run_report", 0, 2, true},
 			})
 			if !got.Log.Calls[1].Abandoned {
 				t.Error("the record of the earlier round lost the bridge's mark that nobody waited for it")
 			}
-			if a := got.Log.Absorbed(); len(a) != 1 || a[0].Name != "read_file" || a[0].Digest != "d1" ||
-				a[0].Calls != 2 {
-				t.Errorf("the round's absorbed tally is %+v, want the record's read_file d1 x2", a)
-			}
 			if last := got.Log.LastSeq(); last != 1 {
 				t.Errorf("the round's last place is %d, want 1, the sent-back job's own", last)
-			}
-			if got.Launch.Bridged != bridged(2) {
-				t.Errorf("the sent-back job's record holds a bridged spend of %+v, want its own %+v",
-					got.Launch.Bridged, bridged(2))
 			}
 		})
 	}
@@ -677,7 +608,7 @@ func testABeginOrWithdrawalOfAnEarlierRoundIsNeverTaken(t *testing.T, s sandbox.
 	sendBack(t, s, turn)
 	for _, step := range []sandbox.AppendStep{sandbox.AppendBegin, sandbox.AppendWithdraw} {
 		taken, err := s.AppendBridgeCall(t.Context(), turn, sandbox.BridgeAppend{Step: step, Launch: first,
-			Round: round, Call: madeAt("delegate", 2, 2)})
+			Round: round, Call: madeAt("run_report", 2, 2)})
 		if err != nil || taken {
 			t.Errorf("the earlier round's %q step = %v, %v; want it not taken, and no error", step, taken, err)
 		}
@@ -691,8 +622,7 @@ func testABeginOrWithdrawalOfAnEarlierRoundIsNeverTaken(t *testing.T, s sandbox.
 // A RECORD OF AN EARLIER ROUND ASKED AGAIN IS LISTED ONCE. A session that
 // cannot tell a record that did not land from one whose answer was lost asks
 // again; with no place to match, the log finds the call by its instant, name
-// and identity, lists it once, its number unchanged, and counts what it
-// absorbed once.
+// and identity, lists it once, its number unchanged.
 //
 // Mutation: list an earlier round's record without asking whether the log
 // lists it already, and it is listed twice.
@@ -701,28 +631,24 @@ func testARecordOfAnEarlierRoundAskedAgainIsListedOnce(t *testing.T, s sandbox.P
 	first := mustLaunched(t, s, run(turn))
 	round := mustGet(t, s, turn).Round
 	sendBack(t, s, turn)
-	late := sandbox.BridgeAppend{Launch: first, Round: round, Call: madeAt("delegate", 4, 4),
-		Absorbed: []sandbox.ElidedCall{{Name: "read_file", Digest: "d1", Calls: 1}}}
+	late := sandbox.BridgeAppend{Launch: first, Round: round, Call: madeAt("run_report", 4, 4)}
 	for ask := 1; ask <= 2; ask++ {
 		if !recordLate(t, s, turn, late) {
 			t.Errorf("ask %d of the earlier round's record was not answered recorded", ask)
 		}
 	}
 	got := mustLogged(t, s, turn).Log
-	listsExactly(t, got.Calls, []wantCall{{"delegate", 0, 1, true}})
+	listsExactly(t, got.Calls, []wantCall{{"run_report", 0, 1, true}})
 	if n := got.Appends(); n != 1 {
 		t.Errorf("the log counts %d appends, want the 1 call it took", n)
-	}
-	if a := got.Absorbed(); len(a) != 1 || a[0].Calls != 1 {
-		t.Errorf("the round's absorbed tally is %+v, want the record's one call, counted once", a)
 	}
 }
 
 // TWO CALLS OF AN EARLIER ROUND ANSWERED WITHOUT RUNNING ARE BOTH LISTED. A
 // call answered without running carries no instant, and an earlier round's
 // record has no place to match, so two such calls of one tool with the same
-// arguments are told apart by nothing the log keeps. Each is listed, and what
-// each absorbed counted: a record of one asked again is listed twice, an
+// arguments are told apart by nothing the log keeps. Each is listed: a record
+// of one asked again is listed twice, an
 // over-count, where matching them would list one call for two, an under-count.
 //
 // Mutation: match an earlier round's record with no instant to a listed one,
@@ -734,16 +660,12 @@ func testTwoCallsOfAnEarlierRoundAnsweredWithoutRunningAreBothListed(t *testing.
 	sendBack(t, s, turn)
 	for seq := 4; seq <= 5; seq++ {
 		if !recordLate(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round,
-			Call:     sandbox.BridgeCall{Name: "delegate", Seq: seq, Failed: true},
-			Absorbed: []sandbox.ElidedCall{{Name: "read_file", Digest: "d1", Calls: 1}}}) {
+			Call: sandbox.BridgeCall{Name: "run_report", Seq: seq, Failed: true}}) {
 			t.Fatalf("the earlier round's call %d was not recorded", seq)
 		}
 	}
 	got := mustLogged(t, s, turn).Log
-	listsExactly(t, got.Calls, []wantCall{{"delegate", 0, 1, true}, {"delegate", 0, 2, true}})
-	if a := got.Absorbed(); len(a) != 1 || a[0].Calls != 2 {
-		t.Errorf("the round's absorbed tally is %+v, want each call's one, counted twice", a)
-	}
+	listsExactly(t, got.Calls, []wantCall{{"run_report", 0, 1, true}, {"run_report", 0, 2, true}})
 }
 
 // AN EARLIER ROUND'S CALL MOVES NO PLACE OF THE ROUND. The record lands with
@@ -771,7 +693,7 @@ func testAnEarlierRoundsCallMovesNoPlaceOfTheRound(t *testing.T, s sandbox.Pendi
 			}
 		}
 		if !recordLate(t, s, turn, sandbox.BridgeAppend{Launch: first, Round: round,
-			Call: madeAt("delegate", 40, 4)}) {
+			Call: madeAt("run_report", 40, 4)}) {
 			t.Fatal("the record of the earlier round was not recorded")
 		}
 		return job
@@ -888,7 +810,7 @@ func testANewRoundCarriesTheCallsItsCollectionDidNotRead(t *testing.T, s sandbox
 		t.Fatalf("ClaimForResume = %v, %v", ok, err)
 	}
 	read := mustLogged(t, s, turn).Log.Read()
-	abandoned := madeAt("delegate", 4, 4)
+	abandoned := madeAt("run_report", 4, 4)
 	abandoned.Abandoned = true
 	collectedAt(t, s, turn, asking, round, abandoned, madeAt("post_message", 5, 5))
 	if _, first, err := s.MarkHeldCall(ctx, turn, asking, sandbox.Fence{}); err != nil || !first {
@@ -902,11 +824,11 @@ func testANewRoundCarriesTheCallsItsCollectionDidNotRead(t *testing.T, s sandbox
 	sendBackFrom(t, s, turn, &read)
 	got := mustLogged(t, s, turn).Log
 	listsExactly(t, got.Calls, []wantCall{
-		{"delegate", 0, 1, true},
+		{"run_report", 0, 1, true},
 		{"post_message", 0, 2, true},
 	})
 	if len(got.Calls) == 2 && (!got.Calls[0].Abandoned || got.Calls[1].Abandoned) {
-		t.Errorf("the carried calls are marked nobody-waited %v and %v, want the delegate's mark kept alone",
+		t.Errorf("the carried calls are marked nobody-waited %v and %v, want the report's mark kept alone",
 			got.Calls[0].Abandoned, got.Calls[1].Abandoned)
 	}
 	for _, name := range []string{"read_1", "read_3", "post_message", "tr_close_issue"} {
@@ -919,55 +841,6 @@ func testANewRoundCarriesTheCallsItsCollectionDidNotRead(t *testing.T, s sandbox
 	}
 }
 
-// A NEW ROUND CARRIES THE ABSORBED CALLS ITS COLLECTION DID NOT READ. The
-// collection seeded the turn's call log with what the log had absorbed at its
-// read; the new round's tally starts with only what was absorbed after it, by
-// identity, so nothing is seeded twice and nothing is lost. An identity the
-// read counted more of than the log now holds under it (the bound folded the
-// rest away since) carries none, never a negative count.
-//
-// Mutation: carry no absorbed calls, carry the whole tally, or carry an
-// identity's count below zero, and this goes red.
-func testANewRoundCarriesTheAbsorbedCallsItsCollectionDidNotRead(t *testing.T, s sandbox.PendingStore) {
-	a := func(digest string, calls int) sandbox.ElidedCall {
-		return sandbox.ElidedCall{Name: "read_file", Digest: digest, Calls: calls}
-	}
-	for _, tc := range []struct {
-		name  string
-		extra []sandbox.ElidedCall
-		want  []sandbox.ElidedCall
-	}{
-		{"what was absorbed after the read", nil, []sandbox.ElidedCall{a("d1", 1), a("d2", 1)}},
-		{"an identity the read counted more of", []sandbox.ElidedCall{a("d1", 5)},
-			[]sandbox.ElidedCall{a("d2", 1)}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			turn := "t-carry-absorbed-" + strings.ReplaceAll(tc.name, " ", "-")
-			job := mustLaunched(t, s, run(turn))
-			round := mustGet(t, s, turn).Round
-			if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: job, Round: round,
-				Call: madeAt("delegate", 1, 1), Absorbed: []sandbox.ElidedCall{a("d1", 2)}}) {
-				t.Fatal("the job's first worker was not recorded")
-			}
-			read := mustLogged(t, s, turn).Log.Read()
-			if tc.extra != nil {
-				read.Absorbed = tc.extra
-			}
-			if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: job, Round: round,
-				Call: madeAt("delegate", 2, 2), Absorbed: []sandbox.ElidedCall{a("d1", 1), a("d2", 1)}}) {
-				t.Fatal("the job's second worker was not recorded")
-			}
-			sendBackFrom(t, s, turn, &read)
-			got := mustLogged(t, s, turn).Log.Absorbed()
-			if !slices.EqualFunc(got, tc.want, func(x, y sandbox.ElidedCall) bool {
-				return x.Name == y.Name && x.Digest == y.Digest && x.Calls == y.Calls
-			}) {
-				t.Errorf("the new round's absorbed tally is %+v, want %+v", got, tc.want)
-			}
-		})
-	}
-}
-
 // A READ IS APPLIED ONLY TO THE LOG OF THE JOB IT READ. A relaunch carrying
 // the round on whose opening failed leaves the row on its job and the log on
 // the job before, in the same round; the store answers that row's log as empty
@@ -975,8 +848,7 @@ func testANewRoundCarriesTheAbsorbedCallsItsCollectionDidNotRead(t *testing.T, s
 // Applied to the log, a read through no call would carry every call of the
 // round, which an earlier read told, into a new round as late, or mark each
 // late where the round is carried on. An opening applies a read only while the
-// log is still open to the job it read: nothing carried, nothing marked, no
-// absorbed calls carried.
+// log is still open to the job it read: nothing carried, nothing marked.
 //
 // Mutation: apply a read of the log's round whatever job it read, and this
 // goes red.
@@ -988,8 +860,7 @@ func testAReadIsAppliedOnlyToTheLogOfTheJobItRead(t *testing.T, runs *stagedRuns
 		t.Helper()
 		job := mustLaunched(t, s, run(turn))
 		round := mustGet(t, s, turn).Round
-		if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: job, Round: round, Call: madeAt("delegate", 1, 1),
-			Absorbed: []sandbox.ElidedCall{{Name: "read_file", Digest: "d1", Calls: 1}}}) {
+		if !recordCall(t, s, turn, sandbox.BridgeAppend{Launch: job, Round: round, Call: madeAt("run_report", 1, 1)}) {
 			t.Fatal("the job's own call was not recorded")
 		}
 		carried := run(turn)
@@ -1011,9 +882,8 @@ func testAReadIsAppliedOnlyToTheLogOfTheJobItRead(t *testing.T, runs *stagedRuns
 		const turn = "t-read-unopened-new"
 		read := unopened(t, turn)
 		sendBackFrom(t, s, turn, &read)
-		if got := mustLogged(t, s, turn).Log; len(got.Calls) != 0 || len(got.Absorbed()) != 0 {
-			t.Errorf("the new round carried calls %+v and absorbed %+v from a read of another job's log, "+
-				"want none", got.Calls, got.Absorbed())
+		if got := mustLogged(t, s, turn).Log; len(got.Calls) != 0 {
+			t.Errorf("the new round carried calls %+v from a read of another job's log, want none", got.Calls)
 		}
 	})
 	t.Run("a round carried on", func(t *testing.T) {
@@ -1022,7 +892,7 @@ func testAReadIsAppliedOnlyToTheLogOfTheJobItRead(t *testing.T, runs *stagedRuns
 		next := run(turn)
 		next.Continues, next.BriefRead = true, &read
 		mustLaunched(t, s, next)
-		listsExactly(t, mustLogged(t, s, turn).Log.Calls, []wantCall{{"delegate", 1, 1, false}})
+		listsExactly(t, mustLogged(t, s, turn).Log.Calls, []wantCall{{"run_report", 1, 1, false}})
 	})
 }
 
@@ -1071,11 +941,11 @@ func testACarriedCallAskedAgainIsListedOnce(t *testing.T, s sandbox.PendingStore
 	job := mustLaunched(t, s, run(turn))
 	round := mustGet(t, s, turn).Round
 	read := mustLogged(t, s, turn).Log.Read()
-	outlived := sandbox.BridgeAppend{Launch: job, Round: round, Call: madeAt("delegate", 1, 1)}
+	outlived := sandbox.BridgeAppend{Launch: job, Round: round, Call: madeAt("run_report", 1, 1)}
 	collectedAt(t, s, turn, job, round, outlived.Call)
 	sendBackFrom(t, s, turn, &read)
 	if !recordLate(t, s, turn, outlived) {
 		t.Error("the carried call asked again was not answered recorded")
 	}
-	listsExactly(t, mustLogged(t, s, turn).Log.Calls, []wantCall{{"delegate", 0, 1, true}})
+	listsExactly(t, mustLogged(t, s, turn).Log.Calls, []wantCall{{"run_report", 0, 1, true}})
 }

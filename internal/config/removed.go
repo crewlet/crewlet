@@ -10,9 +10,9 @@ import "strings"
 //
 // The generic unknown-key refusal sends an upgrader to check spelling, and no
 // spelling of these works, so each entry says the key was removed and what
-// replaces it. Only keys removed by the identity and access rewrite (ADR-0152)
-// are here: each changes who reaches the deployment or what an agent may do at
-// a vendor, so its file's author most needs to read what changed.
+// replaces it: the identity and access rewrite's (ADR-0152), which change who
+// reaches the deployment or what an agent may do at a vendor, and the engine's
+// own sub-agents', which the harness's own sub-agents replace.
 var removedKeys = map[string]string{
 	"APIAuth.allow_anonymous_read": "`api.auth.allow_anonymous_read` was " +
 		"removed. Remove it; every request now needs a credential. For a " +
@@ -60,6 +60,19 @@ var removedKeys = map[string]string{
 		"removed. Remove it, and bind the token to the seat with " +
 		"`crewlet iam create -kind machine -login token:<id> -seat <handle> " +
 		"-grants none`",
+	// THE ENGINE'S OWN SUB-AGENTS are gone: a seat's executor fans out with
+	// its harness's own sub-agents.
+	"Company.workers": "`workers` was removed. Remove it; a seat's harness " +
+		"runs its own sub-agents in the seat's box",
+	"Role.workers": "`roles[].workers` was removed. Remove it; the seat's " +
+		"harness runs its own sub-agents in the seat's box",
+	"Role.llm_subagent": "`roles[].llm_subagent` was removed. Remove it; the " +
+		"seat's harness runs its own sub-agents, on the models it chooses",
+	"phaseLLMFields.subagent": "`roles[].llm.subagent` was removed. Remove it; " +
+		"the seat's harness runs its own sub-agents, on the models it chooses",
+	"TurnEngine.delegation": "`turn_engine.delegation` was removed. Remove it; " +
+		"a seat's harness runs its own sub-agents, bounded by its run's " +
+		"`roles[].sandbox.max_turns` and the seat's budget",
 }
 
 // removedKey is how [removedKeys] is addressed: the Go type yaml names in

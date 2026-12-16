@@ -32,30 +32,14 @@ func TestProbeRecoversTheTriStateOverARealWire(t *testing.T) {
 	}
 
 	cases := []struct {
-		tool  string
-		want  Annotations
-		write bool
+		tool string
+		want Annotations
 	}{
-		{
-			tool:  "silent",
-			want:  Annotations{},
-			write: false, // the whole point: nothing said is not "said no"
-		},
-		{
-			tool:  "partial",
-			want:  Annotations{Destructive: Yes},
-			write: true,
-		},
-		{
-			tool:  "explicit",
-			want:  Annotations{Title: "Open a PR", ReadOnly: No, OpenWorld: Yes, Idempotent: No},
-			write: true,
-		},
-		{
-			tool:  "reader",
-			want:  Annotations{ReadOnly: Yes},
-			write: false,
-		},
+		// The whole point: nothing said is not "said no".
+		{tool: "silent", want: Annotations{}},
+		{tool: "partial", want: Annotations{Destructive: Yes}},
+		{tool: "explicit", want: Annotations{Title: "Open a PR", ReadOnly: No, OpenWorld: Yes, Idempotent: No}},
+		{tool: "reader", want: Annotations{ReadOnly: Yes}},
 	}
 	for _, tc := range cases {
 		got, ok := byName[tc.tool]
@@ -64,9 +48,6 @@ func TestProbeRecoversTheTriStateOverARealWire(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Errorf("%s annotations = %+v, want %+v", tc.tool, got, tc.want)
-		}
-		if w := WritesToSharedSurface(got); w != tc.write {
-			t.Errorf("%s WritesToSharedSurface = %v, want %v", tc.tool, w, tc.write)
 		}
 	}
 }

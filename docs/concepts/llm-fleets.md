@@ -64,7 +64,7 @@ Fleets are written through [`/config/llm-fleets/{key}`](../reference/api-endpoin
 
 ## What a turn records
 
-The balancer is asked at the start of each piece of work: a phase, an executor launch, a worker, a helper's turn. A call that meets a limit is retried on the next pick, the failed member excluded, and the turn continues from its record there.
+The balancer is asked at the start of each piece of work: a phase, an executor launch, a helper's turn. A call that meets a limit is retried on the next pick, the failed member excluded, and the turn continues from its record there.
 
 - Each phase record (`agent_phase_completed` and its invocations), `executor_launched` and Ask Crewlet's `assistant_turn_completed` carry the decision beside `provider_key`: `fleet`, `strategy`, `share_at_pick` and `fleet_reason` (`lowest_share`, `within_threshold`, `next_in_order`, `overflow` or `limit_handover`). `agent_turn_completed` carries `provider_key`.
 - `llm_fleet_moved` reports work going to a member other than its home, `llm_fleet_full` a fleet with no member to take work, and `llm_fleet_room` a member with room again ([event system](event-system.md)).

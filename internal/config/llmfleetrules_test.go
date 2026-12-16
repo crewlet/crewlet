@@ -138,9 +138,9 @@ func TestAFleetReferenceIsAcceptedWhereOneKeyIsAndRefusedInAList(t *testing.T) {
 		{name: "llm", role: "    llm: fleet:claude-opus"},
 		{name: "llm in a mapping", role: "    llm: {default: fleet:claude-opus, review: fleet:default-fleet}"},
 		{name: "each phase in the mapping", role: "    llm:\n      default: claude-max\n" +
-			"      review: fleet:claude-opus\n      subagent: fleet:claude-opus\n" +
+			"      review: fleet:claude-opus\n" +
 			"      triage: fleet:claude-opus"},
-		{name: "each flat phase", role: "    llm_review: fleet:claude-opus\n    llm_subagent: fleet:claude-opus\n" +
+		{name: "each flat phase", role: "    llm_review: fleet:claude-opus\n" +
 			"    llm_triage: fleet:claude-opus"},
 		{name: "default-fleet, synthesised", role: "    llm: fleet:default-fleet"},
 		{name: "assistant.model", rest: "assistant: {model: fleet:claude-opus}"},

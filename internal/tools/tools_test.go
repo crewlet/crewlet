@@ -326,94 +326,9 @@ func TestAPresumedWriteIsAnMCPToolNobodyMarkedEitherWay(t *testing.T) {
 	}
 }
 
-func TestTheCatalogueNamesServersRatherThanExpandingThem(t *testing.T) {
-	t.Parallel()
-	// A real server publishes dozens of tools, and an executor shown all of
-	// them works against a wall of text. Naming the server keeps the prompt
-	// prefix stable while its catalogue changes underneath.
-	r := tools.NewRegistry()
-	first := tool("reflect")
-	first.desc = "Record a lesson.\nMore detail on a second line."
-	mustRegister(t, r, first, tools.OriginBuiltin)
-	for _, n := range []string{"gh_a", "gh_b"} {
-		mustRegister(t, r, tool(n), tools.Origin("github"))
-	}
-
-	got := r.Snapshot().Discoverable(nil)
-	if !strings.Contains(got, "- reflect: Record a lesson.") {
-		t.Errorf("the builtin is missing its one-line description:\n%s", got)
-	}
-	// A MULTI-LINE DESCRIPTION SURVIVES WHOLE, indented under its bullet.
-	// Keeping only the first line preserved the one-entry-per-bullet shape
-	// by throwing away the content that shape was carrying — a tool's
-	// argument rules and preconditions live below its opening sentence.
-	if !strings.Contains(got, "More detail on a second line.") {
-		t.Errorf("a description was cut at its first line:\n%s", got)
-	}
-	if !strings.Contains(got, "\n  More detail") {
-		t.Errorf("a continuation line was not indented under its bullet:\n%s", got)
-	}
-	if strings.Contains(got, "gh_a") {
-		t.Errorf("an MCP server's tools were expanded:\n%s", got)
-	}
-	if !strings.Contains(got, "`github`") {
-		t.Errorf("the MCP server is not named:\n%s", got)
-	}
-	// One line per server, however many tools it serves.
-	if n := strings.Count(got, "github"); n != 1 {
-		t.Errorf("the server is named %d times:\n%s", n, got)
-	}
-}
-
-// AN ACTIVE TOOL IS NOT LISTED AGAIN. Its whole definition already reaches the
-// model with every request, so a prompt that also listed it paid for its
-// description twice — on the executor, which holds every first-party tool from
-// its first round, that copy was most of the system prompt.
-//
-// A server stays listed while ANY of its tools is still to be discovered,
-// because the line is how the model learns the rest exist; and nothing to
-// discover is the empty string, which a prompt builder reads as no section —
-// "(no tools available)" over a phase holding a full surface would be false.
-func TestOnlyWhatIsNotActiveIsDiscoverable(t *testing.T) {
-	t.Parallel()
-	r := tools.NewRegistry()
-	for _, n := range []string{"lookup", "search"} {
-		mustRegister(t, r, tool(n), tools.OriginBuiltin)
-	}
-	for _, n := range []string{"gh_a", "gh_b"} {
-		mustRegister(t, r, tool(n), tools.Origin("github"))
-	}
-	mustRegister(t, r, tool("jira_get"), tools.Origin("jira"))
-	snap := r.Snapshot()
-
-	got := snap.Discoverable([]string{"lookup", "gh_a", "jira_get"})
-	lines := strings.Split(got, "\n")
-	if slices.Contains(lines, "- lookup") {
-		t.Errorf("an active tool is listed again:\n%s", got)
-	}
-	if !slices.Contains(lines, "- search") {
-		t.Errorf("an inactive first-party tool is missing:\n%s", got)
-	}
-	if !strings.Contains(got, "`github`") {
-		t.Errorf("a server with a tool still to discover is not named:\n%s", got)
-	}
-	if strings.Contains(got, "jira") {
-		t.Errorf("a server whose every tool is active is still named:\n%s", got)
-	}
-
-	if got := snap.Discoverable(snap.Names()); got != "" {
-		t.Errorf("a surface holding everything has %q to discover, want nothing", got)
-	}
-	if got := tools.NewRegistry().Snapshot().Discoverable(nil); got != "" {
-		t.Errorf("an empty snapshot renders %q, want nothing", got)
-	}
-}
-
-// A TOOL A SNAPSHOT LEAVES OUT IS OUT OF EVERYTHING READ FROM IT: the
-// catalogue a phase is shown, and the activation it can make by name. Left off
-// a phase's active list alone, a tool was still listed to it and one
-// activate_tool call away.
-func TestASnapshotWithoutAToolNeitherListsNorActivatesIt(t *testing.T) {
+// A TOOL A SNAPSHOT LEAVES OUT IS OUT OF EVERYTHING READ FROM IT: the names a
+// phase is offered from, its lookup, and a surface built naming it.
+func TestASnapshotWithoutAToolNeitherListsNorOffersIt(t *testing.T) {
 	t.Parallel()
 	r := tools.NewRegistry()
 	for _, n := range []string{"keep", "drop"} {
@@ -422,20 +337,17 @@ func TestASnapshotWithoutAToolNeitherListsNorActivatesIt(t *testing.T) {
 	full := r.Snapshot()
 	narrowed := full.Without("drop", "never-registered")
 
-	if got := narrowed.Discoverable(nil); strings.Contains(got, "drop") || !strings.Contains(got, "keep") {
-		t.Errorf("catalogue = %q, want the kept tool and not the dropped one", got)
-	}
 	if !slices.Equal(narrowed.Names(), []string{"keep"}) {
 		t.Errorf("names = %v", narrowed.Names())
 	}
 	if _, held := narrowed.Lookup("drop"); held {
 		t.Error("a dropped tool can still be looked up")
 	}
-	if tools.NewSurface("execute", narrowed, nil).Activate("drop") {
-		t.Error("a dropped tool can still be activated by name")
+	if got := tools.NewSurface("execute", narrowed, []string{"keep", "drop"}).Active(); !slices.Equal(got, []string{"keep"}) {
+		t.Errorf("a surface over the narrowed snapshot offers %v, want only what it holds", got)
 	}
 	// A COPY: the snapshot it was made from is unchanged.
-	if _, held := full.Lookup("drop"); !held || !strings.Contains(full.Discoverable(nil), "drop") {
+	if _, held := full.Lookup("drop"); !held || !slices.Contains(full.Names(), "drop") {
 		t.Error("narrowing a snapshot changed the one it was made from")
 	}
 }
@@ -459,39 +371,27 @@ func TestASnapshotDoesNotMoveUnderAPhase(t *testing.T) {
 	}
 }
 
-func TestASurfaceOffersOnlyWhatWasActivated(t *testing.T) {
+// A SURFACE OFFERS ONLY THE NAMES IT WAS BUILT WITH: the rest of its snapshot
+// is held, never offered.
+func TestASurfaceOffersOnlyWhatItWasBuiltWith(t *testing.T) {
 	t.Parallel()
-	// Everything in the snapshot is REACHABLE but not offered: that is
-	// what discovery is for, and why an executor is not handed the whole of
-	// a large server's catalogue in its prompt.
 	r := tools.NewRegistry()
 	for _, n := range []string{"a", "b", "c"} {
 		mustRegister(t, r, tool(n), tools.OriginBuiltin)
 	}
-	s := tools.NewSurface("execute", r.Snapshot(), []string{"a"})
-	if got := defNames(s.ToolDefs()); !slices.Equal(got, []string{"a"}) {
-		t.Errorf("offered %v, want just the activated one", got)
-	}
-	if !s.Activate("b") {
-		t.Error("activating a registered tool reported a miss")
-	}
-	if got := defNames(s.ToolDefs()); !slices.Equal(got, []string{"a", "b"}) {
-		t.Errorf("offered %v after activation", got)
-	}
-	if s.Activate("nope") {
-		t.Error("activating an unregistered tool reported success")
+	s := tools.NewSurface("execute", r.Snapshot(), []string{"a", "c"})
+	if got := defNames(s.ToolDefs()); !slices.Equal(got, []string{"a", "c"}) {
+		t.Errorf("offered %v, want the two it was built with", got)
 	}
 }
 
-func TestActivatingTwiceOffersTheToolOnce(t *testing.T) {
+func TestANameGivenTwiceIsOfferedOnce(t *testing.T) {
 	t.Parallel()
 	// A duplicate in the offered list is a duplicate in the request, which
-	// the vendor rejects, so one model repeating itself would fail the
-	// whole round.
+	// the vendor rejects, so one repeated name would fail the whole round.
 	r := tools.NewRegistry()
 	mustRegister(t, r, tool("a"), tools.OriginBuiltin)
-	s := tools.NewSurface("execute", r.Snapshot(), []string{"a"})
-	s.Activate("a")
+	s := tools.NewSurface("execute", r.Snapshot(), []string{"a", "a"})
 	if got := defNames(s.ToolDefs()); !slices.Equal(got, []string{"a"}) {
 		t.Errorf("offered %v", got)
 	}
@@ -522,9 +422,8 @@ func TestAToolWithNoArgumentsGetsAValidSchema(t *testing.T) {
 
 func TestAnUnofferedToolAndAnUnknownOneReadDifferently(t *testing.T) {
 	t.Parallel()
-	// The model can act on the difference: a name that exists but was not
-	// offered is something to activate; a name that does not exist is
-	// something to stop trying.
+	// A reader hunting a wasted round needs the difference: a name that
+	// exists but this phase withholds, or one nothing registered.
 	r := tools.NewRegistry()
 	mustRegister(t, r, tool("offered"), tools.OriginBuiltin)
 	mustRegister(t, r, tool("registered"), tools.OriginBuiltin)
@@ -534,7 +433,7 @@ func TestAnUnofferedToolAndAnUnknownOneReadDifferently(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if !res.Failed || !strings.Contains(res.Output, "activate") {
+	if !res.Failed || !strings.Contains(res.Output, "not offered") {
 		t.Errorf("an unoffered tool reported %q", res.Output)
 	}
 	res, err = s.Execute(context.Background(), llm.ToolCall{Name: "ghost"})
@@ -686,11 +585,11 @@ func TestNilArgumentsReachATheToolAsAnEmptyMap(t *testing.T) {
 	}
 }
 
-func TestAnUnresolvableNameIsNeverActivated(t *testing.T) {
+func TestAnUnresolvableNameIsNeverOffered(t *testing.T) {
 	t.Parallel()
-	// This is the invariant ToolDefs relies on: Activate is the only writer
-	// of the offered list and it admits nothing the frozen snapshot cannot
-	// resolve. Break it and ToolDefs dereferences a nil tool.
+	// This is the invariant ToolDefs relies on: NewSurface admits nothing
+	// the frozen snapshot cannot resolve. Break it and ToolDefs dereferences
+	// a nil tool.
 	r := tools.NewRegistry()
 	mustRegister(t, r, tool("a"), tools.OriginBuiltin)
 	s := tools.NewSurface("execute", r.Snapshot(), []string{"a", "gone"})

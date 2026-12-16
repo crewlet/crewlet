@@ -222,39 +222,8 @@ func TestACallWhoseIdentityWasNotKeptIsAnOverCount(t *testing.T) {
 	if got := log.Ordinal("join", a); got != 3 {
 		t.Errorf("a call after three calls whose tool is unknown counts %d, want 3", got)
 	}
-	if got := log.Fork().Ordinal("update", a); got != 4 {
-		t.Errorf("a fork counts %d, want the run's 4", got)
-	}
-}
-
-// A WORKER COUNTS FROM THE RUN AND ITS OWN CALLS, NEVER A SIBLING'S — and its
-// calls reach the run once it is absorbed.
-func TestAForkCountsItsOwnCallsAndIsAbsorbed(t *testing.T) {
-	t.Parallel()
-	a, b := map[string]any{"status": "in_progress"}, map[string]any{"status": "done"}
-	run := turnctx.NewCallLog()
-	run.Record("update", toolargs.Of(nil, a))
-
-	first, second := run.Fork(), run.Fork()
-	if got := first.Ordinal("update", b); got != 1 {
-		t.Fatalf("a fork counts %d different calls before it, want the run's 1", got)
-	}
-	first.Record("update", toolargs.Of(nil, b))
-	if got := second.Ordinal("update", a); got != 0 {
-		t.Fatalf("a sibling's call reached another fork (count %d, want 0) — a "+
-			"count that depends on which sibling finished first is one a re-run "+
-			"does not reproduce", got)
-	}
-	if got := run.Ordinal("update", a); got != 0 {
-		t.Fatalf("a fork's call reached the run before it was absorbed (count %d)", got)
-	}
-
-	run.Absorb(first)
-	run.Absorb(second)
-	if got := run.Ordinal("update", a); got != 1 {
-		t.Fatalf("after the wave the run counts %d different calls before a "+
-			"repeat of its first, want the worker's 1 — the repeat would take "+
-			"the first copy's id with the worker's value in place", got)
+	if got := log.Admit("update", toolargs.Of(nil, a)).Ordinal("update", a); got != 4 {
+		t.Errorf("an admitted call counts %d, want the run's 4", got)
 	}
 }
 
@@ -263,7 +232,7 @@ func TestAForkCountsItsOwnCallsAndIsAbsorbed(t *testing.T) {
 // none admitted after, so a re-run that makes the same calls in the same order
 // reproduces every count however its tools happen to finish.
 //
-// Mutation: hand back the run's own log rather than a fork, and the first
+// Mutation: hand back the run's own log rather than a copy, and the first
 // call counts the second, admitted after it; leave the record to the return,
 // and the run counts nothing before a fourth.
 func TestAdmittedCallsCountInTheOrderTheyArrived(t *testing.T) {
@@ -289,12 +258,6 @@ func TestAdmittedCallsCountInTheOrderTheyArrived(t *testing.T) {
 	if got := run.Ordinal("update", b); got != 2 {
 		t.Fatalf("the run counts %d calls before a fourth, want the two that differ", got)
 	}
-	// What a call recorded on its own fork reaches the run once absorbed.
-	second.Record("comment", toolargs.Of(nil, b))
-	run.Absorb(second)
-	if got := run.Ordinal("comment", a); got != 1 {
-		t.Fatalf("a call's own fork was not absorbed (count %d, want 1)", got)
-	}
 	var none *turnctx.CallLog
 	if none.Admit("update", toolargs.Of(nil, a)) != nil {
 		t.Fatal("a nil log admitted a call")
@@ -307,7 +270,7 @@ func TestANilLogCountsNothing(t *testing.T) {
 	t.Parallel()
 	var log *turnctx.CallLog
 	log.Record("update", toolargs.Of(nil, map[string]any{"status": "done"}))
-	log.Absorb(log.Fork())
+	log.Admit("update", toolargs.Of(nil, map[string]any{"status": "done"}))
 	if got := log.Ordinal("update", map[string]any{"status": "todo"}); got != 0 {
 		t.Fatalf("a nil log counted %d", got)
 	}
@@ -321,41 +284,12 @@ func TestANilLogCountsNothing(t *testing.T) {
 func TestWithCallsDerivesATurn(t *testing.T) {
 	t.Parallel()
 	parent := &turnctx.Turn{RunID: "run-1", WorkKey: "work-1", Calls: turnctx.NewCallLog()}
-	fork := parent.Calls.Fork()
-	child := parent.WithCalls(fork)
-	if child == parent || child.CallLog() != fork || parent.CallLog() == fork {
+	admitted := parent.Calls.Admit("update", toolargs.Of(nil, nil))
+	child := parent.WithCalls(admitted)
+	if child == parent || child.CallLog() != admitted || parent.CallLog() == admitted {
 		t.Fatal("WithCalls changed the parent's log rather than deriving a turn")
 	}
 	if child.RunID != parent.RunID || child.WorkKey != parent.WorkKey {
 		t.Fatal("the derived turn lost the run it belongs to")
-	}
-}
-
-// A FORK'S OWN CALLS ARE THE ONES MADE ON IT. A call admitted on a fork may do
-// work of its own that the run's log takes in once it returns — a `delegate`'s
-// workers — and a record that keeps the call keeps that work beside it, which
-// is the fork's own calls and never the run's calls it was forked with; a fork
-// nothing was made on, and a nil log, have none.
-//
-// Mutation: hand back the whole fork, and the record counts the run's earlier
-// calls a second time; hand back nothing, and a worker's call is on no record.
-func TestAForksOwnCallsAreTheOnesMadeOnIt(t *testing.T) {
-	t.Parallel()
-	run := turnctx.NewCallLog()
-	run.Record("join_channel", toolargs.Of(nil, map[string]any{"channel": "R"}))
-	admitted := run.Admit("delegate", toolargs.Of(nil, map[string]any{"task": "tidy"}))
-	worker := admitted.Fork()
-	worker.Record("leave_channel", toolargs.Of(nil, map[string]any{"channel": "R"}))
-	admitted.Absorb(worker)
-	want := []turnctx.Called{{Tool: "leave_channel", Digest: turnctx.ArgsDigest(map[string]any{"channel": "R"})}}
-	if got := admitted.Own(); !slices.Equal(got, want) {
-		t.Errorf("the admitted call's own calls are %+v, want its worker's %+v", got, want)
-	}
-	if got := run.Fork().Own(); got != nil {
-		t.Errorf("a fork nothing was made on hands back %+v, want none", got)
-	}
-	var none *turnctx.CallLog
-	if got := none.Own(); got != nil {
-		t.Errorf("a nil log hands back %+v", got)
 	}
 }

@@ -54,7 +54,7 @@ func TestEveryAppendedCallIsNumberedInItsRound(t *testing.T) {
 		for i := 1; i <= taken; i++ {
 			// ITS PLACE IS NOT ITS NUMBER: the harness made the calls in
 			// another order than the log took them.
-			log.appendCall(BridgeCall{Name: fmt.Sprintf("c%03d", i), Seq: taken + 1 - i}, nil)
+			log.appendCall(BridgeCall{Name: fmt.Sprintf("c%03d", i), Seq: taken + 1 - i})
 		}
 		if log.Appends() != taken || len(log.Calls) != MaxBridgeCalls || log.Elided != taken-MaxBridgeCalls {
 			t.Fatalf("the log took %d calls, lists %d and counts %d without listing, want %d, %d and %d",
@@ -129,7 +129,7 @@ func TestEveryAppendedCallIsNumberedInItsRound(t *testing.T) {
 		var log BridgeLog
 		log.Round = "r1"
 		for i := 1; i <= MaxBridgeCalls+50; i++ {
-			log.appendCall(BridgeCall{Name: fmt.Sprintf("c%03d", i), Seq: i}, nil)
+			log.appendCall(BridgeCall{Name: fmt.Sprintf("c%03d", i), Seq: i})
 		}
 		approved := BridgeCall{Name: "tr_close_issue", Approved: true, HeldID: "held-1",
 			At: time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC)}
@@ -142,7 +142,7 @@ func TestEveryAppendedCallIsNumberedInItsRound(t *testing.T) {
 			t.Fatalf("a reader's copy numbers the approved call %d and the opening that appends it %d, want "+
 				"both %d: the log's next append", inRead, inOpening, want)
 		}
-		opening.appendCall(BridgeCall{Name: "next-job", Seq: opening.LastSeq() + 1}, nil)
+		opening.appendCall(BridgeCall{Name: "next-job", Seq: opening.LastSeq() + 1})
 		if got, _ := ordinalOf(opening.Calls, "next-job"); got != inOpening+1 {
 			t.Errorf("the next job's first call is numbered %d, want %d: after the call the opening appended "+
 				"first", got, inOpening+1)

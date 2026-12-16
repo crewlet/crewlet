@@ -160,8 +160,8 @@ func TestTwoRunsOfOneTriggerWriteOneOperation(t *testing.T) {
 	}
 }
 
-// AND A TURN WITH NO LEDGERABLE TRIGGER IS STILL IDEMPOTENT WITHIN ITS RUN. A
-// sub-agent's turn has no work key; seeding from the run keeps the within-run
+// AND A TURN WITH NO LEDGERABLE TRIGGER IS STILL IDEMPOTENT WITHIN ITS RUN.
+// Such a turn has no work key; seeding from the run keeps the within-run
 // guarantee (an empty seed would mint a fresh id per call) without inventing
 // a cross-run one.
 func TestATurnWithNoWorkKeySeedsFromItsRun(t *testing.T) {

@@ -222,12 +222,10 @@ func TestADeliveryClaimMustNameACallThatHappened(t *testing.T) {
 // Nothing citable at all is a different message: the model has not called an
 // outward tool yet, and telling it to pick from an empty list is useless.
 //
-// HOW TO DELIVER, AND HOW TO FIND A TOOL ONLY WHERE ONE CAN BE FOUND: an
-// executor holds every tool it can reach, so its refusal names no discovery
-// tool; a phase that reaches its MCP tools by discovery is told how to find one.
+// HOW TO DELIVER: a turn that delivered nothing is told so, and told to call
+// the tool that delivers where the request came from.
 //
-// Mutation: name the discovery pair whatever the surface, and the executor is
-// sent to two tools it does not hold.
+// Mutation: drop the remedy from the refusal, and this goes red.
 func TestNothingDeliveredYetSaysSoRatherThanListingNothing(t *testing.T) {
 	t.Parallel()
 	read := func() []ledger.Call { return []ledger.Call{{Name: "slack_history"}} }
@@ -239,25 +237,11 @@ func TestNothingDeliveredYetSaysSoRatherThanListingNothing(t *testing.T) {
 	if !strings.Contains(err.Error(), "Call the tool that delivers") {
 		t.Errorf("the refusal does not say how to deliver: %v", err)
 	}
-	if strings.Contains(err.Error(), "list_mcp_server_tools") {
-		t.Errorf("a surface with nothing to discover was sent to discovery: %v", err)
-	}
-
-	discovering := func() turn.Surface {
-		s := deliverySurface()
-		s.Discoverable = []string{"slack_post"}
-		return s
-	}
-	err = mustErr(t, decodeWork(turn.ToolReply(""), read, discovering), claim)
-	if !strings.Contains(err.Error(), "list_mcp_server_tools") {
-		t.Errorf("a phase that discovers its MCP tools is not told how to find one: %v", err)
-	}
 }
 
 // A REFUSAL ON THE TRACKER NAMES THE TRACKER'S OWN TOOLS, and claims a write
-// elsewhere only when there was one: discovery lists MCP servers' tools, never
-// the tracker's, so a read-only turn sent to discover the tracker's tool finds
-// a chat server and posts there.
+// elsewhere only when there was one: a read-only turn told only to deliver
+// finds a chat server and posts there.
 func TestARefusalOnTheTrackerNamesTheTrackersOwnTools(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{
@@ -266,8 +250,7 @@ func TestARefusalOnTheTrackerNamesTheTrackersOwnTools(t *testing.T) {
 			"comment_on_work_item": "work",
 			"slack_post_message":   "slack",
 		},
-		KnownReads:   []string{"get_work_item"},
-		Discoverable: []string{"slack_post_message"},
+		KnownReads: []string{"get_work_item"},
 	}
 	surface := func() turn.Surface { return s }
 	claim := `{"outcome":"delivered","summary":"s","deliveries":["comment_on_work_item"]}`
@@ -278,10 +261,8 @@ func TestARefusalOnTheTrackerNamesTheTrackersOwnTools(t *testing.T) {
 	if !strings.Contains(err.Error(), "comment_on_work_item") {
 		t.Errorf("the refusal does not name the tool that delivers on the tracker: %v", err)
 	}
-	for _, wrong := range []string{"list_mcp_server_tools", "somewhere else"} {
-		if strings.Contains(err.Error(), wrong) {
-			t.Errorf("the refusal says %q to a turn that only read: %v", wrong, err)
-		}
+	if strings.Contains(err.Error(), "somewhere else") {
+		t.Errorf("the refusal claims a write elsewhere to a turn that only read: %v", err)
 	}
 
 	chatted := decodeWork(turn.ToolReply("work"),

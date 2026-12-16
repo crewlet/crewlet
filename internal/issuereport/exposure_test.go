@@ -47,7 +47,7 @@ func isToolCall(f *ast.FuncDecl) bool {
 // can put text in front of a seat. Walked over the source, so a tool declared in
 // a new package fails here until that package is named.
 //
-// Mutation: drop internal/agent/subagent from the set, and this goes red.
+// Mutation: drop internal/agent/builtin from the set, and this goes red.
 func TestEveryPackageThatDeclaresAToolExecutesToolCalls(t *testing.T) {
 	t.Parallel()
 	root := sourcetree.Root(t)

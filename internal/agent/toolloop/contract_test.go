@@ -76,8 +76,8 @@ func TestTheDispatcherKeepsTheToolSessionContract(t *testing.T) {
 
 // suiteHarness is the harness the suite plays. Its one run is served as a harness whose
 // record the host does not read — so every call is placed the moment it
-// arrives, never held for a record that will not come — and that re-lists its
-// tools when told they changed. It stays out until the suite ends it: a harness the
+// arrives, never held for a record that will not come. It stays out until the
+// suite ends it: a harness the
 // host decided to stop is one it has not stopped yet, and its calls still
 // arrive. A later run of the phase calls nothing.
 type suiteHarness struct {
@@ -99,7 +99,7 @@ func (c *suiteHarness) Complete(ctx context.Context, req llm.Request) (*llm.Comp
 	if req.Tools == nil || c.runs.Add(1) > 1 {
 		return done, nil
 	}
-	served, err := req.Tools.Serve(ctx, llm.ServeOptions{Relists: true, Concurrency: llm.CallsAtOnce})
+	served, err := req.Tools.Serve(ctx, llm.ServeOptions{Concurrency: llm.CallsAtOnce})
 	if err != nil {
 		return nil, err
 	}
@@ -123,17 +123,15 @@ func contractSurface(t *testing.T, spec toolsessiontest.Spec) toolloop.Surface {
 	turn := &turnctx.Turn{RunID: "run-1", Seat: seat,
 		Org:   &org.Organization{Name: "Nimbus", Roles: []*org.Role{seat}},
 		Calls: turnctx.NewCallLog()}
-	var surf *tools.Surface
 	reg := tools.NewRegistry()
 	suspends := map[string]bool{}
 	for _, tool := range spec.Tools {
-		if err := reg.Register(&suiteTool{tool: tool, surface: func() *tools.Surface { return surf }},
-			tools.OriginBuiltin); err != nil {
+		if err := reg.Register(&suiteTool{tool: tool}, tools.OriginBuiltin); err != nil {
 			t.Fatalf("Register(%s): %v", tool.Name, err)
 		}
 		suspends[tool.Name] = tool.Suspends
 	}
-	surf = tools.NewSurface("execute", reg.Snapshot(), spec.Offered).ForTurn(turn)
+	surf := tools.NewSurface("execute", reg.Snapshot(), spec.Offered).ForTurn(turn)
 	return parkingSurface{Surface: surf, suspends: suspends}
 }
 
@@ -166,8 +164,7 @@ func (s parkingSurface) Admit(name string, args map[string]any) toolloop.Admitte
 
 // suiteTool is one of the suite's tools as a seat tool.
 type suiteTool struct {
-	tool    toolsessiontest.Tool
-	surface func() *tools.Surface
+	tool toolsessiontest.Tool
 }
 
 func (s *suiteTool) Name() string        { return s.tool.Name }
@@ -185,7 +182,7 @@ func (s *suiteTool) Call(context.Context, map[string]any) (tools.Result, error) 
 func (s *suiteTool) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	args map[string]any) (tools.Result, error) {
 	out := s.tool.Run(ctx, toolsessiontest.ToolCall{
-		Args: args, Ordinal: turn.CallLog().Ordinal(s.tool.Name, args), Activate: s.surface().Activate,
+		Args: args, Ordinal: turn.CallLog().Ordinal(s.tool.Name, args),
 	})
 	return tools.Result{Output: out, Images: s.tool.Images}, nil
 }

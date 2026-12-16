@@ -25,14 +25,13 @@ import (
 )
 
 // storedRevisionDoc is what a store can hold and this build could not have
-// written: a field only a newer build knows, and a delegate template naming a
-// model provider the company does not configure, which this build's validator
+// written: a field only a newer build knows, and a seat naming a model
+// provider the company does not configure, which this build's validator
 // refuses.
 const storedRevisionDoc = `{"name":"Nimbus",` +
 	`"a_setting_from_a_newer_build":{"depth":3},` +
 	`"providers":{"sandbox":{"fake":true},"llm":{"main":{"model":"claude-sonnet-5"}}},` +
-	`"workers":{"researcher":{"description":"reads sources and reports findings",` +
-	`"system_prompt":"You research.","model":"nonexistent"}}}`
+	`"roles":[{"name":"CEO","handle":"ceo","llm":"nonexistent"}]}`
 
 // serveStored stores raw bytes as the revision this node boots on, the way one
 // its reconciler applied lands there, and returns its id.

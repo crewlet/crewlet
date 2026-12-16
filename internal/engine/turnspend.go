@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -110,7 +109,6 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 	ended time.Time,
 ) segmentCharge {
 	item, _ := completedWorkItem(t.workItem, t.workItemBasis, t.written, res.Suspended)
-	job := t.jobEngine
 	tokens := t.segmentTokens(spend)
 	own := worklet.TurnSpend{
 		Rounds:     spend.Rounds,
@@ -119,7 +117,6 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 		CacheRead:  tokens.CacheRead,
 		CacheWrite: tokens.CacheWrite,
 		WallMs:     int(max(ended.Sub(t.startedAt), 0) / time.Millisecond),
-		Workers:    spend.Workers + job.Workers,
 		SentBack:   spend.SentBack,
 		Gapped:     tokens.Gapped,
 	}
@@ -166,16 +163,12 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 // segmentTokens is the segment's model tokens, the one sum the turn's tally
 // and its item's charge both read: its phases as their records state them (a
 // phase resumed across a park is paid by the segment it finished in, never
-// twice), its delegated workers, metered beside the phases, and the run it
-// collected — that run's usage and the workers the engine ran for it while no
-// segment ran ([runner.BridgedSpend], [sandbox.ResumeRequest.Engine]). No
-// auxiliary call is in it: a wake triage's spend is the ledger's alone
-// (ADR-0022).
+// twice) and the run it collected: that run's usage. No auxiliary call is in
+// it: a wake triage's spend is the ledger's alone (ADR-0022).
 func (t turnTelemetry) segmentTokens(spend runner.Spend) types.TurnTokens {
-	job := t.jobEngine
 	return types.TurnTokens{
-		Input:      spend.InputTokens + spend.WorkerInput + t.jobInput + job.WorkerInput,
-		Output:     spend.OutputTokens + spend.WorkerOutput + t.jobOutput + job.WorkerOutput,
+		Input:      spend.InputTokens + t.jobInput,
+		Output:     spend.OutputTokens + t.jobOutput,
 		CacheRead:  spend.CacheRead + t.jobCacheRead,
 		CacheWrite: spend.CacheWrite + t.jobCacheWrite,
 		Gapped:     gapped(t.jobGap),
@@ -197,7 +190,6 @@ func gapped(g types.SpendGap) int {
 func (t turnTelemetry) closingAfter(parked segmentCharge, at time.Time) turnTelemetry {
 	t.jobInput, t.jobOutput, t.jobCacheRead, t.jobCacheWrite = 0, 0, 0, 0
 	t.jobGap = ""
-	t.jobEngine = sandbox.EngineSpend{}
 	t.startedAt = at
 	t.uncharged = parked.carry
 	t.soFar = parked.soFar
@@ -241,7 +233,6 @@ func addUncharged(s worklet.TurnSpend, u *execstate.Uncharged) worklet.TurnSpend
 	s.CacheRead += u.CacheRead
 	s.CacheWrite += u.CacheWrite
 	s.WallMs += u.WallMs
-	s.Workers += u.Workers
 	s.SentBack += u.SentBack
 	s.Gapped += u.Gapped
 	return s
@@ -252,7 +243,7 @@ func unchargedOf(s worklet.TurnSpend) *execstate.Uncharged {
 	return &execstate.Uncharged{
 		Turns: s.Turns, Rounds: s.Rounds, Input: s.Input, Output: s.Output,
 		CacheRead: s.CacheRead, CacheWrite: s.CacheWrite, WallMs: s.WallMs,
-		Workers: s.Workers, SentBack: s.SentBack, Gapped: s.Gapped,
+		SentBack: s.SentBack, Gapped: s.Gapped,
 	}
 }
 

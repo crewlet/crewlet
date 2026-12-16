@@ -68,12 +68,6 @@ type Work struct {
 	// call log counts them, and the reviewer is told how many there were.
 	Elided []ledger.Elided
 
-	// Absorbed is the calls the run's call log took in from the round's own
-	// calls' work — a delegated worker's — by identity: no call of the
-	// round, so no delivery check reads them, and the round closes with them
-	// ([ledger.Iteration.Absorbed]) so a later segment's call log counts them.
-	Absorbed []ledger.Elided
-
 	// Inherited is how many of Calls, at the front, an EARLIER ATTEMPT
 	// made. A resumed executor's record is its run's calls over the bridge,
 	// made before the segment that collects it, because the delivery check
@@ -209,19 +203,6 @@ type Surface struct {
 	// for the corrections that say a turn wrote somewhere else or reached
 	// somebody, which never say so of a presumed write ([KnownDelivered]).
 	PresumedWrites []string
-	// Discoverable is every tool the phase reaches only by DISCOVERING it
-	// — an MCP server's, which `list_mcp_server_tools` lists and
-	// `activate_tool` promotes onto the next round — and nothing on a phase
-	// that holds every tool it can reach: the executor, whose MCP tools
-	// are its harness's to keep out of its requests.
-	//
-	// It exists for one sentence: the one a delivery refusal ends with,
-	// saying how to reach the surface the asker is waiting on (see
-	// [Remedy]). That sentence used to send every seat to discovery, which
-	// is right for a vendor's surface and wrong for Worklet and Doclet: a
-	// seat woken by a work-item comment followed it to the only MCP server
-	// it held and posted in a chat channel the check could never count.
-	Discoverable []string
 }
 
 // Reaches reports whether this surface holds any tool that delivers to the
@@ -249,8 +230,8 @@ type Phases interface {
 	//
 	// The surface it reports is the one the delivery check judges against,
 	// which is why it comes back from the phase rather than being assumed:
-	// activating a tool mid-run changes the catalogue, and judging a real
-	// delivery against a stale one reads it as no delivery at all.
+	// the phase builds its own surface as it runs, and judging a real
+	// delivery against a catalogue built before reads it as no delivery.
 	Execute(ctx context.Context, round int, notes string, history []ledger.Iteration) (Work, Surface, error)
 
 	// Review judges the round against the engine's record of it.
@@ -335,10 +316,6 @@ type Settings struct {
 
 	// DelegationDepthLimit caps colleague-to-colleague chains. 0 disables.
 	DelegationDepthLimit int
-
-	// SkipNames are meta-tools filtered from the ledger — never a delivery,
-	// so pure noise in a record of what already happened that matters.
-	SkipNames []string
 
 	// Fleet is the fleet's time the wall-clock cap is judged on (the
 	// engine's FleetTime), injectable so a test can drive it without
@@ -748,7 +725,6 @@ func Run(ctx context.Context, ph Phases, set Settings, in Input) (_ Result, err 
 			Intent:    work.Summary,
 			Calls:     closedCalls(work.Calls),
 			Elided:    work.Elided,
-			Absorbed:  work.Absorbed,
 			// Only the reads actually CALLED, not the whole surface's
 			// annotation set. Rendering is a membership test either way,
 			// so the block reads the same — but the row is persisted

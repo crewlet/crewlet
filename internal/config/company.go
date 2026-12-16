@@ -178,12 +178,6 @@ type Company struct {
 	// loop, so past that successive batches beat one megaprompt.
 	NotificationCoalesceMaxBatch int `yaml:"notification_coalesce_max_batch,omitempty" json:"notification_coalesce_max_batch,omitempty" js:"min=1;max=100" desc:"Events drained into one batch before partitioning by conversation, 1..100. Bounds a digest too, since a digest cannot exceed a drain."`
 
-	// Workers are the reusable delegate templates a seat's executor hands
-	// work to, keyed by the name it types into a `delegate` call. See
-	// workers.go for why a template exists at all and why naming a tool in
-	// one grants nothing.
-	Workers map[string]Worker `yaml:"workers,omitempty" json:"workers,omitempty" desc:"Reusable delegate templates, keyed by the name an executor calls them by."`
-
 	// Roles are the seats that belong to no unit — a CEO, a cross-cutting
 	// advisor, the founder's own human seat.
 	Roles []Role `yaml:"roles,omitempty" json:"roles,omitempty" desc:"Seats belonging to no unit."`
@@ -626,7 +620,6 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 	p.wrap(c.validateChat())
 	p.wrap(c.validateContainerKeys())
 	p.wrap(c.validateProviderKeys())
-	p.wrap(c.validateWorkers())
 	p.wrap(c.validateExecutors())
 	p.wrap(c.validateExecutorFloor())
 	p.wrap(c.validateSandboxPlacement())
@@ -1555,8 +1548,7 @@ func (c *Company) validateExecutors() error {
 				"this seat's executor runs on fleet %s, whose members are %s, and none of them "+
 					"can run the executor: a seat's executor is its harness's own run, which "+
 					"only %s have. Point `llm` at a fleet or an entry on %s, and keep this fleet "+
-					"for the reviewer, workers and side passes with llm_review, llm_subagent "+
-					"or llm_triage",
+					"for the reviewer and side passes with llm_review or llm_triage",
 				seat.fleet, c.describeChain(seat.chain), words.And(ExecutorHarnesses()),
 				words.Or(ExecutorHarnesses()))
 			continue
@@ -1566,9 +1558,8 @@ func (c *Company) validateExecutors() error {
 				"this seat's executor chain is %s, and no member of it can run the "+
 					"executor: a seat's executor is its harness's own run, which "+
 					"only %s have. Point `llm` at an entry with harness: %s "+
-					"(and keep these entries for the reviewer, workers and "+
-					"side passes with llm_review, llm_subagent or llm_triage), "+
-					"or move one of them to %s",
+					"(and keep these entries for the reviewer and side passes "+
+					"with llm_review or llm_triage), or move one of them to %s",
 				c.describeChain(seat.chain), words.And(ExecutorHarnesses()), words.Or(ExecutorHarnesses()),
 				words.Or(ExecutorHarnesses()))
 			continue
@@ -1620,8 +1611,8 @@ func (c *Company) validateExecutors() error {
 //
 // A WARNING AND NOT A RULE, because the chain is valid: a launch skips the
 // member and runs on the rest, and the member still serves every text phase
-// that falls back to `llm` — the reviewer, workers and side passes — which
-// any harness can. What the author should still know is that
+// that falls back to `llm` — the reviewer and side passes — which any
+// harness can. What the author should still know is that
 // the executor never falls back to it, so a chain written as "Claude, then
 // Codex when Claude's plan is spent" falls back to nothing. AT THE SEAT'S
 // `llm`, which is where either reading is written.
@@ -1642,7 +1633,7 @@ func (c *Company) executorWarnings() []Warning {
 		w := executorSkipsAdvice.raise(at(seat.path, "llm"), fmt.Sprintf("%s's executor never runs on "+
 			"%s: a seat's executor is its harness's own run, which only %s have, "+
 			"so a launch skips it and runs on %s alone. That is fine if it is there "+
-			"for the reviewer, workers and side passes, which fall back to `llm`; "+
+			"for the reviewer and side passes, which fall back to `llm`; "+
 			"otherwise take it out",
 			handle, c.describeChain(skipped), words.And(ExecutorHarnesses()), c.describeChain(runners)))
 		models := make([]words.Said, len(skipped))

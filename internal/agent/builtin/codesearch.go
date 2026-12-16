@@ -330,7 +330,7 @@ func (d CodeDeps) searchHolds(ctx context.Context, turn *turnctx.Turn, tool stri
 			}
 		}
 		// LoadOrStore, as a fact is kept ([turnctx.Lookups]): a racing page
-		// of the same search (the turn's workers) keeps the first resolution;
+		// of the same search (the turn's calls side by side) keeps the first resolution;
 		// this page floors at its own, the freshest it holds.
 		turn.LookedUp().LoadOrStore(key, live)
 		refs = append(refs, live...)

@@ -368,7 +368,7 @@
   - `internal/engine.TestALaunchedSessionsCallOutlivingItsJobIsListedInItsRound`
   - `internal/engine.TestAReopenedSessionsLateCallIsListedInItsRound`
   - `internal/engine.TestALateCallsAppendIsAskedOnceAndAnswersNoError`
-  - `internal/engine.TestACallTheLogTookIsNeverSaidToHaveLostItsOutcomeWhateverBecameOfItsSpend`
+  - `internal/engine.TestACallTheLogTookIsNeverSaidToHaveLostItsOutcomeWhateverBecameOfItsFold`
   - `internal/engine.TestAResumeHandsTheRunnerHowManyLateCallsItsLogDropped`
   - `internal/sandbox.TestAnOpeningCountsLateTheCallsTakenAfterItsReadThatTheMiddleDropped`
   - `internal/sandbox.TestALaterAttemptAtAnAnswerIsHandedTheCallTheFirstMade`
@@ -544,15 +544,14 @@
   - `internal/agent/prompts.TestACountedHeldCallIsOneOfItsEntrysCalls`
   - `internal/agent/prompts.TestAReviewNotKeptIsSaidAsGoneNeverAsACopyTheEngineHolds`
   - `internal/sandbox/sandboxtest`
-  - `ALateCallOfTheRoundIsListedMarkedAndPaidByNoJob`
+  - `ALateCallOfTheRoundIsListedAndMarked`
   - `ALateCallAskedAgainIsListedOnce`
   - `ALateCallKeepsItsMarkThroughEveryWriteOfItsRound`
-  - `ALateCallWritesNoJobsSpend`
   - `ALateSubmissionNeverTakesTheRoundsWholeShare`
   - `OfTwoSubmissionsAtOnePlaceTheOneTakenLastIsKeptWhole`
   - `TheCallAPersonApprovedIsNeverLate`
   - `ACallTakenAfterTheBriefsReadIsMarkedLateByTheOpening`
-  - `ACallNobodyWaitedForKeepsItsMarkAndIsPaidByItsJob`
+  - `ACallNobodyWaitedForKeepsItsMark`
   - `ACallsEntryIsUpdatedOnceByItsIdentity`
   - `ALogAtItsCallsInFlightRefusesTheNextBegin`
   - `ALaterCallIsNumberedAfterACallStillInFlight`
@@ -563,7 +562,6 @@
   - `AnEarlierRoundsCallMovesNoPlaceOfTheRound`
   - `WhatAnEarlierRoundsCallCommittedIsTheNextRounds`
   - `ANewRoundCarriesTheCallsItsCollectionDidNotRead`
-  - `ANewRoundCarriesTheAbsorbedCallsItsCollectionDidNotRead`
   - `ANewRoundStartsWithTheTallyOfTheRoundBefore`
   - `ACallCarriesItsHarnessIDWholeAndIsNeverFoundByIt`
   - `TheCallAPersonApprovedIsACallOfItsRound`
@@ -739,7 +737,6 @@
   - `internal/agent/runner.TestASessionThatMayHoldAnEarlierTurnIsToldItsCallsAreNoneListed`
   - `internal/agent/runner.TestCallsTheRecordNoLongerListsAreNamedByTheToolsTold`
   - `internal/agent/runner.TestASessionThatMayHoldItsEarlierRoundsAsASummaryIsToldSo`
-  - `internal/agent/runner.TestCallsWorkersMadeAreNamedByTheToolsTold`
   - `internal/agent/runner.TestTheOtherCallsAreToldOnlyBesideWordsThatSayACallMayBeShownTwice`
   - `internal/agent/runner.TestAFreshRunIsToldNoOtherCalls`
   - `internal/agent/runner.TestAValueEitherLineShowsAsAPieceReadsAlikeAnything`
@@ -3034,18 +3031,16 @@ round on: a loss's, a person's answer's, a replaced sign-in's. A call the round
 made, whose effect happened, was on no record of the round, and no
 continuation, by save point or otherwise, could ever be told it.
 
-**Listed, marked, and paid by nobody.** Every append names its job and the
+**Listed and marked.** Every append names its job and the
 round that job works in (`sandbox.BridgeAppend.Round`, as the launch names the
 job, `OpenedJob.Round`, and a recovery's reopen names it off the same row,
 `PendingRun.NamedJob`), and the store decides once, on the log the append
-lands on (`sandbox.BridgeLog.take`): a call of the log's own job is listed and
-its spend written, as before; a call of an earlier job of the log's round is
+lands on (`sandbox.BridgeLog.take`): a call of the log's own job is listed, as
+before; a call of an earlier job of the log's round is
 listed — its entry, written before it ran, updated — numbered as every call is,
-and marked late (`sandbox.BridgeCall.Late`, `late` on the wire), its spend written
-to no record, since the next job's resume would pay it as its own — answered
-recorded beside `sandbox.ErrJobReplaced`, so the ledger asks no more for a
-spend no record can take, and answers an earlier attempt's failed spend the
-same whichever relaunch replaced the job; and a call of another round is
+and marked late (`sandbox.BridgeCall.Late`, `late` on the wire), answered
+recorded beside `sandbox.ErrJobReplaced`, so the ledger asks no more whichever
+relaunch replaced the job; and a call of another round is
 dropped, as before, the new round numbering its own calls. The mark is the
 log's to give, as a call's number is, and never the call a person approved,
 which the store appends for its own round. It is kept through every write of
@@ -3264,8 +3259,7 @@ counts a load such a call made, whose body never reached the session; and the
 log's dropped middle keeps such a call while an ordinary one is left there and
 counts one it gives up beside the late ones it drops (`BridgeLog.LateElided`,
 `sandbox.BridgeCall.unheld`), since a dropped call keeps no mark. Unlike a late
-call it is its job's own: its spend is written to the job's record, and a
-successful `submit_work` among such calls can be the round's submission, though
+call it is its job's own: a successful `submit_work` among such calls can be the round's submission, though
 a continuation told one is told, as of a late one, to make its own, which the
 collection replays over it. What it committed counts in the turn's outcome as
 a late call's does, whether the log lists it or has dropped it from its middle
@@ -3361,8 +3355,7 @@ same write (`sandbox.AppendRecord`), finding it by its place, its instant and
 its tool, never its digest: so the log never holds two records of one call,
 and every mark a call carries — late, which the log gives, and nobody waited
 for, which the bridge gives — rides that one update. `AppendBridgeCall` stays
-the one writer of every step and of a call's spend, which only a record of the
-log's own job writes. A digest is on an entry only where the call's tool can
+the one writer of every step. A digest is on an entry only where the call's tool can
 never ask a person first (`tools.Surface.AsksFirst`): a held call's arguments
 ride sealed (ADR-0077), and the entry is written before anything knows the call
 will be held. A call a person approved never passes the bridge: its resume
@@ -4475,7 +4468,7 @@ renders, a run of its own's among them, whose late calls' words
 (`prompts.lateBeforeHeader`) say each is ONE call, made once. And the session
 may show calls the engine holds no line of to list again: an earlier turn's,
 an earlier round's where the session may hold it only in a summary's words,
-one the log no longer lists one by one, and a worker's under a delegation.
+one the log no longer lists one by one.
 Three mechanisms answer it, chosen by what the engine can know of the other
 call: listed again where it holds the call and the session may show it, a told
 line marked where the same message tells the other call, and a section that
@@ -4609,18 +4602,14 @@ calls the log no longer lists one by one, of the round where some of them may
 be in the session (`runner.droppedMayShow`: never where the log this build
 numbered puts every dropped call past a point the session ends at, under words
 that say its calls are not in it) and of every closed tally where the closed
-rounds are not told as a summary's; and the workers' calls under a delegation,
-the round's and every closed round's (`roundCalls.absorbed`,
-`ledger.Iteration.Absorbed`), which reach the session only in a worker's
-report. Told only beside words that say a told call may be shown twice (the
+rounds are not told as a summary's. Told only beside words that say a told call may be shown twice (the
 late section, listed or holding only a count of dropped late calls, and the
 calls after the point told as calls the session may already show), and never
 on a run of its own or its base form: their lists name no session above, and
 the base form's session holds only earlier turns, every one of them above the
 boundary its own lead draws at the top of the same message. A schedule's
 conversation says it of its fires. True of every part: the record lists a call
-or counts it, never both; an earlier turn's call is never this turn's; a
-worker's call is never one of the run's own; and an earlier round's call alike
+or counts it, never both; an earlier turn's call is never this turn's; and an earlier round's call alike
 a told one is listed again, so the part names only the rest.
 
 **A summary's words, read from the session's restarts**
@@ -4659,8 +4648,8 @@ brief and so in its launch's floor. A brief is
 byte for byte what it was only where its held, closed and told calls, the
 leads' held calls and the work already done it renders read apart, no call of
 the round has unknown arguments, and no part of the calls no list holds one by
-one is told: no earlier turn's session under it, no dropped, tallied or
-delegated call of a told tool the session may show, and no closed round under
+one is told: no earlier turn's session under it, no dropped or tallied
+call of a told tool the session may show, and no closed round under
 a summary's words, OpenCode's among them. The earlier-turns part alone prints
 on every continuation of a turn that continued its conversation's session,
 with a late call or a list of calls the session may already show. That is not
@@ -5750,7 +5739,7 @@ a copy of the call as the log listed it, held to an ordinary call's share
 writes that decide the call is late or nobody waited for it, and nowhere else
 (`sandbox.CoordStore.fileLateItems`): the append that lists a late call, for the
 job the log is open to, and a call its own job's harness gave up on, for that
-job once its spend is written; and the opening of a job's log that carries the
+job; and the opening of a job's log that carries the
 round on, for every call it walks past the read the relaunch's briefs were built
 from, late already or not, for the job it opens. The log's job, never the
 caller's: the round runs on the job the log's own compare-and-swap read. Pinned
@@ -6075,8 +6064,7 @@ told to nobody, and what it committed in no outcome.
 any earlier round and an earlier run's under the same turn id included, is
 taken by the log as a late call of the round it holds (`sandbox.takeEarlier`):
 listed, numbered in the round's order of appends, marked late, what it committed
-and what its own work called folded into the round's tallies, its spend
-nobody's, answered recorded beside `sandbox.ErrJobReplaced`. The append files
+counted in the round's, answered recorded beside `sandbox.ErrJobReplaced`. The append files
 its item for the round's job, as for a late call of the round, and every
 continuation of the round tells it. A begin or a withdrawal of an earlier round
 is still taken for nothing, so no call of a closed round starts. Any earlier
@@ -6101,14 +6089,12 @@ on a call the log took after its job's relaunch.
 collection's read and the next round's opening the log is still the old round's,
 and takes the record as a call of that round past the read. So the read rides
 every relaunch's launch, a send-back's as much as one carrying the round on
-(`sandbox.LogRead`: the job the log was open to, how many calls it had taken and
-what it had absorbed; `runner.AgentRunRequest.BriefRead`, `sandbox.LaunchRequest.BriefRead`,
+(`sandbox.LogRead`: the job the log was open to, and how many calls it had
+taken; `runner.AgentRunRequest.BriefRead`, `sandbox.LaunchRequest.BriefRead`,
 built by the coordinator at the read), and a new round's opening carries every
 call the log took past it but the call a person approved, which the collection
 read with the round: late, with no place, its nobody-waited mark kept, each
-handed to the job the opening opens (`sandbox.BridgeLog.carried`). The new
-round's absorbed tally starts with only what the old one absorbed past the
-read, since the collection seeded the rest into the turn's call log; and every
+handed to the job the opening opens (`sandbox.BridgeLog.carried`). Every
 new round starts with the old round's committed kinds whole, a set the next
 collection folds into the turn's outcome. A read is applied only while the log
 is open to the job it read, so while no opening has moved it since: the store

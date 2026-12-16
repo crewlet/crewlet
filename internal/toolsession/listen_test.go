@@ -61,8 +61,8 @@ func TestARetiringSessionEndsEveryListen(t *testing.T) {
 	await(ended, "a listen sent once the session was retiring was held open")
 }
 
-// listening connects a client that re-lists when told the list changed, so it
-// holds a listen open on the session.
+// listening connects a client with a handler for list changes, so it holds a
+// listen open on the session, as Claude Code does.
 func listening(t *testing.T, s *toolsession.Session) {
 	t.Helper()
 	conn, err := net.Dial("unix", s.Path())

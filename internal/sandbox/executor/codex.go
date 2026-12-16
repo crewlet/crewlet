@@ -235,9 +235,11 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	}
 
 	// AND ONCE THE THREAD IS KNOWN, ITS ROLLOUT, named for the live count
-	// ([codexPointer]).
+	// ([codexPointer]), then its sub-agents' as they start ([codexSpawnedPointer]).
 	b.WriteString(codexPointer(paths))
-	line(`( while kill -0 $$ 2> /dev/null; do thread && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do rollout && exit 0; sleep 0.1; done ) &`)
+	b.WriteString(codexSpawnedPointer(paths))
+	line(`( while kill -0 $$ 2> /dev/null; do thread && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do rollout && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do spawned; sleep %s; done ) &`,
+		codexSpawnedPoll)
 	line(`tpid=$!`)
 
 	if helped {
@@ -444,7 +446,8 @@ func codexAborted(paths Paths) string {
 // appended of the kinds the result reads go to the stream
 // ([codexRolloutEvent]), each told by the kind its line opens with, as
 // [codexRolloutKinds] matches it, a rollout that is there and cannot be read
-// said ([unreadRecordShell]); and the session is packed ([codexCapture]).
+// said ([unreadRecordShell]), then its sub-agents' spend ([codexSpawned]); and
+// the session is packed ([codexCapture]).
 func codexFinish(paths Paths) string {
 	var b strings.Builder
 	b.WriteString(unreadRecordShell)
@@ -456,6 +459,7 @@ func codexFinish(paths Paths) string {
 if [ -n "$r" ]; then ! crrecord "$r" || crpast "$before" "$r" | grep -E -e '%[2]s' -e '%[3]s' | %[4]s; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`+"\n",
 		shellword.Quote(paths.CodexSessions()), codexRolloutKinds, unreadRecordERE,
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
+	b.WriteString(codexSpawned(paths))
 	b.WriteString(recordsRead())
 	b.WriteString(codexCapture(paths))
 	b.WriteString("}\n")
@@ -472,6 +476,27 @@ if [ -n "$r" ]; then ! crrecord "$r" || crpast "$before" "$r" | grep -E -e '%[2]
 const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context|token_usage_record|` +
 	`event_msg","payload":[{]"type":"(token_count|turn_aborted))"`
 
+// codexSpawned is the part of `finish` that appends the spend of the run's
+// sub-agents: each a thread of its own (multi_agent, on by default) with its
+// own rollout, whose token_usage_record lines name the session's root thread
+// as `session_id` and its turn as `root_turn_id`, a sub-agent's sub-agent's
+// too (0.171.0's source: ThreadManager::spawn_thread, TokenUsageRecord). So
+// each record naming the session, by its session_id anywhere in it, never its
+// place among the keys, in every other rollout written since the run's record
+// ([Paths.SessionRecord]) is appended, and the result counts those under the
+// run's own turns ([codexRollout.Usage]); so is a rollout's last line left
+// torn without it, for the result to mark ([codexTornUsage]). One that cannot
+// be read is said ([unreadRecordShell]), found by name whatever stands there.
+func codexSpawned(paths Paths) string {
+	return fmt.Sprintf(`[ -z "$sid" ] || [ ! -e %[2]s ] || find %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort | while IFS= read -r sf; do ! crrecord "$sf" || { { cat "$sf" || crunread; } | grep -E -e '^%[3]s.*"session_id":"'"$sid"'"' -e '%[4]s'; [ -z "$(tail -c 1 "$sf" 2> /dev/null)" ] || tail -n 1 "$sf" 2> /dev/null | LC_ALL=C grep -v -F -e '"session_id":"'"$sid"'"'; }; done | %[5]s`+"\n",
+		shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()), codexSpawnedRecord, unreadRecordERE,
+		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
+}
+
+// codexSpawnedRecord opens a token_usage_record line, as Codex 0.171.0 writes
+// one: its envelope, before the record's own keys.
+const codexSpawnedRecord = `[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"token_usage_record",`
+
 // codexKept matches a rollout line the script appends ([codexRolloutKinds]).
 var codexKept = regexp.MustCompile(codexRolloutKinds)
 
@@ -483,6 +508,26 @@ func codexPointer(paths Paths) string {
 	pointer := shellword.Quote(paths.CountRecord())
 	return fmt.Sprintf(`rollout() { [ -n "$tid" ] || return 1; f=$(find %s -type f -name "rollout-*-$tid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); [ -n "$f" ] || return 1; printf '%%s\n%%s\n' "$f" "$before" > %s.next && mv -f %s.next %s; }`+"\n",
 		shellword.Quote(paths.CodexSessions()), pointer, pointer, pointer)
+}
+
+// CodexSpawnedRecords is where a Codex run's script names its sub-agents'
+// rollouts as it finds them ([codexSpawnedPointer]): the session's id, then
+// each rollout's path, each on a line of its own, written whole.
+func (p Paths) CodexSpawnedRecords() string { return p.WorkDir() + "/codex-spawned-records" }
+
+// codexSpawnedPoll is how often the watcher looks for a new sub-agent's
+// rollout: once a second, so the engine's next count, 2 seconds after its
+// last, reads one that started between the two.
+const codexSpawnedPoll = "1"
+
+// codexSpawnedPointer defines the script's `spawned`: every rollout but the
+// run's own written since its record was, found as `finish` finds them
+// ([codexSpawned]), named in [Paths.CodexSpawnedRecords] for the live count
+// ([Codex.threadsCount]).
+func codexSpawnedPointer(paths Paths) string {
+	names := shellword.Quote(paths.CodexSpawnedRecords())
+	return fmt.Sprintf(`spawned() { { printf '%%s\n' "$tid"; find %s -type f -name 'rollout-*.jsonl' ! -name "rollout-*-$tid.jsonl" -newer %s 2> /dev/null | LC_ALL=C sort; } > %s.next && mv -f %s.next %s; }`+"\n",
+		shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()), names, names, names)
 }
 
 // Output is where a Codex run's stream lands, which is its result: its
@@ -518,7 +563,7 @@ func (Codex) Parse(stdout []byte) sandbox.Result { return decodeAll(&codexEvents
 func (Codex) artifactFiles(p Paths) []string {
 	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
-		p.CodexThread(), p.CodexThread() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
+		p.CodexThread(), p.CodexThread() + ".next", p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(),
 		p.WorkDir() + "/codex-server.log"}
 }

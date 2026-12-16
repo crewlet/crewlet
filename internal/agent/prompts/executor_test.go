@@ -55,8 +55,7 @@ func TestExecutorPromptListsNoToolAndCarriesItsIdentity(t *testing.T) {
 		AvailableTools: []string{"submit_work", "post_message", "create_issue"},
 	}).Text
 	contains(t, p, "## Your turn", "Engineer", "Acme")
-	excludes(t, p, "## Tools to discover", "## Available tools", "MCP server `github`",
-		"create_issue")
+	excludes(t, p, "## Available tools", "MCP server `github`", "create_issue")
 }
 
 // THE ACT RULE: the failure it prevents is a turn ending on a composed reply
@@ -72,8 +71,7 @@ func TestExecutorPromptSaysWritingIsNotDoing(t *testing.T) {
 
 // THE SEARCH SENTENCE stops an executor giving up on a tool its harness shows
 // only once the model looks for it. ONE SENTENCE, naming no engine tool: how to
-// look is the harness's to teach, and the discovery pair is on no executor's
-// surface.
+// look is the harness's to teach.
 func TestExecutorPromptSaysToSearchBeforeGivingUp(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(engineer(), ExecutorInput{}).Text
@@ -81,7 +79,6 @@ func TestExecutorPromptSaysToSearchBeforeGivingUp(t *testing.T) {
 		"search your tools for it",
 		"before reporting that you cannot act",
 	)
-	excludes(t, p, "list_mcp_server_tools", "activate_tool")
 	// No declared tool list, no warning about one, no vendor tool channel.
 	excludes(t, p, "tools_needed", "Heads-up", "tools=[", "next message")
 }
@@ -176,7 +173,7 @@ func TestTheCodeHistoryGuidanceNeedsACodeTool(t *testing.T) {
 	const heading = "## Reading the company's code"
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{}).Text, heading, "code_*")
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{
-		AvailableTools: []string{"submit_work", "delegate"}}).Text, heading)
+		AvailableTools: []string{"submit_work", "comment_on_work_item"}}).Text, heading)
 
 	held := append([]string{"submit_work"}, CodeHistoryTools()...)
 	p := BuildExecutor(engineer(), ExecutorInput{AvailableTools: held})

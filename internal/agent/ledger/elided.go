@@ -15,8 +15,7 @@ import (
 // empty Name an unknown tool (over-counts all); both err safe.
 // Unfinished counts [Call.Unfinished] calls, each also in Failed: a bare failure
 // count would tell the next round a call that may have taken effect did nothing.
-// Also counts a delegated worker's calls ([Iteration.Absorbed]), with Failed and
-// Unfinished unset. The JSON tags are a wire format, carried across a park.
+// The JSON tags are a wire format, carried across a park.
 type Elided struct {
 	Name       string `json:"name,omitempty"`
 	Digest     string `json:"digest,omitempty"`
@@ -71,11 +70,8 @@ func Count(elided []Elided) int {
 // A call of unknown outcome is never said to have failed ([Elided.Unfinished]):
 // the line says it may have taken effect, to be checked before repeating,
 // because a run told it failed makes it again.
-//
-// skip are the names that never render ([FormatOptions.Skip]); they still count
-// in the total, since the run made them.
-func FormatElided(elided []Elided, skip []string) string {
-	return tallyLine(elided, skip, furtherCalls)
+func FormatElided(elided []Elided) string {
+	return tallyLine(elided, furtherCalls)
 }
 
 // furtherCalls opens [FormatElided]'s line.
@@ -86,7 +82,7 @@ func furtherCalls(total int) string {
 // tallyLine is the line counting the calls of a tally, or "" for none: opening
 // says what they are, handed their total, and the rest is [FormatElided]'s —
 // by tool, the failures and the unknown outcomes apart.
-func tallyLine(elided []Elided, skip []string, opening func(total int) string) string {
+func tallyLine(elided []Elided, opening func(total int) string) string {
 	type tally struct{ calls, failed, unfinished int }
 	byName := map[string]*tally{}
 	var names []string
@@ -97,11 +93,8 @@ func tallyLine(elided []Elided, skip []string, opening func(total int) string) s
 		}
 		total += e.Calls
 		unfinished += max(e.Unfinished, 0)
-		switch {
-		case e.Name == "":
+		if e.Name == "" {
 			unnamed += e.Calls
-			continue
-		case slices.Contains(skip, e.Name):
 			continue
 		}
 		t, ok := byName[e.Name]

@@ -74,37 +74,3 @@ func TestEveryRenderedToolCarriesAnObjectSchema(t *testing.T) {
 		t.Error("the tool's own schema was rewritten in place")
 	}
 }
-
-// THE REVISION MOVES ONLY WHEN THE ACTIVE SET DOES, which is what lets the MCP
-// bridge re-render after an activation and not after the hundreds of ordinary
-// bridged calls around it: ToolDefs deep-clones every active tool's schema, so
-// asking has to cost less than finding out.
-func TestTheSurfaceRevisionTracksRealChanges(t *testing.T) {
-	t.Parallel()
-	reg := NewRegistry()
-	for _, name := range []string{"a", "b"} {
-		if err := reg.Register(&schemaTool{name: name}, OriginBuiltin); err != nil {
-			t.Fatalf("Register: %v", err)
-		}
-	}
-	s := NewSurface("execute", reg.Snapshot(), []string{"a"})
-	start := s.Revision()
-	if !s.Activate("a") {
-		t.Fatal("re-activating a live tool failed")
-	}
-	if s.Revision() != start {
-		t.Error("re-activating a tool already offered moved the revision")
-	}
-	if s.Activate("nope") {
-		t.Fatal("an unknown tool activated")
-	}
-	if s.Revision() != start {
-		t.Error("a refused activation moved the revision")
-	}
-	if !s.Activate("b") {
-		t.Fatal("Activate(b) failed")
-	}
-	if s.Revision() == start {
-		t.Error("a tool joined the surface and the revision did not move")
-	}
-}

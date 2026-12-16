@@ -322,9 +322,7 @@ claude-code:
   # the call's own directory, named only by --mcp-config, so --strict-mcp-config
   # admits it and nothing else. Its key, `crewlet`, is how the model sees the
   # tools — `mcp__crewlet__<name>` — and the allowlist admits every tool of it
-  # by that prefix, a tool activated mid-run included: Claude Code re-reads
-  # the list when the server says it changed (measured on 2.1.310), so the
-  # wildcard is what lets the model call one the argv never named.
+  # by that prefix, so the argv names no tool.
   #
   # The server's `timeout` is Claude Code's per-call tool timeout, in
   # milliseconds (a 5000 there timed a slow call out at "after 5s", measured on
@@ -341,7 +339,6 @@ claude-code:
     args: ["--mcp-config", "{work}/crewlet-mcp.json"]
     allow_args: ["--allowedTools", "mcp__crewlet__*"]
     tool_timeout_seconds: 600
-    relists: true
     # A response asking for several calls has them made beside each other
     # only where every one is to a tool annotated read-only; any other call
     # is made alone, once the one before it is answered (measured on 2.1.310).
@@ -1005,11 +1002,6 @@ codex:
   #                            server's tools only behind its tool_search
   #                            tool, and the model saw none of them.
   #
-  # NO RELISTING: codex does not re-read a server's list when told it changed
-  # (its features.mcp_tool_list_changed is UnderDevelopment and not used here);
-  # a tool activated mid-run was never offered. The engine ends the run after
-  # an activation and starts the next with the new list.
-  #
   # A failed run's stdout says why in two events, by field: an `error` with a
   # message, and `turn.failed` with the same. The items around them carry
   # every call and result, and are never quoted.
@@ -1071,7 +1063,6 @@ codex:
       - "-c"
       - 'mcp_servers.crewlet.omit_tools_from=["deferred"]'
     tool_timeout_seconds: 600
-    relists: false
     concurrency: at_once
     failure_events:
       - match: [{path: ["type"], equals: "error"}]
@@ -1431,18 +1422,14 @@ gemini-cli:
   # every generation.
   #
   # The server's `timeout` is the harness's per-call timeout, in milliseconds
-  # (600,000 by default; 4,000 gave a slow call up at 4.1s). It re-reads the
-  # server's list when told it changed — a tool the server added mid-run,
-  # announcing it, was offered from the request after the one the adding
-  # call's result went back in — and makes one response's calls at once (all
-  # measured on 0.70.0).
+  # (600,000 by default; 4,000 gave a slow call up at 4.1s). It makes one
+  # response's calls at once (both measured on 0.70.0).
   mcp:
     seed:
       - path: .gemini/settings.json
         in: work
         content: '{"mcpServers":{"crewlet":{"command":{relay_command_json},"args":{relay_args_json},"timeout":{tool_timeout_ms}}}}'
     tool_timeout_seconds: 600
-    relists: true
     concurrency: at_once
   # EACH REQUEST, FROM THE CHAT RECORD the harness keeps as it goes — `json`
   # output prints nothing until the run is over. Each response is a `gemini`
@@ -1563,7 +1550,10 @@ gemini-cli:
 
 qwen-code:
   # A seat's executor, over ACP (internal/sandbox/executor, qwen.go). Nothing
-  # measured refuses root under --approval-mode yolo.
+  # measured refuses root under --approval-mode yolo. It runs Qwen Code's own
+  # subagents (its agent tool offered), at a cost: a note handed to the run
+  # waits while one runs, since Qwen Code asks for notes only between the main
+  # agent's tool batches (qwenDenied).
   executor:
     runner: true
     first_request: box
@@ -1765,7 +1755,6 @@ qwen-code:
     args: ["--mcp-config", "{work}/crewlet-mcp.json"]
     allow_args: ["--allowed-tools", "mcp__crewlet"]
     tool_timeout_seconds: 600
-    relists: false
     concurrency: read_only
     failure_events:
       - match: [{path: ["type"], equals: "result"}, {path: ["is_error"], equals: true}]
@@ -2197,11 +2186,8 @@ opencode:
   # back on (isolation_env), the ancestor's server started.
   #
   # The server's timeout.execution is OpenCode's per-call timeout, in
-  # milliseconds (4,000 gave a slow call up at 4.1s). The server re-reads the
-  # crewlet server's list when told it changed — a tool activated mid-run was
-  # offered a few hundred milliseconds later, from a later request than the
-  # one the activation's result went back in — and makes one response's calls
-  # at once.
+  # milliseconds (4,000 gave a slow call up at 4.1s). The server makes one
+  # response's calls at once.
   #
   # A failed run prints an `error` event, which says why by field: its class,
   # its status and its message.
@@ -2226,7 +2212,6 @@ opencode:
     env:
       OPENCODE_PASSWORD: "{password}"
     tool_timeout_seconds: 600
-    relists: true
     concurrency: at_once
     failure_events:
       - match: [{path: ["type"], equals: "error"}]
@@ -2542,8 +2527,7 @@ copilot:
   # THE SEAT'S TOOLS: one stdio server in a configuration file in the call's
   # own directory, added with --additional-mcp-config, made available beside
   # the web tools (--available-tools) and allowed (--allow-tool) by the
-  # server's name, which covers every tool it lists — one activated mid-run
-  # included. Measured on 1.0.114 through the engine's own code path on a
+  # server's name, which covers every tool it lists. Measured on 1.0.114 through the engine's own code path on a
   # custom provider against a local stand-in, the state directory inside a
   # checkout holding an .mcp.json, .github/mcp.json, .vscode/mcp.json,
   # .copilot/mcp-config.json and every other harness's MCP configuration at each
@@ -2554,12 +2538,8 @@ copilot:
   # available-tools list holds to web_search.)
   #
   # The server's `timeout` is the harness's per-call timeout, in milliseconds
-  # (4,000 gave a slow call up at 4.0s). The harness re-reads the server's list
-  # when told it changed: a tool activated mid-run was offered in the request
-  # carrying the activation's result when the server said so before answering,
-  # as the engine's does, and from the first request after its re-list when
-  # told 200 ms later. It makes one response's calls at once. A failed run says
-  # why on stderr.
+  # (4,000 gave a slow call up at 4.0s). It makes one response's calls at
+  # once. A failed run says why on stderr.
   mcp:
     seed:
       - path: crewlet-mcp.json
@@ -2568,7 +2548,6 @@ copilot:
     args: ["--additional-mcp-config", "@{work}/crewlet-mcp.json", "--available-tools", "crewlet"]
     allow_args: ["--allow-tool", "crewlet"]
     tool_timeout_seconds: 600
-    relists: true
     concurrency: at_once
   # EACH REQUEST, FROM THE SESSION'S EVENTS FILE the harness writes as it goes —
   # stdout here is the answer alone (-s). A request is a turn: turn_start
@@ -3302,7 +3281,6 @@ muse-code:
       - "-c"
       - 'run.toolset=["web_search","web_fetch","mcp__crewlet__*"]'
     tool_timeout_seconds: 300
-    relists: false
     concurrency: in_turn
     failure_events:
       - match: [{path: ["payload_type"], equals: "run.terminal.failed"}]
@@ -3803,8 +3781,7 @@ kimi-code:
   # than behind the harness's tool search, whatever a login's config.toml
   # defaults to. `toolTimeoutMs` is the harness's per-call timeout (measured on
   # 2.7.2: 60 s when unset, and 4 s gave a 10 s call up at 4.0 s). The harness
-  # makes a response's calls one after another and does not re-read the list
-  # when told it changed (a tool activated mid-run was never offered). A call
+  # makes a response's calls one after another. A call
   # whose arguments do not parse, are not an object, or whose name lacks the
   # server's prefix it refuses itself, without reaching the server ("Invalid
   # args for tool …", "Tool … not found"), and its record keeps the arguments
@@ -3819,7 +3796,6 @@ kimi-code:
     env:
       KIMI_CODE_TRUST_WORKSPACE: "1"
     tool_timeout_seconds: 600
-    relists: false
     concurrency: in_turn
   # EACH REQUEST, FROM THE WIRE LOG the harness keeps for the run in the seat's
   # home: sessions/wd_<directory>_<digest>/session_<id>/agents/main/wire.jsonl,
@@ -4288,7 +4264,6 @@ hermes:
       CREWLET_HERMES_RECORD: "{work}/.crewlet-hermes-requests.jsonl"
       HERMES_PLUGIN_PAYLOAD_MAX_CHARS: "8388608"
     tool_timeout_seconds: 600
-    relists: false
     concurrency: in_turn
   # EACH REQUEST, FROM THE RECORD THE post_api_request HOOK WRITES (see the
   # seeded config.yaml): one line per response, as the harness normalised it —
@@ -4695,10 +4670,8 @@ pi:
   # engine's own code path against a local stand-in.
   #
   # The registration's `timeout` is the harness's per-call timeout, in seconds
-  # (60 by default; 2 gave a 5 s call up at 2,000 ms). It re-reads the server's
-  # list when told it changed — a tool activated mid-run was offered from the
-  # request after the one the activation's result went back in — and makes
-  # one response's calls at once. A call with malformed arguments is refused
+  # (60 by default; 2 gave a 5 s call up at 2,000 ms). It makes one
+  # response's calls at once. A call with malformed arguments is refused
   # by the harness itself, as is a name without the server's prefix.
   #
   # THE SESSION IS THE RECORD: in place of --no-session, the run keeps its
@@ -4733,7 +4706,6 @@ pi:
           }
     args: ["-e", "builtin:mcp", "-e", "{work}/crewlet-mcp.mjs", "--tools", "mcp__crewlet__*"]
     tool_timeout_seconds: 600
-    relists: true
     concurrency: at_once
   # EACH REQUEST, FROM THE SESSION FILE, which the harness appends an entry to as
   # each message completes: an assistant message is a response — its id, its
@@ -4987,7 +4959,6 @@ antigravity-cli:
         in: work
         content: '{"mcpServers":{"crewlet":{"command":{relay_command_json},"args":{relay_args_json},"timeoutSeconds":{tool_timeout_seconds}}}}'
     tool_timeout_seconds: 600
-    relists: true
     # agy names each of a server's tools to its model alone and hands it the
     # schema as a file, which a phase on the engine host may not read; the
     # server serves each listed tool's schema as a resource instead

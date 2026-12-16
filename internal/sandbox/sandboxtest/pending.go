@@ -201,7 +201,6 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"ManyBridgedWritersAllLand", testManyBridgedWritersAllLand},
 		{"BridgeCallsForAMissingRunAreDropped", testBridgeCallsForAMissingRunAreDropped},
 		{"BridgeCallsDropTheMiddleNotTheStart", testBridgeCallsDropTheMiddleNotTheStart},
-		{"ABridgedRunsSpendIsTheNewestTotal", testABridgedRunsSpendIsTheNewestTotal},
 		{"ABridgedCallNamingNoJobIsNotRecorded", testABridgedCallNamingNoJobIsNotRecorded},
 		{"ABridgedCallAfterItsJobsClaimStaysOnItsJob", testABridgedCallAfterItsJobsClaimStaysOnItsJob},
 		{"ARowALaterJobMovedOnReadsNoneOfItsCalls", testARowALaterJobMovedOnReadsNoneOfItsCalls},
@@ -367,7 +366,7 @@ func mustLaunched(t *testing.T, s sandbox.PendingStore, r sandbox.PendingRun) st
 // different number.
 const suspendedState = `{"version":4,"iteration_history":[{"Calls":[{"Name":"tracker_update",` +
 	`"Args":{"row":1234567890123456789}}]}],` +
-	`"active_tool_names":["tracker_update","activate_tool"],"iteration":2}`
+	`"active_tool_names":["tracker_update","slack_post"],"iteration":2}`
 
 // suspension is the write that parks [suspendedState].
 func suspension() sandbox.Suspension {

@@ -88,7 +88,7 @@ func TestServingNowIsTheWorkInFlightAlone(t *testing.T) {
 // would, so the next tie goes to another member rather than every subject
 // reading the first.
 //
-// SEVEN MEMBERS, coprime with a seat's four jobs: with four (or six, which
+// SEVEN MEMBERS, coprime with a seat's three jobs: with three (or six, which
 // shares a factor with them), every seat's picks would take whole rounds of
 // the members, and its executor land on a fraction of them however well the
 // picks spread.

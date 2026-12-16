@@ -339,41 +339,6 @@ describe("buildWaterfall", () => {
     expect([b.start - T0, b.end - T0]).toEqual([1_200, 1_500]);
   });
 
-  test("a delegate's workers nest under the round that spawned them", () => {
-    const { events, phases } = settledTurn();
-    const worker = phaseRecord({
-      key: "turn-1|subagent|1|task-a",
-      phase: "subagent",
-      worker: "researcher",
-      hostPhase: "execute",
-      hostIteration: 1,
-      hostRound: 2,
-      clockStart: iso(6_500),
-      durationMs: 1_000,
-    });
-    const orphan = phaseRecord({
-      key: "turn-1|subagent|1|task-b",
-      phase: "subagent",
-      worker: "writer",
-      hostPhase: "execute",
-      hostIteration: 1,
-      clockStart: iso(7_000),
-      durationMs: 1_000,
-    });
-    const w = buildWaterfall({
-      events,
-      phases: [...phases, worker, orphan],
-      now: T0,
-      running: false,
-      parked: false,
-    });
-    const order = w.spans.map((s) => `${s.depth}:${s.label}`);
-    const round2 = order.indexOf("2:Round 2");
-    expect(order[round2 + 1]).toBe("3:researcher");
-    // A worker whose record names no round sits under its phase, not a round.
-    expect(order).toContain("2:writer");
-  });
-
   // EVERY CALL IN FLIGHT IS A SPAN, each by its own id: a harness runs a
   // response's calls side by side, and a waterfall that drew one of them hid
   // the call the turn was actually waiting on.
@@ -522,7 +487,7 @@ describe("buildWaterfall", () => {
       running: false,
       parked: false,
     });
-    expect(w.spans.filter((s) => s.kind === "worker")).toEqual([]);
+    expect(w.spans.filter((s) => s.sub === "haiku")).toEqual([]);
   });
 
   test("a record with no instants is listed as untimed, never drawn at an invented place", () => {

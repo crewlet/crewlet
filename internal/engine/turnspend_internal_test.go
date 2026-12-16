@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -28,27 +27,16 @@ func segmentSpend(scale int) runner.Spend {
 	return runner.Spend{
 		InputTokens: 1000 * scale, OutputTokens: 200 * scale,
 		CacheRead: 300 * scale, CacheWrite: 40 * scale,
-		Workers: 2, WorkerInput: 500 * scale, WorkerOutput: 60 * scale,
 		Rounds: 4, SentBack: 1, Phases: []string{"execute", "review"},
 	}
 }
 
 // rollupOf is what a segment's own published records add up to: its phases',
-// workers' tokens and the job it collected. The seat history and every
+// phases' tokens and the job it collected. The seat history and every
 // screen's turn cost are built from these records, so no charge to a task may
 // exceed them.
 func rollupOf(s runner.Spend, jobIn, jobOut int) int {
-	return s.Total() + s.WorkerTokens() + jobIn + jobOut
-}
-
-// jobEngineSpend is what the engine spent on a collected job outside every
-// segment (its bridged calls' workers), published under the run and so part of
-// the rollup.
-var jobEngineSpend = sandbox.EngineSpend{Workers: 1, WorkerInput: 2100, WorkerOutput: 180}
-
-// engineTokens is what an engine spend adds to the rollup.
-func engineTokens(s sandbox.EngineSpend) int {
-	return s.WorkerInput + s.WorkerOutput
+	return s.Total() + jobIn + jobOut
 }
 
 // fixtureRun is the run every case here charges for: a run id as the engine
@@ -80,10 +68,10 @@ func resumeTel(item *types.WorkItem, carried *execstate.Uncharged, jobIn, jobOut
 // A TASK'S SPEND NEVER EXCEEDS THE ROLLUP.
 //
 // Across every segment of a turn, what it charges its work item never exceeds
-// what its records state it spent (phases, workers, collected launches).
-// Folding anything in twice (a resumed phase's pre-park half, a worker inside
-// its host phase and beside it) would show a task costing more than the
-// company paid.
+// what its records state it spent (phases, collected launches). Folding
+// anything in twice (a resumed phase's pre-park half, a job's spend in its
+// segment and beside it) would show a task costing more than the company
+// paid.
 func TestTaskSpendNeverExceedsTheRollup(t *testing.T) {
 	t.Parallel()
 	ended := time.Unix(1_700_000_060, 0).UTC()
@@ -107,9 +95,6 @@ func TestTaskSpendNeverExceedsTheRollup(t *testing.T) {
 			parked := dispatch.chargeFor(first, turn.Result{Suspended: true}, nil, ended)
 
 			resume := resumeTel(tc.item, parked.carry, jobIn, jobOut)
-			// AND THE ENGINE'S SPEND ON THE JOB BETWEEN THE TWO, which no
-			// segment counted and the resume pays.
-			resume.jobEngine = jobEngineSpend
 			if tc.sole != nil {
 				resume.written = turnctx.WrittenFrom([]types.WorkItem{*tc.sole}, false)
 			}
@@ -121,7 +106,7 @@ func TestTaskSpendNeverExceedsTheRollup(t *testing.T) {
 					charged += c.record.Spend.Tokens()
 				}
 			}
-			rollup := rollupOf(first, 0, 0) + rollupOf(second, jobIn, jobOut) + engineTokens(jobEngineSpend)
+			rollup := rollupOf(first, 0, 0) + rollupOf(second, jobIn, jobOut)
 			if charged > rollup {
 				t.Fatalf("the task was charged %d tokens for a turn whose records "+
 					"add up to %d", charged, rollup)
@@ -136,40 +121,6 @@ func TestTaskSpendNeverExceedsTheRollup(t *testing.T) {
 				t.Fatalf("a turn on nothing charged %d tokens", charged)
 			}
 		})
-	}
-}
-
-// A RESUMED SEGMENT PAYS WHAT THE ENGINE SPENT ON ITS JOB.
-//
-// Between launch and resume the engine spends on the job with no segment
-// running (the workers the run delegated to through the bridge). The resume
-// request carries it, and the resumed segment's charge adds each figure beside
-// its own of the same kind.
-//
-// Mutation: leave the job's engine spend out of chargeFor, and every figure
-// below comes up short.
-func TestAResumedSegmentPaysWhatTheEngineSpentOnItsJob(t *testing.T) {
-	t.Parallel()
-	ended := time.Unix(1_700_000_060, 0).UTC()
-	resume := resumeTel(&workletItem, nil, 0, 0)
-	resume.jobEngine = jobEngineSpend
-	spend := segmentSpend(1)
-	got := resume.chargeFor(spend, turn.Result{Decision: phase.Done}, nil, ended).record.Spend
-
-	job := jobEngineSpend
-	if want := spend.InputTokens + spend.WorkerInput +
-		job.WorkerInput; got.Input != want {
-		t.Errorf("input = %d, want %d with the job's workers", got.Input, want)
-	}
-	if want := spend.OutputTokens + spend.WorkerOutput +
-		job.WorkerOutput; got.Output != want {
-		t.Errorf("output = %d, want %d", got.Output, want)
-	}
-	if want := spend.Workers + job.Workers; got.Workers != want {
-		t.Errorf("workers = %d, want %d with the ones the harness delegated to", got.Workers, want)
-	}
-	if got.Turns != 0 {
-		t.Errorf("a resumed segment counted %d turns", got.Turns)
 	}
 }
 
@@ -205,8 +156,8 @@ func TestASuspendedTurnIsCountedOnceAndPaidInFull(t *testing.T) {
 			t.Errorf("both segments recorded under %q, so the second is dropped as "+
 				"a redelivery of the first", parked.opID)
 		}
-		if got, want := finished.record.Spend.Input, 1000+500+4000; got != want {
-			t.Errorf("the resumed segment's input is %d, want its phases, workers "+
+		if got, want := finished.record.Spend.Input, 1000+4000; got != want {
+			t.Errorf("the resumed segment's input is %d, want its phases "+
 				"and the collected job: %d", got, want)
 		}
 	})
@@ -228,7 +179,7 @@ func TestASuspendedTurnIsCountedOnceAndPaidInFull(t *testing.T) {
 			t.Errorf("the turn counted %d times, want the dispatch's one carried",
 				finished.record.Spend.Turns)
 		}
-		if got, want := finished.record.Spend.Input, 2*(1000+500)+4000; got != want {
+		if got, want := finished.record.Spend.Input, 2*1000+4000; got != want {
 			t.Errorf("the turn's input charged is %d, want both halves and the job: %d", got, want)
 		}
 	})
@@ -510,33 +461,6 @@ func TestATurnCardIsWholeOrKeepsBothEnds(t *testing.T) {
 	}
 }
 
-// A RESUMED SEGMENT'S END COUNTS THE WORKERS ITS RUN DELEGATED TO. They ran
-// over the tool bridge while no segment was running, so the resuming segment
-// pays for them, and its completion is the one record of the turn that can say
-// they ran, beside its own.
-//
-// Mutation: leave the job's workers out of the completion, and this goes red.
-func TestAResumedSegmentsEndCountsItsRunsWorkers(t *testing.T) {
-	t.Parallel()
-	e, p, tel := failing(t)
-	tel.resumed, tel.launchID = true, "launch-1"
-	tel.jobEngine = jobEngineSpend
-	spend := segmentSpend(1)
-
-	e.publishTurnCompleted(t.Context(), tel, spend, turn.Result{Decision: phase.Done}, nil, time.Now())
-
-	got := only[*types.AgentTurnCompleted](t, p, "agent_turn_completed")
-	job := jobEngineSpend
-	if got.SubagentCount != spend.Workers+job.Workers ||
-		got.SubagentInputTokens != spend.WorkerInput+job.WorkerInput ||
-		got.SubagentOutputTokens != spend.WorkerOutput+job.WorkerOutput ||
-		got.SubagentTokens != spend.WorkerTokens()+job.WorkerInput+job.WorkerOutput {
-		t.Fatalf("the completion counts %d workers, %d in / %d out (%d), want the "+
-			"segment's own and the run's bridged ones together", got.SubagentCount,
-			got.SubagentInputTokens, got.SubagentOutputTokens, got.SubagentTokens)
-	}
-}
-
 // THE RECORD THAT ENDS A TURN STATES THE WHOLE TURN, its parked segments
 // included.
 //
@@ -666,10 +590,8 @@ func TestAStopAtTheParkChargesOnlyWhatTheParkLeftUnpaid(t *testing.T) {
 		{"a dispatch on an item", func() turnTelemetry { return dispatchTel(&workletItem) },
 			rollupOf(segmentSpend(1), 0, 0), 1},
 		{"a resume on an item", func() turnTelemetry {
-			tel := resumeTel(&workletItem, nil, 4000, 700)
-			tel.jobEngine = jobEngineSpend
-			return tel
-		}, rollupOf(segmentSpend(1), 4000, 700) + engineTokens(jobEngineSpend), 0},
+			return resumeTel(&workletItem, nil, 4000, 700)
+		}, rollupOf(segmentSpend(1), 4000, 700), 0},
 		{"a dispatch on nothing that wrote one item", func() turnTelemetry {
 			tel := dispatchTel(nil)
 			tel.written = sole
@@ -677,11 +599,9 @@ func TestAStopAtTheParkChargesOnlyWhatTheParkLeftUnpaid(t *testing.T) {
 		}, rollupOf(segmentSpend(1), 0, 0), 1},
 		{"a resume on nothing that wrote one item", func() turnTelemetry {
 			tel := resumeTel(nil, carried, 4000, 700)
-			tel.jobEngine = jobEngineSpend
 			tel.written = sole
 			return tel
-		}, rollupOf(segmentSpend(1), 4000, 700) + engineTokens(jobEngineSpend) +
-			carried.Input + carried.Output, 1},
+		}, rollupOf(segmentSpend(1), 4000, 700) + carried.Input + carried.Output, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

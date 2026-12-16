@@ -119,6 +119,10 @@ const OpenCodeCursorTail = openCodeCursorTail
 // ([openCodeEndPath]).
 func OpenCodeEndPath() time.Duration { return openCodeEndPath(openCodeRunTimes()) }
 
+// OpenCodeTreeSessions is the most sessions a run's usage line lists
+// ([openCodeTreeSessions]).
+const OpenCodeTreeSessions = openCodeTreeSessions
+
 // OpenCodeEndCallTags is the tags of every call a run's script makes to its own
 // server that no end request ends ([openCodeEndCalls]), sorted.
 func OpenCodeEndCallTags() []string {
@@ -456,8 +460,11 @@ func CountingBy(r *Runner, readBytes int64) *Watched {
 	c := r.Count(sandbox.RunHandle{})
 	switch c := c.(type) {
 	case boxOnly:
-		if rc, ok := c.part.(*recordCount); ok {
-			rc.readBytes = readBytes
+		switch part := c.part.(type) {
+		case *recordCount:
+			part.readBytes = readBytes
+		case *codexThreadsCount:
+			part.root.readBytes = readBytes
 		}
 	case *maxCount:
 		for _, part := range c.parts {
@@ -610,7 +617,10 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	s := "s=" + q(session) + "\n"
 	switch h.Name() {
 	case CodexName:
-		return "sid=" + q(session) + " tid= before=0 r=\n" + codexRunStart(p, session), codexFinish(p) + "finish\n"
+		// The record, as the launch writes it before the run: a sub-agent's
+		// rollout older than it is an earlier run's ([codexSpawned]).
+		return "sid=" + q(session) + " tid= before=0 r=\nprintf 'id %s\\n' \"$sid\" > " + q(p.SessionRecord()) + "\n" +
+			codexRunStart(p, session), codexFinish(p) + "finish\n"
 	case CopilotName:
 		return "ev=" + q(p.CopilotHome()+"/"+copilotSessionState+"/"+session+"/events.jsonl") + "\n" +
 			copilotJournalAtLaunch(), copilotUsage()

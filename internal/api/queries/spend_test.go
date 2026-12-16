@@ -313,8 +313,9 @@ func TestOneSeatCanBeAskedForByHandleEvenAfterItLeft(t *testing.T) {
 }
 
 // ISO WEEKS ON THE COMPANY'S CLOCK, and every phase folded into its band — the
-// executor's run in Execute, which is where its launches' spend is filed.
-func TestTheSeriesIsCutInCompanyWeeksAndFoldsPhasesIntoFourBands(t *testing.T) {
+// executor's run in Execute, which is where its launches' spend is filed, and a
+// phase this build no longer runs, an older build's stored row, in Auxiliary.
+func TestTheSeriesIsCutInCompanyWeeksAndFoldsPhasesIntoThreeBands(t *testing.T) {
 	t.Parallel()
 	f := newSpendFixture(t)
 	f.day("node-a", "2026-09-20", "lead", 1, 0, spent("execute", "sonnet", 5)) // Sunday, W38
@@ -333,15 +334,15 @@ func TestTheSeriesIsCutInCompanyWeeksAndFoldsPhasesIntoFourBands(t *testing.T) {
 	if at := got.Points[2].At; at != "2026-09-20T15:00:00Z" {
 		t.Errorf("W39 starts %s, want Tokyo's Monday midnight", at)
 	}
-	if w := got.Points[2]; w.Groups["execute"].TotalTokens != 7 || w.Groups["workers"].TotalTokens != 3 {
-		t.Errorf("W39 = %+v, want the executor's run in execute and the worker in workers", w.Groups)
+	if w := got.Points[2]; w.Groups["execute"].TotalTokens != 7 || w.Groups["auxiliary"].TotalTokens != 3 {
+		t.Errorf("W39 = %+v, want the executor's run in execute and the retired phase in auxiliary", w.Groups)
 	}
 	var bands []string
 	for _, b := range got.ByGroup {
 		bands = append(bands, b.Group)
 	}
-	if !slices.Equal(bands, []string{"execute", "review", "workers", "auxiliary"}) {
-		t.Errorf("bands = %v, want all four phase bands in stacking order, the unspent ones at zero", bands)
+	if !slices.Equal(bands, []string{"execute", "review", "auxiliary"}) {
+		t.Errorf("bands = %v, want all three phase bands in stacking order, the unspent one at zero", bands)
 	}
 }
 

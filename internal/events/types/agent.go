@@ -26,7 +26,6 @@ func init() {
 	events.Register[AgentPhaseStarted]()
 	events.Register[AgentPhaseCompleted]()
 	events.Register[AgentTurnProgress]()
-	events.Register[SubagentBatched]()
 }
 
 // Phase names one leg of the turn engine's loop.
@@ -37,15 +36,13 @@ func init() {
 type Phase string
 
 // The phases a turn can report. PhaseExecute and PhaseReview are the legs of
-// the turn itself, in the order they run; PhaseSubagent is a nested call made
-// under one of those, and never appears without a host phase around it. PhaseAuxiliary is the odd one out: no
+// the turn itself, in the order they run. PhaseAuxiliary is the odd one out: no
 // phase record carries it — see its own comment. Nor is a launch of the
 // executor's run a phase: what one spent and reported is its own record,
 // [ExecutorCollected], the work of the `execute` round that launched it.
 const (
-	PhaseExecute  Phase = "execute"
-	PhaseReview   Phase = "review"
-	PhaseSubagent Phase = "subagent"
+	PhaseExecute Phase = "execute"
+	PhaseReview  Phase = "review"
 	// PhaseAuxiliary is the band AUXILIARY spend is drawn in, and NO
 	// AgentPhaseCompleted carries it: that spend is recorded as
 	// [AuxiliarySpend], a type no state machine reads, because a phase
@@ -102,8 +99,8 @@ type ToolExecution = map[string]any
 // RoundNarration records one round's model turn: `round` and `content`, and
 // `declined: true` (absent otherwise, never `false`) on a round that answered
 // with prose and NO tool call in a phase that had to end in one (its loop
-// declares a finishing submission tool: `submit_work`, `submit_review`, a
-// worker's `submit_result`). Whether the engine asked again
+// declares a finishing submission tool: `submit_work` or `submit_review`).
+// Whether the engine asked again
 // needs no key: a later round exists exactly when it did.
 //
 // It exists because `response` is the JOIN of the rounds' turns (a corrective's
@@ -348,16 +345,9 @@ type AgentTurnCompleted struct {
 	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
-	WorkKey        string `json:"work_key,omitempty"`
-	ExecuteModel   string `json:"execute_model"`
-	ReviewModel    string `json:"review_model"`
-	SubagentCount  int    `json:"subagent_count"`
-	SubagentTokens int    `json:"subagent_tokens"`
-	// SubagentInputTokens and SubagentOutputTokens split SubagentTokens
-	// into its two halves, because a per-item charge is input plus output
-	// on each side and a sum cannot be split back.
-	SubagentInputTokens  int `json:"subagent_input_tokens,omitempty"`
-	SubagentOutputTokens int `json:"subagent_output_tokens,omitempty"`
+	WorkKey      string `json:"work_key,omitempty"`
+	ExecuteModel string `json:"execute_model"`
+	ReviewModel  string `json:"review_model"`
 	// CacheReadTokens and CacheWriteTokens are the prompt cache's share of
 	// InputTokens over this segment's own phases — a breakdown of it, never
 	// an addition to it (see [AgentPhaseCompleted.CacheReadTokens]).
@@ -481,9 +471,9 @@ type TurnCompleted struct {
 	//
 	// THERE IS NO task_id HERE ANY MORE. The field was declared and never
 	// assigned, so every turn row listed no item; a typed, backend-qualified
-	// item replaced it, and `task_id` keeps only its other meanings — a
-	// delegated worker's own task, a schedule fire's run id — which no
-	// reader may join to a tracker item (TestWorkItemIsNeverReadFromTaskID).
+	// item replaced it, and `task_id` keeps only its other meaning — a
+	// schedule fire's run id — which no reader may join to a tracker item
+	// (TestWorkItemIsNeverReadFromTaskID).
 	WorkItem      *WorkItem     `json:"work_item,omitempty"`
 	WorkItemBasis WorkItemBasis `json:"work_item_basis,omitempty"`
 	// Suspended marks a segment that parked rather than a turn that ended —
@@ -605,10 +595,10 @@ type TurnTally struct {
 	Unaccepted int `json:"unaccepted,omitempty"`
 	// Tools is the turn's calls to MCP servers' tools, one entry per
 	// (server, tool) in that order, counted off the calls each phase
-	// record states (a delegated worker's included, and an executor run's
-	// as its bridge recorded them) as each segment ran them, and handed on
-	// across a park like the reviews. Absent on a turn that called none.
-	// What the usage domain counts a seat's calls per tool from.
+	// record states (an executor run's as its bridge recorded them) as each
+	// segment ran them, and handed on across a park like the reviews. Absent
+	// on a turn that called none. What the usage domain counts a seat's calls
+	// per tool from.
 	Tools []ToolTally `json:"tools,omitempty"`
 	// Wake is what woke the turn, as the turn ledger keys it ([WakeOf]), and
 	// Outcome what its writes committed, read from their records.
@@ -728,8 +718,8 @@ func (e TurnCompleted) SummaryFor(actor string) string {
 // agent is in. Pair them — started sets the current phase, completed leaves it,
 // the next started overwrites it, and task completion clears it.
 //
-// Not emitted for subagent or auxiliary phases: those nest under a host phase
-// that is already showing.
+// Not emitted for auxiliary phases: those nest under a host phase that is
+// already showing.
 type AgentPhaseStarted struct {
 	Agent    string `json:"agent_id"`
 	RoleName string `json:"role"`
@@ -773,8 +763,7 @@ func (e AgentPhaseStarted) SummaryFor(actor string) string {
 // structured decision it produced.
 //
 // One event per phase invocation. A self-iterate turn fires the trio several
-// times and Iteration tags which; sub-agent spawns emit their own as siblings
-// under the parent Execute phase.
+// times and Iteration tags which.
 type AgentPhaseCompleted struct {
 	Agent    string `json:"agent_id"`
 	RoleName string `json:"role"`
@@ -796,32 +785,9 @@ type AgentPhaseCompleted struct {
 	// still groups the attempts, which is the question an operator asks
 	// when a turn failed and came back. The two were one value once; see
 	// ADR-0017 for what that cost.
-	WorkKey   string `json:"work_key,omitempty"`
-	Iteration int    `json:"iteration"`
-	Phase     Phase  `json:"phase"`
-	// HostPhase / HostIteration are set only on a NESTED phase, a delegated
-	// worker: the phase that fired it, so dashboards group it
-	// under that phase instead of rendering a standalone sibling.
-	HostPhase     Phase `json:"host_phase"`
-	HostIteration int   `json:"host_iteration"`
-	// HostRound is the ROUND of the host phase a nested phase belongs to,
-	// on the host's `tool_executions[].round` scale: the round whose
-	// `delegate` call spawned the worker. HostIteration names the turn
-	// iteration, which a phase of forty rounds spans whole, so it could
-	// place a worker under its phase but not under the call that made it.
-	// Absent on every other phase, and on a worker spawned outside a tool
-	// loop.
-	HostRound int `json:"host_round,omitempty"`
-	// Worker names the worker behind this call: the delegate template on
-	// a PhaseSubagent event. Empty on every other phase, and on an ad-hoc
-	// delegation that named no template. (The rollups put an
-	// [AuxiliarySpend]'s purpose in the same slot of the auxiliary band.)
-	Worker string `json:"worker"`
-	// TaskID is a delegated task's own id, as the parent wrote it. Set
-	// only on PhaseSubagent, and it is what pairs this phase record with
-	// a node of the call's graph on the matching SubagentBatched event —
-	// without it a call of eight is eight indistinguishable records.
-	TaskID      string `json:"task_id,omitempty"`
+	WorkKey     string `json:"work_key,omitempty"`
+	Iteration   int    `json:"iteration"`
+	Phase       Phase  `json:"phase"`
 	Model       string `json:"model"`
 	ProviderKey string `json:"provider_key"`
 	// FleetDecision is why ProviderKey served, where an LLM fleet picked it.
@@ -907,8 +873,8 @@ type AgentPhaseCompleted struct {
 	//
 	// ON THE RECORD rather than reconstructed from the matching
 	// AgentPhaseStarted, which needs BOTH events in one reader's hands: a
-	// dashboard deep-linked into a running turn missed the start; a nested
-	// phase (a worker) publishes no start; and a phase started on one
+	// dashboard deep-linked into a running turn missed the start, and a phase
+	// started on one
 	// node and completed on another subtracts two unreconciled clocks.
 	//
 	// On a collected execute phase it is the phase's two SEGMENTS (launch and
@@ -942,27 +908,15 @@ type AgentPhaseCompleted struct {
 	// missing tool names from Execute.
 	Notes string `json:"notes"`
 	// ToolsAvailable is the tools whose JSON schemas were actually passed in
-	// the call — what the model could invoke this round. The executor starts
-	// with every first-party tool and NO MCP tool, because sending full
-	// schemas for every server's catalogue is what made a turn expensive; a
-	// tool it activates through discovery joins the list from that round on.
-	// On the execute phase that collects its executor it is what the run held
-	// when it ended: a tool it activated over the bridge is here, and not in
-	// ToolCatalogue.
+	// the call: what the model could invoke. On the execute phase that
+	// collects its executor it is what the run held: every tool its seat
+	// does, MCP servers' included.
 	ToolsAvailable []string `json:"tools_available,omitempty"`
 	// ToolsAvailableElided is how many more names the list held than
-	// ToolsAvailable carries, and ToolCatalogueElided the same of
-	// ToolCatalogue: each list is held to its share of this one message, its
-	// names in order while they fit (internal/agent/runner's recordbytes.go).
-	// Absent on a record that carries every name.
+	// ToolsAvailable carries: the list is held to its share of this one
+	// message, its names in order while they fit (internal/agent/runner's
+	// recordbytes.go). Absent on a record that carries every name.
 	ToolsAvailableElided int `json:"tools_available_elided,omitempty"`
-	ToolCatalogueElided  int `json:"tool_catalogue_elided,omitempty"`
-	// ToolCatalogue is the rest of what the executor could reach, by
-	// discovery and with no schema: the tools of its universe it did not
-	// hold by the phase's end — an MCP server's tools, by name, which its
-	// prompt names only by server. Disjoint from ToolsAvailable. Empty for
-	// every phase other than execute.
-	ToolCatalogue []string `json:"tool_catalogue,omitempty"`
 	// Harness is the harness an executor ran as, and SandboxID the box it ran
 	// in: on the execute record that collected a run, and empty on every
 	// other — a phase that ran on this host, and an executor whose launch
@@ -1076,8 +1030,7 @@ type PushedRefRecord struct {
 	Change string `json:"change,omitempty"`
 }
 
-// Role is the seat the phase ran for — including for a worker or auxiliary
-// phase, which is nested work done on that seat's behalf.
+// Role is the seat the phase ran for.
 func (e AgentPhaseCompleted) Role() string { return e.RoleName }
 
 // AgentID is the instance that ran the phase.
@@ -1256,81 +1209,4 @@ func (e AgentTurnProgress) SummaryFor(actor string) string {
 		return lead(actor, "working ("+strings.Join(bits, ", ")+")")
 	}
 	return lead(actor, "working")
-}
-
-// SubagentBatched fires once per delegate call, so a dashboard can count
-// fan-out work and spot a pathological one.
-type SubagentBatched struct {
-	ParentHandle string `json:"parent_handle"`
-	// TurnID is the RUN that made the call, and WorkKey the unit of work
-	// behind it. Neither was here, so the one summary a fan-out emits
-	// could be joined to nothing: not to the turn that ran it, not to the
-	// per-worker `agent_phase_completed` rows it summarises, and not to
-	// `/events?turn_id=`, which its empty column never answered. See
-	// ADR-0017.
-	TurnID      string `json:"turn_id,omitempty"`
-	WorkKey     string `json:"work_key,omitempty"`
-	TaskCount   int    `json:"task_count"`
-	Successes   int    `json:"successes"`
-	Failures    int    `json:"failures"`
-	TotalTokens int    `json:"total_tokens"`
-
-	// StartedAt is when the delegate call began, UTC, and Round the round
-	// of the parent's phase that made it, on that phase's
-	// `tool_executions[].round` scale. Together with each worker record's
-	// `host_round` they place a fan-out under the call that spawned it,
-	// which the turn iteration alone cannot: one Execute phase spans every
-	// round of the iteration. Round is absent on a call made outside a
-	// tool loop.
-	StartedAt time.Time `json:"started_at,omitzero"`
-	Round     int       `json:"round,omitempty"`
-
-	// Graph is the shape the call ran: every task, the worker it used, its
-	// topological wave and what it waited for.
-	//
-	// ON THE EVENT rather than reconstructed from the parent's tool
-	// arguments, because those are not on any event a dashboard can read —
-	// the phase record carries the CALL, not the arguments. Without this a
-	// two-wave call and two independent tasks are indistinguishable
-	// afterwards, which is exactly the distinction an operator wondering
-	// why a turn took four minutes is trying to make.
-	Graph []SubagentNode `json:"graph,omitempty"`
-
-	// Statuses is each task's own outcome, keyed by task id — `ok`,
-	// `no_result`, `skipped_dependency_failed`, `timed_out`, and the rest.
-	// The counts above cannot say WHICH failed, and in a graph that is the
-	// only thing that explains the shape of what came back.
-	Statuses map[string]string `json:"statuses,omitempty"`
-}
-
-// SubagentNode is one task in a delegate call's graph.
-type SubagentNode struct {
-	ID string `json:"id"`
-	// Worker is the template this task ran, empty for an ad-hoc one.
-	Worker string `json:"worker,omitempty"`
-	// Wave is the topological depth: 0 for a task that waited on nothing.
-	Wave int `json:"wave"`
-	// After is what this task waited for, as the parent wrote it.
-	After []string `json:"after,omitempty"`
-}
-
-// EventType is the "subagent_batched" wire type.
-func (SubagentBatched) EventType() string { return "subagent_batched" }
-
-// SummaryFor gives the whole batch in one line — count, successes, failures,
-// tokens — because a pathological batch is only recognisable from the ratio,
-// and this event carries no role for a dashboard to group the parts under.
-func (e SubagentBatched) SummaryFor(actor string) string {
-	waves := 1
-	for _, n := range e.Graph {
-		waves = max(waves, n.Wave+1)
-	}
-	shape := ""
-	if waves > 1 {
-		// The one fact the counts cannot carry: a two-wave call took as
-		// long as its slowest chain, not its slowest task.
-		shape = fmt.Sprintf(", %d waves", waves)
-	}
-	return lead(actor, fmt.Sprintf("delegated %d tasks (%d ok, %d failed, %d tokens%s)",
-		e.TaskCount, e.Successes, e.Failures, e.TotalTokens, shape))
 }

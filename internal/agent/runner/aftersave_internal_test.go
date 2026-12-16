@@ -103,7 +103,7 @@ func TestTheCallsABriefLeftOutAreTheOnesItsRenderCounted(t *testing.T) {
 		BridgedCall{Call: ledger.Call{Name: "slack_post", Args: map[string]any{"text": "a write"}},
 			Seq: 14, Appended: 14},
 		read("C15", 15))
-	opts := ledger.Format(nil, []string{"slack_history"})
+	opts := ledger.Format([]string{"slack_history"})
 	calls := bridgedLedger(group)
 	shown := ledger.ShownCallGroups([][]ledger.Call{calls}, opts)[0]
 	var places []int

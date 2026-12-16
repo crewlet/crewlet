@@ -99,10 +99,9 @@ Role (a SEAT: can live at root level OR inside a unit)
 │                                       that is the org-wide knowledge.scope only)
 ├── TokenBudget TokenCeilings          (this seat's own ceiling per window, on
 │                                       top of the company's; absent = uncapped)
-├── LLM, LLMReview, LLMSubagent,
+├── LLM, LLMReview,
 │   LLMTriage ProviderKeys             (the executor's chain and the per-phase
 │                                       satellites; see Turn Engine)
-├── Workers []string                   (the worker templates this seat may use)
 ├── Sandbox *RoleSandbox               (role.sandbox: what the seat's executor
 │                                       box reads: setup, env, optional_keys, mcp,
 │                                       pause_ttl_seconds, max_turns,
@@ -342,7 +341,7 @@ The org chart is a projection every signed-in reader may read with no permission
 - **Its model chain** (`llm`): every phase's chain of provider keys as a turn resolves it: the flat `llm_<phase>` fields over the `llm` mapping, the seat's `llm` for a phase naming nothing, then the company's `default` provider or its first. A key is the label `providers.llm` gives an entry; the model and credentials behind it are not shown. **Only a reader holding `admin`** gets it, because it derives from configuration no other reader may read.
 - **Its tool sources** (`tool_sources`): `builtin`, then `mcp:<server>` for each MCP server the seat is granted: by the server's own `access` (every agent seat where it has none; the units it names reach every agent seat beneath them), or, for a server reading each agent's own vendor credential, by the integration lane the seat is on. Never a server the company turned off (`enabled: false`) or a limit on the way down turns off (`mcp_limits`). A seat's or unit's `mcp_env` grants nothing: it holds the values a server the seat already gets is started with ([Choosing which agents get a server](../guides/tools-and-mcp.md#choosing-which-agents-get-a-server)). The engine builds the seat's surface and starts its server instances by the same rule. Credentials are never shown, and the list only to an `admin` reader, for the model chain's reason.
 
-A human seat carries neither of the last two (no model, no tools). Everything else about a seat (contact identities, email, `mcp_env`, `mcp_limits`, sandbox, placement, integrations, workers, schedules) is read only through the configuration (`GET /config`, `GET /config/roles/{handle}`; `admin`, credentials masked).
+A human seat carries neither of the last two (no model, no tools). Everything else about a seat (contact identities, email, `mcp_env`, `mcp_limits`, sandbox, placement, integrations, schedules) is read only through the configuration (`GET /config`, `GET /config/roles/{handle}`; `admin`, credentials masked).
 
 ### Handle-Based Identity
 

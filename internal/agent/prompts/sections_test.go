@@ -316,12 +316,11 @@ func TestEveryHeadingAPromptBuilderEmitsIsASibling(t *testing.T) {
 	for name, prompt := range map[string]string{
 		"executor": BuildExecutor(seat, ExecutorInput{}).Text,
 		"review":   BuildReview(seat, ReviewInput{}).Text,
-		"subagent": BuildSubagent(seat, SubagentInput{}).Text,
 	} {
 		found := headingsIn(prompt)
 		// Guard the guard: a builder that emitted no heading at all would
 		// satisfy "every heading is level 2" without meaning anything.
-		if name != "subagent" && len(found) == 0 {
+		if len(found) == 0 {
 			t.Errorf("%s: no headings at all — this case would pass on an empty prompt", name)
 		}
 		for _, h := range found {

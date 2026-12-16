@@ -346,11 +346,10 @@ func artifactToolSet(a ArtifactDeps) []candidate {
 }
 
 // artifactAnnotations classifies one artifacts tool for the delivery gate and
-// the sub-agent guard; false for a name that is not one.
+// the delivery verifier; false for a name that is not one.
 //
 // EVERY WRITE IS OPEN-WORLD: an artifact is read by the people it is shared
-// with, so a worker acting under its parent's name is kept off every one of
-// them ([mcp.WritesToSharedSurface]), and handed the five reads.
+// with, so a call of one acts where a person reads.
 func artifactAnnotations(name string) (tools.Annotations, bool) {
 	switch name {
 	case ListArtifactsTool, GetArtifactTool, DashboardSourcesTool, ArtifactFormatTool, CompanyBrandTool,

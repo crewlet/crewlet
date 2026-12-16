@@ -426,12 +426,12 @@ func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 			Digest: fmt.Sprintf("%064x", i),
 			Failed: i%7 == 0,
 		}
-		ids = fold(ids, identity(call), elidedTally)
+		ids = fold(ids, identity(call))
 		calls++
 		if call.Failed {
 			failed++
 		}
-		if n := tallyBytes(ids, elidedTally); n > MaxElidedIdentityBytes {
+		if n := tallyBytes(ids); n > MaxElidedIdentityBytes {
 			t.Fatalf("after %d drops the tally weighs %d, past its %d", calls, n, MaxElidedIdentityBytes)
 		}
 	}
@@ -451,8 +451,7 @@ func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 	// AN EXACT TALLY WHILE IT FITS: a few identities, each counted apart.
 	var few []ElidedCall
 	for i := range 30 {
-		few = fold(few, identity(BridgeCall{Name: "read_file", Digest: fmt.Sprintf("%064x", i%3)}),
-			elidedTally)
+		few = fold(few, identity(BridgeCall{Name: "read_file", Digest: fmt.Sprintf("%064x", i%3)}))
 	}
 	if len(few) != 3 || few[0].Calls != 10 || few[0].Digest == "" {
 		t.Errorf("thirty drops of three identities tally %+v, want three exact entries of ten", few)
@@ -916,8 +915,7 @@ func worstRow(t *testing.T) PendingRun {
 			Node: plain(64), Helper: plain(16), Pin: plain(64)},
 		// AND WHAT THE HARNESS ESTIMATES ITS NEXT REQUEST AT, nineteen digits
 		// at each rate ([LaunchRecord.NextRequestTokens]).
-		NextRequestTokens: math.MaxInt64, NextRequestOlderTokens: math.MaxInt64,
-		Bridged: EngineSpend{Workers: math.MaxInt, WorkerInput: math.MaxInt, WorkerOutput: math.MaxInt}}
+		NextRequestTokens: math.MaxInt64, NextRequestOlderTokens: math.MaxInt64}
 	// THE PARKED STATE AT ITS SHARE, whatever it holds: the park condenses a
 	// state's closed rounds to fit and refuses one still past it
 	// (internal/agent/execstate's EncodeWithin), and what no park condenses —
@@ -1150,9 +1148,7 @@ func worstLog(t *testing.T) BridgeLog {
 			// ([submitted]), so the log's worst is its own job's.
 			call.Name, call.Failed, call.Late = SubmitWorkTool, false, false
 		}
-		worker := []ElidedCall{{Name: fmt.Sprintf("worker_%04d_%s", i, strings.Repeat("<", 300)),
-			Digest: fmt.Sprintf("%064x", i), Calls: 1, Failed: 1}}
-		bridged.appendCall(call, worker)
+		bridged.appendCall(call)
 	}
 	for i := range MaxCallsInFlight {
 		bridged.InFlight = append(bridged.InFlight, worstEntry(t, i))
@@ -1470,7 +1466,7 @@ func TestTheWorstLeadsPartSetsEveryField(t *testing.T) {
 
 // THE WHOLE LOG FITS ITS BUDGET: the log is a value of its own beside the row,
 // held to [RowBytes] as the row is, its calls to their share of it. 200 worst
-// calls with both tallies at their shares weigh no more than [BridgeLogBytes],
+// calls with their tally at its share weigh no more than [BridgeLogBytes],
 // and the whole log, with the most prior names and widest identifiers, no more
 // than [RowBytes]; the rest is room for a later build's keys. Its calls carry
 // every kind of change, and its union holds every kind. AND [MaxCallsInFlight]
@@ -1485,7 +1481,7 @@ func TestTheWholeLogFitsItsBudget(t *testing.T) {
 	bridged := worstLog(t)
 	whole := logEncoded(t, bridged)
 	withoutCalls := bridged
-	withoutCalls.Calls, withoutCalls.Elided, withoutCalls.ElidedCalls, withoutCalls.AbsorbedCalls = nil, 0, nil, nil
+	withoutCalls.Calls, withoutCalls.Elided, withoutCalls.ElidedCalls = nil, 0, nil
 	withoutInFlight := withoutCalls
 	withoutInFlight.InFlight = nil
 	others := logEncoded(t, withoutInFlight)
@@ -1508,8 +1504,7 @@ func TestTheWholeLogFitsItsBudget(t *testing.T) {
 	}
 	// EVERY DROPPED CALL COUNTED, the tally folded as far as its share made it
 	// fold: names that escape the most leave none of them a tool, so the
-	// record is incomplete for a reader of whether the turn replied. And the
-	// calls the log's calls made, each counted.
+	// record is incomplete for a reader of whether the turn replied.
 	if len(bridged.Calls) != MaxBridgeCalls || bridged.Elided != elidedWorst ||
 		elidedCount(bridged.Unlisted()) != elidedWorst || bridged.ElisionKnown() {
 		t.Errorf("the log keeps %d calls with %d dropped and %d counted (known %v), want %d with %d "+
@@ -1528,12 +1523,6 @@ func TestTheWholeLogFitsItsBudget(t *testing.T) {
 		t.Errorf("the log's union of what its calls committed holds %d kinds, want every one of the %d: the "+
 			"union is measured at its most", len(bridged.Committed), len(types.CommittedChanges))
 	}
-	if n := elidedCount(bridged.Absorbed()); n != MaxBridgeCalls+elidedWorst {
-		t.Errorf("the calls' own work is counted %d times, want %d", n, MaxBridgeCalls+elidedWorst)
-	}
-	if n := tallyBytes(bridged.AbsorbedCalls, absorbedTally); n > MaxAbsorbedIdentityBytes {
-		t.Errorf("the absorbed tally weighs %d, past its %d", n, MaxAbsorbedIdentityBytes)
-	}
 }
 
 // zeroInTheWorstLog is [zeroInTheWorstRow] for the log beside the row
@@ -1546,21 +1535,16 @@ var zeroInTheWorstLog = func() map[string]string {
 	folded := "the worst log's dropped calls are named in the bytes that escape the most, so the tally of " +
 		"them folds to its entry with no name, which sorts first (fold): the elision TestTheWholeLogFitsItsBudget " +
 		"reads as unknown, with the tally's bound held by the fold and counted at its share in rowbytes.go"
-	absorbed := "the calls' own work is tallied the same way, and " + folded
 	zero := map[string]string{
 		"Calls[0].Held":     withheld,
 		"Calls[0].Approved": withheld,
 		"Calls[0].ArgsUnparsed": "the worst call carries its arguments, and a call whose arguments did not " +
 			"parse carries none (BridgeCall.ArgsUnparsed), so it weighs less (worstCall)",
-		"Calls[0].Runner":         finished,
-		"Calls[0].Until":          finished,
-		"Calls[0].UntilClock":     finished,
-		"ElidedCalls[0].Name":     folded,
-		"ElidedCalls[0].Digest":   folded,
-		"AbsorbedCalls[0].Name":   absorbed,
-		"AbsorbedCalls[0].Digest": absorbed,
-		"AbsorbedCalls[0].Failed": "the log takes a call's own work in by its tool and identity alone, never " +
-			"its failures (appendCall)",
+		"Calls[0].Runner":       finished,
+		"Calls[0].Until":        finished,
+		"Calls[0].UntilClock":   finished,
+		"ElidedCalls[0].Name":   folded,
+		"ElidedCalls[0].Digest": folded,
 	}
 	// AN ENTRY IN FLIGHT, as keptEntry keeps it from a call with every field
 	// set ([worstEntry]).

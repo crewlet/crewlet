@@ -311,10 +311,9 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		return runner.Launched{}, refused
 	}
 
-	// The run's calls, and with each what they have cost the engine so far,
-	// for the segment that resumes from the run to pay — bound to the run's
-	// job by the launch below, before the box that makes them exists.
-	ledger := newBridgeLedger(pending, req.Spend)
+	// The run's calls, bound to the run's job by the launch below, before the
+	// box that makes them exists.
+	ledger := newBridgeLedger(pending)
 	ledger.nudge = e.nudgeRun
 	// WHETHER THE LAUNCH CONTINUES A SESSION, decided once it has its box and
 	// before the run starts, and read on the run's first request to its
@@ -1397,7 +1396,7 @@ func executorWalk(c *Company, seat *org.Role, manager *sandbox.Manager) (_ phase
 // rather than redeliver into the same refusal; a resumed segment has no
 // delivery to park and is held on the window ([Engine.budgetHold],
 // [sandbox.ErrResumeHeld]). An unreadable counter is retried by backoff.
-func executorHeadroom(ctx context.Context, remaining runner.Remaining, floor launchFloor) (err error) {
+func executorHeadroom(ctx context.Context, remaining headroom, floor launchFloor) (err error) {
 	defer origin.Stamp(&err)
 	if floor.needs() <= 0 || remaining == nil {
 		// No floor, or no counter anywhere in the epoch — a company with

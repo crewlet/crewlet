@@ -84,10 +84,10 @@ func (h *hintTable) lookup(name string) (Annotations, bool) {
 // The SDK declares DestructiveHint and OpenWorldHint as *bool, but
 // ReadOnlyHint and IdempotentHint as plain bool, so "not said" and "said
 // false" arrive alike and MarshalJSON cannot restore it. Read naively, an
-// UNANNOTATED tool decodes as ReadOnly=false, OpenWorld unset: exactly what
-// WritesToSharedSurface calls a write, so the sub-agent guard would deny every
-// under-annotated tool. Hence the wire probe; this fallback trusts only an
-// explicit true and reports the rest Unknown.
+// UNANNOTATED tool decodes as an asserted ReadOnly=false, and the delivery
+// check presumes a write only of a tool whose ReadOnly is unknown
+// (internal/tools' PresumedWrites). Hence the wire probe; this fallback trusts
+// only an explicit true and reports the rest Unknown.
 func annotationsFromSDK(a *sdk.ToolAnnotations) Annotations {
 	if a == nil {
 		return Annotations{}

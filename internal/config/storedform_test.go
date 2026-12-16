@@ -158,6 +158,36 @@ func TestAnUnknownFieldInAStoredRevisionIsToleratedNotFatal(t *testing.T) {
 	}
 }
 
+// A SEAT'S PER-PHASE MAPPING IS AS LENIENT AS THE REST OF A STORED REVISION.
+// Its decoder is the one place a stored company met a strict JSON decode, so a
+// phase key this build does not know (a newer peer's, or the `subagent` key a
+// build before the engine's sub-agents were dropped stored) failed the whole
+// company on every node: no boot, no GET /config, no PATCH to repair it. The
+// phases this build knows still come through.
+func TestAStoredSeatsUnknownPhaseKeyIsToleratedNotFatal(t *testing.T) {
+	t.Parallel()
+	for name, key := range map[string]string{
+		"the retired sub-agent chain": "subagent",
+		"a newer build's phase":       "some_future_phase",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := config.DecodeCompany([]byte(`{"name":"Acme",
+			  "providers":{"llm":{"zulu":{"model":"m"},"yank":{"model":"n"}}},
+			  "roles":[{"name":"CEO","handle":"ceo",
+			    "llm":{"default":["zulu"],"review":["yank"],"` + key + `":["yank"]}}]}`))
+			if err != nil {
+				t.Fatalf("a stored seat with llm.%s was refused: %v", key, err)
+			}
+			llm := cfg.Roles[0].LLM
+			if !slices.Equal(llm.Default, config.ProviderKeys{"zulu"}) ||
+				!slices.Equal(llm.Review, config.ProviderKeys{"yank"}) {
+				t.Errorf("llm = %+v, want default zulu and review yank kept", llm)
+			}
+		})
+	}
+}
+
 // A STORED REVISION DECODES WHATEVER IT BREAKS, AND VALIDATION IS SEPARATE.
 //
 // A revision was valid under the build that wrote it, and a newer peer in a

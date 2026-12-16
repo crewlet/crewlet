@@ -107,7 +107,7 @@ func TestOnlyWhatTheProcessRunsFromIsTheProcess(t *testing.T) {
 	}
 
 	// The annotations incident: these change nothing about the child and
-	// everything about whether a sub-agent may call a tool. Same process,
+	// everything about whether a call is read as a delivery. Same process,
 	// different catalogue.
 	reannotated := same
 	reannotated.AnnotationOverrides = map[string]Annotations{"gh_create_pr": {ReadOnly: Yes}}

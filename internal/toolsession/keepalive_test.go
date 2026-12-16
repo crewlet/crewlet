@@ -48,8 +48,6 @@ func (d *heldDispatcher) Offered() []toolsession.Tool {
 	return []toolsession.Tool{tool("slow"), tool("quick")}
 }
 
-func (d *heldDispatcher) Revision() uint64 { return 0 }
-
 func (d *heldDispatcher) Call(call toolsession.Call) toolsession.Result {
 	if call.Name != "slow" {
 		return toolsession.Result{Output: call.Name + " refused", Failed: true}
@@ -533,8 +531,6 @@ type unreadDispatcher struct {
 }
 
 func (d *unreadDispatcher) Offered() []toolsession.Tool { return []toolsession.Tool{tool("slow")} }
-
-func (d *unreadDispatcher) Revision() uint64 { return 0 }
 
 func (d *unreadDispatcher) Call(call toolsession.Call) toolsession.Result {
 	if call.Running != nil {

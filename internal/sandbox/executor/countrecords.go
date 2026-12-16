@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -19,10 +21,106 @@ import (
 // codexRolloutName is a rollout's file name, `rollout-<time>-<thread>.jsonl`.
 var codexRolloutName = regexp.MustCompile(`^rollout-[0-9A-Za-z.:-]+\.jsonl$`)
 
+// codexRolloutPlace is where Codex keeps its rollouts.
+func codexRolloutPlace(paths Paths) recordPlace {
+	return recordPlace{root: paths.CodexSessions(), depth: 3, name: codexRolloutName}
+}
+
 // liveRecord implements [recordCounted]: the rollout the script found for the
 // run's thread, and its lines before the run began ([codexPointer]).
 func (Codex) liveRecord(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, int, bool, error) {
-	return recordPlace{root: paths.CodexSessions(), depth: 3, name: codexRolloutName}.named(ctx, box, paths)
+	return codexRolloutPlace(paths).named(ctx, box, paths)
+}
+
+// threadsCount implements [threadsCounted].
+func (Codex) threadsCount(root *recordCount) boxCount { return &codexThreadsCount{root: root} }
+
+// codexThreadsCount is a Codex run's live count: its own thread's rollout, and
+// each rollout of a sub-agent's the script named ([codexSpawnedPointer]), summed
+// by the collection's rule ([codexResponses]): a sub-agent's response counts
+// under one of the run's own turns, so an earlier run's never does, however
+// many of its lines the rollout holds.
+type codexThreadsCount struct {
+	root    *recordCount
+	spawned []*recordCount
+	most    sandbox.RequestCount
+}
+
+// Read implements [boxCount]: a rollout that could not be read fails the read,
+// the others' count still standing.
+func (c *codexThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
+	_, err := c.root.Read(ctx, box)
+	errs := []error{err, c.name(ctx, box)}
+	for _, s := range c.spawned {
+		_, err := s.Read(ctx, box)
+		errs = append(errs, err)
+	}
+	own, _ := c.root.rec.(*codexRolloutCount)
+	if own == nil {
+		return c.most, errors.Join(errs...)
+	}
+	requests, undecided := own.requests(), own.undecided()
+	for _, s := range c.spawned {
+		if sub, _ := s.rec.(*codexRolloutCount); sub != nil {
+			requests += sub.responses.spawnedUnder(own.responses.turns) + sub.skipped
+			undecided += sub.undecided()
+		}
+	}
+	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.root.inFlight,
+		Undecided: max(c.most.Undecided, undecided)}
+	return c.most, errors.Join(errs...)
+}
+
+// name starts a count of each sub-agent's rollout the script newly named, held
+// to the place Codex keeps them ([recordPlace.holds]), as the run can write the
+// names too; and to [codexSpawnedMost] of them.
+func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error {
+	paths := PathsFor(box)
+	raw, err := box.ReadFile(ctx, paths.CodexSpawnedRecords())
+	if err != nil {
+		return fmt.Errorf("executor: reading the names of the run's sub-agents' rollouts: %w", err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	session := lines[0]
+	if !codexSessionID.MatchString(session) {
+		return nil
+	}
+	for _, path := range lines[1:] {
+		if len(c.spawned) >= codexSpawnedMost {
+			return nil
+		}
+		if !codexRolloutPlace(paths).holds(path) || path == c.root.path || slices.ContainsFunc(c.spawned,
+			func(s *recordCount) bool { return s.path == path }) {
+			continue
+		}
+		c.spawned = append(c.spawned, &recordCount{harness: codexSpawnedRollout{session: session}, path: path,
+			bound: c.root.bound, readBytes: c.root.readBytes, inFlight: c.root.inFlight})
+	}
+	return nil
+}
+
+// codexSessionID is a session's id as the script names one.
+var codexSessionID = regexp.MustCompile(`^[0-9A-Za-z-]+$`)
+
+// codexSpawnedMost is how many sub-agents' rollouts a live count reads, each
+// opened at every 2-second read of the watch. Each has made a request, so a run
+// of 256 is past any cap but one larger still, and the bound is what a run that
+// writes the names itself can cost its node. The collection counts every one.
+const codexSpawnedMost = 256
+
+// codexSpawnedRollout is a sub-agent's rollout as a record: its place is in the
+// names the script wrote, and it counts the session's records alone, as the
+// script appends them ([codexSpawned]).
+type codexSpawnedRollout struct{ session string }
+
+// liveRecord implements [recordCounted]; a count of one starts at its path.
+func (codexSpawnedRollout) liveRecord(context.Context, sandbox.Sandbox, Paths) (string, int, bool, error) {
+	return "", 0, false, nil
+}
+
+// recordTally implements [recordCounted].
+func (r codexSpawnedRollout) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, error) {
+	return &codexRolloutCount{session: []byte(`"session_id":"` + r.session + `"`)}, nil
 }
 
 // recordTally implements [recordCounted].
@@ -31,32 +129,38 @@ func (Codex) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, 
 }
 
 // codexRolloutCount counts a rollout's responses as the collection counts the lines
-// the script appends of it ([codexEvents.keepRollout], [codexRolloutSkipped]).
-type codexRolloutCount struct{ responses, unread int }
+// the script appends of it ([codexEvents.keepRollout], [codexRolloutSkipped]):
+// skipped, those of lines past the bound. session is what a sub-agent's line
+// holds to be the run's, nil for the run's own thread's.
+type codexRolloutCount struct {
+	responses       codexResponses
+	skipped, unread int
+	session         []byte
+}
 
 // Line counts a response the script would append ([codexKept]).
 func (c *codexRolloutCount) Line(line []byte) {
-	if codexKept.Match(line) && codexResponseLine(line) {
-		c.responses++
+	if codexKept.Match(line) && bytes.Contains(line, c.session) {
+		c.responses.add(line)
 	}
 }
 
 // Skipped judges the line as the script wraps it, and only where the script
 // would append it: its kind opens it ([codexRolloutKinds]).
 func (c *codexRolloutCount) Skipped(line LongLine) {
-	if !codexKept.Match(line.Head) {
+	if !codexKept.Match(line.Head) || !bytes.Contains(line.Head, c.session) {
 		return
 	}
 	response, undecided := codexRolloutSkipped(wrapped(line, `{"type":"`+codexRolloutEvent+`","line":`, "}"))
 	if response {
-		c.responses++
+		c.skipped++
 	}
 	if undecided {
 		c.unread++
 	}
 }
 
-func (c *codexRolloutCount) requests() int  { return c.responses }
+func (c *codexRolloutCount) requests() int  { return c.responses.count() + c.skipped }
 func (c *codexRolloutCount) undecided() int { return c.unread }
 
 // liveRecord implements [recordCounted]: the session's events.jsonl, and its

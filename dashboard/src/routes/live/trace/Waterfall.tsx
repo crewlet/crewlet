@@ -94,7 +94,6 @@ const KIND_LABEL: Record<SpanKind, string> = {
   invocation: "Harness run",
   model: "Model call",
   tool: "Tool call",
-  worker: "Worker",
   run: "Launch",
   pending: "Waiting",
 };
@@ -663,9 +662,7 @@ function SpanDetail({
           {span.kind === "tool" && record && (
             <ToolDetail span={span} record={record} agent={agent} />
           )}
-          {(span.kind === "phase" || span.kind === "worker") && record && (
-            <PhaseDetail record={record} />
-          )}
+          {span.kind === "phase" && record && <PhaseDetail record={record} />}
           {span.kind === "run" && (
             <RunDetail span={span} record={record} turnId={turnId} agent={agent} now={now} />
           )}
@@ -863,7 +860,6 @@ function PhaseDetail({ record }: { record: PhaseRecord }) {
     <Facts
       rows={[
         ["Model", record.model],
-        ["Worker", record.worker],
         ["Rounds", record.roundsUsed > 0 ? String(record.roundsUsed) : ""],
         [
           "Tokens",

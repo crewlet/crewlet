@@ -141,8 +141,7 @@ func (e *Engine) currentOrg() *org.Organization {
 //
 // THE RUN READS ITS OWN BOX, WHILE IT WORKS. Every call naming a box source
 // comes from the seat's harness over the tool bridge while its record reads
-// running (a delegated worker holds no artifact write; a collected run's
-// resumed segment calls no artifact tool). So only a running record's box is
+// running (a collected run's resumed segment calls no artifact tool). So only a running record's box is
 // read. Past it nobody reads: a parked job is paused and a read would wake it,
 // a collected run is over, and a reaped pause has no box.
 type artifactBoxes struct{ engine *Engine }

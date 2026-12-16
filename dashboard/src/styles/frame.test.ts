@@ -666,10 +666,9 @@ describe("the frame's layout", () => {
 
   // A DISCLOSURE HEAD WRAPS, which is rule 15 of the design doc.
   //
-  // A phase's head is up to fifteen items — the phase tag, the iteration, a
-  // delegated task id, a worker template, a role, then the decision, the round
-  // cap, the empty-answer count, the rescue, the sandbox, the failure, the live
-  // dot, the model, the rounds, the tokens, the duration and the time — and
+  // A phase's head is up to thirteen items — the phase tag, the iteration, a
+  // role, then the decision, the round cap, the empty-answer count, the
+  // rescue, the sandbox, the failure, the live dot, the model, the rounds, the tokens, the duration and the time — and
   // every one is a tag or a `nowrap` figure that cannot break its own label.
   //
   // Nothing wrapped and `.phase-card` hides its overflow, so at 390px the head

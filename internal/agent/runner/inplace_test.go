@@ -201,7 +201,7 @@ func TestARunCarriedOnInItsBoxIsToldTheCallsItsCopyMayLack(t *testing.T) {
 						t.Errorf("the session is told %q:\n%s", not, brief)
 					}
 				}
-				tally := ledger.FormatElided(dropped, nil)
+				tally := ledger.FormatElided(dropped)
 				switch at := strings.Index(brief, tc.dropped); {
 				case tc.dropped == "" && strings.Contains(brief, tally):
 					t.Errorf("the session is told of dropped calls where none were:\n%s", brief)

@@ -556,7 +556,7 @@ func TestAPhaseRecordCountsTheProviderCallsItCovers(t *testing.T) {
 		want int
 	}{
 		{"a phase's timed rounds", tokens.PhaseCounts{Phase: "review", Rounds: 3, RoundsUsed: 4}, 3},
-		{"rounds counted but not listed", tokens.PhaseCounts{Phase: "subagent", RoundsUsed: 5}, 5},
+		{"rounds counted but not listed", tokens.PhaseCounts{Phase: "onboarding", RoundsUsed: 5}, 5},
 		{"a phase that reported nothing of its rounds", tokens.PhaseCounts{Phase: "review"}, 1},
 		{"an executor's collected run", tokens.PhaseCounts{Phase: "execute", Rounds: 1, RoundsUsed: 1}, 0},
 		{"an executor whose launch was refused", tokens.PhaseCounts{Phase: "execute"}, 0},

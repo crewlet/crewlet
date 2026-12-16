@@ -5,7 +5,6 @@ import (
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/growth"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -18,8 +17,7 @@ import (
 // internal/authz exists to remove. It decides nothing; this package's tests
 // walk every gate against its row's class, app and artifact role, and the
 // groups against the registry, both ways. Listed: what a seat's registry
-// holds ([Register]) and the discovery pair (internal/toolname); not the
-// operator's verbs ([OperatorTools]), never an agent's, nor a tool whose row
+// holds ([Register]); not the operator's verbs ([OperatorTools]), never an agent's, nor a tool whose row
 // bars every agent ([Withheld]).
 
 // Group is one shelf of the built-in catalogue.
@@ -59,17 +57,15 @@ const (
 	GroupColleagues Group = "colleagues"
 	// GroupMemory is the agent's own sessions, and skills.
 	GroupMemory Group = "memory"
-	// GroupDiscovery is the pair an agent reaches MCP tools through.
-	GroupDiscovery Group = "discovery"
 	// GroupGrowth is every growth product's tools (internal/growth), filed
 	// from its catalog.
 	GroupGrowth Group = "growth"
 )
 
-// Groups are the thirteen, in the order the catalogue shows them.
+// Groups are the twelve, in the order the catalogue shows them.
 var Groups = []Group{
 	GroupWork, GroupProjects, GroupKnowledge, GroupChat, GroupArtifacts,
-	GroupCode, GroupHealth, GroupAtlas, GroupServers, GroupGrowth, GroupColleagues, GroupMemory, GroupDiscovery,
+	GroupCode, GroupHealth, GroupAtlas, GroupServers, GroupGrowth, GroupColleagues, GroupMemory,
 }
 
 // Valid reports whether g is a group this build files tools under.
@@ -102,8 +98,6 @@ var groupWords = map[Group]struct{ label, description string }{
 		"Finding a colleague, and asking another agent a question."},
 	GroupMemory: {"Memory and skills",
 		"The agent's own sessions, and skills."},
-	GroupDiscovery: {"MCP discovery",
-		"How an agent reaches MCP tools: it lists a server's tools, then activates the ones it needs."},
 }
 
 // Label is the group's name as a reader sees it, or the group itself for one
@@ -129,8 +123,7 @@ type Gate string
 
 const (
 	// GateEverybody names any agent; the row asks nothing
-	// ([authz.ClassEverybody]). Also the discovery pair's, which no row
-	// decides: every phase that discovers is handed it.
+	// ([authz.ClassEverybody]).
 	GateEverybody Gate = "everybody"
 	// GateSelf names the calling agent, about its own state and nobody else's
 	// ([authz.ClassSelf]).
@@ -368,11 +361,6 @@ var filed = []struct {
 	{ListSessionsTool, GroupMemory, GateSelf, reachesNoVendor},
 	{ReadSessionTool, GroupMemory, GateSelf, reachesNoVendor},
 	{LoadToolSkillTool, GroupMemory, GateSelf, reachesNoVendor},
-
-	// No authority row decides these two (internal/toolname says why): the
-	// runner hands them to every phase that discovers.
-	{toolname.ListMCPServerTools, GroupDiscovery, GateEverybody, reachesNoVendor},
-	{toolname.Activate, GroupDiscovery, GateEverybody, reachesNoVendor},
 }
 
 // filings indexes [filed] by tool, once.

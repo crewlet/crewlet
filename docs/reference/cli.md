@@ -3039,7 +3039,7 @@ the only check that catches a plan whose quota is exhausted, or a profile whose
 tool route, record or `text_paths` no longer match what the harness does. The same run measures two claims the
 profile makes rather than trusting them: that the harness's own **shell is
 refused** (every phase but a seat's executor runs on the engine host — the
-reviewer, a worker, a side pass — so a denial that stopped working is such a
+reviewer, a side pass — so a denial that stopped working is such a
 phase reading whatever the engine user can read) and that its **web tool
 reaches the network** (the one local tool every profile deliberately keeps
 on). Both are believed only on evidence a model cannot invent — the current

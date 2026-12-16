@@ -155,7 +155,7 @@ func TestCopilotsRunIsReadFromItsOwnSessionEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := holdsTheRoute(t, p, llm.ServeOptions{
-		Relists: true, ToolTimeout: 10 * time.Minute, ObservesRequests: true, Concurrency: llm.CallsAtOnce,
+		ToolTimeout: 10 * time.Minute, ObservesRequests: true, Concurrency: llm.CallsAtOnce,
 		CallIDMeta: "com.github.copilot/toolCallId",
 	}, llm.Usage{Input: 340, Output: 29, CacheRead: 100})
 	_, calls, _, _ := host.snapshot()

@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/skills"
-	"github.com/crewlet/crewlet/internal/agent/subagent"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events"
@@ -177,67 +176,5 @@ func TestAReviewScopedSkillReachesTheReviewer(t *testing.T) {
 	if len(injected) != 1 || injected[0].Phase != types.PhaseReview ||
 		len(injected[0].Pages) != 1 || injected[0].Pages[0].ID != "pg-review" {
 		t.Errorf("review catalogue reads = %+v; want one naming pg-review", injected)
-	}
-}
-
-// A WORKER'S CATALOGUE IS RECORDED IN THE SUBAGENT PHASE, once per worker
-// prompt. The prompt is built inside the subagent package, so the offer is
-// drained on the one hook it calls on every child's path; otherwise pages a
-// fan-out read show as unread. The worker is spawned by a bridged delegate.
-func TestAWorkersSkillCatalogueIsRecordedInTheSubagentPhase(t *testing.T) {
-	t.Parallel()
-	registry := skills.NewRegistry()
-	registry.Replace([]skills.Skill{{
-		Key: "research-method", Title: "Research method",
-		Summary: "how this company researches", Body: "Cite sources.",
-		// A tool the worker is granted: its catalogue matches its grant,
-		// what the parent holds active (no MCP tool until activated).
-		Trigger:      skills.Trigger{Tool: "read_file"},
-		Phases:       []prompts.Phase{prompts.PhaseSubagent},
-		SourcePageID: "pg-research", SourceBackend: "native", SourceContainer: "SKILLS",
-		SourceTitle: "Research method page",
-	}})
-	pub := newCapture()
-	models, err := phase.NewRegistry([]phase.Entry{{Key: "default", Provider: workerProvider{}}})
-	if err != nil {
-		t.Fatalf("NewRegistry: %v", err)
-	}
-	reg := tools.NewRegistry()
-	if err := reg.Register(stubTool{name: "read_file", out: "contents"}, tools.OriginBuiltin); err != nil {
-		t.Fatalf("Register: %v", err)
-	}
-	role := &org.Role{Name: "CTO", DeclaredHandle: "cto"}
-	company := &org.Organization{Name: "Acme", Roles: []*org.Role{role}}
-	launcher := &playLauncher{}
-	r, err := runner.New(runner.Config{
-		Seat:     prompts.Seat{Org: company, Role: role},
-		Registry: reg, Models: models, Skills: registry,
-		Launcher:  launcher,
-		Task:      "fan this out",
-		Publisher: pub,
-		Subagent:  &runner.SubagentConfig{Limits: shipped()},
-		Turn: runner.Turn{RunID: "t-fan", AgentID: "agent-1",
-			Context: &turnctx.Turn{RunID: "t-fan", Seat: role, Org: company}},
-		Sessions: sessions,
-	})
-	if err != nil {
-		t.Fatalf("runner.New: %v", err)
-	}
-	if _, _, err := r.Execute(context.Background(), 1, "", nil); err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	play(t, launcher.last(t), run{calls: []llm.ToolCall{
-		{ID: "d", Name: subagent.ToolName, Arguments: map[string]any{"tasks": []any{map[string]any{
-			"id": "research", "prompt": "look", "system_prompt": "you research things"}}}},
-	}})
-	var worker []*types.KnowledgeRead
-	for _, read := range pub.reads() {
-		if read.Via == types.ReadViaSkillInjected && read.Phase == types.PhaseSubagent {
-			worker = append(worker, read)
-		}
-	}
-	if len(worker) != 1 || len(worker[0].Pages) != 1 || worker[0].Pages[0].ID != "pg-research" {
-		t.Fatalf("worker catalogue reads = %+v; want one naming pg-research (saw %v)",
-			worker, pub.kinds())
 	}
 }

@@ -306,15 +306,15 @@ const (
 	// ([reviewProseBytes]), and every other phase's verdict text to the same.
 	notesBytes = reviewProseBytes
 
-	// namesBytes is each of a record's two tool-name lists: five hundred names
+	// namesBytes is a record's tool-name list: five hundred names
 	// at coord.MaxMCPToolNameBytes, several times any one listing; past it the
 	// list keeps its first names and counts the rest.
 	namesBytes = 64 << 10
 
 	// maxRecordRounds is how many rounds a record lists, each with everything
 	// of it ([keptRounds]); past it the first and newest halves. A company
-	// sets round caps without a ceiling (a worker's `max_turns`); this is over
-	// ten times the largest default cap, a worker's twenty.
+	// sets no round cap on a collected executor run, whose harness's loop takes
+	// as many rounds as it does; this window is what bounds its record.
 	maxRecordRounds = 256
 )
 

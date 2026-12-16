@@ -22,17 +22,15 @@ describe("PhaseTag", () => {
   // work is. So every phase — the engine's own and one a later build sends —
   // is the same neutral pill, and the word is the whole of what it says.
   test("every phase is the neutral pill with its word", () => {
-    const drawn = ["context", "execute", "review", "subagent", "a_phase_from_a_later_build"].map(
-      (phase) => {
-        const { container, unmount } = render(<PhaseTag phase={phase} />);
-        const pill = container.querySelector(".crewlet-tag")!;
-        expect(pill.classList.contains("crewlet-tag--neutral"), phase).toBe(true);
-        expect(container.textContent).toBe(phase);
-        const classes = [...pill.classList].sort().join(" ");
-        unmount();
-        return classes;
-      },
-    );
+    const drawn = ["context", "execute", "review", "a_phase_from_a_later_build"].map((phase) => {
+      const { container, unmount } = render(<PhaseTag phase={phase} />);
+      const pill = container.querySelector(".crewlet-tag")!;
+      expect(pill.classList.contains("crewlet-tag--neutral"), phase).toBe(true);
+      expect(container.textContent).toBe(phase);
+      const classes = [...pill.classList].sort().join(" ");
+      unmount();
+      return classes;
+    });
     // ONE DRAWING FOR ALL OF THEM, which stays red however a per-phase fill
     // is respelled.
     expect(new Set(drawn).size).toBe(1);

@@ -22,7 +22,7 @@ import (
 
 // The gates only the bridge keeps for a DETACHED run's calls. Those every
 // dispatcher keeps (fence, panic, context, a call after the run ended, arrival
-// order, an activation's answer, every refusal's class) are toolsessiontest's,
+// order, a held tool never offered, every refusal's class) are toolsessiontest's,
 // run here by contract_test.go.
 
 // heldTool holds a call until freed, saying when it has begun.

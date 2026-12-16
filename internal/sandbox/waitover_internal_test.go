@@ -14,7 +14,7 @@ import (
 func parkOnItsCalls(t *testing.T, rig *coordRig) {
 	t.Helper()
 	rig.launch("t1")
-	rig.ask("t1", Ask{Call: &CallWait{Tool: "delegate", Seq: 1}})
+	rig.ask("t1", Ask{Call: &CallWait{Tool: "run_report", Seq: 1}})
 	rig.runner.Finish(Result{})
 	payload, ev := rig.completion("t1")
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {

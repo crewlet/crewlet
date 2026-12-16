@@ -315,10 +315,15 @@ func qwenSkillName(s sandbox.Skill) string { return sandbox.SkillNamespace + "-"
 
 // qwenDenied is every tool of Qwen Code's a headless run must not reach,
 // each removed outright by `permissions.deny` (measured under ACP on 0.28.4:
-// none of the four offered): agent, a subagent whose loop Qwen Code never
-// asks for notes in; ask_user_question, which asks nobody; and plan mode,
-// which stops the run to wait for an approval nobody gives.
-var qwenDenied = []string{"agent", "ask_user_question", "enter_plan_mode", "exit_plan_mode"}
+// none offered): ask_user_question, which asks nobody, and plan mode, which
+// stops the run to wait for an approval nobody gives.
+//
+// NOT `agent`: a seat fans out with its harness's own subagents. What that
+// costs is a note's wait: Qwen Code asks for notes only between the main
+// agent's tool batches, never inside a subagent's loop, so a note handed to
+// the run waits while a subagent runs. Its requests are the run's
+// ([qwenEvents.Requests]).
+var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mode"}
 
 // qwenSettings is the run's settings, Qwen Code's system tier
 // ([Paths.QwenSettings]): the key, read by the OpenAI sign-in (OPENAI_API_KEY
@@ -351,6 +356,7 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 		"ui":          map[string]any{"enableFollowupSuggestions": false},
 		"privacy":     map[string]any{"usageStatisticsEnabled": false},
 		"permissions": map[string]any{"deny": qwenDenied},
+		"agents":      map[string]any{"defaultBackground": false},
 		// A 429 reaches the run's end in about a minute (seven attempts, the
 		// SDK's own backoff), as the text phases set it (the qwen-code
 		// profile): Qwen Code's own policy holds a refused request for most
@@ -392,10 +398,26 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 	if helped {
 		used = append(used, qwenCheckoutsEntry(paths))
 	}
+	hooks := map[string]any{"PreToolUse": []any{qwenInlineAgents(paths)}}
 	if len(used) > 0 {
-		settings["hooks"] = map[string]any{"PostToolUse": used}
+		hooks["PostToolUse"] = used
 	}
+	settings["hooks"] = hooks
 	return settings
+}
+
+// qwenInlineAgents is the PreToolUse entry that has every subagent the run
+// starts answer inline (qwen_helper.mjs, `inline`). Qwen Code starts one in the
+// background unless told otherwise, to report in a later turn; a run is one
+// turn, so it ended with its subagents cut off mid-work and their answers lost
+// (measured on 0.28.4). agents.defaultBackground settles a call that does not
+// say; this, one that asks for the background. NOT COVERED: a call that asks so
+// where the home's or the checkout's settings switch every hook off.
+func qwenInlineAgents(paths Paths) map[string]any {
+	return map[string]any{"matcher": "^agent$", "hooks": []any{map[string]any{
+		"type": "command", "timeout": int(qwenHookTimeout / time.Second),
+		"command": "node " + shellword.Quote(paths.QwenHelper()) + " inline",
+	}}}
 }
 
 // qwenHookTimeout bounds one firing of the skill hook, in Qwen Code's whole

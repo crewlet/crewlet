@@ -29,9 +29,9 @@ func TestSpendOfAnswersExactlyTheAskedIds(t *testing.T) {
 	defer w.Close()
 
 	seeded := map[string]RowSpend{
-		"t-a": {Tokens: 1400, Turns: 2, Workers: 3, SentBack: 1, Reopens: 1},
+		"t-a": {Tokens: 1400, Turns: 2, SentBack: 1, Reopens: 1},
 		"t-b": {Tokens: 90, Turns: 1},
-		"t-c": {Tokens: 7000, Turns: 5, Workers: 1, SentBack: 2, Reopens: 4},
+		"t-c": {Tokens: 7000, Turns: 5, SentBack: 2, Reopens: 4},
 	}
 	var got map[string]RowSpend
 	if err := w.Tx(t.Context(), func(tx *sql.Tx) error {
@@ -40,11 +40,11 @@ func TestSpendOfAnswersExactlyTheAskedIds(t *testing.T) {
 				INSERT INTO tracker_tasks
 					(id, key, project_key, filed_unit, routing_unit, root_id,
 					 type, title, status, status_group, rank, spend_tokens,
-					 spend_turns, spend_workers, spend_sent_back, reopens,
+					 spend_turns, spend_sent_back, reopens,
 					 created_at, updated_at, version, document)
 				VALUES (?,?,'ENG','eng','eng',?,'task','a task','todo',
-				        'not_started','a0',?,?,?,?,?,0,0,1,'{}')`,
-				id, "ENG-"+id, id, s.Tokens, s.Turns, s.Workers, s.SentBack,
+				        'not_started','a0',?,?,?,?,0,0,1,'{}')`,
+				id, "ENG-"+id, id, s.Tokens, s.Turns, s.SentBack,
 				s.Reopens); err != nil {
 				return err
 			}

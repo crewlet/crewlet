@@ -150,10 +150,15 @@ func TestACallItsServerNeverAnswersGoesAsACallToAGoneServerGoes(t *testing.T) {
 			opts: scriptOpts{session: &continuingOpenCode, held: []string{carriedOpenCode},
 				req: sandbox.RunRequest{Resume: carriedOpenCode}},
 			check: func(t *testing.T, run scriptRun, paths executor.Paths) {
-				for _, event := range []string{`"type":"crewlet.usage_before"`, `"type":"crewlet.usage"`} {
-					if strings.Contains(run.stdout, event) {
-						t.Errorf("the stream holds %s from a call the server never answered:\n%s", event, run.stdout)
-					}
+				if strings.Contains(run.stdout, `"type":"crewlet.usage_before"`) {
+					t.Errorf("the stream holds the report before from a call the server never answered:\n%s", run.stdout)
+				}
+				assertCaptured(t, run, paths)
+			}},
+		{name: "session.list", kind: "session.list", times: boundedTimes,
+			check: func(t *testing.T, run scriptRun, paths executor.Paths) {
+				if strings.Contains(run.stdout, `"type":"crewlet.usage"`) {
+					t.Errorf("the stream holds the usage from a call the server never answered:\n%s", run.stdout)
 				}
 				assertCaptured(t, run, paths)
 			}},
@@ -359,12 +364,12 @@ func TestACallDeafToItsEndIsKilledAndReaped(t *testing.T) {
 		times := boundedTimes
 		times.Stop = time.Second
 		j := startScript(t, scriptOpts{shell: sh, times: &times,
-			env: []string{"FAKE_HANG=session.get", "FAKE_HANG_DEAF=1"}})
+			env: []string{"FAKE_HANG=session.list", "FAKE_HANG_DEAF=1"}})
 		run := j.waitWithin(promptEnd, "a call deaf to its end held the script")
 		if run.code != 0 {
 			t.Fatalf("exit %d:\n%s", run.code, run.stderr)
 		}
-		assertHungEnded(t, run.dir, "session.get")
+		assertHungEnded(t, run.dir, "session.list")
 		j.assertGroupGone()
 	})
 }

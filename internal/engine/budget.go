@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -166,8 +165,8 @@ func (b budgetBasis) capped() bool { return len(b.org) > 0 || len(b.seat) > 0 }
 //
 // One per turn segment, holding the caps and clock the turn was PINNED to, so
 // a mid-turn config change cannot move a round's ceiling or day; each round is
-// still charged to the windows current when it is charged. Every phase, judge,
-// worker and auxiliary call of the turn charges through it ([meter.Record]), so
+// still charged to the windows current when it is charged. Every phase, judge
+// and auxiliary call of the turn charges through it ([meter.Record]), so
 // a window it has seen full is held for the rest of the turn ([meter.Refused])
 // rather than sent a call that is billed and refused. A held call is a refusal
 // and is stamped as one (coord.WindowUsage.RefusedAt), or `refused_at` and
@@ -394,8 +393,8 @@ func (m *meter) standing() (toolloop.SpendOutcome, bool) {
 
 // claim reports whether this is the first time the meter refuses a call in the
 // window named, marking it so: true exactly once per window, claimed before
-// the write so concurrent callers (a fan-out's workers) stamp one refusal
-// between them.
+// the write so concurrent callers (tool calls side by side) stamp one
+// refusal between them.
 func (m *meter) claim(named toolloop.SpendOutcome) bool {
 	key := heldWindow{scope: named.Scope, period: named.Period, window: named.Window}
 	m.mu.Lock()
@@ -570,11 +569,11 @@ func (m *meter) observe(ctx context.Context) {
 // capped window of either scope, since a charge is admitted only while every
 // one has room.
 //
-// THREE-VALUED: [subagent.Config.ParentRemaining] reads ZERO AS UNCAPPED, so
-// answering 0 for an unreachable store would fail OPEN; the error travels and
-// the caller refuses the spawn. A basis that caps nothing answers 0 unread,
-// but [Engine.remainingFor] hands no reader for such a seat, so a zero with a
-// nil error always means an exhausted window.
+// THREE-VALUED ([headroom]): answering 0 for an unreachable store would read
+// as an exhausted window, and a launch would wait on a budget that may have
+// room; the error travels and the caller says the read failed. A basis that
+// caps nothing answers 0 unread, but [Engine.remainingFor] hands no reader for
+// such a seat, so a zero with a nil error always means an exhausted window.
 func (m *meter) Remaining(ctx context.Context) (int, error) {
 	windows := m.windows()
 	headroom, capped := 0, false
@@ -723,14 +722,24 @@ func (m *meter) starved(ctx context.Context, floor int) (refusal, bool, error) {
 	return out, found, nil
 }
 
+// headroom is a seat's remaining token allowance, as a launch's floor reads it
+// ([executorHeadroom]).
+//
+// THREE-VALUED, hence an interface: no reader is uncapped, an error is a read
+// that failed, and a launch refuses on the second rather than spend past an
+// unknown budget.
+type headroom interface {
+	Remaining(ctx context.Context) (int, error)
+}
+
 // remainingFor is the seat's headroom reader, or nil where the seat has no
-// ceiling in any window, or no meter: the spawner and the sandbox's floor read
-// nil as uncapped, which it is. The meter still COUNTS such a seat
+// ceiling in any window, or no meter: the sandbox's floor reads nil as
+// uncapped, which it is. The meter still COUNTS such a seat
 // ([Engine.meterFor]).
 //
 // A NIL INTERFACE, never one holding a nil *meter, which passes their nil test
 // and panics on its first read.
-func (e *Engine) remainingFor(c *Company, handle string) runner.Remaining {
+func (e *Engine) remainingFor(c *Company, handle string) headroom {
 	m := e.meterFor(c, handle)
 	if m == nil || !m.basis.capped() {
 		return nil
@@ -799,8 +808,8 @@ func (e *Engine) meterFor(c *Company, handle string) *meter {
 }
 
 // rfc3339 is an instant as RFC 3339 in UTC, the wire's spelling of one, and
-// "" for the zero time — a refusal with no calendar window, a sub-agent's own
-// slice, has no reset to name.
+// "" for the zero time — a refusal with no calendar window, an Advisor pass's
+// own ceiling, has no reset to name.
 func rfc3339(t time.Time) string {
 	if t.IsZero() {
 		return ""

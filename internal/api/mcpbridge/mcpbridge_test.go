@@ -16,7 +16,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
@@ -259,16 +258,10 @@ func (f *fixture) open(t *testing.T) string {
 	return f.bridge.Open(t.Context(), f.session)
 }
 
-// dial connects an MCP client as a box's harness does, re-reading the tool list
-// when the server says it changed, so an activation's held answer is let go by
-// the re-list.
+// dial connects an MCP client as a box's harness does.
 func dial(t *testing.T, url string) *mcp.ClientSession {
 	t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "coding-agent", Version: "1"}, &mcp.ClientOptions{
-		ToolListChangedHandler: func(ctx context.Context, req *mcp.ToolListChangedRequest) {
-			_, _ = req.Session.ListTools(ctx, nil)
-		},
-	})
+	client := mcp.NewClient(&mcp.Implementation{Name: "coding-agent", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	// HTTPClient IS NOT OPTIONAL: unset, the SDK uses http.DefaultClient, which
@@ -815,109 +808,6 @@ func TestARecordedCallCarriesTheIdentityItWasAdmittedUnder(t *testing.T) {
 	}
 }
 
-// workingTool is a call whose own work makes calls of the run's, as a
-// `delegate`'s workers do: on a fork of the call's own log, absorbed back.
-type workingTool struct{}
-
-func (workingTool) Name() string               { return "delegate" }
-func (workingTool) Description() string        { return "runs workers" }
-func (workingTool) Parameters() map[string]any { return map[string]any{"type": "object"} }
-func (workingTool) Call(context.Context, map[string]any) (tools.Result, error) {
-	return tools.Result{Output: "no turn"}, nil
-}
-
-func (workingTool) CallForTurn(_ context.Context, turn *turnctx.Turn, _ map[string]any) (tools.Result, error) {
-	worker := turn.CallLog().Fork()
-	worker.Record("leave_channel", toolargs.Of(nil, map[string]any{"channel": "R"}))
-	turn.CallLog().Absorb(worker)
-	return tools.Result{Output: "the workers are done"}, nil
-}
-
-// WHAT A CALL'S OWN WORK RECORDED RIDES ITS RECORD. A bridged `delegate` runs
-// its workers on forks of the run's call log, absorbed as it returns; no record
-// is a worker's, so the `delegate`'s carries their identities, and a later
-// segment seeded from it counts a worker's call as the run did.
-//
-// Mutation: record the call without what its work added, and a resumed run's
-// log is short of the worker's calls.
-func TestWhatACallsOwnWorkRecordedRidesItsRecord(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	reg := tools.NewRegistry()
-	if err := reg.Register(workingTool{}, tools.OriginBuiltin); err != nil {
-		t.Fatal(err)
-	}
-	turn := seatTurn()
-	turn.Calls = turnctx.NewCallLog()
-	f.surface = tools.NewSurface("execute", reg.Snapshot(), []string{"delegate"}).ForTurn(turn)
-	f.session.Surface = f.surface
-	sess := dial(t, f.open(t))
-
-	callTool(t, sess, "delegate", map[string]any{})
-	rows := f.ledger.rows()
-	want := toolloop.Called{Tool: "leave_channel", Digest: turnctx.ArgsDigest(map[string]any{"channel": "R"})}
-	if len(rows) != 1 || len(rows[0].Absorbed) != 1 || rows[0].Absorbed[0] != want {
-		t.Fatalf("the delegate's record is %+v, want it carrying the worker's call %+v", rows, want)
-	}
-}
-
-// breakingTool is a call whose own work makes a call of the run's, on the
-// call's own log, and then breaks, as a `delegate` whose fan-out panicked
-// after a worker's call would.
-type breakingTool struct{ workingTool }
-
-func (breakingTool) CallForTurn(_ context.Context, turn *turnctx.Turn, _ map[string]any) (tools.Result, error) {
-	worker := turn.CallLog().Fork()
-	worker.Record("leave_channel", toolargs.Of(nil, map[string]any{"channel": "R"}))
-	turn.CallLog().Absorb(worker)
-	panic("the fan-out broke")
-}
-
-// AND IT RIDES THE RECORD OF A CALL THE BRIDGE ANSWERED IN ITS PLACE: one that
-// panicked, or whose tool asked to park a loop the box's harness lacks. The
-// run's log absorbed their work all the same, so their record carries it, or a
-// later segment's log is short of a worker's call the run counted.
-//
-// Mutation: answer a panicked or parking call with a result that drops what its
-// work absorbed, or let the surface lose it to the panic, and the record
-// carries none of it.
-func TestWhatACallsOwnWorkRecordedRidesTheRecordTheBridgeAnswersInItsPlace(t *testing.T) {
-	t.Parallel()
-	want := toolloop.Called{Tool: "leave_channel", Digest: turnctx.ArgsDigest(map[string]any{"channel": "R"})}
-	for name, tc := range map[string]struct {
-		tool  tools.Callable
-		parks bool
-	}{
-		"a call that panicked":     {tool: breakingTool{}},
-		"a call that asks to park": {tool: workingTool{}, parks: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f := newFixture(t)
-			reg := tools.NewRegistry()
-			if err := reg.Register(tc.tool, tools.OriginBuiltin); err != nil {
-				t.Fatal(err)
-			}
-			turn := seatTurn()
-			turn.Calls = turnctx.NewCallLog()
-			f.surface = tools.NewSurface("execute", reg.Snapshot(), []string{"delegate"}).ForTurn(turn)
-			f.session.Surface = f.surface
-			if tc.parks {
-				f.session.Surface = parking{Surface: f.surface, parks: map[string]bool{"delegate": true}}
-			}
-			sess := dial(t, f.open(t))
-
-			if res := callTool(t, sess, "delegate", map[string]any{}); !res.IsError {
-				t.Fatalf("the bridge answered %s, want the call refused in its place", text(res))
-			}
-			rows := f.ledger.rows()
-			if len(rows) != 1 || len(rows[0].Absorbed) != 1 || rows[0].Absorbed[0] != want {
-				t.Fatalf("the delegate's record is %+v, want it carrying the worker's call %+v", rows, want)
-			}
-		})
-	}
-}
-
 // A LOST LEDGER ROW COSTS ONE LINE OF EVIDENCE. Failing the call instead would
 // tell a harness to retry work that has already happened — the
 // duplicate-side-effect failure the whole delivery machinery exists to stop.
@@ -1181,7 +1071,7 @@ func TestARefusedCallIsLoggedAtWhatItAsksOfAnOperator(t *testing.T) {
 			s := session(fx, "job-1")
 			chosen := f.takeOver(t, f.members[1], s)
 			other := f.members[1].bridge.FreshEndpoint(s)
-			dialWith(t, chosen, nil)
+			dialWith(t, chosen)
 			return other
 		}, slog.LevelWarn, "run-1", []string{"other session"}},
 		{"the job's other token once its box started one session, on a node with no fleet",

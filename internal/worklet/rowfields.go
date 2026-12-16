@@ -182,8 +182,8 @@ func readRowCounts(ctx context.Context, tx *sql.Tx, query string, ids []string,
 // the plan test.
 func rowSpendStatement(n int) string {
 	return `
-		SELECT id, spend_tokens, spend_turns, spend_workers, spend_sent_back,
-		       spend_gapped, reopens
+		SELECT id, spend_tokens, spend_turns, spend_sent_back, spend_gapped,
+		       reopens
 		FROM tracker_tasks WHERE id IN (` + placeholders(n) + `)`
 }
 
@@ -205,8 +205,7 @@ func spendOf(ctx context.Context, tx *sql.Tx, ids []string) (map[string]RowSpend
 	for rows.Next() {
 		var id string
 		var s RowSpend
-		if err := rows.Scan(&id, &s.Tokens, &s.Turns, &s.Workers, &s.SentBack,
-			&s.Gapped, &s.Reopens); err != nil {
+		if err := rows.Scan(&id, &s.Tokens, &s.Turns, &s.SentBack, &s.Gapped, &s.Reopens); err != nil {
 			return nil, fmt.Errorf("worklet: scan what a row cost: %w", err)
 		}
 		out[id] = s

@@ -39,7 +39,7 @@
 // phase's tools: a seat's executor launches the harness in a box
 // (internal/sandbox) with the seat's tools bridged in, so only an entry whose
 // harness has an in-box runner can be an executor; every other phase (the
-// reviewer, a worker, a side pass) runs on this host over
+// reviewer, a side pass) runs on this host over
 // a [ToolHost], which any harness serves.
 //
 // [ServeOptions] is what the backend tells the host about its harness, since

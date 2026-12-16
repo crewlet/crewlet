@@ -37,12 +37,14 @@ const (
 	RowBytes = coord.MaxValueBytes
 
 	// BridgeLogBytes is the bridged call log's share of its value: `calls`,
-	// `elided`, `elided_calls` and `absorbed_calls` together. The rest of the
+	// `elided` and `elided_calls` together. The rest of the
 	// value — the turn's earlier rounds' tool names, the log's own fields (its
 	// identifiers, the kinds of change its calls committed, the records they
 	// wrote and its count of the dropped calls no save point holds) and the
-	// room for a later build's keys — is what [RowBytes] leaves.
-	BridgeLogBytes = 3<<20 + 1<<18 + 1<<16
+	// room for a later build's keys — is what [RowBytes] leaves. The 64 KiB an
+	// older build's `absorbed_calls` may weigh is in that rest ([LogRestBytes]),
+	// where it rides [BridgeLog.Extra] mid-upgrade, so the value's total holds.
+	BridgeLogBytes = 3<<20 + 1<<18
 
 	// ExecuteStateBytes is the parked turn's share of the row: the
 	// `execute_state` value alone, which the park condenses to fit and
@@ -307,8 +309,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_470_625
-	measuredSpare       = 346_783
+	measuredOtherFields = 2_470_506
+	measuredSpare       = 346_902
 )
 
 // The per-call bounds of the bridged call log. See [MaxBridgeCallBytes].
@@ -392,13 +394,6 @@ const (
 	// resumed call log an over-count and never an under-count.
 	MaxElidedIdentityBytes = 64 << 10
 
-	// MaxAbsorbedIdentityBytes bounds the identities of the calls the run's
-	// call log took in from its bridged calls' own work
-	// ([BridgeLog.AbsorbedCalls]) — a delegated worker's — as the log holds
-	// them, key included: the figure [MaxElidedIdentityBytes] is, for the
-	// same tally and the same folds.
-	MaxAbsorbedIdentityBytes = 64 << 10
-
 	// MaxRunTitleBytes bounds each copy of what a person reads a run by that
 	// its row keeps — its task description, its label — and the question of
 	// the colleague its turn answers, as the row holds them. A trigger's own
@@ -448,7 +443,7 @@ const (
 	// [InFlightBytes] — [MaxCallsInFlight] raised, say — fails
 	// TestACallInFlightIsHeldToItsShare until this figure, and the table and
 	// docs/concepts/code-sandbox.md that state it, move with it.
-	LogRestBytes = 1_768_362
+	LogRestBytes = 1_833_898
 
 	// MaxPriorCalls bounds [BridgeLog.PriorCalls]: the tool names a turn's
 	// earlier rounds called with success. Five hundred and twelve is past
@@ -663,10 +658,9 @@ func submitted(call BridgeCall) bool {
 	return call.Name == SubmitWorkTool && !call.Failed && !call.Late
 }
 
-// appendCall adds one finished call, with absorbed (the calls its own work
-// took in), and holds the log to its bounds: the count ([MaxBridgeCalls]) and
-// the bytes ([BridgeLogBytes]). THE TALLIES ARE TAKEN AS THEY READ before
-// anything is added ([BridgeLog.Unlisted], [BridgeLog.Absorbed]). EVERY CALL
+// appendCall adds one finished call and holds the log to its bounds: the count
+// ([MaxBridgeCalls]) and the bytes ([BridgeLogBytes]). THE TALLY IS TAKEN AS
+// IT READS before anything is added ([BridgeLog.Unlisted]). EVERY CALL
 // IS KEPT AGAIN ON EVERY APPEND ([keptCall]): the newest submission's larger
 // share passes to a newer one, an older build's whole call is cut. THE NEWEST
 // AS THE COLLECTION READS IT: of the replayable ([submitted]) the one placed
@@ -675,27 +669,21 @@ func submitted(call BridgeCall) bool {
 // THE CALL IS NUMBERED HERE ([BridgeCall.Appended]), before the bound drops
 // anything, so [BridgeLog.Appends] rises by one; a caller's number is
 // replaced. IN PLACE on l's calls: a caller sharing the list clones it.
-func (l *BridgeLog) appendCall(next BridgeCall, absorbed []ElidedCall) {
+func (l *BridgeLog) appendCall(next BridgeCall) {
 	l.Committed = committedOnce(l.Committed, next.Committed)
-	dropped, taken := l.Unlisted(), l.Absorbed()
+	dropped := l.Unlisted()
 	next.Appended = l.Appends() + 1
 	var elided []BridgeCall
 	l.Calls, l.Elided, elided = appendBounded(l.Calls, l.Elided, next)
 	for _, call := range elided {
-		dropped = fold(dropped, identity(call), elidedTally)
+		dropped = fold(dropped, identity(call))
 		// AND ONE NO SAVE POINT HOLDS COUNTED AS SUCH, its mark gone with
 		// the call ([BridgeLog.LateElided]).
 		if call.unheld() {
 			l.LateElided++
 		}
 	}
-	for _, e := range absorbed {
-		if e.Calls <= 0 {
-			continue
-		}
-		taken = fold(taken, ElidedCall{Name: e.Name, Digest: e.Digest, Calls: e.Calls}, absorbedTally)
-	}
-	l.ElidedCalls, l.AbsorbedCalls = dropped, taken
+	l.ElidedCalls = dropped
 	newest := -1
 	for i, call := range l.Calls {
 		if submitted(call) && (newest < 0 || call.Seq >= l.Calls[newest].Seq) {
@@ -844,12 +832,11 @@ func identity(call BridgeCall) ElidedCall {
 
 // ElidedCall is one identity in a tally of calls the log does not list: how
 // many called Name with the arguments whose digest is Digest
-// ([BridgeCall.Digest]), how many failed. Two tallies, each the round's:
-// [BridgeLog.ElidedCalls] (the dropped middle, read as the round's calls) and
-// [BridgeLog.AbsorbedCalls] (a delegated worker's, never read as the round's;
-// Failed never set). THE COUNT BOUND COSTS EVIDENCE, NEVER AN OPERATION ID: a
-// resumed call log seeds a call per one counted (turnctx's CallLog). Past the
-// bound ([MaxElidedIdentityBytes], [MaxAbsorbedIdentityBytes]) an identity is
+// ([BridgeCall.Digest]), how many failed: the round's tally,
+// [BridgeLog.ElidedCalls] (the dropped middle, read as the round's calls). THE
+// COUNT BOUND COSTS EVIDENCE, NEVER AN OPERATION ID: a resumed call log seeds a
+// call per one counted (turnctx's CallLog). Past the bound
+// ([MaxElidedIdentityBytes]) an identity is
 // FOLDED, keeping the count: into its tool's entry with no digest (also a
 // withheld call, [BridgeCall.Withheld]), then the one entry with no name;
 // over-counts, never under. A SECTION WITH AN EXTRA OF ITS OWN (wirekeys.go).
@@ -864,21 +851,14 @@ type ElidedCall struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// tallyKind is one of the log's two tallies of identities: what it costs in
-// the log beyond its entries (key: its key, its brackets and the comma before
-// it) and the bound it is held to, as the log holds it.
-type tallyKind struct{ key, bound int }
+// tallyKeyBytes is what the log's tally costs beyond its entries: its key, its
+// brackets and the comma before it.
+var tallyKeyBytes = len(`,"elided_calls":[]`)
 
-// The log's two tallies — see [ElidedCall].
-var (
-	elidedTally   = tallyKind{key: len(`,"elided_calls":[]`), bound: MaxElidedIdentityBytes}
-	absorbedTally = tallyKind{key: len(`,"absorbed_calls":[]`), bound: MaxAbsorbedIdentityBytes}
-)
-
-// fold counts e into ids, held to its kind's bound as the log holds the tally —
-// see [ElidedCall].
-func fold(ids []ElidedCall, e ElidedCall, kind tallyKind) []ElidedCall {
-	key, bound := kind.key, kind.bound
+// fold counts e into ids, held to [MaxElidedIdentityBytes] as the log holds the
+// tally — see [ElidedCall].
+func fold(ids []ElidedCall, e ElidedCall) []ElidedCall {
+	key, bound := tallyKeyBytes, MaxElidedIdentityBytes
 	ids = tally(ids, e)
 	// WHAT THE TALLY WEIGHS: its entries, a comma between each two, and its
 	// key — kept as the folds below change it rather than measured again.
@@ -951,9 +931,9 @@ func tally(ids []ElidedCall, e ElidedCall) []ElidedCall {
 	return slices.Insert(ids, at, e)
 }
 
-// tallyBytes is what ids weigh in the log as a tally of kind.
-func tallyBytes(ids []ElidedCall, kind tallyKind) int {
-	n := kind.key
+// tallyBytes is what ids weigh in the log as its tally.
+func tallyBytes(ids []ElidedCall) int {
+	n := tallyKeyBytes
 	for i, e := range ids {
 		if i > 0 {
 			n++
@@ -996,10 +976,6 @@ func (l BridgeLog) Unlisted() []ElidedCall {
 	}
 	return ids
 }
-
-// Absorbed is the calls the run's call log took in from this round's bridged
-// calls' own work, by identity ([BridgeLog.AbsorbedCalls]).
-func (l BridgeLog) Absorbed() []ElidedCall { return slices.Clone(l.AbsorbedCalls) }
 
 // ElisionKnown reports whether every call of this round its log does not list
 // is accounted for by name and outcome ([BridgeLog.Unlisted]): each counted in

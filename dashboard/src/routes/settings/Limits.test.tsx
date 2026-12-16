@@ -157,8 +157,8 @@ test("a set value names the default it replaced, Off where the default is no lim
   expect(
     limitSource(
       row({
-        key: "turn_engine.delegation.task_timeout_seconds",
-        group: "delegation",
+        key: "schedules.timeout_seconds",
+        group: "schedules",
         unit: "seconds",
         value: 600,
         default: 300,
@@ -461,26 +461,11 @@ test("a reader without the grant sees the pencils disabled with the reason", asy
 });
 
 // THE CEILING A CAP IS REFUSED ABOVE IS A ROW BESIDE IT, named in words and
-// changed by the same pencil: "Turns per worker can be at most 40" names a
-// value the page shows and changes.
+// changed by the same pencil, so a refusal naming it names a value the page
+// shows and changes.
 test("the ceilings and floors a cap is held to are named rows with pencils", async () => {
   await show({
     limits: [
-      row({ key: "turn_engine.delegation.max_turns", group: "delegation", range: { min: 1 } }),
-      row({
-        key: "turn_engine.delegation.max_turns_ceiling",
-        group: "delegation",
-        value: 40,
-        default: 40,
-        range: { min: 1 },
-      }),
-      row({
-        key: "turn_engine.delegation.min_tokens_per_task",
-        group: "delegation",
-        value: 500,
-        default: 500,
-        range: { min: 0 },
-      }),
       row({
         key: "turn_engine.executor_min_budget_tokens",
         group: "turn",
@@ -490,11 +475,7 @@ test("the ceilings and floors a cap is held to are named rows with pencils", asy
       }),
     ],
   });
-  for (const name of [
-    "Most turns a worker may ask for",
-    "Fewest tokens a worker is given",
-    "Tokens an executor launch needs",
-  ]) {
+  for (const name of ["Tokens an executor launch needs"]) {
     const line = screen.getByRole("row", { name: new RegExp(name) });
     expect(within(line).getByRole("button", { name: `Change ${name}` })).toBeDefined();
   }

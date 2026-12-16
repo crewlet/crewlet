@@ -37,7 +37,6 @@ func newSurface(names ...string) *surface {
 }
 
 func (s *surface) ToolDefs() []llm.ToolDef              { return slices.Clone(s.tools) }
-func (s *surface) Revision() uint64                     { return 0 }
 func (s *surface) AnnotationsOf(string) mcp.Annotations { return mcp.Annotations{} }
 func (s *surface) Detached(string) bool                 { return false }
 func (s *surface) Phase() string                        { return "execute" }

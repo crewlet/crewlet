@@ -807,19 +807,9 @@ type BridgeAppend struct {
 	// append with an empty [BridgeCall.Name] writes nothing.
 	Call BridgeCall
 
-	// Absorbed are the calls the call log took in from Call's own work (a
-	// delegated worker's under `delegate`), by identity, Failed unset
-	// ([BridgeLog.AbsorbedCalls]): listed nowhere, yet a resumed call log must
-	// count them.
-	Absorbed []ElidedCall
-
 	// Wrote is the records Call's committed writes created or wrote, folded
 	// into the log's set ([BridgeLog.Wrote]). A record's alone.
 	Wrote []types.WrittenRecord
-
-	// Spent is the session's running total of what its bridged calls cost the
-	// engine. A record's alone.
-	Spent EngineSpend
 }
 
 // AppendStep is which step of a bridged call one append is
@@ -1895,16 +1885,6 @@ type BridgeLog struct {
 	// [BridgeLog.PriorCalls] when a new round starts.
 	ElidedCalls []ElidedCall `json:"elided_calls,omitempty"`
 
-	// AbsorbedCalls is the calls the run's call log took in from its bridged calls'
-	// OWN WORK, by identity ([ElidedCall], Failed unset): a delegated worker's calls
-	// under `delegate` (internal/agent/turnctx's CallLog), none in this log. Held to
-	// [MaxAbsorbedIdentityBytes]. WHAT A RESUMED SEGMENT SEEDS ITS CALL LOG WITH,
-	// since a call after a worker's differing one must count it or derive an earlier
-	// call's operation id; not a call of the round, so no replied-reader counts it.
-	// Read through [BridgeLog.Absorbed]; a new round's is the previous less its read
-	// ([BridgeLog.carried]).
-	AbsorbedCalls []ElidedCall `json:"absorbed_calls,omitempty"`
-
 	// AnsweredThrough is the place ([BridgeCall.Seq]) of the last call the round made
 	// before a person's answer carried it on, zero where none has. Written by the first
 	// opening after an answer ([PendingRun.AnsweredJob], [BridgeLog.CutFor]) in the
@@ -2040,7 +2020,7 @@ func (l BridgeLog) withApproved(round string, call BridgeCall) (BridgeLog, bool)
 	call.Seq = l.LastSeq() + 1
 	// A LIST OF ITS OWN, since l is a copy whose list its caller still holds.
 	l.Calls = slices.Clone(l.Calls)
-	l.appendCall(call, nil)
+	l.appendCall(call)
 	return l, true
 }
 
@@ -2077,21 +2057,19 @@ func (l BridgeLog) LastSeq() int {
 func (l BridgeLog) Appends() int { return len(l.Calls) + l.Elided }
 
 // LogRead is one read of a round's log by the collection closing the round's job
-// ([ResumeRequest.BridgedRead]): the job the log was open to ([BridgeLog.Launch]),
-// calls taken ([BridgeLog.Appends]) and calls absorbed ([BridgeLog.Absorbed]).
-// Every brief of a launch built from it can tell the calls through Took, and
-// the collection seeded Absorbed, so the launch's opening marks late, or carries
-// into a new round, only what the log took after it, while the log is still open
-// to that job ([PendingRun.BriefRead]). In memory only.
+// ([ResumeRequest.BridgedRead]): the job the log was open to ([BridgeLog.Launch])
+// and calls taken ([BridgeLog.Appends]). Every brief of a launch built from it
+// can tell the calls through Took, so the launch's opening marks late, or
+// carries into a new round, only what the log took after it, while the log is
+// still open to that job ([PendingRun.BriefRead]). In memory only.
 type LogRead struct {
-	Launch   string
-	Took     int
-	Absorbed []ElidedCall
+	Launch string
+	Took   int
 }
 
 // Read is what a read of l as it stands saw ([LogRead]).
 func (l BridgeLog) Read() LogRead {
-	return LogRead{Launch: l.Launch, Took: l.Appends(), Absorbed: l.Absorbed()}
+	return LogRead{Launch: l.Launch, Took: l.Appends()}
 }
 
 // Changes is every kind of change the turn's calls committed up to this round's,
@@ -2486,12 +2464,11 @@ type PendingStore interface {
 	// finishes ([AppendRecord]), or a withdrawal ([AppendWithdraw]). NO FENCE: a log append
 	// is no ownership decision, and refusing a call that ran would lose true evidence.
 	// PINNED TO ITS JOB AND LISTED BY ITS ROUND: once a launch replaced the job, an
-	// in-flight call is a LATE CALL (listed, marked, spend written nowhere, answered beside
-	// [ErrJobReplaced], [BridgeLog.take], [takeEarlier]). Held to [BridgeLogBytes]; ONCE
-	// however often asked (a re-asked record dropped from the middle over-counts, safely).
-	// A call finishing after its job's claim is logged but NOT PAID ([ResumeRequest.Engine]):
-	// the task ends short of the turn's cost, never past it. FALSE IS NOT AN ERROR (row
-	// gone, round over); TRUE BESIDE AN ERROR is the spend's ([BridgeAppend.Spent]).
+	// in-flight call is a LATE CALL (listed, marked, answered beside [ErrJobReplaced],
+	// [BridgeLog.take], [takeEarlier]). Held to [BridgeLogBytes]; ONCE however often asked
+	// (a re-asked record dropped from the middle over-counts, safely). FALSE IS NOT AN
+	// ERROR (row gone, round over); TRUE BESIDE AN ERROR is the row's fold of what the
+	// log's calls wrote ([PendingRun.WroteKeys]).
 	AppendBridgeCall(ctx context.Context, turnID string, a BridgeAppend) (bool, error)
 
 	// WatchLog follows the bridged tool log beside run turnID's record, whatever job
@@ -4063,15 +4040,6 @@ type LaunchRecord struct {
 	// setup listing alone, which a take applies nothing from.
 	MemoryLaunch string `json:"memory_launch,omitempty"`
 
-	// Bridged is what this job's BRIDGED calls cost the engine (the workers the harness
-	// delegated to) as the newest total the bridge wrote with its calls
-	// ([PendingStore.AppendBridgeCall]). The segment resuming from the job pays it to the
-	// turn's work item (ADR-0022), since no segment is open to count it while a job is out.
-	//
-	// ON THE JOB'S RECORD as every fact here: the resume may run on another node after a
-	// restart, and a relaunch must not hand one job's spend to the next.
-	Bridged EngineSpend `json:"bridged_spend,omitzero"`
-
 	// Extra is every key of the job's record THIS BUILD DOES NOT KNOW, kept verbatim and
 	// written back by every write that is not a relaunch's (a later build's fact survives
 	// this build's status flips, leases, bridged calls and notes, wirekeys.go) and dropped
@@ -4240,33 +4208,6 @@ const (
 // Valid reports whether the reason is one this build names.
 func (r FollowUpReason) Valid() bool {
 	return r == FollowUpSignInReplaced || r == FollowUpSessionRefused || r == FollowUpLimitedBeforeWork
-}
-
-// EngineSpend is what the ENGINE spent on a job outside every segment of its
-// turn: the workers it ran for the job. The executor's OWN tokens are not here;
-// they are the job's, reported by its harness ([Result.InputTokens]).
-//
-// A run's bridge calls put it there: they continue after the launching segment
-// ended, while no segment runs to count them. The segment resuming from the job
-// pays it ([ResumeRequest.Engine]).
-type EngineSpend struct {
-	// Workers is how many delegated workers ran, and WorkerInput and
-	// WorkerOutput what they cost between them.
-	Workers      int `json:"workers,omitempty"`
-	WorkerInput  int `json:"worker_input,omitempty"`
-	WorkerOutput int `json:"worker_output,omitempty"`
-}
-
-// Newest is the larger of s and o in each figure: of two totals one meter took at
-// different moments, the later, whichever was WRITTEN later.
-//
-// The bridge writes its meter's running total with every call, and two calls
-// finishing together race to the row, so the earlier call's total can land after
-// the later's. Figures only grow within one meter, so the larger is the later and
-// this merge never moves a total backwards.
-func (s EngineSpend) Newest(o EngineSpend) EngineSpend {
-	return EngineSpend{Workers: max(s.Workers, o.Workers),
-		WorkerInput: max(s.WorkerInput, o.WorkerInput), WorkerOutput: max(s.WorkerOutput, o.WorkerOutput)}
 }
 
 // Held reports whether the row's resume is held back on c ([PendingRun.HeldFor]):

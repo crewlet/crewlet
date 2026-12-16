@@ -3,17 +3,14 @@ package runner_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/steer"
-	"github.com/crewlet/crewlet/internal/agent/subagent"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -164,106 +161,6 @@ func TestANoteBindsTheTurnsLaterIterations(t *testing.T) {
 	// CARRIED, not read again: the one delivery is the first reviewer's.
 	if got := pub.steered(); len(got) != 1 {
 		t.Errorf("published %d agent_turn_steered for one note, want 1: %+v", len(got), got)
-	}
-}
-
-// steeringWorker answers a delegated worker and the reviewer, and has a person
-// steer the turn while the worker is running.
-type steeringWorker struct {
-	t   *testing.T
-	box *steer.Box
-
-	mu sync.Mutex
-	// Per kind: its harness runs, what each was opened on, and how many
-	// model requests it was asked for across them.
-	runs      map[string][]*llmtest.Conn
-	requests  map[string][]llm.Request
-	responses map[string]int
-}
-
-func (p *steeringWorker) Model() string { return "scripted" }
-
-func (p *steeringWorker) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
-	kind := ""
-	return llmtest.Drive(ctx, req, llmtest.ConnOptions{}, func(c *llmtest.Conn) (llmtest.Response, error) {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if kind == "" {
-			switch offered := c.OfferedNames(); {
-			case slices.Contains(offered, subagent.SubmitTool):
-				kind = "worker"
-			case slices.Contains(offered, runner.SubmitReviewTool):
-				kind = "review"
-			default:
-				return llmtest.Response{}, fmt.Errorf(
-					"steeringWorker: asked by a phase it does not play (tools %v)", offered)
-			}
-			p.runs[kind] = append(p.runs[kind], c)
-			p.requests[kind] = append(p.requests[kind], req)
-		}
-		p.responses[kind]++
-		if kind == "review" {
-			return submitCall(p.t, runner.SubmitReviewTool, `{"decision":"done","final_artifact":"a"}`), nil
-		}
-		if p.responses[kind] == 1 {
-			// Steered while the worker runs, whose first submission is
-			// malformed: its SECOND round would read a note if workers
-			// were steered.
-			p.box.Offer(founderNote)
-			return calling(llmtest.Call{Name: subagent.SubmitTool, Args: `{}`}), nil
-		}
-		return calling(llmtest.Call{Name: subagent.SubmitTool, Args: `{"result":"found it"}`}), nil
-	})
-}
-
-// SUBAGENTS ARE NOT STEERED: a worker is a leaf its parent directs, so a note
-// offered while it runs waits in the box through its rounds and reaches the
-// reviewer instead.
-func TestSubagentsAreNotSteered(t *testing.T) {
-	t.Parallel()
-	box := steer.New()
-	prov := &steeringWorker{t: t, box: box, runs: map[string][]*llmtest.Conn{},
-		requests: map[string][]llm.Request{}, responses: map[string]int{}}
-	entries := []phase.Entry{{Key: "default", Provider: prov}}
-	opts := buildOpts{steer: box, subagent: &runner.SubagentConfig{Limits: shipped()}}
-	round := executeRound(t, entries, opts, 1, "", nil, run{calls: []llm.ToolCall{
-		{ID: "d", Name: subagent.ToolName, Arguments: map[string]any{"tasks": []any{
-			map[string]any{"id": "look", "prompt": "look into it", "system_prompt": "You look into things."},
-		}}},
-		submitWork(t),
-	}}, runner.RunRecord{})
-	if _, err := round.collector.Review(t.Context(), 1, round.work, nil); err != nil {
-		t.Fatalf("Review: %v", err)
-	}
-	prov.mu.Lock()
-	defer prov.mu.Unlock()
-	if n := prov.responses["worker"]; n < 2 {
-		t.Fatalf("the worker ran %d rounds; this case needs a round after the offer", n)
-	}
-	// NOT PAUSED FOR IT: a steerable loop ends its run once a note waits, so
-	// a worker steered by mistake would show a second run opening on it.
-	workers := prov.requests["worker"]
-	if len(workers) != 1 {
-		t.Errorf("the worker took %d harness runs, want one the note never ended", len(workers))
-	}
-	for i, req := range workers {
-		if holds(req) {
-			t.Fatalf("worker run %d read the turn's note", i+1)
-		}
-		if strings.Contains(req.Messages[0].Content, founderNote.Text) {
-			t.Error("the note reached a worker's prompt")
-		}
-	}
-	// Never inside a tool's result, which any tool's output could imitate.
-	for _, conn := range prov.runs["worker"] {
-		for _, res := range conn.Results() {
-			if strings.Contains(res.Output, founderNote.Text) {
-				t.Errorf("the worker read the note in a tool's result: %q", res.Output)
-			}
-		}
-	}
-	if review := prov.requests["review"]; len(review) == 0 || !holds(review[0]) {
-		t.Error("the reviewer after the delegate call did not read the note")
 	}
 }
 

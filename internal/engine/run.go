@@ -3704,9 +3704,6 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		Steer:             box,
 		// The meter the segment's rounds are charged through.
 		Budget: tel.budget.budget(),
-		// The seat's headroom for a sub-agent spawn. Three-valued: nil is "no
-		// ceiling configured", and a FAILED read refuses the spawn.
-		Remaining: e.remainingFor(company, req.Handle),
 		// Built here at turn start: the epoch it closes on is the grant THIS turn
 		// was admitted under, and a later fence would compare a re-claim against
 		// itself.

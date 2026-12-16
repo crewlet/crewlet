@@ -65,11 +65,6 @@ function phase(over: Partial<PhaseRecord> = {}): PhaseRecord {
     notes: "",
     conversationKey: "",
     toolsAvailable: [],
-    toolCatalogue: [],
-    worker: "",
-    taskId: "",
-    hostPhase: "",
-    hostIteration: 0,
     harness: "",
     sandboxId: "",
     launchId: "",
@@ -82,7 +77,6 @@ function phase(over: Partial<PhaseRecord> = {}): PhaseRecord {
     callsElided: 0,
     roundsElided: 0,
     toolsAvailableElided: 0,
-    toolCatalogueElided: 0,
     elidedCalls: [],
     pushedRefs: [],
     pushedRefsElided: 0,
@@ -95,7 +89,6 @@ function phase(over: Partial<PhaseRecord> = {}): PhaseRecord {
     stage: "",
     timedRounds: [],
     invocations: [],
-    hostRound: 0,
     cacheReadTokens: 0,
     maxRounds: 0,
     roundStartedAt: "",
@@ -398,17 +391,10 @@ describe("the phase body reads in the order the phase happened", () => {
     systemPrompt: "## Your turn\nDecide and act.",
     userPrompt: "## Task\npost the summary",
     toolsAvailable: ["submit_work"],
-    toolCatalogue: ["slack"],
   });
 
-  test("the prompt and the tool surface come before the rounds, and the workers after", () => {
-    const { container } = render(
-      <PhaseCard
-        record={FULL}
-        defaultOpen
-        nested={[phase({ key: "turn-1|execute|1|w", worker: "researcher" })]}
-      />,
-    );
+  test("the prompt and the tool surface come before the rounds", () => {
+    const { container } = render(<PhaseCard record={FULL} defaultOpen />);
     // Document order, which is the reading order: every element of the card in
     // the order the markup puts them.
     const all = [...container.querySelectorAll("*")];
@@ -417,18 +403,15 @@ describe("the phase body reads in the order the phase happened", () => {
     const prompt = at(screen.getByRole("button", { name: /^Prompt/ }));
     const tools = at(screen.getByRole("button", { name: /^Tool surface/ }));
     const ledger = at(container.querySelector(".round-ledger"));
-    const delegated = at(screen.getByRole("button", { name: /^Delegated to/ }));
 
     // THE CONTROL: "everything is in order" is satisfied by a card that drew
     // none of them, which is the other way to lose a section.
-    expect([prompt, tools, ledger, delegated].every((i) => i >= 0)).toBe(true);
+    expect([prompt, tools, ledger].every((i) => i >= 0)).toBe(true);
 
     // The request first, and its two halves in the order they were sent: the
     // prompt, then the schema array that went WITH it.
     expect(prompt).toBeLessThan(tools);
     expect(tools).toBeLessThan(ledger);
-    // Then what the rounds spawned.
-    expect(ledger).toBeLessThan(delegated);
   });
 
   // THE FOLD SAYS HOW BIG THE REQUEST WAS, in the bytes the Context tab counts.

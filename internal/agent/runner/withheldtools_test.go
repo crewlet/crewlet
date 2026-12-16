@@ -47,11 +47,11 @@ func TestAWithheldToolIsOfferedOnNoPhase(t *testing.T) {
 		if slices.Contains(offered, name) {
 			t.Errorf("the executor's run was offered %s", name)
 		}
-		if req.Surface.Activate(name) {
-			t.Errorf("the executor's run activated %s over the bridge", name)
+		if _, held := req.Surface.Universe().Lookup(name); held {
+			t.Errorf("the executor's surface holds %s, so a person's approval could run it", name)
 		}
 		if strings.Contains(req.System, name) {
-			t.Errorf("the executor's catalogue lists %s to discover", name)
+			t.Errorf("the executor's prompt names %s", name)
 		}
 	}
 	if !slices.Contains(offered, "lookup_colleague") {

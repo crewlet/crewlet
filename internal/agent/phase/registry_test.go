@@ -133,17 +133,16 @@ func TestEveryPhaseReadsItsOwnField(t *testing.T) {
 	// A switch that returns the wrong field for one phase is invisible: the
 	// seat still runs, on the wrong model. Each phase gets a uniquely-named
 	// provider so a crossed wire has somewhere to show up.
-	r := reg(t, "default", "r", "s", "t")
+	r := reg(t, "default", "r", "t")
 	role := &org.Role{
 		Name: "CTO", LLM: org.ProviderKeys{"default"},
-		LLMReview: org.ProviderKeys{"r"}, LLMSubagent: org.ProviderKeys{"s"},
-		LLMTriage: org.ProviderKeys{"t"},
+		LLMReview: org.ProviderKeys{"r"}, LLMTriage: org.ProviderKeys{"t"},
 	}
 	// The executor has no field of its own: `llm` IS its chain, so it must
 	// resolve to the role default here rather than to any satellite's key.
 	want := map[phase.Phase]string{
 		phase.Execute: "default", phase.Review: "r",
-		phase.Subagent: "s", phase.Triage: "t",
+		phase.Triage: "t",
 	}
 	if len(want) != len(phase.All) {
 		t.Fatalf("this test covers %d phases, phase.All has %d — a new phase "+
@@ -273,7 +272,9 @@ func TestResolveIsTheChainATurnRunsOn(t *testing.T) {
 	t.Parallel()
 	roles := []*org.Role{
 		{Name: "per-phase", LLM: org.ProviderKeys{"alpha"}, LLMReview: org.ProviderKeys{"beta", "alpha"},
-			LLMSubagent: org.ProviderKeys{"typo", "beta", "beta"}, LLMTriage: org.ProviderKeys{"typo"}},
+			LLMTriage: org.ProviderKeys{"typo"}},
+		{Name: "unknown and repeated", LLM: org.ProviderKeys{"alpha"},
+			LLMTriage: org.ProviderKeys{"typo", "beta", "beta"}},
 		{Name: "names nothing"},
 		{Name: "only unknown", LLM: org.ProviderKeys{"typo"}},
 	}
@@ -326,8 +327,6 @@ func TestResolveNamesTheLevelThatDecided(t *testing.T) {
 			[]string{"beta"}, phase.SourceSeat},
 		{"the executor's own llm", seat, phase.Execute, []string{"default", "alpha", "beta"},
 			[]string{"alpha"}, phase.SourceSeat},
-		{"a satellite that names nothing falls to llm", seat, phase.Subagent, []string{"default", "alpha"},
-			[]string{"alpha"}, phase.SourceExecutor},
 		// THE TRIAGE OF A BUSY SEAT'S WAKE falls to the seat's llm, then
 		// the default entry, as llm_review does (ADR-0168).
 		{"a triage that names nothing falls to llm", seat, phase.Triage, []string{"default", "alpha"},

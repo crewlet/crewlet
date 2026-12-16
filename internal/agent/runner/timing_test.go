@@ -2,25 +2,17 @@ package runner_test
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
-	"github.com/crewlet/crewlet/internal/agent/subagent"
 	"github.com/crewlet/crewlet/internal/agent/turn"
-	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/queue"
-	"github.com/crewlet/crewlet/internal/tools"
 )
 
 // WHAT A PHASE RECORD SAYS ABOUT ITS TIME AND ITS CACHE, on the wire: the
@@ -292,111 +284,4 @@ func TestARunWithNoLaunchInstantLeavesItsRoundUntimed(t *testing.T) {
 		t.Errorf("rounds_used = %d with %d timed rounds, want the one round, untimed",
 			done.RoundsUsed, len(done.Rounds))
 	}
-}
-
-// A RUN'S WORKERS NEST UNDER THE ROUND ITS CALLS ARE ON, and the ITERATION
-// it was launched in (a self-iterating turn launches once per round). The
-// delegate call arrives over the bridge, where no engine loop counts rounds,
-// so a worker that names no round sits under no call.
-//
-// Mutation: leave the spawner's round unstated, and both the worker and the
-// batch name round 0.
-func TestARunsWorkersNestUnderTheRunsRound(t *testing.T) {
-	t.Parallel()
-	pub := newCapture()
-	models, err := phase.NewRegistry([]phase.Entry{{Key: "default", Provider: workerProvider{}}})
-	if err != nil {
-		t.Fatalf("NewRegistry: %v", err)
-	}
-	reg := tools.NewRegistry()
-	if err := reg.Register(stubTool{name: "read_file", out: "contents"}, tools.OriginBuiltin); err != nil {
-		t.Fatalf("Register: %v", err)
-	}
-	role := &org.Role{Name: "CTO", DeclaredHandle: "cto"}
-	item := &types.WorkItem{Backend: types.WorkWorklet, ID: "task-7", Key: "ENG-7"}
-	launcher := &playLauncher{}
-	r, err := runner.New(runner.Config{
-		Seat:      prompts.Seat{Org: &org.Organization{Name: "Acme", Roles: []*org.Role{role}}, Role: role},
-		Registry:  reg,
-		Models:    models,
-		Launcher:  launcher,
-		Task:      "fan this out",
-		Publisher: pub,
-		Subagent:  &runner.SubagentConfig{Limits: shipped()},
-		Turn: runner.Turn{RunID: "t-fan", AgentID: "agent-1",
-			Context: &turnctx.Turn{WorkItem: item}},
-		Sessions: sessions,
-	})
-	if err != nil {
-		t.Fatalf("runner.New: %v", err)
-	}
-	if _, _, err := r.Execute(context.Background(), 2, "", nil); err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	play(t, launcher.last(t), run{calls: []llm.ToolCall{
-		call(t, "read_file", `{"path":"/a"}`),
-		{ID: "d", Name: subagent.ToolName, Arguments: map[string]any{"tasks": []any{map[string]any{
-			"id": "research", "prompt": "look", "system_prompt": "you research things"}}}},
-	}})
-
-	workers := phasesOfKind(t, pub, "subagent")
-	if len(workers) != 1 {
-		t.Fatalf("%d worker records, want 1", len(workers))
-	}
-	w := workers[0]
-	if w.HostRound != 1 || w.Iteration != 2 || w.HostIteration != 2 {
-		t.Errorf("the worker nests at round %d of iteration %d (host iteration %d), want "+
-			"round 1 of the iteration its run was launched in (2)", w.HostRound, w.Iteration, w.HostIteration)
-	}
-	if w.StartedAt.IsZero() || len(w.Rounds) != 1 || w.MaxRounds != shipped().MaxTurns {
-		t.Errorf("the worker's own timeline: started %v, rounds %+v, max %d", w.StartedAt, w.Rounds, w.MaxRounds)
-	}
-	if w.CacheReadTokens != 7 {
-		t.Errorf("the worker's cache share = %d, want its own 7", w.CacheReadTokens)
-	}
-	if w.WorkItem == nil || w.WorkItem.Key != "ENG-7" {
-		t.Errorf("the worker record names item %+v, want the turn's ENG-7", w.WorkItem)
-	}
-	batch := batched(t, pub)
-	if batch.Round != 1 || batch.StartedAt.IsZero() || batch.StartedAt.After(w.StartedAt) {
-		t.Errorf("the call's summary names round %d, started %v (worker started %v)",
-			batch.Round, batch.StartedAt, w.StartedAt)
-	}
-}
-
-// workerProvider plays a delegated worker that submits at once: the one model
-// a run's delegate call reaches through the engine (the run's own rounds are
-// its harness's). Anything else asking it is a fixture wired wrong, and is
-// refused.
-type workerProvider struct{}
-
-func (workerProvider) Model() string { return "scripted" }
-
-func (workerProvider) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
-	if req.Tools == nil {
-		return nil, errors.New("workerProvider: asked with no tools, so not by a worker")
-	}
-	return llmtest.Drive(ctx, req, llmtest.ConnOptions{}, func(c *llmtest.Conn) (llmtest.Response, error) {
-		if !slices.Contains(c.OfferedNames(), subagent.SubmitTool) {
-			return llmtest.Response{}, errors.New("workerProvider: asked by something that is not a worker")
-		}
-		return llmtest.Response{
-			Calls: []llmtest.Call{{Name: subagent.SubmitTool, Args: `{"result":"found it"}`}},
-			Usage: llm.Usage{Input: 30, Output: 5, CacheRead: 7},
-		}, nil
-	})
-}
-
-// batched is the one delegate call's summary.
-func batched(t *testing.T, c *capture) *types.SubagentBatched {
-	t.Helper()
-	c.mu <- struct{}{}
-	defer func() { <-c.mu }()
-	for _, ev := range c.events {
-		if got, ok := events.DataAs[*types.SubagentBatched](ev); ok {
-			return got
-		}
-	}
-	t.Fatal("no subagent_batched was published")
-	return nil
 }

@@ -335,13 +335,11 @@ export interface TurnView {
   events: EventRecord[];
   /** The store stopped at its per-turn cap, so what is missing is the MIDDLE. */
   cut: boolean;
-  /** Every phase record in hand, the workers a delegate spawned and the
-   *  launches of the executor's run included. */
+  /** Every phase record in hand, the launches of the executor's run
+   *  included. */
   phases: PhaseRecord[];
-  /** The turn's OWN phases, without those workers or launches. */
+  /** The turn's OWN phases, without those launches. */
   own: PhaseRecord[];
-  /** The workers, filed under the phase that spawned each. */
-  nested: Map<string, PhaseRecord[]>;
   /** The launches of each executor round's run, filed under that round's
    *  `execute` record — see `groupTurns`. */
   launches: Map<string, PhaseRecord[]>;
@@ -359,11 +357,9 @@ export interface TurnView {
    * frame holds was timed.
    */
   span: { from: number; to: number; timed: boolean; bar?: number };
-  /** The turn's own token bill, its executor's launches included and its
-   *  workers not — see [turnFacts]. */
+  /** The turn's own token bill, its executor's launches included — see
+   *  [turnFacts]. */
   tokens: number;
-  workerTokens: number;
-  workerCount: number;
   /**
    * What auxiliary calls spent INSIDE the turn, for its work — a wake's
    * triage while its run worked (`lib/auxiliary.ts`). Part of the turn's
@@ -569,22 +565,15 @@ export function useTurnView(turnId: string): TurnView {
     return mergePhases([...streamed, ...answered], live).sort((a, b) => tsKey(a.at) - tsKey(b.at));
   }, [events, phaseEvents, agents, turnId]);
 
-  // A NESTED call belongs UNDER the phase that made it. `host_phase` and
-  // `host_iteration` have always been on the wire, `groupTurns` has always
-  // done the split and `PhaseCard` has always had the prop — and this screen
-  // used none of it, so a delegate fan-out of eight rendered as eight
-  // siblings of the turn's own two phases and the reader had to work out
-  // which round each belonged to. It also made the "N phases" badge and the
-  // token total disagree with the feed's card for the same turn.
+  // ONE GROUPING WITH THE FEED: `groupTurns` files each launch under its
+  // round, so the "N phases" badge and the token total agree with the feed's
+  // card for the same turn.
   const group = useMemo(
     () => groupTurns(phases).find((g) => g.turnId === turnId),
     [phases, turnId],
   );
   const own = group?.phases ?? phases;
-  const nested = group?.nested ?? new Map<string, PhaseRecord[]>();
   const launches = group?.launches ?? new Map<string, PhaseRecord[]>();
-  const workerTokens = phases.reduce((n, p) => n + (p.hostPhase ? p.totalTokens : 0), 0);
-  const workerCount = phases.filter((p) => p.hostPhase).length;
   const auxTokens = useMemo(() => auxiliaryTokens(auxiliaryRecords(events), "turn"), [events]);
 
   // RUNNING while a phase is live OR the seat's overlay says it is on this
@@ -687,7 +676,6 @@ export function useTurnView(turnId: string): TurnView {
     liveCall,
     phases,
     own,
-    nested,
     launches,
     rec,
     // THE PHASES FIRST, the opening record where none has landed — see
@@ -703,15 +691,12 @@ export function useTurnView(turnId: string): TurnView {
     durationMs: measured,
     span: turnWindow,
     tokens: ownWork({ own, launches }).reduce((n, p) => n + p.totalTokens, 0),
-    workerTokens,
-    workerCount,
     auxTokens,
     traceIds,
     // THE HIGHEST ITERATION ITS OWN PHASES REACHED, which is what a reader
     // means by "how many rounds did this take" and what the turns list counts
     // (`MAX(iteration)`, in `store.Turns`) — a self-iterate round, not a tool
-    // round. Over the turn's own phases only: a worker's iteration belongs to
-    // the delegate call that spawned it rather than to this turn.
+    // round.
     //
     // THE WORD IS "ITERATIONS" EVERYWHERE NOW. "Rounds" is this product's word
     // for a phase's TOOL rounds — Recent phases' column, every phase card's `3r`
@@ -809,17 +794,12 @@ function ownWork(view: Pick<TurnView, "own" | "launches">): PhaseRecord[] {
 }
 
 /**
- * What the Tokens fact's figure leaves out, said beside it: the workers'
- * calls, nested under a phase, and the auxiliary spend inside the turn. The figure and its note together are what the turn list counts for the
- * same turn.
+ * What the Tokens fact's figure leaves out, said beside it: the auxiliary
+ * spend inside the turn. The figure and its note together are what the turn
+ * list counts for the same turn.
  */
 function tokenNote(view: TurnView): string | undefined {
-  const parts: string[] = [];
-  if (view.workerTokens > 0) {
-    parts.push(`+${fmtCount(view.workerTokens)} in ${plural(view.workerCount, "worker")}`);
-  }
-  if (view.auxTokens > 0) parts.push(`+${fmtCount(view.auxTokens)} auxiliary`);
-  return parts.length ? parts.join(" · ") : undefined;
+  return view.auxTokens > 0 ? `+${fmtCount(view.auxTokens)} auxiliary` : undefined;
 }
 
 /**
@@ -910,13 +890,11 @@ export function turnFacts(
     {
       label: "Tokens",
       value: counted ? `${fmtCount(input)} in · ${fmtCount(output)} out` : "",
-      // THE TURN'S OWN PHASES, and the note is what says so. A worker's
-      // tokens are already charged through the shared meter, which is why the
-      // engine keeps them out of `total_tokens` and reports them as
-      // `subagent_tokens`. The turn's AUXILIARY spend — a wake's triage while
-      // its run was parked — is noted the same way, and for the same reason:
-      // it is the turn's cost and no phase's. In and out, with the notes
-      // beside them, add up to the turn list's tokens for the same turn.
+      // THE TURN'S OWN PHASES, and the note is what says so. The turn's
+      // AUXILIARY spend — a wake's triage while its run was parked — is noted
+      // beside them: it is the turn's cost and no phase's. In and out, with
+      // the note beside them, add up to the turn list's tokens for the same
+      // turn.
       note: counted ? tokenNote(view) : undefined,
     },
     {
@@ -935,7 +913,6 @@ export function turnFacts(
           ? `${fmtCount(dropped)} not listed: the executor’s record didn’t keep them`
           : undefined,
     },
-    { label: "Workers", value: view.workerCount > 0 ? view.workerCount : "" },
     { label: "Node", value: view.nodes.join(", ") },
     {
       label: "Wall clock",
@@ -1689,20 +1666,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
   // attaches to a bug report.
   const view = useTurnView(turnId);
   const badgeOf = useSeatBadgeOf();
-  const {
-    loading,
-    error,
-    refusal,
-    events,
-    cut,
-    attempt,
-    phases,
-    own,
-    nested,
-    launches,
-    rec,
-    role,
-  } = view;
+  const { loading, error, refusal, events, cut, attempt, phases, own, launches, rec, role } = view;
   const { running, durationMs, story } = view;
   const [tab, setTab] = useTab<TurnTab>("tab", TURN_TABS);
   const [span, setSpan] = useParam("span", "", "filter");
@@ -2101,7 +2065,6 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                         <PhaseCard
                           key={p.key}
                           record={p}
-                          nested={nested.get(p.key)}
                           launches={launches.get(p.key)}
                           // THE FIRST PHASE, THE ONE THAT IS RUNNING, AND THE ONE
                           // A PARKED TURN PARKED IN. A watch link lands here
@@ -2129,7 +2092,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                         // "COLLEAGUES" IS A PROMISE the wire keeps: the A2A records
                         // carry the publishing turn (internal/a2a/service.go), and
                         // internal/events/types/turnbands_client_test.go holds it.
-                        subtitle="executor launches, delegations, colleagues, skills"
+                        subtitle="executor launches, colleagues, skills"
                       >
                         <Card.Title>What else it did</Card.Title>
                       </Card.Header>
@@ -2264,10 +2227,6 @@ export function TurnScreen({ turnId }: { turnId: string }) {
  * behind it stays on screen. What a reader wants HERE is the shape of the
  * turn: which phases it ran, what each decided, and what each cost. The
  * reading happens through `Open ↗`.
- *
- * THE WORKERS ARE NOT IN IT, for the reason the Tokens tile gives: a delegate
- * fan-out of eight would be eight lines of somebody else's phases under a
- * heading that counts two.
  */
 function PhaseStrip({
   phases,

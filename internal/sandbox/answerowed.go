@@ -1078,7 +1078,6 @@ func (c *Coordinator) resumeOwedAdmitted(adm admitted, run PendingRun, answer *R
 		CacheReadTokens:  claimed.ParkedCacheReadTokens,
 		CacheWriteTokens: claimed.ParkedCacheWriteTokens,
 		SpendGap:         claimed.ParkedSpendGap,
-		Engine:           parkedEngineSpend(claimed),
 		Asked:            c.askedWith(claimed, words),
 	}, seen)
 	if disposition == AnswerDeferred {

@@ -119,11 +119,10 @@ const Version = 4
 type State struct {
 	Version int `json:"version"`
 
-	// ActiveTools is the tool surface the run was offered, including
-	// anything activated before it launched. Replayed rather than
-	// re-derived: the run's bridged calls are collected against the
-	// surface it was given, and one rebuilt from the plan would lose every
-	// activation the turn made.
+	// ActiveTools is the tool surface the run was offered. Replayed rather
+	// than re-derived: the run's bridged calls are collected against the
+	// surface it was given, and one rebuilt from the registry now would
+	// carry whatever the company changed since.
 	ActiveTools []string `json:"active_tool_names"`
 
 	// LoadedSkills is the skill-guard state, replayed for the same reason:
@@ -334,7 +333,6 @@ type Uncharged struct {
 	CacheRead  int `json:"cache_read,omitempty"`
 	CacheWrite int `json:"cache_write,omitempty"`
 	WallMs     int `json:"wall_ms,omitempty"`
-	Workers    int `json:"workers,omitempty"`
 	SentBack   int `json:"sent_back,omitempty"`
 	Gapped     int `json:"gapped,omitempty"`
 }

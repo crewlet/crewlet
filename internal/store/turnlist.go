@@ -66,14 +66,6 @@ func failedRow(col func(string) string) (string, []any) {
 		" IN (" + holders + "))", args
 }
 
-// turnFailedRow is [failedRow] over a turn's OWN records. A nested record
-// (`host_phase` set: a worker) fails only
-// itself: the phase that called it reads its failure as an answer.
-func turnFailedRow() (string, []any) {
-	expr, args := failedRow(nil)
-	return "(" + expr + " AND host_phase = '')", args
-}
-
 // errorText and kindText are a failure record's message and class: the
 // record's own fields, a provider chain's `last_error` fields where it ran
 // out, and for the kind the failure's event type where the record names no
@@ -205,8 +197,7 @@ type Turn struct {
 	// Failed is whether ANY of this turn's own events was a failure, which
 	// is a different question from the outcome: a turn can recover from a
 	// failed provider call and still end well, and an operator looking for
-	// what is going wrong wants both. A worker's failure is that record's
-	// alone ([turnFailedRow]).
+	// what is going wrong wants both.
 	Failed bool `json:"failed"`
 
 	// Error and ErrorKind are WHY IT FAILED, from a failure record of this
@@ -1064,7 +1055,7 @@ const (
 // its derived table selects, so each aggregate, the HAVING and the ORDER BY
 // read a column it carries.
 const turnColumns = `turn_id, work_key, agent_id, agent_role, event_time, event_type,
-	iteration, host_phase, tags, payload, input_tokens, output_tokens, total_tokens,
+	iteration, tags, payload, input_tokens, output_tokens, total_tokens,
 	cache_read_tokens, cache_write_tokens, model, spend_stage, spend_gap`
 
 // partialsSQL is the statement [EventLog.TurnPartials] and
@@ -1143,7 +1134,7 @@ func (q TurnQuery) partialsSQL(floorAt time.Time, read turnRead, probe int, from
 	// could be selected by `failed=true` and then render without the mark,
 	// which is the same defect one layer down from the one [failedRow]
 	// describes.
-	failedExpr, failedArgs := turnFailedRow()
+	failedExpr, failedArgs := failedRow(nil)
 	failedAgg := "MAX(CASE WHEN " + failedExpr + " THEN 1 ELSE 0 END)"
 	if q.Failed != nil && !shares {
 		want := "0"

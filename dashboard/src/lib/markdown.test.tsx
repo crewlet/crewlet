@@ -679,7 +679,7 @@ describe("emphasis", () => {
         for (const said of [
           "I will call submit_work with the result_summary field now.",
           "fields: task_id, result_summary, next_step",
-          "Use list_mcp_server_tools to discover, then call snake_case_name.",
+          "Use load_tool_skill to learn it, then call snake_case_name.",
           // One guard each: a run that could only OPEN inside a word, and one
           // that could only CLOSE inside one.
           "the key is foo_bar_",
@@ -692,16 +692,15 @@ describe("emphasis", () => {
       });
 
       it("keeps a tool catalogue's names whole", () => {
-        // The "- name: description" lines of a "## Tools to discover" list
-        // (a worker prompt) and of a list_mcp_server_tools
-        // answer, which name every tool bare — the prompt reader's default
-        // view of what the model was told.
+        // The "- name: description" lines of a tool list, which name every
+        // tool bare: the prompt reader's default view of what the model was
+        // told.
         const el = inline(
-          "- list_mcp_server_tools: list what a server offers\n- post_message: post to a chat_thread",
+          "- load_tool_skill: load a skill's instructions\n- post_message: post to a chat_thread",
           options,
         );
         expect([...el.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
-          "list_mcp_server_tools: list what a server offers",
+          "load_tool_skill: load a skill's instructions",
           "post_message: post to a chat_thread",
         ]);
         expect(el.querySelector("em")).toBeNull();

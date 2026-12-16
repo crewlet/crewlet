@@ -49,10 +49,13 @@ func qwenUsageBefore(paths Paths) string {
 
 // usageTotal is what a harness's own total of the run's usage says: its spend
 // and requests, or why it could not be read whole (why is "" where it was).
+// unwritten is a total the harness never wrote, as a kill -9 leaves it, rather
+// than one that does not read: its run is marked so ([markTotal]).
 type usageTotal struct {
-	spend    runSpend
-	requests int
-	why      string
+	spend     runSpend
+	requests  int
+	why       string
+	unwritten bool
 }
 
 // usageTotalled is a harness that keeps a total of each run's usage beside
@@ -95,7 +98,7 @@ func (QwenCode) usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths
 	case size < before:
 		return usageTotal{why: "the usage file shrank since the launch"}, nil
 	case size == before:
-		return usageTotal{why: "the harness wrote no usage line (it did not exit cleanly)"}, nil
+		return usageTotal{why: "the harness wrote no usage line (it did not exit cleanly)", unwritten: true}, nil
 	case len(body) > qwenUsageMaxBytes:
 		return usageTotal{why: fmt.Sprintf("the run's usage lines pass %d bytes", qwenUsageMaxBytes)}, nil
 	}
@@ -158,7 +161,7 @@ func usageCount(n json.Number) (int, bool) {
 // the model's shell rewrote never charges less than the record showed;
 // otherwise the record's charge stands, a lower bound that may leave out
 // what only the total counts (Qwen Code's recall), and the why names the
-// shape the total did not read whole in ([recallUncounted] marks the run).
+// shape the total did not read whole in ([totalUnread] marks the run).
 func chargedTotal(spent *runSpend, requests int, total usageTotal) (*runSpend, int, string) {
 	if total.why == "" && total.requests < requests {
 		total.why = fmt.Sprintf("the usage file shows %d requests, fewer than the %d counted", total.requests, requests)
@@ -178,24 +181,29 @@ func chargedTotal(spent *runSpend, requests int, total usageTotal) (*runSpend, i
 
 // markTotal is a run's charge and gap once its harness's own total is read
 // ([chargedTotal]): a run charged off its record alone, the total unread, is
-// marked by [recallUncounted] unless an earlier read already marked it, whose
+// marked by [totalUnread] unless an earlier read already marked it, whose
 // reason stands. A total read whole clears no gap: it may be a line the
 // model's shell wrote, so it raises a figure and never vouches for one.
 func markTotal(spent *runSpend, requests int, total usageTotal, gap types.SpendGap, why types.SpendGapWhy) (
 	*runSpend, int, types.SpendGap, types.SpendGapWhy) {
 	spent, requests, unread := chargedTotal(spent, requests, total)
 	if unread != "" && !gap.Gapped() {
-		gap, why = recallUncounted(spent)
+		gap, why = totalUnread(spent, total)
 	}
 	return spent, requests, gap, why
 }
 
-// recallUncounted is the gap of a run charged off its record alone, its
-// harness's own total unread: cut, or unknown where the record charged
-// nothing, because the calls only the total counts may be left out.
-func recallUncounted(spent *runSpend) (types.SpendGap, types.SpendGapWhy) {
-	if spent == nil {
-		return types.SpendUnknown, types.SpendWhyMemoryUncounted
+// totalUnread is the gap of a run charged off its record alone, its harness's
+// own total unread: cut, or unknown where the record charged nothing. Two
+// reasons: a total never written says the run did not exit cleanly; one that
+// does not read, that what only the total counts may be left out.
+func totalUnread(spent *runSpend, total usageTotal) (types.SpendGap, types.SpendGapWhy) {
+	why := types.SpendWhyMemoryUncounted
+	if total.unwritten {
+		why = types.SpendWhyUsageLineMissing
 	}
-	return shortBy(*spent, types.SpendWhyMemoryUncounted)
+	if spent == nil {
+		return types.SpendUnknown, why
+	}
+	return shortBy(*spent, why)
 }

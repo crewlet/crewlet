@@ -54,16 +54,13 @@ func TestDeliveredIgnoresFailedCalls(t *testing.T) {
 // This kills the obvious implementation: `submit_work` has NO annotations
 // (internal/agent/runner/phases.go), so "not proven read-only" reads true for
 // the executor's own terminator and every turn that closed a round would be
-// abandoned. The rest is annotated and none open-world: the discovery pair is
-// read-only and closed-world, and the sub-agent spawner and `set_pins` are
-// closed-world writes.
+// abandoned. `set_pins` is annotated, a closed-world write.
 func TestATurnsOwnMachineryIsNoAct(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{
 		Catalogue: []string{
 			"slack_post", "slack_history", "tracker_do", "submit_work",
-			"activate_tool", "set_pins", "a2a_ask", "github_open_pr",
-			"web_search",
+			"set_pins", "a2a_ask", "github_open_pr", "web_search",
 		},
 		Deliveries:     map[string]string{"slack_post": "test", "tracker_do": "test"},
 		KnownReads:     []string{"slack_history", "web_search"},
@@ -76,15 +73,13 @@ func TestATurnsOwnMachineryIsNoAct(t *testing.T) {
 		"github_open_pr": true,  // no delivery, but a pull request others see
 		"slack_history":  false, // positively read-only
 		"web_search":     false, // open-world AND positively read-only: a read of the world
-		// The three that make this predicate different from
+		// The two that make this predicate different from
 		// !ReadOnlyProven, and the reason it is not written that way: a
-		// healthy turn calls them constantly. None delivers or says
+		// healthy turn calls them constantly. Neither delivers or says
 		// open-world — submit_work carries no annotations at all, and the
-		// discovery pair and the pins are annotated closed-world — so none
-		// trips the rule, which these cases assert by leaving all three
-		// unclassified here.
+		// pins are annotated closed-world — so neither trips the rule,
+		// which these cases assert by leaving both unclassified here.
 		"submit_work":      false,
-		"activate_tool":    false,
 		"set_pins":         false, // a seat's own pins are not the world
 		"never_registered": false,
 	} {
@@ -351,7 +346,7 @@ func TestAnsweredOnlyConsultsTheRecordWhenAToolOwesTheAnswer(t *testing.T) {
 
 // trackerSurface is a seat woken on Worklet: first-party
 // tools that deliver on `work`, which the executor holds from its first round,
-// beside an MCP chat server it would have to discover.
+// beside an MCP chat server's.
 func trackerSurface() turn.Surface {
 	return turn.Surface{
 		Catalogue: []string{"get_work_item", "comment_on_work_item", "update_work_item",
@@ -361,8 +356,7 @@ func trackerSurface() turn.Surface {
 			"update_work_item":     "work",
 			"slack_post_message":   "slack",
 		},
-		KnownReads:   []string{"get_work_item"},
-		Discoverable: []string{"slack_post_message"},
+		KnownReads: []string{"get_work_item"},
 	}
 }
 
@@ -816,11 +810,11 @@ func TestAnActIsNotCalledADeliveryElsewhere(t *testing.T) {
 	}
 }
 
-// THE REMEDY NAMES THE TOOLS. It used to name a mechanism — "list_mcp_server_
-// tools and activate_tool will find it" — which is right for a vendor's
-// surface and wrong for the tracker's, whose tools no discovery call lists: a
-// seat sent to discovery for `work` found the one MCP server it held and posted
-// in chat, where nothing could count it.
+// THE REMEDY NAMES THE TOOLS that deliver where the asker is: a seat told only
+// to deliver, woken by a work-item comment, found the one MCP server it held
+// and posted in chat, where nothing could count it.
+//
+// Mutation: name every delivering tool, or none, and a check here goes red.
 func TestTheRemedyNamesTheToolsThatDeliverWhereTheAskerIs(t *testing.T) {
 	t.Parallel()
 	s := trackerSurface()
@@ -831,51 +825,25 @@ func TestTheRemedyNamesTheToolsThatDeliverWhereTheAskerIs(t *testing.T) {
 			t.Errorf("tracker remedy = %q, want it to name %q", onTracker, want)
 		}
 	}
-	for _, wrong := range []string{"list_mcp_server_tools", "activate_tool", "slack"} {
-		if strings.Contains(onTracker, wrong) {
-			t.Errorf("tracker remedy = %q, sends the seat to %q", onTracker, wrong)
-		}
+	if strings.Contains(onTracker, "slack") {
+		t.Errorf("tracker remedy = %q, sends the seat to chat", onTracker)
 	}
 
 	inChat := turn.Remedy(s, turn.ToolReply("slack"))
-	for _, want := range []string{"`slack` MCP server", "list_mcp_server_tools", "activate_tool"} {
-		if !strings.Contains(inChat, want) {
-			t.Errorf("chat remedy = %q, want it to name %q", inChat, want)
-		}
+	if !strings.Contains(inChat, "slack_post_message") {
+		t.Errorf("chat remedy = %q, want it to name slack_post_message", inChat)
 	}
 	if strings.Contains(inChat, "comment_on_work_item") {
 		t.Errorf("chat remedy = %q, offers a tool that does not reach the asker", inChat)
 	}
 
-	// Both kinds on one surface: name what is held, and say where the rest is.
-	mixed := trackerSurface()
-	mixed.Deliveries["vendor_comment"] = "work"
-	mixed.Discoverable = append(mixed.Discoverable, "vendor_comment")
-	both := turn.Remedy(mixed, turn.ToolReply("work"))
-	if !strings.Contains(both, "comment_on_work_item") || !strings.Contains(both, "list_mcp_server_tools") {
-		t.Errorf("mixed remedy = %q, want the held tools named and discovery pointed at", both)
-	}
-	if strings.Contains(both, "vendor_comment") {
-		t.Errorf("mixed remedy = %q, names a tool the seat does not hold yet", both)
-	}
-
-	// Where the asker's surface cannot be named, any delivery counts, and the
-	// general instruction is the honest one.
-	for _, r := range []turn.Reply{turn.ToolReply(""), turn.ToolReply("slack")} {
-		if got := turn.Remedy(s, r); !strings.Contains(got, "list_mcp_server_tools") {
+	// Where the asker's surface cannot be named, or the seat holds nothing that
+	// reaches it, any delivery counts, and the general instruction is the
+	// honest one.
+	for _, r := range []turn.Reply{turn.ToolReply(""), turn.ToolReply("teams")} {
+		if got := turn.Remedy(s, r); !strings.Contains(got, "Call the tool that delivers") {
 			t.Errorf("Remedy(%s) = %q, want the general instruction", r, got)
 		}
-	}
-
-	// AN EXECUTOR'S SURFACE HAS NOTHING TO DISCOVER — it holds every tool it
-	// can reach — so its general instruction sends it to no discovery tool,
-	// which is on no executor's surface.
-	held := trackerSurface()
-	held.Discoverable = nil
-	if got := turn.Remedy(held, turn.ToolReply("")); strings.Contains(got, "list_mcp_server_tools") ||
-		!strings.Contains(got, "Call the tool that delivers") {
-		t.Errorf("Remedy on a surface with nothing to discover = %q, want the general "+
-			"instruction and no discovery tool", got)
 	}
 }
 

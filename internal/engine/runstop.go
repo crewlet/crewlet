@@ -85,7 +85,7 @@ func pauseOfStop(s sandbox.RunStop) coord.SeatPause {
 // ([turnTelemetry.closingAfter]) — no job, auxiliary call or span — carrying
 // only what the parking segment handed on uncharged, its carry and its
 // measurement of the turn. The parking segment's own telemetry would charge
-// its job, bridged spend, auxiliary calls and wall time twice, and lose its
+// its job, auxiliary calls and wall time twice, and lose its
 // spend outright where the park charged it to nothing.
 func (e *Engine) closeStoppedAtPark(ctx context.Context, tel turnTelemetry, parked segmentCharge,
 	stop error,
@@ -174,7 +174,6 @@ func (e *Engine) closeParkedTurn(ctx context.Context, company *Company, run sand
 		InputTokens: run.Stop.InputTokens, OutputTokens: run.Stop.OutputTokens,
 		CacheRead: run.Stop.CacheReadTokens, CacheWrite: run.Stop.CacheWriteTokens,
 		SpendGap: run.Stop.SpendGap,
-		Engine:   run.Launch.Bridged,
 	}
 	tel, err := e.describeResume(ctx, company, in)
 	if err != nil {

@@ -192,7 +192,7 @@ func callsBytes(t *testing.T, log []byte) int {
 		t.Fatal(err)
 	}
 	n := 0
-	for _, key := range []string{"calls", "elided", "elided_calls", "absorbed_calls"} {
+	for _, key := range []string{"calls", "elided", "elided_calls"} {
 		if value, ok := fields[key]; ok {
 			n += len(`,"":`) + len(key) + len(value)
 		}
@@ -379,13 +379,12 @@ func testTheNewestSubmissionIsKeptWholeForItsReplay(t *testing.T, s sandbox.Pend
 // the turn's earlier calls by name, which is what the run's own ending reads
 // to say whether the turn replied — a reply its log dropped from the middle
 // included, read off its identity, so the turn's record is not taken for
-// incomplete. Handed no read, the new round's log starts with neither tally:
-// the identities of the calls the last round dropped, and of the calls its
-// calls' own work made, are the last round's.
+// incomplete. Handed no read, the new round's log starts with no tally: the
+// identities of the calls the last round dropped are the last round's.
 //
 // Mutation: fold the kept calls alone, and the reply the log dropped is
-// missing from the turn's earlier calls; carry the tallies into the new
-// round's log, and the last round's work is seeded into the next.
+// missing from the turn's earlier calls; carry the tally into the new round's
+// log, and the last round's work is seeded into the next.
 func testANewRoundFoldsTheDroppedCallsIntoTheTurnsEarlierCalls(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	r := run("t-bytes-fold")
@@ -397,14 +396,13 @@ func testANewRoundFoldsTheDroppedCallsIntoTheTurnsEarlierCalls(t *testing.T, s s
 			name = "post_message"
 		}
 		if _, err := s.AppendBridgeCall(ctx, r.TurnID, sandbox.BridgeAppend{Launch: launch,
-			Call:     sandbox.BridgeCall{Name: name, Digest: digestOf(i), Seq: i + 1},
-			Absorbed: []sandbox.ElidedCall{{Name: "leave_channel", Digest: digestOf(i), Calls: 1}}}); err != nil {
+			Call: sandbox.BridgeCall{Name: name, Digest: digestOf(i), Seq: i + 1}}); err != nil {
 			t.Fatalf("append %d: %v", i, err)
 		}
 	}
 	before := mustLogged(t, s, r.TurnID).Log
-	if len(before.ElidedCalls) == 0 || len(before.AbsorbedCalls) == 0 {
-		t.Fatal("the round kept no tally; the case needs both")
+	if len(before.ElidedCalls) == 0 {
+		t.Fatal("the round kept no tally; the case needs one")
 	}
 	for _, call := range before.Calls {
 		if call.Name == "post_message" {
@@ -416,9 +414,9 @@ func testANewRoundFoldsTheDroppedCallsIntoTheTurnsEarlierCalls(t *testing.T, s s
 		t.Fatalf("relaunch: %v", err)
 	}
 	got := mustLogged(t, s, r.TurnID).Log
-	if len(got.Calls) != 0 || got.Elided != 0 || len(got.ElidedCalls) != 0 || len(got.AbsorbedCalls) != 0 {
-		t.Errorf("the new round opened with %d calls, %d dropped and %d and %d identities; want none",
-			len(got.Calls), got.Elided, len(got.ElidedCalls), len(got.AbsorbedCalls))
+	if len(got.Calls) != 0 || got.Elided != 0 || len(got.ElidedCalls) != 0 {
+		t.Errorf("the new round opened with %d calls, %d dropped and %d identities; want none",
+			len(got.Calls), got.Elided, len(got.ElidedCalls))
 	}
 	if !strings.Contains(strings.Join(got.PriorCalls, ","), "post_message") || got.PriorCallsElided {
 		t.Errorf("the turn's earlier calls are %v (incomplete %v); want the dropped reply among them, complete",
@@ -778,9 +776,9 @@ func testCallsDroppedWithNoIdentityReadAsCallsOfNoKnownTool(t *testing.T, s sand
 		t.Fatalf("append: %v", err)
 	}
 	got = mustLogged(t, s, r.TurnID).Log
-	if e := got.ElidedCalls; len(e) != 1 || e[0].Name != "" || e[0].Calls != 3 || len(got.AbsorbedCalls) != 0 {
-		t.Errorf("this build's next append keeps %+v dropped and %+v absorbed, want the round's own: three "+
-			"calls of no known tool, nothing absorbed", e, got.AbsorbedCalls)
+	if e := got.ElidedCalls; len(e) != 1 || e[0].Name != "" || e[0].Calls != 3 {
+		t.Errorf("this build's next append keeps %+v dropped, want the round's own: three calls of no "+
+			"known tool", e)
 	}
 }
 

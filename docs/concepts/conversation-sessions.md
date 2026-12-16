@@ -58,8 +58,8 @@ has the mechanism):
   the session was kept, with what it did after and how it ended told below, and
   where the turn was then lost; for a lost turn whose end said nothing of going
   on, through it, the session perhaps not holding the last of what it did); a new
-  message has woken it; what it read above may be stale; tools it activated and
-  skills it loaded were set up anew, so its
+  message has woken it; what it read above may be stale; skills it loaded were
+  set up anew, so its
   [skill guard](tool-skills.md#session-scope--why-per-phase-not-per-turn) starts
   empty.
 - **Which box it is in.** Where the base's turn left its box kept on this node,

@@ -121,7 +121,6 @@ var opaqueFields = func() map[string]carried {
 		"internal/worklet.Task.fields":                         {reason: userJSON},
 		"internal/worklet.FieldValue.value":                    {reason: userJSON},
 		"internal/config.LLMProvider.overrides":                {reason: userJSON},
-		"internal/config.Worker.output":                        {reason: userJSON},
 		"internal/github.Manifest.hook_attributes":             {reason: "GitHub's app manifest attributes, as GitHub defines them"},
 		"internal/events.envelope.payload":                     {reason: unknownEvent},
 		"internal/events.Event.payload":                        {reason: unknownEvent},

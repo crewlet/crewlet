@@ -43,8 +43,8 @@ host, executable by the engine's user and on its `PATH` (or named by path with
 [Supported harnesses](../concepts/llm-backends.md#supported-harnesses) lists the rest.
 Only `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` can run a seat's **executor** (its harness's
 own run in a [code sandbox](../concepts/code-sandbox.md) box), so every agent
-seat needs one of them in its `llm` chain; the others serve the reviewer,
-workers and side passes. The executor's harness runs in the box, not as the
+seat needs one of them in its `llm` chain; the others serve the reviewer
+and side passes. The executor's harness runs in the box, not as the
 engine's child: on the engine host for a `direct` cell, inside the image of a
 `container` cell, which must carry it too.
 

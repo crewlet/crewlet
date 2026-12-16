@@ -433,8 +433,9 @@ func TestARefusedWriteDeclaresNoLabel(t *testing.T) {
 // THE VERB IS DECLARED DESTRUCTIVE because `fields` REPLACES a project's
 // declarations: a short list retires every field it left out, undoing
 // somebody else's work. Asserted here because the classification table only
-// reads [mcp.WritesToSharedSurface], which the fail-closed DEFAULT arm already
-// answers true: without this, deleting the arm would leave every suite green.
+// reads whether a call acts ([actsOutside]), which says nothing of
+// Destructive: without this, dropping it from the arm would leave every suite
+// green.
 func TestWriteProjectIsDeclaredDestructive(t *testing.T) {
 	t.Parallel()
 	reg := projectRegistry(t, newFakeTracker(), chartRefuses)
@@ -444,8 +445,8 @@ func TestWriteProjectIsDeclaredDestructive(t *testing.T) {
 	}
 	if entry.Annotations.Destructive != mcp.Yes {
 		t.Errorf("write_project is annotated %+v — a verb that can retire "+
-			"every field a project declares has to say so, or a sub-agent "+
-			"guard reading the flag cannot tell it from a comment",
+			"every field a project declares has to say so, or an MCP client "+
+			"reading the hint cannot tell it from a comment",
 			entry.Annotations)
 	}
 	if entry.Annotations.OpenWorld != mcp.Yes {

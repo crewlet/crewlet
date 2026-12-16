@@ -467,7 +467,7 @@ engine runs; every agent seat's executor is its harness's fully permissioned
 run, which `run_in: direct` on a `providers.llm` entry (or
 `providers.sandbox.default_run_in: direct`) runs, setup steps included, on the
 engine host as that user; a seat's `mcp_env` decides which credentials its
-children get; a seat's worker grants decide which tools a worker holds. A
+children get. A
 holder can run anything on every engine host and read whatever the engine's
 user can: the Tier A file, the keyring every session cookie is signed under,
 and every credential the store holds. A separate "runtime" permission would

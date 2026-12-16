@@ -45,7 +45,7 @@ func parked() execstate.State {
 		}},
 		Written:     []types.WorkItem{{Backend: types.WorkWorklet, ID: "T-1"}},
 		WrittenMany: true,
-		Uncharged:   &execstate.Uncharged{Turns: 1, Input: 900, Output: 120, Workers: 1, Gapped: 1},
+		Uncharged:   &execstate.Uncharged{Turns: 1, Input: 900, Output: 120, Gapped: 1},
 		SoFar: &execstate.TurnSoFar{DurationMS: 42_000, Reviews: 2, SentBack: 1, Unaccepted: 1,
 			Tokens: types.TurnTokens{Input: 900, Output: 120, Gapped: 1},
 			Tools: []types.ToolTally{{Server: "github", Tool: "github_get_issue", Calls: 3,

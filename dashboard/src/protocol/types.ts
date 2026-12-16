@@ -1645,12 +1645,10 @@ export interface ConfigRole {
   responsibilities?: string[];
   behavioral_guidelines?: string[];
   manages?: string[];
-  workers?: string[];
   /** This seat's own ceilings, per calendar window; absent is uncapped. */
   token_budget?: TokenBudget;
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
-  llm_subagent?: ProviderKeys;
   llm_triage?: ProviderKeys;
   /** A human seat's identities: one per surface, keyed by [HumanContactKey]. */
   contact?: Record<string, string>;
@@ -1891,7 +1889,6 @@ export type PhaseLLM =
   | {
       default?: ProviderKeys;
       review?: ProviderKeys;
-      subagent?: ProviderKeys;
       triage?: ProviderKeys;
     };
 
@@ -3194,7 +3191,6 @@ export interface WorkFlowEntry {
 export interface WorkRowSpend {
   tokens: number;
   turns: number;
-  workers: number;
   sent_back: number;
   reopens: number;
   /** How many of the runs summed here Crewlet could not read whole: with any,
@@ -3875,7 +3871,6 @@ export interface WorkItemTurn {
   cache_read: number;
   rounds: number;
   wall_ms: number;
-  workers?: number;
   sent_back?: number;
   /** How the turn ended, off its newest segment: its decision, `failed`,
    *  `stopped` where a person's pause ended it, or `suspended` while its
@@ -4087,9 +4082,8 @@ export interface WorkSpend {
   cache_write?: number;
   wall_ms?: number;
   tokens?: number;
-  /** How many delegated tasks its turns ran, and how many reviews sent the
-   *  work back — the two counts that say WHY a task was expensive. */
-  workers?: number;
+  /** How many reviews sent the work back — the count that says WHY a task
+   *  was expensive. */
   sent_back?: number;
   /** How many of the runs summed here Crewlet could not read whole: with any,
    *  the figure is a lower bound, or unknown at zero (`lib/spend.ts`'

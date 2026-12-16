@@ -26,7 +26,6 @@ import (
 var carriers = map[string]string{
 	"engine.RunnerInput":    "the engine's per-turn runner input",
 	"runner.Config":         "the phase runner's configuration",
-	"subagent.Config":       "the delegation tool's configuration",
 	"toolloop.Config":       "the model/tool loop that performs the check",
 	"sandbox.LaunchRequest": "the executor launch, which asks the fence again once its row exists",
 }

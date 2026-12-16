@@ -1157,14 +1157,14 @@ func TestEveryChatReadAsksForTheSeatLevel(t *testing.T) {
 	}
 }
 
-// A WORKER IS DENIED EVERY CHAT WRITE THAT REACHES SOMEBODY, and holds the two
-// that only move its own subscription.
+// EVERY CHAT WRITE THAT REACHES SOMEBODY ACTS, and the two that only move the
+// seat's own subscription do not.
 //
-// The sub-agent guard asks [mcp.WritesToSharedSurface]: is a second party
-// written FOR, not does a row change. A worker posting under its parent's name
-// would answer in somebody else's voice unseen; a join changes only where its
-// parent listens.
-func TestAWorkerIsDeniedEveryChatWriteItsParentHolds(t *testing.T) {
+// The delivery verifier asks [actsOutside]: is a second party written FOR,
+// not does a row change. A post the verifier missed would let a turn that
+// spoke in a room read as one that did nothing; a join changes only where the
+// seat listens.
+func TestEveryChatWriteThatReachesSomebodyActs(t *testing.T) {
 	t.Parallel()
 	reg := chatRegistry(t, chatDeps(newFakeChat()))
 
@@ -1174,9 +1174,9 @@ func TestAWorkerIsDeniedEveryChatWriteItsParentHolds(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s is not registered", name)
 		}
-		if !mcp.WritesToSharedSurface(entry.Annotations) {
-			t.Errorf("%s is classified %+v, which a worker may call under its "+
-				"parent's identity", name, entry.Annotations)
+		if !actsOutside(entry.Annotations) {
+			t.Errorf("%s is classified %+v, a call the verifier never counts as "+
+				"acting", name, entry.Annotations)
 		}
 	}
 	for _, name := range []string{
@@ -1187,20 +1187,19 @@ func TestAWorkerIsDeniedEveryChatWriteItsParentHolds(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s is not registered", name)
 		}
-		if mcp.WritesToSharedSurface(entry.Annotations) {
-			t.Errorf("%s is classified as a write to a shared surface (%+v), so "+
-				"a worker is refused a tool its parent granted it", name,
-				entry.Annotations)
+		if actsOutside(entry.Annotations) {
+			t.Errorf("%s is classified as acting where a person reads (%+v), so "+
+				"a turn of it reads as one that acted", name, entry.Annotations)
 		}
 	}
 }
 
 // EVERY CHAT TOOL IS CLASSIFIED BY NAME, never by the default arm.
 //
-// That arm fails closed (a public write), so a tool falling through is safe
-// but wrong unseen: the gate counts a read as a possible delivery, and a
-// private-state write is withheld from a worker its parent granted it. The
-// table is the assertion; a dropped arm changes its values.
+// That arm is no read with its reach unstated, so a tool falling through is
+// wrong unseen: the gate counts a read as a possible delivery, and the
+// verifier misses a post. The table is the assertion; a dropped arm changes
+// its values.
 func TestEveryChatToolCarriesItsOwnAnnotations(t *testing.T) {
 	t.Parallel()
 	read := tools.Annotations{ReadOnly: mcp.Yes, Idempotent: mcp.Yes}
