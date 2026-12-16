@@ -83,7 +83,7 @@ func TestAServerSkillFiresOnTheServersTheSurfaceHolds(t *testing.T) {
 	// shared server's tools are held.
 	held := reviewer(lead(), cat, []string{"github"})
 	contains(t, held, "mcp:github")
-	excludes(t, held, "skill:platform_mentions", "tool:refresh_memory")
+	excludes(t, held, "skill:platform_mentions", "tool:search_knowledge")
 	contains(t, reviewer(lead(), cat, []string{"atlassian"}), "skill:platform_mentions")
 }
 
