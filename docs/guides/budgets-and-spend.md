@@ -190,23 +190,29 @@ Other requests a harness's own record states nothing for are not marked: they ar
 
 A model request whose connection drops, or that goes unanswered until its client gives up, ends with no HTTP status. The vendor may have made the answer and billed it, but the harness sends the request again and states the second answer's usage alone. A run that lost one, the main agent's or a subagent's, is marked `lost request sent again`: cut, or unknown where nothing else stated its spend. The missing tokens are never estimated. Where the harness states part of what it lost, that part is charged too: Claude Code and Antigravity CLI state the prompt of a reply cut off part-way.
 
-A request the vendor **refused**, a 429 or a 500, is billed nothing and marks nothing.
+A request the vendor **refused**, a 429 or a 500, is billed nothing and marks nothing. Nor does a request never sent, its port refused or its host unknown, or one the harness did not send again.
 
-Where Crewlet reads that a request was lost:
+Where Crewlet reads that a request was lost, and the releases its words were measured on:
 
-| Harness | Read from |
-|---|---|
-| Antigravity CLI, Copilot, Pi | its stream |
-| Claude Code | its stream, and its debug log at the `warn` level, which the run starts for this (Claude Code 2.1.71 or later) |
-| Codex | its server's log, where the run switches its retry warnings on (`RUST_LOG`) |
-| Grok Build | its daemon logs |
-| Hermes Agent | its own warnings, through the run's plugin |
-| Kimi Code | its server's events, each subagent's included |
-| Muse Code | its session's `session.jsonl` and each subagent's |
-| OpenCode | its server's events, through the run's count plugin |
-| Qwen Code | its chat file |
+| Harness | Read from | Measured on |
+|---|---|---|
+| Antigravity CLI | its stream, and its own log | 1.5.30 |
+| Claude Code | its stream, and its debug log at the `warn` level, which the run starts for this on these releases alone | 2.1.310, 2.1.322, 2.1.330 |
+| Codex | its server's log, where the run switches on what its core and its HTTP client say of a retry (`RUST_LOG`) | 0.171.0 |
+| Copilot | its stream | 1.0.114 |
+| Grok Build | its daemon logs | 2.0.15 |
+| Hermes Agent | its own warnings, through the run's plugin | 0.23.3 |
+| Kimi Code | its server's events, each subagent's included | 2.7.2 |
+| Muse Code | its session's `session.jsonl` and each subagent's | 1.4.25 |
+| OpenCode | its server's events, through the run's count plugin | 2.3.2 |
+| Pi | its stream | 1.6.0 |
+| Qwen Code | its chat file | 0.28.4 |
 
-Only the fact is kept, never a line of a log. Claude Code's debug log and Codex's server log are deleted as the run ends. Where one is there and cannot be read, the run is marked as for any record refused, its cap held all the same. A run that Gemini CLI lost a request of is not marked. Nor is a request still unanswered when a run ends, unless the run is marked for how it ended.
+- **A connection never made reads as one that broke** in Claude Code, Grok Build and Hermes Agent, and in Muse Code's own retries, so there it marks the run as well.
+- **On another Claude Code release** the run keeps no debug log, since it may hold a request's text there, so a request a subagent lost is not marked.
+- **Only the fact is kept**, never a line of a log. Claude Code's debug log and Codex's server log are deleted as the run ends, a teardown included.
+- **A log that is there and cannot be read** marks the run as any record refused does, its cap held all the same.
+- **Not marked:** a request Gemini CLI lost, and one still unanswered when a run ends, unless the run is marked for how it ended.
 
 ## Tokens, never money
 

@@ -704,10 +704,6 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; fi`, shellword.Quote(paths.OpenCodeCountLost()),
 			openCodeCountLostEvent)
 	}
-	// A REQUEST THE SERVER LOST AND SENT AGAIN, any session's, which the count
-	// plugin marked ([Paths.OpenCodeRequestLost]): the stream shows the main
-	// session's alone.
-	line(`[ ! -e %s ] || printf '%%s\n' '%s'`, shellword.Quote(paths.OpenCodeRequestLost()), lostRequestMark)
 	// NOTHING THE PLUGIN ADMITTED IS LEFT IN THE SESSION once the run has
 	// ended: see [openCodeLeftoverSteers].
 	if req.Steer.Set() {
@@ -728,6 +724,10 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	line(`unsync`)
 	line(`[ -z "$imported" ] || keep last %s --server "$url"`, next)
 	line(`stop; ocput; trap - EXIT TERM INT HUP`)
+	// A REQUEST THE SERVER LOST AND SENT AGAIN, any session's, which the count
+	// plugin marked ([Paths.OpenCodeRequestLost]): the stream shows the main
+	// session's alone. After stop, the server's last retry written.
+	line(`[ ! -e %s ] || printf '%%s\n' '%s'`, shellword.Quote(paths.OpenCodeRequestLost()), lostRequestMark)
 	line(`exit "$code"`)
 	return b.String()
 }

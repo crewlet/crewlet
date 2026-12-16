@@ -87,8 +87,13 @@ const (
 // HTTP status and is sent again, the main thread's or a subagent's: measured on
 // 1.4.25, one for a request dropped mid-reply (`transport`), where a 500's names
 // its `http_status` between the two keys. A record's own text escapes its
-// quotes, so none matches.
-const museLostNeedle = `"error_kind":"[a-z_]*","kind":"external_attempt","max_attempts":[0-9]*,"next_attempt":`
+// quotes, so none matches. museUnsentNeedle matches the one of a turn's request
+// whose connection was never made; the client's own retries of it read as those
+// of one that broke (`transport`), so they are marked.
+const (
+	museUnsentNeedle = `"error_kind":"transport_connect_unreachable"`
+	museLostNeedle   = `"error_kind":"[a-z_]*","kind":"external_attempt","max_attempts":[0-9]*,"next_attempt":`
+)
 
 // museCompactions is the compactions' summary requests a run's session
 // records, which Muse makes outside the run's loop: no trace counts them and

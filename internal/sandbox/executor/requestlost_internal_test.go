@@ -1,11 +1,18 @@
 package executor
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // lostSaid is how each registered runner's lost requests are said: by its own
@@ -13,26 +20,30 @@ import (
 var lostSaid = map[string]struct {
 	Stream bool
 	None   string
+	// Measured is the releases its words were measured on, a set and never a
+	// range; Claude Code's are [claudeLostReleases].
+	Measured []string
 }{
-	AntigravityCLIName: {Stream: true},
-	ClaudeCodeName:     {Stream: true}, // and its script, for a sub-agent's ([claudeLostLine])
-	CodexName:          {},
-	CopilotName:        {Stream: true},
+	AntigravityCLIName: {Stream: true, Measured: []string{"1.5.30"}}, // and its log, one dropped before its reply ([agyLostLine])
+	ClaudeCodeName:     {Stream: true, Measured: claudeLostReleases}, // and its script, for a sub-agent's ([claudeLostLine])
+	CodexName:          {Measured: []string{"0.171.0"}},
+	CopilotName:        {Stream: true, Measured: []string{"1.0.114"}},
 	GeminiCLIName:      {None: "because its support is being removed, and what it says of a lost request was not measured"},
-	GrokName:           {},
-	HermesName:         {},
-	KimiName:           {},
-	MuseName:           {},
-	OpenCodeName:       {},
-	PiName:             {Stream: true},
-	QwenCodeName:       {},
+	GrokName:           {Measured: []string{"2.0.15"}},
+	HermesName:         {Measured: []string{"0.23.3"}},
+	KimiName:           {Measured: []string{"2.7.2"}},
+	MuseName:           {Measured: []string{"1.4.25"}},
+	OpenCodeName:       {Measured: []string{"2.3.2"}},
+	PiName:             {Stream: true, Measured: []string{"1.6.0"}},
+	QwenCodeName:       {Measured: []string{"0.28.4"}},
 }
 
 // EVERY REGISTERED RUNNER DECLARES HOW A REQUEST ITS HARNESS LOST IS SAID, so a
-// new one cannot land with its lost requests charged as none.
+// new one cannot land with its lost requests charged as none, on releases that
+// hold the one its runner drives, so a move of that one measures them again.
 //
-// Mutation: register a runner with no row, or drop a decoder's lostRequest, and
-// this goes red.
+// Mutation: register a runner with no row, drop a decoder's lostRequest, or move
+// a runner's floor, and this goes red.
 func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 	t.Parallel()
 	for _, h := range Registered() {
@@ -43,6 +54,24 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 		}
 		if _, loser := h.Events().(requestLoser); loser != row.Stream {
 			t.Errorf("%s's decoder says a lost request: %v, want %v", h.Name(), loser, row.Stream)
+		}
+		if drives := runnerFloor(h.Name()); row.None == "" && drives != "" && !slices.Contains(row.Measured, drives) {
+			t.Errorf("%s's runner drives %s, and what it says of a lost request was measured on %v: measure it there, then add it",
+				h.Name(), drives, row.Measured)
+		}
+	}
+}
+
+// CLAUDE CODE'S LOG IS READ ON EVERY RELEASE ITS RESUME IS, the one its runner
+// pins among them, since Claude Code's runner drives a series.
+//
+// Mutation: drop the newest release from the set, and it goes red.
+func TestClaudeCodesLostRequestsAreReadWhereItsResumeIs(t *testing.T) {
+	t.Parallel()
+	for patch := range 1000 {
+		release := fmt.Sprintf("2.1.%d", patch)
+		if claudeResumeRead(release) != slices.Contains(claudeLostReleases, release) {
+			t.Errorf("%s: its resume is read %t, its lost requests %t", release, claudeResumeRead(release), slices.Contains(claudeLostReleases, release))
 		}
 	}
 }
@@ -71,9 +100,15 @@ func TestAStreamThatSaysARequestWasLostMarksItsRun(t *testing.T) {
 		{"claude, no status", ClaudeCode{}.Events(), claude("null"), true},
 		{"claude, a 500", ClaudeCode{}.Events(), claude("500"), false},
 		{"copilot, a dropped reply", Copilot{}.Events(), copilot(`"failureKind":"transport","errorMessage":"unexpected EOF"`), true},
+		{"copilot, no connection", Copilot{}.Events(), copilot(`"failureKind":"transport","errorMessage":"error sending request for url (http://127.0.0.1:1/v1): client error (Connect): tcp connect error: Connection refused (os error 111) [ECONNREFUSED]"`), false},
+		{"copilot, a connection reset", Copilot{}.Events(), copilot(`"failureKind":"transport","errorMessage":"client error (SendRequest): connection error: Connection reset by peer (os error 104) [ECONNRESET]"`), true},
 		{"copilot, a 500", Copilot{}.Events(), copilot(`"failureKind":"api","statusCode":500`), false},
 		{"pi, a dropped reply", Pi{}.Events(), pi("terminated: other side closed (UND_ERR_SOCKET)"), true},
 		{"pi, no answer", Pi{}.Events(), pi("Request timed out.: This operation was aborted (20)"), true},
+		{"pi, a throttle naming no status", Pi{}.Events(), pi("ThrottlingException: Rate exceeded"), false},
+		{"pi, an overload naming no status", Pi{}.Events(), pi("Overloaded"), false},
+		{"pi, a status word in capitals", Pi{}.Events(), pi("Status code: 503 no body"), false},
+		{"pi, no connection", Pi{}.Events(), pi("Connection error.: connect ECONNREFUSED 127.0.0.1:9425"), false},
 		{"pi, a 500", Pi{}.Events(), pi(`500: {\"message\":\"terminated\"}`), false},
 		{"agy, a reply cut off", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":3,"state":"ERROR","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":0}}}`, true},
 		{"agy, a 500", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"error_message"}}`, false},
@@ -143,19 +178,55 @@ func TestALostRequestLeavesTheSpendShort(t *testing.T) {
 	}
 }
 
+// WHAT WOULD TELL OF A LOST REQUEST AND CANNOT BE READ IS SAID SO, and never as
+// a record the run's cap is counted off: a link where Claude Code's log, Codex's
+// or Antigravity CLI's is, or where Antigravity CLI keeps its logs.
+//
+// Mutation: drop crlost's unread line, or leave a runner's check of its log out
+// of the pipe, and a row goes red.
+func TestALostRequestsLogThatCannotBeReadIsSaid(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: t.TempDir()}
+	agyBefore, agyAfter := agyLost(p)
+	for name, c := range map[string]struct{ link, script string }{
+		"claude":        {p.ClaudeDebugLog(), lostRequestRead(p.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt)},
+		"codex":         {p.CodexServerLog(), lostRequestRead(p.CodexServerLog(), codexLostLine, codexRefusedLine)},
+		"agy, a log":    {p.AgyLogs() + "/cli-1.log", agyBefore + "ln -s /dev/null " + shellword.Quote(p.AgyLogs()+"/cli-1.log") + "\n" + agyAfter},
+		"agy, its logs": {p.AgyHome() + "/log", agyBefore + agyAfter},
+	} {
+		if err := os.RemoveAll(p.AgyHome()); err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{p.WorkDir(), filepath.Dir(c.link)} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if name != "agy, a log" { // its script makes the link once the run has begun
+			if err := os.Symlink(t.TempDir(), c.link); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, err := exec.Command("sh", "-c", c.script).CombinedOutput() //nolint:gosec // the script under test
+		if got := strings.TrimSpace(string(out)); err != nil || got != lostUnreadMark {
+			t.Errorf("%s: the script says %q (%v), want %s alone", name, got, err, lostUnreadMark)
+		}
+	}
+}
+
 // THE DRIVER SUBSCRIBES TO EACH SUBAGENT ITS PARENT'S EVENTS NAME, and writes a
 // lost request of either's as the mark alone: no event of a subagent's reaches
 // the stream, where it would read as the run's own, and a retry a status caused
 // marks nothing.
 //
-// Mutation: subscribe to the main agent alone, print a subagent's events, or
-// mark a refused retry, and it goes red.
+// Mutation: subscribe to the main agent alone, ask twice under one request_id,
+// print a subagent's events, or mark a refused retry, and it goes red.
 func TestTheKimiDriverMarksALostRequestOfAnyAgent(t *testing.T) {
 	retry := func(agent, failure string) string {
 		return `{"type":"turn.updated","turn_id":"t_` + agent + `","retry":{"attempt":1,"next_attempt":2,"error":{` + failure +
 			`}},"agent_id":"` + agent + `"}`
 	}
-	spawn := `{"type":"item.updated","item_id":"c1","set":{"agent_refs":[{"agent_id":"agent-0","role":"child"}]},"agent_id":"main"}`
+	spawn := kimiSpawned("agent-0")
 	for _, c := range []struct {
 		name   string
 		events []string
@@ -177,6 +248,16 @@ func TestTheKimiDriverMarksALostRequestOfAnyAgent(t *testing.T) {
 			defer probe.mu.Unlock()
 			if got := strings.Count(stdout.String(), lostRequestMark+"\n"); got != c.marks {
 				t.Errorf("the stream holds the mark %d times, want %d:\n%s", got, c.marks, stdout)
+			}
+			ids := map[string]bool{}
+			for _, frame := range probe.asked {
+				var ask struct {
+					ID string `json:"request_id"`
+				}
+				if err := json.Unmarshal([]byte(frame), &ask); err != nil || ids[ask.ID] {
+					t.Errorf("a subscription's request_id is another's (%v): %s", err, frame)
+				}
+				ids[ask.ID] = true
 			}
 			if strings.Contains(stdout.String(), `"agent_id":"agent-0"}`) {
 				t.Errorf("a subagent's event is on the run's stream:\n%s", stdout)

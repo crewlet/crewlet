@@ -66,6 +66,8 @@ type copilotData struct {
 	// request failed, and the HTTP status that refused it.
 	FailureKind string          `json:"failureKind"`
 	StatusCode  json.RawMessage `json:"statusCode"`
+	// ErrorMessage is how its connection failed, in Copilot's words.
+	ErrorMessage string `json:"errorMessage"`
 
 	// Aborted is an `assistant.idle` that ended an aborted turn.
 	Aborted bool `json:"aborted"`
@@ -263,6 +265,11 @@ func (d *copilotEvents) Entries(end bool) []string {
 	return d.transcript.take(end)
 }
 
+// copilotUnsent is what Copilot's HTTP client says of a request whose connection
+// it could not make, for a refused port or an unknown host alike (measured on
+// 1.0.114).
+const copilotUnsent = "client error (Connect)"
+
 // lostRequest implements [requestLoser].
 func (d *copilotEvents) lostRequest() bool { return d.lost }
 
@@ -328,8 +335,9 @@ func (d *copilotEvents) Line(line []byte) {
 		// A REQUEST LOST, the main agent's or a subagent's, where no status
 		// refused it ([requestLoser]): measured on 1.0.114, a `transport` failure
 		// naming none for one dropped mid-reply, and an `api` one naming it for a
-		// 500.
-		d.lost = d.lost || data.FailureKind == "transport" && len(data.StatusCode) == 0
+		// 500. One whose connection was never made ([copilotUnsent]) was not sent.
+		d.lost = d.lost || data.FailureKind == "transport" && len(data.StatusCode) == 0 &&
+			!strings.Contains(data.ErrorMessage, copilotUnsent)
 	case "session.error":
 		if d.unbridged == "" && strings.HasPrefix(data.Message, copilotUnbridgedMessage) {
 			d.unbridged = strings.TrimPrefix(data.Message, "crewlet: ")

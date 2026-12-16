@@ -78,8 +78,10 @@ type kimiProbe struct {
 	// the driver's.
 	events  []string
 	briefed chan struct{}
-	// asked is every frame the driver sent on that socket.
+	// asked is every frame the driver sent on that socket; heard is sent a
+	// value by each.
 	asked  []string
+	heard  chan struct{}
 	stderr bytes.Buffer
 	// checkouts is the settings' hand of a checkout cloned during the run,
 	// nil for none; with keepHands, each hand steered adds a turn a hook
@@ -558,7 +560,7 @@ func TestAContinuedKimiSessionIsRenewedByItsBindAndReportsNothing(t *testing.T) 
 // connection open until the case ends. Its address is returned.
 func kimiEventSocket(t *testing.T, probe *kimiProbe) string {
 	t.Helper()
-	probe.briefed = make(chan struct{})
+	probe.briefed, probe.heard = make(chan struct{}), make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		accept := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")) //nolint:gosec // the protocol's own
 		conn, buf, err := w.(http.Hijacker).Hijack()
@@ -572,6 +574,10 @@ func kimiEventSocket(t *testing.T, probe *kimiProbe) string {
 		go probe.hear(buf.Reader)
 		<-probe.briefed
 		for _, event := range probe.events {
+			// As Kimi does, an agent's events go to a client that subscribed to it.
+			if !probe.subscribed(t.Context().Done(), event) {
+				return
+			}
 			frame := []byte{0x81, byte(len(event))}
 			if len(event) >= 126 {
 				frame = []byte{0x81, 126, byte(len(event) >> 8), byte(len(event))}
@@ -607,9 +613,46 @@ func (p *kimiProbe) hear(r io.Reader) {
 		for i := range size {
 			frame[4+i] ^= frame[i%4]
 		}
+		if head[0]&0x0f != 1 {
+			continue // a close or a ping
+		}
 		p.mu.Lock()
 		p.asked = append(p.asked, string(frame[4:]))
 		p.mu.Unlock()
+		select {
+		case p.heard <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// subscribed waits for the client to have subscribed to the agent event is of,
+// false where done closes first.
+func (p *kimiProbe) subscribed(done <-chan struct{}, event string) bool {
+	var of struct {
+		Agent string `json:"agent_id"`
+	}
+	if json.Unmarshal([]byte(event), &of) != nil || of.Agent == "" {
+		return true
+	}
+	for {
+		p.mu.Lock()
+		for _, frame := range p.asked {
+			var ask struct {
+				Type   string   `json:"type"`
+				Agents []string `json:"agent_ids"`
+			}
+			if json.Unmarshal([]byte(frame), &ask) == nil && ask.Type == "subscribe" && slices.Contains(ask.Agents, of.Agent) {
+				p.mu.Unlock()
+				return true
+			}
+		}
+		p.mu.Unlock()
+		select {
+		case <-p.heard:
+		case <-done:
+			return false
+		}
 	}
 }
 

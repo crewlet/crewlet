@@ -616,7 +616,8 @@ async function subscribe() {
         return resolve(false)
       }
       socket = ws
-      const ask = (ids) => ws.send(JSON.stringify({ type: "subscribe", request_id: "crewlet", session_id: sid, agent_ids: ids }))
+      let asks = 0
+      const ask = (ids) => ws.send(JSON.stringify({ type: "subscribe", request_id: "crewlet-" + ++asks, session_id: sid, agent_ids: ids }))
       ws.onopen = () => {
         tries = 0
         ask([...agents])

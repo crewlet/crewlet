@@ -454,6 +454,13 @@ type Output struct {
 	// where the wrapper died first, the collection reads that line instead.
 	Result string
 
+	// Marks is a file the run's script leaves marks of its own in, which the
+	// wrapper adds to the end of Stdout once it has copied Result, or "" for
+	// none: printed by the script, a mark would be the last line, and so the
+	// result. The read that stands in for the copy passes them over too
+	// ([recordMarks.take]).
+	Marks string
+
 	// BriefOnStdin says the harness reads its brief on stdin, from a file Start
 	// writes ([Paths.Brief]), rather than its argv: OpenCode re-quotes an argv
 	// prompt, altering the quotes and code in a brief, while stdin arrives byte
@@ -1108,6 +1115,9 @@ func wrapperScript(inner string, out Output, pins []Pinned, paths Paths, hooks s
 		shellword.Quote(paths.MemoryAfter()))
 	if out.Result != "" && out.Result != out.Stdout {
 		fmt.Fprintf(&b, "tail -n 1 %s > %s; ", shellword.Quote(out.Stdout), shellword.Quote(out.Result))
+	}
+	if out.Marks != "" {
+		fmt.Fprintf(&b, "[ ! -s %[1]s ] || cat %[1]s >> %[2]s; ", shellword.Quote(out.Marks), shellword.Quote(out.Stdout))
 	}
 	fmt.Fprintf(&b, "echo $code > %s; echo $code > %s",
 		shellword.Quote(paths.ExitCode()), shellword.Quote(paths.Done()))

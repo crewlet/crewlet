@@ -38,6 +38,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -60,14 +61,17 @@ _STEER_SECONDS = 10.0
 # a nested hand's room where Hermes's own budget cannot be read, so its answer never makes a result spill.
 _FLOOR_RESULT_CHARS = 8_000
 
-# The record's line for a request whose connection failed and that Hermes sends again (requestlost.go's
-# lostRequestMark), and where Hermes 0.23.3 says so, the main loop's or a subagent's: every warning of the first
-# logger, a reply dropped part-way, and the second's of a failed call whose error is the connection's, one that
-# never began (measured). A status error's is of another type: a 429 or a 500 bills nothing.
+# The record's line for a request Hermes lost and sends again (requestlost.go's lostRequestMark), and the warnings
+# that say so, the main loop's or a subagent's, on either logger or one below it: a reply dropped part-way, and a
+# failed call with an attempt left whose error is its connection's (measured on 0.23.3). A status error's is of
+# another type: a 429 or a 500 bills nothing. One whose connection was never made was not sent; a refused port
+# reads as any other APIConnectionError, so it is marked.
 _REQUEST_LOST = '{"type":"crewlet.request_lost"}'
-_DROPPED = "agent.stream_diag"
-_FAILED = "agent.conversation_loop"
-_FAILED_LOST = re.compile(r"^API call failed .*\berror_type=\w*(?:Connection|Timeout|Protocol|Read|Network)\w*")
+_LOST_LOGGERS = ("agent.stream_diag", "agent.conversation_loop")
+_LOST_WARNING = re.compile(
+    r"^Stream drop on attempt |^API call failed \(attempt (\d+)/(?!\1\))\d+\) error_type="
+    r"(?!Connect(?:Timeout|Error)\b|PoolTimeout\b)\w*(?:Connection|Timeout|Protocol|Read|Network)\w*"
+)
 
 _lock = threading.Lock()
 _turn = {"running": False, "session": None, "window": None, "calls": 0}
@@ -83,12 +87,12 @@ class _LostRequests(logging.Handler):
 
     def emit(self, entry):
         try:
-            if entry.name == _FAILED and not _FAILED_LOST.match(entry.getMessage()):
+            if not _LOST_WARNING.match(entry.getMessage()):
                 return
             with _lock, open(self.record, "a", encoding="utf-8") as f:
                 f.write(_REQUEST_LOST + "\n")
-        except Exception:  # a warning of Hermes's never fails its request
-            self.handleError(entry)
+        except Exception as err:  # a warning of Hermes's never fails its request, nor is printed
+            sys.stderr.write("crewlet: a model request Hermes lost could not be marked: %s\n" % type(err).__name__)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -160,7 +164,7 @@ def register(ctx):
     reporting = {"on": bool(skills and skills_file)}
     if record:
         lost = _LostRequests(record)
-        for name in (_DROPPED, _FAILED):
+        for name in _LOST_LOGGERS:
             logging.getLogger(name).addHandler(lost)
 
     # A DELEGATED SUBAGENT'S TURN fires these hooks too, under its own session with parent_session_id set, inside

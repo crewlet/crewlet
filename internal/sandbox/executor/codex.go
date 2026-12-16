@@ -181,7 +181,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexAborted(paths))
 	// quit: a teardown signal's end, as OpenCode's ([openCodeScript]): exec
 	// first, then everything beside it, then the session packed.
-	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$tpid"; tpid=; thread || :; stop; finish; exit "$1"; }`)
+	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$tpid"; tpid=; thread || :; stop; finish; rm -f %[1]s %[1]s.said; exit "$1"; }`, serverLog)
 	line(`trap 'stop' EXIT`)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
 	b.WriteString(codexSessionGate(session, paths, req.FreshWiring != nil))
@@ -277,8 +277,9 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`stop`)
 	line(`finish`)
 	line(`trap - EXIT TERM INT HUP`)
-	line(`[ "$code" = 0 ] || [ ! -s %s ] || { echo 'crewlet: codex app-server said:' >&2; tail -c %d %s >&2; }`,
-		serverLog, codexServerLogShown, serverLog)
+	line(`[ "$code" = 0 ] || [ ! -s %[1]s ] || { awk '/^[^ ]*[0-9]T[0-9:.]*Z/{ skip = /codex_core::responses_retry|codex_http_client::client/ } !skip' %[1]s | tail -c %[2]d > %[1]s.said; [ ! -s %[1]s.said ] || { echo 'crewlet: codex app-server said:' >&2; cat %[1]s.said >&2; }; }`,
+		serverLog, codexServerLogShown)
+	line(`rm -f %[1]s %[1]s.said`, serverLog)
 	line(`exit "$code"`)
 	return b.String()
 }
@@ -292,8 +293,9 @@ const (
 )
 
 // codexServerLogShown is how much of the app-server's own output, from its
-// end, a failed run's error stream is given: 4 KiB, a few of its lines, since
-// the run's failure is read from that stream's end within
+// end, a failed run's error stream is given, its retry lines left out, since
+// each holds what its vendor answered ([codexRetryLog]): 4 KiB, a few of its
+// lines, since the run's failure is read from that stream's end within
 // [sandbox.MaxFailureBytes] beside exec's own words.
 const codexServerLogShown = 4 << 10
 
@@ -464,7 +466,7 @@ if [ -n "$r" ]; then ! crrecord "$r" || crpast "$before" "$r" | grep -E -e '%[2]
 		shellword.Quote(paths.CodexSessions()), codexRolloutKinds, unreadRecordERE,
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
 	b.WriteString(codexSpawned(paths))
-	b.WriteString(lostRequestFile(paths.CodexServerLog(), codexLostLine, codexRefusedLine))
+	b.WriteString(lostRequestRead(paths.CodexServerLog(), codexLostLine, codexRefusedLine) + "\n")
 	b.WriteString(recordsRead())
 	b.WriteString(codexCapture(paths))
 	b.WriteString("}\n")
@@ -472,14 +474,20 @@ if [ -n "$r" ]; then ! crrecord "$r" || crpast "$before" "$r" | grep -E -e '%[2]
 }
 
 // codexRetryLog is the server's log filter that writes each model request Codex
-// sends again, a sub-agent's as its parent's, and nothing more of its core:
-// neither the stream nor a rollout states a sub-agent's (measured on 0.171.0).
-// codexLostLine matches such a line, and codexRefusedLine the one of a request
-// a status refused, which bills nothing. Measured with it: one line for a
-// request dropped mid-reply, the main agent's or a sub-agent's, none for a 500.
+// sends again, a sub-agent's as its parent's: neither the stream nor a rollout
+// states a sub-agent's. Two parts of it send one again (measured on 0.171.0):
+// its core where a reply was cut off, at warn, and its HTTP client, which says it
+// only at debug, where the connection broke before a reply began. The client also
+// writes a short line for each request answered, its status and headers, so
+// neither part's lines leave the box ([codexServerLogShown]).
+//
+// codexLostLine matches either, the client's only where the connection had been
+// made (`is_connect=false`), and codexRefusedLine the core's of a request a status
+// refused, which bills nothing, as the client's `Request completed` is.
 const (
-	codexRetryLog    = "codex_core::responses_retry=warn"
-	codexLostLine    = "codex_core::responses_retry.*retrying sampling request"
+	codexRetryLog = "codex_core::responses_retry=warn,codex_http_client::client=debug"
+	codexLostLine = "codex_core::responses_retry.*retrying sampling request" +
+		"\\|codex_http_client::client.*Request failed.*method.*POST.*/responses.*is_connect.*false"
 	codexRefusedLine = "sampling_error.*status:* [0-9]"
 )
 

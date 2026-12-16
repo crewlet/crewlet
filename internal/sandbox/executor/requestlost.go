@@ -36,20 +36,21 @@ type requestLoser interface{ lostRequest() bool }
 // and writes [lostRequestMark] where one matches the basic regular expression
 // $1 and, given one, not $2, and [lostUnreadMark] for an [unreadRecordMark]
 // among them. It reads its input whole: a filter that stopped at the first match
-// would break the pipe of the read before it, which would be said unread.
-const lostRequestShell = `crlost() { crl=$(export LC_ALL=C; grep -e "$1" -e '^` + unreadRecordMark + `$' | { if [ -n "${2-}" ]; then grep -v -e "$2"; else cat; fi; } | cut -c 1-40 | sort -u)
-case $crl in *'` + unreadRecordMark + `'*) printf '\n%s\n' '` + lostUnreadMark + `';; esac
-case $crl in ''|'` + unreadRecordMark + `') ;; *) printf '\n%s\n' '` + lostRequestMark + `';; esac; }
+// would break the pipe of the read before it, which would be said unread. Read
+// as text (-a) whatever a line holds: grep names a file with a NUL byte in it in
+// place of its lines.
+const lostRequestShell = `crlost() { crl=$(export LC_ALL=C; grep -a -e "$1" -e '^` + unreadRecordMark + `$' | { if [ -n "${2-}" ]; then grep -a -v -e "$2"; else cat; fi; } | sed -e 's/^` + unreadRecordMark + `$/u/' -e t -e 's/.*/l/' | sort -u)
+case $crl in *u*) printf '\n%s\n' '` + lostUnreadMark + `';; esac
+case $crl in *l*) printf '\n%s\n' '` + lostRequestMark + `';; esac; }
 `
 
-// lostRequestFile is the part of a run's script that reads the harness's
-// diagnostics in file, kept for this alone, for a line that matches lost and not
-// except ("" for none), and removes the file. One that is not there says
-// nothing.
-func lostRequestFile(file, lost, except string) string {
+// lostRequestRead is the part of a run's script that reads the harness's
+// diagnostics in file for a line that matches lost and not except ("" for
+// none). A file that is not there says nothing.
+func lostRequestRead(file, lost, except string) string {
 	q := shellword.Quote
 	return unreadRecordShell + lostRequestShell + `{ ! crrecord ` + q(file) + ` || crpast 0 ` + q(file) + `; } | crlost ` +
-		q(lost) + ` ` + q(except) + `; rm -f ` + q(file) + "\n"
+		q(lost) + ` ` + q(except)
 }
 
 // lostShort is result, as charged, marked short for why, "" where no request of

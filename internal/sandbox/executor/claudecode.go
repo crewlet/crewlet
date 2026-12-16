@@ -226,7 +226,11 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// signal, which ends the harness first. Set before the gate, whose own exits
 	// it covers too; the put-back does nothing where nothing is held.
 	line(`chome() { %s; }; trap chome EXIT`, ClaudeCode{}.checkoutHome(paths).restore())
-	line(`trap 'end "$harness"; chome; trap - EXIT; exit 143' TERM; trap 'end "$harness"; chome; trap - EXIT; exit 130' INT; trap 'end "$harness"; chome; trap - EXIT; exit 129' HUP`)
+	// WHAT IT LOST READ, AND THE LOG REMOVED, on a teardown's signal as at its
+	// own end, once the harness is gone.
+	line("lost() {\n%s >> %s\nrm -f %s; }", lostRequestRead(paths.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt),
+		shellword.Quote(paths.ClaudeMarks()), shellword.Quote(paths.ClaudeDebugLog()))
+	line(`trap 'end "$harness"; lost; chome; trap - EXIT; exit 143' TERM; trap 'end "$harness"; lost; chome; trap - EXIT; exit 130' INT; trap 'end "$harness"; lost; chome; trap - EXIT; exit 129' HUP`)
 	// THE CHECKOUTS' INSTRUCTIONS AND SKILLS, and the hook that hands a later
 	// checkout's skills ([claudeCheckoutsGate]), started only where hooks run
 	// or another hook of the engine's has the run refused.
@@ -272,13 +276,13 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	if guarded {
 		guardBefore, guardAfter = claudeGuardLines(paths)
 	}
-	// ITS LOST REQUESTS LOGGED ([claudeLostLine]).
-	line(`if at %s; then set -- "$@" --debug-file %s; export CLAUDE_CODE_DEBUG_LOG_LEVEL=warn; fi`,
-		floorArgs(claudeDebugLevelFloor), shellword.Quote(paths.ClaudeDebugLog()))
+	// ITS LOST REQUESTS LOGGED ([claudeLostLine]), on a release whose log was read.
+	line(`case "$n" in %s) set -- "$@" --debug-file %s; export CLAUDE_CODE_DEBUG_LOG_LEVEL=warn;; esac`,
+		strings.Join(claudeLostReleases, "|"), shellword.Quote(paths.ClaudeDebugLog()))
 	b.WriteString(guardBefore)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	b.WriteString(guardAfter)
-	b.WriteString(lostRequestFile(paths.ClaudeDebugLog(), claudeLostLine, ""))
+	line(`lost`)
 	b.WriteString(claudeCapture(paths))
 	line(`exit "$code"`)
 	return b.String()
@@ -333,23 +337,29 @@ const claudeNotesFloor = "2.1.163"
 // entry's `--effort` on: 2.1.163, the oldest measured to take the flag.
 const claudeEffortFloor = "2.1.163"
 
-// claudeDebugLevelFloor is the first release that holds its debug log to a level
-// (CLAUDE_CODE_DEBUG_LOG_LEVEL, by its published packages), below which the log
-// would hold a request's own text; `--debug-file` is older.
-const claudeDebugLevelFloor = "2.1.71"
+// claudeLostReleases are the releases whose debug log at the warn level was
+// measured: what it says of a lost request, and that it holds no request's own
+// text. A SET, NEVER A RANGE: another release may word either otherwise, so its
+// runs keep no such log, and a lost request of a sub-agent's leaves no mark.
+var claudeLostReleases = []string{"2.1.310", "2.1.322", "2.1.330"}
 
 // claudeLostLine matches the log's line for a request that ended with no HTTP
 // status, the main thread's or a subagent's, where the stream states only some of
-// the main thread's. Measured on 2.1.310 at the warn level, where a run writes a
-// dozen short lines at most: `API error (attempt 1/11): undefined Request timed
+// the main thread's. Measured on each of [claudeLostReleases], where a run writes
+// a dozen short lines at most: `API error (attempt 1/11): undefined Request timed
 // out.` for one that answered nothing; `Stream connection error (ECONNRESET) —
-// retrying streaming (1/10)` for a reply dropped part-way; `Streaming idle
-// timeout (byte-level): …` then `Error streaming, falling back to non-streaming
-// mode: Stream idle timeout …` for one gone quiet. A 500's names `500 ` where
-// each of these opens its cause with a word.
-const claudeLostLine = `^[0-9T:.Z-]* \[[A-Z]*\] \(API error (attempt [0-9]*/[0-9]*): undefined ` +
-	`\|Stream connection error (.*retrying streaming\|Streaming idle timeout` +
-	`\|Error streaming, falling back to non-streaming mode: [^0-9]\)`
+// retrying streaming (1/10)` for a reply dropped part-way; `Error streaming,
+// falling back to non-streaming mode: Stream idle timeout …` for one gone quiet.
+// A 500's names `500 ` where each opens its cause with a word. A refused port
+// reads as a connection that broke (`undefined Connection error.`), so it is
+// marked too. claudeLastAttempt matches those never sent again: the last
+// attempt, and one its run aborted.
+const (
+	claudeLostLine = `^[0-9T:.Z-]* \[[A-Z]*\] \(API error (attempt [0-9]*/[0-9]*): undefined ` +
+		`\|Stream connection error (.*retrying streaming` +
+		`\|Error streaming, falling back to non-streaming mode: [^0-9]\)`
+	claudeLastAttempt = `API error (attempt \([0-9]*\)/\1): \|: undefined Request was aborted`
+)
 
 // claudeSnapshotFloor is the oldest Claude Code release a resumed run is
 // started with `--system-prompt-snapshot off` on: 2.1.267, which added the
@@ -1038,7 +1048,7 @@ func claudeCodeMCP(s sandbox.MCPServer) map[string]any {
 // ([claudeSwitchesOff], [claudeHostedOff], [claudeCompactionOff]), for
 // [ClaudeCode.Pins] to pin the session's layout over.
 func (ClaudeCode) Output(paths Paths) Output {
-	return Output{Stdout: paths.Stream(), Events: true, Result: paths.Result(),
+	return Output{Stdout: paths.Stream(), Events: true, Result: paths.Result(), Marks: paths.ClaudeMarks(),
 		BriefOnStdin: true, Unset: slices.Concat(claudeSwitchesOff, claudeHostedOff, claudeCompactionOff,
 			claudeMemoryPassOff)}
 }
@@ -1985,7 +1995,7 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 		p.ClaudeSettings() + ".np", p.ClaudeNotesSettings() + ".np",
 		p.ClaudeSettingsPinned() + ".np", p.ClaudeNotesSettingsPinned() + ".np",
 		p.ClaudeSettingsGuarded() + ".np", p.ClaudeNotesSettingsGuarded() + ".np",
-		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(), p.ClaudeRepoInstructions(), p.ClaudeDebugLog()}
+		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(), p.ClaudeRepoInstructions(), p.ClaudeDebugLog(), p.ClaudeMarks()}
 }
 
 // artifactDirs is the directories a Claude Code run leaves in its box of its

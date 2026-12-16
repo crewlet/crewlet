@@ -152,14 +152,19 @@ func qwenPointer(paths Paths) string {
 
 // qwenLost is the part of a run's script that reads, once its harness is over,
 // the chat file (cf, [qwenLocate]) past the lines it held as the run began (n,
-// [chatRunStartFrom]) for a request Qwen Code lost: an `api_error` record naming
-// no `status_code`, the main agent's or a subagent's. Its notifications end a lost
-// request and a refused one alike (measured on 0.28.4). A record's own text
-// escapes its quotes, so none matches.
+// [chatRunStartFrom]) for a request Qwen Code lost and sent again, the main
+// agent's or a subagent's: an `api_error` record naming no `status_code` whose
+// prompt a later request is started for, its connection made. Its notifications
+// end a lost request and a refused one alike (measured on 0.28.4). A record's
+// own text escapes its quotes, so none matches.
 func qwenLost() string {
 	q := shellword.Quote
-	return unreadRecordShell + lostRequestShell + `[ -z "$cf" ] || { ! crrecord "$cf" || crpast "${n:-0}" "$cf"; } | crlost ` +
-		q(`"event.name":"qwen-code.api_error"`) + ` ` + q(`"status_code":`) + "\n"
+	const id = `function id(k) { return match($0, "\"" k "\":\"[^\"]*\"") ? substr($0, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" } `
+	return unreadRecordShell + lostRequestShell + `[ -z "$cf" ] || { ! crrecord "$cf" || crpast "${n:-0}" "$cf"; } | awk ` +
+		q(id+`/`+unreadRecordERE+`/ { print } `+
+			`/"event.name":"qwen-code.api_error"/ && !/"status_code":/ && !/ECONNREFUSED|ENOTFOUND|EAI_AGAIN/ { lost[id("prompt_id")] = 1 } `+
+			`/"event.name":"request_lifecycle"/ && /"phase":"started"/ && (id("promptId") in lost) { print "lost" }`) +
+		` | crlost '^lost$'` + "\n"
 }
 
 // Output is the helper's stream on stdout, which is also the result: the

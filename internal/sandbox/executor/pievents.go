@@ -293,7 +293,7 @@ func (d *piEvents) Line(line []byte) {
 			d.entry(*ev.Entry)
 		}
 	case "auto_retry_start":
-		d.lost = d.lost || !piRefused.MatchString(ev.ErrorMessage)
+		d.lost = d.lost || !piRefused.MatchString(ev.ErrorMessage) && !piUnsent.MatchString(ev.ErrorMessage)
 		d.transcript.add(activityline.Words(activityline.TagError, fmt.Sprintf("retrying (attempt %d of %d): %s",
 			ev.Attempt, ev.MaxAttempts, firstLine(ev.ErrorMessage, transcriptDetailLimit))))
 	case "compaction_end":
@@ -462,8 +462,15 @@ func (d *piEvents) InFlight() int { return 0 }
 // piRefused matches the words of a failed attempt that state the status its
 // vendor refused it with, which bills nothing: measured on 1.6.0, a 500's open
 // with `500: ` where a connection dropped mid-reply says `terminated: …`. pi
-// states a retry's cause in words alone.
-var piRefused = regexp.MustCompile(`^[45][0-9][0-9]\b|\bstatus(?: code)?:? [45][0-9][0-9]\b`)
+// states a retry's cause in words alone, and a client that gives no status has
+// the refusal's own: throttled, over a quota or a rate, or overloaded.
+var piRefused = regexp.MustCompile(`(?i)^[45][0-9][0-9]\b|\bstatus(?: code)?:? [45][0-9][0-9]\b` +
+	`|throttl|rate.?limit|too many requests|quota|overloaded|service.?unavailable|internal.?server.?error`)
+
+// piUnsent matches those of one whose connection was never made, so that no
+// vendor was sent it: Node's codes for a refused port (measured on 1.6.0) and an
+// unknown host.
+var piUnsent = regexp.MustCompile(`\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b`)
 
 // lostRequest implements [requestLoser]: pi runs no sub-agent of its own.
 func (d *piEvents) lostRequest() bool { return d.lost }

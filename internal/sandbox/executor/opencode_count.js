@@ -30,12 +30,17 @@ const SEEN_IDS = 4096
 // only end a capped run early, never let it run uncounted.
 const counters = (globalThis[Symbol.for("crewlet.count")] ??= new Map())
 
+// UNSENT matches the words of a request whose port refused it or whose host is
+// unknown (measured on 2.3.2).
+const UNSENT = /^ECONNREFUSED: |\(getaddrinfo [A-Z_]+ /
+
 // lost reports whether event says the server lost a request and sends it again:
 // its retry names no status that refused it. A reply cut off mid-way names the
-// 200 it began with, a 429 or a 500 its own (measured on 2.3.2).
+// 200 it began with, a 429 or a 500 its own (measured on 2.3.2). One whose
+// connection was never made ([UNSENT]) was sent to nobody.
 const lost = (event) => {
   if (event?.type !== "session.retry.scheduled" || !event.data?.error) return false
-  return !(event.data.error.status >= 400)
+  return !(event.data.error.status >= 400) && !UNSENT.test(event.data.error.message ?? "")
 }
 
 // mark writes the file that says so, for the run's script. One it cannot write is
