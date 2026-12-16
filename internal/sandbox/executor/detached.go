@@ -281,12 +281,14 @@ type carrier interface {
 
 // saver is a [carrier] whose session the engine packs while its run still
 // works, as a save ([Runner.PackSave]): beside its harness, from outside the
-// run's script, to a place of the save's own, named after its taker. Both
-// runners are: Claude Code's session is files a pack beside the harness can
-// read, in a store it takes no lock on; OpenCode's is exported by a private
-// server beside the run's own, from the database both open in WAL mode with a
-// busy timeout (the package doc's "An OpenCode session saved beside its
-// running server").
+// run's script, to a place of the save's own, named after its taker. Claude
+// Code's session is files a pack beside the harness can read, in a store it
+// takes no lock on; OpenCode's is exported by a private server beside the
+// run's own, from the database both open in WAL mode with a busy timeout (the
+// package doc's "An OpenCode session saved beside its running server");
+// Antigravity CLI's store is copied with its write-ahead log and folded at its
+// last commit by the note helper ([AntigravityCLI.PackSave]), a crash-
+// consistent copy no SQLite reads beside the harness.
 type saver interface {
 	// PackSave is the script that packs rec's session now, beside a harness
 	// that may still be working ([claudeHeldTar]), staged in staged

@@ -139,14 +139,16 @@ func TestASessionsStreamedLengthIsItsHarnesssEventStream(t *testing.T) {
 }
 
 // EVERY CARRYING RUNNER SAVES: Claude Code's, Gemini CLI's and Qwen Code's
-// each pack a save beside their working harness, and OpenCode's exports one
-// beside its running server, so a save is offered a run of any.
+// each pack a save beside their working harness, OpenCode's exports one
+// beside its running server, and Antigravity CLI's folds its store at its
+// last commit beside it, so a save is offered a run of any.
 //
 // Mutation: drop a runner's PackSave, and its row goes red.
 func TestEveryCarryingRunnerSaves(t *testing.T) {
 	t.Parallel()
 	for name, runner := range map[string]*executor.Runner{"Claude Code": executor.NewClaudeCode(),
-		"OpenCode": executor.NewOpenCode(), "Gemini CLI": executor.NewGeminiCLI(), "Qwen Code": executor.NewQwenCode()} {
+		"OpenCode": executor.NewOpenCode(), "Gemini CLI": executor.NewGeminiCLI(), "Qwen Code": executor.NewQwenCode(),
+		"Antigravity CLI": executor.NewAntigravityCLI()} {
 		if !runner.Saves() {
 			t.Errorf("the %s runner says it packs no saves", name)
 		}

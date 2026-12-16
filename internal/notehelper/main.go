@@ -297,8 +297,9 @@
 // over); 1 when the harness cannot be reached; 2 for a command line or
 // environment it cannot run with; checkout-launch exits 1 where it could not
 // write the instructions, codex-renew where it could not renew them, and
-// codex-bridge where the run may not start or it cannot tell, and
-// codex-materialize where a compressed rollout is left. A route that refuses
+// codex-bridge where the run may not start or it cannot tell,
+// codex-materialize where a compressed rollout is left, and agy-save where it
+// wrote no store. A route that refuses
 // the helper (401 or 404: its token no longer resolves, or the run has no such
 // route) ends only what that route is for, logged: the notes route its polls,
 // the skill route its reports, the cap and the other route going on.
@@ -392,6 +393,8 @@ type flags struct {
 	// naming those it keeps.
 	keep int
 	kept string
+	// agy-save's: the conversation's store, and the file its save is written to.
+	db, out string
 }
 
 // run is the whole program: the exit status for args, the environment
