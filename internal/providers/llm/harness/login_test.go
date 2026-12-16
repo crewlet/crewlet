@@ -178,7 +178,7 @@ func TestAnOversizedBundleIsRefusedRatherThanPartlyRestored(t *testing.T) {
 
 // A BUNDLE RESTORES ONLY INTO THE HARNESS IT NAMES. A bundle is keyed by the entry
 // (CREWLET_LLM_CLI_<KEY>_CREDENTIALS or auth.credential_bundle), not its harness, so a
-// moved entry still restores its bundle. Judged by file names alone (six harnesses keep
+// moved entry still restores its bundle. Judged by file names alone (five harnesses keep
 // an `auth.json`), codex's bundle was written into pi's login and turned away later restores.
 //
 // Every built-in harness's bundle, restored and imported into every other harness's

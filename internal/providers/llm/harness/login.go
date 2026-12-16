@@ -574,7 +574,7 @@ func (p *Provider) hostStoreName(home string) string {
 // ONLY credential files travel: sessions, history and caches are per-seat state
 // that must not be restored onto another node. The manifest NAMES THE HARNESS
 // ([harnessprofile.BundleManifest]), since file names cannot say whose they are
-// (six keep an `auth.json`), and the restore refuses another's ([ErrForeignBundle]).
+// (five keep an `auth.json`), and the restore refuses another's ([ErrForeignBundle]).
 // The files are read as ONE login ([Workspace.Login]) so a half-written one is never
 // packed, and only those that are a login ([Workspace.loginIn]). The login's INSTALL
 // RECORD ([LoginInstall]) rides in the manifest, read under the same lock hold, so a
