@@ -79,12 +79,13 @@ func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
 	if requests != 2 || *spent != qwenSecondRunChat {
 		t.Fatalf("charged %d requests, %+v; want the chat file's 2, %+v", requests, *spent, qwenSecondRunChat)
 	}
-	// And the run's figure is a lower bound, marked as one.
+	// And the run's figure is a lower bound, marked as one, by the line that is
+	// missing: it says nothing of the memory's requests.
 	chat = qwenSecondRunChat
 	if _, _, gap, gapWhy := markTotal(&chat, 2, total, "", ""); gap != types.SpendCut ||
-		gapWhy != types.SpendWhyMemoryUncounted {
+		gapWhy != types.SpendWhyUsageLineMissing {
 		t.Fatalf("a run with no usage line was marked %q (%q); want cut, %q", gap, gapWhy,
-			types.SpendWhyMemoryUncounted)
+			types.SpendWhyUsageLineMissing)
 	}
 }
 
@@ -95,7 +96,8 @@ func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
 // since the model's shell may have written it.
 //
 // Mutation: mark a whole total, overwrite an earlier mark, clear a mark on a
-// whole total, or mark cut over a charge of nothing, and a row goes red.
+// whole total, mark cut over a charge of nothing, or call a line never written
+// one that does not read, and a row goes red.
 func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
 	t.Parallel()
 	first, second := qwenUsageFixture(t)
@@ -107,7 +109,7 @@ func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
 		}
 		return total
 	}
-	unread, whole := read(first), read(first+second)
+	unwritten, unread, whole := read(first), read(first+"{}\n"), read(first+second)
 	for _, c := range []struct {
 		name    string
 		spent   *runSpend
@@ -121,6 +123,10 @@ func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
 			types.SpendWhyMemoryUncounted},
 		{"unread, the record charged nothing", nil, unread, "", "", types.SpendUnknown,
 			types.SpendWhyMemoryUncounted},
+		{"never written, the record charged some", &runSpend{input: 20, output: 10}, unwritten, "", "",
+			types.SpendCut, types.SpendWhyUsageLineMissing},
+		{"never written, the record charged nothing", nil, unwritten, "", "", types.SpendUnknown,
+			types.SpendWhyUsageLineMissing},
 		{"unread over the record's own mark", &runSpend{input: 20}, unread, types.SpendCut,
 			types.SpendWhyRecordLineUnread, types.SpendCut, types.SpendWhyRecordLineUnread},
 		{"whole", &runSpend{input: 20, output: 10}, whole, "", "", "", ""},
