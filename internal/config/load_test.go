@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,10 +54,19 @@ func TestUnknownFieldIsRejected(t *testing.T) {
 // `llm_subagent` (flat or in the `llm` mapping), the `learning` block, a seat's
 // `learning_enabled`, the onboarding pass's turn-engine rounds, a `workers`
 // template or a delegation bound has an author who believes the setting does
-// something. A seat fans out with its harness's own sub-agents.
+// something. A seat fans out with its harness's own sub-agents, and a row
+// written for the engine's own is refused BY NAME, saying so (removedKeys).
+//
+// Mutation: drop a sub-agent entry from removedKeys and its row reads as a
+// misspelling.
 func TestTheRetiredSettingsAreRefusedWhereTheyAreWritten(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ name, doc, path string }{
+	removedByName := map[string]string{
+		"roles[0].llm_subagent": "roles[].llm_subagent", "roles[0].llm.subagent": "roles[].llm.subagent",
+		"roles[0].workers": "roles[].workers", "workers": "workers",
+		"turn_engine.delegation": "turn_engine.delegation",
+	}
+	rows := []struct{ name, doc, path string }{
 		{"flat", "name: Acme\nroles:\n  - name: CEO\n    llm: fast\n    llm_auxiliary: cheap\n",
 			"roles[0].llm_auxiliary"},
 		{"in the llm mapping", "name: Acme\nroles:\n  - name: CEO\n    llm:\n      default: fast\n" +
@@ -86,13 +96,22 @@ func TestTheRetiredSettingsAreRefusedWhereTheyAreWritten(t *testing.T) {
 			"workers"},
 		{"the delegation bounds", "name: Acme\nturn_engine:\n  delegation:\n    max_parallel: 2\n",
 			"turn_engine.delegation"},
-	} {
+	}
+	for path := range removedByName {
+		if !slices.ContainsFunc(rows, func(r struct{ name, doc, path string }) bool { return r.path == path }) {
+			t.Errorf("no row is written at %s, so its refusal by name is held by nothing", path)
+		}
+	}
+	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			_, err := ParseCompany([]byte(tc.doc))
 			problems := Problems(err)
 			if !errors.Is(err, ErrUnknownField) || len(problems) != 1 || problems[0].Path != tc.path {
 				t.Fatalf("err = %v, problems = %+v, want one unknown field at %s", err, problems, tc.path)
+			}
+			if key, named := removedByName[tc.path]; named {
+				assertRemoved(t, err, key, "harness runs its own sub-agents")
 			}
 		})
 	}
