@@ -46,7 +46,7 @@ const DrainRetryAfter = 30 * time.Second
 // client that opens no other stream.
 //
 // git is r's [auth.GitAccess], which the gate asks once and hands in.
-func servedWhileDraining(r *http.Request, git auth.GitOp) bool {
+func (a *App) servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 	path := r.URL.Path
 	switch {
 	// Every delivery is new work, and a GET landing acts too (the GitHub App
@@ -57,6 +57,15 @@ func servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 	// (docs/concepts/code-sandbox.md); refusing its bridge and spans shortens
 	// no drain and only breaks a run mid-flight. /mcp/{token} likewise.
 	case strings.HasPrefix(path, mcpbridge.PathPrefix), strings.HasPrefix(path, auth.OTLPPrefix):
+		return true
+	// A person's hold on a seat's browser, where this node serves one, for the
+	// bridge's reason: its renewal, release, hand-back and input continue a
+	// hold taken before the drain and start no turn, and refused, the hold
+	// lapses unrenewed within its TTL. A take shares the renewal's route and is
+	// told from it only by its body, which this gate never reads, so the take's
+	// handler serves the caller's own take asked again, as any node does, and
+	// answers any other take this gate's refusal ([takeDrain]).
+	case a.browser != nil && a.browser.ControlRequest(r):
 		return true
 	// A fetch begun before the drain continues (git's smart HTTP keeps no
 	// state between requests, so it may be on a peer); a NEW one is refused at
@@ -90,7 +99,6 @@ func servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 // route asks, and inside the browser posture, so a cross-origin dashboard can
 // read the refusal rather than seeing an opaque network error.
 func (a *App) drainGate(next http.Handler) http.Handler {
-	retryAfter := strconv.Itoa(int(DrainRetryAfter / time.Second))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		git := auth.GitAccess(r)
 		if a.admit(r, git) {
@@ -100,32 +108,49 @@ func (a *App) drainGate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		// INFO, not a warning: this is the drain doing its job. The path
-		// only, never the query, which is where a Confluence Cloud
-		// delivery carries its shared token.
-		log.InfoContext(r.Context(), "api_refused_while_draining", "method", r.Method, "route", r.URL.Path)
-		w.Header().Set("Retry-After", retryAfter)
-		if git != auth.GitNone {
-			// In git's form: git prints a text/plain refusal as
-			// `remote: …` and the API's JSON as nothing at all.
-			what := "fetch or push"
-			if git == auth.GitDownload {
-				what = "download"
-			}
-			auth.GitText(w, http.StatusServiceUnavailable, "this node is draining for a shutdown "+
-				"and begins no new "+what+": retry in "+retryAfter+" s, against another "+
-				"node or once it has restarted")
-			return
-		}
-		httpjson.FailWith(w, http.StatusServiceUnavailable, httpjson.CodeDraining,
-			map[string]string{
-				"detail": "this node is draining for a shutdown: the turns already " +
-					"running finish, and nothing new is started here",
-				"hint": "retry against another node, or once this one has restarted; " +
-					"/ready answers 503 for as long as the drain lasts",
-			})
+		refuseForDrain(w, r, git)
 	})
 }
+
+// refuseForDrain answers r the drain's refusal, 503 with the Retry-After of
+// [DrainRetryAfter]: in git's form for a git request, else the API's JSON.
+// THE ONE WRITER of it, the gate's and a take's ([takeDrain]).
+func refuseForDrain(w http.ResponseWriter, r *http.Request, git auth.GitOp) {
+	// INFO, not a warning: this is the drain doing its job. The path only,
+	// never the query, which is where a Confluence Cloud delivery carries
+	// its shared token.
+	log.InfoContext(r.Context(), "api_refused_while_draining", "method", r.Method, "route", r.URL.Path)
+	retryAfter := strconv.Itoa(int(DrainRetryAfter / time.Second))
+	w.Header().Set("Retry-After", retryAfter)
+	if git != auth.GitNone {
+		// In git's form: git prints a text/plain refusal as `remote: …`
+		// and the API's JSON as nothing at all.
+		what := "fetch or push"
+		if git == auth.GitDownload {
+			what = "download"
+		}
+		auth.GitText(w, http.StatusServiceUnavailable, "this node is draining for a shutdown "+
+			"and begins no new "+what+": retry in "+retryAfter+" s, against another "+
+			"node or once it has restarted")
+		return
+	}
+	httpjson.FailWith(w, http.StatusServiceUnavailable, httpjson.CodeDraining,
+		map[string]string{
+			"detail": "this node is draining for a shutdown: the turns already " +
+				"running finish, and nothing new is started here",
+			"hint": "retry against another node, or once this one has restarted; " +
+				"/ready answers 503 for as long as the drain lasts",
+		})
+}
+
+// takeDrain is this node's drain as the browser surface's take asks it
+// (browserapi.Drain), which the gate serves on the route a hold's renewal
+// shares: whether the node drains, and the gate's own refusal.
+type takeDrain struct{ a *App }
+
+func (d takeDrain) Draining() bool { return d.a.draining() }
+
+func (takeDrain) Refuse(w http.ResponseWriter, r *http.Request) { refuseForDrain(w, r, auth.GitNone) }
 
 // admit reports whether the drain gate lets r through, and COUNTS a git request
 // it lets through for [App.DrainGit] — counted until [gitServing.end].
@@ -140,11 +165,14 @@ func (a *App) drainGate(next http.Handler) http.Handler {
 // Never decide under that lock: the judgement asks the engine, and no call out
 // of this package is made holding a lock the drain's wait takes.
 func (a *App) admit(r *http.Request, git auth.GitOp) bool {
+	// THE DRAIN IS ASKED FIRST, a flag: classifying r matches the browser
+	// surface's routes ([App.servedWhileDraining]), a lookup that allocates,
+	// which a node that is not draining would pay on every request for nothing.
 	if git == auth.GitNone {
-		return servedWhileDraining(r, git) || !a.draining()
+		return !a.draining() || a.servedWhileDraining(r, git)
 	}
 	a.git.begin()
-	if servedWhileDraining(r, git) || !a.draining() {
+	if !a.draining() || a.servedWhileDraining(r, git) {
 		return true
 	}
 	a.git.abandon()

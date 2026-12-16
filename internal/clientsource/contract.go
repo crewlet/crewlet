@@ -670,6 +670,17 @@ var contract = []Entry{
 
 	// browser.ts
 	{"BROWSER_VIEW_OUTCOMES", ReadLiteral, "internal/browser/screen.TestTheDashboardKnowsEveryBrowserOutcome"},
+	{"BROWSER_CONTROL_PHASES", ReadLiteral,
+		"internal/browser/control.TestTheDashboardKnowsEveryPhaseOfAPersonsControl"},
+	{"BROWSER_DIALOG_TYPES", ReadLiteral, "internal/browser.TestTheDashboardKnowsEveryTypeOfDialogAPageOpens"},
+	{"BROWSER_CONTROL_ENDS", ReadLiteral, "internal/coord.TestTheDashboardKnowsEveryEndOfAPersonsControl"},
+	{"BROWSER_CONTROL_TTL_MS", ReadScalar,
+		"internal/coord.TestTheDashboardAsksAStalledTakeAgainWithinItsHold"},
+	{"BROWSER_HAND_BACK_RESULTS", ReadLiteral,
+		"internal/browser.TestTheDashboardHandsABrowserBackAsTheEngineReadsIt"},
+	{"BROWSER_NOTE_MAX_CHARS", ReadScalar, "internal/browser.TestTheDashboardHandsABrowserBackAsTheEngineReadsIt"},
+	{"BROWSER_NOTE_DELIVERIES", ReadLiteral,
+		"internal/api/browserapi.TestTheDashboardKnowsWhatBecameOfAHandBacksNote"},
 	{"BROWSER_RUN_STATES", ReadLiteral, "internal/browser.TestTheDashboardKnowsEveryWithheldReasonCauseAndState"},
 	{"BROWSER_WITHHELD_REASONS", ReadLiteral,
 		"internal/browser.TestTheDashboardKnowsEveryWithheldReasonCauseAndState"},

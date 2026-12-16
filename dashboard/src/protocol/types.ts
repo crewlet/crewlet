@@ -59,7 +59,11 @@ import type { EXECUTOR_TAIL_OUTCOMES } from "../contract/executor.ts";
 import type {
   BROWSER_CHROMIUM_BUILDS,
   BROWSER_CHROMIUM_SANDBOXES,
+  BROWSER_CONTROL_PHASES,
+  BROWSER_DIALOG_TYPES,
   BROWSER_ENSURE_VERDICTS,
+  BROWSER_HAND_BACK_RESULTS,
+  BROWSER_NOTE_DELIVERIES,
   BROWSER_RUN_STATES,
   BROWSER_STREAM_ENDS,
   BROWSER_SUPERVISOR_PRESENCES,
@@ -5663,6 +5667,23 @@ export interface BrowserWatcher {
 }
 
 /**
+ * A person's control of a seat's browser as a reader of its run is told it
+ * (`screen.StatusControl`): its phase, and of a live tenure its epoch, the
+ * holder, whether that is the reader, and since when; `free` with epoch 0, no
+ * holder and no instant. `you` marks the person, not the tab, so a take from
+ * their other tab reads as theirs. Never the holder's id.
+ */
+export interface BrowserControl {
+  phase: (typeof BROWSER_CONTROL_PHASES)[number];
+  epoch: number;
+  /** The holder's seat handle, "" with nobody holding it. */
+  holder: string;
+  you: boolean;
+  /** When they took it, the coordination store's instant; null when free. */
+  since: string | null;
+}
+
+/**
  * One `executor_browser{turn_id, launch_id}` answer (`screen.Status`): what
  * state that launch's browser is in. The outcome is decided where it is known —
  * the run's record, whether the seat's holder answered, the hub there — and
@@ -5700,6 +5721,15 @@ export interface ExecutorBrowserAnswer {
   /** Who watches, each person once, at most 64, and how many more. */
   watchers: BrowserWatcher[];
   watchers_more: number;
+  /** A person's control of the browser, of the hub's account: null where the
+   *  holder serves none, where the box has not named the hold among what it
+   *  plays (a box that cannot never does), and wherever that account is not
+   *  sent. */
+  control: BrowserControl | null;
+  /** Whether the reader may take the browser: a take of theirs admitted, of a
+   *  ready browser whose control is shown, so never through a collection or a
+   *  park. Whether somebody else holds it is the take's to answer. */
+  may_control: boolean;
 }
 
 /**
@@ -5753,9 +5783,93 @@ export interface BrowserTab {
 export interface BrowserView extends ExecutorBrowserAnswer {
   /** The browser's tabs; [] before the box has reported any. */
   tabs: BrowserTab[];
+  /** The dialogs its pages have open; [] with none. */
+  dialogs: BrowserDialog[];
+  /** The file chooser a page opened, and the popup select one offers, while a
+   *  person holds the browser; null with none, and wherever the hub's account
+   *  is not sent. */
+  file_chooser: BrowserFileChooser | null;
+  select: BrowserSelect | null;
   /** The boot and rev the box numbered this state under; "" and 0 before any. */
   boot: string;
   rev: number;
+}
+
+/**
+ * A dialog open on one of a seat's browser's tabs (`browser.Dialog`): its id
+ * in the state's boot, the tab, what it asks, its message (`cut` where the box
+ * cut it to fit), and a prompt's default answer, "" for any other type. The
+ * message and the default are the page's words, shown as text.
+ */
+export interface BrowserDialog {
+  id: string;
+  tab: string;
+  type: (typeof BROWSER_DIALOG_TYPES)[number];
+  message: string;
+  cut: boolean;
+  default: string;
+}
+
+/** A file chooser a page opened while a person held the browser
+ *  (`browser.FileChooser`), and whether it takes several files. Nothing of
+ *  the person's files reaches the box. */
+export interface BrowserFileChooser {
+  tab: string;
+  multiple: boolean;
+}
+
+/**
+ * The popup select a page offers while a person holds the browser
+ * (`browser.Select`): its id in the state's boot, the tab, `cut` where the box
+ * left options out to fit, and the options. One value is chosen of it.
+ */
+export interface BrowserSelect {
+  id: string;
+  tab: string;
+  cut: boolean;
+  options: BrowserOption[];
+}
+
+/** One option of a select (`browser.Option`): the value a choice names, its
+ *  label, and whether it is selected or disabled. Both are the page's words. */
+export interface BrowserOption {
+  value: string;
+  label: string;
+  selected: boolean;
+  disabled: boolean;
+}
+
+/**
+ * A take's `202` (`PUT /executors/{turn_id}/browser/control`): the hold's
+ * epoch, its phase, `taking` until the box holds the agent off, and every
+ * figure its taker counts by, in ms: the lease, how often to renew it, how
+ * long the box lets the agent's running call finish, and when a hold nobody
+ * uses ends and is warned of. The dashboard copies none of them.
+ */
+export interface BrowserControlTaken {
+  epoch: number;
+  phase: (typeof BROWSER_CONTROL_PHASES)[number];
+  ttl_ms: number;
+  renew_every_ms: number;
+  arm_limit_ms: number;
+  idle_limit_ms: number;
+  idle_warn_ms: number;
+}
+
+/** A hand-back's body (`POST …/browser/control/hand-back`): the hold as a
+ *  renewal names it, what the person says they did, and their note, every
+ *  control character but the line feed stripped. */
+export interface BrowserHandBack {
+  launch_id: string;
+  take: string;
+  epoch: number;
+  result: (typeof BROWSER_HAND_BACK_RESULTS)[number];
+  note: string;
+}
+
+/** A hand-back's `200`: what became of its note. */
+export interface BrowserHandedBack {
+  note: (typeof BROWSER_NOTE_DELIVERIES)[number];
 }
 
 /** How a seat's browser's stream says it ended. */

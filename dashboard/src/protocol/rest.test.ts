@@ -363,6 +363,20 @@ describe("what a request sends", () => {
     expect(() => new Headers(headers)).not.toThrow();
   });
 
+  // A LAST WORD SENT AS THE PAGE GOES REACHES THE ENGINE, and only a request
+  // that asks for it outlives its page: the browser caps the body of every
+  // such request in flight together, so an upload sent that way would be
+  // refused. Mutation: leave the option out of the request, and the first
+  // expectation fails; send it on every request, and the second does.
+  test("a request outlives its page only where it asks to", async () => {
+    const sent = stub(() => new Response(null, { status: 204 }));
+    const query = { launch_id: "6f2d9c1e", epoch: 4, take: "a1b2c3" };
+    await rest.request("DELETE", "/executors/turn-7/browser/control", { query, keepalive: true });
+    await rest.request("DELETE", "/executors/turn-7/browser/control", { query });
+    expect(sent[0]!.init.keepalive).toBe(true);
+    expect(sent[1]!.init.keepalive).toBeUndefined();
+  });
+
   test("a file's bytes are sent as the Blob, under the file's own type", async () => {
     const sent = stub(() => new Response(null, { status: 204 }));
     const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" });
