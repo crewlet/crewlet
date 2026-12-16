@@ -146,11 +146,17 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 	s.renew(w, r, p, turn, body.LaunchID, owner, body.Epoch)
 }
 
-// take is the package doc's take, in its order: its admission ([Service.admit]),
-// the holder's view, then the store.
+// take is the package doc's take, in its order: on a node draining for a
+// shutdown, the store's record of the caller's own take, which alone is served
+// there ("The drain"); its admission ([Service.admit]), the holder's view, then
+// the store.
 func (s *Service) take(w http.ResponseWriter, r *http.Request, p iam.Principal, turn, launch uuid.UUID,
 	owner coord.BrowserControlOwner) {
 
+	own, ok := s.drainingTake(w, r, turn, launch, owner)
+	if !ok {
+		return
+	}
 	ctx := r.Context()
 	a, refuse := s.admit(ctx, p, turn.String(), launch, authz.DecidedAt(ctx, s.o.Clock),
 		func(ctx context.Context) (sandbox.PendingRun, bool, error) { return s.o.Runs.Get(ctx, turn.String()) })
@@ -176,12 +182,17 @@ func (s *Service) take(w http.ResponseWriter, r *http.Request, p iam.Principal, 
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
-	c, outcome, err := s.o.Controls.TakeBrowserControl(ctx, t, coord.BrowserControlTTL)
+	c, outcome, err := s.takeOrKeep(ctx, t, own)
 	g := gesture{turn: turn, launch: launch, agent: agent, handle: a.handle}
 	_, over := c.AnsweredEnd(owner)
 	switch {
 	case err != nil:
 		s.untaken(ctx, w, g, owner, err)
+	case own != nil && outcome == "":
+		// ITS HOLD ENDED UNANSWERED SINCE THE DRAIN READ IT, and no later
+		// hold of the take's lives: the take is answered afresh, as a new
+		// one, which a draining node refuses.
+		s.o.Drain.Refuse(w, r)
 	case outcome == coord.ControlHeld && c.Current != nil:
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeBrowserHeld, httpjson.Detail{
 			"holder": c.Current.Holder.Seat, "since": c.Current.TakenAt.UTC(),
@@ -295,6 +306,68 @@ func answerTaken(w http.ResponseWriter, epoch int64) {
 		TTLMS: coord.BrowserControlTTL.Milliseconds(), RenewEveryMS: coord.BrowserControlRenewEvery.Milliseconds(),
 		ArmLimitMS: browser.ArmLimit.Milliseconds(), IdleLimitMS: browser.IdleLimit.Milliseconds(),
 		IdleWarnMS: browser.IdleWarn.Milliseconds()})
+}
+
+// drainingTake is a take's question to the node's drain ("The drain"): nil on a
+// node that is not draining, where the store's take answers it; on one that
+// is, the store's record carrying the caller's own take of the path's run, its
+// hold live, or marked answered and since ended, which the take is served on
+// as anywhere. It answers the request itself otherwise, nothing else read and
+// nothing written: the drain's refusal, since the take would begin a hold, or
+// 503 where the store could not be read.
+func (s *Service) drainingTake(w http.ResponseWriter, r *http.Request, turn, launch uuid.UUID,
+	owner coord.BrowserControlOwner) (*coord.BrowserControl, bool) {
+
+	if !s.o.Drain.Draining() {
+		return nil, true
+	}
+	ctx := r.Context()
+	c, found, err := s.o.Controls.BrowserControl(ctx, launch)
+	if err != nil {
+		unavailable(ctx, w, "executor_browser_control_unread", err, turn.String(), launch)
+		return nil, false
+	}
+	held, live := c.Held()
+	_, over := c.AnsweredEnd(owner)
+	if found && c.Turn == turn && (live && held.Owner == owner || over) {
+		return &c, true
+	}
+	s.o.Drain.Refuse(w, r)
+	return nil, false
+}
+
+// takeOrKeep is a take's write to the store: its take, or, where own carries
+// the caller's take on a draining node, never one, since the store's take of a
+// hold that ends unanswered meanwhile begins another. The caller's live hold
+// is renewed at its epoch and kept where the renewal holds it; a refused
+// renewal's record holding a live hold of theirs at a later epoch, which
+// another ask of the take began meanwhile, has that one renewed in turn, as
+// the store's take would keep it. Each round renews a later epoch than the
+// last, so the rounds end. A record holding no live hold of theirs is
+// answered as that take would answer it: ended where it carries the take's
+// answered end, else with no outcome, the take answered afresh, as a new one.
+func (s *Service) takeOrKeep(ctx context.Context, t coord.BrowserControlTake, own *coord.BrowserControl) (
+	coord.BrowserControl, coord.BrowserControlTaken, error) {
+
+	if own == nil {
+		return s.o.Controls.TakeBrowserControl(ctx, t, coord.BrowserControlTTL)
+	}
+	c, refused := *own, int64(0)
+	for held, live := c.Held(); live && held.Owner == t.Owner && held.Epoch > refused; held, live = c.Held() {
+		renewal, renewed, err := s.o.Controls.RenewBrowserControl(ctx, t.Launch, t.Owner, held.Epoch,
+			coord.BrowserControlTTL)
+		switch {
+		case err != nil:
+			return renewal, "", err
+		case renewed:
+			return renewal, coord.ControlKept, nil
+		}
+		c, refused = renewal, held.Epoch
+	}
+	if _, over := c.AnsweredEnd(t.Owner); over {
+		return c, coord.ControlEnded, nil
+	}
+	return c, "", nil
 }
 
 // renew is the package doc's renewal: the caller's own live tenure of the

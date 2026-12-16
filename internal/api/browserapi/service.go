@@ -65,7 +65,7 @@ type Holds interface {
 }
 
 // Options are what the stream and the control are served with. Every field is
-// required but Now, and the control's five, which come together or not at
+// required but Now, and the control's six, which come together or not at
 // all.
 type Options struct {
 	// Watches judges and starts a person's stream on this node.
@@ -99,18 +99,28 @@ type Options struct {
 	// Controls takes and ends a person's control of a seat's browser and
 	// opens the seat a run's record names, Runs reads that record, Views the
 	// holder's view a take reads, Inputs asks the seat's holder to carry out
-	// a hand-back or a batch of input, and Company is the running org a seat
-	// is named in. Nil Controls mounts no control route and offers no take: a
-	// node whose store offers no control class takes none; the other four are
-	// then unread.
+	// a hand-back or a batch of input, Company is the running org a seat is
+	// named in, and Drain is the node's drain, which a take asks first (the
+	// package doc's "The drain"). Nil Controls mounts no control route and
+	// offers no take: a node whose store offers no control class takes none;
+	// the other five are then unread.
 	Controls Controls
 	Runs     Runs
 	Views    Views
 	Inputs   Inputs
 	Company  func() *org.Organization
+	Drain    Drain
 	// Now is the clock the pace and a watch's duration are measured on; the
 	// wall clock in UTC where nil.
 	Now func() time.Time
+}
+
+// Drain is the node's drain as a take asks it: whether the node has begun to
+// drain for a shutdown, and the refusal it answers new work with from then on,
+// the app's drain gate's own, which a take that would begin a hold is answered.
+type Drain interface {
+	Draining() bool
+	Refuse(w http.ResponseWriter, r *http.Request)
 }
 
 // Service is the stream's surface: its route, and the drain that ends every
@@ -124,13 +134,14 @@ type Service struct {
 
 // errOptions is a surface built without what it is served with.
 var errOptions = errors.New("browserapi: Watches, Decide, Recheck, Holds, Credentials, Chart, Clock, " +
-	"CrossSite and Audit are all required, and Runs, Views, Inputs and Company with Controls")
+	"CrossSite and Audit are all required, and Runs, Views, Inputs, Company and Drain with Controls")
 
 // New builds the stream's surface.
 func New(o Options) (*Service, error) {
 	if o.Watches == nil || o.Decide == nil || o.Recheck == nil || o.Holds == nil || o.Credentials == nil ||
 		o.Chart == nil || o.Clock.IsZero() || o.CrossSite == nil || o.Audit == nil ||
-		o.Controls != nil && (o.Runs == nil || o.Views == nil || o.Inputs == nil || o.Company == nil) {
+		o.Controls != nil && (o.Runs == nil || o.Views == nil || o.Inputs == nil || o.Company == nil ||
+			o.Drain == nil) {
 		return nil, errOptions
 	}
 	if o.Now == nil {
@@ -162,6 +173,32 @@ func (s *Service) Routes(mux authz.Mux) error {
 		return err
 	}
 	return router.Handle(inputRoute, controlPolicy.Rewriting(), http.HandlerFunc(s.serveInput))
+}
+
+// controlMatcher matches a request against the control's four routes as
+// [Service.Routes] mounts them, by the standard mux's own rules, so it agrees
+// with the router about every path.
+var controlMatcher = sync.OnceValue(func() *http.ServeMux {
+	mux := http.NewServeMux()
+	for _, route := range []string{controlRoute, releaseRoute, handBackRoute, inputRoute} {
+		mux.Handle(route, http.NotFoundHandler())
+	}
+	return mux
+})
+
+// ControlRequest reports whether r is one of the control's requests this
+// surface serves, a take or a renewal, a release, a hand-back or a batch of
+// input, so none where it mounts no control: what a draining node goes on
+// serving (api's drain gate), a take judged by its own handler (the package
+// doc's "The drain"). A path that is not canonical, which the mux
+// would match once cleaned, is refused before the gate asks
+// (authz.CanonicalPath).
+func (s *Service) ControlRequest(r *http.Request) bool {
+	if s.o.Controls == nil {
+		return false
+	}
+	_, pattern := controlMatcher().Handler(r)
+	return pattern != ""
 }
 
 // End ends every stream this surface serves, and every one begun after it,

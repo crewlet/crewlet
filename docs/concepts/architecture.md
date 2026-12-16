@@ -858,8 +858,11 @@ domain. See [Reading the fleet's history](event-system.md#reading-the-fleets-his
 
 **A draining node keeps answering both.** Its listener stays up until the drain
 completes, because orchestrators read the probes while turns finish. It closes
-the door to new work instead: every webhook and write is refused with `503` from
-the drain's first moment. See [Graceful shutdown](agent-runtime.md#graceful-shutdown).
+the door to new work instead: from the drain's first moment every webhook and
+write is refused with `503`, except those that carry on work begun before it (an
+executor's tool calls and spans, a git fetch, a person's hold on a seat's
+browser) and the operate surface's, which runs the drain. See
+[Graceful shutdown](agent-runtime.md#graceful-shutdown).
 
 **A starting node answers both before it serves.** Its listener is bound before
 the boot. `/health` answers `503` while it recovers what it holds and `200`
