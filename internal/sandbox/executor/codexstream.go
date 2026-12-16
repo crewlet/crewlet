@@ -115,6 +115,8 @@ type codexEvents struct {
 	// the run as it stood then.
 	beforeFurther codexEnding
 	furtherFailed bool
+	// shells is the shells that ended with the run ([codexShellsEvent]).
+	shells shellsSeen
 	// responses is the model responses the run's rollout lines record
 	// ([codexEvents.Requests]), counted as each line is fed, whatever the
 	// rollout's bound kept of it; skippedResponses, those of lines past the
@@ -212,6 +214,8 @@ func (d *codexEvents) Line(line []byte) {
 		if ev.Spawned != nil {
 			d.subagentsSaid, d.subagentsWorking, d.subagentsUndelivered = true, ev.Active, ev.Undelivered
 		}
+	case codexShellsEvent:
+		d.shells.line(line)
 	case codexHelperLostEvent:
 		d.helperLost = true
 		d.transcript.add(activityline.Words(activityline.TagError, codexHelperLostWords))
@@ -687,6 +691,7 @@ func (d *codexEvents) Result() sandbox.Result {
 	}
 	res := sandbox.Result{Text: d.answer, SessionID: d.threadID, DeliveredRefs: deliveredRefs(d.answer),
 		SubagentGap: d.subagentGap()}
+	res = d.shells.on(res)
 	if d.furtherFailed {
 		res.Text = withNote(res.Text, codexDeliveryFailedWords)
 	}

@@ -448,8 +448,9 @@ func codexAborted(paths Paths) string {
 // appended of the kinds the result reads go to the stream
 // ([codexRolloutEvent]), each told by the kind its line opens with, as
 // [codexRolloutKinds] matches it, a rollout that is there and cannot be read
-// said ([unreadRecordShell]), then its sub-agents' spend ([codexSpawned]); and
-// the session is packed ([codexCapture]).
+// said ([unreadRecordShell]), then its sub-agents' spend ([codexSpawned]) and
+// the shells that ended with it ([codexShells]); and the session is packed
+// ([codexCapture]).
 func codexFinish(paths Paths) string {
 	var b strings.Builder
 	b.WriteString(unreadRecordShell)
@@ -462,6 +463,7 @@ if [ -n "$r" ]; then ! crrecord "$r" || crpast "$before" "$r" | grep -E -e '%[2]
 		shellword.Quote(paths.CodexSessions()), codexRolloutKinds, unreadRecordERE,
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
 	b.WriteString(codexSpawned(paths))
+	b.WriteString(codexShells(paths))
 	b.WriteString(recordsRead())
 	b.WriteString(codexCapture(paths))
 	b.WriteString("}\n")

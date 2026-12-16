@@ -133,7 +133,7 @@ func TestAMuseShellIsNamedByItsCommandsFirstLineWithinABound(t *testing.T) {
 		if line.Stopped != 6 || !slices.Equal(line.Names, want) {
 			t.Errorf("the script's line names %q of %d; want %q of 6", line.Names, line.Stopped, want)
 		}
-		var s museShells
+		var s shellsSeen
 		s.line(out)
 		s.line(out)
 		res := s.on(sandbox.Result{})

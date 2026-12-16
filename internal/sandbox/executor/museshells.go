@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -19,17 +18,9 @@ const museShellsEvent = "crewlet.muse_shells"
 // task's id) say background_running while it works, then a terminal_status;
 // "cancelled by runtime client" is the status Muse's own end leaves. One line,
 // `{"payload_type":…,"stopped":N,"names":[…]}`, names the first max in the
-// order they started, each its preview's first line (at most 800 bytes, never
-// ending mid-escape) else its task's id; none where no shell ended so.
-const museShellsJudge = `function trail(s,   n) { n = 0; while (n < length(s) && substr(s, length(s) - n, 1) == "\\") n++; return n }
-function cut(s,   i, t) {
-	i = index(s, "\\n"); if (i) s = substr(s, 1, i - 1)
-	if (length(s) > 800) s = substr(s, 1, 800)
-	if (match(s, /\\u[0-9A-Fa-f]?[0-9A-Fa-f]?[0-9A-Fa-f]?$/)) { t = substr(s, 1, RSTART - 1); if (trail(t) % 2 == 0) s = t }
-	if (trail(s) % 2 == 1) s = substr(s, 1, length(s) - 1)
-	return s
-}
-function task(l) { if (match(l, /"task_id":"[^"\\]*"/)) return substr(l, RSTART + 11, RLENGTH - 12); return "" }
+// order they started, each its preview's first line ([shellNamesAwk]) else
+// its task's id; none where no shell ended so.
+const museShellsJudge = shellNamesAwk + `function task(l) { if (match(l, /"task_id":"[^"\\]*"/)) return substr(l, RSTART + 11, RLENGTH - 12); return "" }
 /"kind":"task_stream_linked"/ {
 	id = task($0)
 	if (id != "" && match($0, /"prompt_preview":"([^"\\]|\\.)*"/)) name[id] = cut(substr($0, RSTART + 18, RLENGTH - 19))
@@ -55,36 +46,4 @@ END {
 func museShellsOut() string {
 	return fmt.Sprintf("awk -v max=%d -v event=%s %s", sandbox.MaxShellsNamed, museShellsEvent,
 		shellword.Quote(museShellsJudge))
-}
-
-// museShells is a run's shells that ended with it, as its script's lines name
-// them ([museShellsEvent]): the first [sandbox.MaxShellsNamed] names, kept
-// across the main thread's and its subagents' sessions, and how many in all.
-type museShells struct {
-	names   []string
-	stopped int
-}
-
-// line adds one session's line.
-func (s *museShells) line(raw []byte) {
-	var l struct {
-		Stopped int      `json:"stopped"`
-		Names   []string `json:"names"`
-	}
-	if json.Unmarshal(raw, &l) != nil || l.Stopped < len(l.Names) {
-		return
-	}
-	s.stopped += l.Stopped
-	for _, name := range l.Names {
-		if len(s.names) < sandbox.MaxShellsNamed {
-			s.names = append(s.names, name)
-		}
-	}
-}
-
-// on is res with its shells named ([sandbox.BoundShells]), the rest counted.
-func (s *museShells) on(res sandbox.Result) sandbox.Result {
-	kept, more := sandbox.BoundShells(s.names)
-	res.ShellsStopped, res.ShellsStoppedMore = kept, more+s.stopped-len(s.names)
-	return res
 }

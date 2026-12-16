@@ -29,3 +29,11 @@ Stop hook	-	yes, the same turn went on (a hookPrompt item; stop_hook_active true
 # So a result with no response after it in the rollout reached no request, and only those take the further turn.
 # A box can switch hooks off (features.hooks or codex_hooks false, or the hook's hooks.state enabled false), so the
 # Stop hook is not the mechanism.
+
+A shell left in the background (shalone, shchild; real launches, the stub's exec_command `sleep 100000` with
+yield_time_ms 250, then `echo m`, then the answer; shchild first spawns a sub-agent running three foreground shells):
+- the sleep's function_call_output says "Process running with session ID N"; `echo m`'s "Process exited with code 0";
+- its CommandExecution item_completed comes after the thread's last task_complete, status "failed", exit_code -1,
+  written as the app-server ends; every foreground shell's (the run's and the sub-agent's) before it, "completed";
+- both runs succeed (2.5 s, 9.1 s). Fixtures: shalone.rollout, shchild.rollout, shchild.child1.rollout (trimmed to
+  the calls, their outputs, the command items, the task ends and the usage records; paths scrubbed).

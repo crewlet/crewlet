@@ -265,7 +265,7 @@ type museEvents struct {
 	sessionOf map[string]string
 	stopped   map[string]bool
 	// shells is the shells that ended with the run ([museShellsEvent]).
-	shells museShells
+	shells shellsSeen
 
 	transcript transcriptLines
 	following  bool
