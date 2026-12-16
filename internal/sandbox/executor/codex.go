@@ -181,8 +181,11 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexAborted(paths))
 	// quit: a teardown signal's end, as OpenCode's ([openCodeScript]): exec
 	// first, then everything beside it, then the session packed.
-	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$tpid"; tpid=; thread || :; stop; finish; rm -f %[1]s %[1]s.said; exit "$1"; }`, serverLog)
-	line(`trap 'stop' EXIT`)
+	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$tpid"; tpid=; thread || :; stop; finish; rm -f %s; exit "$1"; }`, serverLog)
+	// said: the end of what the server printed, its retries' records left out.
+	line(`said() { grep -a -v -e %s %s | tail -c %d; }`, q(codexRetryRecord), serverLog, codexServerLogShown)
+	// The server's log goes however the script ends, before the run as after it.
+	line(`trap 'stop; rm -f %s' EXIT`, serverLog)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
 	b.WriteString(codexSessionGate(session, paths, req.FreshWiring != nil))
 	if session.Continues && req.FreshWiring != nil {
@@ -216,19 +219,19 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// ([codexConfigOver]), as a person's session loads the home's. Started in the
 	// script's own directory, exec's: under --remote a relative path and an
 	// item's cwd resolve against the SERVER's (CODEX-MEASURE §18).
-	// ITS RETRIES LOGGED ([codexLostLine]), the box's own filter kept before
-	// them and, where it has one, handed back to the model's commands, which
-	// start without the server's ([codexShellExcluded]).
-	line(`rl=; [ -z "${RUST_LOG-}" ] || rl='shell_environment_policy.set.RUST_LOG="'$(printf '%%s' "$RUST_LOG" | sed 's/[\\"]/\\&/g')'"'`)
-	line(`RUST_LOG="${RUST_LOG:-error},%s" codex app-server --listen %s %s ${rl:+-c "$rl"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
+	// ITS RETRIES LOGGED ([codexRetryLog]), the box's own filter kept before
+	// them and, where it has one or a format, handed back to the model's
+	// commands, which start without the server's ([codexShellExcluded]).
+	line(`back() { [ -z "$2" ] || printf 'shell_environment_policy.set.%%s="%%s"' "$1" "$(printf '%%s' "$2" | sed 's/[\\"]/\\&/g')"; }`)
+	line(`rl=$(back RUST_LOG "${RUST_LOG-}"); lf=$(back LOG_FORMAT "${LOG_FORMAT-}")`)
+	line(`RUST_LOG="${RUST_LOG:-error},%s" LOG_FORMAT=json codex app-server --listen %s %s ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
 		codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
 	line(`apid=$!`)
 	b.WriteString(sinceShell(times.clock))
 	line(`wfrom=$(%s)`, times.clock)
 	line(`until [ -S %s ]; do`, sock)
 	line(`  [ -z "$endasked" ] || endbefore`)
-	line(`  if ! kill -0 "$apid" 2> /dev/null; then echo 'crewlet: codex app-server exited before it listened:' >&2; cat %s >&2; exit 1; fi`,
-		serverLog)
+	line(`  if ! kill -0 "$apid" 2> /dev/null; then echo 'crewlet: codex app-server exited before it listened:' >&2; said >&2; exit 1; fi`)
 	line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then echo 'crewlet: codex app-server did not listen on its socket within %s' >&2; exit 1; fi`,
 		secs(times.listen), times.listen)
 	line(`  sleep 0.1`)
@@ -277,9 +280,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`stop`)
 	line(`finish`)
 	line(`trap - EXIT TERM INT HUP`)
-	line(`[ "$code" = 0 ] || [ ! -s %[1]s ] || { awk '/^[^ ]*[0-9]T[0-9:.]*Z/{ skip = /codex_core::responses_retry|codex_http_client::client/ } !skip' %[1]s | tail -c %[2]d > %[1]s.said; [ ! -s %[1]s.said ] || { echo 'crewlet: codex app-server said:' >&2; cat %[1]s.said >&2; }; }`,
-		serverLog, codexServerLogShown)
-	line(`rm -f %[1]s %[1]s.said`, serverLog)
+	line(`[ "$code" = 0 ] || [ -z "$(said | tr -d '\000' | head -c 1)" ] || { echo 'crewlet: codex app-server said:' >&2; said >&2; }`)
+	line(`rm -f %s`, serverLog)
 	line(`exit "$code"`)
 	return b.String()
 }
@@ -293,8 +295,9 @@ const (
 )
 
 // codexServerLogShown is how much of the app-server's own output, from its
-// end, a failed run's error stream is given, its retry lines left out, since
-// each holds what its vendor answered ([codexRetryLog]): 4 KiB, a few of its
+// end, a run that failed or never started is given in its error stream, its
+// retries' records left out, since each holds what its vendor answered
+// ([codexRetryLog]): 4 KiB, a few of its
 // lines, since the run's failure is read from that stream's end within
 // [sandbox.MaxFailureBytes] beside exec's own words.
 const codexServerLogShown = 4 << 10
@@ -474,21 +477,24 @@ if [ -n "$r" ]; then ! crrecord "$r" || crpast "$before" "$r" | grep -E -e '%[2]
 }
 
 // codexRetryLog is the server's log filter that writes each model request Codex
-// sends again, a sub-agent's as its parent's: neither the stream nor a rollout
-// states a sub-agent's. Two parts of it send one again (measured on 0.171.0):
-// its core where a reply was cut off, at warn, and its HTTP client, which says it
-// only at debug, where the connection broke before a reply began. The client also
-// writes a short line for each request answered, its status and headers, so
-// neither part's lines leave the box ([codexServerLogShown]).
+// sends again, a sub-agent's too, which nothing else states: its core's where a
+// reply was cut off (but a compaction's of its own making, [codexResentNotice]),
+// and its HTTP client's where the connection broke before one, its line with the
+// field `is_connect` alone, since its line of a request answered holds the
+// answer's headers. Neither holds a request's headers or body (its source).
 //
-// codexLostLine matches either, the client's only where the connection had been
-// made (`is_connect=false`), and codexRefusedLine the core's of a request a status
-// refused, which bills nothing, as the client's `Request completed` is.
+// The log is JSON, so a string's quotes are escaped and no vendor's words spell
+// a field or a target. codexRetryRecord matches either part's record, which never
+// leaves the box; codexLostLine one of a request lost, the client's only where
+// the connection had been made; codexRefusedLine the core's of one a status
+// refused, which bills nothing. Measured on 0.171.0.
 const (
-	codexRetryLog = "codex_core::responses_retry=warn,codex_http_client::client=debug"
-	codexLostLine = "codex_core::responses_retry.*retrying sampling request" +
-		"\\|codex_http_client::client.*Request failed.*method.*POST.*/responses.*is_connect.*false"
-	codexRefusedLine = "sampling_error.*status:* [0-9]"
+	codexRetryLog    = "codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug"
+	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\)"`
+	codexLostLine    = `"message":"\(stream disconnected - retrying sampling request\|remote compaction v2 stream failed; retrying\)` +
+		`.*"target":"codex_core::responses_retry"` +
+		`\|"message":"Request failed","method":"POST","url":"[^"]*/responses.*"is_connect":false.*"target":"codex_http_client::client"`
+	codexRefusedLine = `"\(sampling\|compact\)_error":"[^"]*status:* [0-9]`
 )
 
 // codexRolloutKinds matches a rollout line of a kind a run's result reads, as

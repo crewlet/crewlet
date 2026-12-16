@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"slices"
+
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -53,10 +55,42 @@ func lostRequestRead(file, lost, except string) string {
 		q(lost) + ` ` + q(except)
 }
 
+// lostReleases is, for each runner that reads its harness's lost requests, the
+// releases whose words for one were measured. A SET, NEVER A RANGE: another
+// release may word one otherwise, and what it lost would go unsaid. A runner's
+// own pinned release is in its set (TestEveryRegisteredRunnerSaysALostRequest).
+// Claude Code's debug log is kept on its set alone: another's may hold a
+// request's own text at that level.
+var lostReleases = map[string][]string{
+	AntigravityCLIName: {"1.5.30"},
+	ClaudeCodeName:     {"2.1.310", "2.1.322", "2.1.330"},
+	CodexName:          {"0.171.0"},
+	CopilotName:        {"1.0.114"},
+	GrokName:           {"2.0.15"},
+	HermesName:         {"0.23.3"},
+	KimiName:           {"2.7.2"},
+	MuseName:           {"1.4.25"},
+	OpenCodeName:       {"2.3.2"},
+	PiName:             {"1.6.0"},
+	QwenCodeName:       {"0.28.4"},
+}
+
+// lostOn is lost as a run of harness on release says it: its own word on a
+// release measured ([lostReleases]), and on any other, or one that could not be
+// told, that its lost requests were not read. A run that left no record of its
+// session (started false) ran no harness.
+func lostOn(harness, release string, started bool, lost types.SpendGapWhy) types.SpendGapWhy {
+	if measured, reads := lostReleases[harness]; !reads || !started || slices.Contains(measured, release) {
+		return lost
+	}
+	return types.SpendWhyLostUnread
+}
+
 // lostShort is result, as charged, marked short for why, "" where no request of
-// the run's was lost; a gap of its own names more, and stands.
+// the run's was lost; a gap of its own names more, and stands. A run charged
+// nothing asked for nothing, so lost requests unread leave it none short.
 func lostShort(result sandbox.Result, why types.SpendGapWhy) sandbox.Result {
-	if why == "" || result.SpendGap != "" {
+	if why == "" || result.SpendGap != "" || why == types.SpendWhyLostUnread && result.InputTokens+result.OutputTokens == 0 {
 		return result
 	}
 	result.SpendGap, result.SpendGapWhy = shortBy(runSpend{input: result.InputTokens, output: result.OutputTokens}, why)

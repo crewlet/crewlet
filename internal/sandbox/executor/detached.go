@@ -1484,7 +1484,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	result = silentZero(result, spent, requests)
 	// A REQUEST LOST AND SENT AGAIN, judged last and of what the run is charged:
 	// a record that replaced the stream's figure states none of it either.
-	result = lostShort(result, lost)
+	started := recorded != "" || recordRefusal != ""
+	result = lostShort(result, lostOn(r.harness.Name(), result.HarnessVersion, started, lost))
 
 	// The transcript is the observability surface of an agent with no
 	// telemetry: the parser's from streamed events, else the error stream's

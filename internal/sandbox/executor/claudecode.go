@@ -278,7 +278,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	}
 	// ITS LOST REQUESTS LOGGED ([claudeLostLine]), on a release whose log was read.
 	line(`case "$n" in %s) set -- "$@" --debug-file %s; export CLAUDE_CODE_DEBUG_LOG_LEVEL=warn;; esac`,
-		strings.Join(claudeLostReleases, "|"), shellword.Quote(paths.ClaudeDebugLog()))
+		strings.Join(lostReleases[ClaudeCodeName], "|"), shellword.Quote(paths.ClaudeDebugLog()))
 	b.WriteString(guardBefore)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	b.WriteString(guardAfter)
@@ -337,15 +337,9 @@ const claudeNotesFloor = "2.1.163"
 // entry's `--effort` on: 2.1.163, the oldest measured to take the flag.
 const claudeEffortFloor = "2.1.163"
 
-// claudeLostReleases are the releases whose debug log at the warn level was
-// measured: what it says of a lost request, and that it holds no request's own
-// text. A SET, NEVER A RANGE: another release may word either otherwise, so its
-// runs keep no such log, and a lost request of a sub-agent's leaves no mark.
-var claudeLostReleases = []string{"2.1.310", "2.1.322", "2.1.330"}
-
 // claudeLostLine matches the log's line for a request that ended with no HTTP
 // status, the main thread's or a subagent's, where the stream states only some of
-// the main thread's. Measured on each of [claudeLostReleases], where a run writes
+// the main thread's. Measured on each of [lostReleases], where a run writes
 // a dozen short lines at most: `API error (attempt 1/11): undefined Request timed
 // out.` for one that answered nothing; `Stream connection error (ECONNRESET) —
 // retrying streaming (1/10)` for a reply dropped part-way; `Error streaming,

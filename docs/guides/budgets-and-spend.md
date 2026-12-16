@@ -189,7 +189,7 @@ Other requests a harness's own record states nothing for are not marked: they ar
 
 A model request whose connection drops, or that goes unanswered until its client gives up, ends with no HTTP status. The vendor may have made the answer and billed it, but the harness sends the request again and states the second answer's usage alone. A run that lost one, the main agent's or a subagent's, is marked `lost request sent again`: cut, or unknown where nothing else stated its spend. The missing tokens are never estimated. Where the harness states part of what it lost, that part is charged too: Claude Code and Antigravity CLI state the prompt of a reply cut off part-way.
 
-A request the vendor **refused**, a 429 or a 500, is billed nothing and marks nothing. Nor does a request never sent, its port refused or its host unknown, or one the harness did not send again.
+A request the vendor **refused**, a 429 or a 500, is billed nothing and marks nothing. Nor does a request never sent, its port refused or its host unknown, or one the harness did not send again. On Codex and Grok Build an error the vendor sends inside a reply it had begun is marked too, since they word it as a reply cut off.
 
 Where Crewlet reads that a request was lost, and the releases its words were measured on:
 
@@ -197,7 +197,7 @@ Where Crewlet reads that a request was lost, and the releases its words were mea
 |---|---|---|
 | Antigravity CLI | its stream, and its own log | 1.5.30 |
 | Claude Code | its stream, and its debug log at the `warn` level, which the run starts for this on these releases alone | 2.1.310, 2.1.322, 2.1.330 |
-| Codex | its server's log, where the run switches on what its core and its HTTP client say of a retry (`RUST_LOG`) | 0.171.0 |
+| Codex | its stream, and its server's log, where the run switches on what its core and its HTTP client say of a retry (`RUST_LOG`) | 0.171.0 |
 | Copilot | its stream | 1.0.114 |
 | Grok Build | its daemon logs | 2.0.15 |
 | Hermes Agent | its own warnings, through the run's plugin | 0.23.3 |
@@ -208,10 +208,10 @@ Where Crewlet reads that a request was lost, and the releases its words were mea
 | Qwen Code | its chat file | 0.28.4 |
 
 - **A connection never made reads as one that broke** in Claude Code, Grok Build and Hermes Agent, and in Muse Code's own retries, so there it marks the run as well.
-- **On another Claude Code release** the run keeps no debug log, since it may hold a request's text there, so a request a subagent lost is not marked.
+- **On any other release** a lost request may be worded otherwise, so none is read: a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release. Run one of these, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text.
 - **Only the fact is kept**, never a line of a log. Claude Code's debug log and Codex's server log are deleted as the run ends, a teardown included.
 - **A log that is there and cannot be read** marks the run as any record refused does, its cap held all the same.
-- **Not marked:** one still unanswered when a run ends, unless the run is marked for how it ended.
+- **Not marked:** a compaction's of a Codex subagent cut off part-way, where Codex compacts by itself, which nothing says, and one still unanswered when a run ends, unless the run is marked for how it ended.
 
 ## Tokens, never money
 

@@ -32,8 +32,9 @@ const grokUsagePrefix = "xai-grok-agent-host usage "
 // grokLostLine and grokLostCall match a daemon log's line for a request that
 // Grok sends again with no status refusing it, its main agent's or a
 // subagent's: measured on 2.0.15, the first for a reply dropped or gone quiet
-// part-way, the second for one that never began. A 500 is the second's line with
-// `failure: "http", status: 500`.
+// part-way, the second for one that never began or that an error sent inside it
+// broke off. A 500 is the second's line with `failure: "http", status: 500`,
+// never the first's, whose `countAsServerError=true` is a reply gone quiet.
 const (
 	grokLostLine = `^warn @anysphere\/agent-client:turn-runner: \[AGENT_ERROR_DIAGNOSTICS\] requestId=[^ ]* ` +
 		`originalRequestId=[^ ]* decision=RETRY (`

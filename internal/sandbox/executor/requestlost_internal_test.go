@@ -15,26 +15,20 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// lostSaid is how each registered runner's lost requests are said: by its own
-// decoder, off its stream, or by the line its script, driver or plugin writes.
-var lostSaid = map[string]struct {
-	Stream bool
-	None   string
-	// Measured is the releases its words were measured on, a set and never a
-	// range; Claude Code's are [claudeLostReleases].
-	Measured []string
-}{
-	AntigravityCLIName: {Stream: true, Measured: []string{"1.5.30"}}, // and its log, one dropped before its reply ([agyLostLine])
-	ClaudeCodeName:     {Stream: true, Measured: claudeLostReleases}, // and its script, for a sub-agent's ([claudeLostLine])
-	CodexName:          {Measured: []string{"0.171.0"}},
-	CopilotName:        {Stream: true, Measured: []string{"1.0.114"}},
-	GrokName:           {Measured: []string{"2.0.15"}},
-	HermesName:         {Measured: []string{"0.23.3"}},
-	KimiName:           {Measured: []string{"2.7.2"}},
-	MuseName:           {Measured: []string{"1.4.25"}},
-	OpenCodeName:       {Measured: []string{"2.3.2"}},
-	PiName:             {Stream: true, Measured: []string{"1.6.0"}},
-	QwenCodeName:       {Measured: []string{"0.28.4"}},
+// lostSaid is whether each registered runner's decoder says a lost request, off
+// its stream, or only the line its script, driver or plugin writes does.
+var lostSaid = map[string]bool{
+	AntigravityCLIName: true, // and its log, one dropped before its reply ([agyLostLine])
+	ClaudeCodeName:     true, // and its script, for a sub-agent's ([claudeLostLine])
+	CodexName:          true, // and its server's log, for the rest ([codexLostLine])
+	CopilotName:        true,
+	GrokName:           false,
+	HermesName:         false,
+	KimiName:           false,
+	MuseName:           false,
+	OpenCodeName:       false,
+	PiName:             true,
+	QwenCodeName:       false,
 }
 
 // EVERY REGISTERED RUNNER DECLARES HOW A REQUEST ITS HARNESS LOST IS SAID, so a
@@ -46,17 +40,24 @@ var lostSaid = map[string]struct {
 func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 	t.Parallel()
 	for _, h := range Registered() {
-		row, ok := lostSaid[h.Name()]
+		stream, ok := lostSaid[h.Name()]
 		if !ok {
 			t.Errorf("%s declares nothing of how a lost request is said: add its row to lostSaid", h.Name())
 			continue
 		}
-		if _, loser := h.Events().(requestLoser); loser != row.Stream {
-			t.Errorf("%s's decoder says a lost request: %v, want %v", h.Name(), loser, row.Stream)
+		if _, loser := h.Events().(requestLoser); loser != stream {
+			t.Errorf("%s's decoder says a lost request: %v, want %v", h.Name(), loser, stream)
 		}
-		if drives := runnerFloor(h.Name()); row.None == "" && drives != "" && !slices.Contains(row.Measured, drives) {
+		measured := lostReleases[h.Name()]
+		if len(measured) == 0 {
+			t.Errorf("%s's lost requests are read on no release: measure them, then add it to lostReleases", h.Name())
+		}
+		if got := lostOn(h.Name(), "99.0.0", true, ""); got != types.SpendWhyLostUnread {
+			t.Errorf("%s on a release not measured says %q of its lost requests, want %q", h.Name(), got, types.SpendWhyLostUnread)
+		}
+		if drives := runnerFloor(h.Name()); drives != "" && !slices.Contains(measured, drives) {
 			t.Errorf("%s's runner drives %s, and what it says of a lost request was measured on %v: measure it there, then add it",
-				h.Name(), drives, row.Measured)
+				h.Name(), drives, measured)
 		}
 	}
 }
@@ -69,8 +70,8 @@ func TestClaudeCodesLostRequestsAreReadWhereItsResumeIs(t *testing.T) {
 	t.Parallel()
 	for patch := range 1000 {
 		release := fmt.Sprintf("2.1.%d", patch)
-		if claudeResumeRead(release) != slices.Contains(claudeLostReleases, release) {
-			t.Errorf("%s: its resume is read %t, its lost requests %t", release, claudeResumeRead(release), slices.Contains(claudeLostReleases, release))
+		if claudeResumeRead(release) != slices.Contains(lostReleases[ClaudeCodeName], release) {
+			t.Errorf("%s: its resume is read %t, its lost requests %t", release, claudeResumeRead(release), slices.Contains(lostReleases[ClaudeCodeName], release))
 		}
 	}
 }
@@ -83,6 +84,7 @@ func TestClaudeCodesLostRequestsAreReadWhereItsResumeIs(t *testing.T) {
 // goes red.
 func TestAStreamThatSaysARequestWasLostMarksItsRun(t *testing.T) {
 	t.Parallel()
+	codex := func(said string) string { return `{"type":"error","message":"Reconnecting... ` + said + `"}` }
 	copilot := func(data string) string { return `{"type":"model.call_failure","data":{` + data + `},"agentId":"a"}` }
 	claude := func(status string) string {
 		return `{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":507,"error_status":` + status + `,"error":"unknown"}`
@@ -98,6 +100,10 @@ func TestAStreamThatSaysARequestWasLostMarksItsRun(t *testing.T) {
 	}{
 		{"claude, no status", ClaudeCode{}.Events(), claude("null"), true},
 		{"claude, a 500", ClaudeCode{}.Events(), claude("500"), false},
+		{"codex, a dropped reply", Codex{}.Events(), codex("1/5 (stream disconnected before completion: Transport error: network error: error decoding response body)"), true},
+		{"codex, a reply gone quiet", Codex{}.Events(), codex("1/5 (stream disconnected before completion: idle timeout waiting for SSE)"), true},
+		{"codex, a 500", Codex{}.Events(), codex("1/5 (We’re currently experiencing high demand, which may cause temporary errors.)"), false},
+		{"codex, no connection", Codex{}.Events(), codex("waiting for network (Connection failed: error sending request)"), false},
 		{"copilot, a dropped reply", Copilot{}.Events(), copilot(`"failureKind":"transport","errorMessage":"unexpected EOF"`), true},
 		{"copilot, no connection", Copilot{}.Events(), copilot(`"failureKind":"transport","errorMessage":"error sending request for url (http://127.0.0.1:1/v1): client error (Connect): tcp connect error: Connection refused (os error 111) [ECONNREFUSED]"`), false},
 		{"copilot, a connection reset", Copilot{}.Events(), copilot(`"failureKind":"transport","errorMessage":"client error (SendRequest): connection error: Connection reset by peer (os error 104) [ECONNRESET]"`), true},
@@ -175,11 +181,17 @@ func TestALostRequestLeavesTheSpendShort(t *testing.T) {
 			t.Errorf("%s: marked %q (%q), want %q (%q)", c.name, got.SpendGap, got.SpendGapWhy, c.gap, c.why)
 		}
 	}
+	// On a release not measured, a run charged nothing is none short.
+	notRead := lostOn(CodexName, "99.0.0", true, "")
+	if got := lostShort(sandbox.Result{}, notRead); notRead == "" || got.SpendGap != "" {
+		t.Errorf("a run charged nothing, its lost requests not read (%q), is marked %q", notRead, got.SpendGap)
+	}
 }
 
 // WHAT WOULD TELL OF A LOST REQUEST AND CANNOT BE READ IS SAID SO, and never as
-// a record the run's cap is counted off: a link where Claude Code's log, Codex's
-// or Antigravity CLI's is, or where Antigravity CLI keeps its logs.
+// a record the run's cap is counted off: a link where Claude Code's log, Codex's,
+// Antigravity CLI's or Qwen Code's chat file is, or where Antigravity CLI keeps
+// its logs.
 //
 // Mutation: drop crlost's unread line, or leave a runner's check of its log out
 // of the pipe, and a row goes red.
@@ -191,6 +203,7 @@ func TestALostRequestsLogThatCannotBeReadIsSaid(t *testing.T) {
 		"claude":        {p.ClaudeDebugLog(), lostRequestRead(p.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt)},
 		"codex":         {p.CodexServerLog(), lostRequestRead(p.CodexServerLog(), codexLostLine, codexRefusedLine)},
 		"agy, a log":    {p.AgyLogs() + "/cli-1.log", agyBefore + "ln -s /dev/null " + shellword.Quote(p.AgyLogs()+"/cli-1.log") + "\n" + agyAfter},
+		"qwen":          {p.WorkDir() + "/chat.jsonl", "cf=" + shellword.Quote(p.WorkDir()+"/chat.jsonl") + " n=0\n" + qwenLost()},
 		"agy, its logs": {p.AgyHome() + "/log", agyBefore + agyAfter},
 	} {
 		if err := os.RemoveAll(p.AgyHome()); err != nil {

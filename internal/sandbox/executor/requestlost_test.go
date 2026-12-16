@@ -4,6 +4,7 @@ package executor_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,18 +43,28 @@ func ofSession(p executor.Paths) string {
 	return "s=$(sed -n 's/^id //p' " + shellword.Quote(p.SessionRecord()) + ")\n"
 }
 
-const codexRetryLine = "\x1b[2m2026-12-16T18:40:02.718281Z\x1b[0m \x1b[33m WARN\x1b[0m \x1b[2mcodex_core::responses_retry\x1b[0m\x1b[2m:\x1b[0m " +
-	"stream disconnected - retrying sampling request (1/5 in 218ms)... \x1b[3mturn_id\x1b[0m\x1b[2m=\x1b[0mt_1 " +
-	"\x1b[3mretries\x1b[0m\x1b[2m=\x1b[0m1 \x1b[3mmax_retries\x1b[0m\x1b[2m=\x1b[0m5 \x1b[3msampling_error\x1b[0m\x1b[2m=\x1b[0m"
-
-// codexRequest is the line Codex's HTTP client logs of a model request that
-// ended so, with what it says of it, name and value in turn.
-func codexRequest(ended string, said ...string) string {
-	line := "\x1b[2m2026-12-16T21:42:33.423978Z\x1b[0m \x1b[34mDEBUG\x1b[0m \x1b[2mcodex_http_client::client\x1b[0m\x1b[2m:\x1b[0m Request " + ended
-	for pair := range slices.Chunk(append([]string{"method", "POST", "url", "http://127.0.0.1:1/v1/responses"}, said...), 2) {
-		line += " \x1b[3m" + pair[0] + "\x1b[0m\x1b[2m=\x1b[0m" + pair[1]
+// codexRecord is a line of Codex's server log, JSON as the run asks for: a
+// record of target saying message, with what more it holds, name and value in
+// turn, in its own order (measured on 0.171.0).
+func codexRecord(target, message string, more ...any) string {
+	var fields []string
+	for pair := range slices.Chunk(append([]any{"message", message}, more...), 2) {
+		value, _ := json.Marshal(pair[1]) // strings, numbers and bools
+		fields = append(fields, fmt.Sprintf("%q:%s", pair[0], value))
 	}
-	return line
+	return `{"timestamp":"2026-12-16T18:40:02.718281Z","level":"WARN","fields":{` + strings.Join(fields, ",") + `},"target":"` + target + `"}`
+}
+
+// codexRetry is the record of a turn's request Codex's core sends again for err,
+// and codexRequest its HTTP client's of one that failed, or was answered.
+func codexRetry(err string) string {
+	return codexRecord("codex_core::responses_retry", "stream disconnected - retrying sampling request (1/5 in 218ms)...",
+		"turn_id", "t_1", "retries", 1, "max_retries", 5, "sampling_error", err)
+}
+
+func codexRequest(message string, more ...any) string {
+	return codexRecord("codex_http_client::client", message,
+		append([]any{"method", "POST", "url", "http://127.0.0.1:1/v1/responses"}, more...)...)
 }
 
 const museRetryHead = `{"record_type":"event","payload_type":"runtime.session","payload":{"event":{"details":{"facets":[{"attempt":1,`
@@ -87,16 +98,22 @@ var lostRows = map[string]lostRow{
 	}},
 	// Codex's server logs its retries where its launch asked it to.
 	executor.CodexName: {into: func(p executor.Paths) string {
-		return `case ",$RUST_LOG," in *,codex_core::responses_retry=warn,codex_http_client::client=debug,*) { printf '\0\n'; cat; } | { ` + appendTo(p.CodexServerLog()) + `; };; esac`
+		return `case ",$RUST_LOG,$LOG_FORMAT," in *,"codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug",json,*) { printf '\0\n'; cat; } | { ` + appendTo(p.CodexServerLog()) + `; };; esac`
 	}, lost: []string{
-		codexRetryLine + "stream disconnected before completion: Transport error: network error: error decoding response body",
-		codexRetryLine + "stream disconnected before completion: idle timeout waiting for SSE",
-		codexRequest("failed", "is_timeout", "false", "is_connect", "false"),
-		codexRequest("failed", "is_timeout", "true", "is_connect", "false"),
+		codexRetry("stream disconnected before completion: Transport error: network error: error decoding response body"),
+		codexRetry("stream disconnected before completion: idle timeout waiting for SSE"),
+		codexRecord("codex_core::responses_retry", "remote compaction v2 stream failed; retrying request after delay",
+			"turn_id", "t_1", "retries", 1, "max_retries", 5, "compact_error", "stream disconnected before completion: idle timeout waiting for SSE"),
+		codexRequest("Request failed", "is_timeout", false, "is_connect", false),
+		codexRequest("Request failed", "is_timeout", true, "is_connect", false),
 	}, refused: []string{
-		codexRetryLine + "unexpected status 500 Internal Server Error: a person's words",
-		codexRequest("failed", "is_timeout", "false", "is_connect", "true"),
-		codexRequest("completed", "status", "500 Internal Server Error", "headers", `{"x-said": "a person's words"}`),
+		codexRetry("unexpected status 500 Internal Server Error: a person's words"),
+		codexRecord("codex_core::responses_retry", "remote compaction v2 stream failed; retrying request after delay",
+			"turn_id", "t_1", "retries", 1, "max_retries", 5, "compact_error", "unexpected status 500 Internal Server Error: a person's words"),
+		codexRequest("Request failed", "is_timeout", false, "is_connect", true),
+		codexRequest("Request failed", "is_connect", true, "is_timeout", false), // a later field's false is not its own
+		codexRequest("Request completed", "status", "500 Internal Server Error", "headers", `{"x-said": "a person's words"}`),
+		codexRecord("codex_core::server", codexRequest("Request failed", "is_timeout", false, "is_connect", false)), // a record that quotes one
 	}},
 	executor.GrokName: {into: func(p executor.Paths) string { return appendTo(p.GrokDaemonLogs() + "/daemon-1-aa.log") },
 		lost: []string{
@@ -278,6 +295,8 @@ func TestTheHermesPluginMarksALostRequest(t *testing.T) {
 		lost                 bool
 	}{
 		{"agent.stream_diag", "30", "Stream drop on attempt 1/3 — retrying. subagent_id=sa-0 depth=1 error_type=RemoteProtocolError", true},
+		{"agent.stream_diag", "30", "Stream drop on attempt 1/10 — retrying. subagent_id=sa-0 depth=1 error_type=RemoteProtocolError", true},
+		{"agent.stream_diag", "30", "Stream drop on attempt 3/3 — retrying. subagent_id=sa-0 depth=1 error_type=RemoteProtocolError", false},
 		{"agent.conversation_loop", "30", "API call failed (attempt 1/3) error_type=APIConnectionError thread=t provider=p summary=Connection error.", true},
 		{"agent.conversation_loop", "30", "API call failed (attempt 1/3) error_type=APITimeoutError thread=t provider=p summary=Request timed out.", true},
 		{"agent.conversation_loop", "30", "API call failed (attempt 1/3) error_type=InternalServerError thread=t provider=p summary=HTTP 500: Connection words", false},
@@ -317,6 +336,7 @@ func TestTheHermesPluginMarksALostRequest(t *testing.T) {
 var lostOnStream = map[string]string{
 	executor.AntigravityCLIName: `{"event":"step_update","step_update":{"step_index":90,"state":"ERROR","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":0}}}`,
 	executor.ClaudeCodeName:     `{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":507,"error_status":null,"error":"unknown"}`,
+	executor.CodexName:          `{"type":"error","message":"Reconnecting... 1/5 (stream disconnected before completion: idle timeout waiting for SSE)"}`,
 	executor.CopilotName:        `{"type":"model.call_failure","data":{"failureKind":"transport","errorMessage":"unexpected EOF"}}`,
 	executor.PiName:             `{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"terminated: other side closed (UND_ERR_SOCKET)"}`,
 }
@@ -374,10 +394,13 @@ func harnessOf(t *testing.T, name string) executor.Harness {
 }
 
 // statedStream is runner's stream of a run of two requests ([requestStreams]),
-// Claude Code's result stating what it spent, without which the run has a gap of
-// its own.
+// Claude Code's result and Codex's turn stating what they spent, without which
+// the run has a gap of its own.
 func statedStream(runner string) string {
-	return strings.Replace(requestStreams[runner](2), `"result":"done"`, `"result":"done","usage":{"input_tokens":2,"output_tokens":2}`, 1)
+	return strings.NewReplacer(
+		`"result":"done"`, `"result":"done","usage":{"input_tokens":2,"output_tokens":2}`,
+		`"payload":{"turn_id":"t",`, `"payload":{"turn_id":"t","turn_token_usage":{"input_tokens":2,"output_tokens":2},`,
+	).Replace(requestStreams[runner](2))
 }
 
 // A MARK NEVER REPLACES A RUN'S RESULT, for every runner: with the mark after the
@@ -523,45 +546,112 @@ func TestClaudeCodeKeepsItsLogOnAMeasuredReleaseAlone(t *testing.T) {
 	}
 }
 
-// A FAILED CODEX RUN'S ERROR STREAM HOLDS ITS SERVER'S LAST WORDS, AND NONE OF
-// ITS RETRIES', which hold what a vendor answered.
+// A CODEX RUN THAT FAILS SAYS ITS SERVER'S LAST WORDS AND NONE OF ITS RETRIES',
+// which hold what a vendor answered, whether its server never listened or its
+// turn failed, and leaves no log: exactly the retries' records are dropped,
+// whatever their text holds, and no other line, one that quotes such a record or
+// is no record at all.
 //
-// Mutation: remove the log before the run's failure is said, or keep its retry
-// lines, and it goes red.
-func TestAFailedCodexRunSaysItsServersWordsWithoutItsRetries(t *testing.T) {
+// Mutation: print the whole log, drop a line by its text alone, or remove the log
+// on one of the two ways out, and a row goes red.
+func TestACodexRunsFailureHoldsNoRetrysWords(t *testing.T) {
 	t.Parallel()
-	runner, b, _ := shellCodexBox(t)
-	p := executor.PathsFor(b)
-	bin := p.BinDir() + "/codex"
-	standIn, err := b.ReadFile(t.Context(), bin)
-	if err != nil || strings.Count(string(standIn), "\n  exit 0;;\nesac\nexit 2\n") != 1 {
-		t.Fatalf("the codex stand-in has no successful exec to fail (%v)", err)
+	for name, c := range map[string]struct{ end, says string }{
+		"its turn failed":           {"", "codex app-server said:"},
+		"its server never listened": {"kill -9 $PPID\n", "codex app-server exited before it listened:"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, b, _ := shellCodexBox(t)
+			p := executor.PathsFor(b)
+			bin := p.BinDir() + "/codex"
+			standIn, err := b.ReadFile(t.Context(), bin)
+			if err != nil || strings.Count(string(standIn), "\n  exit 0;;\nesac\nexit 2\n") != 1 {
+				t.Fatalf("the codex stand-in has no successful exec to fail (%v)", err)
+			}
+			writeBoxStandIn(t, b, bin, strings.Replace(string(standIn), "\n  exit 0;;\nesac\nexit 2\n", "\n  exit 1;;\nesac\nexit 2\n", 1))
+			scenario := "{ " + appendTo(p.CodexServerLog()) + "; } <<'LINE'\n" + strings.Join([]string{
+				codexRecord("codex_core::server", `the disk is full, "target":"codex_core::responses_retry"`),
+				codexRetry("unexpected status 500: Bearer placeholder-token\n2026-12-16T18:40:01.000000Z ERROR codex_core: placeholder-token"),
+				"thread 'main' panicked at src/main.rs:1:1:",
+				"a panic's own line",
+				codexRequest("Request completed", "status", "200 OK", "headers", `{"set-cookie": "placeholder-token"}`),
+			}, "\n") + "\nLINE\n" + c.end
+			if err := b.WriteFile(t.Context(), b.Home()+"/scenario.sh", []byte(scenario)); err != nil {
+				t.Fatal(err)
+			}
+			seat := seatEnv()
+			seat["CODEX_API_KEY"] = "sign-in-placeholder"
+			handle, err := runner.Start(t.Context(), b, sandbox.RunRequest{Brief: "begin", Env: launchEnv(t, executor.CodexName, runner, b, seat)})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			awaitOver(t, runner, b, handle, time.Minute, "a stand-in failing at once takes seconds")
+			said := boxFile(t, b, p.Err())
+			for _, want := range []string{c.says, "the disk is full", "panicked at src/main.rs", "a panic's own line"} {
+				if !strings.Contains(said, want) {
+					t.Errorf("the run's error stream lacks %q:\n%s", want, said)
+				}
+			}
+			if strings.Contains(said, "placeholder-token") {
+				t.Errorf("the run's error stream holds a retry's words:\n%s", said)
+			}
+			if _, err := os.Stat(p.CodexServerLog()); !os.IsNotExist(err) {
+				t.Errorf("the server's log is left in the box (%v)", err)
+			}
+		})
 	}
-	writeBoxStandIn(t, b, bin, strings.Replace(string(standIn), "\n  exit 0;;\nesac\nexit 2\n", "\n  exit 1;;\nesac\nexit 2\n", 1))
-	scenario := "{ " + appendTo(p.CodexServerLog()) + "; } <<'LINE'\n" +
-		"\x1b[2m2026-12-16T18:40:01.000000Z\x1b[0m \x1b[31mERROR\x1b[0m \x1b[2mcodex_core::server\x1b[0m\x1b[2m:\x1b[0m the disk is full\n" +
-		codexRetryLine + "unexpected status 500: Bearer placeholder-token\nand a second line, placeholder-token\n" +
-		codexRequest("completed", "status", "200 OK", "headers", `{"set-cookie": "placeholder-token"}`) + "\nLINE\n"
-	if err := b.WriteFile(t.Context(), b.Home()+"/scenario.sh", []byte(scenario)); err != nil {
-		t.Fatal(err)
-	}
-	seat := seatEnv()
-	seat["CODEX_API_KEY"] = "sign-in-placeholder"
-	handle, err := runner.Start(t.Context(), b, sandbox.RunRequest{Brief: "begin", Env: launchEnv(t, executor.CodexName, runner, b, seat)})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	awaitOver(t, runner, b, handle, time.Minute, "a stand-in failing at once takes seconds")
-	said := boxFile(t, b, p.Err())
-	if !strings.Contains(said, "codex app-server said:") || !strings.Contains(said, "the disk is full") {
-		t.Errorf("the run's error stream lacks its server's words:\n%s", said)
-	}
-	if strings.Contains(said, "placeholder-token") {
-		t.Errorf("the run's error stream holds a retry's words:\n%s", said)
-	}
-	for _, left := range []string{p.CodexServerLog(), p.CodexServerLog() + ".said"} {
-		if _, err := os.Stat(left); !os.IsNotExist(err) {
-			t.Errorf("%s is left in the box (%v)", left, err)
+}
+
+// A RUN ON A RELEASE NOT MEASURED SAYS ITS LOST REQUESTS WERE NOT READ, whatever
+// its stream says of one: that release may word one otherwise. One on a release
+// measured is not short, a run charged nothing is none short, and a gap the run
+// has of its own stands, as the fixtures of the runners not named have: they make
+// requests and state no spend. Every runner's releases are held by [TestEveryRegisteredRunnerSaysALostRequest].
+//
+// Mutation: take the words of any release, mark over the run's own gap, or mark
+// a run charged nothing, and a row goes red.
+func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
+	t.Parallel()
+	stated := []string{executor.AntigravityCLIName, executor.ClaudeCodeName, executor.CodexName, executor.CopilotName}
+	chargeNone := []string{executor.HermesName, executor.MuseName, executor.PiName}
+	for _, name := range executor.Names() {
+		h := harnessOf(t, name)
+		marked := func(release, mark string) (types.SpendGap, types.SpendGapWhy) {
+			runner, b := reportedRun(t, h, statedStream(name)+"\n"+mark+"\n")
+			b.Put(executor.PathsFor(b).SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000001\ncontinued no\nwhy \nrelease "+release+"\n")
+			res, _ := collectedFrom(t, runner, b, nil)
+			return res.SpendGap, res.SpendGapWhy
+		}
+		releases := executor.LostReleases[name]
+		measured := releases[len(releases)-1]
+		ownGap, own := marked(measured, "")
+		none := slices.Contains(chargeNone, name)
+		if (none || slices.Contains(stated, name)) != (ownGap == "") {
+			t.Errorf("%s on a release measured, no request lost, is marked %q (%q)", name, ownGap, own)
+			continue
+		}
+		for _, c := range []struct {
+			release, mark string
+			want          types.SpendGapWhy
+		}{
+			{measured, executor.LostRequestMark, types.SpendWhyRequestLost},
+			{"99.0.0", "", types.SpendWhyLostUnread},
+			{"99.0.0", executor.LostRequestMark, types.SpendWhyLostUnread},
+			{"", "", types.SpendWhyLostUnread},
+		} {
+			wantGap, want := types.SpendCut, c.want
+			switch {
+			case ownGap != "":
+				wantGap, want = ownGap, own
+			case none && want == types.SpendWhyLostUnread:
+				wantGap, want = "", ""
+			case none:
+				wantGap = types.SpendUnknown
+			}
+			if gap, why := marked(c.release, c.mark); gap != wantGap || why != want {
+				t.Errorf("%s %q, mark %q: marked %q (%q), want %q (%q)", name, c.release, c.mark, gap, why, wantGap, want)
+			}
 		}
 	}
 }
@@ -601,13 +691,13 @@ func TestACodexRunsLogFilterIsItsServersAlone(t *testing.T) {
 	t.Parallel()
 	for own, want := range map[string]string{"": "", `info,a="b\c"`: `shell_environment_policy.set.RUST_LOG="info,a=\"b\\c\""`} {
 		runner, b, record := shellCodexBox(t)
-		if err := b.WriteFile(t.Context(), b.Home()+"/scenario.sh", []byte("printenv RUST_LOG\n")); err != nil {
+		if err := b.WriteFile(t.Context(), b.Home()+"/scenario.sh", []byte("printenv RUST_LOG; printenv LOG_FORMAT\n")); err != nil {
 			t.Fatal(err)
 		}
 		seat := seatEnv()
 		seat["CODEX_API_KEY"] = "sign-in-placeholder"
 		if own != "" {
-			seat["RUST_LOG"] = own
+			seat["RUST_LOG"], seat["LOG_FORMAT"] = own, "pretty"
 		}
 		handle, err := runner.Start(t.Context(), b, sandbox.RunRequest{Brief: "begin", Env: launchEnv(t, executor.CodexName, runner, b, seat)})
 		if err != nil {
@@ -619,14 +709,17 @@ func TestACodexRunsLogFilterIsItsServersAlone(t *testing.T) {
 		if got := strings.Contains(said, "shell_environment_policy.set.RUST_LOG"); got != (want != "") || !strings.Contains(said, want) {
 			t.Errorf("RUST_LOG=%q: the server was started with\n%s\nwant %q", own, said, want)
 		}
+		if got := strings.Contains(said, `shell_environment_policy.set.LOG_FORMAT="pretty"`); got != (want != "") {
+			t.Errorf("RUST_LOG=%q: the box's own format handed back: %t\n%s", own, got, said)
+		}
 		first := own
 		if first == "" {
 			first = "error"
 		}
-		if got := boxFile(t, b, b.Home()+"/observed"); got != first+",codex_core::responses_retry=warn,codex_http_client::client=debug\n" {
+		if got := boxFile(t, b, b.Home()+"/observed"); got != first+",codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug\njson\n" {
 			t.Errorf("RUST_LOG=%q: the server logs by %q", own, got)
 		}
-		if excluded := codexShellExcluded(t, argv); !strings.Contains(strings.Join(excluded, " "), "RUST_LOG") {
+		if excluded := codexShellExcluded(t, argv); !slices.Contains(excluded, "RUST_LOG") || !slices.Contains(excluded, "LOG_FORMAT") {
 			t.Errorf("the server's filter reaches the model's commands: %v", excluded)
 		}
 	}

@@ -578,6 +578,9 @@ const (
 	RecordsReadMark = recordsReadMark
 )
 
+// LostReleases is each runner's releases its lost requests were measured on.
+var LostReleases = lostReleases
+
 // LostRequestMark is the line that says a run's harness lost a model request.
 const LostRequestMark = lostRequestMark
 

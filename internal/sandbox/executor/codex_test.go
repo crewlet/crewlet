@@ -788,7 +788,7 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 	// SERVER'S LOG FILTER: those are what Codex's shell_environment_policy
 	// excludes, and nothing else, the sign-in and every OTEL_ variable included.
 	excluded := codexShellExcluded(t, recorded(t, record, "server-argv"))
-	if want := []string{"CREWLET_NOTES_URL", "CREWLET_SKILLS_URL", "RUST_LOG"}; !slices.Equal(excluded, want) {
+	if want := []string{"CREWLET_NOTES_URL", "CREWLET_SKILLS_URL", "RUST_LOG", "LOG_FORMAT"}; !slices.Equal(excluded, want) {
 		t.Errorf("the commands the model runs start without %q, want %q", excluded, want)
 	}
 	if got := boxFile(t, box, p.CodexNotesURL()); got != codexBridgeURL+"/steer" {
