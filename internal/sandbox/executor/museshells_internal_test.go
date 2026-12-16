@@ -110,17 +110,22 @@ func museShellLines(t *testing.T, commands ...string) string {
 
 // A SHELL'S NAME IS ITS COMMAND'S FIRST LINE, WITHIN A BOUND, ESCAPES INTACT:
 // the script names a session's first five, counting all, each its command's
-// first line, cut to 800 bytes where it ends no escape midway, and the run
-// keeps five across its sessions, each to [sandbox.MaxShellNameRunes].
+// first line, ending no escape midway, past 800 bytes cut with the word the
+// cut fell in (a token's head), and the run keeps five across its sessions,
+// each to [sandbox.MaxShellNameRunes].
 //
-// Mutation: keep a command's later lines, or cut through an escape, or name
-// past five, and the script's line or the run's names read so.
+// Mutation: keep a command's later lines, cut through an escape or a word,
+// or name past five, and the script's line or the run's names read so.
 func TestAMuseShellIsNamedByItsCommandsFirstLineWithinABound(t *testing.T) {
 	t.Parallel()
 	heredoc := "cat > \"notes.md\" <<'EOF'\n" + strings.Repeat("a line\n", 100) + "EOF"
-	cutAt := strings.Repeat("x", 799) + `"` + strings.Repeat("y", 50)
+	// PAST 800 BYTES, the word the cut falls in goes: a token's head here.
+	cutAt := strings.Repeat("x", 700) + " " + strings.Repeat("y", 90) + " ghp_" + strings.Repeat("Zz9", 12)
+	// A LITERAL BACKSLASH BEFORE AN n, which the first-line rule cuts at, never
+	// ends the name mid-escape.
+	escaped := `echo a\nb`
 	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
-		out := runSh(t, awk.with("printf '%s' "+shellword.Quote(museShellLines(t, heredoc, cutAt, "c", "d", "e", "f"))+
+		out := runSh(t, awk.with("printf '%s' "+shellword.Quote(museShellLines(t, heredoc, cutAt, escaped, "d", "e", "f"))+
 			" | "+museShellsOut()))
 		var line struct {
 			Stopped int      `json:"stopped"`
@@ -129,7 +134,8 @@ func TestAMuseShellIsNamedByItsCommandsFirstLineWithinABound(t *testing.T) {
 		if err := json.Unmarshal(bytes.TrimSpace(out), &line); err != nil {
 			t.Fatalf("the script's line %q: %v", out, err)
 		}
-		want := []string{`cat > "notes.md" <<'EOF'`, strings.Repeat("x", 799), "c", "d", "e"}
+		want := []string{`cat > "notes.md" <<'EOF'`, strings.Repeat("x", 700) + " " + strings.Repeat("y", 90) + "…",
+			"echo a", "d", "e"}
 		if line.Stopped != 6 || !slices.Equal(line.Names, want) {
 			t.Errorf("the script's line names %q of %d; want %q of 6", line.Names, line.Stopped, want)
 		}

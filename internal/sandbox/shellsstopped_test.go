@@ -57,6 +57,32 @@ func TestTheShellsARunStoppedAreNamedWithinABound(t *testing.T) {
 	}
 }
 
+// A SHELL'S NAME NEVER KEEPS A CREDENTIAL: the name reaches the next turn's
+// prompt and the run's record, so each is redacted whole, as the report is,
+// before its first line is taken and cut: a token in a name, one the
+// 200-character cut falls in, and one on a later line are none of them kept,
+// not even in part.
+//
+// Mutation: redact after the cut, and the straddling token's head is kept;
+// redact nothing, and the first is.
+func TestAShellsNameNeverKeepsACredential(t *testing.T) {
+	t.Parallel()
+	token := "ghp_" + strings.Repeat("Zz9", 12)
+	for _, tc := range []struct{ name, in string }{
+		{"in the name", "curl -H 'Authorization: token " + token + "' https://example.com"},
+		{"straddling the cut", strings.Repeat("a", MaxShellNameRunes-10) + " " + token},
+		{"on a later line", "echo start\nexport GH_TOKEN=" + token},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			kept, _ := BoundShells([]string{tc.in})
+			if len(kept) != 1 || strings.Contains(kept[0], token[:8]) {
+				t.Errorf("BoundShells kept %q; want no part of the token", kept)
+			}
+		})
+	}
+}
+
 // A RUN THAT ENDED ON ITS OWN OVER SHELLS IT LEFT IN THE BACKGROUND SAYS SO,
 // UNMARKED: its report names them as stopped with it, their results not in its
 // answer, while the run stays a success with no sub-agent or spend mark and

@@ -25,7 +25,7 @@ const codexShellsJudge = shellNamesAwk + `function call(l) { if (match(l, /"call
 function argcmd(l,   i, c, t, esc) {
 	if (!match(l, /\\"cmd\\": *\\"/)) return ""
 	t = ""; esc = 0
-	for (i = RSTART + RLENGTH; i <= length(l) && length(t) < 800; i++) {
+	for (i = RSTART + RLENGTH; i <= length(l) && length(t) <= 800; i++) {
 		c = substr(l, i, 1)
 		if (c == "\\") { i++; c = substr(l, i, 1); if (c != "\\" && c != "\"") c = "\\" c }
 		if (!esc && c == "\"") break

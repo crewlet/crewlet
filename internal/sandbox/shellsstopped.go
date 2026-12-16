@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // MaxShellsNamed and MaxShellNameRunes bound what a run's report says of the
@@ -17,16 +19,18 @@ const (
 	MaxShellNameRunes = 200
 )
 
-// BoundShells is names held to [MaxShellsNamed], each its first non-empty
-// line cut to [MaxShellNameRunes] (an ellipsis ending one cut), and how many
-// more there were. A runner's collection sets [Result.ShellsStopped] with it.
+// BoundShells is names held to [MaxShellsNamed], each redacted whole as the
+// run's report is ([redact.Secrets]), then its first non-empty line cut to
+// [MaxShellNameRunes] (an ellipsis ending one cut), and how many more there
+// were: a command may hold a credential, and half of one cut first no longer
+// reads as one. A runner's collection sets [Result.ShellsStopped] with it.
 func BoundShells(names []string) (kept []string, more int) {
 	for _, name := range names {
 		if len(kept) == MaxShellsNamed {
 			more++
 			continue
 		}
-		kept = append(kept, shellLine(name))
+		kept = append(kept, shellLine(redact.Secrets(name)))
 	}
 	return kept, more
 }

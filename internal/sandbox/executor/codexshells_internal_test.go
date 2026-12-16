@@ -141,10 +141,26 @@ func TestACodexRunNamesTheShellsThatEndedWithItUnmarked(t *testing.T) {
 // arguments are JSON inside the rollout's JSON, so a cmd holding quotes and a
 // heredoc is named by its first line, its quotes whole.
 //
-// Mutation: undo no escape, or keep the heredoc's later lines, and it reads so.
+// A cmd past 800 bytes loses the word the cut falls in, so a token's head
+// never reaches the redactor half.
+//
+// Mutation: undo no escape, keep the heredoc's later lines, or read the cmd
+// only to 800 bytes (the cut then unseen), and it reads so.
 func TestACodexShellIsNamedByItsCallsCmd(t *testing.T) {
 	t.Parallel()
-	args, err := json.Marshal(map[string]any{"cmd": "cat > \"a b.md\" <<'EOF'\nline \\ one\nEOF", "yield_time_ms": 250})
+	for _, tc := range []struct{ cmd, want string }{
+		{"cat > \"a b.md\" <<'EOF'\nline \\ one\nEOF", `cat > "a b.md" <<'EOF'`},
+		{strings.Repeat("x", 790) + " ghp_" + strings.Repeat("Zz9", 12), strings.Repeat("x", 790) + "…"},
+	} {
+		codexShellNamed(t, tc.cmd, tc.want)
+	}
+}
+
+// codexShellNamed holds the judge to naming a background shell whose call's
+// cmd is cmd as want, under every awk a box may carry.
+func codexShellNamed(t *testing.T, cmd, want string) {
+	t.Helper()
+	args, err := json.Marshal(map[string]any{"cmd": cmd, "yield_time_ms": 250})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,8 +177,8 @@ func TestACodexShellIsNamedByItsCallsCmd(t *testing.T) {
 		var line struct {
 			Names []string `json:"names"`
 		}
-		if err := json.Unmarshal(bytes.TrimSpace(out), &line); err != nil || !slices.Equal(line.Names, []string{`cat > "a b.md" <<'EOF'`}) {
-			t.Errorf("the judge printed %q (%v); want the cmd's first line, its quotes whole", out, err)
+		if err := json.Unmarshal(bytes.TrimSpace(out), &line); err != nil || !slices.Equal(line.Names, []string{want}) {
+			t.Errorf("the judge printed %q (%v); want it named %q", out, err, want)
 		}
 	})
 }
