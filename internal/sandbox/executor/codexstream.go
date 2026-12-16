@@ -46,6 +46,9 @@ type codexEvent struct {
 	Item     *codexItem      `json:"item"`
 	Line     json.RawMessage `json:"line"`
 	Rounds   int             `json:"rounds"`
+	// Spawned and Active are a [codexSubagentsEvent]'s.
+	Spawned *int `json:"spawned"`
+	Active  int  `json:"active"`
 }
 
 // codexError is a turn.failed event's error.
@@ -100,6 +103,11 @@ type codexEvents struct {
 	capped      int
 	interrupted bool
 	helperLost  bool
+	// subagentsSaid is whether the script counted the run's sub-agent threads
+	// ([codexSubagentsEvent]), and subagentsWorking those still working as the
+	// run ended.
+	subagentsSaid    bool
+	subagentsWorking int
 	// responses is the model responses the run's rollout lines record
 	// ([codexEvents.Requests]), counted as each line is fed, whatever the
 	// rollout's bound kept of it; skippedResponses, those of lines past the
@@ -188,6 +196,10 @@ func (d *codexEvents) Line(line []byte) {
 		d.keepRollout(ev.Line)
 	case codexCappedEvent:
 		d.capped = max(ev.Rounds, 1)
+	case codexSubagentsEvent:
+		if ev.Spawned != nil {
+			d.subagentsSaid, d.subagentsWorking = true, ev.Active
+		}
 	case codexHelperLostEvent:
 		d.helperLost = true
 		d.transcript.add(activityline.Words(activityline.TagError, codexHelperLostWords))
@@ -430,8 +442,25 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendUnknown, types.SpendWhyRolloutLineTorn
 	case d.tornUsage > 0:
 		return types.SpendCut, types.SpendWhyRolloutLineTorn
+	case d.subagentsWorking > 0:
+		// A REQUEST IN FLIGHT as the run ended states no usage anywhere.
+		return types.SpendCut, types.SpendWhySubagentCut
 	}
 	return "", ""
+}
+
+// subagentGap is the run's sub-agents' end ([sandbox.Result.SubagentGap]):
+// cut where the script counted one still working as the run ended, unknown
+// where it counted none at all (the run killed before it could), a run that
+// reported no thread excepted: it started none.
+func (d *codexEvents) subagentGap() types.SubagentGap {
+	switch {
+	case d.subagentsWorking > 0:
+		return types.SubagentCut
+	case !d.subagentsSaid && d.threadID != "":
+		return types.SubagentUnknown
+	}
+	return ""
 }
 
 // reportedWindow implements [windowReporter]: the raw window Codex held the
@@ -614,7 +643,8 @@ func (d *codexEvents) Result() sandbox.Result {
 	if !d.sawLine {
 		return sandbox.Result{Error: "the harness produced no output"}
 	}
-	res := sandbox.Result{Text: d.answer, SessionID: d.threadID, DeliveredRefs: deliveredRefs(d.answer)}
+	res := sandbox.Result{Text: d.answer, SessionID: d.threadID, DeliveredRefs: deliveredRefs(d.answer),
+		SubagentGap: d.subagentGap()}
 	if d.answerDropped > 0 {
 		res.Text = withNote(res.Text, fmt.Sprintf("(%s more of the answer not kept: past the %s a run's "+
 			"answer is read to)", humanSize(int64(d.answerDropped)), humanSize(int64(d.bound()))))

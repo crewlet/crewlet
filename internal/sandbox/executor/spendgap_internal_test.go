@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -335,7 +336,7 @@ var spendGapRows = map[string]spendGapRow{
 	ClaudeCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyNoResult, types.SpendWhyModelUsageUnread,
 		types.SpendWhySubagentsUnsaid}},
 	CodexName: {Cases: []types.SpendGapWhy{types.SpendWhyRolloutUnread, types.SpendWhyRolloutLineTorn,
-		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread}},
+		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread, types.SpendWhySubagentCut}},
 	GeminiCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyResultUnread}},
 	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
 		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordRefused,
@@ -346,7 +347,7 @@ var spendGapRows = map[string]spendGapRow{
 	CopilotName: {Cases: compactions},
 	GrokName: {Cases: []types.SpendGapWhy{types.SpendWhyUsageLineUnread, types.SpendWhyMemoryUncounted,
 		types.SpendWhyRequestLogsUnread, types.SpendWhyRequestLogPartial}},
-	MuseName: {Cases: compactions},
+	MuseName: {Cases: append(slices.Clone(compactions), types.SpendWhySubagentCut)},
 	KimiName: {Cases: usageLines},
 	// Hermes's plugin records each auxiliary call that states usage: one that
 	// states none is neither charged nor counted, and the run is not marked.

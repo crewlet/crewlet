@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -54,6 +55,9 @@ type musePayload struct {
 
 	// Models is the run's usage, once per run.
 	Models []museUsage `json:"models"`
+
+	// RunID is a session record's thread: a subagent's own.
+	RunID string `json:"run_id"`
 }
 
 // museTraceEvent is the type of the lines a run's script adds to its stream
@@ -190,6 +194,13 @@ const (
 	museCapped    = "model did not reach a terminal state within "
 )
 
+// museTerminalNeedle picks out the session record of a thread's run ending,
+// `terminal` completed or failed, which a subagent's record writes as its
+// last (measured on 1.4.25: every one of 7, a child failed by its own step
+// limit's included): a subagent the script added requests of and no
+// terminal was still working as the run ended ([museEvents.subagentGap]).
+const museTerminalNeedle = `"kind":"terminal"`
+
 // museChildMark is the type of the line a run's script adds to its stream
 // once its harness exits, after which every line is a `model_completed`
 // record of one of the session's subagents' threads written by this run
@@ -241,6 +252,10 @@ type museEvents struct {
 	requests    int
 	marked      bool
 	compactions museCompactions
+
+	// children is each subagent thread the script added records of, true
+	// where the last of them was its run's terminal.
+	children map[string]bool
 
 	transcript transcriptLines
 	following  bool
@@ -335,6 +350,13 @@ func (d *museEvents) Line(line []byte) {
 		// ONLY AFTER THE MARK: the script adds the run's subagents' requests
 		// there, and the stream itself prints no record of a session. A trace
 		// counts a request as the main thread's does, a completion charges it.
+		if d.marked && p.RunID != "" {
+			if d.children == nil {
+				d.children = map[string]bool{}
+			}
+			// ITS LAST RECORD SAYS: a child woken again after a terminal works anew.
+			d.children[p.RunID] = p.Event.Kind == "terminal"
+		}
 		switch {
 		case !d.marked:
 		case p.Event.Kind == museTraceKind:
@@ -418,6 +440,21 @@ func (d *museEvents) runSpend() (runSpend, bool) {
 		cacheWrite: u.CacheWriteTokens, output: u.OutputTokens}, true
 }
 
+// subagentGap is the run's subagents' end ([sandbox.Result.SubagentGap]): cut
+// where a subagent the script added records of has no terminal among them,
+// unknown where the script added none at all (the run killed first).
+func (d *museEvents) subagentGap() types.SubagentGap {
+	if !d.marked {
+		return types.SubagentUnknown
+	}
+	for _, ended := range d.children {
+		if !ended {
+			return types.SubagentCut
+		}
+	}
+	return ""
+}
+
 // limitReport is the run's rate limit or spent balance line ([limitReporter]):
 // its failed terminal, only where Muse's own failure names one.
 func (d *museEvents) limitReport() string { return d.limit }
@@ -446,7 +483,8 @@ func (d *museEvents) Result() sandbox.Result {
 	}
 	d.flush()
 	text := strings.TrimSpace(d.answer)
-	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
+	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests,
+		SubagentGap: d.subagentGap()}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)

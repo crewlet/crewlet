@@ -168,6 +168,7 @@ func TestEveryMapAReadingHoldsIsChargedAtItsPuts(t *testing.T) {
 		"kimiEvents.steps":     "each turn's most steps, set and raised, never deleted",
 		"codexResponses.turns": "each of the run's own turns, set, never deleted",
 		"codexResponses.under": "each root turn's sub-agent responses, raised, never deleted",
+		"museEvents.children":  "each subagent thread the script added records of, set, never deleted",
 	}
 	roots := []reflect.Type{reflect.TypeFor[follower](), reflect.TypeFor[demotedCount]()}
 	for _, h := range Registered() {

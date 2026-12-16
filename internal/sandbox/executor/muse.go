@@ -424,7 +424,7 @@ func museChildUsage(paths Paths) (before, after string) {
 		`{ find "$x/subagent" \( -name session.jsonl -o -type l \) 2> /dev/null || echo; } | ` +
 		`while IFS= read -r f; do crplain "$f" || { crunread; continue; }; ` +
 		`n=$(` + museChildBefore(paths) + `) || { crunread; continue; }; ` +
-		`crpast "${n:-0}" "$f" | grep -F -e '"kind":"model_completed"' -e ` + q(museTraceNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` +
+		`crpast "${n:-0}" "$f" | grep -F -e '"kind":"model_completed"' -e ` + q(museTraceNeedle) + ` -e ` + q(museTerminalNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` +
 		q(unreadRecordMark) + `; done; fi; fi` + "\n" + recordsRead()
 	return before, after
 }

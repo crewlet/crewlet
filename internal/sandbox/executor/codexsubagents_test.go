@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -75,8 +76,9 @@ func TestACodexRunWaitsForItsSubAgentsThenAnswersOnTheirResults(t *testing.T) {
 	if follow := strings.TrimSpace(strings.Join(recorded(t, record, "stdin-follow"), "\n")); follow != executor.CodexSubagentsFollowUp {
 		t.Errorf("the turn after the sub-agents was briefed %q", follow)
 	}
-	if !res.Success || res.Text != "after-subagents" {
-		t.Errorf("the run collects success %v, %q (%q); want the last turn's answer", res.Success, res.Text, res.Error)
+	if !res.Success || res.Text != "after-subagents" || res.SubagentGap != "" {
+		t.Errorf("the run collects success %v, %q (%q), sub-agents %q; want the last turn's answer, whole",
+			res.Success, res.Text, res.Error, res.SubagentGap)
 	}
 	if got := subagentsLine(t, box); got != `{"type":"crewlet.subagents","spawned":1,"active":0}` {
 		t.Errorf("the stream's sub-agent count is %q", got)
@@ -96,8 +98,8 @@ func TestACodexRunThatSpawnedNoSubAgentTakesNoFurtherTurn(t *testing.T) {
 	if execs := recorded(t, record, "execs"); len(execs) != 1 {
 		t.Errorf("execs %q; want the run's own turn alone", execs)
 	}
-	if !res.Success || res.Text != "done" {
-		t.Errorf("the run collects success %v, %q (%q)", res.Success, res.Text, res.Error)
+	if !res.Success || res.Text != "done" || res.SubagentGap != "" {
+		t.Errorf("the run collects success %v, %q (%q), sub-agents %q", res.Success, res.Text, res.Error, res.SubagentGap)
 	}
 	if got := subagentsLine(t, box); got != `{"type":"crewlet.subagents","spawned":0,"active":0}` {
 		t.Errorf("the stream's sub-agent count is %q", got)
@@ -106,7 +108,7 @@ func TestACodexRunThatSpawnedNoSubAgentTakesNoFurtherTurn(t *testing.T) {
 
 // AN OPEN CODEX RUN STILL ENDS ON REQUEST: asked to end while its sub-agent
 // works, the run ends at once, takes no further turn, and its stream says the
-// sub-agent was still working.
+// sub-agent was still working, which marks its answer and its charge cut.
 //
 // Mutation: leave the wait out of the end protocol, or read the count only
 // where the wait finished, and the run never ends or says nothing.
@@ -126,6 +128,11 @@ func TestAnOpenCodexRunStillEndsOnRequest(t *testing.T) {
 	}
 	if res.Success || res.JobEnd == "" {
 		t.Errorf("an ended run collects success %v, end %q", res.Success, res.JobEnd)
+	}
+	// R4'S TWO MARKS: the answer is not the whole work, and the charge is short.
+	if res.SubagentGap != types.SubagentCut || res.SpendGap != types.SpendCut || res.SpendGapWhy != types.SpendWhySubagentCut {
+		t.Errorf("an ended run whose sub-agent worked is marked %q, spend %q (%q); want both cut", res.SubagentGap,
+			res.SpendGap, res.SpendGapWhy)
 	}
 	if execs := recorded(t, record, "execs"); len(execs) != 1 {
 		t.Errorf("execs %q; want no turn after the end", execs)

@@ -9,10 +9,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -162,6 +164,9 @@ func TestAMuseRunCountsEverySubagentsRequests(t *testing.T) {
 				t.Errorf("result turns %d, success %v (%q); want %d and a success", res.Turns, res.Success, res.Error,
 					run.answered)
 			}
+			if res.SubagentGap != "" || res.SpendGap != "" {
+				t.Errorf("a run whose subagents all ended is marked %q, spend %q", res.SubagentGap, res.SpendGap)
+			}
 			if in := res.InputTokens; in != run.in || res.OutputTokens != run.out {
 				t.Errorf("charged %d in, %d out; want what the model served, %d and %d", in, res.OutputTokens,
 					run.in, run.out)
@@ -235,6 +240,47 @@ func TestAMuseSubagentRecordNamedOutsideItsSessionCountsNothing(t *testing.T) {
 		if err != nil || got.Requests != c.want {
 			t.Errorf("a record named %s (%q) counts %+v (%v), want %d", why, c.line, got, err, c.want)
 		}
+	}
+}
+
+// A MUSE SUBAGENT STILL WORKING AS THE RUN ENDED IS CUT: one whose record
+// the script added holds no terminal (an end, a deadline or a kill cut it),
+// so the run's answer is not its whole work and its charge is short; a stream
+// the script added no records to cannot say.
+//
+// Mutation: read a child's terminal off any record, or mark no gap where the
+// mark is missing, and a row goes red.
+func TestAMuseSubagentStillWorkingAsTheRunEndedIsCut(t *testing.T) {
+	t.Parallel()
+	run := museSubagentRuns[0]
+	stream := museSubagentFixture(t, run.name+".stream.jsonl")
+	mark := []byte(`{"payload_type":"` + museChildMark + `"}` + "\n")
+	whole := museSubagentFixture(t, run.name+".child2.jsonl.gz")
+	var working []byte
+	for _, line := range bytes.SplitAfter(whole, []byte("\n")) {
+		if !bytes.Contains(line, []byte(museTerminalNeedle)) {
+			working = append(working, line...)
+		}
+	}
+	dec := museDecoded(t, slices.Concat(stream, mark, museSubagentFixture(t, run.name+".child1.jsonl.gz"), working))
+	if spend, why := dec.spendGap(); dec.Result().SubagentGap != types.SubagentCut || spend != types.SpendCut ||
+		why != types.SpendWhySubagentCut {
+		t.Errorf("a run whose subagent had no terminal is marked %q, spend %q (%q); want both cut",
+			dec.Result().SubagentGap, spend, why)
+	}
+	if res := museDecoded(t, slices.Concat(stream, mark, whole)).Result(); res.SubagentGap != "" {
+		t.Errorf("a run whose subagent ended is marked %q", res.SubagentGap)
+	}
+	// WOKEN AGAIN after its terminal, a subagent works anew: its last record says.
+	traces := bytes.SplitAfter(whole, []byte("\n"))
+	again := slices.Concat(whole, traces[slices.IndexFunc(traces, func(l []byte) bool {
+		return bytes.Contains(l, []byte(museTraceNeedle))
+	})])
+	if res := museDecoded(t, slices.Concat(stream, mark, again)).Result(); res.SubagentGap != types.SubagentCut {
+		t.Errorf("a run whose subagent worked again after its terminal is marked %q, want cut", res.SubagentGap)
+	}
+	if res := museDecoded(t, stream).Result(); res.SubagentGap != types.SubagentUnknown {
+		t.Errorf("a run whose script added no records is marked %q, want unknown", res.SubagentGap)
 	}
 }
 
