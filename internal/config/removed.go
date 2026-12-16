@@ -10,11 +10,9 @@ import "strings"
 //
 // The generic unknown-key refusal sends an upgrader to check spelling, and no
 // spelling of these works, so each entry says the key was removed and what
-// replaces it. An entry is a key whose author believes it still does
-// something the engine no longer does: the identity and access rewrite's
-// (ADR-0152), which change who reaches the deployment or what an agent may do
-// at a vendor, and the engine's own sub-agents', which the harness's own
-// sub-agents replace.
+// replaces it: the identity and access rewrite's (ADR-0152), which change who
+// reaches the deployment or what an agent may do at a vendor, and the engine's
+// own sub-agents', which the harness's own sub-agents replace.
 var removedKeys = map[string]string{
 	"APIAuth.allow_anonymous_read": "`api.auth.allow_anonymous_read` was " +
 		"removed. Remove it; every request now needs a credential. For a " +

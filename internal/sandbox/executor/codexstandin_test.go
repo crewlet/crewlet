@@ -250,12 +250,11 @@ const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 // argv, stdin and environment, clones ([codexStandInClone]), prints a turn
 // answering `done` on its thread (or [codexStandInThread]), appends one turn's
 // rollout (300 in, 200 cached, 40 out, a 258400 window, two plan windows) and
-// record/spawn's `thread|line` lines to each thread's (SESSION the run's;
-// `thread!|line` leaves the line torn, with no break),
-// waiting first for record/wait-steer's steer or record/final's refused
-// interrupt; record/block works until interrupted (exit 1, turn_aborted), its
-// server stops (exit 1) or SIGTERM (record/order); record/own-group: a group of
-// its own, only the script's `end` reaching it (a shell traps two SIGTERMs in one command once).
+// record/spawn's `thread|line` lines to each thread's (SESSION the run's, a
+// `thread!|line` line torn), waiting first for record/wait-steer's steer or
+// record/final's refused interrupt; record/block works until interrupted (exit
+// 1, turn_aborted), its server stops (exit 1) or SIGTERM (record/order);
+// record/own-group: a group of its own, only the script's `end` reaching it.
 func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 	t.Helper()
 	bin, err := os.Executable()

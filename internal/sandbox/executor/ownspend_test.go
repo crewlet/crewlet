@@ -444,10 +444,9 @@ func TestAContinuedOpenCodeRunIsChargedWhatItsSessionGained(t *testing.T) {
 // is charged nothing, its spend unknown; one whose sessions may run past the
 // list is charged what was listed, cut. Each says why.
 //
-// Mutation: drop the walk, stop at the children, count a child listed twice
-// twice, charge a session the run's does not lead to, mark a full list only
-// where it ends in the run's own, or mark either short
-// list as its closing report missing or not at all, and a case goes red.
+// Mutation: drop the walk or stop at the children, count a child twice, charge
+// another session's tree, mark a full list only where it ends in the run's
+// own, or give either short list no mark or another's, and a case goes red.
 func TestAnOpenCodeRunIsChargedEverySessionUnderItsOwn(t *testing.T) {
 	t.Parallel()
 	session := func(id, parent string, cost float64, in, out int) string {
