@@ -299,10 +299,10 @@ var harnessMemory = map[string]memoryStore{
 		// What carrying these would do: put code or configuration into what
 		// the next turn loads (its agents, plugins, hooks, servers and the
 		// files that index them), a session's own record or its sign-in.
-		Never: []string{".gemini/config/agents", ".gemini/config/plugins", ".gemini/antigravity-cli/plugins",
-			"**/.agents", "**/.agent", "**/_agents", "**/_agent", ".gemini/antigravity-cli",
+		Never: slices.Concat([]string{".gemini/config/agents", ".gemini/config/plugins",
+			".gemini/antigravity-cli/plugins"}, atAnyDepth(agyRootDirs), []string{".gemini/antigravity-cli",
 			".gemini/config/config.json", ".gemini/config/.migrated", ".gemini/config/projects", ".config/gcloud",
-			"**/hooks.json", "**/mcp_config.json", "**/rules.json", "**/skills.json", "**/plugins.json", "**/agents.json"},
+			"**/hooks.json", "**/mcp_config.json", "**/rules.json", "**/skills.json", "**/plugins.json", "**/agents.json"}),
 		Unswitched: "1.5.30 loads ~/.gemini/config's always-on rules and its skills at every start, under " +
 			"--agent too, and no setting or flag turns that off (measured, testdata/agy/1.5.30/memory)",
 		NoWebMarks: "a run's agent is declared no web tool (agyBoxTools: its five builtins and the four agy " +

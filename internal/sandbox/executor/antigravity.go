@@ -569,6 +569,16 @@ var agyBoxTools = []string{"edit_file", "read_file", "run_command", "update_step
 // plugins/.
 var agyRootDirs = []string{".agents", ".agent", "_agents", "_agent"}
 
+// atAnyDepth is a [memoryScope] Never pattern for each of dirs at any depth of
+// the home.
+func atAnyDepth(dirs []string) []string {
+	globs := make([]string, len(dirs))
+	for i, d := range dirs {
+		globs[i] = "**/" + d
+	}
+	return globs
+}
+
 // agyPluginFiles are where a plugin directory (`plugins/<p>/`) holds the
 // files agy 1.5.30 loads from it that can name a run's hook or server
 // (measured): one level of plugins, no deeper.
