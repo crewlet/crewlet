@@ -411,7 +411,7 @@ func museHeldAt(t *testing.T, awk boxAwk, name string, children, k int, extra st
 	if err := os.WriteFile(p.CountRecord(), []byte(p.Home+dir+"/session.jsonl\n0\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return strings.TrimSpace(string(runSh(t, awk.with(museHeldOpen(p)+"if museheld; then echo held; else echo open; fi\n")))) == "held"
+	return strings.TrimSpace(string(runSh(t, awk.with(museHeldOpen(p)+"if museheld > /dev/null; then echo held; else echo open; fi\n")))) == "held"
 }
 
 // museStreamAt is run name's stream as its script would leave it, its records
@@ -470,7 +470,7 @@ func museHeldOpenRuns(t *testing.T, awk boxAwk) {
 	for _, run := range []struct {
 		name     string
 		children int
-	}{{"shalone", 0}, {"shchild", 1}} {
+	}{{"shalone", 0}, {"shchild", 1}, {"mgap", 1}} {
 		main := bytes.SplitAfter(museSubagentFixture(t, run.name+".session.jsonl.gz"), []byte("\n"))
 		main = main[:len(main)-1] // the empty piece after the last line break
 		final := -1
@@ -502,5 +502,59 @@ func museHeldOpenRuns(t *testing.T, awk boxAwk) {
 		if museHeldAt(t, awk, run.name, run.children, len(main)-1, again) {
 			t.Errorf("%s whose main thread works again past its terminal is held", run.name)
 		}
+	}
+}
+
+// A CHILD OF AN EARLIER RUN HOLDS NO RUN OPEN: a child a killed run left with
+// no terminal has no lines past the run's launch ([Paths.MuseChildLines]),
+// so it is no child of this run, and a run its background shell alone holds
+// open is ended all the same; the same child with lines of this run holds it.
+//
+// Mutation: judge every child's lines, and the earlier run's child keeps a
+// continued run open to its deadline.
+func TestAMuseChildOfAnEarlierRunHoldsNoRunOpen(t *testing.T) {
+	t.Parallel()
+	main := bytes.SplitAfter(museSubagentFixture(t, "shalone.session.jsonl.gz"), []byte("\n"))
+	main = main[:len(main)-2] // up to the shell's end, its last line
+	trace := slices.IndexFunc(main, func(l []byte) bool { return bytes.Contains(l, []byte(museTraceNeedle)) })
+	dir := "/.local/share/muse/sessions/2026/12/16/" + museSubagentSession
+	for _, tc := range []struct {
+		name   string
+		before string
+		held   bool
+	}{{"its lines all before the launch", "1", true}, {"a line of this run", "0", false}} {
+		child := dir + "/subagent/old/session.jsonl"
+		p := museScriptHome(t, map[string]string{dir + "/session.jsonl": string(bytes.Join(main, nil)), child: string(main[trace])})
+		if err := os.WriteFile(p.CountRecord(), []byte(p.Home+dir+"/session.jsonl\n0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p.MuseChildLines(), []byte("       "+tc.before+" "+p.Home+child+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		held := strings.TrimSpace(string(runSh(t, museHeldOpen(p)+"if museheld > /dev/null; then echo held; else echo open; fi\n"))) == "held"
+		if held != tc.held {
+			t.Errorf("a run beside a child with %s: held %v, want %v", tc.name, held, tc.held)
+		}
+	}
+}
+
+// A MUSE RUN IS ENDED ON TWO POLLS THAT AGREE, NEVER ON ONE: the judge must
+// hold on two polls running, over the same lines, so a read between a
+// child's end and the main thread's next request, or of a half-written
+// record, never ends Muse; a poll that does not hold starts the count again.
+//
+// Mutation: end on the first hold, or keep the last hold across one that
+// failed, and Muse is ended a poll early.
+func TestAMuseRunIsEndedOnTwoPollsThatAgree(t *testing.T) {
+	t.Parallel()
+	p := museScriptHome(t, nil)
+	// THE POLL COUNT IN A FILE: museheld runs in a command substitution.
+	polls := shellword.Quote(filepath.Join(p.WorkDir(), "polls"))
+	out := runSh(t, museHeldOpen(p)+`museheld() { n=$(( $(cat `+polls+` 2> /dev/null || echo 0) + 1 )); echo "$n" > `+polls+`; case $n in 1) echo a;; 2) return 1;; *) echo a;; esac; }
+end() { echo "ended at $(cat `+polls+`)"; endhalted=1; }
+harness=$$; museshells
+`)
+	if got := strings.TrimSpace(string(out)); got != "ended at 4" {
+		t.Errorf("museshells over a hold, a miss and two holds: %q, want it ended at the fourth poll", got)
 	}
 }
