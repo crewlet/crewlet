@@ -285,6 +285,12 @@ type claudeEvents struct {
 	// them, unread whether one carried them unreadably ([claudeEvents.runSpend]).
 	own            runSpend
 	stated, unread bool
+	// began is whether the harness's opening line was read, since whether a
+	// request was answered with no result after it, and saved what its session's
+	// own totals say the run spent, nil where they say nothing
+	// ([claudeEvents.totals]): what a run stopped before its result is charged.
+	began, since bool
+	saved        *runSpend
 
 	// last is the input side of the main thread's newest request, 0 where
 	// none since the start or since a line cleared it ([claudeEvents.measure]);
@@ -381,7 +387,13 @@ func (d *claudeEvents) request() contextRead {
 // [claudeResultModelsMax], or no object: [claudeResult.sinceLastResult]): the
 // others' sum would charge some calls and not the rest. Stated by none, the run
 // is charged by its result's figures for its session ([Runner.ownSpend]).
+//
+// WHERE ITS LAST REQUESTS HAVE NO RESULT, stopped before one, its session's saved
+// totals state them all ([claudeTotalsEvent]).
 func (d *claudeEvents) runSpend() (runSpend, bool) {
+	if d.saved != nil && d.unresulted() {
+		return *d.saved, true
+	}
 	if d.unread {
 		return runSpend{}, false
 	}
@@ -391,12 +403,18 @@ func (d *claudeEvents) runSpend() (runSpend, bool) {
 // spendGap is how the run's spend falls short of what it spent
 // ([spendGapper]): cut where a result's per-model figures did not read, or a
 // release states none and the run's sub-agents made requests, so the run is
-// charged its result's main-thread `usage` alone; unknown where it made
-// requests and no result line was read, which states every figure.
+// charged its result's main-thread `usage` alone; and, where its session saved no
+// totals, as a harness killed outright leaves it: unknown where it started and no
+// result line was read, which states every figure, and cut where requests
+// followed its last one.
 func (d *claudeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	switch {
-	case !d.ended && d.requests.len() > 0:
+	case d.unresulted() && d.saved != nil:
+		return "", ""
+	case !d.ended && (d.began || d.requests.len() > 0):
 		return types.SpendUnknown, types.SpendWhyNoResult
+	case d.since && !d.unread:
+		return types.SpendCut, types.SpendWhyNoResult
 	case d.unread:
 		return types.SpendCut, types.SpendWhyModelUsageUnread
 	case !d.stated && d.subagent:
@@ -404,6 +422,9 @@ func (d *claudeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	}
 	return "", ""
 }
+
+// unresulted is whether a request of the run's may be in no result's figures.
+func (d *claudeEvents) unresulted() bool { return !d.ended || d.since }
 
 // lostRequest implements [requestLoser].
 func (d *claudeEvents) lostRequest() bool { return d.retried }
@@ -473,7 +494,10 @@ func (d *claudeEvents) Line(line []byte) {
 		// After the harness's result, whose spend is already read: the words alone.
 		d.transcript.add(activityline.Words(activityline.TagError, "the run ended: "+firstLine(
 			claudeUnbridgedFailure(looseString(ev.Source), looseString(ev.Agent)), transcriptDetailLimit)))
+	case claudeTotalsEvent:
+		d.totals(line)
 	case "system":
+		d.began = d.began || looseString(ev.Subtype) == "init"
 		if looseString(ev.Subtype) == subtypeCompactBoundary {
 			d.compactions++
 			if !claudeMainLine(ev.ParentToolUseID) {
@@ -495,6 +519,7 @@ func (d *claudeEvents) Line(line []byte) {
 		// request of the model's.
 		if looseString(message.Model) != claudeSyntheticModel {
 			d.requested(looseString(message.ID), !claudeMainLine(ev.ParentToolUseID))
+			d.since = true
 			d.named(looseString(message.Model))
 			// A reply gone quiet is asked for again without streaming, and no
 			// `api_retry` says so: that answer states its `stop_reason`, which a
@@ -543,7 +568,7 @@ func (d *claudeEvents) Line(line []byte) {
 			return nil
 		})
 	case "result":
-		d.ended, d.idle = true, true
+		d.ended, d.idle, d.since = true, true, false
 		// A run that succeeded ends on its final text, already carried as the
 		// assistant's last message, so its text is decoded only where it did
 		// not, to say how, as [ClaudeCode.Parse] reads the same line.
@@ -597,6 +622,7 @@ func (d *claudeEvents) Skipped(line LongLine) {
 				// A SKIPPED LINE WHOSE END NAMES NO PARENT is taken for a
 				// sub-agent's, whose transcript counts it: never twice.
 				d.requested(id, !bytes.Contains(line.Tail, []byte(`"parent_tool_use_id":null`)))
+				d.since = true
 			}
 		} else {
 			d.undecided++

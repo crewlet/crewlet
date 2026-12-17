@@ -27,6 +27,7 @@ type outcome struct {
 	Index     *int                  `json:"index"`
 	Reason    browser.RefusalReason `json:"reason"`
 	Field     string                `json:"field"`
+	Typed     int                   `json:"typed"`
 	Copied    string                `json:"copied"`
 	CopiedCut bool                  `json:"copied_cut"`
 	Expected  int64                 `json:"expected"`
@@ -1214,57 +1215,41 @@ func TestAKeyOrTextWaitsForTheGuardBoundedAsAPagesCallIs(t *testing.T) {
 // A DATE OR TIME IS TYPED A KEY A CALL: text into a field the guard finds typed
 // key by key goes one key a call, the guard read before each, only while the
 // hold holds and no dialog is open, printable ASCII alone, since Playwright
-// would press Enter for a line feed and insert any other. A key moving the
-// focus to a password field has the rest refused sensitive_field; a hold
-// ending under a key stops the text, not_held, a key past control.event_ms,
-// page_unresponsive, and one opening a dialog, dialog_open. On the probe's
-// clock, over stand-ins, on each Node.
-//
-// Mutations, each red: type the text in one call; keep a character past
-// printable ASCII; type on under a dialog; read the guard once a text.
+// would press Enter for a line feed and insert any other: the text stops at
+// another, keys_only, saying how many characters went. A key moving the focus
+// to a password field has the rest refused sensitive_field; a hold ending
+// under a key stops the text, not_held, one opening a dialog, dialog_open, and
+// one past control.event_ms, page_unresponsive, uncounted, as is a rest
+// inserted whole past it. On the probe's clock, over stand-ins, each Node.
+// Mutations, each red: type the text in one call; skip a character past
+// printable ASCII; type on under a dialog; read the guard once a text; count a
+// key, or a rest inserted whole, left to run.
 func TestADateOrTimeIsTypedAKeyACall(t *testing.T) {
 	const eventMS = 3_000
 	calendar := map[string]any{"class": "safe", "typed": true, "picker": "calendar"}
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		p := inputOn(t, env, nil)
-		stopped := func(what string, why browser.RefusalReason) {
+		refused := func(what string, seq int64, why browser.RefusalReason, typed, from int, calls ...string) {
 			t.Helper()
-			if got := p.last.answers(1); len(got) != 1 || got[0].Reason != why || got[0].Index == nil ||
-				*got[0].Index != 0 {
-				t.Errorf("%s: answered %+v, want %s at 0", what, got, why)
+			if got := p.last.answers(seq); len(got) != 1 || got[0].Reason != why || got[0].Index == nil ||
+				*got[0].Index != 0 || got[0].Typed != typed {
+				t.Errorf("%s: answered %+v, want %s at 0, %d typed", what, got, why, typed)
 			}
-			if made := p.last.calls(0); !slices.Equal(made, []string{"check", "type"}) {
-				t.Errorf("%s: the page was called %q, want the guard's check and one key", what, made)
+			if made := p.last.calls(from); !slices.Equal(made, calls) {
+				t.Errorf("%s: the page was called %q, want %q", what, made, calls)
 			}
 		}
 		p.do("found", calendar)
-		p.send(1, typed("12\t2\né5"))
-		p.applied("text holding a tab, a line feed and an accented letter", 1, 1)
-		var keys []any
-		for _, c := range p.last.Applied {
-			if c.Kind == "type" {
-				keys = append(keys, c.Args...)
-			}
-		}
-		if !slices.Equal(keys, []any{"1", "2", "2", "5"}) {
-			t.Errorf("the text was typed as %q, want 1, 2, 2 and 5, a key a call", keys)
-		}
-		read := []string{"check", "type", "check", "type", "check", "type", "check", "type"}
-		if made := p.last.calls(0); !slices.Equal(made, read) {
-			t.Errorf("the text called the page %q, want the guard read before each key", made)
+		p.send(1, typed("12\t2"))
+		refused("text holding a tab", 1, browser.RefusedKeysOnly, 2, 0, "check", "type", "check", "type", "check")
+		if keys := p.last.typedArgs(0); !slices.Equal(keys, []any{"1", "2"}) {
+			t.Errorf("the text was typed as %q, want 1 and 2, a key a call", keys)
 		}
 		from := len(p.last.Applied)
 		p.do("found", calendar, map[string]any{"class": "sensitive"})
 		p.send(2, typed("2026"))
-		if got := p.last.answers(2); len(got) != 1 || got[0].Reason != browser.RefusedSensitiveField ||
-			got[0].Index == nil || *got[0].Index != 0 {
-			t.Errorf("text whose first key moved the focus to a password field: answered %+v, want "+
-				"sensitive_field at 0", got)
-		}
-		if made := p.last.calls(from); !slices.Equal(made, []string{"check", "type", "check"}) {
-			t.Errorf("text whose first key moved the focus to a password field called the page %q, want one key",
-				made)
-		}
+		refused("text whose first key moved the focus to a password field", 2, browser.RefusedSensitiveField, 1,
+			from, "check", "type", "check")
 		p.do("found", calendar)
 		from = len(p.do("stall", []string{"type"}).Applied)
 		p.send(3, typed("2026"))
@@ -1279,7 +1264,17 @@ func TestADateOrTimeIsTypedAKeyACall(t *testing.T) {
 		p.do("stall", []string{"type"})
 		p.send(1, typed("2026"))
 		p.do("advance", eventMS)
-		stopped("text whose first key outlasted control.event_ms", browser.RefusedPageUnresponsive)
+		refused("text whose first key outlasted control.event_ms", 1, browser.RefusedPageUnresponsive, 0, 0,
+			"check", "type")
+
+		p.do("new", map[string]any{"event_ms": eventMS})
+		p.do("held", jobA, 1, browser.HoldHeld)
+		p.do("found", calendar, map[string]any{"class": "safe", "inserts": true})
+		p.do("stall", []string{"insert_text"})
+		p.send(1, typed("2026"))
+		p.do("advance", eventMS)
+		refused("text whose rest, inserted whole, outlasted control.event_ms", 1, browser.RefusedPageUnresponsive,
+			1, 0, "check", "type", "check", "insert_text")
 
 		p.do("new", map[string]any{})
 		p.do("held", jobA, 1, browser.HoldHeld)
@@ -1288,7 +1283,7 @@ func TestADateOrTimeIsTypedAKeyACall(t *testing.T) {
 		p.send(1, typed("2026"))
 		p.do("dialog", true)
 		p.do("apply_done")
-		stopped("text whose first key opened a dialog", browser.RefusedDialogOpen)
+		refused("text whose first key opened a dialog", 1, browser.RefusedDialogOpen, 1, 0, "check", "type")
 	})
 }
 

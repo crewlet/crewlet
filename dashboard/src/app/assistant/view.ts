@@ -10,7 +10,8 @@
  *
  * NEVER A VALUE: a field says only filled or empty, the text inside a field is
  * never read, and a subtree marked `data-assistant-private` is left out
- * whole. The outline goes to the model provider with the rest of the context.
+ * whole: it names nothing, fills no field and marks no step outside it. The
+ * outline goes to the model provider with the rest of the context.
  */
 
 import {
@@ -25,7 +26,19 @@ import {
 } from "~/contract/assistant.ts";
 import { pageContextFits, wireBytes } from "~/protocol/assistantWire.ts";
 import { SCREEN_SCROLL_ID } from "~/lib/scroller.ts";
-import { byIds, fieldKind, fold, isPrivate, labelOf, shown, textOf } from "./fields.ts";
+import {
+  byIds,
+  fieldKind,
+  fold,
+  isPrivate,
+  labelOf,
+  nameOf,
+  PRIVATE_ATTRIBUTE,
+  reachable,
+  sectionName,
+  shown,
+  textOf,
+} from "./fields.ts";
 
 /** Nesting past this is a layout, not an outline (`wire.pageViewMaxDepth`). */
 const MAX_DEPTH = 8;
@@ -36,18 +49,22 @@ function clip(text: string, max: number): string {
   return runes.length <= max ? runes.join("") : `${runes.slice(0, max - 1).join("")}…`;
 }
 
-/** An element's accessible name, from what names it or the text it draws. */
-function nameOf(el: Element): string {
-  return (
-    byIds(el, el.getAttribute("aria-labelledby")) ||
-    el.getAttribute("aria-label") ||
-    textOf(el) ||
-    el.getAttribute("title") ||
-    ""
-  );
+/** What is chosen in a group or a list of options. */
+const CHOSEN = '[aria-checked="true"], [aria-selected="true"], input:checked';
+
+/** Whether `node` shows any words but a private subtree's or a placeholder's. */
+function written(node: Node): boolean {
+  if (node.nodeType === 3) return fold(node.textContent ?? "") !== "";
+  if (node.nodeType !== 1) return false;
+  const el = node as Element;
+  if (!shown(el) || el.matches(`[${PRIVATE_ATTRIBUTE}], .is-placeholder`)) return false;
+  return Array.from(el.childNodes).some(written);
 }
 
-/** Whether a field holds a value, read without ever keeping the value. */
+/**
+ * Whether a field holds a value, read without ever keeping the value. One
+ * that only a private subtree shows is not told: the field reads as empty.
+ */
 function filledOf(el: Element, kind: AssistantViewFieldKind): boolean {
   if (el.tagName === "INPUT") {
     const input = el as HTMLInputElement;
@@ -56,15 +73,19 @@ function filledOf(el: Element, kind: AssistantViewFieldKind): boolean {
     return input.value !== "";
   }
   if (el.tagName === "TEXTAREA") return (el as HTMLTextAreaElement).value !== "";
-  if (el.tagName === "SELECT") return (el as HTMLSelectElement).value !== "";
+  if (el.tagName === "SELECT") {
+    const chosen = Array.from((el as HTMLSelectElement).selectedOptions);
+    return chosen.some((option) => option.value !== "" && !isPrivate(option));
+  }
   const checked = el.getAttribute("aria-checked");
   if (checked !== null) return checked === "true";
-  if (el.getAttribute("role") === "radiogroup") {
-    return el.querySelector('[aria-checked="true"], input:checked') !== null;
+  const role = el.getAttribute("role");
+  if (role === "radiogroup" || role === "listbox") {
+    return Array.from(el.querySelectorAll(CHOSEN)).some((option) => !isPrivate(option));
   }
   const value = el.getAttribute("aria-valuetext") ?? el.getAttribute("aria-valuenow");
   if (value !== null) return value !== "";
-  return (el.textContent ?? "").trim() !== "";
+  return written(el);
 }
 
 function disabledOf(el: Element): boolean {
@@ -78,11 +99,7 @@ function disabledOf(el: Element): boolean {
 /** The error a field shows: what it names as its error, else its description while invalid. */
 function errorOf(el: Element): string {
   if (el.getAttribute("aria-invalid") !== "true") return "";
-  return (
-    byIds(el, el.getAttribute("aria-errormessage")) ||
-    byIds(el, el.getAttribute("aria-describedby")) ||
-    "Invalid"
-  );
+  return byIds(el, "aria-errormessage") || byIds(el, "aria-describedby") || "Invalid";
 }
 
 const HEADING = /^H([1-6])$/;
@@ -90,6 +107,7 @@ const HEADING = /^H([1-6])$/;
 const INTERACTIVE =
   'button, a[href], input, select, textarea, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="combobox"]';
 const NOTICE_ROLES = new Set(["status", "note", "log"]);
+const LIST = 'ol, ul, [role="list"]';
 
 /** The outline as it is built: its entries and whether any were left out. */
 interface Builder {
@@ -111,27 +129,51 @@ function push(b: Builder, node: AssistantViewNode): void {
   b.nodes.push(out);
 }
 
-/** The entries for a list whose items are steps (one marked `aria-current="step"`). */
-function steps(b: Builder, list: Element, depth: number): void {
+/** Where an entry sits, `depth` named sections deep: no deeper than the engine takes. */
+function sits(depth: number): { depth?: number } {
+  return depth > 0 ? { depth: Math.min(depth, MAX_DEPTH) } : {};
+}
+
+/**
+ * What marks the step a person is on in `list`, whose items are steps if
+ * anything does. Only its own items are asked: a row of a list may draw a
+ * stepper of its own, whose steps are not the list's.
+ */
+function stepMarks(list: Element): Element[] {
+  return Array.from(list.querySelectorAll('[aria-current="step"]')).filter(
+    (mark) => mark.closest(LIST) === list && reachable(mark),
+  );
+}
+
+/** The entries for `list`, whose items are steps: the one holding any of `marks` is current. */
+function steps(b: Builder, list: Element, marks: readonly Element[], depth: number): void {
   for (const item of Array.from(list.children)) {
-    if (!shown(item) || isPrivate(item)) continue;
-    const current =
-      item.getAttribute("aria-current") === "step" ||
-      item.querySelector('[aria-current="step"]') !== null;
+    if (!shown(item) || item.hasAttribute(PRIVATE_ATTRIBUTE)) continue;
+    const current = marks.some((mark) => item.contains(mark));
     push(b, {
       role: "step",
       name: textOf(item),
-      ...(depth ? { depth } : {}),
+      ...sits(depth),
       ...(current ? { current } : {}),
     });
   }
 }
 
-/** Outline `el` and what it holds, at `depth` named sections deep. */
+/** The controls of a notice, whose words are said already. */
+function controlsIn(notice: Element): Element[] {
+  return Array.from(notice.querySelectorAll(INTERACTIVE)).filter(reachable);
+}
+
+/**
+ * Outline `el` and what it holds, at `depth` named sections deep. A walk only
+ * steps down, so it starts from what is [reachable] and asks each element for
+ * its own mark.
+ */
 function walk(b: Builder, el: Element, depth: number): void {
-  if (b.done.has(el) || !shown(el) || isPrivate(el) || el.tagName === "IFRAME") return;
+  if (b.done.has(el) || !shown(el) || el.hasAttribute(PRIVATE_ATTRIBUTE)) return;
+  if (el.tagName === "IFRAME") return;
   const role = el.getAttribute("role");
-  const at = depth > 0 ? { depth: Math.min(depth, MAX_DEPTH) } : {};
+  const at = sits(depth);
   const heading = HEADING.exec(el.tagName);
   if (heading || role === "heading") {
     const level = Number(el.getAttribute("aria-level") ?? heading?.[1] ?? 2);
@@ -181,47 +223,46 @@ function walk(b: Builder, el: Element, depth: number): void {
   }
   if (role === "alert" || role === "alertdialog") {
     push(b, { role: "alert", name: textOf(el), ...at });
-    for (const control of Array.from(el.querySelectorAll(INTERACTIVE))) walk(b, control, depth);
+    for (const control of controlsIn(el)) walk(b, control, depth);
     return;
   }
   // A NOTICE is a short status line or a callout; a long live region is a
-  // region that updates, outlined like any other.
+  // region that updates, outlined like any other. Only a notice's words are
+  // read: read at every container, each element's would be read again for
+  // every container around it.
   const live = el.getAttribute("aria-live");
-  const text = textOf(el);
-  if (
-    el.classList.contains("crewlet-callout") ||
-    (((role !== null && NOTICE_ROLES.has(role)) || (live !== null && live !== "off")) &&
-      [...fold(text)].length <= ASSISTANT_PAGE_VIEW_NAME_MAX_RUNES)
-  ) {
-    push(b, { role: "notice", name: text, ...at });
-    for (const control of Array.from(el.querySelectorAll(INTERACTIVE))) walk(b, control, depth);
-    return;
+  const callout = el.classList.contains("crewlet-callout");
+  if (callout || (role !== null && NOTICE_ROLES.has(role)) || (live !== null && live !== "off")) {
+    const text = textOf(el);
+    if (callout || [...text].length <= ASSISTANT_PAGE_VIEW_NAME_MAX_RUNES) {
+      push(b, { role: "notice", name: text, ...at });
+      for (const control of controlsIn(el)) walk(b, control, depth);
+      return;
+    }
   }
-  if (
-    (el.tagName === "OL" || el.tagName === "UL" || role === "list") &&
-    el.querySelector('[aria-current="step"]') !== null
-  ) {
-    steps(b, el, depth);
-    return;
-  }
-  // A NAMED REGION is a section of the outline, and what it holds sits one deeper.
+  const marks = el.matches(LIST) ? stepMarks(el) : [];
+  // A NAMED REGION is a section of the outline, and what it holds sits one
+  // deeper. So is a named list of steps, for several may follow each other.
   const legend = el.tagName === "FIELDSET" ? el.querySelector(":scope > legend") : null;
-  const sectionName =
+  const section =
     el.tagName === "SECTION" ||
     el.tagName === "FIELDSET" ||
     el.tagName === "FORM" ||
     role === "region" ||
     role === "group" ||
     role === "form" ||
-    role === "tabpanel"
-      ? byIds(el, el.getAttribute("aria-labelledby")) ||
-        el.getAttribute("aria-label") ||
-        (legend ? textOf(legend) : "")
+    role === "tabpanel" ||
+    marks.length > 0
+      ? sectionName(el)
       : "";
   let inner = depth;
-  if (sectionName.trim() !== "") {
-    push(b, { role: "section", name: sectionName, ...at });
+  if (section !== "") {
+    push(b, { role: "section", name: section, ...at });
     inner = depth + 1;
+  }
+  if (marks.length > 0) {
+    steps(b, el, marks, inner);
+    return;
   }
   for (const child of Array.from(el.children)) {
     if (child === legend) continue;
@@ -233,7 +274,7 @@ function walk(b: Builder, el: Element, depth: number): void {
 function openDialogs(doc: Document, skip: Element | null): Element[] {
   return Array.from(
     doc.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"]'),
-  ).filter((d) => shown(d) && !isPrivate(d) && !(skip && skip.contains(d)));
+  ).filter((d) => reachable(d) && !(skip && skip.contains(d)));
 }
 
 /**
@@ -254,7 +295,7 @@ export function buildPageView(
       for (const child of Array.from(dialog.children)) walk(b, child, 1);
     }
   }
-  if (main && !(skip && skip.contains(main))) {
+  if (main && reachable(main) && !(skip && skip.contains(main))) {
     for (const child of Array.from(main.children)) {
       if (skip && child.contains(skip)) continue;
       walk(b, child, 0);

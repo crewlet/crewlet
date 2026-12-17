@@ -1104,6 +1104,12 @@ func numbered(s string, prefix byte) bool {
 	return len(s) >= 2 && len(s) <= 10 && s[0] == prefix && digits(s[1:])
 }
 
+// wordID reports whether s is an id a person's word names (Event's Field): an
+// unknown field's (f), a document's (p) or a prompt's dialog's (d).
+func wordID(s string) bool {
+	return numbered(s, 'f') || numbered(s, 'p') || numbered(s, 'd')
+}
+
 // digits reports whether s is one or more decimal digits.
 func digits(s string) bool {
 	if s == "" {

@@ -720,7 +720,10 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 		if out.subagents = agents.subagentGap(); out.subagents == "" && !whole {
 			out.subagents = types.SubagentUnknown
 		}
-		if out.gap == "" && agents.subagentUnpaid() {
+		// NAMED BEFORE A REQUEST STILL OUT, which may be that sub-agent's: a run
+		// its harness finished over one at work was not stopped
+		// ([types.SpendGapWhy.Expected]).
+		if (out.gap == "" || out.gapWhy == types.SpendWhyInterrupted) && agents.subagentUnpaid() {
 			var spent runSpend
 			if out.spent != nil {
 				spent = *out.spent
@@ -740,6 +743,9 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 		out.gap, out.gapWhy = unreadGap(out.spent, why)
 	}
 	out.lost = lostSignsOf(events, e.records)
+	if none, ok := events.(noneAnswerer); ok {
+		out.noneAnswered = none.noneAnswered()
+	}
 	if reader, ok := events.(contextReader); ok {
 		out.request = reader.request()
 	}

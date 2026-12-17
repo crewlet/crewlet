@@ -82,6 +82,15 @@ const (
 	museTraceNeedle = `"kind":"` + museTraceKind + `"`
 )
 
+// museCompletedKind is the session event Muse writes as a request is answered,
+// its usage in it, and museCompletedNeedle how the script picks it out: the spend
+// of a subagent's thread, and of a main thread whose run never printed its
+// `run.usage` ([museEvents.runSpend]).
+const (
+	museCompletedKind   = "model_completed"
+	museCompletedNeedle = `"kind":"` + museCompletedKind + `"`
+)
+
 // museCandidateKind is the session event a compaction's summary writes,
 // museCandidateNeedle how the script picks it out, and museSummaryMetrics the
 // reason of its diagnostic stating the summary's requests ([museCompactions]).
@@ -102,6 +111,16 @@ const (
 const museLost = `awk '/` + unreadRecordERE + `/ { print } ` +
 	`/"kind":"external_attempt"/ && /"error_kind":"/ && /"next_attempt":/ && !/"http_status":[45]/ && ` +
 	`!/"error_kind":"transport_connect_unreachable"/ { print "lost" }' | crlost '^lost$'`
+
+// museUnanswered reads one thread's session records for a request with no answer
+// when they end ([openRequestRead]): its trace or an attempt opened, with neither
+// its `model_completed` after it, nor an attempt a status refused, nor the end of
+// a run but a cancelled one (measured on 1.4.25: a run stopped in its request and
+// one stopped in a tool both end `cancelled`, told apart by words alone).
+var museUnanswered = openRequestRead(
+	`/"kind":"`+museTraceKind+`"/ || /"kind":"external_attempt"/ && /"phase":"opening_stream"/`,
+	`/"kind":"`+museCompletedKind+`"/ || /"kind":"external_attempt"/ && /"http_status":[45]/ || `+
+		`/"kind":"terminal"/ && /"terminal":"/ && !/"terminal":"cancelled"/`)
 
 // museCompactions is the compactions' summary requests a run's session
 // records, which Muse makes outside the run's loop: no trace counts them and
@@ -165,6 +184,25 @@ func museTraceLine(line []byte) bool {
 	}
 	return json.Unmarshal(line, &rec) == nil && rec.PayloadType == "runtime.session" &&
 		rec.Payload.Event.Kind == museTraceKind
+}
+
+// museCompletedLine is the usage line, a line of the main thread's session.jsonl,
+// states of one answered request, and whether it is one.
+func museCompletedLine(line []byte) (museUsage, bool) {
+	var rec struct {
+		PayloadType string `json:"payload_type"`
+		Payload     struct {
+			Event struct {
+				Kind  string     `json:"kind"`
+				Usage *museUsage `json:"usage"`
+			} `json:"event"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &rec) != nil || rec.PayloadType != "runtime.session" ||
+		rec.Payload.Event.Kind != museCompletedKind || rec.Payload.Event.Usage == nil {
+		return museUsage{}, false
+	}
+	return *rec.Payload.Event.Usage, true
 }
 
 // museUsage is one model's usage on `run.usage` (`models[]`), or one request's
@@ -257,15 +295,19 @@ type museEvents struct {
 	tasks peakMap[string, museCall]
 	seq   int
 
-	// spent is what the run's usage and its children's records state,
-	// stated whether `run.usage` was read, requests how many requests every
-	// thread made, off its record's traces ([museTraceEvent], and a child's
-	// after the mark), and compactions its sessions' summaries.
-	spent       museUsage
-	stated      bool
-	requests    int
-	marked      bool
-	compactions museCompactions
+	// spent is what its children's records state, stated whether `run.usage`
+	// was read, requests how many requests every thread made, off its record's
+	// traces ([museTraceEvent], and a child's after the mark), and compactions
+	// its sessions' summaries.
+	spent  museUsage
+	stated bool
+	// own is what the main thread's `run.usage` states, and recorded what its
+	// session's answered requests do ([museCompletedKind]).
+	own, recorded museUsage
+	completions   int
+	requests      int
+	marked        bool
+	compactions   museCompactions
 
 	// children is each subagent thread the script added records of, by its
 	// last ([museChild]); lastRequest is the instant of the main thread's last
@@ -308,7 +350,8 @@ func (d *museEvents) Skipped(line LongLine) {
 	case t == museTraceEvent && inEither(line, museTraceNeedle),
 		t == "runtime.session" && d.marked && inEither(line, museTraceNeedle):
 		d.requests++
-	case t == "run.usage", t == "runtime.session" && d.marked && inEither(line, "model_completed"):
+	case t == "run.usage", t == "runtime.session" && d.marked && inEither(line, museCompletedNeedle),
+		t == museTraceEvent && inEither(line, museCompletedNeedle):
 		d.skips.skip()
 	case t == museTraceEvent, t == "", t == "runtime.session" && d.marked:
 		// THE SCRIPT ADDS ONLY A TRACE: one whose kind neither end shows may
@@ -358,10 +401,13 @@ func (d *museEvents) Line(line []byte) {
 		// ONCE PER RUN, the main thread's: whole prompts, cache inside.
 		d.stated = true
 		for _, m := range p.Models {
-			d.spend(m)
+			d.own.add(m)
 		}
 	case museTraceEvent:
-		if museTraceLine(env.Line) {
+		if usage, ok := museCompletedLine(env.Line); ok {
+			d.completions++
+			d.recorded.add(usage)
+		} else if museTraceLine(env.Line) {
 			d.requests++
 			var at struct {
 				RecordedAt int64 `json:"recorded_at"`
@@ -394,7 +440,7 @@ func (d *museEvents) Line(line []byte) {
 		case !d.marked:
 		case p.Event.Kind == museTraceKind:
 			d.requests++
-		case p.Event.Kind == "model_completed" && p.Event.Usage != nil:
+		case p.Event.Kind == museCompletedKind && p.Event.Usage != nil:
 			d.spend(*p.Event.Usage)
 		case p.Event.Kind == museCandidateKind:
 			d.compactions.line(line)
@@ -460,14 +506,22 @@ func (d *museEvents) result(p musePayload) {
 // spend adds u to the run's spend.
 func (d *museEvents) spend(u museUsage) { d.spent.add(u) }
 
-// runSpend is the run's own spend ([runSpender]): its `run.usage`, its
-// subagents' records and its sessions' summaries ([museCompactions]), the prompt not served from the cache being the whole
-// less its cached share. Stated wherever `run.usage` was read.
+// runSpend is the run's own spend ([runSpender]): its main thread's, its
+// subagents' records and its sessions' summaries ([museCompactions]), the prompt not
+// served from the cache being the whole less its cached share.
+//
+// THE MAIN THREAD'S IS ITS `run.usage`, or what its answered requests record where
+// that is more: Muse prints one as each run ends and none for a run stopped
+// (measured on 1.4.25), whose answered requests are charged all the same.
 func (d *museEvents) runSpend() (runSpend, bool) {
-	if !d.stated {
+	if !d.stated && d.completions == 0 {
 		return runSpend{}, false
 	}
-	u := d.spent
+	u := d.own
+	if d.recorded.InputTokens+d.recorded.OutputTokens > u.InputTokens+u.OutputTokens {
+		u = d.recorded
+	}
+	u.add(d.spent)
 	u.add(d.compactions.spent)
 	return runSpend{input: u.InputTokens - u.CachedTokens - u.CacheWriteTokens, cacheRead: u.CachedTokens,
 		cacheWrite: u.CacheWriteTokens, output: u.OutputTokens}, true
@@ -571,6 +625,12 @@ func (d *museEvents) childCutMidRequest() bool {
 		}
 	}
 	return false
+}
+
+// noneAnswered implements [noneAnswerer]: ONE request traced and no answer
+// recorded. With two, the first was answered, and its record is missing.
+func (d *museEvents) noneAnswered() bool {
+	return d.Requests() == 1 && d.completions == 0 && !d.stated && d.spent == museUsage{}
 }
 
 // limitReport is the run's rate limit or spent balance line ([limitReporter]):

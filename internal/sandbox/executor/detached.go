@@ -1291,6 +1291,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		shells    []string
 		more      int
 		lost      lostSigns
+		// noneAnswered is [decodedStream.noneAnswered].
+		noneAnswered bool
 	)
 	var last streamLast
 	if out.Events {
@@ -1308,6 +1310,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		requests, main = streamed.requests, streamed.main
 		unheld, inFlight = streamed.unheld, streamed.inFlight
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
+		noneAnswered = streamed.noneAnswered
 		if streamed.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: streamed.unread})
@@ -1489,6 +1492,23 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		}
 		result.SpendGap, result.SpendGapWhy = gap, gapWhy
 	}
+
+	// Whether the job was ended on request, as its script recorded
+	// ([Paths.JobEnded]): such a run did not finish, whatever it wrote or exited
+	// with (a harness may exit 0 on SIGTERM), so it is never a success and its
+	// failure says so first. A word this build does not know is no end.
+	endedText, refusal, err := pieces.ended.text()
+	if err != nil {
+		return sandbox.Result{}, err
+	}
+	if refusal != "" {
+		refused = append(refused, refusal)
+	}
+	if ended := sandbox.JobEnd(strings.TrimSpace(endedText)); ended.Valid() {
+		result.JobEnd = ended
+	}
+
+	result = neverAnswered(result, noneAnswered, lost)
 	result = silentZero(result, spent, requests)
 	// A REQUEST LOST AND SENT AGAIN, judged last and of what the run is charged:
 	// a record that replaced the stream's figure states none of it either.
@@ -1498,8 +1518,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// The transcript is the observability surface of an agent with no
 	// telemetry: the parser's from streamed events, else the error stream's
 	// end, read only where it is shown, and once for the failure detail too.
-	if refusal := pieces.stderr.refusal; refusal != "" {
-		refused = append(refused, refusal)
+	if pieces.stderr.refusal != "" {
+		refused = append(refused, pieces.stderr.refusal)
 	}
 	stderrTail := sync.OnceValues(func() (failureTail, error) {
 		return r.readFailureTail(ctx, pieces.stderr, r.failureBound, handle.FailureReadBy)
@@ -1537,21 +1557,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		}
 	}
 
-	// Whether the job was ended on request, as its script recorded
-	// ([Paths.JobEnded]): such a run did not finish, whatever it wrote or exited
-	// with (a harness may exit 0 on SIGTERM), so it is never a success and its
-	// failure says so first. A word this build does not know is no end.
-	endedText, refusal, err := pieces.ended.text()
-	if err != nil {
-		return sandbox.Result{}, err
-	}
-	if refusal != "" {
-		refused = append(refused, refusal)
-	}
-	if ended := sandbox.JobEnd(strings.TrimSpace(endedText)); ended.Valid() {
-		result.JobEnd = ended
-	}
-	// AND WHETHER ITS HARNESS EXITED CLEANLY, for the session its script
+	// WHETHER ITS HARNESS EXITED CLEANLY, for the session its script
 	// packed after it whatever its status: one killed while the wrapper lived
 	// on — a signal, its memory limit — may end mid-record, and so may one
 	// whose status the box never recorded ([sandbox.Result.HarnessCutOff]).
@@ -2143,6 +2149,9 @@ type decodedStream struct {
 	unread sandbox.WithheldReason
 	// lost is what the run said of the requests its harness lost ([lostSignsOf]).
 	lost lostSigns
+	// noneAnswered is whether it said that none of its requests was answered
+	// ([noneAnswerer]).
+	noneAnswered bool
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

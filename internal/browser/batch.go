@@ -212,7 +212,7 @@ func checkEvent(e Event, boot string) BatchFault {
 			return FaultBounds
 		}
 	case EventConfirmField:
-		if !numbered(e.Field, 'f') && !numbered(e.Field, 'd') {
+		if !wordID(e.Field) {
 			return FaultID
 		}
 	}
@@ -357,10 +357,13 @@ func (r BatchResult) Valid() bool { return slices.Contains(BatchResults(), r) }
 // Outcome is a box's answer to one batch of a person's input, posted through
 // the bridge's outcome verb: the epoch and seq of the batch; its Result; how
 // many of its events it Applied; on a refusal the Index of the event refused,
-// the Reason, and for an unknown field the Field a confirm_field names; the
-// text a copy read, at most MaxTextChars code points, CopiedCut where the box
-// cut it; and out of order, the seq Expected next, past its own. A report,
-// the box's word: keys it does not declare are ignored.
+// the Reason, for an unknown field the Field a confirm_field names, and for a
+// text refused part way how many of its code points it Typed first, so the
+// rest is what a person sends again, though after page_unresponsive the next
+// one, or all the rest where it is inserted whole, may have gone too; the text
+// a copy read, at most MaxTextChars code points, CopiedCut where the box cut
+// it; and out of order, the seq Expected next, past its own. A report, the
+// box's word: keys it does not declare are ignored.
 type Outcome struct {
 	V         int           `json:"v"`
 	T         OutcomeKind   `json:"t"`
@@ -371,6 +374,7 @@ type Outcome struct {
 	Index     *int          `json:"index"`
 	Reason    RefusalReason `json:"reason"`
 	Field     string        `json:"field"`
+	Typed     int           `json:"typed"`
 	Copied    string        `json:"copied" untrusted:"fence"`
 	CopiedCut bool          `json:"copied_cut"`
 	Expected  int64         `json:"expected"`
@@ -381,10 +385,11 @@ type Outcome struct {
 // a seq of at least 1; a result a box answers with and 0 to MaxBatchEvents
 // applied, applied whole at least 1, since a batch holds an event; an index,
 // the count applied, and a reason only refused, the field of an unknown field
-// only there, f or d and digits; copied text, at most MaxTextChars code
-// points, and its cut only where something was applied; and expected, past
-// the seq, only out of order, nothing applied: a box gives a batch it
-// answers out of order up for good, so the next is numbered past it.
+// only there, f, p or d and digits, and the code points a text typed, at most
+// MaxTextChars, only there; copied text, at most MaxTextChars code points,
+// and its cut only where something was applied; and expected, past the seq,
+// only out of order, nothing applied: a box gives a batch it answers out of
+// order up for good, so the next is numbered past it.
 func ParseOutcome(body []byte) (Outcome, error) {
 	if len(body) > MaxOutcomeBytes {
 		return Outcome{}, refuse(WhyOutcome, "the outcome is %d bytes, past %d", len(body), MaxOutcomeBytes)
@@ -405,6 +410,8 @@ func ParseOutcome(body []byte) (Outcome, error) {
 			BatchOutOfOrder)
 	case o.Applied < 0 || o.Applied > MaxBatchEvents:
 		return Outcome{}, refuse(WhyOutcome, "applied is %d, outside 0 to %d", o.Applied, MaxBatchEvents)
+	case o.Typed < 0 || o.Typed > MaxTextChars:
+		return Outcome{}, refuse(WhyOutcome, "typed is %d, outside 0 to %d", o.Typed, MaxTextChars)
 	case utf8.RuneCountInString(o.Copied) > MaxTextChars:
 		return Outcome{}, refuse(WhyOutcome, "copied is %d characters, past %d",
 			utf8.RuneCountInString(o.Copied), MaxTextChars)
@@ -430,8 +437,10 @@ func (o Outcome) resultRule() string {
 		return "names a reason a box does not refuse with"
 	case (o.Reason == RefusedUnknownField) != (o.Field != ""):
 		return "names a field only for an unknown field"
-	case o.Field != "" && !numbered(o.Field, 'f') && !numbered(o.Field, 'd'):
-		return "names a field that is not f or d and 1 to 9 digits"
+	case o.Field != "" && !wordID(o.Field):
+		return "names a field that is not f, p or d and 1 to 9 digits"
+	case o.Typed != 0 && !refused:
+		return "counts a text's characters typed, though it refused none"
 	case (o.Result == BatchOutOfOrder) != (o.Expected != 0):
 		return "names the seq expected only out of order"
 	case o.Result == BatchOutOfOrder && (o.Expected <= o.Seq || o.Applied != 0):

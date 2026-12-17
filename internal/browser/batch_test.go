@@ -39,6 +39,7 @@ func everyKind() []browser.Event {
 		{Kind: browser.EventSelect, Select: "s1"},
 		{Kind: browser.EventConfirmField, Field: "f1"},
 		{Kind: browser.EventConfirmField, Field: "d9"},
+		{Kind: browser.EventConfirmField, Field: "p3"},
 		{Kind: browser.EventCopy},
 		{Kind: browser.EventRelease},
 	}
@@ -75,7 +76,7 @@ func TestABatchIsReadWholeOrRefusedNamingItsFirstFault(t *testing.T) {
 		sixtyFour[i] = everyKind()[i%len(everyKind())]
 	}
 	const mouse, click, wheel, key, code, text, tab, nav, dialog = 0, 1, 2, 3, 4, 5, 7, 8, 9
-	const choice, confirm, copying = 11, 13, 15
+	const choice, confirm, copying = 11, 13, 16
 	refused := func(index int, why browser.BatchFault) *browser.BatchRefusal {
 		return &browser.BatchRefusal{Index: index, Why: why}
 	}
@@ -273,18 +274,18 @@ func outcomeOf(t *testing.T, edit func(o map[string]any)) []byte {
 	return body
 }
 
-// AN OUTCOME IS READ WITHIN ITS BOUNDS: applied whole, applied with what a copy
-// read, 2,000 characters whatever their bytes and cut, refused at an index
-// naming its reason (an unknown field's naming the field), and out of order
-// naming a seq past its own are each read as sent, a key the box adds ignored.
-// Refused whole, why outcome, is each member off its list, grammar or bound,
-// each a result does not carry or needs left out, an applied result of none, a
-// copy with nothing applied, and an out_of_order expecting its own seq or one
-// before. OutcomeKindOf reads a report and an outcome by t, else why report.
+// AN OUTCOME IS READ WITHIN ITS BOUNDS: applied whole, with a copy's 2,000
+// characters whatever their bytes and cut, refused naming its reason (a field
+// or document, a text's characters typed first), and out of order past its own
+// seq are read as sent, a key the box adds ignored. Refused whole, why outcome,
+// is each member off its list, grammar or bound, or on a result that does not
+// carry it, an applied result of none, a copy with nothing applied, and an
+// out_of_order expecting its own seq or one before. OutcomeKindOf reads a
+// report and an outcome by t, else why report.
 //
-// Mutations, each red: accept copied past 2,000; require a field out_of_order
-// does not set; accept an applied result of none, a copy beside a refusal at
-// the first event, or an out_of_order expecting its own seq.
+// Mutations, each red: accept copied or typed past 2,000, typed beside an
+// applied result, an applied result of none, a copy beside a refusal at the
+// first event or an out_of_order expecting its own seq; refuse a document.
 func TestAnOutcomeIsReadWithinItsBounds(t *testing.T) {
 	t.Parallel()
 	refusal := func(o map[string]any) { o["result"], o["applied"], o["index"], o["reason"] = "refused", 2, 2, "no_tab" }
@@ -316,6 +317,13 @@ func TestAnOutcomeIsReadWithinItsBounds(t *testing.T) {
 			browser.Outcome{Result: browser.BatchRefused, Index: index(0), Reason: browser.RefusedNoTab}, ""},
 		{"refused for an unknown field", unknown, browser.Outcome{Result: browser.BatchRefused, Applied: 2,
 			Index: index(2), Reason: browser.RefusedUnknownField, Field: "f12"}, ""},
+		{"refused for a document", both(unknown, func(o map[string]any) { o["field"] = "p123456789" }),
+			browser.Outcome{Result: browser.BatchRefused, Applied: 2, Index: index(2),
+				Reason: browser.RefusedUnknownField, Field: "p123456789"}, ""},
+		{"refused part way through a text", both(refusal, func(o map[string]any) {
+			o["reason"], o["typed"] = "sensitive_field", browser.MaxTextChars
+		}), browser.Outcome{Result: browser.BatchRefused, Applied: 2, Index: index(2),
+			Reason: browser.RefusedSensitiveField, Typed: browser.MaxTextChars}, ""},
 		{"refused after a copy", both(refusal, func(o map[string]any) { o["copied"] = "total" }),
 			browser.Outcome{Result: browser.BatchRefused, Applied: 2, Index: index(2), Reason: browser.RefusedNoTab,
 				Copied: "total"}, ""},
@@ -350,6 +358,14 @@ func TestAnOutcomeIsReadWithinItsBounds(t *testing.T) {
 			browser.Outcome{}, browser.WhyOutcome},
 		{"an unknown field naming none", both(unknown, func(o map[string]any) { delete(o, "field") }),
 			browser.Outcome{}, browser.WhyOutcome},
+		{"typed applied whole", func(o map[string]any) { o["typed"] = 1 }, browser.Outcome{},
+			browser.WhyOutcome},
+		{"typed out of order", both(outOfOrder, func(o map[string]any) { o["typed"] = 1 }), browser.Outcome{},
+			browser.WhyOutcome},
+		{"typed past 2,000", both(refusal, func(o map[string]any) { o["typed"] = browser.MaxTextChars + 1 }),
+			browser.Outcome{}, browser.WhyOutcome},
+		{"typed below 0", both(refusal, func(o map[string]any) { o["typed"] = -1 }), browser.Outcome{},
+			browser.WhyOutcome},
 		{"expected applied whole", func(o map[string]any) { o["expected"] = 2 }, browser.Outcome{},
 			browser.WhyOutcome},
 		{"out of order naming none", both(outOfOrder, func(o map[string]any) { delete(o, "expected") }),

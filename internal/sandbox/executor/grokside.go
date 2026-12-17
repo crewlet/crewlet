@@ -41,6 +41,23 @@ const (
 	grokLostCall = `^[0-9:.]* *INFO *Retrying a model call meta={.*failure: "transport"`
 )
 
+// grokUnanswered reads one daemon log's new lines for a request with no answer
+// when its run ended ([unansweredMark]), the log's last change (UTC, HH:MM:SS) in
+// the awk variable at: measured on 2.0.15, the first line for the main agent's or a
+// subagent's, the second for a side request's, as the session title's, which the
+// host drops once the turn is over. A reply that broke off is worded otherwise
+// (`TypeError: terminated`) and is sent again ([grokLostLine]).
+//
+// A REQUEST REFUSED AND WAITING TO BE SENT AGAIN ENDS ON THE SAME LINE, so one after
+// a retry's, nothing answered or asked since, counts only once that retry's delay
+// had passed; where no time says so, it counts.
+const grokUnanswered = `function s(t, a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] } ` +
+	`/^` + grokUsagePrefix + `/ || /^@anysphere\/agent: Running step / { w = 0 } ` +
+	`/^[0-9:.]* *INFO *Retrying a model call meta=[{]/ { w = match($0, /delayMs: [0-9]+/) ? substr($0, RSTART + 9, RLENGTH - 9) / 1000 : 0; from = s($1) } ` +
+	`/^debug @anysphere\/agent-host:provider-runtime: Model call result rejected [{].*"error":"(AbortError:|Error: cancel_action)/ { ` +
+	`gone = at ? s(at) + 1 - from : w; if (gone < 0) gone += 86400; if (!w || gone >= w) o = 1; w = 0 } ` +
+	`/^[0-9:.]* *DEBUG *Model call result rejected meta=[{].*error: "AbortError:/ { o = 1 } `
+
 // grokUsageMark is the type of the line a run's script adds to its stream once
 // its harness exits, before the daemon log lines past the launch
 // ([grokDaemonUsage]); the main record's mark ends them.
@@ -68,22 +85,31 @@ func grokRunStart(paths Paths) string {
 // may pass a 32-bit shell's integers.
 func grokDaemonPast(paths Paths) string {
 	q := shellword.Quote
-	return `if crrecords ` + q(paths.GrokDaemonLogs()) + `; then for f in ` + q(paths.GrokDaemonLogs()) +
-		`/*.log; do crrecord "$f" || continue; o=$(awk -v n="${f##*/}" '$2 == n { print $1; exit }' ` + q(paths.GrokDaemonStart()) + `) || { crunread; continue; }; ` +
-		`{ if [ -z "$o" ] || [ "$o" = 0 ]; then cat "$f"; else tail -c +"$o" "$f"; fi || crunread; echo; } | ` +
-		`sed -n -e ` + q("/^"+grokUsagePrefix+"/p") + ` -e ` + q("/^"+unreadRecordMark+"$/p") + ` -e ` +
-		q("s/"+grokLostLine+".*/"+lostRequestMark+"/p") + ` -e ` + q("s/"+grokLostCall+".*/"+lostRequestMark+"/p") + `; done; fi`
+	return grokDaemonLogs(paths, `grokpast | sed -n -e `+q("/^"+grokUsagePrefix+"/p")+` -e `+q("/^"+unreadRecordMark+"$/p")+` -e `+
+		q("s/"+grokLostLine+".*/"+lostRequestMark+"/p")+` -e `+q("s/"+grokLostCall+".*/"+lostRequestMark+"/p"))
+}
+
+// grokDaemonLogs is the shell that runs each, a command, for every daemon log
+// ([grokDaemonPast]): its path in f, and the lines it gained what grokpast prints.
+func grokDaemonLogs(paths Paths, each string) string {
+	q := shellword.Quote
+	return `grokpast() { { if [ -z "$o" ] || [ "$o" = 0 ]; then cat "$f"; else tail -c +"$o" "$f"; fi || crunread; echo; }; }; ` +
+		`if crrecords ` + q(paths.GrokDaemonLogs()) + `; then for f in ` + q(paths.GrokDaemonLogs()) +
+		`/*.log; do crrecord "$f" || continue; o=$(awk -v n="${f##*/}" '$2 == n { print $1; exit }' ` + q(paths.GrokDaemonStart()) +
+		`) || { crunread; continue; }; ` + each + `; done; fi`
 }
 
 // grokDaemonUsage is the part of a run's script that adds to its stream, once
-// its harness has exited, the mark and the request lines the daemon logs
-// gained ([grokDaemonPast]); nothing where the launch recorded no sizes (gsz,
+// its harness has exited, the mark, the request lines the daemon logs gained
+// ([grokDaemonPast]) and whether one had no answer ([grokUnanswered]); nothing where the launch recorded no sizes (gsz,
 // [grokRunStart]), and a record of them gone since, or that cannot be read, is
 // said.
 func grokDaemonUsage(paths Paths) string {
 	return unreadRecordShell + `if [ -n "$gsz" ]; then printf '\n%s\n' ` +
 		shellword.Quote(`{"type":"`+grokUsageMark+`"}`) + `; if crplain ` + shellword.Quote(paths.GrokDaemonStart()) +
-		`; then ` + grokDaemonPast(paths) + `; else crunread; fi; fi` + "\n" + recordsRead()
+		`; then ` + grokDaemonPast(paths) + `; ` + grokDaemonLogs(paths, `grokpast | awk -v at="$(date -u -r "$f" +%H:%M:%S 2> /dev/null)" `+
+		shellword.Quote(grokUnanswered+`END { if (o) print "\n" `+awkString(unansweredMark)+` }`)) +
+		`; else crunread; fi; fi` + "\n" + recordsRead()
 }
 
 // storeRequests implements [storeCounted]: the requests the daemon logs gained
