@@ -1841,7 +1841,7 @@ type openCodeEvent struct {
 // openCodeWaitEvent is the line OpenCode prints once its main agent stops with
 // work in the background: each sub-agent still at work, by its session (measured
 // on 2.3.2). It ends the run only once none is left, and prints no line that
-// would repeat its last ([openCodeEvents.openCodeStops]).
+// would repeat its last ([openCodeEvents.settled]).
 const openCodeWaitEvent = "background_wait"
 
 // openCodeReport is `opencode api session.get`'s answer, a session's totals.
@@ -1996,15 +1996,12 @@ type openCodeEvents struct {
 
 	subagentLedger
 	backgroundShells
-	// waited is whether the sub-agents open are those the main agent last
-	// stopped to wait on, and woken whether it took a step since, so at least
-	// one of them ended. stepping is whether its latest step has not finished.
-	waited, woken, stepping bool
-	// listed is the sub-agents on the latest wait line, again is whether one of
-	// them was given more work since, and presumed is whether those open are
-	// only taken to be at work ([openCodeEvents.openCodeStops]).
-	listed          []string
-	again, presumed bool
+	// waited is whether the main agent has stopped with sub-agents open, and
+	// woken whether it took a step since, so one of them may have ended.
+	// stepping is whether its latest step has not finished, and presumed is
+	// whether those open are only taken to be at work, no wait line having said
+	// so since it last stopped ([openCodeEvents.settled]).
+	waited, woken, stepping, presumed bool
 
 	// answers is the text of the latest message that produced any, in
 	// order, and message that message's id. A text event that names no
@@ -2118,10 +2115,10 @@ func (d *openCodeEvents) Line(line []byte) {
 	case "step_finish":
 		d.ended, d.stepping = ev.Part.Reason != openCodeStepCalls, false
 		if d.ended {
-			d.openCodeStops()
-		} else if d.woken && d.open.len() == 1 {
-			// THE ONLY ONE IT WAITED ON is answered.
-			d.openCodeWaits(nil)
+			// THE WAIT LINE AFTER NAMES THOSE AT WORK, and says who was heard. None
+			// comes where it would repeat the last (measured on 2.3.2), where none
+			// works, nor before a note's step.
+			d.waited, d.woken, d.presumed = true, false, d.open.len() > 0
 		}
 		d.step(ev.Part.MessageID)
 	case "text":
@@ -2151,13 +2148,10 @@ func (d *openCodeEvents) Line(line []byte) {
 			d.subagentEnds(id, false)
 		}
 		d.waited, d.stepping = true, false
-		d.listed, d.again = agents, false
 	case "tool_use":
 		if firstNonBlank(ev.Part.Tool, ev.Tool) == "subagent" {
 			id := ev.Part.State.Metadata.Metadata.SessionID
 			d.subagentStarted(id)
-			d.again = d.again || slices.Contains(d.listed, id)
-			d.waited, d.woken = false, false
 		}
 		d.seq++
 		for _, l := range toolLines(d.seq, ev) {
@@ -2178,7 +2172,7 @@ func (d *openCodeEvents) Line(line []byte) {
 			if d.usage, d.stopped, d.usageShort, note = openCodeRunUsage(ev.Session, ev.Sessions.Data); note != "" {
 				d.transcript.add(activityline.Words(activityline.TagNote, note))
 			}
-			d.presumedAtWork()
+			d.settled()
 		}
 	case openCodeStoppedEvent:
 		d.stoppedLine(line)
@@ -2447,24 +2441,12 @@ func (d *openCodeEvents) openCodeWaits(agents []string) {
 	}
 }
 
-// openCodeStops says the main agent stopped: every sub-agent is answered, and
-// the wait line after names those still at work. OPENCODE PRINTS NO LINE THAT
-// WOULD REPEAT ITS LAST (measured on 2.3.2), so where one that line named was
-// given more work since, the same are taken to be at work, until the sessions'
-// list says ([openCodeEvents.presumedAtWork]).
-func (d *openCodeEvents) openCodeStops() {
-	if !d.again {
-		d.openCodeWaits(nil)
-		return
-	}
-	d.openCodeWaits(d.listed)
-	d.waited, d.again, d.presumed = true, false, true
-}
-
-// presumedAtWork settles which of the sub-agents taken to be at work were, off
-// the run's sessions as it ended: OpenCode leaves by itself only once none is.
-func (d *openCodeEvents) presumedAtWork() {
-	if !d.presumed || d.usage == nil {
+// settled drops the sub-agents open that the run's sessions show ended by
+// themselves, where no wait line says who is at work. One a stop cut is then
+// known, and where none was, a step the run was cut in may have been on one of
+// their ends ([openCodeEvents.subagentGap]).
+func (d *openCodeEvents) settled() {
+	if d.usage == nil || !d.presumed && !d.woken {
 		return
 	}
 	for id := range d.open.m {
@@ -2473,10 +2455,12 @@ func (d *openCodeEvents) presumedAtWork() {
 		}
 	}
 	d.presumed = false
+	d.woken = d.woken && d.open.len() == 0
 }
 
-// subagentGap implements [subagentGapper]. A RUN CUT IN A STEP THAT ANSWERS ONE
-// OF SEVERAL is unknown: no line says which of them ended. So is one whose
+// subagentGap implements [subagentGapper]. A RUN CUT BETWEEN ITS MAIN AGENT'S
+// FIRST STEP AFTER A WAIT AND ITS NEXT STOP is unknown: a sub-agent's end, a
+// shell's and a note each open one, and no line says which. So is one whose
 // sessions went unread where no wait line was printed.
 func (d *openCodeEvents) subagentGap() types.SubagentGap {
 	if d.woken || d.presumed && d.open.len() > 0 {

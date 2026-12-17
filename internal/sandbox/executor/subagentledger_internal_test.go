@@ -66,6 +66,8 @@ var subagentRuns = []struct {
 	{OpenCode{}, "2.3.2", "default", "", false, "a background one's answer reached the main agent"},
 	{OpenCode{}, "2.3.2", "cap3", "", false, "two were answered one wait at a time"},
 	{OpenCode{}, "2.3.2", "cut", types.SubagentCut, true, "the run was ended as it waited on one"},
+	{OpenCode{}, "2.3.2", "shellwake", types.SubagentCut, true, "a shell's end woke the main agent, which waited on it again"},
+	{OpenCode{}, "2.3.2", "shellwaketool", types.SubagentCut, true, "a shell's end woke the main agent, and the run was ended in its call"},
 	{OpenCode{}, "2.3.2", "refused", types.SubagentCut, false, "it ended, and the model refused the step that carried its answer"},
 	{OpenCode{}, "2.3.2", "shell", "", false, "one was read, and a background shell still ran at the run's end"},
 	{OpenCode{}, "2.3.2", "again", "", false, "one was given more work, and that answer was read too"},
