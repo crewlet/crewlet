@@ -235,10 +235,11 @@ const grokTurnDone = "crewlet.turn_done"
 
 // grokTurns is the shell function that prints Grok's log's line of the main
 // agent's latest turn: its start or, with its outcome, its end. Of the lines past
-// the log's size as the run begins alone, since a home keeps its log.
+// the log's size as the run begins alone, since a home keeps its log; its last
+// byte, the newline before them, comes with them.
 func grokTurns(paths Paths) string {
 	return fmt.Sprintf(`gl=%s; gls=$(wc -c < "$gl" 2> /dev/null) || gls=0
-grokturn() { tail -c +$((gls + 1)) "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | grep -F '"msg":"agent-host live turn ' | tail -n 1; }
+grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | grep -F '"msg":"agent-host live turn ' | tail -n 1; }
 `, shellword.Quote(paths.GrokLog()))
 }
 
