@@ -180,7 +180,7 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 	b.WriteString(lost)
 	line(`[ ! -s %[1]s ] || printf '{"event":%[2]q,"tool":"%%s"}\n' "$(cat %[1]s)" >> %[3]s`,
 		q(paths.AgyDenied()), agyDeniedEvent, q(paths.Result()))
-	line(`[ -z "$over" ] || printf '{"event":"%s","shells":[%%s]}\n' "$(cat %s)" >> %s`, agyOverEvent, q(paths.Over()), q(paths.Result()))
+	line(`[ -z "$over" ] || %s >> %s`, agySaysOver(paths), q(paths.Result()))
 	line(`rm -rf "$rd"; trap - EXIT TERM INT HUP`)
 	b.WriteString(agyCapture(paths))
 	line(`exit "$code"`)

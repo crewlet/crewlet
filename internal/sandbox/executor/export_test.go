@@ -695,7 +695,15 @@ func AgyOver(p Paths, take, harness string) (over, rests, asks, answer, script s
 	watch, after := overWatch(p, over, stop)
 	return over, agyRests(p, take), agyAsks(p, ""), agyOverAnswer, endPrologue(p, sandbox.JobStopGrace) + endHarness("") + "k=no\n" +
 		agyLeft + agyShells + launchWatched(harness, watch, p) + after +
-		`echo "code $code over ${over:-no}"; printf '[%s]' "$(cat ` + shellword.Quote(p.Over()) + `)"` + "\n"
+		`echo "code $code over ${over:-no}"; ` + agySaysOver(p) + "\n"
+}
+
+// AgyRest is the parts of an Antigravity CLI run's script that say whether it is
+// over: the functions its condition calls, the condition, and the commands its
+// agent's rest, around take, and its next request run.
+func AgyRest(p Paths, take string) (functions, over, rests, asks string) {
+	over, _ = agyOver(p)
+	return agyLeft + agyShells, over, agyRests(p, take), agyAsks(p, "")
 }
 
 // ShellsStopped is the shells stream says the end of a run of h stopped.

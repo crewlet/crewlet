@@ -25,6 +25,8 @@ type agyEvent struct {
 	Result *agyResult `json:"result"`
 	// Tool is [agyDeniedEvent]'s: the refused tool the run's watch saw run.
 	Tool string `json:"tool"`
+	// Error is [agyOverEvent]'s: the failure the agent had come to rest on.
+	Error string `json:"error"`
 	// Shells is [agyOverEvent]'s: the background commands the script stopped.
 	Shells []struct {
 		ID      string `json:"id"`
@@ -213,9 +215,18 @@ func (d *agyEvents) Line(line []byte) {
 		for _, sh := range e.Shells {
 			d.shellStopped(sh.ID, sh.Command)
 		}
-		// ITS OWN END, not the run's: how the script had agy leave.
-		if d.failure == agyOverWords || d.finish == agyInterrupted {
-			d.status, d.failure = agySucceeded, ""
+		// THE STOP'S END, not the run's: how the script had agy leave, which agy
+		// writes over a failure the agent had come to rest on.
+		if d.failure != agyOverWords && (d.finish != agyInterrupted || d.failure != agyInterrupted) {
+			return
+		}
+		if d.failure = e.Error; d.failure == "" {
+			d.status = agySucceeded
+			return
+		}
+		d.transcript.add(activityline.Words(activityline.TagError, d.failure))
+		if agyQuotaSpent(d.failure) {
+			d.limit = boundedEvent(line)
 		}
 	}
 }
