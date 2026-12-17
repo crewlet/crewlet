@@ -49,7 +49,7 @@ type lineRecords interface {
 	linesPast() error
 	// said is told the walk is about to say the line just read in its place
 	// (no record, or past the line bound), and commits first what a reader
-	// holding a record's entries over lines holds ([geminiReading]).
+	// holding a record's entries over lines holds.
 	said() error
 }
 
@@ -94,8 +94,6 @@ type lineWalk struct {
 	images  bool
 	head    []byte
 	written asWrittenImages
-	// inline says the string read next is a payload whole ([passing]).
-	inline bool
 	// inner reads, through innerSrc, the JSON text a string holds
 	// ([lineWalk.decoded]).
 	inner    *jsonscan.Scanner

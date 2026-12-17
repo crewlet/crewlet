@@ -18,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/stream"
@@ -473,7 +474,7 @@ func (w *watches) spec(i int) screen.WatchSpec {
 // surface is the stream's surface over the real stream.Service (held), which
 // decides each stream's credential again, and a guard that resolves the
 // people's sessions; the company it decides on, the run records and audit it
-// reads and writes, and the watches it starts.
+// reads and writes, the watches it starts, and the node's drain.
 type surface struct {
 	svc      *browserapi.Service
 	mux      *http.ServeMux
@@ -487,6 +488,22 @@ type surface struct {
 	controls *controls
 	views    *views
 	holder   *holder
+	drain    *drain
+}
+
+// drain is the node's drain as the surface is handed it: begun once a case
+// begins it, answering each request it refuses with a refusal of its own,
+// which it counts.
+type drain struct {
+	begun   atomic.Bool
+	refused atomic.Int64
+}
+
+func (d *drain) Draining() bool { return d.begun.Load() }
+
+func (d *drain) Refuse(w http.ResponseWriter, _ *http.Request) {
+	d.refused.Add(1)
+	httpjson.UnavailableWith(w, httpjson.CodeDraining, 30, httpjson.Detail{"detail": "the node drains"})
 }
 
 // newRuns are the fleet's records of runs.
@@ -551,7 +568,7 @@ func serveSurface(t *testing.T, w browserapi.Watches, r *runs, controlled bool, 
 	t.Cleanup(held.Stop)
 	c, a := newControls(), &audit{}
 	s := &surface{guard: guard, held: held, sessions: sessions, chart: company, runs: r, audit: a, watches: w,
-		controls: c, views: &views{store: c, audit: a, by: map[uuid.UUID]screen.Status{}}}
+		controls: c, views: &views{store: c, audit: a, by: map[uuid.UUID]screen.Status{}}, drain: &drain{}}
 	s.holder = &holder{controls: s.controls}
 	s.mount(t, controlled, read)
 	return s
@@ -565,12 +582,24 @@ func surfaceBootstrap() config.Bootstrap {
 	return b
 }
 
-// mount serves s's surface on a mux of its own: its fleet's stream, run
-// records, audit and seat holders, a person's control where controlled,
-// reading the holder's view through read, or from s's views where read is
-// nil.
+// mount serves s's surface on a mux of its own, built with [surface.options].
 func (s *surface) mount(t *testing.T, controlled bool, read browserapi.Views) {
 	t.Helper()
+	svc, err := browserapi.New(s.options(controlled, read))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.svc, s.mux = svc, http.NewServeMux()
+	if err := s.svc.Routes(s.mux); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// options are what s's surface is built with: its fleet's stream, run
+// records, audit and seat holders, and a person's control where controlled,
+// reading the holder's view through read, or from s's views where read is
+// nil, on s's node, its drain.
+func (s *surface) options(controlled bool, read browserapi.Views) browserapi.Options {
 	if read == nil {
 		read = s.views
 	}
@@ -581,24 +610,18 @@ func (s *surface) mount(t *testing.T, controlled bool, read browserapi.Views) {
 		CrossSite: auth.NewCSRF(&b), Audit: s.audit}
 	if controlled {
 		o.Controls, o.Runs, o.Views, o.Inputs = s.controls, s.runs, read, s.holder
-		o.Company = func() *org.Organization { return nil }
+		o.Company, o.Drain = func() *org.Organization { return nil }, s.drain
 	}
-	svc, err := browserapi.New(o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.svc, s.mux = svc, http.NewServeMux()
-	if err := s.svc.Routes(s.mux); err != nil {
-		t.Fatal(err)
-	}
+	return o
 }
 
 // peer is another node of s's fleet: the same store, run records, audit,
-// sessions and seat holders, and views and a service of its own.
+// sessions and seat holders, and views, a drain and a service of its own.
 func (s *surface) peer(t *testing.T) *surface {
 	t.Helper()
 	p := *s
 	p.views = &views{store: s.controls, audit: s.audit, by: map[uuid.UUID]screen.Status{}}
+	p.drain = &drain{}
 	p.mount(t, true, nil)
 	return &p
 }

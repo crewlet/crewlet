@@ -198,14 +198,6 @@ func notesBenchHarnesses() []notesBenchHarness {
 			raw: func(q string) string {
 				return `{"type":"system","subtype":"slash_command","systemPayload":{"output":` + q + `}}`
 			}},
-		{name: GeminiCLIName, held: geminiHeldOf(geminiConfirmed),
-			before: `{"id":"u1","type":"user","content":[{"text":"` + notesBenchInbox + `"}]}`,
-			after:  `{"id":"m1","type":"gemini","content":"ok"}`,
-			skipped: func(q string) string {
-				return `{"id":"m1","type":"gemini","content":"","toolCalls":[{"id":"c1","name":"x","args":{},` +
-					`"result":[{"functionResponse":{"response":{"output":` + q + `}}}]}]}`
-			},
-			raw: func(q string) string { return `{"id":"m1","type":"gemini","content":` + q + `}` }},
 		{name: HermesName, held: digestedHeld(func(ctx context.Context, r io.Reader, takes []ServedTake) ([]string, error) {
 			return hermesNotesHeld(ctx, r, takes, 0, nil)
 		}), pastLast: true, bound: hermesRowMaxBytes,

@@ -76,7 +76,7 @@ const framing = "\n[User message received during tool execution]: "
 
 // limitExit is what the helper exits with where Qwen Code failed the turn on
 // its vendor's 429 after its own retries (the session/prompt error's code):
-// the status mod 256, as Gemini CLI exits (geministream.go). The runner reads
+// the status mod 256. The runner reads
 // a limit only off a run that exited so (qwen.go, limitExit).
 const limitExit = 429 % 256
 

@@ -75,8 +75,9 @@ func recordsDue() string { return "printf '%s\\n' '" + recordsDueMark + "'\n" }
 func recordsRead() string { return "printf '\\n%s\\n' '" + recordsReadMark + "'\n" }
 
 // recordMarks is what a stream's own lines say of its run's records: one the
-// script could not read, and any it still owes a reading.
-type recordMarks struct{ unread, due bool }
+// script could not read, any it still owes a reading, and a request those
+// records say was lost ([lostRequestMark]).
+type recordMarks struct{ unread, due, lost, lostUnread bool }
 
 // take reads line where it is one of the marks, which no decoder is handed.
 func (m *recordMarks) take(line []byte) bool {
@@ -87,6 +88,10 @@ func (m *recordMarks) take(line []byte) bool {
 		m.due = true
 	case recordsReadMark:
 		m.due = false
+	case lostRequestMark:
+		m.lost = true
+	case lostUnreadMark:
+		m.lostUnread = true
 	default:
 		return false
 	}
@@ -105,18 +110,9 @@ func (m recordMarks) short() (sandbox.WithheldReason, types.SpendGapWhy) {
 	return "", ""
 }
 
-// spendsBesideRecords is a decoder whose run's spend may be whole without the
-// records its script appends: wholeSpend says it is, so a record unread leaves
-// its count short and not its spend.
-type spendsBesideRecords interface{ wholeSpend() bool }
-
-// unreadGap is gap and why, the decoder's own, of a stream that said a record
-// of the run unread, for short: what the decoder charged is short by it.
-func unreadGap(dec Decoder, spent *runSpend, gap types.SpendGap, why, short types.SpendGapWhy) (types.SpendGap,
-	types.SpendGapWhy) {
-	if w, ok := dec.(spendsBesideRecords); ok && w.wholeSpend() {
-		return gap, why
-	}
+// unreadGap is the gap of a stream that said a record of the run unread, for
+// short, whatever gap its decoder found: what it charged is short by the record.
+func unreadGap(spent *runSpend, short types.SpendGapWhy) (types.SpendGap, types.SpendGapWhy) {
 	if spent == nil {
 		spent = &runSpend{}
 	}

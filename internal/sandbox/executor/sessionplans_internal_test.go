@@ -26,8 +26,7 @@ import (
 // it drives: a row of [sessionPlans] of a valid kind, what was measured, and
 // a fixture of it under testdata at that release (the floor, or a release of
 // the series). A PlanFiles row names its root and files, a PlanInRecord row
-// the calls its plans are read from; no other row either.
-// Gemini CLI alone is unmeasured (#2621 removes it), and every row is a
+// the calls its plans are read from; no other row either. Every row is a
 // registered runner's, so a runner added or removed moves the table with it.
 //
 // Mutations, each red: drop a row; leave a row's Why or Fixture empty; name a
@@ -56,12 +55,6 @@ func TestEveryRegisteredRunnerDeclaresItsPlanStore(t *testing.T) {
 		if inRecord := row.Kind == PlanInRecord; inRecord != (len(row.Tools) > 0) {
 			t.Errorf("%s's %s row names %d plan tools: an in_record row names the calls its plans are "+
 				"read from, no other row any", name, row.Kind, len(row.Tools))
-		}
-		if name == GeminiCLIName {
-			if row.Fixture != "" {
-				t.Errorf("Gemini CLI's row names fixture %s but says it was not measured", row.Fixture)
-			}
-			continue
 		}
 		runner, _ := harnessprofile.ExecutorOf(name)
 		dir, release := filepath.Split(filepath.Dir(row.Fixture))

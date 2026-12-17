@@ -18,13 +18,12 @@ import (
 // A RUNNER WHOSE STREAM SHOWS ITS REQUESTS ONLY ONCE ITS HARNESS EXITS is
 // counted live off the harness's own record of the session, which shows each
 // request as it is made (measured on each pinned release against a stand-in:
-// Codex's rollout, Gemini CLI's chat file and telemetry, Copilot's
-// events.jsonl and Muse Code's session.jsonl, each within about a second of the
-// request), and which its collection counts too, by the same rule
-// ([recordCounted], [recordsCounted]); Hermes's off its session store
-// ([storeCounted]). Where the script finds the record as the run goes, it
-// names it in [Paths.CountRecord], a pointer the count holds to the record's
-// place before it reads a byte ([recordPlace]).
+// Codex's rollout, Copilot's events.jsonl and Muse Code's session.jsonl, each
+// within about a second of the request), and which its collection counts too,
+// by the same rule ([recordCounted], [recordsCounted]); Hermes's off its
+// session store ([storeCounted]). Where the script finds the record as the run
+// goes, it names it in [Paths.CountRecord], a pointer the count holds to the
+// record's place before it reads a byte ([recordPlace]).
 
 // CountRecord is where a run's script names its harness's own record of the
 // session as it finds it ([recordCounted]): the record's path, then how many of
@@ -135,10 +134,12 @@ type recordSpender interface {
 // recordSpend is what a run's record says it spent: spend over requests
 // counted, uncharged of them counted with tokens it could not read, and unread
 // lines that may each be a request it could not count at all. Neither is ever
-// charged; together they are what the figure may leave out.
+// charged; together they are what the figure may leave out. failed is requests
+// the record says were refused or lost, which requests leaves out and the
+// harness's own total may not ([usageTotal.past]).
 type recordSpend struct {
-	spend                       runSpend
-	requests, uncharged, unread int
+	spend                               runSpend
+	requests, uncharged, unread, failed int
 }
 
 // recordPlace is where a harness keeps its record of a session: under root,
@@ -217,6 +218,11 @@ type recordCount struct {
 	seen  int
 	rec   recordTally
 	most  sandbox.RequestCount
+
+	// earlier asks for the lines skipped to be tallied too, into before: what
+	// the session's earlier runs recorded, which the collection alone reads.
+	earlier bool
+	before  recordTally
 }
 
 // Read implements [boxCount].
@@ -254,14 +260,14 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 	defer func() { _ = body.Close() }()
 	err = c.lines.read(bufio.NewReaderSize(body, lineChunkBytes), end,
 		func(line []byte) error {
-			if c.seen++; c.seen > c.skip {
-				c.rec.Line(line)
+			if t := c.next(); t != nil {
+				t.Line(line)
 			}
 			return nil
 		},
 		func(n int64, head, tail []byte) error {
-			if c.seen++; c.seen > c.skip {
-				c.rec.Skipped(LongLine{Size: n, Bound: c.bound, Head: head, Tail: tail})
+			if t := c.next(); t != nil {
+				t.Skipped(LongLine{Size: n, Bound: c.bound, Head: head, Tail: tail})
 			}
 			return nil
 		})
@@ -277,6 +283,15 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 		return c.most, c.oneVersion(body, size)
 	}
 	return c.most, nil
+}
+
+// next is the tally the record's next line goes to: the run's own past the
+// lines skipped, else the earlier runs', nil where nobody asked for theirs.
+func (c *recordCount) next() recordTally {
+	if c.seen++; c.seen > c.skip {
+		return c.rec
+	}
+	return c.before
 }
 
 // oneVersion is nil where the collection's read of the record, from its start,
@@ -328,6 +343,10 @@ type collectedCount struct {
 	// whole as one version ([recordSpender]): a figure of no requests where
 	// it was not named or not read whole; nil for a harness with none.
 	spent *recordSpend
+	// before is what the same record says the session's earlier runs spent, its
+	// lines from before the run began: nil where it was not named or not read
+	// whole, which is no word that there were none.
+	before *recordSpend
 }
 
 // collectedRecords is the requests a harness counted off several records or
@@ -359,7 +378,7 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 			if !ok {
 				continue
 			}
-			c := &recordCount{harness: collected, bound: r.lineBound, readBytes: math.MaxInt64,
+			c := &recordCount{harness: collected, bound: r.lineBound, readBytes: math.MaxInt64, earlier: true,
 				inFlight: r.harness.Events().InFlight()}
 			count, err := c.read(ctx, box, true)
 			tally := c.rec
@@ -394,6 +413,10 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 			if spends && c.path != "" {
 				spent := spender.recordSpend()
 				out.spent = &spent
+				if earlier, ok := c.before.(recordSpender); ok {
+					before := earlier.recordSpend()
+					out.before = &before
+				}
 			}
 		}
 	}
@@ -486,6 +509,11 @@ func (c *recordCount) restart(ctx context.Context, box sandbox.Sandbox, paths Pa
 	rec, err := c.harness.recordTally(ctx, box, paths)
 	if err != nil {
 		return err
+	}
+	if c.earlier {
+		if c.before, err = c.harness.recordTally(ctx, box, paths); err != nil {
+			return err
+		}
 	}
 	c.rec, c.seen = rec, 0
 	c.lines = streamLines{bound: c.bound, ends: true}

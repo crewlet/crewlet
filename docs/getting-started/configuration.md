@@ -348,9 +348,8 @@ providers:
     default:                            # named provider (referenced by roles via `llm: default`;
                                         #   `default` is also the fallback for a seat naming none)
       harness: claude-code                # optional — which harness to drive (default claude-code):
-                                        #   claude-code | codex | opencode | gemini-cli | qwen-code
-                                        #   | copilot | grok | muse-code | kimi-code | hermes | pi
-                                        #   | custom
+                                        #   claude-code | codex | opencode | qwen-code | copilot
+                                        #   | grok | muse-code | kimi-code | hermes | pi | custom
       model: sonnet                     # REQUIRED — in the harness's own grammar: an alias or id for
                                         #   claude-code (sonnet, opus, claude-opus-5-5), an OpenAI
                                         #   id for codex, <provider>/<model> for opencode. Supports
@@ -361,10 +360,10 @@ providers:
                                         #   a missing model has no such tell
       run_in: ""                        # optional — where a seat's executor runs when it launches
                                         #   on this entry: direct | container | kubernetes; empty takes
-                                        #   providers.sandbox.default_run_in. Only the ten harnesses
-                                        #   with an in-box runner (claude-code, codex, gemini-cli,
-                                        #   qwen-code, opencode, copilot, grok, muse-code, kimi-code,
-                                        #   pi) run an executor, so the field is REFUSED on any other
+                                        #   providers.sandbox.default_run_in. Only the eleven harnesses
+                                        #   with an in-box runner (claude-code, codex, qwen-code,
+                                        #   opencode, copilot, grok, muse-code, kimi-code, hermes, pi,
+                                        #   antigravity-cli) run an executor, so the field is REFUSED on any other
                                         #   harness's entry, where nothing would read it; any
                                         #   harness serves the reviewer and side passes
       state_dir: ""                     # optional — the login + per-seat harness homes, each harness
@@ -1827,7 +1826,7 @@ units:
 | `avatar` | dict | no | **Agent seats only.** How the dashboard draws the seat: `character`, one of the thirty Crewlet characters (`crewlet`, `hexlet`, `peaklet`, `prismlet`, `towerlet`, `bricklet`, `gemlet`, `coglet`, `pluslet`, `shieldlet`, `stacklet`, `sparklet`, `cloudlet`, `foxlet`, `rocketlet`, `crownlet`, `cactlet`, `wisplet`, `heartlet`, `flasklet`, `chiplet`, `duolet`, `chatlet`, `pagelet`, `archlet`, `dashlet`, `octlet`, `conelet`, `hivelet`, `folderlet`), and `color`, one of `purple`, `cyan`, `green`, `amber`, `rose` or `blue`. Either may be omitted: the engine picks the absent part from the seat's handle (minted once, never changes), so a renamed seat keeps its look. Every read that serves a seat to the dashboard serves the resolved look. Presentation only: no prompt, route or placement reads it. An id outside those lists, or the block on a human seat, is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to). The org builder offers both as pickers in the seat's editor and Add dialog, which suggests a character no agent wears yet |
 | `goal` | string | no | Individual mission statement |
 | `backstory` | string | no | Personality, background, expertise |
-| `llm` | string or dict | no | Named LLM provider key: **the executor's**, so the seat's own model. Dict form adds `default`, `review`, `triage` keys for the [per-phase model split](../concepts/turn-engine.md#per-phase-llm-models); there is no `execute` key (`llm` is it) and no `sandbox` key (the executor's run is the seat's code work). Only `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` entries can run the executor: a seat whose chain holds none of them is refused at its `llm` (a seat naming no `llm`, at the fallback entry's `agent`), naming both remedies. A chain mixing one with another harness validates with an advisory warning: a launch skips the other harness, which still serves the reviewer and side passes |
+| `llm` | string or dict | no | Named LLM provider key: **the executor's**, so the seat's own model. Dict form adds `default`, `review`, `triage` keys for the [per-phase model split](../concepts/turn-engine.md#per-phase-llm-models); there is no `execute` key (`llm` is it) and no `sandbox` key (the executor's run is the seat's code work). Only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` entries can run the executor: a seat whose chain holds none of them is refused at its `llm` (a seat naming no `llm`, at the fallback entry's `agent`), naming both remedies. A chain mixing one with another harness validates with an advisory warning: a launch skips the other harness, which still serves the reviewer and side passes |
 | `llm_review` | string | no | Per-phase override (alternative to the dict-shaped `llm`) |
 | `llm_triage` | string | no | Cheap/fast model for the [triage](../concepts/turn-engine.md#per-phase-llm-models) of a wake that reaches the seat while its run works, from somebody other than the run's requester ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)); falls back to `llm` |
 | `token_budget` | dict | no | This seat's own token ceilings per calendar window (`day`, `week`, `month`, each optional), on top of the company's. See [Token budgets](#token-budgets) |

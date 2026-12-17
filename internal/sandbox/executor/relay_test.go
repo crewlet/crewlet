@@ -361,8 +361,8 @@ var relayScenarioIn = map[string]func(t *testing.T, b sandbox.Sandbox){
 // starts on its own wiring is held on the two runners whose cases drive a
 // continued session (TestARelayStartsOnTheTokenOfTheSessionItsBoxStarted).
 //
-// Mutations, each red: drop the step from launchWatched, or from Gemini CLI's
-// script; drop its stop; a runner without a box in creditBoxes is named.
+// Mutations, each red: drop the step from launchWatched; drop its stop; a
+// runner without a box in creditBoxes is named.
 func TestEveryRunnersJobRunsItsRelayBesideItsHarness(t *testing.T) {
 	t.Parallel()
 	for _, name := range executor.Names() {

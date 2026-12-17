@@ -217,7 +217,7 @@ func installAttribution(ctx context.Context, box sandbox.Sandbox, paths Paths, a
 // box's global configuration it would collide with the operator's setup
 // recipe, and a repository's own core.hooksPath (husky's) would silently
 // switch it off. GIT_CONFIG_PARAMETERS rather than a GIT_CONFIG_COUNT entry
-// because git reads it after every COUNT entry: Gemini CLI's shell appends
+// because git reads it after every COUNT entry: a harness's shell may append
 // COUNT entries blanking core.hooksPath, which outrank an earlier COUNT entry.
 // Run in the wrapper, after the login profile, for [Output.Unset]'s reason.
 func attributionExports(hooks string) string {

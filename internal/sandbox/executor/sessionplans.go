@@ -98,8 +98,6 @@ var sessionPlans = map[string]planStore{
 		Why: "1.0.114 in prompt mode offers no plan tool; its todos are rows of session-state/<session>/session.db, " +
 			"which is binary and refused by the pack (copilotPackAt); files/ is tracked in #2631",
 		Fixture: "testdata/copilot/1.0.114/plans"},
-	GeminiCLIName: {Kind: PlanNone,
-		Why: "not measured: #2621 removes this runner"},
 	GrokName: {Kind: PlanInRecord, Tools: []string{"TodoWrite", "CreatePlan"},
 		Why: "2.0.15's TodoWrite, CreateGoal and CreatePlan write agent-host/sessions/<session>/session.sqlite, " +
 			"which the pack carries as the helper's snapshot; .cursor/plans/ is left behind: home-wide, " +

@@ -26,7 +26,9 @@
  *  - the REST transport: `rest.get/post/put/patch/del/putText/putBytes(path, …)` and
  *    `rest.request(method, path, …)`, where `rest` is the one imported from
  *    this tree under whatever local name — so a module built on it, a screen
- *    or another piece of the protocol layer, is read at its own call;
+ *    or another piece of the protocol layer, is read at its own call — and a
+ *    stream's open, `openStream(path, …)`, which a stream calls by name, so
+ *    its path is read where it is written rather than checked nowhere;
  *  - the primitives themselves: `fetch(url)`, `new WebSocket(url)`,
  *    `new EventSource(url)` and `navigator.sendBeacon(url)`, which only
  *    `src/protocol/` may read (`transport.test.ts`);
@@ -83,6 +85,8 @@ const REST_PATH_FIRST = new Set([
   "blob",
   "stream",
 ]);
+/** The transport's functions, imported by name, that take the path first. */
+const PATH_FIRST = new Set(["openStream"]);
 /** Constructors whose first argument is the URL they dial. */
 const DIALS = new Set(["WebSocket", "EventSource"]);
 /** The objects `fetch` can be called off as a property. */
@@ -109,6 +113,11 @@ const FORWARDS: readonly { path: string; call: string; why: string }[] = [
     path: "routes/advisor/apply.ts",
     call: "rest.request",
     why: "a fix's send and its dry run: the path is the one the engine's re-check built for the change (a `/config` entity or a route of the engine's own table), each under its own entry",
+  },
+  {
+    path: "protocol/rest.ts",
+    call: "openStream",
+    why: "the text stream `rest.stream` opens: its path is that call's, read at its caller as `rest.stream`",
   },
   {
     path: "protocol/configWrite.ts",
@@ -223,15 +232,26 @@ function reaches(source: string, lang: Lang): Reach[] {
   const program = parse(source, lang);
   const constants = constantsOf(program);
   const rests = new Set<string>();
+  // A path-first function by its local name: imported from this tree, or the
+  // transport's own, declared in the module that calls it.
+  const opens = new Set<string>();
   for (const statement of program.body as Node[]) {
+    const declared =
+      statement.type === "ExportNamedDeclaration"
+        ? (statement.declaration as Node | null)
+        : statement;
+    if (declared?.type === "FunctionDeclaration") {
+      const name = String((declared.id as Node).name);
+      if (PATH_FIRST.has(name)) opens.add(name);
+    }
     if (statement.type !== "ImportDeclaration") continue;
     if (!isLocalSource(String((statement.source as Node).value))) continue;
     for (const spec of statement.specifiers as Node[]) {
       if (spec.type !== "ImportSpecifier") continue;
       const imported = spec.imported as Node;
-      if ((imported.type === "Identifier" ? imported.name : imported.value) === "rest") {
-        rests.add(String((spec.local as Node).name));
-      }
+      const name = String(imported.type === "Identifier" ? imported.name : imported.value);
+      if (name === "rest") rests.add(String((spec.local as Node).name));
+      else if (PATH_FIRST.has(name)) opens.add(String((spec.local as Node).name));
     }
   }
   const found: Reach[] = [];
@@ -274,6 +294,10 @@ function reaches(source: string, lang: Lang): Reach[] {
     }
     if (callee.type === "Identifier" && callee.name === "fetch") {
       reach("fetch", args[0]);
+      return;
+    }
+    if (callee.type === "Identifier" && opens.has(String(callee.name))) {
+      reach("openStream", args[0]);
       return;
     }
     const method = memberName(callee);
@@ -462,6 +486,7 @@ describe("the dev server proxy", () => {
       "/config",
       "/stream/snapshot",
       "/artifact-folders",
+      "/executors/",
     ]) {
       expect(paths, `nothing reached ${path}`).toContain(path);
     }
@@ -512,6 +537,11 @@ describe("the dev server proxy", () => {
       "a renamed transport",
       'import { rest as http } from "./rest.ts";\nhttp.del("/secrets/x");',
       "/secrets/x",
+    ],
+    [
+      "a stream's open",
+      'import { openStream } from "./rest.ts";\nopenStream(`/executors/${t}/browser/frames`, {});',
+      "/executors/",
     ],
   ])("the scan reads %s", (_name, source, path) => {
     expect(reaches(source, "tsx").map((r) => r.path)).toEqual([path]);

@@ -275,48 +275,6 @@ func TestAUsageCountUnderEveryMemberIsTheirSum(t *testing.T) {
 	}
 }
 
-// A MODEL-SIDE TOOL'S PROMPT IS CHARGED AS INPUT. Gemini reports the pages a
-// web fetch put in front of the model apart from the prompt count, and bills
-// them as input: a fetching call charged only its question would be charged a
-// fraction of what it read.
-func TestAToolsPromptIsChargedAsInput(t *testing.T) {
-	t.Parallel()
-	p := harnessprofile.Profile{
-		Output:    harnessprofile.OutputJSON,
-		TextPaths: []harnessprofile.Path{{"response"}},
-		Usage: harnessprofile.UsagePaths{
-			Input:      []harnessprofile.Path{{"usage", "input"}},
-			Output:     []harnessprofile.Path{{"usage", "output"}},
-			CacheRead:  []harnessprofile.Path{{"usage", "cached"}},
-			ToolPrompt: []harnessprofile.Path{{"usage", "tool"}},
-		},
-	}
-	stdout := `{"response":"hi","usage":{"input":40,"output":2,"cached":100,"tool":5000}}`
-	prov := &Provider{profile: p, model: "m", now: time.Now}
-	comp, err := prov.completion(t.Context(), "prompt", &rawResult{stdout: stdout}, "")
-	if err != nil {
-		t.Fatalf("completion: %v", err)
-	}
-	if comp.InputTokens != 5140 || comp.CacheRead != 100 || comp.OutputTokens != 2 {
-		t.Errorf("completion = in %d cached %d out %d, want 5140 100 2",
-			comp.InputTokens, comp.CacheRead, comp.OutputTokens)
-	}
-
-	// Read wherever usage is: the last event of a stream, and a usage
-	// report the harness is asked for after the call.
-	stream := p
-	stream.Output = harnessprofile.OutputJSONL
-	if got := extract(stream, `{"usage":{"tool":1}}`+"\n"+stdout); got.toolPrompt != 5000 {
-		t.Errorf("a stream's tool prompt = %d, want the last event's 5000", got.toolPrompt)
-	}
-	report := p
-	report.UsageArgs = []string{"usage"}
-	var fromReport extracted
-	if outcome := fromReport.applyUsageReport(report, stdout); outcome != usageApplied || fromReport.toolPrompt != 5000 {
-		t.Errorf("a usage report's tool prompt = %d (%v), want 5000", fromReport.toolPrompt, outcome)
-	}
-}
-
 // A stderr tail must say that it is a tail, or an operator reads the last
 // fifty lines as the whole story.
 func TestTheStderrTailSaysWhatItDropped(t *testing.T) {

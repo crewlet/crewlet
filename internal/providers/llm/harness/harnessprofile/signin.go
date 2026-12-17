@@ -273,6 +273,12 @@ func (p *Profile) validateSignIn(add func(string, ...any)) {
 				prefix.field, prefix.value)
 		}
 	}
+	if len(p.CaptureTokenArgs) > 0 && p.TokenPrefix == "" {
+		// The capture finds the minted token by it among the lines the command
+		// prints ([Profile.CaptureTokenArgs]); without one it could only guess.
+		add("capture_token_args is set with no token_prefix: the token it mints is found in what " +
+			"it prints by the prefix it begins with, so declare token_prefix (and its token_env)")
+	}
 	if p.TokenPrefix != "" && p.APIKeyPrefix != "" &&
 		(strings.HasPrefix(p.TokenPrefix, p.APIKeyPrefix) || strings.HasPrefix(p.APIKeyPrefix, p.TokenPrefix)) {
 		add("token_prefix %q and api_key_prefix %q overlap, so neither tells a token from a key",

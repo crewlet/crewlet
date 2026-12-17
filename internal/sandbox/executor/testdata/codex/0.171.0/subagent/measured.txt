@@ -1,0 +1,39 @@
+# codex 0.171.0, its app-server under the runner's posture (the `-c` overrides, model stub-model) and `codex exec
+# --json --remote` as the run's script runs it, against a stand-in model that logs each request and answers it with
+# a usage of its own: the main agent's 100000 + n prompt tokens and 100 reply tokens, a sub-agent's 1000 + n and 7,
+# n the request's place, a sub-agent's answer 1.5 s after its request. The main agent spawns its sub-agents
+# (spawn_agent, multi_agent_v1), runs one command and answers MAIN-DONE; a sub-agent runs shell steps and answers
+# SUB-RESULT-<i>-OK. A second client joins the app-server once exec returns.
+#
+# Before keep-open: the run's own launch (the script stopped the app-server once exec returned)
+run	model	main	subs	sub's answer reached the main	what
+fast	7	3	4	no	the sub-agent finished in the ~2 s between exec's return and the server's stop
+cut	5	3	2 (+1 held)	no	the held request was cut with the server; no mark
+long main	7	3	4	yes, in the main's next request	the sub-agent finished while the main's turn worked
+wait30	6	4	2 (+1 held)	no	wait_agent timed out at its 30 s default ({"status":{},"timed_out":true}), the main ended; as cut
+#
+# The levers, once exec returned (sub-agent of 3 steps, main done at +0.2 s)
+lever	sub-agent thread status	sub's answer reached the main	the turn's answer
+idle wait	active at +0.66 s, idle at +7.05 s (thread/read, parentThreadId the main's)	-	-
+turn/start	-	yes, in the new turn's first request	MAIN-DONE (turn/completed)
+exec --remote resume	-	yes, in the new turn's first request	MAIN-DONE (a second exec --json stream)
+Stop hook	-	yes, the same turn went on (a hookPrompt item; stop_hook_active true on its second firing)	MAIN-DONE
+#
+# Neither thread/read's turns nor thread/items/list record a completion the main already took (spawnAgent's
+# agentsStates stays pendingInit). The MAIN THREAD'S ROLLOUT does: Codex writes a finished sub-agent's result into it as
+# a user message, content_item_kinds ["multi_agent.subagent_notification"], text "<subagent_notification>\n{"agent_path":
+# "<thread>","status":{"completed":"<its answer>"}}\n</subagent_notification>", as it puts it in front of the model:
+#   long main: written at +10.6 s inside the main's turn, then that turn's next response (request 7 carried it);
+#   fast:      written at +6.9 s between turns (turn_id "auto-compact-0"), no response after it until the follow-up
+#              turn's, whose request carried it.
+# So a result with no response after it in the rollout reached no request, and only those take the further turn.
+# A box can switch hooks off (features.hooks or codex_hooks false, or the hook's hooks.state enabled false), so the
+# Stop hook is not the mechanism.
+
+A shell left in the background (shalone, shchild; real launches, the stub's exec_command `sleep 100000` with
+yield_time_ms 250, then `echo m`, then the answer; shchild first spawns a sub-agent running three foreground shells):
+- the sleep's function_call_output says "Process running with session ID N"; `echo m`'s "Process exited with code 0";
+- its CommandExecution item_completed comes after the thread's last task_complete, status "failed", exit_code -1,
+  written as the app-server ends; every foreground shell's (the run's and the sub-agent's) before it, "completed";
+- both runs succeed (2.5 s, 9.1 s). Fixtures: shalone.rollout, shchild.rollout, shchild.child1.rollout (trimmed to
+  the calls, their outputs, the command items, the task ends and the usage records; paths scrubbed).

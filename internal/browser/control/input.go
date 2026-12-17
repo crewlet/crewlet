@@ -314,13 +314,15 @@ type inputReply struct {
 // hands it back beside its result: browser.Outcome's members past the batch's
 // identity, which the request named, each present only where its result sets
 // it: how many events were applied, where and why the box refused, the field
-// it would not type into, the text a copy read and whether it was cut, and
-// the seq the box expected instead.
+// it would not type into, how many characters of a text it typed before it
+// refused it, the text a copy read and whether it was cut, and the seq the
+// box expected instead.
 type Played struct {
 	Applied   int                   `json:"applied,omitempty"`
 	Index     *int                  `json:"index,omitempty"`
 	Reason    browser.RefusalReason `json:"reason,omitempty"`
 	Field     string                `json:"field,omitempty"`
+	Typed     int                   `json:"typed,omitempty"`
 	Copied    string                `json:"copied,omitempty" untrusted:"fence"`
 	CopiedCut bool                  `json:"copied_cut,omitempty"`
 	Expected  int64                 `json:"expected,omitempty"`
@@ -331,8 +333,8 @@ func playedOf(o *browser.Outcome) Played {
 	if o == nil {
 		return Played{}
 	}
-	return Played{Applied: o.Applied, Index: o.Index, Reason: o.Reason, Field: o.Field, Copied: o.Copied,
-		CopiedCut: o.CopiedCut, Expected: o.Expected}
+	return Played{Applied: o.Applied, Index: o.Index, Reason: o.Reason, Field: o.Field, Typed: o.Typed,
+		Copied: o.Copied, CopiedCut: o.CopiedCut, Expected: o.Expected}
 }
 
 // Answers is the id of the request the reply answers.

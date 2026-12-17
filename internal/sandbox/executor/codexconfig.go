@@ -141,11 +141,14 @@ func codexPosture(req sandbox.RunRequest) []string {
 }
 
 // codexShellExcluded is what the commands a Codex run's model runs start
-// without (its shell_environment_policy.exclude): the note helper's routes,
+// without (its shell_environment_policy.exclude): the server's own log filter
+// and format ([codexRetryLog]), which would set a program's they run, and the note helper's routes,
 // which lead to the run's bridge token, so that a tool the model runs does
 // not pick one up by accident. No protection: the run's `config.toml` holds
 // the token (code-sandbox.md, "Credentials and the run environment").
-func codexShellExcluded() []string { return []string{codexNotesEnv, codexSkillsEnv} }
+func codexShellExcluded() []string {
+	return []string{codexNotesEnv, codexSkillsEnv, "RUST_LOG", "LOG_FORMAT"}
+}
 
 // tomlString is s as a TOML basic string: `"` and `\` escaped, every control
 // character as an escape, and bytes that are not UTF-8 as U+FFFD, which TOML
@@ -256,19 +259,15 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err != nil {
 		return "", err
 	}
-	// THE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR: the nested hook
-	// runs it ([codexNestedHookFlags]), so the guard reads the hook's switches
-	// only where it is written. A run that needs it for its notes, cap,
-	// skills or bridge check ([codexBridgeCheck]) is refused without one;
-	// any other starts without the hook. The hook carries checkout handing
-	// alone, so a box that switches it off refuses nothing: the
-	// script starts Codex without it, saying so ([Paths.CodexHooksOffBy]).
-	needed := codexHelped(req) || len(crewletServers(req.MCPServers)) > 0
-	helperErr := writeNoteHelper(ctx, box, paths.CodexNoteHelper())
-	if helperErr != nil && (needed || !errors.Is(helperErr, errNoHelperBuild)) {
-		return "", helperErr
+	// THE HELPER IN EVERY BOX, and a run refused without one: every run waits
+	// on its sub-agents through it ([codexRun]), and the nested hook runs it
+	// ([codexNestedHookFlags]). The hook carries checkout handing alone, so a
+	// box that switches it off refuses nothing: the script starts Codex
+	// without it, saying so ([Paths.CodexHooksOffBy]).
+	if err = writeNoteHelper(ctx, box, paths.CodexNoteHelper()); err != nil {
+		return "", err
 	}
-	docLimit, said, off, err := codexGuard(ctx, box, req, paths, home, helperErr == nil)
+	docLimit, said, off, err := codexGuard(ctx, box, req, paths, home)
 	if err != nil {
 		return "", err
 	}

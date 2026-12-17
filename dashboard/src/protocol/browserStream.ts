@@ -41,6 +41,7 @@
 // RELATIVE, as every contract import in this directory is: protocol/ is also
 // built alone as protocol.js, where the `~` alias does not exist.
 import {
+  BROWSER_DIALOG_TYPES,
   BROWSER_FRAME_MAX_HEIGHT,
   BROWSER_FRAME_MAX_WIDTH,
   BROWSER_MAX_FRAME_BYTES,
@@ -144,11 +145,19 @@ const malformed = (detail: string) => new BrowserStreamFault({ code: "malformed"
 
 /**
  * Whether view, a stream's view, can be read: an object, readable as the
- * query's answer is (`browserAnswer.ts`), with its tabs a list.
+ * query's answer is (`browserAnswer.ts`), with its tabs a list, its dialogs a
+ * list of objects each of a type on its list, and its file chooser and select
+ * each an object or null.
  */
 export function readableView(view: unknown): view is BrowserView {
   return (
-    isObject(view) && readableAnswer(view as unknown as BrowserView) && Array.isArray(view.tabs)
+    isObject(view) &&
+    readableAnswer(view as unknown as BrowserView) &&
+    Array.isArray(view.tabs) &&
+    Array.isArray(view.dialogs) &&
+    view.dialogs.every((d) => isObject(d) && listed(BROWSER_DIALOG_TYPES, d.type)) &&
+    (view.file_chooser === null || isObject(view.file_chooser)) &&
+    (view.select === null || isObject(view.select))
   );
 }
 

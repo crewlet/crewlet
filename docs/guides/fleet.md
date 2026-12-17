@@ -363,9 +363,11 @@ divide seats by; counting an ingress-only node would strand the difference.
 
 ### Nodes that hold no data
 
-A node without `data` keeps nothing that has to outlive it. Its store is
+A node without `data` keeps nothing the fleet needs to outlive it. Its store is
 **scratch**: deleted at every boot, opened with no copy of the replicated
-estate. On an embedded stream its broker joins the fleet as a **leaf** of the
+estate. The boxes it keeps for their conversations' next turns, and their
+records, are under its [box root](deployment.md#where-a-box-writes), not in
+that store. On an embedded stream its broker joins the fleet as a **leaf** of the
 members': no JetStream, no replica, no vote in any quorum. It suits a small,
 disposable agent host; [Running One Agent Somewhere Else](satellite-nodes.md)
 walks through one.

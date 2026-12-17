@@ -42,15 +42,18 @@ type inputBody struct {
 
 // played is a batch's 200: whether the box applied it whole or refused one of
 // its events, how many it applied, where it stopped and why, the field it
-// found unknown, and the text a copy read and whether it was cut.
+// found unknown, how many characters of a text it typed before it refused
+// it, and the text a copy read and whether it was cut.
 type played struct {
-	Result    browser.BatchResult   `json:"result"`
-	Applied   int                   `json:"applied"`
-	Index     *int                  `json:"index,omitempty"`
-	Reason    browser.RefusalReason `json:"reason,omitempty"`
-	Field     string                `json:"field,omitempty"`
-	Copied    string                `json:"copied,omitempty" untrusted:"fence"`
-	CopiedCut bool                  `json:"copied_cut"`
+	Result  browser.BatchResult   `json:"result"`
+	Applied int                   `json:"applied"`
+	Index   *int                  `json:"index,omitempty"`
+	Reason  browser.RefusalReason `json:"reason,omitempty"`
+	Field   string                `json:"field,omitempty"`
+	//wiregate:absent-is-zero no character of a text typed before a refusal
+	Typed     int    `json:"typed,omitempty"`
+	Copied    string `json:"copied,omitempty" untrusted:"fence"`
+	CopiedCut bool   `json:"copied_cut"`
 }
 
 // serveInput is a batch of the caller's input to the browser of the path's
@@ -112,7 +115,8 @@ func (s *Service) answerBatch(w http.ResponseWriter, r *http.Request, g gesture,
 	case result == control.InputApplied || result == control.InputRefused:
 		p := heard.Played
 		httpjson.Write(w, http.StatusOK, played{Result: browser.BatchResult(result), Applied: p.Applied,
-			Index: p.Index, Reason: p.Reason, Field: p.Field, Copied: p.Copied, CopiedCut: p.CopiedCut})
+			Index: p.Index, Reason: p.Reason, Field: p.Field, Typed: p.Typed, Copied: p.Copied,
+			CopiedCut: p.CopiedCut})
 	case result == control.InputOutOfOrder:
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeOutOfOrder,
 			httpjson.Detail{"expected": heard.Played.Expected})

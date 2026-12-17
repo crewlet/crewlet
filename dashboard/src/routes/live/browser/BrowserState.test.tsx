@@ -78,6 +78,8 @@ function answer(extra: Partial<ExecutorBrowserAnswer> = {}): ExecutorBrowserAnsw
     relay_seen: "2026-06-15T12:00:05Z",
     watchers: [],
     watchers_more: 0,
+    control: null,
+    may_control: false,
     ...extra,
   };
 }

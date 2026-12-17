@@ -1,0 +1,38 @@
+[?2004h[?2031h[?1004hWelcome to Claude Code v2.1.322
+
+ This will guide you through long-lived (1-year) auth token setup for your Claude account. Claude subscription required.
+Welcome to Claude Code v2.1.322
+
+ This will guide you through long-lived (1-year) auth token setup for your Claude account. Claude subscription required.
+
+ Browser didn't open? Use the url below to sign in (c to copy)
+
+]8;id=LINK;https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=CHALLENGE&code_challenge_method=S256&state=STATEhttps://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=CHALLENGE&code_challenge_method=S256&state=STATE]8;;
+]8;id=LINK;https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=CHALLENGE&code_challenge_method=S256&state=STATEg]8;;
+
+ Paste code here if prompted >Welcome to Claude Code v2.1.322
+
+ This will guide you through long-lived (1-year) auth token setup for your Claude account. Claude subscription required.
+
+ Browser didn't open? Use the url below to sign in (c to copy)
+
+]8;id=LINK;https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=CHALLENGE&code_challenge_method=S256&state=STATEhttps://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=CHALLENGE&code_challenge_method=S256&state=STATE]8;;
+]8;id=LINK;https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=CHALLENGE&code_challenge_method=S256&state=STATEg]8;;
+
+ Paste code here if prompted > ************************************************
+                               N78gWelcome to Claude Code v2.1.322
+
+ This will guide you through long-lived (1-year) auth token setup for your Claude account. Claude subscription required.
+
+
+ ✓ Long-lived authentication token created successfully!
+
+ Your OAuth token (valid for 1 year):
+
+ sk-ant-oat01-FAKEfakeFAKE-not_a_real_token_0123456789-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY_AA
+
+ Store this token securely. You won't be able to see it again.
+
+ Use this token by setting: export CLAUDE_CODE_OAUTH_TOKEN=<token>
+
+[>4m[<u[?1004l[?2031l[?2004l

@@ -196,13 +196,17 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(counted)
 	watched, unwatched := musePointer(paths)
 	b.WriteString(watched)
-	watch := ""
+	watch := "museshells"
 	if own := museOwnServers(req); len(own) > 0 {
 		b.WriteString(museGuard(paths, own))
-		watch = "museguard"
+		watch = "museguard; museshells"
 	}
+	b.WriteString(museHeldOpen(paths))
 	b.WriteString(recordsDue())
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
+	// ENDED HELD OPEN, its answer given and every result in it: the run's
+	// status is the answer's, never the end's ([museHeldOpen]).
+	line(`[ ! -e %s ] || [ -n "$endedas" ] || code=0`, q(paths.MuseHeldOpen()))
 	b.WriteString(unwatched)
 	b.WriteString(traced)
 	line(`%s; trap - TERM INT HUP`, put)
@@ -401,32 +405,39 @@ func museSessionGate(session Session, paths Paths, rewired bool) string {
 }
 
 // museChildUsage is the two parts of a run's script around its harness that
-// add to its stream (the script's stdout) what its subagents spent: before
-// the launch, the number of lines of every subagent's record the session
-// already holds ([Paths.MuseChildLines]); after it, the mark
-// ([museChildMark]) and every `model_completed` record and compaction candidate
-// past those lines, the requests this process's subagents made. Muse's `run.usage` counts the main
-// thread alone and its stream carries nothing of a child (measured on 1.4.25),
-// so these are the rest of the run's spend ([museEvents.runSpend]). A record
-// that is there and cannot be read is said ([unreadRecordShell]), and none is
-// read where the lines held before cannot be, or were not counted, as
-// [kimiUsage] reads none.
+// add to its stream what its subagents spent and requested: before the launch,
+// the lines of every subagent's record the session already holds
+// ([Paths.MuseChildLines]); after it, the mark ([museChildMark]) and every
+// `model_completed` record, trace and compaction candidate past those lines,
+// a workflow's agents' included. Muse's `run.usage` counts the main thread
+// alone and its stream carries nothing of a child (measured on 1.4.25), so
+// these are the rest of the run's spend ([museEvents.runSpend]) and count
+// ([museEvents.Requests]). A record that is there and cannot be read is said
+// ([unreadRecordShell]), and none is read where the lines held before cannot
+// be, or were not counted, as [kimiUsage] reads none.
 func museChildUsage(paths Paths) (before, after string) {
 	q := shellword.Quote
 	lines := q(paths.MuseChildLines())
 	before = unreadRecordShell + ": > " + lines + "\n" + museOwn(paths) + museWholeBefore(paths) +
 		`if [ -n "$mu" ] || { [ -n "$x" ] && [ -d "$x/subagent" ] && ! find "$x/subagent" -type f -name session.jsonl -exec wc -l {} + > ` +
 		lines + " 2> /dev/null; }; then rm -f " + lines + "; fi\n"
-	after = unreadRecordShell + museOwn(paths) + "printf '%s\\n' " + q(`{"payload_type":"`+museChildMark+`"}`) + "\n" +
+	after = unreadRecordShell + lostRequestShell + museOwn(paths) + "printf '%s\\n' " + q(`{"payload_type":"`+museChildMark+`"}`) + "\n" +
 		`if [ -n "$x" ] && crrecords "$x/subagent"; then if ! crplain ` + lines + `; then crunread; else ` +
 		// A LISTING THAT FAILED IS AN EMPTY LINE, which names no file; a link is
 		// listed as a record is, and is none.
 		`{ find "$x/subagent" \( -name session.jsonl -o -type l \) 2> /dev/null || echo; } | ` +
 		`while IFS= read -r f; do crplain "$f" || { crunread; continue; }; ` +
-		`n=$(sed -n "\\|^ *[0-9][0-9]* $f\$|{s|^ *\([0-9][0-9]*\) .*|\1|p;q;}" ` + lines + `) || { crunread; continue; }; ` +
-		`crpast "${n:-0}" "$f" | grep -F -e '"kind":"model_completed"' -e ` + q(museCandidateNeedle) + ` -e ` +
-		q(unreadRecordMark) + `; done; fi; fi` + "\n" + recordsRead()
+		`n=$(` + museChildBefore(paths) + `) || { crunread; continue; }; ` +
+		`crpast "${n:-0}" "$f" | grep -F -e '"kind":"model_completed"' -e ` + q(museTraceNeedle) + ` -e ` + q(museTerminalNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` +
+		q(unreadRecordMark) + `; crpast "${n:-0}" "$f" | ` + museShellsOut() + `; crpast "${n:-0}" "$f" | ` + museLost + `; done; fi; fi` + "\n" + recordsRead()
 	return before, after
+}
+
+// museChildBefore is the shell that prints how many lines the subagent record
+// $f held as the run began, off [Paths.MuseChildLines], nothing for one it did
+// not hold: the one lookup the collection and the live count read a child by.
+func museChildBefore(paths Paths) string {
+	return `sed -n "\\|^ *[0-9][0-9]* $f\$|{s|^ *\([0-9][0-9]*\) .*|\1|p;q;}" ` + shellword.Quote(paths.MuseChildLines())
 }
 
 // museTraces is the two parts of a run's script around its harness that read
@@ -442,9 +453,10 @@ func museTraces(paths Paths) (before, after string) {
 	before = unreadRecordShell + museOwn(paths) + museWholeBefore(paths) +
 		`mb=0; [ -z "$x" ] || mb=$(wc -l < "$x/session.jsonl" | tr -d ' '); [ -z "$mu" ] || mb=
 `
-	after = unreadRecordShell + museOwn(paths) + `if [ -n "$x" ]; then if crrecord "$x/session.jsonl"; then crpast "$mb" "$x/session.jsonl" | grep -F -e ` +
-		q(museTraceNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` + q(unreadRecordMark) + ` | ` +
-		wrapRecordLines(`{"payload_type":"`+museTraceEvent+`","line":`) + `; fi
+	after = unreadRecordShell + lostRequestShell + museOwn(paths) + `if [ -n "$x" ]; then if crrecord "$x/session.jsonl"; then crpast "$mb" "$x/session.jsonl" | grep -F -e ` +
+		q(museTraceNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` + q(museBoundNeedle) + ` -e ` + q(museStopNeedle) +
+		` -e ` + q(unreadRecordMark) + ` | ` +
+		wrapRecordLines(`{"payload_type":"`+museTraceEvent+`","line":`) + `; crpast "$mb" "$x/session.jsonl" | ` + museShellsOut() + `; crpast "$mb" "$x/session.jsonl" | ` + museLost + `; fi
 elif [ -n "$s" ] && crrecords ` + sessions + `; then for y in ` + sessions +
 		`/*/*/*/"$s"; do ! crthere "$y" || ! crrecords "$y" || crrecord "$y/session.jsonl" || :; done; crlisted ` + sessions + `; fi
 `
@@ -452,18 +464,35 @@ elif [ -n "$s" ] && crrecords ` + sessions + `; then for y in ` + sessions +
 }
 
 // musePointer is the two parts of a run's script around its harness that name
-// the main thread's session.jsonl in [Paths.CountRecord] once Muse writes it,
-// with its lines as the run began (mb, [museTraces]), for the live count
-// ([Muse.liveRecord]): a watcher started before the launch, stopped after it.
+// its records for the live count: the main thread's session.jsonl in
+// [Paths.CountRecord] once Muse writes it, with its lines as the run began
+// (mb, [museTraces]) ([Muse.liveRecord]); then, every [spawnedRecordsPoll]
+// seconds, each subagent's record in [Paths.MuseChildRecords] with its lines
+// at the launch, looked up as the collection looks them up
+// ([museChildBefore]), or none where those were not counted, as the
+// collection reads none ([Muse.threadsCount]). A watcher started before the
+// launch, stopped after it.
 func musePointer(paths Paths) (start, stop string) {
 	q := shellword.Quote
 	sessions, pointer := q(paths.MuseSessions()), q(paths.CountRecord())
-	start = `( while kill -0 $$ 2> /dev/null; do for y in ` + sessions + `/*/*/*/"$s"; do if [ -s "$y/session.jsonl" ] && [ ! -L "$y" ]; then printf '%s\n%s\n' "$y/session.jsonl" "$mb" > ` + pointer + `.next && mv -f ` + pointer + `.next ` + pointer + `; exit 0; fi; done; sleep 0.1; done ) &
+	start = museChildrenNamed(paths) + `( mf=; while [ -z "$mf" ] && kill -0 $$ 2> /dev/null; do for y in ` + sessions + `/*/*/*/"$s"; do if [ -s "$y/session.jsonl" ] && [ ! -L "$y" ]; then printf '%s\n%s\n' "$y/session.jsonl" "$mb" > ` + pointer + `.next && mv -f ` + pointer + `.next ` + pointer + `; mf=$y; break; fi; done; [ -n "$mf" ] || sleep 0.1; done
+while kill -0 $$ 2> /dev/null; do musechildren "$mf"; sleep ` + spawnedRecordsPoll + `; done ) &
 mwp=$!
 `
 	stop = `kill "$mwp" 2> /dev/null
 `
 	return start, stop
+}
+
+// museChildrenNamed defines the script's `musechildren`: every subagent's
+// record under the session directory $1, with its lines at the launch, named
+// in [Paths.MuseChildRecords]; none where those lines were not counted.
+func museChildrenNamed(paths Paths) string {
+	q := shellword.Quote
+	children := q(paths.MuseChildRecords())
+	return `musechildren() { if crplain ` + q(paths.MuseChildLines()) + `; then find "$1/subagent" -type f -name session.jsonl 2> /dev/null | LC_ALL=C sort | while IFS= read -r f; do n=$(` +
+		museChildBefore(paths) + `) || continue; printf '%s %s\n' "${n:-0}" "$f"; done; fi > ` + children + `.next && mv -f ` + children + `.next ` + children + `; }
+`
 }
 
 // museArchiveFormat is the layout a Muse Code run packs its session in
@@ -1337,7 +1366,9 @@ func museCapabilitiesBack(settings map[string]json.RawMessage, home []byte, file
 // artifactFiles is the files a Muse Code run leaves in its box of its own
 // beside its sessions, which a later run must not find ([artifactHolder]):
 // the note helper, its take configs, its answer to the notes plugin's install,
-// the count of its subagents' lines its script kept, and its checkouts'
+// the count of its subagents' lines its script kept and the names of their
+// records it wrote for the live count, the marker of an end a background shell
+// made it take ([museHeldOpen]), and its checkouts'
 // launch config, sections, foreign rules list and the home rules file's
 // opening text ([Muse.checkoutHome]). The record of the
 // servers it added and the home's held settings stay for the clear to put the
@@ -1345,7 +1376,7 @@ func museCapabilitiesBack(settings map[string]json.RawMessage, home []byte, file
 // the home's settings, skills, instructions and plugins, its sessions and its
 // login are kept.
 func (Muse) artifactFiles(p Paths) []string {
-	return []string{p.MuseChildLines(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
+	return []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
 		p.MuseHomeRulesOwn()}
 }

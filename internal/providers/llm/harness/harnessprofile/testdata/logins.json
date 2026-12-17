@@ -72,31 +72,6 @@
       "config.json": "// User settings belong in settings.json.\n// This file is managed automatically.\n{\n  \"copilotTokens\": {\n    \"https://github.com:seat\": \"token-1\"\n  },\n  \"lastLoggedInUser\": {\n    \"host\": \"https://github.com\",\n    \"login\": \"seat\"\n  },\n  \"loggedInUsers\": [\n    {\n      \"host\": \"https://github.com\",\n      \"login\": \"seat\"\n    }\n  ],\n  \"firstLaunchAt\": \"2026-11-01T00:00:00.000Z\",\n  \"trustedFolders\": [\n    \"SHARED-SETTING\"\n  ]\n}\n"
     }
   },
-  "gemini-cli": {
-    "carried": {
-      "google_accounts.json": "{\n  \"active\": \"seat@example.com\",\n  \"old\": []\n}\n",
-      "oauth_creds.json": "{\n  \"access_token\": \"access-2\",\n  \"expiry_date\": 1795003600000,\n  \"id_token\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJnb29nbGUtc2VhdCIsImlhdCI6Mn0.c2ln\",\n  \"refresh_token\": \"refresh-1\",\n  \"scope\": \"https://www.googleapis.com/auth/cloud-platform\",\n  \"token_type\": \"Bearer\"\n}\n"
-    },
-    "dropped": {
-      "oauth_creds.json": "{\n  \"access_token\": \"access-2\",\n  \"refresh_token\": \"refresh-1\",\n  \"scope\": \"PINNED-CHANGE\",\n  \"token_type\": \"Bearer\",\n  \"expiry_date\": 1795003600000,\n  \"id_token\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJnb29nbGUtc2VhdCIsImlhdCI6Mn0.c2ln\"\n}\n"
-    },
-    "other": {
-      "google_accounts.json": "{\n  \"active\": \"other@example.com\",\n  \"old\": []\n}\n",
-      "oauth_creds.json": "{\n  \"access_token\": \"access-9\",\n  \"refresh_token\": \"refresh-9\",\n  \"scope\": \"https://www.googleapis.com/auth/cloud-platform\",\n  \"token_type\": \"Bearer\",\n  \"expiry_date\": 1795003600000,\n  \"id_token\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJnb29nbGUtb3RoZXIiLCJpYXQiOjF9.c2ln\"\n}\n"
-    },
-    "refresh": {
-      "google_accounts.json": "{\n  \"active\": \"seat@example.com\",\n  \"old\": []\n}\n",
-      "oauth_creds.json": "{\n  \"access_token\": \"access-2\",\n  \"refresh_token\": \"refresh-1\",\n  \"scope\": \"PINNED-CHANGE\",\n  \"token_type\": \"Bearer\",\n  \"expiry_date\": 1795003600000,\n  \"id_token\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJnb29nbGUtc2VhdCIsImlhdCI6Mn0.c2ln\"\n}\n"
-    },
-    "seed": {
-      "google_accounts.json": "{\n  \"active\": \"seat@example.com\",\n  \"old\": []\n}\n",
-      "oauth_creds.json": "{\n  \"access_token\": \"access-1\",\n  \"refresh_token\": \"refresh-1\",\n  \"scope\": \"https://www.googleapis.com/auth/cloud-platform\",\n  \"token_type\": \"Bearer\",\n  \"expiry_date\": 1795000000000,\n  \"id_token\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJnb29nbGUtc2VhdCIsImlhdCI6MX0.c2ln\"\n}\n"
-    },
-    "swap": {
-      "google_accounts.json": "{\n  \"active\": \"seat@example.com\",\n  \"old\": []\n}\n",
-      "oauth_creds.json": "{\n  \"access_token\": \"access-9\",\n  \"refresh_token\": \"refresh-9\",\n  \"scope\": \"https://www.googleapis.com/auth/cloud-platform\",\n  \"token_type\": \"Bearer\",\n  \"expiry_date\": 1795003600000,\n  \"id_token\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJnb29nbGUtb3RoZXIiLCJpYXQiOjF9.c2ln\"\n}\n"
-    }
-  },
   "grok": {
     "carried": {
       "auth.json": "{\n  \"https://auth.x.ai::client-placeholder\": {\n    \"auth_mode\": \"oidc\",\n    \"email\": \"seat@example.com\",\n    \"expires_at\": \"2026-11-22T11:00:00Z\",\n    \"key\": \"access-2\",\n    \"oidc_client_id\": \"client-placeholder\",\n    \"oidc_issuer\": \"https://auth.x.ai\",\n    \"refresh_token\": \"refresh-2\",\n    \"user_id\": \"user-seat\"\n  }\n}\n"

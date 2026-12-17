@@ -142,9 +142,9 @@ func TestAParkedBoxsBytesGoWhenItsRunLeavesThePark(t *testing.T) {
 		need := 2 * boxUnit
 
 		rig.coordinator.kept.mu.Lock()
-		rig.coordinator.kept.parked = map[string]int64{}
+		rig.coordinator.kept.parked = map[restingBox]int64{}
 		rig.coordinator.kept.mu.Unlock()
-		if rig.coordinator.roomFor(t.Context(), keeper, need) {
+		if rig.coordinator.roomFor(t.Context(), rig.coordinator.mgr(), keeper, need) {
 			t.Fatal("a keep fit beside a parked box the node had forgotten it measured")
 		}
 		if got := provider.measures(); !slices.Equal(got, []string{box, box}) {
@@ -154,11 +154,11 @@ func TestAParkedBoxsBytesGoWhenItsRunLeavesThePark(t *testing.T) {
 		if expired, err := rig.pending.ExpirePause(t.Context(), "turn-parked"); err != nil || !expired {
 			t.Fatalf("ExpirePause = %v, %v", expired, err)
 		}
-		if !rig.coordinator.roomFor(t.Context(), keeper, need) {
+		if !rig.coordinator.roomFor(t.Context(), rig.coordinator.mgr(), keeper, need) {
 			t.Error("a keep the budget holds did not fit once the parked run's pause ended")
 		}
 		rig.coordinator.kept.mu.Lock()
-		_, counted := rig.coordinator.kept.parked[box]
+		_, counted := rig.coordinator.kept.parked[restingBox{box: box}]
 		rig.coordinator.kept.mu.Unlock()
 		if counted {
 			t.Error("the node still counts the box of a run no longer parked")
@@ -193,7 +193,7 @@ func TestParkedBoxesPastTheBudgetEvictEveryKeptBoxAndStayParked(t *testing.T) {
 				t.Errorf("kept box %s is %+v beside parked boxes past the budget, want it evicted", id, r)
 			}
 		}
-		if rig.coordinator.roomFor(t.Context(), rig.coordinator.diskKeeperOf(Direct), boxUnit) {
+		if rig.coordinator.roomFor(t.Context(), rig.coordinator.mgr(), rig.coordinator.diskKeeperOf(Direct), boxUnit) {
 			t.Error("a box was kept while parked boxes alone pass the budget")
 		}
 	})
@@ -221,9 +221,108 @@ func TestAParkOnANodeThatKeepsNoBoxDoesNoBudgetWork(t *testing.T) {
 		if r, _ := store.record(kept[0]); !r.waiting() {
 			t.Errorf("a park at a budget of 0 evicted kept box %+v", r)
 		}
-		rig.coordinator.roomFor(t.Context(), rig.coordinator.diskKeeperOf(Direct), 0)
+		rig.coordinator.roomFor(t.Context(), rig.coordinator.mgr(), rig.coordinator.diskKeeperOf(Direct), 0)
 		if got := provider.measures(); len(got) != 0 {
 			t.Errorf("a launch's pass at a budget of 0 measured %v", got)
 		}
 	})
+}
+
+// A SETTLED BOX ITS ENDING HAS YET TO KEEP SHARES THE BUDGET: it is held from
+// the sweep for as long as its ending is stuck, so it counts as a parked box
+// does, at its size since its run settled, until its record counts it or its row
+// goes. A box its ending will reclaim counts nothing.
+//
+// Mutations: count parked rows alone, and stuck endings fill the disk past the
+// budget; count every settled box, and the refused capture's evicts kept ones;
+// take the size measured at an earlier park; or count a recorded box twice.
+func TestASettledBoxItsEndingHasYetToKeepSharesTheBudget(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		state    CaptureState
+		recorded bool
+		evicted  int
+	}{
+		"its ending will keep it":      {state: CaptureLanded, evicted: 2},
+		"its ending will reclaim it":   {state: CaptureRefused},
+		"its record counts it already": {state: CaptureLanded, recorded: true, evicted: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				const keptBoxes = 3
+				rig, logbook, provider, store, _, m := keepingNode(t, keptBoxes*boxUnit)
+				provider.live = 2 * boxUnit
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				run := decideSettled(t, rig, "t2", tc.state)
+				// MEASURED SMALL at a question it was parked on before it went on.
+				rig.coordinator.kept.parked[restingBox{box: run.SandboxID}] = 1
+				kept := keepWaiting(t, rig, store, keptBoxes)
+				if tc.recorded {
+					if err := store.Keep(t.Context(), KeptBox{Box: run.SandboxID, Turn: "t2", Bytes: boxUnit,
+						KeptAt: rig.now.AddDate(1, 0, 0), BoxSince: run.BoxSince, Placement: Direct}); err != nil {
+						t.Fatalf("Keep: %v", err)
+					}
+				}
+				rig.coordinator.roomFor(t.Context(), m, rig.coordinator.diskKeeperOf(Direct), 0)
+				for i, id := range kept {
+					if r, _ := store.record(id); (i < tc.evicted) != (r.Gone == executorkeep.BoxEvicted) {
+						t.Errorf("kept box %d of %d (oldest first) is %+v; want the %d longest idle evicted", i+1,
+							keptBoxes, r, tc.evicted)
+					}
+				}
+				if slices.Contains(provider.KilledIDs(), run.SandboxID) {
+					t.Error("the budget evicted a box its ending has not finished with")
+				}
+			})
+		})
+	}
+}
+
+// AN UNREAD RUNS CLOCK FAILS NO COUNT: it is read once however many settled boxes
+// need their age judged, and unread they count nothing that time, so a keep that
+// fits is not refused, which would delete its turn's work; parked boxes still
+// count.
+//
+// Mutations: read it for each settled box, and one error among many fails the
+// count; fail the count on it, and the keep is refused.
+func TestAnUnreadClockFailsNoCountOfTheHeldBoxes(t *testing.T) {
+	t.Parallel()
+	for name, unread := range map[string]bool{"read": false, "unread": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, provider, _, _, m := keepingNode(t, 32<<30)
+				rig.withCap(2)
+				provider.live = boxUnit
+				want := int64(1)
+				for _, turn := range []string{"t2", "t3"} {
+					req := launchReq(turn)
+					req.Turn.ConversationKey = "chat:" + turn
+					if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
+						t.Fatalf("launching %s: %v", turn, err)
+					}
+					decideSettled(t, rig, turn, CaptureLanded)
+					rig.coordinator.syncSeat(t.Context(), "swe")
+					if !unread {
+						want++
+					}
+				}
+				parkHere(t, rig, "t-parked")
+				reads := 0
+				watched := &watchedStore{PendingStore: rig.pending, onNow: func() { reads++ }}
+				rig.coordinator.pending = watched
+				if unread {
+					watched.PendingStore = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
+				}
+				got, err := rig.coordinator.parkedBytes(t.Context(), nil)
+				if err != nil || got != want*boxUnit {
+					t.Errorf("the held boxes = %d, %v; want %d", got, err, want*boxUnit)
+				}
+				if reads != 1 {
+					t.Errorf("one count read the runs bucket's clock %d times, want once", reads)
+				}
+			})
+		})
+	}
 }

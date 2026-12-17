@@ -196,7 +196,7 @@ func boxRecipes(t *testing.T, opts gitlettest.SoloOptions, git string) {
 	}
 
 	// UNDER A HARNESS'S BLANK ENTRIES, the box's own credential still answers:
-	// Gemini CLI's shell appends GIT_CONFIG_COUNT entries emptying
+	// a harness's shell may append GIT_CONFIG_COUNT entries emptying
 	// credential.helper (resetting the helper list) and the rest, with no
 	// prompt, and the engine's helper, in GIT_CONFIG_PARAMETERS, is read after
 	// them, so a fetch and a push from that shell go through as the run.

@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -46,7 +47,13 @@ type standingProbe struct {
 // session, and the box's paths.
 func standingWritten(t *testing.T, h Harness, req sandbox.RunRequest, session Session) (*sandbox.FakeSandbox, Paths) {
 	t.Helper()
-	box := sandbox.NewFakeSandbox("box-1")
+	return standingWrittenIn(t, sandbox.NewFakeSandbox("box-1"), h, req, session)
+}
+
+// standingWrittenIn is [standingWritten] into box.
+func standingWrittenIn(t *testing.T, box *sandbox.FakeSandbox, h Harness, req sandbox.RunRequest,
+	session Session) (*sandbox.FakeSandbox, Paths) {
+	t.Helper()
 	p := PathsFor(box)
 	if _, err := h.WriteConfig(t.Context(), box, req, session, p); err != nil {
 		t.Fatalf("WriteConfig: %v", err)
@@ -83,7 +90,15 @@ var standingRoutes = map[string]standingProbe{
 	// nothing of the configuration again (measured on 0.171.0): the gate runs
 	// the helper's codex-renew on the rollout, handing it this launch's text.
 	CodexName: {routeRewrite, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
-		box, p := standingWritten(t, h, req, session)
+		// A MACHINE THE NOTE HELPER IS BUILT FOR: every Codex run needs it.
+		box := sandbox.NewFakeSandbox("box-1")
+		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			if cmd == noteHelperUname {
+				return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
+			}
+			return sandbox.ExecResult{}, nil
+		}
+		box, p := standingWrittenIn(t, box, h, req, session)
 		if script := codexScript(req, session, p, codexRunTimes()); !strings.Contains(script,
 			"-adapter codex-renew -config "+shellword.Quote(p.CodexRenew())) {
 			t.Error("a continued run's script renews no rollout")
@@ -91,19 +106,6 @@ var standingRoutes = map[string]standingProbe{
 		var c struct{ Instructions string }
 		if err := json.Unmarshal([]byte(standingFile(t, box, p.CodexRenew())), &c); err != nil || c.Instructions != req.System {
 			t.Errorf("the renew config holds %q (%v), want this launch's text", c.Instructions, err)
-		}
-	}},
-	// Gemini CLI builds a resumed chat's system instruction afresh
-	// (startChat, read in 0.70.0's bundle) from GEMINI_SYSTEM_MD, which every
-	// run, a resumed one too, points at this launch's prompt.
-	GeminiCLIName: {routeReload, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
-		box, p := standingWritten(t, h, req, session)
-		script := geminiScript(req, session, p)
-		if !strings.Contains(script, "--resume") || !strings.Contains(script, "GEMINI_SYSTEM_MD="+shellword.Quote(p.GeminiSystem())) {
-			t.Error("a continued run is not pointed at this launch's prompt")
-		}
-		if standingFile(t, box, p.System()) != req.System {
-			t.Error("the prompt it adds is not this launch's text")
 		}
 	}},
 	// Qwen Code rebuilds the system instruction as a session loads
@@ -314,10 +316,10 @@ func section(t *testing.T) string {
 // read as current.
 //
 // Mutation: drop Claude Code's snapshot switch; Codex's, Kimi's, Grok Build's
-// or Hermes Agent's renew; the reload channel of Gemini CLI, Qwen Code,
-// Copilot, Muse Code or Antigravity CLI; OpenCode's re-import or Pi's fixed
-// section name; and that runner's row goes red. Register a runner with no
-// row, and the table does.
+// or Hermes Agent's renew; the reload channel of Qwen Code, Copilot, Muse
+// Code or Antigravity CLI; OpenCode's re-import or Pi's fixed section name;
+// and that runner's row goes red. Register a runner with no row, and the
+// table does.
 func TestAContinuedRunHandsItsModelThisLaunchsStandingInstructions(t *testing.T) {
 	t.Parallel()
 	seen := map[string]bool{}

@@ -166,13 +166,14 @@ Every figure carries the prompt cache's share of its input: `cache_read_tokens` 
 An executor run's spend is read off what its harness left in its box: its stream, its own records, its session's reports. Where that read fails or is cut short, the run's figure is marked rather than passed off as whole:
 
 - **unknown**: nothing read states what the run spent. Its box was lost or stopped before it was read, its stream ended with no usage while it made requests, its stream is not a file the engine may read, its rollout lines did not read or the only usage line among them came torn, an Antigravity CLI stream holds no event, an OpenCode run's session is not among those its server listed, or an OpenCode run continuing a session has no report of the session before it (charged nothing rather than the session's whole spend). The run is charged zero.
-- **cut**: part of it was read. A line past what the read keeps (a usage line's tokens unread), a stream still being written, a Codex rollout line torn mid-write (a sub-agent's thread's included), a Claude Code result whose per-model figures did not read or an older release that states none while the run's sub-agents made requests, an OpenCode run whose sessions may run past the thousand its server lists, a Gemini CLI run charged its chat file's sums, a Qwen Code run whose chat file is missing, not a file the engine may read, changed while read, behind its stream or holds a line or tokens it could not read, a Qwen Code run whose own usage file does not read, or holds no line of the run's, as a kill leaves it, an Antigravity CLI run whose stream ended with no result or that was interrupted while it worked, a Copilot or Muse Code compaction whose usage did not read, or a Grok Build run that wrote memory (`~/.grok/memory-v2`) its count leaves out, or was charged its stream in place of daemon logs it could not read whole. The run is charged what was read, a lower bound.
+- **cut**: part of it was read. A line past what the read keeps (a usage line's tokens unread), a stream still being written, a Codex rollout line torn mid-write (a sub-agent's thread's included), a Claude Code result whose per-model figures did not read or an older release that states none while the run's sub-agents made requests, an OpenCode run whose sessions may run past the thousand its server lists, or that was stopped with a request in flight, its own or a sub-agent's (unknown where no request of the run was answered), a Qwen Code run whose chat file is missing, not a file the engine may read, changed while read, behind its stream or holds a line or tokens it could not read, a Qwen Code run whose own usage file does not read, or holds no line of the run's, as a kill leaves it, an Antigravity CLI run whose stream ended with no result or that was interrupted while it worked, a Copilot or Muse Code compaction whose usage did not read, or a Grok Build run that wrote memory (`~/.grok/memory-v2`) its count leaves out, or was charged its stream in place of daemon logs it could not read whole. The run is charged what was read, a lower bound.
+
+A run is also marked cut where one of its harness's own sub-agents was still working as it ended (a Codex or Muse Code run ended at its deadline, its turn cap's watch or on request): that sub-agent's request in flight states no usage anywhere. The run's record and its report say apart (`subagent_gap`) where a sub-agent's answer never reached its main agent, working or not, since its answer is not the whole of its work.
 
 A run is marked so, cut or unknown by whether the rest stated any spend, where a record its runner's script reads for its spend or its count is there and cannot be read: a pipe, a directory or a link in its place, one closed to the box's user, or one whose read fails or runs out of time. So is one a link leads to, anywhere from the harness's own directory of records down, and one whose length as the run began could not be counted, since an earlier run's spend would be charged with it. So is a run whose script ended, however it did, after its harness started and before it had read every record. A capped run marked so is never a success, its requests not all counted. The records, by harness:
 
 - **Codex**: its rollout, and each rollout of its sub-agents.
 - **Copilot**: its session's `events.jsonl`, rotated files included.
-- **Gemini CLI**: its chat file, or the list of the responses its session held before the run. Its spend is whole all the same where its result states its totals.
 - **Grok Build**: a daemon log, their directory, or the sizes its launch recorded of them.
 - **Hermes Agent**: its plugin's record. Its session store, read for the count alone, leaves the cap unheld, and the spend unknown only where nothing else stated it.
 - **Kimi Code**: an agent's `wire.jsonl`, or the lines each held before the run.
@@ -184,7 +185,35 @@ Spend Crewlet could not read counts as zero against a seat's cap, so the seat ca
 
 Every figure that sums runs carries how many of them were not read whole (`gapped`): a seat's or a period's spend, a turn, a work item (`spend_gapped`), a ledger row and the live window. The dashboard shows such a figure as "at least" it, or "unknown" where it is zero. Each gap is logged (`sandbox_spend_gap`) and counted in `crewlet.executor.spend.gaps` by kind and harness, and a run of either kind raises [`spend_unread`](../reference/alarms.md#every-alarm) on the node that collected it, for a company day, the window of a seat's daily cap.
 
-Requests a harness's own record states nothing for are not marked: they are part of how that harness is read, not a read that failed, and its runner's section in [Code sandbox](../concepts/code-sandbox.md#harnesses) says what it leaves out.
+Other requests a harness's own record states nothing for are not marked: they are part of how that harness is read, not a read that failed, and its runner's section in [Code sandbox](../concepts/code-sandbox.md#harnesses) says what it leaves out.
+
+### Requests a harness lost and sent again
+
+A model request whose connection drops, or that goes unanswered until its client gives up, ends with no HTTP status. The vendor may have made the answer and billed it, but the harness sends the request again and states the second answer's usage alone. A run that lost one, the main agent's or a subagent's, is marked `lost request sent again`: cut, or unknown where nothing else stated its spend. The missing tokens are never estimated. Where the harness states part of what it lost, that part is charged too: Claude Code and Antigravity CLI state the prompt of a reply cut off part-way.
+
+A request the vendor **refused**, a 429 or a 500, is billed nothing and marks nothing. Nor does a request never sent, its port refused or its host unknown, or one the harness did not send again. On Codex and Grok Build an error the vendor sends inside a reply it had begun is marked too, since they word it as a reply cut off.
+
+Where Crewlet reads that a request was lost: by a field, or where the harness gives none, by its **words**; and the releases either was measured on:
+
+| Harness | Read from | Measured on |
+|---|---|---|
+| Antigravity CLI | its stream, a reply cut off part-way; **words** of its own log, the rest | 1.5.30 |
+| Claude Code | its stream, the main thread's (`api_retry`, its `error_status`); **words** of its debug log at the `warn` level, the rest, which the run starts for this on these releases alone. Known gap: on any other release, a lost request of a hook of type `prompt` or `agent` in the box's own settings is not marked where it ran on the run's own model, as a `prompt` one does by default | 2.1.310, 2.1.322, 2.1.330 |
+| Codex | **words** of its stream and of its server's log, where the run switches on what its core and its HTTP client say of a retry (`RUST_LOG`) | 0.171.0 |
+| Copilot | its stream's `model.call_failure` (`failureKind`, `statusCode`) | 1.0.114 |
+| Grok Build | **words** of its daemon logs | 2.0.15 |
+| Hermes Agent | **words** of its own warnings, through the run's plugin | 0.23.3 |
+| Kimi Code | its server's events, each subagent's included (a retry's `status_code`) | 2.7.2 |
+| Muse Code | its session's `session.jsonl` and each subagent's (`error_kind`, `http_status`) | 1.4.25 |
+| OpenCode | its server's events, through the run's count plugin (a retry's `status`) | 2.3.2 |
+| Pi | **words** of its stream's retries | 1.6.0 |
+| Qwen Code | its chat file (`api_error`, its `status_code`) | 0.28.4 |
+
+- **A connection never made reads as one that broke** in Claude Code, Grok Build and Hermes Agent, and in Muse Code's own retries, so there it marks the run as well.
+- **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Claude Code's only where its stream would not say: its subagents made requests, it compacted, it called WebFetch or WebSearch (each asks a model itself), its result charges a model none of its answers named, or a reply came without streaming, as the one after a reply gone quiet does. Run one of these releases, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text.
+- **Only the fact is kept**, never a line of a log. Claude Code's debug log and Codex's server log are deleted as the run ends, a teardown included.
+- **A log that is there and cannot be read** marks the run as any record refused does, its cap held all the same.
+- **Not marked:** a compaction's of a Codex subagent cut off part-way, where Codex compacts by itself, which nothing says, and one still unanswered when a run ends, unless the run is marked for how it ended.
 
 ## Tokens, never money
 

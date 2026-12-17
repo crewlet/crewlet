@@ -233,11 +233,6 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 				boundedQuoted("\n"+qwenNoteFraming+"one") + `}]}}`,
 			receipt: `{"type":"assistant","message":{"parts":[{"text":"ok"}]}}`,
 			head:    `{"type":"assistant","message":{"parts":[{"text":"at the bound"}]},"pad":"`},
-		{name: GeminiCLIName, walk: GeminiCLI{}, whole: wholeGemini{}, held: geminiHeldOf(geminiConfirmed),
-			oracle: geminiHeldOf(geminiConfirmedWhole), members: geminiMembers,
-			note:    `{"type":"user","id":"u1","content":[{"text":"one"}]}`,
-			receipt: `{"type":"gemini","id":"m1","content":"ok"}`,
-			head:    `{"type":"gemini","id":"m2","content":"at the bound","pad":"`},
 		{name: MuseName, walk: Muse{}, whole: wholeMuse{}, members: museMembers,
 			held: func(ctx context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
 				return notesBenchTokens(museHeld(ctx, r, museHooksDigest, map[string]bool{
@@ -365,26 +360,6 @@ func qwenHeldOf(read func(context.Context, io.Reader, []ServedTake, int, int) ([
 			asked[i].Digest = ItemDigest(asked[i].InboxID)
 		}
 		return read(ctx, r, asked, 0, maxLineBytes)
-	}
-}
-
-// geminiHeldOf is read, a Gemini CLI collection's read, as the inbox ids of
-// the takes it confirms, each take's text its inbox id, every line its run's.
-func geminiHeldOf(read func(context.Context, io.Reader, []geminiAskedTake, int) ([]bool, error)) func(
-	context.Context, io.Reader, []ServedTake) ([]string, error) {
-	return func(ctx context.Context, r io.Reader, takes []ServedTake) ([]string, error) {
-		asked := make([]geminiAskedTake, len(takes))
-		for i, take := range takes {
-			asked[i] = geminiAskedTake{digest: ItemDigest(take.InboxID), until: -1}
-		}
-		confirmed, err := read(ctx, r, asked, maxLineBytes)
-		var held []string
-		for i, ok := range confirmed {
-			if ok {
-				held = append(held, takes[i].InboxID)
-			}
-		}
-		return held, err
 	}
 }
 

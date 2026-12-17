@@ -138,10 +138,11 @@ func TestAHarnessCredentialWithNowhereToGoIsRefused(t *testing.T) {
 		{
 			// Set with the mode, over env: under subscription a value here
 			// would be replaced on every call and nothing would say so.
-			name:  "a subscription's login selector in env",
-			lines: []string{"harness: gemini-cli", `env: {GOOGLE_GENAI_USE_GCA: "false"}`},
-			path:  "providers.llm.sub.env.GOOGLE_GENAI_USE_GCA", kind: ErrConflict,
-			says: "set by the \"gemini-cli\" profile under auth.mode subscription, to \"true\"",
+			name: "a subscription's login selector in env",
+			lines: []string{"harness: qwen-code", `env: {QWEN_LOGIN: "false"}`,
+				`overrides: {subscription_env: {QWEN_LOGIN: "true"}}`},
+			path: "providers.llm.sub.env.QWEN_LOGIN", kind: ErrConflict,
+			says: "set by the \"qwen-code\" profile under auth.mode subscription, to \"true\"",
 		},
 		{
 			// env is layered over the variables that keep every seat's
@@ -297,8 +298,8 @@ func TestEveryCredentialRouteAHarnessReadsIsAccepted(t *testing.T) {
 		// Under api-key the profile sets nothing there, so the operator's
 		// own choice of sign-in stands.
 		"a login selector in env under api-key": {
-			"harness: gemini-cli", `auth: {mode: api-key, api_key: "${GEMINI_API_KEY}"}`,
-			`env: {GOOGLE_GENAI_USE_GCA: "false"}`},
+			"harness: qwen-code", `auth: {mode: api-key, api_key: "${DASHSCOPE_API_KEY}"}`,
+			`env: {QWEN_LOGIN: "false"}`, `overrides: {subscription_env: {QWEN_LOGIN: "true"}}`},
 		"qwen-code's key and its endpoint": {
 			"harness: qwen-code", `auth: {mode: api-key, api_key: "${DASHSCOPE_API_KEY}"}`,
 			"env: {OPENAI_BASE_URL: https://dashscope-intl.aliyuncs.com/compatible-mode/v1}"},
