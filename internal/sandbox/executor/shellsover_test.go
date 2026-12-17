@@ -107,6 +107,84 @@ func TestARunIsNotOverWithASubAgentAtWork(t *testing.T) {
 	})
 }
 
+// A GROK BUILD RUN IS OVER ONCE ONLY SHELLS ARE LEFT, by the stores two 2.0.15
+// runs left and the lines of its stream, its sub-agent's transcript and its log:
+// never with no shell, which Grok leaves on by itself, nor with a sub-agent at
+// work, nor with one ended that the main agent is yet to answer; and once its
+// latest turn failed, as no answer is to come of that one.
+//
+// Mutations, each red: judge by the transcripts alone, or by the store alone;
+// take any failed turn for the latest; pass over a failed one; end one no shell
+// holds.
+func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
+	t.Parallel()
+	const (
+		session = "df05e520-c1be-4296-bb6c-037ba416e5ed"
+		agent   = "e704e23b-2164-475c-922f-5563ef674d5e"
+		spawned = `{"type":"tool_call_update","toolCallId":"call_1","status":"completed","content":[{"type":"content","content":{"type":"text",` +
+			`"text":"Subagent started in background.\nsubagent_id: ` + agent + `\ndescription: sub 1\n"}}],"locations":[]}` + "\n"
+		shell = `{"type":"tool_call_update","toolCallId":"call_2","status":"completed","content":[],` +
+			`"rawOutput":{"type":"BackgroundTaskStarted","task_id":"call_2","task_type":"bash"},"locations":[]}` + "\n"
+		said  = `{"role":"assistant","message":{"content":[{"type":"text","text":"SUB-RESULT-1-OK"}]}}` + "\n"
+		ended = said + `{"type":"turn_ended","status":"success"}` + "\n"
+	)
+	turn := func(session, what, outcome string) string {
+		return `{"ts":"2026-12-17T09:31:16.252Z","lvl":"info","sid":"` + session + `","msg":"agent-host live turn ` + what +
+			`","ctx":{"turn_id":"t"` + outcome + `}}` + "\n"
+	}
+	began, failed := turn(session, "started", ""), turn(session, "failed", `,"outcome":"Failed"`)
+	answered := turn(session, "settled", `,"outcome":"Completed"`)
+	for name, tc := range map[string]struct {
+		store, stream, transcript, log string
+		over                           bool
+	}{
+		"a shell left":                 {"heard", spawned + shell, ended, began + answered, true},
+		"no shell":                     {"heard", spawned, ended, began + answered, false},
+		"a sub-agent at work":          {"heard", spawned + shell, said, began + answered, false},
+		"one with no transcript yet":   {"heard", spawned + shell, "", began + answered, false},
+		"an end yet to be answered":    {"owed", spawned + shell, ended, began + answered, false},
+		"a failed turn":                {"owed", spawned + shell, ended, began + failed, true},
+		"a failed one, then another":   {"owed", spawned + shell, ended, began + failed + began, false},
+		"a failed one, one at work":    {"owed", spawned + shell, said, began + failed, false},
+		"another session's failed one": {"owed", spawned + shell, ended, began + turn(agent, "failed", `,"outcome":"Failed"`), false},
+		"an earlier run's failed one":  {"owed", spawned + shell, ended, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				p, dir := boxPaths(t), t.TempDir()
+				runtime := executor.GrokOverStores(t, p, dir)
+				store, err := os.ReadFile(filepath.Join(dir, tc.store+".sqlite"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for path, body := range map[string]string{
+					executor.Grok{}.Output(p).Stdout: tc.stream,
+					p.GrokLog():                      began + failed,
+					p.GrokLog() + ".run":             tc.log,
+					p.GrokSessions() + "/" + session + "/session.sqlite":                                      string(store),
+					p.GrokProjects() + "/box/agent-transcripts/" + session + "/subagents/" + agent + ".jsonl": tc.transcript,
+				} {
+					if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if body == "" && path != p.GrokLog()+".run" {
+						continue
+					}
+					if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				got := shellRun(t, sh, "GROK_AGENT_HOST_RUNTIME_DIR="+runtime+"; s="+session+"\n"+
+					strings.Replace(executor.OverConditions(p)["grok"], "{ grep", "cat '"+p.GrokLog()+".run' >> '"+p.GrokLog()+"'\nif { grep", 1)+"; then echo over; else echo on; fi")
+				if want := map[bool]string{true: "over\n", false: "on\n"}[tc.over]; got != want {
+					t.Errorf("the run is %q, want %q", got, want)
+				}
+			})
+		})
+	}
+}
+
 // boxPaths is the paths of an empty box, its work directory made.
 func boxPaths(t *testing.T) executor.Paths {
 	t.Helper()

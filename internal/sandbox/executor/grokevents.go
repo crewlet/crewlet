@@ -35,7 +35,9 @@ type grokEvent struct {
 	SessionID  string          `json:"sessionId"`
 	Message    string          `json:"message"`
 	// TaskID is a [grokShellMark] line's, whose Status says how its shell ended.
-	TaskID     string `json:"task_id"`
+	TaskID string `json:"task_id"`
+	// Agent is a [grokAgentMark] line's, whose Status says how it ended.
+	Agent      string `json:"agent"`
 	ModelUsage map[string]struct {
 		ModelCalls int `json:"modelCalls"`
 	} `json:"modelUsage"`
@@ -115,8 +117,12 @@ type grokEvents struct {
 	marked   bool
 	recorded string
 
-	ended       bool
-	stop        string
+	ended bool
+	stop  string
+	// turnDone is the script's word that the main agent's latest turn ended by itself
+	// ([grokTurnDone]), and over that it ended the harness ([grokOver]).
+	turnDone    bool
+	over        bool
 	capped      bool
 	failure     string
 	failureLine string
@@ -134,6 +140,9 @@ type grokEvents struct {
 	// the bound, so who was heard is not all read.
 	delegated, passed bool
 	agents            peakMap[string, string]
+	// agentEnds is how each sub-agent left in the background ended, as the
+	// script's lines say ([grokAgentMark]).
+	agentEnds peakMap[string, string]
 	subagentLedger
 	backgroundShells
 
@@ -233,6 +242,14 @@ func (d *grokEvents) Line(line []byte) {
 		if e.Status != nil && *e.Status == "aborted" && d.shellRuns(e.TaskID) {
 			d.shellStopped(e.TaskID, "")
 		}
+	case grokAgentMark:
+		if e.Status != nil {
+			d.agentEnds.put(e.Agent, *e.Status)
+		}
+	case grokOverEvent:
+		d.over = true
+	case grokTurnDone:
+		d.turnDone = true
 	case "max_turns_reached":
 		d.capped = true
 	case "error":
@@ -285,11 +302,19 @@ func (d *grokEvents) record(line []byte) {
 	}
 	switch {
 	case l.User != nil && l.Hook == "":
-		if len(l.User.Content) > 0 {
-			d.notified(l.User.Content[0].words())
+		if len(l.User.Content) == 0 {
+			break
 		}
-		if len(l.User.Content) > 0 && !grokOwnPrompt(l.User.Content[0].words()) {
-			d.recorded = ""
+		words := l.User.Content[0].words()
+		d.notified(words)
+		if grokOwnPrompt(words) {
+			break
+		}
+		d.recorded = ""
+		// A BRIEF: the record is the session's whole, and a sub-agent an earlier
+		// run started, heard or cut, is none of this one's.
+		if !strings.HasPrefix(words, grokFeedbackOpen) {
+			d.subagentLedger, d.agents = subagentLedger{}, peakMap[string, string]{}
 		}
 	case l.Assistant != nil:
 		d.mainAnswered()
@@ -380,11 +405,57 @@ func (d *grokEvents) subagentsOnRecord() bool { return d.delegated }
 // subagentGap implements [subagentGapper]: unknown where the run started one
 // and its script added no record, killed before it could, or one not all read.
 func (d *grokEvents) subagentGap() types.SubagentGap {
-	if d.delegated && (!d.marked || d.passed) {
+	nested, told := d.nestedCut()
+	switch {
+	case nested || d.cutAgain():
+		return types.SubagentCut
+	case d.delegated && (!d.marked || d.passed || !told):
 		return types.SubagentUnknown
 	}
 	return d.subagentLedger.subagentGap()
 }
+
+// subagentUnpaid implements [subagentGapper].
+func (d *grokEvents) subagentUnpaid() bool {
+	nested, _ := d.nestedCut()
+	return nested || d.cutAgain() || d.subagentLedger.subagentUnpaid()
+}
+
+// nestedCut reports whether a sub-agent no call of the main agent's record
+// started was cut at work in the background, and whether the script said how
+// each of them ended: GROK WAITS FOR NONE A SUB-AGENT STARTED, and stops it as
+// it leaves (measured on 2.0.15). One a compaction took out of the record is
+// among them.
+func (d *grokEvents) nestedCut() (cut, told bool) {
+	told = true
+	for _, call := range d.spawns.m {
+		if call.how != grokSpawnBackground || !d.marked {
+			continue
+		}
+		how, said := d.agentEnds.get(call.agent)
+		told = told && said
+		cut = cut || said && grokCut(how)
+	}
+	return cut, told
+}
+
+// cutAgain is whether the run's end stopped a background sub-agent its main agent
+// had heard: one's own sub-agent's end wakes it to work again, and no line of the
+// record says so (measured on 2.0.15).
+func (d *grokEvents) cutAgain() bool {
+	for agent, call := range d.agents.m {
+		if _, open := d.open.get(call); !open {
+			if how, said := d.agentEnds.get(agent); said && grokCut(how) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// grokCut is whether a sub-agent whose latest turn ended as how was stopped at
+// work, "" being a turn that never ended.
+func grokCut(how string) bool { return how == "" || how == "aborted" }
 
 // grokOwnPrompt reports whether a prompt's words are Grok's own: its notice
 // that a background task finished, or a compaction's summary (both measured
@@ -519,11 +590,20 @@ func (d *grokEvents) runSpend() (runSpend, bool) {
 
 // limitReport is the run's rate limit or spent plan line ([limitReporter]): its
 // error, only where Grok's words name one.
-func (d *grokEvents) limitReport() string { return d.limit }
+func (d *grokEvents) limitReport() string {
+	if d.recovered() {
+		return ""
+	}
+	return d.limit
+}
+
+// recovered is whether the main agent went on from a turn that failed: a
+// sub-agent's end opened another, and that one ended by itself.
+func (d *grokEvents) recovered() bool { return d.failure != "" && d.turnDone }
 
 // Ended implements [Decoder]: the run's `end`, its turn cap's event, or an
 // `error`, which 2.0.15 prints with no `end` after it (measured).
-func (d *grokEvents) Ended() bool { return d.ended || d.capped || d.failure != "" }
+func (d *grokEvents) Ended() bool { return d.ended || d.capped || d.failure != "" || d.over }
 
 // Requests implements [Decoder]: the run's daemon lines ([grokDaemon]), else
 // the model calls its `end` counts, its main agent's and a foreground
@@ -563,24 +643,27 @@ func (d *grokEvents) Result() sandbox.Result {
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}
+	over := d.over || d.recovered()
 	switch {
 	case d.capped || d.stop == grokCapped:
 		res.Error = "the run reached its turn cap before it answered"
 		res.RoundCapped = true
-	case d.failure != "":
+	case d.failure != "" && !d.recovered():
 		res.Error = d.failure
 		res.Event = d.failureLine
-	case !d.ended:
+	// ENDED BY THE SCRIPT WITH ITS WORK DONE ([grokOver]), an `end` is that
+	// end's, not the run's.
+	case !d.ended && !over:
 		res.Error = "the harness stopped before it reported how its run ended"
-	case d.stop == grokCancelled:
+	case d.stop == grokCancelled && !over:
 		res.Error = "the harness cancelled its run before it answered: it was signalled to stop"
-	case d.stop != grokEndTurn:
+	case d.stop != grokEndTurn && !over:
 		res.Error = "the harness ended its run on " + firstNonBlank(d.stop, "no stop reason")
 	case text == "":
 		res.Error = "the harness produced no answer"
 	default:
 		res.Success = true
 	}
-	res.Limits = d.limit
+	res.Limits = d.limitReport()
 	return res
 }

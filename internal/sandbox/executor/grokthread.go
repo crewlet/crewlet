@@ -145,6 +145,11 @@ func (p grokPart) words() string {
 // place of what it summarised (measured on 2.0.15).
 const grokSummaryOpen = "[Previous conversation summary]: "
 
+// grokFeedbackOpen opens the prompt a Stop hook that blocked leaves in the
+// record, as the helper exports one that is no note hook's: no brief, though a
+// person's hook wrote it.
+const grokFeedbackOpen = "Stop hook feedback:"
+
 // grokHeld is the take tokens r, a session's record, shows held, as the receipt
 // above says, reading its newest compaction summary into summary where it is
 // not nil, against its claim on the box read's budget. A line it cannot read (no

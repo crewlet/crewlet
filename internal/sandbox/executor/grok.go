@@ -109,9 +109,10 @@ func (Grok) Command(req sandbox.RunRequest, session Session, paths Paths, _ stri
 // tools the fixture records 2.0.15 offering.
 var grokDenied = []string{"AskQuestion", "SwitchMode", "Execute"}
 
-// grokShellWait is the seconds a run's background shells are left once its
-// latest turn has ended, the least Grok Build 2.0.15 takes.
-const grokShellWait = "1"
+// grokShellWait is the seconds Grok Build leaves a run's background shells once
+// its latest turn has ended: a year, past any run's length, as it would stop
+// them under a sub-agent still at work ([grokOver] ends the run instead).
+const grokShellWait = "31536000"
 
 // grokWebTools are Grok Build's own web tools, removed where the entry denies
 // web ([sandbox.RunRequest.WebDenied]): `--disable-web-search`, after which
@@ -151,10 +152,9 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		// /etc/grok's, or an unsigned ~/.grok/requirements.toml for the one
 		// launch it is there at, as Grok deletes it then (measured).
 		"--no-memory",
-		// A SHELL NEVER HOLDS A FINISHED RUN, AND A SUBAGENT ALWAYS DOES: Grok
-		// stops the background shells this long after its latest turn and waits
-		// on its subagents with no limit, in place of one wait for both, ten
-		// minutes, that a never-ending shell sat out and a subagent was cut at.
+		// A SUBAGENT ALWAYS HOLDS A RUN: with this flag Grok waits on its
+		// subagents with no limit, in place of one wait for them and the shells,
+		// ten minutes, that a subagent was cut at.
 		"--background-shell-timeout", grokShellWait,
 		"--disallowed-tools", q(strings.Join(grokDenied, ",")),
 	}
@@ -219,11 +219,18 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// THE DAEMON LOGS AS THE RUN BEGINS, for its spend and count ([grokRunStart]).
 	b.WriteString(grokRunStart(paths))
 	b.WriteString(recordsDue())
-	b.WriteString(launchHarness(strings.Join(parts, " "), paths))
+	b.WriteString(grokAgents(paths))
+	b.WriteString(grokTurns(paths))
+	watch, unwatch := overWatch(paths, grokOver(paths), overInterrupt)
+	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
+	b.WriteString(unwatch)
 	line(`grokput; trap - EXIT TERM INT HUP`)
 	// BEFORE THE DAEMON LINES' MARK, after which every line is a log's.
 	b.WriteString(grokMemoryWritten(paths))
 	b.WriteString(grokShells(paths))
+	b.WriteString(grokAgentsEnded())
+	line(`! grokturn | grep -qF '"outcome":"Completed"' || printf '\n%%s\n' %s`, q(`{"type":"`+grokTurnDone+`"}`))
+	line(`[ -z "$over" ] || printf '\n%%s\n' %s`, q(`{"type":"`+grokOverEvent+`"}`))
 	b.WriteString(grokDaemonUsage(paths))
 	b.WriteString(grokNode(paths))
 	b.WriteString(grokMainRecord(paths))
