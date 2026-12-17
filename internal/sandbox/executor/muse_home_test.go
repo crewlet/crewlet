@@ -28,19 +28,18 @@ printf '%s\n' "$@" > "$HOME/observed.argv"
 cp "$HOME/.config/muse/settings.json" "$HOME/observed.settings"
 `
 
-// museLoads is Muse Code's row of TestEveryRunLoadsWhatAPersonsSessionLoads.
-// A real box whose home and start directory (`workspace/`) hold what a
-// person's `muse exec` loads (measured on 1.4.25): instructions, settings with
-// an MCP server, a plugin (hooks come only from plugins), skills, and another
-// harness's rules and skills, loaded without `--no-foreign-personal-context`. As `muse exec` starts each is there, the
-// home's settings with the run's instructions set in them, telemetry off as
-// `-c`; its notes plugin replaces an earlier one, and the plugin refusing the
-// scheduling tools is written, installed and approved before the servers; its
-// MCP server is added beside the home's after the last run's goes, and taken
-// out once Muse exits; its skills replace an earlier run's `crewlet:*`.
-// Mutations, each red: clear a home place again; restore the flag; write the
-// settings whole; drop the plugin's removal, the scheduling plugin's write or
-// install, the servers' (either end) or the skills' clear.
+// museLoads is Muse Code's row of TestEveryRunLoadsWhatAPersonsSessionLoads: a
+// real box whose home and `workspace/` hold what a person's `muse exec` loads
+// (measured on 1.4.25): instructions, settings with an MCP server, a plugin
+// (hooks come only from plugins), skills, and another harness's rules and
+// skills, loaded without `--no-foreign-personal-context`. As `muse exec` starts
+// each is there, the run's instructions set in the home's settings, telemetry
+// off as `-c`; its notes plugin replaces an earlier one, and the scheduling
+// plugin is written, installed and approved before the servers; its MCP server
+// is added beside the home's after the last run's goes, and out once Muse
+// exits; its skills replace an earlier run's `crewlet:*`. Mutations, each red:
+// clear a home place again; restore the flag; write the settings whole; drop a
+// plugin's removal, write or install, the servers' (either end) or skills' clear.
 func museLoads(t *testing.T) {
 	runner, box := standInBox(t, executor.NewMuse(), map[string]string{"muse": museLoadsStandIn})
 	p := executor.PathsFor(box)
