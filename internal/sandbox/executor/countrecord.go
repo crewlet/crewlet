@@ -218,6 +218,11 @@ type recordCount struct {
 	seen  int
 	rec   recordTally
 	most  sandbox.RequestCount
+	// mostSteps is the most steps the record's tally showed ([stepTally]),
+	// held as most is: a tally started again where the record shrank shows
+	// fewer until it has read them again, and the steps beside most are
+	// those most counted, never the tally's of the moment.
+	mostSteps int
 
 	// earlier asks for the lines skipped to be tallied too, into before: what
 	// the session's earlier runs recorded, which the collection alone reads.
@@ -276,6 +281,9 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 		InFlight:  c.inFlight,
 		Undecided: max(c.most.Undecided, c.rec.undecided()),
 	}
+	if t, ok := c.rec.(stepTally); ok {
+		c.mostSteps = max(c.mostSteps, t.steps())
+	}
 	if err != nil {
 		return c.most, fmt.Errorf("executor: reading the run's record to count its requests: %w", err)
 	}
@@ -285,11 +293,11 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 	return c.most, nil
 }
 
-// steps is the steps the record shows ([stepTally]), every request it counted
-// for a tally that does not tell them apart.
+// steps is the most steps the record showed ([recordCount.mostSteps]), every
+// request it counted for a tally that does not tell them apart.
 func (c *recordCount) steps() int {
-	if t, ok := c.rec.(stepTally); ok {
-		return t.steps()
+	if _, ok := c.rec.(stepTally); ok {
+		return c.mostSteps
 	}
 	return c.most.Requests
 }
