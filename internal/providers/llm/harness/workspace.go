@@ -449,8 +449,8 @@ func (w *Workspace) checkOut(
 	// instructions of a repository the engine does not control, and some
 	// harnesses ran git in it. A `.git` file here ends that walk where the call
 	// begins: measured, it confines codex, OpenCode, Kimi Code, Qwen Code,
-	// Hermes, Copilot's instruction files and Gemini CLI's GEMINI.md, and it
-	// changes nothing else they send. See [harnessprofile.ProjectRootMarker].
+	// Hermes and Copilot's instruction files, and it changes nothing else they
+	// send. See [harnessprofile.ProjectRootMarker].
 	if err = os.WriteFile(filepath.Join(work, harnessprofile.ProjectRootMarker),
 		[]byte(harnessprofile.ProjectRootGitdir), 0o600); err != nil {
 		return nil, fmt.Errorf("harness: marking %q as the call's own project root: %w", work, err)
@@ -2029,10 +2029,9 @@ func (w *Workspace) commitLoginLocked(ctx context.Context, who string, names []s
 // that is one ([Workspace.loginIn]) — or an error where it cannot be read.
 //
 // ANY ONE FILE IS ENOUGH, deliberately: hermes keeps API keys in one file and
-// an OAuth pool in the other and an entry may use either alone, and gemini-cli
-// signs in without the account file beside its token. What makes one file a
-// whole login rather than half of two is that the directory is written a login
-// at a time, not a count of its files.
+// an OAuth pool in the other and an entry may use either alone. What makes one
+// file a whole login rather than half of two is that the directory is written
+// a login at a time, not a count of its files.
 func (w *Workspace) HasLogin(ctx context.Context) (bool, error) {
 	login, err := w.Login(ctx)
 	if err != nil {

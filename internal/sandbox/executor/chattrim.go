@@ -8,15 +8,14 @@ import (
 )
 
 // A CHAT FILE IS TRIMMED BEFORE ITS NEWEST COMPACTION, NEVER PAST ITS RUN'S
-// START (Gemini CLI, Qwen Code; measured on 0.70.0 and 0.28.4,
-// docs/concepts/code-sandbox.md): the cut keeps line 1, which each restore
-// reads, and every line from the compaction's own first on, its harness's
-// boundary ([geminiBoundaryAwk], [qwenBoundaryAwk]); a resume of it sent the
-// request a resume of the whole file did, byte for byte, and so did one that
-// kept any lines before the boundary too. So it leaves out only lines the
-// session held before its run began ([trimStartVar]): a session the run began
-// is never cut, and the lines the take checks as the run's start are
-// restated over the cut copy ([trimCut]).
+// START (Qwen Code; measured on 0.28.4, docs/concepts/code-sandbox.md): the
+// cut keeps line 1, which each restore reads, and every line from the
+// compaction's own first on, its harness's boundary ([qwenBoundaryAwk]); a
+// resume of it sent the request a resume of the whole file did, byte for
+// byte, and so did one that kept any lines before the boundary too. So it
+// leaves out only lines the session held before its run began
+// ([trimStartVar]): a session the run began is never cut, and the lines the
+// take checks as the run's start are restated over the cut copy ([trimCut]).
 
 // chatTrimRecord is the cut of a chat file at src into dst ([recordTrimmer]):
 // boundary, an awk program printing the line its newest compaction opens on
@@ -34,30 +33,6 @@ func chatTrimRecord(boundary, src, dst string) string {
 		`trp="$trl $(head -n "$trl" %[2]s | cksum)"`,
 		src, dst, shellword.Quote(boundary), trimStartVar, countHeld(trimStartVar), countHeld("trb"))
 }
-
-// geminiBoundaryAwk prints the line Gemini CLI 0.70.0's newest compaction
-// opens on: the `$set` two lines before its reply, a summary's entry between
-// ([geminiCompressionSet]), whose sync closed with the `$patch` naming what a
-// resume drops before the next `$set` of its time. A sync a pack met unclosed
-// would resume holding its old entries beside the new, and is no boundary.
-// Built at first use, as every awk here is: no pack pays for it at init.
-var geminiBoundaryAwk = sync.OnceValue(func() string {
-	return lineFormsAwk(namedForm{"set", geminiCompressionSet},
-		namedForm{"user", geminiCompressionUser}, namedForm{"ack", geminiCompressionAck},
-		namedForm{"closed", geminiSyncClosed}, namedForm{"touched", geminiSyncTouched}) +
-		`{ if (s2 && u1 && holds($0, "ack")) pend = NR - 2
-  else if (pend && holds($0, "closed")) { b = pend; pend = 0 }
-  else if (pend && holds($0, "touched")) pend = 0
-  s2 = s1; s1 = holds($0, "set"); u1 = holds($0, "user") }
-END { if (b) print b; exit !b }`
-})
-
-// The lines that close a compression's sync and that follow one, as 0.70.0
-// writes them ([geminiBoundaryAwk]).
-var (
-	geminiSyncClosed  = lineForm{pieces: []string{`{"$patch":{"removeIds":[`}}
-	geminiSyncTouched = lineForm{pieces: []string{`{"$set":{"lastUpdated":"`}}
-)
 
 // qwenCompressions are the openings of a Qwen Code 0.28.4 `chat_compression`
 // record: its top-level fields in the order createBaseRecord writes them,
@@ -87,16 +62,6 @@ var qwenBoundaryAwk = sync.OnceValue(func() string {
 END { if (b) print b; exit !b }`
 })
 
-// trimRelease is the release Gemini CLI's trim was measured on ([trimmer]):
-// the one release a session continues on.
-func (GeminiCLI) trimRelease() string { return geminiRelease() }
-
-// trimRecord cuts a chat file before its newest compression
-// ([chatTrimRecord], [geminiBoundaryAwk]).
-func (GeminiCLI) trimRecord(src, dst string) string {
-	return chatTrimRecord(geminiBoundaryAwk(), src, dst)
-}
-
 // trimRelease is the release Qwen Code's trim was measured on ([trimmer]):
 // the one release a session continues on.
 func (QwenCode) trimRelease() string { return qwenRelease() }
@@ -107,7 +72,4 @@ func (QwenCode) trimRecord(src, dst string) string {
 	return chatTrimRecord(qwenBoundaryAwk(), src, dst)
 }
 
-var (
-	_ recordTrimmer = GeminiCLI{}
-	_ recordTrimmer = QwenCode{}
-)
+var _ recordTrimmer = QwenCode{}

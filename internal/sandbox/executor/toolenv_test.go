@@ -131,8 +131,7 @@ var shellRows = map[string]shellRow{
 				}
 			})
 		}},
-	executor.GeminiCLIName: {signIn: "GEMINI_API_KEY", box: fromCredit(executor.GeminiCLIName), scenario: "env\n"},
-	executor.QwenCodeName:  {signIn: "OPENAI_API_KEY", box: fromCredit(executor.QwenCodeName), scenario: "env\n"},
+	executor.QwenCodeName: {signIn: "OPENAI_API_KEY", box: fromCredit(executor.QwenCodeName), scenario: "env\n"},
 	// OpenCode's server hands each command a copy of its environment through
 	// the tool-environment plugin, played under node as written.
 	executor.OpenCodeName: {signIn: "ANTHROPIC_API_KEY", telemetry: true, box: shellOpenCodeBox, scenario: "env\n",
@@ -380,11 +379,10 @@ func TestTheToolEnvironmentPluginTakesEachNameFromACommandAndNoneFromTheServer(t
 
 // A LAUNCH REFUSED FOR ITS WIRING LEAVES THE BOX AS IT FOUND IT. A run whose
 // wiring for a session of its own (FreshWiring) is not wired as the one it
-// continues is refused by Gemini CLI's, Qwen Code's and Codex's WriteConfig:
-// its notes wired on the request alone, or its skill loads (with a skill to
-// load, for Codex); and a Gemini CLI run whose notes name a server it is not
-// handed. The refusal comes before the note helper's write, the home's prune
-// and every write, so the box ran no command and holds no file of it.
+// continues is refused by Qwen Code's and Codex's WriteConfig: its notes wired
+// on the request alone, or its skill loads (with a skill to load). The refusal
+// comes before the note helper's write, the home's prune and every write, so
+// the box ran no command and holds no file of it.
 //
 // Mutation: write the note helper, prune the home, or write a file, before
 // any one refusal, and a row goes red.
@@ -395,18 +393,13 @@ func TestALaunchRefusedForItsWiringLeavesTheBoxAsItFoundIt(t *testing.T) {
 	loads := sandbox.SkillWiring{Server: "crewlet", Tool: "skill_loaded", URL: endpoint + "/skills"}
 	skills := []sandbox.Skill{{Name: "deploy", Description: "How to deploy.", Body: "Run make deploy."}}
 	for name, tc := range map[string]struct {
-		h       executor.Harness
-		req     sandbox.RunRequest
-		refusal string
+		h   executor.Harness
+		req sandbox.RunRequest
 	}{
-		"gemini, notes to no server": {executor.GeminiCLI{}, sandbox.RunRequest{Steer: sandbox.SteerWiring{
-			Server: "elsewhere", Tool: "steer", URL: endpoint + "/notes"}}, "which the run is not handed over HTTP"},
-		"gemini, notes":     {executor.GeminiCLI{}, sandbox.RunRequest{Steer: steer, FreshWiring: &sandbox.Wiring{}}, ""},
-		"gemini, skills":    {executor.GeminiCLI{}, sandbox.RunRequest{SkillLoads: loads, FreshWiring: &sandbox.Wiring{}}, ""},
-		"qwen code, notes":  {executor.QwenCode{}, sandbox.RunRequest{Steer: steer, FreshWiring: &sandbox.Wiring{}}, ""},
-		"qwen code, skills": {executor.QwenCode{}, sandbox.RunRequest{SkillLoads: loads, Skills: skills, FreshWiring: &sandbox.Wiring{}}, ""},
-		"codex, notes":      {executor.Codex{}, sandbox.RunRequest{Steer: steer, FreshWiring: &sandbox.Wiring{}}, ""},
-		"codex, skills":     {executor.Codex{}, sandbox.RunRequest{SkillLoads: loads, Skills: skills, FreshWiring: &sandbox.Wiring{}}, ""},
+		"qwen code, notes":  {executor.QwenCode{}, sandbox.RunRequest{Steer: steer, FreshWiring: &sandbox.Wiring{}}},
+		"qwen code, skills": {executor.QwenCode{}, sandbox.RunRequest{SkillLoads: loads, Skills: skills, FreshWiring: &sandbox.Wiring{}}},
+		"codex, notes":      {executor.Codex{}, sandbox.RunRequest{Steer: steer, FreshWiring: &sandbox.Wiring{}}},
+		"codex, skills":     {executor.Codex{}, sandbox.RunRequest{SkillLoads: loads, Skills: skills, FreshWiring: &sandbox.Wiring{}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -416,11 +409,8 @@ func TestALaunchRefusedForItsWiringLeavesTheBoxAsItFoundIt(t *testing.T) {
 				"crewlet": {Name: "crewlet", Transport: sandbox.TransportHTTP, URL: endpoint}}
 			_, err := tc.h.WriteConfig(t.Context(), b, tc.req, executor.Session{ID: "s-1", Fresh: "s-2"},
 				executor.PathsFor(b))
-			if tc.refusal == "" {
-				tc.refusal = "two wirings"
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.refusal) {
-				t.Fatalf("WriteConfig = %v, want the run refused saying %q", err, tc.refusal)
+			if err == nil || !strings.Contains(err.Error(), "two wirings") {
+				t.Fatalf("WriteConfig = %v, want the run refused for its two wirings", err)
 			}
 			if execs := b.Execs(); len(execs) != 0 || len(b.written) != 0 {
 				t.Errorf("the refused launch ran %v and wrote %q in the box, want nothing", execs, b.written)

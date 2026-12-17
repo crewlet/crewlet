@@ -321,7 +321,7 @@ var harnessMemory = map[string]memoryStore{
 			"directory, neither indexed, and a home holding only the two directories loads both. Of two skills " +
 			"of one name it lists one, the directory first in name order, and names the other nowhere; a skill " +
 			"is a directory directly under skills/, named by its frontmatter, else its directory. Not carried: " +
-			"~/.gemini/skills, where the Gemini CLI runner delivers its tool skills; ~/.gemini/AGENTS.md, " +
+			"~/.gemini/skills, which it loads but never writes its own skills to; ~/.gemini/AGENTS.md, " +
 			"GEMINI.md and the home's own, which the runner neither holds nor restores around a run; and the " +
 			"home's agent-definition places"},
 	ClaudeCodeName: {State: memoryOn, Root: Paths.claudeMemoryDir,
@@ -371,9 +371,6 @@ var harnessMemory = map[string]memoryStore{
 			"through the root agent's store_memory tool, and a programmatic session keeps it off unless " +
 			"--enable-memory is passed, which the box never passes (read, " +
 			"docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
-	GeminiCLIName: {State: memoryNone,
-		Background: backgroundNone,
-		Why:        "not carried: no memory store measured at the pinned release"},
 	GrokName: {State: memoryNone,
 		Background: backgroundNone,
 		Why: "not carried: no memory store measured at 2.0.15, which offers no memory tool any fixture " +

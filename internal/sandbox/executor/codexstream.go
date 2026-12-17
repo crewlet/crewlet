@@ -37,6 +37,16 @@ const codexLimitsEvent = "crewlet.codex_rate_limits"
 // request ("Reconnecting... 2/5 (…)", measured on 0.171.0).
 const codexRetryNotice = "Reconnecting..."
 
+// codexResentNotice matches the notice of a request of the main agent's that
+// Codex lost part-way and sends again: a turn's, which its server logs too, or a
+// compaction's of its own making, which nothing else says ([codexRetryLog]). A
+// refused request's notice has the status's words in their place, and a
+// connection never made says it waits for the network (measured on 0.171.0).
+var codexResentNotice = regexp.MustCompile(`^Reconnecting\.\.\. \d+/\d+ \(stream disconnected before completion: `)
+
+// lostRequest reports whether the stream says a request was lost ([requestLoser]).
+func (d *codexEvents) lostRequest() bool { return d.resent }
+
 // codexEvent is the part of one `exec --json` line this runner reads.
 type codexEvent struct {
 	Type     string          `json:"type"`
@@ -46,6 +56,10 @@ type codexEvent struct {
 	Item     *codexItem      `json:"item"`
 	Line     json.RawMessage `json:"line"`
 	Rounds   int             `json:"rounds"`
+	// Spawned, Active and Undelivered are a [codexSubagentsEvent]'s.
+	Spawned     *int `json:"spawned"`
+	Active      int  `json:"active"`
+	Undelivered int  `json:"undelivered"`
 }
 
 // codexError is a turn.failed event's error.
@@ -100,6 +114,21 @@ type codexEvents struct {
 	capped      int
 	interrupted bool
 	helperLost  bool
+	// subagentsSaid is whether the script counted the run's sub-agent threads
+	// ([codexSubagentsEvent]), subagentsWorking those still working as the run
+	// ended, and subagentsUndelivered those whose result reached no request.
+	subagentsSaid        bool
+	subagentsWorking     int
+	subagentsUndelivered int
+	// beforeFurther is how the run stood before its newest further turn
+	// ([codexFurtherEvent]), and furtherFailed says one failed, which leaves
+	// the run as it stood then.
+	beforeFurther codexEnding
+	furtherFailed bool
+	// shells is the shells that ended with the run ([codexShellsEvent]).
+	shells shellsSeen
+	// resent says a request was lost and sent again ([codexResentNotice]).
+	resent bool
 	// responses is the model responses the run's rollout lines record
 	// ([codexEvents.Requests]), counted as each line is fed, whatever the
 	// rollout's bound kept of it; skippedResponses, those of lines past the
@@ -183,11 +212,23 @@ func (d *codexEvents) Line(line []byte) {
 		if !strings.HasPrefix(ev.Message, codexRetryNotice) {
 			d.lastError = ev.Message
 		}
+		d.resent = d.resent || codexResentNotice.MatchString(ev.Message)
 		d.transcript.add(activityline.Words(activityline.TagNote, ev.Message))
 	case codexRolloutEvent:
 		d.keepRollout(ev.Line)
 	case codexCappedEvent:
 		d.capped = max(ev.Rounds, 1)
+	case codexFurtherEvent:
+		d.beforeFurther = d.ending()
+	case codexFurtherFailedEvent:
+		d.restore(d.beforeFurther)
+		d.furtherFailed = true
+	case codexSubagentsEvent:
+		if ev.Spawned != nil {
+			d.subagentsSaid, d.subagentsWorking, d.subagentsUndelivered = true, ev.Active, ev.Undelivered
+		}
+	case codexShellsEvent:
+		d.shells.line(line)
 	case codexHelperLostEvent:
 		d.helperLost = true
 		d.transcript.add(activityline.Words(activityline.TagError, codexHelperLostWords))
@@ -430,8 +471,55 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendUnknown, types.SpendWhyRolloutLineTorn
 	case d.tornUsage > 0:
 		return types.SpendCut, types.SpendWhyRolloutLineTorn
+	case d.subagentsWorking > 0:
+		// A REQUEST IN FLIGHT as the run ended states no usage anywhere.
+		return types.SpendCut, types.SpendWhySubagentCut
+	case d.furtherFailed:
+		// A FAILED TURN'S LAST REQUEST, a stream that broke, writes no
+		// token_usage_record (0.171.0 writes one per response it completes).
+		return types.SpendCut, types.SpendWhyDeliveryFailed
 	}
 	return "", ""
+}
+
+// codexEnding is what of a run's stream its answer and status are read off.
+type codexEnding struct {
+	answer             string
+	answerDropped      int
+	completed          bool
+	failure, lastError string
+}
+
+// ending is how the run stands now.
+func (d *codexEvents) ending() codexEnding {
+	return codexEnding{answer: d.answer, answerDropped: d.answerDropped, completed: d.completed,
+		failure: d.failure, lastError: d.lastError}
+}
+
+// restore puts the run back as e stood.
+func (d *codexEvents) restore(e codexEnding) {
+	d.answer, d.answerDropped, d.completed, d.failure, d.lastError = e.answer, e.answerDropped, e.completed,
+		e.failure, e.lastError
+}
+
+// codexDeliveryFailedWords is what a run whose further turn failed adds to its
+// answer: the engine's turn to hand the main agent its sub-agents' results.
+const codexDeliveryFailedWords = "(the turn that was to hand the main agent its sub-agents' results failed, " +
+	"so this answer is the one it gave before them)"
+
+// subagentGap is the run's sub-agents' end ([sandbox.Result.SubagentGap]):
+// cut where the script counted one still working as the run ended, or one
+// whose result reached no model request (no further turn took it: the cap, a
+// failed turn, an end); unknown where it counted none at all (the run killed
+// before it could), a run that reported no thread excepted: it started none.
+func (d *codexEvents) subagentGap() types.SubagentGap {
+	switch {
+	case d.subagentsWorking > 0, d.subagentsUndelivered > 0:
+		return types.SubagentCut
+	case !d.subagentsSaid && d.threadID != "":
+		return types.SubagentUnknown
+	}
+	return ""
 }
 
 // reportedWindow implements [windowReporter]: the raw window Codex held the
@@ -614,7 +702,12 @@ func (d *codexEvents) Result() sandbox.Result {
 	if !d.sawLine {
 		return sandbox.Result{Error: "the harness produced no output"}
 	}
-	res := sandbox.Result{Text: d.answer, SessionID: d.threadID, DeliveredRefs: deliveredRefs(d.answer)}
+	res := sandbox.Result{Text: d.answer, SessionID: d.threadID, DeliveredRefs: deliveredRefs(d.answer),
+		SubagentGap: d.subagentGap()}
+	res = d.shells.on(res)
+	if d.furtherFailed {
+		res.Text = withNote(res.Text, codexDeliveryFailedWords)
+	}
 	if d.answerDropped > 0 {
 		res.Text = withNote(res.Text, fmt.Sprintf("(%s more of the answer not kept: past the %s a run's "+
 			"answer is read to)", humanSize(int64(d.answerDropped)), humanSize(int64(d.bound()))))

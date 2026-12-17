@@ -622,11 +622,14 @@ type Reading struct {
 	// SpendUnread is how many launch records this node's event log keeps from
 	// the last [SpendUnreadWindow] whose spend Crewlet could not read whole
 	// (`spend_gap` of either kind), SpendUnreadUnknown how many of them read
-	// none, SpendUnreadSeat the newest one's seat and SpendUnreadAgo how long
-	// since it. Zero where none.
+	// none, SpendUnreadSeat the newest one's seat, SpendUnreadHarness its
+	// harness and release, "" where its record names none, SpendUnreadWhy why,
+	// and SpendUnreadAgo how long since it. Zero where none.
 	SpendUnread        int
 	SpendUnreadUnknown int
 	SpendUnreadSeat    string
+	SpendUnreadHarness string
+	SpendUnreadWhy     string
 	SpendUnreadAgo     time.Duration
 
 	// ReadingCounts is how many capped runs' counts this node keeps apart
@@ -1901,18 +1904,27 @@ var table = []rule{
 		person: types.SpendUnreadWords + " Check spend.",
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("%d launch(es) in the last %s spent tokens Crewlet could not read whole, "+
-					"counted short against their seats' caps: %d unknown, %d cut (the newest: %s's, %s ago)",
+					"counted short against their seats' caps: %d unknown, %d cut (the newest: %s's%s, %s ago%s)",
 					r.SpendUnread, spoken(SpendUnreadWindow), r.SpendUnreadUnknown,
-					r.SpendUnread-r.SpendUnreadUnknown, r.SpendUnreadSeat, spoken(r.SpendUnreadAgo)),
+					r.SpendUnread-r.SpendUnreadUnknown, r.SpendUnreadSeat, prefixed(" on ", r.SpendUnreadHarness),
+					spoken(r.SpendUnreadAgo), prefixed(": ", r.SpendUnreadWhy)),
 				r.SpendUnread > 0
 		},
 		remedy: "Each such launch's record says why in spend_gap_why, and the node logged it as " +
-			"sandbox_spend_gap at warning. Read the run's transcript and its harness's own usage to see " +
-			"what it spent, and raise the seat's cap or pause it if it ran past. The usual cause is a " +
-			"harness release whose usage this build does not read: run a release this build reads, or " +
-			"upgrade Crewlet. An unknown launch (spend_gap unknown) counted nothing against the cap; a " +
+			"sandbox_spend_gap. Read the run's transcript and its harness's own usage to see " +
+			"what it spent, and raise the seat's cap or pause it if it ran past. Two causes are usual. " +
+			"\"" + string(types.SpendWhyRequestLost) + "\" is a model request whose connection dropped or timed out, " +
+			"which the vendor may have billed: on many runs, look at the box's network and the vendor's status. " +
+			"Otherwise it is a harness release this build does not read, its usage or its lost requests (\"" +
+			string(types.SpendWhyLostUnread) + "\"): the alarm names the release the newest ran on. " +
+			"Run a release this build reads, or take the Crewlet build that measured that one. " +
+			"\"" + string(types.SpendWhyJobKilled) + "\" is a run the engine had to kill with its script, so even the " +
+			"requests it finished may be uncounted: its node logged the kill as sandbox_job_killed. " +
+			"An unknown launch (spend_gap unknown) counted nothing against the cap; a " +
 			"cut one counted what was read, a lower bound, and draws as \"at least\" its figure. Both " +
-			"are counted on crewlet.executor.spend.gaps by kind. The alarm clears " + spoken(SpendUnreadWindow) +
+			"are counted on crewlet.executor.spend.gaps by kind. A launch whose finished requests were " +
+			"read, short only because a person or a limit stopped it or a message reached it as the model answered, " +
+			"raises nothing here. The alarm clears " + spoken(SpendUnreadWindow) +
 			" after the newest such launch. See docs/guides/budgets-and-spend.md, Spend Crewlet could " +
 			"not read.",
 	},
@@ -1979,7 +1991,7 @@ var table = []rule{
 			"gitlet.max_transfers is set, give it fewer transfers. What the node " +
 			"keeps is fixed when it boots: first the Go runtime's share for the " +
 			"executor's pools it runs and its object store's buffers (167 MiB of " +
-			"transcript reads and buffers, 2 275 MiB on " +
+			"transcript reads and buffers, 2 255 MiB on " +
 			"a node running seats, and 38 MiB for each further set of stage " +
 			"buffers and 20 MiB for each further reading its memory backs past " +
 			"its floors) and the answers in flight (284 MiB), the store's page " +
@@ -3140,3 +3152,11 @@ func bytesHuman(n int64) string {
 // interval past the threshold. Zero for an unknown age is the three-valued
 // mistake and silences the alarm on the fault it exists for.
 const RefusalAlarmFloor = 2 * coord.ReconcileInterval
+
+// prefixed is text after before, or nothing where text is empty.
+func prefixed(before, text string) string {
+	if text == "" {
+		return ""
+	}
+	return before + text
+}

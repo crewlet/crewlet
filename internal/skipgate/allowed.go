@@ -240,6 +240,14 @@ var allowed = []Allowance{
 	},
 	{
 		Package: "internal/e2e",
+		Test:    "TestAKeptContainerOutlivesItsEngine",
+		When:    Environment,
+		Why: "Needs a usable docker or podman. It is the only case that stops a kept box's container and " +
+			"has a second engine start the same one; internal/sandbox proves the restart on a stand-in " +
+			"runtime.",
+	},
+	{
+		Package: "internal/e2e",
 		Test:    "TestABrowserSeatsBoxRunsItsBrowserInAContainer",
 		When:    Environment,
 		Why: "Needs a usable docker or podman on a Linux host, whose newest Chromium pin is a build a " +

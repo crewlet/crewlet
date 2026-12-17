@@ -209,6 +209,21 @@ test("a goal step's change that is declined, or whose plan stopped, rings nothin
   expect(named()).toBeNull();
 });
 
+// Mutation: search a screen for fields alone.
+test("a change rings the fields its screen draws, else the section that shows it", () => {
+  ringWhenApplied(change(), ["company", "budgets"]);
+  proposalMoved(change(), "applied");
+  const { result } = renderHook(() => useNamedSpotlight());
+  const { find, names } = result.current!;
+  const around = (field: string) => {
+    const page = document.createElement("main");
+    page.innerHTML = `<section><h3>Window</h3>${field}</section>`;
+    return find(page, names).map((el) => el.tagName);
+  };
+  expect(around(`<label>Token budget <input /></label>`)).toEqual(["INPUT"]);
+  expect(around("")).toEqual(["SECTION"]);
+});
+
 test("a ring by label is never taken off by a setup step's field", () => {
   ringWhenApplied(change(), ["company", "budgets"]);
   proposalMoved(change(), "applied");

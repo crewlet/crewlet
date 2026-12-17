@@ -230,6 +230,12 @@ type fakeAppServer struct {
 	interruptFails bool
 	// joinRefusals is how many thread/resumes are refused before one joins.
 	joinRefusals int
+	// child is a thread thread/loaded/list lists beside the turn's, active and
+	// its parent childOf, read by thread/read; past readsAnswered reads, a
+	// read is left unanswered. reads records each.
+	child, childOf string
+	readsAnswered  int
+	reads          record[string]
 }
 
 // refuseJoins refuses the next n thread/resumes.
@@ -306,6 +312,19 @@ func (s *fakeAppServer) serve(ws *websocket.Conn) {
 			}
 			s.mu.Unlock()
 			s.resumed.add(p)
+		case "thread/loaded/list":
+			answer["result"] = map[string]any{"data": []string{s.child}}
+		case "thread/read":
+			var p struct {
+				ThreadID string `json:"threadId"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			s.reads.add(p.ThreadID)
+			if len(s.reads.all()) > s.readsAnswered {
+				continue
+			}
+			answer["result"] = map[string]any{"thread": map[string]any{"parentThreadId": s.childOf,
+				"status": map[string]any{"type": "active"}}}
 		case "thread/turns/list":
 			s.mu.Lock()
 			turns := []map[string]string{{"id": "turn-before", "status": "completed"}}

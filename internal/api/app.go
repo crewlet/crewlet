@@ -1010,7 +1010,10 @@ func New(opts Options) (*App, error) {
 			Chart: sources.Chart, Clock: opts.FleetTime, CrossSite: a.csrf, Audit: opts.Audit, Now: now}
 		if controls := opts.Runtime.BrowserControls(); controls != nil {
 			o.Controls, o.Runs, o.Views = controls, sources.Sandbox, opts.Runtime.BrowserViews()
-			o.Inputs = opts.Runtime.BrowserInputs()
+			// A TAKE ON A DRAINING NODE is served only as the caller's own take
+			// asked again, any other refused with the drain gate's own
+			// refusal: the gate serves its route for a hold's renewal.
+			o.Inputs, o.Drain = opts.Runtime.BrowserInputs(), takeDrain{a}
 			o.Company = func() *org.Organization {
 				if sources.Company == nil {
 					return nil
@@ -1245,8 +1248,12 @@ func New(opts Options) (*App, error) {
 			return nil, fmt.Errorf("api: mount the %s surface: %w", surface.name, err)
 		}
 	}
-	// A SEAT'S BROWSER'S STREAM, a read: a refusal changes nothing and
-	// logs no line, as every refused read.
+	// A SEAT'S BROWSER: its stream, a read, and a person's hold on it (a
+	// take, a renewal, a release, a hand-back, a batch of input). Mounted
+	// unwrapped, so no refusal logs `write_refused` ([refusalMux]): a refused
+	// read changes nothing, and a refused gesture nothing but a hold it
+	// revokes or a take it lets go, which the surface records itself
+	// (`executor_browser_controlled`).
 	if a.browser != nil {
 		if err := a.browser.Routes(mux); err != nil {
 			return nil, fmt.Errorf("api: mount the browser surface: %w", err)

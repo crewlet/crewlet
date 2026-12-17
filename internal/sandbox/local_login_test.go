@@ -14,10 +14,9 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
-// These cases hold a two-file login (kimi-code's token beside its
-// config.toml, gemini-cli's token beside its account) to being ONE login: a box
-// is seeded with both from one sign-in and writes both back in one step, or
-// neither.
+// These cases hold a two-file login (kimi-code's token beside its config.toml)
+// to being ONE login: a box is seeded with both from one sign-in and writes
+// both back in one step, or neither.
 
 // twoFileBox is a login of two files in a shared directory of the case's own,
 // mapped where a box keeps them: the map a harness entry hands a local box.

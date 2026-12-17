@@ -169,9 +169,9 @@
 //     lists a plugin's skill as `plugin:<id>:<skill>`, no copy's (rows p1-p3);
 //   - `skills`: the run's skills directory each skill is copied into whole,
 //     links followed while they stay in the checkout, within one firing's
-//     bound, as `<tag>:<skill>` (`skillSep` `-` joining them for Gemini CLI,
-//     which lists `a:b` as `a-b`; at most 64 characters) with its frontmatter's
-//     name rewritten to that, never over one already there, built in
+//     bound, as `<tag>:<skill>` (`skillSep` `-` joining them for Qwen Code,
+//     whose runner names its own skills so; at most 64 characters) with its
+//     frontmatter's name rewritten to that, never over one already there, built in
 //     state/staging (or, where the state is on another filesystem than the
 //     skills, beside the skills directory's real path), outside every skills
 //     directory, and moved into place by one rename replacing nothing;
@@ -187,10 +187,8 @@
 // it replaces with a section per checkout, "for `<name>` with root <path>" and
 // its instructions, which the runner places where its harness reads them) and
 // `first` (the repositories the run pushes to, handed first; the rest by name),
-// `nestedSkillsOnly` for a nested adapter that hands no instructions, whose
-// spec then names none to read, and `roots`, a file listing each checkout's
-// root, a line each, for a harness the runner points at them (Gemini CLI's
-// --include-directories). Its `budget` (Hermes's, hermesrepo.go, needing
+// and `nestedSkillsOnly` for a nested adapter that hands no instructions, whose
+// spec then names none to read. Its `budget` (Hermes's, hermesrepo.go, needing
 // `gated`; Muse's, checkoutmuse.go) bounds the sections with what loads
 // beside them; `skipped`
 // lines go to the skip log. It keeps what it handed in state/launched.json, for copilot-launch
@@ -200,8 +198,8 @@
 // state's lock, copies its skills, and writes in its harness's shape what the
 // harness does not load itself: codex-nested the instructions and the skills'
 // listing (name, description, the copy's SKILL.md) as its hook's context;
-// claude-nested the listing alone, and nothing for a subagent's call, as
-// gemini-nested does under AfterTool; qwen-nested each instruction file and
+// claude-nested the listing alone, and nothing for a subagent's call;
+// qwen-nested each instruction file and
 // rule framed as Qwen Code frames a context file, then the listing; grok-nested
 // each file as Grok's `## From: <path>` within its hook cut of 10,000 code
 // points, checkouts whole while they fit, the rest named by path; agy-nested
@@ -297,9 +295,9 @@
 // over); 1 when the harness cannot be reached; 2 for a command line or
 // environment it cannot run with; checkout-launch exits 1 where it could not
 // write the instructions, codex-renew where it could not renew them, and
-// codex-bridge where the run may not start or it cannot tell,
-// codex-materialize where a compressed rollout is left, and agy-save where it
-// wrote no store. A route that refuses
+// codex-bridge where the run may not start or it cannot tell, codex-settle
+// where it cannot read the threads, codex-materialize where a compressed
+// rollout is left, and agy-save where it wrote no store. A route that refuses
 // the helper (401 or 404: its token no longer resolves, or the run has no such
 // route) ends only what that route is for, logged: the notes route its polls,
 // the skill route its reports, the cap and the other route going on.
@@ -395,6 +393,12 @@ type flags struct {
 	kept string
 	// agy-save's: the conversation's store, and the file its save is written to.
 	db, out string
+	// codex-settle's: read the run's sub-agents once rather than until none
+	// works, the lines of -rollout an earlier run wrote, and the file holding
+	// the threads it last found undelivered.
+	once        bool
+	after       int
+	undelivered string
 }
 
 // run is the whole program: the exit status for args, the environment

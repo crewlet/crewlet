@@ -264,7 +264,7 @@ func TestACollectionsReadOfAQwenSessionIsItsWholeLineRead(t *testing.T) {
 			if read, whole := summary.reading(), qwenNotesSummaryWholeOf(record); err == nil &&
 				!reflect.DeepEqual(read, whole) {
 				t.Errorf("%s from %d in pieces: the summary reads %s, want %s", name, from,
-					geminiSummaryString(read), geminiSummaryString(whole))
+					summaryString(read), summaryString(whole))
 			}
 		}
 	}

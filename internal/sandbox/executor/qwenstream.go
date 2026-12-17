@@ -81,6 +81,16 @@ type qwenMetaWire struct {
 	ParentToolCallID json.RawMessage `json:"parentToolCallId"`
 	DurationMs       json.RawMessage `json:"durationMs"`
 	Usage            json.RawMessage `json:"usage"`
+	Lifecycle        json.RawMessage `json:"executionLifecycle"`
+}
+
+// qwenLifecycleWire is how far one execution came: a model request's start, and
+// its end with its outcome.
+type qwenLifecycleWire struct {
+	Kind        json.RawMessage `json:"kind"`
+	ExecutionID json.RawMessage `json:"executionId"`
+	Phase       json.RawMessage `json:"phase"`
+	Outcome     json.RawMessage `json:"outcome"`
 }
 
 // qwenUsageWire is one request's counts, on an empty agent_message_chunk.
@@ -124,6 +134,11 @@ type qwenEvents struct {
 
 	calls peakMap[string, *qwenCall]
 	seq   int
+	// asked is the requests started and not ended by the model's own answer or
+	// refusal ([qwenEvents.unanswered]).
+	asked peakMap[string, struct{}]
+	// answered is whether any request of them ended in an answer.
+	answered bool
 
 	session  string
 	window   int64
@@ -219,6 +234,7 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 	if chunk && wireObject(meta.Usage) {
 		d.countRequest(meta.Usage)
 	}
+	d.request(meta.Lifecycle)
 	if looseString(meta.ParentToolCallID) != "" {
 		return
 	}
@@ -270,6 +286,33 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		}
 	}
 }
+
+// request follows one request's start and end, the main agent's, a subagent's or
+// the memory's. One ended `cancelled` was cut off as the run ended, its answer
+// never read; a refused or lost one ends an `error`, and is asked again or
+// ends the run by itself.
+func (d *qwenEvents) request(raw json.RawMessage) {
+	var l qwenLifecycleWire
+	if !wireObject(raw) || json.Unmarshal(raw, &l) != nil || looseString(l.Kind) != "request" {
+		return
+	}
+	id := looseString(l.ExecutionID)
+	switch {
+	case id == "":
+	case looseString(l.Phase) == "started":
+		d.asked.put(id, struct{}{})
+	case looseString(l.Phase) == "ended" && looseString(l.Outcome) != "cancelled":
+		d.asked.take(id)
+		d.answered = d.answered || looseString(l.Outcome) == "success"
+	}
+}
+
+// unanswered implements [unanswerer]: the helper's stream says so itself, up to
+// a kill that cut it off (measured on 0.28.4).
+func (d *qwenEvents) unanswered() bool { return d.asked.len() > 0 }
+
+// noneAnswered implements [noneAnswerer].
+func (d *qwenEvents) noneAnswered() bool { return !d.answered }
 
 // opened writes call's line, once: Qwen Code opens a call before its input
 // is known (`rawInput` empty) and states it on the update that starts it, so
@@ -379,7 +422,7 @@ func (d *qwenEvents) Result() sandbox.Result {
 	}
 	success := d.endSaid && d.stop == qwenEndTurn
 	if !success {
-		// A FAILED RUN'S WORDS ARE ITS ERROR'S, as a Gemini CLI run's are.
+		// A FAILED RUN'S WORDS ARE ITS ERROR'S.
 		text = ""
 	}
 	res := sandbox.Result{Text: text, Success: success, SessionID: d.session,
@@ -445,14 +488,43 @@ func qwenHasInput(raw json.RawMessage) bool {
 	return wireObject(raw) && !bytes.Equal(bytes.TrimSpace(raw), []byte("{}"))
 }
 
-// qwenToolSubject is what one call works on, read as [geminiToolSubject]
-// reads a call of the harness Qwen Code was forked from: a subject field it
-// knows (a command, a path, a pattern), else the input as compact JSON.
+// qwenToolInput is the field each of Qwen Code's own tools takes its subject
+// in, as in the harness it was forked from: run_shell_command its command,
+// the file tools their file, the directory tools their directory, glob and
+// grep their pattern, the web tools their query or URL.
+type qwenToolInput struct {
+	Command     json.RawMessage `json:"command"`
+	FilePath    json.RawMessage `json:"file_path"`
+	DirPath     json.RawMessage `json:"dir_path"`
+	Path        json.RawMessage `json:"path"`
+	Pattern     json.RawMessage `json:"pattern"`
+	Query       json.RawMessage `json:"query"`
+	URL         json.RawMessage `json:"url"`
+	Description json.RawMessage `json:"description"`
+}
+
+// qwenToolSubject is what one call works on ([qwenInputSubject]), where its
+// input has anything in it ([qwenHasInput]).
 func qwenToolSubject(raw json.RawMessage) string {
 	if !qwenHasInput(raw) {
 		return ""
 	}
-	return geminiToolSubject(raw)
+	return qwenInputSubject(raw)
+}
+
+// qwenInputSubject is a call's subject field ([qwenToolInput]), or for a tool
+// with none (an MCP server's) its input as compact JSON.
+func qwenInputSubject(raw json.RawMessage) string {
+	var in qwenToolInput
+	if wireObject(raw) && wireAlias(raw, &in) != nil {
+		in = qwenToolInput{}
+	}
+	if subject := firstNonBlank(looseString(in.Command), looseString(in.FilePath), looseString(in.DirPath),
+		looseString(in.Path), looseString(in.Pattern), looseString(in.Query), looseString(in.URL),
+		looseString(in.Description)); subject != "" {
+		return subject
+	}
+	return compactInput(raw)
 }
 
 // qwenTook is a call's duration as its update states it.

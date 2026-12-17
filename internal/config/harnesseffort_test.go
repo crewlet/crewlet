@@ -48,7 +48,7 @@ func TestAnEffortThatWouldReachNothingIsRefused(t *testing.T) {
 		kind                   error
 		says                   string
 	}{
-		{"gemini-cli", "gemini-3-pro", "high", ErrConflict, "only from its own settings file"},
+		{"qwen-code", "qwen3-coder-plus", "high", ErrConflict, "only from its own settings file"},
 		{"claude-code", "sonnet", "minimal", ErrUnknownValue, `"low", "medium", "high", "xhigh" or "max", not "minimal"`},
 		{"pi", "anthropic/claude-sonnet-5", "none", ErrUnknownValue, `not "none"`},
 		{"claude-code", "claude-haiku-4-5", "low", ErrUnknownValue, "runs claude-haiku-4-5 with no reasoning effort"},

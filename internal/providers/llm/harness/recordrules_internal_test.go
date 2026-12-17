@@ -98,39 +98,6 @@ func TestARecordThatEndsRequestsBeginsTheNextWithWhatFollows(t *testing.T) {
 	}
 }
 
-// AN ENTRY WRITTEN AGAIN WHOLE REPLACES WHAT ITS REQUEST READ. Gemini CLI writes
-// a response's entry as it arrives and again, whole, once its calls have run:
-// read as more of the request, its prose would be told twice and streamed
-// twice.
-//
-// Mutation: read a whole event as more of its request, and the prose is
-// "looking\nlooking" and streams twice.
-func TestAnEntryWrittenAgainWholeReplacesWhatItsRequestRead(t *testing.T) {
-	t.Parallel()
-	r, host, deltas := readerOver(t, map[string]any{"events": []any{
-		map[string]any{"match": []any{is([]any{"type"}, "gemini")}, "whole": true, "id": []any{"id"},
-			"text": []any{"content"}, "blocks": map[string]any{"path": []any{"toolCalls"},
-				"each": []any{map[string]any{"call": map[string]any{"id": []any{"id"}, "name": []any{"name"}, "args": []any{"args"}}}}}},
-	}}, nil)
-	feed(t, r,
-		map[string]any{"type": "gemini", "id": "g1", "content": "looking"},
-		map[string]any{"type": "gemini", "id": "g1", "content": "looking", "toolCalls": []any{
-			map[string]any{"id": "c1", "name": "mcp__crewlet__search", "args": map[string]any{"q": "x"}}}},
-		map[string]any{"type": "gemini", "id": "g2", "content": "done"},
-	)
-	r.finish()
-	turns := host.latestTurns()
-	if len(turns) != 2 {
-		t.Fatalf("the host was told of %d requests, want 2: %+v", len(turns), turns)
-	}
-	if turns[0].Text != "looking" || len(turns[0].Calls) != 1 || turns[0].Calls[0].ID != "c1" {
-		t.Errorf("first request = %+v, want its prose once and the call its second writing added", turns[0])
-	}
-	if got := strings.Join(*deltas, "|"); got != "looking|done" {
-		t.Errorf("streamed %q, want each response's prose once", got)
-	}
-}
-
 // A RECORD WHOSE CALLS SHOW ONLY ONCE THEY HAVE RUN IS TOLD A REQUEST ONCE IT
 // HAS MOVED PAST IT — and charged its counts the moment they are read. The
 // host places each call on the request that asked for it, so a request told
@@ -294,10 +261,10 @@ func TestAResponsesProseIsWhatItsDeltasSpelled(t *testing.T) {
 }
 
 // A RECORD'S COUNTS ARE IN THE ARITHMETIC OF THE RULE THAT READ THEM, not of
-// the harness's final report: Gemini CLI's chat records each request's WHOLE prompt
-// with its cached part inside it, where its final report gives the prompt less
-// the cached part. Read in the report's arithmetic, every cached token of every
-// request was charged twice.
+// the harness's final report: a chat record may hold each request's WHOLE
+// prompt with its cached part inside it, where the final report gives the
+// prompt less the cached part. Read in the report's arithmetic, every cached
+// token of every request was charged twice.
 //
 // Mutation: read a record's counts in the profile's usage arithmetic, and the
 // request is charged 1,600 input.

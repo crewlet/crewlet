@@ -30,6 +30,12 @@ func kimiToolEnded(agent, id string) string {
 		`","name":"Bash","status":"ended","outcome":"completed"}}`
 }
 
+// kimiSpawned is the parent's event that names its subagent agent, on which the
+// driver subscribes to it.
+func kimiSpawned(agent string) string {
+	return `{"type":"item.updated","item_id":"c1","set":{"agent_refs":[{"agent_id":"` + agent + `","role":"child"}]},"agent_id":"main"}`
+}
+
 // kimiHands is a probe whose run hands checkouts through [kimiHandHelper],
 // each firing n's text hands[n-1] ("" for none), and the helper's directory.
 func kimiHands(t *testing.T, events []string, hands ...string) (*kimiProbe, string) {
@@ -71,8 +77,8 @@ func kimiFired(t *testing.T, dir string) []string {
 // Mutation: fire on every event, steer an empty text, take a note's prefix,
 // or drop the helper's stderr: red.
 func TestAKimiRunHandsACheckoutAtTheMainLoopsToolCalls(t *testing.T) {
-	probe, dir := kimiHands(t, []string{kimiToolEnded("agent_sub", "call_s"), kimiToolEnded("main", "call_1"),
-		kimiToolEnded("main", "call_2")}, "for `late` with root /w/late\n\nLATE", "")
+	probe, dir := kimiHands(t, []string{kimiSpawned("agent_sub"), kimiToolEnded("agent_sub", "call_s"),
+		kimiToolEnded("main", "call_1"), kimiToolEnded("main", "call_2")}, "for `late` with root /w/late\n\nLATE", "")
 	probe.webDenied = true
 	cmd, stdout := kimiDriverRun(t, probe, "")
 	if code := kimiDriverEnds(t, cmd); code != 0 {
@@ -88,17 +94,17 @@ func TestAKimiRunHandsACheckoutAtTheMainLoopsToolCalls(t *testing.T) {
 		!strings.HasSuffix(probe.steers[0], " for `late` with root /w/late\n\nLATE") {
 		t.Errorf("steers = %q, want the one hand under its own prompt_id", probe.steers)
 	}
-	if !slices.Equal(probe.steerDisabled, []string{"FetchURL,WebSearch"}) {
-		t.Errorf("the hand's disabled_tools = %q, want the web-denied run's", probe.steerDisabled)
+	if !slices.Equal(probe.steerDisabled, []string{"FetchURL,WebSearch,CreateGoal,GetGoal,SetGoalBudget,UpdateGoal"}) {
+		t.Errorf("the hand's disabled_tools = %q, want the web-denied uncapped run's", probe.steerDisabled)
 	}
 	for _, n := range []string{"1", "2"} {
 		if !strings.Contains(probe.stderr.String(), "notehelper: trouble "+n+"\n") {
 			t.Errorf("the driver's stderr lacks firing %s's trouble:\n%s", n, &probe.stderr)
 		}
 	}
-	// A subagent's call alone: the session goes idle as the brief is posted,
-	// its event sent before the brief's answer, and no firing runs.
-	sub, subDir := kimiHands(t, []string{kimiToolEnded("agent_sub", "call_s")}, "SUB")
+	// A subagent's call alone: the session goes idle as the brief is posted, and
+	// no firing runs.
+	sub, subDir := kimiHands(t, []string{kimiSpawned("agent_sub"), kimiToolEnded("agent_sub", "call_s")}, "SUB")
 	sub.idle <- struct{}{}
 	cmd, stdout = kimiDriverRun(t, sub, "")
 	if code := kimiDriverEnds(t, cmd); code != 0 {

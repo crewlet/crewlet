@@ -7,6 +7,10 @@ package executor
 // [maxCodexSocketPath] by [Codex.WriteConfig].
 func (p Paths) CodexSocket() string { return p.WorkDir() + "/codex.sock" }
 
+// CodexServerLog is the server's own output: why it exited before it listened,
+// and the requests it lost ([codexRetryLog]), read and removed as the run ends.
+func (p Paths) CodexServerLog() string { return p.WorkDir() + "/codex-server.log" }
+
 // CodexThread is where a Codex run's script writes the thread id `exec
 // --json` reported (`thread.started`), for the note helper to steer that
 // thread: one line, moved into place whole.

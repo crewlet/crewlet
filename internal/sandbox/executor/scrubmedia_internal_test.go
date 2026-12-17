@@ -719,7 +719,7 @@ func TestOnlyClaudeCodesTakeCutsALoadedDefinition(t *testing.T) {
 		`"deferred_tools_record","entries":[{"name":"mcp__cloudhost__backup_list","description":"x"}]}}`
 	archive := claudeArchive(t, record)
 	for name, c := range map[string]carrier{"Claude Code": ClaudeCode{}, "Codex": Codex{}, "Copilot": Copilot{},
-		"Gemini CLI": GeminiCLI{}, "Grok": Grok{}, "Hermes": Hermes{}, "Kimi": Kimi{}, "Muse": Muse{},
+		"Grok": Grok{}, "Hermes": Hermes{}, "Kimi": Kimi{}, "Muse": Muse{},
 		"OpenCode": OpenCode{}, "Pi": Pi{}, "Qwen Code": QwenCode{}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

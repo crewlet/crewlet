@@ -26,7 +26,7 @@ import (
 // of the seat's chain states one (OpenCode, Qwen Code and the rest compact by
 // a window this build does not read): 200,000, the least of the windows the
 // runners that state one assume of a model they do not know (Claude Code's
-// claudeFallbackWindow; Codex's is 272,000, Gemini CLI's larger).
+// claudeFallbackWindow; Codex's is 272,000).
 const handOverFallbackWindow = 200_000
 
 // handOverBytes is the most of a summary a brief hands: HALF of what the

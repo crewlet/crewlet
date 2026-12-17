@@ -2,7 +2,6 @@ package executor
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -35,25 +34,6 @@ func CodexTrailingNoteHeld(t *testing.T) bool {
 	const note = "## A note from ada, sent while this turn was running\n\nstop"
 	rollout := codexUserLine(t, "Fix the flake.") + codexReplyLine(t) + codexUserLine(t, note)
 	return slices.Contains(codexConfirm(t, rollout, codexConfirmThread+" 0\n", codexTake("n-1", note)).Held, "n-1")
-}
-
-// GeminiTrailingNoteHeld is whether a note the main session records last as a
-// user message, under a take its script recorded, is held.
-func GeminiTrailingNoteHeld(t *testing.T) bool {
-	const session = "11111111-2222-4333-8444-555555555555"
-	const text = "## A note from Lead, sent while this turn was running: stop"
-	box := sandbox.NewFakeSandbox("gemini-trailing")
-	p := PathsFor(box)
-	const name = "session-2026-11-23T09-00-11111111.jsonl"
-	box.Put(p.GeminiChats()+"/"+name, `{"sessionId":"`+session+`"}`+"\n"+
-		`{"type":"user","content":[{"text":"Fix the flake."}]}`+"\n"+`{"type":"user","content":[{"text":"`+text+`"}]}`+"\n")
-	box.Put(p.GeminiTakes(session), `{"from":0}`+"\n"+`{"take":"take-a","digest":"`+ItemDigest(text)+`"}`+"\n")
-	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-		return sandbox.ExecResult{Stdout: name + "\n"}, nil
-	}
-	got := GeminiCLI{}.readMainThread(t.Context(), box, p, sandbox.MainThreadAsk{Session: session,
-		Takes: []sandbox.AskedTake{{Take: "take-a"}}}).Receipts
-	return slices.Contains(got.Held, "take-a")
 }
 
 // QwenTrailingNoteHeld is whether a mid-turn message the chat file records

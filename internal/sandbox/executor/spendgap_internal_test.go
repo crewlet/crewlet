@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -191,24 +192,6 @@ func TestAnOpenCodeRunWithoutItsSessionsReportsIsUnknown(t *testing.T) {
 	}
 }
 
-// A GEMINI CLI RUN CHARGED ITS CHAT FILE'S SUMS IS CUT: with no result totals
-// read, the sums leave out Gemini CLI's own requests the result would have
-// counted. A run charged its result has no gap.
-//
-// Mutation: answer no gap where the result's totals are missing, and this goes red.
-func TestAGeminiRunChargedItsChatSumsIsCut(t *testing.T) {
-	t.Parallel()
-	sums := &geminiEvents{usage: &geminiTokens{Input: 100, Output: 20}}
-	if got, why := sums.spendGap(); got != types.SpendCut || why == "" {
-		t.Errorf("a run charged its chat sums has gap %q (%q), want cut", got, why)
-	}
-	whole := &geminiEvents{usage: &geminiTokens{Input: 100, Output: 20},
-		stats: &geminiStats{Input: 100, Output: 20, Total: 130}}
-	if got, _ := whole.spendGap(); got != "" {
-		t.Errorf("a run charged its result totals has gap %q", got)
-	}
-}
-
 // A STREAM THAT HAD NOT ENDED, AND A SILENT ZERO, ARE NEVER WHOLE: a stream
 // still being written is cut where it stated some spend and unknown where it
 // stated none, unless its decoder found a gap of its own; a run of a harness
@@ -319,10 +302,13 @@ type spendGapRow struct {
 // sharedSpendGaps are the reasons every runner's collection names, whatever
 // its harness: a stream changed or still being written, requests made with no
 // spend stated, a box lost or stopped before it was read, a script ended before
-// it read its run's records.
+// it read its run's records, a request its harness lost and sent again, left
+// unanswered or dropped the reply of, a harness's release whose lost requests this
+// build does not read, and a job killed before its script closed its records.
 var sharedSpendGaps = []types.SpendGapWhy{types.SpendWhyStreamChanged, types.SpendWhyStreamRefused,
 	types.SpendWhyStreamUnended, types.SpendWhyNothingStated, types.SpendWhyBoxLost, types.SpendWhyStopUnread,
-	types.SpendWhyRecordUnreached}
+	types.SpendWhyRecordUnreached, types.SpendWhyRequestLost, types.SpendWhyInterrupted,
+	types.SpendWhyReplyDropped, types.SpendWhyLostUnread, types.SpendWhyJobKilled}
 
 var usageLines = []types.SpendGapWhy{types.SpendWhyUsageLineUnread}
 
@@ -335,18 +321,18 @@ var spendGapRows = map[string]spendGapRow{
 	ClaudeCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyNoResult, types.SpendWhyModelUsageUnread,
 		types.SpendWhySubagentsUnsaid}},
 	CodexName: {Cases: []types.SpendGapWhy{types.SpendWhyRolloutUnread, types.SpendWhyRolloutLineTorn,
-		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread}},
-	GeminiCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyResultUnread}},
+		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread, types.SpendWhySubagentCut, types.SpendWhyDeliveryFailed}},
 	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
 		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordRefused,
 		types.SpendWhyRecordLineUnread, types.SpendWhyRecordTokensUnread, types.SpendWhyMemoryUncounted,
 		types.SpendWhyUsageLineMissing}},
 	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
-		types.SpendWhyReportAfter, types.SpendWhySessionUnlisted, types.SpendWhySessionsPastList}},
+		types.SpendWhyReportAfter, types.SpendWhySessionUnlisted, types.SpendWhySessionsPastList,
+		types.SpendWhyInterrupted}},
 	CopilotName: {Cases: compactions},
 	GrokName: {Cases: []types.SpendGapWhy{types.SpendWhyUsageLineUnread, types.SpendWhyMemoryUncounted,
 		types.SpendWhyRequestLogsUnread, types.SpendWhyRequestLogPartial}},
-	MuseName: {Cases: compactions},
+	MuseName: {Cases: append(slices.Clone(compactions), types.SpendWhySubagentCut)},
 	KimiName: {Cases: usageLines},
 	// Hermes's plugin records each auxiliary call that states usage: one that
 	// states none is neither charged nor counted, and the run is not marked.

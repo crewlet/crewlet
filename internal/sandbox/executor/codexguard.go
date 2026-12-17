@@ -39,13 +39,12 @@ const codexGuardAnswer = codexListenWait
 // than the run's own holds the entry of one of Crewlet's own servers
 // ([codexGuardVerdict]), and is the project_doc_max_bytes Codex reads for the
 // start directory ([codexDocLimit]) with what the run's error stream is to say
-// of it, and, where hooked, what switches the nested hook off
-// ([codexHooksSwitchedOff]). ONLY CREWLET'S SERVERS REFUSE A RUN: where the ask
-// itself fails, a run with none of them starts on [codexProjectDocMaxBytes],
-// saying so. hooked: the box holds the helper the nested hook runs. home is
-// the home's own configuration ([codexHomeConfig]).
-func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths, home string,
-	hooked bool) (int, string, []string, error) {
+// of it, and what switches the nested hook off ([codexHooksSwitchedOff]). ONLY
+// CREWLET'S SERVERS REFUSE A RUN: where the ask itself fails, a run with none
+// of them starts on [codexProjectDocMaxBytes], saying so. home is the home's
+// own configuration ([codexHomeConfig]).
+func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
+	home string) (int, string, []string, error) {
 	servers := crewletServers(req.MCPServers)
 	config, err := codexConfigOver(home, codexConfigTOML(codexGuardServers(req, servers), "", req.Model))
 	if err != nil {
@@ -72,11 +71,7 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	if err = codexGuardVerdict(res.Stdout, servers); err != nil {
 		return 0, "", nil, err
 	}
-	var off []string
-	if hooked {
-		off = codexHooksSwitchedOff(res.Stdout, paths.CodexHome()+"/config.toml")
-	}
-	return codexDocLimit(res.Stdout), "", off, nil
+	return codexDocLimit(res.Stdout), "", codexHooksSwitchedOff(res.Stdout, paths.CodexHome()+"/config.toml"), nil
 }
 
 // CodexGuardSaid is what the launch's guard has the run's error stream say

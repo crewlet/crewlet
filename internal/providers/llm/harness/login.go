@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -120,11 +121,18 @@ func (p *Provider) loginLeftNothing() error {
 // workspace's captures directory, whose blocks keep it until they are reused.
 func (p *Provider) CaptureToken(ctx context.Context, stamp Stamper, in io.Reader, errOut io.Writer) (string, error) {
 	if len(p.profile.CaptureTokenArgs) == 0 {
-		// The login route this harness has ([Provider.loginRemedy]): Gemini CLI,
-		// Qwen Code and Grok declare no login subcommand, so "run `crewlet
-		// llm login`" sent them to a second refusal.
+		// The login route this harness has ([Provider.loginRemedy]): Qwen Code
+		// and Grok declare no login subcommand, so "run `crewlet llm login`"
+		// sent them to a second refusal.
 		return "", fmt.Errorf("%w: the %q harness mints no headless token, so sign it in "+
 			"with a login instead: %s", ErrNoLoginCommand, p.harness, p.loginRemedy(nil))
+	}
+	if p.profile.TokenPrefix == "" {
+		// Validation requires it beside capture_token_args; asked again BEFORE
+		// the mint, which cannot be undone, since without it the token could
+		// only be guessed at among the lines the command prints.
+		return "", fmt.Errorf("harness: the %q profile declares no token_prefix to find a minted "+
+			"token by, so none was minted; declare it under providers.llm.%s.overrides", p.harness, p.key)
 	}
 	// MIRRORED WHILE IT IS CAPTURED. A minting command is INTERACTIVE: the harness
 	// renders its UI whenever STDIN is a terminal (it is, for the browser sign-in)
@@ -183,9 +191,13 @@ func (p *Provider) CaptureToken(ctx context.Context, stamp Stamper, in io.Reader
 		}); err != nil {
 		return "", err
 	}
-	token := lastPrintedLine(printed)
-	if token == "" {
-		return "", fmt.Errorf("harness: %q printed no token", p.harness)
+	token, refused := mintedToken(printed, p.profile.TokenPrefix)
+	if refused != nil {
+		// The token, if the vendor minted one, is on the operator's screen:
+		// the mirror above showed them everything the command printed.
+		return "", fmt.Errorf("harness: %s: %w, so nothing was stored; if the sign-in finished, "+
+			"copy the token it showed and pipe it to `crewlet llm login %s -token-stdin`",
+			command, refused, p.key)
 	}
 	return token, nil
 }
@@ -194,30 +206,80 @@ func (p *Provider) CaptureToken(ctx context.Context, stamp Stamper, in io.Reader
 // words: CSI (cursor, colour), OSC (window title, and the hyperlinks a modern
 // harness wraps a sign-in URL in), and the bare two-character escapes.
 var ansiEscape = regexp.MustCompile(
-	"\x1b\\[[0-9;?]*[ -/]*[@-~]" + // CSI
+	"\x1b\\[[0-?]*[ -/]*[@-~]" + // CSI: parameter bytes 0x30-0x3F, as `\x1b[>4m`
 		"|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)" + // OSC, both terminators
 		"|\x1b[@-Z\\\\-_]") // the rest
 
-// lastPrintedLine reads the token out of what a minting command printed.
-//
-// The LAST non-empty line, because these commands print their instructions
-// above the token and storing the whole output would store the instructions.
-//
-// Escape sequences come off first, and \r splits a line like \n does: the same
-// interactivity that makes the mirror above necessary means this stream is a
-// rendered UI rather than a report, so it carries cursor moves, colour and
-// OSC-8 hyperlinks, and it redraws in place. A line that is only decoration
-// has to count as EMPTY rather than be stored as a credential — a token has no
-// escape sequence in it, and a frame of one is not a token.
-func lastPrintedLine(raw string) string {
-	cleaned := ansiEscape.ReplaceAllString(raw, "")
-	lines := strings.FieldsFunc(cleaned, func(r rune) bool { return r == '\n' || r == '\r' })
-	for i := len(lines) - 1; i >= 0; i-- {
-		if line := strings.TrimSpace(lines[i]); line != "" {
-			return line
+// mintedToken reads the token a minting command printed by its SHAPE: the one
+// value beginning with the profile's token_prefix, alone on its line. Never by
+// position: Claude Code prints instructions under the token (two lines on
+// 2.1.310 and 2.1.322, three on 2.1.330). Every doubt is a refusal, since a
+// stored guess loses the token the vendor shows once: no such value, two that
+// differ (a redraw's repeat is one), one sharing its line (a frame, a cut), one
+// holding a control character, or one ending a line the next one does not
+// leave blank (broken at the screen's edge). Measured, the token is whole on a
+// line of its own, a blank one under it, on all three releases, even at 300
+// characters under 80 columns, while the sign-in link breaks. Escapes go first.
+func mintedToken(raw, prefix string) (string, error) {
+	cleaned := strings.ReplaceAll(ansiEscape.ReplaceAllString(raw, ""), "\r\n", "\n")
+	lines := strings.Split(strings.ReplaceAll(cleaned, "\r", "\n"), "\n")
+	var alone, sharing []string
+	for i, line := range lines {
+		fields := strings.Fields(line)
+		for j, field := range fields {
+			if !strings.HasPrefix(field, prefix) || field == prefix {
+				continue
+			}
+			if j == len(fields)-1 && i+1 < len(lines) {
+				if strings.TrimSpace(lines[i+1]) != "" {
+					return "", fmt.Errorf("the value beginning with %s runs on into the next line, "+
+						"so it may be a token broken at the screen's edge", prefix)
+				}
+			}
+			if err := CheckToken(field); err != nil {
+				return "", fmt.Errorf("the value beginning with %s %w", prefix, err)
+			}
+			if len(fields) > 1 {
+				sharing = appendNew(sharing, field)
+			} else {
+				alone = appendNew(alone, field)
+			}
 		}
 	}
-	return ""
+	if distinct := len(appendNew(slices.Clone(alone), sharing...)); distinct > 1 {
+		return "", fmt.Errorf("it printed %d different values beginning with %s, and taking one would be a guess",
+			distinct, prefix)
+	}
+	switch {
+	case len(alone) == 1:
+		return alone[0], nil
+	case len(sharing) > 0:
+		return "", fmt.Errorf("the value beginning with %s shares its line with other text, so it may be "+
+			"a token cut short or drawn inside a frame", prefix)
+	}
+	return "", fmt.Errorf("nothing it printed begins with %s, the harness's token prefix", prefix)
+}
+
+// appendNew appends each of values not already in list.
+func appendNew(list []string, values ...string) []string {
+	for _, v := range values {
+		if !slices.Contains(list, v) {
+			list = append(list, v)
+		}
+	}
+	return list
+}
+
+// CheckToken refuses a headless token holding whitespace or a control
+// character, which no vendor's token does: a token pasted across two lines, or
+// one a terminal's drawing (a cursor save, a bell) ran into. Named, never
+// quoted, so the refusal can be shown. Asked of a minted token and of one piped
+// to `crewlet llm login -token-stdin`.
+func CheckToken(token string) error {
+	if strings.ContainsFunc(token, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return errors.New("holds whitespace or a control character, which no token does")
+	}
+	return nil
 }
 
 // CredentialLogin drives a profile's declared username/password login.
@@ -574,7 +636,7 @@ func (p *Provider) hostStoreName(home string) string {
 // ONLY credential files travel: sessions, history and caches are per-seat state
 // that must not be restored onto another node. The manifest NAMES THE HARNESS
 // ([harnessprofile.BundleManifest]), since file names cannot say whose they are
-// (six keep an `auth.json`), and the restore refuses another's ([ErrForeignBundle]).
+// (five keep an `auth.json`), and the restore refuses another's ([ErrForeignBundle]).
 // The files are read as ONE login ([Workspace.Login]) so a half-written one is never
 // packed, and only those that are a login ([Workspace.loginIn]). The login's INSTALL
 // RECORD ([LoginInstall]) rides in the manifest, read under the same lock hold, so a
@@ -777,8 +839,8 @@ func (p *Provider) headlessTokenRoute() string {
 // credential directory — what ends a logout — as THIS PROFILE offers them.
 //
 // From the profile, never a fixed list: a fixed list named `crewlet llm login
-// <key>` to an entry whose harness declares no login subcommand (qwen-code, grok,
-// gemini-cli), and the one remedy offered first was a command that refuses.
+// <key>` to an entry whose harness declares no login subcommand (qwen-code,
+// grok), and the one remedy offered first was a command that refuses.
 // `-from-host` needs a login it can find in a person's home, the harness's own
 // export or a file the profile names; an import needs nothing, so it is always
 // there.

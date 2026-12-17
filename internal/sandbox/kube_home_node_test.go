@@ -26,6 +26,9 @@ type KeptHomesNode struct {
 	// KeptOn the node its base turn's end named as keeping its box.
 	NoLead bool
 	KeptOn string
+	// unanswered is an API server whose record writes land with no answer, and
+	// which then lists no record.
+	unanswered bool
 }
 
 // hookedHomes is a node's kubernetes cell, its records the node's to hook.
@@ -49,6 +52,57 @@ func (r hookedRecords) Take(ctx context.Context, box, turn, by string) (executor
 	return r.KeptBoxes.Take(ctx, box, turn, by)
 }
 
+func (r hookedRecords) Keep(ctx context.Context, box KeptBox) error {
+	err := r.KeptBoxes.Keep(ctx, box)
+	if err == nil && r.node.unanswered {
+		err = context.DeadlineExceeded
+	}
+	return err
+}
+
+func (r hookedRecords) List(ctx context.Context) ([]KeptBox, error) {
+	if r.node.unanswered {
+		return nil, context.DeadlineExceeded
+	}
+	return r.KeptBoxes.List(ctx)
+}
+
+// KeepUnanswered is r's keep by its turn's ending, each write of its record
+// landing with no answer and no record read after: the error the ending reclaims
+// the box on.
+func (n *KeptHomesNode) KeepUnanswered(t *testing.T, r KeptBox) error {
+	t.Helper()
+	n.unanswered = true
+	defer func() { n.unanswered = false }()
+	_, store := keeperAndRecordsIn(n.manager, Kubernetes)
+	return n.rig.coordinator.recordKept(t.Context(), n.manager, store, r)
+}
+
+// EndUnread is the ending of r's turn run again after an attempt cut between its
+// keep and its row's mark, no record read: the whole ending, its row deleted last.
+func (n *KeptHomesNode) EndUnread(t *testing.T, r KeptBox) {
+	t.Helper()
+	if _, err := n.rig.pending.BeginLaunch(t.Context(), PendingRun{
+		TurnID: r.Turn, AgentHandle: r.Handle, AgentID: sweID, Role: "SWE", Harness: r.Harness,
+		ConversationKey: "chat:D1", CreatedAt: n.rig.now, LaunchNode: n.rig.coordinator.node,
+		Placement: string(r.Placement),
+	}, Fence{}); err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	if err := n.rig.pending.AttachSandbox(t.Context(), r.Turn, BoxRef{
+		SandboxID: r.Box, CommandID: "cmd-" + r.Turn, Harness: r.Harness, Placement: string(r.Placement),
+		Node: n.rig.coordinator.node, PauseTTLSec: DefaultPauseTTL.Seconds(),
+	}, Fence{}); err != nil {
+		t.Fatalf("AttachSandbox: %v", err)
+	}
+	run := decideSettled(t, n.rig, r.Turn, CaptureLanded)
+	n.unanswered = true
+	defer func() { n.unanswered = false }()
+	if err := n.rig.coordinator.finishEnding(t.Context(), run, true, true); err != nil || !n.rig.gone(r.Turn) {
+		t.Fatalf("the ending = %v, want its row deleted", err)
+	}
+}
+
 // NewKeptHomesNode is a node of homes at now, its conversation's last turn t1
 // having left a kept session.
 func NewKeptHomesNode(t *testing.T, homes *KubeHomes, now time.Time) *KeptHomesNode {
@@ -56,7 +110,7 @@ func NewKeptHomesNode(t *testing.T, homes *KubeHomes, now time.Time) *KeptHomesN
 	rig := newCoordRig(t)
 	n := &KeptHomesNode{rig: rig, meter: &keptMeterSpy{}}
 	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: hookedHomes{homes, n}},
-		Runners: map[string]Runner{"claude-code": rig.runner}})
+		Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxes: newKeptStore()})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -65,7 +119,7 @@ func NewKeptHomesNode(t *testing.T, homes *KubeHomes, now time.Time) *KeptHomesN
 	logbook := newConversationLog()
 	logbook.endedTurn(t, "t1", "s-t1", "t1's")
 	rig.coordinator.restore = logbook
-	rig.coordinator.kept.store, rig.coordinator.kept.heads = newKeptStore(), headsSpy{}
+	rig.coordinator.kept.heads = headsSpy{}
 	rig.coordinator.kept.meter = n.meter
 	rig.coordinator.keep = &sessionKeep{policy: SessionPolicy{Keep: true, KeptOnRead: true},
 		now: func() time.Time { return rig.now }}
@@ -83,7 +137,8 @@ func (n *KeptHomesNode) RevertsSetup(t *testing.T, unknown string) {
 		t.Fatalf("the kubernetes cell: %v", err)
 	}
 	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: kube},
-		Runners: map[string]Runner{"claude-code": &revertingRunner{FakeRunner: n.rig.runner, unknown: unknown}}})
+		Runners:   map[string]Runner{"claude-code": &revertingRunner{FakeRunner: n.rig.runner, unknown: unknown}},
+		KeptBoxes: n.manager.KeptBoxes()})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -93,16 +148,16 @@ func (n *KeptHomesNode) RevertsSetup(t *testing.T, unknown string) {
 
 // KeepOnDisk puts a container cell beside the kubernetes one and leaves the box
 // base kept waiting on this node's disk, as base's end names it. It answers the
-// box's record in the node's file, and whether the box is still there.
+// box's record on the host, and whether the box is still there.
 func (n *KeptHomesNode) KeepOnDisk(t *testing.T, base string) func() (KeptBox, bool) {
 	t.Helper()
-	disk := newKeepingProvider(n.rig.provider)
+	disk, store := newKeepingProvider(n.rig.provider), newKeptStore()
 	kube, err := n.manager.Provider(Kubernetes)
 	if err != nil {
 		t.Fatalf("the kubernetes cell: %v", err)
 	}
 	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: kube, Container: disk},
-		Runners: map[string]Runner{"claude-code": n.rig.runner}, KeptBoxesMaxBytes: 32 << 30})
+		Runners: map[string]Runner{"claude-code": n.rig.runner}, KeptBoxesMaxBytes: 32 << 30, KeptBoxes: store})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -112,8 +167,6 @@ func (n *KeptHomesNode) KeepOnDisk(t *testing.T, base string) func() (KeptBox, b
 	}
 	n.manager, n.rig.coordinator.node, n.KeptOn = m, "node-1", "node-1"
 	n.rig.coordinator.SetManager(m)
-	store := newKeptStore()
-	n.rig.coordinator.kept.store = store
 	if err := store.Keep(t.Context(), KeptBox{Box: box.ID(), Turn: base, Handle: "swe", Harness: "claude-code",
 		Placement: Container, SetupKey: disk.key, KeptAt: n.rig.now,
 		BoxSince: coord.StoredOn[coord.InRuns](n.rig.now)}); err != nil {
@@ -155,7 +208,7 @@ func (n *KeptHomesNode) Watch(t *testing.T) {
 // Drop lets r go for reason, as a watch that read r before did.
 func (n *KeptHomesNode) Drop(t *testing.T, r KeptBox, reason executorkeep.BoxLoss) {
 	t.Helper()
-	n.rig.coordinator.dropKept(t.Context(), r, reason)
+	n.rig.coordinator.dropKept(t.Context(), n.rig.coordinator.mgr(), r, reason)
 }
 
 // Take is turn's launch taking the home base left, made with setup: why it

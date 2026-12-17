@@ -174,10 +174,9 @@ const (
 )
 
 // What a read holds for its summary's words beyond the same read of as long a
-// file asking none or a short one, at the worst of the eleven readers
+// file asking none or a short one, at the worst of the ten readers
 // (TestABoxReadsSummaryIsBudgeted): within their share ([summaryBaseBytes]),
-// Gemini CLI's allocates 310,104 bytes, counted at 320 KiB; past it to
-// [summaryReadMaxBytes], under the large slot, Gemini CLI's holds 4,164,880
+// counted at 320 KiB; past it to [summaryReadMaxBytes], under the large slot,
 // live (the collector at every 1% of growth), counted at 4.5 MiB.
 const (
 	summaryBaseHeldBytes  = 320 << 10
@@ -318,10 +317,10 @@ func (b *passBudget) gate(ctx context.Context) pieceGate {
 
 // mainThreadHarness is a harness that reads the main thread of the session a
 // job's box ran ([Runner.ReadMainThread]): every runner, each read settling
-// what its [threadHarness] says. Claude Code, Codex, Gemini CLI, Grok Build,
-// Muse Code, OpenCode and Qwen Code count it or read its receipts and its
-// newest summary in one walk; Copilot, Hermes Agent, Kimi Code and Pi read its
-// newest summary alone, their receipts their record's ([recordConfirmer]).
+// what its [threadHarness] says. Claude Code, Codex, Grok Build, Muse Code,
+// OpenCode and Qwen Code count it or read its receipts and its newest summary
+// in one walk; Copilot, Hermes Agent, Kimi Code and Pi read its newest summary
+// alone, their receipts their record's ([recordConfirmer]).
 type mainThreadHarness interface {
 	readMainThread(ctx context.Context, box sandbox.Sandbox, paths Paths,
 		ask sandbox.MainThreadAsk) sandbox.MainThreadReading

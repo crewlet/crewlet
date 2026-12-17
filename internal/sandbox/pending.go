@@ -1132,6 +1132,13 @@ type PendingRun struct {
 	// still owed) would decide the end again and answer its colleague twice.
 	EndRecorded bool `json:"end_recorded,omitempty"`
 
+	// BoxDone says the run's ending decided on its box, one it might keep for its
+	// conversation's next turn ([PendingStore.MarkBoxDone]): kept, its own record
+	// says whose it is; let go, its host's sweep reclaims what a failed kill left.
+	// No later attempt at the ending touches it. Written BEFORE the turn's end is
+	// recorded, which names where the box is kept and lets a next turn take it.
+	BoxDone bool `json:"box_done,omitempty"`
+
 	// Launch is what the launch's own record needs about the job named by
 	// LaunchID ([LaunchRecord]). Written whole with LaunchID on every launch.
 	Launch LaunchRecord `json:"launch_record,omitzero"`
@@ -2372,6 +2379,11 @@ type PendingStore interface {
 	// A ROW WHOSE DECIDED ENDING IS THE ONE NAMED with a stop not yet collected; a second
 	// collection is refused. FALSE IS NOT AN ERROR.
 	CollectStop(ctx context.Context, turnID string, c StopCollection) (PendingRun, bool, error)
+
+	// MarkBoxDone records, as a STEP of the decided ending named, that it kept the
+	// run's box or let it go ([PendingRun.BoxDone]), reporting whether this call did. FALSE IS
+	// NOT AN ERROR: recorded already, the run gone, or its ending another.
+	MarkBoxDone(ctx context.Context, turnID, ending string) (bool, error)
 
 	// Finish deletes the record of a run whose ending is decided (the ending named,
 	// and only once it owes the seat nothing) and hands back the deleted record.

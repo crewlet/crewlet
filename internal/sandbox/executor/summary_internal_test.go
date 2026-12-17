@@ -3,7 +3,9 @@ package executor
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -138,10 +140,10 @@ func readTestdata(t *testing.T, parts ...string) []byte {
 // THE NEWEST SUMMARY IS THE MAIN THREAD'S LAST, by each harness's own rule,
 // read off the recorded sessions (testdata/<harness>/<release>): the last
 // compaction's on the main thread, never a subagent's later one, never a
-// snapshot Gemini CLI patched away, never a compaction off Pi's active branch,
-// only Hermes's active summary row; none on a thread that never compacted, and
-// unread on a release the summary was not read on. A case marked "built from
-// recorded lines" adds a compaction copied from the fixture's own.
+// compaction off Pi's active branch, only Hermes's active summary row; none on
+// a thread that never compacted, and unread on a release the summary was not
+// read on. A case marked "built from recorded lines" adds a compaction copied
+// from the fixture's own.
 //
 // Mutation: pick each harness's first summary instead of its last, and the
 // cases of two compactions fail.
@@ -206,23 +208,6 @@ func TestTheNewestSummaryIsTheMainThreadsLast(t *testing.T) {
 				return b
 			},
 			unread: `this build reads the summary of release "0.171.0" alone`},
-		{name: "gemini cli, the first snapshot patched away",
-			box: func(t *testing.T) summaryBox {
-				return geminiSummaryBox(t, func(lines [][]byte) [][]byte { return geminiSnapshotsNamed(t, lines) })
-			},
-			want: func(*testing.T) string { return "<state_snapshot> NEWEST snapshot" }},
-		{name: "gemini cli, the newest snapshot patched away (built from recorded lines)",
-			box: func(t *testing.T) summaryBox {
-				return geminiSummaryBox(t, func(lines [][]byte) [][]byte {
-					lines = geminiSnapshotsNamed(t, lines)
-					i, _ := lineWith(t, lines, `"removeIds":["c0cf4893`)
-					_, newest := lineWith(t, lines, "NEWEST snapshot")
-					id := objectOf(t, newest)["id"]
-					return append(append([][]byte{}, lines[:i]...), lineOf(t, map[string]any{
-						"$patch": map[string]any{"removeIds": []any{id}}}))
-				})
-			},
-			want: func(*testing.T) string { return "<state_snapshot> OLDER snapshot" }},
 		{name: "qwen code, two compactions (built from recorded lines)",
 			box: func(t *testing.T) summaryBox {
 				return qwenSummaryBox(t, func(lines [][]byte) [][]byte {
@@ -421,48 +406,6 @@ func codexSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
 	rollout := bytes.Join(edit(fixtureLines(codexFixture(t, "compaction-note-after.jsonl"))), nil)
 	box.Put(PathsFor(box).SessionCapture(), string(codexArchive(t, rollout)))
 	return summaryBox{Codex{}, box, codexThread, codexCarryRelease}
-}
-
-// geminiSnapshotsNamed is the compressed session's lines, its two snapshots'
-// words told apart: the first OLDER, the second NEWEST. Each is rewritten in
-// place, its keys in the order 0.70.0 writes them, by which its compression's
-// lines are found ([geminiCompressionUser]).
-func geminiSnapshotsNamed(t *testing.T, lines [][]byte) [][]byte {
-	t.Helper()
-	quoted := func(s string) []byte {
-		var b bytes.Buffer
-		e := json.NewEncoder(&b)
-		e.SetEscapeHTML(false)
-		if err := e.Encode(s); err != nil {
-			t.Fatal(err)
-		}
-		return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
-	}
-	out := make([][]byte, 0, len(lines))
-	names := []string{"OLDER", "NEWEST"}
-	for _, l := range lines {
-		if bytes.Contains(l, []byte("<state_snapshot>")) && len(names) > 0 {
-			text := valueAt(objectOf(t, l), "content", 0, "text").(string)
-			named := bytes.Replace(l, quoted(text), quoted("<state_snapshot> "+names[0]+" snapshot"), 1)
-			if bytes.Equal(named, l) {
-				t.Fatalf("the snapshot's words %q are not written as quoted", text)
-			}
-			l, names = named, names[1:]
-		}
-		out = append(out, l)
-	}
-	return out
-}
-
-func geminiSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
-	t.Helper()
-	lines := edit(geminiFixture(t, "compressed.run2"))
-	session := objectOf(t, lines[0])["sessionId"].(string)
-	box := sandbox.NewFakeSandbox("b")
-	name := "session-2026-11-24T00-00-" + session[:8] + ".jsonl"
-	box.Put(PathsFor(box).GeminiChats()+"/"+name, string(bytes.Join(lines, nil)))
-	answering(box, map[string]string{"ls -1 ": name + "\n"})
-	return summaryBox{GeminiCLI{}, box, session, geminiRelease()}
 }
 
 const qwenSummaryFixture = "testdata/qwen/0.28.4/holdings/compacted.chat.jsonl.gz"
@@ -826,4 +769,17 @@ func TestReceiptsAndTheSummaryTakeOneWalkOfTheRecord(t *testing.T) {
 			}
 		})
 	}
+}
+
+// summaryString is a summary in a line: its size and digest, why it is
+// unread, or none.
+func summaryString(s sandbox.ThreadSummary) string {
+	switch {
+	case s.Unread != "":
+		return "unread: " + s.Unread
+	case s.Text == "":
+		return "none"
+	}
+	sum := sha256.Sum256([]byte(s.Text))
+	return fmt.Sprintf("text:%d:%x", len(s.Text), sum[:8])
 }

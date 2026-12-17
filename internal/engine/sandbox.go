@@ -101,6 +101,15 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 	if spec.Fake {
 		runners = fakeRunners(fake.play)
 	}
+	// BESIDE THE BOXES, under the root this revision's local cells make them in.
+	var stateDir string
+	if spec.Local != nil {
+		stateDir = spec.Local.StateDir
+	}
+	kept, err := sandbox.NewKeptFiles(stateDir)
+	if err != nil {
+		return nil, err
+	}
 	return sandbox.NewManager(sandbox.ManagerOptions{
 		Providers:         providers,
 		DefaultPlacement:  sandbox.Placement(spec.RunIn()),
@@ -112,6 +121,7 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 		DefaultSetup:      setupSteps(spec.Setup),
 		Telemetry:         otel,
 		KeptBoxesMaxBytes: spec.Local.KeptBoxesBudget(),
+		KeptBoxes:         kept,
 	})
 }
 
@@ -3114,9 +3124,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// the node's box line, sized once as the node started (boxbudget.go).
 		BoxBudget: e.boxBudget(),
 		// And each box a conversation's turn ends in is kept where it ran for
-		// the conversation's next turn, recorded in the node's own file and
-		// held to the conversation's head (keptboxes.go, ADR-0204).
-		KeptBoxes: keptBoxes{db: e.backends.Store},
+		// the conversation's next turn, recorded beside the boxes by the
+		// manager ([buildSandbox]) and held to the conversation's head
+		// (keptboxes.go, ADR-0204).
 		KeptMeter: keptMeter{metrics: e.metrics},
 		// And a kept box the budget evicts is sealed to move with its
 		// conversation's next turn to whichever node runs it, where the

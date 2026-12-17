@@ -132,9 +132,47 @@ const handPrefix = "crewlet-checkouts-"
 // kimiWebTools).
 const webTools = ["FetchURL", "WebSearch"]
 
-// disabledTools is the session's disabled_tools for this run ([webTools]).
+// goalTools is Kimi's goal tools, posted as the session's disabled_tools on a
+// run with no turn cap: Kimi continues a goal turn after turn with no bound of
+// its own a run can set, so an uncapped one never ends (kimi.go, kimiGoalTools).
+const goalTools = ["CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal"]
+
+// disabledTools is the session's disabled_tools for this run ([webTools],
+// [goalTools]).
 function disabledTools() {
-  return settings.webDenied ? webTools : []
+  return [...(settings.webDenied ? webTools : []), ...(settings.turnCap > 0 ? [] : goalTools)]
+}
+
+// stepped holds the run to its turn cap across its turns, a goal's included,
+// counting the main agent's steps (a model request each), as Kimi's own cap
+// (KIMI_LOOP_MAX_STEPS_PER_TURN) holds one turn alone. A cap-th step that is
+// also its turn's cap-th is Kimi's to stop exactly; one that earlier turns
+// brought on, any step past the cap, and any turn started once it is spent are
+// the driver's: it cancels the session as that step or turn begins. Kimi
+// honours a cancel 20 to 50 ms late, finishing the request in flight and
+// aborting the one it sends next (measured on 2.7.2; a cancel at a step's end
+// let a second through), so at most one past the cap is made, aborted, which
+// `crewlet.turn_cap` says on the stream (kimievents.go).
+function stepped(event) {
+  if (!(settings.turnCap > 0) || cancelled) return
+  if (event?.type === "turn.started") {
+    if (capped) cancelAtCap()
+    return
+  }
+  const index = event?.type === "turn.updated" ? event.step?.index : event?.item?.step_index
+  const turn = event?.turn_id
+  if (!Number.isInteger(index) || typeof turn !== "string" || steps.has(turn + "/" + index)) return
+  steps.add(turn + "/" + index)
+  if (steps.size < settings.turnCap) return
+  capped = true
+  if (steps.size > settings.turnCap || index < settings.turnCap) cancelAtCap()
+}
+
+// cancelAtCap ends the session at the run's turn cap (stepped), once.
+function cancelAtCap() {
+  cancelled = true
+  say({ type: "crewlet.turn_cap", requests: steps.size })
+  call("POST", `/api/v1/sessions/${sid}:cancel`, { include_background: true }, endBoundMs, true)
 }
 
 // bindBoundMs bounds the wait for a fresh session's bound profile on disk, as a
@@ -148,6 +186,10 @@ const bindBoundMs = 10_000
 // a subscription's `turns` page, which on a continued session repeats an
 // earlier run's turns (measured on 2.7.2).
 const kept = new Set(["turn.started", "turn.updated", "turn.ended", "item.started", "item.ended", "context", "notice"])
+
+// LOST is the line that says Kimi lost a model request and sent it again
+// (requestlost.go, lostRequestMark).
+const LOST = '{"type":"crewlet.request_lost"}'
 
 const settings = JSON.parse(fs.readFileSync(process.argv[2], "utf8"))
 // mode is `rekey <session> <dir>`, run before the run to file a session under
@@ -177,6 +219,13 @@ const hands = new Set()
 let handing = Promise.resolve()
 let firing = false
 let again = false
+// steps is every model request of the run's main agent the session's events
+// started, by turn and step, every turn's together, a goal's included; capped
+// whether the run reached its turn cap, and cancelled whether the driver ended
+// the session there (stepped).
+const steps = new Set()
+let capped = false
+let cancelled = false
 
 process.on("SIGTERM", () => {
   if (asked) return
@@ -425,7 +474,8 @@ async function handOnce() {
       resolve(error ? "" : stdout)
     }),
   )
-  if (text === "" || life.signal.aborted) return
+  // NOTHING PAST THE TURN CAP (stepped): the steer would open a turn.
+  if (text === "" || life.signal.aborted || capped) return
   const id = handPrefix + randomUUID()
   hands.add(id)
   const steered = await call("POST", `/api/v1/sessions/${sid}/steer`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: disabledTools() })
@@ -584,9 +634,24 @@ function workDirKey(dir) {
   return "wd_" + slug + "_" + createHash("sha256").update(normalized).digest("hex").slice(0, 12)
 }
 
-// subscribe streams the session's events to stdout, again after a drop while
-// the run goes on.
+// lost reports whether an event says Kimi lost a model request and sent it
+// again: a turn's retry whose error names no HTTP status. A 500's does, and it
+// bills nothing (measured on 2.7.2).
+function lost(event) {
+  return event?.type === "turn.updated" && Boolean(event.retry?.error) && !(event.retry.error.status_code >= 400)
+}
+
+// children is the ids of the subagents an event of their parent's names.
+function children(event) {
+  return [event?.item?.agent_refs, event?.set?.agent_refs].flat().filter((ref) => ref?.role === "child" && ref.agent_id).map((ref) => ref.agent_id)
+}
+
+// subscribe streams the main agent's events to stdout, again after a drop while
+// the run goes on. EACH SUBAGENT IS SUBSCRIBED TO as its parent's event names
+// it, since a subscription holds the main agent's alone, for a lost request's
+// line: nothing else of one is printed, which would read as the run's own turns.
 async function subscribe() {
+  const agents = new Set(["main"])
   let tries = 0
   const open = () =>
     new Promise((resolve) => {
@@ -597,9 +662,11 @@ async function subscribe() {
         return resolve(false)
       }
       socket = ws
+      let asks = 0
+      const ask = (ids) => ws.send(JSON.stringify({ type: "subscribe", request_id: "crewlet-" + ++asks, session_id: sid, agent_ids: ids }))
       ws.onopen = () => {
         tries = 0
-        ws.send(JSON.stringify({ type: "subscribe", request_id: "crewlet", session_id: sid }))
+        ask([...agents])
         resolve(true)
       }
       ws.onmessage = (m) => {
@@ -610,9 +677,15 @@ async function subscribe() {
         } catch {
           return
         }
+        if (lost(event)) process.stdout.write(LOST + "\n")
+        const named = children(event).filter((id) => !agents.has(id))
+        named.forEach((id) => agents.add(id))
+        if (named.length > 0) ask(named)
+        if (event?.agent_id !== undefined && event.agent_id !== "main") return
         if (kept.has(event?.type)) process.stdout.write(text.replace(/\n/g, " ") + "\n")
+        stepped(event)
         if (event?.type === "item.updated" && event.set?.fields !== undefined) ran.add(event.item_id)
-        if (event?.type === "item.ended" && event?.item?.type === "tool_call" && event.agent_id === "main") hand()
+        if (event?.type === "item.ended" && event?.item?.type === "tool_call") hand()
         const why = refused === "" ? denial(event) : ""
         if (why !== "") {
           refused = why
@@ -695,6 +768,12 @@ function poller(url) {
     for (const note of notes) {
       if (!wellFormed(note)) return { ok: false, admitted: admittedAny }
       if (note.seq <= cursor) continue
+      // NO NOTE PAST THE TURN CAP (stepped): a turn it opened would make
+      // requests past it, so the route is done, the note left unread.
+      if (capped) {
+        route.abort()
+        return { ok: false, admitted: admittedAny }
+      }
       if (!admitted.has(note.inbox)) {
         // HELD BEFORE THE STEER IS SENT: the loop's ask and the idle ask can
         // overlap, and both would otherwise steer one note.

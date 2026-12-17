@@ -17,7 +17,10 @@ import (
 // QwenUsageRecord is Qwen Code's own usage file: one line a process, written
 // as it exits cleanly or on SIGTERM, never on a kill -9, naming per model the
 // requests it made and their tokens, its managed memory's recall selector
-// among them, which the chat file has no line for (measured on 0.28.4).
+// among them, which the chat file has no line for (measured on 0.28.4). A
+// CONTINUED SESSION'S LINE COUNTS ITS EARLIER RUNS TOO: the resume replays the
+// chat file's requests, answered and failed, into the same counters (measured
+// on 0.28.4, 7 runs of 7), so the run's own are what is past those.
 func (p Paths) QwenUsageRecord() string { return p.QwenDir() + "/usage_record.jsonl" }
 
 // QwenUsageBefore is the usage file's size in bytes as the run began
@@ -60,9 +63,10 @@ type usageTotal struct {
 
 // usageTotalled is a harness that keeps a total of each run's usage beside
 // the record its requests are counted off, which counts some calls that
-// record has no line for ([chargedTotal]).
+// record has no line for ([chargedTotal]). earlier is what that record says the
+// session's earlier runs made, nil where it does not read.
 type usageTotalled interface {
-	usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths) (usageTotal, error)
+	usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths, earlier *recordSpend) (usageTotal, error)
 }
 
 // usageTotal implements [usageTotalled]: the usage file's lines past its size
@@ -70,7 +74,9 @@ type usageTotalled interface {
 // launch's size is what keeps an earlier run's lines out, never a fresh home.
 // A file the box refuses ([refusedRecord]) or that is not there is a total
 // unread, the run charged its record; only a box that did not answer is an error.
-func (QwenCode) usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths) (usageTotal, error) {
+// The total is the run's own, past the session's earlier runs' ([usageTotal.past]).
+func (QwenCode) usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths, earlier *recordSpend) (
+	usageTotal, error) {
 	raw, err := box.ReadFile(ctx, paths.QwenUsageBefore())
 	if reason := refusedRecord(err); reason != "" {
 		return usageTotal{why: fmt.Sprintf("the usage file's size at the launch could not be read (%s)", reason)}, nil
@@ -102,7 +108,55 @@ func (QwenCode) usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths
 	case len(body) > qwenUsageMaxBytes:
 		return usageTotal{why: fmt.Sprintf("the run's usage lines pass %d bytes", qwenUsageMaxBytes)}, nil
 	}
-	return qwenUsageLines(body), nil
+	total := qwenUsageLines(body)
+	if total.why != "" {
+		return total, nil
+	}
+	if earlier == nil {
+		fresh, err := qwenSessionFresh(ctx, box, paths)
+		if err != nil {
+			return usageTotal{}, err
+		}
+		if !fresh {
+			return usageTotal{why: "the usage line may count the session's earlier runs, whose record was not read"}, nil
+		}
+		earlier = &recordSpend{}
+	}
+	return total.past(*earlier), nil
+}
+
+// qwenSessionFresh reports whether the run began its own session, off the
+// launch's record of the lines its chat file held ([Paths.QwenRunStart]): none.
+// A record the box refuses, or that does not read, vouches for nothing.
+func qwenSessionFresh(ctx context.Context, box sandbox.Sandbox, paths Paths) (bool, error) {
+	raw, err := box.ReadFile(ctx, paths.QwenRunStart())
+	if refusedRecord(err) != "" {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("executor: reading where Qwen Code's run began in its session: %w", err)
+	}
+	_, lines, _ := strings.Cut(strings.TrimSpace(string(raw)), " ")
+	return lineCount(lines) == 0, nil
+}
+
+// past is what t counts beyond earlier, the requests the harness replayed into
+// its counters from the session's record as it resumed it. The record is the
+// figure to take off, not the earlier run's own total, which also holds the
+// calls the record has no line for and the resume never replayed. Earlier
+// requests that do not all read, or a total below theirs, leave no total.
+func (t usageTotal) past(earlier recordSpend) usageTotal {
+	if earlier.uncharged > 0 || earlier.unread > 0 {
+		return usageTotal{why: "the usage line counts the session's earlier runs, whose requests do not all read"}
+	}
+	t.requests -= earlier.requests + earlier.failed
+	t.spend.input -= earlier.spend.input
+	t.spend.cacheRead -= earlier.spend.cacheRead
+	t.spend.output -= earlier.spend.output
+	if min(t.requests, t.spend.input, t.spend.cacheRead, t.spend.output) < 0 {
+		return usageTotal{why: "the usage line shows less than the session's earlier runs recorded"}
+	}
+	return t
 }
 
 // qwenUsageLines totals a run's usage lines. A line that does not read, a

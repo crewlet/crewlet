@@ -166,12 +166,6 @@ func personBenchCases(c personBenchCarrier) []personBenchCase {
 			rows := strings.Split(strings.TrimSuffix(hermesUIDRows(hermesUIDsMax, 6), "\n"), "\n")
 			return append(rows, c.words(personBenchQuoted("plain", 64)))
 		})
-	case GeminiCLIName:
-		// A response is read once the next entry begins, so its words are held
-		// beside the next line.
-		add("line_held", ReadByPerson, TranscriptFilter{}, EntryModel, func() []string {
-			return []string{c.words(plain()), c.result(plain())}
-		})
 	}
 	return cases
 }
@@ -274,16 +268,6 @@ func personBenchCarriers() []personBenchCarrier {
 			words: func(q string) string {
 				return `{"type":"assistant",` + stamp + `,"message":{"role":"model","parts":[{"text":` + q + `}]}}`
 			}},
-		{name: GeminiCLIName, bound: maxLineBytes, lineMax: maxLineBytes, archive: member("chats/session-x.jsonl"),
-			result: func(q string) string {
-				return `{"id":"u2",` + stamp + `,"type":"user","content":[{"functionResponse":` +
-					`{"id":"c1","name":"run_shell_command","response":{"output":` + q + `}}}]}`
-			},
-			call: func(q string) string {
-				return `{"id":"m1",` + stamp + `,"type":"gemini","content":"","toolCalls":[{"id":"c1",` +
-					`"name":"run_shell_command","args":{"command":` + q + `}}]}`
-			},
-			words: func(q string) string { return `{"id":"m1",` + stamp + `,"type":"gemini","content":` + q + `}` }},
 		{name: KimiName, bound: maxLineBytes, lineMax: maxLineBytes,
 			archive: member("wd_a_0/session_x/agents/main/wire.jsonl"),
 			result: func(q string) string {

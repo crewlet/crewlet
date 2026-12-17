@@ -59,8 +59,8 @@ const (
 
 // GitConfigParametersVar is the variable `git -c` hands its settings to the
 // commands it runs in, which git reads AFTER every GIT_CONFIG_COUNT entry: the
-// one place a setting outranks entries a harness appends to the count (Gemini
-// CLI's shell empties credential.helper and core.hooksPath there).
+// one place a setting outranks entries a harness appends to the count (a
+// harness's shell may empty credential.helper and core.hooksPath there).
 const GitConfigParametersVar = "GIT_CONFIG_PARAMETERS"
 
 // GitConfigParameter is one [GitConfigParametersVar] item setting key to
@@ -146,7 +146,7 @@ func (g BoxGit) Env(run map[string]string) (map[string]string, error) {
 	// path as a prefix ending at a '/', so never a sibling path of the same host.
 	// In GIT_CONFIG_PARAMETERS, after the run environment's own items: read
 	// after every count entry, so a harness's appended empty credential.helper
-	// (Gemini CLI's shell) cannot reset the list past it.
+	// cannot reset the list past it.
 	scope := "credential." + base + "/.helper"
 	credential := strings.Join([]string{
 		// Empty RESETS the helper list (git-config(1), credential.helper), so an

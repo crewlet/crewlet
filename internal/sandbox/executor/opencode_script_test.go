@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -162,7 +163,7 @@ session)
     shift 2; dir=
     while [ $# -gt 1 ]; do case "$1" in --directory) dir=$2; shift 2;; *) shift;; esac; done
     printf '%s' "$dir" > "$d/import-directory"; cp "$1" "$d/imported-session"
-    sid=$(sed -n 's/^{"info":{"id":"\([^"]*\)".*/\1/p' "$1")
+    sid=$(tr -d ' \n' < "$1" | sed -n 's/^{"info":{"id":"\([^"]*\)".*/\1/p')
     case "${FAKE_IMPORT:-}" in
     409) echo "Session already exists" >&2 ;;
     empty) ;;
@@ -1466,6 +1467,41 @@ func TestTheScriptReportsTheSessionsUsageAndKeepsTheRunsExit(t *testing.T) {
 			res.SessionID != ran || ran != session.ID {
 			t.Errorf("result = %+v, want the run's session and the two under it read: in 1151 out 225 "+
 				"cost 0.875 session %s", res, ran)
+		}
+	})
+}
+
+// A STOPPED SESSION'S NEWEST REQUEST IS ASKED FOR, beside the totals it is in
+// none of, so a run stopped with a subagent's request in flight is marked cut:
+// one page, of the one session of the run's that was stopped.
+//
+// Mutation: drop the pages from the script, and the run is marked all the same
+// ([openCodeEvents.cutShort]) but the list of what was asked is empty; ask of
+// every session, and it is too long.
+func TestTheScriptAsksWhatAStoppedSessionsNewestRequestStated(t *testing.T) {
+	t.Parallel()
+	const tree = `{"id":"ses_child","parentID":"SID","tokens":{"input":100},"outcome":"interrupted"},` +
+		`{"id":"ses_whole","parentID":"SID","tokens":{"input":100},"outcome":"succeeded"}`
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		for _, c := range []struct {
+			message string
+			want    types.SpendGap
+		}{
+			{`{"id":"msg_1","time":{"created":7},"finish":"error","error":{"type":"aborted"}}`, types.SpendCut},
+			{`{"id":"msg_1","time":{"created":7},"finish":"tool-calls","tokens":{"input":100}}`, ""},
+		} {
+			session := executor.OpenCode{}.Session(sandbox.RunRequest{})
+			run := runScript(t, scriptOpts{shell: sh, session: &session,
+				pages: map[string]string{"first": `{"data":[` + c.message + `],"cursor":{}}`},
+				env:   []string{"FAKE_TREE=" + strings.ReplaceAll(tree, "SID", session.ID)}})
+			const asked = "--param sessionID=ses_child --param type=assistant --param limit=1\n"
+			if listed := readIn(t, run.dir, "listed"); strings.Count(listed, asked) != 1 ||
+				strings.Contains(listed, "ses_whole") {
+				t.Errorf("the pages asked for were %q, want the stopped session's newest alone", listed)
+			}
+			if res := (executor.OpenCode{}).Parse([]byte(run.stdout)); res.SpendGap != c.want {
+				t.Errorf("a stopped request of %s is marked %q, want %q", c.message, res.SpendGap, c.want)
+			}
 		}
 	})
 }

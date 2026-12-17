@@ -1,11 +1,14 @@
 """Crewlet's runner plugin for Hermes Agent 0.23.3 (internal/sandbox/executor's hermesconfig.go).
 
-Loaded in the run's gateway, it does three things for the run its settings file names
+Loaded in the run's gateway, it does these things for the run its settings file names
 (CREWLET_HERMES_PLUGIN: paths and digests, no secret):
 
 - records every response the model gives, one JSON line in the settings' record: its usage, model,
   stop and window, and every auxiliary call's (a compression's summary, a title, a side question), which
   Hermes reports apart from its loop's and the runner reads back as the run's spend;
+- marks in that record each request Hermes lost and sends again, its subagents' too, which no hook fires for;
+- keeps in the settings' open file a mark while a request, a subagent's too, has no answer, so a run ended then,
+  killed outright included, says so;
 - reports each load of one of the run's skills to the skill route, judged by the digest of the file
   as the runner installed it, so a file the model rewrote never counts;
 - takes the run's notes: while a turn runs it polls the notes route and steers each note into that
@@ -34,8 +37,10 @@ import importlib.util
 import json
 import logging
 import os
+import re
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -58,9 +63,67 @@ _STEER_SECONDS = 10.0
 # a nested hand's room where Hermes's own budget cannot be read, so its answer never makes a result spill.
 _FLOOR_RESULT_CHARS = 8_000
 
+# The record's line for a request Hermes lost and sends again (requestlost.go's lostRequestMark), and the warnings
+# that say so, the main loop's or a subagent's, on either logger or one below it: a reply dropped part-way and a
+# failed call whose error is its connection's, each with an attempt left (measured on 0.23.3). A status error's is of
+# another type: a 429 or a 500 bills nothing. One whose connection was never made was not sent; a refused port reads
+# as any other APIConnectionError, so it is marked.
+_REQUEST_LOST = '{"type":"crewlet.request_lost"}'
+# The open file's one line while a request has no answer (requestended.go's unansweredMark).
+_REQUEST_UNANSWERED = '{"type":"crewlet.request_unanswered"}'
+_LOST_LOGGERS = ("agent.stream_diag", "agent.conversation_loop")
+_LOST_WARNING = re.compile(
+    r"^Stream drop on attempt (\d+)/(?!\1\b)\d+|^API call failed \(attempt (\d+)/(?!\2\))\d+\) error_type="
+    r"(?!Connect(?:Timeout|Error)\b|PoolTimeout\b)\w*(?:Connection|Timeout|Protocol|Read|Network)\w*"
+)
+
 _lock = threading.Lock()
 _turn = {"running": False, "session": None, "window": None, "calls": 0}
 _wake = threading.Event()
+
+
+class _LostRequests(logging.Handler):
+    """Writes _REQUEST_LOST in record for each warning that says a request was lost, and none of its words."""
+
+    def __init__(self, record):
+        super().__init__(logging.WARNING)
+        self.record = record
+
+    def emit(self, entry):
+        try:
+            if not _LOST_WARNING.match(entry.getMessage()):
+                return
+            with _lock, open(self.record, "a", encoding="utf-8") as f:
+                f.write(_REQUEST_LOST + "\n")
+        except Exception as err:  # a warning of Hermes's never fails its request, nor is printed
+            sys.stderr.write("crewlet: a model request Hermes lost could not be marked: %s\n" % type(err).__name__)
+
+
+class _OpenRequests:
+    """Holds path to _REQUEST_UNANSWERED while any request has been sent and neither answered nor refused, and empty
+    otherwise. Hermes fires pre_api_request before each attempt, the main loop's or a subagent's, then one
+    post_api_request once it is answered or one api_request_error for each failure (measured on 0.23.3); an attempt
+    its client sends again itself keeps its id open."""
+
+    def __init__(self, path):
+        self.path, self.ids = path, set()
+
+    def sent(self, **kw):
+        self._put(kw.get("api_request_id"), True)
+
+    def over(self, **kw):
+        self._put(kw.get("api_request_id"), False)
+
+    def _put(self, request, out):
+        try:
+            with _lock:
+                was = bool(self.ids)
+                (self.ids.add if out else self.ids.discard)(request)
+                if was != bool(self.ids):
+                    with open(self.path, "w", encoding="utf-8") as f:
+                        f.write(_REQUEST_UNANSWERED + "\n" if self.ids else "")
+        except Exception as err:  # a file of the engine's never fails a request
+            sys.stderr.write("crewlet: an open model request could not be marked: %s\n" % type(err).__name__)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -130,6 +193,10 @@ def register(ctx):
     skills_file = settings.get("skills_url_file")
     notes_file = settings.get("notes_url_file")
     reporting = {"on": bool(skills and skills_file)}
+    if record:
+        lost = _LostRequests(record)
+        for name in _LOST_LOGGERS:
+            logging.getLogger(name).addHandler(lost)
 
     # A DELEGATED SUBAGENT'S TURN fires these hooks too, under its own session with parent_session_id set, inside
     # the run's turn (measured on 0.23.3); the notes are the run's session's, so only its own turns count: the
@@ -249,6 +316,11 @@ def register(ctx):
     ctx.register_hook("pre_llm_call", turn_started)
     ctx.register_hook("post_llm_call", turn_ended)
     ctx.register_hook("post_api_request", response)
+    if settings.get("open"):
+        requests = _OpenRequests(settings["open"])
+        ctx.register_hook("pre_api_request", requests.sent)
+        ctx.register_hook("post_api_request", requests.over)
+        ctx.register_hook("api_request_error", requests.over)
     ctx.register_hook("post_auxiliary_call", auxiliary)
     ctx.register_hook("post_tool_call", tool_done)
     if hand:

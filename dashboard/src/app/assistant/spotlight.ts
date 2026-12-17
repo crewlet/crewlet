@@ -36,6 +36,11 @@ export interface Spotlight extends Ring {
 export interface NamedSpotlight extends Ring {
   readonly names: readonly string[];
   readonly path: readonly string[];
+  /**
+   * What `screen` draws under `names`. The setter brings the search, so it is
+   * in the setter's chunk and not in the first load (`app/lazy.test.tsx`).
+   */
+  readonly find: (screen: Element, names: readonly string[]) => Element[];
 }
 
 let current: Spotlight | NamedSpotlight | null = null;

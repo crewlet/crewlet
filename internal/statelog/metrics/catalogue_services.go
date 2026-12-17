@@ -403,10 +403,11 @@ func serviceInstruments() []Instrument {
 				"(the runtime had lost it or refused its start); `restored`, one " +
 				"restored from its archived box; `fresh`, a new box on a fresh " +
 				"checkout, by `reason`: `not_kept` (none was: its cell keeps none, " +
-				"as `kubernetes` with no `storage_class`, its keep was refused, or " +
-				"it was released with its session), `taken` (another turn took " +
-				"it first), `elsewhere` (kept on another node), `gone` (its home " +
-				"left this node's disk, or a kubernetes home's claim was deleted " +
+				"as `kubernetes` with no `storage_class`, its keep was refused, it " +
+				"was released with its session, or its record went without " +
+				"saying why), `taken` (another turn took it first, and may have " +
+				"kept it since), `elsewhere` (kept on another node), `gone` (its home " +
+				"left this node's disk, alone or with the whole volume, or a kubernetes home's claim was deleted " +
 				"outside the engine), `unknown_host` (no record here, and a " +
 				"node applying the executor log, mid rolling upgrade, reads no " +
 				"end naming the keeping node), `mismatch` (its harness, cell, " +
@@ -513,9 +514,18 @@ func serviceInstruments() []Instrument {
 			Attributes: []string{"kind", "harness"},
 			Shows: "Launches whose spend this node published short of what they spent, by `kind` " +
 				"(`unknown`, no figure: the launch counts zero; `cut`, the figure is a lower bound) and " +
-				"`harness`. Either kind raises `spend_unread`; a `cut` draws as \"at least\" its figure. " +
+				"`harness`. Either kind raises `spend_unread`, unless the run's own stop or a message to it " +
+				"made the gap; a `cut` draws as \"at least\" its figure. " +
 				"The launch's record names which read fell short in `spend_gap_why`. " +
 				"Rising for one harness is a release whose usage this build does not read.",
+		},
+		{
+			Name: ExecutorSubagentGaps, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"kind", "harness"},
+			Shows: "Launches this node published that ended without a sub-agent's answer reaching their " +
+				"main agent, by `kind` (`cut`; `unknown`, the records that would say were not read) and " +
+				"`harness`: the launch's report says its answer is not the whole of its work. Rising for " +
+				"one harness is runs ended at their deadline or cap with sub-agents still working.",
 		},
 		{
 			Name: ExecutorCollectWithheld, Kind: KindCounter, Unit: UnitCount,

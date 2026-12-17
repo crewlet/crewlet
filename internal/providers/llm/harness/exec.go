@@ -454,10 +454,6 @@ type extracted struct {
 	// reasoning is reasoning tokens a harness reports APART from output, which
 	// the completion adds to the output count — see [harnessprofile.UsagePaths].
 	reasoning int
-	// toolPrompt is the prompt a model-side tool put in front of the model,
-	// reported APART from the input count, which the completion adds to it —
-	// see [harnessprofile.UsagePaths].
-	toolPrompt int
 	// reported is false when no usage path resolved, so the counts are
 	// estimates. `crewlet llm doctor` prints which of the two a provider
 	// gets, because a budget built on estimates is a different promise.
@@ -531,7 +527,6 @@ func extractObject(p harnessprofile.Profile, stdout string) extracted {
 	out.cacheRead, _ = firstInt(doc, p.Usage.CacheRead)
 	out.cacheWrite, _ = firstInt(doc, p.Usage.CacheWrite)
 	out.reasoning, _ = firstInt(doc, p.Usage.Reasoning)
-	out.toolPrompt, _ = firstInt(doc, p.Usage.ToolPrompt)
 	return out
 }
 
@@ -610,9 +605,6 @@ func (e *streamExtractor) event(doc map[string]any) {
 	}
 	if got, ok := firstInt(doc, p.Usage.Reasoning); ok {
 		out.reasoning = got
-	}
-	if got, ok := firstInt(doc, p.Usage.ToolPrompt); ok {
-		out.toolPrompt = got
 	}
 }
 
@@ -695,7 +687,6 @@ func (e *extracted) applyUsageReport(p harnessprofile.Profile, raw string) usage
 	e.cacheRead, _ = firstInt(doc, p.Usage.CacheRead)
 	e.cacheWrite, _ = firstInt(doc, p.Usage.CacheWrite)
 	e.reasoning, _ = firstInt(doc, p.Usage.Reasoning)
-	e.toolPrompt, _ = firstInt(doc, p.Usage.ToolPrompt)
 	return usageApplied
 }
 

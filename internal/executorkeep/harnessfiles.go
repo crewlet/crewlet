@@ -35,7 +35,7 @@ const (
 	FileSkill FileKind = "skill"
 
 	// FileInstructions is an instruction file the harness wrote for its own
-	// seat (its CLAUDE.md, AGENTS.md or GEMINI.md).
+	// seat (its CLAUDE.md or AGENTS.md).
 	FileInstructions FileKind = "instructions"
 )
 

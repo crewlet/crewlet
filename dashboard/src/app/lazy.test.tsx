@@ -913,6 +913,10 @@ describe("the split", () => {
     "app/assistant/chunk/index.ts",
     "app/assistant/chunk/Drawer.tsx",
     "app/assistant/chunk/session.ts",
+    // The page read by name: the outline the panel sends, and the search for
+    // what a ring by label goes round, which the panel hands the frame.
+    "app/assistant/fields.ts",
+    "app/assistant/view.ts",
     "protocol/assistant.ts",
     "contract/artifactsworkspace.ts",
   ];

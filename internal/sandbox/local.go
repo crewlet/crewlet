@@ -95,6 +95,17 @@ func BoxRoot(stateDir string) string {
 	return stateDir
 }
 
+// absBoxRoot is [BoxRoot] of stateDir as an absolute path: read against the
+// directory the engine started in, whatever a later change of it.
+func absBoxRoot(stateDir string) (string, error) {
+	root := BoxRoot(stateDir)
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", localErrorf("providers.sandbox.local.state_dir %q is not a usable path: %v", root, err)
+	}
+	return abs, nil
+}
+
 // DefaultBoxRoot is the parent directory local boxes are created under when
 // the company names no `providers.sandbox.local.state_dir` ([BoxRoot]).
 func DefaultBoxRoot() string {
@@ -760,20 +771,30 @@ func readCredentialMap(l boxLayout) map[string]seededCredential {
 // it is not this engine's and is not read whole to find that out.
 const maxRecordBytes = 1 << 20
 
-// readRecord reads the engine's record called name about a box, the way every
-// file under a box's directory is read on the engine host: through the root
-// it lies under ([boxLayout.openRecords]), and only a REGULAR FILE WHERE IT
-// LIES ([openRegularIn]), so a record that is a named pipe answers at once as
-// what it is rather than blocking whoever asked, and a link is refused rather
-// than followed. An absent record answers [fs.ErrNotExist].
+// errRecordOversized is a record past [maxRecordBytes].
+var errRecordOversized = fmt.Errorf("past %d KiB, which no record this engine writes is, so it was not read",
+	maxRecordBytes>>10)
+
+// readRecord reads the engine's record called name about a box
+// ([readRegular]), through the box's records ([boxLayout.openRecords]). An
+// absent record answers [fs.ErrNotExist].
 func readRecord(l boxLayout, name string) ([]byte, error) {
-	path := filepath.Join(l.records(), name)
 	records, err := l.openRecords()
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = records.Close() }()
-	f, err := openRegularIn(records, name)
+	return readRegular(records, name)
+}
+
+// readRegular reads one of the engine's records beneath root, the way every
+// file beside or under a box is read on the engine host: through the root it
+// lies under, and only a REGULAR FILE WHERE IT LIES ([openRegularIn]), so a
+// record that is a named pipe answers at once as what it is rather than
+// blocking whoever asked, and a link is refused rather than followed.
+func readRegular(root *os.Root, name string) ([]byte, error) {
+	path := filepath.Join(root.Name(), name)
+	f, err := openRegularIn(root, name)
 	if err != nil {
 		return nil, err
 	}
@@ -783,8 +804,7 @@ func readRecord(l boxLayout, name string) ([]byte, error) {
 		return nil, &fs.PathError{Op: "read", Path: path, Err: err}
 	}
 	if len(raw) > maxRecordBytes {
-		return nil, fmt.Errorf("%s is past %d KiB, which no record this engine writes is, "+
-			"so it was not read", path, maxRecordBytes>>10)
+		return nil, fmt.Errorf("%s is %w", path, errRecordOversized)
 	}
 	return raw, nil
 }
@@ -1110,10 +1130,9 @@ func NewLocal(opts LocalOptions) (*Local, error) {
 		return nil, localErrorf("the local backend keeps a box's home at a fixed path only in the %q "+
 			"cell, and only at a clean absolute path, not %q", Direct, opts.Home)
 	}
-	root := BoxRoot(opts.StateDir)
-	abs, err := filepath.Abs(root)
+	abs, err := absBoxRoot(opts.StateDir)
 	if err != nil {
-		return nil, localErrorf("providers.sandbox.local.state_dir %q is not a usable path: %v", root, err)
+		return nil, err
 	}
 	local := &Local{opts: opts, root: abs}
 	if opts.Placement == Container {
@@ -1140,18 +1159,26 @@ func NewLocal(opts LocalOptions) (*Local, error) {
 // run's row exists before its box is attached, so a poll in that window
 // connects to "".
 func (l *Local) layout(id string) (boxLayout, error) {
+	if err := checkBoxID(id); err != nil {
+		return boxLayout{}, err
+	}
+	return boxLayout{id: id, root: filepath.Join(l.root, "boxes", id), fixedHome: l.opts.Home,
+		credentialSteps: l.credentialSteps}, nil
+}
+
+// checkBoxID refuses an id that names no one entry of a directory of boxes.
+func checkBoxID(id string) error {
 	if strings.TrimSpace(id) == "" {
-		return boxLayout{}, localErrorf("local sandbox: an empty sandbox id names no box " +
+		return localErrorf("local sandbox: an empty sandbox id names no box " +
 			"(it would resolve to the directory holding every box)")
 	}
 	if strings.ContainsAny(id, `/\`) || id == "." || id == ".." {
 		// Ids are minted here and never come from config, but the same
 		// join is what a traversal would exploit, and the check is one
 		// comparison on a path that is about to be deleted from.
-		return boxLayout{}, localErrorf("local sandbox: %q is not a usable box id", id)
+		return localErrorf("local sandbox: %q is not a usable box id", id)
 	}
-	return boxLayout{id: id, root: filepath.Join(l.root, "boxes", id), fixedHome: l.opts.Home,
-		credentialSteps: l.credentialSteps}, nil
+	return nil
 }
 
 func (l *Local) containerName(id string) string { return ContainerPrefix + id }

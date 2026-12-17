@@ -145,14 +145,14 @@ func TestAQwenSummaryOnEitherWalkIsItsWholeLineRead(t *testing.T) {
 	check := func(t *testing.T, name, record string) {
 		got, want := qwenSummaryOnTheWalk(t.Context(), record), qwenSummaryWholeOf(record)
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: the summary on the walk reads %s, want %s", name, geminiSummaryString(got),
-				geminiSummaryString(want))
+			t.Errorf("%s: the summary on the walk reads %s, want %s", name, summaryString(got),
+				summaryString(want))
 		}
 		want = qwenNotesSummaryWholeOf(record)
 		for _, from := range []int{0, 1 << 30} {
 			if got := qwenSummaryOnTheNotesWalk(t.Context(), record, from); !reflect.DeepEqual(got, want) {
 				t.Errorf("%s: the summary on the notes' walk from line %d reads %s, want %s", name, from,
-					geminiSummaryString(got), geminiSummaryString(want))
+					summaryString(got), summaryString(want))
 			}
 		}
 	}
@@ -210,13 +210,13 @@ func TestAQwenSummaryIsItsNewestCompactionsPrefix(t *testing.T) {
 			chat += "\n"
 		}
 		if got := qwenSummaryOnTheWalk(t.Context(), chat); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: the summary reads %s, want %s", c.name, geminiSummaryString(got),
-				geminiSummaryString(c.want))
+			t.Errorf("%s: the summary reads %s, want %s", c.name, summaryString(got),
+				summaryString(c.want))
 		}
 		if got := qwenSummaryOnTheNotesWalk(t.Context(), chat, 0); c.name != "on a torn last line" &&
 			!reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: the notes' walk reads %s, want %s", c.name, geminiSummaryString(got),
-				geminiSummaryString(c.want))
+			t.Errorf("%s: the notes' walk reads %s, want %s", c.name, summaryString(got),
+				summaryString(c.want))
 		}
 	}
 }
@@ -243,7 +243,7 @@ func TestAQwenNoteACompactionKeepsIsHeldWithItsSummaryRead(t *testing.T) {
 		if err != nil || summaryErr != nil || len(alone) != 1 || !slices.Equal(held, alone) ||
 			!reflect.DeepEqual(summary.reading(), foundSummary("the summary")) {
 			t.Errorf("a note of %d bytes is held %v (%v) alone and %v (%v) beside the summary %s; want it held both "+
-				"ways, and the summary", len(text), alone, err, held, summaryErr, geminiSummaryString(summary.reading()))
+				"ways, and the summary", len(text), alone, err, held, summaryErr, summaryString(summary.reading()))
 		}
 	}
 }
@@ -263,18 +263,18 @@ func TestAQwenSummaryOnTheNotesWalkHoldsNoneOfItsPayload(t *testing.T) {
 	want := foundSummary("the summary")
 	for _, from := range []int{0, 1 << 30} {
 		if got := qwenSummaryOnTheNotesWalk(t.Context(), chat, from); !reflect.DeepEqual(got, want) {
-			t.Errorf("from line %d the notes' walk reads %s, want %s", from, geminiSummaryString(got),
-				geminiSummaryString(want))
+			t.Errorf("from line %d the notes' walk reads %s, want %s", from, summaryString(got),
+				summaryString(want))
 		}
 	}
 	if got := qwenSummaryOnTheWalk(t.Context(), chat); !reflect.DeepEqual(got, want) {
-		t.Errorf("the count's walk reads %s, want %s", geminiSummaryString(got), geminiSummaryString(want))
+		t.Errorf("the count's walk reads %s, want %s", summaryString(got), summaryString(want))
 	}
 	torn := qwenSummaryOf("", qwenSummaryEntry("user", "first")) + "\n" +
 		qwenSummaryOf("", qwenSummaryEntry("user", "torn"))
 	if got, want := qwenSummaryOnTheNotesWalk(t.Context(), torn, 0), foundSummary("torn"); !reflect.DeepEqual(got, want) {
-		t.Errorf("the notes' walk reads %s off a torn last line, want %s", geminiSummaryString(got),
-			geminiSummaryString(want))
+		t.Errorf("the notes' walk reads %s off a torn last line, want %s", summaryString(got),
+			summaryString(want))
 	}
 }
 
@@ -304,7 +304,7 @@ func TestEveryRecordedQwenSummaryReadsAsBeforeTheCountsWalk(t *testing.T) {
 		} else {
 			want = "none"
 		}
-		got := geminiSummaryString(qwenSummaryOnTheWalk(t.Context(), strings.Join(f.lines, "\n")+"\n"))
+		got := summaryString(qwenSummaryOnTheWalk(t.Context(), strings.Join(f.lines, "\n")+"\n"))
 		if got != want {
 			t.Errorf("%s: the summary reads %s, want %s", name, got, want)
 		}
