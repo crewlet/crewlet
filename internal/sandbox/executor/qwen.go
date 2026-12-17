@@ -204,7 +204,9 @@ func (QwenCode) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []P
 		{Name: "OPENAI_BASE_URL", Value: cmp.Or(req.Env["OPENAI_BASE_URL"], qwenDashScope)},
 		{Name: "QWEN_CODE_SYSTEM_SETTINGS_PATH", Value: paths.QwenSettings()},
 		{Name: "QWEN_CODE_MEMORY_BASE_DIR", Value: paths.QwenMemoryDir()},
-		{Name: "QWEN_CODE_MEMORY_PROJECT_SCOPE", Value: "workspace"}}
+		{Name: "QWEN_CODE_MEMORY_PROJECT_SCOPE", Value: "workspace"},
+		// No scheduler, so no durable task the box holds fires ([qwenDenied]).
+		{Name: "QWEN_CODE_DISABLE_CRON", Value: "1"}}
 	if req.Model != "" {
 		pins = append(pins, Pinned{Name: "OPENAI_MODEL", Value: req.Model})
 	}
@@ -333,15 +335,17 @@ func qwenSkillName(s sandbox.Skill) string { return sandbox.SkillNamespace + "-"
 
 // qwenDenied is every tool of Qwen Code's a headless run must not reach,
 // each removed outright by `permissions.deny` (measured under ACP on 0.28.4:
-// none offered): ask_user_question, which asks nobody, and plan mode, which
-// stops the run to wait for an approval nobody gives.
+// none offered): ask_user_question, which asks nobody; plan mode, which stops
+// the run to wait for an approval nobody gives; and the tools that schedule a
+// prompt for later, since a run must bound and account for the work it starts
+// (docs/concepts/code-sandbox.md, "A run schedules nothing for later").
+// QWEN_CODE_DISABLE_CRON ([QwenCode.Pins]) also stops the scheduler, which
+// fires a durable task the box holds in any later run (measured).
 //
-// NOT `agent`: a seat fans out with its harness's own subagents. What that
-// costs is a note's wait: Qwen Code asks for notes only between the main
-// agent's tool batches, never inside a subagent's loop, so a note handed to
-// the run waits while a subagent runs. Its requests are the run's
-// ([qwenEvents.Requests]).
-var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mode"}
+// NOT `agent`: a seat fans out with its harness's own subagents, whose
+// requests are the run's ([qwenEvents.Requests]); a note waits while one runs.
+var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mode",
+	"cron_create", "cron_list", "cron_delete", "loop_wakeup"}
 
 // qwenSettings is the run's settings, Qwen Code's system tier
 // ([Paths.QwenSettings]): the key, read by the OpenAI sign-in (OPENAI_API_KEY

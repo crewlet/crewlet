@@ -915,8 +915,8 @@ func pinnedOf(p executor.Paths, file string) string {
 // pinned. Each file written has a pinned copy with the same settings and an
 // `env` of exactly the pin: the model's window, the two overrides blank (read
 // as none), the resume's two switches blank (the next case's),
-// DISABLE_AUTOUPDATER 1 and the seat's memory on with its post-turn pass off.
-// The file itself holds no `env`, since a release below the floor gets it.
+// DISABLE_AUTOUPDATER 1, CLAUDE_CODE_DISABLE_CRON 1 and the seat's memory on
+// with its post-turn pass off. The file holds no `env`, for an older release.
 //
 // Mutation: drop or change a pinned copy's block, leave a name out rather than
 // blank, or write the block into the file itself, and this goes red.
@@ -936,6 +936,7 @@ func TestEverySettingsFileHasAPinnedCopyHoldingTheEnginesCompactionPoint(t *test
 		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN": "",
 		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP": "",
 		"DISABLE_AUTOUPDATER":                 "1",
+		"CLAUDE_CODE_DISABLE_CRON":            "1",
 		"CLAUDE_CODE_DISABLE_AUTO_MEMORY":     "0",
 		"CLAUDE_CODE_POST_TURN_MEMORY":        "",
 		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG": "",

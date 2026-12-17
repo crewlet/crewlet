@@ -624,15 +624,17 @@ var kimiWebServices = []string{
 
 // kimiDefaultTools is every tool Kimi Code offers a session by default, as
 // 2.7.2 lists them (`tool_select.initialized`), less AskUserQuestion
-// (a headless run has nobody to answer; ask_and_wait is on the bridge) and
-// ExitPlanMode (it asks for a plan's approval the same way), with WebSearch,
-// which a login's search service registers. An allowlist, so a tool a later
-// release adds is left out rather than let in unread; a name Kimi does not know
-// is only warned about.
+// (a headless run has nobody to answer; ask_and_wait is on the bridge),
+// ExitPlanMode (it asks for a plan's approval the same way) and CronCreate,
+// CronList and CronDelete, whose prompt fires only while the session lives,
+// so never once the run ends (docs/concepts/code-sandbox.md, "A run schedules
+// nothing for later"); with WebSearch, which a login's search service
+// registers. An allowlist, so a tool a later release adds is left out rather
+// than let in unread; a name Kimi does not know is only warned about.
 var kimiDefaultTools = []string{
-	"Agent", "AgentSwarm", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "FetchURL",
-	"GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "SetGoalBudget", "Skill", "TaskList", "TaskOutput",
-	"TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Write", "select_tools",
+	"Agent", "AgentSwarm", "Bash", "CreateGoal", "Edit", "FetchURL", "GetGoal", "Glob", "Grep", "Read",
+	"ReadMediaFile", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal",
+	"WaitFor", "WebSearch", "Write", "select_tools",
 }
 
 // kimiProfile is a run's agent profile: its name, the allowlist

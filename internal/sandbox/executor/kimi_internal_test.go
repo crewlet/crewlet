@@ -521,17 +521,17 @@ func TestAWebDeniedKimiRunHasNoWebToolOrService(t *testing.T) {
 }
 
 // KIMI'S CONFIG IS ITS RUN'S OWN: a profile of a name no other run has, its
-// allowlist every default tool but the two that ask a person and every MCP
-// server's tools, Kimi's prompt first and the run's text after it, told of
-// notes only where it reads them; the run's MCP servers in the home's file
-// with their bearer, the engine's wait, their own start bound (which a home's
-// `[mcp] startup_timeout_ms` would otherwise cut) and no deferral; the driver as
-// embedded; and settings naming the profile, the login's model, the notes
-// route, the report and the servers the guard holds to that file.
+// allowlist every default tool but the two that ask a person and the three
+// that schedule a prompt for later, and every MCP server's tools; Kimi's prompt
+// first and the run's text after it, told of notes only where it reads them;
+// the run's MCP servers in the home's file with their bearer, the engine's
+// wait, their own start bound (which a home's `[mcp] startup_timeout_ms` would
+// cut) and no deferral; the driver as embedded; and settings naming the
+// profile, the login's model, the notes route, the report and the servers.
 //
-// Mutation: put the text before ${base_prompt}, list AskUserQuestion, defer
-// the bridge, drop its start bound, name a key-signed run's model in the
-// session, or leave the guard's servers out: the case fails.
+// Mutation: put the text before ${base_prompt}, list AskUserQuestion or a Cron
+// tool, defer the bridge, drop its start bound, name a key-signed run's model
+// in the session, or leave the guard's servers out: the case fails.
 func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	paths := PathsFor(box)
@@ -559,7 +559,7 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	text := string(profile)
 	if !strings.Contains(text, "name: "+settings.Profile+"\n") || !strings.Contains(text, `  - "mcp__*"`) ||
 		strings.Contains(text, "AskUserQuestion") || strings.Contains(text, "ExitPlanMode") ||
-		!strings.Contains(text, "  - Bash\n") {
+		strings.Contains(text, "Cron") || !strings.Contains(text, "  - Bash\n") {
 		t.Errorf("profile:\n%s", text)
 	}
 	body := text[strings.Index(text, "\n---\n")+5:]

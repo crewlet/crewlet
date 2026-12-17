@@ -98,14 +98,17 @@ func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 	}
 }
 
-// A WEB-DENIED ENTRY'S CLAUDE CODE RUN HAS NO WEB TOOL: both of Claude Code's
-// own web tools on --disallowedTools, which on 2.1.330 refused them under
-// bypassPermissions, in subagents too, whatever the repository's settings
-// allowed. The list takes values until the next flag, so a flag follows it.
-// A run on an entry that keeps the web names no such list.
+// A CLAUDE CODE RUN SCHEDULES NOTHING FOR LATER, AND A WEB-DENIED ENTRY'S RUN
+// HAS NO WEB TOOL: every run's --disallowedTools names ScheduleWakeup and the
+// three Cron tools, and a web-denied one both web tools after them; the list
+// takes values until the next flag, so a flag follows it. The harness runs
+// with CLAUDE_CODE_DISABLE_CRON=1 over the seat's own value, which removes the
+// Cron tools and the scheduler that runs a project's `.claude/scheduled_tasks.json`
+// but not ScheduleWakeup (measured on 2.1.310).
 //
-// Mutation: drop the list, or leave a web tool off it, and this fails.
-func TestAWebDeniedClaudeRunHasNoWebTool(t *testing.T) {
+// Mutation: leave a scheduling or web tool off the list, list the web tools on
+// a run that keeps the web, or drop the pin, and this fails.
+func TestAClaudeRunSchedulesNothingAndAWebDeniedOneHasNoWebTool(t *testing.T) {
 	t.Parallel()
 	argv := func(cmd string) []string {
 		i := strings.Index(cmd, "claude -p ")
@@ -114,21 +117,34 @@ func TestAWebDeniedClaudeRunHasNoWebTool(t *testing.T) {
 		}
 		return strings.Fields(cmd[i:])
 	}
-	denied := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", WebDenied: true},
-		executor.Paths{}, "")))
-	at := slices.Index(denied, "--disallowedTools")
-	if at < 0 || at+3 >= len(denied) {
-		t.Fatalf("the web-denied run names no --disallowedTools list: %q", denied)
+	scheduling := []string{"ScheduleWakeup", "CronCreate", "CronList", "CronDelete"}
+	for name, c := range map[string]struct {
+		webDenied bool
+		want      []string
+	}{
+		"a run that keeps the web": {want: scheduling},
+		"a web-denied run":         {webDenied: true, want: append(slices.Clone(scheduling), "WebFetch", "WebSearch")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			args := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", WebDenied: c.webDenied},
+				executor.Paths{}, "")))
+			at := slices.Index(args, "--disallowedTools")
+			if at < 0 || at+len(c.want)+1 >= len(args) {
+				t.Fatalf("the run names no --disallowedTools list of %d: %q", len(c.want), args)
+			}
+			if got := args[at+1 : at+1+len(c.want)]; !slices.Equal(got, c.want) {
+				t.Errorf("--disallowedTools lists %q, want %q", got, c.want)
+			}
+			if next := args[at+1+len(c.want)]; !strings.HasPrefix(next, "-") && next != `"$@"` {
+				t.Errorf("--disallowedTools is followed by %q, which its list would take", next)
+			}
+		})
 	}
-	if got := denied[at+1 : at+3]; !slices.Equal(got, []string{"WebFetch", "WebSearch"}) {
-		t.Errorf("--disallowedTools lists %q, want WebFetch and WebSearch", got)
-	}
-	if next := denied[at+3]; !strings.HasPrefix(next, "-") && next != `"$@"` {
-		t.Errorf("--disallowedTools is followed by %q, which its list would take", next)
-	}
-	allowed := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, "")))
-	if slices.Contains(allowed, "--disallowedTools") {
-		t.Errorf("a run that keeps the web denies tools: %q", allowed)
+	runner, b := sessionBox(t, "2.1.310")
+	runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", Env: map[string]string{"CLAUDE_CODE_DISABLE_CRON": "0"}})
+	if env := strings.Split(boxFile(t, b, b.Home()+"/env"), "\n"); !slices.Contains(env, "CLAUDE_CODE_DISABLE_CRON=1") {
+		t.Errorf("the harness's environment lacks CLAUDE_CODE_DISABLE_CRON=1 over the seat's 0")
 	}
 }
 

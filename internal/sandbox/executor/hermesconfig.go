@@ -52,6 +52,23 @@ provides_hooks:
 // offers none of their tools, on a session created allowing them too.
 var hermesWebToolsets = []string{"web", "browser", "x_search"}
 
+// hermesCronToolset is Hermes's cron toolset (cronjob_manage), disabled on
+// every run: a run schedules nothing for later (docs/concepts/code-sandbox.md,
+// "A run schedules nothing for later"). Disabled, the tool is not offered,
+// deferred or not (measured on 0.23.3); a job the box already holds is
+// [hermesCronOffName]'s to stop.
+const hermesCronToolset = "cronjob"
+
+// hermesCronOffName names Crewlet's cron provider for Hermes, the overlay's
+// `cron.provider` and its directory under the home's plugins
+// ([Paths.HermesCronOff]): a scheduler that fires nothing, why in its source
+// ([hermesCronOffSource]). Measured on 0.23.3: a job seeded in the box's
+// jobs.json fires 4 s into a fresh run, and none fires with this provider.
+const hermesCronOffName = "crewlet_cron_off"
+
+//go:embed hermes_cron_off.py
+var hermesCronOffSource []byte
+
 // hermesBrowserToolset is Hermes's own browser (browser_exec and its
 // siblings), which installs and runs a Chromium in whatever box the run lands
 // in, so every run disables it but one handed a seat's browser, which runs
@@ -70,8 +87,9 @@ const hermesSystemMaxBytes = 128<<10 - len("HERMES_EPHEMERAL_SYSTEM_PROMPT=") - 
 // servers, every value as written, and on each of Crewlet's own
 // ([crewletServers]) the leaves [hermesOwnLeaves] states; the toolsets it
 // disables, which the box adds its own to ([hermesInstallOverlay]):
-// [hermesWebToolsets] on a web-denied run, else [hermesBrowserToolset] on a
-// run handed no seat's browser; its memory and skill reviews and its curator off; and where a
+// [hermesCronToolset], and [hermesWebToolsets] on a web-denied run, else
+// [hermesBrowserToolset] on a run handed no seat's browser; its cron provider
+// [hermesCronOffName]; its memory and skill reviews and its curator off; and where a
 // server is always loaded, Hermes's tool search off. JSON, which Hermes's YAML reader reads. Hermes merges it
 // over the box's configuration per leaf (measured on 0.23.3), so the box's own
 // servers stay. Tool search defers every MCP server's tools and exempts none by
@@ -111,12 +129,15 @@ func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool) ([]byte
 		overlay["mcp_servers"] = out
 	}
 	_, seatBrowser := servers[browser.ServerName]
+	disabled := []string{hermesCronToolset}
 	switch {
 	case webDenied:
-		overlay["agent"] = map[string]any{"disabled_toolsets": hermesWebToolsets}
+		disabled = append(disabled, hermesWebToolsets...)
 	case !seatBrowser:
-		overlay["agent"] = map[string]any{"disabled_toolsets": []string{hermesBrowserToolset}}
+		disabled = append(disabled, hermesBrowserToolset)
 	}
+	overlay["agent"] = map[string]any{"disabled_toolsets": disabled}
+	overlay["cron"] = map[string]any{"provider": hermesCronOffName}
 	// NO MEMORY REVIEW: 0.23.3 forks a model call of its own to review its
 	// memory every memory.nudge_interval turns (10 by default), which a box's
 	// uncarried memory gains nothing from (harnessMemory's Hermes row).
@@ -261,6 +282,7 @@ func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbo
 		{paths.HermesPluginConfig(), settings, "the Hermes plugin's settings"},
 		{stage + "/plugin/plugin.yaml", []byte(hermesPluginManifest), "the Hermes plugin's manifest"},
 		{stage + "/plugin/__init__.py", hermesPluginSource, "the Hermes plugin"},
+		{stage + "/cron-off/__init__.py", hermesCronOffSource, "the Hermes cron provider that fires nothing"},
 		{paths.HermesCarry(), hermesCarryScript, "the Hermes session reader"},
 	}
 	if system != "" {
@@ -325,7 +347,8 @@ func hermesRoutes(write func(string, []byte, string) error, req sandbox.RunReque
 }
 
 // hermesInstall is the part of a run's script that installs what WriteConfig
-// staged into the Hermes home, after the release gate: the plugin, enabled
+// staged into the Hermes home, after the release gate: the cron provider
+// ([hermesCronOffName]), which Hermes loads by its name alone; the plugin, enabled
 // once per box with Hermes's own command (which adds it to the box's list and
 // keeps the rest); the skills an earlier run installed removed and the run's
 // own installed beside the box's ([Paths.HermesSkills]).
@@ -338,6 +361,8 @@ func hermesInstall(req sandbox.RunRequest, paths Paths) string {
 	line(`mkdir -p %s %s && rm -rf %s && cp -R %s %s || { echo 'crewlet: the runner'"'"'s Hermes plugin could not be installed, so the run does not start' >&2; exit 1; }`,
 		q(paths.HermesHome()+"/plugins"), q(paths.HermesSkills()), q(paths.HermesPlugin()), q(stage+"/plugin"),
 		q(paths.HermesPlugin()))
+	line(`rm -rf %s && cp -R %s %s || { echo 'crewlet: the runner'"'"'s Hermes cron provider could not be installed, so the run does not start' >&2; exit 1; }`,
+		q(paths.HermesCronOff()), q(stage+"/cron-off"), q(paths.HermesCronOff()))
 	// NOT OVER A PERSON'S DISABLE: `plugins enable` takes the plugin out of a
 	// box file's `plugins.disabled` (measured on 0.23.3), so a box that
 	// disables it before its first run is refused rather than switched back on.
