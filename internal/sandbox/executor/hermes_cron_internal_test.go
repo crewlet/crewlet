@@ -1,5 +1,19 @@
 package executor
 
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/prereqtest"
+)
+
 // hermesCronStandIn is what the carry script's cronoff reads of Hermes
 // 0.23.3's own modules, as those read it (read off 0.23.3's source): the
 // CronScheduler contract, `name` and `start` abstract and is_available true
@@ -89,4 +103,59 @@ def _cron_tick_profile_homes(config):
 def transient_plugin_host(before_stop=None):
     yield
 `,
+}
+
+// A HERMES ASK THAT DOES NOT ANSWER IN TIME REFUSES THE RUN AND IS ENDED: the
+// script's check of which cron scheduler Hermes would start waits its bound,
+// then kills and reaps the ask and refuses the run, saying it got no answer
+// in that time, so a hung check never holds the run or starts it with the
+// box's jobs live. An ask answering ok in time lets the run start. Mutations,
+// each red: wait without a bound; start the run on a timeout; leave the ask
+// running.
+func TestAHermesAskWithNoAnswerInTimeRefusesTheRunAndIsEnded(t *testing.T) {
+	t.Parallel()
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	for name, tc := range map[string]struct {
+		hermes string
+		fails  string // "": the script goes on
+	}{
+		"Hermes answers ok":    {hermes: "echo 'crewlet-carry ok'\n"},
+		"Hermes never answers": {hermes: "exec sleep 30\n", fails: "did not say within 0.3 s which cron scheduler"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			paths := Paths{Home: dir}
+			if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			stand := "#!/bin/sh\necho $$ > \"$D/pid\"\n" + tc.hermes
+			if err := os.WriteFile(filepath.Join(dir, "hermes"), []byte(stand), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(sh, "-c", hermesCronCheck(paths, 300*time.Millisecond)+"echo LAUNCHED")
+			cmd.Env = append(os.Environ(), "D="+dir, "PATH="+dir+":"+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if tc.fails == "" {
+				if err != nil || !strings.HasSuffix(string(out), "LAUNCHED\n") {
+					t.Fatalf("an ask answering ok did not let the run start: %v\n%s", err, out)
+				}
+				return
+			}
+			if err == nil || strings.Contains(string(out), "LAUNCHED") || !strings.Contains(string(out), tc.fails) {
+				t.Fatalf("a hung ask: %v, want the run refused saying %q:\n%s", err, tc.fails, out)
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, "pid"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+				t.Errorf("the hung ask (pid %d) outlived its refused run: %v", pid, err)
+			}
+		})
+	}
 }
