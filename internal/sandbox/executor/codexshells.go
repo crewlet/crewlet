@@ -13,11 +13,12 @@ const codexShellsEvent = "crewlet.codex_shells"
 
 // codexShellsJudge is the awk that reads a Codex rollout on stdin (its lines
 // from this run) and prints the shells that ended with it, measured on 0.171.0:
-// an exec_command call whose output says "Process running with session ID"
-// went on in the background, and ended there unless its CommandExecution
-// item_completed came before the thread's last task_complete or with an exit
-// of its own; Codex's own end records one still working after that last
-// task_complete with exit_code -1, a kill nothing. One line,
+// an exec_command call whose own output says "Process running with session ID
+// N" went on in the background (a write_stdin poll's says it too, of the same
+// session), and ended there unless a poll's output said it exited, or its
+// CommandExecution item_completed came before the thread's last task_complete
+// or with an exit of its own; Codex's own end records one still working after
+// that task_complete with exit_code -1, a kill nothing. One line,
 // `{"type":…,"stopped":N,"names":[…]}`, names the first max in the order they
 // went to the background, each its call's `cmd` ([shellNamesAwk]), else its
 // call's id; none where no shell ended so.
@@ -34,8 +35,15 @@ function argcmd(l,   i, c, t, esc) {
 	}
 	return cut(t)
 }
-/"type":"function_call"[,}]/ && /"name":"exec_command"/ { id = call($0); if (id != "") name[id] = argcmd($0); next }
-/"type":"function_call_output"/ && /Process running with session ID/ { id = call($0); if (id != "" && !(id in yielded)) { yielded[id] = 1; order[++k] = id }; next }
+/"type":"function_call"[,}]/ && /"name":"exec_command"/ { id = call($0); if (id != "") { execs[id] = 1; name[id] = argcmd($0) }; next }
+/"type":"function_call"[,}]/ && /"name":"write_stdin"/ { id = call($0); if (id != "" && match($0, /\\"session_id\\": *[0-9]+/)) { s = substr($0, RSTART, RLENGTH); sub(/.*[^0-9]/, "", s); polled[id] = s }; next }
+/"type":"function_call_output"/ {
+	id = call($0); if (id == "") next
+	if ((id in execs) && !(id in yielded) && match($0, /Process running with session ID [0-9]+/)) {
+		yielded[id] = 1; order[++k] = id; s = substr($0, RSTART + 32, RLENGTH - 32); session[s] = id
+	} else if ((id in polled) && /Process exited with code/ && (polled[id] in session)) exited[session[polled[id]]] = 1
+	next
+}
 /"type":"task_complete"/ { last = NR; next }
 /"type":"item_completed"/ && match($0, /"item":[{]"type":"CommandExecution","id":"[^"\\]*"/) {
 	id = substr($0, RSTART + 40, RLENGTH - 41); at[id] = NR; killed[id] = ($0 ~ /"exit_code":-1[,}]/)
@@ -44,7 +52,7 @@ END {
 	n = 0; out = ""
 	for (i = 1; i <= k; i++) {
 		id = order[i]
-		if ((id in at) && (at[id] < last || !killed[id])) continue
+		if ((id in exited) || ((id in at) && (at[id] < last || !killed[id]))) continue
 		if (++n <= max) out = out (n > 1 ? "," : "") "\"" ((name[id] != "") ? name[id] : id) "\""
 	}
 	if (n) printf "{\"type\":\"%s\",\"stopped\":%d,\"names\":[%s]}\n", event, n, out

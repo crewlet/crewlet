@@ -80,25 +80,33 @@ func codexShellFinished(t *testing.T, rollout [][]byte) [][]byte {
 }
 
 // A CODEX RUN NAMES THE SHELLS THAT ENDED WITH IT, AND MARKS NOTHING FOR THEM:
-// an exec_command left in the background (`sleep 100000`), still working at
-// its thread's last task_complete, ended with the run, whether Codex's end
-// recorded it (exit -1 after that) or a kill nothing, a sub-agent's as the
-// run's own, and is named by its call's cmd; one that finished before then,
-// `echo m` and foreground shells never are (measured on 0.171.0, under every
+// an exec_command left in the background, still working at its thread's last
+// task_complete, ended with the run, whether Codex's end recorded it (exit -1
+// after that) or a kill nothing, a sub-agent's as the run's own, and is named
+// by its call's cmd; one that finished before then, `echo m`, foreground
+// shells and one polled to its exit (write_stdin's output says "Process
+// running" of its session too) never are (measured on 0.171.0, under every
 // awk a box may carry), and the run's marks are as they were without them.
 //
-// Mutation: name a shell that finished before the last task_complete, miss
-// one with no completion, name it by its call's id, or leave the sub-agents'
-// rollouts or the run's own out, and a case goes red.
+// Mutation: name a finished shell, miss an unfinished one, name it by its
+// call's id, count a poll as a shell or miss the exit it saw, or leave a
+// rollout out, and a case goes red.
 func TestACodexRunNamesTheShellsThatEndedWithItUnmarked(t *testing.T) {
 	t.Parallel()
 	const sid, aloneSid = "01a280f0-75bc-7861-923f-507045b15e9e", "01a280f0-6660-7a52-a95a-ee551a624445"
+	const pollSid = "01a28153-4f24-7b10-a8b3-699e1a2c06e6"
 	alone := codexShellsFixture(t, "shalone.rollout.jsonl.gz")
 	main := codexShellsFixture(t, "shchild.rollout.jsonl.gz")
 	child := codexShellsFixture(t, "shchild.child1.rollout.jsonl.gz")
 	killed := slices.DeleteFunc(slices.Clone(alone), func(l []byte) bool { return bytes.Contains(l, []byte(`"exit_code":-1`)) })
 	// A SUB-AGENT'S SHELL LEFT IN THE BACKGROUND: the lone run's rollout as a
 	// sub-agent's of sid's, the run's own shell finished.
+	// POLLED TO ITS EXIT: `sleep 12; echo built` yielded at 1 s, then write_stdin
+	// polls, each saying "Process running" of its session, the last its exit.
+	polled := codexShellsFixture(t, "poll.rollout.jsonl.gz")
+	exitedByPoll := slices.DeleteFunc(slices.Clone(polled), func(l []byte) bool {
+		return bytes.Contains(l, []byte(`"CommandExecution","id":"call_b394ade5e0b6"`))
+	})
 	background := slices.Clone(alone)
 	for i, l := range background {
 		background[i] = bytes.ReplaceAll(l, []byte(aloneSid), []byte(sid))
@@ -116,6 +124,8 @@ func TestACodexRunNamesTheShellsThatEndedWithItUnmarked(t *testing.T) {
 			want     []string
 		}{
 			{"ended by codex", aloneSid, alone, nil, []string{"sleep 100000"}},
+			{"polled to its exit", pollSid, polled, nil, nil},
+			{"its exit seen by a poll alone", pollSid, exitedByPoll, nil, nil},
 			{"killed", aloneSid, killed, nil, []string{"sleep 100000"}},
 			{"finished before the last task_complete", aloneSid, codexShellFinished(t, alone), nil, nil},
 			{"beside a sub-agent", sid, main, [][][]byte{child}, []string{"sleep 100000"}},
