@@ -31,6 +31,10 @@ func (p Paths) AgyConversations() string { return p.AgyHome() + "/conversations"
 // subagents' conversations.
 func (p Paths) AgyBrain() string { return p.AgyHome() + "/brain" }
 
+// AgyLogs is where each Antigravity CLI process writes a log of its own, named
+// for the second it started (measured on 1.5.30).
+func (p Paths) AgyLogs() string { return p.AgyHome() + "/log" }
+
 // AgyStage is the run directory's files as WriteConfig writes them: the
 // standing instructions (AGENTS.md) and `.agents/` with the run's MCP servers
 // and hooks, copied into a fresh run directory before each start

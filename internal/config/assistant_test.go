@@ -136,7 +136,7 @@ func TestAHelperRunsOnAnOrdinaryEntry(t *testing.T) {
 // A HELPER REFUSES ONLY A HARNESS IT CANNOT RUN WITH NO TOOL OF ITS OWN, never
 // an entry's settings: Codex keeps apply_patch, which has no switch;
 // OpenCode's deny-all policy has never been measured to leave a call offered
-// no tool; Gemini has no measured web denial; a harness that keeps its local
+// no tool; Qwen Code has no measured web denial; a harness that keeps its local
 // tools is refused; and a Claude Code entry whose override drops the empty
 // allow list, or adds a tool server, claims a denial its argv no longer
 // carries. Each is refused at `assistant.model` in a person's words, naming the
@@ -169,8 +169,8 @@ func TestAHelperRefusesOnlyAHarnessItCannotRunWithNoToolOfItsOwn(t *testing.T) {
 			entry: "    assistant:\n      harness: opencode\n      model: openrouter/qwen\n",
 			want:  "no measured way to run the harness with no tool of its own",
 		},
-		"gemini cannot deny the web": {
-			entry: "    assistant:\n      harness: gemini-cli\n      model: gemini-2.5-pro\n",
+		"qwen code cannot deny the web": {
+			entry: "    assistant:\n      harness: qwen-code\n      model: qwen3-coder-plus\n",
 			want:  "no measured way to turn its own web tools off",
 		},
 		"local tools kept": {

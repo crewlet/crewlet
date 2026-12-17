@@ -3,17 +3,20 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
-	"reflect"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -26,185 +29,92 @@ func keptRecord(box, turn string, at time.Time) sandbox.KeptBox {
 		RemovedMore: 2}
 }
 
-// A KEPT BOX'S RECORD OUTLIVES ITS NODE'S RESTART, every field of it, in the
-// node's own file. The record sets every field and the read is compared field
-// by field over [sandbox.KeptBox] by reflection, so a field added later and
-// left out of Keep or List fails here. Mutation: drop memory_launch from
-// Keep's write, and the record read back names no launch.
-func TestAKeptBoxsRecordOutlivesItsNodesRestart(t *testing.T) {
+// A KEPT BOX OUTLIVES A NODE THAT DISCARDS ITS STORE: a node holding no data
+// deletes its database at every start, on a volume of its own here, and the
+// boxes it kept are still kept by the engine that starts next, whose manager is
+// built from the company alone. Its sweep's question is answered yes, and the
+// next turn takes the box in place.
+//
+// Mutation: build the manager's record anywhere but under the company's
+// state_dir, and it goes red.
+func TestAKeptBoxOutlivesANodeThatDiscardsItsStore(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "node.db")
-	db := storetest.OpenNode(t, path, store.Options{})
-	at := time.Now().UTC().Truncate(time.Microsecond)
-	want := keptRecord("box-1", "turn-1", at)
-	want.TakenBy, want.Gone, want.MemoryLaunch = "turn-2", executorkeep.BoxTaken, "sha256:launch"
-	for _, name := range keptFieldsUnset(want) {
-		t.Errorf("the record leaves %s unset, so its round trip proves nothing: set it", name)
+	boxes, database := t.TempDir(), filepath.Join(t.TempDir(), "volume")
+	company := parseCompany(t, fmt.Sprintf(`
+name: Acme
+providers:
+  sandbox:
+    local: {state_dir: %q}
+    default_run_in: direct
+  llm:
+    main: {model: sonnet}
+roles:
+  - name: SWE
+    llm: main
+`, boxes))
+	// boot is the node's start: its store opened as scratch, and its sandbox
+	// built from the company.
+	boot := func() (*store.DB, *sandbox.Manager, *sandbox.Local) {
+		db := storetest.OpenNode(t, filepath.Join(database, "node.db"), store.Options{Scratch: true})
+		t.Cleanup(func() { _ = db.Close() })
+		manager, err := buildSandbox(company, config.EnvOnly(), nil, newFakeCell(nil), nil, "node-1", nil, time.Time{})
+		if err != nil || manager == nil {
+			t.Fatalf("buildSandbox = %v, %v", manager, err)
+		}
+		provider, err := manager.Provider(sandbox.Direct)
+		if err != nil {
+			t.Fatalf("Provider: %v", err)
+		}
+		return db, manager, provider.(*sandbox.Local)
 	}
-	if err := (keptBoxes{db: db}).Keep(t.Context(), want); err != nil {
+
+	db, manager, cell := boot()
+	box, _, err := cell.CreateProvisioned(t.Context(), sandbox.Spec{TurnID: "turn-1"}, nil)
+	if err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	facts, err := cell.KeepBox(t.Context(), box.ID(), nil)
+	if err != nil {
+		t.Fatalf("KeepBox: %v", err)
+	}
+	record := keptRecord(box.ID(), "turn-1", time.Now().UTC())
+	record.Placement, record.ImageID, record.SetupKey = sandbox.Direct, "", facts.SetupKey
+	if err := manager.KeptBoxes().Keep(t.Context(), record); err != nil {
 		t.Fatalf("Keep: %v", err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	reopened, err := store.OpenNode(t.Context(), path, store.Options{})
+	if err := os.RemoveAll(database); err != nil {
+		t.Fatal(err)
+	}
+
+	_, manager, cell = boot()
+	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet: sandboxtest.Fleet(nil), Pushes: noPushes{}, Answers: testAnswers(), Audience: noAudience{},
+		Queue: &publishRecorder{}, Pending: sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet),
+		Manager: manager, Resume: &resumer{engine: &Engine{}},
+	})
 	if err != nil {
-		t.Fatalf("reopen: %v", err)
+		t.Fatalf("NewCoordinator: %v", err)
 	}
-	t.Cleanup(func() { _ = reopened.Close() })
-	got, err := (keptBoxes{db: reopened}).List(t.Context())
-	if err != nil {
-		t.Fatalf("List: %v", err)
+	t.Cleanup(coordinator.Stop)
+	listed, err := manager.HostBoxes(t.Context())
+	if err != nil || len(listed) != 1 || listed[0].SandboxID != box.ID() {
+		t.Fatalf("the restarted node lists %+v, %v; want the kept box", listed, err)
 	}
-	if len(got) != 1 {
-		t.Fatalf("after the restart the node keeps %d records, want 1: %+v", len(got), got)
+	if kept, err := coordinator.KeepsBox(t.Context(), manager, listed[0], sandbox.PendingRun{}); err != nil || !kept {
+		t.Fatalf("the restarted node's sweep is told the box is kept: %v, %v; want it kept", kept, err)
 	}
-	for _, name := range keptFieldsDiffering(got[0], want) {
-		t.Errorf("after the restart %s differs: got %+v, want %+v", name, got[0], want)
+	if lost, err := manager.KeptBoxes().Take(t.Context(), box.ID(), "turn-1", "turn-2"); err != nil || lost != "" {
+		t.Fatalf("Take = %q, %v", lost, err)
 	}
-}
-
-// A KEPT BOX KEPT AGAIN IS RECORDED AS ITS LATEST KEEP, every field: the
-// turn that took it keeps it at its end under the same box, and the next take
-// reverts by that keep's launch. The second keep changes every field but the
-// box. Mutation: drop memory_launch from Keep's conflict update, and the
-// record still names the first keep's launch.
-func TestAKeptBoxKeptAgainIsRecordedAsItsLatestKeep(t *testing.T) {
-	t.Parallel()
-	kept := keptBoxes{db: storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})}
-	at := time.Now().UTC().Truncate(time.Microsecond)
-	first := keptRecord("box-1", "turn-1", at)
-	first.TakenBy, first.Gone, first.MemoryLaunch = "turn-2", executorkeep.BoxUnkept, "sha256:launch-1"
-	again := sandbox.KeptBox{Box: "box-1", Seat: "seat-2", Handle: "ops", Turn: "turn-2", Harness: "hermes-agent",
-		Placement: sandbox.Kubernetes, ImageID: "sha256:img-2", SetupKey: "key-2", Bytes: 2 << 30,
-		KeptAt: at.Add(time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at.Add(-2 * time.Hour)),
-		Removed: []string{".config/other/token"}, RemovedMore: 5, TakenBy: "turn-3", Gone: executorkeep.BoxTaken,
-		MemoryLaunch: "sha256:launch-2"}
-	if unset := keptFieldsUnset(first); len(unset) != 0 {
-		t.Fatalf("the first keep leaves %v unset", unset)
+	if _, outcome, err := cell.TakeBox(t.Context(), record, sandbox.Spec{TurnID: "turn-2"}); err != nil ||
+		outcome != executorkeep.BoxInPlace {
+		t.Errorf("TakeBox = %q, %v; want the box in place", outcome, err)
 	}
-	if d := keptFieldsDiffering(first, again); len(d) != len(keptStoredFields())-1 {
-		t.Fatalf("the second keep changes %v; it must change every field but Box", d)
-	}
-	for _, rec := range []sandbox.KeptBox{first, again} {
-		if err := kept.Keep(t.Context(), rec); err != nil {
-			t.Fatalf("Keep: %v", err)
-		}
-	}
-	got, err := kept.List(t.Context())
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("the node keeps %d records of one box, want 1: %+v", len(got), got)
-	}
-	for _, name := range keptFieldsDiffering(got[0], again) {
-		t.Errorf("after the second keep %s differs: got %+v, want %+v", name, got[0], again)
-	}
-}
-
-// keptStoredFields is every field of [sandbox.KeptBox] the node's record
-// holds: the exported ones. The unexported are the kubernetes cell's claim
-// on a home and a box end's own note, which a node file never holds.
-func keptStoredFields() []reflect.StructField {
-	var stored []reflect.StructField
-	for _, f := range reflect.VisibleFields(reflect.TypeFor[sandbox.KeptBox]()) {
-		if f.IsExported() {
-			stored = append(stored, f)
-		}
-	}
-	return stored
-}
-
-// keptFieldsUnset names the stored fields of k at their zero value.
-func keptFieldsUnset(k sandbox.KeptBox) []string {
-	v := reflect.ValueOf(k)
-	var unset []string
-	for _, f := range keptStoredFields() {
-		if v.FieldByIndex(f.Index).IsZero() {
-			unset = append(unset, f.Name)
-		}
-	}
-	return unset
-}
-
-// keptFieldsDiffering names the stored fields of a and b that differ: by a
-// field's own Equal where its type has one (an instant), else deep equality.
-func keptFieldsDiffering(a, b sandbox.KeptBox) []string {
-	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
-	var differ []string
-	for _, f := range keptStoredFields() {
-		fa, fb := va.FieldByIndex(f.Index), vb.FieldByIndex(f.Index)
-		same := reflect.DeepEqual(fa.Interface(), fb.Interface())
-		if eq := fa.MethodByName("Equal"); eq.IsValid() {
-			same = eq.Call([]reflect.Value{fb})[0].Bool()
-		}
-		if !same {
-			differ = append(differ, f.Name)
-		}
-	}
-	return differ
-}
-
-// ONE NEXT TURN TAKES A KEPT BOX, however many race for it, and none takes it
-// for a turn its record does not name, nor once its box is gone, which it is
-// told by why. Mutation: drop the empty taker from Take's condition, and every
-// racer takes it; answer taken for a box evicted or released, and it goes red.
-func TestOneNextTurnTakesAKeptBox(t *testing.T) {
-	t.Parallel()
-	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
-	kept := keptBoxes{db: db}
-	at := time.Now().UTC()
-	if err := kept.Keep(t.Context(), keptRecord("box-1", "turn-1", at)); err != nil {
-		t.Fatalf("Keep: %v", err)
-	}
-	if lost, err := kept.Take(t.Context(), "box-1", "turn-0", "next-x"); err != nil || lost != executorkeep.BoxTaken {
-		t.Fatalf("a take for a turn the record does not name = %q, %v; want taken", lost, err)
-	}
-	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		wins []string
-	)
-	for _, by := range []string{"next-a", "next-b", "next-c", "next-d"} {
-		wg.Go(func() {
-			lost, err := kept.Take(t.Context(), "box-1", "turn-1", by)
-			if err != nil {
-				t.Errorf("Take(%s): %v", by, err)
-				return
-			}
-			if lost == "" {
-				mu.Lock()
-				wins = append(wins, by)
-				mu.Unlock()
-			}
-		})
-	}
-	wg.Wait()
-	if len(wins) != 1 {
-		t.Fatalf("takers that won = %v, want exactly one", wins)
-	}
-	records, err := kept.List(t.Context())
-	if err != nil || len(records) != 1 || records[0].TakenBy != wins[0] {
-		t.Fatalf("records = %+v, %v; want one taken by %s", records, err, wins[0])
-	}
-
-	gone := keptRecord("box-2", "turn-2", at)
-	gone.Gone = executorkeep.BoxEvicted
-	if err := kept.Keep(t.Context(), gone); err != nil {
-		t.Fatalf("Keep: %v", err)
-	}
-	if lost, err := kept.Take(t.Context(), "box-2", "turn-2", "next-e"); err != nil || lost != executorkeep.BoxEvicted {
-		t.Fatalf("a take of an evicted box = %q, %v; want evicted", lost, err)
-	}
-	if err := kept.Forget(t.Context(), sandbox.KeptBox{Box: "box-2"}); err != nil {
-		t.Fatalf("Forget: %v", err)
-	}
-	if err := kept.Forget(t.Context(), sandbox.KeptBox{Box: "box-2"}); err != nil {
-		t.Fatalf("Forget of a record already gone: %v", err)
-	}
-	if lost, err := kept.Take(t.Context(), "box-2", "turn-2", "next-e"); err != nil || lost != executorkeep.BoxUnkept {
-		t.Fatalf("a take of a box released since it was listed = %q, %v; want not_kept", lost, err)
+	if entries, err := os.ReadDir(filepath.Join(boxes, "kept")); err != nil || len(entries) == 0 {
+		t.Errorf("nothing is recorded under the company's state_dir: %v, %v", entries, err)
 	}
 }
 
@@ -236,8 +146,9 @@ func (b *boxesLeftOf) SealedBoxOf(_ context.Context, handle, turn string) (execu
 }
 
 // A NEXT TURN'S LEAD IS WRITTEN FOR THE BOX ITS LAST TURN LEFT, WHEREVER IT IS:
-// kept on this node and waiting, the in-place lead and no read of the log; kept
-// here but taken or gone, neither; kept nowhere here, the sealed box the log
+// kept on this node and waiting, or taken by this turn's own cut launch, the
+// in-place lead and no read of the log; kept here but taken by another or gone,
+// neither; kept nowhere here, the sealed box the log
 // names for the seat's turn, read once; and a read of the log that fails,
 // neither, so the launch takes no box. A read of the kept boxes that fails
 // costs no sealed box its lead, and with none is said lost.
@@ -250,6 +161,8 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 	at := time.Now().UTC()
 	waiting, taken := keptRecord("box-1", "turn-1", at), keptRecord("box-1", "turn-1", at)
 	taken.TakenBy = "turn-0"
+	own := taken
+	own.TakenBy = "turn-2"
 	sealed := &executorkeep.BoxArchiveRow{Handle: "swe", Turn: "turn-1", LeftOut: []string{"repo/.env"}}
 	for name, tc := range map[string]struct {
 		left        boxesLeftOf
@@ -257,8 +170,9 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 		lost        bool
 		reads       int
 	}{
-		"kept here":          {left: boxesLeftOf{kept: &waiting, sealed: sealed}, kept: true},
-		"kept here, taken":   {left: boxesLeftOf{kept: &taken, sealed: sealed}, lost: true},
+		"kept here":        {left: boxesLeftOf{kept: &waiting, sealed: sealed}, kept: true},
+		"kept here, taken": {left: boxesLeftOf{kept: &taken, sealed: sealed}, lost: true},
+		"kept here, taken by this turn's own cut launch": {left: boxesLeftOf{kept: &own, sealed: sealed}, kept: true},
 		"sealed":             {left: boxesLeftOf{sealed: sealed}, seals: true, reads: 1},
 		"kept nowhere":       {left: boxesLeftOf{}, reads: 1},
 		"a read that failed": {left: boxesLeftOf{sealed: sealed, sealedErr: errors.New("no quorum")}, reads: 1},
@@ -272,7 +186,7 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 			t.Parallel()
 			left := tc.left
 			basis := runner.SessionBasis{Base: &runner.BaseBasis{Turn: "turn-1"}}
-			got := keptBoxBasis(t.Context(), &left, movingNothing{}, boxAsker{handle: "swe"}, basis)
+			got := keptBoxBasis(t.Context(), &left, movingNothing{}, boxAsker{handle: "swe", turn: "turn-2"}, basis)
 			if (got.Base.Box != nil) != tc.kept || (got.Base.Sealed != nil) != tc.seals || left.sealedRead != tc.reads {
 				t.Errorf("the basis holds a kept box %v and a sealed one %v after %d reads, want %v, %v, %d",
 					got.Base.Box != nil, got.Base.Sealed != nil, left.sealedRead, tc.kept, tc.seals, tc.reads)

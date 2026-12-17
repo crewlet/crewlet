@@ -3051,7 +3051,7 @@ is sent as a seat's call, so it runs under the prompt a seat does.
 
 For an entry some agent seat's executor chain holds, `doctor` also prints
 `executor` lines: the seats that launch on it; whether its harness has an in-box
-runner — only `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` do, and another harness is skipped at
+runner — only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` do, and another harness is skipped at
 launch and serves those seats' phases on this host only, which is a line and
 not a problem; and the tool bridge its box dials — for a `direct` cell this
 node's own listener on loopback where the node binds `api.port`, whatever its
@@ -3283,7 +3283,7 @@ A bundle **belongs to the harness it was exported from**, and names it, though i
 is keyed by the entry: one exported before the entry moved to another harness
 names the old harness, so a restore into the new harness's empty directory refuses it
 and writes nothing — even where the two harnesses keep a login file under one name,
-as six keep an `auth.json` — at boot and apply as
+as five keep an `auth.json` — at boot and apply as
 `harness_bundle_restore_failed`, in `list`, `status`, `export` and `doctor`,
 and in `import`, until the new harness is signed in and its own bundle exported in
 its place. A bundle that names no harness is refused the same way: see [an entry

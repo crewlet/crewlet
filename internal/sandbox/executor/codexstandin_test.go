@@ -87,7 +87,8 @@ func serveCodexStandIn(socket, record string) int {
 	return 0
 }
 
-// answerCodexStandIn answers one client: initialize, thread/resume and
+// answerCodexStandIn answers one client: the threads record/threads holds
+// ([standInThreads]), each listed and read; initialize, thread/resume and
 // thread/turns/list with a turn in flight, then as many token-usage updates
 // as record/steps says (each a model response); turn/steer, recorded to
 // record/steers; and turn/interrupt, recorded to record/interrupted. Where
@@ -136,6 +137,20 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 					"config": map[string]any{"mcp_servers": servers}}}}
 		case "mcpServerStatus/list":
 			result = map[string]any{"data": standInStatuses(record), "nextCursor": nil}
+		case "thread/loaded/list":
+			result = map[string]any{"data": slices.Collect(maps.Keys(standInThreads(record)))}
+			standInNote(record, "listed", []byte("thread/loaded/list"))
+		case "thread/read":
+			var p struct {
+				ThreadID string `json:"threadId"`
+			}
+			_ = json.Unmarshal(call.Params, &p)
+			status := "idle"
+			if _, err := os.Stat(filepath.Join(record, "active-"+p.ThreadID)); err == nil {
+				status = "active"
+			}
+			result = map[string]any{"thread": map[string]any{"id": p.ThreadID,
+				"parentThreadId": standInThreads(record)[p.ThreadID], "status": map[string]string{"type": status}}}
 		case "turn/steer":
 			result = map[string]string{"turnId": codexStandInTurn}
 			standInNote(record, "steers", call.Params)
@@ -180,6 +195,20 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 			}
 		}
 	}
+}
+
+// standInThreads is the threads the stand-in app-server holds, by id, each
+// with its parent ("" for none): record/threads' `<id> <parent>` lines. A
+// thread is active while record/active-<id> exists, else idle.
+func standInThreads(record string) map[string]string {
+	raw, _ := os.ReadFile(filepath.Join(record, "threads")) //nolint:gosec // the case's own file
+	threads := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if id, parent, _ := strings.Cut(line, " "); id != "" {
+			threads[id] = parent
+		}
+	}
+	return threads
 }
 
 // standInServers is the MCP servers the run's configuration in CODEX_HOME
@@ -244,17 +273,17 @@ const codexStandInClone = `  if [ -e "$rec/clone-src" ]; then
 const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 
 // codexStandIn is a box's stand-in `codex`: `--version` prints release;
-// `app-server` over stdio (the launch's guard) records argv, directory, home
-// and requests and prints record/config-read, else the run's own layers;
-// `--listen` records argv and runs this binary as the server; `exec` records
-// argv, stdin and environment, clones ([codexStandInClone]), prints a turn
-// answering `done` on its thread (or [codexStandInThread]), appends one turn's
-// rollout (300 in, 200 cached, 40 out, a 258400 window, two plan windows) and
-// record/spawn's `thread|line` lines to each thread's (SESSION the run's, a
-// `thread!|line` line torn), waiting first for record/wait-steer's steer or
-// record/final's refused interrupt; record/block works until interrupted (exit
-// 1, turn_aborted), its server stops (exit 1) or SIGTERM (record/order);
-// record/own-group: a group of its own, only the script's `end` reaching it.
+// `app-server` over stdio (the guard) records argv, directory, home and
+// requests and prints record/config-read, else the run's layers; `--listen`
+// records argv and runs this binary as the server; `exec` appends its argv to
+// record/execs, and the first records argv, stdin and environment, clones
+// ([codexStandInClone]), answers `done` on its thread (or [codexStandInThread]),
+// appends one turn's rollout (300 in, 200 cached, 40 out, a 258400 window, two
+// plan windows) and record/spawn's `thread|line` lines (SESSION the run's,
+// `thread!|line` torn), waiting for record/wait-steer's steer or record/final's
+// refused interrupt; record/block works until interrupted (exit 1,
+// turn_aborted), its server stops or SIGTERM (record/order); own-group: a group
+// of its own. One on the follow-up brief: [codexSubAgentBox].
 func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 	t.Helper()
 	bin, err := os.Executable()
@@ -284,7 +313,16 @@ app-server)
   %[3]s="$s" %[4]s="$rec" exec %[5]s;;
 exec)
   if [ -e "$rec/own-group" ] && [ -z "$CREWLET_TEST_OWN_GROUP" ]; then CREWLET_TEST_OWN_GROUP=1 exec setsid "$0" "$@"; fi
-  printf '%%s\n' "$@" > "$rec/exec-argv"; pwd > "$rec/exec-cwd"; env > "$rec/env"; cat > "$rec/stdin"
+  printf '%%s\n' "$*" >> "$rec/execs"; cat > "$rec/stdin.in"
+  if grep -q '^Your sub-agents have finished' "$rec/stdin.in"; then mv "$rec/stdin.in" "$rec/stdin-follow"; printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$6"
+    if [ -e "$rec/follow-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
+    if [ -e "$rec/follow-silent" ]; then
+      if [ -e "$rec/followed" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"turned again"}}'; exit 1; fi
+      : > "$rec/followed"; printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"after-subagents"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'; exit 0; fi
+    [ -e "$rec/no-usage" ] || printf '%%s\n' '{"timestamp":"2026-11-22T09:00:05.000Z","ordinal":95,"type":"token_usage_record","payload":{"turn_id":"tf","response_id":"resp_f","usage":{"input_tokens":1,"output_tokens":1}}}' >> "$(find "$CODEX_HOME/sessions" -name "rollout-*-$6.jsonl" | head -n 1)"
+    if [ -e "$rec/again" ]; then printf '%%s %%s\n' "$(cat "$rec/again")" "$6" >> "$rec/threads"; : > "$rec/active-$(cat "$rec/again")"; rm "$rec/again"; fi
+    printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"after-subagents"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'; exit 0; fi
+  printf '%%s\n' "$@" > "$rec/exec-argv"; pwd > "$rec/exec-cwd"; env > "$rec/env"; mv "$rec/stdin.in" "$rec/stdin"
 %[9]s
   tid=%[6]s; [ "$5" != resume ] || tid=$6
   printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$tid"
@@ -293,11 +331,15 @@ exec)
   f=$(find "$CODEX_HOME/sessions" -name "rollout-*-$tid.jsonl" | head -n 1)
   [ -z "$f" ] || cp "$f" "$rec/rollout-resumed"
   [ -n "$f" ] || { mkdir -p "$CODEX_HOME/sessions/2026/11/22"; f="$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-00-$tid.jsonl"; printf '%%s\n' %[8]s > "$f"; }
-  cat >> "$f" <<'EOF'
+  [ ! -e "$rec/notify-first" ] || cat "$rec/notify-first" >> "$f"
+  { cat <<'EOF'
 %[7]s
 EOF
+  } | { if [ -e "$rec/no-usage" ]; then grep -v token_usage_record; else cat; fi; } >> "$f"
+  [ ! -e "$rec/notify-after" ] || cat "$rec/notify-after" >> "$f"
   [ ! -e "$rec/spawn" ] || mkdir -p "$CODEX_HOME/sessions/2026/11/22"
   [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do case "$name" in *!) printf '%%s' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-${name%%!}.jsonl";; *) printf '%%s\n' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-$name.jsonl";; esac; done
+  if [ -e "$rec/first-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"refused"}}'; exit 1; fi
   if [ -e "$rec/block" ]; then trap 'echo exec >> "$rec/order"; exit 143' TERM; : > "$rec/working"; until [ -s "$rec/interrupted" ] || grep -qx server "$rec/order" 2> /dev/null; do sleep 0.05; done; [ ! -s "$rec/interrupted" ] || printf '%%s\n' '{"timestamp":"2026-11-22T09:00:03.000Z","ordinal":93,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t9","reason":"interrupted"}}' >> "$f"; exit 1; fi
   printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"done"}}' '{"type":"turn.completed","usage":{"input_tokens":9999,"cached_input_tokens":0,"output_tokens":9999}}'
   exit 0;;

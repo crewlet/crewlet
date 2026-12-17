@@ -37,6 +37,72 @@ export const BROWSER_VIEW_OUTCOMES = [
 ] as const;
 
 /**
+ * How a person's control of a seat's browser stands — `control.Phases()`:
+ * nobody holding it, a take the box has not yet said it holds the agent off
+ * for, or held. HELD BY
+ * `internal/browser/control.TestTheDashboardKnowsEveryPhaseOfAPersonsControl`.
+ */
+export const BROWSER_CONTROL_PHASES = ["free", "taking", "held"] as const;
+
+/**
+ * How a person's control of a seat's browser ends — `coord.BrowserControlEnds`:
+ * let go, handed back, unrenewed past its lease, unused past its idle limit,
+ * the job ending under it, or the person no longer allowed it, as a renewal,
+ * hand-back or batch of input found. A renewal or hand-back refused
+ * `control_not_held` names one, or none where the caller's session holds no
+ * hold of that epoch. HELD BY
+ * `internal/coord.TestTheDashboardKnowsEveryEndOfAPersonsControl`.
+ */
+export const BROWSER_CONTROL_ENDS = [
+  "released",
+  "handed_back",
+  "lapsed",
+  "idle",
+  "job_ended",
+  "revoked",
+] as const;
+
+/**
+ * How long a person's hold on a seat's browser lasts from its take's mark or
+ * a renewal, in ms — `coord.BrowserControlTTL`. The control store reads it
+ * only while it waits for a take's answer, before any `202`, whose `ttl_ms`
+ * every later figure is reckoned from. HELD BY
+ * `internal/coord.TestTheDashboardAsksAStalledTakeAgainWithinItsHold`.
+ */
+export const BROWSER_CONTROL_TTL_MS = 30_000;
+
+/**
+ * What a person says of what they did as they hand a seat's browser back —
+ * `browser.HandBackResults()`: they did what they took it for, or could not.
+ * HELD BY `internal/browser.TestTheDashboardHandsABrowserBackAsTheEngineReadsIt`,
+ * as is the note's bound below.
+ */
+export const BROWSER_HAND_BACK_RESULTS = ["done", "couldnt"] as const;
+
+/**
+ * The most a hand-back's note may hold, in characters counted as code points,
+ * once every control character but the line feed is stripped —
+ * `browser.MaxNoteChars`: a longer one is refused whole.
+ */
+export const BROWSER_NOTE_MAX_CHARS = 500;
+
+/**
+ * What a hand-back's `200` says became of its note —
+ * `browserapi.NoteDeliveries()`: kept for the agent, lost, perhaps kept by an
+ * end whose answer was lost, or none left. HELD BY
+ * `internal/api/browserapi.TestTheDashboardKnowsWhatBecameOfAHandBacksNote`.
+ */
+export const BROWSER_NOTE_DELIVERIES = ["delivered", "undelivered", "unknown", "none"] as const;
+
+/**
+ * What a dialog a page opened asks — `browser.DialogTypes()`: an alert
+ * acknowledged, a confirm accepted or dismissed, a prompt's line of text, or
+ * whether to leave the page. HELD BY
+ * `internal/browser.TestTheDashboardKnowsEveryTypeOfDialogAPageOpens`.
+ */
+export const BROWSER_DIALOG_TYPES = ["alert", "confirm", "prompt", "beforeunload"] as const;
+
+/**
  * What a box's browser is doing, as its state says — `browser.RunStates`.
  * HELD BY `internal/browser.TestTheDashboardKnowsEveryWithheldReasonCauseAndState`.
  */

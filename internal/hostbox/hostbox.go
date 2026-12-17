@@ -410,6 +410,10 @@ func ReplaceFileIn(root *os.Root, name string, content io.Reader) error {
 // lock removes ([ReadCredentials]).
 const stagedPrefix = ".crewlet-tmp-"
 
+// Staged reports whether name is a file [ReplaceFileIn] staged, so one found
+// where no write is under way is what a killed write left behind.
+func Staged(name string) bool { return strings.HasPrefix(filepath.Base(name), stagedPrefix) }
+
 // replaceStaged is [ReplaceFileIn] through the staged file tmpName, beneath
 // root and in name's own directory, which it creates exclusively: it fails
 // rather than write through whatever stands there.

@@ -26,6 +26,8 @@ type sealedLog struct {
 	rows     map[string]executorkeep.BoxArchiveRow
 	takenBy  map[string]string
 	released []string
+	// naming, where set, is called as a box is named, before it is.
+	naming func()
 }
 
 func newSealedLog() *sealedLog {
@@ -56,6 +58,9 @@ func (l *sealedLog) Put(_ context.Context, _, _ string, archive io.ReadCloser) (
 }
 
 func (l *sealedLog) Name(_ context.Context, row executorkeep.BoxArchiveRow, _ int64) error {
+	if l.naming != nil {
+		l.naming()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if _, named := l.rows[row.Turn]; named {
@@ -232,7 +237,7 @@ func keptFor(t *testing.T, rig *coordRig, m *Manager, logbook *conversationLog, 
 func evict(t *testing.T, rig *coordRig) {
 	t.Helper()
 	c := rig.coordinator
-	c.roomFor(t.Context(), c.diskKeeperOf(Direct), c.keptBudget())
+	c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), c.keptBudget())
 	for {
 		job, sealCtx := c.nextSeal(t.Context())
 		if job == nil {
@@ -265,7 +270,7 @@ func restoringRequest(t *testing.T, rig *coordRig, logbook *conversationLog, tur
 
 	t.Helper()
 	req := continuingBase(turnID, frozenReadOf(logbook, base))
-	req.Session = runnerWrote(t, rig, req.Base, sealed)
+	req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, sealed)
 	return req
 }
 
@@ -412,7 +417,7 @@ func TestATakeOnTheNodeStopsItsBoxsSealAndContinuesInPlace(t *testing.T) {
 		kept, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
 		provider.hold = true
 		c := rig.coordinator
-		c.roomFor(t.Context(), c.diskKeeperOf(Direct), c.keptBudget())
+		c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), c.keptBudget())
 		job, sealCtx := c.nextSeal(t.Context())
 		if job == nil {
 			t.Fatal("the evicted box was not queued to seal")
@@ -580,7 +585,7 @@ func TestASecondSealWaitsForTheFirst(t *testing.T) {
 		keptFor(t, rig, m, logbook, "u2", logbook.endedTurn(t, "c1", "s-other", "c1's"))
 		provider.hold = true
 		c := rig.coordinator
-		c.roomFor(t.Context(), c.diskKeeperOf(Direct), c.keptBudget())
+		c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), c.keptBudget())
 		first, firstCtx := c.nextSeal(t.Context())
 		second, secondCtx := c.nextSeal(t.Context())
 		if first == nil || second == nil {

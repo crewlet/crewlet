@@ -1,11 +1,7 @@
 package executor_test
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -41,11 +37,9 @@ type recordFixture struct {
 
 const fixtureSession = "0b5e0000-0000-4000-8000-000000000001"
 
-// The rows of records named apart from their runner ([recordFixtures]).
-const (
-	geminiChatRow = executor.GeminiCLIName + " chat"
-	qwenChatRow   = executor.QwenCodeName + " chat"
-)
+// qwenChatRow is the row of a record named apart from its runner
+// ([recordFixtures]).
+const qwenChatRow = executor.QwenCodeName + " chat"
 
 // qwenChatLine is a line of a Qwen Code chat file: kind "response" an answered
 // request's ui_telemetry line, "error" a failed attempt's, else an assistant entry.
@@ -63,17 +57,6 @@ func (f recordFixture) of(name string) string {
 		return f.harness
 	}
 	return name
-}
-
-// geminiEntry is a chat file's entry of response id, its tokens tokens.
-func geminiEntry(id string, tokens string) string {
-	return fmt.Sprintf(`{"id":"%s","timestamp":"t","type":"gemini","content":"step","tokens":%s,"model":"gemini-2.5-pro"}`, id, tokens)
-}
-
-// geminiUsage is the usage line a Gemini CLI run's script appends to its
-// stream, its helper's count of the chat file's requests.
-func geminiUsage(requests int) string {
-	return fmt.Sprintf(`{"type":"crewlet_gemini_usage","tokens":{"input":1,"output":1},"requests":%d}`, requests)
 }
 
 func codexUsageRecord(i int) string {
@@ -150,27 +133,6 @@ var recordFixtures = map[string]recordFixture{
 				`{"payload_type":"crewlet.muse_trace","line":`)
 		},
 	},
-	geminiChatRow: {
-		harness: executor.GeminiCLIName,
-		path: func(p executor.Paths) string {
-			return p.GeminiChats() + "/session-2026-11-25T00-00-" + fixtureSession[:8] + ".jsonl"
-		},
-		pointed: true,
-		request: func(i int) []string {
-			id := fmt.Sprintf("r-%d", i)
-			return []string{fmt.Sprintf(`{"id":"u%d","timestamp":"t","type":"user","content":[{"text":"go"}]}`, i),
-				geminiEntry(id, `{"input":1,"output":1}`), geminiEntry(id, `{"input":1,"output":2}`)}
-		},
-		stream: func(own []string) string {
-			n := 0
-			for _, l := range own {
-				if strings.Contains(l, `"type":"user"`) {
-					n++
-				}
-			}
-			return geminiUsage(n) + "\n"
-		},
-	},
 	qwenChatRow: {
 		harness: executor.QwenCodeName,
 		path: func(p executor.Paths) string {
@@ -198,19 +160,12 @@ func fixtureRecord(fixture recordFixture, made, long int) (string, []string) {
 		own = append(own, lines...)
 	}
 	all := append(append([]string{}, fixture.earlier...), own...)
-	if strings.Contains(fixture.path(executor.Paths{Home: "/h"}), "/.gemini/") {
-		all = append([]string{`{"sessionId":"` + fixtureSession + `","kind":"main"}`}, all...)
-	}
 	return strings.Join(all, "\n") + "\n", own
 }
 
 // pointTo names path in b's pointer, with fixture's earlier lines.
 func pointTo(b *sandbox.FakeSandbox, fixture recordFixture, path string) {
-	skip := len(fixture.earlier)
-	if strings.Contains(path, "/.gemini/") {
-		skip = 0 // A GEMINI CHAT FILE'S EARLIER RESPONSES are left out by id ([executor.Paths.GeminiUsageBefore]).
-	}
-	b.Put(executor.PathsFor(b).CountRecord(), path+"\n"+strconv.Itoa(skip)+"\n")
+	b.Put(executor.PathsFor(b).CountRecord(), path+"\n"+strconv.Itoa(len(fixture.earlier))+"\n")
 }
 
 // recordBox is a box for runner with fixture's record, of record, at its
@@ -222,7 +177,6 @@ func recordBox(t *testing.T, runner *executor.Runner, fixture recordFixture) *sa
 	if fixture.pointed {
 		pointTo(b, fixture, fixture.path(p))
 	}
-	b.Put(p.GeminiUsageBefore(), "")
 	return b
 }
 
@@ -456,84 +410,6 @@ func TestACopilotJournalsCheckpointsAreNoRequests(t *testing.T) {
 	}
 }
 
-// A GEMINI CLI RUN IS COUNTED BY ITS RECEIVER'S COUNT OF ITS RESPONSES, live
-// and at its collection: every model's, its flash side calls' included. Past its
-// cap by them, it collects as past it, whatever its chat file states.
-//
-// Mutation: leave the receiver's counter out of Gemini CLI's count, or collect
-// off the chat file's count alone, and a check goes red.
-func TestAGeminiRunIsCountedByItsReceiversCount(t *testing.T) {
-	t.Parallel()
-	runner := executor.New(executor.GeminiCLI{})
-	b := box(t, runner)
-	p := paths(b)
-	b.Put(p.GeminiCount(), keptLine("5"))
-	got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b)
-	if err != nil || got.Requests != 5 {
-		t.Fatalf("the live count reads %+v (%v), want the receiver's five responses", got, err)
-	}
-	if collected, _, err := executor.CollectedRecordCount(t.Context(), runner, b); err != nil || collected != got {
-		t.Fatalf("the collection counts %+v (%v), the live count %+v", collected, err, got)
-	}
-	// COLLECTED BY THE SAME, the larger of it and the chat file's count of the
-	// main model's requests, which here states 4, within a cap of 4.
-	b.Put(executor.GeminiCLI{}.Output(p).Stdout, streamOf(
-		`{"type":"init","session_id":"0b5e0000-0000-4000-8000-000000000001","model":"gemini-2.5-pro"}`,
-		`{"type":"result","status":"success"}`,
-		`{"type":"crewlet_gemini_usage","tokens":{"input":1,"output":1},"requests":4}`))
-	b.Put(p.Findings(), "Outcome: succeeded")
-	b.Put(p.ExitCode(), "0")
-	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 4}, queue.NewAnswerBudget(nil))
-	if err != nil || res.Success || !res.TurnCapExceeded {
-		t.Fatalf("five responses, a side call's among them, under a cap of 4 collect as success %v, exceeded %v "+
-			"(%v); want past the cap", res.Success, res.TurnCapExceeded, err)
-	}
-}
-
-// A GEMINI CLI RUN IS COUNTED BY THE LARGER OF ITS CHAT FILE AND ITS
-// TELEMETRY'S COUNT, live and at its collection alike: its chat file shows each
-// main-model response at once and no side call, its telemetry the side calls
-// too but a batch late, and an exit that skips its flush loses the last batch
-// (measured on 0.70.0: 12 of 20 at a cap of 20, exit 53). Each is a lower
-// bound, so the larger never counts a request the run did not make.
-//
-// Mutation: count the telemetry alone, the chat file alone, or their sum, and
-// a row goes red.
-func TestAGeminiRunIsCountedByTheLargerOfItsRecords(t *testing.T) {
-	t.Parallel()
-	runner := executor.New(executor.GeminiCLI{})
-	chat := recordFixtures[geminiChatRow]
-	for _, c := range []struct {
-		name            string
-		chat, telemetry int
-		want            int
-	}{
-		{"a turn-limit exit lost the telemetry's last second", 20, 12, 20},
-		{"side calls the chat file never shows", 31, 41, 41},
-	} {
-		b := recordBox(t, runner, chat)
-		p := executor.PathsFor(b)
-		chatRecord, _ := fixtureRecord(chat, c.chat, 0)
-		b.Put(chat.path(p), chatRecord)
-		b.Put(p.GeminiCount(), keptLine(strconv.Itoa(c.telemetry)))
-		if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b); err != nil || got.Requests != c.want {
-			t.Errorf("%s: the live count reads %+v (%v), want %d", c.name, got, err, c.want)
-		}
-		b.Put(executor.GeminiCLI{}.Output(p).Stdout, streamOf(
-			`{"type":"init","session_id":"`+fixtureSession+`","model":"gemini-2.5-pro"}`,
-			`{"type":"result","status":"success"}`, geminiUsage(c.chat)))
-		b.Put(p.Findings(), "Outcome: succeeded")
-		b.Put(p.ExitCode(), "0")
-		for turnCap, past := range map[int]bool{c.want: false, c.want - 1: true} {
-			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
-			if err != nil || res.TurnCapExceeded != past {
-				t.Errorf("%s: collected under a cap of %d as exceeded %v (%v), want %v", c.name, turnCap,
-					res.TurnCapExceeded, err, past)
-			}
-		}
-	}
-}
-
 // A QWEN CODE RUN IS COUNTED BY THE LARGER OF ITS STREAM AND ITS CHAT FILE,
 // live and at its collection alike: the stream's usage shows no compression's
 // side requests, the chat file an api_response line for every answered
@@ -650,93 +526,5 @@ func TestACappedOpenCodeRunWhoseCountPluginNeverLoadedIsNeverJudgedWithin(t *tes
 		!res.Success {
 		t.Errorf("with the plugin loaded: success %v, error %q (%v); want the success it reported", res.Success,
 			res.Error, err)
-	}
-}
-
-// A GEMINI CLI RUN'S LIVE COUNT OF ITS CHAT FILE IS ITS HELPER'S COUNT of the
-// same file, which its collection reads off the stream: the distinct responses
-// with tokens, but those the session held as the run began, each counted once
-// however often the file writes it again, a line past the bound included.
-//
-// Mutation: count each entry rather than each response, or count one with no
-// tokens or one the session held already, and the count is not the helper's.
-func TestAGeminiLiveCountIsItsHelpersCount(t *testing.T) {
-	t.Parallel()
-	node := geminiNode(t)
-	fixture := recordFixtures[geminiChatRow]
-	runner := executor.Bounded(executor.New(executor.GeminiCLI{}), sandbox.MaxFailureBytes, countLineBound)
-	record, _ := fixtureRecord(fixture, 5, 2)
-	record += geminiEntry("held-1", `{"input":1}`) + "\n" + geminiEntry("no-tokens", "null") + "\n"
-	b := recordBox(t, runner, fixture)
-	p := executor.PathsFor(b)
-	b.Put(fixture.path(p), record)
-	b.Put(p.GeminiUsageBefore(), "held-1\n")
-
-	chats := t.TempDir()
-	if err := os.WriteFile(filepath.Join(chats, filepath.Base(fixture.path(p))), []byte(record), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before := filepath.Join(t.TempDir(), "before")
-	if err := os.WriteFile(before, []byte("held-1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out, err := exec.CommandContext(t.Context(), node, filepath.Join(".", "gemini_helper.mjs"), "usage", chats,
-		fixtureSession, before).Output()
-	if err != nil {
-		t.Fatalf("the helper's usage: %v", err)
-	}
-	var usage struct {
-		Requests int `json:"requests"`
-	}
-	if err := json.Unmarshal(bytes.TrimSpace(out), &usage); err != nil || usage.Requests != 5 {
-		t.Fatalf("the premise: the helper counts %s (%v), want the five responses", out, err)
-	}
-	got, err := executor.CountingBy(runner, executor.RecordReadBytes).Read(t.Context(), b)
-	if err != nil || got.Requests != usage.Requests {
-		t.Fatalf("the live count reads %+v (%v); the helper counts %d", got, err, usage.Requests)
-	}
-}
-
-// GEMINI CLI'S TELEMETRY IS PINNED TO ITS COUNT RECEIVER, FOR A CAPPED RUN
-// ALONE, in the environment, which outranks every settings file: on, local,
-// prompts out, no file (any file switches the export to the receiver off), and
-// over OTLP/HTTP, to the address the script exports once the receiver listens.
-// Measured on 0.70.0, a home's settings naming its own outfile and endpoint
-// beside these pins wrote nothing there. An uncapped run, whose count nothing
-// reads, sends no telemetry and starts no receiver.
-//
-// Mutation: leave the target unpinned, pin a file, or pin it for an uncapped
-// run, and a check goes red.
-func TestGeminisTelemetryIsPinnedToItsCountReceiverWhenCapped(t *testing.T) {
-	t.Parallel()
-	p := paths(sandbox.NewFakeSandbox("box-1"))
-	want := map[string]string{"GEMINI_TELEMETRY_ENABLED": "true", "GEMINI_TELEMETRY_TARGET": "local",
-		"GEMINI_TELEMETRY_LOG_PROMPTS": "false", "GEMINI_TELEMETRY_OUTFILE": "",
-		"GEMINI_TELEMETRY_OTLP_PROTOCOL": "http"}
-	pinned := func(maxTurns int) map[string]string {
-		got := map[string]string{}
-		req := sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: maxTurns}}
-		for _, pin := range (executor.GeminiCLI{}).Pins(t.Context(), req, p) {
-			got[pin.Name] = pin.Value
-		}
-		return got
-	}
-	capped := pinned(10)
-	for name, value := range want {
-		if got, ok := capped[name]; !ok || got != value {
-			t.Errorf("%s is pinned to %q (pinned %v) for a capped run, want %q", name, got, ok, value)
-		}
-	}
-	for name := range pinned(0) {
-		if strings.HasPrefix(name, "GEMINI_TELEMETRY_") {
-			t.Errorf("an uncapped run pins %s", name)
-		}
-	}
-	for maxTurns, want := range map[int]bool{10: true, 0: false} {
-		script := executor.GeminiCLI{}.Command(sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: maxTurns}},
-			executor.Session{}, p, "")
-		if got := strings.Contains(script, p.GeminiCountReceiver()); got != want {
-			t.Errorf("a run capped at %d starts the receiver: %v, want %v", maxTurns, got, want)
-		}
 	}
 }

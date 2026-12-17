@@ -117,3 +117,21 @@ func TestTheDashboardCountsAStallFromTheEnginesKeepalive(t *testing.T) {
 			"change it to the engine's", client, browserapi.Keepalive)
 	}
 }
+
+// THE DASHBOARD KNOWS WHAT BECAME OF A HAND-BACK'S NOTE, both ways: a
+// person is told whether the note they handed a browser back with reached the
+// agent from the hand-back's 200, and a value the dashboard does not know is
+// said as a fate nobody can tell, so a copy short of the engine's hides a
+// note's fate the engine knows, and one naming more words a fate nothing says.
+//
+// Mutation: drop `undelivered` from contract/browser.ts's
+// BROWSER_NOTE_DELIVERIES, or add a delivery to browserapi.NoteDeliveries,
+// and this names it.
+func TestTheDashboardKnowsWhatBecameOfAHandBacksNote(t *testing.T) {
+	t.Parallel()
+	client, engine := clientList(t, "BROWSER_NOTE_DELIVERIES"), sortedStrings(browserapi.NoteDeliveries())
+	if !slices.Equal(client, engine) {
+		t.Errorf("the dashboard knows a note %v and a hand-back says %v: change contract/browser.ts's "+
+			"BROWSER_NOTE_DELIVERIES to the engine's set", client, engine)
+	}
+}

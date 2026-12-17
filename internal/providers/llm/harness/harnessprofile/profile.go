@@ -62,7 +62,7 @@ func (m OutputMode) Valid() bool {
 // array index.
 //
 // A usage path may take [PathEvery], summing the count under each member that
-// has one (Gemini CLI keys counts by model, `stats.models.<model>.tokens`). Only
+// has one (Muse Code keys counts by model, `payload.models.<model>`). Only
 // usage paths may ([Profile.Validate]): for an answer or flag, which member's
 // value would be a guess.
 type Path []string
@@ -97,15 +97,13 @@ func PathList(paths []Path) string {
 //
 // Reasoning is ADDED to output (billed as output): declare it only where the
 // vendor's output excludes it (OpenCode 2.0); OpenAI's counts it inside, so
-// adding it there charges it twice. ToolPrompt is the input-side twin: tokens a
-// MODEL-SIDE tool put before the model (Gemini's toolUsePromptTokenCount).
+// adding it there charges it twice.
 type UsagePaths struct {
 	Input      []Path `yaml:"input,omitempty"`
 	Output     []Path `yaml:"output,omitempty"`
 	CacheRead  []Path `yaml:"cache_read,omitempty"`
 	CacheWrite []Path `yaml:"cache_write,omitempty"`
 	Reasoning  []Path `yaml:"reasoning,omitempty"`
-	ToolPrompt []Path `yaml:"tool_prompt,omitempty"`
 
 	// InputIncludesCache declares that the input count is ALREADY the whole
 	// prompt, cached tokens inside, so the cache figures only break it down.
@@ -516,8 +514,8 @@ func (s SeedScope) Valid() bool { return s == SeedHome || s == SeedWork }
 
 // SeedFile is a settings file the engine writes for the harness before a call.
 //
-// For vendors taking tool policy from a file, not a flag (Gemini CLI's policy
-// files, OpenCode's opencode.json). Content is written verbatim at 0600.
+// For vendors taking tool policy from a file, not a flag (OpenCode's
+// opencode.json, Qwen Code's settings). Content is written verbatim at 0600.
 type SeedFile struct {
 	// Path is relative to the scope's root. Never absolute, never
 	// escaping it.
@@ -564,9 +562,9 @@ func (f SeedFile) Scope() SeedScope {
 // Channel is one way a harness takes a system prompt: as an argument, as a file
 // named by an environment variable, or as a file it finds by its location.
 //
-// Vendors ship all three and `--help` shows only the first: Gemini CLI and Qwen
-// take a file a VARIABLE names, with no flag; OpenCode takes no path and
-// DISCOVERS the file where its vendor says to look.
+// Vendors ship all three and `--help` shows only the first: Qwen Code takes a
+// file a VARIABLE names, with no flag; OpenCode takes no path and DISCOVERS
+// the file where its vendor says to look.
 type Channel struct {
 	// Args is the argv the channel adds, with one of two placeholders:
 	//
@@ -580,7 +578,7 @@ type Channel struct {
 	Args []string `yaml:"args,omitempty"`
 
 	// Env is an environment variable naming a file the harness reads its
-	// system prompt from (`GEMINI_SYSTEM_MD`); preferred over Args, the text
+	// system prompt from (`QWEN_SYSTEM_MD`); preferred over Args, the text
 	// never reaching argv. Not both: the harness would get the text twice.
 	Env string `yaml:"env,omitempty"`
 
@@ -999,14 +997,13 @@ type Profile struct {
 	Env map[string]string `yaml:"env,omitempty"`
 
 	// SubscriptionEnv is child environment set under auth.mode subscription
-	// alone, after the operator's env, telling a harness that picks its sign-in
-	// from its environment to use the seat home's login. Its own field because
-	// under api-key the same setting would overrule the key: Gemini CLI picks
-	// its sign-in from settings or environment (GOOGLE_GENAI_USE_GCA=true
-	// first, GEMINI_API_KEY after) and a copied login selects nothing
-	// (subscription calls exited 41, 0.70.0). Never a credential, the
-	// profile's token_env or api_key_env, a variable the engine sets to isolate
-	// the call or one env sets too, or empty.
+	// alone, after the operator's env, telling a harness that picks its
+	// sign-in from its environment to use the seat home's login. Its own field
+	// because under api-key the same setting would overrule the key: a harness
+	// that picks its sign-in from settings or environment, a login switch
+	// before its key, signs in with neither when only a login was copied.
+	// Never a credential, the profile's token_env or api_key_env, a variable
+	// the engine sets to isolate the call or one env sets too, or empty.
 	SubscriptionEnv map[string]string `yaml:"subscription_env,omitempty"`
 
 	// PassthroughEnv names engine environment variables forwarded to the child.
@@ -1271,16 +1268,15 @@ type Profile struct {
 	// where the harness has no way ([ImageInput]).
 	ImageInput *ImageInput `yaml:"image_input,omitempty"`
 
-	// KeySeedFiles are settings files written into a seat's KEY home alone (used
-	// when signing in with a key: api-key, or inherit-env) after seed_files,
-	// each over a seed_files entry at the same path. The counterpart of
-	// [Profile.SubscriptionEnv], for a harness picking its sign-in from SETTINGS
-	// before its environment: Gemini CLI takes an operator's
-	// GOOGLE_GEMINI_BASE_URL gateway as a sign-in it then refuses (exit 41)
-	// unless its settings name the key sign-in, and those settings in a login
-	// home would send subscription calls to a key it lacks (0.70.0). Key and
-	// login homes are two directories ([Workspace.AcquireForKey]). Home only:
-	// a call's working directory knows nothing of how it signs in.
+	// KeySeedFiles are settings files written into a seat's KEY home alone
+	// (used when signing in with a key: api-key, or inherit-env) after
+	// seed_files, each over a seed_files entry at the same path. The
+	// counterpart of [Profile.SubscriptionEnv], for a harness picking its
+	// sign-in from SETTINGS before its environment: settings naming the key
+	// sign-in, which such a harness needs beside an operator's gateway, would
+	// send a login home's subscription calls to a key it lacks. Key and login
+	// homes are two directories ([Workspace.AcquireForKey]). Home only: a
+	// call's working directory knows nothing of how it signs in.
 	KeySeedFiles []SeedFile `yaml:"key_seed_files,omitempty"`
 
 	// MCP is how the harness is handed a phase's tools as an MCP server
@@ -1296,11 +1292,10 @@ type Profile struct {
 	Cap *Cap `yaml:"cap,omitempty"`
 
 	// FailureMarkers are sentinels the harness writes on stderr when its own
-	// confinement failed to load (a policy file it could not read), after which
-	// it runs on vendor defaults. Matched as each stderr line arrives, on every
-	// call; the run is stopped at once and fails, since a harness with its tool
-	// policy unloaded must not use the tools that policy denies (Gemini CLI
-	// reports "Policy file error" and carries on, measured on 0.70.0).
+	// confinement failed to load (a policy file it could not read), after
+	// which it runs on vendor defaults. Matched as each stderr line arrives,
+	// on every call; the run is stopped at once and fails, since a harness
+	// with its tool policy unloaded must not use the tools that policy denies.
 	FailureMarkers []string `yaml:"failure_markers,omitempty"`
 }
 

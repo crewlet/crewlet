@@ -178,7 +178,7 @@ func TestAnOversizedBundleIsRefusedRatherThanPartlyRestored(t *testing.T) {
 
 // A BUNDLE RESTORES ONLY INTO THE HARNESS IT NAMES. A bundle is keyed by the entry
 // (CREWLET_LLM_CLI_<KEY>_CREDENTIALS or auth.credential_bundle), not its harness, so a
-// moved entry still restores its bundle. Judged by file names alone (six harnesses keep
+// moved entry still restores its bundle. Judged by file names alone (five harnesses keep
 // an `auth.json`), codex's bundle was written into pi's login and turned away later restores.
 //
 // Every built-in harness's bundle, restored and imported into every other harness's
@@ -478,8 +478,8 @@ func TestLogoutRemovesTheCredentialEvenIfTheVendorCommandFails(t *testing.T) {
 	}
 }
 
-// The three harnesses whose login is browser OAuth must say so in a sentence an
-// operator can act on, rather than hanging on a prompt or failing obscurely.
+// A harness whose login is browser OAuth must say so in a sentence an operator
+// can act on, rather than hanging on a prompt or failing obscurely.
 func TestAHarnessWithNoCredentialLoginExplainsItself(t *testing.T) {
 	t.Parallel()
 	p := loginProvider(t)
@@ -1111,8 +1111,8 @@ func TestALogoutIsNotUndoneByTheConfiguredBundle(t *testing.T) {
 
 // THE WAY BACK FROM A LOGOUT IS WHAT THE PROFILE OFFERS. The decline and the
 // notice once named `crewlet llm login <key>` to every entry, including ones
-// whose harness declares no login subcommand (qwen-code, grok, gemini-cli), so the
-// first remedy an operator tried refused. Each route is named exactly when the
+// whose harness declares no login subcommand (qwen-code, grok), so the first
+// remedy an operator tried refused. Each route is named exactly when the
 // profile has what it needs, and an import, which needs nothing, always is.
 //
 // Mutation: name any route unconditionally, and its "absent" case is red.

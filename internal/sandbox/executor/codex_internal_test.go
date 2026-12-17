@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -450,4 +451,24 @@ func TestACodexRunCountsASubAgentsResponsesOnlyUnderItsOwnTurns(t *testing.T) {
 			t.Errorf("the run's spend is %s (%s) for an earlier run's lines the bound dropped", gap, why)
 		}
 	})
+}
+
+// A CODEX RUN KILLED BEFORE ITS SUB-AGENTS' COUNT IS UNKNOWN: a kill (the job's,
+// its box's) ends the script before it adds the count of the run's sub-agents
+// ([codexSubagentsEvent]), and Codex's own stream says nothing of a spawned
+// thread, so a run that started one reads as one whose sub-agents' ends
+// nobody read (measured on 0.171.0: killed with its child mid-request, no
+// count line). With the count, it reads as that says.
+//
+// Mutation: read no count as none spawned, and the killed run is unmarked.
+func TestACodexRunKilledBeforeItsSubAgentsCountIsUnknown(t *testing.T) {
+	t.Parallel()
+	stream := codexStream(t, "stream-mcp.jsonl")
+	if res := decodeAll(&codexEvents{}, stream); res.SubagentGap != types.SubagentUnknown {
+		t.Errorf("a run with a thread and no sub-agent count is marked %q, want unknown", res.SubagentGap)
+	}
+	counted := slices.Concat(stream, []byte(`{"type":"`+codexSubagentsEvent+`","spawned":1,"active":0,"undelivered":0}`+"\n"))
+	if res := decodeAll(&codexEvents{}, counted); res.SubagentGap != "" {
+		t.Errorf("a run whose count read its sub-agent delivered is marked %q, want none", res.SubagentGap)
+	}
 }

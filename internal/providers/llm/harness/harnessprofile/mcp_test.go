@@ -148,10 +148,6 @@ func TestABrokenToolRouteIsRefusedByName(t *testing.T) {
 		"rules that never begin a request": {map[string]any{"requests": map[string]any{
 			"events": []any{map[string]any{"text": []any{"t"}, "match": []any{map[string]any{"path": []any{"type"}, "equals": "x"}}}},
 		}}, "neither opens a request, names one by id, nor closes one"},
-		"a whole event naming no request": {map[string]any{"requests": map[string]any{
-			"events": []any{map[string]any{"opens": true, "whole": true, "text": []any{"t"},
-				"match": []any{map[string]any{"path": []any{"type"}, "equals": "x"}}}},
-		}}, "requests.events[0] is whole but names no id"},
 		"a namespace nothing says is the host's": {map[string]any{"requests": map[string]any{
 			"events": []any{map[string]any{"opens": true, "match": []any{map[string]any{"path": []any{"type"}, "equals": "x"}},
 				"call": map[string]any{"name": []any{"name"}, "namespace": []any{"ns"}}}},

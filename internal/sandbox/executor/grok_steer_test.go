@@ -63,8 +63,8 @@ func grokReachesTheBridgesTool(t *testing.T) {
 	endpoint := probeBridge(t, &grokInbox{}, &probeLedger{})
 	box := sandbox.NewFakeSandbox("b")
 	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-		if cmd == "uname -m" {
-			return sandbox.ExecResult{Stdout: "x86_64\n"}, nil
+		if cmd == executor.NoteHelperUname {
+			return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
 		}
 		return sandbox.ExecResult{}, nil
 	}

@@ -34,11 +34,6 @@ var requestStreams = map[string]func(n int) string{
 			`{"type":"crewlet.usage"}`,
 			each(n, `{"type":"session.usage_record","data":{"usage":{"inputTokens":%d,"outputTokens":1}}}`))
 	},
-	executor.GeminiCLIName: func(n int) string {
-		return streamOf(`{"type":"init","session_id":"0b5e0000-0000-4000-8000-000000000001","model":"gemini-2.5-pro"}`,
-			`{"type":"result","status":"success"}`,
-			fmt.Sprintf(`{"type":"crewlet_gemini_usage","tokens":{"input":1,"output":1},"requests":%d}`, n))
-	},
 	executor.GrokName: func(n int) string {
 		return streamOf(each(n, `{"type":"usage","usage":{"input_tokens":0,"output_tokens":0,"n":%d}}`),
 			`{"type":"text","data":"done"}`,
@@ -167,15 +162,6 @@ func reportedRun(t testing.TB, h executor.Harness, stream string) (*executor.Run
 		// ITS COUNT PLUGIN'S COUNTER BESIDE IT, loaded: a request for each step
 		// the stream names.
 		b.Put(p.OpenCodeCount(), keptLine(strconv.Itoa(strings.Count(stream, `"type":"step_start"`))))
-	}
-	if h.Name() == executor.GeminiCLIName {
-		// ITS RECEIVER'S COUNT BESIDE IT, which its collection counts: as many
-		// responses as the stream's own record states requests.
-		made := 0
-		if m := regexp.MustCompile(`"requests":([0-9]+)`).FindStringSubmatch(stream); m != nil {
-			made, _ = strconv.Atoi(m[1])
-		}
-		b.Put(p.GeminiCount(), keptLine(strconv.Itoa(made)))
 	}
 	return runner, b
 }
@@ -307,7 +293,7 @@ var capStops = map[string]struct {
 	inFlight int
 	stopped  func(n int) string
 }{
-	executor.ClaudeCodeName: {}, executor.CopilotName: {}, executor.GeminiCLIName: {}, executor.GrokName: {},
+	executor.ClaudeCodeName: {}, executor.CopilotName: {}, executor.GrokName: {},
 	executor.KimiName: {}, executor.MuseName: {}, executor.OpenCodeName: {},
 	executor.PiName: {}, executor.QwenCodeName: {}, executor.AntigravityCLIName: {},
 	executor.HermesName: {inFlight: 1, stopped: func(n int) string {

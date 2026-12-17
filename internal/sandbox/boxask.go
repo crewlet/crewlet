@@ -235,7 +235,12 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 		reply.Code, reply.Detail = BoxArchiveRefused, detail
 		return reply
 	}
-	r, found, err := c.keptOf(ctx, req.BaseTurn)
+	m := c.mgr()
+	store := hostRecordsIn(m)
+	if store == nil {
+		return c.namedOr(ctx, reply, req, "this node keeps no box")
+	}
+	r, found, err := recordOf(ctx, store, req.BaseTurn)
 	switch {
 	case err != nil:
 		return unsealed(executorkeep.BoxFailed, "the node's kept boxes could not be read: "+err.Error())
@@ -243,19 +248,33 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 		return c.namedOr(ctx, reply, req, "no box is kept here for the turn")
 	case r.Handle != req.Handle:
 		return refused("the turn's box is kept for another seat")
-	case r.TakenBy != "":
+	case r.TakenBy != "" && r.TakenBy != req.Turn:
 		return unsealed(executorkeep.BoxTaken, "a turn on this node took the box")
 	case r.Gone != "":
-		return unsealed(r.Gone, "the box is gone: "+string(r.Gone))
+		// NAMED ON THE LOG as its record was closed ([Coordinator.sealBox]), or
+		// gone for the reason it says.
+		named := c.namedOr(ctx, reply, req, "the box is gone: "+string(r.Gone))
+		if named.Code == BoxArchiveUnsealed {
+			named.Loss = r.Gone
+		}
+		return named
 	}
-	keeper := c.keeperOf(r.Placement)
+	if r.TakenBy != "" {
+		switch left, err := c.ownTake(ctx, r); {
+		case err != nil:
+			return unsealed(executorkeep.BoxFailed, "the turn's run could not be read: "+err.Error())
+		case !left:
+			return unsealed(executorkeep.BoxTaken, "the turn itself runs in the box on this node")
+		}
+	}
+	keeper := keeperIn(m, r.Placement)
 	if why := c.sealOff(ctx, keeper); why != "" {
 		return unsealed(executorkeep.BoxArchiveOff, why)
 	}
 	if why := c.askLicensed(ctx, ask, r); why != "" {
 		return refused(why)
 	}
-	job, asker, busy := c.askSeal(ctx, r, ask)
+	job, asker, busy := c.askSeal(ctx, m, r, ask)
 	if busy != "" {
 		reply.Code, reply.Detail = BoxArchiveBusy, busy
 		return reply
@@ -311,6 +330,25 @@ func (c *Coordinator) namedOr(ctx context.Context, reply BoxArchiveReply, req Bo
 	return reply
 }
 
+// ownTake reports whether r's box, which the asking turn itself took here, was
+// left by a launch cut before the turn ran in it: no launch of the turn is under
+// way on this node, and its row does not name the box. Such a box is as its last
+// turn left it, so it moves to the turn's launch made again elsewhere, as a
+// launch made again here takes it back ([KeptBox.WaitsFor]).
+func (c *Coordinator) ownTake(ctx context.Context, r KeptBox) (bool, error) {
+	c.kept.mu.Lock()
+	launching := c.kept.taking[r.TakenBy] > 0
+	c.kept.mu.Unlock()
+	if launching {
+		return false, nil
+	}
+	run, found, err := c.pending.Get(ctx, r.TakenBy)
+	if err != nil {
+		return false, err
+	}
+	return !found || run.SandboxID != r.Box, nil
+}
+
 // askLicensed is why the ask may not seal r, "" where it may: the base turn's
 // row names a session, this conversation, and this node as its box's keeper,
 // and the asker holds the seat.
@@ -340,7 +378,7 @@ func (c *Coordinator) askLicensed(ctx context.Context, ask ArchiveAsk, r KeptBox
 
 // askSeal joins ask to the seal of r's box, queuing one where none is: why it
 // is busy instead, where an asked seal waits already.
-func (c *Coordinator) askSeal(ctx context.Context, r KeptBox, ask ArchiveAsk) (*sealJob, *sealAsker, string) {
+func (c *Coordinator) askSeal(ctx context.Context, m *Manager, r KeptBox, ask ArchiveAsk) (*sealJob, *sealAsker, string) {
 	asker := &sealAsker{by: ask.AnswerBy, holds: ask.Holds}
 	c.kept.mu.Lock()
 	defer c.kept.mu.Unlock()
@@ -357,7 +395,7 @@ func (c *Coordinator) askSeal(ctx context.Context, r KeptBox, ask ArchiveAsk) (*
 		}
 	}
 	if !queued {
-		job = &sealJob{record: r, done: make(chan struct{})}
+		job = &sealJob{record: r, manager: m, done: make(chan struct{})}
 		c.kept.sealing[r.Box] = job
 	}
 	if job.askers == nil {

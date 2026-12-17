@@ -43,8 +43,8 @@ done
 _crewlet_rest=${_crewlet_rest# }
 _crewlet_rest=${_crewlet_rest% }
 
-# A HARNESS'S BLANK core.hooksPath, set aside with the run's entry: Gemini
-# CLI's shell appends GIT_CONFIG_COUNT entries emptying it to keep the
+# A HARNESS'S BLANK core.hooksPath, set aside with the run's entry: a
+# harness's shell may append GIT_CONFIG_COUNT entries emptying it to keep the
 # repository's hooks from running, and the run's entry, read after every COUNT
 # entry, already outranks them; left in place, it would hide the repository's
 # hooks from the lookup below. An entry giving a directory stays: it is the

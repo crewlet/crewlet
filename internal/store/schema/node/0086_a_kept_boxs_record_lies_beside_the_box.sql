@@ -1,0 +1,11 @@
+-- A kept box's record lies beside the box: a file under the box root, not a
+-- row here.
+--
+-- A node holding no data deletes this file at every start, so the rows in it
+-- went while the boxes they kept stayed, and the node's sweep then reclaimed
+-- every one. The record now goes where the boxes go
+-- (internal/sandbox/keptfiles.go, adr/0204), and `kept_boxes` has no writer or
+-- reader left. Dropped, its index with it.
+--
+-- WHO HAS TO AGREE ON IT: this node alone, as every row dropped here was.
+DROP TABLE IF EXISTS kept_boxes;

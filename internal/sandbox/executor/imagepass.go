@@ -11,13 +11,13 @@ import (
 // MEDIA A SESSION'S LINE HOLDS INLINE IS PASSED, NEVER HELD OR BOUNDED: a walk
 // that passes images ([lineWalk.passImages]) walks every value its reader
 // passes over ([lineWalk.pass]), reads each payload a piece at a time and
-// counts it out of the line's bound ([lineSource.skipped]), so the bound
-// holds what the reader keeps. A payload is media of any type, not only an
-// image: no reader keeps base64 as text. A text it is joined into shows its
-// place and size ([mediaPlaceholder]), and so does a value shown as written
+// counts it out of the line's bound ([lineSource.skipped]), so the bound holds
+// what the reader keeps. A payload is media of any type, not only an image: no
+// reader keeps base64 as text. A text it is joined into shows its place and
+// size ([mediaPlaceholder]), and so does a value shown as written
 // ([asWrittenImages]). Codex 0.171.0 inlines images as data URLs, a real one
-// past 100 MiB; Hermes 0.23.3 keeps those a compaction kept; Gemini CLI and
-// Qwen Code write any file or MCP medium as `inlineData`, its base64 raw.
+// past 100 MiB; Hermes 0.23.3 keeps those a compaction kept; Qwen Code writes
+// any file or MCP medium as `inlineData`, its base64 raw.
 
 // imageSlack is what a walk that passes images takes of a line past its bound
 // before the source stops handing it on: the most bytes of an image taken
@@ -149,8 +149,8 @@ func (w *lineWalk) pass(k jsonscan.Kind) error {
 }
 
 // passInline passes over an `inlineData` object, its opening brace current:
-// its `data`, base64 of any media type (Gemini CLI 0.70.0 writes it before or
-// after `mimeType`, by the tool), passed whole, as is any payload in the rest.
+// its `data`, base64 of any media type (written before or after `mimeType`, by
+// the tool), passed whole, as is any payload in the rest.
 func (w *lineWalk) passInline() error {
 	return w.members(func(name string, k jsonscan.Kind) error {
 		if name == "data" && k == jsonscan.String {
@@ -491,42 +491,5 @@ func (a *asWrittenImages) headByte(c byte) {
 	case told == headNot, c == '\\':
 		a.out = append(a.out, a.head...)
 		a.at, a.escaped = writtenString, c == '\\'
-	}
-}
-
-// passing counts a string read as text out of the line's bound where it is a
-// payload: told by its head ([dataURLHead]) on a walk that passes images, or
-// from its first byte where the walk reads an inline one ([lineWalk.inline]).
-// Its head is the walk's ([lineWalk.head]); taken is what it read before.
-type passing struct {
-	telling, on bool
-	taken       int64
-}
-
-// start starts a string's text on w.
-func (p *passing) start(w *lineWalk) {
-	*p = passing{telling: w.images && !w.inline, on: w.images && w.inline}
-	w.head = w.head[:0]
-}
-
-// read takes b, the string's next bytes read.
-func (p *passing) read(w *lineWalk, b []byte) {
-	switch {
-	case p.on:
-		w.src.skipped += int64(len(b))
-		return
-	case !p.telling:
-		return
-	}
-	p.taken += int64(len(b))
-	w.head = append(w.head, b[:min(len(b), cap(w.head)-len(w.head))]...)
-	switch dataURLHead(w.head) {
-	case headMedia:
-		p.on, p.telling = true, false
-		w.src.skipped += p.taken
-	case headNot:
-		p.telling = false
-	default:
-		p.telling = len(w.head) < cap(w.head)
 	}
 }

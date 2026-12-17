@@ -407,6 +407,48 @@ func testAStopsCollectionIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbo
 	}
 }
 
+// THAT A RUN'S BOX IS DONE WITH IS RECORDED ONCE, AS A STEP OF ITS DECIDED ENDING, and
+// stays through the ending's later steps: an attempt after a crash reads it to
+// leave a box its next turn may have by then.
+func testABoxDoneWithIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	mark := func(turn, ending string) bool {
+		t.Helper()
+		marked, err := s.MarkBoxDone(ctx, turn, ending)
+		if err != nil {
+			t.Fatalf("MarkBoxDone(%s) = %v", turn, err)
+		}
+		return marked
+	}
+	mustLaunched(t, s, run("t1"))
+	if mark("t1", "") || mustGet(t, s, "t1").BoxDone {
+		t.Error("a live run's box was recorded done with, with no ending to have decided on it")
+	}
+	ending := decide(t, s, "t1", everyJob(sandbox.Fence{}, sandbox.Active)).Ending.ID
+	if mark("t1", "another-ending") || mustGet(t, s, "t1").BoxDone {
+		t.Error("another ending's mark was recorded")
+	}
+	if !mark("t1", ending) || !mustGet(t, s, "t1").BoxDone {
+		t.Fatal("the ending's mark was not recorded")
+	}
+	if mark("t1", ending) {
+		t.Error("the mark was recorded twice")
+	}
+	owed := json.RawMessage(`{"outcome":"done"}`)
+	if _, ok, err := s.OweEnd(ctx, "t1", owed); err != nil || !ok {
+		t.Fatalf("OweEnd = %v, %v", ok, err)
+	}
+	if ok, err := s.ClearEnd(ctx, "t1", owed); err != nil || !ok {
+		t.Fatalf("ClearEnd = %v, %v", ok, err)
+	}
+	if !mustGet(t, s, "t1").BoxDone {
+		t.Error("recording the turn's end forgot its box is done with")
+	}
+	if mark("t-gone", ending) {
+		t.Error("a run that is gone was recorded")
+	}
+}
+
 // A STOP OF A JOB A COLLECTION ALREADY READ IS REFUSED, IN THE DECIDING WRITE.
 // A claim whose collection read the box and whose resume then gave it back —
 // held by the seat's budget, or for a retry — puts the row back in running, a

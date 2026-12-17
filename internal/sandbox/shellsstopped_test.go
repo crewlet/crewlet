@@ -1,0 +1,168 @@
+package sandbox
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+// A RUN'S STOPPED SHELLS ARE NAMED WITHIN A BOUND: at most five, each one line
+// of at most 200 characters, the rest counted. A command may be a whole
+// heredoc, and the report reaches the next turn's prompt.
+//
+// Mutation: keep a sixth name, or a command's second line, or cut past 200,
+// and a case below reads it.
+func TestTheShellsARunStoppedAreNamedWithinABound(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", 300)
+	heredoc := "cat > notes.md <<'EOF'\n" + strings.Repeat("a line of notes\n", 500) + "EOF"
+	for _, tc := range []struct {
+		name  string
+		in    []string
+		want  []string
+		more  int
+		check func(t *testing.T, kept []string)
+	}{
+		{name: "six names keep five and count one", in: []string{"a", "b", "c", "d", "e", "f"},
+			want: []string{"a", "b", "c", "d", "e"}, more: 1},
+		{name: "a heredoc is its first line", in: []string{heredoc}, want: []string{"cat > notes.md <<'EOF'…"}},
+		{name: "one line of exactly 200 stays whole", in: []string{long[:200]}, want: []string{long[:200]}},
+		{name: "a longer line is cut to 200", in: []string{long + "\nmore"}, check: func(t *testing.T, kept []string) {
+			if len(kept) != 1 || utf8.RuneCountInString(kept[0]) != MaxShellNameRunes ||
+				!strings.HasSuffix(kept[0], "…") || strings.Contains(kept[0], "\n") {
+				t.Errorf("kept %q; want one line of %d characters ending in an ellipsis", kept, MaxShellNameRunes)
+			}
+		}},
+		{name: "a cut splits no character", in: []string{strings.Repeat("é", 250)}, check: func(t *testing.T, kept []string) {
+			if !utf8.ValidString(kept[0]) || utf8.RuneCountInString(kept[0]) != MaxShellNameRunes {
+				t.Errorf("kept %q; want %d whole characters", kept, MaxShellNameRunes)
+			}
+		}},
+		{name: "none is nothing", in: nil, want: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			kept, more := BoundShells(tc.in)
+			if tc.check != nil {
+				tc.check(t, kept)
+				return
+			}
+			if !slices.Equal(kept, tc.want) || more != tc.more {
+				t.Errorf("BoundShells kept %q and %d more; want %q and %d", kept, more, tc.want, tc.more)
+			}
+		})
+	}
+}
+
+// A SHELL'S NAME NEVER KEEPS A CREDENTIAL: the name reaches the next turn's
+// prompt and the run's record, so each is redacted whole, as the report is,
+// before its first line is taken and cut: a token in a name, one the
+// 200-character cut falls in, and one on a later line are none of them kept,
+// not even in part.
+//
+// Mutation: redact after the cut, and the straddling token's head is kept;
+// redact nothing, and the first is.
+func TestAShellsNameNeverKeepsACredential(t *testing.T) {
+	t.Parallel()
+	token := "ghp_" + strings.Repeat("Zz9", 12)
+	for _, tc := range []struct{ name, in string }{
+		{"in the name", "curl -H 'Authorization: token " + token + "' https://example.com"},
+		{"straddling the cut", strings.Repeat("a", MaxShellNameRunes-10) + " " + token},
+		{"on a later line", "echo start\nexport GH_TOKEN=" + token},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			kept, _ := BoundShells([]string{tc.in})
+			if len(kept) != 1 || strings.Contains(kept[0], token[:8]) {
+				t.Errorf("BoundShells kept %q; want no part of the token", kept)
+			}
+		})
+	}
+}
+
+// A RUN THAT ENDED ON ITS OWN OVER SHELLS IT LEFT IN THE BACKGROUND SAYS SO,
+// UNMARKED: its report names them as stopped with it, their results not in its
+// answer, while the run stays a success with no sub-agent or spend mark and
+// nothing counted, since the answer is the main agent's whole.
+//
+// Mutation: drop the report's line, or mark the run, and it reads so.
+func TestARunWhoseBackgroundShellsEndedWithItSaysSoUnmarked(t *testing.T) {
+	t.Parallel()
+	meter := &countedMeter{}
+	rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.Collects = meter })
+	rig.launch("t1")
+	rig.runner.Finish(Result{Success: true, Text: "fixed the flake", InputTokens: 9000, OutputTokens: 700,
+		ShellsStopped: []string{"sleep 100000", "npm run dev"}, ShellsStoppedMore: 2})
+	payload, ev := rig.completion("t1")
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+		t.Fatalf("OnCompleted: %v", err)
+	}
+	resumed := rig.resumer.calls()
+	want := `Shells it left running in the background were stopped with the run before they finished, ` +
+		`so their results are not in its answer: "sleep 100000", "npm run dev" (and 2 more).`
+	if len(resumed) != 1 || !resumed[0].Success || !strings.Contains(resumed[0].Answer, want) {
+		t.Fatalf("the turn resumed on %+v; want a success whose report says %q", resumed, want)
+	}
+	if recs := rig.collected(); len(recs) != 1 || recs[0].SubagentGap != "" || recs[0].SpendGap != "" || recs[0].Failed {
+		t.Errorf("published %+v; want one record, unmarked and not failed", recs)
+	}
+	meter.mu.Lock()
+	defer meter.mu.Unlock()
+	if len(meter.subs) != 0 || len(meter.gaps) != 0 {
+		t.Errorf("the meter counted sub-agent gaps %v and spend gaps %v; want none", meter.subs, meter.gaps)
+	}
+}
+
+// A RUN THE ENGINE ENDED, OR LOST, NAMES NO SHELL: its report says it was cut
+// short, which ended them, whether the engine ended it (asked to end in its
+// box, or at its turn's wall-clock cap) or its host took it down.
+//
+// Mutation: drop the gate on an engine's end, or on a lost run's report, and
+// its report names them.
+func TestARunTheEngineEndedNamesNoShellItStopped(t *testing.T) {
+	t.Parallel()
+	shells := []string{"sleep 100000"}
+	for _, tc := range []struct {
+		name  string
+		said  string
+		stage func(t *testing.T, rig *coordRig) error
+	}{
+		{name: "asked to end in its box", said: "engine ended the run", stage: func(t *testing.T, rig *coordRig) error {
+			rig.launch("t1")
+			rig.runner.Finish(Result{Text: "half done", JobEnd: JobEndAsked, ShellsStopped: shells})
+			return rig.complete("t1")
+		}},
+		// AT ITS CAP, STILL WORKING: the engine ends it, the box then saying
+		// what it had done by then.
+		{name: "at its wall-clock cap", said: "wall-clock cap", stage: func(t *testing.T, rig *coordRig) error {
+			rig.launchUntil("t1", rig.now.Add(-time.Minute))
+			rig.runner.EndsAs(Result{Text: "half done", ShellsStopped: shells})
+			return rig.complete("t1")
+		}},
+		{name: "lost with its host", said: "half done", stage: func(t *testing.T, rig *coordRig) error {
+			return loseAndClaim(t, rig, Result{Text: "half done", ShellsStopped: shells})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			if err := tc.stage(t, rig); err != nil {
+				t.Fatalf("OnCompleted: %v", err)
+			}
+			resumed := rig.resumer.calls()
+			if len(resumed) != 1 || strings.Contains(resumed[0].Answer, "sleep 100000") ||
+				!strings.Contains(resumed[0].Answer, tc.said) {
+				t.Errorf("the turn resumed on %s; want one report naming no shell, saying %q", fmt.Sprint(resumed), tc.said)
+			}
+		})
+	}
+}
+
+// complete fires turnID's completion and collects it.
+func (r *coordRig) complete(turnID string) error {
+	payload, ev := r.completion(turnID)
+	return r.coordinator.OnCompleted(r.t.Context(), payload, ev)
+}

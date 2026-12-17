@@ -1119,6 +1119,8 @@ const KEPT = {
   relay_seen: null,
   watchers: [],
   watchers_more: 0,
+  control: null,
+  may_control: false,
 };
 
 /** A turn parked on one launch still out, announced with a ready browser. */

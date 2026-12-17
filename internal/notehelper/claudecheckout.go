@@ -27,8 +27,8 @@ func runClaudeNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr
 
 // runHookNested is one firing of a command hook that hands the checkouts
 // cloned since the last ([handNested]) as its additionalContext under event,
-// in render's shape: Claude Code's, Gemini CLI's and Qwen Code's hooks read
-// one answer alike (measured). A subagent's firing, or one whose input does
+// in render's shape: Claude Code's and Qwen Code's hooks read one answer alike
+// (measured). A subagent's firing, or one whose input does
 // not read within [maxHookInput], claims nothing ([hookAgent]).
 func runHookNested(f flags, stdin io.Reader, stdout, stderr io.Writer, event string,
 	render func([]handedCheckout, []string) string) int {

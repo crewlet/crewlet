@@ -573,9 +573,7 @@ The prerequisites that legitimately vary by machine:
   extension API, beside a stand-in of the one module of pi's it imports; and
   `grok_internal_test.go` and `grok_trim_internal_test.go` run Grok Build's
   helper (`grok_helper.mjs`) on session stores of the release, which it reads
-  with node's own SQLite; and `gemini_count_test.go` runs Gemini CLI's
-  count receiver (`gemini_count.mjs`), reading what it holds through
-  `gemini_count_held_probe.mjs`. That package is in the parallel half, so `make test` requires node and CI's race
+  with node's own SQLite. That package is in the parallel half, so `make test` requires node and CI's race
   shards install it; the probes find node by the same rule as the replay. The
   plugins, the driver, the extension and the helper import nothing a box
   installs, so no npm.

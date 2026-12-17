@@ -462,6 +462,24 @@ type Result struct {
 	SpendGap    types.SpendGap
 	SpendGapWhy types.SpendGapWhy
 
+	// SubagentGap says the run ended without a sub-agent's answer reaching its
+	// main agent (cut), or that its records could not say (unknown):
+	// the run's answer is then not the whole of its work, whatever it says
+	// ([types.SubagentGap]). Set by a runner's collection off its harness's own
+	// records, and unknown by the coordinator for a box nobody read; zero on a
+	// result from an older build, which marks none.
+	SubagentGap types.SubagentGap
+
+	// ShellsStopped names the shells the run's harness left running in the
+	// background, which ended with the run before they finished, as its records
+	// name them (the command where they hold one, else the task's id), bounded
+	// by [BoundShells], ShellsStoppedMore counting the rest. Set by a runner's
+	// collection, and only for a run that ended on its own ([withoutShells]):
+	// one the engine ended says it was cut short. No mark: the answer is the
+	// main agent's whole, the shells' results only absent from it.
+	ShellsStopped     []string
+	ShellsStoppedMore int
+
 	// SessionID is the harness session the run worked in, as its harness reported it
 	// or, where it reported nothing — or nothing shaped as a harness's session
 	// id — as the run's script recorded it before the harness started.
@@ -737,7 +755,7 @@ type Result struct {
 	// NoLimitExit says the run's exit status is not the one its harness ends
 	// a run with on its vendor's limit, so its ending reads as no limit
 	// whatever its words say: a box file the model can write could spell one.
-	// Set by a runner that knows that status (Gemini CLI's 173), never by one
+	// Set by a runner that knows that status (Qwen Code's 173), never by one
 	// that does not, whose endings read as they always have.
 	NoLimitExit bool
 

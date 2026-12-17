@@ -187,6 +187,8 @@ export function browserView(
     relay_seen: "2026-06-15T12:00:04Z",
     watchers: [{ name: "ana", you: true }],
     watchers_more: 0,
+    control: null,
+    may_control: false,
     tabs: [
       {
         id: "t1",
@@ -199,6 +201,9 @@ export function browserView(
         crashed: false,
       },
     ],
+    dialogs: [],
+    file_chooser: null,
+    select: null,
     boot: "0123456789abcdef",
     rev: 1,
     ...extra,

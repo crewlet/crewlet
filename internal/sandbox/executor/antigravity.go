@@ -169,8 +169,11 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 	line(`agyquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$wpid"; wpid=; end "$tpid"; tpid=; agythread || :; rm -rf "$rd"; exit "$1"; }`)
 	line(`trap 'rm -rf "$rd"' EXIT; trap 'agyquit 143' TERM; trap 'agyquit 130' INT; trap 'agyquit 129' HUP`)
 	b.WriteString(agyWatch(paths))
+	logged, lost := agyLost(paths)
+	b.WriteString(logged)
 	b.WriteString(launchWatched(agyCommand(req), `( agywatch ) & wpid=$!`, paths))
 	line(`end "$wpid"; wpid=; end "$tpid"; tpid=; agythread || :`)
+	b.WriteString(lost)
 	line(`[ ! -s %[1]s ] || printf '{"event":%[2]q,"tool":"%%s"}\n' "$(cat %[1]s)" >> %[3]s`,
 		q(paths.AgyDenied()), agyDeniedEvent, q(paths.Result()))
 	line(`rm -rf "$rd"; trap - EXIT TERM INT HUP`)
@@ -178,6 +181,30 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 	line(`exit "$code"`)
 	return b.String()
 }
+
+// agyLost is the two parts of a run's script around its harness that read the
+// requests it lost and sent again off its own log: before it, the logs already
+// there (al); after it, each made since.
+func agyLost(paths Paths) (before, after string) {
+	q := shellword.Quote
+	logs := q(paths.AgyLogs())
+	before = `al=" $(ls ` + logs + ` 2> /dev/null | tr '\n' ' ')"` + "\n"
+	after = unreadRecordShell + lostRequestShell + `{ ! crrecords ` + logs + ` || for f in ` + logs + `/cli-*.log; do case $al in *" ${f##*/} "*) continue;; esac; ` +
+		`! crrecord "$f" || crpast 0 "$f"; done; } | crlost ` + q(agyLostLine) + ` ` + q(agyRefusedLine) + "\n"
+	return before, after
+}
+
+// agyLostLine matches the log's line for a request Antigravity CLI sends again,
+// and agyRefusedLine the one of a request a status refused, or whose connection
+// was never made. The stream says neither apart: both are an `error_message` step
+// with no word of why, but for a reply cut off part-way, whose prompt it states
+// ([agyEvents.step]). Measured on 1.5.30: `unexpected EOF` for that one, `read:
+// connection reset by peer` for one dropped before its reply, `Error 429, …` for
+// a 429, and `dial tcp …` for a refused port or an unknown host.
+const (
+	agyLostLine    = `^[A-Z][0-9]* [0-9:.]* *[0-9]* [a-z_]*\.go:[0-9]*\] Run: attempt [0-9]* failed (.*), retrying in `
+	agyRefusedLine = `failed (Error [0-9]\|: dial tcp`
+)
 
 // agyCommand is the harness's command line: stream-json both ways, every call
 // approved (a headless run asks no one), no slash command or skill expanded

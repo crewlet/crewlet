@@ -41,7 +41,7 @@ func TestACellKeepingItsOwnBoxesIsHeldToNoNodeBudget(t *testing.T) {
 			t.Fatalf("the cell's record = %+v (%v), want it waiting", r, ok)
 		}
 		if records, _ := node.List(t.Context()); len(records) != 0 {
-			t.Errorf("the node's file records %+v, want nothing", records)
+			t.Errorf("the host records %+v, want nothing", records)
 		}
 	})
 }

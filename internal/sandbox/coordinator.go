@@ -760,11 +760,9 @@ type CoordinatorOptions struct {
 	// ([LaunchRequest.BoxWeight]). Nil admits every launch at once.
 	BoxBudget *BoxBudget
 
-	// KeptBoxes is this node's record of the boxes it keeps after their turn
-	// for their conversation's next turn, and Heads what decides whether one
-	// is continued by anybody (keptbox.go); either nil keeps no box. KeptMeter
-	// records them, nil for none.
-	KeptBoxes KeptBoxes
+	// Heads decides whether a box kept after its turn is continued by anybody
+	// (keptbox.go); nil keeps no box, whatever the manager records
+	// ([ManagerOptions.KeptBoxes]). KeptMeter records them, nil for none.
 	Heads     ConversationHeads
 	KeptMeter KeptMeter
 
@@ -940,7 +938,7 @@ type Coordinator struct {
 	boxBudget  *BoxBudget
 	boxStart   sync.Mutex
 	boxStarted bool
-	// kept is the node's kept boxes ([CoordinatorOptions.KeptBoxes]).
+	// kept is the node's kept boxes (keptbox.go).
 	kept keptState
 	// memoryWaits is each launch waiting for the box line now, by turn
 	// ([Coordinator.MemoryWaits]).
@@ -1305,9 +1303,9 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	}
 	// THE NODE'S KEPT BOXES, and its watch over them for the coordinator's
 	// life (keptbox.go).
-	c.kept.store, c.kept.heads, c.kept.meter = opts.KeptBoxes, opts.Heads, opts.KeptMeter
+	c.kept.heads, c.kept.meter = opts.Heads, opts.KeptMeter
 	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]launchKey{}, map[string]bool{}, make(chan struct{}, 1)
-	c.kept.parked = map[string]int64{}
+	c.kept.parked, c.kept.taking = map[restingBox]int64{}, map[string]int{}
 	c.kept.archives, c.kept.sealing, c.kept.sealWake = opts.BoxArchives, map[string]*sealJob{}, make(chan struct{}, 1)
 	c.kept.seals = make(chan struct{}, SealsAtOnce)
 	c.kept.restores = sync.OnceValue(func() chan struct{} {
@@ -1317,7 +1315,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		}
 		return make(chan struct{}, n)
 	})
-	if c.kept.store != nil {
+	if c.kept.heads != nil {
 		c.inflight.Go(func() { c.RunKeptWatch(c.life) })
 		if c.kept.archives != nil {
 			c.inflight.Go(func() { c.runSealer(c.life) })
@@ -2216,6 +2214,9 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	default:
 		result = endedAtDeadline(result, run.Deadline.Shown(), run.Question)
 	}
+	if ended {
+		result = withoutShells(result)
+	}
 	c.warnNotesUnasked(ctx, run, result)
 	// WHAT IT PUSHED, read here, where the result is used: the push record is
 	// Gitlet's, which the seat's node reaches ([RunPushes]).
@@ -2778,9 +2779,11 @@ func (c *Coordinator) publishUnread(ctx context.Context, run PendingRun, result 
 }
 
 // unreadSpend is result, of a box that was never read, marked as spending what
-// nobody could read ([Result.SpendGap]) for why.
+// nobody could read ([Result.SpendGap]) for why, its sub-agents' ends unknown
+// with it ([Result.SubagentGap]): only its records say them.
 func unreadSpend(result Result, why types.SpendGapWhy) Result {
 	result.SpendGap, result.SpendGapWhy = types.SpendUnknown, why
+	result.SubagentGap = types.SubagentUnknown
 	return result
 }
 
@@ -2807,8 +2810,23 @@ func (c *Coordinator) publishLaunch(ctx context.Context, run PendingRun, result 
 		c.meterCarry(facts, result, rec.SessionNotContinued)
 	}
 	c.meterGap(ctx, run, result)
+	c.meterSubagentGap(ctx, run, result)
 	facts.Published = true
 	return facts
+}
+
+// meterSubagentGap counts and says a published launch's sub-agent gap
+// ([Result.SubagentGap]), once, with its record, at info: its report says it.
+func (c *Coordinator) meterSubagentGap(ctx context.Context, run PendingRun, result Result) {
+	gap := result.SubagentGap
+	if !gap.Gapped() {
+		return
+	}
+	if c.collectMeter != nil {
+		c.collectMeter.SubagentGap(gap, run.Harness)
+	}
+	log.InfoContext(ctx, "sandbox_subagent_gap", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+		"agent_id", run.AgentID, "harness", run.Harness, "gap", string(gap))
 }
 
 // meterGap counts and says a published launch's spend gap ([Result.SpendGap]),
@@ -2827,7 +2845,7 @@ func (c *Coordinator) meterGap(ctx context.Context, run PendingRun, result Resul
 		level = slog.LevelWarn
 	}
 	log.Log(ctx, level, "sandbox_spend_gap", "turn_id", run.TurnID, "launch_id", run.LaunchID,
-		"agent_id", run.AgentID, "harness", run.Harness, "gap", string(gap), "why", string(result.SpendGapWhy),
+		"agent_id", run.AgentID, "harness", run.Harness, "release", result.HarnessVersion, "gap", string(gap), "why", string(result.SpendGapWhy),
 		"detail", types.SpendUnreadWords)
 }
 
@@ -2876,6 +2894,7 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		HarnessTurns:  result.Turns,
 		SpendGap:      result.SpendGap,
 		SpendGapWhy:   result.SpendGapWhy,
+		SubagentGap:   result.SubagentGap,
 		WorkItem:      run.WorkItem,
 		Harness:       run.Harness,
 		SandboxID:     run.SandboxID,
@@ -4805,6 +4824,11 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 	current, found, err := c.pending.Get(readCtx, run.TurnID)
 	readDone()
 	switch {
+	case err != nil && c.mayHaveKept(run):
+		// THE ONE STEP NOT HARMLESS REPEATED: the box may be its next turn's by
+		// now, which only the row says ([PendingRun.BoxDone]).
+		return fmt.Errorf("sandbox: ending run %s, whose row could not be read for whether its box "+
+			"is done with: %w", run.TurnID, err)
 	case err != nil:
 		// Read as handed: each step is harmless repeated, the delete decides.
 	case !found || current.Ending == nil || current.Ending.ID != run.Ending.ID:
@@ -4884,17 +4908,30 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 				run, rowRead = current, true
 			}
 		}
-		if run.Ending.Reclaim && !reclaimed {
+		if run.Ending.Reclaim && !reclaimed && !run.BoxDone {
 			// THE BOX THE ROW NAMES, on a context of its own (often dead on failure
 			// paths), KEPT WHERE IT RAN where its conversation's next turn may
 			// continue in it (keptbox.go). One whose kill failed keeps its own
 			// record, and its host's sweep tries again once the row is gone.
 			killCtx, cancel := detached(ctx)
-			if !c.keepBox(killCtx, run) {
+			kept := c.keepBox(killCtx, run)
+			if !kept {
 				_ = c.reclaimBox(ctx, killCtx, run)
 			}
 			cancel()
 			reclaimed = true
+			if kept || c.mayHaveKept(run) {
+				// BEFORE THE TURN'S END IS RECORDED, which lets a next turn take the
+				// box, or says nobody keeps it: kept after that, it waits for nobody.
+				markCtx, markDone := c.endingCall(ctx)
+				_, markErr := c.pending.MarkBoxDone(markCtx, run.TurnID, run.Ending.ID)
+				markDone()
+				if markErr != nil {
+					return fmt.Errorf("sandbox: ending run %s, whose row does not say yet that its box "+
+						"is kept or let go: %w", run.TurnID, markErr)
+				}
+				run.BoxDone = true
+			}
 		}
 		if run.announces() && !announced {
 			if err := c.announceEnding(ctx, run); err != nil {
@@ -6202,6 +6239,17 @@ func runReport(run PendingRun, result Result) string {
 		status = "succeeded"
 	}
 	lines := []string{"The executor's run " + status + "."}
+	// NOT THE WHOLE OF ITS WORK where a sub-agent was cut, whatever it reports.
+	switch result.SubagentGap {
+	case "":
+	case types.SubagentCut:
+		lines = append(lines, subagentCutWords)
+	default:
+		lines = append(lines, subagentUnknownWords)
+	}
+	if len(result.ShellsStopped) > 0 {
+		lines = append(lines, shellsStoppedText(result))
+	}
 	switch {
 	case len(result.DeliveredRefs) > 0:
 		delivered := "Delivered: " + strings.Join(result.DeliveredRefs, ", ")
@@ -6238,6 +6286,14 @@ func runReport(run PendingRun, result Result) string {
 	}
 	return redact.Secrets(strings.Join(lines, "\n"))
 }
+
+// subagentCutWords and subagentUnknownWords are what a run's report says of a
+// sub-agent whose answer never reached the main agent, and of sub-agents whose
+// ends its records could not say ([Result.SubagentGap]).
+const (
+	subagentCutWords     = "A sub-agent's answer never reached the main agent before the run ended: this report is not the whole of its work."
+	subagentUnknownWords = "Whether every sub-agent its harness started had finished could not be read."
+)
 
 // AskedRun is what a person's answer resumes a parked run with
 // ([ResumeRequest.Asked]). Redacted, like everything a resume hands the turn,

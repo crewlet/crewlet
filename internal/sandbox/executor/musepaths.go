@@ -32,6 +32,11 @@ func (p Paths) MuseInstalled() string { return p.Home + "/.local/share/muse/plug
 // usage after the run is read past ([museChildUsage]).
 func (p Paths) MuseChildLines() string { return p.WorkDir() + "/muse-child-lines" }
 
+// MuseChildRecords is where a run's script names its subagents' records as it
+// finds them, for the live count ([musePointer], [Muse.threadsCount]): each on
+// a line of its own, `<lines before the launch> <path>`, written whole.
+func (p Paths) MuseChildRecords() string { return p.WorkDir() + "/muse-child-records" }
+
 // MuseSkills is where a Muse Code run's own skills are written, one
 // directory each, named as listed (`crewlet:<name>`): the box home's
 // `.agents/skills`, which Muse catalogues as the user's (measured on 1.4.25),

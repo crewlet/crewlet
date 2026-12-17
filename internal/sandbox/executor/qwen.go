@@ -132,6 +132,7 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(launchHarness("node "+q(paths.QwenHelper())+" run "+q(paths.QwenHelperConfig())+` "$s" "$m"`, paths))
 	line(`kill "$qwp" 2> /dev/null`)
 	line(qwenLocate(paths))
+	b.WriteString(qwenLost())
 	b.WriteString(chatCapture(paths, paths.QwenDir(), QwenCode{}))
 	line(`exit "$code"`)
 	return b.String()
@@ -147,6 +148,23 @@ func qwenPointer(paths Paths) string {
 	return `( while kill -0 $$ 2> /dev/null; do for f in ` + q(paths.QwenDir()) + `/projects/*/chats/"$s".jsonl; do ` +
 		`if [ -s "$f" ] && [ ! -L "$f" ]; then printf '%s\n%s\n' "$f" "$n" > ` + pointer + `.next && mv -f ` +
 		pointer + `.next ` + pointer + `; exit 0; fi; done; sleep 0.1; done ) & qwp=$!`
+}
+
+// qwenLost is the part of a run's script that reads, once its harness is over,
+// the chat file (cf, [qwenLocate]) past the lines it held as the run began (n,
+// [chatRunStartFrom]) for a request Qwen Code lost and sent again, the main
+// agent's or a subagent's: an `api_error` record naming no `status_code` whose
+// prompt a later request is started for, its connection made. Its notifications
+// end a lost request and a refused one alike (measured on 0.28.4). A record's
+// own text escapes its quotes, so none matches.
+func qwenLost() string {
+	q := shellword.Quote
+	const id = `function id(k) { return match($0, "\"" k "\":\"[^\"]*\"") ? substr($0, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" } `
+	return unreadRecordShell + lostRequestShell + `[ -z "$cf" ] || { ! crrecord "$cf" || crpast "${n:-0}" "$cf"; } | awk ` +
+		q(id+`/`+unreadRecordERE+`/ { print } `+
+			`/"event.name":"qwen-code.api_error"/ && !/"status_code":/ && !/ECONNREFUSED|ENOTFOUND|EAI_AGAIN/ { lost[id("prompt_id")] = 1 } `+
+			`/"event.name":"request_lifecycle"/ && /"phase":"started"/ && (id("promptId") in lost) { print "lost" }`) +
+		` | crlost '^lost$'` + "\n"
 }
 
 // Output is the helper's stream on stdout, which is also the result: the
@@ -421,8 +439,8 @@ func qwenInlineAgents(paths Paths) map[string]any {
 }
 
 // qwenHookTimeout bounds one firing of the skill hook, in Qwen Code's whole
-// seconds: the ten a hook is given in every runner (geminiHookTimeout), far
-// past one POST to the skill route; Qwen Code goes on past a hook it kills.
+// seconds: the ten a hook is given in every runner, far past one POST to the
+// skill route; Qwen Code goes on past a hook it kills.
 const qwenHookTimeout = 10 * time.Second
 
 // qwenMCP is one server in Qwen Code's settings vocabulary: `httpUrl` and

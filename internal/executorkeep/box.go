@@ -38,15 +38,16 @@ type BoxLoss string
 const (
 	// BoxUnkept is when the last turn's box was not kept: the turn served no
 	// conversation, its cell keeps none, its session was not kept, a later
-	// sibling ended first, or the node's budget had no room.
+	// sibling ended first, the node's budget had no room, or its record went
+	// without saying why.
 	BoxUnkept BoxLoss = "not_kept"
 	// BoxTaken is when another turn continuing the same session took it first.
 	BoxTaken BoxLoss = "taken"
 	// BoxElsewhere is when it is kept on another node than the one launching.
 	BoxElsewhere BoxLoss = "elsewhere"
 	// BoxGone is when it was kept here and its home is gone from the node's
-	// disk (a volume replaced or wiped, or a removal by hand), or when a
-	// kubernetes home's claim was deleted outside the engine.
+	// disk (a removal by hand, or a volume replaced or wiped, every record with
+	// it), or when a kubernetes home's claim was deleted outside the engine.
 	BoxGone BoxLoss = "gone"
 	// BoxUnknownHost is when the launch cannot know where it is kept: while a
 	// node applying the executor log reads no end naming the keeping node, no

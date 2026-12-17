@@ -29,6 +29,18 @@ import (
 // object after it ([grokDaemonLine]).
 const grokUsagePrefix = "xai-grok-agent-host usage "
 
+// grokLostLine and grokLostCall match a daemon log's line for a request that
+// Grok sends again with no status refusing it, its main agent's or a
+// subagent's: measured on 2.0.15, the first for a reply dropped or gone quiet
+// part-way, the second for one that never began or that an error sent inside it
+// broke off. A 500 is the second's line with `failure: "http", status: 500`,
+// never the first's, whose `countAsServerError=true` is a reply gone quiet.
+const (
+	grokLostLine = `^warn @anysphere\/agent-client:turn-runner: \[AGENT_ERROR_DIAGNOSTICS\] requestId=[^ ]* ` +
+		`originalRequestId=[^ ]* decision=RETRY (`
+	grokLostCall = `^[0-9:.]* *INFO *Retrying a model call meta={.*failure: "transport"`
+)
+
 // grokUsageMark is the type of the line a run's script adds to its stream once
 // its harness exits, before the daemon log lines past the launch
 // ([grokDaemonUsage]); the main record's mark ends them.
@@ -47,9 +59,9 @@ func grokRunStart(paths Paths) string {
 		` && gsz=1 || echo 'crewlet: the agent host logs were not measured as the run began, so its requests are read off its stream alone' >&2` + "\n"
 }
 
-// grokDaemonPast is the shell that prints the daemon logs' request lines
-// written since the launch: each log from its last byte then (a line's end,
-// read as an empty line), one it did not list whole, and each cut on a line
+// grokDaemonPast is the shell that prints the daemon logs' request lines and lost
+// requests' marks ([grokLostLine]) written since the launch: each log from its
+// last byte then (a line's end, read as an empty line), one it did not list whole, and each cut on a line
 // of its own, so a line a killed process left unended joins no other. A log, or
 // their directory, that is there and cannot be read is said
 // ([unreadRecordShell], which its caller defines). No arithmetic: a size off wc
@@ -59,7 +71,8 @@ func grokDaemonPast(paths Paths) string {
 	return `if crrecords ` + q(paths.GrokDaemonLogs()) + `; then for f in ` + q(paths.GrokDaemonLogs()) +
 		`/*.log; do crrecord "$f" || continue; o=$(awk -v n="${f##*/}" '$2 == n { print $1; exit }' ` + q(paths.GrokDaemonStart()) + `) || { crunread; continue; }; ` +
 		`{ if [ -z "$o" ] || [ "$o" = 0 ]; then cat "$f"; else tail -c +"$o" "$f"; fi || crunread; echo; } | ` +
-		`grep -e ` + q("^"+grokUsagePrefix) + ` -e ` + q("^"+unreadRecordMark+"$") + `; done; fi`
+		`sed -n -e ` + q("/^"+grokUsagePrefix+"/p") + ` -e ` + q("/^"+unreadRecordMark+"$/p") + ` -e ` +
+		q("s/"+grokLostLine+".*/"+lostRequestMark+"/p") + ` -e ` + q("s/"+grokLostCall+".*/"+lostRequestMark+"/p") + `; done; fi`
 }
 
 // grokDaemonUsage is the part of a run's script that adds to its stream, once

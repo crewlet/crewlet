@@ -72,7 +72,6 @@ const (
 	SpendWhyReportAfter        SpendGapWhy = "closing report missing"
 	SpendWhySessionUnlisted    SpendGapWhy = "run's session not listed"
 	SpendWhySessionsPastList   SpendGapWhy = "sessions past the listed bound"
-	SpendWhyResultUnread       SpendGapWhy = "result totals unread"
 	SpendWhyStreamUnended      SpendGapWhy = "event stream still being written"
 	SpendWhyStreamChanged      SpendGapWhy = "event stream changed while read"
 	SpendWhyStreamRefused      SpendGapWhy = "event stream refused by its box"
@@ -95,18 +94,23 @@ const (
 	SpendWhyCompactionUnread   SpendGapWhy = "compaction's usage unread"
 	SpendWhyRequestLogsUnread  SpendGapWhy = "request logs unread"
 	SpendWhyRequestLogPartial  SpendGapWhy = "request log line unread"
+	SpendWhySubagentCut        SpendGapWhy = "sub-agent cut while working"
+	SpendWhyDeliveryFailed     SpendGapWhy = "sub-agents' delivery turn failed"
+	SpendWhyRequestLost        SpendGapWhy = "lost request sent again"
+	SpendWhyLostUnread         SpendGapWhy = "lost requests not read on this release"
 )
 
 // SpendGapWhys is the closed set.
 var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, SpendWhySubagentsUnsaid,
 	SpendWhyRolloutUnread, SpendWhyRolloutLineTorn, SpendWhyNoResponse, SpendWhyResponsesUnread,
 	SpendWhyReportBefore, SpendWhyReportsMissing, SpendWhyReportAfter, SpendWhySessionUnlisted,
-	SpendWhySessionsPastList, SpendWhyResultUnread, SpendWhyStreamUnended, SpendWhyStreamChanged,
+	SpendWhySessionsPastList, SpendWhyStreamUnended, SpendWhyStreamChanged,
 	SpendWhyStreamRefused, SpendWhyNothingStated, SpendWhyRecordMissing, SpendWhyRecordBehind,
 	SpendWhyRecordChanged, SpendWhyRecordRefused, SpendWhyRecordUnreached, SpendWhyRecordLineUnread,
 	SpendWhyRecordTokensUnread,
 	SpendWhyUsageLineUnread, SpendWhyEndedUnsaid, SpendWhyInterrupted, SpendWhyStreamMissing, SpendWhyBoxLost, SpendWhyStopUnread,
-	SpendWhyMemoryUncounted, SpendWhyUsageLineMissing, SpendWhyCompactionUnread, SpendWhyRequestLogsUnread, SpendWhyRequestLogPartial}
+	SpendWhyMemoryUncounted, SpendWhyUsageLineMissing, SpendWhyCompactionUnread, SpendWhyRequestLogsUnread, SpendWhyRequestLogPartial,
+	SpendWhySubagentCut, SpendWhyDeliveryFailed, SpendWhyRequestLost, SpendWhyLostUnread}
 
 // Valid reports whether w is one of [SpendGapWhys]: a reason a newer build
 // writes is a value this one shows as it stands, never a panic.
