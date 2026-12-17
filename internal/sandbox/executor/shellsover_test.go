@@ -81,9 +81,11 @@ func TestARunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 
 // A RESULT WITH A SUB-AGENT STILL AT WORK IS NO END OF A CLAUDE CODE RUN, whatever
 // shell works beside it: the recorded run's result, put where its sub-agent and
-// its shell both ran, does not end it.
+// its shell both ran, does not end it, nor once the sub-agent has ended and the
+// main agent is yet to be told.
 //
-// Mutation: read a task list that names a sub-agent as naming shells alone.
+// Mutations, each red: read a task list that names a sub-agent as naming shells
+// alone; take a result of a request made before the sub-agent ended as its answer.
 func TestARunIsNotOverWithASubAgentAtWork(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("testdata", "subagents", "claude-code-2.1.310", "shell.jsonl"))
@@ -96,13 +98,23 @@ func TestARunIsNotOverWithASubAgentAtWork(t *testing.T) {
 	if result < 0 || ended < 0 || ended > result || !strings.Contains(strings.Join(lines[:ended], ""), `"task_type":"local_bash"`) {
 		t.Fatalf("the record's sub-agent ends at line %d and its result is at %d, after a shell started", ended+1, result+1)
 	}
+	left := slices.IndexFunc(lines, func(l string) bool {
+		return strings.Contains(l, `"subtype":"background_tasks_changed"`) && strings.Contains(l, `"task_type":"local_bash"`) &&
+			!strings.Contains(l, `"task_type":"local_agent"`)
+	})
+	if left < ended {
+		t.Fatalf("the record lists its shell alone at line %d, its sub-agent ended at %d", left+1, ended+1)
+	}
+	atWork := strings.Join(lines[:ended], "") + lines[result]
 	forEachShell(t, func(t *testing.T, sh boxShell) {
-		p := boxPaths(t)
-		if err := os.WriteFile(p.Stream(), []byte(strings.Join(lines[:ended], "")+lines[result]), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if got := shellRun(t, sh, "if "+executor.OverConditions(p)[executor.ClaudeCodeName]+"; then echo over; else echo on; fi"); got != "on\n" {
-			t.Errorf("the run is %q with its sub-agent at work, want on", strings.TrimSpace(got))
+		for name, stream := range map[string]string{"at work": atWork, "ended, its main agent not told": atWork + lines[left]} {
+			p := boxPaths(t)
+			if err := os.WriteFile(p.Stream(), []byte(stream), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := shellRun(t, sh, "if "+executor.OverConditions(p)[executor.ClaudeCodeName]+"; then echo over; else echo on; fi"); got != "on\n" {
+				t.Errorf("the run is %q with its sub-agent %s, want on", strings.TrimSpace(got), name)
+			}
 		}
 	})
 }
