@@ -107,6 +107,35 @@ func TestARunIsNotOverWithASubAgentAtWork(t *testing.T) {
 	})
 }
 
+// A COPILOT RUN IS NOT OVER WITH WORK JUST GIVEN to a sub-agent that had ended,
+// though it has yet to begin the turn it takes it up in: the recorded run, its
+// main agent idle first.
+//
+// Mutation: take the sub-agent as at work from its own turn alone.
+func TestACopilotRunIsNotOverWithWorkJustGiven(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "subagents", "copilot-1.0.114", "again.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(raw), "\n")
+	given := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, `"content":"Message delivered to agent`) })
+	idle := slices.IndexFunc(lines[max(given, 0):], func(l string) bool { return strings.Contains(l, `"type":"assistant.idle"`) })
+	if given < 0 || idle < 0 {
+		t.Fatalf("the record gives more work at line %d, and its main agent is idle %d lines later", given+1, idle)
+	}
+	main := slices.DeleteFunc(slices.Clone(lines[given:given+idle+1]), func(l string) bool { return strings.Contains(l, `"agentId"`) })
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		p := boxPaths(t)
+		if err := os.WriteFile(p.Result(), []byte(strings.Join(lines[:given], "")+strings.Join(main, "")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := shellRun(t, sh, "if "+executor.OverConditions(p)["copilot"]+"; then echo over; else echo on; fi"); got != "on\n" {
+			t.Errorf("the run is %q with its sub-agent yet to take up its work, want on", strings.TrimSpace(got))
+		}
+	})
+}
+
 // A GROK BUILD RUN IS OVER ONCE ONLY SHELLS ARE LEFT, by the stores two 2.0.15
 // runs left and the lines of its stream, its sub-agent's transcript and its log:
 // never with no shell, which Grok leaves on by itself, nor with a sub-agent at

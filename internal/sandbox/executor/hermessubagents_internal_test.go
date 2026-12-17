@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -52,6 +53,24 @@ func TestAHermesRunWithNoRecordOfItsResponsesIsUnknown(t *testing.T) {
 		if gap, _, _ := subagentsOf(Hermes{}, lines); gap != want {
 			t.Errorf("%s, unrecorded: sub-agents %q, want %q", name, gap, want)
 		}
+	}
+}
+
+// A HERMES RESPONSE HEARS THE DELEGATIONS OF THOSE BEFORE IT, NEVER ITS OWN: a run
+// ended in the call beside its delegation heard nothing, whatever its main agent
+// answered before it delegated.
+//
+// Mutation: take every response for one after the delegation.
+func TestAHermesResponseBeforeADelegationHearsNothing(t *testing.T) {
+	t.Parallel()
+	lines := subagentLines(t, Hermes{}, "0.23.3", "beside")
+	at := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, `"delegated":["`) })
+	if at < 0 {
+		t.Fatal("the record holds no response that delegated")
+	}
+	before := regexp.MustCompile(`"delegated":\[[^]]*\]`).ReplaceAllString(lines[at], `"delegated":[]`)
+	if gap, _, _ := subagentsOf(Hermes{}, slices.Insert(slices.Clone(lines), at, before)); gap != types.SubagentCut {
+		t.Errorf("with a response before it, sub-agents %q, want %q", gap, types.SubagentCut)
 	}
 }
 

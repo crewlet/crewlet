@@ -178,19 +178,38 @@ func TestASubAgentItsMainAgentStoppedLeavesNoGap(t *testing.T) {
 }
 
 // A COLLECTION TAKES THE MARK off the stream, whatever its runner's result file
-// says: Claude Code's says success where its own wait ran out on a sub-agent.
+// says: Claude Code's says success where its own wait ran out on a sub-agent. It
+// names the spend's gap too, before the request still out, that sub-agent's,
+// which OpenCode's decoder reads off its sessions.
 //
-// Mutation: leave the mark with the stream's result, and Claude Code's is lost.
-func TestACollectionMarksASuccessWhoseSubAgentWasCut(t *testing.T) {
+// Mutations: leave the mark with the stream's result, and Claude Code's is lost;
+// let the request name the gap, and OpenCode's is.
+func TestACollectionMarksARunWhoseSubAgentWasCut(t *testing.T) {
 	t.Parallel()
-	reading := &eventReading{dec: ClaudeCode{}.Events()}
-	for _, line := range subagentLines(t, ClaudeCode{}, "2.1.310", "ceiling") {
-		reading.dec.Line([]byte(line))
-	}
-	out := reading.decodedOf(true)
-	if out.subagents != types.SubagentCut || out.gapWhy != types.SpendWhySubagentCut {
-		t.Errorf("the stream read is sub-agents %q, spend %q; want %q, %q", out.subagents, out.gapWhy,
-			types.SubagentCut, types.SpendWhySubagentCut)
+	for _, run := range []struct {
+		harness       Harness
+		release, name string
+		// own is the gap the decoder names by itself.
+		own types.SpendGapWhy
+	}{
+		{ClaudeCode{}, "2.1.310", "ceiling", ""},
+		{OpenCode{}, "2.3.2", "cut", types.SpendWhyInterrupted},
+	} {
+		t.Run(run.harness.Name(), func(t *testing.T) {
+			t.Parallel()
+			reading := &eventReading{dec: run.harness.Events()}
+			for _, line := range subagentLines(t, run.harness, run.release, run.name) {
+				reading.dec.Line([]byte(line))
+			}
+			if _, why := reading.dec.(spendGapper).spendGap(); why != run.own {
+				t.Fatalf("the decoder names %q itself, want %q", why, run.own)
+			}
+			out := reading.decodedOf(true)
+			if out.subagents != types.SubagentCut || out.gapWhy != types.SpendWhySubagentCut {
+				t.Errorf("the stream read is sub-agents %q, spend %q; want %q, %q", out.subagents, out.gapWhy,
+					types.SubagentCut, types.SpendWhySubagentCut)
+			}
+		})
 	}
 }
 
