@@ -269,7 +269,7 @@ COMPANY ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build crewlet install fmt tidy image schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream \
+.PHONY: help build crewlet install fmt tidy image schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
         check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
@@ -1320,6 +1320,16 @@ retention-alarms: ## regenerate internal/api/testdata/retention_alarms.json from
 browser-stream: ## regenerate internal/api/browserapi/testdata/stream.json from the frames stream's record writer
 	CREWLET_REGENERATE_BROWSER_STREAM=1 $(GO) test ./internal/api/browserapi -count=1 \
 	  -run TestTheStreamFixtureIsTheCodecsOwn
+
+# internal/events/types/testdata/browser_holds.json is a person's holds of a
+# seat's browser as agent_turn_browser_held records them, one of each way a
+# hold ends, written from the event's own type and never hand-edited. The
+# turn trace's suites draw the SAME records, so a field the type changes is a
+# failing Go test until this runs and a failing Vitest suite until the trace
+# follows it. Read the diff before committing it, as with `derived`.
+browser-holds: ## regenerate internal/events/types/testdata/browser_holds.json from the hold record's own type
+	CREWLET_REGENERATE_BROWSER_HOLDS=1 $(GO) test ./internal/events/types -count=1 \
+	  -run TestTheBrowserHoldsFixtureIsTheRecordsOwnJSON
 
 # THE ENGINE IMAGE, built as CI builds every one: goreleaser builds the
 # binaries into dist/ (.goreleaser.yaml, stamped `main-` and the commit), and

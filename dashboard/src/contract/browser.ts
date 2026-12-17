@@ -50,7 +50,8 @@ export const BROWSER_CONTROL_PHASES = ["free", "taking", "held"] as const;
  * the job ending under it, or the person no longer allowed it, as a renewal,
  * hand-back or batch of input found. A renewal or hand-back refused
  * `control_not_held` names one, or none where the caller's session holds no
- * hold of that epoch. HELD BY
+ * hold of that epoch; and a hold's record on its turn's trace names its own.
+ * HELD BY
  * `internal/coord.TestTheDashboardKnowsEveryEndOfAPersonsControl`.
  */
 export const BROWSER_CONTROL_ENDS = [
@@ -74,8 +75,9 @@ export const BROWSER_CONTROL_TTL_MS = 30_000;
 /**
  * What a person says of what they did as they hand a seat's browser back —
  * `browser.HandBackResults()`: they did what they took it for, or could not.
- * HELD BY `internal/browser.TestTheDashboardHandsABrowserBackAsTheEngineReadsIt`,
- * as is the note's bound below.
+ * The hold's record on its turn's trace says it as they did. HELD BY
+ * `internal/browser.TestTheDashboardHandsABrowserBackAsTheEngineReadsIt`, as is
+ * the note's bound below.
  */
 export const BROWSER_HAND_BACK_RESULTS = ["done", "couldnt"] as const;
 

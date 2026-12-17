@@ -1,11 +1,12 @@
 /**
- * A tab's address as a seat's browser panel shows it: the host first, as the
- * parser reads it, and every other scheme named in words.
+ * A page's address as a seat's browser panel shows it, and its origin as the
+ * turn's trace does: the host first, as the parser reads it, and every other
+ * scheme named in words.
  */
 
 import { expect, test } from "vitest";
 
-import { SHORTENED, displayAddress } from "./address.ts";
+import { SHORTENED, displayAddress, displayOrigin } from "./address.ts";
 
 // THE HOST IS THE PARSER'S, never the text the page sent: a name and password
 // are never shown, an internationalised host is shown in ASCII so a lookalike
@@ -77,4 +78,23 @@ test("a cut address is its host alone", () => {
     cut: true,
   });
   expect(SHORTENED).toBe("address shortened by the box");
+});
+
+// A PAGE'S ORIGIN IS ITS HOST, AND THE PORT THAT IS NOT ITS SCHEME'S OWN, and
+// nothing past them whatever the box sent. One that has none arrives as its
+// scheme and colon, read by hand: Chromium's parser refuses its own schemes so,
+// and Node's, which runs this suite, does not.
+//
+// Mutation: show the origin as it was sent.
+test("a page's origin is its host and port, or words for a page that has none", () => {
+  expect(displayOrigin("https://example.com")).toBe("example.com");
+  expect(displayOrigin("https://example.com:8443")).toBe("example.com:8443");
+  expect(displayOrigin("http://example.com:80")).toBe("example.com");
+  expect(displayOrigin("https://user:pass@example.com/in?code=1")).toBe("example.com");
+  expect(displayOrigin("https://bücher.example")).toBe("xn--bcher-kva.example");
+  expect(displayOrigin("about:")).toBe("a blank page");
+  expect(displayOrigin("data:")).toBe("an address that is its own content");
+  expect(displayOrigin("CHROME-ERROR:")).toBe("a page of the browser's own");
+  expect(displayOrigin("https:")).toBe("https:");
+  expect(displayOrigin("")).toBe("an address the dashboard cannot read");
 });

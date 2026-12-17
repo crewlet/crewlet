@@ -26,6 +26,7 @@ import { eventually } from "~/test/settle.ts";
 import { ExecutorScreen } from "../Executors.tsx";
 import { TurnScreen } from "../Turn.tsx";
 import { Waterfall, steerMarks } from "../trace/Waterfall.tsx";
+import { browserHolds } from "../trace/holds.ts";
 
 const TURN = "turn-1";
 const LAUNCH = "6f2d9c1e-4b7a-4e3f-8a5d-1c9e7b3f2a60";
@@ -249,6 +250,7 @@ const PLACES: { name: string; hash: string; seats: unknown[]; draw: () => ReactN
           model={model}
           phases={[]}
           marks={steerMarks(EVENTS, TURN)}
+          holds={browserHolds([])}
           agent="SRE"
           selected={`run:${LAUNCH}`}
           onSelect={() => {}}

@@ -13,6 +13,7 @@ import type { EventRecord } from "~/protocol/index.ts";
 import { InertWebSocket, LayoutClient, ellipsed } from "~/test/layout.tsx";
 import { phaseRecord } from "~/test/phaseRecord.ts";
 import { Waterfall, steerMarks } from "./Waterfall.tsx";
+import { browserHolds } from "./holds.ts";
 
 const MODEL = "anthropic/claude-opus-5-5-20260601";
 
@@ -97,6 +98,7 @@ async function mount(
           model={model}
           phases={PHASES}
           marks={steerMarks(events, "turn-1")}
+          holds={browserHolds(events)}
           agent="SRE"
           selected={selected}
           onSelect={() => {}}

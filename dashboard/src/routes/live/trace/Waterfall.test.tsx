@@ -28,6 +28,7 @@ import {
 import { EXECUTOR_TAIL_POLL_MS } from "~/contract/executor.ts";
 import { EMPTY_VIEW } from "~/lib/useLiveTail.ts";
 import { Waterfall, holdingLine, liveState, steerMarks } from "./Waterfall.tsx";
+import { browserHolds } from "./holds.ts";
 import { withDerived } from "~/test/org.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 
@@ -127,6 +128,7 @@ function mount(
             model={model}
             phases={phases}
             marks={steerMarks(events, "turn-1")}
+            holds={browserHolds([])}
             agent="SWE"
             selected={selected}
             onSelect={(id) => {

@@ -65,6 +65,7 @@ import { auxiliaryRecords, auxiliaryTokens } from "~/lib/auxiliary.ts";
 import type { Coverage } from "~/contract/coverage.ts";
 import { ToolsTab } from "./trace/Tools.tsx";
 import { useTurnOrdinal } from "./trace/useTurnOrdinal.ts";
+import { browserHolds } from "./trace/holds.ts";
 import { LiveOutput, NoJobCaption, steerMarks, Waterfall } from "./trace/Waterfall.tsx";
 import { BrowserPanel } from "./browser/BrowserPanel.tsx";
 import { useBrowserWatch } from "./browser/watch.ts";
@@ -1689,6 +1690,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
     [events, phases, clock, running, view.parked],
   );
   const marks = useMemo(() => steerMarks(events, turnId), [events, turnId]);
+  const holds = useMemo(() => browserHolds(events), [events]);
   // WHAT THE TURN'S LAUNCHES DID NOT CONTINUE, each launch's newest word: its
   // collection's, else what it decided as it started.
   const lostSessions = useMemo(() => turnVerdicts(events).map((v) => v.verdict), [events]);
@@ -2038,6 +2040,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                   model={model}
                   phases={phases}
                   marks={marks}
+                  holds={holds}
                   agent={role}
                   selected={span}
                   onSelect={setSpan}
