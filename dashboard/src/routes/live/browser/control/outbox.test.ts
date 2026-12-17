@@ -1159,6 +1159,345 @@ describe("what needs the person's word", () => {
   });
 });
 
+describe("a page's dialog while a word is asked", () => {
+  /** The person's answer to a page's dialog, a prompt's with its text. */
+  const answered = (id: string, text?: string): BrowserInputEvent =>
+    text === undefined
+      ? { kind: "dialog", dialog: id, action: "dismiss" }
+      : { kind: "dialog", dialog: id, action: "accept", text };
+  const release: BrowserInputEvent = { kind: "release" };
+  const busy = () => refusal(503, "unavailable", {}, { "Retry-After": "2" });
+
+  // AN ANSWER TO A PAGE'S DIALOG WAITS ON NO WORD: the box plays nothing of
+  // the person's on a page while a dialog is open there, so what waits on the
+  // word could not play until the dialog is answered. Its answer goes ahead of
+  // what waits, and of what was done meanwhile; a prompt's text with its own
+  // word; and nothing else goes with it.
+  //
+  // Mutation: hold a dialog's answer behind the word, or let anything else of
+  // the person's go with it.
+  test("a dialog's answer goes ahead of what waits on the word", async () => {
+    const { outbox } = await holding();
+    answer("input", asking(1, "f3"));
+    outbox.push([key("Tab"), typed("abc")]);
+    await flush();
+    outbox.push([typed("def")]);
+    outbox.push([answered("d1")]);
+    outbox.push([key("Enter")]);
+    outbox.push([word("d2"), answered("d2", "notes")]);
+    await wait(1_000);
+    expect(batches().flatMap((b) => b.events)).toEqual([
+      key("Tab"),
+      typed("abc"),
+      answered("d1"),
+      word("d2"),
+      answered("d2", "notes"),
+    ]);
+    expect(outbox.state().ask).toEqual({ what: "field", id: "f3", typed: 0 });
+    outbox.confirmAsk(outbox.state().ask!);
+    await flush();
+    expect(batches().at(-1)?.events).toEqual([
+      word("f3"),
+      typed("abc"),
+      typed("def"),
+      key("Enter"),
+    ]);
+  });
+
+  // ONE FOLLOWING THE EVENT REFUSED FOR THE WORD goes ahead of it too, and one
+  // still queued as the word comes stays ahead of what waited: behind them it
+  // would be refused with them while the dialog is open.
+  //
+  // Mutation: keep a dialog's answer that followed the refused event with what
+  // waits, or put what waited ahead of one queued as the word comes.
+  test("a dialog's answer behind the refused event, or queued as the word comes, goes first", async () => {
+    const { outbox } = await holding();
+    const first = deferred();
+    const third = deferred();
+    answer("input", first.promise, asking(0, "f3"), third.promise);
+    outbox.push([key("Escape")]);
+    await flush();
+    outbox.push([typed("abc")]);
+    outbox.push([answered("d1")]);
+    outbox.push([typed("def")]);
+    first.give(applied(batches()[0]!));
+    await flush();
+    expect(batches()[1]?.events).toEqual([typed("abc"), answered("d1"), typed("def")]);
+    expect(outbox.state().ask).toMatchObject({ id: "f3" });
+    await flush();
+    expect(batches()[2]?.events).toEqual([answered("d1")]);
+
+    outbox.push([answered("d2")]);
+    outbox.confirmAsk(outbox.state().ask!);
+    third.give(applied(batches()[2]!));
+    await wait(100);
+    expect(
+      batches()
+        .slice(3)
+        .map((b) => b.events),
+    ).toEqual([[answered("d2")], [word("f3"), typed("abc"), typed("def")]]);
+  });
+
+  // ONE ASK AT A TIME: an answer refused for a word while another is asked is
+  // dropped and said, and what waits on the first waits still.
+  //
+  // Mutation: ask again in the first ask's place, and what waited on it is lost.
+  test("an answer refused for a word while another is asked is dropped and said", async () => {
+    const { outbox } = await holding();
+    answer("input", asking(0, "f3"), asking(1, "d4"));
+    outbox.push([typed("abc")]);
+    await flush();
+    outbox.push([word("d2"), answered("d2", "notes")]);
+    await wait(1_000);
+    expect(outbox.state().ask).toEqual({ what: "field", id: "f3", typed: 0 });
+    expect(outbox.state().notice).toMatchObject({ kind: "refused", reason: "unknown_field" });
+    outbox.confirmAsk(outbox.state().ask!);
+    await flush();
+    expect(batches().at(-1)?.events).toEqual([word("f3"), typed("abc")]);
+  });
+
+  // WHAT WAITS ON THE WORD IS JUDGED STALE ONLY ONCE IT COMES, though a
+  // dialog's answer goes meanwhile.
+  //
+  // Mutation: drop what waits as stale as a dialog's answer goes.
+  test("what waits on the word is not dropped as a dialog's answer goes a lease later", async () => {
+    const { outbox } = await holding();
+    answer("input", asking(0, "f3"));
+    outbox.push([typed("abc")]);
+    await flush();
+    outbox.push([key("Enter")]);
+    await wait(40_000);
+    outbox.push([answered("d1")]);
+    await flush();
+    expect(batches().at(-1)?.events).toEqual([answered("d1")]);
+    expect(outbox.state().notice).toBeNull();
+    outbox.confirmAsk(outbox.state().ask!);
+    await flush();
+    expect(batches().at(-1)?.events).toEqual([word("f3"), typed("abc"), key("Enter")]);
+  });
+
+  // KEPT OUT, WHAT WAITED IS DROPPED with all done since, but an answer queued
+  // ahead of the word never waited on it, and goes.
+  //
+  // Mutation: drop an answer queued ahead with what was kept out.
+  test("an answer queued ahead of a word kept out still goes", async () => {
+    const { outbox } = await holding();
+    const out = deferred();
+    answer("input", asking(0, "f3"), out.promise);
+    outbox.push([typed("abc")]);
+    await flush();
+    outbox.push([answered("d1")]);
+    outbox.push([answered("d2")]);
+    outbox.push([typed("def")]);
+    outbox.dismissAsk(outbox.state().ask!);
+    out.give(applied(batches().at(-1)!));
+    await wait(1_000);
+    expect(batches().map((b) => b.events)).toEqual([
+      [typed("abc")],
+      [answered("d1")],
+      [answered("d2")],
+    ]);
+    expect(outbox.state()).toEqual({
+      unavailable: false,
+      ask: null,
+      notice: { kind: "kept_out", typed: 0 },
+    });
+  });
+
+  // AN ANSWER GIVEN UP TAKES NOTHING THAT WAITS ON THE WORD, which rests on no
+  // answer: unplayed, the dialog stays open, and the box plays none of it. The
+  // answers queued behind it go with it, as all done after any act given up.
+  //
+  // Mutation: drop what waits on the word with an answer given up ahead of it,
+  // or keep the answers behind it.
+  test("an answer given up while a word is asked takes the answers behind it, not what waits", async () => {
+    const { outbox } = await holding();
+    answer("input", asking(0, "f3"), ...Array.from({ length: 15 }, busy));
+    outbox.push([typed("abc")]);
+    await flush();
+    outbox.push([answered("d1")]);
+    outbox.push([answered("d2")]);
+    outbox.push([key("Enter")]);
+    await wait(30_000);
+    expect(outbox.state()).toMatchObject({ ask: { id: "f3" }, notice: { kind: "lost" } });
+    outbox.confirmAsk(outbox.state().ask!);
+    await flush();
+    const events = batches().map((b) => b.events);
+    expect(events.slice(1, -1)).toEqual(Array.from({ length: 15 }, () => [answered("d1")]));
+    expect(events.at(-1)).toEqual([word("f3"), typed("abc"), key("Enter")]);
+  });
+
+  // A RELEASE IN PLACE OF WHAT WAS DROPPED WAITS ON NO WORD EITHER: put first
+  // as the box gives up an answer's batch, it goes at once, alone or with the
+  // answers queued behind it, whether the word is then given or kept out.
+  //
+  // Mutation: hold that release, and the answers behind it, behind the word.
+  test("a release put first while a word is asked goes at once, the answers behind it with it", async () => {
+    const { outbox } = await holding();
+    const gaveUp = async (id: string, expected: number, behind: BrowserInputEvent[][]) => {
+      const out = deferred();
+      answer("input", asking(0, id), out.promise);
+      outbox.push([typed("abc")]);
+      await flush();
+      outbox.push([answered("d1")]);
+      await flush();
+      for (const events of behind) outbox.push(events);
+      out.give(refusal(409, "out_of_order", { expected }));
+      await wait(100);
+      expect(batches().at(-1)).toMatchObject({
+        seq: expected,
+        events: [release, ...behind.flat()],
+      });
+    };
+    await gaveUp("f3", 5, [[answered("d2")]]);
+    outbox.confirmAsk(outbox.state().ask!);
+    await wait(100);
+    expect(batches().at(-1)?.events).toEqual([word("f3"), typed("abc")]);
+    await gaveUp("f4", 9, []);
+    outbox.dismissAsk(outbox.state().ask!);
+    await wait(1_000);
+    expect(batches().at(-1)?.events).toEqual([release]);
+    expect(outbox.state()).toEqual({
+      unavailable: false,
+      ask: null,
+      notice: { kind: "kept_out", typed: 0 },
+    });
+  });
+
+  // AS THE PERSON'S HANDS LEAVE, what goes ahead of a word plays before what
+  // waits on it, so a release put first lets go of none of what waits.
+  //
+  // Mutation: count what waits on the word as played before what goes ahead of it.
+  test("as the hands leave, what waits on the word is let go of after a release put first", async () => {
+    const { outbox } = await holding();
+    answer(
+      "input",
+      asking(0, "f3"),
+      applied,
+      applied,
+      refusal(409, "out_of_order", { expected: 5 }),
+    );
+    outbox.push([typed("x"), shifted]);
+    await flush();
+    for (const id of ["d0", "d1", "d2"]) {
+      outbox.push([answered(id)]);
+      await flush();
+    }
+    // The bucket spent, the release put first waits for a token as they leave.
+    expect(batches()).toHaveLength(4);
+    outbox.release();
+    outbox.confirmAsk(outbox.state().ask!);
+    await wait(1_000);
+    expect(
+      batches()
+        .slice(4)
+        .map((b) => b.events),
+    ).toEqual([[release], [word("f3"), typed("x"), shifted, release]]);
+  });
+
+  // ONE PUT FIRST ONCE THE WORD IS GIVEN goes with the answers still ahead of
+  // it, never with the word, which would be dropped with them.
+  //
+  // Mutation: queue it with what follows the answers ahead, which then join the word's batch.
+  test("a release put first once the word is given goes with the answers ahead, not the word", async () => {
+    const { outbox } = await holding();
+    const out = deferred();
+    answer("input", asking(0, "f3"), out.promise, refusedAt(1, "no_dialog"));
+    outbox.push([typed("abc")]);
+    await flush();
+    outbox.push([answered("d1")]);
+    await flush();
+    outbox.push([answered("d2")]);
+    outbox.confirmAsk(outbox.state().ask!);
+    out.give(refusal(409, "out_of_order", { expected: 5 }));
+    await wait(1_000);
+    expect(batches().slice(2)).toEqual([
+      expect.objectContaining({ seq: 5, events: [release, answered("d2")] }),
+      expect.objectContaining({ seq: 6, events: [word("f3"), typed("abc")] }),
+    ]);
+    expect(outbox.state().notice).toEqual({ kind: "refused", reason: "no_dialog", typed: 0 });
+  });
+
+  // WHAT GOES AHEAD OF A WORD GOES IN BATCHES OF ITS OWN, before the word once
+  // given: the box plays nothing after an event it refuses, so the word and
+  // what waited, behind an answer in its batch, would be dropped with it.
+  //
+  // Mutation: let the word and what waited join an answer's batch.
+  test("an answer still queued as the word comes goes alone, its refusal taking nothing that waited", async () => {
+    const { outbox } = await holding();
+    const out = deferred();
+    answer("input", asking(0, "f3"), out.promise, refusedAt(0, "no_dialog"));
+    outbox.push([typed("abc")]);
+    await flush();
+    outbox.push([answered("d1")]);
+    await flush();
+    outbox.push([answered("d2")]);
+    outbox.confirmAsk(outbox.state().ask!);
+    out.give(applied(batches().at(-1)!));
+    await wait(1_000);
+    expect(batches().map((b) => b.events)).toEqual([
+      [typed("abc")],
+      [answered("d1")],
+      [answered("d2")],
+      [word("f3"), typed("abc")],
+    ]);
+    expect(outbox.state()).toEqual({
+      unavailable: false,
+      ask: null,
+      notice: { kind: "refused", reason: "no_dialog", typed: 0 },
+    });
+  });
+
+  // ONCE THE WORD IS GIVEN TOO, an answer ahead given up takes the answers
+  // behind it, and never the word or what waited, which rest on none.
+  //
+  // Mutation: drop the word and what waited with an answer given up ahead of them.
+  test("an answer given up after the word takes the answers behind it, not the word", async () => {
+    const { outbox } = await holding();
+    answer("input", asking(0, "f3"), ...Array.from({ length: 15 }, busy));
+    outbox.push([typed("abc")]);
+    await flush();
+    outbox.push([answered("d1")]);
+    await flush();
+    outbox.push([answered("d2")]);
+    await wait(10_000);
+    outbox.confirmAsk(outbox.state().ask!);
+    await wait(25_000);
+    const events = batches().map((b) => b.events);
+    expect(events.slice(1, -1)).toEqual(Array.from({ length: 15 }, () => [answered("d1")]));
+    expect(events.at(-1)).toEqual([word("f3"), typed("abc")]);
+    expect(outbox.state()).toEqual({ unavailable: false, ask: null, notice: { kind: "lost" } });
+  });
+
+  // AND ONE GONE STALE ONCE THE WORD IS GIVEN, behind a release put first,
+  // which no lease gives up, takes the answers behind it, not the word.
+  //
+  // Mutation: drop the word and what waited with an answer gone stale ahead of them.
+  test("an answer gone stale after the word takes the answers behind it, not the word", async () => {
+    const { outbox } = await holding();
+    answer(
+      "input",
+      asking(0, "f3"),
+      refusal(409, "out_of_order", { expected: 3 }),
+      ...Array.from({ length: 16 }, busy),
+    );
+    outbox.push([typed("abc")]);
+    await flush();
+    outbox.push([answered("d1")]);
+    await wait(100);
+    expect(batches().at(-1)?.events).toEqual([release]);
+    outbox.push([answered("d2")]);
+    outbox.push([answered("d3")]);
+    await wait(10_000);
+    outbox.confirmAsk(outbox.state().ask!);
+    await wait(25_000);
+    const events = batches().map((b) => b.events);
+    expect(events.slice(2, -1)).toEqual(Array.from({ length: 17 }, () => [release]));
+    expect(events.at(-1)).toEqual([word("f3"), typed("abc")]);
+    expect(outbox.state()).toEqual({ unavailable: false, ask: null, notice: { kind: "lost" } });
+  });
+});
+
 describe("a hold's end", () => {
   // Mutation: let an ask, or a copy waiting on the person's word, outlive its hold.
   test("an ask ends with its hold, a copy that waited on it answered lost", async () => {

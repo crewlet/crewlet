@@ -109,6 +109,17 @@
  * in: what it was refused for is dropped and said. A word answers the ask it
  * was given to alone, never one drawn after it.
  *
+ * An answer to a page's dialog, a prompt's text with the word naming its
+ * prompt, waits on no word asked, nor does a release in place of what was
+ * dropped. The box plays none of the person's input on a page while a dialog
+ * is open there, so what waits on a word could not play until the dialog is
+ * answered, and rests on no answer: the answer goes ahead of it, and of what
+ * the person did meanwhile, which waits with it, judged stale only once the
+ * word comes, and kept where an answer ahead is dropped. What goes ahead goes
+ * in batches of its own, before the word once it is given, since the box plays
+ * nothing after an event it refuses. One ask waits at a time: an answer
+ * refused for a word while another is asked is dropped and said.
+ *
  * # What the box holds pressed
  *
  * The outbox keeps what the box holds down as the events it applied say: the
@@ -192,10 +203,10 @@ export type InputNotice =
   /**
    * The box refused an event, and it and those after it are dropped: the reason
    * null for one this build does not know, and `unknown_field` only where it
-   * cannot tell what is asked about.
+   * cannot tell what is asked about, or another word is asked.
    */
   | { kind: "refused"; reason: InputRefusal | null; typed: number }
-  /** What the person kept out, dropped with all they had done since. */
+  /** What the person kept out, dropped with all they had done since but an answer to a page's dialog. */
   | { kind: "kept_out"; typed: number }
   /**
    * Input the box gave up, whose answer could not be read or whose fate is
@@ -334,6 +345,14 @@ function press(e: BrowserInputEvent): { name: string; down: boolean } | null {
   return null;
 }
 
+/** Whether events answer a page's dialog: the answer, and the word a prompt's text goes after. */
+function answersDialog(events: readonly BrowserInputEvent[]): boolean {
+  return (
+    events.some((e) => e.kind === "dialog") &&
+    events.every((e) => e.kind === "dialog" || e.kind === "confirm_field")
+  );
+}
+
 /** Whether e is an act of the person's: anything but a move, which hovering makes, and a release. */
 function acted(e: BrowserInputEvent): boolean {
   return e.kind !== "release" && !(e.kind === "mouse" && e.action === "move");
@@ -418,6 +437,12 @@ interface Group {
   readonly act: number;
   /** How many characters went first of the text it began with, refused part way in an earlier batch. */
   readonly typed: number;
+  /**
+   * It goes ahead of a word, asked or given: an answer to a page's dialog, or
+   * a release in place of what was dropped, queued while the word is asked or
+   * among what goes ahead of it ([Outbox.ahead]).
+   */
+  readonly ahead: boolean;
 }
 
 /** events as a group, done now and no act of the person's unless more says. */
@@ -425,9 +450,9 @@ function groupOf(
   events: readonly BrowserInputEvent[],
   more: Partial<Omit<Group, "events" | "bytes">> = {},
 ): Group {
-  const { settle = null, at = performance.now(), act = 0, typed = 0 } = more;
+  const { settle = null, at = performance.now(), act = 0, typed = 0, ahead = false } = more;
   const bytes = events.reduce((n, e) => n + jsonBytes(e), 0) + events.length - 1;
-  return { events, bytes, settle, at, act, typed };
+  return { events, bytes, settle, at, act, typed, ahead };
 }
 
 /** groups' events, in order. */
@@ -443,6 +468,8 @@ interface Batch {
   readonly act: number;
   /** When it is given up unsent: a lease after the oldest act it holds; never with none. */
   readonly staleAt: number;
+  /** It holds what goes ahead of a word ([Group.ahead]), and nothing else. */
+  readonly ahead: boolean;
   /** A send of it awaits its answer. */
   out: boolean;
   /** Tries in a row the engine named no wait for, for the backoff. */
@@ -607,16 +634,25 @@ export class Outbox {
 
   /**
    * Lets go of everything the box may hold down, as the person's hands leave
-   * the browser while the hold goes on: queued only where something, a
-   * modifier an event played with included, would still be held once what is
-   * in flight, what waits on their word and what is queued have played in
-   * turn. Any of that dropped instead is made good ([makeGood]).
+   * the browser while the hold goes on: queued last, and only where something,
+   * a modifier an event played with included, would still be held once what is
+   * in flight, what goes ahead of a word, what waits on it and the rest of the
+   * queue have played in turn. Any of that dropped instead is made good
+   * ([makeGood]).
    */
   release(): void {
     if (this.hold === null || !this.playing()) return;
-    const ahead = [...(this.inflight?.groups ?? []), ...(this.asked?.groups ?? []), ...this.queue];
-    if (this.pressedAfter(ahead).size === 0) return;
-    this.releaseAt(this.queue.length);
+    const ahead = this.ahead();
+    const before = [
+      ...(this.inflight?.groups ?? []),
+      ...this.queue.slice(0, ahead),
+      ...(this.asked?.groups ?? []),
+      ...this.queue.slice(ahead),
+    ];
+    if (this.pressedAfter(before).size === 0) return;
+    // Never ahead of a word, as one in place of what was dropped may go: what
+    // waits on it may press what this lets go of.
+    this.queue.push(groupOf([{ kind: "release" }]));
     this.pump();
   }
 
@@ -635,26 +671,31 @@ export class Outbox {
     // The box keeps the word past its batch, as long as the module doc says,
     // so what waited may go in a later one.
     const word = groupOf([{ kind: "confirm_field", field: asked.ask.id }], { act: ++this.acts });
+    // Behind what goes ahead of a word ([Group.ahead]), which waits on none.
+    const ahead = this.queue.slice(0, this.ahead());
     // The word vouches for no click, which played late could act on a page
     // that has moved on.
-    const held = [...asked.groups, ...this.queue];
+    const held = [...asked.groups, ...this.queue.slice(ahead.length)];
     const other = held.findIndex((g, i) => i > 0 && g.act > 0 && !g.events.every(typing));
     const vouched = other < 0 ? held.length : other;
-    this.queue = [word, ...held.map((g, i) => (i < vouched ? { ...g, at } : g))];
+    this.queue = [...ahead, word, ...held.map((g, i) => (i < vouched ? { ...g, at } : g))];
     this.publish();
     this.pump();
   }
 
   /**
    * The person keeps ask out: what waited on their word is dropped, with all
-   * they did since, and said. Nothing where ask is no longer the one asked.
+   * they did since but an answer to a page's dialog, and said. Nothing where
+   * ask is no longer the one asked.
    */
   dismissAsk(ask: InputAsk): void {
     const asked = this.asked;
     if (asked?.ask !== ask) return;
     this.asked = null;
-    this.queue.unshift(...asked.groups);
-    this.dropFrom(0);
+    // Behind what goes ahead of a word, which never waited on it.
+    const ahead = this.ahead();
+    this.queue.splice(ahead, 0, ...asked.groups);
+    this.dropFrom(ahead, this.queue.length);
     this.noted({ kind: "kept_out", typed: asked.ask.typed });
     this.publish();
     this.pump();
@@ -670,12 +711,29 @@ export class Outbox {
       }
     }
     const act = events.some(acted) ? ++this.acts : 0;
-    const group = groupOf(events, { settle, act });
+    // An answer to a page's dialog goes ahead of what waits on a word.
+    const ahead = this.asked !== null && answersDialog(events);
+    const group = groupOf(events, { settle, act, ahead });
     if (events.length > BROWSER_BATCH_MAX_EVENTS || group.bytes > this.room) return false;
     const coalesced = settle === null && events.length === 1 && this.coalesce(events[0]!, act);
-    if (!coalesced) this.queue.push(group);
+    if (!coalesced) this.queue.splice(ahead ? this.ahead() : this.queue.length, 0, group);
     this.pump();
     return true;
+  }
+
+  /** How many groups at the queue's head go ahead of a word ([Group.ahead]). */
+  private ahead(): number {
+    const at = this.queue.findIndex((g) => !g.ahead);
+    return at === -1 ? this.queue.length : at;
+  }
+
+  /**
+   * How many groups at the queue's head the next batch may take: those that go
+   * ahead of a word, alone, while any are queued or a word is asked; else all.
+   */
+  private going(): number {
+    const ahead = this.ahead();
+    return ahead > 0 || this.asked ? ahead : this.queue.length;
   }
 
   /** Runs e, the person's act-th act, into the last group queued where both are one event alike; whether it did. */
@@ -803,9 +861,8 @@ export class Outbox {
     if (this.inflight && now >= this.inflight.staleAt) this.giveUp(this.inflight);
     const batch = this.inflight;
     if (!batch) {
-      if (this.asked) return;
       this.dropStale(now);
-      if (this.queue.length === 0) return;
+      if (this.going() === 0) return;
     } else if (now < this.retryAt) {
       return this.wakeAt(Math.min(this.retryAt, batch.staleAt));
     }
@@ -817,8 +874,9 @@ export class Outbox {
   }
 
   /**
-   * A batch past its lease, given up unsent with the queue behind it: its
-   * `seq` freed unless a try may have reached the holder.
+   * A batch past its lease, given up unsent with the queue behind it, or with
+   * what goes ahead of a word behind it where it held such: its `seq` freed
+   * unless a try may have reached the holder.
    */
   private giveUp(batch: Batch): void {
     this.inflight = null;
@@ -826,25 +884,32 @@ export class Outbox {
     if (!batch.reached) this.nextSeq = batch.body.seq;
     const behind = this.queue.length;
     this.dropped(batch, batch.reached);
-    // All but a release just gone ahead of it. A queue of another boot was
-    // made after the restart was said, and rests on nothing of the batch.
-    if (batch.body.boot === this.boot) this.dropFrom(this.queue.length - behind);
+    // All but a release just gone ahead of it; behind what went ahead of a
+    // word, never the word or what waits on it, which rest on none of it. A
+    // queue of another boot was made after the restart was said, and rests on
+    // nothing of the batch.
+    const to = batch.ahead ? this.ahead() : this.queue.length;
+    if (batch.body.boot === this.boot) this.dropFrom(this.queue.length - behind, to);
     this.tell(batch, { kind: "lost" });
     this.publish();
   }
 
-  /** The queue is dropped unsent from its first act a lease old on, and said. */
+  /**
+   * What the next batch may take ([going]) is dropped unsent from its first act
+   * a lease old on, and said: what waits on a word is judged as its turn comes.
+   */
   private dropStale(now: number): void {
     const lease = this.hold?.lease ?? Infinity;
-    const stale = this.queue.findIndex((g) => g.act > 0 && now - g.at >= lease);
+    const going = this.going();
+    const stale = this.queue.slice(0, going).findIndex((g) => g.act > 0 && now - g.at >= lease);
     if (stale < 0) return;
-    this.dropFrom(stale);
+    this.dropFrom(stale, going);
     this.say({ kind: "lost" });
   }
 
-  /** The queue is dropped, unplayed, from its from-th group on. */
-  private dropFrom(from: number): void {
-    const groups = this.queue.splice(from);
+  /** The queue's groups from the from-th to the to-th are dropped, unplayed, and made good. */
+  private dropFrom(from: number, to: number): void {
+    const groups = this.queue.splice(from, Math.max(0, to - from));
     this.lose(groups);
     this.makeGood(eventsOf(groups), from);
   }
@@ -868,7 +933,7 @@ export class Outbox {
     this.wake = setTimeout(() => this.pump(), Math.max(0, Math.ceil(at - performance.now())));
   }
 
-  /** The next batch: whole groups off the queue's head, within the bounds, one copy at most. */
+  /** The next batch: whole groups off the queue's head that may go now, within the bounds, one copy at most. */
   private build(): Batch {
     const hold = this.hold!;
     const head = {
@@ -882,7 +947,7 @@ export class Outbox {
     let count = 0;
     let copies = 0;
     const groups: Group[] = [];
-    for (const g of this.queue) {
+    for (const g of this.queue.slice(0, this.going())) {
       const added = g.bytes + (groups.length > 0 ? 1 : 0);
       const copy = g.settle ? 1 : 0;
       const fits =
@@ -906,6 +971,7 @@ export class Outbox {
       groups,
       act: Math.max(...groups.map((g) => g.act)),
       staleAt,
+      ahead: groups[0]!.ahead,
       out: false,
       failed: 0,
       anchored: false,
@@ -957,7 +1023,7 @@ export class Outbox {
     }
     // A copy is answered once it plays or is dropped: one that waits on the
     // person's word, as what waited goes or is kept out.
-    const waits = current && refused !== null && asks(refused) !== null;
+    const waits = current && refused !== null && this.asksNow(refused) !== null;
     let at = 0;
     for (const g of batch.groups) {
       const copyAt = at + g.events.findIndex((e) => e.kind === "copy");
@@ -994,6 +1060,15 @@ export class Outbox {
   }
 
   /**
+   * What refused asks the person's word about, null where it asks none: one ask
+   * waits at a time, so an answer refused for a word while another is asked
+   * asks none, and is dropped and said.
+   */
+  private asksNow(refused: Refused): AskedAbout | null {
+    return this.asked === null ? asks(refused) : null;
+  }
+
+  /**
    * The box refused an event of batch, of the boot in view: what it did not
    * play waits on the person's word where the box asks for it, and is dropped
    * and said where it does not.
@@ -1006,21 +1081,31 @@ export class Outbox {
     const group = batch.groups[i]!;
     const left = group.events.slice(from);
     // Its rest is as old an act, its copy's answer still to come where that is
-    // not played. An earlier batch's count is of the text the group began with.
+    // not played, and waits on a word asked for it. An earlier batch's count is
+    // of the text the group began with.
     const rest = groupOf(untyped(left, refused.typed), {
       ...group,
       settle: left.some((e) => e.kind === "copy") ? group.settle : null,
       typed: refused.typed + (from === 0 ? group.typed : 0),
+      ahead: false,
     });
     const unplayed = [rest, ...batch.groups.slice(i + 1)];
     const typed = unplayed.reduce((n, g) => n + g.typed, 0);
-    const what = asks(refused);
+    const what = this.asksNow(refused);
     if (what === null) {
       this.makeGood(eventsOf(unplayed));
       this.noted({ kind: "refused", reason: refused.reason, typed });
       return;
     }
-    this.asked = { ask: { what, id: refused.field, typed }, groups: unplayed };
+    // What the ask is about waits on the word; what goes ahead of one after it, ahead.
+    const waits = (g: Group) => !g.ahead && !answersDialog(g.events);
+    const after = [...batch.groups.slice(i + 1), ...this.queue];
+    this.asked = {
+      ask: { what, id: refused.field, typed },
+      groups: [rest, ...batch.groups.slice(i + 1).filter(waits)],
+    };
+    const ahead = after.filter((g) => !waits(g)).map((g) => ({ ...g, ahead: true }));
+    this.queue = [...ahead, ...this.queue.filter(waits)];
     this.cleared(batch);
   }
 
@@ -1037,12 +1122,12 @@ export class Outbox {
   }
 
   /**
-   * events are dropped at their turn, behind the queue's first ahead groups:
+   * events are dropped at their turn, behind the queue's first at groups:
    * where the box, by then, holds what they would have let go of ([letsGo]), a
    * release goes in their place.
    */
-  private makeGood(events: readonly BrowserInputEvent[], ahead = 0): void {
-    if (letsGo(this.pressedAfter(this.queue.slice(0, ahead)), events)) this.releaseAt(ahead);
+  private makeGood(events: readonly BrowserInputEvent[], at = 0): void {
+    if (letsGo(this.pressedAfter(this.queue.slice(0, at)), events)) this.releaseAt(at);
   }
 
   /** What the box will hold pressed once groups have played. */
@@ -1052,9 +1137,15 @@ export class Outbox {
     return pressed;
   }
 
-  /** A release is queued behind the first ahead groups. */
-  private releaseAt(ahead: number): void {
-    this.queue.splice(ahead, 0, groupOf([{ kind: "release" }]));
+  /**
+   * A release, in place of what was dropped, is queued behind the first at
+   * groups: ahead of a word where it lands among what goes ahead of one, or at
+   * its end while one is asked, since it rests on no word ([Group.ahead]).
+   */
+  private releaseAt(at: number): void {
+    const ahead = this.ahead();
+    const first = at < ahead || (this.asked !== null && at <= ahead);
+    this.queue.splice(at, 0, groupOf([{ kind: "release" }], { ahead: first }));
   }
 
   /** The box queued batch, or may have: the idle clock starts again, once a `seq`. */
