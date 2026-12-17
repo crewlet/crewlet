@@ -30,6 +30,14 @@
  * sink then reads). It never joins the kit's layer stack, which would cover
  * the page and close its stream.
  *
+ * Each event goes with when the person did it, as its DOM event says
+ * (`timeStamp`), so the outbox counts a busy page's wait to read it: a button
+ * let go off the page too, whose release goes with it, though one as their
+ * hands leave goes with none, being nothing they did on the page. What the
+ * sink was let make on a key, an edit or the browser's own copy or cut, goes
+ * with that key's: a browser stamps it only as it makes it, after any such
+ * wait.
+ *
  * # Keys and text
  *
  * A named key goes as itself, with the modifiers held, again as it repeats; a
@@ -135,13 +143,20 @@ import type {
 import { contentBox, pagePoint } from "./mapping.ts";
 import type { CopyAnswer } from "./outbox.ts";
 
-/** Where the capture's events go: the launch's outbox ([outboxOf]), as the capture uses it. */
+/**
+ * Where the capture's events go: the launch's outbox ([outboxOf]), as the
+ * capture uses it, each with the instant the person did it ([Outbox.push]).
+ */
 export interface CaptureOutbox {
   accepting(): boolean;
-  push(events: BrowserInputEvent[]): boolean;
-  copy(after?: BrowserInputEvent[]): Promise<CopyAnswer>;
-  /** Lets go of what the box holds down, sending nothing where it holds nothing. */
-  release(): void;
+  push(events: BrowserInputEvent[], at: number): boolean;
+  copy(after: BrowserInputEvent[], at: number): Promise<CopyAnswer>;
+  /**
+   * Lets go of what the box holds down, sending nothing where it holds
+   * nothing: as the person's hands leave, or for a button they let go off the
+   * page at at.
+   */
+  release(at?: number): void;
 }
 
 export interface CaptureOptions {
@@ -420,6 +435,12 @@ class Capturer {
   private composing = false;
   /** Whether the key last gone down is a space under Shift left to the sink, whose text says so. */
   private shiftSpace = false;
+  /**
+   * When the person pressed the key the sink was let make an edit, a copy or a
+   * cut on, until that takes it ([editedAt]), a key is let go or the sink loses
+   * focus.
+   */
+  private keyAt: number | null = null;
 
   private point(el: Element, clientX: number, clientY: number): Point | null {
     const frame = this.options.frame();
@@ -433,10 +454,18 @@ class Capturer {
     this.options.outbox.release();
   }
 
-  private sendEscape(modifiers: BrowserModifier[]): void {
-    this.options.outbox.push([
-      { kind: "key", action: "press", key: "Escape", ...holding(modifiers) },
-    ]);
+  private sendEscape(modifiers: BrowserModifier[], at: number): void {
+    this.options.outbox.push(
+      [{ kind: "key", action: "press", key: "Escape", ...holding(modifiers) }],
+      at,
+    );
+  }
+
+  /** When the person made the edit, copy or cut e reports: as they pressed its key, where the sink was let make it on one. */
+  private editedAt(e: { timeStamp: number }): number {
+    const at = this.keyAt ?? e.timeStamp;
+    this.keyAt = null;
+    return at;
   }
 
   /**
@@ -447,12 +476,15 @@ class Capturer {
   private sendKey(e: KeyboardEvent<HTMLTextAreaElement>, key: Kind<"key"> | null): void {
     const clip = key && clipboardOf(key, e);
     // The browser's own paste, whose text the paste event reads.
-    if (clip === "paste") return;
+    if (clip === "paste") {
+      this.keyAt = e.timeStamp;
+      return;
+    }
     e.preventDefault();
     if (!key) return;
     const { outbox } = this.options;
-    if (clip) this.options.onCopy(outbox.copy(clip === "cut" ? [key] : []));
-    else outbox.push([key]);
+    if (clip) this.options.onCopy(outbox.copy(clip === "cut" ? [key] : [], e.timeStamp));
+    else outbox.push([key], e.timeStamp);
   }
 
   /** Ends the leave hold, sending nothing. */
@@ -491,7 +523,10 @@ class Capturer {
     const dx = wheelDelta(e.deltaX * unit(frame.device_width));
     const dy = wheelDelta(e.deltaY * unit(frame.device_height));
     if (dx === 0 && dy === 0) return;
-    this.options.outbox.push([{ kind: "wheel", ...at, dx, dy, ...holding(modifiersOf(e)) }]);
+    this.options.outbox.push(
+      [{ kind: "wheel", ...at, dx, dy, ...holding(modifiersOf(e)) }],
+      e.timeStamp,
+    );
   };
 
   private readonly beforeInput = (e: InputEvent): void => {
@@ -502,13 +537,15 @@ class Capturer {
     const text = e.inputType === "insertText" && e.data ? committed(e.data) : "";
     if (!key && !text) return;
     e.preventDefault();
-    if (key) this.options.outbox.push([{ kind: "key", action: "press", key }]);
+    const at = this.editedAt(e);
+    if (key) this.options.outbox.push([{ kind: "key", action: "press", key }], at);
     else if (shifted && text === BROWSER_SHIFT_SPACE.text) {
       const { modifiers } = BROWSER_SHIFT_SPACE;
-      this.options.outbox.push([
-        { kind: "text", ...BROWSER_SHIFT_SPACE, modifiers: [...modifiers] },
-      ]);
-    } else this.options.outbox.push([{ kind: "text", text, source: "typed" }]);
+      this.options.outbox.push(
+        [{ kind: "text", ...BROWSER_SHIFT_SPACE, modifiers: [...modifiers] }],
+        at,
+      );
+    } else this.options.outbox.push([{ kind: "text", text, source: "typed" }], at);
   };
 
   readonly picture = {
@@ -529,16 +566,22 @@ class Capturer {
       if (!button || !at) return;
       const clicks = Math.min(Math.max(e.detail, 1), BROWSER_MAX_CLICKS);
       const held = holding(modifiersOf(e));
-      if (outbox.push([{ kind: "mouse", action: "down", ...at, button, clicks, ...held }])) {
+      if (
+        outbox.push(
+          [{ kind: "mouse", action: "down", ...at, button, clicks, ...held }],
+          e.timeStamp,
+        )
+      ) {
         this.buttons.set(e.button, button);
       }
     },
     onMouseMove: (e: MouseEvent<HTMLElement>): void => {
       const at = this.point(e.currentTarget, e.clientX, e.clientY);
       if (!at || !this.options.outbox.accepting()) return;
-      this.options.outbox.push([
-        { kind: "mouse", action: "move", ...at, ...holding(modifiersOf(e)) },
-      ]);
+      this.options.outbox.push(
+        [{ kind: "mouse", action: "move", ...at, ...holding(modifiersOf(e)) }],
+        e.timeStamp,
+      );
     },
     onMouseUp: (e: MouseEvent<HTMLElement>): void => {
       // No paste of the person's own selection, as the module doc says.
@@ -550,8 +593,8 @@ class Capturer {
       const at = this.point(e.currentTarget, e.clientX, e.clientY);
       const up: BrowserInputEvent | null = at && { kind: "mouse", action: "up", ...at, button };
       // Let go off the page, or not taken, the press still ends.
-      if (!up || !this.options.outbox.push([{ ...up, ...holding(modifiersOf(e)) }])) {
-        this.options.outbox.release();
+      if (!up || !this.options.outbox.push([{ ...up, ...holding(modifiersOf(e)) }], e.timeStamp)) {
+        this.options.outbox.release(e.timeStamp);
       }
     },
     onAuxClick: (e: MouseEvent<HTMLElement>): void => {
@@ -573,7 +616,11 @@ class Capturer {
     },
     onKeyDownCapture: (e: KeyboardEvent<HTMLTextAreaElement>): void => {
       this.shiftSpace = false;
-      if (isComposing(e)) return;
+      this.keyAt = null;
+      if (isComposing(e)) {
+        this.keyAt = e.timeStamp;
+        return;
+      }
       const place = e.code || e.key;
       if (e.repeat && !this.down.has(place)) {
         e.preventDefault();
@@ -592,7 +639,7 @@ class Capturer {
         // Another key cuts the hold short: the person meant Escape, and it goes first.
         clearTimeout(this.leaveTimer);
         this.escape.sent = true;
-        this.sendEscape(this.escape.modifiers);
+        this.sendEscape(this.escape.modifiers, e.timeStamp);
       }
       if (BARE.has(e.key)) {
         e.preventDefault();
@@ -608,6 +655,7 @@ class Capturer {
       const shortcut = !altGraph && (e.ctrlKey || e.metaKey || (!apple && e.altKey));
       // A character goes as the text the sink commits, a space under Shift saying so.
       if (!shortcut) {
+        this.keyAt = e.timeStamp;
         if (e.key === " " && e.shiftKey) this.shiftSpace = true;
         return;
       }
@@ -616,11 +664,12 @@ class Capturer {
     },
     onKeyUp: (e: KeyboardEvent<HTMLTextAreaElement>): void => {
       this.down.delete(e.code || e.key);
+      this.keyAt = null;
       const escape = this.escape;
       if (e.key !== "Escape" || !escape) return;
       e.preventDefault();
       this.stop();
-      if (!escape.sent) this.sendEscape(escape.modifiers);
+      if (!escape.sent) this.sendEscape(escape.modifiers, e.timeStamp);
     },
     onCompositionStart: (): void => {
       this.composing = true;
@@ -629,7 +678,8 @@ class Capturer {
       this.composing = false;
       e.currentTarget.value = "";
       const text = committed(e.data);
-      if (text) this.options.outbox.push([{ kind: "text", text, source: "ime" }]);
+      if (!text) return;
+      this.options.outbox.push([{ kind: "text", text, source: "ime" }], this.editedAt(e));
     },
     // The sink holds no words but a composition's, which an input method reads back.
     onInput: (e: FormEvent<HTMLTextAreaElement>): void => {
@@ -638,24 +688,26 @@ class Capturer {
     onPaste: (e: ClipboardEvent<HTMLTextAreaElement>): void => {
       e.preventDefault();
       const text = committed(e.clipboardData.getData("text/plain"));
-      if (text) this.options.outbox.push([{ kind: "text", text, source: "paste" }]);
+      if (!text) return;
+      this.options.outbox.push([{ kind: "text", text, source: "paste" }], this.editedAt(e));
     },
     // The browser's own Copy and Cut, left to run, as the sink holds nothing
     // for them to copy or take out. A key the capture claims runs neither.
-    onCopy: (): void => {
-      this.options.onCopy(this.options.outbox.copy());
+    onCopy: (e: ClipboardEvent<HTMLTextAreaElement>): void => {
+      this.options.onCopy(this.options.outbox.copy([], this.editedAt(e)));
     },
-    onCut: (): void => {
+    onCut: (e: ClipboardEvent<HTMLTextAreaElement>): void => {
       const cut: BrowserInputEvent = {
         kind: "key",
         action: "press",
         code: "KeyX",
         modifiers: ["Control"],
       };
-      this.options.onCopy(this.options.outbox.copy([cut]));
+      this.options.onCopy(this.options.outbox.copy([cut], this.editedAt(e)));
     },
     onBlur: (): void => {
       this.down.clear();
+      this.keyAt = null;
       this.stop();
       this.letGo();
     },
@@ -709,7 +761,8 @@ export interface Capture {
     onChange: (e: ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) => void;
     onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => void;
   };
-  send: () => void;
+  /** Sends the field's words, at at, the `timeStamp` of the event that sent them; now where omitted. */
+  send: (at?: number) => void;
   /** Capture ends while the hold goes on, as the panel leaves view: what is held is let go. */
   leave: () => void;
 }
@@ -721,10 +774,10 @@ export function useCapture(options: CaptureOptions): Capture {
   const [draft, setDraft] = useState<Draft>({ words: "", pasted: false, pastedBefore: false });
   // Coming down ends a leave hold, and sends nothing.
   useEffect(() => capturer.stop, [capturer]);
-  const send = (): void => {
+  const send = (at?: number): void => {
     const text = committed(draft.words);
     const source = draft.pasted ? "paste" : "typed";
-    if (text && options.outbox.push([{ kind: "text", text, source }])) {
+    if (text && options.outbox.push([{ kind: "text", text, source }], at ?? performance.now())) {
       setDraft({ ...draft, words: "", pasted: false });
     }
   };
@@ -741,7 +794,7 @@ export function useCapture(options: CaptureOptions): Capture {
       onKeyDown: (e) => {
         if (e.key !== "Enter" || e.shiftKey || isComposing(e)) return;
         e.preventDefault();
-        send();
+        send(e.timeStamp);
       },
     },
     send,

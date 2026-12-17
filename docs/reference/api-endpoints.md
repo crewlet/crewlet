@@ -9839,10 +9839,11 @@ of the coordination store.
 `boot`, the 16 hex digits of the frames and the state its ids and points were
 read from; `latency`, optional, how fast the hold's earlier batches showed on
 the caller's screen, at most 16 `{"seq", "key_to_paint_ms"}`, each an earlier
-batch's of the hold, from its first event to the first paint showing it, of the
-frame whose `batch` lists it ([the stream](#get-executorsturn_idbrowserframes))
-or, where the caller never painted that one, of the next it painted, 0 to
-60,000, kept once a batch for
+batch's of the hold, from the first thing the caller did of it, or their word
+where it waited on one, to the first paint showing it, of the frame whose
+`batch` lists it ([the stream](#get-executorsturn_idbrowserframes)) or, where
+the caller never painted that one, of the next it painted, 0 to 60,000, kept
+once a batch for
 [the hold's trace](../concepts/code-sandbox.md#what-is-recorded); and 1 to 64
 `events`, played in order, each `{"kind", …}` with its kind's members and no
 other:

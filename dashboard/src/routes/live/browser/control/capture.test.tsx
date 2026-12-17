@@ -6,7 +6,7 @@
  */
 
 import { isModalLayerOpen, layerCount } from "@crewlethq/ui";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { useKeymap } from "~/app/keymap.ts";
@@ -35,9 +35,13 @@ const FRAME: BrowserFrameMeta = {
 };
 const REF = { boot: BOOT, seq: 3 };
 
-/** What reached the outbox: each push, the events after each copy asked, and the releases. */
+/**
+ * What reached the outbox: each push, the events after each copy asked, each
+ * one's instant and a release's where it has one, and the releases.
+ */
 let pushed: BrowserInputEvent[][];
 let copies: BrowserInputEvent[][];
+let instants: number[];
 let releases: number;
 let accepting: boolean;
 const answer: Promise<CopyAnswer> = Promise.resolve({ kind: "copied", text: "a", cut: false });
@@ -46,17 +50,20 @@ const onLeave = vi.fn<() => void>();
 
 const outbox: CaptureOutbox = {
   accepting: () => accepting,
-  push: (events) => {
+  push: (events, at) => {
     if (!accepting) return false;
     pushed.push(events);
+    instants.push(at);
     return true;
   },
-  copy: (after = []) => {
+  copy: (after, at) => {
     copies.push(after);
+    instants.push(at);
     return answer;
   },
-  release: () => {
+  release: (at) => {
     releases++;
+    if (at !== undefined) instants.push(at);
   },
 };
 
@@ -145,6 +152,7 @@ function onAMac() {
 beforeEach(() => {
   pushed = [];
   copies = [];
+  instants = [];
   releases = 0;
   accepting = true;
 });
@@ -1151,4 +1159,90 @@ test("capture never opens a layer", () => {
   act(() => vi.advanceTimersByTime(2_000));
   expect(onLeave).toHaveBeenCalledTimes(1);
   expect(layers()).toEqual([0, false]);
+});
+
+// EACH EVENT GOES WITH WHEN THE PERSON DID IT, as its DOM event says, so the
+// outbox counts a busy page's wait to read it: a key, the mouse, the wheel and
+// a button let go off the page by their own, the hands leaving by none; a
+// character, a paste, an input method's words and the browser's own copy or
+// cut by the key the sink was let make them on, stamped before the browser
+// makes them; any of those no such key is down for by its own; Escape by its
+// let go, since the person held it; and the field's words by their Enter.
+//
+// Mutations, each red: take every instant as the event is read; read an edit's
+// own, or a space's under Shift; take a key claimed's, one let go or one down
+// as the sink lost focus; take Escape, a commit, or what Ctrl+V, Copy or Cut
+// made, by its own event; let go off the page with none, or leave with one.
+test("each event goes with when its DOM event says the person did it", () => {
+  const { sink, picture } = mount();
+  const field = screen.getByLabelText<HTMLTextAreaElement>("words");
+  /** e, as a browser stamps it at ms. */
+  const at = <E extends Event>(e: E, ms: number): E => {
+    Object.defineProperty(e, "timeStamp", { value: ms });
+    return e;
+  };
+  const down = (ms: number, init: KeyboardEventInit & { keyCode?: number }, on: Element = sink) =>
+    fireEvent(on, at(createEvent.keyDown(on, init), ms));
+  const up = (ms: number, init: KeyboardEventInit & { keyCode?: number }) =>
+    fireEvent(sink, at(createEvent.keyUp(sink, init), ms));
+  const typed = (ms: number, data: string) =>
+    sink.dispatchEvent(
+      at(new InputEvent("beforeinput", { inputType: "insertText", data, bubbles: true }), ms),
+    );
+  const clipboardData = { getData: (type: string) => (type === "text/plain" ? "pasted" : "") };
+  const paste = (ms: number) => fireEvent(sink, at(createEvent.paste(sink, { clipboardData }), ms));
+  const point = { clientX: 100, clientY: 50 };
+  const off = { clientX: 700, clientY: 50 };
+
+  down(2, { key: " ", code: "Space", shiftKey: true });
+  typed(6, " ");
+  up(8, { key: " ", code: "Space", shiftKey: true });
+  down(10, { key: "Tab", code: "Tab" });
+  down(20, { key: "a", code: "KeyA" });
+  typed(35, "a");
+  up(40, { key: "a", code: "KeyA" });
+  down(42, { key: "Dead", code: "Quote" });
+  up(44, { key: "Dead", code: "Quote" });
+  typed(50, "b");
+  down(55, { key: "Shift", code: "ShiftLeft", shiftKey: true });
+  paste(58);
+  up(59, { key: "Shift", code: "ShiftLeft" });
+  down(60, { key: "v", code: "KeyV", ctrlKey: true });
+  paste(72);
+  up(75, { key: "v", code: "KeyV", ctrlKey: true });
+  down(76, { key: "Dead", code: "Quote" });
+  act(() => sink.blur());
+  act(() => sink.focus());
+  paste(78);
+  fireEvent.compositionStart(sink, { data: "" });
+  down(80, { key: "Enter", code: "Enter", keyCode: 229, isComposing: true });
+  fireEvent(sink, at(createEvent.compositionEnd(sink, { data: "日本" }), 95));
+  up(97, { key: "Enter", code: "Enter", keyCode: 13 });
+  fireEvent(picture, at(createEvent.mouseDown(picture, { ...point, button: 0, detail: 1 }), 100));
+  fireEvent(picture, at(createEvent.mouseMove(picture, point), 105));
+  fireEvent(picture, at(createEvent.mouseUp(picture, { ...point, button: 0 }), 110));
+  picture.dispatchEvent(
+    at(new WheelEvent("wheel", { ...point, deltaY: 3, cancelable: true }), 115),
+  );
+  fireEvent(picture, at(createEvent.mouseDown(picture, { ...point, button: 0, detail: 1 }), 116));
+  fireEvent(picture, at(createEvent.mouseUp(picture, { ...off, button: 0 }), 117));
+  down(120, { key: "Escape", code: "Escape" });
+  up(300, { key: "Escape", code: "Escape" });
+  down(310, { key: "c", code: "KeyC", ctrlKey: true });
+  up(311, { key: "c", code: "KeyC", ctrlKey: true });
+  down(312, { key: "Copy", code: "Copy" });
+  fireEvent(sink, at(createEvent.copy(sink), 316));
+  up(317, { key: "Copy", code: "Copy" });
+  down(318, { key: "Cut", code: "Cut" });
+  fireEvent(sink, at(createEvent.cut(sink), 321));
+  up(322, { key: "Cut", code: "Cut" });
+  fireEvent(sink, at(createEvent.cut(sink), 324));
+  fireEvent.input(field, { target: { value: "words" }, inputType: "insertText" });
+  down(330, { key: "Enter" }, field);
+  expect(instants).toEqual([
+    2, 10, 20, 50, 58, 60, 78, 80, 100, 105, 110, 115, 116, 117, 300, 310, 312, 318, 324, 330,
+  ]);
+  expect(pushed[0], "a space under Shift").toEqual([
+    { kind: "text", text: " ", source: "typed", modifiers: ["Shift"] },
+  ]);
 });

@@ -288,8 +288,9 @@
 // poll's answer, which [Job.Checkin] returns to its hub rather than waking it.
 //
 // A tenure keeps two measures of its newest [MaxHoldSamples] batches, on two
-// clocks never compared: key_to_paint, the panel's, from a batch's first event
-// to the first paint showing it, which the panel hands on beside a later batch
+// clocks never compared: key_to_paint, the panel's, from the first thing the
+// person did of a batch, or their word where it waited on one, to the first
+// paint showing it, which the panel hands on beside a later batch
 // and the job takes once the owner step passes; and box, the box's, from its
 // relay handing over the newest batch a tag lists to the frame it tags, handed
 // on by the hub from a frame it took as the newest ([Job.Frame]). Each is taken

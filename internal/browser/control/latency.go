@@ -28,9 +28,10 @@ type holdLatency struct {
 // measures is the measures one batch gave a sample of.
 type measures uint8
 
-// The measures: the panel's, from the batch's first event to the first paint
-// showing it, on the panel's clock, and the box's, from the relay's handover of
-// the newest batch a tag lists to the frame it tags, on the box's clock.
+// The measures: the panel's, from the first thing the person did of the batch,
+// or their word where it waited on one, to the first paint showing it, on the
+// panel's clock, and the box's, from the relay's handover of the newest batch a
+// tag lists to the frame it tags, on the box's clock.
 const (
 	measureKeyToPaint measures = 1 << iota
 	measureBox

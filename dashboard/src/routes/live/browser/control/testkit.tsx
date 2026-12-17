@@ -102,6 +102,7 @@ function watchOf(
       fresh: stop === null,
       again: () => {},
       halt: () => {},
+      onPaint: () => () => {},
     },
   };
 }
