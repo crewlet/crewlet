@@ -219,6 +219,8 @@ type Spend struct {
 
 	// GapExpected is a launch record's `spend_gap_expected`: its gap is its run's
 	// own stop's or a message's, which `spend_unread` leaves out ([DB.SpendUnread]).
+	//
+	//wiregate:absent-is-false a row with no gap, or one the alarm counts, says nothing more
 	GapExpected bool `json:"gap_expected,omitempty"`
 
 	// Days is the record's spend per company day its charges counted in, the

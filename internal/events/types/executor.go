@@ -243,6 +243,8 @@ type ExecutorCollected struct {
 	// SpendGapExpected says the gap is one its run's own stop or a message to it
 	// makes ([SpendGapWhy.Expected]): it raises no `spend_unread`. Absent on every
 	// other, which does.
+	//
+	//wiregate:absent-is-false a record with no gap, or one the alarm counts, says nothing more
 	SpendGapExpected bool `json:"spend_gap_expected,omitempty"`
 	// SubagentGap says the launch ended without a sub-agent's answer reaching
 	// its main agent, or that its records could not say ([SubagentGap]); absent
