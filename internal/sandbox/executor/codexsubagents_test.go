@@ -287,6 +287,30 @@ func TestACodexRunWhoseProviderStatesNoUsageStillHoldsItsCap(t *testing.T) {
 // states no usage.
 //
 // Mutation: read the further turn's failure as the run's, or go on taking
+// A BRIEF THE RUN CANNOT WRITE ENDS ITS FURTHER TURNS, NO TURN TAKEN: no
+// retry with no turn, no turn on another brief, and no delivery said to have
+// failed, since none was tried; the result it left undelivered is marked.
+//
+// Mutation: go on to the turn's line on a failed write, and the run says its
+// delivery turn failed, or loops on a turn it never takes.
+func TestACodexBriefItCannotWriteEndsItsFurtherTurns(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+	if err := os.MkdirAll(executor.PathsFor(box).CodexFollowUp(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out"})
+	if execs := recorded(t, record, "execs"); len(execs) != 1 {
+		t.Errorf("execs %q; want the run's own turn alone", execs)
+	}
+	if !res.Success || res.Text != "done" || res.SubagentGap != types.SubagentCut ||
+		res.SpendGapWhy == types.SpendWhyDeliveryFailed {
+		t.Errorf("the run collects success %v, %q (%q), sub-agents %q, spend %q (%q); want its own answer, cut, "+
+			"no delivery said to have failed", res.Success, res.Text, res.Error, res.SubagentGap, res.SpendGap,
+			res.SpendGapWhy)
+	}
+}
+
 // further turns, and the run fails or never ends.
 func TestACodexRunWhoseFurtherTurnFailsKeepsItsAnswerMarkedCut(t *testing.T) {
 	t.Parallel()

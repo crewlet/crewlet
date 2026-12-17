@@ -60,17 +60,15 @@ const (
 const codexSubagentsEvent = "crewlet.subagents"
 
 // codexRun defines the script's `codexrun`, the run's harness under the end
-// protocol ([launchHarness]): `exec --remote` on the run's thread, its brief
-// on the script's stdin; then, while its last turn completed with no cap fired
-// and both the run's responses its records state and its turns (nt, each at
-// least one request, so a provider stating no usage cannot pass it) are
-// under its cap (limit, 0 none: a further turn's request would take it
-// past), codex-settle until the run's sub-agent threads
-// are idle and, where a result reached no request (after a further turn, ft,
-// only where that turn delivered one, sd), `exec --remote resume` of the thread on
-// its brief ([codexFollowUpHead]) ([codexFurtherEvent]); the status of
-// the last turn that did not fail is the run's. A TERM, an end's, ends
-// whichever runs, as the end protocol ends a harness.
+// protocol ([launchHarness]): `exec --remote` on the run's thread, its brief on
+// stdin; then, while its last turn completed with no cap fired, its stated
+// responses and its turns (nt, each at least one request) are under its cap
+// (limit, 0 none), codex-settle until its sub-agents are idle, and, where a
+// result reached no request (after a further turn, ft, only where it
+// delivered one, sd), `exec --remote resume` of the thread on its brief
+// ([codexFollowUpHead], [codexFurtherEvent]); a brief it cannot write ends it,
+// no turn taken. The status of the last turn that did not fail is the run's.
+// A TERM, an end's, ends whichever runs, as the end protocol ends a harness.
 func codexRun(paths Paths, limit int) string {
 	q := shellword.Quote
 	sock := q("unix://" + paths.CodexSocket())
@@ -86,7 +84,8 @@ thread || :; rollout || :
 wait "$cp" && mv -f %[4]s.next %[4]s && read -r _ _ _ _ _ su _ sr _ sd < %[4]s || break
 { %[11]s && [ "$su" -gt 0 ]; } && { [ -z "$ft" ] || { %[13]s && [ "$sd" -gt 0 ]; }; } && { [ %[8]d = 0 ] || { %[12]s && [ "$sr" -lt %[8]d ] && %[16]s && [ "$nt" -lt %[8]d ]; }; } || break
 ft=1
-{ printf '%%s' %[5]s; tr '\n' ' ' < %[14]s | sed 's/ *$//'; printf '%%s\n' %[15]s; } > %[6]s && printf '{"type":"%[9]s"}\n' && { codex exec --json --remote %[1]s resume "$tid" - < %[6]s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1)); }
+{ printf '%%s' %[5]s; tr '\n' ' ' < %[14]s | sed 's/ *$//'; printf '%%s\n' %[15]s; } > %[6]s || break
+printf '{"type":"%[9]s"}\n'; codex exec --json --remote %[1]s resume "$tid" - < %[6]s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))
 [ "$fc" = 0 ] || { printf '{"type":"%[10]s"}\n'; break; }
 done
 exit "$c"; }
