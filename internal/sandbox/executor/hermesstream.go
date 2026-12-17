@@ -77,7 +77,9 @@ type hermesEvents struct {
 	sawLine       bool
 	following     bool
 	capped        int
-	record        hermesRecord
+	// limited is whether a sub-agent met its own step limit ([hermesEnded]).
+	limited bool
+	record  hermesRecord
 }
 
 // hermesRecord is what the plugin's records say together, one a response
@@ -175,7 +177,9 @@ func (d *hermesEvents) Line(line []byte) {
 		}
 	case "tool_result":
 		if d.subagentAtWork(ev.CallID) {
-			d.subagentEnds(ev.CallID, hermesInterrupted(ev.Output))
+			interrupted, limited := hermesEnded(ev.Output)
+			d.subagentEnds(ev.CallID, interrupted)
+			d.limited = d.limited || limited
 		}
 		seq, known := d.calls.take(ev.CallID)
 		if !known {
@@ -217,24 +221,25 @@ func (d *hermesEvents) Line(line []byte) {
 // once each ended.
 const hermesDelegate = "delegate_task"
 
-// hermesInterrupted reports whether a delegation's result says any of its
-// sub-agents was stopped at work, as Hermes ends them where it is asked to end
-// (`status: interrupted`, measured on 0.23.3).
-func hermesInterrupted(output string) bool {
+// hermesEnded is how a delegation's sub-agents ended, as its result says:
+// whether any was stopped at work, as Hermes ends them where it is asked to end
+// (`status: interrupted`), and whether any met its own step limit
+// (`exit_reason: max_iterations`; both measured on 0.23.3).
+func hermesEnded(output string) (interrupted, limited bool) {
 	var delegated struct {
 		Results []struct {
 			Status string `json:"status"`
+			Reason string `json:"exit_reason"`
 		} `json:"results"`
 	}
 	if json.Unmarshal([]byte(output), &delegated) != nil {
-		return false
+		return false, false
 	}
 	for _, r := range delegated.Results {
-		if r.Status == "interrupted" {
-			return true
-		}
+		interrupted = interrupted || r.Status == "interrupted"
+		limited = limited || r.Reason == "max_iterations"
 	}
-	return false
+	return interrupted, limited
 }
 
 // sayWords adds the model's words since its last call as one entry.

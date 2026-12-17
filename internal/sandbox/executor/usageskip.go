@@ -33,7 +33,16 @@ func shortBy(spent runSpend, why types.SpendGapWhy) (types.SpendGap, types.Spend
 // spend off usage lines of its own stream: a skipped one's tokens are unread.
 func (d *kimiEvents) spendGap() (types.SpendGap, types.SpendGapWhy) { return d.skips.gap(spentOf(d)) }
 
-func (d *hermesEvents) spendGap() (types.SpendGap, types.SpendGapWhy) { return d.skips.gap(spentOf(d)) }
+// spendGap implements [spendGapper]. AN AGENT AT ITS STEP LIMIT ASKS ONCE MORE,
+// for a summary, and again where that answer is empty: neither the plugin nor
+// the session store states what those requests spent (measured on 0.23.3), so a
+// run that met its limit, or whose sub-agent did, is short.
+func (d *hermesEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
+	if gap, why := d.skips.gap(spentOf(d)); gap != "" || !d.limited && !d.roundCapped() {
+		return gap, why
+	}
+	return shortBy(spentOf(d), types.SpendWhySummaryUnstated)
+}
 
 func (d *piEvents) spendGap() (types.SpendGap, types.SpendGapWhy) { return d.skips.gap(spentOf(d)) }
 
