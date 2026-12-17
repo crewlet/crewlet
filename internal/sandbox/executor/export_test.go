@@ -600,6 +600,20 @@ const LostRequestMark = lostRequestMark
 // DroppedMark is the line that says a reply was dropped for a newer message.
 const DroppedMark = droppedMark
 
+// SideMark and SideUnreadMark say a side request was given up, or could not be
+// told on the box's release, and LostUnreadMark that a record of one was unread.
+const (
+	SideMark       = sideMark
+	SideUnreadMark = sideUnreadMark
+	LostUnreadMark = lostUnreadMark
+)
+
+// QwenRecallParts are the parts of Qwen Code's script that keep its debug log and
+// read it with the session's chat file.
+func QwenRecallParts(p Paths) (start, read string) {
+	return qwenRecallStart(p), qwenLocate(p) + "\n" + qwenLost() + qwenRecallRead(p)
+}
+
 // UnansweredMark is the line that says a request had no answer when its run ended.
 const UnansweredMark = unansweredMark
 

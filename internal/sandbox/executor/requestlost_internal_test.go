@@ -104,7 +104,15 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{GrokName, unanswered, cut, notRead},
 		{CodexName, dropped, types.SpendWhyReplyDropped, notRead},
 		{KimiName, dropped, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},
+		// A side request given up, or not to be told.
+		{GrokName, lostSigns{side: true}, types.SpendWhySideUnanswered, notRead},
+		{QwenCodeName, lostSigns{side: true}, types.SpendWhySideUnanswered, types.SpendWhySideUnanswered},
+		{QwenCodeName, lostSigns{sideUnread: true}, notRead, notRead},
 		// The reason named where several hold.
+		{GrokName, lostSigns{side: true, unanswered: true}, cut, notRead},
+		{QwenCodeName, lostSigns{side: true, recorded: true}, lost, lost},
+		{KimiName, lostSigns{side: true, dropped: true, unread: true}, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},
+		{QwenCodeName, lostSigns{side: true, unread: true}, types.SpendWhySideUnanswered, types.SpendWhySideUnanswered},
 		{KimiName, lostSigns{unanswered: true, recorded: true, dropped: true, unread: true}, cut, cut},
 		{KimiName, lostSigns{recorded: true, dropped: true, unread: true}, lost, lost},
 		{KimiName, lostSigns{dropped: true, unread: true}, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},

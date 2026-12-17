@@ -189,6 +189,7 @@ Every figure that sums runs carries how many of them were not read whole (`gappe
 
 - `run interrupted while it worked`, where a person, a cap or a deadline stopped the run, or it finished by itself;
 - `reply dropped for a newer message`;
+- `side request left unanswered`;
 - `sub-agent cut while working`, where a person or a limit stopped the run.
 
 Every other gap raises it, a lost request of a stopped run included, and so does the same cut made by a crash or by the kernel ending the run for its memory. So does any gap of a run Crewlet had to kill with its script, stopped or not: even the requests it finished may be uncounted.
@@ -215,17 +216,17 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 | Muse Code | its session's `session.jsonl` and each subagent's (`error_kind`, `http_status`) | 1.4.25 |
 | OpenCode | its server's events, through the run's count plugin (a retry's `status`) | 2.3.2 |
 | Pi | **words** of its stream's retries | 1.6.0 |
-| Qwen Code | its chat file (`api_error`, its `status_code`) | 0.28.4 |
+| Qwen Code | its chat file (`api_error`, its `status_code`); **words** of its debug log, a memory recall's, which the run switches on for this on this release alone (`QWEN_DEBUG_LOG_FILE`) | 0.28.4 |
 
 - **A connection never made reads as one that broke** in Claude Code, Grok Build and Hermes Agent, and in Muse Code's own retries, so there it marks the run as well.
-- **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Claude Code's only where its stream would not say: its subagents made requests, it compacted, it called WebFetch or WebSearch (each asks a model itself), its result charges a model none of its answers named, or a reply came without streaming, as the one after a reply gone quiet does. Run one of these releases, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text.
-- **Only the fact is kept**, never a line of a log. Claude Code's debug log and Codex's server log are deleted as the run ends, a teardown included.
+- **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Claude Code's only where its stream would not say: its subagents made requests, it compacted, it called WebFetch or WebSearch (each asks a model itself), its result charges a model none of its answers named, or a reply came without streaming, as the one after a reply gone quiet does. Run one of these releases, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text, nor is Qwen Code's, whose run is marked so only where its box holds a memory to recall.
+- **Only the fact is kept**, never a line of a log. Claude Code's and Qwen Code's debug logs and Codex's server log are deleted as the run ends, a teardown included. Where the box's own environment has Qwen Code's log on, its files stay.
 - **A log that is there and cannot be read** marks the run as any record refused does, its cap held all the same.
 - **Not marked:** a compaction's of a Codex subagent cut off part-way, where Codex compacts by itself, which nothing says.
 
 ### Requests still unanswered when a run ended
 
-A run stopped while a model request is out, its own or a subagent's, is charged every request answered before it and marked `run interrupted while it worked`: cut, or unknown where none was answered. The vendor may bill what it had made of the last one, which no harness states. A run stopped **inside a tool call**, no subagent asking, has every request's tokens and no mark, and nor has one whose last request was refused and not sent again yet. A finished run can be marked too: Grok Build drops a side request (a session's title) still out as its turn ends.
+A run stopped while a model request is out, its own or a subagent's, is charged every request answered before it and marked `run interrupted while it worked`: cut, or unknown where none was answered. The vendor may bill what it had made of the last one, which no harness states. A run stopped **inside a tool call**, no subagent asking, has every request's tokens and no mark, and nor has one whose last request was refused and not sent again yet.
 
 | Harness | What says a request was out |
 |---|---|
@@ -241,6 +242,17 @@ A run stopped while a model request is out, its own or a subagent's, is charged 
 | Pi | its stream: a turn or a compaction begun with no message after it |
 | Qwen Code | its stream: a request's `executionLifecycle` never ended, or ended `cancelled` |
 
+### Side requests given up
+
+Two harnesses ask a model something beside the work, and go on without the answer. The vendor may bill that request, and the harness states nothing for it. Such a run, finished or stopped, is marked `side request left unanswered`: cut, or unknown where nothing else stated its spend. One the vendor refused before it was given up marks nothing.
+
+| Harness | What it gives up | What says so |
+|---|---|---|
+| Grok Build | a session's title, still out as its turn ends | **words** of its daemon logs, on 2.0.15 alone |
+| Qwen Code | the recall of its memory, where the main reply comes first, 30 seconds pass or the run is stopped | **words** of its debug log, on 0.28.4 alone |
+
+On another release either run is marked `lost requests not read on this release`, Qwen Code's only where its box holds a memory to recall.
+
 ### Replies dropped for a newer message
 
 A message handed to a run while its model is answering, a person's note or a subagent's, makes two harnesses drop that reply and ask again with the message in it. The vendor may bill the dropped reply, and the harness states the second one's usage alone. Such a run is marked `reply dropped for a newer message`: cut, or unknown where nothing else stated its spend. The missing tokens are never estimated. A message handed over during a tool call drops nothing.
@@ -254,7 +266,7 @@ Every other harness lets the reply end, and both are charged (measured on the re
 
 **Known limit:** a message that reaches Codex while it waits to retry a request the vendor kept refusing (a 500, past its HTTP client's own retries) marks the run as well, though nothing was billed: its figure then reads "at least" where it was exact. This is read in Codex's source, not measured.
 
-**A run is marked once, for one reason.** Where several hold, it names the first of these: a request still unanswered as the run ended, a request lost and sent again, a reply dropped. The loss that is the vendor's comes before the one Crewlet's own message caused. A subagent cut off as its run ended is named `sub-agent cut while working` before any of them on Codex, whatever that subagent was doing, and on Muse Code, where its request was out.
+**A run is marked once, for one reason.** Where several hold, it names the first of these: a request still unanswered as the run ended, a request lost and sent again, a reply dropped, a side request given up. The loss that is the vendor's comes before the one Crewlet's own message caused. A subagent cut off as its run ended is named `sub-agent cut while working` before any of them on Codex, whatever that subagent was doing, and on Muse Code, where its request was out.
 
 **A run killed outright**, its script with it, leaves only what its stream and its harness had written, and is marked unknown, or cut where its stream states part of what it spent: by the same reading where the stream carries it, else `request record not read before its script ended`, `result line missing` (Claude Code) or `closing report missing` (OpenCode). Where Crewlet killed it, because its script outlived a stop, a cap or a deadline, those read `closing record lost when its job was killed`, and the node logs the kill (`sandbox_job_killed`).
 

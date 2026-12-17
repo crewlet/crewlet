@@ -1,0 +1,17 @@
+2026-12-17T09:52:05.590Z [DEBUG] [LOOP] acp shared
+2026-12-17T09:52:05.602Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T09:52:08.743Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T09:52:08.819Z [WARN] [AUTO_MEMORY_RECALL] Model-driven auto-memory recall failed; using heuristic fallback. TypeError: Value of "this" must be of DOMException
+    at throwInvalidThisError (node:internal/per_context/domexception:32:15)
+    at get code (node:internal/per_context/domexception:152:7)
+    at EnhancedErrorHandler.isTimeoutError (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-TDV4HR3J.js:5:578)
+    at EnhancedErrorHandler.handle (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-TDV4HR3J.js:3:49748)
+    at ContentGenerationPipeline.handleError (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-TDV4HR3J.js:3:47374)
+    at ContentGenerationPipeline.executeWithErrorHandling (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-TDV4HR3J.js:3:46347)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/loggingContentGenerator-XA43ACY3.js:4:14448
+    at async LoggingContentGenerator.generateContent (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/loggingContentGenerator-XA43ACY3.js:4:14276)
+    at async retryWithBackoff (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-U2GKGPZX.js:5:24604)
+2026-12-17T09:52:08.846Z [DEBUG] [LOOP] agent-core shared
+2026-12-17T09:52:08.847Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T09:52:08.998Z [DEBUG] [AUTO_MEMORY_EXTRACT] Managed auto-memory extract completed with 0 touched topic(s).

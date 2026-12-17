@@ -41,14 +41,15 @@ type lostStater interface{ statesLost() bool }
 
 // lostSigns is what a run said of the requests it lost: that one was sent again,
 // in its stream or by its record's line; that one had no answer when the run
-// ended, or its reply dropped for a newer message (requestended.go); that its
-// record could not be read; and whether its stream states each one sent again by
-// a field.
-type lostSigns struct{ streamed, recorded, unanswered, dropped, unread, stated bool }
+// ended, its reply was dropped for a newer message, or a side one was given up, or
+// could not be told on this release (requestended.go); that its record could not
+// be read; and whether its stream states each one sent again by a field.
+type lostSigns struct{ streamed, recorded, unanswered, dropped, side, sideUnread, unread, stated bool }
 
 // lostSignsOf is what dec's stream and marks say of the run's lost requests.
 func lostSignsOf(dec Decoder, marks recordMarks) lostSigns {
-	signs := lostSigns{recorded: marks.lost, unanswered: marks.unanswered, dropped: marks.dropped, unread: marks.lostUnread}
+	signs := lostSigns{recorded: marks.lost, unanswered: marks.unanswered, dropped: marks.dropped,
+		side: marks.side, sideUnread: marks.sideUnread, unread: marks.lostUnread}
 	if ender, ok := dec.(unanswerer); ok {
 		signs.unanswered = signs.unanswered || ender.unanswered()
 	}
@@ -107,7 +108,9 @@ var lostReleases = map[string][]string{
 // false, reads FIELDS (a status, a kind of failure), on every release, as the
 // rest of what its run is charged by is: words there only leave out a connection
 // never made. ended is the same of a request unanswered as the run ended
-// (requestended.go), which Grok Build's record alone tells by words.
+// or a side request given up (requestended.go), which Grok Build's record tells by
+// words. QWEN CODE IS NOT HERE: it words its recall's end alone, which its script
+// reads on the measured release and else says unread (qwenrecall.go).
 var lostWords = map[string]struct{ stream, record, ended bool }{
 	AntigravityCLIName: {record: true},
 	ClaudeCodeName:     {record: true},
@@ -126,7 +129,7 @@ var lostWords = map[string]struct{ stream, record, ended bool }{
 //
 // ONE REASON IS NAMED WHERE SEVERAL HOLD, the first of these: a request still out
 // as the run ended, which says the run was cut off; one lost, its vendor's or its
-// network's doing; then a reply its harness chose to drop.
+// network's doing; then a reply its harness chose to drop; then a side request.
 func lostOn(harness, release string, started bool, signs lostSigns) types.SpendGapWhy {
 	words, worded := lostWords[harness]
 	unmeasured := worded && started && !slices.Contains(lostReleases[harness], release)
@@ -137,7 +140,9 @@ func lostOn(harness, release string, started bool, signs lostSigns) types.SpendG
 		return types.SpendWhyRequestLost
 	case signs.dropped && (!unmeasured || !words.record):
 		return types.SpendWhyReplyDropped
-	case unmeasured && !signs.stated:
+	case signs.side && (!unmeasured || !words.ended):
+		return types.SpendWhySideUnanswered
+	case unmeasured && !signs.stated, signs.sideUnread:
 		return types.SpendWhyLostUnread
 	case signs.unread:
 		return types.SpendWhyRecordRefused
