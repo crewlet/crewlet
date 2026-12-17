@@ -1,0 +1,289 @@
+package procgroup
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Running is one living process, named by its pid AND its start time, so a
+// signal reaches that process and never a later one given its pid.
+type Running struct {
+	PID   int
+	Start StartTime
+}
+
+// ErrEnded is a signal [Running.Signal] did not send: the process it names has
+// ended.
+var ErrEnded = errors.New("procgroup: the process has ended")
+
+// Signal sends sig to the one process r names, held before it is checked as
+// [Leader.SignalMember] holds its own. [ErrEnded] is definitive; any other
+// error is a kernel that could not be asked or refused the signal.
+func (r Running) Signal(sig os.Signal) error {
+	if !addressable(r.PID) || !validStartTime(r.Start) {
+		return fmt.Errorf("%w: pid %d names no process this package signals", ErrEnded, r.PID)
+	}
+	// os.FindProcess never fails on unix, and on Linux what it answers is a
+	// pidfd: the very process, whatever its pid names next.
+	held, err := os.FindProcess(r.PID)
+	if err != nil {
+		return fmt.Errorf("procgroup: holding pid %d: %w", r.PID, err)
+	}
+	defer func() { _ = held.Release() }()
+	proc, found, err := inspect(r.PID)
+	if err != nil {
+		return fmt.Errorf("procgroup: reading the kernel's record of pid %d: %w", r.PID, err)
+	}
+	if !found || proc.Zombie || proc.Start != r.Start {
+		return fmt.Errorf("%w: pid %d", ErrEnded, r.PID)
+	}
+	if err := held.Signal(sig); errors.Is(err, os.ErrProcessDone) {
+		return fmt.Errorf("%w: pid %d", ErrEnded, r.PID)
+	} else if err != nil {
+		return fmt.Errorf("procgroup: signalling pid %d: %w", r.PID, err)
+	}
+	return nil
+}
+
+// Alive reports whether the process r names is still running.
+func (r Running) Alive() (bool, error) {
+	proc, found, err := Inspect(r.PID)
+	if err != nil {
+		return false, fmt.Errorf("procgroup: reading the kernel's record of pid %d: %w", r.PID, err)
+	}
+	return found && !proc.Zombie && proc.Start == r.Start, nil
+}
+
+// endScan is how often [End] lists what is left. A scan reads every process's
+// record, a few milliseconds on a busy host, so this keeps it to a small share
+// of a core over the seconds a grace lasts.
+const endScan = 50 * time.Millisecond
+
+// End ends every process list names, and every one it names later: SIGTERM
+// once to each, then, grace later, SIGKILL, until list names none. Each is
+// continued after its SIGTERM, since a stopped process never runs to act on one.
+//
+// LISTED AGAIN UNTIL NOTHING IS LEFT, twice in a row, rather than signalled
+// once: a process that forks between a listing and its signal leaves a child
+// no signal was sent to, and one listing can miss a child born behind it.
+//
+// A zero grace sends SIGKILL alone and continues nothing. ctx's end ends the
+// grace, never the kill. An error is what the kernel had not taken wait after
+// the first SIGKILL, with why where that is known.
+func End(ctx context.Context, list func() ([]Running, error), grace, wait time.Duration) error {
+	return end(ctx, ending{list: list, send: Running.Signal, told: map[Running]bool{}}, grace, wait)
+}
+
+// end is [End] with how a signal is sent handed in.
+func end(ctx context.Context, e ending, grace, wait time.Duration) error {
+	tick := time.NewTicker(endScan)
+	defer tick.Stop()
+	if grace > 0 {
+		over := time.NewTimer(grace)
+		defer over.Stop()
+		for waiting := true; waiting; {
+			if e.pass(syscall.SIGTERM, syscall.SIGCONT) {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				waiting = false
+			case <-over.C:
+				waiting = false
+			case <-tick.C:
+			}
+		}
+	}
+	limit := time.NewTimer(wait)
+	defer limit.Stop()
+	clear(e.told)
+	for !e.pass(syscall.SIGKILL) {
+		select {
+		case <-limit.C:
+			return fmt.Errorf("procgroup: %d processes are still there %v after SIGKILL: %w", e.left, wait,
+				cmp.Or(e.err, errors.New("the kernel has not taken them yet")))
+		case <-tick.C:
+			// Sent again: a process is listed until it has gone, and the kernel
+			// takes a second SIGKILL as the first.
+			clear(e.told)
+		}
+	}
+	return nil
+}
+
+// ending is one [End] under way.
+type ending struct {
+	list func() ([]Running, error)
+	send func(Running, os.Signal) error
+	// told is who the signals of this stage have been sent to.
+	told map[Running]bool
+	// left is how many the last listing named, and err why the last pass could
+	// not list or signal.
+	left int
+	err  error
+}
+
+// pass signals every process listed and not yet told, and lists again at once
+// while that finds one: something is forking, and a pause is its next child.
+// True once two listings in a row named nothing.
+func (e *ending) pass(signals ...os.Signal) bool {
+	for empty := 0; empty < 2; {
+		procs, err := e.list()
+		if e.err = err; err != nil {
+			return false
+		}
+		e.left = len(procs)
+		if len(procs) == 0 {
+			empty++
+			continue
+		}
+		empty = 0
+		fresh := false
+		for _, p := range procs {
+			if e.told[p] {
+				continue
+			}
+			fresh, e.told[p] = true, true
+			for _, sig := range signals {
+				if err := e.send(p, sig); err != nil && !errors.Is(err, ErrEnded) {
+					e.err = errors.Join(e.err, err)
+				}
+			}
+		}
+		if !fresh {
+			return false
+		}
+	}
+	return true
+}
+
+// scanned is one reading of the whole process table: every process by pid.
+type scanned map[int]Process
+
+// scanTries is how often [procTable.scan] reads the table for one whose every
+// parent is in it. Two are enough for a process that exited mid-scan; the
+// bound is for a /proc that hides other users' entries, where none is whole.
+const scanTries = 3
+
+// scan reads every process's record, and again where a parent is missing: a
+// process that exits between its child's reading and its own leaves the child
+// naming a parent this table does not hold, so the child would be reached from
+// nobody. An entry that cannot be read is left out: it is another user's.
+func (t procTable) scan() (scanned, error) {
+	var procs scanned
+	for range scanTries {
+		names, err := t.list()
+		if err != nil {
+			return nil, fmt.Errorf("listing /proc: %w", err)
+		}
+		procs = make(scanned, len(names))
+		for _, name := range names {
+			pid, err := strconv.Atoi(name)
+			if err != nil || pid <= 0 {
+				continue
+			}
+			proc, found, err := t.inspect(pid)
+			if errors.Is(err, fs.ErrPermission) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				procs[pid] = proc
+			}
+		}
+		if procs.whole() {
+			break
+		}
+	}
+	return procs, nil
+}
+
+// whole reports whether every process's parent was read too. Parent zero is
+// none: init's, a kernel thread's, or one outside this pid namespace.
+func (s scanned) whole() bool {
+	for _, p := range s {
+		if _, read := s[p.Parent]; !read && p.Parent > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// with is every pid of roots and all that descend from them.
+func (s scanned) with(roots map[int]bool) map[int]bool {
+	children := map[int][]int{}
+	for pid, p := range s {
+		children[p.Parent] = append(children[p.Parent], pid)
+	}
+	all := maps.Clone(roots)
+	todo := slices.Collect(maps.Keys(roots))
+	for len(todo) > 0 {
+		pid := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		for _, child := range children[pid] {
+			if !all[child] {
+				all[child] = true
+				todo = append(todo, child)
+			}
+		}
+	}
+	return all
+}
+
+// living is the processes of pids that have not exited, by pid.
+func (s scanned) living(pids map[int]bool) []Running {
+	var out []Running
+	for _, pid := range slices.Sorted(maps.Keys(pids)) {
+		if p, found := s[pid]; found && !p.Zombie && addressable(pid) {
+			out = append(out, Running{PID: pid, Start: p.Start})
+		}
+	}
+	return out
+}
+
+// under is [Under] on this table.
+func (t procTable) under(pid int) ([]Running, error) {
+	procs, err := t.scan()
+	if err != nil {
+		return nil, err
+	}
+	all := procs.with(map[int]bool{pid: true})
+	delete(all, pid)
+	return procs.living(all), nil
+}
+
+// withEnv is [WithEnv] on this table.
+func (t procTable) withEnv(entry string) ([]Running, error) {
+	procs, err := t.scan()
+	if err != nil {
+		return nil, err
+	}
+	roots := map[int]bool{}
+	for pid, p := range procs {
+		if p.Zombie {
+			continue
+		}
+		raw, err := t.environ(pid)
+		if err != nil {
+			// Another user's, one that forbids reading it, or one that has
+			// just ended: never one this caller can tell is its own.
+			continue
+		}
+		if slices.Contains(strings.Split(string(raw), "\x00"), entry) {
+			roots[pid] = true
+		}
+	}
+	return procs.living(procs.with(roots)), nil
+}
