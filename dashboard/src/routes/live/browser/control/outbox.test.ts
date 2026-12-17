@@ -709,6 +709,39 @@ describe("answers", () => {
     expect(store.state()).toMatchObject({ phase: "held", checking: false });
   });
 
+  // Mutation: drop what followed a copy refused `no_selection`, send the copy
+  // again, or put what followed it behind what was done since.
+  test("a copy of nothing drops nothing: what followed it goes next, ahead of what was done since", async () => {
+    const { outbox } = await holding();
+    const cutKey: BrowserInputEvent = {
+      kind: "key",
+      action: "press",
+      code: "KeyX",
+      modifiers: ["Control"],
+    };
+    const out = deferred();
+    answer("input", out.promise);
+    outbox.push([key("Enter")]);
+    await flush();
+    const cut = outbox.copy([cutKey]);
+    outbox.push([typed("a")]);
+    const refused = deferred();
+    answer("input", refused.promise);
+    out.give(applied(batches()[0]!));
+    await wait(1_000);
+    outbox.push([key("Tab")]);
+    refused.give(refusedAt(0, "no_selection")(batches()[1]!));
+    await wait(1_000);
+    expect(batches().map((b) => b.events)).toEqual([
+      [key("Enter")],
+      [{ kind: "copy" }, cutKey, typed("a")],
+      [cutKey, typed("a"), key("Tab")],
+    ]);
+    expect(seqs()).toEqual([1, 2, 3]);
+    expect(await cut).toEqual({ kind: "refused", reason: "no_selection" });
+    expect(outbox.state().notice).toBeNull();
+  });
+
   // Mutation: clear a notice on any batch applied or asked about, or on one built since it was said.
   test("a notice stands until an act the person did since is applied or asked about", async () => {
     const { outbox } = await holding();
@@ -1805,6 +1838,7 @@ describe("building a batch", () => {
       ["key"],
       ["copy"],
       ["copy", "key"],
+      ["key"],
     ]);
     expect(await first).toEqual({ kind: "copied", text: "the selection", cut: false });
     expect(await cut).toEqual({ kind: "refused", reason: "no_selection" });

@@ -79,7 +79,10 @@
  * part way went first: a click played late could act on a page that has moved
  * on. A notice stands until another replaces it, or an act the person did
  * since is applied or asked about: what they had done before it says nothing
- * of it.
+ * of it. A copy refused `no_selection` drops nothing, its answer saying it:
+ * with nothing selected it copied nothing and changed nothing, so what
+ * followed it in its batch, a cut's keys among them, goes next, as the
+ * person's own browser would go on, ahead of what they did since.
  *
  * # What needs the person's word waits for it
  *
@@ -1070,8 +1073,8 @@ export class Outbox {
 
   /**
    * The box refused an event of batch, of the boot in view: what it did not
-   * play waits on the person's word where the box asks for it, and is dropped
-   * and said where it does not.
+   * play goes next after a copy of nothing, waits on the person's word where
+   * the box asks for it, and is dropped and said where it does neither.
    */
   private stopped(batch: Batch, refused: Refused): void {
     // The group refused in, and where in it the event is.
@@ -1080,6 +1083,13 @@ export class Outbox {
     for (; from >= batch.groups[i]!.events.length; i++) from -= batch.groups[i]!.events.length;
     const group = batch.groups[i]!;
     const left = group.events.slice(from);
+    if (refused.reason === "no_selection" && left[0]?.kind === "copy") {
+      // A copy begins its group, and its answer is given: the rest goes next.
+      const after = left.slice(1);
+      const rest = after.length > 0 ? [groupOf(after, { ...group, settle: null, typed: 0 })] : [];
+      this.queue.unshift(...rest, ...batch.groups.slice(i + 1));
+      return;
+    }
     // Its rest is as old an act, its copy's answer still to come where that is
     // not played, and waits on a word asked for it. An earlier batch's count is
     // of the text the group began with.
