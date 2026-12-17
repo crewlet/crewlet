@@ -73,24 +73,28 @@ func reportedStart(output string) (jobStart, bool) {
 }
 
 // sweepScan is the shell functions a sweep is made of, after a line setting
-// since, group and first (the job's first pid), each a number or empty.
-//
-// init and outside are the parents a line of them ends at: the box's pid 1,
-// and 0, which the kernel gives a process whose parent is outside the box.
-//
-// A LISTING IS NOT ONE MOMENT. A line that meets a pid the listing does not
-// hold is TORN: its process is not judged, and the listing is made again.
-//
-// A BOX WHOSE PID 1 IS NOT ITS OWN (an operator's `--pid host`) is one whose
-// sweeping exec has a line of parents reaching it. There the rule above would
-// take the host's own later processes, so only the job's group is taken.
+// since, group and first (the job's first pid), each a number or empty. init
+// and outside are the parents a line ends at: the box's pid 1, and 0, the
+// parent of one whose parent is outside the box. A line meeting a pid the
+// listing lacks is TORN, and the listing is made again ([sweepReady]). A box
+// whose sweeping exec has a line reaching pid 1 shares another's (an operator's
+// `--pid host`), and takes the job's group alone. Starts are clock ticks since
+// boot, past 2³¹ after 248 days at 100 a second, so before compares them nine
+// digits at a time: mksh wraps at 2³¹.
 const sweepScan = `init=1; outside=0
-` + procWords + `line() { a=$1; while :; do
+` + procWords + `before() {
+  [ ${#1} -eq ${#2} ] || { [ ${#1} -lt ${#2} ]; return; }
+  if [ ${#1} -le 9 ]; then [ "$1" -lt "$2" ]; return; fi
+  _h=${1%?????????} _k=${2%?????????}
+  [ "$_h" = "$_k" ] || { [ ${#_h} -le 9 ] && [ ${#_k} -le 9 ] && [ "$_h" -lt "$_k" ]; return; }
+  _l=${1#"$_h"} _m=${2#"$_k"}; [ ${#_l} -le 9 ] && [ ${#_m} -le 9 ] && [ "$_l" -lt "$_m" ]
+}
+line() { a=$1; while :; do
   eval "q=\$_p$a"
   [ "$q" = "$init" ] && { r=init; return; }
   [ "$q" = "$outside" ] && { r=outside; return; }
   eval "m=\${_n$q:-}"; [ "$m" = "$n" ] || { r=torn; return; }
-  eval "t=\$_t$q"; [ "$t" -lt "$2" ] && { r=older; return; }
+  eval "t=\$_t$q"; before "$t" "$2" && { r=older; return; }
   a=$q
 done; }
 n=0
@@ -104,7 +108,7 @@ scan() {
   for p in $all; do
     eval "z=\$_z$p t=\$_t$p g=\$_g$p"
     case $p$z in "$init"[A-Za-z]|*[ZX]) continue;; esac
-    [ "$t" -ge "$since" ] || continue
+    before "$t" "$since" && continue
     if [ "$own" = init ]; then [ "$g" = "$group" ] && live="$live $p"; continue; fi
     line "$p" "$since"
     case $r in init) live="$live $p";; torn) torn=1;; esac
@@ -123,12 +127,14 @@ case $since$group in ''|*[!0-9]*) since=;; esac
 `
 
 // sweepReady is the start of every sweep that must find the job: it answers
-// [sweepUnidentified] where nothing names it. A box that shares its processes
+// [sweepUnidentified] where nothing names it, or where a line of parents stays
+// torn (a /proc mounted with hidepid). A box that shares its processes
 // names the job by its group alone, and 0 and 1 are none of its own.
 const sweepReady = `unknown() { echo ` + sweepUnidentified + `; exit 0; }
 [ -n "$since" ] || unknown
 scan; while [ -n "$torn" ] && [ "$n" -lt 20 ]; do scan; done
-[ "$own" != init ] || [ "$group" -ge 2 ] || unknown
+[ -z "$torn" ] || unknown
+[ "$own" != init ] || case $group in 0|1) unknown;; esac
 `
 
 // sweepEnd ends what [sweepReady] found, as [Sandbox.KillJob] promises: each
@@ -138,13 +144,13 @@ scan; while [ -n "$torn" ] && [ "$n" -lt 20 ]; do scan; done
 // ending's own work and is not asked, as [procgroup.End] says. LISTED AGAIN EACH
 // TIME, so it is found for the kill, whose first twenty follow each other at
 // once, to overtake a job that keeps forking. What is still there it names
-// ([sweepLeft]).
+// ([sweepLeft]), and a listing still torn leaves it unidentified.
 var sweepEnd = fmt.Sprintf(`tell TERM CONT; i=0; while more && [ "$i" -lt %[1]d ]; do sleep 0.1; i=$((i+1)); done
 i=0; while more && [ "$i" -lt $((20+%[1]d)) ]; do
   for p in $live; do kill -KILL "$p"; done 2> /dev/null
   [ "$i" -lt 20 ] || sleep 0.1; i=$((i+1))
 done
-[ -z "$live" ] || echo "%[2]s$live"
+if [ -n "$live" ]; then echo "%[2]s$live"; elif [ -n "$torn" ]; then unknown; fi
 `, int(JobStopGrace/(100*time.Millisecond)), sweepLeft)
 
 // sweepTell sends sig once to each process the sweep finds, listing again
