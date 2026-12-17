@@ -64,6 +64,16 @@ export function taskTitle(task: string | undefined): string {
 }
 
 /**
+ * Whether a run is held open for work its agent left running: a running run
+ * whose row carries a hold. ONLY WHILE RUNNING: a held agent asked at a check,
+ * or woken by a note, can put a question to a person and park, and the hold
+ * stays on its row through the park, which is what the run then waits on.
+ */
+export function heldOpen(run: Pick<ExecutorRow, "status" | "ending" | "hold">): boolean {
+  return run.status === "running" && !run.ending && Boolean(run.hold);
+}
+
+/**
  * The engine's own status word, toned.
  *
  * Shared for the same reason `lib/runs.ts`' [useRuns] is: Live now and Home
@@ -82,8 +92,8 @@ export function RunStatus({
    */
   ending: ExecutorEnding | null | undefined;
   /**
-   * What the run is held open for. REQUIRED for the same reason: a held run's
-   * agent has answered, and drawn as plain `running` it reads as still at work.
+   * What the run is held open for. REQUIRED for the same reason: a held run
+   * drawn as plain `running` reads as its agent still at work ([heldOpen]).
    */
   hold: RunHold | null | undefined;
 }) {
@@ -96,7 +106,7 @@ export function RunStatus({
       </Tag>
     );
   }
-  if (hold) {
+  if (heldOpen({ status, ending, hold })) {
     // WAITING ON ITS OWN WORK, never a person's: the tone a run at work has.
     return (
       <Tag variant="info" dot>

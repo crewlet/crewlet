@@ -79,7 +79,7 @@ import { RunQuestionLine } from "~/components/RunQuestion.tsx";
 import { deliveredLine, fromPhaseEvent, type PhaseRecord, type PushedRef } from "~/lib/phases.ts";
 import { changePath, parseChangeRef, refName } from "~/lib/code.ts";
 import { AnswerRunButton } from "~/components/answers.tsx";
-import { RunStatus, runTitle, taskTitle } from "./runStatus.tsx";
+import { RunStatus, heldOpen, runTitle, taskTitle } from "./runStatus.tsx";
 import { HeldRunSummary } from "./HeldRun.tsx";
 import { LiveOutput } from "./trace/Waterfall.tsx";
 import { BrowserPanel } from "./browser/BrowserPanel.tsx";
@@ -320,10 +320,12 @@ export function doingLine(run: ExecutorRow): string {
         ? `Waiting since ${fmtDateTime(run.memory_wait_since)} for the node's memory, which other runs hold.`
         : "Setting up the box.";
     case "running":
-      // HELD, NOT STUCK: its agent has answered and the run waits on work it
-      // left running, which the hold names ([HeldRunSummary]).
-      return run.hold
-        ? "Its agent has ended its turn, and the run is held open for work still running."
+      // HELD, NOT STUCK: the run waits on work its agent left running, which
+      // the hold names ([HeldRunSummary]). Not "its agent has answered": a
+      // check's ask or a note's turn has it working again, and the row cannot
+      // tell those apart.
+      return heldOpen(run)
+        ? "Held open for work its agent left running."
         : "The harness is working.";
     case "answered":
       return run.answer_refused
@@ -336,6 +338,19 @@ export function doingLine(run: ExecutorRow): string {
     default:
       return "Waiting on a person.";
   }
+}
+
+/** The board's counts: runs at work, runs held open for work their agent left
+ *  running ([heldOpen]), counted apart so a row and the header agree, and runs
+ *  waiting on a person. */
+export function boardCounts(rows: readonly ExecutorRow[]): {
+  running: number;
+  held: number;
+  waiting: number;
+} {
+  const live = rows.filter((r) => r.status === "running" && !r.ending);
+  const held = live.filter(heldOpen).length;
+  return { running: live.length - held, held, waiting: rows.filter(waitsOnAPerson).length };
 }
 
 /**
@@ -574,8 +589,7 @@ export function Executors() {
     [openPeek],
   );
 
-  const waiting = rows.filter(waitsOnAPerson).length;
-  const running = rows.filter((r) => r.status === "running" && !r.ending).length;
+  const { running, held, waiting } = boardCounts(rows);
 
   return (
     <>
@@ -587,6 +601,11 @@ export function Executors() {
                 {running} running
               </Tag>
             )}
+            {held > 0 && (
+              <Tag variant="info" dot>
+                {held} held open
+              </Tag>
+            )}
             {waiting > 0 && (
               <Tag variant="warning">{plural(waiting, "executor")} waiting on a person</Tag>
             )}
@@ -595,12 +614,18 @@ export function Executors() {
       </PageActions>
 
       {/* The flush Panel is gone: StatGroup draws that surface itself. */}
-      <StatGroup columns={3}>
+      <StatGroup columns={4}>
         <StatCard
           icon={<SquareTerminalGlyph size="xs" />}
           label="Running"
           value={running}
           sub="a box is up and working"
+        />
+        <StatCard
+          icon={<SquareTerminalGlyph size="xs" />}
+          label="Held open"
+          value={held}
+          sub="held for work its agent left running"
         />
         <StatCard
           icon={<CircleQuestionMarkGlyph size="xs" />}

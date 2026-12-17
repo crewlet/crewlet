@@ -4,12 +4,14 @@
  * engine's own instants. No runner sets `hold` yet, so these are fixtures.
  */
 
+import { Tag } from "@crewlethq/ui";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { fmtDateTime } from "~/lib/format.ts";
 import type { ExecutorRow, HeldWork, RunHold } from "~/protocol/index.ts";
-import { doingLine } from "./Executors.tsx";
+import { isDrawnAs } from "~/testing.tsx";
+import { boardCounts, doingLine } from "./Executors.tsx";
 import { HeldRunSummary } from "./HeldRun.tsx";
 import { RunStatus } from "./runStatus.tsx";
 
@@ -218,8 +220,53 @@ test("a held run's status and doing line say it is held", () => {
   const held = run({ hold: hold() });
   render(<RunStatus status={held.status} ending={held.ending} hold={held.hold} />);
   expect(screen.getByText("held open")).toBeTruthy();
-  expect(doingLine(held)).toBe(
-    "Its agent has ended its turn, and the run is held open for work still running.",
-  );
+  expect(doingLine(held)).toBe("Held open for work its agent left running.");
   expect(doingLine(run())).toBe("The harness is working.");
+});
+
+/**
+ * A HELD RUN THAT PARKS READS AS PARKED: a held agent asked at a check, or
+ * woken by a note, can put a question to a person, and the hold stays on its
+ * row through the park, which is what the run then waits on.
+ *
+ * Mutation: check the hold before the status, and the park reads "held open"
+ * in the tone of a run at work.
+ */
+test.each(["awaiting_clarification", "reseed"] as const)(
+  "a held run parked as %s reads as the park, in a warning tone",
+  (status) => {
+    const parked = run({ status, hold: hold() });
+    const { container } = render(
+      <RunStatus status={parked.status} ending={parked.ending} hold={parked.hold} />,
+    );
+    expect(screen.queryByText("held open")).toBeNull();
+    expect(screen.getByText(status.replace(/_/g, " "))).toBeTruthy();
+    // THE TAG ITSELF, the element the design system draws its tone on.
+    const tag = container.firstElementChild as HTMLElement;
+    expect(isDrawnAs(tag, Tag, { variant: "warning", children: "" }, { children: "" })).toBe(true);
+    expect(doingLine(parked)).not.toContain("Held open");
+  },
+);
+
+/**
+ * THE BOARD COUNTS HELD RUNS APART FROM RUNNING ONES, so its header and stat
+ * cards say what its rows do; a held run that parks counts as waiting.
+ *
+ * Mutation: count a held run as running, and the header says two run while
+ * one row reads "held open".
+ */
+test("the board counts held runs apart from running and waiting ones", () => {
+  const counts = boardCounts([
+    run({ turn_id: "a" }),
+    run({ turn_id: "b", hold: hold() }),
+    run({ turn_id: "c", hold: null }),
+    run({ turn_id: "d", status: "awaiting_clarification", hold: hold() }),
+    run({
+      turn_id: "e",
+      hold: hold(),
+      ending: { at: "2026-06-15T12:07:00Z", reason: "stopped", stopped_by: "jane" },
+    }),
+  ]);
+  expect(counts).toEqual({ running: 2, held: 1, waiting: 1 });
+  expect(boardCounts([])).toEqual({ running: 0, held: 0, waiting: 0 });
 });
