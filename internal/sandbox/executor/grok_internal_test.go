@@ -487,38 +487,55 @@ func TestAGrokRunIsOfferedNoGoalToolCappedOrNot(t *testing.T) {
 	}
 }
 
-// A GROK SUB-AGENT IS HELD TO THE RUN'S DENIAL, as recorded on 2.0.15
-// (subagent-denied.json): a Task sub-agent of a run passed today's
-// --disallowed-tools was offered none of the denied tools, and its CreateGoal
-// call was refused, so withholding the goal tools binds a sub-agent too. A
-// denial the recording was not made with fails until it is recorded again.
+// A GROK SUB-AGENT IS OFFERED NO GOAL TOOL, as recorded on the supported
+// release, with the runner's denial (subagent-denied.json) and without the goal
+// tools in it (subagent-control.json): in both a Task sub-agent was offered
+// none and its CreateGoal call was refused, while the control's main agent was
+// offered both. So 2.0.15 keeps goals from sub-agents itself, and the denial is
+// the main agent's ([grokDenied]). A denial or a release the recordings were
+// not made with fails until a sub-agent is recorded again.
 //
-// Mutation: deny one tool fewer, or record a denied tool offered — the case
-// fails.
-func TestAGrokSubagentIsHeldToTheRunsDenial(t *testing.T) {
+// Mutation: deny one tool fewer, or support another release — the case fails.
+func TestAGrokSubagentIsOfferedNoGoalTool(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("testdata", "grok", "2.0.15", "subagent-denied.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rec struct {
+	type recording struct {
+		Release    string   `json:"release"`
 		Disallowed string   `json:"disallowed"`
+		Main       []string `json:"main_offered"`
 		Offered    []string `json:"subagent_offered"`
 		CreateGoal string   `json:"subagent_create_goal"`
 	}
-	if err := json.Unmarshal(raw, &rec); err != nil {
-		t.Fatal(err)
+	read := func(name string) recording {
+		raw, err := os.ReadFile(filepath.Join("testdata", "grok", "2.0.15", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec recording
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Release != grokSupported() {
+			t.Fatalf("%s was recorded on %s, the runner drives %s: record a Task sub-agent again", name, rec.Release, grokSupported())
+		}
+		if !strings.HasPrefix(rec.CreateGoal, "Tool not found: CreateGoal") {
+			t.Errorf("%s: the sub-agent's CreateGoal returned %q, want it refused", name, rec.CreateGoal)
+		}
+		return rec
 	}
-	if want := strings.Join(grokDenied, ","); rec.Disallowed != want {
-		t.Fatalf("the recording denied %s, the runner %s: record a Task sub-agent again", rec.Disallowed, want)
+	denied, control := read("subagent-denied.json"), read("subagent-control.json")
+	if want := strings.Join(grokDenied, ","); denied.Disallowed != want {
+		t.Fatalf("the recording denied %s, the runner %s: record a Task sub-agent again", denied.Disallowed, want)
 	}
 	for _, d := range grokDenied {
-		if slices.Contains(rec.Offered, d) {
+		if slices.Contains(denied.Offered, d) {
 			t.Errorf("the recorded sub-agent was offered %s, which its run denied", d)
 		}
 	}
-	if !strings.HasPrefix(rec.CreateGoal, "Tool not found: CreateGoal") {
-		t.Errorf("the recorded sub-agent's CreateGoal returned %q, want it refused", rec.CreateGoal)
+	for _, goal := range []string{"CreateGoal", "UpdateGoal"} {
+		if strings.Contains(control.Disallowed, goal) || !slices.Contains(control.Main, goal) || slices.Contains(control.Offered, goal) {
+			t.Errorf("the control (denying %s) offered %s to its main agent %v and its sub-agent %v: want the main agent alone",
+				control.Disallowed, goal, slices.Contains(control.Main, goal), slices.Contains(control.Offered, goal))
+		}
 	}
 }
 
