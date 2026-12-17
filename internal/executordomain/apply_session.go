@@ -1608,14 +1608,29 @@ func applySeat(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (in
 				p.Handle, c.position, err)
 		}
 		return affected(res), nil
+	case FollowUpSet:
+		if !c.on(SeatSubject(p.Handle)) {
+			return 0, nil
+		}
+		return applyFollowUpSet(ctx, tx, c, p)
+	case FollowUpCancel:
+		if !c.on(SeatSubject(p.Handle)) {
+			return 0, nil
+		}
+		return applyFollowUpCancel(ctx, tx, c, p)
+	case FollowUpFired:
+		if !c.on(SeatSubject(p.Handle)) {
+			return 0, nil
+		}
+		return applyFollowUpFired(ctx, tx, c, p)
 	}
 	return 0, fmt.Errorf("executordomain: the %s record at %s carries a %T",
 		c.record.Op, c.position, payload)
 }
 
-// removeSeat removes every row a removed seat holds, its harness files
-// included, tombstoning the turns that had not ended, and records the position
-// it applied at.
+// removeSeat removes every row a removed seat holds, its harness files and
+// follow-ups included, tombstoning the turns that had not ended, and records
+// the position it applied at.
 //
 // A TURN WITH A LIVE ROW IS TOMBSTONED, so a later capture is refused as any
 // ended turn's is. A turn with no row yet (a first capture or a captureless
@@ -1661,6 +1676,7 @@ func removeSeat(ctx context.Context, tx *sql.Tx, c applyContext, handle string) 
 		{seatHarnessTurnsStatement, []any{handle}},
 		{seatHarnessLeftOutStatement, []any{handle}},
 		{seatPlanResetsStatement, []any{handle}},
+		{seatFollowUpsDropStatement, []any{handle}},
 		{removeSeatStatement, []any{handle, c.packed, c.at()}},
 	} {
 		res, execErr := tx.ExecContext(ctx, statement.sql, statement.args...)

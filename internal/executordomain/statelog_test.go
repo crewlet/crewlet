@@ -328,6 +328,20 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		op, scope = executordomain.OpPlansReset, seatScope(id)
 		payload = executordomain.PlansReset{V: 1, Handle: id, ConversationKey: suiteConversation,
 			Turn: suiteTurn(id)}
+	case "RecordEnvelope.Op followup_set":
+		// A FOLLOW-UP A SEAT SCHEDULED: an older build retains the record rather
+		// than hold a seat no follow-up of which it can fire or list.
+		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpSet, seatScope(id)
+		payload = executordomain.FollowUpSet{V: 1, Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
+			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
+			Next: suiteStamped.Add(time.Hour)}
+	case "RecordEnvelope.Op followup_cancel":
+		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpCancel, seatScope(id)
+		payload = executordomain.FollowUpCancel{V: 1, Handle: id, ID: suiteFollowUp(id)}
+	case "RecordEnvelope.Op followup_fired":
+		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpFired, seatScope(id)
+		payload = executordomain.FollowUpFired{V: 1, Handle: id, ID: suiteFollowUp(id),
+			Fire: suiteStamped.Add(time.Hour), Label: executordomain.FollowUpOnceLabel}
 	case "End.Ending.WentOn":
 		// A STOP WHOSE BOX WAS GONE, its turn having gone on past the session
 		// its row names: the end that says so, and nothing else newer.
@@ -377,6 +391,12 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		},
 		Mutation: body, Actor: "suite", ActorKind: iam.ActorSystem,
 	})
+}
+
+// suiteFollowUp is the follow-up a suite record about id is about: derived, so
+// every record of one id names one follow-up.
+func suiteFollowUp(id string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("followup/"+id)).String()
 }
 
 // suiteSummary is a summary a box read kept, as an end names it, at no place:
