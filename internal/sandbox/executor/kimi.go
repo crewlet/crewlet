@@ -206,6 +206,7 @@ func kimiUsage(paths Paths) string {
         before=$(awk -v f="$w" '{ n = $1; sub(/^[0-9]+ /, ""); if ($0 == f) { print n; exit } }' ` +
 		q(paths.KimiLinesBefore()) + ` 2> /dev/null) || { crunread; continue; }
         awk -v n="${before:-0}" 'NR > n && (index($0, "{\"type\":\"usage.record\"") == 1 || index($0, "{\"type\":\"turn.ended\"") == 1)' "$w" 2> /dev/null || crunread
+        crpast "${before:-0}" "$w" 2> /dev/null | ` + kimiUnanswered + `
       done
     done; fi
   fi
@@ -214,6 +215,18 @@ func kimiUsage(paths Paths) string {
 fi
 `
 }
+
+// kimiUnanswered reads one agent's wire records for a request with no answer when
+// they end ([unansweredMark]): a step or a compaction begun, with neither its
+// `usage.record` after it nor, for one refused, a step ended on anything but
+// `interrupted`, which Kimi writes for a step cut off in its request and one cut
+// off in its tool alike. One cut off in its request with another begun after it
+// was dropped for a message steered in ([droppedMark]). Measured on 2.7.2.
+var kimiUnanswered = `awk ` + shellword.Quote(
+	`/^[{]"type":"usage.record"/ { o = c = 0 } `+
+		`/^[{]"type":"context.append_loop_event"/ && /"event":[{]"type":"step.end"/ { if (/"finishReason":"interrupted"/) c = o; else o = c = 0 } `+
+		`/^[{]"type":"context.append_loop_event"/ && /"event":[{]"type":"step.begin"/ || /^[{]"type":"full_compaction.begin"/ { if (c) d = 1; o = 1; c = 0 } `+
+		`END { if (o) print "\n" `+awkString(unansweredMark)+`; if (d) print "\n" `+awkString(droppedMark)+` }`)
 
 // kimiRouting is every variable that routes Kimi's model calls or its login to
 // a provider or host of the box's own (2.7.2's bundle): the env model

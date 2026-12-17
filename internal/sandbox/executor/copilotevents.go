@@ -66,6 +66,8 @@ type copilotData struct {
 	// request failed, and the HTTP status that refused it.
 	FailureKind string          `json:"failureKind"`
 	StatusCode  json.RawMessage `json:"statusCode"`
+	// Outcome is how a `model.call_finished` says its request ended.
+	Outcome string `json:"outcome"`
 	// ErrorMessage is how its connection failed, in Copilot's words.
 	ErrorMessage string `json:"errorMessage"`
 
@@ -234,6 +236,11 @@ type copilotEvents struct {
 	compactions, compacted, compactionRequests int
 	undecidedLines
 
+	// asking is each agent, by its id ("" the main one), with a model request
+	// out, and cancelled whether one was cut off ([copilotEvents.unanswered]).
+	asking    peakMap[string, bool]
+	cancelled bool
+
 	// blocked is a refusal of the static budget ([copilotStaticBlocked]),
 	// blockedLate one after a request of the attempt was answered (answered),
 	// and refused the script's word on a launch it ended ([copilotRefusedMark]).
@@ -272,6 +279,14 @@ const copilotUnsent = "client error (Connect)"
 
 // lostRequest implements [requestLoser].
 func (d *copilotEvents) lostRequest() bool { return d.lost }
+
+// copilotCancelled is the outcome of a request its run's end cut off, where an
+// answered one is a success and a refused one an error (measured on 1.0.114).
+const copilotCancelled = "cancelled"
+
+// unanswered implements [unanswerer]: the main agent's or a subagent's, one cut
+// off ([copilotCancelled]) or, killed outright, one started and never finished.
+func (d *copilotEvents) unanswered() bool { return d.cancelled || d.asking.len() > 0 }
 
 // Skipped implements [Decoder].
 func (d *copilotEvents) Skipped(line LongLine) {
@@ -331,6 +346,13 @@ func (d *copilotEvents) Line(line []byte) {
 		d.started(data)
 	case "tool.execution_complete":
 		d.completed(data)
+	case "model.call_start":
+		if d.asking.len() < maxPendingCalls {
+			d.asking.put(ev.AgentID, true)
+		}
+	case "model.call_finished":
+		d.asking.take(ev.AgentID)
+		d.cancelled = d.cancelled || data.Outcome == copilotCancelled
 	case "model.call_failure":
 		// A REQUEST LOST, the main agent's or a subagent's, where no status
 		// refused it ([requestLoser]): measured on 1.0.114, a `transport` failure

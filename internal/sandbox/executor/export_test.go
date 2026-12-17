@@ -587,10 +587,19 @@ const CodexLogUnformed = codexLogUnformed
 // LostRequestMark is the line that says a run's harness lost a model request.
 const LostRequestMark = lostRequestMark
 
+// DroppedMark is the line that says a reply was dropped for a newer message.
+const DroppedMark = droppedMark
+
+// UnansweredMark is the line that says a request had no answer when its run ended.
+const UnansweredMark = unansweredMark
+
 // RecordParts is the parts of h's script that read what the run of session
 // spent off its own records: before its harness starts, and once it exits.
 func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
 	before, after = recordParts(t, h, p, session)
+	if h.Name() == ClaudeCodeName {
+		return before, after // its script owes its stream no reading of a record
+	}
 	return before + recordsDue(), after
 }
 
@@ -599,6 +608,9 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	q := shellword.Quote
 	s := "s=" + q(session) + "\n"
 	switch h.Name() {
+	case ClaudeCodeName:
+		return s + "printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead + claudeTotalsBefore(p),
+			"claudeended() {\n" + claudeEndedRead(p) + "\n}\nclaudeended\n"
 	case CodexName:
 		// The record, as the launch writes it before the run: a sub-agent's
 		// rollout older than it is an earlier run's ([codexSpawned]).

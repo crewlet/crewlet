@@ -466,13 +466,14 @@ func codexFinish(paths Paths) string {
 	b.WriteString(unreadRecordShell)
 	b.WriteString("finish() {\n")
 	b.WriteString(`[ -z "$tid" ] || sid=$tid` + "\n")
-	fmt.Fprintf(&b, `r=; [ -z "$sid" ] || r=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1)`+"\n",
+	fmt.Fprintf(&b, `rr=; r=; [ -z "$sid" ] || r=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1)`+"\n",
 		shellword.Quote(paths.CodexSessions()))
 	fmt.Fprintf(&b, `if [ -n "$sid" ] && crrecords %[1]s; then cu=$(find %[1]s -name "rollout-*-$sid.jsonl" 2> /dev/null)
-if [ -n "$r" ]; then ! crrecord "$r" || crpast "$before" "$r" | grep -E -e '%[2]s' -e '%[3]s' | %[4]s; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`+"\n",
+if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep -E -e '%[2]s' -e '%[3]s' | %[4]s; fi; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`+"\n",
 		shellword.Quote(paths.CodexSessions()), codexRolloutKinds, unreadRecordERE,
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
 	b.WriteString(codexSpawned(paths))
+	b.WriteString(codexRequestsRead(paths))
 	b.WriteString(lostRequestRead(paths.CodexServerLog(), codexLostLine, codexRefusedLine) + "\n")
 	b.WriteString(recordsRead())
 	b.WriteString(codexCapture(paths))
@@ -483,20 +484,21 @@ if [ -n "$r" ]; then ! crrecord "$r" || crpast "$before" "$r" | grep -E -e '%[2]
 // codexRetryLog is the server's log filter that writes each model request Codex
 // sends again, a sub-agent's too, which nothing else states: its core's where a
 // reply was cut off (but a compaction's of its own making, [codexResentNotice]),
-// and its HTTP client's where the connection broke before one, its line with the
-// field `is_connect` alone, since its line of a request answered holds the
-// answer's headers. Neither holds a request's headers or body (its source).
+// and its HTTP client's where the connection broke before one, by `is_connect`
+// alone, since its line of one answered holds the answer's headers; and each
+// request over ([codexStep]). None holds a request's headers or body (its source).
 //
-// It is JSON, so no vendor's words spell a field or a target. codexRecordOpens is
-// how a record opens; codexRetryRecord matches either part's, which never leaves
-// the box; codexLostLine one of a request lost, the client's only where it had
-// connected; codexRefusedLine the core's of one a status refused, which bills
-// nothing. Measured on 0.171.0.
+// It is JSON, so no vendor's words spell a field or a target. codexRecordOpens
+// opens a record; codexRetryRecord matches any above, which never leave the box;
+// codexLostLine one lost, the client's only where it had connected; and
+// codexRefusedLine the core's of one refused, which bills nothing. On 0.171.0.
 const (
-	codexRetryLog    = "codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug"
+	codexRetryLog = "codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug," +
+		"codex_core::post_sampling_token_estimate=trace"
 	codexRecordOpens = `^{"timestamp":"[^"]*","level":"[A-Z]*","fields":{`
 	codexLogUnformed = "the server's log was not in the expected form"
-	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\)"`
+	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\)"\|` + codexStepOpens
+	codexStepOpens   = `"message":"post sampling token estimate"`
 	codexLostLine    = `"message":"\(stream disconnected - retrying sampling request\|remote compaction v2 stream failed; retrying\)` +
 		`.*"target":"codex_core::responses_retry"` +
 		`\|"message":"Request failed","method":"POST","url":"[^"]*/responses.*"is_connect":false.*"target":"codex_http_client::client"`
@@ -513,6 +515,48 @@ const (
 const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context|token_usage_record|` +
 	`event_msg","payload":[{]"type":"(token_count|turn_aborted))"`
 
+// codexStep prints `step` and the turn for each line the core logs
+// ([codexRetryLog]) as a request of a turn is over and did not fail, its reply
+// dropped or not: the turn's id and a count, never a request's text. It has a
+// target of its own: at the one of the core's turns, a line is logged for every
+// piece of a reply. Its source, and measured on 0.171.0.
+const codexStep = `s/` + codexRecordOpens + codexStepOpens + `,"turn_id":"\([^" ]*\)".*/step \1/p`
+
+// codexRequests reads the run's [codexStep] lines, then each of its rollouts after
+// a line `file`, for a request with no answer ([unansweredMark]) and one whose
+// reply was dropped ([droppedMark]).
+//
+// CODEX WRITES NO LINE AS IT ASKS, so one is out after each line it asks on (a
+// turn's context, a person's message, the last result its open calls waited for)
+// until the response's token_usage_record or the turn's end, a refused one's
+// included. A DROPPED REPLY LEAVES NO RECORD, SO A TURN'S STEPS OUTNUMBER ITS
+// RECORDS, less each compaction's own, the one before its `compacted`, and one
+// whose calls had not ended. Counted, never ordered by time: a rollout's line is
+// stamped as it is written. Measured on 0.171.0.
+var codexRequests = `awk ` + shellword.Quote(`function over() { if (o) u = 1; if (n > 0 && l != "") r[l]--; n = o = 0; l = "" } `+
+	`$1 == "file" { over(); f = 1; next } !f { if ($1 == "step") s[$2]++; next } `+
+	`/^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"/ { `+
+	`if (/^[^}]*"type":"response_item","payload":[{]"type":"(function|custom_tool)_call"/) n++; `+
+	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"(function|custom_tool)_call_output"/) { if (n > 0) n--; o = !n } `+
+	`else if (/^[^}]*"type":"turn_context"/) { n = 0; o = 1 } `+
+	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"message"/ && /"role":"user"/ && !/<turn_aborted>/) o = !n; `+
+	`else if (/^[^}]*"type":"compacted"/) { if (l != "") r[l]--; l = "" } `+
+	`else if (/^[^}]*"type":"event_msg","payload":[{]"type":"task_complete"/) o = 0; `+
+	`else if (/^[^}]*"type":"token_usage_record"/) { o = 0; l = ""; i = key("response_id"); if (!(i in seen)) { seen[i] = 1; l = key("turn_id"); r[l]++ } } } `+
+	`function key(k) { return match($0, "\"" k "\":\"[^\"]*\"") ? substr($0, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" } `+
+	`END { over(); for (t in s) if (s[t] > r[t] + 0) d = 1; `+
+	`if (u) print "\n" `+awkString(unansweredMark)+`; if (d) print "\n" `+awkString(droppedMark)+` }`)
+
+// codexRequestsRead is the part of `finish` that runs [codexRequests] over the
+// run's own rollout, past what it held before ($rr, "" where it could not be
+// read, said already), and its sub-agents'.
+func codexRequestsRead(paths Paths) string {
+	log := shellword.Quote(paths.CodexServerLog())
+	return fmt.Sprintf(`{ ! crplain %[1]s || sed -n %[2]s %[1]s 2> /dev/null; [ -z "$rr" ] || { printf '\nfile\n'; crpast "$before" "$rr" 2> /dev/null; }
+%[3]s | while IFS= read -r sf; do ! crplain "$sf" || { printf '\nfile\n'; cat "$sf" 2> /dev/null; }; done; } | %[4]s`+"\n",
+		log, shellword.Quote(codexStep), codexSpawnedRollouts(paths), codexRequests)
+}
+
 // codexSpawned is the part of `finish` that appends the spend of the run's
 // sub-agents: each a thread of its own (multi_agent, on by default) with its
 // own rollout, whose token_usage_record lines name the session's root thread
@@ -525,9 +569,16 @@ const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":
 // torn without it, for the result to mark ([codexTornUsage]). One that cannot
 // be read is said ([unreadRecordShell]), found by name whatever stands there.
 func codexSpawned(paths Paths) string {
-	return fmt.Sprintf(`[ -z "$sid" ] || [ ! -e %[2]s ] || find %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort | while IFS= read -r sf; do ! crrecord "$sf" || { { cat "$sf" || crunread; } | grep -E -e '^%[3]s.*"session_id":"'"$sid"'"' -e '%[4]s'; [ -z "$(tail -c 1 "$sf" 2> /dev/null)" ] || tail -n 1 "$sf" 2> /dev/null | LC_ALL=C grep -v -F -e '"session_id":"'"$sid"'"'; }; done | %[5]s`+"\n",
-		shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()), codexSpawnedRecord, unreadRecordERE,
+	return fmt.Sprintf(`%[1]s | while IFS= read -r sf; do ! crrecord "$sf" || { { cat "$sf" || crunread; } | grep -E -e '^%[2]s.*"session_id":"'"$sid"'"' -e '%[3]s'; [ -z "$(tail -c 1 "$sf" 2> /dev/null)" ] || tail -n 1 "$sf" 2> /dev/null | LC_ALL=C grep -v -F -e '"session_id":"'"$sid"'"'; }; done | %[4]s`+"\n",
+		codexSpawnedRollouts(paths), codexSpawnedRecord, unreadRecordERE,
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
+}
+
+// codexSpawnedRollouts lists the rollout of every other thread written since the
+// run's record.
+func codexSpawnedRollouts(paths Paths) string {
+	return fmt.Sprintf(`[ -z "$sid" ] || [ ! -e %[2]s ] || find %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort`,
+		shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()))
 }
 
 // codexSpawnedRecord opens a token_usage_record line, as Codex 0.171.0 writes

@@ -1,0 +1,48 @@
+package executor
+
+import "github.com/crewlet/crewlet/internal/shellword"
+
+// A REQUEST STILL UNANSWERED WHEN ITS RUN ENDED is spend nobody stated either:
+// its vendor had it, and may bill what it made of it, while no harness's figure
+// holds it (measured on every runner, stopped, killed outright or, a sub-agent's
+// or a side call's, as the run itself finished). The run is charged what it
+// states and marked short ([types.SpendWhyInterrupted]). A RUN ENDED INSIDE A
+// TOOL CALL asked for nothing more, so it is charged exactly and not marked,
+// and neither is one whose last request was refused, with nothing sent since.
+//
+// A decoder reads it where its stream says so ([unanswerer]); elsewhere a run's
+// script, driver or plugin reads the harness's own record and writes
+// [unansweredMark] alone, as it does a lost request's ([lostRequestMark]).
+
+// unansweredMark is the line that says a model request of the run's had no
+// answer when the run ended. No decoder is handed it ([recordMarks.take]).
+const unansweredMark = `{"type":"crewlet.request_unanswered"}`
+
+// A REPLY ITS HARNESS DROPS FOR A NEWER MESSAGE, a note steered into the run or
+// a sub-agent's mail, is the same as the run goes on: Kimi Code breaks the
+// request off, and Codex does, or waits a whole reply out and throws it away, and
+// each asks again and states the second reply alone. So the run is marked short
+// ([types.SpendWhyReplyDropped]), by its script's [droppedMark]. Every other
+// runner lets the reply end and charges both (measured on each).
+//
+// KNOWN LIMIT, read in Codex's source and not measured: a message that lands as
+// its core waits to send a REFUSED request again ends it as a dropped reply does,
+// so the run is marked though nothing was billed. A refusal its HTTP client sends
+// again by itself does not, nor does any of Kimi Code's (both measured).
+
+// droppedMark is the line that says a reply of the run's was dropped for a newer
+// message. No decoder is handed it ([recordMarks.take]).
+const droppedMark = `{"type":"crewlet.request_dropped"}`
+
+// unanswerer is a decoder whose stream says whether a request of its run had no
+// answer when the stream ended. Asked once the stream is over.
+type unanswerer interface{ unanswered() bool }
+
+// openRequestRead is a filter over ONE record's lines that writes
+// [unansweredMark] where the last of them to match either awk condition matches
+// open, the line a harness writes as it sends a request, and not closed, the one
+// it writes once the request is answered or refused. It prints nothing else.
+func openRequestRead(open, closed string) string {
+	return `awk ` + shellword.Quote(open+` { o = 1; next } `+closed+` { o = 0 } END { if (o) print "\n" `+
+		awkString(unansweredMark)+` }`)
+}

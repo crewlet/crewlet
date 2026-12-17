@@ -98,7 +98,7 @@ var lostRows = map[string]lostRow{
 	}},
 	// Codex's server logs its retries where its launch asked it to.
 	executor.CodexName: {into: func(p executor.Paths) string {
-		return `case ",$RUST_LOG,$LOG_FORMAT," in *,"codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug",json,*) { printf '\0\n'; cat; } | { ` + appendTo(p.CodexServerLog()) + `; };; esac`
+		return `case ",$RUST_LOG,$LOG_FORMAT," in *,"codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug,codex_core::post_sampling_token_estimate=trace",json,*) { printf '\0\n'; cat; } | { ` + appendTo(p.CodexServerLog()) + `; };; esac`
 	}, lost: []string{
 		codexRetry("stream disconnected before completion: Transport error: network error: error decoding response body"),
 		codexRetry("stream disconnected before completion: idle timeout waiting for SSE"),
@@ -806,7 +806,7 @@ func TestACodexRunsLogFilterIsItsServersAlone(t *testing.T) {
 		if first == "" {
 			first = "error"
 		}
-		if got := boxFile(t, b, b.Home()+"/observed"); got != first+",codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug\njson\n" {
+		if got := boxFile(t, b, b.Home()+"/observed"); got != first+",codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug,codex_core::post_sampling_token_estimate=trace\njson\n" {
 			t.Errorf("RUST_LOG=%q: the server logs by %q", own, got)
 		}
 		if excluded := codexShellExcluded(t, argv); !slices.Contains(excluded, "RUST_LOG") || !slices.Contains(excluded, "LOG_FORMAT") {

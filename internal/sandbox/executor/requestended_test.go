@@ -1,0 +1,581 @@
+//go:build unix
+
+package executor_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// endedRow is how one harness's own record ends: in (the path of its main
+// agent's record, then of a subagent's), each ending of a run with a request
+// unanswered (open), and each of one with none (over): answered, refused or
+// ended inside a tool. Every line as a run of the harness wrote it.
+type endedRow struct {
+	in         func(p executor.Paths) []string
+	open, over map[string]string
+}
+
+func codexLine(rest string) string {
+	return `{"timestamp":"2026-12-16T20:38:46.687Z","ordinal":5,"type":` + rest + "}\n"
+}
+
+const (
+	claudeAsks     = `{"type":"api-request","sessionId":"s","id":"r","querySource":"sdk","params":{"messages":[{"type":"assistant"}]}}` + "\n"
+	claudeAnswered = `{"parentUuid":"p","message":{"id":"msg_1","type":"message","role":"assistant","stop_reason":"tool_use"},"type":"assistant"}` + "\n"
+	claudeRefused  = `{"type":"system","subtype":"api_error","level":"error","error":{"status":500},"retryInMs":507}` + "\n"
+	claudeHeard    = `{"parentUuid":"p","type":"user","message":{"role":"user","content":[{"type":"tool_result"}]}}` + "\n"
+
+	kimiAsks      = `{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"u","step":1}}` + "\n"
+	kimiCut       = `{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.end","uuid":"u","step":1,"finishReason":"interrupted"}}` + "\n"
+	kimiFailed    = `{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.end","uuid":"u","step":1,"finishReason":"error"}}` + "\n"
+	kimiAnswered  = `{"type":"usage.record","agentId":"main","usage":{"inputOther":7,"output":1},"usageScope":"turn"}` + "\n"
+	kimiCompacts  = `{"type":"full_compaction.begin","agentId":"main"}` + "\n"
+	museEventHead = `{"schema_version":1,"stream":{"kind":"session","id":"s"},"payload_type":"runtime.session","payload":{"event":`
+
+	museAsks     = museEventHead + `{"base_instructions":"b","kind":"model_input_trace_recorded"},"kind":"run"}}` + "\n"
+	museOpens    = museEventHead + `{"details":{"facets":[{"attempt":2,"kind":"external_attempt","operation":"model.response"}],"phase":"opening_stream"},"kind":"status"},"kind":"task"}}` + "\n"
+	museRefused  = museEventHead + `{"details":{"facets":[{"attempt":1,"error_kind":"server","http_status":500,"kind":"external_attempt"}],"phase":"retry_scheduled"},"kind":"status"},"kind":"task"}}` + "\n"
+	museAnswered = museEventHead + `{"kind":"model_completed","model":"m","usage":{"input_tokens":5001,"output_tokens":100}},"kind":"run"}}` + "\n"
+	museStopped  = museEventHead + `{"kind":"terminal","reason":"cancelled during model step","terminal":"cancelled"},"kind":"run"}}` + "\n"
+	museFailed   = museEventHead + `{"kind":"terminal","reason":"model error","terminal":"failed"},"kind":"run"}}` + "\n"
+
+	grokSteps    = `@anysphere/agent: Running step {"loop":"local_loop","action":"userMessageAction"}` + "\n"
+	grokCut      = `debug @anysphere/agent-host:provider-runtime: Model call result rejected {"loop":"local_loop","result":"response","error":"AbortError: The model call was aborted"}` + "\n"
+	grokStalled  = `debug @anysphere/agent-host:provider-runtime: Model call result rejected {"loop":"local_loop","result":"response","error":"Error: cancel_action"}` + "\n"
+	grokDropped  = `debug @anysphere/agent-host:provider-runtime: Model call result rejected {"loop":"local_loop","result":"response","error":"TypeError: terminated"}` + "\n"
+	grokSideCut  = `23:34:40.125 DEBUG Model call result rejected meta={loop: "local_loop", result: "response", error: "AbortError: The model call was aborted"}` + "\n"
+	grokAnswered = `xai-grok-agent-host usage {"usage":{"invocationId":"a","usage":{"inputTokens":10,"outputTokens":1}}}` + "\n"
+)
+
+// grokRetries is the line of a request a status refused at the time given, to be
+// sent again after delay.
+func grokRetries(at time.Time, delay time.Duration) string {
+	return fmt.Sprintf("%s INFO  Retrying a model call meta={site: \"turn\", requestId: \"r1\", send: 1, step: \"retry\", delayMs: %d, failure: \"http\", status: 500}\n",
+		at.UTC().Format("15:04:05.000"), delay.Milliseconds())
+}
+
+var (
+	codexContext   = codexLine(`"turn_context","payload":{"turn_id":"t"}`)
+	codexAsked     = codexLine(`"response_item","payload":{"type":"message","id":"m","role":"user","content":[]}`)
+	codexAborted   = codexLine(`"response_item","payload":{"type":"message","id":"m","role":"user","content":[{"type":"input_text","text":"<turn_aborted>"}]}`)
+	codexCalls     = codexLine(`"response_item","payload":{"type":"function_call","name":"exec_command"}`)
+	codexOutput    = codexLine(`"response_item","payload":{"type":"function_call_output","call_id":"c"}`)
+	codexAnswered  = codexLine(`"token_usage_record","payload":{"turn_id":"t","response_id":"r","session_id":"` + fixtureSession + `","root_turn_id":"t","usage":{"input_tokens":5,"output_tokens":1}}`)
+	codexCompacted = codexLine(`"compacted","payload":{"message":""}`)
+	codexFinished  = codexLine(`"event_msg","payload":{"type":"task_complete","turn_id":"t"}`)
+)
+
+// qwenLifecycle is Qwen Code's word of one request's start or end in its stream.
+func qwenLifecycle(id, kind, rest string) string {
+	return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk",` +
+		`"content":{"type":"text","text":""},"_meta":{"executionLifecycle":{"v":1,"kind":"` + kind + `","executionId":"` + id +
+		`","promptId":"s###1",` + rest + `}}}}}` + "\n"
+}
+
+// endedRows is each runner whose script reads its harness's own record for a
+// request unanswered as its run ended.
+var endedRows = map[string]endedRow{
+	executor.ClaudeCodeName: {in: func(p executor.Paths) []string {
+		dir := p.ClaudeConfigDir() + "/projects/crewlet/" + fixtureSession
+		return []string{dir + ".jsonl", dir + "/subagents/agent-1.jsonl"}
+	}, open: map[string]string{"asked": claudeAsks, "asked after a tool": claudeAsks + claudeAnswered + claudeHeard + claudeAsks,
+		"asked again": claudeAsks + claudeRefused + claudeAsks, "a message came after": claudeAsks + claudeHeard},
+		over: map[string]string{"in a tool": claudeAsks + claudeAnswered, "refused": claudeAsks + claudeRefused,
+			"before it asked": claudeAsks + claudeAnswered + claudeHeard}},
+	executor.CodexName: {in: func(p executor.Paths) []string {
+		day := p.CodexSessions() + "/2026/11/25/rollout-2026-11-25T00-00-0"
+		return []string{day + "0-" + fixtureSession + ".jsonl", day + "1-" + codexSubAgent + ".jsonl"}
+	}, open: map[string]string{"asked": codexContext + codexAsked, "asked after a tool": codexContext + codexAsked + codexCalls + codexAnswered + codexOutput,
+		"asked after its last tool": codexContext + codexCalls + codexCalls + codexAnswered + codexOutput + codexOutput,
+		"asked for a message":       codexContext + codexAsked + codexAnswered + codexAsked,
+		"asked after a compaction":  codexContext + codexAsked + codexAnswered + codexCompacted + codexContext},
+		over: map[string]string{"in a tool": codexContext + codexAsked + codexCalls + codexAnswered,
+			"in one of two tools":   codexContext + codexCalls + codexCalls + codexAnswered + codexOutput,
+			"stopped in a tool":     codexContext + codexCalls + codexAnswered + codexAborted,
+			"stopped once answered": codexContext + codexAsked + codexAnswered + codexAborted,
+			"refused":               codexContext + codexAsked + codexFinished, "answered": codexContext + codexAsked + codexAnswered}},
+	executor.KimiName: {in: func(p executor.Paths) []string {
+		agents := p.KimiSessions() + "/wd_1/session_1/agents"
+		return []string{agents + "/main/wire.jsonl", agents + "/agent-0/wire.jsonl"}
+	}, open: map[string]string{"asked": kimiAsks, "cut off": kimiAsks + kimiAnswered + kimiAsks + kimiCut, "in a compaction": kimiAsks + kimiAnswered + kimiCompacts},
+		over: map[string]string{"in a tool": kimiAsks + kimiAnswered, "stopped in a tool": kimiAsks + kimiAnswered + kimiCut, "refused": kimiAsks + kimiFailed}},
+	executor.MuseName: {in: func(p executor.Paths) []string {
+		dir := p.MuseSessions() + "/2026/11/25/" + fixtureSession
+		return []string{dir + "/session.jsonl", dir + "/subagent/t1/session.jsonl"}
+	}, open: map[string]string{"asked": museAsks, "cut off": museAsks + museOpens + museStopped, "asked again": museAsks + museRefused + museOpens},
+		over: map[string]string{"in a tool": museAsks + museAnswered + museStopped, "refused": museAsks + museOpens + museRefused, "failed": museAsks + museFailed}},
+	executor.GrokName: {in: func(p executor.Paths) []string { return []string{p.GrokDaemonLogs() + "/daemon-1-aa.log"} },
+		open: map[string]string{"cut off": grokSteps + grokCut, "stalled": grokSteps + grokStalled, "a side request": grokAnswered + grokSideCut,
+			"sent again": grokRetries(time.Now().Add(-time.Minute), 5*time.Second) + grokCut, "refused, then answered": grokRetries(time.Now(), time.Hour) + grokAnswered + grokSteps + grokCut},
+		over: map[string]string{"in a tool": grokSteps + grokAnswered, "broke off": grokSteps + grokDropped,
+			"refused": grokSteps + grokRetries(time.Now(), time.Hour) + grokCut}},
+	// Hermes's plugin holds the mark itself (TestTheHermesPluginMarksAnOpenRequest).
+	executor.HermesName: {in: func(p executor.Paths) []string { return []string{p.HermesOpenRequests()} },
+		open: map[string]string{"asked": executor.UnansweredMark + "\n"}, over: map[string]string{"answered": ""}},
+}
+
+// endedStreams is, for each runner whose stream says a request of its run had no
+// answer, a stream cut off with one, and one cut off with none. Antigravity CLI
+// and OpenCode have tests of their own.
+var endedStreams = map[string]endedRow{
+	executor.CopilotName: {open: map[string]string{
+		"cut off":      `{"type":"model.call_start","data":{}}` + "\n" + `{"type":"model.call_finished","data":{"outcome":"cancelled"}}`,
+		"killed":       `{"type":"model.call_start","data":{}}`,
+		"a subagent's": `{"type":"model.call_start","agentId":"a","data":{}}` + "\n" + `{"type":"model.call_start","data":{}}` + "\n" + `{"type":"model.call_finished","data":{"outcome":"success"}}`,
+	}, over: map[string]string{
+		"answered": `{"type":"model.call_start","data":{}}` + "\n" + `{"type":"model.call_finished","data":{"outcome":"success"}}`,
+		"refused":  `{"type":"model.call_start","data":{}}` + "\n" + `{"type":"model.call_finished","data":{"outcome":"error"}}`,
+	}},
+	executor.PiName: {open: map[string]string{
+		"asked":           `{"type":"turn_start"}`,
+		"in a compaction": `{"type":"compaction_start","reason":"threshold"}`,
+	}, over: map[string]string{
+		"in a tool": `{"type":"turn_start"}` + "\n" + `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"toolUse","usage":{"input":5,"output":1}}}`,
+		"refused":   `{"type":"turn_start"}` + "\n" + `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"500"}}`,
+	}},
+	executor.QwenCodeName: {open: map[string]string{
+		"killed":       qwenLifecycle("e1", "request", `"phase":"started"`),
+		"cut off":      qwenLifecycle("e1", "request", `"phase":"started"`) + qwenLifecycle("e1", "request", `"phase":"ended","outcome":"cancelled"`),
+		"a subagent's": qwenLifecycle("e1", "request", `"phase":"started"`) + qwenLifecycle("e2", "request", `"phase":"started"`) + qwenLifecycle("e1", "request", `"phase":"ended","outcome":"success"`),
+	}, over: map[string]string{
+		"answered":  qwenLifecycle("e1", "request", `"phase":"started"`) + qwenLifecycle("e1", "request", `"phase":"ended","outcome":"success"`),
+		"refused":   qwenLifecycle("e1", "request", `"phase":"started"`) + qwenLifecycle("e1", "request", `"phase":"ended","outcome":"error"`),
+		"in a tool": qwenLifecycle("e1", "tool", `"phase":"started"`),
+	}},
+}
+
+// recordsAdded is what the parts of h's script that read its records add to the
+// stream, where its run wrote each of written over what before left there.
+func recordsAdded(t *testing.T, h executor.Harness, before, written func(p executor.Paths) map[string]string) string {
+	t.Helper()
+	p := executor.Paths{Home: t.TempDir()}
+	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	session := fixtureSession
+	if h.Name() == executor.KimiName {
+		session = "session_1"
+	}
+	puts := func(records func(p executor.Paths) map[string]string) string {
+		var b strings.Builder
+		for path, content := range records(p) {
+			b.WriteString("{ " + appendTo(path) + "; } <<'LINES'\n" + content + "LINES\n")
+		}
+		return b.String()
+	}
+	launch, read := executor.RecordParts(t, h, p, session)
+	earlier := "k=no\n"
+	if before != nil {
+		earlier = "k=yes\n" + puts(before)
+	}
+	// The record a launch writes is what a subagent's is newer than.
+	script := "cd " + shellword.Quote(p.Home) + "\n" + earlier + launch +
+		"[ ! -e " + shellword.Quote(p.SessionRecord()) + " ] || touch -d '1 minute ago' " + shellword.Quote(p.SessionRecord()) + "\n" + puts(written) + read
+	out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output() //nolint:gosec // the script under test
+	if err != nil {
+		t.Fatalf("the script's parts failed: %v", err)
+	}
+	return string(out)
+}
+
+// A REQUEST UNANSWERED AS ITS RUN ENDED IS MARKED off the harness's own record,
+// its main agent's and a subagent's alike, and a run ended inside a tool or on a
+// refused request is not: the run collected reads interrupted, charged what it
+// states, and no word of the record's is on the stream.
+//
+// Mutation: leave the read out of a runner's script, or open or close a request
+// on one line the fewer, and its row goes red.
+func TestARequestUnansweredAsItsRunEndedIsMarked(t *testing.T) {
+	t.Parallel()
+	for name, row := range endedRows {
+		h := harnessOf(t, name)
+		for at := range row.in(executor.Paths{}) {
+			for _, open := range []bool{true, false} {
+				endings := row.over
+				if open {
+					endings = row.open
+				}
+				for how, lines := range endings {
+					t.Run(fmt.Sprintf("%s/%d/%s", name, at, how), func(t *testing.T) {
+						t.Parallel()
+						added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
+							main := row.in(p)[0]
+							return map[string]string{main: "{}\n", row.in(p)[at]: lines}
+						})
+						if got := strings.Count(added, executor.UnansweredMark); got != 0 != open || got > 1 {
+							t.Fatalf("the script adds the mark %d times, for a request unanswered: %v:\n%s", got, open, added)
+						}
+						runner, b := reportedRun(t, h, statedStream(name)+"\n"+added)
+						res, _ := collectedFrom(t, runner, b, nil)
+						if interrupted := res.SpendGapWhy == types.SpendWhyInterrupted; interrupted != open {
+							t.Errorf("the run is marked %q (%q), for a request unanswered: %v", res.SpendGap, res.SpendGapWhy, open)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// codexTurn is one line of a Codex turn of its own id, a usage record's response
+// id made of both.
+func codexTurn(turn, response, line string) string {
+	return strings.NewReplacer(`"turn_id":"t"`, `"turn_id":"`+turn+`"`, `"response_id":"r"`, `"response_id":"`+turn+response+`"`).Replace(line)
+}
+
+// codexStepped is Codex's server's line as one request of each turn is over.
+func codexStepped(turns ...string) string {
+	var b strings.Builder
+	for _, turn := range turns {
+		b.WriteString(codexRecord("codex_core::post_sampling_token_estimate", "post sampling token estimate", "turn_id", turn,
+			"estimated_token_count", "Some(5132)") + "\n")
+	}
+	return b.String()
+}
+
+// A REPLY DROPPED FOR A NEWER MESSAGE IS MARKED, on the two runners that drop one,
+// in the run's own thread and in a subagent's: the run reads short for it, and
+// one handed the same message during a tool, or whose replies were all kept, does
+// not. What tells Codex's is what its server logged against what its threads hold.
+//
+// Mutation: read either of a dropped reply's two sides short, and a row goes red.
+func TestAReplyDroppedForANewerMessageIsMarked(t *testing.T) {
+	t.Parallel()
+	// calls is a request answered with a call and the call's result; told, the
+	// message and the last answer.
+	calls := func(turn, response string) string {
+		return codexCalls + codexTurn(turn, response, codexAnswered) + codexOutput
+	}
+	told := func(turn string) string { return codexAsked + codexTurn(turn, "2", codexAnswered) + codexFinished }
+	opens := func(turn string) string { return codexTurn(turn, "", codexContext) + codexAsked }
+	codex, kimi := endedRows[executor.CodexName].in, endedRows[executor.KimiName].in
+	for _, tc := range []struct {
+		name, runner        string
+		log, main, subAgent string
+		dropped             bool
+	}{
+		{"its own", executor.CodexName, codexStepped("t", "t", "t"), opens("t") + calls("t", "1") + told("t"), "", true},
+		{"its first", executor.CodexName, codexStepped("t", "t"), opens("t") + told("t"), "", true},
+		{"a subagent's", executor.CodexName, codexStepped("t", "t") + codexStepped("u", "u", "u"),
+			opens("t") + calls("t", "1") + told("t"), opens("u") + calls("u", "1") + told("u"), true},
+		{"beside a compaction", executor.CodexName, codexStepped("t", "t", "t"),
+			opens("t") + calls("t", "1") + codexTurn("t", "c", codexAnswered) + codexCompacted + told("t"), "", true},
+		{"then stopped in a tool", executor.CodexName, codexStepped("t", "t"),
+			opens("t") + calls("t", "1") + codexAsked + codexCalls + codexTurn("t", "2", codexAnswered), "", true},
+		{"and a thread that holds its records again", executor.CodexName, codexStepped("t", "t", "t"),
+			opens("t") + calls("t", "1") + told("t"), opens("t") + calls("t", "1") + codexTurn("t", "1", codexAnswered), true},
+		{"the message came during a tool", executor.CodexName, codexStepped("t", "t"), opens("t") + calls("t", "1") + told("t"), "", false},
+		{"a compaction a thread holds again", executor.CodexName, codexStepped("t", "t"),
+			opens("t") + calls("t", "1") + codexTurn("t", "c", codexAnswered) + codexCompacted + told("t"),
+			codexTurn("t", "c", codexAnswered) + codexCompacted, false},
+		{"its own", executor.KimiName, "", kimiAsks + kimiAnswered + kimiAsks + kimiCut + kimiAsks + kimiAnswered, "", true},
+		{"a subagent's", executor.KimiName, "", kimiAsks + kimiAnswered, kimiAsks + kimiCut + kimiAsks + kimiAnswered, true},
+		{"the message came during a tool", executor.KimiName, "", kimiAsks + kimiAnswered + kimiCut + kimiAsks + kimiAnswered, "", false},
+		{"refused, then asked again", executor.KimiName, "", kimiAsks + kimiFailed + kimiAsks + kimiAnswered, "", false},
+		{"cut off, then nothing more asked", executor.KimiName, "", kimiAsks + kimiAnswered + kimiAsks + kimiCut, "", false},
+	} {
+		t.Run(tc.runner+"/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, in := harnessOf(t, tc.runner), codex
+			if tc.runner == executor.KimiName {
+				in = kimi
+			}
+			added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
+				records := map[string]string{in(p)[0]: "{}\n" + tc.main, in(p)[1]: tc.subAgent}
+				if tc.log != "" {
+					records[p.CodexServerLog()] = tc.log
+				}
+				return records
+			})
+			if got := strings.Count(added, executor.DroppedMark); got != 0 != tc.dropped || got > 1 {
+				t.Fatalf("the script adds the mark %d times, for a reply dropped: %v:\n%s", got, tc.dropped, added)
+			}
+			runner, b := reportedRun(t, h, statedStream(tc.runner)+"\n"+added)
+			res, _ := collectedFrom(t, runner, b, nil)
+			if got := res.SpendGapWhy == types.SpendWhyReplyDropped; got != tc.dropped {
+				t.Errorf("the run is marked %q (%q), for a reply dropped: %v", res.SpendGap, res.SpendGapWhy, tc.dropped)
+			}
+		})
+	}
+}
+
+// A NOTE HANDED TO CODEX MID-REPLY MARKS ITS RUN ONCE, off what Codex 0.171.0 wrote
+// of three such runs: charged the replies it stated, short by the one it dropped,
+// and where a request was lost beside it, for the loss, which is named first.
+//
+// Mutation: name the dropped reply before the lost request, or read either of the
+// recorded files short, and a row goes red.
+func TestACodexRunHandedANoteIsMarkedAsRecorded(t *testing.T) {
+	t.Parallel()
+	h := harnessOf(t, executor.CodexName)
+	for name, c := range map[string]struct {
+		in  int
+		gap types.SpendGap
+		why types.SpendGapWhy
+	}{
+		"note":            {10004, types.SpendCut, types.SpendWhyReplyDropped},
+		"reset-then-note": {10005, types.SpendCut, types.SpendWhyRequestLost},
+		"note-in-a-tool":  {10003, "", ""},
+	} {
+		read := func(kind string) string {
+			raw, err := os.ReadFile(filepath.Join("testdata", "codex", "0.171.0", "steered", name+kind))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(raw)
+		}
+		added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
+			return map[string]string{endedRows[executor.CodexName].in(p)[0]: "{}\n" + read(".rollout.jsonl"), p.CodexServerLog(): read(".server.jsonl")}
+		})
+		runner, b := reportedRun(t, h, statedStream(executor.CodexName)+"\n"+added)
+		res, _ := collectedFrom(t, runner, b, nil)
+		if res.InputTokens != c.in || res.OutputTokens != 200 || res.SpendGap != c.gap || res.SpendGapWhy != c.why {
+			t.Errorf("%s: charged %d in, %d out, marked %q (%q); want %d, 200, %q (%q)", name, res.InputTokens, res.OutputTokens,
+				res.SpendGap, res.SpendGapWhy, c.in, c.gap, c.why)
+		}
+	}
+}
+
+// A RECORD AN EARLIER RUN LEFT OPEN MARKS NO LATER ONE, for every runner whose
+// record a continued session's runs share.
+//
+// Mutation: read a record from its first line, and its row goes red.
+func TestAnEarlierRunsUnansweredRequestMarksNoLaterOne(t *testing.T) {
+	t.Parallel()
+	for name, ending := range map[string][2]string{
+		executor.CodexName: {codexContext + codexAsked, codexAnswered}, executor.KimiName: {kimiAsks, kimiAnswered},
+		executor.MuseName: {museAsks, museAnswered}, executor.GrokName: {grokSteps + grokCut, grokAnswered},
+	} {
+		in := endedRows[name].in
+		added := recordsAdded(t, harnessOf(t, name), func(p executor.Paths) map[string]string {
+			return map[string]string{in(p)[0]: ending[0]}
+		}, func(p executor.Paths) map[string]string { return map[string]string{in(p)[0]: ending[1]} })
+		if strings.Contains(added, executor.UnansweredMark) {
+			t.Errorf("%s: an earlier run's request marks this one:\n%s", name, added)
+		}
+	}
+}
+
+// A STREAM THAT ENDS ON AN UNANSWERED REQUEST SAYS SO, and one that ends inside a
+// tool or on a refused request does not.
+//
+// Mutation: drop a runner's unanswered, or its event that closes one, and its row
+// goes red.
+func TestAStreamEndedOnAnUnansweredRequestMarksItsRun(t *testing.T) {
+	t.Parallel()
+	for name, row := range endedStreams {
+		for _, open := range []bool{true, false} {
+			endings := row.over
+			if open {
+				endings = row.open
+			}
+			for how, lines := range endings {
+				runner, b := reportedRun(t, harnessOf(t, name), statedStream(name)+"\n"+lines)
+				if name == executor.QwenCodeName {
+					// Its chat file and usage line beside it, either missing a gap of its own.
+					chat, _ := qwenRunFixture(t, "subagent", "inline")
+					usage, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "subagent", "inline.usage.jsonl"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					b = qwenChargeBox(t, runner, chat, 0, statedStream(name)+"\n"+lines, "0")
+					b.Put(executor.PathsFor(b).QwenUsageBefore(), "0\n")
+					b.Put(executor.PathsFor(b).QwenUsageRecord(), string(usage))
+				}
+				res, _ := collectedFrom(t, runner, b, nil)
+				if got := res.SpendGapWhy == types.SpendWhyInterrupted; got != open {
+					t.Errorf("%s, %s: marked %q (%q), for a request unanswered: %v", name, how, res.SpendGap, res.SpendGapWhy, open)
+				}
+			}
+		}
+	}
+}
+
+// EVERY REGISTERED RUNNER'S UNANSWERED REQUEST IS DRIVEN, so a new runner cannot
+// leave a stopped run's spend short and silent.
+//
+// Mutation: register a runner with no row, and it goes red.
+func TestEveryRegisteredRunnersUnansweredRequestIsDriven(t *testing.T) {
+	t.Parallel()
+	elsewhere := map[string]string{
+		executor.AntigravityCLIName: "its interrupted result: antigravityevents.go's spendGap",
+		executor.OpenCodeName:       "its stopped sessions: openCodeEvents.cutShort",
+	}
+	for _, name := range executor.Names() {
+		if endedRows[name].in == nil && endedStreams[name].open == nil && elsewhere[name] == "" {
+			t.Errorf("no test drives a request of %s's with no answer as its run ends", name)
+		}
+	}
+}
+
+// claudeTotals is a `cost-state` line of Claude Code's: what a session has spent.
+func claudeTotals(in, out int) string {
+	return fmt.Sprintf(`{"type":"cost-state","sessionId":"s","totalCostUSD":%d.5,"modelUsage":{"claude-sonnet-4-5":{"inputTokens":%d,"outputTokens":%d,`+
+		`"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.5}}}`, in, in, out) + "\n"
+}
+
+// A STOPPED CLAUDE CODE RUN IS CHARGED ITS SESSION'S SAVED TOTALS, less what they
+// held before it: exactly where it was stopped in a tool, and marked cut where
+// in a request. With none saved, as a kill leaves it, what it spent is unknown.
+//
+// Mutation: charge the stream's lines, leave the earlier totals in, or charge a
+// run with a result its totals too, and a row goes red.
+func TestAStoppedClaudeCodeRunIsChargedItsSessionsTotals(t *testing.T) {
+	t.Parallel()
+	h := harnessOf(t, executor.ClaudeCodeName)
+	whole := strings.Split(statedStream(executor.ClaudeCodeName), "\n")
+	stopped := strings.Join(whole[:len(whole)-1], "\n")
+	for how, c := range map[string]struct {
+		before, lines, stream string
+		in, out               int
+		gap                   types.SpendGap
+		why                   types.SpendGapWhy
+	}{
+		"in a tool":            {"", claudeAsks + claudeAnswered + claudeTotals(5001, 100), stopped, 5001, 100, "", ""},
+		"in a request":         {"", claudeAsks + claudeAnswered + claudeAsks + claudeTotals(5001, 100), stopped, 5001, 100, types.SpendCut, types.SpendWhyInterrupted},
+		"of a continued run":   {claudeTotals(7000, 300), claudeAsks + claudeAnswered + claudeTotals(12001, 400), stopped, 5001, 100, "", ""},
+		"in its first request": {"", claudeAsks, whole[0], 0, 0, types.SpendUnknown, types.SpendWhyNoResult},
+		"killed in a tool":     {"", claudeAsks + claudeAnswered, stopped, 0, 0, types.SpendUnknown, types.SpendWhyNoResult},
+		"killed, continued":    {claudeTotals(7000, 300), claudeAsks + claudeAnswered, stopped, 0, 0, types.SpendUnknown, types.SpendWhyNoResult},
+		"finished":             {"", claudeAsks + claudeAnswered + claudeTotals(5001, 100), strings.Join(whole, "\n"), 2, 2, "", ""},
+	} {
+		in := func(lines string) func(p executor.Paths) map[string]string {
+			return func(p executor.Paths) map[string]string {
+				return map[string]string{endedRows[executor.ClaudeCodeName].in(p)[0]: lines}
+			}
+		}
+		added := recordsAdded(t, h, in(c.before), in(c.lines))
+		runner, b := reportedRun(t, h, c.stream+"\n"+added)
+		result := ""
+		if how == "finished" {
+			result = whole[len(whole)-1]
+		}
+		b.Put(h.Output(executor.PathsFor(b)).Result, result)
+		res, _ := collectedFrom(t, runner, b, nil)
+		if res.InputTokens != c.in || res.OutputTokens != c.out || res.SpendGap != c.gap || res.SpendGapWhy != c.why {
+			t.Errorf("%s: charged %d in, %d out, marked %q (%q); want %d, %d, %q (%q)\nadded %s", how, res.InputTokens, res.OutputTokens,
+				res.SpendGap, res.SpendGapWhy, c.in, c.out, c.gap, c.why, added)
+		}
+	}
+}
+
+// A STOPPED MUSE CODE RUN IS CHARGED ITS ANSWERED REQUESTS, which its session
+// states where no `run.usage` was printed, and never twice where one was.
+//
+// Mutation: leave the main thread's completions out, or add them to its
+// `run.usage`, and a row goes red.
+func TestAStoppedMuseRunIsChargedItsAnsweredRequests(t *testing.T) {
+	t.Parallel()
+	h := harnessOf(t, executor.MuseName)
+	usage := `{"stream":{"kind":"exec.usage","id":"u"},"payload_type":"run.usage","payload":{"calls":1,"models":[{"input_tokens":5001,"output_tokens":100}]}}`
+	for how, c := range map[string]struct {
+		lines, stream string
+		gap           types.SpendGap
+	}{
+		"in a tool":              {museAsks + museAnswered + museStopped, "", ""},
+		"in a request":           {museAsks + museAnswered + museAsks + museStopped, "", types.SpendCut},
+		"finished":               {museAsks + museAnswered, usage, ""},
+		"one its usage left out": {museAsks + museAnswered, strings.NewReplacer("5001", "4000", `"output_tokens":100`, `"output_tokens":60`).Replace(usage), ""},
+	} {
+		added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
+			return map[string]string{endedRows[executor.MuseName].in(p)[0]: c.lines}
+		})
+		runner, b := reportedRun(t, h, streamOf(c.stream, added))
+		res, _ := collectedFrom(t, runner, b, nil)
+		if res.InputTokens != 5001 || res.OutputTokens != 100 || res.SpendGap != c.gap {
+			t.Errorf("%s: charged %d in, %d out, marked %q (%q); want 5001, 100, %q", how, res.InputTokens, res.OutputTokens,
+				res.SpendGap, res.SpendGapWhy, c.gap)
+		}
+	}
+}
+
+// AN OPENCODE RUN KILLED BEFORE IT SAID A WORD HAS SPENT WHAT NOBODY KNOWS, told
+// by the line its script writes as it starts the client; one never started spent
+// nothing, and the line is no output of the harness's.
+//
+// Mutation: leave the line out of the gap, or take it for output, and it goes red.
+func TestAnOpenCodeRunKilledBeforeItSpokeReadsUnknown(t *testing.T) {
+	t.Parallel()
+	const began = `{"type":"crewlet.began"}`
+	for stream, want := range map[string]types.SpendGap{began: types.SpendUnknown, "": ""} {
+		runner, b := reportedRun(t, harnessOf(t, executor.OpenCodeName), stream)
+		if res, _ := collectedFrom(t, runner, b, nil); res.SpendGap != want || strings.Contains(res.Text, "crewlet.began") {
+			t.Errorf("%q: marked %q (%q), text %q; want %q", stream, res.SpendGap, res.SpendGapWhy, res.Text, want)
+		}
+	}
+}
+
+// hermesOpenProbe loads the plugin with the run's settings, then fires the hooks
+// argv names, each "hook=request id", as Hermes does.
+const hermesOpenProbe = `import importlib.util, sys
+spec = importlib.util.spec_from_file_location("crewlet_plugin", sys.argv[1])
+plugin = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(plugin)
+hooks = {}
+class Ctx:
+    def register_hook(self, name, hook):
+        hooks.setdefault(name, []).append(hook)
+plugin.register(Ctx())
+for fired in sys.argv[2:]:
+    name, request = fired.split("=")
+    for hook in hooks.get(name, []):
+        hook(api_request_id=request, session_id="s")
+`
+
+// THE PLUGIN HOLDS A MARK WHILE A REQUEST OF HERMES'S HAS NO ANSWER, so a run
+// ended then says so though nothing of it ran again: its main agent's or a
+// subagent's, sent again after a refusal, and not one answered or refused.
+//
+// Mutation: leave a hook out, or count one request for another, and a row goes red.
+func TestTheHermesPluginMarksAnOpenRequest(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "Hermes's plugin runs on it", "install python3")
+	plugin, err := filepath.Abs("hermes_plugin.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const asks, answered, refused = "pre_api_request=", "post_api_request=", "api_request_error="
+	for _, c := range []struct {
+		fired []string
+		open  bool
+	}{
+		{[]string{asks + "a"}, true},
+		{[]string{asks + "a", answered + "a"}, false},
+		{[]string{asks + "a", refused + "a"}, false},
+		{[]string{asks + "a", refused + "a", asks + "a"}, true},
+		{[]string{asks + "a", answered + "a", asks + "b"}, true},
+		{[]string{asks + "a", asks + "b", answered + "b"}, true},
+		{[]string{asks + "a", asks + "b", answered + "b", answered + "a"}, false},
+	} {
+		dir := t.TempDir()
+		open, settings := filepath.Join(dir, "open"), filepath.Join(dir, "settings.json")
+		raw, _ := json.Marshal(map[string]string{"record": filepath.Join(dir, "record.jsonl"), "open": open})
+		if err := os.WriteFile(settings, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), python, append([]string{"-I", "-c", hermesOpenProbe, plugin}, c.fired...)...) //nolint:gosec // the probe under test
+		cmd.Env = append(os.Environ(), "CREWLET_HERMES_PLUGIN="+settings, "PYTHONDONTWRITEBYTECODE=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("the plugin: %v\n%s", err, out)
+		}
+		want := ""
+		if c.open {
+			want = executor.UnansweredMark + "\n"
+		}
+		if got, _ := os.ReadFile(open); string(got) != want {
+			t.Errorf("after %v the file holds %q, want %q", c.fired, got, want)
+		}
+	}
+}
