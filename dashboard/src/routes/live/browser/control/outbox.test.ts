@@ -534,7 +534,7 @@ describe("answers", () => {
     outbox.push([typed("queued")]);
     first.give(refusal(409, "control_unavailable", { why: "box", play: "batch" }));
     await flush();
-    expect(outbox.state()).toEqual({ unavailable: true, ask: null, notice: null });
+    expect(outbox.state()).toEqual({ unavailable: true, boot: BOOT, ask: null, notice: null });
     expect(await copied).toEqual({ kind: "lost" });
     expect(outbox.accepting()).toBe(false);
     expect(outbox.push([key("Tab")])).toBe(false);
@@ -792,6 +792,7 @@ describe("answers", () => {
     await flush();
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: { what: "page", id: "p1", typed: 0 },
       notice: { kind: "too_long" },
     });
@@ -882,6 +883,7 @@ describe("what needs the person's word", () => {
     await flush();
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: { what: "field", id: "f3", typed: 0 },
       notice: null,
     });
@@ -989,6 +991,7 @@ describe("what needs the person's word", () => {
       await wait(100);
       expect(outbox.state(), String(field)).toEqual({
         unavailable: false,
+        boot: BOOT,
         ask: null,
         notice: { kind: "refused", reason: "unknown_field", typed: 1 },
       });
@@ -1015,7 +1018,7 @@ describe("what needs the person's word", () => {
     outbox.confirmAsk(first);
     outbox.dismissAsk(first);
     await wait(1_000);
-    expect(outbox.state()).toEqual({ unavailable: false, ask: second, notice: null });
+    expect(outbox.state()).toEqual({ unavailable: false, boot: BOOT, ask: second, notice: null });
     expect(batches()).toHaveLength(2);
   });
 
@@ -1075,6 +1078,7 @@ describe("what needs the person's word", () => {
     await wait(5_000);
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: null,
       notice: { kind: "refused", reason: "keys_only", typed: 7 },
     });
@@ -1095,6 +1099,7 @@ describe("what needs the person's word", () => {
       await wait(1_000);
       expect(outbox.state()).toEqual({
         unavailable: false,
+        boot: BOOT,
         ask: null,
         notice: { kind: "refused", reason, typed: 4 },
       });
@@ -1139,6 +1144,7 @@ describe("what needs the person's word", () => {
       await wait(1_000);
       expect(outbox.state(), JSON.stringify(count)).toEqual({
         unavailable: false,
+        boot: BOOT,
         ask: null,
         notice: { kind: "lost" },
       });
@@ -1173,7 +1179,12 @@ describe("what needs the person's word", () => {
     outbox.push([typed("cats")]);
     void outbox.copy().then((a) => answers.push(a));
     outbox.dismissAsk(outbox.state().ask!);
-    const keptOut = { unavailable: false, ask: null, notice: { kind: "kept_out", typed: 1 } };
+    const keptOut = {
+      unavailable: false,
+      boot: BOOT,
+      ask: null,
+      notice: { kind: "kept_out", typed: 1 },
+    };
     expect(outbox.state()).toEqual(keptOut);
     await wait(1_000);
     // None of it went: an Enter after a word kept out would press whatever has the focus.
@@ -1187,6 +1198,7 @@ describe("what needs the person's word", () => {
     await flush();
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: { what: "page", id: "p1", typed: 0 },
       notice: null,
     });
@@ -1208,7 +1220,12 @@ describe("what needs the person's word", () => {
     answer("input", engineJson({ result: "played" }, 200), asking(0, "p1"));
     outbox.confirmAsk(outbox.state().ask!);
     await flush();
-    expect(outbox.state()).toEqual({ unavailable: false, ask: null, notice: { kind: "lost" } });
+    expect(outbox.state()).toEqual({
+      unavailable: false,
+      boot: BOOT,
+      ask: null,
+      notice: { kind: "lost" },
+    });
     outbox.push([typed("y")]);
     await wait(1_000);
     expect(outbox.state().ask).toEqual({ what: "page", id: "p1", typed: 0 });
@@ -1397,6 +1414,7 @@ describe("a page's dialog while a word is asked", () => {
     ]);
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: null,
       notice: { kind: "kept_out", typed: 0 },
     });
@@ -1457,6 +1475,7 @@ describe("a page's dialog while a word is asked", () => {
     expect(batches().at(-1)?.events).toEqual([release]);
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: null,
       notice: { kind: "kept_out", typed: 0 },
     });
@@ -1541,6 +1560,7 @@ describe("a page's dialog while a word is asked", () => {
     ]);
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: null,
       notice: { kind: "refused", reason: "no_dialog", typed: 0 },
     });
@@ -1564,7 +1584,12 @@ describe("a page's dialog while a word is asked", () => {
     const events = batches().map((b) => b.events);
     expect(events.slice(1, -1)).toEqual(Array.from({ length: 15 }, () => [answered("d1")]));
     expect(events.at(-1)).toEqual([word("f3"), typed("abc")]);
-    expect(outbox.state()).toEqual({ unavailable: false, ask: null, notice: { kind: "lost" } });
+    expect(outbox.state()).toEqual({
+      unavailable: false,
+      boot: BOOT,
+      ask: null,
+      notice: { kind: "lost" },
+    });
   });
 
   // AND ONE GONE STALE ONCE THE WORD IS GIVEN, behind a release put first,
@@ -1592,7 +1617,12 @@ describe("a page's dialog while a word is asked", () => {
     const events = batches().map((b) => b.events);
     expect(events.slice(2, -1)).toEqual(Array.from({ length: 17 }, () => [release]));
     expect(events.at(-1)).toEqual([word("f3"), typed("abc")]);
-    expect(outbox.state()).toEqual({ unavailable: false, ask: null, notice: { kind: "lost" } });
+    expect(outbox.state()).toEqual({
+      unavailable: false,
+      boot: BOOT,
+      ask: null,
+      notice: { kind: "lost" },
+    });
   });
 });
 
@@ -1612,7 +1642,7 @@ describe("a hold's end", () => {
     expect(outbox.state().ask).toEqual({ what: "page", id: "p1", typed: 0 });
     store.letGo();
     await flush();
-    expect(outbox.state()).toEqual({ unavailable: false, ask: null, notice: null });
+    expect(outbox.state()).toEqual({ unavailable: false, boot: BOOT, ask: null, notice: null });
     expect(answers).toEqual([{ kind: "lost" }]);
   });
 });
@@ -1654,6 +1684,7 @@ describe("a new boot", () => {
     await flush();
     expect(refused.outbox.state()).toEqual({
       unavailable: false,
+      boot: "",
       ask: null,
       notice: { kind: "restarted" },
     });
@@ -1662,7 +1693,9 @@ describe("a new boot", () => {
     refused.store.viewed(view("held"), BOOT);
     await wait(5_000);
     expect(batches()).toHaveLength(2);
+    expect(refused.outbox.state().boot).toBe("");
     refused.store.viewed(view("held"), REBOOT);
+    expect(refused.outbox.state().boot).toBe(REBOOT);
     expect(refused.outbox.push([key("Tab")])).toBe(true);
     await flush();
     expect(batches()[2]).toMatchObject({ seq: 3, boot: REBOOT, events: [key("Tab")] });
@@ -1678,6 +1711,7 @@ describe("a new boot", () => {
     asked.store.viewed(view("held"), REBOOT);
     expect(asked.outbox.state()).toEqual({
       unavailable: false,
+      boot: REBOOT,
       ask: null,
       notice: { kind: "restarted" },
     });
@@ -1707,6 +1741,7 @@ describe("a new boot", () => {
       await wait(1_000);
       expect(outbox.state()).toEqual({
         unavailable: false,
+        boot: REBOOT,
         ask: null,
         notice: { kind: "restarted" },
       });
@@ -1753,6 +1788,7 @@ describe("a boot left", () => {
     outbox.push([typed("queued")]);
     store.viewed(view("held"), BOOT);
     expect(outbox.state().notice).toEqual({ kind: "restarted" });
+    expect(outbox.state().boot).toBe(REBOOT);
     expect(outbox.push([move(2)])).toBe(false);
     expect(outbox.push([key("Tab")])).toBe(true);
     out.give(applied(batches()[0]!));

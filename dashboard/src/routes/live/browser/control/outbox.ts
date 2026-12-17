@@ -265,6 +265,12 @@ export type InputNotice =
 export interface OutboxState {
   /** The box plays no input for this hold (`control_unavailable`): Hand back is left. */
   unavailable: boolean;
+  /**
+   * The boot input goes under: the newest view's, never one the browser has
+   * left, and "" before any and once it has left that. A dialog's or a
+   * select's id names another in another boot.
+   */
+  boot: string;
   /** What waits on the person's word, the rest of their input behind it; null with nothing asked. */
   ask: InputAsk | null;
   notice: InputNotice | null;
@@ -495,7 +501,7 @@ interface Group {
  * page's clock: at, unless the browser gave none or stamps events on another
  * clock, as one counting from 1970 does, which puts it past now; then now.
  */
-function actedAt(at: number | undefined): number {
+export function actedAt(at: number | undefined): number {
   const now = performance.now();
   return at !== undefined && at >= 0 && at <= now ? at : now;
 }
@@ -588,7 +594,7 @@ function holdOf(s: ControlState): Hold | null {
 
 /** A launch's input to its browser ([outboxOf]); the module doc says how it is sent. */
 export class Outbox {
-  private snapshot: OutboxState = { unavailable: false, ask: null, notice: null };
+  private snapshot: OutboxState = { unavailable: false, boot: "", ask: null, notice: null };
   private readonly listeners = new Set<() => void>();
   /** The hold input goes under, null with none. */
   private hold: Hold | null = null;
@@ -937,11 +943,12 @@ export class Outbox {
   private publish(): void {
     const next: OutboxState = {
       unavailable: this.unavailable,
+      boot: this.retired.has(this.boot) ? "" : this.boot,
       ask: this.asked?.ask ?? null,
       notice: this.notice,
     };
     const s = this.snapshot;
-    const same = s.unavailable === next.unavailable && s.ask === next.ask;
+    const same = s.unavailable === next.unavailable && s.boot === next.boot && s.ask === next.ask;
     if (same && s.notice === next.notice) return;
     this.snapshot = next;
     for (const listener of [...this.listeners]) listener();
