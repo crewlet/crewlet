@@ -687,6 +687,33 @@ def box_layers():
     return layers, box_dir
 
 
+def cronoff(name):
+    """Which cron scheduler the box's gateway would start, asked of Hermes's own code as the gateway asks it
+    (run_bootstrap's _start_gateway_start_cron_and_housekeeping on 0.23.3): ok where it is name, the run's provider
+    that fires nothing, else why not. Hermes falls back to its built-in ticker, which fires every job the box holds,
+    for a provider it cannot find, load or use, and for any provider once it ticks more than one profile home. A
+    module that moved raises, and the run's script refuses a run on any answer but ok."""
+    from cron.scheduler_provider import resolve_cron_scheduler, scheduler_for_profile_mode
+    from gateway.run import _cron_tick_profile_homes, load_gateway_config_for_runner
+    from hermes_cli.plugin_isolation import transient_plugin_host
+    try:  # the gateway's own fallback: no profile homes read, one home ticked
+        homes = _cron_tick_profile_homes(load_gateway_config_for_runner())
+    except Exception:
+        homes = []
+    with transient_plugin_host():  # an isolated plugin host started here is not left running
+        chosen = scheduler_for_profile_mode(resolve_cron_scheduler(), multiplex_profiles=len(homes) > 1)
+    got = getattr(chosen, "name", None)
+    if got == name:
+        return "ok"
+    if len(homes) > 1:
+        return ("refused the gateway would tick %d profile homes (%s), and with more than one it runs Hermes's "
+                "built-in ticker whatever cron.provider names (remove the profiles the box does not use)"
+                % (len(homes), ", ".join(sorted(str(n) for n, _ in homes))))
+    return ("refused Hermes would run the cron scheduler %s, not the run's %s, which it could not find, load or use "
+            "under %s (Hermes's own log names why)" % (json.dumps(got), name,
+                                                       os.path.join(os.environ.get("HERMES_HOME", ""), "plugins", name)))
+
+
 def plugoff(plugin):
     """Whether a file of the box's own disables plugin before the run first enables it, which Hermes's
     `plugins enable` would undo (measured on 0.23.3): each such file and key, or ok. A `plugins.enabled` list
@@ -1187,7 +1214,7 @@ def guard(plugin, servers, skills):
 
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "overlay": (overlay, 3),
             "top": (top, 1), "requests": (requests, 4), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
-            "guard": (guard, 3), "plugoff": (plugoff, 1), "gate": (gate, 4)}
+            "guard": (guard, 3), "plugoff": (plugoff, 1), "cronoff": (cronoff, 1), "gate": (gate, 4)}
 
 if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
@@ -1195,7 +1222,7 @@ if __name__ == "__main__":
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
                          "restore MEMBER DB POLICY TITLE | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER RECORD | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
-                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | "
+                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | cronoff PROVIDER | "
                          "gate PEEK OUT MODEL BOUND\n")
         sys.exit(2)
     sys.stdout.write("crewlet-carry %s\n" % command[0](*sys.argv[2:]))

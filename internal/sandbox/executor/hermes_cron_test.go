@@ -128,3 +128,70 @@ func TestAHermesRunSchedulesNothingAndFiresNoJobItsBoxHolds(t *testing.T) {
 			got, overlay.Cron.Provider)
 	}
 }
+
+// A HERMES RUN STARTS ONLY WHERE HERMES'S OWN CODE WOULD START THE RUN'S
+// SCHEDULER, asked as its gateway asks it: one ticking more than one profile
+// home, or unable to find, load or use the run's provider, falls back to the
+// built-in ticker, which fires the box's jobs (0.23.3's source), so the run is
+// refused, naming why; no answer (a module moved) refuses it too. The real
+// 0.23.3 under this script (testdata/hermes/0.23.3/cron-off) started a run
+// beside due jobs and fired none, and refused one holding two profiles in the
+// words the stand-in's case must give. Mutations, each red: drop the check;
+// pass an empty answer; ask the resolver without the profile mode.
+func TestAHermesRunStartsOnlyWhereHermesWouldRunTheSchedulerThatFiresNothing(t *testing.T) {
+	t.Parallel()
+	const refused = "Hermes Agent would fire the scheduled jobs its box holds: "
+	measured := hermesCronMeasured(t)
+	for name, tc := range map[string]struct {
+		plant   map[string]string
+		modules map[string]string // stand-in modules replaced, under py/
+		fails   []string
+	}{
+		"Hermes would start the run's scheduler": {plant: map[string]string{".hermes/cron/jobs.json": `{"jobs": []}`}},
+		"the box holds two named profiles, so the gateway ticks three homes": {plant: map[string]string{
+			".hermes/profiles/work/config.yaml": "{}", ".hermes/profiles/play/config.yaml": "{}"},
+			fails: []string{refused, measured}},
+		"Hermes could not load the run's provider": {
+			modules: map[string]string{"plugins/cron_providers/__init__.py": "def load_cron_scheduler(name):\n    return None\n"},
+			fails: []string{refused, `Hermes would run the cron scheduler "builtin", not the run's crewlet_cron_off`,
+				"/.hermes/plugins/crewlet_cron_off"}},
+		"a release moved the gateway's tick set": {
+			modules: map[string]string{"gateway/run.py": "def load_gateway_config_for_runner():\n    return {}\n"},
+			fails:   []string{"Hermes Agent's own code did not say which cron scheduler it would start", "ImportError"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, bin := hermesGuardBoxModules(t)
+			plant(t, box, tc.plant)
+			for module, src := range tc.modules {
+				if err := os.WriteFile(filepath.Join(bin, "py", module), []byte(src), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"})
+			checkSwitchOff(t, box, res, switchOffCase{fails: tc.fails})
+		})
+	}
+}
+
+// hermesCronMeasured is the refusal the real Hermes 0.23.3 gave under this
+// change's script for a box holding the profiles work and play, after
+// checking its record that a run beside due jobs fired none of them.
+func hermesCronMeasured(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "hermes", "0.23.3", "cron-off", "measured.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := string(raw)
+	for _, want := range []string{"model requests carrying a job's prompt: 0\n", "files the script job writes: none\n"} {
+		if !strings.Contains(record, want) {
+			t.Fatalf("the recorded run beside due jobs does not say %q:\n%s", want, record)
+		}
+	}
+	_, refusal, ok := strings.Cut(record, "\ncrewlet: ")
+	if !ok {
+		t.Fatalf("the record holds no refusal:\n%s", record)
+	}
+	return strings.TrimSpace(refusal)
+}

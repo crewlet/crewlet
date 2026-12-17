@@ -590,6 +590,14 @@ def resolve_runtime_provider(*, requested=None, explicit_api_key=None, explicit_
 	}
 	maps.Copy(modules, hermesGuardStandIn)
 	maps.Copy(modules, hermesCheckoutStandIn)
+	maps.Copy(modules, hermesCronStandIn)
+	modules["hermes_cli/config.py"] += `def cfg_get(config, *keys, default=None):
+    for k in keys:
+        if not isinstance(config, dict) or k not in config:
+            return default
+        config = config[k]
+    return config
+`
 	modules["agent/skill_utils.py"] += hermesSkillUtilsStandIn
 	modules["hermes_cli/config.py"] += `def get_compatible_custom_providers(config):
     return config.get("custom_providers") or []

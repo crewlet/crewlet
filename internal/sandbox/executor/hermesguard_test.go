@@ -63,6 +63,14 @@ json.dump(config, open(path, "w"))
 // only where [hermesReach] says the bridge is reached.
 func hermesGuardBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 	t.Helper()
+	runner, box, _ := hermesGuardBoxModules(t)
+	return runner, box
+}
+
+// hermesGuardBoxModules is [hermesGuardBox] and the directory holding its
+// stand-in of Hermes's modules, `py/<module path>`, for a case to replace one.
+func hermesGuardBoxModules(t *testing.T) (*executor.Runner, sandbox.Sandbox, string) {
+	t.Helper()
 	runner, box := standInBox(t, executor.NewHermes(), nil)
 	bin := executor.HermesStandIn(t, box.Home()+"/system")
 	stream, err := os.ReadFile(filepath.Join("testdata", "hermes", "0.23.3", "stream-steered.jsonl"))
@@ -78,13 +86,13 @@ func hermesGuardBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 	launch := q(bin+"/hermes") + " --run-module cProfile -o /dev/null "
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/hermes", "#!/bin/sh\ncase \"$1\" in\n"+
 		"--version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;;\n"+
-		"--run-module) case \"$6\" in overlay|guard|plugoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
+		"--run-module) case \"$6\" in overlay|guard|plugoff|cronoff|gate) exec "+q(bin+"/hermes")+" \"$@\";; esac; exit 0;;\n"+
 		"plugins) [ \"$2\" = enable ] && exec "+launch+q(bin+"/enable.py")+" \"$3\"; exit 0;;\n"+
 		"chat) r=$("+launch+q(bin+"/reach.py")+")\n"+
 		"  [ \"$r\" = reached ] || { echo \"$r\" >&2; exit 1; }\n"+
 		"  cat "+q(bin+"/stream.jsonl")+"; exit 0;;\n"+
 		"esac\nexit 0\n")
-	return runner, box
+	return runner, box, bin
 }
 
 // A BOX CANNOT SWITCH A HERMES RUN'S BRIDGE OR PLUGIN OFF UNSEEN. Hermes

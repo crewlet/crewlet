@@ -69,6 +69,18 @@ const hermesCronOffName = "crewlet_cron_off"
 //go:embed hermes_cron_off.py
 var hermesCronOffSource []byte
 
+// hermesCronCheck is the part of a run's script that refuses the run unless
+// Hermes's own code, asked as its gateway asks it (the carry script's
+// `cronoff`), would start [hermesCronOffName]: Hermes falls back to its
+// built-in ticker, which fires every job the box holds, for a provider it
+// cannot find, load or use, and for any provider once it ticks more than one
+// profile home (read in 0.23.3's source). Unlike the guard it fails closed:
+// no answer, a module moved on a newer release, refuses the run too.
+func hermesCronCheck(paths Paths) string {
+	return fmt.Sprintf(`co=$(hcarry cronoff %[1]s); case "$co" in 'crewlet-carry ok') ;; 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would fire the scheduled jobs its box holds: %%s. The run was refused before Hermes Agent started.\n' "${co#crewlet-carry refused }" >&2; exit 1;; *) printf 'crewlet: Hermes Agent'"'"'s own code did not say which cron scheduler it would start, so the jobs its box holds could fire in the run: %%s. The run was refused before Hermes Agent started.\n' "$(tail -c 400 %[2]s 2> /dev/null)" >&2; exit 1;; esac
+`, hermesCronOffName, shellword.Quote(paths.HermesCarryErrors()))
+}
+
 // hermesBrowserToolset is Hermes's own browser (browser_exec and its
 // siblings), which installs and runs a Chromium in whatever box the run lands
 // in, so every run disables it but one handed a seat's browser, which runs
