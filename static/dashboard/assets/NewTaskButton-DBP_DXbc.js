@@ -1,0 +1,1 @@
+import{Ad as e,Xg as t,vy as n,wi as r}from"./index-DVvTRk2O.js";import{t as i}from"./react-Bss6qGM2.js";var a=i();function o({preset:i}){let o=r();return e().tracker?(0,a.jsx)(t,{size:`small`,variant:`primary`,leadingIcon:(0,a.jsx)(n,{size:`sm`}),onClick:()=>o(i),children:`New task`}):null}export{o as t};
