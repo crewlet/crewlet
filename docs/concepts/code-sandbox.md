@@ -3359,8 +3359,9 @@ A request runs with its own writer's authority
 ([ADR-0109](https://github.com/crewlet/crewlet/blob/main/adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)'s
 amendment "another writer's request is a turn of its own"). A message joins a
 running turn only from its requester, the same person, seat or credential the
-turn works for; a person who leads the seat is weighed as above. A message from
-anybody else, a person or an agent seat, is decided before the triage: it is
+turn works for, or from a lead of the seat, a person or a seat, weighed as
+above: leads are trusted with their seat's work, as that amendment states. A
+message from anybody else, a person or an agent seat, is decided before the triage: it is
 never triaged, filed into the running work or absorbed, and nobody is asked
 about it. It waits for a turn of its own, worked for its own writer, which
 starts beside the run where it relates to no run and once the run it relates

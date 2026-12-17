@@ -24,49 +24,58 @@ import (
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
 
-// ONLY A WAKE ABOUT THE RUN'S WORK, OR FROM SOMEBODY WHO LEADS THE SEAT, IS
-// TRIAGED. One the fixed rule left for its writer or its work is weighed where
-// it is in the run's conversation, about its item, or a lead's; anything else
-// stays with no model call, and a type the run never takes, a schedule's fire,
-// one already worked and one with no words are never weighed whatever they
-// relate to.
+// ONLY THE REQUESTER'S WAKE ABOUT THE RUN'S WORK, OR A LEAD'S, IS TRIAGED. One
+// the fixed rule left relates to the run (and waits for it, ADR-0169) where it
+// is in the run's conversation, about its item, or a lead's; of those, the
+// triage weighs the requester's and a lead's, a turn nobody woke's included,
+// and another writer's waits with no model call (ADR-0109). A type the run
+// never takes, a schedule's fire, one already worked and one with no words
+// relate to nothing.
 //
-// Mutation: weigh every wake the fixed rule left (drop the relation check), or
-// let a schedule's fire through, and a case goes red.
-func TestOnlyAWakeAboutTheRunsWorkOrFromItsLeadIsTriaged(t *testing.T) {
+// Mutation: weigh every wake the fixed rule left (drop the relation check),
+// weigh another writer's, refuse a lead's, or let a schedule's fire through,
+// and a case goes red.
+func TestOnlyTheRequestersOrALeadsWakeAboutTheRunIsTriaged(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		why  string
-		rel  wakeRelations
-		want bool
+		why              string
+		rel              wakeRelations
+		relates, triaged bool
 	}{
-		{stayWriter, wakeRelations{conversation: true}, true},
-		{stayWriter, wakeRelations{item: true}, true},
-		{stayWriter, wakeRelations{lead: true}, true},
-		{stayOtherWork, wakeRelations{lead: true}, true},
-		{stayNoRequester, wakeRelations{conversation: true}, true},
-		{stayWriter, wakeRelations{}, false},
-		{stayOtherWork, wakeRelations{}, false},
-		{stayKind, wakeRelations{conversation: true, lead: true}, false},
-		{stayScheduled, wakeRelations{conversation: true}, false},
-		{stayWorked, wakeRelations{conversation: true}, false},
-		{stayNoWords, wakeRelations{conversation: true}, false},
+		{stayWriter, wakeRelations{conversation: true}, true, false},
+		{stayWriter, wakeRelations{item: true}, true, false},
+		{stayWriter, wakeRelations{wrote: true}, true, false},
+		{stayWriter, wakeRelations{lead: true}, true, true},
+		{stayNoRequester, wakeRelations{conversation: true}, true, false},
+		{stayNoRequester, wakeRelations{conversation: true, lead: true}, true, true},
+		{stayOtherWork, wakeRelations{lead: true}, true, true},
+		{stayOtherWork, wakeRelations{item: true}, true, true},
+		{stayWriter, wakeRelations{}, false, false},
+		{stayOtherWork, wakeRelations{}, false, false},
+		{stayKind, wakeRelations{conversation: true, lead: true}, false, false},
+		{stayScheduled, wakeRelations{conversation: true}, false, false},
+		{stayWorked, wakeRelations{conversation: true}, false, false},
+		{stayNoWords, wakeRelations{conversation: true}, false, false},
 	} {
-		if got := candidate(tc.why, tc.rel); got != tc.want {
-			t.Errorf("left for %q with %+v: triaged %v, want %v", tc.why, tc.rel, got, tc.want)
+		relates := candidate(tc.why, tc.rel)
+		if triaged := relates && weighed(tc.why, tc.rel); relates != tc.relates || triaged != tc.triaged {
+			t.Errorf("left for %q with %+v: relates %v, triaged %v; want %v, %v",
+				tc.why, tc.rel, relates, triaged, tc.relates, tc.triaged)
 		}
 	}
 }
 
-// THE ENGINE DECIDES WHAT FOLLOWS A TRIAGE, NEVER THE MODEL, for the wakes it
-// weighs (the requester's and a lead's). Input joins; a steer joins as a note
-// only from a person the chart says leads the seat, and is a request otherwise; a request waits; noise is absorbed
-// only owing nothing, from the run's own conversation, and, a person's message
-// to the seat, one whose receipt says so; a triage that decided nothing waits.
+// THE ENGINE DECIDES WHAT FOLLOWS A TRIAGE, NEVER THE MODEL. Only the
+// requester's and a lead's wakes are weighed, and another writer's waits
+// whatever a verdict says. Input joins; a steer joins as a note only from a
+// person the chart says leads the seat, and is a request otherwise; a request
+// waits; noise is absorbed only owing nothing, from the run's own
+// conversation, and, a person's message to the seat, one whose receipt says
+// so; a triage that decided nothing waits.
 //
-// Mutation: take a steer from a non-lead or an agent lead, absorb noise that
-// owes an answer or comes from another conversation, or join on a failed
-// triage, and a case goes red.
+// Mutation: join or absorb another writer's wake, take a steer from a non-lead
+// or an agent lead, absorb noise that owes an answer or comes from another
+// conversation, or join on a failed triage, and a case goes red.
 func TestTheEngineGatesTheTriagesChoice(t *testing.T) {
 	t.Parallel()
 	writers := map[string]wakeFacts{
@@ -77,7 +86,7 @@ func TestTheEngineGatesTheTriagesChoice(t *testing.T) {
 	}
 	want := func(d triageDecision, writer string, f wakeFacts) gateAction {
 		switch {
-		case d == "":
+		case d == "", writer == "other":
 			return gateStay
 		case d == triageInput:
 			return gateJoin

@@ -3,12 +3,13 @@
 - **Status:** accepted
 - **Authority:** `internal/engine`
 - **Enforced-by:**
-  - `internal/engine.TestOnlyAWakeAboutTheRunsWorkOrFromItsLeadIsTriaged`
+  - `internal/engine.TestOnlyTheRequestersOrALeadsWakeAboutTheRunIsTriaged`
   - `internal/engine.TestTheEngineGatesTheTriagesChoice`
   - `internal/engine.TestTheTriagesDecisionsAreClosedAndItsPromptNamesEach`
   - `internal/engine.TestATriagePlaysOverTheRealToolSessionAndFencesTheWake`
   - `internal/engine.TestALeadsBurstIsOneNoteAndPastTheCapItStays`
   - `internal/engine.TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn`
+  - `internal/engine.TestATurnNobodyWokeIsJoinedOnlyByALead`
   - `internal/engine.TestNoiseIsAbsorbedOnlyOwingNothingAndAFailedTriageStays`
   - `internal/engine.TestASteerNoteHoldsWholeWakesWithinANotesBound`
   - `internal/engine.TestAWaitingPersonIsToldWhyOncePerWake`
@@ -28,11 +29,11 @@
 
 ## The decision
 
-**A wake the requester rule (ADR-0167) leaves on a busy seat's inbox is weighed only where it is a candidate**: written in the run's conversation, about the run's work item, or by somebody the chart says leads the seat (`Chart.Leads`, as `steer_turn` decides it; a chart that cannot tell is no). A type a run never takes, a schedule's fire, a wake already worked and one with no words stay excluded, and every other wake waits with no model call.
+**A wake the requester rule (ADR-0167) leaves on a busy seat's inbox is weighed only where it is a candidate from the run's requester or a lead of the seat**: a candidate is written in the run's conversation, about the run's work item, or by a lead, a person or a seat the chart says leads the seat (`Chart.Leads`, as `steer_turn` decides it; a chart that cannot tell is no). Another writer's candidate waits on the run with no model call (the amendment below). A type a run never takes, a schedule's fire, a wake already worked and one with no words stay excluded, and every other wake waits with no model call.
 
 **A candidate is triaged once per wake and job** by one call on the role's `triage` chain (`llm_triage`, else `llm`, else `default`): a one-tool pass whose `decide_wake` takes a closed `decision` (`input`, `steer`, `request`, `noise`) and a reason, reading the running turn's task and the wake each in its writer's fence. Two rounds, ninety seconds, at most sixteen triages a job and four a read; spent on the running turn's seat meter as `wake_triage`.
 
-**The engine gates the description; the model never decides whom anything is for.** `input` joins as a wake item from anybody, told as information about the work from somebody the turn does not work for, never a request. `steer` joins only from a person who leads the seat (the chart asked again at the gate, a human seat), filed as their steer note through the person's path, under its seal and bounds: a burst of their wakes is one note, oldest first within a note's length, and a burst arriving while a note of theirs waits unread waits to become the next one, since a sealed note is never rewritten; past the turn's note cap it stays. Anybody else's `steer` is a `request`, and a request waits for a turn of its own. `noise` is absorbed, recorded worked by the running turn and skipped `absorbed` naming it, only when the wake owes nothing (no answer owed, not addressed to the seat, no question put to it; ADR-0120); one that owes anything waits. A triage that decides nothing (no chain, a refusal, a timeout, an invalid answer) leaves the wake waiting, said once and counted.
+**The engine gates the description; the model never decides whom anything is for.** `input` joins as a wake item: the requester's as theirs, a lead's told as information about the work from somebody the turn does not work for, never a request, under the trust [ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)'s amendment "another writer's request is a turn of its own" states for leads. `steer` joins only from a person who leads the seat (the chart asked again at the gate, a human seat), filed as their steer note through the person's path, under its seal and bounds: a burst of their wakes is one note, oldest first within a note's length, and a burst arriving while a note of theirs waits unread waits to become the next one, since a sealed note is never rewritten; past the turn's note cap it stays. Anybody else's `steer` is a `request`, and a request waits for a turn of its own. `noise` is absorbed, recorded worked by the running turn and skipped `absorbed` naming it, only when the wake owes nothing (no answer owed, not addressed to the seat, no question put to it; ADR-0120); one that owes anything waits. A triage that decides nothing (no chain, a refusal, a timeout, an invalid answer) leaves the wake waiting, said once and counted.
 
 **A lead's note claims its messages at the filing**, unlike a wake item: a note on a running turn's record is read by its run or, at the latest, its review, so its delivery is dropped `joined` naming the turn, and an answer the messages were owed binds the turn (`steer.Note.Owes`). **An input wake is claimed at its read**, as ADR-0167's are, and its owed answer binds the turn ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)'s amendment "a turn may read another writer's input").
 
@@ -48,12 +49,12 @@
 
 ## Amendment: another writer's wake is a turn of its own
 
-A wake from somebody other than the run's requester who is not a person leading the seat is never
-triaged: it waits for a turn of its own, worked for its own writer, under
+A wake from somebody other than the run's requester who is not a lead of the seat is never triaged: it
+waits for a turn of its own, worked for its own writer, under
 [ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)'s amendment "another writer's request
-is a turn of its own", which states the rule. The gate above weighs the requester's wakes and a lead's
-alone, so `input` joins as information only from a person who leads the seat, and a lead's `request` waits
-for a turn of its own. A person whose wake waits is told why, once per wake and reason, on the
+is a turn of its own", which states the rule and why a lead's message joins. The gate above weighs the
+requester's wakes and a lead's alone, a turn nobody woke's included, so `input` joins as information only
+from a lead, person or seat, and a lead's `request` waits for a turn of its own. A person whose wake waits is told why, once per wake and reason, on the
 conversation's queued line.
 
 ## Amendment: a wake about a record the run wrote is a candidate

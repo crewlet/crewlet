@@ -195,7 +195,7 @@ func serviceInstruments() []Instrument {
 				"`triage_input`, `triage_steer`, `triage_request`, " +
 				"`triage_noise`, or `triage_failed` for a triage that decided " +
 				"nothing; `another_writer` for a wake from neither the run's " +
-				"requester nor a person who leads the seat, left for a turn of " +
+				"requester nor a lead of the seat, left for a turn of " +
 				"its own untriaged; `run` for a wake waiting on a run other than " +
 				"by its conversation; or `none`. `triage_failed` climbing is a " +
 				"seat whose triage chain is failing. The `seat_wake_left_queued`, " +

@@ -95,8 +95,8 @@ const (
 	ruleTriageRequest routeRule = "triage_request"
 	ruleTriageNoise   routeRule = "triage_noise"
 	ruleTriageFailed  routeRule = "triage_failed"
-	// ruleAnotherWriter: from neither the turn's requester nor a person who
-	// leads the seat, left for a turn of its own before any triage.
+	// ruleAnotherWriter: from neither the turn's requester nor a lead of the
+	// seat, left for a turn of its own before any triage ([weighed]).
 	ruleAnotherWriter routeRule = "another_writer"
 )
 
@@ -109,14 +109,15 @@ func (r routeRule) Valid() bool { return slices.Contains(routeRules, r) }
 
 // Why a wake stays on the inbox ([routeOf]), as seat_wake_left_queued says it.
 const (
-	stayKind        = "kind"          // not a ledgered type, or one answered on its own channel
-	stayScheduled   = "scheduled"     // a schedule's fire, its own instance
-	stayWorked      = "worked"        // the completion ledger records it worked
-	stayNoRequester = "no_requester"  // the run works for nobody it could be from
-	stayWriter      = "other_writer"  // from somebody other than the run's requester
-	stayOtherWork   = "other_work"    // not the run's conversation, its item or a record it wrote
-	stayNoWords     = "no_words"      // carries none of its writer's words to hand over
-	stayRefused     = "record_closed" // the run's record took no more
+	stayKind          = "kind"           // not a ledgered type, or one answered on its own channel
+	stayScheduled     = "scheduled"      // a schedule's fire, its own instance
+	stayWorked        = "worked"         // the completion ledger records it worked
+	stayNoRequester   = "no_requester"   // the run works for nobody it could be from
+	stayWriter        = "other_writer"   // from somebody other than the run's requester
+	stayOtherWork     = "other_work"     // not the run's conversation, its item or a record it wrote
+	stayAnotherWriter = "another_writer" // about its work, from neither its requester nor a lead ([weighed])
+	stayNoWords       = "no_words"       // carries none of its writer's words to hand over
+	stayRefused       = "record_closed"  // the run's record took no more
 )
 
 // wakeOrigin is who one wake is from and what it is about, composed with the
@@ -551,7 +552,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	mark := func(job string) { memo.mark(job, id) }
 	o := e.originOf(handle, ev)
 	isWorked := slices.ContainsFunc(deliveryKeys(ev), func(key string) bool { return worked[key] })
-	why := ""
+	why, whyRule := "", ruleNone
 	for _, run := range runs {
 		if memo.done(run.LaunchID, id) {
 			continue
@@ -559,12 +560,19 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		wrote := wroteAbout(read.wrote[run.TurnID], o)
 		rule, stay := routeOf(run, ev, o, isWorked, wrote)
 		if rule == ruleNone {
-			if rel := e.relationsOf(ctx, handle, run, o, wrote); candidate(stay, rel) {
+			rel := e.relationsOf(ctx, handle, run, o, wrote)
+			switch {
+			case !candidate(stay, rel):
+				why, whyRule = stay, ruleNone
+			case !weighed(stay, rel):
+				// ANOTHER WRITER'S REQUEST IS A TURN OF ITS OWN (ADR-0109): it
+				// waits for the run it relates to, and no triage weighs it.
+				why, whyRule = stayAnotherWriter, ruleAnotherWriter
+			default:
 				e.triageRun(ctx, handle, run, ev, o, rel, memo, read)
 				return
 			}
 			mark(run.LaunchID)
-			why = stay
 			continue
 		}
 		wake, ok := e.wakeFor(handle, ev, o)
@@ -595,7 +603,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		}
 	}
 	if why != "" {
-		e.noteRouted(ctx, handle, sandbox.PendingRun{}, id, routeLeftQueued, ruleNone, why, nil)
+		e.noteRouted(ctx, handle, sandbox.PendingRun{}, id, routeLeftQueued, whyRule, why, nil)
 		// A MESSAGE THAT RUNS AFTER the running work is told so, once; one
 		// worked already runs nothing.
 		if why != stayWorked {

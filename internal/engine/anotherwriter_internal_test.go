@@ -17,10 +17,18 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// withOps adds Ops, an agent seat, to r's chart.
-func withOps(r *routerRig) {
+// withSeats adds two agent seats to r's chart: Ops, and Chief, which Boss
+// manages and which manages swe, so both lead it.
+func withSeats(r *routerRig) {
 	company := *r.e.Company()
-	chart := &org.Organization{Name: "Acme", Roles: append(slices.Clone(company.Org.Roles), &org.Role{Name: "Ops"})}
+	roles := []*org.Role{{Name: "Ops"}, {Name: "Chief", Manages: []string{"swe"}}}
+	for _, role := range company.Org.Roles {
+		if role.Name == "Boss" {
+			role = &org.Role{Name: "Boss", Kind: org.KindHuman, Manages: []string{"chief"}}
+		}
+		roles = append(roles, role)
+	}
+	chart := &org.Organization{Name: "Acme", Roles: roles}
 	company.Org = chart
 	r.e.epoch.current.Store(&company)
 	r.e.notify.registry = notify.NewRegistry(chart, nil)
@@ -57,8 +65,7 @@ func stayedApart(t *testing.T, r *routerRig, memo *routeMemo, ev *events.Event) 
 // is decided before any model weighs it and joins nothing: no note, no wake
 // item, its delivery left to run as a turn of its own.
 //
-// Mutation: let a seat's wake through the gate, or triage another writer
-// before it, and this goes red.
+// Mutation: weigh another writer's wake, or let it join, and this goes red.
 func TestAnotherWritersRequestIsATurnOfItsOwn(t *testing.T) {
 	t.Parallel()
 	for _, writer := range []struct {
@@ -68,7 +75,7 @@ func TestAnotherWritersRequestIsATurnOfItsOwn(t *testing.T) {
 		t.Run(writer.name, func(t *testing.T) {
 			t.Parallel()
 			r := newTriageRig(t, requestRun())
-			withOps(r)
+			withSeats(r)
 			ask := r.postAs(t, writer.kind, writer.name, "can you also redo the logo?", 7)
 			memo := newRouteMemo()
 			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
@@ -98,27 +105,39 @@ func TestTheRequestersOwnWakeJoins(t *testing.T) {
 	}
 }
 
-// A TURN NOBODY WOKE IS JOINED BY NOBODY: it has no requester, so every wake on
-// its run but a lead's is another writer's, and none is weighed or joins,
-// whatever a model would call it.
+// A TURN NOBODY WOKE IS JOINED ONLY BY A LEAD: it has no requester, so ops (an
+// agent seat), ceo and lead (people who do not lead swe) are other writers,
+// decided before any model weighs them, while the input of boss, a person who
+// leads swe, and of chief, a seat that does, joins it (ADR-0168).
 //
-// Mutation: weigh the wakes of a run that names no requester, and this goes
-// red.
-func TestATurnNobodyWokeIsJoinedByNobody(t *testing.T) {
+// Mutation: weigh the wakes of a run that names no requester whoever wrote
+// them, or refuse a lead's input there, and this goes red.
+func TestATurnNobodyWokeIsJoinedOnlyByALead(t *testing.T) {
 	t.Parallel()
-	r := newTriageRigFor(t, newRouterRigFor(t, "", "chat:C1"), decisionRun("input", "a fact the work needs"))
-	withOps(r)
-	for i, writer := range []struct {
+	r := newTriageRigFor(t, newRouterRigFor(t, "", "chat:C1"),
+		decisionRun("input", "a fact the work needs"), decisionRun("input", "a fact the work needs"))
+	withSeats(r)
+	memo := newRouteMemo()
+	seq := uint64(7)
+	post := func(name string, kind iam.ActorKind) *events.Event {
+		seq++
+		ev := r.postAs(t, kind, name, "the customer is on the EU region", seq)
+		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+		return ev
+	}
+	for _, writer := range []struct {
 		name string
 		kind iam.ActorKind
 	}{{"ops", iam.ActorAgent}, {"ceo", iam.ActorHuman}, {"lead", iam.ActorHuman}} {
-		memo := newRouteMemo()
-		ev := r.postAs(t, writer.kind, writer.name, "the customer is on the EU region", uint64(7+i))
-		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
-		if !stayedApart(t, r, memo, ev) {
+		if ev := post(writer.name, writer.kind); !stayedApart(t, r, memo, ev) {
 			t.Errorf("%s's wake on a turn nobody woke: %d notes, filed %v, %d model requests; want none",
 				writer.name, len(personNotes(t, r)), r.filed(t), len(r.model.Seen()))
 		}
+	}
+	boss := post("boss", iam.ActorHuman)
+	chief := post("chief", iam.ActorAgent)
+	if got, want := r.filed(t), []string{boss.ID.String(), chief.ID.String()}; !slices.Equal(got, want) {
+		t.Errorf("the run's record holds wakes %v, want the leads' %v", got, want)
 	}
 }
 

@@ -5,7 +5,7 @@
 - **Enforced-by:**
   - `internal/engine.TestAnotherWritersRequestIsATurnOfItsOwn`
   - `internal/engine.TestTheRequestersOwnWakeJoins`
-  - `internal/engine.TestATurnNobodyWokeIsJoinedByNobody`
+  - `internal/engine.TestATurnNobodyWokeIsJoinedOnlyByALead`
   - `internal/engine.TestAnotherWritersWordsNeverReachTheRunningTurn`
   - `internal/sandbox.TestPendingStoreContract`
   - `internal/authz.TestARequesterWithoutTheAppRefusesItsVerbs`
@@ -211,23 +211,27 @@ amendment.
 ## Amendment: a turn may read another writer's input
 
 A turn still works for one requester: its apps, the `WorkingFor` its writes carry and the requester its
-asks hand on are that one's. But a running run may READ a message about its work from a person who leads
-the seat that the busy seat's triage found to be input ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)):
+asks hand on are that one's. But a running run may READ a message about its work from a lead of the seat
+(a person or a seat the chart places above it) that the busy seat's triage found to be input ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)):
 handed as a wake item told as somebody else's information and never a request, claimed once a step reads
 it, its delivery dropped `joined`, and the answer it was owed binding the turn, which answers it in that
 writer's conversation. Any other writer's message is a turn of its own (the amendment below).
 
 ## Amendment: another writer's request is a turn of its own
 
-A request runs with its own writer's authority. A wake joins a running turn only where its writer is that
+A request runs with its own writer's authority. A wake joins a running turn where its writer is that
 turn's requester, the same principal its carrier composes
-([ADR-0167](0167-a-busy-seats-wake-from-its-requester-joins-the-running-run.md)); a person who leads the
-seat is weighed as [ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)
-says. A wake from any other writer is decided before the triage: it is never triaged, filed or absorbed,
-and no person is asked about it. It waits for a turn of its own, worked for its own writer, which takes
-the seat's other run where it relates to no run and otherwise starts once the run it relates to ends
+([ADR-0167](0167-a-busy-seats-wake-from-its-requester-joins-the-running-run.md)), or a lead of the seat,
+weighed as [ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md) says.
+**A lead's message to a busy seat joins the running work and runs with the reach of whoever that work is
+for: leads are trusted with their seat's work by design.** The chart that makes a person or a seat a
+lead already lets it steer the seat's turns, so its input and a person lead's steer join the running
+turn as they find it, a turn nobody woke included. A wake from any other writer is decided before the
+triage: it is never triaged, filed or absorbed, and no person is asked about it. It waits for a turn of
+its own, worked for its own writer, which takes the seat's other run where it relates to no run and
+otherwise starts once the run it relates to ends
 ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)). A turn nobody woke has no
-requester, so no wake joins it but a lead's.
+requester, so only a lead's wake joins it.
 
 ## Amendment: a requester crosses every ask
 
