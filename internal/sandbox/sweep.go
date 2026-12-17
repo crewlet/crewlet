@@ -119,7 +119,7 @@ n=0
 scan() {
   n=$((n+1)); all=; live=; torn=
   for d in /proc/[0-9]*; do
-    p=${d#/proc/}; words "$p"; [ -n "$s" ] || continue
+    p=${d##*/}; words "$p"; [ -n "$s" ] || continue
     set -- $s; eval "_n$p=$n _z$p=$1 _p$p=$2 _g$p=$3 _t$p=${20}"; all="$all $p"
   done
   line "$$" 0; [ "$r" = torn ] && { torn=1; return; }; own=$r
