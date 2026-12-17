@@ -1757,14 +1757,14 @@ func (s *CoordStore) CollectStop(ctx context.Context, turnID string, c StopColle
 	})
 }
 
-// MarkBoxKept records that the ending named kept its run's box. See the contract
-// on [PendingStore].
-func (s *CoordStore) MarkBoxKept(ctx context.Context, turnID, ending string) (bool, error) {
+// MarkBoxDone records that the ending named decided on its run's box. See the
+// contract on [PendingStore].
+func (s *CoordStore) MarkBoxDone(ctx context.Context, turnID, ending string) (bool, error) {
 	_, marked, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
-		if run.Ending == nil || run.Ending.ID != ending || run.BoxKept {
+		if run.Ending == nil || run.Ending.ID != ending || run.BoxDone {
 			return false
 		}
-		run.BoxKept = true
+		run.BoxDone = true
 		return true
 	})
 	return marked, err

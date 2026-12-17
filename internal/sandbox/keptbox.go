@@ -445,11 +445,11 @@ func (c *Coordinator) mayBeKept(run PendingRun) bool {
 		run.Ending.Reclaim && c.hosts(run)
 }
 
-// mayHaveKept reports whether an earlier attempt at run's ending may have kept
-// its box with run, a copy read before, not saying so.
+// mayHaveKept reports whether run's box is one its ending may keep here, with
+// nothing on run, which may be a copy read before, saying an attempt decided on it.
 func (c *Coordinator) mayHaveKept(run PendingRun) bool {
 	_, store := keeperAndRecordsIn(c.mgr(), Placement(run.Placement))
-	return store != nil && !run.BoxKept && c.mayBeKept(run)
+	return store != nil && !run.BoxDone && c.mayBeKept(run)
 }
 
 // keepBox keeps run's box where it ran for its conversation's next turn, in
@@ -458,10 +458,10 @@ func (c *Coordinator) mayHaveKept(run PendingRun) bool {
 // file holding a value it was handed removed ([Local.KeepBox]), room made in the
 // node's budget, and its record written. A box already kept for this turn stays
 // as it is, WHATEVER KEEPS ONE NOW: an attempt cut before the row said so
-// ([PendingRun.BoxKept]) left its record. False reclaims it, records that cannot
-// be read included: no next turn has a box its row does not call kept, and one
-// left for the sweep, which reclaims nothing on such records, would stay up with
-// its memory.
+// ([PendingRun.BoxDone]) left its record. False reclaims it, records that cannot
+// be read included: no next turn has a box before its row says it is done with,
+// and one left for the sweep, which reclaims nothing on such records, would stay
+// up with its memory.
 func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) bool {
 	// THE SESSION FIRST, as a reclaim's: nothing in the box acts as the seat.
 	if c.ended != nil {
@@ -474,6 +474,12 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) bool {
 		var err error
 		if records, err = store.List(ctx); err != nil {
 			c.notKept(ctx, run, fmt.Errorf("the kept boxes could not be read: %w", err))
+			// A RECORD AN ATTEMPT CUT SHORT MAY HAVE LEFT, by the box's id alone:
+			// read again, it would name this node as keeping a box just reclaimed. A
+			// cell's own is left, as [Coordinator.recordKept] leaves it.
+			if diskKeeperIn(m, Placement(run.Placement)) != nil {
+				c.forgetKept(ctx, m, KeptBox{Box: run.SandboxID, Placement: Placement(run.Placement)})
+			}
 			return false
 		}
 		if r, kept := recordFor(records, run.TurnID); kept && r.Box == run.SandboxID {
@@ -760,7 +766,7 @@ func (c *Coordinator) parkedBytes(ctx context.Context, records []KeptBox) (int64
 // no record of it yet: an ending that cannot finish holds it for as long as it is
 // stuck. One being kept now is the room its own keep asks for.
 func (c *Coordinator) heldToKeep(run PendingRun, records []KeptBox) bool {
-	if run.Ending == nil || run.BoxKept ||
+	if run.Ending == nil || run.BoxDone ||
 		slices.ContainsFunc(records, func(r KeptBox) bool { return r.Box == run.SandboxID }) {
 		return false
 	}
@@ -1148,11 +1154,11 @@ func recordOf(ctx context.Context, store KeptBoxes, turn string) (KeptBox, bool,
 // or may still be, so no sweep reclaims it ([KeptHost]): a record of it for the
 // turn its run record still names, waiting or being taken, or run, that turn's
 // row as read before this call and zero for none, settled and its box to keep.
-// SUCH A BOX IS ITS ENDING'S until the row says it is kept, or goes: the ending
-// may be between its decision and the keep, or be finished by this process's
-// successor. Asked of m, the manager that
-// listed the box: after an apply that moved the box root the current one would
-// answer from another root's records.
+// SUCH A BOX IS ITS ENDING'S until the row says it is done with, or goes: the
+// ending may be between its decision and the keep, or be finished by this
+// process's successor. Asked of m, the manager that listed the box: after an
+// apply that moved the box root the current one would answer from another root's
+// records.
 func (c *Coordinator) KeepsBox(ctx context.Context, m *Manager, box HostBox, run PendingRun) (bool, error) {
 	_, store := keeperAndRecordsIn(m, box.Placement)
 	if store == nil {
@@ -1164,7 +1170,7 @@ func (c *Coordinator) KeepsBox(ctx context.Context, m *Manager, box HostBox, run
 	if keeping {
 		return true, nil
 	}
-	if run.SandboxID == box.SandboxID && run.Ending != nil && !run.BoxKept {
+	if run.SandboxID == box.SandboxID && run.Ending != nil && !run.BoxDone {
 		now, err := c.pending.RunsNow(ctx)
 		if err != nil {
 			return false, err

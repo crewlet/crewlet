@@ -4805,9 +4805,9 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 	switch {
 	case err != nil && c.mayHaveKept(run):
 		// THE ONE STEP NOT HARMLESS REPEATED: the box may be its next turn's by
-		// now, which only the row says ([PendingRun.BoxKept]).
+		// now, which only the row says ([PendingRun.BoxDone]).
 		return fmt.Errorf("sandbox: ending run %s, whose row could not be read for whether its box "+
-			"is kept already: %w", run.TurnID, err)
+			"is done with: %w", run.TurnID, err)
 	case err != nil:
 		// Read as handed: each step is harmless repeated, the delete decides.
 	case !found || current.Ending == nil || current.Ending.ID != run.Ending.ID:
@@ -4887,7 +4887,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 				run, rowRead = current, true
 			}
 		}
-		if run.Ending.Reclaim && !reclaimed && !run.BoxKept {
+		if run.Ending.Reclaim && !reclaimed && !run.BoxDone {
 			// THE BOX THE ROW NAMES, on a context of its own (often dead on failure
 			// paths), KEPT WHERE IT RAN where its conversation's next turn may
 			// continue in it (keptbox.go). One whose kill failed keeps its own
@@ -4899,16 +4899,17 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 			}
 			cancel()
 			reclaimed = true
-			if kept {
-				// BEFORE THE TURN'S END IS RECORDED, which lets a next turn take it.
+			if kept || c.mayHaveKept(run) {
+				// BEFORE THE TURN'S END IS RECORDED, which lets a next turn take the
+				// box, or says nobody keeps it: kept after that, it waits for nobody.
 				markCtx, markDone := c.endingCall(ctx)
-				_, markErr := c.pending.MarkBoxKept(markCtx, run.TurnID, run.Ending.ID)
+				_, markErr := c.pending.MarkBoxDone(markCtx, run.TurnID, run.Ending.ID)
 				markDone()
 				if markErr != nil {
-					return fmt.Errorf("sandbox: ending run %s, whose box is kept but not yet on its row "+
-						"as kept: %w", run.TurnID, markErr)
+					return fmt.Errorf("sandbox: ending run %s, whose row does not say yet that its box "+
+						"is kept or let go: %w", run.TurnID, markErr)
 				}
-				run.BoxKept = true
+				run.BoxDone = true
 			}
 		}
 		if run.announces() && !announced {

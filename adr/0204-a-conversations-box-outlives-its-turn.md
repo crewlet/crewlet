@@ -22,7 +22,8 @@
   - `internal/sandbox.TestNoSweepReclaimsABoxItsEndingMayStillKeep`
   - `internal/sandbox.TestASealedBoxIsNeverBothTakenAndRestored`
   - `internal/sandbox.TestAnEndingRunAgainNeverTouchesTheBoxItKept`
-  - `internal/sandbox.TestATurnsEndWaitsForItsRowToSayItsBoxIsKept`
+  - `internal/sandbox.TestATurnsEndWaitsForItsRowToSayItsBoxIsDoneWith`
+  - `internal/sandbox.TestABoxAnEndingLetGoIsNeverKeptLater`
   - `internal/sandbox.TestABoxWhoseRecordsCannotBeReadIsReclaimedAtItsEnding`
   - `internal/sandbox.TestASettledBoxItsEndingHasYetToKeepSharesTheBudget`
   - `internal/sandbox.TestAnUnreadClockFailsNoCountOfTheHeldBoxes`
@@ -245,9 +246,10 @@ never answered as failed, and an ending that cannot write one removes what it
 may have left before it reclaims the box. A launch cut after its take takes
 the box back when the turn is launched again, on this node or, sealed and
 asked for, on another, and the watch deletes a taken box whose taker's row is
-gone or names another. The ending that kept a box marks the turn's row before
-the turn's end is recorded, without which no next turn takes the box, so an
-ending run again never touches a box a later turn took or kept, and one whose
+gone or names another. An ending that keeps its box, or lets one go it might
+have kept, marks the turn's row before the turn's end is recorded, without which
+no next turn takes the box. So an ending run again never touches a box a later
+turn took or kept, nor keeps one the end names nobody as keeping, and one whose
 records cannot be read reclaims a box nobody else has. From the settled decision
 to that mark, the row holds the box from the sweep. A box's record is closed
 before the log names its archive, so no box is both taken in place and restored.

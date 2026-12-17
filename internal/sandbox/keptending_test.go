@@ -359,7 +359,7 @@ func owesEnd(t *testing.T, rig *coordRig, turnID string) {
 
 // AN ENDING RUN AGAIN NEVER TOUCHES A BOX IT KEPT, whatever is true of the box or
 // its records since: its next turn may have taken it, kept it, or handed it to
-// more turns than a record names. The row says it is kept, so no record, clock or
+// more turns than a record names. The row says it is done with, so no record, clock or
 // configuration is asked; a row that cannot be read ends nothing.
 //
 // Mutations: run the box step on a row that says it is done, or on the handed
@@ -399,8 +399,8 @@ func TestAnEndingRunAgainNeverTouchesTheBoxItKept(t *testing.T) {
 					t.Fatalf("the premise: the ending whose delete is refused = %v", err)
 				}
 				row := rig.get("t2")
-				if !row.BoxKept || !row.EndRecorded {
-					t.Fatalf("the row says its box is kept %v and its end recorded %v, want both", row.BoxKept, row.EndRecorded)
+				if !row.BoxDone || !row.EndRecorded {
+					t.Fatalf("the row says its box is done with %v and its end recorded %v, want both", row.BoxDone, row.EndRecorded)
 				}
 				rig.coordinator.pending = rig.pending
 				finish(t, rig, "t2")
@@ -433,55 +433,116 @@ func TestAnEndingRunAgainNeverTouchesTheBoxItKept(t *testing.T) {
 	}
 }
 
-// A BOX IS ITS ROW'S AS KEPT BEFORE ITS TURN'S END IS RECORDED, which is what lets
-// a next turn take it: an ending whose mark is refused records no end and is asked
-// again, and then finds the box its own.
+// A ROW SAYS ITS BOX IS DONE WITH BEFORE ITS TURN'S END IS RECORDED, kept or let
+// go: the end names who keeps the box and lets a next turn take it. An ending
+// whose mark is refused records no end and is asked again.
 //
-// Mutation: go on past a refused mark, and the end is recorded on a row no later
-// attempt may trust.
-func TestATurnsEndWaitsForItsRowToSayItsBoxIsKept(t *testing.T) {
+// Mutations: go on past a refused mark, or mark only a kept box, and the end is
+// recorded on a row no later attempt may trust.
+func TestATurnsEndWaitsForItsRowToSayItsBoxIsDoneWith(t *testing.T) {
 	t.Parallel()
-	inBubble(t, func(t *testing.T) {
-		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
-		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
-		owesEnd(t, rig, "t2")
-		run := decideSettled(t, rig, "t2", CaptureLanded)
-		rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"MarkBoxKept"}}
-		if err := rig.coordinator.finishEnding(t.Context(), run, true, true); !errors.Is(err, errRefusedCall) {
-			t.Fatalf("an ending whose box could not be marked kept = %v, want it asked again", err)
-		}
-		if row := rig.get("t2"); row.BoxKept || row.EndRecorded || len(row.OwedEnd) == 0 {
-			t.Fatalf("the row says kept %v, end recorded %v, owed %s; want its end still owed", row.BoxKept,
-				row.EndRecorded, row.OwedEnd)
-		}
-		rig.coordinator.pending = rig.pending
-		if err := rig.coordinator.finishEnding(t.Context(), run, true, true); err != nil || !rig.gone("t2") {
-			t.Fatalf("the ending asked again = %v, want its row deleted", err)
-		}
-		if r, ok := store.record(run.SandboxID); !ok || !r.waiting() || slices.Contains(provider.KilledIDs(), run.SandboxID) {
-			t.Errorf("the box is recorded %+v (%v), killed %v; want it kept", r, ok, provider.KilledIDs())
-		}
-	})
+	for name, kept := range map[string]bool{"kept": true, "let go": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				owesEnd(t, rig, "t2")
+				run := decideSettled(t, rig, "t2", CaptureLanded)
+				rig.coordinator.kept.heads = headsSpy{later: !kept}
+				rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"MarkBoxDone"}}
+				if err := rig.coordinator.finishEnding(t.Context(), run, true, true); !errors.Is(err, errRefusedCall) {
+					t.Fatalf("an ending whose row could not be marked = %v, want it asked again", err)
+				}
+				if row := rig.get("t2"); row.BoxDone || row.EndRecorded || len(row.OwedEnd) == 0 {
+					t.Fatalf("the row says its box done with %v, end recorded %v, owed %s; want its end still owed",
+						row.BoxDone, row.EndRecorded, row.OwedEnd)
+				}
+				rig.coordinator.pending = rig.pending
+				if err := rig.coordinator.finishEnding(t.Context(), run, true, true); err != nil || !rig.gone("t2") {
+					t.Fatalf("the ending asked again = %v, want its row deleted", err)
+				}
+				r, recorded := store.record(run.SandboxID)
+				if killed := slices.Contains(provider.KilledIDs(), run.SandboxID); recorded != kept || killed == kept {
+					t.Errorf("the box is recorded %+v (%v), killed %v; want it kept: %v", r, recorded, killed, kept)
+				}
+			})
+		})
+	}
 }
 
 // A BOX WHOSE RECORDS CANNOT BE READ IS RECLAIMED AT ITS ENDING: no turn has it
-// before its row says it is kept, and the sweep reclaims nothing on such records,
-// so one left to it would stay up, its memory uncounted.
+// before its row says it is done with, and the sweep reclaims nothing on such
+// records, so one left to it would stay up, its memory uncounted. A record an
+// attempt cut before the mark left goes with it, or the next turn would be sent
+// to a box that is gone.
 //
-// Mutation: leave the box on a read error, and every ending while one record is
-// unreadable leaves its box running.
+// Mutations: leave the box on a read error, and every ending while one record is
+// unreadable leaves its box running; leave its record, and it names a box gone.
 func TestABoxWhoseRecordsCannotBeReadIsReclaimedAtItsEnding(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 		run := decideSettled(t, rig, "t2", CaptureLanded)
+		if err := store.Keep(t.Context(), KeptBox{Box: run.SandboxID, Turn: "t2", KeptAt: rig.now,
+			BoxSince: run.BoxSince, Placement: Direct}); err != nil {
+			t.Fatalf("Keep: %v", err)
+		}
 		store.listErr = errors.New("input/output error")
 		if err := rig.coordinator.finishEnding(t.Context(), run, true, true); err != nil || !rig.gone("t2") {
 			t.Fatalf("the ending = %v, want its row deleted", err)
 		}
+		if r, ok := store.record(run.SandboxID); ok {
+			t.Errorf("the reclaimed box is still recorded kept: %+v", r)
+		}
 		if !slices.Contains(provider.KilledIDs(), run.SandboxID) {
 			t.Error("the ending left its box running with no record to find it by")
+		}
+	})
+}
+
+// A BOX AN ENDING LET GO IS NEVER KEPT LATER: the turn's end names nobody as
+// keeping it, so kept by a later attempt it would wait for nobody, holding its
+// disk until it aged out. What a failed kill left is the host's sweep's to
+// reclaim, which the row no longer holds it from.
+//
+// Mutations: mark only a box that was kept, and the ending run again keeps this
+// one; hold a box done with from the sweep, and it stays.
+func TestABoxAnEndingLetGoIsNeverKeptLater(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		owesEnd(t, rig, "t2")
+		run := decideSettled(t, rig, "t2", CaptureLanded)
+		provider.hosts(run.SandboxID, "t2")
+		// NOT KEPT, for its conversation's head moved on, and its kill failing.
+		rig.coordinator.kept.heads = headsSpy{later: true}
+		rig.provider.KillErr = errRefusedCall
+		rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"Finish"}}
+		if err := rig.coordinator.finishEnding(t.Context(), run, true, true); !errors.Is(err, errRefusedCall) {
+			t.Fatalf("the premise: the ending whose delete is refused = %v", err)
+		}
+		if row := rig.get("t2"); !row.EndRecorded || provider.Box(run.SandboxID) == nil {
+			t.Fatalf("the premise: end recorded %v, want it, its box still there", row.EndRecorded)
+		}
+		rig.coordinator.kept.heads, rig.provider.KillErr = headsSpy{}, nil
+		if err := rig.coordinator.finishEnding(t.Context(), run, true, true); !errors.Is(err, errRefusedCall) {
+			t.Fatalf("the ending run again = %v", err)
+		}
+		if r, ok := store.record(run.SandboxID); ok {
+			t.Errorf("the ending, run again, kept a box its turn's end names nobody as keeping: %+v", r)
+		}
+		waiter, err := NewWaiter(WaiterOptions{Fleet: fleetOf(nil), Queue: rig.queue, Pending: rig.pending,
+			Manager: func() *Manager { return m }, Kept: rig.coordinator,
+			Readings: nodeReadings(t, func() *Manager { return m })})
+		if err != nil {
+			t.Fatalf("NewWaiter: %v", err)
+		}
+		waiter.sweep(t.Context(), m, nil, "")
+		if provider.Box(run.SandboxID) != nil {
+			t.Error("the sweep left the box the ending let go")
 		}
 	})
 }
