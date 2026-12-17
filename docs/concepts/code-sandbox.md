@@ -3361,9 +3361,10 @@ amendment "another writer's request is a turn of its own"). A message joins a
 running turn only from its requester, the same person, seat or credential the
 turn works for, or from a lead of the seat, a person or a seat, weighed as
 above: leads are trusted with their seat's work, as that amendment states. A
-message from anybody else, a person or an agent seat, is decided before the triage: it is
-never triaged, filed into the running work or absorbed, and nobody is asked
-about it. It waits for a turn of its own, worked for its own writer, which
+seat writing for someone else writes as that person, a lead or the requester
+only where that person is. A message from anybody else, a person or an agent
+seat, is decided before the triage: it is never triaged, filed into the
+running work or absorbed, and nobody is asked about it. It waits for a turn of its own, worked for its own writer, which
 starts beside the run where it relates to no run and once the run it relates
 to ends otherwise. A turn nobody woke has no requester, so only a lead's
 message joins it.

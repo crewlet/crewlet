@@ -618,7 +618,8 @@ of its own
 ([Code Sandbox](code-sandbox.md#notes-to-a-running-run),
 [ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)).
 Leads are trusted with their seat's work, so a lead's message runs with the
-reach of whoever the running work is for
+reach of whoever the running work is for; a lead counts as one when it writes
+as itself, and a seat writing for someone else writes as that person
 ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)'s
 amendment "another writer's request is a turn of its own").
 **Another writer's request is a turn of its own**: a request runs with its own

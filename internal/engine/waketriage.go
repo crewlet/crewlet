@@ -287,8 +287,9 @@ func (r wakeRelations) place() prompts.WakePlace {
 
 // relationsOf is o's relations to run on seat handle, wrote whether it is about
 // a record the run wrote ([wroteAbout]). The lead is the chart's answer
-// ([ChartAuthority.Leads]), as `steer_turn` decides it, for a writer writing as
-// a seat; a chart that cannot tell is no.
+// ([ChartAuthority.Leads]), as `steer_turn` decides it, for whom o writes as
+// ([whomOf]) where that is a seat and o carries no login; a chart that cannot
+// tell, and a writer that composes to nobody, is no.
 func (e *Engine) relationsOf(ctx context.Context, handle string, run sandbox.PendingRun, o wakeOrigin,
 	wrote bool) wakeRelations {
 
@@ -299,8 +300,8 @@ func (e *Engine) relationsOf(ctx context.Context, handle string, run sandbox.Pen
 		room: o.room != "" && (run.ConversationKey == o.room ||
 			strings.HasPrefix(run.ConversationKey, o.room+":")),
 	}
-	if o.login == "" && o.requester != "" && o.requester != handle {
-		leads, err := ChartAuthorityOf(e).Leads(ctx, o.requester, handle)
+	if writes, composed := o.as(handle); o.login == "" && composed && writes.seat != "" {
+		leads, err := ChartAuthorityOf(e).Leads(ctx, writes.seat, handle)
 		rel.lead = err == nil && leads
 	}
 	return rel
@@ -397,10 +398,13 @@ func owesAnything(ev *events.Event) bool {
 	return obliges(ev) || ReplyFor([]*events.Event{ev}).Awaited()
 }
 
-// isRequester reports whether o is run's requester, which names one.
+// isRequester reports whether o writes as run's requester, both composed
+// ([whomOf]); never where either composes to nobody.
 func isRequester(run sandbox.PendingRun, o wakeOrigin) bool {
-	return (run.Requester != "" || run.RequesterLogin != "") && o.requester == run.Requester &&
-		o.login == run.RequesterLogin && sameWorkingFor(o.workingFor, run.WorkingFor)
+	runs, ok := whomOf(run.AgentHandle, run.Requester, run.RequesterLogin, run.WorkingFor)
+	writes, composed := o.as(run.AgentHandle)
+	return ok && composed && writes.seat == runs.seat && writes.login == runs.login &&
+		slices.Equal(writes.apps, runs.apps)
 }
 
 // routeMemo is what a router remembers across reads, by job: the wakes

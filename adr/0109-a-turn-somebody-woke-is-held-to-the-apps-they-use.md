@@ -7,6 +7,10 @@
   - `internal/engine.TestTheRequestersOwnWakeJoins`
   - `internal/engine.TestATurnNobodyWokeIsJoinedOnlyByALead`
   - `internal/engine.TestAnotherWritersWordsNeverReachTheRunningTurn`
+  - `internal/engine.TestASeatWritingForSomebodyIsWeighedAsThem`
+  - `internal/engine.TestASeatWritingForTheRequesterIsTheRequester`
+  - `internal/engine.TestTheFixedRuleAndTheTriageAgreeOnTheRequester`
+  - `internal/engine.TestAWriterWhoseCarrierComposesToNobodyIsNeitherLeadNorRequester`
   - `internal/sandbox.TestPendingStoreContract`
   - `internal/authz.TestARequesterWithoutTheAppRefusesItsVerbs`
   - `internal/authz.TestTheAskedArmAdmitsTheRequesterTheAskNames`
@@ -226,7 +230,10 @@ weighed as [ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-g
 **A lead's message to a busy seat joins the running work and runs with the reach of whoever that work is
 for: leads are trusted with their seat's work by design.** The chart that makes a person or a seat a
 lead already lets it steer the seat's turns, so its input and a person lead's steer join the running
-turn as they find it, a turn nobody woke included. A wake from any other writer is decided before the
+turn as they find it, a turn nobody woke included. A lead counts as a lead when it writes as itself; a
+seat writing for someone else writes as that person, composed as a turn's requester is (its carrier
+first), so it is a lead only where that person leads the seat and the requester only where that person
+is the turn's requester, and a carrier that composes to nobody makes it neither. A wake from any other writer is decided before the
 triage: it is never triaged, filed or absorbed, and no person is asked about it. It waits for a turn of
 its own, worked for its own writer, which takes the seat's other run where it relates to no run and
 otherwise starts once the run it relates to ends
