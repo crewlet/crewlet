@@ -1,11 +1,15 @@
 package executor
 
 import (
+	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/events/types"
 )
 
 // A KIMI RUN IS OVER ONCE ITS MAIN AGENT AND ITS SUB-AGENTS ARE DONE, WHATEVER
@@ -19,7 +23,7 @@ import (
 // Mutations, each red: hold for a shell; take an ended sub-agent as told; read
 // only the main agent's record; read a continued session's earlier lines; take
 // a missing record for a finished one; wait on records that went; pass over
-// half a line.
+// half a line; end the run on a line that does not parse.
 func TestAKimiRunIsOverThoughAShellStillRuns(t *testing.T) {
 	t.Parallel()
 	turn := func(n string) string {
@@ -45,6 +49,7 @@ func TestAKimiRunIsOverThoughAShellStillRuns(t *testing.T) {
 		"no record yet":          {nil, []map[string]string{nil, main(turn("0") + shell + ended)}},
 		"records that went":      {nil, []map[string]string{main(turn("0") + sub + shell + ended), {kimiGone: ""}}},
 		"a record that went":     {nil, []map[string]string{main(turn("0") + sub + shell + ended), {kimiGone: "main"}}},
+		"a line none reads":      {nil, []map[string]string{main(turn("0") + `{"type":"task.started","info":{` + "\n" + shell + ended)}},
 		"a record read mid-line": {nil, []map[string]string{main(turn("0") + shell + ended[:30]), main(ended[30:])}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -103,5 +108,110 @@ func TestAKimiRunHeldByASubAgentEndsOnRequest(t *testing.T) {
 	}
 	if called("prompt") != 1 || called("steer") != 0 || called("cancel") != 1 || called("shutdown") != 1 {
 		t.Errorf("calls = %q, want one brief, no steer, a cancel and a shutdown", probe.calls)
+	}
+}
+
+// A SHELL THAT ALONE KEEPS A SUB-AGENT'S ANSWER BACK IS ENDED, AND NAMED: Kimi
+// ends no sub-agent while a shell of its own runs (measured on 2.7.2), so one
+// that never ends would hold the run for good. A shell of a sub-agent still in
+// its turn runs on, as does one of a sub-agent with another of its own at work, and
+// one beside another sub-agent in its turn.
+//
+// Mutations, each red: end no shell; end one whose sub-agent is in its turn; end
+// one whose sub-agent waits on another, or with another in its turn; leave the
+// stream without its name.
+func TestAKimiShellThatKeepsASubAgentsAnswerBackIsEnded(t *testing.T) {
+	t.Parallel()
+	const (
+		prompt = `{"type":"turn.prompt","agentId":"%[1]s"}` + "\n"
+		ended  = `{"type":"turn.ended","agentId":"%[1]s","reason":"completed"}` + "\n"
+		agent  = `{"type":"task.%[3]s","agentId":"%[1]s","info":{"taskId":"task-%[2]s","agentId":"%[2]s","detached":true,"kind":"agent"}}` + "\n"
+		shell  = `{"type":"task.started","agentId":"%[1]s","info":{"taskId":"bash-1","command":"serve","pid":%[2]d,"detached":true,"kind":"process"}}` + "\n"
+	)
+	for name, tc := range map[string]struct {
+		sub    string
+		other  string
+		beside bool
+		ends   bool
+	}{
+		"its turn over":                      {sub: fmt.Sprintf(ended, "agent-0"), ends: true},
+		"its turn under way":                 {},
+		"its turn over, its own at work":     {sub: fmt.Sprintf(ended, "agent-0"), other: fmt.Sprintf(agent, "agent-0", "agent-1", "started")},
+		"its turn over, another's under way": {sub: fmt.Sprintf(ended, "agent-0"), beside: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			serve := exec.Command("sleep", "1000")
+			serve.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			if err := serve.Start(); err != nil {
+				t.Fatal(err)
+			}
+			over := make(chan struct{})
+			go func() { _ = serve.Wait(); close(over) }()
+			t.Cleanup(func() { _ = serve.Process.Kill(); <-over })
+			began := map[string]string{"agent-0": fmt.Sprintf(prompt, "agent-0") + fmt.Sprintf(shell, "agent-0", serve.Process.Pid) + tc.other + tc.sub}
+			agents := fmt.Sprintf(agent, "main", "agent-0", "started")
+			if tc.other != "" {
+				began["agent-1"] = fmt.Sprintf(prompt, "agent-1") + fmt.Sprintf(ended, "agent-1")
+			}
+			if tc.beside {
+				agents += fmt.Sprintf(agent, "main", "agent-2", "started")
+				began["agent-2"] = fmt.Sprintf(prompt, "agent-2")
+			}
+			began["main"] = fmt.Sprintf(prompt, "main") + agents + fmt.Sprintf(ended, "main")
+			probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{
+				began,
+				nil,
+				{kimiGone: ""},
+			}}
+			probe.idle <- struct{}{}
+			cmd, stdout := kimiDriverRun(t, probe, "")
+			if code := kimiDriverEnds(t, cmd); code != 0 {
+				t.Fatalf("the driver exited %d, want 0:\n%s", code, stdout)
+			}
+			if said := strings.Contains(stdout.String(), `{"type":"`+kimiShellStopped+`","task":"bash-1","command":"serve"}`); said != tc.ends {
+				t.Errorf("the stream names the shell as ended: %v, want %v:\n%s", said, tc.ends, stdout)
+			}
+			if tc.ends {
+				<-over
+				return
+			}
+			select {
+			case <-over:
+				t.Error("the shell was ended")
+			default:
+			}
+		})
+	}
+}
+
+// A KIMI MAIN AGENT HEARS A BACKGROUND SUB-AGENT BY READING ITS ANSWER OR BY ENDING
+// ITS TURN ON THE NOTICE ITSELF: the notice names a file and holds no word of the
+// answer (2.7.2), so a run ended in that turn is marked until the main agent
+// replied to what it read.
+//
+// Mutations, each red: take the notice for the answer; pass over what was read.
+func TestAKimiNoticeUnreadIsNotHeard(t *testing.T) {
+	t.Parallel()
+	lines := subagentLines(t, Kimi{}, "2.7.2", "read")
+	last := len(lines) - 1
+	read := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, `"tool":"Read"`) })
+	if read < 0 || !strings.Contains(lines[last], `"turn.ended"`) || !strings.Contains(lines[last-1], `"usage.record"`) {
+		t.Fatal("the record holds no read of the answer, or does not end with a reply and its turn's end")
+	}
+	for name, tc := range map[string]struct {
+		lines []string
+		want  types.SubagentGap
+	}{
+		"ended as it replied to the notice": {lines[:read], types.SubagentCut},
+		"ended once it had the answer":      {lines[:read+2], types.SubagentCut},
+		"ended after a reply to it":         {lines[:last], ""},
+		"its turn over":                     {lines, ""},
+		"its turn over, nothing read":       {slices.Delete(slices.Clone(lines), read, read+2), ""},
+		"a reply, nothing read":             {slices.Delete(slices.Clone(lines[:last]), read, read+2), types.SubagentCut},
+	} {
+		if gap, _, _ := subagentsOf(Kimi{}, tc.lines); gap != tc.want {
+			t.Errorf("%s: sub-agents %q, want %q", name, gap, tc.want)
+		}
 	}
 }

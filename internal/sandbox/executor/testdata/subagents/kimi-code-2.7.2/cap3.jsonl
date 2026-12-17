@@ -1,19 +1,30 @@
 {"type":"crewlet.usage"}
-{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"55ba9d69-0297-4ff3-8919-7610b252e002","turnId":"0","step":1}}
-{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"539461a5-289b-4894-b51b-daff26255a66","turnId":"0","step":2}}
-{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"403ad447-54c2-4b05-b188-a2500249297c","turnId":"0","step":3}}
-{"type":"turn.ended","agentId":"agent-0","turnId":0,"reason":"failed","error":{"code":"loop.max_steps_exceeded","message":"Turn exceeded maxSteps=3. If max_steps_per_turn is too small, raise it in config.toml (loop_control.max_steps_per_turn), or run \"/update-config\" to update it, then \"/reload\".","name":"LoopError","details":{"maxSteps":3},"retryable":false},"durationMs":4770}
-{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"741a0281-ad84-4eb7-aee6-1994c228a2c6","turnId":"0","step":1}}
-{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"1bc99e08-0705-4df2-95cf-e885a412cf00","turnId":"0","step":2}}
-{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"468dfe12-4164-4950-ae86-81b385245420","turnId":"0","step":3}}
-{"type":"turn.ended","agentId":"agent-1","turnId":0,"reason":"failed","error":{"code":"loop.max_steps_exceeded","message":"Turn exceeded maxSteps=3. If max_steps_per_turn is too small, raise it in config.toml (loop_control.max_steps_per_turn), or run \"/update-config\" to update it, then \"/reload\".","name":"LoopError","details":{"maxSteps":3},"retryable":false},"durationMs":4769}
-{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"4aed53c7-f937-4523-9a3e-b10210a6bf5c","turnId":"0","step":1}}
-{"type":"subagent.spawned","subagentId":"agent-0","subagentName":"coder","parentToolCallId":"call_10f733d1dd3b","parentAgentId":"main","callerAgentId":"main","description":"sub 1","runInBackground":false,"taskId":"agent-gkag3c1d"}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"1f96f1f9-5a1e-458d-a0a1-d6d31bbd4bf3","turnId":"0","step":1}}
+{"type":"usage.record","agentId":"agent-0","usage":{"inputOther":1002,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"72e13d23-e965-417a-8b2b-d1c15fa75d3d","turnId":"0","step":2}}
+{"type":"usage.record","agentId":"agent-0","usage":{"inputOther":1004,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"6878929a-5083-493b-8057-b8fc2291d909","turnId":"0","step":3}}
+{"type":"usage.record","agentId":"agent-0","usage":{"inputOther":1006,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"turn.ended","agentId":"agent-0","turnId":0,"reason":"failed"}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"1ce1aed0-b954-4533-a74b-50a35624a61a","turnId":"0","step":1}}
+{"type":"usage.record","agentId":"agent-1","usage":{"inputOther":1003,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"b1a02d16-d93d-446a-b9c1-450f6a17dcc0","turnId":"0","step":2}}
+{"type":"usage.record","agentId":"agent-1","usage":{"inputOther":1005,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"1ea157b1-e655-48ef-bfe2-c2a39b01c605","turnId":"0","step":3}}
+{"type":"usage.record","agentId":"agent-1","usage":{"inputOther":1007,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"turn.ended","agentId":"agent-1","turnId":0,"reason":"failed"}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"5a0d3a17-b7a8-4396-b478-aa5a119f7c69","turnId":"0","step":1}}
+{"type":"usage.record","agentId":"main","usage":{"inputOther":100001,"output":100,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"subagent.spawned","subagentId":"agent-0","parentToolCallId":"call_49d2a57120c7","parentAgentId":"main","callerAgentId":"main","runInBackground":false,"taskId":"agent-l9uhambh"}
 {"type":"subagent.started","subagentId":"agent-0"}
-{"type":"subagent.spawned","subagentId":"agent-1","subagentName":"coder","parentToolCallId":"call_d3462f68b07d","parentAgentId":"main","callerAgentId":"main","description":"sub 2","runInBackground":false,"taskId":"agent-terlcw12"}
+{"type":"subagent.spawned","subagentId":"agent-1","parentToolCallId":"call_3c2e9c4421cd","parentAgentId":"main","callerAgentId":"main","runInBackground":false,"taskId":"agent-cslj0frx"}
 {"type":"subagent.started","subagentId":"agent-1"}
 {"type":"subagent.failed","subagentId":"agent-0","error":"Subagent hit the per-turn step cap (maxSteps=3) before finishing its handoff."}
+{"type":"crewlet.task_result","agentId":"main","call":"call_49d2a57120c7","failed":true}
 {"type":"subagent.failed","subagentId":"agent-1","error":"Subagent hit the per-turn step cap (maxSteps=3) before finishing its handoff."}
-{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"4859f581-dc14-4f06-ae83-ad42fca957a1","turnId":"0","step":2}}
-{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"b5f48dda-93d9-4a4b-b5fb-2e7e30e9ba26","turnId":"0","step":3}}
-{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed","durationMs":5238}
+{"type":"crewlet.task_result","agentId":"main","call":"call_3c2e9c4421cd","failed":true}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"7aed4d49-4d16-4d00-b0a0-b4a4b586f175","turnId":"0","step":2}}
+{"type":"usage.record","agentId":"main","usage":{"inputOther":100008,"output":100,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"8fbd91fc-6fe6-4890-98ef-5f6ae51bf5c2","turnId":"0","step":3}}
+{"type":"usage.record","agentId":"main","usage":{"inputOther":100009,"output":100,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed"}

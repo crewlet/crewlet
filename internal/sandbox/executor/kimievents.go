@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
@@ -38,6 +39,20 @@ type kimiFrame struct {
 	Error      *kimiError `json:"error"`
 	// SubagentID is whose life a `subagent.` line tells ([kimiEvents.subagent]).
 	SubagentID string `json:"subagentId"`
+	// ParentCall, TaskID and Caller are a `subagent.spawned` line's: the call
+	// that started it, its task's id, and the agent that made the call.
+	ParentCall string `json:"parentToolCallId"`
+	TaskID     string `json:"taskId"`
+	Caller     string `json:"callerAgentId"`
+	// Call, Tool, Tasks and Failed are the script's line's of a call that
+	// concerns one, and of its result ([kimiTaskCall], [kimiTaskResult]).
+	Call   string `json:"call"`
+	Tool   string `json:"tool"`
+	Tasks  string `json:"tasks"`
+	Failed bool   `json:"failed"`
+	// Task and Command are the shell the driver ended ([kimiShellStopped]).
+	Task    string `json:"task"`
+	Command string `json:"command"`
 	// Info is the task a `task.terminated` line ends.
 	Info struct {
 		TaskID     string `json:"taskId"`
@@ -185,8 +200,14 @@ type kimiEvents struct {
 	made, spawned int
 
 	subagentLedger
-	// backgroundShells holds each shell killed since the main agent's last
-	// turn ended: one the model stopped ended inside a turn.
+	// agents is each sub-agent the records show started, by its id, reads each
+	// call of the main agent's that asked for tasks' output, by the call's, and
+	// dismissed the tasks an agent asked to stop.
+	agents    peakMap[string, kimiAgent]
+	reads     peakMap[string, string]
+	dismissed peakMap[string, bool]
+	// backgroundShells holds each shell the run's end killed: one no agent
+	// stopped itself.
 	backgroundShells
 
 	transcript transcriptLines
@@ -258,11 +279,11 @@ func (d *kimiEvents) Line(line []byte) {
 		d.stepped(f.TurnID, f.Step)
 	case "turn.ended":
 		if d.marked {
-			if f.AgentID == kimiMain {
-				d.stopped = nil
-			}
 			if f.Reason == "completed" {
 				d.replied(f.AgentID)
+				if f.AgentID == kimiMain {
+					d.mainFinished()
+				}
 			}
 			d.recordEnded(f, line)
 			return
@@ -285,11 +306,25 @@ func (d *kimiEvents) Line(line []byte) {
 		d.ended, d.asked, d.code = true, f.Asked, int(looseInt(f.Code))
 	case "crewlet.refused":
 		d.refused = firstNonBlank(d.refused, f.Why)
+	case kimiShellStopped:
+		d.shellStopped(f.Task, f.Command)
 	case kimiUsageMark:
 		d.marked = true
-	case "subagent.started", "subagent.completed", "subagent.failed", "subagent.cancelled", "task.terminated":
+	case "subagent.spawned", "subagent.started", "subagent.completed", "subagent.failed", "subagent.cancelled",
+		"task.terminated":
 		if d.marked {
 			d.subagent(f)
+		}
+	case kimiTaskCall:
+		switch {
+		case f.Tool == "TaskStop":
+			d.dismissed.put(f.Tasks, true)
+		case f.AgentID == kimiMain && slices.Contains(kimiReaders, f.Tool):
+			d.reads.put(f.Call, f.Tasks)
+		}
+	case kimiTaskResult:
+		if f.AgentID == kimiMain && !f.Failed {
+			d.returned(f.Call)
 		}
 	case "usage.record":
 		// ONLY AFTER THE MARK: the script adds the run's own records there.
@@ -327,7 +362,7 @@ func (d *kimiEvents) recorded(agent string, step bool) {
 	}
 	d.made++
 	if step {
-		d.mainAsks()
+		d.mainAsksHanded()
 	}
 }
 
@@ -340,34 +375,74 @@ func (d *kimiEvents) replied(agent string) {
 	}
 }
 
-// kimiStoppedByMain is the reason on the end of a task the main agent stopped
-// itself (measured on 2.7.2); one the run's end stopped says "Aborted by the
-// user".
-const kimiStoppedByMain = "Stopped by TaskStop"
+// kimiShellStopped is the type of the driver's line for a shell it ended, which
+// alone kept a sub-agent's answer back (kimi_driver.js, releaseAnswers).
+const kimiShellStopped = "crewlet.shell_stopped"
 
-// subagent reads one line of a sub-agent's life in the main agent's record, the
-// step after an end the request that carries it.
+// kimiReaders are the tools whose result can hold a task's output: one that only
+// waits for a task says it ended, and one that stops it says so.
+var kimiReaders = []string{"Read", "TaskOutput", "Bash", "Grep"}
+
+// kimiAgent is how a sub-agent was started: by which call, as which task, and
+// whether by a sub-agent.
+type kimiAgent struct {
+	call, task string
+	nested     bool
+}
+
+// kimiStoppedByAgent is the reason on the end of a task an agent stopped itself
+// and gave no reason for (measured on 2.7.2); one the run's end stopped says
+// "Aborted by the user" or nothing.
+const kimiStoppedByAgent = "Stopped by TaskStop"
+
+// subagent reads one line of a sub-agent's life in its caller's record.
 //
-// KILLED BY ANYTHING BUT THE MAIN AGENT, its answer is lost: Kimi Code tells the
-// main agent so, which replies once more (measured on 2.7.2), and that reply
+// KILLED BY ANYTHING BUT AN AGENT'S OWN CALL, its answer is lost: Kimi Code tells
+// the main agent so, which replies once more (measured on 2.7.2), and that reply
 // says nothing of the work cut.
 func (d *kimiEvents) subagent(f kimiFrame) {
+	agent, _ := d.agents.get(f.SubagentID)
 	switch f.Type {
+	case "subagent.spawned":
+		d.agents.put(f.SubagentID, kimiAgent{call: f.ParentCall, task: f.TaskID, nested: f.Caller != kimiMain})
 	case "subagent.started":
 		d.subagentStarted(f.SubagentID)
 	case "subagent.completed", "subagent.failed":
-		d.subagentEnds(f.SubagentID, false)
+		if agent.nested {
+			d.subagentHandedOn(f.SubagentID, false)
+		} else {
+			d.subagentEnds(f.SubagentID, false)
+		}
 	case "subagent.cancelled":
 		d.subagentEnds(f.SubagentID, true)
 	case "task.terminated":
-		switch t := f.Info; {
-		case t.Status != "killed":
-		case t.Kind == "agent" && t.StopReason == kimiStoppedByMain:
+		t := f.Info
+		if t.Status != "killed" {
+			return
+		}
+		asked, _ := d.dismissed.get(t.TaskID)
+		switch asked = asked || t.StopReason == kimiStoppedByAgent; {
+		case t.Kind == "agent" && asked:
 			d.subagentDismissed(t.AgentID)
 		case t.Kind == "agent":
 			d.subagentCut(t.AgentID)
-		case t.Kind == "process":
+		case t.Kind == "process" && !asked:
 			d.shellStopped(t.TaskID, t.Command)
+		}
+	}
+}
+
+// returned says a call of the main agent's came back: it hands over every ended
+// sub-agent it started, and every one whose task's output it read.
+//
+// THE NOTICE OF A BACKGROUND END HANDS OVER NO ANSWER: it holds a path to it, and
+// no word of it (measured on 2.7.2), so a main agent that never read it has
+// heard it only once its turn after the notice ended by itself ([mainFinished]).
+func (d *kimiEvents) returned(call string) {
+	tasks, _ := d.reads.take(call)
+	for id, a := range d.agents.m {
+		if a.call == call || a.task != "" && slices.Contains(strings.Fields(tasks), a.task) {
+			d.subagentHanded(id)
 		}
 	}
 }

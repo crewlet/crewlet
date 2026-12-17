@@ -64,7 +64,8 @@ func TestARunNamesNoShellThatEndedBeforeIt(t *testing.T) {
 			[]string{`{"type":"crewlet.over"}`}},
 		"grok, finished": {Grok{}, grok, []string{`{"type":"crewlet.shell","task_id":"c1","status":"succeeded"}`}, nil},
 		"kimi-code, stopped by the model": {Kimi{}, []string{`{"type":"crewlet.usage"}`},
-			[]string{`{"type":"task.terminated","agentId":"main","info":{"taskId":"b1","status":"killed","kind":"process","command":"make watch"}}`},
+			[]string{`{"type":"crewlet.task_call","agentId":"main","call":"c1","tool":"TaskStop","tasks":"b1"}`,
+				`{"type":"task.terminated","agentId":"main","info":{"taskId":"b1","status":"killed","stopReason":"not needed","kind":"process","command":"make watch"}}`},
 			[]string{`{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed"}`}},
 	} {
 		t.Run(name, func(t *testing.T) {

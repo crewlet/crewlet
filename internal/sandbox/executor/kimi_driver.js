@@ -191,11 +191,13 @@ process.on("SIGTERM", () => {
 // recordLines is how many bytes of each agent's wire.jsonl have been read, up
 // to its last whole line. atWork is the background tasks but shells those lines
 // show begun, an ended one of the main agent's kept as `told` until the step
-// that carries its result. turning is whether they leave the main agent in a
-// turn, as they do until the run's first is written.
+// that carries its result. turning is whether they leave an agent in a turn, as
+// they do the main one until the run's first is written, and shells is each
+// background shell running, by its task.
 const recordLines = new Map()
 const atWork = new Map()
-let turning = true
+const turning = new Map([["main", true]])
+const shells = new Map()
 
 const say = (line) => process.stdout.write(JSON.stringify(line) + "\n")
 const fail = (why) => {
@@ -701,7 +703,37 @@ function subagentsHold() {
     process.stderr.write("crewlet: what works in the background could not be read: " + err.message + "\n")
     return false
   }
-  return turning || atWork.size > 0
+  if (!turning.get("main")) releaseAnswers()
+  return turning.get("main") || atWork.size > 0
+}
+
+// releaseAnswers ends the shells that alone keep a sub-agent's answer back:
+// KIMI ENDS NO SUB-AGENT WHILE A SHELL OF ITS OWN RUNS, its turn over or not, and
+// tells its main agent nothing (measured on 2.7.2), so one that never ends would
+// hold the run for good. No route stops one task: its record names its process,
+// which leads a group of its own. The stream says which, for the run's report.
+// NONE IS ENDED WHILE ANY AGENT IS IN ITS TURN or about to begin one on an answer:
+// it may be using that shell.
+function releaseAnswers() {
+  const tasks = [...atWork.values()]
+  if (tasks.some((t) => t.told || turning.get(t.agent) !== false)) return
+  for (const task of tasks) {
+    if (tasks.some((t) => t.of === task.agent)) continue
+    for (const [id, shell] of shells) {
+      if (shell.of !== task.agent || !Number.isInteger(shell.pid) || shell.pid <= 1) continue
+      shells.delete(id)
+      try {
+        process.kill(-shell.pid, "SIGKILL")
+      } catch {
+        try {
+          process.kill(shell.pid, "SIGKILL")
+        } catch {
+          continue // gone by itself
+        }
+      }
+      say({ type: "crewlet.shell_stopped", task: id, command: shell.command })
+    }
+  }
 }
 
 // readRecord reads what agent's record has gained into atWork and turning.
@@ -730,14 +762,24 @@ function noteRecord(agent, line) {
   }
   if (!/^\{"type":"(task\.started|task\.terminated|turn\.prompt|turn\.ended)"/.test(line)) return
   if (line.startsWith('{"type":"turn.')) {
-    if (agent === "main") turning = line.startsWith('{"type":"turn.prompt"')
+    turning.set(agent, line.startsWith('{"type":"turn.prompt"'))
     return
   }
-  const event = JSON.parse(line)
-  const { taskId, kind, detached } = event.info ?? {}
-  if (kind === "process" || detached !== true) return
-  if (event.type === "task.started") atWork.set(taskId, { of: agent, told: false })
-  else if (agent === "main" && atWork.has(taskId)) atWork.set(taskId, { of: agent, told: true })
+  let event
+  try {
+    event = JSON.parse(line)
+  } catch {
+    return // one line no reader reads is no end of the others
+  }
+  const { taskId, kind, detached, agentId, pid, command } = event.info ?? {}
+  if (detached !== true) return
+  if (kind === "process") {
+    if (event.type === "task.started") shells.set(taskId, { of: agent, pid, command: String(command ?? "") })
+    else shells.delete(taskId)
+    return
+  }
+  if (event.type === "task.started") atWork.set(taskId, { of: agent, agent: agentId, told: false })
+  else if (agent === "main" && atWork.has(taskId)) atWork.set(taskId, { of: agent, agent: agentId, told: true })
   else atWork.delete(taskId)
 }
 

@@ -46,8 +46,13 @@ var subagentRuns = []struct {
 	{Copilot{}, "1.0.114", "againcut", types.SubagentCut, true, "the run was ended as one did the more work it was given"},
 	{Kimi{}, "2.7.2", "two", "", false, "two foreground ones answered"},
 	{Kimi{}, "2.7.2", "bgtwo", "", false, "two background ones were read"},
+	{Kimi{}, "2.7.2", "read", "", false, "the main agent read the file its notice named"},
+	{Kimi{}, "2.7.2", "unread", "", false, "the main agent went on from its notice by itself, unread"},
+	{Kimi{}, "2.7.2", "hold", types.SubagentCut, false, "the run was ended before the main agent replied to what it read"},
+	{Kimi{}, "2.7.2", "subshell", "", false, "a shell of its own kept its answer back until the driver ended it"},
 	{Kimi{}, "2.7.2", "cap3", "", false, "two stopped at their own step limit and said so"},
 	{Kimi{}, "2.7.2", "stop", "", true, "the main agent stopped one itself"},
+	{Kimi{}, "2.7.2", "stopwhy", "", true, "the main agent stopped one itself, with a reason of its own"},
 	{Kimi{}, "2.7.2", "cut", types.SubagentCut, true, "the run's end stopped one, and the main agent replied since"},
 	{Kimi{}, "2.7.2", "refused", types.SubagentCut, false, "it ended, and the model refused the turn that carried its answer"},
 	{Kimi{}, "2.7.2", "shell", "", false, "one was read, and the run's end stopped a background shell"},
@@ -145,7 +150,7 @@ func TestASubAgentItsMainAgentStoppedLeavesNoGap(t *testing.T) {
 		release, stop string
 	}{
 		{ClaudeCode{}, "2.1.310", `"status":"killed"`},
-		{Kimi{}, "2.7.2", `"stopReason":"` + kimiStoppedByMain},
+		{Kimi{}, "2.7.2", `"stopReason":"` + kimiStoppedByAgent},
 		{QwenCode{}, "0.28.4", `"status":"completed","rawOutput":null,"_meta":{"toolName":"task_stop"`},
 	} {
 		t.Run(run.harness.Name(), func(t *testing.T) {
