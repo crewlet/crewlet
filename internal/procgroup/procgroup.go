@@ -45,7 +45,9 @@
 // whatever the listing says: one being taken down loses its environment first.
 //
 // An environment is empty while a process replaces its program, too, so
-// [WithEnv] reads an empty one again until the execve is over.
+// [WithEnv] reads it again until the execve is over: on Linux while the
+// process's record says one is under way, on macOS, which records none, while
+// the reading names no program and the process lives.
 //
 // # What a group spent
 //

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ebitengine/purego"
 	"golang.org/x/sys/unix"
@@ -91,34 +92,50 @@ func WithEnv(entry string) ([]Running, error) {
 		return nil, err
 	}
 	roots := map[int]bool{}
+	until := time.Now().Add(execWait)
 	for pid, p := range procs {
-		if p.Zombie {
-			continue
-		}
-		// An error is one that forbids reading it or has just ended: never one
-		// this caller can tell is its own.
-		if raw, err := unix.SysctlRaw("kern.procargs2", pid); err == nil && slices.Contains(startedWith(raw), entry) {
+		if !p.Zombie && slices.Contains(environment(pid, until), entry) {
 			roots[pid] = true
 		}
 	}
 	return procs.living(procs.with(roots)), nil
 }
 
+// environment is the environment pid was started with, read again while its
+// reading is not whole and it lives, or until: a process replacing its program
+// was missed by a single reading. One that ended, or that forbids reading it,
+// is never one this caller can tell is its own.
+func environment(pid int, until time.Time) []string {
+	for {
+		raw, err := unix.SysctlRaw("kern.procargs2", pid)
+		if err == nil {
+			if env, whole := startedWith(raw); whole {
+				return env
+			}
+		}
+		if p, found, err := Inspect(pid); err != nil || !found || p.Zombie || time.Now().After(until) {
+			return nil
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // startedWith is the environment in a kern.procargs2 reading: the count of
 // arguments, the executable's path, padding, then each argument and each
 // variable, all NUL-terminated. The arguments are skipped by the count, so one
-// spelled NAME=value is no variable.
-func startedWith(raw []byte) []string {
+// spelled NAME=value is no variable. A reading is whole where it names the
+// executable and holds every argument, as a living program's always does.
+func startedWith(raw []byte) ([]string, bool) {
 	if len(raw) < 4 {
-		return nil
+		return nil, false
 	}
 	argc := int(binary.NativeEndian.Uint32(raw))
-	_, rest, _ := bytes.Cut(raw[4:], []byte{0})
+	path, rest, _ := bytes.Cut(raw[4:], []byte{0})
 	words := strings.Split(string(bytes.TrimLeft(rest, "\x00")), "\x00")
-	if argc < 0 || argc > len(words) {
-		return nil
+	if len(path) == 0 || argc < 0 || argc > len(words) {
+		return nil, false
 	}
-	return words[argc:]
+	return words[argc:], true
 }
 
 // table is every process of this user, from one sysctl: the kernel copies it
