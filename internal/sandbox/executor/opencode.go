@@ -898,11 +898,12 @@ func openCodeSessionGate(session Session, paths Paths, rewired bool) string {
 // instructions whole as the leading ones: the package doc's "A continued
 // OpenCode session's standing instructions" says why, and what it costs. The
 // copy is exported, held to a carried export's checks (the save room, non-empty,
-// within [heldPlainMax], naming the session), deleted only then, and imported;
-// any failure starts the minted session, saying why, and an import that failed
-// keeps its export at [Paths.OpenCodeRenewExport]. The copy's child sessions
-// are deleted with it and not imported, as on the carried path: nothing reads
-// a finished run's children from the box (every read names sid alone).
+// within [heldPlainMax], naming the session by [openCodeExportID]), deleted only
+// then, and imported; any failure starts the minted session, saying why, and an
+// import that failed keeps its export at [Paths.OpenCodeRenewExport]. The
+// copy's child sessions are deleted with it and not imported, as on the carried
+// path: nothing reads a finished run's children from the box (every read names
+// sid alone).
 func openCodeRenew(session Session, paths Paths) string {
 	q := shellword.Quote
 	return sandbox.MemoryDomainScript + "\n" + openCodeSaveRoom + "\n" + fmt.Sprintf(`if [ -n "$h" ] && [ -z "$w" ]; then
@@ -910,7 +911,9 @@ func openCodeRenew(session Session, paths Paths) string {
   if [ ! -f "$db" ]; then w="its database is not at $db, so the memory re-importing it takes cannot be bounded"
   elif ! crewlet_memory 2> /dev/null | crewlet_save_fits "$(crewlet_size "$db")" "$(crewlet_size "$db-wal")" 2> "$re"; then w="its box lacks the room to re-import it: $(cat "$re" 2> /dev/null)"
   elif ! opencode session export --standalone "$sid" < /dev/null > "$rx" 2> "$re"; then w="OpenCode did not export it to renew its instructions: $(tr '\n' ' ' < "$re" 2> /dev/null)"
-  elif ! { n=$(wc -c < "$rx" | tr -d ' ') && [ "$n" != 0 ] && %[7]s && grep -qF %[5]s "$rx"; }; then w="its export to renew its instructions is empty, past %[4]d bytes or names another session"
+  elif ! { n=$(wc -c < "$rx" | tr -d ' ') && [ "$n" != 0 ] && %[7]s; }; then w="its export to renew its instructions is empty or past %[4]d bytes"
+  elif ! x=$(cd %[3]s && BUN_BE_BUN=1 opencode -e %[5]s "$rx" < /dev/null 2> "$re"); then w="OpenCode could not read its export to renew its instructions: $(tr '\n' ' ' < "$re" 2> /dev/null)"
+  elif [ "$x" != "$sid" ]; then w="its export to renew its instructions names another session"
   elif ! out=$(opencode session delete --standalone "$sid" < /dev/null 2>&1); then w="OpenCode did not delete it to renew its instructions: $(printf '%%s' "$out" | tr '\n' ' ')"
   else
     out=$(opencode session import --standalone --directory "$PWD" "$rx" < /dev/null 2>&1)
@@ -919,8 +922,19 @@ func openCodeRenew(session Session, paths Paths) string {
   [ -n "$kept" ] || rm -f "$rx"; rm -f "$re"
 fi
 `, q(paths.OpenCodeRenewExport()), q(paths.SessionStaging()+"/renew-error"), q(paths.SessionStaging()), heldPlainMax,
-		q(`"id":"`+session.ID+`"`), q("Imported session: "+session.ID), sizeWithin("n", heldPlainMax))
+		q(openCodeExportID), q("Imported session: "+session.ID), sizeWithin("n", heldPlainMax))
 }
+
+// openCodeExportID is the program that prints the session an export names (its
+// `info.id`, nothing where it names none), run by OpenCode's own runtime: 2.3.2
+// is a compiled Bun (1.4.4), which `BUN_BE_BUN=1` runs as Bun itself, so every
+// box has this parser and no other for certain. A parser, never a grep: the
+// export is pretty-printed, and a grep for the compact `"id":"…"` never matched
+// one, so every continued run started a new session. It runs in the staging
+// directory, where no project's bunfig.toml or .env is read, and alone, before
+// the import whose memory [openCodeRenew]'s room check bounds.
+const openCodeExportID = `const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); ` +
+	`const id = d && d.info && d.info.id; process.stdout.write(typeof id === "string" ? id : "")`
 
 // openCodeCapture exports the session the run worked in (sid) once the run has
 // ended, after its leftover steers are cancelled and before its server stops,
