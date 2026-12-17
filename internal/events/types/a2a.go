@@ -106,6 +106,20 @@ type WorkingFor struct {
 	Apps  []iam.Grant `json:"apps,omitempty"`
 }
 
+// said is whom w names, as a follow-up's brief tells the woken turn.
+func (w *WorkingFor) said() string {
+	switch {
+	case w == nil:
+		return "That turn worked for nobody, so this one works for nobody either."
+	case w.Kind == WorkingForSeat && w.Seat != "":
+		return "That turn worked for " + w.Seat + ", and this one works for them as the company holds them now."
+	case w.Kind == WorkingForCredential && w.Login != "":
+		return "That turn worked for the credential " + w.Login + ", and this one works for it within " +
+			"the apps that turn was held to."
+	}
+	return "That turn worked for somebody the company does not know, so this one is held as a stranger's."
+}
+
 // WorkingForKind is which of the three a [WorkingFor] is.
 type WorkingForKind string
 
