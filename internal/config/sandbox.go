@@ -164,7 +164,7 @@ type SandboxProvider struct {
 	//
 	// A POINTER, because 0 is refused, not a setting: a hold nobody checks is
 	// one a hung command keeps open for good.
-	DefaultHoldCheckSeconds *int `yaml:"default_hold_check_seconds,omitempty" json:"default_hold_check_seconds,omitempty" js:"min=60" desc:"How often an agent whose finished turn left work running is asked again whether to keep its run open, on seats that name none; no answer ends the run. Unset = 7200."`
+	DefaultHoldCheckSeconds *int `yaml:"default_hold_check_seconds,omitempty" json:"default_hold_check_seconds,omitempty" js:"min=60;max=86400" desc:"How often an agent whose finished turn left work running is asked again whether to keep its run open, on seats that name none; no answer ends the run. Unset = 7200."`
 
 	// CommitAttribution says whether every commit an executor authors as itself
 	// credits Crewlet: `Co-authored-by: Crewlet <noreply@crewlet.com>`,
@@ -218,6 +218,14 @@ const DefaultHoldCheck = 2 * time.Hour
 // MinHoldCheckSeconds is the shortest check: under a minute the asking costs
 // more requests than the wait it watches.
 const MinHoldCheckSeconds = 60
+
+// MaxHoldCheckSeconds is the longest check, a day: the check is all that ends a
+// run held by a hung command, and one that stands longer keeps its seat busy
+// past the working day somebody would have noticed it in.
+const MaxHoldCheckSeconds = 24 * 60 * 60
+
+// holdCheckInRange reports whether n can be a check interval.
+func holdCheckInRange(n int) bool { return n >= MinHoldCheckSeconds && n <= MaxHoldCheckSeconds }
 
 // HoldCheck is how often a held run is checked where its seat names no
 // interval ([SandboxProvider.DefaultHoldCheckSeconds]). Nil-safe, as
@@ -406,11 +414,11 @@ func (s *SandboxProvider) validate(path Path) error {
 			"%d (a round cap cannot be negative; omit the field, or set 0, to "+
 				"leave executor runs uncapped)", s.DefaultMaxTurns)
 	}
-	if n := s.DefaultHoldCheckSeconds; n != nil && *n < MinHoldCheckSeconds {
+	if n := s.DefaultHoldCheckSeconds; n != nil && !holdCheckInRange(*n) {
 		p.add(at(path, "default_hold_check_seconds"), ErrOutOfRange,
-			"%d (a held run is checked at most once a minute and never left "+
-				"unchecked; omit the field for the default of %d, or set %d or more)",
-			*n, int(DefaultHoldCheck/time.Second), MinHoldCheckSeconds)
+			"%d (a held run is checked at most once a minute and at least once a "+
+				"day; omit the field for the default of %d, or set it from %d to %d)",
+			*n, int(DefaultHoldCheck/time.Second), MinHoldCheckSeconds, MaxHoldCheckSeconds)
 	}
 	// A NEGATIVE value is refused: an unbounded pause is the leak this knob
 	// exists to prevent.

@@ -326,10 +326,10 @@ type RoleSandbox struct {
 
 	// HoldCheckSeconds is how often this seat's agent is asked again whether to
 	// keep a run open for what its finished turn left running. UNSET inherits
-	// providers.sandbox.default_hold_check_seconds; under
-	// [MinHoldCheckSeconds] is refused. A pointer, so a seat that names the
-	// default and one that says nothing stay apart on a round trip.
-	HoldCheckSeconds *int `yaml:"hold_check_seconds,omitempty" json:"hold_check_seconds,omitempty" js:"min=60" desc:"How often this seat's agent is asked again whether to keep a run open for the work its finished turn left running; no answer ends the run. Unset = providers.sandbox.default_hold_check_seconds."`
+	// providers.sandbox.default_hold_check_seconds; under [MinHoldCheckSeconds]
+	// and past [MaxHoldCheckSeconds] is refused. A pointer, so a seat that names
+	// the default and one that says nothing stay apart on a round trip.
+	HoldCheckSeconds *int `yaml:"hold_check_seconds,omitempty" json:"hold_check_seconds,omitempty" js:"min=60;max=86400" desc:"How often this seat's agent is asked again whether to keep a run open for the work its finished turn left running; no answer ends the run. Unset = providers.sandbox.default_hold_check_seconds."`
 
 	// MaxConcurrentRuns caps how many of this seat's executor runs hold it at
 	// once, at most one per conversation (ADR-0169). UNSET is
@@ -409,11 +409,11 @@ func (s *RoleSandbox) validate(path Path) error {
 			"%d (a round cap cannot be negative; omit the field to inherit "+
 				"the provider default, or set 0 for uncapped)", *s.MaxTurns)
 	}
-	if n := s.HoldCheckSeconds; n != nil && *n < MinHoldCheckSeconds {
+	if n := s.HoldCheckSeconds; n != nil && !holdCheckInRange(*n) {
 		p.add(at(path, "hold_check_seconds"), ErrOutOfRange,
-			"%d (a held run is checked at most once a minute and never left "+
-				"unchecked; omit the field to inherit the provider default, or set "+
-				"%d or more)", *n, MinHoldCheckSeconds)
+			"%d (a held run is checked at most once a minute and at least once a "+
+				"day; omit the field to inherit the provider default, or set it "+
+				"from %d to %d)", *n, MinHoldCheckSeconds, MaxHoldCheckSeconds)
 	}
 	if s.MaxConcurrentRuns != nil && *s.MaxConcurrentRuns < 1 {
 		p.add(at(path, "max_concurrent_runs"), ErrOutOfRange,

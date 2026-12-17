@@ -302,8 +302,9 @@ export function wholeNumberError(typed: string): string | undefined {
   return "Write a whole number, or leave it empty for the default.";
 }
 
-/** The shortest `hold_check_seconds` the engine takes. */
+/** The shortest and the longest `hold_check_seconds` the engine takes. */
 const MIN_HOLD_CHECK = 60;
+const MAX_HOLD_CHECK = 86_400;
 
 /**
  * Why a typed check interval cannot be written, or undefined: a held run is
@@ -311,8 +312,9 @@ const MIN_HOLD_CHECK = 60;
  */
 export function holdCheckError(typed: string): string | undefined {
   const t = typed.trim();
-  if (t === "" || (/^\d+$/.test(t) && Number(t) >= MIN_HOLD_CHECK)) return undefined;
-  return `Write a whole number of at least ${MIN_HOLD_CHECK}, or leave it empty for the default.`;
+  const inRange = Number(t) >= MIN_HOLD_CHECK && Number(t) <= MAX_HOLD_CHECK;
+  if (t === "" || (/^\d+$/.test(t) && inRange)) return undefined;
+  return `Write a whole number from ${MIN_HOLD_CHECK} to ${MAX_HOLD_CHECK}, or leave it empty for the default.`;
 }
 
 /**

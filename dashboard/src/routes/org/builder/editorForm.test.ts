@@ -590,7 +590,9 @@ describe("a seat's advanced settings", () => {
     expect(wholeNumberError("1.5")).toMatch(/whole number/);
     expect(holdCheckError("")).toBeUndefined();
     expect(holdCheckError("60")).toBeUndefined();
-    expect(holdCheckError("59")).toMatch(/at least 60/);
-    expect(holdCheckError("0")).toMatch(/at least 60/);
+    expect(holdCheckError("86400")).toBeUndefined();
+    expect(holdCheckError("59")).toMatch(/from 60 to 86400/);
+    expect(holdCheckError("0")).toMatch(/from 60 to 86400/);
+    expect(holdCheckError("86401")).toMatch(/from 60 to 86400/);
   });
 });

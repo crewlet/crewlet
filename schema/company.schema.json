@@ -5768,6 +5768,7 @@
         },
         "hold_check_seconds": {
           "description": "How often this seat's agent is asked again whether to keep a run open for the work its finished turn left running; no answer ends the run. Unset = providers.sandbox.default_hold_check_seconds.",
+          "maximum": 86400,
           "minimum": 60,
           "type": [
             "integer",
@@ -6267,6 +6268,7 @@
         },
         "default_hold_check_seconds": {
           "description": "How often an agent whose finished turn left work running is asked again whether to keep its run open, on seats that name none; no answer ends the run. Unset = 7200.",
+          "maximum": 86400,
           "minimum": 60,
           "type": [
             "integer",

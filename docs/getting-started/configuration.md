@@ -496,7 +496,7 @@ providers:
                                         #   naming no role.sandbox.max_turns; unset or 0 =
                                         #   uncapped
     # default_hold_check_seconds: 7200  # how often an agent is asked again whether to keep
-                                        #   its run open for work still running; at least 60
+                                        #   its run open for work still running; 60 to 86400
     # host_grace_seconds: 900           # how long a launching node may be away or silent
                                         #   before its runs are recorded lost: not a run cap
     # default_pause_ttl_seconds: 1800   # how long a box blocked on a person stays paused;
