@@ -149,6 +149,13 @@ func cloneStepName(r RunRepo, purpose ClonePurpose) string {
 	return "checkout " + r.Repo
 }
 
+// boxGit is git as the engine's own commands in a box run it, a clone made
+// while the job runs among them (`code_checkout`): its automatic maintenance,
+// which a fetch may start, runs in the command rather than detached from it. A
+// process that detaches during a job is the job's to the sweep that ends it
+// (docs/concepts/code-sandbox.md), so a detached one would be ended half done.
+const boxGit = "git -c gc.autoDetach=false -c maintenance.autoDetach=false"
+
 // cloneWords are the quoted words every recipe writes: the directory, the
 // remote, the branch's name and ref, the base and the cone.
 type cloneWords struct {
@@ -168,7 +175,7 @@ type cloneWords struct {
 // --no-tags: an exact id needs no ref listing, and tag following would fetch
 // the host's whole advertisement to name none.
 func (w cloneWords) fetchBase(depth string) string {
-	return "  git -C " + w.dir + " fetch --quiet --no-tags" + depth + " --filter=blob:none origin " + w.base + " &&"
+	return "  " + boxGit + " -C " + w.dir + " fetch --quiet --no-tags" + depth + " --filter=blob:none origin " + w.base + " &&"
 }
 
 // sparseCone is the command that narrows w's checkout to its cone, "" for a
@@ -183,7 +190,7 @@ func (w cloneWords) sparseCone() string {
 	if w.cone == "" {
 		return ""
 	}
-	return "  git -C " + w.dir + " sparse-checkout set --cone --skip-checks -- " + w.cone + " &&"
+	return "  " + boxGit + " -C " + w.dir + " sparse-checkout set --cone --skip-checks -- " + w.cone + " &&"
 }
 
 // wordsOf quotes r's values for a recipe, each through [shellword.Quote]. The
@@ -226,17 +233,17 @@ func codingClone(r RunRepo) string {
 	// seat's tip, still arrives by id.
 	lines := []string{
 		"if [ ! -e " + w.dir + "/.git ]; then",
-		"  git clone --quiet --single-branch --filter=blob:none --no-checkout -- " + w.url + " " + w.dir + " &&",
+		"  " + boxGit + " clone --quiet --single-branch --filter=blob:none --no-checkout -- " + w.url + " " + w.dir + " &&",
 	}
 	if cone := w.sparseCone(); cone != "" {
 		lines = append(lines, cone)
 	}
 	if r.Base == "" {
-		lines = append(lines, "  git -C "+w.dir+" symbolic-ref HEAD "+w.ref)
+		lines = append(lines, "  "+boxGit+" -C "+w.dir+" symbolic-ref HEAD "+w.ref)
 	} else {
 		lines = append(lines,
 			w.fetchBase(""),
-			"  git -C "+w.dir+" checkout --quiet -B "+w.branch+" "+w.base)
+			"  "+boxGit+" -C "+w.dir+" checkout --quiet -B "+w.branch+" "+w.base)
 	}
 	lines = append(lines, "fi")
 	return strings.Join(lines, "\n")
@@ -252,14 +259,14 @@ func singleSHAClone(r RunRepo) string {
 	w := wordsOf(r)
 	lines := []string{
 		"if [ ! -e " + w.dir + "/.git ]; then",
-		"  git init --quiet " + w.dir + " && git -C " + w.dir + " remote add origin " + w.url + " &&",
+		"  " + boxGit + " init --quiet " + w.dir + " && " + boxGit + " -C " + w.dir + " remote add origin " + w.url + " &&",
 		w.fetchBase(" --depth=1"),
 	}
 	if cone := w.sparseCone(); cone != "" {
 		lines = append(lines, cone)
 	}
 	lines = append(lines,
-		"  git -C "+w.dir+" checkout --quiet --detach "+w.base,
+		"  "+boxGit+" -C "+w.dir+" checkout --quiet --detach "+w.base,
 		"fi")
 	return strings.Join(lines, "\n")
 }
