@@ -66,6 +66,7 @@ func TestDoctorNamesAnUnadoptedHostLogin(t *testing.T) {
 			"credential_paths":      []any{".fake/creds.json"},
 			"host_credential_paths": []any{".fake/creds.json"},
 			"token_env":             "FAKE_OAUTH_TOKEN",
+			"token_prefix":          "fake-oat-",
 			"capture_token_args":    []any{"setup-token"},
 		},
 		// The version probe runs the binary, so it is the fake harness answering

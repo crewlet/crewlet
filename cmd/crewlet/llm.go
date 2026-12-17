@@ -708,9 +708,12 @@ func loginLLM(ctx context.Context, req loginRequest, stdout, stderr io.Writer) e
 		if err = refuseUnreadToken(p, key, req); err != nil {
 			return err
 		}
-		// THE STORE IS ASKED FIRST, as refuseUnreadToken asks the name: a
-		// token the vendor minted and the store then refused would be one
-		// nobody holds.
+		// THE DESTINATION IS ASKED FIRST, as refuseUnreadToken asks the name: a
+		// token the vendor minted and the store or the terminal then refused
+		// would be one nobody holds.
+		if req.printToken && isTerminal(stdout) {
+			return errPrintTokenOnTerminal
+		}
 		if !req.printToken {
 			if _, err = llmSecretTarget(ctx, req.companySecrets, p.Profile().TokenEnv); err != nil {
 				return err
@@ -738,16 +741,6 @@ func loginLLM(ctx context.Context, req loginRequest, stdout, stderr io.Writer) e
 			// `secrets get -reveal`) does, leaving a copy behind in a
 			// revision history that keeps what a later write deletes.
 			//
-			// REFUSED ON A TERMINAL: this is a credential, and printing
-			// one into a scrollback that a screen-share or a shell
-			// history will outlive is the accident the flag exists to
-			// enable, not to cause. Redirect it or pipe it.
-			if isTerminal(stdout) {
-				return errors.New(
-					"-print-token writes a credential to stdout and refuses to " +
-						"do it on a terminal: pipe it into your secret manager, " +
-						"or redirect it to a file you then remove")
-			}
 			fmt.Fprintln(stdout, token)
 			if sign, fromEnv := p.ModeSignIn(); fromEnv && sign.Mode == harness.AuthInheritEnv {
 				// Reached only under inherit-env: api-key was refused
@@ -907,8 +900,18 @@ func refuseAPIKeyToken(p *harness.Provider, key string, sign harness.ModeSignIn)
 		key, tokenVar, sign.Reads, sign.Supply)
 }
 
+// errPrintTokenOnTerminal refuses -print-token on a terminal, before anything is
+// minted or read: this is a credential, and printing one into a scrollback that
+// a screen-share or a shell history will outlive is the accident the flag
+// exists to enable, not to cause.
+var errPrintTokenOnTerminal = errors.New(
+	"-print-token writes a credential to stdout and refuses to " +
+		"do it on a terminal: pipe it into your secret manager, " +
+		"or redirect it to a file you then remove")
+
 // tokenFromReader reads the headless token piped to `-token-stdin`: trimmed of
-// the whitespace around it, refused when there is none, and held to the size
+// the whitespace around it, refused when there is none or when it holds
+// whitespace or a control character ([harness.CheckToken]), and held to the size
 // every store keeps a value to — before the rest of it is read, like every
 // value piped to be stored ([readPipedValue]).
 func tokenFromReader(r io.Reader) (string, error) {
@@ -919,6 +922,10 @@ func tokenFromReader(r io.Reader) (string, error) {
 	token := strings.TrimSpace(raw)
 	if token == "" {
 		return "", errors.New("stdin held no token")
+	}
+	if err := harness.CheckToken(token); err != nil {
+		return "", fmt.Errorf("the token on stdin %w (a token pasted across lines?), so nothing was "+
+			"stored: pipe the token alone, on one line", err)
 	}
 	if err := secrets.CheckValue(token); err != nil {
 		return "", fmt.Errorf("the token on stdin: %w", err)

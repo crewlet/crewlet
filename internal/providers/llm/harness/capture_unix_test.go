@@ -266,6 +266,7 @@ func TestEveryHarnessChildWritesIntoRegularFiles(t *testing.T) {
 			"version_args":       []any{run, "store-version"},
 			"capture_token_args": []any{run, "store-token"},
 			"token_env":          "FAKE_TOKEN",
+			"token_prefix":       "fake-oat-",
 		})
 	writeDocument(t, p, `[{"id":"cred_1","key":"k-1"}]`)
 	if _, err := ask(t, p, llm.Request{}); err != nil {
