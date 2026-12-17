@@ -108,11 +108,15 @@ func TestAHoldNobodyHearsOfEnds(t *testing.T) {
 		// turnedAway is a box the engine answered at each try that it could not
 		// take its report.
 		turnedAway bool
-		want       HeldEnd
-		after, by  time.Duration
+		// answered is what each try was answered.
+		answered  int
+		want      HeldEnd
+		after, by time.Duration
 	}{
 		"still trying":                            {quiet: trying, want: HeldUnchecked, after: check, by: check + HoldBeat},
 		"refused from its first":                  {quiet: trying, unlanded: true, want: HeldUnchecked, after: check, by: check + 3*HoldBeat},
+		"a report the engine fails on every time": {quiet: trying, answered: 500, want: HeldUnchecked, after: check, by: check + HoldBeat},
+		"its first one too":                       {quiet: trying, unlanded: true, answered: 500, want: HeldUnchecked, after: check, by: check + 3*HoldBeat},
 		"turned away by the engine":               {quiet: trying, turnedAway: true},
 		"turned away from its first":              {quiet: trying, unlanded: true, turnedAway: true},
 		"its first and then no more":              {quiet: func(int) (time.Duration, error) { return time.Hour, nil }, unlanded: true, want: HeldSilent, after: HoldBeat, by: bound + 2*HoldBeat},
@@ -137,7 +141,7 @@ func TestAHoldNobodyHearsOfEnds(t *testing.T) {
 				if err != nil || c.never {
 					return HoldTries{}, err
 				}
-				tries := HoldTries{Last: &quiet}
+				tries := HoldTries{Last: &quiet, Answered: c.answered}
 				if c.turnedAway {
 					tries.TurnedAway = &quiet
 				}
@@ -154,6 +158,12 @@ func TestAHoldNobodyHearsOfEnds(t *testing.T) {
 			}
 			if got := rig.get("t1").Launch.EndedHeld; got != c.want || (fired == 1) != (c.want != "") {
 				t.Fatalf("fired %d after %s, recorded %q; want %q", fired, waited, got, c.want)
+			}
+			// AND SAYS WHAT THE ENGINE ANSWERED, or a fault of its own reads as the box's.
+			job := rig.get("t1").Launch
+			if said := strings.Contains(endedHeld(Result{}, job, "").Error, "HTTP 500 Internal Server Error"); job.EndedHeldAnswer != c.answered ||
+				said != (c.answered == 500) {
+				t.Errorf("recorded as last answered %d, said %v; want %d", job.EndedHeldAnswer, said, c.answered)
 			}
 			if fired == 1 && (waited < c.after || waited > c.by) {
 				t.Errorf("ended after %s, want from %s to %s", waited, c.after, c.by)
@@ -218,7 +228,7 @@ func TestAHoldEndedForALaterReasonIsEnded(t *testing.T) {
 	if fired := rig.tick(); fired != 1 {
 		t.Errorf("fired %d completions of a job a newer node ended, want 1", fired)
 	}
-	got := endedHeld(Result{Success: true}, run.Launch.EndedHeld, "")
+	got := endedHeld(Result{Success: true}, run.Launch, "")
 	if got.Success || !strings.Contains(got.Error, "held open") || strings.Contains(got.Error, "stopped reporting") {
 		t.Errorf("the run reports success %v, %q; want an end, for no reason this build would be guessing", got.Success, got.Error)
 	}
@@ -269,7 +279,7 @@ func TestAnOutageIsNotABoxesSilence(t *testing.T) {
 // refusesHeldEnd is a store whose [PendingStore.MarkEndedHeld] fails.
 type refusesHeldEnd struct{ PendingStore }
 
-func (refusesHeldEnd) MarkEndedHeld(context.Context, string, string, HeldEnd) (bool, error) {
+func (refusesHeldEnd) MarkEndedHeld(context.Context, string, string, HeldEnd, int) (bool, error) {
 	return false, errors.New("the store refused the write")
 }
 
@@ -302,7 +312,7 @@ func TestAnEndForSilenceIsRecordedAndSaysWhy(t *testing.T) {
 	}
 	for why, says := range map[HeldEnd]string{HeldSilent: "had stopped reporting;", HeldUnread: "could not be read",
 		HeldUnchecked: "no report of its box"} {
-		if got := endedHeld(Result{Success: true, Text: "so far"}, why, ""); got.Success || !strings.Contains(got.Error, says) {
+		if got := endedHeld(Result{Success: true, Text: "so far"}, LaunchRecord{EndedHeld: why}, ""); got.Success || !strings.Contains(got.Error, says) {
 			t.Errorf("%s: the run reports success %v, %q", why, got.Success, got.Error)
 		}
 	}

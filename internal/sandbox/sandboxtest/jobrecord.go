@@ -204,7 +204,7 @@ func testAJobItsCapEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandbox.Pendi
 // as the other or beside it, or carry it across a relaunch, and a check goes red.
 func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandbox.PendingStore) {
 	held := func(ctx context.Context, turnID, launch string) (bool, error) {
-		return s.MarkEndedHeld(ctx, turnID, launch, sandbox.HeldUnchecked)
+		return s.MarkEndedHeld(ctx, turnID, launch, sandbox.HeldUnchecked, 500)
 	}
 	for _, end := range []struct {
 		name string
@@ -213,7 +213,7 @@ func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandb
 	}{
 		{"turn-cap", s.MarkEndedAtTurnCap, sandbox.LaunchRecord{EndedAtTurnCap: true}},
 		{"past-harness", s.MarkEndedPastHarness, sandbox.LaunchRecord{EndedPastHarness: true}},
-		{"held", held, sandbox.LaunchRecord{EndedHeld: sandbox.HeldUnchecked}},
+		{"held", held, sandbox.LaunchRecord{EndedHeld: sandbox.HeldUnchecked, EndedHeldAnswer: 500}},
 	} {
 		t.Run(end.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -221,7 +221,7 @@ func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandb
 			said := func(turnID string) sandbox.LaunchRecord {
 				l := mustGet(t, s, turnID).Launch
 				return sandbox.LaunchRecord{EndedAtTurnCap: l.EndedAtTurnCap, EndedPastHarness: l.EndedPastHarness,
-					EndedHeld: l.EndedHeld}
+					EndedHeld: l.EndedHeld, EndedHeldAnswer: l.EndedHeldAnswer}
 			}
 			launching := mustBeginLaunch(t, s, run(id("launching")))
 			if ok, err := end.mark(ctx, id("launching"), launching); err != nil || ok {

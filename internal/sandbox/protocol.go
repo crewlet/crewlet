@@ -1266,6 +1266,9 @@ type HoldTries struct {
 	// TurnedAway is the last try the engine answered it could not take: a 502 or a
 	// 503 whose body carries the engine's `code`.
 	TurnedAway *time.Duration
+	// Answered is the HTTP status the last try was answered, zero where it got no
+	// answer: what a run ended for it says.
+	Answered int
 }
 
 // HoldAsker is the optional word of a runner whose box asks the engine what to

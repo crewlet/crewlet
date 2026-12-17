@@ -2208,7 +2208,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	case run.Launch.EndedAtTurnCap:
 		result = endedAtTurnCap(result, run.Launch.TurnCap, run.Question)
 	case run.Launch.EndedHeld != "":
-		result = endedHeld(result, run.Launch.EndedHeld, run.Question)
+		result = endedHeld(result, run.Launch, run.Question)
 	case run.Launch.EndedPastHarness || result.AskedPastHarness:
 		result = endedPastHarness(result, run.Question)
 	case run.Deadline.IsZero():

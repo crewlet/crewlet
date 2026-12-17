@@ -3233,11 +3233,13 @@ func (s *CoordStore) MarkEndedPastHarness(ctx context.Context, turnID, launch st
 
 // MarkEndedHeld records that the launching node ended a job held open, and why.
 // See the contract on [PendingStore].
-func (s *CoordStore) MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd) (bool, error) {
+func (s *CoordStore) MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd, answered int) (bool, error) {
 	if !why.Valid() {
 		return false, fmt.Errorf("sandbox: %q is no reason a held run is ended for", why)
 	}
-	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) { job.EndedHeld = why })
+	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) {
+		job.EndedHeld, job.EndedHeldAnswer = why, answered
+	})
 }
 
 // markBeingEnded sets mark on the record of the job named, once, on a running

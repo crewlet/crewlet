@@ -892,7 +892,7 @@ func worstRow(t *testing.T) PendingRun {
 		// release writes none that is no window (BudgetWindow.Valid), and of
 		// the three periods a day spells the widest pair, written as itself.
 		RelaunchRefusedIn: BudgetWindow{Period: period.Day, Label: period.At(period.Day, worstAt, nil).Label},
-		EndedAtDeadline:   true, EndedAtTurnCap: true, EndedPastHarness: true, EndedHeld: HeldUnchecked, HostStoreSilentSince: worstAt, HarnessEnd: HarnessEnd(plain(32)),
+		EndedAtDeadline:   true, EndedAtTurnCap: true, EndedPastHarness: true, EndedHeld: HeldUnchecked, EndedHeldAnswer: 599, HostStoreSilentSince: worstAt, HarnessEnd: HarnessEnd(plain(32)),
 		// A REFUSAL THE SEAT'S HOLDER OWES, its condition at the longest
 		// the record takes, in the bytes that escape the most: nothing but
 		// that bound holds a condition's spelling ([MaxOwedConditionBytes]).
@@ -1212,6 +1212,49 @@ func worstSummary(t *testing.T) *SummaryStamp {
 		t.Fatalf("the worst summary is past what the row carries: %v", err)
 	}
 	return stamp
+}
+
+// THE LARGEST REPORT A BOX CAN SEND LEAVES THE HOLD WITHIN ITS FIGURE at every step
+// of it: a row past its bound refuses each report alike, and its run would be ended
+// for a size its agent never chose.
+//
+// Mutation: keep a piece of work past [MaxHeldWork], or a name as it came.
+func TestTheLargestReportFitsTheHold(t *testing.T) {
+	t.Parallel()
+	report := func(from, said int) HoldReport {
+		work := make([]HeldWork, 8*MaxHeldWork)
+		for i := range work {
+			// Distinct ids at their bound, and names of the bytes JSON grows the most.
+			work[i] = HeldWork{ID: fmt.Sprintf("%0*d", MaxWorkIDBytes, from+i), Kind: WorkUnknown,
+				Name: strings.Repeat("<\x01", 2<<10)}
+		}
+		return HoldReport{Work: work, Said: said, RequestsLeft: -1}
+	}
+	named := make([]string, MaxHeldWork)
+	for i := range named {
+		named[i] = fmt.Sprintf("x%0*d", MaxWorkIDBytes-1, i)
+	}
+	fits := func(step string, h RunHold) {
+		t.Helper()
+		h.Launch = uuid.NewString()
+		run := PendingRun{TurnID: "t1"}
+		empty := encoded(t, run)
+		run.Hold = &h
+		if got := encoded(t, run) - empty; got > holdRowBytes {
+			t.Errorf("%s: the hold weighs %d, past its figure %d", step, got, holdRowBytes)
+		}
+	}
+	for name, h := range map[string]RunHold{
+		"no choice":       {},
+		"all of it":       RunHold{}.Choose(HoldKeepOpen, nil, time.Hour, holdAt(0)),
+		"pieces unlisted": RunHold{}.Choose(HoldKeepOpen, named, time.Hour, holdAt(0)),
+	} {
+		for step := range 12 {
+			// The work changes wholesale half-way, so what was waited for finished.
+			h, _ = h.Next(report(step/6*10_000, h.Said), testCheck, holdAt(time.Duration(step)*testCheck/4))
+			fits(fmt.Sprintf("%s, step %d", name, step), h)
+		}
+	}
 }
 
 // THE WHOLE ROW FITS ITS BUDGET: rowbytes.go's arithmetic, held to the row's

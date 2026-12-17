@@ -2,6 +2,9 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -90,13 +93,13 @@ func (w *Waiter) heldOver(ctx context.Context, run PendingRun, box Sandbox, runn
 		w.lookForTries(ctx, run, box, asker, seen)
 		return false
 	}
-	why := w.heldEnd(ctx, run, box, asker, seen, max(grace, heldMissed*HoldBeat))
+	why, answered := w.heldEnd(ctx, run, box, asker, seen, max(grace, heldMissed*HoldBeat))
 	if why == "" {
 		return false
 	}
 	row, cancel := w.rowContext(ctx)
 	defer cancel()
-	marked, err := w.pending.MarkEndedHeld(row, run.TurnID, run.LaunchID, why)
+	marked, err := w.pending.MarkEndedHeld(row, run.TurnID, run.LaunchID, why, answered)
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_held_run_end_unrecorded", "turn_id", run.TurnID,
 			"launch_id", run.LaunchID, "reason", string(why), "error", err.Error(),
@@ -107,7 +110,7 @@ func (w *Waiter) heldOver(ctx context.Context, run PendingRun, box Sandbox, runn
 	if marked {
 		log.WarnContext(ctx, "sandbox_held_run_ended", "turn_id", run.TurnID, "launch_id", run.LaunchID,
 			"agent", run.AgentHandle, "sandbox_id", run.SandboxID, "harness", run.Harness,
-			"reason", string(why), "unheard_seconds", now.Sub(seen.landed).Seconds(),
+			"reason", string(why), "answered", answered, "unheard_seconds", now.Sub(seen.landed).Seconds(),
 			"detail", why.said()+"; the run is ended and its turn resumed with what it did")
 	}
 	return marked
@@ -152,25 +155,26 @@ func (w *Waiter) lookForTries(ctx context.Context, run PendingRun, box Sandbox, 
 	w.hear(run.TurnID, seen)
 }
 
-// heldEnd is why run's hold is over, or empty for one that goes on: bound is how
-// long its box may be silent.
+// heldEnd is why run's hold is over, or empty for one that goes on, and for
+// [HeldUnchecked] what the engine last answered its box: bound is how long the box
+// may be silent.
 func (w *Waiter) heldEnd(ctx context.Context, run PendingRun, box Sandbox, asker HoldAsker, seen heardFrom,
-	bound time.Duration) HeldEnd {
+	bound time.Duration) (HeldEnd, int) {
 
 	now := w.now()
 	unchecked := func() bool {
 		return w.holdCheck != nil && now.Sub(seen.landed) >= max(w.holdCheck(run.AgentHandle), bound)
 	}
 	if now.Sub(seen.tried) < bound && !unchecked() {
-		return ""
+		return "", 0
 	}
 	if asker == nil {
-		return HeldSilent
+		return HeldSilent, 0
 	}
 	tries, err := asker.HoldTries(ctx, box, run.Handle())
 	switch {
 	case err == nil && (tries.Last == nil || *tries.Last >= bound):
-		return HeldSilent
+		return HeldSilent, 0
 	case err == nil:
 		seen.tried, seen.unread = now.Add(-max(*tries.Last, 0)), time.Time{}
 		if tries.TurnedAway != nil {
@@ -179,7 +183,10 @@ func (w *Waiter) heldEnd(ctx context.Context, run PendingRun, box Sandbox, asker
 			}
 		}
 		if unchecked() {
-			return HeldUnchecked
+			if tries.Answered < 100 || tries.Answered > 599 {
+				tries.Answered = 0 // the box's own word, and no status
+			}
+			return HeldUnchecked, tries.Answered
 		}
 	case seen.unread.IsZero():
 		seen.unread = now
@@ -189,12 +196,12 @@ func (w *Waiter) heldEnd(ctx context.Context, run PendingRun, box Sandbox, asker
 				"last tried to make one; every poll asks again, and the run is ended once it has not answered "+
 				"for as long again")
 	case now.Sub(seen.unread) >= bound:
-		return HeldUnread
+		return HeldUnread, 0
 	default:
-		return ""
+		return "", 0
 	}
 	w.hear(run.TurnID, seen)
-	return ""
+	return "", 0
 }
 
 // hear keeps seen as what turnID's box was last heard to do.
@@ -221,6 +228,10 @@ func (e HeldEnd) said() string {
 
 // endedHeld is what a run the launching node ended while it was held reports
 // ([LaunchRecord.EndedHeld]).
-func endedHeld(result Result, why HeldEnd, asked string) Result {
-	return cutShort(result, "the engine ended the run because "+why.said()+"; what it had done by then is collected", asked)
+func endedHeld(result Result, job LaunchRecord, asked string) Result {
+	answered := ""
+	if code := job.EndedHeldAnswer; code != 0 {
+		answered = strings.TrimSuffix(fmt.Sprintf(" (the engine last answered one with HTTP %d %s", code, http.StatusText(code)), " ") + ")"
+	}
+	return cutShort(result, "the engine ended the run because "+job.EndedHeld.said()+answered+"; what it had done by then is collected", asked)
 }
