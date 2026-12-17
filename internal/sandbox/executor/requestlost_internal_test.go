@@ -113,7 +113,7 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{KimiName, lostSigns{unanswered: true, recorded: true, dropped: true, unread: true}, lost, lost},
 		{KimiName, lostSigns{unanswered: true, dropped: true, unread: true}, refused, refused},
 		{KimiName, lostSigns{unanswered: true, dropped: true, side: true}, cut, cut},
-		{KimiName, lostSigns{dropped: true, side: true}, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},
+		{KimiName, lostSigns{dropped: true, side: true}, types.SpendWhySideUnanswered, types.SpendWhySideUnanswered},
 		{GrokName, lostSigns{side: true, unanswered: true}, cut, notRead},
 		{QwenCodeName, lostSigns{side: true, recorded: true}, lost, lost},
 		{QwenCodeName, lostSigns{side: true, unread: true}, refused, refused},

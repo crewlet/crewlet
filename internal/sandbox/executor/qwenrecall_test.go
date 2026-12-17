@@ -55,7 +55,7 @@ func recallEnded(why string) string {
 }
 
 // A RECALL QWEN CODE GAVE UP OR LOST IS SAID, off what its debug log says of it,
-// and none answered or refused is: eight logs are recorded, the others written by
+// and none answered or refused is: nine logs are recorded, the others written by
 // hand from their lines. What the main agent lost is its chat file's to say,
 // retried or not, and a log that should be there and is not is said only where the
 // run started with a memory to recall. None of the log's words reach the stream,
@@ -92,6 +92,11 @@ func TestAQwenRecallGivenUpIsSaid(t *testing.T) {
 		// The main agent's reply broke four times, the last for good, and its recall's connection once.
 		"lost beside the main agent's failure": {release: measured, log: recallLog(t, "lost-beside-a-failure"),
 			chat: recallFile(t, "lost-beside-a-failure.chat.jsonl"), want: []string{executor.LostRequestMark, executor.LostRequestMark}},
+		// The run was stopped inside the main agent's reply: that request is in neither file.
+		"lost beside a stopped request": {release: measured, log: recallLog(t, "lost-beside-a-stop"),
+			chat: recallFile(t, "lost-beside-a-stop.chat.jsonl"), want: []string{executor.LostRequestMark}},
+		"lost beside an expired sign-in": {release: measured, log: failed("ECONNRESET"),
+			chat: qwenFailed("s###1", `"error_message":"Your login credentials are no longer valid. Run /auth to sign in again."`) + "\n", want: []string{executor.LostRequestMark}},
 		"the main agent's failed for good, and a lost recall": {release: measured, log: failed("ECONNRESET") + broke("ECONNRESET"),
 			chat: qwenFailed("s###1", `"error_message":"terminated"`) + "\n", want: []string{executor.LostRequestMark}},
 		"the main agent's lost, and a refused recall given up": {release: measured, log: broke("ECONNRESET") + recallLog(t, "refused-then-given-up"),

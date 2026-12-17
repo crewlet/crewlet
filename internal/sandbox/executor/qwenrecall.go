@@ -47,13 +47,14 @@ case "$(printf %s "${QWEN_DEBUG_LOG_FILE-}" | tr -d '[:space:]' | tr '[:upper:]'
 // EACH FAILED REQUEST IS ONE LINE IN THE LOG, WHOSEVER IT WAS, and one in the chat
 // file where it was the main agent's or a subagent's, retried or not: so those the
 // chat file lacks are the recall's ([qwenLost] marks the others), one refused with
-// a status or never connected left out of both. `Retry aborted by signal` is a
+// a status or never connected left out of both. One the run's stop cut off is in
+// neither; one whose sign-in had expired is in the chat file alone, never sent. `Retry aborted by signal` is a
 // recall given up as it waited to send again: after a refusal it bills nothing,
 // after a connection that broke it leaves the last one unanswered. The other two
 // are one cut off before its reply and inside it.
 const qwenRecallWords = `function over() { if (e) l += t; e = 0 }
 /` + unreadRecordERE + `/ { u = 1; next }
-/^[{].*"event.name":"qwen-code.api_error"/ { if (!/"status_code":/ && !/ECONNREFUSED|ENOTFOUND|EAI_AGAIN/) c++; next }
+/^[{].*"event.name":"qwen-code.api_error"/ { if (!/"status_code":/ && !/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|login credentials are no longer valid/) c++; next }
 /^[0-9T:.Z-]+ \[[A-Z]+\] / { over() }
 /^[0-9T:.Z-]+ \[[A-Z]+\] \[OPENAI_ERROR\] / { e = 1; t = !/ECONNREFUSED|ENOTFOUND|EAI_AGAIN/ }
 e && /statusCode: / { t = 0 }

@@ -130,8 +130,8 @@ var lostWords = map[string]struct{ stream, record, ended bool }{
 //
 // ONE REASON IS NAMED WHERE SEVERAL HOLD, AND IT NEVER HIDES AN ALARM: first one
 // that always raises `spend_unread`, then those the run's own end or a message
-// makes expected ([types.SpendGapWhy.Expected]): a request still out, a reply its
-// harness chose to drop, and a side request it gave up.
+// makes expected ([types.SpendGapWhy.Expected]): a request still out, a side
+// request it gave up, and, always expected, a reply its harness chose to drop.
 func lostOn(harness string, result sandbox.Result, started bool, signs lostSigns) types.SpendGapWhy {
 	words, worded := lostWords[harness]
 	unmeasured := worded && started && !slices.Contains(lostReleases[harness], result.HarnessVersion)
@@ -146,10 +146,10 @@ func lostOn(harness string, result sandbox.Result, started bool, signs lostSigns
 		return types.SpendWhyRecordRefused
 	case signs.unanswered && (!unmeasured || !words.ended):
 		return types.SpendWhyInterrupted
-	case signs.dropped && (!unmeasured || !words.record):
-		return types.SpendWhyReplyDropped
 	case signs.side && (!unmeasured || !words.ended):
 		return types.SpendWhySideUnanswered
+	case signs.dropped && (!unmeasured || !words.record):
+		return types.SpendWhyReplyDropped
 	}
 	return ""
 }
