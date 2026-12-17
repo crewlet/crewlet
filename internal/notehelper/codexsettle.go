@@ -121,11 +121,18 @@ func readSettled(thread, path string, after int, spawned map[string]loadedThread
 	return s, nil
 }
 
-// responses is the run's model responses, its own and its sub-agents'.
+// responses is the run's model responses: its own, and its sub-agents' only
+// under one of its own turns (their records' root_turn_id), the rule the
+// live count's spawnedUnder reads them by: a sub-agent an earlier run spawned
+// keeps that run's responses in its rollout, under that run's turns.
 func (s settled) responses() int {
 	n := s.run.responses
 	for _, sub := range s.own {
-		n += sub.responses
+		for root, k := range sub.under {
+			if s.run.turns[root] {
+				n += k
+			}
+		}
 	}
 	return n
 }
@@ -273,10 +280,14 @@ func descends(id, root string, threads map[string]loadedThread) bool {
 // task's start, and the result that task ended on (known where it named one).
 type rolloutRead struct {
 	responses, lastResponse int
-	deliveries              map[string][]delivery
-	start, lastStarted      time.Time
-	result                  carried
-	resultKnown             bool
+	// turns is each turn a response of the rollout's own thread was made in,
+	// under each response a sub-agent made under a root thread's turn, by it.
+	turns              map[string]bool
+	under              map[string]int
+	deliveries         map[string][]delivery
+	start, lastStarted time.Time
+	result             carried
+	resultKnown        bool
 }
 
 // delivery is a child's result a rollout line handed its thread: the
@@ -325,7 +336,21 @@ var (
 	rolloutDone     = []byte(`"type":"task_complete"`)
 	rolloutOutput   = []byte(`"type":"function_call_output"`)
 	rolloutTime     = regexp.MustCompile(`^\{"timestamp":"([^"]+)"`)
+	rolloutTurn     = regexp.MustCompile(`"turn_id":"([^"]+)"`)
+	rolloutRoot     = regexp.MustCompile(`"root_turn_id":"([^"]+)"`)
 )
+
+// responseTurns is the turn a token_usage_record line's response was made
+// in, and the root thread's turn it ran under ("" where it names none).
+func responseTurns(head []byte) (turn, root string) {
+	if m := rolloutTurn.FindSubmatch(head); m != nil {
+		turn = string(m[1])
+	}
+	if m := rolloutRoot.FindSubmatch(head); m != nil {
+		root = string(m[1])
+	}
+	return turn, root
+}
 
 // lineTime is the instant a rollout line opens with, zero where it names
 // none Codex's way.
@@ -344,7 +369,8 @@ func lineTime(head []byte) time.Time {
 // readRollout reads the rollout at path past its first after lines, each to
 // [rolloutHead].
 func readRollout(path string, after int) (rolloutRead, error) {
-	read := rolloutRead{lastResponse: -1, deliveries: map[string][]delivery{}}
+	read := rolloutRead{lastResponse: -1, deliveries: map[string][]delivery{}, turns: map[string]bool{},
+		under: map[string]int{}}
 	f, err := os.Open(path) //nolint:gosec // a rollout the run's app-server named, in the box's own home
 	if err != nil {
 		return read, err
@@ -373,6 +399,11 @@ func readRollout(path string, after int) (rolloutRead, error) {
 		case bytes.Contains(head, rolloutResponse):
 			read.responses++
 			read.lastResponse = i
+			if turn, root := responseTurns(head); root == "" || root == turn {
+				read.turns[turn] = true
+			} else {
+				read.under[root]++
+			}
 		case bytes.Contains(head, rolloutNotified):
 			if child, result, ok := notifiedResult(head); ok {
 				read.deliver(child, delivery{at: i, result: result})

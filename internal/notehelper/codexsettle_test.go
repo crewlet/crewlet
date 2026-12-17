@@ -268,3 +268,26 @@ func TestAResultIsMatchedByItsTextAsALineHoldsIt(t *testing.T) {
 		}
 	}
 }
+
+// A SUB-AGENT'S RESPONSES COUNT ONLY UNDER THE RUN'S OWN TURNS: a sub-agent an
+// earlier run spawned keeps that run's responses in its rollout, under that
+// run's turns (measured on 0.171.0: a continued run resumed and re-tasked
+// it), so the run's count, which its cap reads, takes only those under one of
+// its own turns, as the live count does; and the re-tasked result, notified
+// after the run's last response, is undelivered.
+//
+// Mutation: count a sub-agent's rollout whole, and the earlier run's
+// responses put the continued run at its cap.
+func TestASubAgentsResponsesCountOnlyUnderTheRunsOwnTurns(t *testing.T) {
+	t.Parallel()
+	const thread = "01a281b8-f647-78f1-97de-c6d662776848"
+	run, spawned := settleFixture(t, "capresume", thread)
+	s, err := readSettled(thread, run, 26, spawned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, owed := s.responses(), len(s.undelivered()); got != 4 || owed != 1 {
+		t.Errorf("the continued run counts %d responses and %d undelivered; want its own 3 and its sub-agent's 1 "+
+			"under its turn, and the re-tasked result undelivered", got, owed)
+	}
+}
