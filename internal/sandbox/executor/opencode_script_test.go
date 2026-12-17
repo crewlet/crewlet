@@ -168,7 +168,7 @@ session)
     shift 2; dir=
     while [ $# -gt 1 ]; do case "$1" in --directory) dir=$2; shift 2;; *) shift;; esac; done
     printf '%s' "$dir" > "$d/import-directory"; cp "$1" "$d/imported-session"
-    sid=$(sed -n 's/^{"info":{"id":"\([^"]*\)".*/\1/p' "$1")
+    sid=$(tr -d ' \n' < "$1" | sed -n 's/^{"info":{"id":"\([^"]*\)".*/\1/p')
     case "${FAKE_IMPORT:-}" in
     409) echo "Session already exists" >&2 ;;
     empty) ;;

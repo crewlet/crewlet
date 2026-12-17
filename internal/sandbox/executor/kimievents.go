@@ -13,10 +13,10 @@ import (
 )
 
 // kimiFrame is the part of one line of a Kimi run's stream that this runner
-// reads: a KAP event the driver kept (`turn.*`, `item.*`, `context`),
-// one of the driver's own (`crewlet.end`, `crewlet.refused`), or, after the
-// script's mark, a
-// `usage.record` of the session's wire.jsonl. DECODED LOOSELY: a field a
+// reads: a KAP event the driver kept (`turn.*`, `item.*`, `context`), one of
+// the driver's own (`crewlet.end`, `crewlet.refused`, `crewlet.turn_cap`), or,
+// after the script's mark, a `usage.record` of the session's wire.jsonl.
+// DECODED LOOSELY: a field a
 // release retyped reads as zero, and the rest still read.
 type kimiFrame struct {
 	Type   string          `json:"type"`
@@ -174,6 +174,10 @@ type kimiEvents struct {
 	ended, asked bool
 	code         int
 
+	// capped is whether the driver held the run to its turn cap, its session
+	// cancelled there ([kimiTurnCapEvent]).
+	capped bool
+
 	// refused is why the driver's guard ended the run (`crewlet.refused`),
 	// which fails it whatever its turns answered: a guard ending a run mid-turn
 	// leaves the turn's earlier text as its answer.
@@ -308,6 +312,8 @@ func (d *kimiEvents) Line(line []byte) {
 		d.refused = firstNonBlank(d.refused, f.Why)
 	case kimiShellStopped:
 		d.shellStopped(f.Task, f.Command)
+	case kimiTurnCapEvent:
+		d.capped = true
 	case kimiUsageMark:
 		d.marked = true
 	case "subagent.spawned", "subagent.started", "subagent.completed", "subagent.failed", "subagent.cancelled",
@@ -606,8 +612,22 @@ func (d *kimiEvents) Ended() bool { return d.ended && d.turns > 0 }
 func (d *kimiEvents) Requests() int { return max(d.requests(), d.made) + d.spawned }
 
 // InFlight implements [Decoder]: none, as Kimi Code's own step limit stops
-// before the next request (measured on 2.7.2: a cap of 3, 3 requests).
-func (d *kimiEvents) InFlight() int { return 0 }
+// before the next request within a turn (measured on 2.7.2: a cap of 3, 3
+// requests); one where the driver held the run to its cap across turns,
+// Kimi's one request past its cancel, aborted ([kimiTurnCapEvent]).
+func (d *kimiEvents) InFlight() int {
+	if d.capped {
+		return 1
+	}
+	return 0
+}
+
+// kimiTurnCapEvent is the line the driver adds to the stream as it cancels the
+// session at the run's turn cap, which earlier turns, a goal's included, brought
+// on (kimi_driver.js, stepped): Kimi sends one request more after a cancel and
+// aborts it (measured on 2.7.2), so a run past its cap by that one is stopped at
+// its cap, where its last turn did not complete.
+const kimiTurnCapEvent = "crewlet.turn_cap"
 
 // Result implements [Decoder]: the answer, and how the run ended, off its last
 // turn and the driver's end.
@@ -644,6 +664,10 @@ func (d *kimiEvents) Result() sandbox.Result {
 		res.Error = fmt.Sprintf("the run was ended on request, and exited with status %d", d.code)
 	case d.turns == 0:
 		res.Error = "the harness ended its run before any turn of it ended"
+	case d.capped && last.Outcome != "completed":
+		res.Error = "the run reached its turn cap: its session was cancelled as the capped request began, a goal's " +
+			"turns counted with the rest"
+		res.RoundCapped = true
 	case last.Outcome != "completed":
 		res.Error = fmt.Sprintf("the run's last turn ended %s", firstNonBlank(last.Outcome, "without an outcome"))
 	case d.code != 0:

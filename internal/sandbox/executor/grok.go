@@ -99,15 +99,16 @@ func (Grok) Command(req sandbox.RunRequest, session Session, paths Paths, _ stri
 }
 
 // grokDenied is every tool of Grok Build 2.0.15 a run removes by name, each one
-// 2.0.15 offers a run and takes as a `--disallowed-tools` name (measured):
-// SwitchMode, which moves the run into plan mode, where it writes nothing and
-// waits on an approval a headless run cannot give; Execute, the workflow
-// realm, whose background runs outlive the turn and whose calls skip the
-// run's hooks; and AskQuestion, which a headless run only answers with "No
-// user is available". Every other tool stays, Task's subagents included
-// ([grokPackAt]). TestGrokDeniesOnlyToolsItIsOffered holds each name to the
-// tools the fixture records 2.0.15 offering.
-var grokDenied = []string{"AskQuestion", "SwitchMode", "Execute"}
+// it offers a run and takes as a `--disallowed-tools` name (measured;
+// TestGrokDeniesOnlyToolsItIsOffered): SwitchMode, into plan mode, which waits
+// on an approval a headless run cannot give; Execute, whose background runs
+// outlive the turn and skip the run's hooks; AskQuestion, answered only "No user
+// is available"; and CreateGoal and UpdateGoal, capped or not, as 2.0.15
+// continues a goal with no bound that stops it cleanly: `--max-turns` holds each
+// turn alone and its hooks fire at a tool's end and after the goal loop, never
+// at a request (measured: 387 requests in 54 s uncapped, 276 in 40 s at a cap
+// of 3, still going). Every other tool stays, Task's subagents included.
+var grokDenied = []string{"AskQuestion", "SwitchMode", "Execute", "CreateGoal", "UpdateGoal"}
 
 // grokShellWait is the seconds Grok Build leaves a run's background shells once
 // its latest turn has ended: a year, past any run's length, as it would stop
