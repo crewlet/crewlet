@@ -592,6 +592,18 @@ func TestAKimiRunsCapIsKimisWithinOneTurnAndTheDriversAcrossTurns(t *testing.T) 
 	}
 }
 
+// kimiMainFrames is the main agent's frames of a stream: what the session's
+// socket sent the driver of that agent's.
+func kimiMainFrames(stream []byte) []string {
+	var frames []string
+	for line := range strings.SplitSeq(string(stream), "\n") {
+		if strings.Contains(line, `"agent_id":"main"`) {
+			frames = append(frames, line)
+		}
+	}
+	return frames
+}
+
 // kimiRecordBehind is the measured compacted run's record, its last step's
 // beginning cut off, as a record cut short is: its stream shows two steps, and
 // it one with the compaction; and that run's stream up to the script's mark.
@@ -605,6 +617,66 @@ func kimiRecordBehind(t *testing.T) (record, stream []byte) {
 	}
 	stream = kimiFixture(t, kimiSupported(), "compacted.stream.jsonl")
 	return record, stream[:bytes.Index(stream, []byte(`{"type":"`+kimiUsageMark+`"}`))]
+}
+
+// A KIMI RUN'S REQUESTS ONLY A RECORD OR A SUB-AGENT'S SOCKET SHOWS COUNT AS
+// THEY ARE MADE: a compaction its record shows once the main agent's last step
+// has begun is read by the driver's own poll of the records, as no step's start
+// brings it, and a sub-agent's steps count off its socket, its record not yet
+// written; either takes the run to its cap, which is cancelled there. The
+// compaction's record is written once the driver has read every frame before
+// it (a sub-agent's, sent once it is subscribed to).
+//
+// Mutation: read no record but at a step's start or a sub-agent's wait, or
+// count no sub-agent's socket steps, and the run is never cancelled.
+func TestAKimiRunCountsWhatOnlyARecordOrASubAgentShowsAsItWorks(t *testing.T) {
+	behind, compacted := kimiRecordBehind(t)
+	main := kimiMainFrames(threadsFixtureOf(t, "two.stream.jsonl"))
+	for _, c := range []struct {
+		name    string
+		events  []string
+		record  []byte
+		turnCap int
+	}{
+		{"a compaction its record alone shows", append(kimiMainFrames(compacted),
+			`{"type":"item.started","turn_id":"t_gate","item":{"type":"tool_call","item_id":"call_gate",`+
+				`"agent_refs":[{"agent_id":"agent-z","role":"child"}]},"agent_id":"main"}`,
+			`{"type":"context","agent_id":"agent-z"}`), behind, 3},
+		{"a sub-agent's steps its socket alone shows", append(slices.Clone(main),
+			kimiSubStep(1), kimiSubStep(2), kimiSubStep(3), kimiSubStep(4)), nil, 7},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			probe := &kimiProbe{t: t, idle: make(chan struct{}, 1), turnCap: c.turnCap, idleOnCancel: true, events: c.events}
+			cmd, stdout := kimiDriverRun(t, probe, "")
+			if c.record != nil {
+				go func() {
+					<-probe.sent
+					probe.grow(map[string]string{kimiMain: string(c.record)})
+				}()
+			}
+			if code := kimiDriverEnds(t, cmd); code != 0 && code != 1 {
+				t.Fatalf("the driver exited %d, want the run judged:\n%s%s", code, stdout, &probe.stderr)
+			}
+			probe.mu.Lock()
+			defer probe.mu.Unlock()
+			said := fmt.Sprintf(`{"type":"crewlet.turn_cap","requests":%d}`, c.turnCap)
+			if !strings.Contains(stdout.String(), said) || len(probe.cancels) == 0 {
+				t.Errorf("stdout = %s after %d cancels, want %s and a cancel", stdout, len(probe.cancels), said)
+			}
+		})
+	}
+}
+
+// kimiSubStep is a sub-agent's step's frame on the session's socket, index its
+// step in its turn.
+func kimiSubStep(index int) string {
+	return fmt.Sprintf(`{"type":"turn.updated","turn_id":"t_sub","step":{"index":%d,"outcome":"completed"},"agent_id":"agent-0"}`, index)
+}
+
+// threadsFixtureOf is a file of the measured sub-agent runs.
+func threadsFixtureOf(t *testing.T, name string) []byte {
+	t.Helper()
+	return kimiFixture(t, kimiSupported(), filepath.Join("subagents", name))
 }
 
 // AN ASKED END CANCELS THE TURN AND STOPS THE SERVER: SIGTERM while the session

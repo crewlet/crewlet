@@ -370,8 +370,8 @@ func (Kimi) Output(paths Paths) Output {
 // name where a key signs the run in ([kimiModelPins]).
 //
 // KIMI'S CAP IS EACH TURN'S: a note or a goal opens a turn of its own, held to
-// it afresh; the driver holds the run's turns together to the cap
-// (kimi_driver.js, stepped).
+// it afresh; the driver holds every agent's turns together to the cap
+// (kimi_driver.js, judged).
 func (Kimi) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinned {
 	pins := []Pinned{
 		{Name: "KIMI_CODE_HOME", Value: paths.KimiHome()},

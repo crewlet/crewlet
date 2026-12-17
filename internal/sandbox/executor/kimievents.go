@@ -615,7 +615,9 @@ func (d *kimiEvents) Requests() int { return kimiRequests(d.requests(), d.made, 
 // and its live watch's ([Kimi.besideStream]) alike: the main agent's steps, the
 // larger of those its stream showed and those its record began, and beside
 // them every request no step of its holds (its compactions, and its
-// sub-agents' requests off their records).
+// sub-agents' requests off their records). The driver mirrors it
+// (kimi_driver.js, requests) and MAY COUNT MORE, NEVER LESS: it takes each
+// sub-agent's steps off its socket too, which the stream leaves out.
 func kimiRequests(streamed, recorded, beside int) int { return max(streamed, recorded) + beside }
 
 // mainRequests implements [mainRequester]: the main agent's steps its turns
@@ -635,8 +637,9 @@ func (d *kimiEvents) InFlight() int {
 
 // kimiTurnCapEvent is the line the driver adds to the stream as it ends the run
 // at its turn cap: a turn cancelled there, which earlier turns, a goal's
-// included, brought on (kimi_driver.js, stepped), or none, where the cap-th
-// request ended its turn with a sub-agent still at work (run). Kimi sends one request more after a cancel and
+// included, a sub-agent or a compaction brought on (kimi_driver.js, judged),
+// or none, where the cap-th request ended its turn with a sub-agent still at
+// work (run). Kimi sends one request more after a cancel and
 // aborts it (measured on 2.7.2), so a run past its cap by that one is stopped at
 // its cap, where its last turn did not complete.
 const kimiTurnCapEvent = "crewlet.turn_cap"

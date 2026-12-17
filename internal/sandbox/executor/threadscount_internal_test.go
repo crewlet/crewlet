@@ -148,15 +148,18 @@ func TestAKimiRunIsCountedWithItsSubAgentsRequests(t *testing.T) {
 	}
 }
 
-// KIMI'S LIVE WATCH AND ITS COLLECTION COUNT ONE COUNT ([kimiRequests]): the
-// main agent's steps, the larger of its stream's and its record's, then its
-// compactions, which no step holds, and every sub-agent's request. A record
-// behind its stream (a compacted run's, its last step's beginning cut off)
-// still adds its compaction to the steps the stream shows.
+// KIMI'S DRIVER, ITS LIVE WATCH AND ITS COLLECTION COUNT ONE COUNT
+// ([kimiRequests]): each agent's steps, the larger of its stream's and its
+// record's, then its compactions, which no step holds, and every sub-agent's
+// request. The driver, its records written as the session works, says its cap
+// as the count reaches it and not one request sooner. A record behind its
+// stream (a compacted run's, its last step's beginning cut off) still adds its
+// compaction to the steps the stream shows.
 //
-// Mutation: count a compaction inside the max, or leave the stream's steps out
-// of the live count, and a case goes red.
-func TestKimisWatchAndCollectionCountAlike(t *testing.T) {
+// Mutation: count a compaction inside the max at any end, leave the stream's
+// steps out of the live count, or leave the sub-agents out of the driver's, and
+// a case goes red.
+func TestKimisDriverWatchAndCollectionCountAlike(t *testing.T) {
 	t.Parallel()
 	behind, stream := kimiRecordBehind(t)
 	for _, c := range []struct {
@@ -176,6 +179,23 @@ func TestKimisWatchAndCollectionCountAlike(t *testing.T) {
 			dec, live := kimiCounted(t, c.records, c.stream, nil)
 			if dec.Requests() != c.want || live.Requests != c.want {
 				t.Errorf("collection counts %d, live %+v; want %d", dec.Requests(), live, c.want)
+			}
+			grown := map[string]string{}
+			for agent, body := range c.records {
+				grown[agent] = string(body)
+			}
+			for _, turnCap := range []int{c.want, c.want + 1} {
+				probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), turnCap: turnCap, idleWhenSent: true,
+					events: kimiMainFrames(c.stream), grows: []map[string]string{grown}}
+				cmd, stdout := kimiDriverRun(t, probe, "")
+				if code := kimiDriverEnds(t, cmd); code != 0 && code != 1 {
+					t.Fatalf("the driver exited %d, want the run judged:\n%s%s", code, stdout, &probe.stderr)
+				}
+				said := fmt.Sprintf(`{"type":"crewlet.turn_cap","requests":%d}`, c.want)
+				if capped := strings.Contains(stdout.String(), said); capped != (turnCap == c.want) ||
+					strings.Count(stdout.String(), `"crewlet.turn_cap"`) > 1 {
+					t.Errorf("at a cap of %d the driver said:\n%s\nwant %s only at a cap of %d", turnCap, stdout, said, c.want)
+				}
 			}
 		})
 	}
