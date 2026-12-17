@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
@@ -67,8 +68,14 @@ type copilotData struct {
 	Kind struct {
 		Type    string `json:"type"`
 		ShellID string `json:"shellId"`
+		AgentID string `json:"agentId"`
+		RunID   string `json:"runId"`
 	} `json:"kind"`
-	Error json.RawMessage `json:"error"`
+	// ParentID is a `subagent.started`'s sub-agent that started it, and
+	// WorkflowRunID its workflow's run, each none for one of the main agent's.
+	ParentID      string          `json:"parentId"`
+	WorkflowRunID string          `json:"workflowRunId"`
+	Error         json.RawMessage `json:"error"`
 
 	// A session error's kind and words, and the warning or notice a session
 	// logs.
@@ -207,7 +214,9 @@ type copilotEvents struct {
 	// failure is the last session error's words, its line and kind; limit the
 	// last line of a rate limit or a spent quota ([limitReporter]).
 	failure, failureLine, failureType string
-	limit                             string
+	// recovered is whether the main agent replied after its last one.
+	recovered bool
+	limit     string
 
 	// aborted is an `abort` line, idleAborted an `assistant.idle` whose turn
 	// was aborted, and capped the extension's line saying the cap stopped the
@@ -254,6 +263,8 @@ type copilotEvents struct {
 	// requests ([copilotEvents.Requests]).
 	compactions, compacted, compactionRequests int
 	subagentLedger
+	// starts is what each sub-agent was started by ([copilotEvents.handed]).
+	starts peakMap[string, copilotStart]
 	// concluded is each sub-agent whose turn's latest message asks for no tool.
 	concluded peakMap[string, struct{}]
 	backgroundShells
@@ -277,8 +288,8 @@ type copilotCall struct {
 	seat bool
 	// command is a shell call's.
 	command string
-	// agent is the sub-agent a call gives more work.
-	agent string
+	// given is the sub-agents a call gives more work, read those it reads.
+	given, read []string
 }
 
 var (
@@ -316,6 +327,13 @@ func (d *copilotEvents) Skipped(line LongLine) {
 		d.undecided++
 	case "session.compaction_start":
 		d.compactions++
+	case "tool.execution_complete":
+		// A LONG ANSWER IS HANDED ALL THE SAME: in a result past the bound.
+		if windowField(line.Tail, "agentId", true) == "" {
+			id := windowField(line.Head, "toolCallId", false)
+			call, _ := d.calls.take(id)
+			d.returned(id, call.read)
+		}
 	case "":
 		d.undecided++
 	}
@@ -343,7 +361,6 @@ func (d *copilotEvents) Line(line []byte) {
 		d.exit = int(looseInt(ev.ExitCode))
 	case "assistant.turn_start":
 		if root {
-			d.mainAsks()
 			d.idled, d.stopped = false, false
 		} else if !d.subagentAtWork(ev.AgentID) {
 			// GIVEN MORE WORK after it ended: it starts and ends again with its
@@ -353,15 +370,24 @@ func (d *copilotEvents) Line(line []byte) {
 		d.concluded.take(ev.AgentID)
 	case "assistant.turn_end":
 		if _, ok := d.concluded.take(ev.AgentID); ok {
-			d.subagentEnds(ev.AgentID, false)
+			d.agentEnded(ev.AgentID, false)
+		}
+	case "model.call_start":
+		// A REQUEST HOLDS THE ANSWERS HANDED BEFORE IT, never one a main agent
+		// at work has yet to be handed ([copilotEvents.handed]).
+		if root {
+			d.mainAsksHanded()
 		}
 	case "subagent.started":
+		if d.starts.len() < maxPendingCalls {
+			d.starts.put(ev.AgentID, copilotStart{call: data.ToolCallID, workflow: data.WorkflowRunID, nested: data.ParentID != ""})
+		}
 		d.subagentStarted(ev.AgentID)
 	case "subagent.completed", "subagent.failed":
 		// An abort completes one `cancelled`; Copilot giving up its own wait
 		// (`background_task_wait_timeout`) writes no end at all (both measured
 		// on 1.0.114).
-		d.subagentEnds(ev.AgentID, data.Cancelled)
+		d.agentEnded(ev.AgentID, data.Cancelled)
 	case "assistant.message":
 		d.answered = true
 		if !root {
@@ -375,6 +401,11 @@ func (d *copilotEvents) Line(line []byte) {
 		// reached nobody (measured on 1.0.114 at a cap of 3).
 		if data.TurnID != "" {
 			d.mainReplied()
+			// A FAILED TURN A LATER ONE FOLLOWED IS NOT HOW THE RUN ENDED: the main
+			// agent a sub-agent's answer wakes goes on. Copilot exits 1 for it all
+			// the same (measured on 1.0.114).
+			d.recovered = d.recovered || d.failure != ""
+			d.failure, d.failureType, d.failureLine = "", "", ""
 		}
 		if !d.following {
 			d.answer = data.Content
@@ -389,7 +420,7 @@ func (d *copilotEvents) Line(line []byte) {
 	case "tool.execution_start":
 		d.started(data)
 	case "tool.execution_complete":
-		d.completed(data)
+		d.completed(data, root)
 	case "model.call_failure":
 		// A REQUEST LOST, the main agent's or a subagent's, where no status
 		// refused it ([requestLoser]): measured on 1.0.114, a `transport` failure
@@ -409,6 +440,7 @@ func (d *copilotEvents) Line(line []byte) {
 		// and goes on (measured on 1.0.114). A limit it met is the plan's.
 		if root {
 			d.failure, d.failureType, d.failureLine = failure, data.ErrorType, event
+			d.recovered = false
 		}
 		d.transcript.add(activityline.Words(activityline.TagError, failure))
 	case "abort":
@@ -420,6 +452,9 @@ func (d *copilotEvents) Line(line []byte) {
 		if data.Kind.Type == "shell_completed" {
 			d.shellEnded(data.Kind.ShellID)
 		}
+		d.handed(func(id string, by copilotStart) bool {
+			return id == data.Kind.AgentID || by.workflow != "" && by.workflow == data.Kind.RunID
+		})
 	case "assistant.idle":
 		d.idleAborted = d.idleAborted || (root && data.Aborted)
 		if root && !d.idled {
@@ -484,7 +519,7 @@ func (d *copilotEvents) charge(u copilotUsageRecord) {
 // the script's [copilotRelaunchMark] being the next attempt's.
 func (d *copilotEvents) nextAttempt() {
 	d.answer, d.result, d.exit = "", false, 0
-	d.failure, d.failureLine, d.failureType, d.limit = "", "", "", ""
+	d.failure, d.failureLine, d.failureType, d.limit, d.recovered = "", "", "", "", false
 	d.aborted, d.idleAborted, d.capped, d.unkept, d.armed, d.denied = false, false, "", "", false, ""
 	d.idled, d.stopped = false, false
 	d.blocked, d.blockedLate, d.answered = false, false, false
@@ -524,6 +559,41 @@ func copilotRefusal(data copilotData) string {
 	return "the run's launch was refused: " + firstNonBlank(data.Message, data.Reason, "for a reason it did not name")
 }
 
+// copilotStart is what started a sub-agent: the call, the workflow's run where one
+// did, and whether another sub-agent did.
+type copilotStart struct {
+	call, workflow string
+	nested         bool
+}
+
+// agentEnded says the sub-agent id ended, stopped where it was stopped.
+func (d *copilotEvents) agentEnded(id string, stopped bool) {
+	if by, _ := d.starts.get(id); by.nested {
+		d.subagentHandedOn(id, stopped)
+		return
+	}
+	d.subagentEnds(id, stopped)
+}
+
+// handed says the main agent was handed the answer of each sub-agent of: in the
+// notice that names it or its workflow's run, in the result of a `read_agent`,
+// or in its own call's. Copilot may make requests for a minute and more with an
+// answer none of them holds (measured on 1.0.114: 24 s of a main agent's tool
+// rounds).
+func (d *copilotEvents) handed(of func(id string, by copilotStart) bool) {
+	for id, by := range d.starts.m {
+		if of(id, by) {
+			d.subagentHanded(id)
+		}
+	}
+}
+
+// returned says the call id returned to the main agent, with the answer of the
+// sub-agent it started or read.
+func (d *copilotEvents) returned(call string, read []string) {
+	d.handed(func(id string, by copilotStart) bool { return by.call == call || slices.Contains(read, id) })
+}
+
 // started notes a call's start and adds its line.
 func (d *copilotEvents) started(data copilotData) {
 	d.seq++
@@ -534,7 +604,7 @@ func (d *copilotEvents) started(data copilotData) {
 	seat := data.MCPServerName != "" && data.MCPConfigSource == "user"
 	if d.calls.len() < maxPendingCalls {
 		d.calls.put(data.ToolCallID, copilotCall{seq: d.seq, tool: tool, seat: seat, command: copilotShellCommand(data),
-			agent: copilotGivenAgent(data)})
+			given: copilotCallAgents(data, "write_agent"), read: copilotCallAgents(data, "read_agent")})
 	}
 	for _, l := range activityline.Call(d.seq, tool, copilotSubject(data.Arguments)) {
 		d.transcript.add(l)
@@ -542,8 +612,11 @@ func (d *copilotEvents) started(data copilotData) {
 }
 
 // completed adds a call's end, and notes a seat tool a hook refused.
-func (d *copilotEvents) completed(data copilotData) {
+func (d *copilotEvents) completed(data copilotData, root bool) {
 	call, ok := d.calls.take(data.ToolCallID)
+	if root {
+		d.returned(data.ToolCallID, call.read)
+	}
 	if !ok {
 		d.seq++
 		call = copilotCall{seq: d.seq, tool: firstNonBlank(data.ToolName, "tool")}
@@ -552,9 +625,11 @@ func (d *copilotEvents) completed(data copilotData) {
 		d.shell(id, call, data)
 	}
 	if looseTrue(data.Success) {
-		if !d.subagentAtWork(call.agent) {
+		for _, id := range call.given {
 			// It takes the work up only as the main agent's turn ends.
-			d.subagentStarted(call.agent)
+			if !d.subagentAtWork(id) {
+				d.subagentStarted(id)
+			}
 		}
 		d.transcript.add(activityline.OK(call.seq, activityline.Took{}))
 		return
@@ -574,26 +649,31 @@ func (d *copilotEvents) completed(data copilotData) {
 
 // shell follows the shell id a call's result names: left running by the call
 // that began it, or found ended, or stopped, by one that asked after it
-// (measured on 1.0.114).
+// (measured on 1.0.114), whose last line says so: those before are the shell's
+// own output, whatever they say.
 func (d *copilotEvents) shell(id string, call copilotCall, data copilotData) {
 	switch {
 	case call.command != "" && data.ShellExecution == nil:
 		d.shellStarted(id, call.command)
-	case call.tool == "stop_bash" && looseTrue(data.Success), strings.Contains(data.Result.Content, "<shellId: "+id+" completed"):
+	case call.tool == "stop_bash" && looseTrue(data.Success), bytes.HasPrefix(lastLine([]byte(data.Result.Content)), []byte("<shellId: "+id+" completed")):
 		d.shellEnded(id)
 	}
 }
 
-// copilotGivenAgent is the sub-agent a `write_agent` call writes to, "" for
-// another tool's.
-func copilotGivenAgent(data copilotData) string {
+// copilotCallAgents is the sub-agents a call of the tool names, none for
+// another tool's: those `write_agent` writes to, or the one `read_agent` reads.
+func copilotCallAgents(data copilotData, tool string) []string {
 	var input struct {
-		Agent string `json:"agent_id"`
+		Agent  string   `json:"agent_id"`
+		Agents []string `json:"agent_ids"`
 	}
-	if data.ToolName != "write_agent" || json.Unmarshal(data.Arguments, &input) != nil {
-		return ""
+	if data.ToolName != tool || json.Unmarshal(data.Arguments, &input) != nil {
+		return nil
 	}
-	return input.Agent
+	if input.Agent != "" {
+		input.Agents = append(input.Agents, input.Agent)
+	}
+	return input.Agents
 }
 
 // copilotShellCommand is the command a `bash` call runs, "" for another tool's
@@ -650,8 +730,16 @@ func (d *copilotEvents) limitReport() string { return d.limit }
 func (d *copilotEvents) reportedWindow() int64 { return d.window }
 
 // Ended implements [Decoder]: the stream's `result` event, which Copilot
-// prints as its run ends, with its exit status.
-func (d *copilotEvents) Ended() bool { return d.result }
+// prints as its run ends, with its exit status; or the script's word that it
+// ended a run whose work was done ([copilotEvents.done]), as an interrupted
+// Copilot may exit without one (measured on 1.0.114: 6 runs in 6 with a
+// background shell that ended near the main agent's last turn).
+func (d *copilotEvents) Ended() bool { return d.result || d.done() }
+
+// done reports whether the script ended the run with its work done
+// ([copilotOver]): the abort and the status after it are that end's, unless the
+// main agent's latest turn was aborted before.
+func (d *copilotEvents) done() bool { return d.over && d.idled && !d.stopped }
 
 // Requests implements [Decoder]: the usage records of the session's own
 // events the script appends, one a model request, a subagent's included; the
@@ -704,9 +792,7 @@ func (d *copilotEvents) Result() sandbox.Result {
 		res = spent.on(res)
 	}
 	capped := d.capped != "" && d.aborted && d.idleAborted && d.result && (d.exit == 1 || d.over) && d.failure == ""
-	// ENDED BY THE SCRIPT WITH ITS WORK DONE ([copilotOver]): the abort and the
-	// status after it are that end's, unless a turn was aborted before.
-	done := d.over && !d.stopped
+	done := d.done()
 	switch {
 	case d.refused != "":
 		res.Error = d.refused
@@ -744,7 +830,7 @@ func (d *copilotEvents) Result() sandbox.Result {
 		res.Error = "the harness stopped before it reported how its run ended"
 	case d.aborted && !done:
 		res.Error = fmt.Sprintf("the run was aborted before it finished, and exited with status %d", d.exit)
-	case d.exit != 0 && !done:
+	case d.exit != 0 && !done && !(d.recovered && d.exit == 1):
 		res.Error = fmt.Sprintf("the harness exited with status %d", d.exit)
 	case text == "":
 		res.Error = "the harness produced no answer"

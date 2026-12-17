@@ -22,9 +22,10 @@ type subagentLedger struct {
 	unpaid bool
 }
 
-// subagentState is how far an unheard sub-agent came: ended, and asked once the
-// main agent made a request since.
-type subagentState struct{ ended, asked bool }
+// subagentState is how far an unheard sub-agent came: ended; told, the main agent
+// having made a request since; handed, its answer put to the main agent; and
+// asked, the main agent having made a request since that.
+type subagentState struct{ ended, told, handed, asked bool }
 
 // subagentStarted says the sub-agent id works, again where it ended before.
 func (l *subagentLedger) subagentStarted(id string) {
@@ -63,12 +64,53 @@ func (l *subagentLedger) subagentCut(id string) {
 	}
 }
 
+// subagentHanded says the main agent was handed the end of the sub-agent id, for
+// a harness whose records tell it from the end ([mainAsksHanded]).
+func (l *subagentLedger) subagentHanded(id string) {
+	if state, ok := l.open.get(id); ok && state.ended {
+		state.handed = true
+		l.open.put(id, state)
+	}
+}
+
+// subagentHandedOn says a sub-agent's own sub-agent id ended, stopped where it was
+// stopped: its answer is its parent's to hear, and a parent that never did is
+// itself owed or cut.
+func (l *subagentLedger) subagentHandedOn(id string, stopped bool) {
+	if l.subagentEnds(id, stopped); !stopped {
+		l.open.take(id)
+	}
+}
+
 // mainAsks says the main agent made a request: it holds every end so far.
 func (l *subagentLedger) mainAsks() {
 	for id, state := range l.open.m {
-		if state.ended && !state.asked {
-			state.asked = true
+		if state.ended {
+			state.handed = true
 			l.open.put(id, state)
+		}
+	}
+	l.mainAsksHanded()
+}
+
+// mainAsksHanded says the main agent made a request: it holds every end handed
+// so far, and no other, as a harness that keeps a busy main agent's answers
+// back makes requests without them.
+func (l *subagentLedger) mainAsksHanded() {
+	for id, state := range l.open.m {
+		if state.ended {
+			state.told, state.asked = true, state.handed
+			l.open.put(id, state)
+		}
+	}
+}
+
+// mainFinished says the main agent ended its turn by itself: one it was told had
+// ended is owed nothing more, its answer read or left unread by choice.
+func (l *subagentLedger) mainFinished() {
+	for id, state := range l.open.m {
+		if state.told {
+			l.open.take(id)
 		}
 	}
 }

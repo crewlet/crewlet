@@ -76,6 +76,24 @@ func TestARunNamesNoShellThatEndedBeforeIt(t *testing.T) {
 	}
 }
 
+// A SHELL STILL RUNNING IS NAMED WHATEVER IT PRINTED: Copilot's word that one
+// ended is its result's last line, and those before are the shell's own.
+//
+// Mutation: look for the word anywhere in the result.
+func TestACopilotShellThatPrintsAnothersEndStillRuns(t *testing.T) {
+	t.Parallel()
+	got := shellsOf(Copilot{}, []string{
+		`{"type":"tool.execution_start","data":{"toolCallId":"c1","toolName":"bash","arguments":{"command":"make watch","mode":"async"}}}`,
+		`{"type":"tool.execution_complete","data":{"toolCallId":"c1","success":true,"result":{"content":"<command started in background with shellId: 0>","structuredContent":{"shellId":"0"}}}}`,
+		`{"type":"tool.execution_start","data":{"toolCallId":"c2","toolName":"read_bash","arguments":{"shellId":"0"}}}`,
+		`{"type":"tool.execution_complete","data":{"toolCallId":"c2","success":true,"result":{"content":"<shellId: 0 completed with exit code 0>\n` +
+			`<command with shellId: 0 is still running after 10 seconds.>","structuredContent":{"shellId":"0"}}}}`,
+		`{"type":"crewlet.over"}`})
+	if !slices.Equal(got, []string{"make watch"}) {
+		t.Errorf("the run names %q, want make watch", got)
+	}
+}
+
 // A COLLECTION TAKES THE NAMES A RUNNER'S OWN RESULT HOLDS as it takes a
 // decoder's list, the count past them too: Muse Code's script bounds its own.
 //
@@ -150,10 +168,19 @@ func TestACopilotRunTheScriptEndedIsWhatItsLastTurnWas(t *testing.T) {
 	}{
 		"a finished run":                      {subagentLines(t, Copilot{}, "1.0.114", "shell"), ""},
 		"an aborted idle after the interrupt": {late, ""},
+		"no result, as Copilot wrote none":    {subagentLines(t, Copilot{}, "1.0.114", "noresult"), ""},
+		"a failed turn, then one that ended":  {subagentLines(t, Copilot{}, "1.0.114", "recovered"), ""},
 		"a turn aborted before it":            {with(late, last, `{"type":"assistant.idle","data":{"aborted":true}}`), "aborted"},
 		"a turn that failed":                  {with(late, last, `{"type":"session.error","data":{"errorType":"query","message":"400 refused"}}`), "400 refused"},
 	} {
 		res := Copilot{}.Parse([]byte(strings.Join(tc.lines, "\n") + "\n"))
+		dec := Copilot{}.Events()
+		for _, line := range tc.lines {
+			dec.Line([]byte(line))
+		}
+		if !dec.Ended() {
+			t.Errorf("%s: the run never reported its end", name)
+		}
 		if res.Success != (tc.want == "") || !strings.Contains(res.Error, tc.want) || res.Text != "MAIN-DONE" {
 			t.Errorf("%s: success %v, error %q, text %q; want the error %q", name, res.Success, res.Error, res.Text, tc.want)
 		}

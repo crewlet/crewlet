@@ -81,23 +81,41 @@ func claudeOverLine(paths Paths) string {
 const copilotOverEvent = "crewlet.over"
 
 // copilotOver is [overWatch]'s condition for GitHub Copilot CLI, whose stream
-// lists no background work: the main agent is idle, or its turn failed, since
-// a request it made after the last sub-agent ended, and every sub-agent that
-// started has ended. ONE GIVEN MORE WORK STARTS AND ENDS WITH ITS OWN TURNS: no
-// `subagent` line says either (1.0.114), so it ends with the turn whose last
-// message asked for no tool.
+// lists no background work: the main agent is idle, or its turn failed, after a
+// request made since it was last handed a sub-agent's answer, and every
+// sub-agent that started has ended and been handed, as [copilotEvents] reads
+// both. ONE GIVEN MORE WORK STARTS AND ENDS WITH ITS OWN TURNS: no `subagent`
+// line says either (1.0.114), so it ends with the turn whose last message asked
+// for no tool.
 func copilotOver(paths Paths) string {
 	return fmt.Sprintf(`{ tail -n 50 %[1]s | grep -q -e '^{"type":"assistant.idle"' -e '^{"type":"session.error"' && awk '
-    /^\{"type":"(subagent\.(started|completed|failed)|assistant\.(turn_start|turn_end|message))"/ && match($0, /"agentId":"[^"]*"/) {
-      id = substr($0, RSTART, RLENGTH)
-      if ($0 ~ /^\{"type":"(subagent\.started|assistant\.turn_start)"/) { at[id] = 1; delete said[id] }
-      else if ($0 ~ /^\{"type":"assistant\.message"/) { if ($0 ~ /"toolRequests":\[\]/) said[id] = 1; else delete said[id] }
-      else if ($0 !~ /^\{"type":"assistant\.turn_end"/ || (id in said)) { delete at[id]; left = NR }
+    function val(s, k) { return match(s, "\"" k "\":\"[^\"]*\"") ? substr(s, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" }
+    function works(a) { work[a] = 1; delete owed[a]; delete said[a] }
+    function hand(a) { if (a in owed) { delete owed[a]; told = NR } }
+    function ends(a) { if (a in work) { delete work[a]; if (!(a in nested)) owed[a] = 1 } }
+    { type = substr($0, 10, index(substr($0, 10), "\"") - 1); at = index($0, ",\"agentId\":\"")
+      who = type == "system.notification" ? "" : val(at ? substr($0, at) : "", "agentId") }
+    type == "system.notification" { kind = substr($0, index($0, "\"kind\":{")); hand(val(kind, "agentId"))
+      if (run = val(kind, "runId")) for (a in flow) if (flow[a] == run) hand(a)
       next }
-    /"(agentId|parentToolCallId)":"/ { next }
-    /^\{"type":"assistant\.turn_start"/ { asked = NR }
-    /^\{"type":"(assistant\.idle|session\.error)"/ { done = NR }
-    /^\{"type":"result"/ { done = 0 }
-    END { for (id in at) exit 1; exit !(done > asked && asked > left) }' %[1]s; }`,
+    type == "subagent.started" { data = substr($0, 1, at); works(who); call[who] = val(data, "toolCallId")
+      if (index(data, "\"parentId\":\"")) nested[who] = 1
+      if (run = val(data, "workflowRunId")) flow[who] = run
+      next }
+    type == "tool.execution_start" { if (val($0, "toolName") ~ /^(read|write)_agent$/) { id = val($0, "toolCallId")
+        asks[id] = val($0, "agent_id"); gives[id] = val($0, "toolName") == "write_agent"
+        if (match($0, /"agent_ids":\[[^]]*/)) asks[id] = substr($0, RSTART + 13, RLENGTH - 13) } }
+    type == "tool.execution_complete" { id = val($0, "toolCallId"); if (gives[id] && /"success":true/) { n = split(asks[id], to, /[",]+/); for (i = 1; i <= n; i++) if (to[i] != "") works(to[i]) }
+      if (who == "") { if (id in asks && !gives[id]) hand(asks[id]); for (a in call) if (call[a] == id) hand(a) } }
+    who != "" { if (type == "assistant.turn_start") { if (!(who in work)) works(who); delete said[who] }
+      else if (type == "assistant.message") { if (/"toolRequests":\[\]/) said[who] = 1; else delete said[who] }
+      else if (type ~ /^subagent\.(completed|failed)$/ || type == "assistant.turn_end" && (who in said)) ends(who)
+      next }
+    /"parentToolCallId":"/ { next }
+    type == "assistant.turn_start" { done = 0 }
+    type == "model.call_start" { asked = NR }
+    type == "assistant.idle" || type == "session.error" { done = NR }
+    type == "result" { done = 0 }
+    END { for (a in work) exit 1; for (a in owed) exit 1; exit !(done > asked && asked > told) }' %[1]s; }`,
 		shellword.Quote(Copilot{}.Output(paths).Stdout))
 }

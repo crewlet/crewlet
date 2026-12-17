@@ -34,7 +34,8 @@ func shellRun(t *testing.T, sh boxShell, script string) string {
 //
 // Mutations, each red: judge Claude Code by its result, or by its task list,
 // alone; judge Copilot idle whatever its sub-agents do, or take an end no turn
-// has followed as heard, or miss that one given more work began again, or ended.
+// has followed as heard, or miss that one given more work began again, or ended,
+// or take a request of a main agent yet to be handed an answer for one with it.
 func TestARunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 	t.Parallel()
 	for _, run := range []struct {
@@ -43,9 +44,16 @@ func TestARunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 		over string
 	}{
 		{executor.ClaudeCodeName, "claude-code-2.1.310/shell", "25 26 27 28 "},
-		{"copilot", "copilot-1.0.114/shell", "38 39 "},
-		{"copilot", "copilot-1.0.114/again", "73 74 "},
+		{"copilot", "copilot-1.0.114/shell", "56 57 "},
+		{"copilot", "copilot-1.0.114/again", "87 88 "},
 		{"copilot", "copilot-1.0.114/againcut", ""},
+		{"copilot", "copilot-1.0.114/busy", ""},
+		{"copilot", "copilot-1.0.114/mid", "39 "},
+		{"copilot", "copilot-1.0.114/grand", "74 75 "},
+		{"copilot", "copilot-1.0.114/failed", "44 45 "},
+		{"copilot", "copilot-1.0.114/wf", "51 "},
+		{"copilot", "copilot-1.0.114/foreground", "77 78 "},
+		{"copilot", "copilot-1.0.114/noresult", "29 30 31 32 "},
 		{executor.ClaudeCodeName, "claude-code-2.1.310/default", ""},
 		{executor.ClaudeCodeName, "claude-code-2.1.310/ceiling", ""},
 	} {
