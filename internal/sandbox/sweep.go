@@ -45,6 +45,32 @@ const startLine = "crewlet-job"
 const procWords = `words() { s=; while IFS= read -r l || [ -n "$l" ]; do s="$s $l"; done < "/proc/$1/stat"; s=${s##*) }; } 2> /dev/null
 `
 
+// sweepBefore defines before, true where start $1 is earlier than $2. Starts
+// are clock ticks since boot, past 2³¹ after 248 days at 100 a second, and
+// mksh wraps at 2³¹, so it compares their digits, nine at a time.
+const sweepBefore = `before() {
+  [ ${#1} -eq ${#2} ] || { [ ${#1} -lt ${#2} ]; return; }
+  if [ ${#1} -le 9 ]; then [ "$1" -lt "$2" ]; return; fi
+  _h=${1%?????????} _k=${2%?????????}
+  [ "$_h" = "$_k" ] || { [ ${#_h} -le 9 ] && [ ${#_k} -le 9 ] && [ "$_h" -lt "$_k" ]; return; }
+  _l=${1#"$_h"} _m=${2#"$_k"}; [ ${#_l} -le 9 ] && [ ${#_m} -le 9 ] && [ "$_l" -lt "$_m" ]
+}
+`
+
+// jobGap is what a start runs before it starts the job: forks, until one starts
+// a clock tick later than the exec's shell did. A sweep takes what started no
+// earlier than the job's tick, so a setup command's server started a moment
+// before would share it and go with the job; this way every process already
+// there started in an earlier tick, read on the clock the sweep compares. A
+// /proc it cannot read leaves no gap, and 5,000 forks (a tick is 10 ms, a fork
+// far less) bound one whose clock never moves.
+const jobGap = `(` + procWords + sweepBefore + `words "$$"; set -- $s; z=${20:-}; i=0
+case $z in *[!0-9]*) z=;; esac
+while [ -n "$z" ] && [ "$i" -lt 5000 ]; do
+  i=$((i+1)); : & words "$!"; wait "$!"; set -- $s; before "$z" "${20:-0}" && break
+done) 2> /dev/null
+`
+
 // startReport is what a start prints after backgrounding the job in its exec:
 // `crewlet-job <start> <group>` ([jobStart]), and the job's pid on a line of
 // its own, last. The pid is a child this shell has not waited for, so the
@@ -78,18 +104,10 @@ func reportedStart(output string) (jobStart, bool) {
 // parent of one whose parent is outside the box. A line meeting a pid the
 // listing lacks is TORN, and the listing is made again ([sweepReady]). A box
 // whose sweeping exec has a line reaching pid 1 shares another's (an operator's
-// `--pid host`), and takes the job's group alone. Starts are clock ticks since
-// boot, past 2³¹ after 248 days at 100 a second, so before compares them nine
-// digits at a time: mksh wraps at 2³¹.
+// `--pid host`), and takes the job's group alone. Starts are compared by
+// [sweepBefore].
 const sweepScan = `init=1; outside=0
-` + procWords + `before() {
-  [ ${#1} -eq ${#2} ] || { [ ${#1} -lt ${#2} ]; return; }
-  if [ ${#1} -le 9 ]; then [ "$1" -lt "$2" ]; return; fi
-  _h=${1%?????????} _k=${2%?????????}
-  [ "$_h" = "$_k" ] || { [ ${#_h} -le 9 ] && [ ${#_k} -le 9 ] && [ "$_h" -lt "$_k" ]; return; }
-  _l=${1#"$_h"} _m=${2#"$_k"}; [ ${#_l} -le 9 ] && [ ${#_m} -le 9 ] && [ "$_l" -lt "$_m" ]
-}
-line() { a=$1; while :; do
+` + procWords + sweepBefore + `line() { a=$1; while :; do
   eval "q=\$_p$a"
   [ "$q" = "$init" ] && { r=init; return; }
   [ "$q" = "$outside" ] && { r=outside; return; }

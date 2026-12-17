@@ -178,6 +178,7 @@ func TestEveryBoxScriptOfTheSandboxHoldsItsNumbersInAShellOf32BitIntegers(t *tes
 		"a sweep's stop":         sweepScan + sweepReady + sweepTell("STOP"),
 		"a pod's sweep":          kubeSweep(sweepEnd),
 		"a start's report":       "sleep 1 & " + startReport,
+		"a start's gap":          jobGap + "sleep 1 & " + startReport,
 		"a pod's write":          kubeWriting("/home/box/f", "/home/box/.s", 5),
 		"a pod's streamed write": kubeLanding("/home/box/f", "/home/box/.s", 5),
 		"a kept pod's scan":      scan,

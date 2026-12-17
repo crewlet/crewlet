@@ -226,3 +226,38 @@ func TestASweptJobsOwnTeardownRunsToItsEnd(t *testing.T) {
 		})
 	}
 }
+
+// A PROCESS STARTED JUST BEFORE THE JOB IS NOT THE JOB'S, in a container and in
+// a pod: a setup command's server started a moment before the job may share its
+// clock tick, the unit a sweep knows a start in.
+//
+// Mutation: start the job at once, and a server that shares its tick is ended
+// with it.
+func TestAProcessStartedJustBeforeTheJobIsNotTheJobs(t *testing.T) {
+	t.Parallel()
+	for kind, newBox := range sweptBoxes(t) {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			box, dir := newBox(t), t.TempDir()
+			for i := range 15 {
+				at := filepath.Join(dir, strconv.Itoa(i))
+				if _, err := box.Exec(t.Context(), "setsid /bin/sh -c "+shellword.Quote(idles(at))+" > /dev/null 2>&1 &",
+					sandbox.ExecOptions{Cwd: box.Home()}); err != nil {
+					t.Fatalf("the setup command: %v", err)
+				}
+				job, err := box.StartBackground(t.Context(), "/bin/sh -c 'while :; do sleep 0.05; done' > /dev/null 2>&1",
+					sandbox.ExecOptions{Cwd: box.Home()})
+				if err != nil {
+					t.Fatalf("StartBackground: %v", err)
+				}
+				server := pidOnceIn(t, at)
+				if err := box.KillJob(t.Context(), job); err != nil {
+					t.Fatalf("KillJob: %v", err)
+				}
+				if alive, what := runs(t, server); !alive {
+					t.Fatalf("round %d: the server started just before the job went with it: %s", i, what)
+				}
+			}
+		})
+	}
+}

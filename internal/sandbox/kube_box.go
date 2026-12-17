@@ -56,7 +56,7 @@ func (b *kubeBox) StartBackground(ctx context.Context, cmd string, opts ExecOpti
 	q := shellword.Quote
 	// THE LAST JOB'S RECORD GOES BEFORE THIS ONE STARTS, so a start failing part
 	// way leaves this job with none, never with that one's.
-	body := "rm -f " + q(kubeJobFile) + "; /bin/sh -c " + q(cmd) + " </dev/null >/dev/null 2>&1 & " +
+	body := "rm -f " + q(kubeJobFile) + "; " + jobGap + "/bin/sh -c " + q(cmd) + " </dev/null >/dev/null 2>&1 & " +
 		startReport + `; echo "${20} $g $p" > ` + q(kubeJobFile) // what is reported, recorded too
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()

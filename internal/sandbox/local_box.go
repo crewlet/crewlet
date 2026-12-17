@@ -787,7 +787,7 @@ func (b *containerBox) StartBackground(ctx context.Context, cmd string, opts Exe
 	if err := removeRecord(b.layout, startRecord); err != nil {
 		localLog.Warn("local_sandbox_job_start_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
 	}
-	args, err := b.execArgv(cmd+" & "+startReport, opts)
+	args, err := b.execArgv(jobGap+cmd+" & "+startReport, opts)
 	if err != nil {
 		return "", err
 	}
