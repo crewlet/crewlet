@@ -189,12 +189,12 @@ var relationClasses = []Class{
 //
 // Stage first (a half-enrolled principal holds permissions it may not use).
 // Then the class: none is REFUSED (a build mistake the completeness test and
-// [Router.Handle] catch), with NO error: [Decision.Unknown] would 503 forever. Then the verb's bars ([rule.humanOnly], [rule.seatOnly],
-// [rule.seated], [rule.presence] before the class, or after it where the bar
-// spares the self arm; [assistBar], [concealed]), a seat grant
-// ([rule.seatGrant]; an agent's whole answer), the class (admin path before
-// the chart, which can fail; the row's app after the relation, [withApp]), the
-// step-up proof last ([ReasonStepUp]). [Combine] keeps the order.
+// [Router.Handle] catch), with NO error: [Decision.Unknown] would 503 forever.
+// Then the verb's bars ([rule.humanOnly], [rule.seatOnly], [rule.seatOwn],
+// [rule.seated], [rule.presence]; before the class, or after where the bar
+// spares the self arm; [assistBar], [concealed]), a seat grant ([rule.seatGrant];
+// an agent's whole answer), the class (admin path before the chart, the row's
+// app after it, [withApp]), the step-up proof last. [Combine] keeps the order.
 func Decide(ctx context.Context, p iam.Principal, a Action, o Object, chart Chart,
 	clock fleettime.Clock) Decision {
 
@@ -246,6 +246,17 @@ func decide(ctx context.Context, p iam.Principal, a Action, o Object, chart Char
 	// [rule.seatOnly].
 	if r.seatOnly && p.Kind != iam.KindSeat {
 		return concealed(ctx, p, r, o, chart, Decision{Reason: ReasonSeatOnly})
+	}
+	// AND AN AGENT TAKES AN OWN-SEAT VERB ON ITS OWN OBJECT ALONE, before
+	// the class could admit it as a seat's lead; an owner nobody has read yet
+	// is to be resolved, as the class would say. See [rule.seatOwn].
+	if r.seatOwn && p.Kind == iam.KindSeat {
+		if o.Unresolved {
+			return Decision{Reason: ReasonNotSelf, Err: ErrUnresolved}
+		}
+		if o.Owner == "" || p.Seat != o.Owner {
+			return concealed(ctx, p, r, o, chart, Decision{Reason: ReasonNotSelf})
+		}
 	}
 	// AND A VERB MADE AS A SEAT IS NOT A CREDENTIAL'S ACTING AS ITSELF,
 	// whatever it holds: no permission gives it a seat to be answered or
