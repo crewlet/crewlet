@@ -34,13 +34,12 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 
 // Reference role: a lead with a roster and a production executor's surface
 // (referenceExecutor), measured with EVERY section a tool on it turns on
-// (escalation, which a lead on the default tracker carries every turn, and
-// the code guidance) and no tool catalogue, which the harness delivers. The
-// code sections render only for a company hosting code, so their room is
-// charged to those prompts alone. Measured at ~1,234, with `## Your memory`
-// (~77, ADR-0211), the work left running (~95, ADR-0212: chosen before the turn
-// ends, so no tool's answer can teach it) and the notes' room (MemoryNoteTokens;
-// agy's note, ~101): ~3% headroom, so the next sentence must justify a raise.
+// (escalation, which a lead on the default tracker carries every turn, and the
+// code guidance, which only a company hosting code renders) and no tool
+// catalogue, which the harness delivers. Measured at ~1,234, with `## Your
+// memory` (~77, ADR-0211), the work left running (~95, ADR-0212: chosen before
+// the turn ends, so no tool's answer can teach it) and the notes' room
+// (MemoryNoteTokens, ~101): ~3% headroom, so the next sentence justifies a raise.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,

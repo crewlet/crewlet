@@ -55,8 +55,9 @@ func TestARunWhoseBoxStopsReportingIsEnded(t *testing.T) {
 			if tc.first != nil {
 				rig.reports("t1", *tc.first)
 			}
-			fired := rig.tick()
+			fired, waited := rig.tick(), time.Duration(0)
 			for range 4 * heldMissed {
+				waited += HoldBeat - time.Second
 				rig.now = rig.now.Add(HoldBeat - time.Second)
 				if tc.then != nil {
 					rig.reports("t1", *tc.then)
@@ -65,7 +66,6 @@ func TestARunWhoseBoxStopsReportingIsEnded(t *testing.T) {
 					break
 				}
 			}
-			waited := rig.now.Sub(time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC))
 			if fired != tc.fired || rig.get("t1").Launch.EndedHeldSilent != (tc.fired == 1) {
 				t.Fatalf("fired %d, recorded %v after %s; want fired %d", fired,
 					rig.get("t1").Launch.EndedHeldSilent, waited, tc.fired)
