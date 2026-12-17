@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -1346,9 +1347,9 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 	}
 	// A SEATS NODE WITH BOX RUNS, Claude Code's, keeps Gitlet two cores' shape
 	// of 8 GiB on four and its boxes the rest (nodebudget's order of keeping).
-	claude, _ := executor.ResidentPeakOf("claude-code")
+	claude, _ := executor.ResidentPeakOn("claude-code", sandbox.Direct)
 	boxNode := budgetNode(t, nodeWork(true), 4)
-	boxNode.Harnesses = []string{"claude-code"}
+	boxNode.Runs = []config.HostRun{{Harness: "claude-code", Cell: config.PlacementDirect}}
 	boxLines := boxNode.WithSets(8<<30, 4, 0) // its sets come from the box line, whatever Gitlet's lanes
 	if kept := int64(8<<30) - boxLines.Kept(); kept != 2*gitproc.CoreMemory {
 		t.Errorf("a seats node of 8 GiB on four cores with box runs keeps Gitlet %d, want two cores' shape", kept)
@@ -1374,8 +1375,8 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 		fmt.Sprintf("keeps %s of it for every git transfer it admits at once and %s for each core its git runs on",
 			amount(t, gitproc.TransferMemory), amount(t, cache.ServingMemoryPerCore)),
 		fmt.Sprintf("the cores the memory backs at %s a core", amount(t, gitproc.CoreMemory)),
-		fmt.Sprintf("with Claude Code's %s MiB runs, a seats node of 8 GiB on four cores keeps Gitlet %s, two "+
-			"cores' shape, and its boxes %s MiB.", mib(claude.Base()), amount(t, 2*gitproc.CoreMemory),
+		fmt.Sprintf("with Claude Code's %s MiB runs in `direct` boxes, a seats node of 8 GiB on four cores keeps "+
+			"Gitlet %s, two cores' shape, and its boxes %s MiB.", mib(claude.Base()), amount(t, 2*gitproc.CoreMemory),
 			mib(boxLines.Boxes)),
 		fmt.Sprintf("a node of 64 cores and 16 GiB admits %d transfers rather than %d, and runs as the %s-core node "+
 			"its memory makes it", wide, gitproc.TransfersPerProcess*64, word(t, int((16<<30)/gitproc.CoreMemory))),

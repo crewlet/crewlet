@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // RESIDENT PEAK. On a `direct` or unbounded `container` cell a run's harness
@@ -136,6 +137,22 @@ func measuredPeak(release string, base, at16, at64, at128, at256 int64) Resident
 // ResidentPeak is this runner's harness's declared peak memory
 // ([Harness.ResidentPeak]).
 func (r *Runner) ResidentPeak() ResidentPeak { return r.harness.ResidentPeak() }
+
+// ResidentPeakOn is what a run of the harness named name holds of its node's
+// memory in a box in cell: the harness's declared curve, each point with what
+// the cell holds for a job beside it ([sandbox.JobMemory]). What a node sizes
+// its boxes' line by and weighs a launch at; false for a name no runner has.
+func ResidentPeakOn(name string, cell sandbox.Placement) (ResidentPeak, bool) {
+	peak, ok := ResidentPeakOf(name)
+	if !ok {
+		return ResidentPeak{}, false
+	}
+	peak.Points = slices.Clone(peak.Points)
+	for i := range peak.Points {
+		peak.Points[i].Resident += sandbox.JobMemory(cell)
+	}
+	return peak, true
+}
 
 // ResidentPeakOf is the declared peak of the runner whose harness is named
 // name; false for a name no runner has.

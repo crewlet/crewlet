@@ -15,6 +15,12 @@ import (
 	"github.com/crewlet/crewlet/internal/procgroup"
 )
 
+// Memory is what a supervisor holds of its node's memory for as long as its job
+// runs. Measured on linux/amd64 with the release build: 9.2 to 9.5 MiB of
+// anonymous memory over three runs, which grows with neither the job nor its
+// length. Its program's pages are the engine's own, held once for both.
+const Memory = 10 << 20
+
 // Available reports whether this kernel lets the engine's processes be child
 // subreapers; the error is why not: a seccomp filter over the engine, since
 // every kernel from 3.4 has it. Asked by the call [Run] makes, with the value
