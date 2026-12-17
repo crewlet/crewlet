@@ -1335,7 +1335,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		}
 		// AND ITS HARNESS'S OWN TOTAL, where it keeps one ([chargedTotal]).
 		if t, ok := r.harness.(usageTotalled); ok {
-			total, err := t.usageTotal(ctx, box, paths)
+			total, err := t.usageTotal(ctx, box, paths, got.before)
 			if err != nil {
 				return sandbox.Result{}, err
 			}

@@ -45,7 +45,7 @@ var qwenSecondRunChat = runSpend{input: 20, output: 10}
 func TestARunWithRecallIsChargedItsUsageLineAndNoEarlierRunsInAKeptHome(t *testing.T) {
 	first, second := qwenUsageFixture(t)
 	box := qwenUsageBox(t, strconv.Itoa(len(first)), first+second)
-	total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box))
+	total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box), &recordSpend{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
 	first, _ := qwenUsageFixture(t)
 	// A kill -9 writes no line: the file stands at its launch size.
 	box := qwenUsageBox(t, strconv.Itoa(len(first)), first)
-	total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box))
+	total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box), &recordSpend{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
 	first, second := qwenUsageFixture(t)
 	read := func(file string) usageTotal {
 		box := qwenUsageBox(t, strconv.Itoa(len(first)), file)
-		total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box))
+		total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box), &recordSpend{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +142,7 @@ func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
 func TestAUsageLineTheShellRewroteNeverChargesLessThanTheChatFile(t *testing.T) {
 	line := `{"models":{"stub-model":{"requests":3,"inputTokens":1,"outputTokens":1,"cachedTokens":0}}}` + "\n"
 	box := qwenUsageBox(t, "0", line)
-	total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box))
+	total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box), &recordSpend{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestAUsageFileThatDoesNotReadWholeLeavesTheChatFilesChargeAndAGap(t *testin
 	} {
 		t.Run(name, func(t *testing.T) {
 			box := qwenUsageBox(t, tc.before, tc.file)
-			total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box))
+			total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box), &recordSpend{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -191,5 +191,25 @@ func TestTheLaunchRecordsTheUsageFilesSizeBeforeQwenCodeStarts(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Fatalf("the launch's size record does not name %q:\n%s", want, script)
 		}
+	}
+}
+
+// THE EARLIER RUNS' SHARE COMES OFF EVERY FIGURE, the cache's own and a failed
+// request whose line is too long to read among them: what is left is the run's.
+//
+// Mutation: leave the cached tokens on, or count no failed request off a line
+// past the bound, and it goes red.
+func TestASessionsEarlierRunsComeOffEveryFigureOfItsUsageLine(t *testing.T) {
+	t.Parallel()
+	chat := &qwenChatCount{}
+	chat.Line([]byte(`{"type":"system",` + qwenResponseHead + `,"input_token_count":100,` +
+		`"cached_content_token_count":60,"output_token_count":7}}}`))
+	chat.Skipped(LongLine{Head: []byte(`{"type":"system",` + qwenErrorHead + `,"error_message":"`)})
+	whole := qwenUsageLines([]byte(`{"models":{"m":{"requests":4,"inputTokens":350,"outputTokens":27,` +
+		`"cachedTokens":210}}}` + "\n"))
+	got := whole.past(chat.recordSpend())
+	want := usageTotal{requests: 2, spend: runSpend{input: 100, cacheRead: 150, output: 20}}
+	if got != want {
+		t.Fatalf("the run's own share reads %+v, want %+v", got, want)
 	}
 }
