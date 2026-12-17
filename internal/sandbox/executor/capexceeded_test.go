@@ -447,15 +447,21 @@ func capFixture(t *testing.T, dir, release, name string) string {
 // ITS CAP by more than the requests in flight, at every place a decoder reads
 // such a stop: it fails as past its cap, and the stop is still said, so a gap
 // the stop made reads as expected (internal/sandbox's gapJudged, which reads
-// StoppedAtCap). A decoder that says only the verdict loses that stop.
+// StoppedAtCap). A decoder that says only the verdict loses that stop. The
+// same runner's run that ended by itself is no stop.
 //
-// Mutation: have any one decoder set RoundCapped in place of StoppedAtCap, or
-// clear the stop where the count is past the cap, and its row goes red.
+// Mutation: have any one decoder set RoundCapped in place of StoppedAtCap, set
+// the stop on any end, or clear it where the count is past the cap, and its
+// row goes red.
 func TestEveryRunItsEnforcerStoppedStaysStoppedPastItsCap(t *testing.T) {
 	t.Parallel()
 	for _, c := range capStopSites {
 		t.Run(c.site, func(t *testing.T) {
 			t.Parallel()
+			plain := requestStreams[c.h.Name()](4)
+			if decoded(c.h, plain).Result().StoppedAtCap || c.h.Parse([]byte(plain[strings.LastIndex(plain, "\n")+1:])).StoppedAtCap {
+				t.Errorf("a run that ended by itself reads as stopped at its cap")
+			}
 			stream := c.stream(t)
 			dec := decoded(c.h, stream)
 			made, turnCap := dec.Requests(), dec.Requests()-dec.InFlight()-1
