@@ -1,0 +1,24 @@
+{
+  "release": "2.0.15",
+  "measured": "a headless Grok Build 2.0.15 run with the runner's --disallowed-tools below, capped (3) and not, against a local stand-in for the API: its main agent's Task sub-agent called CreateGoal first; the tools each sub-agent request offered, and what that call returned, read off the requests the stand-in recorded (the same in both)",
+  "disallowed": "AskQuestion,SwitchMode,Execute,CreateGoal,UpdateGoal",
+  "subagent_offered": [
+    "Shell",
+    "Glob",
+    "Grep",
+    "Await",
+    "Read",
+    "Delete",
+    "StrReplace",
+    "Write",
+    "EditNotebook",
+    "TodoWrite",
+    "WebSearch",
+    "Task",
+    "GetMcpTools",
+    "ListMcpResources",
+    "FetchMcpResource",
+    "CallMcpTool"
+  ],
+  "subagent_create_goal": "Tool not found: CreateGoal. Available tools: Shell, Glob, Grep, Await, Read, Delete, StrReplace, Write, EditNotebook, TodoWrite, WebSearch, Task, GetMcpTools, ListMcpResources, FetchMcpResource, CallMcpTool"
+}
