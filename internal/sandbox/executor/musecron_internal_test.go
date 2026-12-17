@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // A MUSE CODE RUN'S HOOK REFUSES ITS SCHEDULING TOOLS AND NOTHING ELSE: run on
@@ -235,7 +236,7 @@ func TestAMuseRunStartsOnlyWhereMuseReportsItsSchedulingOffLive(t *testing.T) {
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	const ours = "sha256:c0ff"
 	inspect := func(active bool, status, digest string) string {
-		return fmt.Sprintf("{\n  \"active\": %v,\n  \"package_sha256\": %q,\n  \"runtime_capabilities\": [\n    {\n      \"status\": %q\n    }\n  ]\n}\n",
+		return fmt.Sprintf("{\n  \"active\": %v,\n  \"record\": {\n    \"package_sha256\": %q\n  },\n  \"runtime_capabilities\": [\n    {\n      \"status\": %q\n    }\n  ]\n}\n",
 			active, digest, status)
 	}
 	live := inspect(true, "trusted_enabled", ours)
@@ -307,4 +308,47 @@ esac
 			}
 		})
 	}
+}
+
+// MUSE'S PACKAGE DIGEST IS READ AT ITS PATH, AND ONLY THERE: the run's check
+// reads Muse Code 1.4.25's real answers (an install's, testdata/muse/1.4.25,
+// and an approved inspect's of a probe plugin, its cron-off directory) at
+// `installed.package_sha256` and `record.package_sha256`, under every awk a
+// box may carry; a key of that name elsewhere, a path holding two strings, or
+// an answer cut short reads as none, so the check refuses. Mutations, each
+// red: read the first package_sha256 anywhere; take the last of two; read a
+// cut answer.
+func TestMusesPackageDigestIsReadAtItsPathAndOnlyThere(t *testing.T) {
+	t.Parallel()
+	read := func(name string) string {
+		raw, err := os.ReadFile(filepath.Join("testdata", "muse", "1.4.25", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	inspect := read("cron-off/inspect-approved.json")
+	cases := []struct{ doc, at, want string }{
+		{read("plugin-install.json"), "installed.package_sha256",
+			"sha256:bf6b9b8c173702da61ca05d5b607aec0e1946cc50e6ae1294c31fec64ca0574c"},
+		{inspect, "record.package_sha256", "sha256:3e685693ec6e8d0b8d9135d6e2fe9048c251e01cae92fb64dfb1a8caa693c627"},
+		{inspect, "package_sha256", ""},
+		{inspect[:strings.Index(inspect, `"source"`)], "record.package_sha256", ""}, // past its digest, cut
+		{`{"record":{"package_sha256":"sha256:a","package_sha256":"sha256:b"}}`, "record.package_sha256", ""},
+		{`{"plugin":{"package_sha256":"sha256:a"},"record":{"x":["a\"b",{"package_sha256":"sha256:c"}],"package_sha256":"sha256:d"}}`,
+			"record.package_sha256", "sha256:d"},
+	}
+	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+		for i, c := range cases {
+			cmd := exec.Command("sh", "-c", awk.with("awk -v at="+c.at+" "+shellword.Quote(museJSONAt)))
+			cmd.Stdin = strings.NewReader(c.doc)
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("case %d: %v", i, err)
+			}
+			if got := strings.TrimSuffix(string(out), "\n"); got != c.want {
+				t.Errorf("case %d reads %q at %s, want %q", i, got, c.at, c.want)
+			}
+		}
+	})
 }

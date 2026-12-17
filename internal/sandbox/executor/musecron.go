@@ -106,7 +106,7 @@ func museCronOff(paths Paths) string {
 	q := shellword.Quote
 	errs := q(paths.WorkDir() + "/muse-cron-off-error")
 	installed := q(paths.MuseCronOffInstall())
-	digest := `sed -n 's/.*"package_sha256": *"\(sha256:[0-9a-f]*\)".*/\1/p' | head -n 1`
+	digest := func(at string) string { return "awk -v at=" + at + " " + shellword.Quote(museJSONAt) }
 	inspect := `muse plugins inspect ` + museCronOffPlugin + ` --json < /dev/null 2> /dev/null`
 	refuse := `printf 'crewlet: %s. The run was refused before Muse Code started.\n' "$cw" >&2; exit 1`
 	var b strings.Builder
@@ -120,8 +120,8 @@ func museCronOff(paths Paths) string {
 	line(`rm -f %s; ci=$(%s)`, errs, inspect)
 	line(`case "$ci" in *'"active": true'*) case "$ci" in *'"status": "trusted_enabled"'*) ;; *) cw="Muse Code reports the hook of the run's plugin %[1]s, which refuses its scheduling tools, as $(printf '%%s' "$ci" | sed -n 's/.*"status": "\([a-z_]*\)".*/\1/p' | head -n 1), not trusted and enabled"; %[2]s;; esac;; *) cw="Muse Code does not report the run's plugin %[1]s, which refuses its scheduling tools, as active"; %[2]s;; esac`,
 		museCronOffPlugin, refuse)
-	line(`gi=$(cat %[2]s 2> /dev/null | %[1]s); ga=$(printf '%%s\n' "$ci" | %[1]s); [ -n "$gi" ] && [ "$ga" = "$gi" ] || { cw="Muse Code's active plugin %[3]s, which refuses its scheduling tools, is not the package the run installed (it reports ${ga:-no digest}, the install ${gi:-none})"; %[4]s; }`,
-		digest, installed, museCronOffPlugin, refuse)
+	line(`gi=$(%[1]s < %[2]s 2> /dev/null); ga=$(printf '%%s\n' "$ci" | %[5]s); [ -n "$gi" ] && [ "$ga" = "$gi" ] || { cw="Muse Code's active plugin %[3]s, which refuses its scheduling tools, is not the package the run installed (it reports ${ga:-no digest}, the install ${gi:-none})"; %[4]s; }`,
+		digest("installed.package_sha256"), installed, museCronOffPlugin, refuse, digest("record.package_sha256"))
 	return b.String()
 }
 
@@ -134,3 +134,33 @@ func museCronJobsGone(paths Paths) string {
 	return fmt.Sprintf(`for z in %s/*/*/*/"$s"; do [ ! -d "$z" ] || find "$z" -name 'cron.db*' -exec rm -f {} + || { echo 'crewlet: the jobs Muse Code'"'"'s session holds could not be removed, so they could fire in the run, and it does not start' >&2; exit 1; }; done
 `, shellword.Quote(paths.MuseSessions()))
 }
+
+// museJSONAt is the awk printing the one string a JSON document on stdin
+// holds at the dotted path `at`, as Muse Code answers it (the install's
+// `installed.package_sha256`, inspect's `record.package_sha256`, measured on
+// 1.4.25), however it is laid out: nothing where the document is cut short, or
+// holds no string there or more than one, so no line elsewhere is read as it.
+const museJSONAt = `{ doc = doc $0 "\n" }
+END {
+	n = length(doc); d = 0; hits = 0
+	for (i = 1; i <= n; i++) {
+		c = substr(doc, i, 1)
+		if (c == "\"") {
+			s = ""
+			for (i++; i <= n; i++) {
+				c = substr(doc, i, 1)
+				if (c == "\\") { s = s c substr(doc, i + 1, 1); i++; continue }
+				if (c == "\"") break
+				s = s c
+			}
+			if (d > 0 && obj[d] && wantkey[d]) { key[d] = s; wantkey[d] = 0; continue }
+			p = ""
+			for (j = 1; j <= d; j++) p = p (j > 1 ? "." : "") key[j]
+			if (p == at) { hits++; got = s }
+		} else if (c == "{") { d++; obj[d] = 1; wantkey[d] = 1; key[d] = "" }
+		else if (c == "[") { d++; obj[d] = 0; key[d] = "[]" }
+		else if (c == "}" || c == "]") d--
+		else if (c == "," && obj[d]) wantkey[d] = 1
+	}
+	if (hits == 1 && d == 0) print got
+}`

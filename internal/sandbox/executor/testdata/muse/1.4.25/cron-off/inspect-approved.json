@@ -1,0 +1,74 @@
+{
+  "active": true,
+  "active_scope": "installed-plugin",
+  "capability_diagnostics": [],
+  "diagnostics": [],
+  "effective_capabilities": [],
+  "effective_capabilities_scope": "plugin-capability-snapshot",
+  "plugin": {
+    "capabilities": {
+      "commands": [],
+      "hooks": [
+        {
+          "async": false,
+          "command": [
+            "sh",
+            "hooks/deny.sh"
+          ],
+          "compatibility_name": null,
+          "event": "PreToolUse",
+          "id": "pretooluse-cron",
+          "matcher": null,
+          "shell_command": null,
+          "source_path": "/tmp/pl/.local/share/muse/plugins/cache/local/cron-off-probe/3e685693ec6e8d0b8d9135d6e2fe9048c251e01cae92fb64dfb1a8caa693c627/package/hooks/deny.sh",
+          "source_relative_path": "hooks/deny.sh",
+          "timeout_ms": 10000
+        }
+      ],
+      "mcp_servers": [],
+      "reminders": [],
+      "session_providers": [],
+      "skills": []
+    },
+    "description": "probe",
+    "display_name": "probe",
+    "id": "cron-off-probe",
+    "manifest_family": "native",
+    "version": "1.0.0"
+  },
+  "record": {
+    "cache_path": "/tmp/pl/.local/share/muse/plugins/cache/local/cron-off-probe/3e685693ec6e8d0b8d9135d6e2fe9048c251e01cae92fb64dfb1a8caa693c627/package",
+    "description": "probe",
+    "display_name": "probe",
+    "enabled": true,
+    "id": "cron-off-probe",
+    "installed_at": "2026-12-17T12:31:27.765559232Z",
+    "manifest_family": "native",
+    "manifest_sha256": "sha256:fdf82dc728ba355032f9a29b9ae876767cb147fb610561fa10fe64ca8e61ffdc",
+    "package_sha256": "sha256:3e685693ec6e8d0b8d9135d6e2fe9048c251e01cae92fb64dfb1a8caa693c627",
+    "source": {
+      "path": "/tmp/gm/cop",
+      "provenance": "native-local"
+    },
+    "trust": "user-local",
+    "updated_at": null,
+    "version": "1.0.0"
+  },
+  "runtime_capabilities": [
+    {
+      "candidate": {
+        "capability_id": "pretooluse-cron",
+        "definition_hash": "sha256:02a3263ac541b53d02504395e30f2466fecfc07fc7094e142812744d7376880f",
+        "display_path": "plugin://cron-off-probe/hook/pretooluse-cron",
+        "kind": "hook",
+        "plugin_id": "cron-off-probe",
+        "source_digest": "sha256:3e685693ec6e8d0b8d9135d6e2fe9048c251e01cae92fb64dfb1a8caa693c627",
+        "stable_id": "plugin:cron-off-probe:hook:pretooluse-cron"
+      },
+      "diagnostic": null,
+      "status": "trusted_enabled"
+    }
+  ],
+  "valid": true,
+  "warning": "third-party plugin: hooks require review before activation"
+}

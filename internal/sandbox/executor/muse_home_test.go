@@ -225,8 +225,8 @@ func TestAKilledMuseRunsInstructionsLeaveTheHomeAtTheNextStart(t *testing.T) {
 // does once the script installed and approved the plugin refusing its
 // scheduling tools (measured): the install's answer naming the package's
 // digest, then `plugins inspect` reporting it active, its hook trusted_enabled
-// and the same digest. Other calls, the install's record included, are left
+// and the same digest under record. Other calls, the install's record included, are left
 // to the stand-in.
-const museCronOffLive = `case "$1 $2 $3" in "plugins inspect crewlet-cron-off") printf '%s\n' '{' '  "active": true,' '  "package_sha256": "sha256:c0ff",' '  "runtime_capabilities": [{"status": "trusted_enabled"}]' '}'; exit 0;;
+const museCronOffLive = `case "$1 $2 $3" in "plugins inspect crewlet-cron-off") printf '%s\n' '{' '  "active": true,' '  "record": {"package_sha256": "sha256:c0ff"},' '  "runtime_capabilities": [{"status": "trusted_enabled"}]' '}'; exit 0;;
 "plugins install "*/muse-cron-off-plugin) printf '%s\n' '{' '  "installed": {' '    "package_sha256": "sha256:c0ff"' '  }' '}';; esac
 `
