@@ -679,10 +679,10 @@ var kimiDefaultTools = []string{
 // kimiWorkflowTools is Kimi Code's multi-agent workflow, off in every run
 // (docs/concepts/llm-backends.md, "Workflows"): left out of every run's
 // allowlist and posted as the session's disabled_tools (kimi_driver.js), which
-// holds every agent of the session, one whose own profile lists it included.
-// Kimi's own refusal is not enough: it stands only while the session's swarm
-// mode is off, and a continued session keeps the mode it was left in (measured
-// on 2.7.2: with it on, the swarm ran).
+// holds an agent whose own profile lists a tool as well (measured with the web
+// tools, not with this one). Kimi's own refusal is not enough: it stands only
+// while the session's swarm mode is off, and a continued session keeps the mode
+// it was left in (measured on 2.7.2: with it on, the swarm ran).
 var kimiWorkflowTools = []string{"AgentSwarm"}
 
 // kimiGoalTools is Kimi's goal tools, offered only to a run with a turn cap:

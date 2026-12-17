@@ -138,8 +138,8 @@ const webTools = ["FetchURL", "WebSearch"]
 const goalTools = ["CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal"]
 
 // workflowTools is Kimi's multi-agent workflow, posted as the session's
-// disabled_tools on every run, so no agent of it starts one, whether or not the
-// session's swarm mode is on (kimi.go, kimiWorkflowTools).
+// disabled_tools on every run beside the allowlist that leaves it out (kimi.go,
+// kimiWorkflowTools, says which of the two was measured).
 const workflowTools = ["AgentSwarm"]
 
 // disabledTools is the session's disabled_tools for this run ([workflowTools],

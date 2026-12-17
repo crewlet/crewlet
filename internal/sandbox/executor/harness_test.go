@@ -100,35 +100,39 @@ func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 
 // A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS, AND ITS WEB WHERE THE ENTRY DENIES
 // IT, all on one --disallowedTools, which on 2.1.330 refused them under
-// bypassPermissions, in subagents too. The list takes values until the next flag, so a flag follows it.
+// bypassPermissions, in subagents too. The list takes values until the next
+// flag, so nothing but those names stands before one. Read off the argv the
+// harness was started with, since a run's script adds flags of its own.
 //
-// Mutation: drop the list, leave a tool off it, or put the web tools on a
-// --disallowedTools of their own, and this fails.
+// Mutation: drop the list, leave a tool off it, or add a second one, in either
+// spelling, where the launch is built or where the script adds its flags.
 func TestAClaudeRunIsRefusedItsWorkflowsAndADeniedWeb(t *testing.T) {
 	t.Parallel()
-	argv := func(cmd string) []string {
-		i := strings.Index(cmd, "claude -p ")
-		if i < 0 {
-			t.Fatalf("no claude invocation in:\n%s", cmd)
-		}
-		return strings.Fields(cmd[i:])
-	}
 	for denied, want := range map[bool][]string{false: {"Workflow"}, true: {"Workflow", "WebFetch", "WebSearch"}} {
-		args := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", WebDenied: denied},
-			executor.Paths{}, "")))
+		runner, b := sessionBox(t, "2.1.330")
+		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied})
+		argv := argvOf(t, b)
+		var lists [][]string
+		for i, arg := range argv {
+			flag, value, joined := strings.Cut(arg, "=")
+			if flag != "--disallowedTools" && flag != "--disallowed-tools" {
+				continue
+			}
+			var list []string
+			if joined {
+				list = append(list, value)
+			}
+			for _, name := range argv[i+1:] {
+				if strings.HasPrefix(name, "-") {
+					break
+				}
+				list = append(list, name)
+			}
+			lists = append(lists, list)
+		}
 		// ONE FLAG: nothing here says whether Claude Code joins a second list or drops the first.
-		if n := strings.Count(strings.Join(args, " "), "--disallowedTools"); n != 1 {
-			t.Errorf("web denied %v: the run names --disallowedTools %d times, want once: %q", denied, n, args)
-		}
-		at := slices.Index(args, "--disallowedTools")
-		if at < 0 || at+len(want)+1 >= len(args) {
-			t.Fatalf("web denied %v: the run names no --disallowedTools list: %q", denied, args)
-		}
-		if got := args[at+1 : at+1+len(want)]; !slices.Equal(got, want) {
-			t.Errorf("web denied %v: --disallowedTools lists %q, want %q", denied, got, want)
-		}
-		if next := args[at+1+len(want)]; !strings.HasPrefix(next, "-") && next != `"$@"` {
-			t.Errorf("web denied %v: --disallowedTools is followed by %q, which its list would take", denied, next)
+		if len(lists) != 1 || !slices.Equal(lists[0], want) {
+			t.Errorf("web denied %v: the run is refused %q, want one list of %q: %q", denied, lists, want, argv)
 		}
 	}
 }
