@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -177,9 +176,6 @@ session)
     held "$1" || { echo "Error: Session not found: $1" >&2; exit 1; }
     rm -f "$d/sessions/$1"; echo "Session $1 deleted" ;;
   esac ;;
--e)
-  [ "${BUN_BE_BUN:-}" = 1 ] || { echo "error: unknown option '-e'" >&2; exit 1; }
-  shift; exec node -e "$@" ;;
 run)
   authed
   sid= prev=; for a; do [ "$prev" != --session ] || sid=$a; prev=$a; done; hold "$sid"
@@ -337,12 +333,6 @@ func startScript(t *testing.T, o scriptOpts) *scriptJob {
 	session := executor.OpenCode{}.Session(o.req)
 	if o.session != nil {
 		session = *o.session
-	}
-	// A CONTINUED SESSION THE BOX HOLDS is re-imported, its export's id read
-	// by OpenCode's own runtime, which the stand-in's `-e` runs under node.
-	if session.Continues && slices.Contains(o.held, session.ID) {
-		prereqtest.OnPath(t, "node", "the OpenCode stand-in reads a renewed export's id under it",
-			"install any current node, as ci.yml does (CONTRIBUTING.md, \"A skip is not a pass\")")
 	}
 	for _, id := range o.held {
 		if err := os.MkdirAll(filepath.Join(dir, "sessions"), 0o700); err != nil {

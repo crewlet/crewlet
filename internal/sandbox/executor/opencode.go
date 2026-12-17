@@ -912,7 +912,7 @@ func openCodeRenew(session Session, paths Paths) string {
   elif ! crewlet_memory 2> /dev/null | crewlet_save_fits "$(crewlet_size "$db")" "$(crewlet_size "$db-wal")" 2> "$re"; then w="its box lacks the room to re-import it: $(cat "$re" 2> /dev/null)"
   elif ! opencode session export --standalone "$sid" < /dev/null > "$rx" 2> "$re"; then w="OpenCode did not export it to renew its instructions: $(tr '\n' ' ' < "$re" 2> /dev/null)"
   elif ! { n=$(wc -c < "$rx" | tr -d ' ') && [ "$n" != 0 ] && %[7]s; }; then w="its export to renew its instructions is empty or past %[4]d bytes"
-  elif ! x=$(cd %[3]s && BUN_BE_BUN=1 opencode -e %[5]s "$rx" < /dev/null 2> "$re"); then w="OpenCode could not read its export to renew its instructions: $(tr '\n' ' ' < "$re" 2> /dev/null)"
+  elif x=$(%[5]s); [ -z "$x" ]; then w="its export to renew its instructions does not lead with a session's id (info.id)"
   elif [ "$x" != "$sid" ]; then w="its export to renew its instructions names another session"
   elif ! out=$(opencode session delete --standalone "$sid" < /dev/null 2>&1); then w="OpenCode did not delete it to renew its instructions: $(printf '%%s' "$out" | tr '\n' ' ')"
   else
@@ -922,19 +922,20 @@ func openCodeRenew(session Session, paths Paths) string {
   [ -n "$kept" ] || rm -f "$rx"; rm -f "$re"
 fi
 `, q(paths.OpenCodeRenewExport()), q(paths.SessionStaging()+"/renew-error"), q(paths.SessionStaging()), heldPlainMax,
-		q(openCodeExportID), q("Imported session: "+session.ID), sizeWithin("n", heldPlainMax))
+		openCodeExportID, q("Imported session: "+session.ID), sizeWithin("n", heldPlainMax))
 }
 
-// openCodeExportID is the program that prints the session an export names (its
-// `info.id`, nothing where it names none), run by OpenCode's own runtime: 2.3.2
-// is a compiled Bun (1.4.4), which `BUN_BE_BUN=1` runs as Bun itself, so every
-// box has this parser and no other for certain. A parser, never a grep: the
-// export is pretty-printed, and a grep for the compact `"id":"…"` never matched
-// one, so every continued run started a new session. It runs in the staging
-// directory, where no project's bunfig.toml or .env is read, and alone, before
-// the import whose memory [openCodeRenew]'s room check bounds.
-const openCodeExportID = `const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); ` +
-	`const id = d && d.info && d.info.id; process.stdout.write(typeof id === "string" ? id : "")`
+// openCodeExportID is the pipeline that prints the session id the export at
+// $rx LEADS with, nothing where it leads with none: its first 4 KiB, whitespace
+// stripped, read up to the `{"info":{"id":"…"` OpenCode writes first (2.3.2),
+// bytewise, since the cut may split a character.
+// The export is pretty-printed, so a match on its text as written never
+// found the compact `"id":"…"`, and every continued run started a new session.
+// No program runs on the box's content (OpenCode's own runtime would load the
+// home's bunfig.toml and BUN_OPTIONS), and nothing of the export reaches a
+// reason. A release that writes info.id elsewhere starts the minted session,
+// saying so.
+const openCodeExportID = `head -c 4096 -- "$rx" 2> /dev/null | tr -d ' \t\r\n' | LC_ALL=C sed -n 's/^{"info":{"id":"\([^"\\]*\)".*/\1/p'`
 
 // openCodeCapture exports the session the run worked in (sid) once the run has
 // ended, after its leftover steers are cancelled and before its server stops,
