@@ -851,7 +851,7 @@ func (d *copilotEvents) Result() sandbox.Result {
 		res.Error = "the harness stopped before it reported how its run ended"
 	case d.aborted && !done:
 		res.Error = fmt.Sprintf("the run was aborted before it finished, and exited with status %d", d.exit)
-	case d.exit != 0 && !done && !(d.recovered && d.exit == 1):
+	case d.exit != 0 && !done && (!d.recovered || d.exit != 1):
 		res.Error = fmt.Sprintf("the harness exited with status %d", d.exit)
 	case text == "":
 		res.Error = "the harness produced no answer"
