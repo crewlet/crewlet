@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -352,7 +353,9 @@ func kimiThreads(paths Paths) string {
 // CLAUDE CODE.
 
 // claudeAgentName is a sub-agent's transcript's file name.
-var claudeAgentName = regexp.MustCompile(`^agent-[0-9A-Za-z_-]+\.jsonl$`)
+var claudeAgentName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^agent-[0-9A-Za-z_-]+\.jsonl$`)
+})
 
 // childRecords implements [childrenBesideStream]. THE STREAM LEAVES OUT a
 // foreground sub-agent's last reply and every request of a workflow's agents
@@ -370,7 +373,7 @@ func (ClaudeCode) childRecords() threadRecords {
 func claudeAgentPlace(paths Paths, _, p string) bool {
 	parts, ok := partsUnder(paths.ClaudeConfigDir()+"/projects", p)
 	return ok && (len(parts) == 4 || len(parts) == 6 && parts[3] == "workflows") && parts[2] == "subagents" &&
-		claudeAgentName.MatchString(parts[len(parts)-1])
+		claudeAgentName().MatchString(parts[len(parts)-1])
 }
 
 // claudeAgentRecord is a sub-agent's transcript as a record: its place is in the
@@ -435,12 +438,14 @@ func (c *claudeAgentCount) Line(line []byte) {
 
 // claudeLongID is a reply's id where a transcript line opens its message with
 // it, as 2.1.330 writes one.
-var claudeLongID = regexp.MustCompile(`"message":\{"id":"([0-9A-Za-z_-]+)"`)
+var claudeLongID = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`"message":\{"id":"([0-9A-Za-z_-]+)"`)
+})
 
 // Skipped reads a reply too long to decode at its opening, where its message's
 // id is; a reply whose opening names none may be a request of its own.
 func (c *claudeAgentCount) Skipped(line LongLine) {
-	switch id := claudeLongID.FindSubmatch(line.Head); {
+	switch id := claudeLongID().FindSubmatch(line.Head); {
 	case bytes.Contains(line.Head, []byte(`"role":"user"`)):
 		c.parents = false
 	case c.parents:

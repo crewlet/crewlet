@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -135,23 +136,29 @@ func openCodeRuleList(rules []openCodePolicyRule) []map[string]string {
 // openCodePluginIDs is each of the run's plugins' id, by its directory's
 // name, read off the plugin's own source (opencode_steer.js,
 // opencode_skills.js, opencode_toolenv.js, opencode_checkouts.js,
-// opencode_count.js, opencode_over.js) so the two cannot disagree.
-var openCodePluginIDs = map[string]string{
-	path.Base(Paths{}.OpenCodeSteerPlugin()):     openCodePluginID(openCodeSteerPlugin),
-	path.Base(Paths{}.OpenCodeSkillsPlugin()):    openCodePluginID(openCodeSkillsPlugin),
-	path.Base(Paths{}.OpenCodeToolEnvPlugin()):   openCodePluginID(openCodeToolEnvPlugin),
-	path.Base(Paths{}.OpenCodeCheckoutsPlugin()): openCodePluginID(openCodeCheckoutsPlugin),
-	path.Base(Paths{}.OpenCodeCountPlugin()):     openCodePluginID(openCodeCountPlugin),
-	path.Base(Paths{}.OpenCodeOverPlugin()):      openCodePluginID(openCodeOverPlugin),
-}
+// opencode_count.js, opencode_over.js) so the two cannot disagree. BUILT AT
+// FIRST USE: scanning the six sources costs every push's hook about 76 KB at
+// init under the race detector (cmd/crewlet's hook init bound).
+var openCodePluginIDs = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		path.Base(Paths{}.OpenCodeSteerPlugin()):     openCodePluginID(openCodeSteerPlugin),
+		path.Base(Paths{}.OpenCodeSkillsPlugin()):    openCodePluginID(openCodeSkillsPlugin),
+		path.Base(Paths{}.OpenCodeToolEnvPlugin()):   openCodePluginID(openCodeToolEnvPlugin),
+		path.Base(Paths{}.OpenCodeCheckoutsPlugin()): openCodePluginID(openCodeCheckoutsPlugin),
+		path.Base(Paths{}.OpenCodeCountPlugin()):     openCodePluginID(openCodeCountPlugin),
+		path.Base(Paths{}.OpenCodeOverPlugin()):      openCodePluginID(openCodeOverPlugin),
+	}
+})
 
 // openCodePluginIDLine is a plugin source's own `id: "<id>",` line.
-var openCodePluginIDLine = regexp.MustCompile(`(?m)^\s*id:\s*"([^"]+)",?\s*$`)
+var openCodePluginIDLine = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^\s*id:\s*"([^"]+)",?\s*$`)
+})
 
 // openCodePluginID is the id a plugin's source declares, "" unless it
 // declares exactly one.
 func openCodePluginID(src []byte) string {
-	if m := openCodePluginIDLine.FindAllSubmatch(src, -1); len(m) == 1 {
+	if m := openCodePluginIDLine().FindAllSubmatch(src, -1); len(m) == 1 {
 		return string(m[0][1])
 	}
 	return ""
@@ -357,7 +364,7 @@ func openCodePluginStopped(docs []openCodePolicyDoc, p string) []string {
 			if json.Unmarshal(raw, &entry) != nil {
 				continue
 			}
-			if removed, ok := strings.CutPrefix(entry, "-"); ok && openCodeIDMatches(removed, openCodePluginIDs[path.Base(p)]) {
+			if removed, ok := strings.CutPrefix(entry, "-"); ok && openCodeIDMatches(removed, openCodePluginIDs()[path.Base(p)]) {
 				said = append(said, fmt.Sprintf("%s's plugins remove %q, the run's plugin %s, which the run never "+
 					"loads back", d.Path, entry, p))
 			}
