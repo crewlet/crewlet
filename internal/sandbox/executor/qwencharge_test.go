@@ -260,6 +260,8 @@ var qwenContinued = []struct {
 	{name: "stopped-in-a-tool", began: 14, in: 5002, out: 100, answer: 1},
 	{name: "unanswered", began: 18, in: 10007, out: 200, answer: 2},
 	{name: "failed-request", began: 26, in: 10011, out: 200, answer: 2},
+	// Its earlier run was compacted and recalled a memory, as it was and did.
+	{name: "compacted", began: 31, in: 1366084, out: 315, answer: 8},
 }
 
 // qwenContinuedBox is a box as continued run c left it, and its usage file's
