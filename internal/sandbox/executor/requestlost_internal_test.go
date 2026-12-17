@@ -234,8 +234,8 @@ func TestALostRequestLeavesTheSpendShort(t *testing.T) {
 
 // WHAT WOULD TELL OF A LOST REQUEST AND CANNOT BE READ IS SAID SO, and never as
 // a record the run's cap is counted off: a link where Claude Code's log, Codex's,
-// Antigravity CLI's or Qwen Code's chat file is, or where Antigravity CLI keeps
-// its logs.
+// Antigravity CLI's, Muse Code's session or Qwen Code's chat file is, or where
+// Antigravity CLI keeps its logs.
 //
 // Mutation: drop crlost's unread line, or leave a runner's check of its log out
 // of the pipe, and a row goes red.
@@ -244,10 +244,12 @@ func TestALostRequestsLogThatCannotBeReadIsSaid(t *testing.T) {
 	p := Paths{Home: t.TempDir()}
 	agyBefore, agyAfter := agyLost(p)
 	for name, c := range map[string]struct{ link, script string }{
-		"claude":        {p.ClaudeDebugLog(), lostRequestRead(p.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt)},
-		"codex":         {p.CodexServerLog(), lostRequestRead(p.CodexServerLog(), codexLostLine, codexRefusedLine)},
-		"agy, a log":    {p.AgyLogs() + "/cli-1.log", agyBefore + "ln -s /dev/null " + shellword.Quote(p.AgyLogs()+"/cli-1.log") + "\n" + agyAfter},
-		"qwen":          {p.WorkDir() + "/chat.jsonl", "cf=" + shellword.Quote(p.WorkDir()+"/chat.jsonl") + " n=0\n" + qwenLost()},
+		"claude":     {p.ClaudeDebugLog(), lostRequestRead(p.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt)},
+		"codex":      {p.CodexServerLog(), lostRequestRead(p.CodexServerLog(), codexLostLine, codexRefusedLine)},
+		"agy, a log": {p.AgyLogs() + "/cli-1.log", agyBefore + "ln -s /dev/null " + shellword.Quote(p.AgyLogs()+"/cli-1.log") + "\n" + agyAfter},
+		"qwen":       {p.WorkDir() + "/chat.jsonl", "cf=" + shellword.Quote(p.WorkDir()+"/chat.jsonl") + " n=0\n" + qwenLost()},
+		"muse": {p.WorkDir() + "/session.jsonl", unreadRecordShell + lostRequestShell + "{ ! crrecord " + shellword.Quote(p.WorkDir()+"/session.jsonl") +
+			" || crpast 0 " + shellword.Quote(p.WorkDir()+"/session.jsonl") + "; } | " + museLost},
 		"agy, its logs": {p.AgyHome() + "/log", agyBefore + agyAfter},
 	} {
 		if err := os.RemoveAll(p.AgyHome()); err != nil {
