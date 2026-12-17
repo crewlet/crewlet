@@ -44,12 +44,14 @@ const droppedMark = `{"type":"crewlet.request_dropped"}`
 // it is ([types.SpendWhySideUnanswered]), since it interrupted nothing.
 
 // sideMark is the line that says a side request of the run's was given up
-// unanswered, and sideUnreadMark the one that says the run may have asked one on
-// a release whose words for it were not measured. No decoder is handed either
-// ([recordMarks.take]).
+// unanswered, sideUnreadMark the one that says the run may have asked one on a
+// release whose words for it were not measured, and recallLogMissingMark the one
+// that says it may have on one measured whose log is gone (qwenrecall.go). No
+// decoder is handed any ([recordMarks.take]).
 const (
-	sideMark       = `{"type":"crewlet.side_unanswered"}`
-	sideUnreadMark = `{"type":"crewlet.side_unread"}`
+	sideMark             = `{"type":"crewlet.side_unanswered"}`
+	sideUnreadMark       = `{"type":"crewlet.side_unread"}`
+	recallLogMissingMark = `{"type":"crewlet.recall_log_missing"}`
 )
 
 // unanswerer is a decoder whose stream says whether a request of its run had no

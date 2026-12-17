@@ -53,7 +53,7 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 			t.Errorf("%s's lost requests are read on no release: measure them, then add it to lostReleases", h.Name())
 		}
 		worded := slices.Contains([]string{AntigravityCLIName, ClaudeCodeName, CodexName, GrokName, HermesName, PiName}, h.Name())
-		if got := lostOn(h.Name(), "99.0.0", true, lostSigns{}); (got == types.SpendWhyLostUnread) != worded || !worded && got != "" {
+		if got := lostOn(h.Name(), chargedOn("99.0.0"), true, lostSigns{}); (got == types.SpendWhyLostUnread) != worded || !worded && got != "" {
 			t.Errorf("%s on a release not measured says %q of its lost requests, read by its words %v", h.Name(), got, worded)
 		}
 		if drives := runnerFloor(h.Name()); drives != "" && !slices.Contains(measured, drives) {
@@ -74,7 +74,7 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 	t.Parallel()
 	const lost, notRead, refused = types.SpendWhyRequestLost, types.SpendWhyLostUnread, types.SpendWhyRecordRefused
-	const cut = types.SpendWhyInterrupted
+	const cut, noLog = types.SpendWhyInterrupted, types.SpendWhyRecallLogMissing
 	streamed, recorded, unread := lostSigns{streamed: true}, lostSigns{recorded: true}, lostSigns{unread: true}
 	unanswered, dropped := lostSigns{unanswered: true}, lostSigns{dropped: true}
 	for _, c := range []struct {
@@ -100,7 +100,7 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{QwenCodeName, recorded, lost, lost},
 		{QwenCodeName, unread, refused, refused},
 		// A request unanswered, and a reply dropped.
-		{CodexName, unanswered, cut, cut},
+		{CodexName, unanswered, cut, notRead},
 		{GrokName, unanswered, cut, notRead},
 		{CodexName, dropped, types.SpendWhyReplyDropped, notRead},
 		{KimiName, dropped, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},
@@ -108,20 +108,50 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{GrokName, lostSigns{side: true}, types.SpendWhySideUnanswered, notRead},
 		{QwenCodeName, lostSigns{side: true}, types.SpendWhySideUnanswered, types.SpendWhySideUnanswered},
 		{QwenCodeName, lostSigns{sideUnread: true}, notRead, notRead},
+		{QwenCodeName, lostSigns{recallLogMissing: true}, noLog, noLog},
 		// The reason named where several hold.
+		{KimiName, lostSigns{unanswered: true, recorded: true, dropped: true, unread: true}, lost, lost},
+		{KimiName, lostSigns{unanswered: true, dropped: true, unread: true}, refused, refused},
+		{KimiName, lostSigns{unanswered: true, dropped: true, side: true}, cut, cut},
+		{KimiName, lostSigns{dropped: true, side: true}, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},
 		{GrokName, lostSigns{side: true, unanswered: true}, cut, notRead},
 		{QwenCodeName, lostSigns{side: true, recorded: true}, lost, lost},
-		{KimiName, lostSigns{side: true, dropped: true, unread: true}, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},
-		{QwenCodeName, lostSigns{side: true, unread: true}, types.SpendWhySideUnanswered, types.SpendWhySideUnanswered},
-		{KimiName, lostSigns{unanswered: true, recorded: true, dropped: true, unread: true}, cut, cut},
-		{KimiName, lostSigns{recorded: true, dropped: true, unread: true}, lost, lost},
-		{KimiName, lostSigns{dropped: true, unread: true}, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},
+		{QwenCodeName, lostSigns{side: true, unread: true}, refused, refused},
+		{QwenCodeName, lostSigns{sideUnread: true, unanswered: true}, notRead, notRead},
+		{QwenCodeName, lostSigns{recallLogMissing: true, unanswered: true}, noLog, noLog},
 	} {
-		if got := lostOn(c.harness, lostReleases[c.harness][0], true, c.signs); got != c.measured {
+		if got := lostOn(c.harness, chargedOn(lostReleases[c.harness][0]), true, c.signs); got != c.measured {
 			t.Errorf("%s, %+v, on a release measured: %q, want %q", c.harness, c.signs, got, c.measured)
 		}
-		if got := lostOn(c.harness, "99.0.0", true, c.signs); got != c.elsewhere {
+		if got := lostOn(c.harness, chargedOn("99.0.0"), true, c.signs); got != c.elsewhere {
 			t.Errorf("%s, %+v, on another release: %q, want %q", c.harness, c.signs, got, c.elsewhere)
+		}
+	}
+}
+
+// chargedOn is a run on release charged a token.
+func chargedOn(release string) sandbox.Result {
+	return sandbox.Result{HarnessVersion: release, InputTokens: 1}
+}
+
+// A GAP THAT MAY BE EXPECTED HIDES NONE THAT RAISES, where its runner named the
+// first itself: the run takes the reason that raises, and keeps its own over any
+// other.
+//
+// Mutation: let the runner's own gap stand whatever was lost, or give way to
+// every reason, and a row goes red.
+func TestAQuietGapOfItsRunnersOwnHidesNoAlarm(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ own, why, want types.SpendGapWhy }{
+		{types.SpendWhyInterrupted, types.SpendWhyRecordRefused, types.SpendWhyRecordRefused},
+		{types.SpendWhyInterrupted, types.SpendWhySideUnanswered, types.SpendWhyInterrupted},
+		{types.SpendWhyUsageLineUnread, types.SpendWhyRequestLost, types.SpendWhyUsageLineUnread},
+		{types.SpendWhyInterrupted, "", types.SpendWhyInterrupted},
+	} {
+		res := chargedOn("")
+		res.SpendGap, res.SpendGapWhy = types.SpendCut, c.own
+		if got := lostShort(res, c.why); got.SpendGap != types.SpendCut || got.SpendGapWhy != c.want {
+			t.Errorf("%q beside %q: marked %q (%q), want %q", c.own, c.why, got.SpendGap, got.SpendGapWhy, c.want)
 		}
 	}
 }
@@ -240,15 +270,20 @@ func TestALostRequestLeavesTheSpendShort(t *testing.T) {
 		if unread, _ := marks.short(); unread != "" {
 			t.Errorf("%s: the run's cap is not held (%s), which no request is counted off", c.name, unread)
 		}
-		got := lostShort(c.res, lostOn(CodexName, lostReleases[CodexName][0], true, lostSigns{recorded: marks.lost, unread: marks.lostUnread}))
+		c.res.HarnessVersion = lostReleases[CodexName][0]
+		got := lostShort(c.res, lostOn(CodexName, c.res, true, lostSigns{recorded: marks.lost, unread: marks.lostUnread}))
 		if got.SpendGap != c.gap || got.SpendGapWhy != c.why {
 			t.Errorf("%s: marked %q (%q), want %q (%q)", c.name, got.SpendGap, got.SpendGapWhy, c.gap, c.why)
 		}
 	}
-	// On a release not measured, a run charged nothing is none short.
-	notRead := lostOn(CodexName, "99.0.0", true, lostSigns{})
-	if got := lostShort(sandbox.Result{}, notRead); notRead == "" || got.SpendGap != "" {
-		t.Errorf("a run charged nothing, its lost requests not read (%q), is marked %q", notRead, got.SpendGap)
+	// On a release not measured, a run charged nothing is none short, but where
+	// its only request was still out.
+	none := sandbox.Result{HarnessVersion: "99.0.0"}
+	if got := lostOn(CodexName, none, true, lostSigns{}); got != "" {
+		t.Errorf("a run charged nothing, its lost requests not read, is marked %q", got)
+	}
+	if got := lostOn(CodexName, none, true, lostSigns{unanswered: true}); got != types.SpendWhyInterrupted {
+		t.Errorf("a run stopped in its first request is marked %q, want %q", got, types.SpendWhyInterrupted)
 	}
 }
 

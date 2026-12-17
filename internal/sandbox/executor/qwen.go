@@ -135,7 +135,7 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	line(`kill "$qwp" 2> /dev/null`)
 	line(qwenLocate(paths))
 	b.WriteString(qwenLost())
-	b.WriteString(qwenRecallRead(paths))
+	b.WriteString(qwenRecallRead())
 	b.WriteString(chatCapture(paths, paths.QwenDir(), QwenCode{}))
 	line(`exit "$code"`)
 	return b.String()

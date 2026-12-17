@@ -22,7 +22,13 @@ import (
 // its recall kept, its paths made neutral.
 func recallLog(t *testing.T, name string) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "recall."+name+".debug.txt"))
+	return recallFile(t, name+".debug.txt")
+}
+
+// recallFile is the recorded file of a recall, name its case and kind.
+func recallFile(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "recall."+name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +38,15 @@ func recallLog(t *testing.T, name string) string {
 // broke is the log's words for a connection that broke and the wait to send its
 // request again, code what broke it.
 func broke(code string) string {
-	return "2026-12-17T09:52:01.355Z [WARN] [RETRY] Attempt 1 failed. Retrying with backoff in 2s... {\n  kind: 'transport',\n" +
+	return failed(code) + "2026-12-17T09:52:01.355Z [WARN] [RETRY] Attempt 1 failed. Retrying with backoff in 2s... {\n  kind: 'transport',\n" +
 		"  transportCode: '" + code + "'\n} Error: Connection error.\n"
+}
+
+// failed is the log's words for a request that failed, sent again or not, code what
+// broke its connection.
+func failed(code string) string {
+	return "2026-12-17T09:52:01.343Z [ERROR] [OPENAI_ERROR] OpenAI API Error: Connection error. (cause: read " + code + ") {\n" +
+		"  model: 'm',\n  durationMs: 719,\n  errorType: 'APIConnectionError'\n}\n"
 }
 
 // recallEnded is the log's line for a recall that ended for why.
@@ -42,21 +55,23 @@ func recallEnded(why string) string {
 }
 
 // A RECALL QWEN CODE GAVE UP OR LOST IS SAID, off what its debug log says of it,
-// and none answered or refused is: seven logs are recorded, the others written by
-// hand from their lines. What the main agent lost is its chat file's to say, and
-// a log that should be there and is not is said only where there is a memory to
-// recall. None of the log's words reach the stream.
+// and none answered or refused is: eight logs are recorded, the others written by
+// hand from their lines. What the main agent lost is its chat file's to say,
+// retried or not, and a log that should be there and is not is said only where the
+// run started with a memory to recall. None of the log's words reach the stream,
+// and no log is left in a box that has it off, an earlier session's included.
 //
 // Mutation: read either end of a recall given up short, take a refused one for
-// one, count the main agent's retries, read the log from its first line, or say
-// nothing where it is gone, and a row goes red.
+// one, count the main agent's failures or its retries alone, read the log from
+// its first line, look for a memory once the run is over, keep an earlier
+// session's log, or say nothing where this one is gone, and a row goes red.
 func TestAQwenRecallGivenUpIsSaid(t *testing.T) {
 	t.Parallel()
 	const measured = "0.28.4"
 	mainLost := qwenFailed("s###1", `"error_message":"terminated"`) + "\n" + qwenStarted("s###1") + "\n"
 	for name, c := range map[string]struct {
 		release, before, log, chat, on string
-		memory, idle                   bool
+		memory, wrote, idle            bool
 		want                           []string
 	}{
 		"given up":                            {release: measured, log: recallLog(t, "given-up"), want: []string{executor.SideMark}},
@@ -74,23 +89,31 @@ func TestAQwenRecallGivenUpIsSaid(t *testing.T) {
 		"a log the box keeps, an earlier run": {release: measured, on: "1", before: recallLog(t, "given-up"), log: recallLog(t, "answered")},
 		"a log the box keeps, this run":       {release: measured, on: "true", before: recallLog(t, "answered"), log: recallLog(t, "given-up"), want: []string{executor.SideMark}},
 		"a log the box has off":               {release: measured, on: "0", log: recallLog(t, "given-up"), want: []string{executor.SideMark}},
-		"a killed run's log":                  {release: measured, before: recallLog(t, "given-up"), log: recallLog(t, "answered")},
-		"no log, a memory to recall":          {release: measured, memory: true, want: []string{executor.LostUnreadMark}},
-		"no log, none to recall":              {release: measured},
-		"another release, a memory to recall": {release: "0.28.5", memory: true, want: []string{executor.SideUnreadMark}},
-		"never started, a memory to recall":   {release: measured, memory: true, idle: true},
-		"another release, none to recall":     {release: "0.28.5"},
+		// The main agent's reply broke four times, the last for good, and its recall's connection once.
+		"lost beside the main agent's failure": {release: measured, log: recallLog(t, "lost-beside-a-failure"),
+			chat: recallFile(t, "lost-beside-a-failure.chat.jsonl"), want: []string{executor.LostRequestMark, executor.LostRequestMark}},
+		"the main agent's failed for good, and a lost recall": {release: measured, log: failed("ECONNRESET") + broke("ECONNRESET"),
+			chat: qwenFailed("s###1", `"error_message":"terminated"`) + "\n", want: []string{executor.LostRequestMark}},
+		"the main agent's lost, and a refused recall given up": {release: measured, log: broke("ECONNRESET") + recallLog(t, "refused-then-given-up"),
+			chat: mainLost, want: []string{executor.LostRequestMark}},
+		"no log, its first memory written by the run": {release: measured, wrote: true},
+		"a killed run's log":                          {release: measured, before: recallLog(t, "given-up"), log: recallLog(t, "answered")},
+		"no log, a memory to recall":                  {release: measured, memory: true, want: []string{executor.RecallLogMissingMark}},
+		"no log, none to recall":                      {release: measured},
+		"another release, a memory to recall":         {release: "0.28.5", memory: true, want: []string{executor.SideUnreadMark}},
+		"never started, a memory to recall":           {release: measured, memory: true, idle: true},
+		"another release, none to recall":             {release: "0.28.5"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := executor.Paths{Home: t.TempDir()}
-			log, kept := p.QwenDebugDir()+"/"+fixtureSession+".txt", p.QwenDebugDir()+"/a-person's.txt"
+			log, earlier := p.QwenDebugDir()+"/"+fixtureSession+".txt", p.QwenDebugDir()+"/an-earlier-session's.txt"
 			chat := p.QwenDir() + "/projects/-work/chats/" + fixtureSession + ".jsonl"
 			put := func(file, content string) string {
 				return "{ " + appendTo(file) + "; } <<'LINES'\n" + content + "LINES\n"
 			}
 			start, read := executor.QwenRecallParts(p)
-			script := "s=" + fixtureSession + " n=1 v=" + c.release + "\n" + put(kept, "kept\n") + put(chat, `{"type":"user","of":"an earlier run"}`+"\n")
+			script := "s=" + fixtureSession + " n=1 v=" + c.release + "\n" + put(earlier, "another session's\n") + put(chat, `{"type":"user","of":"an earlier run"}`+"\n")
 			if c.before != "" {
 				script += put(log, c.before)
 			}
@@ -98,6 +121,9 @@ func TestAQwenRecallGivenUpIsSaid(t *testing.T) {
 				script += put(p.QwenMemoryDir()+"/memories/steps.md", "a memory\n")
 			}
 			script += start + "echo \"on=${QWEN_DEBUG_LOG_FILE-}\" >&2\n"
+			if c.wrote {
+				script += put(p.QwenMemoryDir()+"/memories/steps.md", "a memory\n")
+			}
 			if !c.idle {
 				script += put(chat, `{"type":"user"}`+"\n"+c.chat)
 			}
@@ -122,9 +148,9 @@ func TestAQwenRecallGivenUpIsSaid(t *testing.T) {
 				t.Errorf("the log is on: %v, on %s", on, c.release)
 			}
 			left, _ := filepath.Glob(p.QwenDebugDir() + "/*")
-			want := []string{kept}
+			var want []string // an earlier session's goes too, on any release
 			if c.on != "" && c.on != "0" {
-				want = []string{log, kept, p.QwenDebugDir() + "/its-launcher.txt"}
+				want = []string{log, earlier, p.QwenDebugDir() + "/its-launcher.txt"}
 			}
 			slices.Sort(left)
 			slices.Sort(want)
@@ -132,6 +158,29 @@ func TestAQwenRecallGivenUpIsSaid(t *testing.T) {
 				t.Errorf("the box is left %q, want %q", left, want)
 			}
 		})
+	}
+}
+
+// A LOG DIRECTORY THAT IS A LINK GOES AS ONE: what it names is the box's own work.
+//
+// Mutation: remove the files through it, and it goes red.
+func TestAQwenDebugDirThatIsALinkKeepsWhatItNames(t *testing.T) {
+	t.Parallel()
+	p := executor.Paths{Home: t.TempDir()}
+	note := p.Home + "/work/notes.txt"
+	start, _ := executor.QwenRecallParts(p)
+	script := "s=" + fixtureSession + " v=0.28.4\n{ " + appendTo(note) + "; } <<'LINES'\nkept\nLINES\nmkdir -p " + shellword.Quote(p.QwenDir()) +
+		"; ln -s ../work " + shellword.Quote(p.QwenDebugDir()) + "\n" + start
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", script) //nolint:gosec // the script under test
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the script's part failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(note); err != nil {
+		t.Errorf("a file the link named is gone: %v", err)
+	}
+	if _, err := os.Lstat(p.QwenDebugDir()); !os.IsNotExist(err) {
+		t.Errorf("the link is left (%v)", err)
 	}
 }
 

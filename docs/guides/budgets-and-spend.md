@@ -187,9 +187,8 @@ Every figure that sums runs carries how many of them were not read whole (`gappe
 
 **A gap the run's own end makes raises nothing** where every request it finished was read, since there is nothing to repair; its figure still shows short and is still logged and counted:
 
-- `run interrupted while it worked`, where a person, a cap or a deadline stopped the run, or it finished by itself;
+- `run interrupted while it worked` and `side request left unanswered`, where a person, a cap or a deadline stopped the run, or it finished by itself;
 - `reply dropped for a newer message`;
-- `side request left unanswered`;
 - `sub-agent cut while working`, where a person or a limit stopped the run.
 
 Every other gap raises it, a lost request of a stopped run included, and so does the same cut made by a crash or by the kernel ending the run for its memory. So does any gap of a run Crewlet had to kill with its script, stopped or not: even the requests it finished may be uncounted.
@@ -219,7 +218,7 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 | Qwen Code | its chat file (`api_error`, its `status_code`); **words** of its debug log, a memory recall's, which the run switches on for this on this release alone (`QWEN_DEBUG_LOG_FILE`) | 0.28.4 |
 
 - **A connection never made reads as one that broke** in Claude Code, Grok Build and Hermes Agent, and in Muse Code's own retries, so there it marks the run as well.
-- **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Claude Code's only where its stream would not say: its subagents made requests, it compacted, it called WebFetch or WebSearch (each asks a model itself), its result charges a model none of its answers named, or a reply came without streaming, as the one after a reply gone quiet does. Run one of these releases, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text, nor is Qwen Code's, whose run is marked so only where its box holds a memory to recall.
+- **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Claude Code's only where its stream would not say: its subagents made requests, it compacted, it called WebFetch or WebSearch (each asks a model itself), its result charges a model none of its answers named, or a reply came without streaming, as the one after a reply gone quiet does. Run one of these releases, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text, nor is Qwen Code's, whose run is marked so only where it started with a memory to recall.
 - **Only the fact is kept**, never a line of a log. Claude Code's and Qwen Code's debug logs and Codex's server log are deleted as the run ends, a teardown included. Where the box's own environment has Qwen Code's log on, its files stay.
 - **A log that is there and cannot be read** marks the run as any record refused does, its cap held all the same.
 - **Not marked:** a compaction's of a Codex subagent cut off part-way, where Codex compacts by itself, which nothing says.
@@ -251,7 +250,7 @@ Two harnesses ask a model something beside the work, and go on without the answe
 | Grok Build | a session's title, still out as its turn ends | **words** of its daemon logs, on 2.0.15 alone |
 | Qwen Code | the recall of its memory, where the main reply comes first, 30 seconds pass or the run is stopped | **words** of its debug log, on 0.28.4 alone |
 
-On another release either run is marked `lost requests not read on this release`, Qwen Code's only where its box holds a memory to recall.
+On another release either run is marked `lost requests not read on this release`, Qwen Code's only where it started with a memory to recall. On 0.28.4 such a run whose log is gone as it ends is marked `recall log missing`. Both raise `spend_unread`.
 
 ### Replies dropped for a newer message
 
@@ -266,7 +265,7 @@ Every other harness lets the reply end, and both are charged (measured on the re
 
 **Known limit:** a message that reaches Codex while it waits to retry a request the vendor kept refusing (a 500, past its HTTP client's own retries) marks the run as well, though nothing was billed: its figure then reads "at least" where it was exact. This is read in Codex's source, not measured.
 
-**A run is marked once, for one reason.** Where several hold, it names the first of these: a request still unanswered as the run ended, a request lost and sent again, a reply dropped, a side request given up. The loss that is the vendor's comes before the one Crewlet's own message caused. A subagent cut off as its run ended is named `sub-agent cut while working` before any of them on Codex, whatever that subagent was doing, and on Muse Code, where its request was out.
+**A run is marked once, for one reason, and a reason that raises nothing never hides one that raises `spend_unread`.** Where several hold, it names one that always raises first: a request lost and sent again, lost requests not read on this release, a recall log missing, or a record refused. Then, in this order: a request still unanswered as the run ended, a reply dropped, and a side request given up. A subagent cut off as its run ended is named `sub-agent cut while working` before those three on Codex, whatever that subagent was doing, and on Muse Code, where its request was out.
 
 **A run killed outright**, its script with it, leaves only what its stream and its harness had written, and is marked unknown, or cut where its stream states part of what it spent: by the same reading where the stream carries it, else `request record not read before its script ended`, `result line missing` (Claude Code) or `closing report missing` (OpenCode). Where Crewlet killed it, because its script outlived a stop, a cap or a deadline, those read `closing record lost when its job was killed`, and the node logs the kill (`sandbox_job_killed`).
 
