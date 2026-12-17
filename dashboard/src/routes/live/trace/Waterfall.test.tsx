@@ -686,7 +686,9 @@ describe("a person's note", () => {
       expect(screen.getAllByText(tag).length).toBeGreaterThan(0);
     }
     // THE LAUNCH'S BADGE SAYS EVERY END AT ITS STEPS.
-    const badge = within(screen.getByRole("button", { name: /^Launch/ })).getByText("note");
+    const badge = within(screen.getByRole("button", { name: /^Launch/ }))
+      .getByText("note")
+      .closest("[title]")!;
     expect(badge.getAttribute("title")).toBe(
       "Your note was taken here and never reached its reader; Your note was handed over here and never confirmed; " +
         "Your note was read here",
@@ -720,7 +722,9 @@ describe("a person's note", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByText(/never handed/)).toBeNull();
-    const badge = within(screen.getByRole("button", { name: /^Launch/ })).getByText("note");
+    const badge = within(screen.getByRole("button", { name: /^Launch/ }))
+      .getByText("note")
+      .closest("[title]")!;
     expect(badge.getAttribute("title")).toBe(
       "Your note was taken here and never reached its reader",
     );
@@ -754,7 +758,9 @@ describe("a person's note", () => {
       screen.getByText(/taken by the turn in Execute, but it never reached its reader/),
     ).toBeTruthy();
     expect(screen.queryByText(/never handed/)).toBeNull();
-    const badge = within(screen.getByRole("button", { name: /^Launch/ })).getByText("note");
+    const badge = within(screen.getByRole("button", { name: /^Launch/ }))
+      .getByText("note")
+      .closest("[title]")!;
     expect(badge.getAttribute("title")).toBe(
       "Your note was taken here and never reached its reader",
     );

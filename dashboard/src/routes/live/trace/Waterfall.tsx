@@ -398,9 +398,9 @@ export function Waterfall({
                       <span className="wf-name truncate">{s.label}</span>
                       {s.sub && <span className="wf-sub truncate">{s.sub}</span>}
                       {marked.has(s.id) && (
-                        <span className="wf-steer" title={marked.get(s.id)}>
+                        <Tag variant="info" size="xs" title={marked.get(s.id)}>
                           note
-                        </span>
+                        </Tag>
                       )}
                     </span>
                     <span className="wf-track">

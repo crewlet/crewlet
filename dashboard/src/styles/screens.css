@@ -8074,6 +8074,10 @@ ul.md-tasks > li > input[type="checkbox"] {
   font-size: var(--font-size-xs);
   text-align: start;
   cursor: pointer;
+  /* THE WATERFALL'S SURFACE UNDER A LANE'S MARKS, whatever the lane's wash: the
+     rung the palette measures a tag's ink over. Over a chosen lane's tint a
+     note's mark read 4.4:1 in light. */
+  --crewlet-tag-ground: var(--color-surface-elevated);
 }
 .waterfall-rows li:last-child .wf-row {
   border-bottom: 0;
@@ -8115,14 +8119,6 @@ ul.md-tasks > li > input[type="checkbox"] {
 .wf-row:is([data-kind="turn"], [data-kind="phase"], [data-kind="invocation"], [data-kind="run"])
   .wf-name {
   font-weight: var(--font-weight-medium);
-}
-.wf-steer {
-  flex: none;
-  padding: 0 var(--spacing-1);
-  border-radius: var(--radius-chip);
-  background: var(--color-feedback-info-soft);
-  color: var(--color-feedback-info-ink);
-  font-size: var(--font-size-2xs);
 }
 .wf-track {
   position: relative;

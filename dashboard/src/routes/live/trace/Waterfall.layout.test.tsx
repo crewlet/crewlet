@@ -1,16 +1,18 @@
 /**
  * A TURN'S TRACE, LAID OUT: which of a lane's words give way as its label
- * narrows. What a lane says is `Waterfall.test.tsx`'s.
+ * narrows, and what its marks are painted over. What a lane says is
+ * `Waterfall.test.tsx`'s.
  */
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 
 import { buildWaterfall } from "~/lib/waterfall.ts";
+import type { EventRecord } from "~/protocol/index.ts";
 import { InertWebSocket, LayoutClient, ellipsed } from "~/test/layout.tsx";
 import { phaseRecord } from "~/test/phaseRecord.ts";
-import { Waterfall } from "./Waterfall.tsx";
+import { Waterfall, steerMarks } from "./Waterfall.tsx";
 
 const MODEL = "anthropic/claude-opus-5-5-20260601";
 
@@ -24,6 +26,40 @@ const PHASES = [1, 2].map((iteration) =>
     durationMs: 45_000,
   }),
 );
+
+const LAUNCH = "6f2d9c1e-4b7a-4e3f-8a5d-1c9e7b3f2a60";
+
+function event(type: string, time: string, payload: Record<string, unknown>): EventRecord {
+  return {
+    id: `${type}-${time}`,
+    type,
+    timestamp: `2026-12-05T${time}Z`,
+    source: "SRE",
+    actor: "SRE",
+    summary: "",
+    category: "lifecycle",
+    trace_id: "",
+    span_id: "",
+    parent_span_id: "",
+    topic: "",
+    payload: { turn_id: "turn-1", ...payload },
+  };
+}
+
+/** A launch the person stopped, and a note its executor read in it. */
+const NOTED = [
+  event("executor_launched", "14:03:00", { launch_id: LAUNCH, harness: "claude-code" }),
+  event("agent_turn_steered", "14:03:20", {
+    note_id: "n1",
+    outcome: "delivered",
+    note: "Use the staging account.",
+    boundary: "tool_batch",
+    phase: "execute",
+    iteration: 2,
+    launch_id: LAUNCH,
+  }),
+  event("executor_stopped", "14:04:00", { launch_id: LAUNCH }),
+];
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -43,13 +79,16 @@ afterEach(() => {
 });
 
 /** The trace in a page column `width` wide, its fonts loaded. */
-async function mount(width: number): Promise<void> {
+async function mount(
+  width: number,
+  { events = [], selected = "" }: Partial<{ events: EventRecord[]; selected: string }> = {},
+): Promise<HTMLElement> {
   await page.viewport(width, 900);
   host = document.createElement("div");
   host.style.cssText = `width: ${width}px; container: page / inline-size;`;
   document.body.append(host);
   const now = Date.parse("2026-12-05T14:05:00Z");
-  const model = buildWaterfall({ events: [], phases: PHASES, now, running: true, parked: false });
+  const model = buildWaterfall({ events, phases: PHASES, now, running: true, parked: false });
   root = createRoot(host);
   flushSync(() =>
     root!.render(
@@ -57,9 +96,9 @@ async function mount(width: number): Promise<void> {
         <Waterfall
           model={model}
           phases={PHASES}
-          marks={[]}
+          marks={steerMarks(events, "turn-1")}
           agent="SRE"
-          selected=""
+          selected={selected}
           onSelect={() => {}}
           now={now}
           turnId="turn-1"
@@ -68,6 +107,7 @@ async function mount(width: number): Promise<void> {
     ),
   );
   await document.fonts.ready;
+  return host.querySelector<HTMLElement>(".waterfall")!;
 }
 
 for (const width of [640, 900]) {
@@ -95,5 +135,24 @@ for (const width of [640, 900]) {
         [MODEL, "cut"],
       ],
     ]);
+  });
+}
+
+// A LANE'S MARK IS PAINTED OVER THE WATERFALL'S OWN SURFACE where the lane is
+// chosen or under the pointer: the kit holds a tag's ink at 4.5:1 over an
+// opaque rung, and over the lane's translucent wash it read 4.4:1.
+//
+// Mutation: hand the marks no ground, and each is painted over the wash.
+for (const how of ["chosen", "hovered"] as const) {
+  test(`a lane's mark keeps the waterfall's surface under it, ${how}`, async () => {
+    const trace = await mount(1180, {
+      events: NOTED,
+      selected: how === "chosen" ? `run:${LAUNCH}` : "",
+    });
+    const lane = trace.querySelector<HTMLElement>(`[data-span="run:${LAUNCH}"]`)!;
+    if (how === "hovered") await userEvent.hover(lane);
+    const mark = lane.querySelector(".wf-label > [title]")!;
+    expect(mark.textContent).toBe("note");
+    expect(getComputedStyle(mark).backgroundColor).toBe(getComputedStyle(trace).backgroundColor);
   });
 }
