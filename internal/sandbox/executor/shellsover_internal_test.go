@@ -146,6 +146,22 @@ func TestAQwenRunCappedOnANoticeKeepsItsBriefsAnswer(t *testing.T) {
 	}
 }
 
+// A QWEN RUN WHOSE TURN ON A SUB-AGENT'S ANSWER WAS REFUSED ANSWERS WITH THE WORDS
+// BEFORE IT: Qwen Code prints the provider's error there as if it were the
+// model's words, and ends the turn as any other (measured on 0.28.4).
+//
+// Mutation: take the error for a reply, and it is the run's answer.
+func TestAQwenTurnRefusedOnANoticeIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	res := QwenCode{}.Parse([]byte(strings.Join(subagentLines(t, QwenCode{}, "0.28.4", "ownfail"), "\n")))
+	if res.Text != "MAIN-DONE" || !res.Success {
+		t.Errorf("the run reads as text %q, success %v; want MAIN-DONE and a success", res.Text, res.Success)
+	}
+	if !strings.Contains(res.Transcript, "400 stub refuses this request") {
+		t.Errorf("the transcript leaves the refusal out:\n%s", res.Transcript)
+	}
+}
+
 // A COPILOT RUN THE SCRIPT ENDED IS WHAT ITS MAIN AGENT'S LAST TURN WAS:
 // it succeeds though Copilot wrote an `aborted` idle as it was interrupted, which
 // it does at times. One whose last turn was aborted before that did not finish,

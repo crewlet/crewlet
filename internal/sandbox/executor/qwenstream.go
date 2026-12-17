@@ -78,6 +78,7 @@ type qwenUpdateWire struct {
 	Status        json.RawMessage `json:"status"`
 	Title         json.RawMessage `json:"title"`
 	RawInput      json.RawMessage `json:"rawInput"`
+	RawOutput     json.RawMessage `json:"rawOutput"`
 	Meta          json.RawMessage `json:"_meta"`
 }
 
@@ -89,6 +90,7 @@ type qwenMetaWire struct {
 	Usage            json.RawMessage `json:"usage"`
 	Source           json.RawMessage `json:"source"`
 	BackgroundTask   json.RawMessage `json:"backgroundTask"`
+	BackgroundTurn   json.RawMessage `json:"backgroundTurn"`
 }
 
 // qwenTaskWire is the background task a notice of Qwen Code's own is about: what
@@ -109,6 +111,9 @@ const (
 	qwenSendTool  = "send_message"
 	qwenNotified  = "background_notification"
 	qwenReplied   = "background_notification_response"
+	// qwenTurnFailed begins Qwen Code's own words for a notice's turn the model's
+	// provider refused, on a chunk that names the turn and no source.
+	qwenTurnFailed = "[notification error] "
 )
 
 // qwenUsageWire is one request's counts, on an empty agent_message_chunk.
@@ -131,8 +136,9 @@ type qwenErrorWire struct {
 type qwenCall struct {
 	seq  int
 	tool string
-	// background is whether an agent call asked for the background, and task
-	// the one a stop or a message names ([qwenEvents.spawns]).
+	// background is whether an agent call left its sub-agent in the background,
+	// as its result says, asked for or its file's default (`background: true`),
+	// and task the one a stop or a message names ([qwenEvents.spawns]).
 	background bool
 	task       string
 }
@@ -291,6 +297,13 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		}
 		if wireObject(u.Content) && wireAlias(u.Content, &content) == nil {
 			chunk := looseString(content.Text)
+			if wireObject(meta.BackgroundTurn) && looseString(meta.Source) == "" && strings.HasPrefix(chunk, qwenTurnFailed) {
+				// NO REPLY OF THE MODEL'S, whose words there name their source: the
+				// answer before the turn stands.
+				d.flushSaid()
+				d.transcript.add(activityline.Words(activityline.TagError, strings.TrimPrefix(chunk, qwenTurnFailed)))
+				return
+			}
 			d.said.WriteString(chunk)
 			if !d.following {
 				if d.fresh && strings.TrimSpace(chunk) != "" {
@@ -329,6 +342,12 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 			d.flushSaid()
 			d.opened(call, u.RawInput)
 		}
+		var made struct {
+			Mode json.RawMessage `json:"executionMode"`
+		}
+		if wireObject(u.RawOutput) && wireAlias(u.RawOutput, &made) == nil {
+			call.background = call.background || looseString(made.Mode) == "background"
+		}
 		d.spawns(looseString(u.ToolCallID), call, looseString(u.Status))
 		switch looseString(u.Status) {
 		case "completed":
@@ -358,13 +377,12 @@ func (d *qwenEvents) opened(call *qwenCall, input json.RawMessage) {
 	for _, l := range activityline.Call(call.seq, call.tool, qwenToolSubject(input)) {
 		d.transcript.add(l)
 	}
-	if call.tool == qwenAgentTool || call.tool == qwenStopTool || call.tool == qwenSendTool {
+	if call.tool == qwenStopTool || call.tool == qwenSendTool {
 		var asked struct {
-			Background json.RawMessage `json:"run_in_background"`
-			Task       json.RawMessage `json:"task_id"`
+			Task json.RawMessage `json:"task_id"`
 		}
 		if wireObject(input) && wireAlias(input, &asked) == nil {
-			call.background, call.task = looseTrue(asked.Background), looseString(asked.Task)
+			call.task = looseString(asked.Task)
 		}
 	}
 }

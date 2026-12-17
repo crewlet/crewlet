@@ -88,6 +88,9 @@ var subagentRuns = []struct {
 	{QwenCode{}, "0.28.4", "stop", "", true, "the main agent stopped one itself, which gets no turn"},
 	{QwenCode{}, "0.28.4", "shell", "", false, "one was heard, and a background shell still ran at the run's end"},
 	{QwenCode{}, "0.28.4", "cut", types.SubagentCut, true, "the run was ended with one at work"},
+	{QwenCode{}, "0.28.4", "filebg", "", false, "one whose own file asks for the background was heard"},
+	{QwenCode{}, "0.28.4", "filebgcut", types.SubagentCut, true, "the run was ended with such a one at work"},
+	{QwenCode{}, "0.28.4", "ownfail", types.SubagentCut, false, "it ended, and the model refused the turn that carried its answer"},
 	{QwenCode{}, "0.28.4", "again", "", false, "one was given more work, and that answer was heard too"},
 	{QwenCode{}, "0.28.4", "againcut", types.SubagentCut, true, "the run was ended as one did the more work it was given"},
 }
