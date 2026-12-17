@@ -6,82 +6,27 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { BROWSER_CONTROL_ENDS, BROWSER_NOTE_MAX_CHARS } from "~/contract/browser.ts";
 import { sessionRestored } from "~/protocol/signin.ts";
-import type { BrowserControl, BrowserControlTaken } from "~/protocol/types.ts";
-import { ENGINE_HEADERS, engineJson } from "~/test/engineAnswer.ts";
-import { controlOf, noteOf, type ControlStore } from "./store.ts";
+import type { BrowserControl } from "~/protocol/types.ts";
+import {
+  controlEngine,
+  controlView,
+  deferred,
+  refusal,
+  TAKEN,
+  type Answer,
+  type ControlRequest,
+} from "~/test/browserControl.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
+import { controlOf, noteOf, ours, type ControlStore } from "./store.ts";
 import { END_WORDS, endedWords, type ControlEnd, type NoteFate } from "./words.ts";
 
 const TURN = "0190a5c1-0000-7000-8000-00000000c0de";
-const EPOCH = 7;
-const TAKEN: BrowserControlTaken = {
-  epoch: EPOCH,
-  phase: "taking",
-  ttl_ms: 30_000,
-  renew_every_ms: 10_000,
-  arm_limit_ms: 90_000,
-  idle_limit_ms: 300_000,
-  idle_warn_ms: 240_000,
-};
+const EPOCH = TAKEN.epoch;
 
-/** What a request is, by its method and body. */
-type Kind = "take" | "renew" | "release" | "handBack";
-
-/** One request the store sent, as the engine reads it, with when it was sent. */
-interface Sent {
-  kind: Kind;
-  path: string;
-  query: URLSearchParams;
-  body: Record<string, unknown> | undefined;
-  keepalive: boolean;
-  at: number;
-}
-
-/** An answer: the engine's or a proxy's, one the test gives later, none, or nothing reached. */
-type Answer = Response | Promise<Response> | "hang" | "offline";
-
-const DEFAULTS: Record<Kind, () => Answer> = {
-  take: () => engineJson(TAKEN, 202),
-  renew: () => engineJson({ epoch: EPOCH }, 200),
-  release: () => new Response(null, { status: 204, headers: ENGINE_HEADERS }),
-  handBack: () => engineJson({ note: "delivered" }, 200),
-};
-
-let sent: Sent[];
-let queued: Record<Kind, Answer[]>;
-let fallback: Record<Kind, () => Answer>;
+const engine = controlEngine();
+const { sent, of, answer, always } = engine;
 let visibility: DocumentVisibilityState;
 let launches = 0;
-
-/** The engine answers the next requests of kind with these, in turn. */
-function answer(kind: Kind, ...next: Answer[]) {
-  queued[kind].push(...next);
-}
-
-/** The engine answers every later request of kind so. */
-function always(kind: Kind, next: () => Answer) {
-  fallback[kind] = next;
-}
-
-/** An answer the case gives when it chooses. */
-function deferred() {
-  let give!: (response: Response) => void;
-  let fail!: () => void;
-  const promise = new Promise<Response>((resolve, reject) => {
-    give = resolve;
-    fail = () => reject(new TypeError("Failed to fetch"));
-  });
-  return { promise, give, fail };
-}
-
-/** An engine refusal: its status, code and detail, and any headers. */
-function refusal(
-  status: number,
-  error: string,
-  detail: Record<string, unknown> = {},
-  headers: Record<string, string> = {},
-): Response {
-  return engineJson({ error, message: `The engine says ${error}.`, ...detail }, status, headers);
-}
 
 const unavailable = (retryAfter?: number) =>
   refusal(503, "unavailable", {}, retryAfter ? { "Retry-After": String(retryAfter) } : {});
@@ -89,14 +34,6 @@ const notHeld = (endedBy: string) => refusal(409, "control_not_held", { ended_by
 
 /** A refusal something in front of the engine wrote: no engine mark, no code. */
 const gateway = (status: number) => new Response("<html>Forbidden</html>", { status });
-
-function kindOf(method: string, body: Record<string, unknown> | undefined): Kind {
-  if (method === "DELETE") return "release";
-  if (method === "POST") return "handBack";
-  return body && "epoch" in body ? "renew" : "take";
-}
-
-const of = (kind: Kind) => sent.filter((r) => r.kind === kind);
 
 /** Lets every answer due be read, and every timer due fire. */
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -109,10 +46,14 @@ function newStore(): ControlStore {
 }
 
 /** What a view says of control. */
-function view(phase: BrowserControl["phase"], epoch = EPOCH, you = true): BrowserControl {
-  return phase === "free"
-    ? { phase, epoch: 0, holder: "", you: false, since: null }
-    : { phase, epoch, holder: "lead", you, since: "2026-12-14T10:00:00Z" };
+const view = (phase: BrowserControl["phase"], epoch = EPOCH, you = true) =>
+  controlView(phase, { epoch, you });
+
+/** Whether the hold control shows is one of store's takes, asked while none lives. */
+function oursIn(store: ControlStore, control: BrowserControl): boolean {
+  const state = store.state();
+  if (!("told" in state)) throw new Error(`a take lives: the store is ${state.phase}`);
+  return ours(state, control);
 }
 
 /** A store taken at the case's start and held by its view. */
@@ -140,48 +81,20 @@ function setVisibility(state: DocumentVisibilityState) {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
   vi.spyOn(Math, "random").mockReturnValue(1);
-  sent = [];
-  queued = { take: [], renew: [], release: [], handBack: [] };
-  fallback = { ...DEFAULTS };
+  engine.forget();
+  engine.settle();
   visibility = "visible";
   Object.defineProperty(document, "visibilityState", {
     configurable: true,
     get: () => visibility,
   });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string, init: RequestInit) => {
-      const target = new URL(url);
-      const body =
-        typeof init.body === "string"
-          ? (JSON.parse(init.body) as Record<string, unknown>)
-          : undefined;
-      const kind = kindOf(init.method ?? "GET", body);
-      sent.push({
-        kind,
-        path: target.pathname,
-        query: target.searchParams,
-        body,
-        keepalive: init.keepalive === true,
-        at: performance.now(),
-      });
-      const next = queued[kind].shift() ?? fallback[kind]();
-      if (next === "offline") return Promise.reject(new TypeError("Failed to fetch"));
-      return new Promise<Response>((resolve, reject) => {
-        init.signal?.addEventListener("abort", () =>
-          reject(new DOMException("The operation was aborted.", "AbortError")),
-        );
-        if (next !== "hang") Promise.resolve(next).then(resolve, reject);
-      });
-    }),
-  );
+  vi.stubGlobal("fetch", vi.fn(engine.fetch));
 });
 
 afterEach(async () => {
   // Every store a case left live lets go and every release still asking is
   // answered, so none sends into the next case.
-  queued = { take: [], renew: [], release: [], handBack: [] };
-  fallback = { ...DEFAULTS };
+  engine.settle();
   window.dispatchEvent(new Event("pagehide"));
   await vi.runAllTimersAsync();
   vi.useRealTimers();
@@ -200,9 +113,18 @@ describe("taking", () => {
     expect(store.state().phase).toBe("confirming");
     expect(sent).toEqual([]);
     store.confirm();
+    const since = Date.now();
     await flush();
     const take = of("take")[0]?.body?.take;
-    expect(store.state()).toEqual({ phase: "taking", take, taken: null, overdue: false });
+    // A refusal naming a wait is shown while the take is asked again.
+    expect(store.state()).toEqual({
+      phase: "taking",
+      take,
+      since,
+      taken: null,
+      overdue: false,
+      refusal: expect.objectContaining({ status: 503 }),
+    });
     await wait(1_999);
     expect(of("take")).toHaveLength(1);
     await wait(1);
@@ -210,7 +132,8 @@ describe("taking", () => {
     expect(again?.body).toEqual(first?.body);
     expect(first?.body).toEqual({ launch_id: store.launchId, take: expect.any(String) });
     expect(first?.path).toBe(`/executors/${TURN}/browser/control`);
-    expect(store.state()).toMatchObject({ phase: "taking", taken: TAKEN });
+    // Counted from the confirm, however often it was asked.
+    expect(store.state()).toMatchObject({ phase: "taking", since, taken: TAKEN });
 
     store.viewed(view("held"));
     store.letGo();
@@ -234,7 +157,24 @@ describe("taking", () => {
     const takes = of("take");
     expect(takes).toHaveLength(3);
     expect(new Set(takes.map((t) => t.body?.take)).size).toBe(1);
-    expect(store.state()).toMatchObject({ phase: "taking", taken: TAKEN });
+    expect(store.state()).toMatchObject({ phase: "taking", taken: TAKEN, refusal: null });
+  });
+
+  // Mutation: keep a take's lost answers to the store, so a page waits on a
+  // take nothing answers and says only that it is asking.
+  test("a take asked again says why, each time, until it is answered", async () => {
+    const store = newStore();
+    answer("take", "offline", new Response("Bad gateway", { status: 502 }));
+    store.ask();
+    store.confirm();
+    await flush();
+    expect(store.state()).toMatchObject({ phase: "taking", taken: null });
+    const lost = store.state().phase === "taking" ? store.state() : null;
+    expect(lost).toMatchObject({ refusal: { unanswered: true, status: 0 } });
+    await wait(500);
+    expect(store.state()).toMatchObject({ refusal: { unanswered: true, status: 502 } });
+    await wait(1_000);
+    expect(store.state()).toMatchObject({ phase: "taking", taken: TAKEN, refusal: null });
   });
 
   // Mutation: leave a take the transport's 30 s, the lease's whole length.
@@ -280,7 +220,7 @@ describe("taking", () => {
       [409, "no_browser", refusal(409, "no_browser")],
     ];
     for (const [status, code, refused] of cases) {
-      sent = [];
+      engine.forget();
       const store = newStore();
       answer("take", refused);
       store.ask();
@@ -300,6 +240,46 @@ describe("taking", () => {
     expect(signedOut.state()).toMatchObject({ phase: "ended", end: "signed_out" });
   });
 
+  // Mutation: keep the refusal beside a view saying who holds the browser, or
+  // keep it in hand for when nobody does.
+  test("a take refused because somebody holds the browser gives way to the view that says who", async () => {
+    const held = () => refusal(409, "browser_held", { holder: "lead", since: "x", you: false });
+    const store = newStore();
+    const nobody = { phase: "idle", refusal: null, told: 0, untold: false };
+    answer("take", held());
+    store.viewed(view("free"));
+    store.ask();
+    store.confirm();
+    await flush();
+    // The view is a moment behind, and says nobody holds it.
+    store.viewed(view("free"));
+    expect(store.state()).toMatchObject({ phase: "idle", refusal: { code: "browser_held" } });
+    store.viewed(view("held", EPOCH, false));
+    expect(store.state()).toEqual(nobody);
+    store.viewed(view("free"));
+    expect(store.state()).toEqual(nobody);
+
+    // A view that said who first: the refusal is never shown.
+    answer("take", held());
+    store.ask();
+    store.viewed(view("taking", EPOCH + 1, false));
+    const heard: string[] = [];
+    const stop = store.subscribe(() => heard.push(JSON.stringify(store.state())));
+    store.confirm();
+    await flush();
+    stop();
+    expect(store.state()).toEqual(nobody);
+    expect(heard.filter((state) => state.includes("browser_held"))).toEqual([]);
+
+    // Any other refusal says what no view does.
+    answer("take", refusal(403, "forbidden"));
+    store.ask();
+    store.confirm();
+    await flush();
+    store.viewed(view("held", EPOCH + 1, false));
+    expect(store.state()).toMatchObject({ phase: "idle", refusal: { code: "forbidden" } });
+  });
+
   // Mutation: show a take asked again once its hold has ended beside Take, in
   // the engine's words for a hold the person had, ask it again, or send no
   // take for the next Take.
@@ -310,7 +290,7 @@ describe("taking", () => {
       ["answered 503 once its hold was marked, asked again past the hold", unavailable(30), 30_000],
     ];
     for (const [what, first, again] of cases) {
-      sent = [];
+      engine.forget();
       const store = newStore();
       answer("take", first, notHeld("lapsed"));
       store.ask();
@@ -321,7 +301,10 @@ describe("taking", () => {
         phase: "ended",
         end: "missed",
         note: null,
+        sent: null,
         words: END_WORDS.missed,
+        told: 0,
+        untold: true,
       });
       await wait(60_000);
       const [spent, ...retried] = of("take").map((t) => t.body);
@@ -370,9 +353,75 @@ describe("taking", () => {
       phase: "held",
       take,
       taken: TAKEN,
-      idle: false,
+      unusedSince: null,
       refusal: null,
     });
+  });
+
+  // Mutation: read a hold at a later epoch as an interruption, so the page says
+  // the person still has a browser somebody else now holds, or ask anything
+  // more of a hold the fencing epoch says is over.
+  test("a view of a hold at a later epoch ends the take at once, asking nothing more", async () => {
+    // Where the take stands as the view moves on, and the view.
+    const cases: [string, (store: ControlStore) => Promise<unknown>, BrowserControl][] = [
+      ["held, somebody else's", holding, view("held", EPOCH + 1, false)],
+      ["held, the person's in another tab", holding, view("taking", EPOCH + 1)],
+      [
+        "suspended",
+        async (store) => {
+          await holding(store);
+          store.viewed(view("free"));
+        },
+        view("held", EPOCH + 2, false),
+      ],
+      [
+        "taking, answered",
+        async (store) => {
+          store.ask();
+          store.confirm();
+          await flush();
+        },
+        view("taking", EPOCH + 1, false),
+      ],
+    ];
+    for (const [what, reach, later] of cases) {
+      engine.forget();
+      const store = newStore();
+      await reach(store);
+      const asked = sent.length;
+      store.viewed(later);
+      expect(store.state(), what).toMatchObject({ phase: "ended", end: "unknown", note: null });
+      await wait(60_000);
+      expect(sent.slice(asked), what).toEqual([]);
+    }
+
+    // Free, or a hold at the take's own epoch, is no later hold.
+    const store = await holding();
+    store.viewed(view("free"));
+    store.viewed(view("taking"));
+    expect(store.state().phase).toBe("suspended");
+  });
+
+  // Mutation: end a hand-back still asked on the view, closing its note's fate
+  // before its answer says it.
+  test("a hand-back asked as a later hold shows is let say how it ended", async () => {
+    const store = await shownHolding();
+    const handBack = deferred();
+    answer("handBack", handBack.promise);
+    store.handBack("done", "Signed in.");
+    store.viewed(view("held", EPOCH + 1, false));
+    expect(store.state().phase).toBe("handing_back");
+    handBack.give(engineJson({ note: "delivered" }, 200));
+    await flush();
+    expect(store.state()).toMatchObject({ phase: "ended", end: "handed_back", note: "delivered" });
+
+    // Given up with its fate open, the hold the view shows over ends it so.
+    const lost = await shownHolding();
+    always("handBack", () => "offline");
+    lost.handBack("done", "Signed in.");
+    lost.viewed(view("held", EPOCH + 1, false));
+    await wait(TAKEN.ttl_ms);
+    expect(lost.state()).toMatchObject({ phase: "ended", end: "unknown", note: "unknown" });
   });
 
   // Mutation: count the arming notice from the arm limit alone.
@@ -420,6 +469,118 @@ describe("taking", () => {
   });
 });
 
+// A view says `you` in every tab, so a page that has just let go would be told
+// its own hold is another tab's until the view moves.
+describe("whose hold a view shows", () => {
+  // Mutation: read `you` alone, forget the epoch once the hold is over, or read
+  // only the newest.
+  test("a hold is this page's up to the newest epoch its takes were told, over or not", async () => {
+    const store = newStore();
+    expect(oursIn(store, view("held"))).toBe(false);
+    await holding(store);
+    store.letGo();
+    await flush();
+    expect(oursIn(store, view("held"))).toBe(true);
+    expect(oursIn(store, view("held", EPOCH + 1))).toBe(false);
+    expect(oursIn(store, view("held", EPOCH, false))).toBe(false);
+    expect(oursIn(store, view("free"))).toBe(false);
+
+    // A later take moves it on, and a view behind it still shows this page's.
+    answer("take", engineJson({ ...TAKEN, epoch: EPOCH + 2 }, 202));
+    store.ask();
+    store.confirm();
+    await flush();
+    store.cancel();
+    await flush();
+    expect(oursIn(store, view("held", EPOCH + 2))).toBe(true);
+    expect(oursIn(store, view("held", EPOCH))).toBe(true);
+    expect(oursIn(store, view("held", EPOCH + 3))).toBe(false);
+  });
+
+  // Mutation: tell the epoch only of a 202 this page reads, so a hold its take
+  // wrote is called another tab's.
+  test("an answer naming its epoch tells it, read or not", async () => {
+    const store = newStore();
+    answer("take", engineJson({ epoch: EPOCH, phase: "taking" }, 202));
+    store.ask();
+    store.confirm();
+    await flush();
+    expect(store.state()).toMatchObject({ phase: "idle", refusal: { status: 202 } });
+    expect(oursIn(store, view("held"))).toBe(true);
+    expect(oursIn(store, view("held", EPOCH + 1))).toBe(false);
+  });
+
+  // Mutation: keep what the view is judged by off the state, so a panel says a
+  // hold is this page's long after the take that might have held it is answered.
+  test("a cancelled take's answer, arriving later, is published", async () => {
+    const slow = deferred();
+    const store = newStore();
+    answer("take", slow.promise);
+    store.ask();
+    store.confirm();
+    store.cancel();
+    const before = store.state();
+    expect(before).toMatchObject({ phase: "ended", untold: true });
+    slow.give(refusal(409, "browser_held", { you: true }));
+    await flush();
+    expect(store.state()).not.toBe(before);
+    expect(store.state()).toMatchObject({ phase: "ended", untold: false });
+    expect(oursIn(store, view("held", EPOCH + 2))).toBe(false);
+  });
+
+  // Mutation: say it is another tab's while the take's answer is out or lost,
+  // or go on calling every later hold of the person's this page's.
+  test("while a take's epoch is not known, any hold of the person's is this page's", async () => {
+    const slow = deferred();
+    const store = newStore();
+    answer("take", slow.promise);
+    store.ask();
+    store.confirm();
+    store.cancel();
+    expect(store.state()).toMatchObject({ phase: "ended", end: "released" });
+    expect(oursIn(store, view("taking", 30))).toBe(true);
+    store.viewed(view("free"));
+    expect(oursIn(store, view("taking", 30))).toBe(true);
+    slow.give(engineJson(TAKEN, 202));
+    await flush();
+    expect(oursIn(store, view("taking"))).toBe(true);
+    expect(oursIn(store, view("taking", 30))).toBe(false);
+
+    // Its answer lost for good, or its hold over before its answer was heard:
+    // the person's hold is this page's until a view shows none of theirs.
+    const unheard: [string, Answer[]][] = [
+      ["lost twice", ["offline", "offline"]],
+      ["over before it was heard", ["offline", notHeld("lapsed")]],
+    ];
+    for (const [what, answers] of unheard) {
+      const lost = newStore();
+      answer("take", ...answers);
+      lost.ask();
+      lost.confirm();
+      await flush();
+      if (what === "lost twice") lost.cancel();
+      await wait(500);
+      expect(lost.state().phase, what).toBe("ended");
+      lost.viewed(view("taking", 30));
+      expect(oursIn(lost, view("taking", 30)), what).toBe(true);
+      lost.viewed(view("free"));
+      expect(oursIn(lost, view("held", 31)), what).toBe(false);
+    }
+
+    // Lost, then answered: its epoch is known, and nothing later is this page's.
+    const late = newStore();
+    answer("take", "offline", engineJson(TAKEN, 202));
+    late.ask();
+    late.confirm();
+    await flush();
+    await wait(500);
+    late.viewed(view("held"));
+    expect(late.state().phase).toBe("held");
+    late.letGo();
+    expect(oursIn(late, view("taking", 30))).toBe(false);
+  });
+});
+
 describe("cancelling a take", () => {
   // Mutation: send the release before the take's epoch is known, or never.
   test("Cancel before the 202 lets go only once the epoch is known", async () => {
@@ -459,7 +620,7 @@ describe("cancelling a take", () => {
     expect(of("take")).toHaveLength(2);
     expect(of("release")).toHaveLength(1);
 
-    sent = [];
+    engine.forget();
     const lostTwice = newStore();
     const again = deferred();
     answer("take", again.promise, "offline");
@@ -474,7 +635,7 @@ describe("cancelling a take", () => {
 
     // Asked again once its hold has ended: nothing is left to let go, and the
     // next take its panel confirms goes at once.
-    sent = [];
+    engine.forget();
     const ended = newStore();
     ended.retain();
     const late = deferred();
@@ -549,7 +710,7 @@ describe("cancelling a take", () => {
     expect(cancelled.state()).toMatchObject({ phase: "taking", take: b?.body?.take, taken: TAKEN });
 
     const letGo = await holding();
-    sent = [];
+    engine.forget();
     answer("release", unavailable(2));
     letGo.letGo();
     letGo.ask();
@@ -656,7 +817,7 @@ describe("renewing", () => {
       phase: "suspended",
       take,
       taken: TAKEN,
-      idle: false,
+      unusedSince: null,
       refusal: null,
     });
     await flush();
@@ -688,7 +849,7 @@ describe("renewing", () => {
       ["a refusal naming no end", refusal(400, "invalid_body"), "unknown", 1],
     ];
     for (const [what, refused, end, releases] of cases) {
-      sent = [];
+      engine.forget();
       const store = await holding();
       answer("renew", refused);
       await wait(TAKEN.renew_every_ms);
@@ -696,7 +857,10 @@ describe("renewing", () => {
         phase: "ended",
         end,
         note: null,
+        sent: null,
         words: endedWords(end, null, TAKEN),
+        told: EPOCH,
+        untold: false,
       });
       expect(of("release"), what).toHaveLength(releases);
       sessionRestored();
@@ -756,7 +920,10 @@ describe("renewing", () => {
       phase: "ended",
       end: "lapsed",
       note: null,
+      sent: null,
       words: END_WORDS.lapsed,
+      told: EPOCH,
+      untold: false,
     });
     await wait(60_000);
     expect(of("release").map((r) => r.at)).toEqual([
@@ -877,7 +1044,7 @@ describe("letting go", () => {
     await wait(2_000);
     const again = controlOf(TURN, store.launchId);
     expect(again).not.toBe(store);
-    expect(again.state()).toEqual({ phase: "idle", refusal: null });
+    expect(again.state()).toEqual({ phase: "idle", refusal: null, told: 0, untold: false });
   });
 
   // Mutation: send the page's last release as an ordinary request, or keep renewing after it.
@@ -924,7 +1091,7 @@ describe("letting go", () => {
       ["a refusal naming no wait", refusal(400, "bad_params")],
     ];
     for (const [what, refused] of cases) {
-      sent = [];
+      engine.forget();
       const store = await holding();
       answer("release", refused);
       store.letGo();
@@ -988,14 +1155,14 @@ describe("letting go", () => {
     const paged = newStore();
     paged.ask();
     window.dispatchEvent(new Event("pagehide"));
-    expect(paged.state()).toEqual({ phase: "idle", refusal: null });
+    expect(paged.state()).toEqual({ phase: "idle", refusal: null, told: 0, untold: false });
 
     const panelled = newStore();
     const shown = panelled.retain();
     panelled.ask();
     shown();
     await flush();
-    expect(panelled.state()).toEqual({ phase: "idle", refusal: null });
+    expect(panelled.state()).toEqual({ phase: "idle", refusal: null, told: 0, untold: false });
     panelled.confirm();
     expect(sent).toEqual([]);
   });
@@ -1013,7 +1180,10 @@ describe("letting go", () => {
       phase: "ended",
       end: "lapsed",
       note: "unknown",
+      sent: "Done.",
       words: endedWords("lapsed", "unknown", TAKEN),
+      told: EPOCH,
+      untold: false,
     });
 
     const refused = await shownHolding();
@@ -1071,18 +1241,22 @@ describe("handing back", () => {
       ["asked again after its answer was lost", ["offline"], "handed_back", "delivered"],
     ];
     for (const [what, answers, end, note] of cases) {
-      sent = [];
+      engine.forget();
       const store = await shownHolding();
       answer("handBack", ...answers);
       store.handBack("done", "Signed in as the company.");
       const take = of("take")[0]?.body?.take;
       expect(store.state(), what).toEqual({ phase: "handing_back", take, taken: TAKEN });
       await wait(2_000);
+      // The note the fate is of, as the hand-back carried it.
       expect(store.state(), what).toEqual({
         phase: "ended",
         end,
         note,
+        sent: "Signed in as the company.",
         words: endedWords(end, note, TAKEN),
+        told: EPOCH,
+        untold: false,
       });
       const bodies = new Set(of("handBack").map((r) => JSON.stringify(r.body)));
       expect(bodies.size, what).toBe(1);
@@ -1101,7 +1275,10 @@ describe("handing back", () => {
       phase: "ended",
       end: "revoked",
       note: "none",
+      sent: "",
       words: END_WORDS.revoked,
+      told: EPOCH,
+      untold: false,
     });
   });
 
@@ -1114,7 +1291,7 @@ describe("handing back", () => {
     ];
     for (const [status, code] of cases) {
       const what = `${status} ${code}`;
-      sent = [];
+      engine.forget();
       const store = await shownHolding();
       const handBack = deferred();
       answer("handBack", handBack.promise);
@@ -1124,7 +1301,7 @@ describe("handing back", () => {
       handBack.give(refusal(status, code));
       await flush();
       const state = store.state();
-      expect(state, what).toMatchObject({ phase: "held", idle: false });
+      expect(state, what).toMatchObject({ phase: "held", unusedSince: null });
       expect(state.phase === "held" && state.refusal?.sentence, what).toBe(
         `The engine says ${code}.`,
       );
@@ -1175,7 +1352,7 @@ describe("handing back", () => {
       ["a 503 naming a wait", unavailable(2)],
     ];
     for (const [what, refused] of cases) {
-      sent = [];
+      engine.forget();
       const store = newStore();
       const shown = store.retain();
       await holding(store);
@@ -1251,7 +1428,10 @@ describe("handing back", () => {
       phase: "ended",
       end: "handed_back",
       note: "unknown",
+      sent: "Done.",
       words: endedWords("handed_back", "unknown", TAKEN),
+      told: EPOCH,
+      untold: false,
     });
   });
 
@@ -1345,7 +1525,7 @@ describe("a 429", () => {
     });
 
   /** The time from each request of kind to the next. */
-  const gaps = (kind: Kind) => {
+  const gaps = (kind: ControlRequest) => {
     const at = of(kind).map((r) => r.at);
     return at.slice(1).map((t, i) => t - at[i]!);
   };
@@ -1364,7 +1544,7 @@ describe("a 429", () => {
       ],
     ];
     for (const [what, refused, gap] of cases) {
-      sent = [];
+      engine.forget();
       const taking = newStore();
       answer("take", refused());
       taking.ask();
@@ -1374,19 +1554,19 @@ describe("a 429", () => {
       expect(gaps("take"), `take, ${what}`).toEqual([gap]);
       taking.cancel();
 
-      sent = [];
+      engine.forget();
       const renewing = await holding();
       answer("renew", refused());
       await wait(TAKEN.renew_every_ms + gap + 1_000);
       expect(gaps("renew"), `renewal, ${what}`).toEqual([gap]);
 
-      sent = [];
+      engine.forget();
       answer("release", refused());
       renewing.letGo();
       await wait(gap + 1_000);
       expect(gaps("release"), `release, ${what}`).toEqual([gap]);
 
-      sent = [];
+      engine.forget();
       const handing = await shownHolding();
       answer("handBack", refused());
       handing.handBack("done", "Done.");
@@ -1395,7 +1575,7 @@ describe("a 429", () => {
     }
 
     // A cancelled take a proxy refused may have landed: asked again once, as late.
-    sent = [];
+    engine.forget();
     const cancelled = newStore();
     const take = deferred();
     answer("take", take.promise);
@@ -1411,24 +1591,32 @@ describe("a 429", () => {
 
 describe("idle", () => {
   // Mutation: anchor the idle clock on a view saying held again.
+  // Mutation: say since when it is unused from the warning rather than the
+  // anchor, or the anchor before it is due.
   test("idle is anchored on the first held and on queued input only, and never ends control", async () => {
     const store = await holding();
+    const held = Date.now();
     await wait(TAKEN.idle_warn_ms - 1);
-    expect(store.state()).toMatchObject({ phase: "held", idle: false });
+    expect(store.state()).toMatchObject({ phase: "held", unusedSince: null });
     store.queued();
+    const queued = Date.now();
     await wait(TAKEN.idle_warn_ms - 100_000);
-    expect(store.state()).toMatchObject({ phase: "held", idle: false });
+    expect(store.state()).toMatchObject({ phase: "held", unusedSince: null });
     store.viewed(view("free"));
     store.viewed(view("held"));
     await wait(100_000 - 1);
-    expect(store.state()).toMatchObject({ phase: "held", idle: false });
+    expect(store.state()).toMatchObject({ phase: "held", unusedSince: null });
     await wait(1);
-    expect(store.state()).toMatchObject({ phase: "held", idle: true });
+    expect(store.state()).toMatchObject({ phase: "held", unusedSince: queued });
+    expect(queued).toBeGreaterThan(held);
     store.queued();
-    expect(store.state()).toMatchObject({ phase: "held", idle: false });
+    expect(store.state()).toMatchObject({ phase: "held", unusedSince: null });
     const renewals = of("renew").length;
     await wait(10 * TAKEN.idle_warn_ms);
-    expect(store.state()).toMatchObject({ phase: "held", idle: true });
+    expect(store.state()).toMatchObject({
+      phase: "held",
+      unusedSince: Date.now() - 10 * TAKEN.idle_warn_ms,
+    });
     expect(of("renew").length).toBeGreaterThan(renewals);
   });
 });

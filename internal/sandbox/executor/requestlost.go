@@ -117,39 +117,42 @@ var lostWords = map[string]struct{ stream, record, ended bool }{
 	PiName:             {stream: true},
 }
 
-// lostOn is why the spend of a run of harness on release is short by its lost
-// requests, "" where it is not: by one unanswered as the run ended, or sent
-// again, said by a field or on a release measured
-// ([lostReleases]); on any other, or one that could not be told, by the words
-// not read there, but where its stream states each ([lostStater]); or by a record
-// unread. A run that left no record of its session (started false) ran no harness.
+// lostOn is why the spend of a run of harness, charged result, is short by its lost
+// requests, "" where it is not: by one sent again, said by a field or on a
+// release measured ([lostReleases]); on any other, or one that could not be told,
+// by the words not read there, but where its stream states each ([lostStater]);
+// by a record unread; or by one unanswered as the run ended. A run that left no
+// record of its session (started false) ran no harness, and one charged nothing
+// asked for nothing, so words not read leave neither short.
 //
-// ONE REASON IS NAMED WHERE SEVERAL HOLD, the first of these: a request still out
-// as the run ended, which says the run was cut off; one lost, its vendor's or its
-// network's doing; then a reply its harness chose to drop.
-func lostOn(harness, release string, started bool, signs lostSigns) types.SpendGapWhy {
+// ONE REASON IS NAMED WHERE SEVERAL HOLD, AND IT NEVER HIDES AN ALARM: first one
+// that always raises `spend_unread`, then those the run's own end or a message
+// makes expected ([types.SpendGapWhy.Expected]), a sub-agent cut at work
+// ([lostShort]), a request still out, and a reply its harness chose to drop.
+func lostOn(harness string, result sandbox.Result, started bool, signs lostSigns) types.SpendGapWhy {
 	words, worded := lostWords[harness]
-	unmeasured := worded && started && !slices.Contains(lostReleases[harness], release)
+	unmeasured := worded && started && !slices.Contains(lostReleases[harness], result.HarnessVersion)
 	switch {
-	case signs.unanswered && (!unmeasured || !words.ended):
-		return types.SpendWhyInterrupted
 	case signs.streamed && (!unmeasured || !words.stream), signs.recorded && (!unmeasured || !words.record):
 		return types.SpendWhyRequestLost
-	case signs.dropped && (!unmeasured || !words.record):
-		return types.SpendWhyReplyDropped
-	case unmeasured && !signs.stated:
+	case unmeasured && !signs.stated && result.InputTokens+result.OutputTokens != 0:
 		return types.SpendWhyLostUnread
 	case signs.unread:
 		return types.SpendWhyRecordRefused
+	case signs.unanswered && (!unmeasured || !words.ended):
+		return types.SpendWhyInterrupted
+	case signs.dropped && (!unmeasured || !words.record):
+		return types.SpendWhyReplyDropped
 	}
 	return ""
 }
 
 // lostShort is result, as charged, marked short for why, "" where no request of
-// the run's was lost; a gap of its own names more, and stands. A run charged
-// nothing asked for nothing, so lost requests unread leave it none short.
+// the run's was lost; a gap of its own names more, and stands, but one that may
+// be expected never over one that raises ([lostOn]).
 func lostShort(result sandbox.Result, why types.SpendGapWhy) sandbox.Result {
-	if why == "" || result.SpendGap != "" || why == types.SpendWhyLostUnread && result.InputTokens+result.OutputTokens == 0 {
+	hides := result.SpendGapWhy.Expected(true, true) && !why.Expected(true, true)
+	if why == "" || result.SpendGap != "" && !hides {
 		return result
 	}
 	result.SpendGap, result.SpendGapWhy = shortBy(runSpend{input: result.InputTokens, output: result.OutputTokens}, why)

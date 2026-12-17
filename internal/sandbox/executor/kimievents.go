@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -29,10 +31,37 @@ type kimiFrame struct {
 	Why string `json:"why"`
 
 	// A wire line's, after the script's mark: whose it is, a usage record's
-	// figures, and a turn's error.
-	AgentID string     `json:"agentId"`
-	Usage   kimiRecord `json:"usage"`
-	Error   *kimiError `json:"error"`
+	// figures and scope, and how a turn ended, with its error.
+	AgentID    string     `json:"agentId"`
+	Usage      kimiRecord `json:"usage"`
+	UsageScope string     `json:"usageScope"`
+	Reason     string     `json:"reason"`
+	Error      *kimiError `json:"error"`
+	// SubagentID is whose life a `subagent.` line tells ([kimiEvents.subagent]).
+	SubagentID string `json:"subagentId"`
+	// ParentCall, TaskID and Caller are a `subagent.spawned` line's: the call
+	// that started it, its task's id, and the agent that made the call.
+	ParentCall string `json:"parentToolCallId"`
+	TaskID     string `json:"taskId"`
+	Caller     string `json:"callerAgentId"`
+	// Call, Tool, Tasks and Failed are the script's line's of a call that
+	// concerns one, and of its result ([kimiTaskCall], [kimiTaskResult]).
+	Call   string `json:"call"`
+	Tool   string `json:"tool"`
+	Tasks  string `json:"tasks"`
+	Failed bool   `json:"failed"`
+	// Task and Command are the shell the driver ended ([kimiShellStopped]).
+	Task    string `json:"task"`
+	Command string `json:"command"`
+	// Info is the task a `task.terminated` line ends.
+	Info struct {
+		TaskID     string `json:"taskId"`
+		Kind       string `json:"kind"`
+		Command    string `json:"command"`
+		AgentID    string `json:"agentId"`
+		Status     string `json:"status"`
+		StopReason string `json:"stopReason"`
+	} `json:"info"`
 }
 
 // kimiTurn is a KAP turn: its id, its steps, and how it ended.
@@ -99,13 +128,16 @@ const kimiOverflow = "APIContextOverflowError"
 func decodeKimiFrame(line []byte) (kimiFrame, bool) {
 	var f kimiFrame
 	if err := json.Unmarshal(line, &f); err != nil {
+		// A LINE OF ANOTHER SHAPE IS STILL ITS TYPE, and whose: a sub-agent's
+		// failure states its error as words, where a turn's is an object.
 		var typed struct {
-			Type string `json:"type"`
+			Type       string `json:"type"`
+			SubagentID string `json:"subagentId"`
 		}
 		if json.Unmarshal(line, &typed) != nil || typed.Type == "" {
 			return kimiFrame{}, false
 		}
-		return kimiFrame{Type: typed.Type}, true
+		return kimiFrame{Type: typed.Type, SubagentID: typed.SubagentID}, true
 	}
 	return f, f.Type != ""
 }
@@ -142,8 +174,8 @@ type kimiEvents struct {
 	ended, asked bool
 	code         int
 
-	// capped is whether the driver held the run to its turn cap, its session
-	// cancelled there ([kimiTurnCapEvent]).
+	// capped is whether the driver ended the run at its turn cap
+	// ([kimiTurnCapEvent]).
 	capped bool
 
 	// refused is why the driver's guard ended the run (`crewlet.refused`),
@@ -166,6 +198,21 @@ type kimiEvents struct {
 	// records after it state.
 	marked bool
 	spent  kimiRecord
+
+	// made is the requests the records after the mark show the main agent
+	// made, and spawned its sub-agents' ([kimiRequest]).
+	made, spawned int
+
+	subagentLedger
+	// agents is each sub-agent the records show started, by its id, reads each
+	// call of the main agent's that asked for tasks' output, by the call's, and
+	// dismissed the tasks an agent asked to stop.
+	agents    peakMap[string, kimiAgent]
+	reads     peakMap[string, string]
+	dismissed peakMap[string, bool]
+	// backgroundShells holds each shell the run's end killed: one no agent
+	// stopped itself.
+	backgroundShells
 
 	transcript transcriptLines
 	following  bool
@@ -198,6 +245,19 @@ func (d *kimiEvents) Skipped(line LongLine) {
 	case "usage.record":
 		if d.marked {
 			d.skips.skip()
+			switch agent := windowField(line.Head, "agentId", false); windowField(line.Head, "usageScope", false) {
+			case "session":
+				d.recorded(agent, false)
+			case "turn":
+				d.replied(agent)
+			case "":
+				d.undecided++
+			}
+		}
+	case "context.append_loop_event":
+		// THE SCRIPT ADDS ONLY A STEP'S BEGINNING, one request.
+		if d.marked {
+			d.recorded(windowField(line.Head, "agentId", false), true)
 		}
 	case "":
 		d.undecided++
@@ -215,11 +275,20 @@ func (d *kimiEvents) Line(line []byte) {
 		return
 	}
 	d.sawEvent = true
+	if d.marked && kimiRequest(line) {
+		d.recorded(f.AgentID, f.Type != "usage.record")
+	}
 	switch f.Type {
 	case "turn.updated":
 		d.stepped(f.TurnID, f.Step)
 	case "turn.ended":
 		if d.marked {
+			if f.Reason == "completed" {
+				d.replied(f.AgentID)
+				if f.AgentID == kimiMain {
+					d.mainFinished()
+				}
+			}
 			d.recordEnded(f, line)
 			return
 		}
@@ -241,13 +310,34 @@ func (d *kimiEvents) Line(line []byte) {
 		d.ended, d.asked, d.code = true, f.Asked, int(looseInt(f.Code))
 	case "crewlet.refused":
 		d.refused = firstNonBlank(d.refused, f.Why)
+	case kimiShellStopped:
+		d.shellStopped(f.Task, f.Command)
 	case kimiTurnCapEvent:
 		d.capped = true
 	case kimiUsageMark:
 		d.marked = true
+	case "subagent.spawned", "subagent.started", "subagent.completed", "subagent.failed", "subagent.cancelled",
+		"task.terminated":
+		if d.marked {
+			d.subagent(f)
+		}
+	case kimiTaskCall:
+		switch {
+		case f.Tool == "TaskStop":
+			d.dismissed.put(f.Tasks, true)
+		case f.AgentID == kimiMain && slices.Contains(kimiReaders, f.Tool):
+			d.reads.put(f.Call, f.Tasks)
+		}
+	case kimiTaskResult:
+		if f.AgentID == kimiMain && !f.Failed {
+			d.returned(f.Call)
+		}
 	case "usage.record":
 		// ONLY AFTER THE MARK: the script adds the run's own records there.
 		if d.marked {
+			if f.UsageScope == "turn" {
+				d.replied(f.AgentID)
+			}
 			u := f.Usage
 			d.spent.InputOther += u.InputOther
 			d.spent.Output += u.Output
@@ -269,7 +359,113 @@ func (d *kimiEvents) stepped(turn string, s kimiStep) {
 	d.steps[turn] = s.Index
 }
 
-// requests is how many model requests the run's turns made.
+// recorded notes one request agent's own record shows: a step's, or a
+// compaction's, which answers no sub-agent.
+func (d *kimiEvents) recorded(agent string, step bool) {
+	if agent != kimiMain {
+		d.spawned++
+		return
+	}
+	d.made++
+	if step {
+		d.mainAsksHanded()
+	}
+}
+
+// replied notes that agent's latest step was answered: by its usage, or its
+// turn's end `completed`. ITS BEGINNING IS NO ANSWER: a step the model refused
+// has one too, then no usage, and its turn ends `failed` (measured on 2.7.2).
+func (d *kimiEvents) replied(agent string) {
+	if agent == kimiMain {
+		d.mainReplied()
+	}
+}
+
+// kimiShellStopped is the type of the driver's line for a shell it ended, which
+// alone kept a sub-agent's answer back (kimi_driver.js, releaseAnswers).
+const kimiShellStopped = "crewlet.shell_stopped"
+
+// kimiReaders are the tools whose result can hold a task's output: one that only
+// waits for a task says it ended, and one that stops it says so.
+var kimiReaders = []string{"Read", "TaskOutput", "Bash", "Grep"}
+
+// kimiAgent is how a sub-agent was started: by which call, as which task, and
+// whether by a sub-agent.
+type kimiAgent struct {
+	call, task string
+	nested     bool
+}
+
+// kimiStoppedByAgent is the reason on the end of a task an agent stopped itself
+// and gave no reason for (measured on 2.7.2); one the run's end stopped says
+// "Aborted by the user" or nothing.
+const kimiStoppedByAgent = "Stopped by TaskStop"
+
+// subagent reads one line of a sub-agent's life in its caller's record.
+//
+// KILLED BY ANYTHING BUT AN AGENT'S OWN CALL, its answer is lost: Kimi Code tells
+// the main agent so, which replies once more (measured on 2.7.2), and that reply
+// says nothing of the work cut.
+func (d *kimiEvents) subagent(f kimiFrame) {
+	agent, _ := d.agents.get(f.SubagentID)
+	switch f.Type {
+	case "subagent.spawned":
+		d.agents.put(f.SubagentID, kimiAgent{call: f.ParentCall, task: f.TaskID, nested: f.Caller != kimiMain})
+	case "subagent.started":
+		d.subagentStarted(f.SubagentID)
+	case "subagent.completed", "subagent.failed":
+		if agent.nested {
+			d.subagentHandedOn(f.SubagentID, false)
+		} else {
+			d.subagentEnds(f.SubagentID, false)
+		}
+	case "subagent.cancelled":
+		d.subagentEnds(f.SubagentID, true)
+	case "task.terminated":
+		t := f.Info
+		if t.Status != "killed" {
+			return
+		}
+		asked, _ := d.dismissed.get(t.TaskID)
+		switch asked = asked || t.StopReason == kimiStoppedByAgent; {
+		case t.Kind == "agent" && asked:
+			d.subagentDismissed(t.AgentID)
+		case t.Kind == "agent":
+			d.subagentCut(t.AgentID)
+		case t.Kind == "process" && !asked:
+			d.shellStopped(t.TaskID, t.Command)
+		}
+	}
+}
+
+// returned says a call of the main agent's came back: it hands over every ended
+// sub-agent it started, and every one whose task's output it read.
+//
+// THE NOTICE OF A BACKGROUND END HANDS OVER NO ANSWER: it holds a path to it, and
+// no word of it (measured on 2.7.2), so a main agent that never read it has
+// heard it only once its turn after the notice ended by itself ([mainFinished]).
+func (d *kimiEvents) returned(call string) {
+	tasks, _ := d.reads.take(call)
+	for id, a := range d.agents.m {
+		if a.call == call || a.task != "" && slices.Contains(strings.Fields(tasks), a.task) {
+			d.subagentHanded(id)
+		}
+	}
+}
+
+// subagentsOnRecord implements [subagentsOnRecord]: its main agent's wire.jsonl.
+func (d *kimiEvents) subagentsOnRecord() bool { return true }
+
+// subagentGap implements [subagentGapper]: unknown where the script added no
+// record, killed before it could.
+func (d *kimiEvents) subagentGap() types.SubagentGap {
+	if !d.marked || d.made == 0 && d.requests() > 0 {
+		return types.SubagentUnknown
+	}
+	return d.subagentLedger.subagentGap()
+}
+
+// requests is how many model requests the main agent's turns made.
 func (d *kimiEvents) requests() int {
 	n := 0
 	for _, steps := range d.steps {
@@ -296,7 +492,7 @@ func (d *kimiEvents) turnEnded(t kimiTurn, line []byte) {
 // profile's limit and sign-in events read (the kimi-code profile's `in:
 // record`), as the text phases read it off the same file.
 func (d *kimiEvents) recordEnded(f kimiFrame, line []byte) {
-	if f.AgentID != "main" || f.Error == nil {
+	if f.AgentID != kimiMain || f.Error == nil {
 		return
 	}
 	d.failed = boundedEvent(line)
@@ -409,9 +605,11 @@ func (d *kimiEvents) reportedWindow() int64 { return d.window }
 // `crewlet.end`, printed once the session it drives went idle.
 func (d *kimiEvents) Ended() bool { return d.ended && d.turns > 0 }
 
-// Requests implements [Decoder]: the steps of every turn, one model request a
-// step ([kimiEvents.requests]).
-func (d *kimiEvents) Requests() int { return d.requests() }
+// Requests implements [Decoder]: the main agent's, the larger of its turns'
+// steps ([kimiEvents.requests]) and its record's, which holds its compactions'
+// too, and every sub-agent's, off the records the script adds ([kimiUsage]),
+// counted as the live count counts them ([Kimi.threadsCount]).
+func (d *kimiEvents) Requests() int { return max(d.requests(), d.made) + d.spawned }
 
 // InFlight implements [Decoder]: none, as Kimi Code's own step limit stops
 // before the next request within a turn (measured on 2.7.2: a cap of 3, 3
@@ -424,9 +622,10 @@ func (d *kimiEvents) InFlight() int {
 	return 0
 }
 
-// kimiTurnCapEvent is the line the driver adds to the stream as it cancels the
-// session at the run's turn cap, which earlier turns, a goal's included, brought
-// on (kimi_driver.js, stepped): Kimi sends one request more after a cancel and
+// kimiTurnCapEvent is the line the driver adds to the stream as it ends the run
+// at its turn cap: a turn cancelled there, which earlier turns, a goal's
+// included, brought on (kimi_driver.js, stepped), or none, where the cap-th
+// request ended its turn with a sub-agent still at work (run). Kimi sends one request more after a cancel and
 // aborts it (measured on 2.7.2), so a run past its cap by that one is stopped at
 // its cap, where its last turn did not complete.
 const kimiTurnCapEvent = "crewlet.turn_cap"
@@ -441,7 +640,7 @@ func (d *kimiEvents) Result() sandbox.Result {
 		return sandbox.Result{Error: "the harness's output is not its event stream, so it never reported how its run ended"}
 	}
 	text := strings.TrimSpace(d.answer)
-	res := sandbox.Result{Text: text, DeliveredRefs: deliveredRefs(text), Turns: d.requests()}
+	res := sandbox.Result{Text: text, DeliveredRefs: deliveredRefs(text), Turns: d.Requests()}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
@@ -466,9 +665,12 @@ func (d *kimiEvents) Result() sandbox.Result {
 		res.Error = fmt.Sprintf("the run was ended on request, and exited with status %d", d.code)
 	case d.turns == 0:
 		res.Error = "the harness ended its run before any turn of it ended"
-	case d.capped && last.Outcome != "completed":
-		res.Error = "the run reached its turn cap: its session was cancelled as the capped request began, a goal's " +
-			"turns counted with the rest"
+	case d.capped && (last.Outcome != "completed" || d.subagentGap() == types.SubagentCut):
+		// A TURN THAT ENDED AT THE CAP BY ITSELF is still the cap's end where
+		// that cut a sub-agent, or its answer, off. NO CANCEL IS NAMED, since
+		// such a run had none to send.
+		res.Error = "the run reached its turn cap, every turn's requests counted together, a goal's included, and was " +
+			"ended there with any sub-agent still at work"
 		res.RoundCapped = true
 	case last.Outcome != "completed":
 		res.Error = fmt.Sprintf("the run's last turn ended %s", firstNonBlank(last.Outcome, "without an outcome"))

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -42,7 +43,9 @@ type hermesRequest struct {
 	FinishReason  string `json:"finish_reason"`
 	ContextLength int64  `json:"context_length"`
 	ToolCalls     int    `json:"tool_calls"`
-	Usage         struct {
+	// Delegated is the calls of it that ran sub-agents.
+	Delegated []string `json:"delegated"`
+	Usage     struct {
 		Input      int `json:"input_tokens"`
 		Output     int `json:"output_tokens"`
 		CacheRead  int `json:"cache_read_tokens"`
@@ -58,6 +61,7 @@ type hermesEvents struct {
 	skips usageSkips
 
 	undecidedLines
+	subagentLedger
 
 	transcript transcriptLines
 	// seq numbers the run's tool calls, and calls each started call's number.
@@ -76,16 +80,21 @@ type hermesEvents struct {
 	sawLine       bool
 	following     bool
 	capped        int
-	record        hermesRecord
+	// limited is whether a sub-agent met its own step limit ([hermesEnded]).
+	limited bool
+	record  hermesRecord
+	// calledSince is whether the main agent called a tool with a delegation
+	// yet to be heard, and recorded whether the plugin recorded a response of it.
+	calledSince, recorded bool
 }
 
 // hermesRecord is what the plugin's records say together, one a response
 // ([hermesRequest]), kept as running figures rather than each record, so
 // what a reading holds and what its measure walks ([heldBytes]) stay the
 // same however many responses the run made: their count, their usage summed,
-// the least window any stated, and the last one's turn with how many of that
-// turn's responses called a tool, as a turn's responses are recorded together
-// in the order its loop made them.
+// the least window any stated, and the main agent's last turn with how many of
+// its responses called a tool, its sub-agents' among them in the record and not
+// in the count.
 type hermesRecord struct {
 	requests int
 	spend    runSpend
@@ -108,6 +117,9 @@ func (h *hermesRecord) add(r hermesRequest) {
 	if r.ContextLength > 0 && (h.window == 0 || r.ContextLength < h.window) {
 		h.window = r.ContextLength
 	}
+	if hermesDelegated(r.TurnID) {
+		return
+	}
 	if r.TurnID != h.turn {
 		h.turn, h.rounds = r.TurnID, 0
 	}
@@ -115,6 +127,11 @@ func (h *hermesRecord) add(r hermesRequest) {
 		h.rounds++
 	}
 }
+
+// hermesDelegated reports whether a turn is a sub-agent's: a turn's id is its
+// session, its task and a digest, and a sub-agent's task is `sa-` and its place
+// in its delegation (measured on 0.23.3).
+func hermesDelegated(turn string) bool { return strings.Contains(turn, ":sa-") }
 
 // bound is [hermesEvents.readBound], or [sandbox.MaxFileBytes] where unset.
 func (d *hermesEvents) bound() int {
@@ -151,8 +168,15 @@ func (d *hermesEvents) Line(line []byte) {
 		// the refused launch's ending is not the run's.
 		d.done, d.answer, d.failure, d.exitCode = false, "", "", 0
 	case "text":
+		d.mainAnswered()
 		d.words.WriteString(ev.Text)
 	case "tool_use":
+		// NO REPLY BY ITSELF: one beside a delegation, in the same response, runs
+		// once the delegation is over ([hermesEvents.replied]).
+		d.calledSince = d.calledSince || d.open.len() > 0
+		if ev.Name == hermesDelegate {
+			d.subagentStarted(ev.CallID)
+		}
 		d.sayWords()
 		d.seq++
 		d.calls.put(ev.CallID, d.seq)
@@ -160,6 +184,11 @@ func (d *hermesEvents) Line(line []byte) {
 			d.transcript.add(l)
 		}
 	case "tool_result":
+		if d.subagentAtWork(ev.CallID) {
+			interrupted, limited := hermesEnded(ev.Output)
+			d.subagentEnds(ev.CallID, interrupted)
+			d.limited = d.limited || limited
+		}
 		seq, known := d.calls.take(ev.CallID)
 		if !known {
 			d.seq++
@@ -174,6 +203,9 @@ func (d *hermesEvents) Line(line []byte) {
 		}
 		d.transcript.add(activityline.OK(seq, activityline.Took{}))
 	case "result":
+		if strings.TrimSpace(ev.Text) != "" {
+			d.mainAnswered()
+		}
 		d.sayWords()
 		d.done, d.exitCode = true, ev.ExitCode
 		d.failure = strings.TrimSpace(ev.Error)
@@ -185,12 +217,66 @@ func (d *hermesEvents) Line(line []byte) {
 		}
 	case hermesRequestEvent:
 		var r hermesRequest
-		if !d.following && json.Unmarshal(ev.Line, &r) == nil {
+		if json.Unmarshal(ev.Line, &r) != nil {
+			return
+		}
+		if !d.following {
 			d.record.add(r)
+		}
+		if r.AuxTask == "" && !hermesDelegated(r.TurnID) {
+			d.replied(r.Delegated)
 		}
 	case hermesCappedEvent:
 		d.capped = max(ev.Rounds, 1)
 	}
+}
+
+// replied says the main agent made a response, with the delegations it called:
+// it heard those of its responses before, and the next one hears these.
+func (d *hermesEvents) replied(delegated []string) {
+	d.recorded = true
+	d.mainAsksHanded()
+	d.mainReplied()
+	for _, id := range delegated {
+		d.subagentHanded(id)
+	}
+}
+
+// subagentGap implements [subagentGapper]: unknown where the main agent called a
+// tool after a delegation's end and no record says whether in a new response.
+func (d *hermesEvents) subagentGap() types.SubagentGap {
+	gap := d.subagentLedger.subagentGap()
+	if gap != "" && d.calledSince && !d.recorded && !d.subagentUnpaid() {
+		return types.SubagentUnknown
+	}
+	return gap
+}
+
+// hermesDelegate is the tool that runs Hermes's sub-agents, its call returning
+// once each ended.
+const hermesDelegate = "delegate_task"
+
+// hermesEnded is how a delegation's sub-agents ended, as its result says:
+// whether any was stopped at work, as Hermes ends them where it is asked to end
+// (`status: interrupted`), and whether any met its own step limit
+// (`exit_reason: max_iterations`; both measured on 0.23.3).
+func hermesEnded(output string) (interrupted, limited bool) {
+	var delegated struct {
+		Results []struct {
+			Status string `json:"status"`
+			Reason string `json:"exit_reason"`
+		} `json:"results"`
+	}
+	if json.Unmarshal([]byte(output), &delegated) != nil {
+		// CUT SHORT, by a box's own plugin say, it is read by its words: a quote
+		// inside a summary is escaped, so a bare one is a key's.
+		return strings.Contains(output, `"status": "interrupted"`), strings.Contains(output, `"exit_reason": "max_iterations"`)
+	}
+	for _, r := range delegated.Results {
+		interrupted = interrupted || r.Status == "interrupted"
+		limited = limited || r.Reason == "max_iterations"
+	}
+	return interrupted, limited
 }
 
 // sayWords adds the model's words since its last call as one entry.

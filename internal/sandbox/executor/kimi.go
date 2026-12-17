@@ -150,8 +150,11 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	line(`kserver() { p=$(cat %s 2> /dev/null) || p=; case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2> /dev/null && end "$p" ;; esac; }`,
 		q(paths.KimiServerPid()))
 	b.WriteString(home.gate())
+	watched, unwatched := threadsWatch()
+	b.WriteString(kimiThreads(paths) + watched)
 	b.WriteString(recordsDue())
 	b.WriteString(launchHarness("node "+q(paths.KimiDriver())+" "+q(settings)+` "$@"`, paths))
+	b.WriteString(unwatched)
 	line(`kserver; kput; trap - EXIT TERM INT HUP`)
 	line(`%s`, kimiRestoreMCP(paths))
 	b.WriteString(kimiSessionOf(paths))
@@ -177,16 +180,47 @@ at() { [ -z "$a" ] || [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "
 // `usage.record`s ([kimiUsage]).
 const kimiUsageMark = "crewlet.usage"
 
+// The lines the script adds for a call that concerns a sub-agent or a background
+// task, and for its result: the whole line holds what the call read and wrote.
+const (
+	kimiTaskCall   = "crewlet.task_call"
+	kimiTaskResult = "crewlet.task_result"
+)
+
+// kimiRecordLines is the awk program that takes a wire.jsonl's lines past the
+// first n as [kimiUsage] adds them: those the engine reads whole, and, of the
+// calls, the ones that started a sub-agent or name a task, by their ids alone.
+// A quote inside a string is escaped, so a needle with bare ones is a key's.
+const kimiRecordLines = `function val(s, k,  i) { i = index(s, "\"" k "\":\""); if (!i) return ""
+  s = substr(s, i + length(k) + 4); return substr(s, 1, index(s, "\"") - 1) }
+function opens(s) { return index($0, "{\"type\":\"" s) == 1 }
+NR <= n { next }
+opens("subagent.spawned\"") { call[val($0, "parentToolCallId")] = 1; task[val($0, "taskId")] = 1 }
+opens("usage.record\"") || opens("turn.ended\"") || opens("subagent.") || opens("task.terminated\"") { print; next }
+!opens("context.append_loop_event\"") { next }
+index($0, "\"event\":{\"type\":\"step.begin\"") { print; next }
+index($0, "\"event\":{\"type\":\"tool.call\"") {
+  id = val($0, "toolCallId"); tool = val($0, "name"); t = tool == "TaskStop" ? val($0, "task_id") : ""
+  if (tool != "TaskStop") for (k in task) if (k != "" && index($0, k)) t = t (t == "" ? "" : " ") k
+  if (t == "" || id == "") next
+  call[id] = 1
+  printf "{\"type\":\"` + kimiTaskCall + `\",\"agentId\":\"%s\",\"call\":\"%s\",\"tool\":\"%s\",\"tasks\":\"%s\"}\n", val($0, "agentId"), id, tool, t; next
+}
+index($0, "\"event\":{\"type\":\"tool.result\"") && (id = val($0, "toolCallId")) in call && id != "" {
+  printf "{\"type\":\"` + kimiTaskResult + `\",\"agentId\":\"%s\",\"call\":\"%s\",\"failed\":%s}\n", val($0, "agentId"), id, index($0, "\"isError\":true") ? "true" : "false"
+}`
+
 // kimiUsage is the part of a run's script that adds to its stream the run's own
-// record of its spend and its turns' ends, once its driver has exited: the mark
-// ([kimiUsageMark]), then every `usage.record` and `turn.ended` line of every
-// agent's wire.jsonl in the run's session ([kimiSessionOf]) past the lines it
-// held before the run ([kimiLinesBefore]) — the main agent's requests
-// (`usageScope: turn`), its compactions' (`session`) and each subagent's,
-// which KAP's turns leave out (measured on 2.7.2). One that is there and
-// cannot be read is said ([unreadRecordShell]), and none is read where the
-// lines it held before cannot be: an earlier run's spend is never charged. A
-// box with no awk adds no mark, and says so.
+// record of its spend, its requests and its turns' ends, once its driver has
+// exited: the mark ([kimiUsageMark]), then every `usage.record`, `turn.ended`,
+// step's beginning ([kimiStepNeedle]) and line of a sub-agent's or a task's life
+// ([kimiRecordLines]) of every agent's wire.jsonl in the
+// run's session ([kimiSessionOf]) past the lines it held before the run
+// ([kimiLinesBefore]) — the main agent's, its compactions' and each subagent's,
+// which KAP's turns leave out (measured on 2.7.2). One that is there and cannot
+// be read is said ([unreadRecordShell]), and none is read where the lines it held
+// before cannot be: an earlier run's are never this one's. A box with no awk
+// adds no mark, and says so.
 func kimiUsage(paths Paths) string {
 	q := shellword.Quote
 	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
@@ -205,7 +239,7 @@ func kimiUsage(paths Paths) string {
         w=$w/wire.jsonl
         before=$(awk -v f="$w" '{ n = $1; sub(/^[0-9]+ /, ""); if ($0 == f) { print n; exit } }' ` +
 		q(paths.KimiLinesBefore()) + ` 2> /dev/null) || { crunread; continue; }
-        awk -v n="${before:-0}" 'NR > n && (index($0, "{\"type\":\"usage.record\"") == 1 || index($0, "{\"type\":\"turn.ended\"") == 1)' "$w" 2> /dev/null || crunread
+        awk -v n="${before:-0}" ` + q(kimiRecordLines) + ` "$w" 2> /dev/null || crunread
         crpast "${before:-0}" "$w" 2> /dev/null | ` + kimiUnanswered + `
       done
     done; fi
@@ -825,7 +859,7 @@ func kimiMCP(s sandbox.MCPServer) map[string]any {
 // session its driver reported goes with every run's ([Runner.ClearArtifacts]).
 func (Kimi) artifactFiles(p Paths) []string {
 	return []string{p.KimiDriver(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
-		p.KimiMCPConfigFresh(), p.KimiLinesBefore()}
+		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords() + ".next"}
 }
 
 // artifactDirs is the directory a Kimi run leaves in its box of its own: its

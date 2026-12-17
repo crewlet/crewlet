@@ -395,11 +395,7 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 			if spends {
 				out.spent = &recordSpend{}
 			}
-			unread := refusedRecord(err)
-			if errors.Is(err, errRequestRecordChanged) {
-				unread = sandbox.WithheldChanged
-			}
-			if unread != "" {
+			if unread := uncollected(err); unread != "" {
 				out.unread = unread
 				if turnCap > 0 && out.unheld == "" {
 					out.unheld = uncountedCap(turnCap, unread)
@@ -420,8 +416,31 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 			}
 		}
 	}
+	// EVERY SUB-AGENT'S RECORD ([childrenBesideStream]): one that was not read
+	// whole leaves the others' count standing, a lower bound, and the cap unheld.
+	if cb, ok := r.harness.(childrenBesideStream); ok {
+		count, err := r.childCounter(cb, math.MaxInt64).read(ctx, box, streamed, true)
+		if unread := uncollected(err); unread != "" {
+			out.unread = unread
+			if turnCap > 0 && out.unheld == "" {
+				out.unheld = uncountedCap(turnCap, unread)
+			}
+		} else if err != nil {
+			return collectedCount{}, err
+		}
+		counts = append(counts, count)
+	}
 	out.count = reachOf(counts...)
 	return out, nil
+}
+
+// uncollected is why a record its collection read is not counted off, "" where
+// err is nil or the box's own failure, which the collection asks again for.
+func uncollected(err error) sandbox.WithheldReason {
+	if errors.Is(err, errRequestRecordChanged) {
+		return sandbox.WithheldChanged
+	}
+	return refusedRecord(err)
 }
 
 // uncountedCap is why a run's cap of turnCap was not held: the record its
@@ -472,9 +491,9 @@ type spendGap struct {
 // own. A record unread, missing or behind its stream leaves the stream's
 // figure, a lower bound; one with lines or tokens it could not read is short
 // too: each cut, or unknown where the charge is nothing. A record charged
-// whole clears the stream's gap, its figure replacing the stream's; a stream
-// whose own gap is unknown keeps it. Each case names its own reason, so the
-// record, the alarm and the gap metric say what a log line once did.
+// whole clears the stream's gap, its figure replacing the stream's, but a cut
+// sub-agent's; a stream whose own gap is unknown keeps it. Each case names its
+// own reason, so the record, the alarm and the gap metric say it.
 func (g spendGap) mark(spent *runSpend, unread sandbox.WithheldReason, gap types.SpendGap, why types.SpendGapWhy) (
 	types.SpendGap, types.SpendGapWhy) {
 	short := func(w types.SpendGapWhy) (types.SpendGap, types.SpendGapWhy) {
@@ -498,6 +517,9 @@ func (g spendGap) mark(spent *runSpend, unread sandbox.WithheldReason, gap types
 		return short(types.SpendWhyRecordLineUnread)
 	case g.charged && g.uncharged > 0:
 		return short(types.SpendWhyRecordTokensUnread)
+	case g.charged && why == types.SpendWhySubagentCut:
+		// A REQUEST IN FLIGHT AS THE RUN ENDED is in no record either.
+		return short(why)
 	case g.charged:
 		return "", ""
 	}

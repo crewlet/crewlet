@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -192,7 +193,8 @@ func (f *follower) Demote() sandbox.KeptCount {
 
 // decoderCount is what dec has counted.
 func decoderCount(dec Decoder) sandbox.RequestCount {
-	return sandbox.RequestCount{Requests: dec.Requests(), InFlight: dec.InFlight(), Undecided: dec.Undecided()}
+	return sandbox.RequestCount{Requests: dec.Requests(), Main: mainRequests(dec), InFlight: dec.InFlight(),
+		Undecided: dec.Undecided()}
 }
 
 // hear makes the transcript the account shown once it has had an entry, and
@@ -704,7 +706,7 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 	}
 	events := e.dec
 	out := decodedStream{result: events.Result(), ended: events.Ended(),
-		requests: events.Requests(), inFlight: events.InFlight(), undecided: events.Undecided()}
+		requests: events.Requests(), main: mainRequests(events), inFlight: events.InFlight(), undecided: events.Undecided()}
 	if spender, ok := events.(runSpender); ok {
 		if spent, stated := spender.runSpend(); stated {
 			out.spent = &spent
@@ -713,7 +715,30 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 	if gapper, ok := events.(spendGapper); ok {
 		out.gap, out.gapWhy = gapper.spendGap()
 	}
+	out.subagents = out.result.SubagentGap
+	if agents, ok := events.(subagentGapper); ok {
+		if out.subagents = agents.subagentGap(); out.subagents == "" && !whole {
+			out.subagents = types.SubagentUnknown
+		}
+		// NAMED BEFORE A REQUEST STILL OUT, which may be that sub-agent's: a run
+		// its harness finished over one at work was not stopped
+		// ([types.SpendGapWhy.Expected]).
+		if (out.gap == "" || out.gapWhy == types.SpendWhyInterrupted) && agents.subagentUnpaid() {
+			var spent runSpend
+			if out.spent != nil {
+				spent = *out.spent
+			}
+			out.gap, out.gapWhy = shortBy(spent, types.SpendWhySubagentCut)
+		}
+	}
+	out.shells, out.shellsMore = out.result.ShellsStopped, out.result.ShellsStoppedMore
+	if shells, ok := events.(shellsStopper); ok {
+		out.shells, out.shellsMore = sandbox.BoundShells(shells.shellsStopped())
+	}
 	if unread, why := e.records.short(); unread != "" {
+		if agents, ok := events.(subagentsOnRecord); ok && agents.subagentsOnRecord() && out.subagents == "" {
+			out.subagents = types.SubagentUnknown
+		}
 		out.unread = unread
 		out.gap, out.gapWhy = unreadGap(out.spent, why)
 	}

@@ -1,0 +1,22 @@
+{"type":"crewlet.usage"}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"abb56b17-35de-4e69-bba7-e0d709d69e19","turnId":"0","step":1}}
+{"type":"usage.record","agentId":"agent-0","usage":{"inputOther":1002,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"c4ad5fba-1f1c-4482-86b4-cec3f9ca041f","turnId":"0","step":2}}
+{"type":"usage.record","agentId":"agent-0","usage":{"inputOther":1005,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"50ea6d87-c609-4af9-a4a2-a2b655dae2d3","turnId":"0","step":3}}
+{"type":"turn.ended","agentId":"agent-0","turnId":0,"reason":"cancelled"}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"a5d1d0f3-eff3-4400-8626-8f34e1a939c4","turnId":"0","step":1}}
+{"type":"usage.record","agentId":"main","usage":{"inputOther":100001,"output":100,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"subagent.spawned","subagentId":"agent-0","parentToolCallId":"call_f997d760b827","parentAgentId":"main","callerAgentId":"main","runInBackground":true,"taskId":"agent-xpzdhfdw"}
+{"type":"subagent.started","subagentId":"agent-0"}
+{"type":"crewlet.task_result","agentId":"main","call":"call_f997d760b827","failed":false}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"38033757-2ee3-44c0-9a30-3bb77c96a007","turnId":"0","step":2}}
+{"type":"usage.record","agentId":"main","usage":{"inputOther":100003,"output":100,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"ea639621-3112-4f4f-9b79-5e5a55d9bfc7","turnId":"0","step":3}}
+{"type":"usage.record","agentId":"main","usage":{"inputOther":100004,"output":100,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed"}
+{"type":"subagent.cancelled","subagentId":"agent-0"}
+{"type":"task.terminated","agentId":"main","info":{"taskId":"agent-xpzdhfdw","status":"killed","detached":true,"stopReason":"Aborted by the user","kind":"agent","agentId":"agent-0"}}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"642780c6-1c15-4ccf-bda5-b2a7b1423f9e","turnId":"1","step":1}}
+{"type":"usage.record","agentId":"main","usage":{"inputOther":100007,"output":100,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"turn.ended","agentId":"main","turnId":1,"reason":"completed"}

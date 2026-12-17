@@ -108,10 +108,12 @@ type armedCounter interface {
 	armed() bool
 }
 
-// countedBeside reports whether h's count is the largest of its stream and its
-// records or counters ([recordsCounted], [countersKept]).
+// countedBeside reports whether h's count at its collection is the largest of
+// its stream and its records or counters ([recordsCounted], [countersKept],
+// [childrenBesideStream]).
 func countedBeside(h Harness) bool {
 	_, records := h.(recordsCounted)
 	_, counters := h.(countersKept)
-	return records || counters
+	_, children := h.(childrenBesideStream)
+	return records || counters || children
 }

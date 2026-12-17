@@ -38,6 +38,16 @@
 //                     that many-th drain to hand any (1 for any set value but a
 //                     count) once they are recorded: no reply is recorded,
 //                     and the prompt is answered with an error
+//   QWEN_FAKE_BACKGROUND what the turn left in the background, as JSON: launched,
+//                     the calls of the agents it starts there; told, those
+//                     whose end it is told of inside that turn; and asks, an
+//                     answer to each ask of the session's tasks in order (the
+//                     last one's tasks again), each its tasks and then the turns Qwen
+//                     Code opens, each the call it is about (toolUseId, none for
+//                     a shell's), the call of the agent it gives more work
+//                     (again), its reply's text and how it ends (reason, none
+//                     for one only a cancel ends); stopAt, the ask at which
+//                     the helper is told to stop
 //
 // session/load answers the load of a session the helper continues as ACP's
 // loadSession does: the session's history replayed first as session/update
@@ -98,6 +108,8 @@ let statusAsks = 0
 
 let nextID = 1000
 const waiting = new Map()
+const background = JSON.parse(env.QWEN_FAKE_BACKGROUND ?? "null")
+let taskAsks = 0
 let cancelled = null
 const cancelArrived = new Promise((resolve) => (cancelled = resolve))
 
@@ -140,6 +152,15 @@ async function replay(promptID) {
   const from = sessionOf(turn)
   const opened = turn.findIndex((m) => m.dir === "out" && m.method === "session/prompt")
   const promptCaptured = turn[opened].id
+  for (const call of background?.launched ?? []) {
+    update({ sessionUpdate: "tool_call", toolCallId: call, _meta: { toolName: "agent" } })
+    update({ sessionUpdate: "tool_call_update", toolCallId: call, status: "completed", rawInput: { run_in_background: true },
+      rawOutput: { type: "task_execution", executionMode: "background", status: "background" }, _meta: { toolName: "agent" } })
+    if (background.told?.includes(call)) {
+      notice({ kind: "agent", toolUseId: call, status: "completed", taskId: "general-purpose-" + call })
+      usage()
+    }
+  }
   for (const m of turn.slice(opened + 1)) {
     if (m.dir === "in-note") {
       if (owedReply) reply()
@@ -187,6 +208,46 @@ async function replay(promptID) {
   }
 }
 
+// update sends one session/update of the main agent's.
+const update = (fields) => send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session, update: fields } })
+
+// notice tells the main agent of a background task's end, or is its reply; usage
+// ends the request that answered it.
+const notice = (task, text = "Background agent completed.", source = "background_notification") =>
+  update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text }, _meta: { source, qwenDiscreteMessage: true, backgroundTask: task } })
+const usage = () =>
+  update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" }, _meta: { usage: { inputTokens: 1, outputTokens: 1 } } })
+
+// tasks answers an ask of the session's tasks and opens the turns due after it,
+// each told of as 0.28.4 tells one.
+async function tasks(id) {
+  if (background === null) return send({ jsonrpc: "2.0", id, result: { v: 1, sessionId: session, tasks: [] } })
+  if (taskAsks + 1 === background.stopAt) process.kill(process.ppid, "SIGTERM")
+  const due = taskAsks < background.asks.length
+  const now = background.asks[Math.min(taskAsks++, background.asks.length - 1)]
+  send({ jsonrpc: "2.0", id, result: { v: 1, sessionId: session, tasks: now.tasks } })
+  for (const [i, t] of (due ? now.turns ?? [] : []).entries()) {
+    const turnId = `${session}########notification${taskAsks}-${i}`
+    const about = { kind: t.toolUseId ? "agent" : "shell", toolUseId: t.toolUseId, status: "completed",
+      taskId: t.toolUseId && "general-purpose-" + t.toolUseId }
+    const told = await ask("_qwencode/start_turn", { sessionId: session, source: "background_notification", turnId, ...about })
+    log({ turn: t.toolUseId ?? "shell", ms: told.ms, answer: told.m.result ?? told.m.error })
+    notice(about)
+    if (t.again) {
+      const call = { toolCallId: "send-" + turnId, _meta: { toolName: "send_message" } }
+      update({ ...call, sessionUpdate: "tool_call", status: "pending", rawInput: {}, _meta: { toolName: "tool_call" } })
+      update({ ...call, sessionUpdate: "tool_call_update", status: "in_progress", rawInput: { task_id: "general-purpose-" + t.again } })
+      update({ ...call, sessionUpdate: "tool_call_update", status: "completed", rawOutput: "Continued" })
+    }
+    if (t.text) {
+      notice(about, t.text, "background_notification_response")
+      usage()
+    }
+    if (!t.reason) await cancelArrived
+    send({ jsonrpc: "2.0", method: "_qwencode/end_turn", params: { sessionId: session, reason: t.reason ?? "cancelled", turnId } })
+  }
+}
+
 let buf = ""
 process.stdin.setEncoding("utf8")
 process.stdin.on("data", (chunk) => {
@@ -223,6 +284,9 @@ process.stdin.on("data", (chunk) => {
       case "qwen/status/session/context_usage":
         answer(m.id, answersTo(turn, m.method)[0] ?? answersTo(capture(path.join(path.dirname(env.QWEN_FAKE_TURN),
           "acp-note.jsonl")), m.method)[0], sessionOf(turn))
+        break
+      case "qwen/status/session/tasks":
+        tasks(m.id)
         break
       case "session/prompt":
         replay(m.id)
