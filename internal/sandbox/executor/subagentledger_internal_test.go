@@ -63,6 +63,14 @@ var subagentRuns = []struct {
 	{Grok{}, "2.0.15", "cap3", "", false, "two stopped at their own step limit and said so"},
 	{Grok{}, "2.0.15", "cut", types.SubagentCut, true, "the run was ended inside its call"},
 	{Grok{}, "2.0.15", "shell", "", false, "one was answered, and Grok stopped a background shell at its end"},
+	{QwenCode{}, "0.28.4", "bg", "", false, "a background one's answer reached the main agent"},
+	{QwenCode{}, "0.28.4", "cap3", types.SubagentCut, false, "it ended, and the cap stopped the main agent first"},
+	{QwenCode{}, "0.28.4", "failed", "", false, "the main agent was told of one that failed"},
+	{QwenCode{}, "0.28.4", "stop", "", true, "the main agent stopped one itself, which gets no turn"},
+	{QwenCode{}, "0.28.4", "shell", "", false, "one was heard, and a background shell still ran at the run's end"},
+	{QwenCode{}, "0.28.4", "cut", types.SubagentCut, true, "the run was ended with one at work"},
+	{QwenCode{}, "0.28.4", "again", "", false, "one was given more work, and that answer was heard too"},
+	{QwenCode{}, "0.28.4", "againcut", types.SubagentCut, true, "the run was ended as one did the more work it was given"},
 }
 
 // subagentLines is a measured run's records.
@@ -127,6 +135,7 @@ func TestASubAgentItsMainAgentStoppedLeavesNoGap(t *testing.T) {
 	}{
 		{ClaudeCode{}, "2.1.310", `"status":"killed"`},
 		{Kimi{}, "2.7.2", `"stopReason":"` + kimiStoppedByMain},
+		{QwenCode{}, "0.28.4", `"status":"completed","rawOutput":null,"_meta":{"toolName":"task_stop"`},
 	} {
 		t.Run(run.harness.Name(), func(t *testing.T) {
 			t.Parallel()

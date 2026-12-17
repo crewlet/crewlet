@@ -16,7 +16,8 @@ func TestARunNamesTheShellsItsEndStopped(t *testing.T) {
 	for _, run := range []struct {
 		harness Harness
 		release string
-	}{{ClaudeCode{}, "2.1.310"}, {Copilot{}, "1.0.114"}, {Kimi{}, "2.7.2"}, {OpenCode{}, "2.3.2"}, {Grok{}, "2.0.15"}} {
+	}{{ClaudeCode{}, "2.1.310"}, {Copilot{}, "1.0.114"}, {Kimi{}, "2.7.2"}, {OpenCode{}, "2.3.2"}, {Grok{}, "2.0.15"},
+		{QwenCode{}, "0.28.4"}} {
 		t.Run(run.harness.Name(), func(t *testing.T) {
 			t.Parallel()
 			lines := subagentLines(t, run.harness, run.release, "shell")
@@ -111,6 +112,18 @@ func TestAClaudeRunTheScriptEndedKeepsItsResult(t *testing.T) {
 	}
 	if res := (ClaudeCode{}).Parse([]byte(last)); !res.Success || res.Text != "MAIN-DONE" || res.InputTokens == 0 {
 		t.Errorf("the run reads as %+v, want its own success, answer and spend", res)
+	}
+}
+
+// A QWEN RUN THE CAP STOPPED AS ITS MAIN AGENT WAS TOLD OF A SUB-AGENT KEEPS ITS
+// BRIEF'S ANSWER, and is capped.
+//
+// Mutation: blank a capped run's words whatever was answered before.
+func TestAQwenRunCappedOnANoticeKeepsItsBriefsAnswer(t *testing.T) {
+	t.Parallel()
+	res := QwenCode{}.Parse([]byte(strings.Join(subagentLines(t, QwenCode{}, "0.28.4", "cap3"), "\n")))
+	if res.Text != "MAIN-DONE" || res.Success || !res.RoundCapped {
+		t.Errorf("the run reads as text %q, success %v, capped %v; want MAIN-DONE and the cap", res.Text, res.Success, res.RoundCapped)
 	}
 }
 
