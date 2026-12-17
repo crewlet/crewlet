@@ -144,7 +144,7 @@ func DecideWithinApps(ctx context.Context, p iam.Principal, c Ceiling, a Action,
 		return Decision{Reason: ReasonCeiling, Ceiling: c.Kind, RequesterReason: ReasonStage,
 			RequesterKind: q.Kind}
 	}
-	if q.Can(r.app) {
+	if HoldsApp(c, r.app) {
 		return d
 	}
 	refused := Decision{Reason: ReasonCeiling, Ceiling: c.Kind, RequesterGrants: []iam.Grant{r.app},
@@ -164,6 +164,37 @@ func DecideWithinApps(ctx context.Context, p iam.Principal, c Ceiling, a Action,
 		}
 	}
 	return refused
+}
+
+// HoldsApp reports whether whom c acts for holds app, by the one predicate
+// [DecideWithinApps] admits a row naming app by: a turn nobody woke holds every
+// app, a stranger none, a requester the apps their grants name while their
+// stage may act, and a ceiling of a kind this build does not know none.
+func HoldsApp(c Ceiling, app iam.Grant) bool {
+	switch c.Kind {
+	case CeilingNone:
+		return true
+	case CeilingRequester:
+		return c.Principal.Stage.MayAct() && c.Principal.Can(app)
+	}
+	return false
+}
+
+// Covers reports whether asker holds every app turn holds ([HoldsApp]), so
+// work asker asked for, done inside turn, uses nothing asker could not have an
+// agent use for them (ADR-0109's amendment "another writer's request joins by
+// the apps its writer holds"). False where either is of a kind this build does
+// not know: an unknown turn may hold any app, and an unknown asker holds none.
+func Covers(asker, turn Ceiling) bool {
+	if !asker.Kind.Valid() || !turn.Kind.Valid() {
+		return false
+	}
+	for _, app := range iam.Apps {
+		if HoldsApp(turn, app) && !HoldsApp(asker, app) {
+			return false
+		}
+	}
+	return true
 }
 
 // NamesApp reports whether a's row names an app — the rows the app half of
