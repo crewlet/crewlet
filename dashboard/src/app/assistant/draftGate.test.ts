@@ -279,6 +279,8 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
     "one message: a comment on a whole version, posted and cleared; an open artifact declares no draft",
   "routes/artifacts/comments/DraftComposer.tsx":
     "one message: a comment on a pinned part, posted and cleared; an open artifact declares no draft",
+  "routes/live/browser/control/HandBackForm.tsx":
+    "one message: the note a seat's browser is handed back with, sent once, in a panel Ask Crewlet is sent no part of",
   "routes/org/builder/dialogParts.tsx":
     "modal: the fields of the builder's side sheet and dialogs, the sheet's or the dialog's own until its Apply, Add, Move or Delete records them",
   "routes/settings/AccessDialogs.tsx":

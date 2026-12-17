@@ -335,9 +335,9 @@ func (Kimi) Output(paths Paths) Output {
 // (KIMI_LOOP_MAX_STEPS_PER_TURN, a model request a step); and the env model's
 // name where a key signs the run in ([kimiModelPins]).
 //
-// THE CAP IS EACH TURN'S: a note opens a turn of its own, as a steer does on
-// KAP, and that turn is held to the cap afresh, as OpenCode's `steps` holds
-// each of its prompts.
+// KIMI'S CAP IS EACH TURN'S: a note or a goal opens a turn of its own, held to
+// it afresh; the driver holds the run's turns together to the cap
+// (kimi_driver.js, stepped).
 func (Kimi) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinned {
 	pins := []Pinned{
 		{Name: "KIMI_CODE_HOME", Value: paths.KimiHome()},
@@ -381,6 +381,11 @@ type kimiSettings struct {
 	// WebDenied has the driver post the brief with Kimi's web tools on the
 	// session's disabled_tools ([kimiWebTools]).
 	WebDenied bool `json:"webDenied,omitempty"`
+	// TurnCap is the run's cap on its model requests, every turn's together
+	// ([sandbox.Limits.MaxTurns], 0 none): the driver holds the run to it
+	// across a goal's turns, and offers no goal tool where there is none
+	// ([kimiGoalTools]).
+	TurnCap int `json:"turnCap,omitempty"`
 	// Checkouts is the driver's hand of a checkout cloned during the run
 	// ([kimiNested]), nil in a box with no note helper for its machine.
 	Checkouts *kimiNestedHand `json:"checkouts,omitempty"`
@@ -432,7 +437,8 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		system = withNoteInstruction(system, k.NoteInstruction())
 	}
 	profile := paths.KimiAgents() + "/" + kimiProfileDir + "/" + name + ".md"
-	if err := box.WriteFile(ctx, profile, []byte(kimiProfile(name, system, req.WebDenied))); err != nil {
+	if err := box.WriteFile(ctx, profile, []byte(kimiProfile(name, system, req.WebDenied,
+		req.Limits.MaxTurns <= 0))); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's agent profile: %w", err)
 	}
 	if err := writeKimiMCP(ctx, box, paths.KimiMCPConfig(), home, req.MCPServers); err != nil {
@@ -444,6 +450,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	settings := kimiSettings{Profile: name, Thinking: req.Effort, Report: paths.SessionReport(),
 		Staging: paths.sessionReportStaging(), ServerPid: paths.KimiServerPid(),
 		Servers: slices.Sorted(maps.Keys(req.MCPServers)), MCPConfig: paths.KimiMCPConfig(), WebDenied: req.WebDenied,
+		TurnCap:       max(req.Limits.MaxTurns, 0),
 		ServerStartMs: kimiServerStartMs}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
 	// the checkouts below the start directory theirs ([Kimi.checkoutHome]); a
@@ -637,6 +644,15 @@ var kimiDefaultTools = []string{
 	"WaitFor", "WebSearch", "Write", "select_tools",
 }
 
+// kimiGoalTools is Kimi's goal tools, offered only to a run with a turn cap:
+// Kimi Code 2.7.2 continues a goal turn after turn until the model completes
+// it, with no bound of its own a run can set (a goal's budget is the model's,
+// SetGoalBudget), and an uncapped run (providers.sandbox.default_max_turns is
+// 0 by default) would go on until a person stopped it (measured: 553 requests
+// in 30 s, still going). A capped run is held to its cap across the goal's
+// turns (kimi_driver.js). The driver posts them as disabled_tools likewise.
+var kimiGoalTools = []string{"CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal"}
+
 // kimiProfile is a run's agent profile: its name, the allowlist
 // ([kimiDefaultTools] and every MCP server's tools, the run's, the home's and
 // the repository's alike, as a person's session offers them), and the body
@@ -644,14 +660,15 @@ var kimiDefaultTools = []string{
 // Kimi's own prompt. Kimi renders its template variables across the whole body
 // with no escape, the engine's text included: a `${cwd}` in a seat's prompt
 // reaches the model as the run's directory (the kimi-code profile's note). A
-// web-denied run's allowlist leaves out [kimiWebTools].
-func kimiProfile(name, system string, webDenied bool) string {
+// web-denied run's allowlist leaves out [kimiWebTools], an uncapped run's
+// (goalDenied) [kimiGoalTools].
+func kimiProfile(name, system string, webDenied, goalDenied bool) string {
 	var b strings.Builder
 	b.WriteString("---\nname: " + name + "\n")
 	b.WriteString("description: The Crewlet seat this run serves. Its own tools are the crewlet MCP server's.\n")
 	b.WriteString("tools:\n")
 	for _, tool := range kimiDefaultTools {
-		if !webDenied || !slices.Contains(kimiWebTools, tool) {
+		if (!webDenied || !slices.Contains(kimiWebTools, tool)) && (!goalDenied || !slices.Contains(kimiGoalTools, tool)) {
 			b.WriteString("  - " + tool + "\n")
 		}
 	}

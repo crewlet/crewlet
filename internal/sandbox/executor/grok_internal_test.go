@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -459,6 +460,81 @@ func TestGrokDeniesOnlyToolsItIsOffered(t *testing.T) {
 	for _, d := range grokDenied {
 		if !slices.Contains(tools.Offered, d) || slices.Contains(tools.DenyRefused, d) {
 			t.Errorf("the run denies %s, which 2.0.15 does not offer as a name it denies", d)
+		}
+	}
+}
+
+// A GROK RUN IS OFFERED NO GOAL TOOL, CAPPED OR NOT: 2.0.15 continues a goal
+// with no bound that stops it cleanly ([grokDenied]), so the script denies
+// CreateGoal and UpdateGoal on an uncapped run and on a capped one alike.
+//
+// Mutation: deny them only where uncapped, or nowhere — a case fails.
+func TestAGrokRunIsOfferedNoGoalToolCappedOrNot(t *testing.T) {
+	t.Parallel()
+	denied := regexp.MustCompile(`--disallowed-tools '?([A-Za-z,]+)'?`)
+	for _, turnCap := range []int{0, 3} {
+		req := sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: turnCap}}
+		script := grokScript(req, Session{ID: "11111111-2222-4333-8444-00000000a001"}, Paths{Home: t.TempDir()}, time.Minute)
+		m := denied.FindStringSubmatch(script)
+		if m == nil {
+			t.Fatalf("cap %d: the script passes no --disallowed-tools:\n%s", turnCap, script)
+		}
+		for _, tool := range []string{"CreateGoal", "UpdateGoal"} {
+			if !slices.Contains(strings.Split(m[1], ","), tool) {
+				t.Errorf("cap %d: --disallowed-tools %s, want %s among them", turnCap, m[1], tool)
+			}
+		}
+	}
+}
+
+// A GROK SUB-AGENT IS OFFERED NO GOAL TOOL, as recorded on the supported
+// release, with the runner's denial (subagent-denied.json) and without the goal
+// tools in it (subagent-control.json): in both a Task sub-agent was offered
+// none and its CreateGoal call was refused, while the control's main agent was
+// offered both. So 2.0.15 keeps goals from sub-agents itself, and the denial is
+// the main agent's ([grokDenied]). A denial or a release the recordings were
+// not made with fails until a sub-agent is recorded again.
+//
+// Mutation: deny one tool fewer, or support another release — the case fails.
+func TestAGrokSubagentIsOfferedNoGoalTool(t *testing.T) {
+	t.Parallel()
+	type recording struct {
+		Release    string   `json:"release"`
+		Disallowed string   `json:"disallowed"`
+		Main       []string `json:"main_offered"`
+		Offered    []string `json:"subagent_offered"`
+		CreateGoal string   `json:"subagent_create_goal"`
+	}
+	read := func(name string) recording {
+		raw, err := os.ReadFile(filepath.Join("testdata", "grok", "2.0.15", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec recording
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Release != grokSupported() {
+			t.Fatalf("%s was recorded on %s, the runner drives %s: record a Task sub-agent again", name, rec.Release, grokSupported())
+		}
+		if !strings.HasPrefix(rec.CreateGoal, "Tool not found: CreateGoal") {
+			t.Errorf("%s: the sub-agent's CreateGoal returned %q, want it refused", name, rec.CreateGoal)
+		}
+		return rec
+	}
+	denied, control := read("subagent-denied.json"), read("subagent-control.json")
+	if want := strings.Join(grokDenied, ","); denied.Disallowed != want {
+		t.Fatalf("the recording denied %s, the runner %s: record a Task sub-agent again", denied.Disallowed, want)
+	}
+	for _, d := range grokDenied {
+		if slices.Contains(denied.Offered, d) {
+			t.Errorf("the recorded sub-agent was offered %s, which its run denied", d)
+		}
+	}
+	for _, goal := range []string{"CreateGoal", "UpdateGoal"} {
+		if strings.Contains(control.Disallowed, goal) || !slices.Contains(control.Main, goal) || slices.Contains(control.Offered, goal) {
+			t.Errorf("the control (denying %s) offered %s to its main agent %v and its sub-agent %v: want the main agent alone",
+				control.Disallowed, goal, slices.Contains(control.Main, goal), slices.Contains(control.Offered, goal))
 		}
 	}
 }
