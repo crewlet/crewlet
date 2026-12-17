@@ -37,7 +37,7 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // (escalation, which a lead on the default tracker carries every turn, and the
 // code guidance, which only a company hosting code renders) and no tool
 // catalogue, which the harness delivers. Measured at ~1,234, with `## Your
-// memory` (~77, ADR-0211), the work left running (~95, ADR-0212: chosen before
+// memory` (~77, ADR-0211), the work left running (~95, ADR-0213: chosen before
 // the turn ends, so no tool's answer can teach it) and the notes' room
 // (MemoryNoteTokens, ~101): ~3% headroom, so the next sentence justifies a raise.
 //

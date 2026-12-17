@@ -1638,7 +1638,7 @@ An agent that wants to be woken later ends its run: a message, a colleague's ans
 - **A held run whose box goes silent is ended.** The box reports every five minutes. One the engine has not heard from for `host_grace_seconds`, and for 15 minutes at least, can no longer ask its agent anything, so its run ends and is recorded as failed, saying so.
 - **The seat is busy while its run is held.** A message to the same conversation reaches the run as a note, or waits for it.
 
-The choice, what the run is held for, since when and when its agent is next asked are on the run's record, so any node answers its box. [ADR-0212](../../adr/0212-an-agent-decides-whether-its-run-stays-open-for-work-still-running.md) has the reasons. No runner asks yet: every run ends by the rule above, its sub-agents waited for and its shells stopped, and its agent is not given the tool.
+The choice, what the run is held for, since when and when its agent is next asked are on the run's record, so any node answers its box. [ADR-0213](../../adr/0213-an-agent-decides-whether-its-run-stays-open-for-work-still-running.md) has the reasons. No runner asks yet: every run ends by the rule above, its sub-agents waited for and its shells stopped, and its agent is not given the tool.
 
 ### Each runner's cap
 

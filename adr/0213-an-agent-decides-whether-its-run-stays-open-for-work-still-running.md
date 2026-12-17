@@ -1,4 +1,4 @@
-# ADR-0212: An agent decides whether its run stays open for work still running
+# ADR-0213: An agent decides whether its run stays open for work still running
 
 - **Status:** accepted
 - **Authority:** `internal/sandbox`

@@ -21,7 +21,7 @@ import (
 // the run. The state is on the run's row, so any node answers the same.
 //
 // NOTHING BOUNDS A HOLD IN ALL. Every check interval the agent is asked again,
-// and the hold goes on only while it answers that it should. See ADR-0212.
+// and the hold goes on only while it answers that it should. See ADR-0213.
 
 // WorkKind is what a piece of background work is.
 type WorkKind string

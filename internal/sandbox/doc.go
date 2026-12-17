@@ -359,7 +359,7 @@
 //
 // # Holding a run open
 //
-// Its agent decides (ADR-0212).
+// Its agent decides (ADR-0213).
 //
 // # Kept completions
 //
