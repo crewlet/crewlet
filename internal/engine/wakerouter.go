@@ -237,7 +237,10 @@ func runComposes(run sandbox.PendingRun) bool { return somebody(runAs(run)) }
 // thread's stamped key and its record's position, which the claim reads its
 // conversation through), the obligation a turn of its own would carry
 // ([ReplyFor]), and its words and label as the turn's own ask would read them
-// ([turnAskFor]). False for a wake carrying none of its writer's words.
+// ([turnAskFor]). False for a wake carrying none of its writer's words. By
+// names who wrote the words, with whom they carried beside it: provenance,
+// which decides nothing; every authority fact reads whom it writes as
+// ([wakeOrigin.as]).
 func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.Wake, bool) {
 	ask := turnAskFor(e.notifyPrompts(), e.liveParties(), handle, []*events.Event{ev})
 	label := ask.Label()
