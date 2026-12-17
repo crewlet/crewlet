@@ -81,6 +81,8 @@ var subagentRuns = []struct {
 	{Grok{}, "2.0.15", "shell", "", false, "one was answered, and Grok stopped a background shell at its end"},
 	{Grok{}, "2.0.15", "server", "", false, "one was answered, a shell running beside it to the end"},
 	{Grok{}, "2.0.15", "grand", types.SubagentCut, true, "a background one left its own sub-agent at work, which its end stopped"},
+	{Grok{}, "2.0.15", "ownendasking", types.SubagentCut, true, "Grok ended by itself, such a one waiting on its model"},
+	{Grok{}, "2.0.15", "ownendintool", types.SubagentCut, true, "Grok ended by itself, such a one inside a tool"},
 	{Grok{}, "2.0.15", "woken", "", false, "one was heard, and its own sub-agent's end woke it to finish"},
 	{Grok{}, "2.0.15", "wokencut", types.SubagentCut, true, "one was heard, and the run was ended as it worked on, woken so"},
 	{Grok{}, "2.0.15", "refused", types.SubagentCut, true, "it ended, and the model refused the turn that carried its answer"},
@@ -177,6 +179,7 @@ func TestASubAgentItsMainAgentStoppedLeavesNoGap(t *testing.T) {
 // inside a tool had every request answered and charged. A run cut as one asked is
 // named for the sub-agent, not for a request still out, so one its harness finished
 // over it raises. OpenCode's main agent, told its tool was stopped, asks again.
+// Grok's `ownend` runs ended by themselves, over a sub-agent's own sub-agent.
 //
 // Mutations, each red: mark every run with one at work, or name its request
 // unanswered alone; or leave Qwen Code's background sub-agent's request unread.
@@ -190,7 +193,11 @@ func TestASubAgentCutAtWorkShortensTheSpendOnlyAsItAsks(t *testing.T) {
 		{ClaudeCode{}, "2.1.310", ""}, {Copilot{}, "1.0.114", ""}, {Grok{}, "2.0.15", ""}, {Hermes{}, "0.23.3", ""},
 		{Kimi{}, "2.7.2", ""}, {OpenCode{}, "2.3.2", types.SpendWhySubagentCut}, {QwenCode{}, "0.28.4", ""},
 	} {
-		for name, want := range map[string]types.SpendGapWhy{"intool": run.inTool, "asking": types.SpendWhySubagentCut} {
+		runs := map[string]types.SpendGapWhy{"intool": run.inTool, "asking": types.SpendWhySubagentCut}
+		if run.harness.Name() == GrokName {
+			runs["ownendintool"], runs["ownendasking"] = "", types.SpendWhySubagentCut
+		}
+		for name, want := range runs {
 			t.Run(run.harness.Name()+"/"+name, func(t *testing.T) {
 				t.Parallel()
 				reading := (&Runner{harness: run.harness, lineBound: maxLineBytes}).newEventReading(false)
@@ -205,6 +212,27 @@ func TestASubAgentCutAtWorkShortensTheSpendOnlyAsItAsks(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// AN OPENCODE SUB-AGENT ENDED IN A TOOL CUTS NO SPEND WHERE NOTHING WAS OUT. The
+// recorded runs all have the main agent asking again, so this is one with that
+// request's page in its place stating tokens, as where the end comes first.
+//
+// Mutation: cut the spend of every run with a sub-agent at work, and it is cut.
+func TestAnOpenCodeSubAgentInAToolCutsNoSpendWhereNothingWasOut(t *testing.T) {
+	t.Parallel()
+	const asked = `"finish":"error","error":{"type":"aborted","message":"Step interrupted"}`
+	lines := strings.Join(subagentLines(t, OpenCode{}, "2.3.2", "intool"), "\n")
+	if strings.Count(lines, asked) != 1 {
+		t.Fatalf("the recorded run has %d requests out, want the main agent's alone", strings.Count(lines, asked))
+	}
+	dec := &openCodeEvents{}
+	gap, why := gapOf(dec, strings.Replace(lines, asked, `"finish":"stop","tokens":{"input":5004,"output":100}`, 1))
+	lost := lostOn(OpenCodeName, chargedOn("2.3.2"), true, lostSignsOf(dec, recordMarks{}))
+	if !dec.subagentWorked() || dec.subagentGap() != types.SubagentCut || gap != "" || lost != "" {
+		t.Errorf("a sub-agent at work %v, its answer %q, the spend %q (%q), lost %q; want true, %q and no mark",
+			dec.subagentWorked(), dec.subagentGap(), gap, why, lost, types.SubagentCut)
 	}
 }
 
