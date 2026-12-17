@@ -307,6 +307,51 @@ test("Space goes as text", () => {
   expect(sink.value).toBe("");
 });
 
+// A SPACE TYPED UNDER SHIFT SAYS SHIFT, alone in its text, since Shift
+// changes no space's text but what a page reads of its key: under Shift it
+// scrolls back up. Only the space committed by a key pressed under Shift says
+// it: a letter under Shift goes as the text Shift made of it, a plain space
+// as itself, an edit that commits more than the space as its text, and a
+// space an edit commits with no key gone down for it (a phone's) is plain, as
+// is one after a Shift+Space the capture claims (Control held), and a plain
+// Space's after one an input method took, committing nothing.
+//
+// Mutation: send a space under Shift as a plain one; say Shift on whatever
+// its key commits; mark a key the capture claims; keep the mark past the
+// edit it was for, or the next key.
+test("a space typed under Shift says Shift, and no other text does", () => {
+  const { sink } = mount();
+  const shiftSpace = { kind: "text", text: " ", source: "typed", modifiers: ["Shift"] };
+  expect(press(sink, { key: "Shift", code: "ShiftLeft", shiftKey: true })).toBe(true);
+  expect(press(sink, { key: " ", code: "Space", shiftKey: true })).toBe(false);
+  expect(edit(sink, "insertText", " ")).toBe(true);
+  expect(press(sink, { key: "J", code: "KeyJ", shiftKey: true })).toBe(false);
+  expect(edit(sink, "insertText", "J")).toBe(true);
+  expect(press(sink, { key: " ", code: "Space" })).toBe(false);
+  expect(edit(sink, "insertText", " ")).toBe(true);
+  expect(press(sink, { key: " ", code: "Space", shiftKey: true })).toBe(false);
+  expect(edit(sink, "insertText", ". ")).toBe(true);
+  expect(press(sink, { key: " ", code: "Space", shiftKey: true })).toBe(false);
+  expect(edit(sink, "insertText", " ")).toBe(true);
+  expect(edit(sink, "insertText", " ")).toBe(true);
+  expect(press(sink, { key: " ", code: "Space", shiftKey: true, ctrlKey: true })).toBe(true);
+  expect(edit(sink, "insertText", " ")).toBe(true);
+  expect(press(sink, { key: " ", code: "Space", shiftKey: true })).toBe(false);
+  expect(press(sink, { key: " ", code: "Space" })).toBe(false);
+  expect(edit(sink, "insertText", " ")).toBe(true);
+  expect(pushed).toEqual([
+    [shiftSpace],
+    [text("J", "typed")],
+    [text(" ", "typed")],
+    [text(". ", "typed")],
+    [shiftSpace],
+    [text(" ", "typed")],
+    [text(" ", "typed")],
+    [text(" ", "typed")],
+  ]);
+  expect(sink.value).toBe("");
+});
+
 // COPY, PASTE AND CUT cross between the person's clipboard and the page's:
 // Mod+C asks the outbox for the page's selection within the key press, as a
 // clipboard write must be; Mod+V is the browser's own paste, whose text goes

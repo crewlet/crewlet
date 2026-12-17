@@ -467,8 +467,16 @@ export const BROWSER_KEY_CODES = [
 /** How a person's committed text came — `browser.TextSources()`. */
 export const BROWSER_TEXT_SOURCES = ["typed", "paste", "ime"] as const;
 
-/** The keys held through a pointer or key event — `browser.Modifiers()`. */
+/** The keys held through a pointer, key or text event — `browser.Modifiers()`. */
 export const BROWSER_MODIFIERS = ["Alt", "Control", "Meta", "Shift"] as const;
+
+/**
+ * The one text a person's typing names a modifier on, and that modifier —
+ * `browser.Event`'s Text: a space typed under Shift, which changes no space's
+ * text but what a page reads of its key (Shift+Space scrolls up). HELD BY
+ * `internal/browser.TestTheDashboardNamesShiftOnTheOneTextTheEngineTakesItOn`.
+ */
+export const BROWSER_SHIFT_SPACE = { text: " ", source: "typed", modifiers: ["Shift"] } as const;
 
 /** Where a nav event takes the tab in view — `browser.NavActions()`. */
 export const BROWSER_NAV_ACTIONS = ["back", "forward", "reload"] as const;

@@ -42,8 +42,11 @@
  * so Space scrolls and a page's own `/` or `j` works. It presses no paste
  * there, whose characters would be keys the person never pressed, so each text
  * says how it came (`source`). The text-input mode's goes as typed only where
- * all of it was ([edited]). A text names no modifiers, so Space under Shift is
- * a plain one.
+ * all of it was ([edited]). A space the sink commits from a key pressed under
+ * Shift says Shift, alone in its text, so the box presses it under Shift
+ * where it goes as a key, and a page scrolls back up; Shift changes no
+ * space's text but what a page reads of its key. Every other character goes
+ * as the text Shift made of it, naming no modifier.
  *
  * # Leaving
  *
@@ -75,6 +78,7 @@ import {
   BROWSER_MAX_CLICKS,
   BROWSER_MODIFIERS,
   BROWSER_NAMED_KEYS,
+  BROWSER_SHIFT_SPACE,
   BROWSER_WHEEL_MAX,
 } from "~/contract/browser.ts";
 import type {
@@ -239,6 +243,8 @@ class Capturer {
   private leaveTimer: ReturnType<typeof setTimeout> | undefined;
   /** An input method is composing in the sink, whose words stay there until it commits. */
   private composing = false;
+  /** Whether the key last gone down is a space under Shift left to the sink, whose text says so. */
+  private shiftSpace = false;
 
   private point(el: Element, clientX: number, clientY: number): Point | null {
     const frame = this.options.frame();
@@ -298,13 +304,20 @@ class Capturer {
   };
 
   private readonly beforeInput = (e: InputEvent): void => {
+    const shifted = this.shiftSpace;
+    this.shiftSpace = false;
     if (e.isComposing) return;
     const key = EDITS[e.inputType];
     const text = e.inputType === "insertText" && e.data ? committed(e.data) : "";
     if (!key && !text) return;
     e.preventDefault();
     if (key) this.options.outbox.push([{ kind: "key", action: "press", key }]);
-    else this.options.outbox.push([{ kind: "text", text, source: "typed" }]);
+    else if (shifted && text === BROWSER_SHIFT_SPACE.text) {
+      const { modifiers } = BROWSER_SHIFT_SPACE;
+      this.options.outbox.push([
+        { kind: "text", ...BROWSER_SHIFT_SPACE, modifiers: [...modifiers] },
+      ]);
+    } else this.options.outbox.push([{ kind: "text", text, source: "typed" }]);
   };
 
   readonly picture = {
@@ -361,6 +374,7 @@ class Capturer {
       };
     },
     onKeyDownCapture: (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+      this.shiftSpace = false;
       if (isComposing(e)) return;
       const { outbox } = this.options;
       const held = modifiersOf(e);
@@ -388,8 +402,11 @@ class Capturer {
       }
       const altGraph = e.getModifierState("AltGraph");
       const shortcut = !altGraph && (e.ctrlKey || e.metaKey || (!isApplePlatform() && e.altKey));
-      // A character goes as the text the sink commits.
-      if (!shortcut) return;
+      // A character goes as the text the sink commits, a space under Shift saying so.
+      if (!shortcut) {
+        if (e.key === " " && e.shiftKey) this.shiftSpace = true;
+        return;
+      }
       const code = codeOf(e);
       const chord = held.join("+");
       // The browser's own paste, whose text the paste event reads.

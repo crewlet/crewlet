@@ -297,3 +297,53 @@ func TestTheDashboardBuildsEveryEventAsTheBoxReadsIt(t *testing.T) {
 			"engine's", client, browser.MaxClicks)
 	}
 }
+
+// THE DASHBOARD NAMES SHIFT ON THE ONE TEXT THE ENGINE TAKES IT ON, both
+// ways: a batch holding a text whose modifiers the engine does not take is
+// refused whole, the person's other events with it, and a text a key types
+// that the engine takes a modifier on goes from the capture without it, so a
+// page reads another key than the one the person pressed.
+//
+// Mutation: put "Control" in contract/browser.ts's BROWSER_SHIFT_SPACE, or
+// have browser.CheckBatch take Shift on a line feed, and this names it.
+func TestTheDashboardNamesShiftOnTheOneTextTheEngineTakesItOn(t *testing.T) {
+	t.Parallel()
+	body, err := clientsource.Literal(clientsource.Tree(t), "BROWSER_SHIFT_SPACE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mods, err := clientsource.Property(body, "modifiers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := slices.Concat(clientsource.Field(body, "text"), clientsource.Field(body, "source"),
+		slices.Sorted(slices.Values(clientsource.Strings(mods))))
+	// The engine's: each text one key types, by each source, under each set
+	// of modifiers it may name, that a batch takes.
+	var engine [][]string
+	texts := []string{"\n", "\t"}
+	for c := ' '; c <= '~'; c++ {
+		texts = append(texts, string(c))
+	}
+	all := browser.Modifiers()
+	for _, text := range texts {
+		for _, source := range browser.TextSources() {
+			for set := 1; set < 1<<len(all); set++ {
+				var named []browser.Modifier
+				for i, m := range all {
+					if set&(1<<i) != 0 {
+						named = append(named, m)
+					}
+				}
+				e := browser.Event{Kind: browser.EventText, Text: text, Source: source, Modifiers: named}
+				if browser.CheckBatch(batchOf(e), nil) == nil {
+					engine = append(engine, slices.Concat([]string{text, string(source)}, sortedStrings(named)))
+				}
+			}
+		}
+	}
+	if len(engine) != 1 || !slices.Equal(engine[0], client) {
+		t.Errorf("the dashboard names modifiers on the text, source and modifiers %q and a batch takes %q: change "+
+			"contract/browser.ts's BROWSER_SHIFT_SPACE to the engine's", client, engine)
+	}
+}

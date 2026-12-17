@@ -76,6 +76,7 @@ import type {
   BROWSER_NAV_ACTIONS,
   BROWSER_NOTE_DELIVERIES,
   BROWSER_RUN_STATES,
+  BROWSER_SHIFT_SPACE,
   BROWSER_STREAM_ENDS,
   BROWSER_SUPERVISOR_PRESENCES,
   BROWSER_TEXT_SOURCES,
@@ -5904,7 +5905,7 @@ export interface BrowserFrameRef {
   seq: number;
 }
 
-/** A key held through a pointer or key event (`browser.Modifier`). */
+/** A key held through a pointer, key or text event (`browser.Modifier`). */
 export type BrowserModifier = (typeof BROWSER_MODIFIERS)[number];
 
 /**
@@ -5937,7 +5938,15 @@ interface BrowserInputEventMembers {
     code?: (typeof BROWSER_KEY_CODES)[number];
     modifiers?: BrowserModifier[];
   };
-  text: { text: string; source: (typeof BROWSER_TEXT_SOURCES)[number] };
+  // Only one space typed names a modifier, Shift alone, which a page reads
+  // as Shift+Space (`BROWSER_SHIFT_SPACE`).
+  text:
+    | { text: string; source: (typeof BROWSER_TEXT_SOURCES)[number]; modifiers?: never }
+    | {
+        text: (typeof BROWSER_SHIFT_SPACE)["text"];
+        source: (typeof BROWSER_SHIFT_SPACE)["source"];
+        modifiers: [...(typeof BROWSER_SHIFT_SPACE)["modifiers"]];
+      };
   tab: { tab: string };
   nav: { action: (typeof BROWSER_NAV_ACTIONS)[number] };
   dialog: { dialog: string; action: (typeof BROWSER_DIALOG_ACTIONS)[number]; text?: string };

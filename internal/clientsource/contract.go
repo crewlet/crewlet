@@ -758,6 +758,8 @@ var contract = []Entry{
 		"internal/browser.TestTheDashboardBuildsEveryEventAsTheBoxReadsIt"},
 	{"BROWSER_MODIFIERS", ReadLiteral,
 		"internal/browser.TestTheDashboardBuildsEveryEventAsTheBoxReadsIt"},
+	{"BROWSER_SHIFT_SPACE", ReadLiteral,
+		"internal/browser.TestTheDashboardNamesShiftOnTheOneTextTheEngineTakesItOn"},
 	{"BROWSER_NAV_ACTIONS", ReadLiteral,
 		"internal/browser.TestTheDashboardBuildsEveryEventAsTheBoxReadsIt"},
 	{"BROWSER_DIALOG_ACTIONS", ReadLiteral,

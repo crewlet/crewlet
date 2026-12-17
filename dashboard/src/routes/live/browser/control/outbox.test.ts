@@ -242,6 +242,14 @@ const shifted: BrowserInputEvent = {
   modifiers: ["Shift"],
 };
 
+/** A space typed under Shift, which the box keeps Shift down after, as a key's. */
+const shiftSpace: BrowserInputEvent = {
+  kind: "text",
+  text: " ",
+  source: "typed",
+  modifiers: ["Shift"],
+};
+
 /** The bytes of a body as it was sent. */
 const bytesOf = (r: Sent) => new TextEncoder().encode(r.raw).length;
 
@@ -1365,6 +1373,20 @@ describe("building a batch", () => {
     ]);
   });
 
+  // Mutation: run a text naming Shift into another, or another into it, and the engine refuses its
+  // batch whole.
+  test("a space typed under Shift runs into no other text, nor another into it", async () => {
+    const { outbox } = await holding();
+    const out = deferred();
+    answer("input", out.promise);
+    outbox.push([move(1)]);
+    await flush();
+    for (const e of [typed("a"), shiftSpace, shiftSpace, typed(" "), typed("b")]) outbox.push([e]);
+    out.give(applied(batches()[0]!));
+    await flush();
+    expect(batches()[1]?.events).toEqual([typed("a"), shiftSpace, shiftSpace, typed(" b")]);
+  });
+
   // Mutation: give a text or a wheel run into a queued one the older act.
   test("what runs into a queued text or wheel is an act done since a notice said before it", async () => {
     const { outbox } = await holding();
@@ -1601,7 +1623,8 @@ describe("what the store is told", () => {
     expect(outbox.state().notice).toEqual({ kind: "lost" });
   });
 
-  // Mutation: forget the modifiers the box keeps down after an event, or keep them past one naming none or a text typed in part.
+  // Mutation: forget the modifiers the box keeps down after an event, a space's Shift among them,
+  // or keep them past one naming none or a text typed in part.
   test("an event's modifiers are held until a later event names others, and let go on leaving", async () => {
     const { outbox } = await holding();
     const pointed: BrowserInputEvent = {
@@ -1633,6 +1656,9 @@ describe("what the store is told", () => {
     // What an answer this build cannot read did is unknown: let go of it.
     answer("input", engineJson({ result: "played" }, 200));
     await leaving([shifted]);
+    // A space typed under Shift holds it, as a key does, until a text naming none.
+    await leaving([shiftSpace]);
+    await leaving([shiftSpace, typed("z")]);
     expect(batches().map((b) => b.events)).toEqual([
       [shifted],
       [{ kind: "release" }],
@@ -1646,6 +1672,9 @@ describe("what the store is told", () => {
       [{ kind: "release" }],
       [shifted],
       [{ kind: "release" }],
+      [shiftSpace],
+      [{ kind: "release" }],
+      [shiftSpace, typed("z")],
     ]);
   });
 });

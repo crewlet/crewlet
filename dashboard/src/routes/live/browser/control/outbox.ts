@@ -110,13 +110,13 @@
  * # What the box holds pressed
  *
  * The outbox keeps what the box holds down as the events it applied say: the
- * buttons and keys pressed and not let go, and the modifiers each pointer or
- * key event plays with, which the box keeps down until a later event names
- * others or a text goes, in part or whole; a release, or a tab put in view,
- * lets go of all. Where events dropped would have let go of any of it, a
- * modifier included, or a batch dropped may have pressed some, a `release`
- * goes in their place; and [Outbox.release] lets go of it as the person's
- * hands leave.
+ * buttons and keys pressed and not let go, and the modifiers each pointer, key
+ * or text event plays with (a text's none but a space's Shift), which the box
+ * keeps down until a later one plays with others, a text typed only in part
+ * among them; a release, or a tab put in view, lets go of all. Where events
+ * dropped would have let go of any of it, a modifier included, or a batch
+ * dropped may have pressed some, a `release` goes in their place; and
+ * [Outbox.release] lets go of it as the person's hands leave.
  *
  * # A new boot
  *
@@ -309,6 +309,8 @@ function asks(refused: Refused): AskedAbout | null {
 function untyped(events: readonly BrowserInputEvent[], typed: number): BrowserInputEvent[] {
   const [first, ...rest] = events;
   if (first?.kind !== "text" || typed === 0) return [...events];
+  // A text naming Shift is one space: typed at all, it went whole.
+  if (first.modifiers) return rest;
   const text = [...first.text].slice(typed).join("");
   return text === "" ? rest : [{ ...first, text }, ...rest];
 }
@@ -344,12 +346,13 @@ const MODIFIER = "modifier ";
 
 /**
  * The modifiers e plays with, which the box presses for it and keeps down
- * after it, letting go of any other first: none for a text; null for an event
- * that leaves them as they are.
+ * after it, letting go of any other first: a text's none but a space's Shift;
+ * null for an event that leaves them as they are.
  */
 function modifiersOf(e: BrowserInputEvent): readonly string[] | null {
-  if (e.kind === "text") return [];
-  if (e.kind === "key" || e.kind === "mouse" || e.kind === "wheel") return e.modifiers ?? [];
+  if (e.kind === "text" || e.kind === "key" || e.kind === "mouse" || e.kind === "wheel") {
+    return e.modifiers ?? [];
+  }
   return null;
 }
 
@@ -687,6 +690,8 @@ export class Outbox {
       return true;
     }
     if (prev.kind === "text" && e.kind === "text" && prev.source === e.source) {
+      // A text naming Shift is one space, which the engine takes alone.
+      if (prev.modifiers || e.modifiers) return false;
       const room = BROWSER_TEXT_MAX_CHARS - chars(prev.text);
       if (room <= 0) return false;
       const added = [...e.text];
@@ -937,7 +942,7 @@ export class Outbox {
     const current = batch.body.boot === this.boot;
     // The box forgets an old boot's presses with its browser. An event it
     // refused may have pressed its modifiers before it stopped, and a text
-    // typed in part let every one go, as one typed whole does.
+    // typed in part held its own alone, as one typed whole does.
     if (current) {
       pressing(this.pressed, events.slice(0, refused && refused.typed > 0 ? upTo + 1 : upTo));
       const stopped = refused ? events[upTo] : undefined;
