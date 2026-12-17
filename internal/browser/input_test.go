@@ -71,8 +71,8 @@ func strs[S ~string](list []S) []string {
 // A BATCH IS QUEUED AS A COMMAND CARRYING IT WHOLE: a batch queued for an
 // epoch is a command of kind batch naming the batch's seq, boot and events,
 // each event with exactly the members its kind sets, a point at 0 included,
-// since 0 is a point, and a typing event's key, code, text and field among
-// them; and an ended command carries no member of a batch's.
+// since 0 is a point, and a typing event's key, code, text, a space's Shift
+// and field among them; and an ended command carries no member of a batch's.
 //
 // Mutations, each red: send a batch's members on an ended; leave a batch's
 // events out.
@@ -88,6 +88,8 @@ func TestABatchIsQueuedAsACommandCarryingItWhole(t *testing.T) {
 		{Kind: browser.EventKey, Action: string(browser.KeyPress), Code: browser.CodeKeyA,
 			Modifiers: []browser.Modifier{browser.ModifierControl}},
 		{Kind: browser.EventText, Text: "é\t嗨", Source: browser.SourceIME},
+		{Kind: browser.EventText, Text: " ", Source: browser.SourceTyped,
+			Modifiers: []browser.Modifier{browser.ModifierShift}},
 		{Kind: browser.EventConfirmField, Field: "d2"},
 		{Kind: browser.EventDialog, Dialog: "d2", Action: string(browser.DialogAccept), Text: "an answer"},
 		{Kind: browser.EventCopy},
@@ -102,7 +104,8 @@ func TestABatchIsQueuedAsACommandCarryingItWhole(t *testing.T) {
 		`"frame":{"boot":"0123456789abcdef","seq":9}},{"kind":"select","select":"s1","value":"de"},` +
 		`{"kind":"key","action":"down","key":"Tab"},` +
 		`{"kind":"key","action":"press","modifiers":["Control"],"code":"KeyA"},` +
-		`{"kind":"text","text":"é\t嗨","source":"ime"},{"kind":"confirm_field","field":"d2"},` +
+		`{"kind":"text","text":"é\t嗨","source":"ime"},` +
+		`{"kind":"text","modifiers":["Shift"],"text":" ","source":"typed"},{"kind":"confirm_field","field":"d2"},` +
 		`{"kind":"dialog","action":"accept","text":"an answer","dialog":"d2"},{"kind":"copy"},` +
 		`{"kind":"release"}]}`
 	if string(got) != want {

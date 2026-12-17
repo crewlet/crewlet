@@ -133,8 +133,8 @@
 // of the last frames.kept the screen sent of this boot, and refused where that
 // frame's tab left view, past its viewport or under an open dialog; it is
 // rounded once to the whole pixel the mouse is sent to, the modifiers it names
-// held through it, as a key event's are. A call is done as it returns, as a
-// dialog opens on its page or at once while one is open there, since the
+// held through it, as a key or text event's are. A call is done as it returns,
+// as a dialog opens on its page or at once while one is open there, since the
 // browser holds a press or a choice whose page opens a dialog, and a wheel
 // while one is open (the wheel's own move may open it), until it is answered
 // (both pins), or at control.event_ms, page_unresponsive, left to run and its

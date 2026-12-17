@@ -918,11 +918,11 @@ func TestAnEventItsPageCannotTakeIsRefusedWithWhy(t *testing.T) {
 // over, is answered undeclared at index 0 with nothing applied, not even the
 // events before it this build reads, and takes its place, so the next batch
 // applies. A person's text is 1 to control.text_chars code points, well formed,
-// its only controls LF and TAB; a key names a key that types no text, or a
-// letter's or digit's place under Alt, Control or Meta. On each Node.
-//
-// Mutations, each red: apply the events it reads; count text in UTF-16
-// units; read a code without a modifier that makes it a shortcut.
+// its only controls LF and TAB, its only modifier Shift on one space typed; a
+// key names a key that types no text, or a letter's or digit's place under Alt,
+// Control or Meta. On each Node. Mutations, each red: apply the events it
+// reads; count text in UTF-16 units; read a code without a modifier that makes
+// it a shortcut, or modifiers on any text.
 func TestABatchThisBuildCannotReadIsRefusedWhole(t *testing.T) {
 	with := func(e map[string]any, k string, v any) map[string]any {
 		out := maps.Clone(e)
@@ -930,6 +930,7 @@ func TestABatchThisBuildCannotReadIsRefusedWhole(t *testing.T) {
 		return out
 	}
 	text := map[string]any{"kind": "text", "text": "a", "source": "typed"}
+	space := map[string]any{"kind": "text", "text": " ", "source": "typed"}
 	key := map[string]any{"kind": "key", "action": "press", "modifiers": []string{"Control"}, "key": "Enter"}
 	code := map[string]any{"kind": "key", "action": "press", "modifiers": []string{"Control"}, "code": "KeyA"}
 	accept := map[string]any{"kind": "dialog", "dialog": "d1", "action": "accept"}
@@ -944,7 +945,14 @@ func TestABatchThisBuildCannotReadIsRefusedWhole(t *testing.T) {
 		"text holding half a surrogate pair":         with(text, "text", json.RawMessage(`"a\ud800b"`)),
 		"text of no source":                          map[string]any{"kind": "text", "text": "a"},
 		"text of a source no person's text comes by": with(text, "source", "voice"),
-		"text with modifiers":                        with(text, "modifiers", []string{"Shift"}),
+		"Shift on a letter":                          with(text, "modifiers", []string{"Shift"}),
+		"Shift on two spaces":                        with(with(space, "text", "  "), "modifiers", []string{"Shift"}),
+		"Shift on a space pasted":                    with(with(space, "source", "paste"), "modifiers", []string{"Shift"}),
+		"Control on a space":                         with(space, "modifiers", []string{"Control"}),
+		"Shift and Meta on a space":                  with(space, "modifiers", []string{"Shift", "Meta"}),
+		"Shift twice on a space":                     with(space, "modifiers", []string{"Shift", "Shift"}),
+		"modifiers naming none on a space":           with(space, "modifiers", []string{}),
+		"Shift on a space, as no list":               with(space, "modifiers", "Shift"),
 		"a key of no action":                         with(key, "action", "tap"),
 		"a key naming a key and a code":              with(key, "code", "KeyA"),
 		"a key naming a key that types text":         with(key, "key", "a"),
@@ -991,8 +999,9 @@ func TestABatchThisBuildCannotReadIsRefusedWhole(t *testing.T) {
 		widest := strings.Repeat("\U0001D11E", browser.MaxTextChars)
 		p.send(next, moveTo(4), browser.Event{Kind: browser.EventText, Text: widest, Source: browser.SourcePaste},
 			browser.Event{Kind: browser.EventKey, Action: string(browser.KeyPress), Code: browser.CodeKeyZ,
-				Modifiers: []browser.Modifier{browser.ModifierMeta}})
-		p.applied("the batch after them, its text at the bound in four bytes a code point", next, 3)
+				Modifiers: []browser.Modifier{browser.ModifierMeta}}, shiftSpace)
+		p.applied("the batch after them, its text at the bound in four bytes a code point, a space under Shift",
+			next, 4)
 	})
 }
 
@@ -1061,6 +1070,10 @@ func TestABatchPastAnyBoundIsRefusedWhole(t *testing.T) {
 func typed(s string) browser.Event {
 	return browser.Event{Kind: browser.EventText, Text: s, Source: browser.SourceTyped}
 }
+
+// shiftSpace is a space typed under Shift, as a person types it.
+var shiftSpace = browser.Event{Kind: browser.EventText, Text: " ", Source: browser.SourceTyped,
+	Modifiers: []browser.Modifier{browser.ModifierShift}}
 
 // pressed is a press of key with mods held.
 func pressed(key browser.NamedKey, mods ...browser.Modifier) browser.Event {

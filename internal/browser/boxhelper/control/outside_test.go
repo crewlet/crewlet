@@ -3,6 +3,7 @@ package control_test
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/browser"
@@ -16,11 +17,11 @@ import (
 // a canvas #cv at 20, 220, a div #lock and a canvas #cvpw labelled Password
 // at 20, 270 and 20, 320, those three focusable, and a button #mark at 400,
 // 20, 80 by 30. Outside every field its shortcuts /, p and e focus #q, #pin
-// and #ed, typing nothing, PageDown, anywhere, #pin, and Control let go on the
-// body #pin. It beacons scrolled at its first scroll, #q's value at each
-// input, and at each press on #mark how many it has had, the keys gone down so
-// far (a space as Space, a / as Slash), the element focused before it, and
-// #pin's and #ed's text.
+// and #ed, typing nothing, PageDown, anywhere, #pin, Control let go on the
+// body #pin, and Shift pressed there #pin, then #cv. It beacons scrolled at
+// its first scroll, #q's value at each input, and at each press on #mark how
+// many it has had, the keys gone down so far (a space as Space, a / as Slash),
+// the element focused before it, and #pin's and #ed's text.
 const outsidePage = `() => {
 	const at = (top) => 'position:fixed;left:20px;width:200px;height:30px;top:' + top + 'px'
 	document.body.style.cssText = 'margin:0;height:4000px'
@@ -32,8 +33,10 @@ const outsidePage = `() => {
 		'<button id=mark style="position:fixed;left:400px;top:20px;width:80px;height:30px">mark</button>'
 	const byId = (id) => document.getElementById(id)
 	const keys = []
+	const shifted = ['pin', 'cv']
 	addEventListener('keydown', (e) => {
 		keys.push(e.key === ' ' ? 'Space' : e.key === '/' ? 'Slash' : e.key)
+		if (e.key === 'Shift' && e.target === document.body && shifted.length > 0) byId(shifted.shift()).focus()
 		const to = e.key === 'PageDown' ? 'pin' : { '/': 'q', p: 'pin', e: 'ed' }[e.key]
 		if (to === undefined || e.key !== 'PageDown' && (e.target instanceof HTMLInputElement ||
 			e.target.isContentEditable)) return
@@ -202,6 +205,122 @@ func TestTextAfterAKeyThePageAnsweredReadsTheFieldAgain(t *testing.T) {
 		refusedAt(t, "text after Control held down on the body", c.apply(t, f, onBody, control, typed("x")), 2,
 			browser.RefusedSensitiveField)
 		m.mark(t, "text after Control held down on the body", "PageDown.Control-pin--")
+	})
+}
+
+// TEXT READS THE FIELD AGAIN ONCE ITS OWN SHIFT IS DOWN: once the person's
+// word names the page's document, a space typed under Shift on its body,
+// whose Shift the page answers by focusing a password field, is refused
+// sensitive_field, and one whose Shift it answers by focusing a canvas
+// unknown_field naming the canvas as text typed on it does, no key of either
+// reaching the field. On each pin with its Node.
+//
+// Mutation: type on the finding read before the text's Shift went down.
+func TestTextReadsTheFieldAgainOnceItsShiftIsDown(t *testing.T) {
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		c, f := outsideOn(t, env)
+		m := &marker{c: c, f: f}
+		doc := askedFor(t, "a space typed under Shift on the body", c.apply(t, f, shiftSpace), 0, docID)
+		refusedAt(t, "a space whose Shift the page answers by focusing a password field", c.apply(t, f, word(doc),
+			shiftSpace), 1, browser.RefusedSensitiveField)
+		m.mark(t, "a space whose Shift focused a password field", "Shift-pin--")
+		cv := askedFor(t, "a space whose Shift the page answers by focusing a canvas", c.apply(t, f, onBody,
+			shiftSpace), 1, fieldID)
+		m.mark(t, "a space whose Shift focused a canvas", "Shift.Shift-cv--")
+		if named := askedFor(t, "text typed on the canvas", c.apply(t, f, onCanvas, typed("a")), 1,
+			fieldID); named != cv {
+			t.Errorf("a space whose Shift focused the canvas is refused naming %s, and text typed on it %s: want "+
+				"the canvas's one id", cv, named)
+		}
+	})
+}
+
+// shiftPage is a browser_evaluate function that lays out a page 4,000 px
+// tall, at its top, nothing focused, holding, fixed in the view, 200 by 30, a
+// text input #q at 20, 20, a popup select #menu at 20, 70 and a password
+// field #pin at 20, 120, and a button #mark at 400, 20, 80 by 30. It beacons
+// the end of each scroll, counted, and whether it went down or up, and at
+// each press on #mark how many it has had, the keys gone down so far (a
+// space as Space, a key under Shift after S-), the element focused before
+// it, and #q's and #pin's values.
+const shiftPage = `() => {
+	const at = (top) => 'position:fixed;left:20px;width:200px;height:30px;top:' + top + 'px'
+	document.body.style.cssText = 'margin:0;height:4000px'
+	document.body.innerHTML = '<input id=q style="' + at(20) + '"><select id=menu style="' + at(70) +
+		'"><option>one</option><option>two</option></select><input id=pin type=password style="' + at(120) +
+		'"><button id=mark style="position:fixed;left:400px;top:20px;width:80px;height:30px">mark</button>'
+	const keys = []
+	addEventListener('keydown', (e) => keys.push(e.key === 'Shift' ? 'Shift' :
+		(e.shiftKey ? 'S-' : '') + (e.key === ' ' ? 'Space' : e.key)), true)
+	let ends = 0
+	let y = scrollY
+	addEventListener('scrollend', () => {
+		fetch('/beacon/scrollend-' + ++ends + '-' + (scrollY > y ? 'down' : scrollY < y ? 'up' : 'nowhere'))
+		y = scrollY
+	})
+	const value = (id) => document.getElementById(id).value
+	let marks = 0
+	document.getElementById('mark').addEventListener('mousedown', () => {
+		const a = document.activeElement
+		fetch('/beacon/' + encodeURIComponent('mark-' + ++marks + '-' + keys.join('.') + '-' + (a.id || a.localName) +
+			'-' + value('q') + '-' + value('pin')))
+	})
+	document.activeElement.blur()
+	scrollTo(0, 0)
+	return 'armed'
+}`
+
+// scrolled waits for the end of page's n-th scroll, as shiftPage beacons it,
+// failing t unless it went dir.
+func scrolled(t *testing.T, page *boxhelpertest.HeldPage, n int, dir string) {
+	t.Helper()
+	prefix := "scrollend-" + strconv.Itoa(n) + "-"
+	for got := page.Beacons(1); ; got = page.Beacons(len(got) + 1) {
+		if i := slices.IndexFunc(got, func(b string) bool { return strings.HasPrefix(b, prefix) }); i >= 0 {
+			if got[i] != prefix+dir {
+				t.Fatalf("the page's scroll %d went %s, want %s", n, strings.TrimPrefix(got[i], prefix), dir)
+			}
+			return
+		}
+	}
+}
+
+// A SPACE TYPED UNDER SHIFT IS TEXT, PRESSED UNDER SHIFT WHERE IT GOES AS
+// KEYS: on a page's body it waits for the person's word on its document, as
+// any text does; then a space scrolls the page down and one typed under
+// Shift scrolls it back up, the page hearing Space with Shift held, and a
+// letter after it, as a person's Shift sends one, goes as itself, Shift let
+// go. In a text input the space under Shift is inserted, a space, no Space
+// key going down; a password field refuses it sensitive_field and a popup
+// select picker_hidden, nothing pressed for it. Each pin.
+//
+// Mutations, each red: hold no text's modifier; keep a modifier through a
+// text naming none; press the space into a text input; type it past the
+// guard's refusals.
+func TestASpaceTypedUnderShiftIsPressedUnderIt(t *testing.T) {
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		c := panelOn(t, env, boxhelpertest.Options{})
+		acted(t, c.model.Call("browser_evaluate", map[string]any{"function": shiftPage}), "the page")
+		c.take(t, 30_000)
+		f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+		m := &marker{c: c, f: f}
+		doc := askedFor(t, "a space typed under Shift on the body", c.apply(t, f, shiftSpace), 0, docID)
+		ok(t, "the person's word on the document, then a space", c.apply(t, f, word(doc), typed(" ")), 2)
+		scrolled(t, c.page, 1, "down")
+		ok(t, "a space typed under Shift", c.apply(t, f, shiftSpace), 1)
+		scrolled(t, c.page, 2, "up")
+		ok(t, "a letter typed under Shift, as its text", c.apply(t, f, typed("J")), 1)
+		m.mark(t, "a space, one under Shift and a letter", "Space.Shift.S-Space.J-body--")
+
+		onQ, onPin := clickAt(120, 35), clickAt(120, 135)
+		ok(t, "a space typed under Shift in a text input", c.apply(t, f, onQ, shiftSpace), 2)
+		m.mark(t, "a space under Shift in a text input", "Space.Shift.S-Space.J.Shift-q- -")
+		refusedAt(t, "a space typed under Shift in a password field", c.apply(t, f, onPin, shiftSpace), 1,
+			browser.RefusedSensitiveField)
+		refusedAt(t, "a space typed under Shift on a popup select", c.apply(t, f, onQ, pressed(browser.KeyTab),
+			shiftSpace), 2, browser.RefusedPickerHidden)
+		m.mark(t, "a space under Shift on a password field and a popup select",
+			"Space.Shift.S-Space.J.Shift.Tab-menu- -")
 	})
 }
 
@@ -393,18 +512,18 @@ func (a inputAnswer) typedArgs(from int) []any {
 	return keys
 }
 
-// TEXT OUTSIDE EVERY FIELD GOES A KEY A CHARACTER, THE GUARD READ BEFORE
-// EACH: where the focus takes keys alone, text waits for the word on its id;
-// then each printable ASCII character is typed a call, modifiers let go
-// first, the guard read before each, a character no key types stopping it
-// (keys_only). A focus a key moved that takes inserted text has the rest
-// inserted whole; a sensitive or so-named one refuses it, an unknown one
-// names itself, and a view gone, a crash or a dialog stops it, each refusal
-// saying how many characters went. On the probe, over stand-ins, each Node.
-//
-// Mutations, each red: press text unasked; read the guard once a text; skip
-// a character past printable ASCII; press on another page, under a dialog or
-// on a crash; let go of no modifier; say nothing of the characters that went.
+// TEXT OUTSIDE EVERY FIELD GOES A KEY A CHARACTER, THE GUARD READ BEFORE EACH:
+// where the focus takes keys alone, text waits for the word on its id; then
+// each printable ASCII character is typed a call, modifiers let go first but a
+// space's Shift, held as into a text field, the guard read before each, a
+// character no key types stopping it (keys_only). A focus a key moved that
+// takes inserted text has the rest inserted whole; a sensitive or so-named one
+// refuses it, an unknown one names itself, and a view gone, a crash or a dialog
+// stops it, each refusal saying how many characters went. On the probe, over
+// stand-ins, each Node. Mutations, each red: press text unasked; read the guard
+// once a text; skip a character past printable ASCII; press on another page,
+// under a dialog or on a crash; let go of no modifier; hold no space's Shift,
+// or hold it only as keys; say nothing of the characters that went.
 func TestTextOutsideEveryFieldGoesAKeyACharacterTheGuardReadBeforeEach(t *testing.T) {
 	inserting := map[string]any{"class": "safe", "typed": false, "inserts": true, "picker": ""}
 	confirm := word("p7")
@@ -471,6 +590,23 @@ func TestTextOutsideEveryFieldGoesAKeyACharacterTheGuardReadBeforeEach(t *testin
 		shiftDown := browser.Event{Kind: browser.EventKey, Action: string(browser.KeyDown), Key: browser.KeyShift}
 		sent("text with Shift held down", keysOnly, []browser.Event{shiftDown, confirm, typed("ab")}, 0, "", "", 0,
 			"check", "key_down", "check", "key_up", "check", "type", "check", "type")
+		from = len(p.last.Applied)
+		sent("a space typed under Shift, then a letter", keysOnly, []browser.Event{confirm, shiftSpace, typed("j")},
+			0, "", "", 0, "check", "key_down", "check", "type", "check", "key_up", "check", "type")
+		sent("a space typed under Shift into a text field", []any{inserting}, []browser.Event{shiftSpace}, 0, "", "",
+			0, "check", "key_down", "check", "insert_text")
+		sent("a letter after it", []any{inserting}, []browser.Event{typed("j")}, 0, "", "", 0, "check", "key_up",
+			"check", "insert_text")
+		var args []any
+		for _, c := range p.last.Applied[from:] {
+			if c.Kind != "check" {
+				args = append(args, c.Args...)
+			}
+		}
+		if want := []any{"Shift", " ", "Shift", "j", "Shift", " ", "Shift", "j"}; !slices.Equal(args, want) {
+			t.Errorf("a space under Shift and a letter after it, as keys and into a field, called the page with %q, "+
+				"want %q", args, want)
+		}
 
 		// stopped has the first key of a text sent once the person's word
 		// names its document, on a page in view, finish only once the page
@@ -508,25 +644,26 @@ func TestTextOutsideEveryFieldGoesAKeyACharacterTheGuardReadBeforeEach(t *testin
 }
 
 // TEXT READS THE FIELD AGAIN ONCE THE MODIFIERS HELD CHANGE: text after
-// Shift held down lets it go first, which the page hears, so the guard is
-// read again before any key: where the page answered by focusing a password
-// field the text is refused sensitive_field, and where it opened a dialog
-// dialog_open, nothing typed. On the probe, over stand-ins, each Node.
+// Shift held down lets it go first, and a space typed under Shift presses
+// it, which the page hears, so the guard is read again before any key: where
+// the page answered by focusing a password field the text is refused
+// sensitive_field, and where it opened a dialog dialog_open, nothing typed.
+// On the probe, over stand-ins, each Node.
 //
 // Mutations, each red: type on the finding read before the modifier went
-// up; look for a dialog only before letting it go.
+// up or down; look for a dialog only before letting it go.
 func TestTextReadsTheFieldAgainOnceTheModifiersHeldChange(t *testing.T) {
 	confirm := word("p7")
 	shiftDown := browser.Event{Kind: browser.EventKey, Action: string(browser.KeyDown), Key: browser.KeyShift}
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		p := inputOn(t, env, nil)
 		// refused fails t unless the input's last answer of seq refused it
-		// why at 2, nothing typed, its calls from the from-th on calls.
-		refused := func(what string, seq int64, why browser.RefusalReason, from int, calls ...string) {
+		// why at index, nothing typed, its calls from the from-th on calls.
+		refused := func(what string, seq int64, index int, why browser.RefusalReason, from int, calls ...string) {
 			t.Helper()
 			if got := p.last.answers(seq); len(got) != 1 || got[0].Reason != why || got[0].Index == nil ||
-				*got[0].Index != 2 || got[0].Typed != 0 {
-				t.Errorf("%s: answered %+v, want %s at 2, nothing typed", what, got, why)
+				*got[0].Index != index || got[0].Typed != 0 {
+				t.Errorf("%s: answered %+v, want %s at %d, nothing typed", what, got, why, index)
 			}
 			if made := p.last.calls(from); !slices.Equal(made, calls) {
 				t.Errorf("%s: the page was called %q, want %q", what, made, calls)
@@ -535,7 +672,7 @@ func TestTextReadsTheFieldAgainOnceTheModifiersHeldChange(t *testing.T) {
 		p.do("found", keysOnlyField, keysOnlyField, map[string]any{"class": "sensitive"})
 		from := len(p.last.Applied)
 		p.send(1, shiftDown, confirm, typed("ab"))
-		refused("text whose letting go of Shift the page answers by focusing a password field", 1,
+		refused("text whose letting go of Shift the page answers by focusing a password field", 1, 2,
 			browser.RefusedSensitiveField, from, "check", "key_down", "check", "key_up", "check")
 
 		p.do("found", keysOnlyField)
@@ -545,8 +682,21 @@ func TestTextReadsTheFieldAgainOnceTheModifiersHeldChange(t *testing.T) {
 		p.do("dialog", true)
 		p.do("stall", false)
 		p.do("apply_done")
-		refused("text whose letting go of Shift the page answers by opening a dialog", 2, browser.RefusedDialogOpen,
-			from, "check", "key_down", "check", "key_up")
+		refused("text whose letting go of Shift the page answers by opening a dialog", 2, 2,
+			browser.RefusedDialogOpen, from, "check", "key_down", "check", "key_up")
+
+		p.do("dialog", false)
+		p.do("found", keysOnlyField, map[string]any{"class": "sensitive"})
+		from = len(p.last.Applied)
+		p.send(3, confirm, shiftSpace)
+		refused("a space whose Shift the page answers by focusing a password field", 3, 1,
+			browser.RefusedSensitiveField, from, "check", "key_down", "check")
+		from = len(p.last.Applied)
+		p.send(4, browser.Event{Kind: browser.EventRelease})
+		p.applied("a release after it", 4, 1)
+		if made := p.last.calls(from); !slices.Equal(made, []string{"key_up"}) {
+			t.Errorf("a release after a space refused under Shift called the page %q, want Shift let go", made)
+		}
 	})
 }
 
