@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   ASSISTANT_PAGE_VIEW_MAX_BYTES,
   ASSISTANT_PAGE_VIEW_MAX_NODES,
+  type AssistantViewNode,
 } from "~/contract/assistant.ts";
 import { pageContextFits, wireBytes } from "~/protocol/assistantWire.ts";
 import { SCREEN_SCROLL_ID } from "~/lib/scroller.ts";
@@ -24,6 +25,11 @@ import { buildPageView, withView } from "./view.ts";
 function outline(html: string, around = "") {
   document.body.innerHTML = `${around}<main id="main">${html}</main>`;
   return buildPageView(document.getElementById("main"));
+}
+
+/** An empty text field's entry, with whatever else it says. */
+function field(name: string, more: Partial<AssistantViewNode> = {}): AssistantViewNode {
+  return { role: "field", name, field: "text", filled: false, ...more };
 }
 
 afterEach(() => {
@@ -60,6 +66,78 @@ describe("the screen's outline", () => {
     const sent = JSON.stringify(view);
     expect(sent).not.toContain("acme-prod-4471");
     expect(sent).not.toContain("launch plan");
+  });
+
+  // A SOURCE THAT SAYS NOTHING NAMES NOTHING, and the next is asked. Mutation:
+  // take the first source there is, blank or not.
+  test.each<[string, string, AssistantViewNode]>([
+    [
+      "a control with a blank aria-label by its text",
+      `<button aria-label=" ">Save</button>`,
+      { role: "button", name: "Save" },
+    ],
+    [
+      "a control by the text of a part with a blank aria-label",
+      `<button><b aria-label="">Save</b></button>`,
+      { role: "button", name: "Save" },
+    ],
+    [
+      "a control that draws no words by its title",
+      `<button title="Close"><svg></svg></button>`,
+      { role: "button", name: "Close" },
+    ],
+    [
+      "a field by the text of what it lists, whose aria-label is blank",
+      `<p id="n" aria-label="">Account</p><input aria-labelledby="n" aria-label="Number" />`,
+      field("Account"),
+    ],
+    [
+      "a field with a blank aria-label by its label",
+      `<label for="f">Account</label><input id="f" aria-label=" " />`,
+      field("Account"),
+    ],
+    [
+      "a field by the text of a label with a blank aria-label",
+      `<label for="f" aria-label="">Account</label><input id="f" placeholder="acme" />`,
+      field("Account"),
+    ],
+    [
+      "a field whose label draws no words by its placeholder",
+      `<label for="f"><svg></svg></label><input id="f" placeholder="Account" />`,
+      field("Account"),
+    ],
+    [
+      "a field with a blank placeholder by its title",
+      `<input placeholder="" title="Account" />`,
+      field("Account"),
+    ],
+    [
+      "a section with a blank aria-label by its legend",
+      `<fieldset aria-label=" "><legend>Account</legend></fieldset>`,
+      { role: "section", name: "Account" },
+    ],
+    [
+      "an error that says nothing by its description",
+      `<input aria-label="Account" aria-invalid="true" aria-errormessage="e" aria-describedby="d" />
+       <p id="e"> </p><p id="d">No such account</p>`,
+      field("Account", { error: "No such account" }),
+    ],
+  ])("names %s", (_invariant, html, node) => {
+    expect(outline(html).nodes).toEqual([node]);
+  });
+
+  // Mutation: read a label or a legend by its text before its own aria-label,
+  // or name a button by the label over it.
+  test("takes what a label or a legend calls itself, and a button's own words", () => {
+    const view = outline(`
+      <label for="seat" aria-label="Seat">Which seat runs it?</label><input id="seat" />
+      <fieldset><legend aria-label="Logo">Logo, square</legend>
+        <label for="logo">Picture</label><button id="logo">Upload</button></fieldset>`);
+    expect(view.nodes).toEqual([
+      field("Seat"),
+      { role: "section", name: "Logo" },
+      { role: "button", name: "Upload", depth: 1 },
+    ]);
   });
 
   test("never reads a secret field's text or anything the page marks private", () => {

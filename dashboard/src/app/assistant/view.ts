@@ -25,7 +25,17 @@ import {
 } from "~/contract/assistant.ts";
 import { pageContextFits, wireBytes } from "~/protocol/assistantWire.ts";
 import { SCREEN_SCROLL_ID } from "~/lib/scroller.ts";
-import { byIds, fieldKind, fold, isPrivate, labelOf, shown, textOf } from "./fields.ts";
+import {
+  byIds,
+  fieldKind,
+  fold,
+  isPrivate,
+  labelOf,
+  nameOf,
+  sectionName,
+  shown,
+  textOf,
+} from "./fields.ts";
 
 /** Nesting past this is a layout, not an outline (`wire.pageViewMaxDepth`). */
 const MAX_DEPTH = 8;
@@ -34,17 +44,6 @@ const MAX_DEPTH = 8;
 function clip(text: string, max: number): string {
   const runes = [...fold(text)];
   return runes.length <= max ? runes.join("") : `${runes.slice(0, max - 1).join("")}…`;
-}
-
-/** An element's accessible name, from what names it or the text it draws. */
-function nameOf(el: Element): string {
-  return (
-    byIds(el, el.getAttribute("aria-labelledby")) ||
-    el.getAttribute("aria-label") ||
-    textOf(el) ||
-    el.getAttribute("title") ||
-    ""
-  );
 }
 
 /** Whether a field holds a value, read without ever keeping the value. */
@@ -78,11 +77,7 @@ function disabledOf(el: Element): boolean {
 /** The error a field shows: what it names as its error, else its description while invalid. */
 function errorOf(el: Element): string {
   if (el.getAttribute("aria-invalid") !== "true") return "";
-  return (
-    byIds(el, el.getAttribute("aria-errormessage")) ||
-    byIds(el, el.getAttribute("aria-describedby")) ||
-    "Invalid"
-  );
+  return byIds(el, "aria-errormessage") || byIds(el, "aria-describedby") || "Invalid";
 }
 
 const HEADING = /^H([1-6])$/;
@@ -192,7 +187,7 @@ function walk(b: Builder, el: Element, depth: number): void {
   const callout = el.classList.contains("crewlet-callout");
   if (callout || (role !== null && NOTICE_ROLES.has(role)) || (live !== null && live !== "off")) {
     const text = textOf(el);
-    if (callout || [...fold(text)].length <= ASSISTANT_PAGE_VIEW_NAME_MAX_RUNES) {
+    if (callout || [...text].length <= ASSISTANT_PAGE_VIEW_NAME_MAX_RUNES) {
       push(b, { role: "notice", name: text, ...at });
       for (const control of Array.from(el.querySelectorAll(INTERACTIVE))) walk(b, control, depth);
       return;
@@ -207,7 +202,7 @@ function walk(b: Builder, el: Element, depth: number): void {
   }
   // A NAMED REGION is a section of the outline, and what it holds sits one deeper.
   const legend = el.tagName === "FIELDSET" ? el.querySelector(":scope > legend") : null;
-  const sectionName =
+  const section =
     el.tagName === "SECTION" ||
     el.tagName === "FIELDSET" ||
     el.tagName === "FORM" ||
@@ -215,13 +210,11 @@ function walk(b: Builder, el: Element, depth: number): void {
     role === "group" ||
     role === "form" ||
     role === "tabpanel"
-      ? byIds(el, el.getAttribute("aria-labelledby")) ||
-        el.getAttribute("aria-label") ||
-        (legend ? textOf(legend) : "")
+      ? sectionName(el)
       : "";
   let inner = depth;
-  if (sectionName.trim() !== "") {
-    push(b, { role: "section", name: sectionName, ...at });
+  if (section !== "") {
+    push(b, { role: "section", name: section, ...at });
     inner = depth + 1;
   }
   for (const child of Array.from(el.children)) {

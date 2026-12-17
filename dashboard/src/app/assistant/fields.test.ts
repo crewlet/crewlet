@@ -1,4 +1,4 @@
-/** Where a ring falls when a change names no field the screen draws. */
+/** Where a ring falls: on the fields a change names, or the section it shows in. */
 
 import { afterEach, expect, test } from "vitest";
 import { fieldsNamed, sectionsNamed } from "./fields.ts";
@@ -26,4 +26,38 @@ test("a change with no field on its screen rings the section that shows it", () 
   expect(rung).toHaveLength(1);
   expect(rung[0]?.querySelector("h3")?.textContent).toBe("Monthly ceiling");
   expect(fieldsNamed(main, ["Seat name"])).toHaveLength(1);
+});
+
+// A RING GOES BY THE NAMES THE OUTLINE SAYS, the ones a plan and a person have:
+// a heading's is what it lists before its text, and one that is hidden is no
+// heading of the section. Mutation: take a section's first heading by its text.
+test("a section is rung by the name the outline gives it or its heading", () => {
+  document.body.innerHTML = `
+    <main>
+      <p id="spend">Spend</p>
+      <section id="by-id"><h3 aria-labelledby="spend">Monthly</h3></section>
+      <section id="by-text"><h3 hidden>Old</h3><h3>Seats<b>12</b> <i aria-hidden="true">up</i></h3></section>
+      <fieldset id="by-legend"><legend aria-label="Key">Key, once a year</legend><h3>Rotation</h3></fieldset>
+    </main>`;
+  const main = document.querySelector("main")!;
+  const rung = (name: string) => sectionsNamed(main, [name]).map((el) => el.id);
+  expect(["Spend", "Seats 12", "Key"].map(rung)).toEqual([["by-id"], ["by-text"], ["by-legend"]]);
+  expect(["Monthly", "Old", "Seats12 up", "Key, once a year", "Rotation", " "].map(rung)).toEqual(
+    Array.from({ length: 6 }, () => []),
+  );
+});
+
+// Mutation: ring what is named without asking whether it is drawn.
+test("what is not drawn is never rung", () => {
+  document.body.innerHTML = `
+    <main>
+      <label>Seat name <input hidden></label>
+      <label>Seat name <input style="display: none"></label>
+      <div inert><label>Seat name <input></label></div>
+      <section hidden><h3>Monthly ceiling</h3></section>
+      <div aria-hidden="true"><section><h3>Monthly ceiling</h3></section></div>
+    </main>`;
+  const main = document.querySelector("main")!;
+  expect(fieldsNamed(main, ["Seat name"])).toEqual([]);
+  expect(sectionsNamed(main, ["Monthly ceiling"])).toEqual([]);
 });
