@@ -111,7 +111,8 @@ func TestAHermesRunNamesItsSessionAndCreatesItOnlyWhereNew(t *testing.T) {
 // once the firings, which run in the gateway, are gone.
 //
 // Mutation: drop the gateway's stop from endharness or from the EXIT trap, or
-// hput from the trap, quit or the run's end, and this goes red.
+// hput from the trap, quit or the run's end, or endcheck from quit, or its
+// definition from before quit, and this goes red.
 func TestAHermesRunsEndStopsItsGateway(t *testing.T) {
 	t.Parallel()
 	script := hermesScript(sandbox.RunRequest{}, Session{ID: "s"}, PathsFor(sandbox.NewFakeSandbox("b")), hermesRunTimes())
@@ -121,6 +122,9 @@ func TestAHermesRunsEndStopsItsGateway(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Errorf("the script lacks %q", want)
 		}
+	}
+	if def, quit := strings.Index(script, hermesCronCheckEnd), strings.Index(script, "\nquit() {"); def < 0 || quit < def {
+		t.Errorf("the script defines endcheck at %d, want it before quit (at %d), which calls it", def, quit)
 	}
 }
 
