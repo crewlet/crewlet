@@ -121,7 +121,7 @@ func (a finishArgs) faults() []string {
 	for i, id := range a.WaitFor {
 		if !sandbox.ValidWorkID(id) {
 			said = append(said, fmt.Sprintf("wait_for[%d] is no id of a sub-agent or a shell: give it as it was "+
-				"named to you", i))
+				"named to you, or leave wait_for out to wait for everything", i))
 			break
 		}
 	}

@@ -66,9 +66,11 @@ func (b *Bridge) HoldHandler() http.Handler { return b.routed(b.serveHold, nil) 
 
 // serveHold answers one report on the opening that holds the job.
 //
-// A BOX ASKS AGAIN ON A 503 AND ENDS ITS RUN ON A 404 OR A 401, so a seat on
-// its way to another node and a store that did not answer are the first: read
-// as the run's end, either would cut work its agent chose to wait for.
+// A BOX ENDS ITS RUN ON A 404 OR A 401 AND ASKS AGAIN ON ANYTHING ELSE, so a
+// seat on its way to another node and a store that did not answer are a 503:
+// read as the run's end, either would cut work its agent chose to wait for. A
+// 400 is a report this build cannot read at all; a box that makes no other has
+// its run ended by the node that launched it ([sandbox.HeldUnchecked]).
 func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *binding) {
 	hold := opened.session.Hold
 	if hold == nil {
@@ -104,19 +106,17 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 	httpjson.Write(w, http.StatusOK, word)
 }
 
-// readHold reads a report, refusing work it could not name to the agent. A key
-// or a kind of work this build does not know is a newer box's: the key is left
-// unread and the work kept as [sandbox.WorkUnknown], never the report refused,
-// which would cost the box its hold.
+// readHold reads a report. Nothing about one piece of work refuses it, which
+// would cost the box its hold: an id no agent could repeat is given a stand-in
+// ([sandbox.WorkID]), and a kind this build does not know, a newer box's, is
+// kept as [sandbox.WorkUnknown], as a key it does not know is left unread.
 func readHold(body []byte) (sandbox.HoldReport, error) {
 	var in holdReport
 	if err := json.Unmarshal(body, &in); err != nil {
 		return sandbox.HoldReport{}, fmt.Errorf("a report is a JSON object of work, said, tells, requests_left, deaf and working: %w", err)
 	}
 	for i, work := range in.Work {
-		if !sandbox.ValidWorkID(work.ID) {
-			return sandbox.HoldReport{}, fmt.Errorf("work[%d].id is empty, past %d bytes or no plain id", i, sandbox.MaxWorkIDBytes)
-		}
+		in.Work[i].ID = sandbox.WorkID(work.ID, work.Name)
 		if !work.Kind.Valid() {
 			in.Work[i].Kind = sandbox.WorkUnknown
 		}

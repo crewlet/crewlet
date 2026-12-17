@@ -96,6 +96,40 @@ func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
 	}
 }
 
+// ONE ID NOBODY COULD REPEAT COSTS NO REPORT: it would be refused each time, and
+// its run held with nobody asked. The work is kept under a plain stand-in, the
+// same from report to report and its own.
+func TestWorkWithAnIDNobodyCanRepeatIsKept(t *testing.T) {
+	t.Parallel()
+	var got []sandbox.HeldWork
+	endpoint := openHold(t, func(s *mcpbridge.Session) {
+		s.Hold = func(_ context.Context, r sandbox.HoldReport) (mcpbridge.HoldWord, error) {
+			got = append(got, r.Work...)
+			return mcpbridge.HoldWord{Do: sandbox.HoldWait, WaitSeconds: 1}, nil
+		}
+	})
+	report := `{"work":[{"id":"the build","kind":"shell"},{"id":"` + strings.Repeat("x", sandbox.MaxWorkIDBytes+1) +
+		`","kind":"shell"},{"kind":"shell","name":"make watch"},{"id":"s1","kind":"shell"}]}`
+	for range 2 {
+		if resp, body := postHold(t, endpoint, http.MethodPost, report); resp.StatusCode != http.StatusOK {
+			t.Fatalf("answered %d %s, want the report taken", resp.StatusCode, body)
+		}
+	}
+	if len(got) != 8 || !reflect.DeepEqual(got[:4], got[4:]) || got[3].ID != "s1" {
+		t.Fatalf("the session was told %+v, want four pieces, the same twice, the last as it named itself", got)
+	}
+	ids := map[string]bool{}
+	for _, w := range got {
+		ids[w.ID] = true
+		if !sandbox.ValidWorkID(w.ID) {
+			t.Errorf("work is kept as %q, which no agent can repeat", w.ID)
+		}
+	}
+	if len(ids) != 4 {
+		t.Errorf("four pieces of work are known by %d ids", len(ids))
+	}
+}
+
 // A NEWER BOX'S KIND OF WORK HOLDS ITS RUN TOO: the report is taken whole and
 // the kind kept as unknown, where a refusal would end the hold on a node still
 // to be upgraded.
@@ -147,8 +181,6 @@ func TestAHoldThatCannotBeAnsweredIsAskedAgain(t *testing.T) {
 		{"a run whose box never asks", nil, http.MethodPost, `{}`, http.StatusNotFound, 0, false},
 		{"a read", answer(nil, nil), http.MethodGet, ``, http.StatusMethodNotAllowed, 0, false},
 		{"no report", answer(nil, nil), http.MethodPost, `[`, http.StatusBadRequest, 0, false},
-		{"an id nobody can repeat", answer(nil, nil), http.MethodPost, `{"work":[{"id":"the build","kind":"shell"}]}`,
-			http.StatusBadRequest, 0, false},
 		{"a body past its bound", answer(nil, nil), http.MethodPost, `{"later":"` + strings.Repeat("x", 256<<10) + `"}`,
 			http.StatusRequestEntityTooLarge, 0, false},
 	} {

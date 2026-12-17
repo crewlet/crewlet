@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -62,6 +64,18 @@ func ValidWorkID(id string) bool {
 	return id != "" && len(id) <= MaxWorkIDBytes && !strings.ContainsFunc(id, func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-_.:/", r)
 	})
+}
+
+// WorkID is the id a hold knows a piece of work by: its harness's own where that
+// is plain, else a stand-in made from it, or from its name where it has none, so
+// the same work keeps it from report to report. A report refused for one id would
+// be refused each time, and its run held with nobody asked.
+func WorkID(id, name string) string {
+	if ValidWorkID(id) {
+		return id
+	}
+	sum := sha256.Sum256([]byte(cmp.Or(id, name)))
+	return "work-" + hex.EncodeToString(sum[:8])
 }
 
 // keptWork is the work a hold is decided over: the first [MaxHeldWork] of it,
