@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -463,6 +464,81 @@ func TestGrokDeniesOnlyToolsItIsOffered(t *testing.T) {
 	}
 }
 
+// A GROK RUN IS OFFERED NO GOAL TOOL, CAPPED OR NOT: 2.0.15 continues a goal
+// with no bound that stops it cleanly ([grokDenied]), so the script denies
+// CreateGoal and UpdateGoal on an uncapped run and on a capped one alike.
+//
+// Mutation: deny them only where uncapped, or nowhere — a case fails.
+func TestAGrokRunIsOfferedNoGoalToolCappedOrNot(t *testing.T) {
+	t.Parallel()
+	denied := regexp.MustCompile(`--disallowed-tools '?([A-Za-z,]+)'?`)
+	for _, turnCap := range []int{0, 3} {
+		req := sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: turnCap}}
+		script := grokScript(req, Session{ID: "11111111-2222-4333-8444-00000000a001"}, Paths{Home: t.TempDir()}, time.Minute)
+		m := denied.FindStringSubmatch(script)
+		if m == nil {
+			t.Fatalf("cap %d: the script passes no --disallowed-tools:\n%s", turnCap, script)
+		}
+		for _, tool := range []string{"CreateGoal", "UpdateGoal"} {
+			if !slices.Contains(strings.Split(m[1], ","), tool) {
+				t.Errorf("cap %d: --disallowed-tools %s, want %s among them", turnCap, m[1], tool)
+			}
+		}
+	}
+}
+
+// A GROK SUB-AGENT IS OFFERED NO GOAL TOOL, as recorded on the supported
+// release, with the runner's denial (subagent-denied.json) and without the goal
+// tools in it (subagent-control.json): in both a Task sub-agent was offered
+// none and its CreateGoal call was refused, while the control's main agent was
+// offered both. So 2.0.15 keeps goals from sub-agents itself, and the denial is
+// the main agent's ([grokDenied]). A denial or a release the recordings were
+// not made with fails until a sub-agent is recorded again.
+//
+// Mutation: deny one tool fewer, or support another release — the case fails.
+func TestAGrokSubagentIsOfferedNoGoalTool(t *testing.T) {
+	t.Parallel()
+	type recording struct {
+		Release    string   `json:"release"`
+		Disallowed string   `json:"disallowed"`
+		Main       []string `json:"main_offered"`
+		Offered    []string `json:"subagent_offered"`
+		CreateGoal string   `json:"subagent_create_goal"`
+	}
+	read := func(name string) recording {
+		raw, err := os.ReadFile(filepath.Join("testdata", "grok", "2.0.15", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec recording
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Release != grokSupported() {
+			t.Fatalf("%s was recorded on %s, the runner drives %s: record a Task sub-agent again", name, rec.Release, grokSupported())
+		}
+		if !strings.HasPrefix(rec.CreateGoal, "Tool not found: CreateGoal") {
+			t.Errorf("%s: the sub-agent's CreateGoal returned %q, want it refused", name, rec.CreateGoal)
+		}
+		return rec
+	}
+	denied, control := read("subagent-denied.json"), read("subagent-control.json")
+	if want := strings.Join(grokDenied, ","); denied.Disallowed != want {
+		t.Fatalf("the recording denied %s, the runner %s: record a Task sub-agent again", denied.Disallowed, want)
+	}
+	for _, d := range grokDenied {
+		if slices.Contains(denied.Offered, d) {
+			t.Errorf("the recorded sub-agent was offered %s, which its run denied", d)
+		}
+	}
+	for _, goal := range []string{"CreateGoal", "UpdateGoal"} {
+		if strings.Contains(control.Disallowed, goal) || !slices.Contains(control.Main, goal) || slices.Contains(control.Offered, goal) {
+			t.Errorf("the control (denying %s) offered %s to its main agent %v and its sub-agent %v: want the main agent alone",
+				control.Disallowed, goal, slices.Contains(control.Main, goal), slices.Contains(control.Offered, goal))
+		}
+	}
+}
+
 // grokDaemonRun runs a Grok Build run's daemon log parts of its script in a
 // box home holding launch as its daemon logs (name to bytes), then after, and
 // returns its home, and the stream lines the script adds once grok exits.
@@ -682,6 +758,46 @@ func TestAContinuedGrokSessionIsHandedEachLaunchsInstructions(t *testing.T) {
 	}
 }
 
+// NO GROK LAUNCH STOPS A SHELL ITS SUB-AGENTS STILL USE: Grok Build 2.0.15 counts
+// --background-shell-timeout from the main agent's turn, a sub-agent at work or
+// not, so every launch hands it a wait no run reaches and is ended by its own
+// script ([grokOver]); and the wait for its sub-agents is left unbounded, which
+// --background-wait-timeout would bound as well.
+//
+// Mutation, red: drop the flag, hand it a second, pass the other, or launch
+// with no watch.
+func TestEveryGrokLaunchIsEndedByItsScriptAlone(t *testing.T) {
+	t.Parallel()
+	paths := PathsFor(sandbox.NewFakeSandbox("b"))
+	const session = "11111111-2222-4333-8444-00000000a001"
+	for name, launch := range map[string]struct {
+		req sandbox.RunRequest
+		s   Session
+	}{
+		"fresh": {sandbox.RunRequest{Brief: "Do the task."}, Session{ID: session}},
+		"resumed": {sandbox.RunRequest{Brief: "Go on.", Resume: session, Limits: sandbox.Limits{MaxTurns: 3}},
+			Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}},
+	} {
+		launches := 0
+		script := grokScript(launch.req, launch.s, paths, sandbox.JobStopGrace)
+		if watch, _ := overWatch(paths, grokOver(paths), overInterrupt); !strings.Contains(script, watch) {
+			t.Errorf("the %s launch's script never ends it", name)
+		}
+		for line := range strings.Lines(script) {
+			if !strings.Contains(line, "grok --output-format") {
+				continue
+			}
+			launches++
+			if !strings.Contains(line, " --background-shell-timeout 31536000 ") || strings.Contains(line, "--background-wait-timeout") {
+				t.Errorf("the %s launch stops a shell, or no longer waits on its sub-agents: %s", name, line)
+			}
+		}
+		if launches == 0 {
+			t.Errorf("the %s launch's script runs no grok", name)
+		}
+	}
+}
+
 // NO MEMORY-V2 STORE AND NO CAPTURE CALL IN A SEAT'S BOX: every launch, new
 // or resumed, web denied or not, capped or not, passes --no-memory, which
 // outranks GROK_MEMORY and every config layer (measured on 2.0.15), and the
@@ -852,5 +968,26 @@ func TestARunThatWritesGrokMemoryMarksItsSpendShort(t *testing.T) {
 	}
 	if gap, _ := gapOf(&grokEvents{}, whole); gap != "" {
 		t.Errorf("a run that wrote no memory marks %q, want no gap", gap)
+	}
+}
+
+// A GROK RUN WHOSE MAIN AGENT WAS REFUSED ONCE AND WENT ON SUCCEEDS: 2.0.15 writes
+// the first prompt's `error` only as it exits, though a turn a sub-agent's end
+// opened answered since. The script's line says the latest turn ended by itself;
+// without it the refusal is how the run ended.
+//
+// Mutations, each red: take the error for the run's end whatever followed; take
+// any failed run for one that went on.
+func TestAGrokRunThatWentOnFromARefusalSucceeds(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"recovered", "recoveredshell"} {
+		lines := subagentLines(t, Grok{}, "2.0.15", name)
+		if res := (Grok{}).Parse([]byte(strings.Join(lines, "\n") + "\n")); !res.Success || res.Text != "MAIN-DONE" || res.Error != "" {
+			t.Errorf("%s: success %v, text %q, error %q; want a success and MAIN-DONE", name, res.Success, res.Text, res.Error)
+		}
+		refused := slices.DeleteFunc(lines, func(l string) bool { return strings.Contains(l, `"`+grokTurnDone+`"`) })
+		if res := (Grok{}).Parse([]byte(strings.Join(refused, "\n") + "\n")); res.Success || !strings.Contains(res.Error, "refuses this request") {
+			t.Errorf("%s, its latest turn failed: success %v, error %q; want the refusal", name, res.Success, res.Error)
+		}
 	}
 }

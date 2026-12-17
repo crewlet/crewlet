@@ -160,6 +160,18 @@ def _status(err):
     return err.code if isinstance(err, urllib.error.HTTPError) else None
 
 
+def _delegated(calls):
+    """The ids of the calls that delegate to sub-agents, so the engine knows the response after them."""
+    ids = []
+    for call in calls:
+        made = call if isinstance(call, dict) else vars(call)
+        function = made.get("function") or {}
+        name = function.get("name") if isinstance(function, dict) else getattr(function, "name", None)
+        if (name or made.get("name")) == "delegate_task" and made.get("id"):
+            ids.append(made["id"])
+    return ids
+
+
 def _continues(session, pinned):
     """Whether session is pinned's compaction continuation in the store, as 0.23.3's lineage.is_compression_child
     reads it (the carry script's continues): pinned ended "compression", session names it and is no tool's, and no
@@ -249,6 +261,7 @@ def register(ctx):
             "finish_reason": kw.get("finish_reason"),
             "context_length": kw.get("context_length"),
             "tool_calls": len(message.get("tool_calls") or []),
+            "delegated": _delegated(message.get("tool_calls") or []),
             "usage": {k: usage.get(k) for k in ("input_tokens", "output_tokens", "cache_read_tokens",
                                                 "cache_write_tokens")},
         }

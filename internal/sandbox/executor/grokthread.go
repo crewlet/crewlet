@@ -127,7 +127,10 @@ type grokPart struct {
 	Text *struct {
 		Text string `json:"text"`
 	} `json:"text"`
-	ToolCall *struct{} `json:"toolCall"`
+	ToolCall *struct {
+		ID   string `json:"toolCallId"`
+		Name string `json:"toolName"`
+	} `json:"toolCall"`
 }
 
 // words is a part's text, "" for none.
@@ -141,6 +144,11 @@ func (p grokPart) words() string {
 // grokSummaryOpen opens the message a compaction leaves in the record in the
 // place of what it summarised (measured on 2.0.15).
 const grokSummaryOpen = "[Previous conversation summary]: "
+
+// grokFeedbackOpen opens the prompt a Stop hook that blocked leaves in the
+// record, as the helper exports one that is no note hook's: no brief, though a
+// person's hook wrote it.
+const grokFeedbackOpen = "Stop hook feedback:"
 
 // grokHeld is the take tokens r, a session's record, shows held, as the receipt
 // above says, reading its newest compaction summary into summary where it is

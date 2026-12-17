@@ -94,8 +94,8 @@ func TestAKimiRunHandsACheckoutAtTheMainLoopsToolCalls(t *testing.T) {
 		!strings.HasSuffix(probe.steers[0], " for `late` with root /w/late\n\nLATE") {
 		t.Errorf("steers = %q, want the one hand under its own prompt_id", probe.steers)
 	}
-	if !slices.Equal(probe.steerDisabled, []string{"FetchURL,WebSearch"}) {
-		t.Errorf("the hand's disabled_tools = %q, want the web-denied run's", probe.steerDisabled)
+	if !slices.Equal(probe.steerDisabled, []string{"FetchURL,WebSearch,CreateGoal,GetGoal,SetGoalBudget,UpdateGoal"}) {
+		t.Errorf("the hand's disabled_tools = %q, want the web-denied uncapped run's", probe.steerDisabled)
 	}
 	for _, n := range []string{"1", "2"} {
 		if !strings.Contains(probe.stderr.String(), "notehelper: trouble "+n+"\n") {

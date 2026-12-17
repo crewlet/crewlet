@@ -3,6 +3,8 @@ package executor_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -554,6 +556,45 @@ func TestEverythingCollectedIsRedacted(t *testing.T) {
 		if strings.Contains(field, secret) {
 			t.Fatalf("a credential survived in %s: %q", name, field)
 		}
+	}
+}
+
+// THE SHELLS A RUN'S END STOPPED REACH THE NEXT TURN'S PROMPT WITH NO CREDENTIAL,
+// a command that holds one where its name is cut included: half a credential is
+// none a redactor knows.
+//
+// Mutations, each red: leave the names as the stream holds them; redact them
+// once cut; drop them from the collection.
+func TestTheShellsACollectionNamesHoldNoCredential(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "subagents", "claude-code-2.1.310", "shell.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "ghp_" + strings.Repeat("b", 36)
+	for name, command := range map[string]string{
+		"in its name": "sleep 100000 # " + secret,
+		"at its cut":  "sleep 100000 # " + strings.Repeat("x", sandbox.MaxShellNameRunes-25) + " " + secret,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner := executor.NewClaudeCode()
+			b := box(t, runner)
+			p := paths(b)
+			stream := strings.ReplaceAll(string(raw), "sleep 100000", command)
+			b.Put(p.Stream(), stream)
+			b.Put(p.Result(), stream[strings.LastIndex(strings.TrimSpace(stream), "\n")+1:])
+			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+			if err != nil {
+				t.Fatalf("Collect: %v", err)
+			}
+			if len(res.ShellsStopped) != 1 || res.ShellsStoppedMore != 0 || !strings.HasPrefix(res.ShellsStopped[0], "sleep 100000 # ") {
+				t.Fatalf("the run names the shells %q and %d more, want the one its main agent left", res.ShellsStopped, res.ShellsStoppedMore)
+			}
+			if strings.Contains(res.ShellsStopped[0], secret[:8]) {
+				t.Errorf("a credential survived in a shell's name: %q", res.ShellsStopped[0])
+			}
+		})
 	}
 }
 

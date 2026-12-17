@@ -11,6 +11,10 @@
 //       token at its end is a line of its own after the message that carried
 //       it, {user, hook: <event>, take: <token>}, out of that message's words,
 //       its words without the token
+//   over <session.sqlite> <summary's opening> <stop feedback's opening>
+//       whether the main agent is done with its run, exit 0: it has answered,
+//       and every sub-agent its record shows it started has ended and been
+//       answered since; exit 1 where not
 //   snapshot <session.sqlite> <out.sqlite>
 //       a consistent copy of a store Grok may still be writing, the session's
 //       archive member (VACUUM INTO, served beside its writer)
@@ -194,6 +198,11 @@ function toolMessages(content, hooks) {
 }
 
 async function exportSession(store, out) {
+  const lines = await sessionLines(store)
+  writeWhole(out, lines.length ? `${lines.join('\n')}\n` : '')
+}
+
+async function sessionLines(store) {
   const db = await open(store)
   const row = db.prepare("select value from ItemTable where key = 'agentHost:sessionManifest'").get()
   if (!row) refuse('the session store holds no session manifest')
@@ -248,7 +257,45 @@ async function exportSession(store, out) {
     }
     refuse(`message ${at} has the role ${JSON.stringify(m.role)}, which no reader here reads`)
   })
-  writeWhole(out, lines.length ? `${lines.join('\n')}\n` : '')
+  return lines
+}
+
+// over reads the record as the engine does ([grokEvents.record]): a call that
+// left its sub-agent at work names its transcript in its result, and its end
+// comes in a notice naming the call; one resumed ends by its newest call alone
+// (measured on 2.0.15).
+const background = /^Subagent is running in the background\.[^]*?\/([0-9a-f-]{36})\.jsonl/
+
+async function over(store, summary, feedback) {
+  let calls = new Map()
+  let agents = new Map()
+  let answered = false
+  for (const line of await sessionLines(store)) {
+    const { user, hook, assistant, tool } = JSON.parse(line)
+    answered = false
+    if (assistant) {
+      for (const [id, ended] of calls) if (ended) calls.delete(id)
+      const made = assistant.content.filter((p) => p.toolCall).map((p) => p.toolCall)
+      for (const c of made) if (c.toolName === 'Task') calls.set(c.toolCallId, false)
+      answered = made.length === 0
+    } else if (tool && calls.has(tool.toolCallId)) {
+      const left = background.exec(tool.content[0].text.text)
+      if (!left) calls.set(tool.toolCallId, true)
+      else {
+        calls.delete(agents.get(left[1]))
+        agents.set(left[1], tool.toolCallId)
+      }
+    } else if (user && !hook) {
+      const words = user.content[0].text.text
+      if (words.startsWith('<system_notification>')) {
+        for (const [, id] of words.matchAll(/^tool_call_id: (.+)$/gm)) if (calls.has(id)) calls.set(id, true)
+      } else if (!words.startsWith(summary) && !words.startsWith(feedback)) {
+        calls = new Map()
+        agents = new Map()
+      }
+    }
+  }
+  return answered && calls.size === 0
 }
 
 async function snapshot(store, out) {
@@ -362,6 +409,10 @@ switch (cmd) {
   case 'export':
     if (args.length !== 2) refuse('export takes <session.sqlite> <out.jsonl>')
     await exportSession(args[0], args[1])
+    break
+  case 'over':
+    if (args.length !== 3) refuse("over takes <session.sqlite> <summary's opening> <stop feedback's opening>")
+    process.exit((await over(...args)) ? 0 : 1)
     break
   case 'snapshot':
     if (args.length !== 2) refuse('snapshot takes <session.sqlite> <out.sqlite>')

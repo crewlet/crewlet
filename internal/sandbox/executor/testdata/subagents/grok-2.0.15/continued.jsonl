@@ -1,0 +1,9 @@
+{"type":"text","data":"MAIN-DONE"}
+{"type":"end","stopReason":"end_turn","sessionId":"9f2dc8ad-45ef-49a7-ae19-584e3031abf6","requestId":"eeb8d0de-5e7e-4c00-9f3d-45b5529c120d","cwd":"/tmp/gs29111/boxes/164d85f2e7124842/home","usage":{"input_tokens":5007,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":100,"reasoning_tokens":0,"total_tokens":5107},"num_turns":1,"modelUsage":{"stub-model":{"inputTokens":5007,"outputTokens":100,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"modelCalls":1}}}
+{"type":"crewlet.main_record"}
+{"user":{"content":[{"text":{"text":"MAINBRIEF launch the subagents as asked, start the background command, then run one command and finish"}}]}}
+{"assistant":{"content":[{"toolCall":{"toolCallId":"call_77f50f64cdd0","toolName":"Task","argsJson":"{\"description\":\"sub 1\",\"prompt\":\"SUBTASKMARK-1 run the steps, then answer\",\"subagent_type\":\"generalPurpose\",\"run_in_background\":true}"}}]}}
+{"assistant":{"content":[{"toolCall":{"toolCallId":"call_8c853135408c","toolName":"Shell","argsJson":"{\"command\":\"node -e 'setTimeout(() => console.log(1), 9000)'\",\"description\":\"run it\",\"block_until_ms\":30000}"}}]}}
+{"assistant":{"content":[{"text":{"text":"MAIN-DONE"}}]}}
+{"user":{"content":[{"text":{"text":"SECONDBRIEF launch the subagents as asked, then run one command and finish"}}]}}
+{"assistant":{"content":[{"text":{"text":"MAIN-DONE"}}]}}

@@ -119,6 +119,11 @@ api)
     2) echo '{"data":[{"name":"crewlet-bridge","status":{"status":"pending"}}]}' ;;
     *) echo '{"data":[{"name":"crewlet-bridge","status":{"status":"connected"}}]}' ;;
     esac ;;
+  experimental.job.list)
+    if [ -s "$HOME/.crewlet/result.json" ]; then echo printed; else echo early; fi >> "$d/jobs-asked"
+    printf '{"data":[{"id":"sh_1","kind":"shell","title":"sleep"}'
+    [ "$(wc -l < "$d/jobs-asked")" -gt "${FAKE_JOBS_BUSY:-0}" ] || printf ',{"id":"cm_1","kind":"codemode"}'
+    echo ']}' ;;
   session.get)
     held "${3#sessionID=}" || { echo "Error: Session not found: ${3#sessionID=}" >&2; exit 1; }
     echo '{"data":{"id":"'"${3#sessionID=}"'","cost":0.5,"tokens":{"input":10,"output":2,"reasoning":3,"cache":{"read":40,"write":1}}}}' ;;
@@ -163,7 +168,7 @@ session)
     shift 2; dir=
     while [ $# -gt 1 ]; do case "$1" in --directory) dir=$2; shift 2;; *) shift;; esac; done
     printf '%s' "$dir" > "$d/import-directory"; cp "$1" "$d/imported-session"
-    sid=$(sed -n 's/^{"info":{"id":"\([^"]*\)".*/\1/p' "$1")
+    sid=$(tr -d ' \n' < "$1" | sed -n 's/^{"info":{"id":"\([^"]*\)".*/\1/p')
     case "${FAKE_IMPORT:-}" in
     409) echo "Session already exists" >&2 ;;
     empty) ;;
@@ -188,6 +193,11 @@ run)
   if [ -n "${FAKE_RUN_MESSAGE:-}" ]; then
     echo '{"type":"text","part":{"messageID":"'"$FAKE_RUN_MESSAGE"'","text":"done"}}'
   else echo '{"type":"text","part":{"text":"done"}}'; fi
+  if [ -n "${FAKE_OVER:-}" ]; then
+    printf '%s\n' "$FAKE_OVER" > "$HOME/.crewlet/opencode-over"; sleep 2
+    echo '{"type":"step_finish","part":{"messageID":"msg_last"}}' | tee "$HOME/.crewlet/result.json"
+    exec sleep 3600
+  fi
   [ -z "${FAKE_RUN_SLEEP:-}" ] || [ -n "${FAKE_RUN_UNTIL:-}" ] || exec sleep "$FAKE_RUN_SLEEP"
   [ -z "${FAKE_RUN_SLEEP:-}" ] || sleep "$FAKE_RUN_SLEEP"
   [ -z "${FAKE_RUN_UNTIL:-}" ] || while [ ! -e "$d/$FAKE_RUN_UNTIL" ]; do sleep 0.05; done
