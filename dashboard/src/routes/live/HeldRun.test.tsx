@@ -249,6 +249,20 @@ test.each(["awaiting_clarification", "reseed"] as const)(
 );
 
 /**
+ * A HELD RUN THAT PARKS SHOWS NO HOLD SUMMARY: it waits on the question its
+ * status names, and "next asked at" under it would say otherwise. A running
+ * held run still shows it.
+ *
+ * Mutation: gate the summary on `run.hold` alone, and the parked run shows it.
+ */
+test("a parked held run shows no hold summary, and a running one does", () => {
+  render(<HeldRunSummary run={run({ status: "awaiting_clarification", hold: hold() })} />);
+  expect(screen.queryByText("Held open for")).toBeNull();
+  render(<HeldRunSummary run={run({ hold: hold() })} />);
+  expect(screen.getByText("Held open for")).toBeTruthy();
+});
+
+/**
  * THE BOARD COUNTS HELD RUNS APART FROM RUNNING ONES, so its header and stat
  * cards say what its rows do; a held run that parks counts as waiting.
  *

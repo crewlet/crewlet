@@ -18,6 +18,7 @@
 import { InlineCode } from "@crewlethq/ui";
 import { fmtDateTime } from "~/lib/format.ts";
 import type { ExecutorRow, HeldWork, RunHold } from "~/protocol/index.ts";
+import { heldOpen } from "./runStatus.tsx";
 
 /** Each kind of held work in words. `unknown` is a newer runner's kind,
  *  waited for as the others are, so it reads as plainly as they do. */
@@ -40,10 +41,12 @@ export function heldByWords(by: RunHold["hold_by"]): string {
     : "Its agent has not said what becomes of this work, so the engine's default rules keep the run open.";
 }
 
-/** The run's hold, under what it is doing; nothing for a run that is not held. */
+/** The run's hold, under what it is doing; nothing for a run that is not held
+ *  open ([heldOpen]): a held run parked on a question waits on that, and its
+ *  status says so, though its row still carries the hold. */
 export function HeldRunSummary({ run }: { run: ExecutorRow }) {
   const hold = run.hold;
-  if (!hold) return null;
+  if (!hold || !heldOpen(run)) return null;
   return (
     <section className="col gap-2">
       <div className="t-label">Held open for</div>
