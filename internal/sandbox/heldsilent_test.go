@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -109,7 +110,10 @@ func TestAHoldNobodyHearsOfEnds(t *testing.T) {
 		// take its report.
 		turnedAway bool
 		// answered is what each try was answered.
-		answered  int
+		answered int
+		// missed is how long before the engine turning it away is counted, zero for
+		// never ([Waiter.HoldsTurnedAway]).
+		missed    time.Duration
 		want      HeldEnd
 		after, by time.Duration
 	}{
@@ -117,8 +121,8 @@ func TestAHoldNobodyHearsOfEnds(t *testing.T) {
 		"refused from its first":                  {quiet: trying, unlanded: true, want: HeldUnchecked, after: check, by: check + 3*HoldBeat},
 		"a report the engine fails on every time": {quiet: trying, answered: 500, want: HeldUnchecked, after: check, by: check + HoldBeat},
 		"its first one too":                       {quiet: trying, unlanded: true, answered: 500, want: HeldUnchecked, after: check, by: check + 3*HoldBeat},
-		"turned away by the engine":               {quiet: trying, turnedAway: true},
-		"turned away from its first":              {quiet: trying, unlanded: true, turnedAway: true},
+		"turned away by the engine":               {quiet: trying, turnedAway: true, answered: 503, want: HeldUnchecked, after: heldTurnedAway * check, by: heldTurnedAway*check + HoldBeat, missed: check},
+		"turned away from its first":              {quiet: trying, unlanded: true, turnedAway: true, answered: 503, want: HeldUnchecked, after: heldTurnedAway * check, by: heldTurnedAway*check + 3*HoldBeat, missed: check},
 		"its first and then no more":              {quiet: func(int) (time.Duration, error) { return time.Hour, nil }, unlanded: true, want: HeldSilent, after: HoldBeat, by: bound + 2*HoldBeat},
 		"a clock that stepped back, then no more": {quiet: steppedBack, want: HeldSilent, after: 2 * bound, by: 2*bound + 2*HoldBeat},
 		"stopped long ago":                        {quiet: func(int) (time.Duration, error) { return time.Hour, nil }, want: HeldSilent, after: bound, by: bound + HoldBeat},
@@ -151,18 +155,27 @@ func TestAHoldNobodyHearsOfEnds(t *testing.T) {
 				rig.reports("t1", atRest(0, subWork))
 			}
 			fired, waited := rig.tick(), time.Duration(0)
-			for fired == 0 && waited < 2*check {
+			missed := time.Duration(0)
+			for fired == 0 && waited < (heldTurnedAway+1)*check {
 				waited += HoldBeat - time.Second
 				rig.now = rig.now.Add(HoldBeat - time.Second)
 				fired += rig.tick()
+				if away := rig.waiter.HoldsTurnedAway(); away.Runs != 0 && missed == 0 {
+					if missed = waited; away.Runs != 1 || away.Seat != rig.get("t1").AgentHandle {
+						t.Errorf("counted as %+v at %s", away, rig.now)
+					}
+				}
+			}
+			if (missed != 0) != (c.missed != 0) || missed < c.missed || missed > c.missed+3*HoldBeat {
+				t.Errorf("counted as turned away after %s, want %s", missed, c.missed)
 			}
 			if got := rig.get("t1").Launch.EndedHeld; got != c.want || (fired == 1) != (c.want != "") {
 				t.Fatalf("fired %d after %s, recorded %q; want %q", fired, waited, got, c.want)
 			}
 			// AND SAYS WHAT THE ENGINE ANSWERED, or a fault of its own reads as the box's.
 			job := rig.get("t1").Launch
-			if said := strings.Contains(endedHeld(Result{}, job, "").Error, "HTTP 500 Internal Server Error"); job.EndedHeldAnswer != c.answered ||
-				said != (c.answered == 500) {
+			if said := strings.Contains(endedHeld(Result{}, job, "").Error, fmt.Sprintf("HTTP %d ", c.answered)); job.EndedHeldAnswer != c.answered ||
+				said != (c.answered != 0) {
 				t.Errorf("recorded as last answered %d, said %v; want %d", job.EndedHeldAnswer, said, c.answered)
 			}
 			if fired == 1 && (waited < c.after || waited > c.by) {
@@ -231,6 +244,74 @@ func TestAHoldEndedForALaterReasonIsEnded(t *testing.T) {
 	got := endedHeld(Result{Success: true}, run.Launch, "")
 	if got.Success || !strings.Contains(got.Error, "held open") || strings.Contains(got.Error, "stopped reporting") {
 		t.Errorf("the run reports success %v, %q; want an end, for no reason this build would be guessing", got.Success, got.Error)
+	}
+}
+
+// A REPORT THAT LANDS ENDS THE COUNT: the alarm stands only while the engine goes
+// on turning a run's reports away, and a box told to end is done with.
+func TestAHoldTurnedAwayIsCountedUntilAReportLands(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	const check = 4 * DefaultHostGrace
+	rig.waiter.holdCheck = func(string) time.Duration { return check }
+	rig.launch("t1")
+	state := JobRunning
+	rig.polls(&state)
+	rig.runner.HoldAsks = true
+	rig.runner.Tries = func() (HoldTries, error) {
+		return HoldTries{Last: new(time.Minute), TurnedAway: new(time.Minute), Answered: 503}, nil
+	}
+	choose := func(choice HoldChoice) {
+		t.Helper()
+		if _, ok, err := rig.pending.StepHold(t.Context(), "t1", rig.get("t1").LaunchID,
+			func(h RunHold, now coord.StoreNow[coord.InRuns]) RunHold { return h.Choose(choice, nil, 0, now) }); !ok || err != nil {
+			t.Fatalf("choosing %s = %v, %v", choice, ok, err)
+		}
+	}
+	// Each round: a report lands, which nothing is counted for, then a check
+	// interval passes with every one turned away.
+	choose(HoldKeepOpen)
+	for round := range 2 {
+		rig.reports("t1", atRest(0, subWork))
+		rig.tick()
+		if got := rig.waiter.HoldsTurnedAway(); got != (HoldsTurnedAway{}) {
+			t.Errorf("round %d: counted as %+v once a report landed", round, got)
+		}
+		for waited := time.Duration(0); waited < check+HoldBeat; waited += HoldBeat - time.Second {
+			rig.now = rig.now.Add(HoldBeat - time.Second)
+			rig.tick()
+		}
+		if got := rig.waiter.HoldsTurnedAway().Runs; got != 1 {
+			t.Fatalf("round %d: %d runs counted as turned away past a check interval, want 1", round, got)
+		}
+	}
+	choose(HoldEnd)
+	rig.reports("t1", atRest(0, subWork))
+	if why := rig.get("t1").JobHold().Ended; why != WhyChosen {
+		t.Fatalf("the premise: the box is told to end for %q", why)
+	}
+	rig.tick()
+	if got := rig.waiter.HoldsTurnedAway(); got != (HoldsTurnedAway{}) {
+		t.Errorf("counted as %+v once its box was told to end", got)
+	}
+}
+
+// THE ALARM NAMES THE SEAT NOBODY HAS HEARD FROM LONGEST, of every run counted, and
+// counts none the engine is not turning away.
+func TestTheHoldsTurnedAwayNameTheLongestUnheard(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	for turn, seen := range map[string]heardFrom{
+		"t1": {seat: "dev", landed: rig.now.Add(-3 * time.Hour), missed: true},
+		"t2": {seat: "qa", landed: rig.now.Add(-5 * time.Hour), missed: true},
+		"t3": {seat: "ops", landed: rig.now.Add(-4 * time.Hour), missed: true},
+		"t4": {seat: "pm", landed: rig.now.Add(-9 * time.Hour)},
+	} {
+		rig.waiter.hear(turn, seen)
+	}
+	want := HoldsTurnedAway{Runs: 3, Seat: "qa", Since: rig.now.Add(-5 * time.Hour)}
+	if got := rig.waiter.HoldsTurnedAway(); got != want {
+		t.Errorf("counted as %+v, want %+v", got, want)
 	}
 }
 

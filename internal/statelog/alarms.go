@@ -308,6 +308,9 @@ const (
 	// resumed session the line cannot hold, and launches waiting for it.
 	KindBoxLineShort  Kind = "box_line_short"
 	KindBoxMemoryHeld Kind = "box_memory_held"
+	// KindRunHoldTurnedAway is the node's: runs it launched, held open for work
+	// still running, whose reports the fleet has not taken.
+	KindRunHoldTurnedAway Kind = "run_hold_turned_away"
 	// KindReadingCountsOver is the node's: its capped runs' counts.
 	KindReadingCountsOver Kind = "reading_counts_over_budget"
 	// KindSpendUnread is the node's event log's: a launch whose spend Crewlet
@@ -618,6 +621,14 @@ type Reading struct {
 	BoxMemoryHeld     int
 	BoxMemoryHeldSeat string
 	BoxMemoryHeldFor  time.Duration
+
+	// HoldsTurnedAway is how many runs this node launched are held open while the
+	// engine has turned their boxes' reports away for a whole check interval,
+	// HoldsTurnedAwaySeat the seat of the one longest without a report taken and
+	// HoldsTurnedAwayFor how long it has been. Zero where there is none.
+	HoldsTurnedAway     int
+	HoldsTurnedAwaySeat string
+	HoldsTurnedAwayFor  time.Duration
 
 	// SpendUnread is how many launch records this node's event log keeps from
 	// the last [SpendUnreadWindow] whose spend Crewlet could not read whole
@@ -1895,6 +1906,24 @@ var table = []rule{
 			"restart it, or move the waiting seats to a cell whose boxes have memory of their own. The " +
 			"wait is crewlet.executor.box_memory.wait, and each waiting run's record says " +
 			"memory_wait_since. See docs/concepts/code-sandbox.md, A launch waits for its node's memory.",
+	},
+	{
+		kind:  KindRunHoldTurnedAway,
+		local: true,
+		title: "An agent's run cannot reach its server",
+		person: "An agent's run is kept open for unfinished work, but no server takes its reports. " +
+			"Check that the agent's server is running.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d run(s) held open have had every report turned away for a whole check interval, "+
+					"%s's none taken for %s", r.HoldsTurnedAway, r.HoldsTurnedAwaySeat, spoken(r.HoldsTurnedAwayFor)),
+				r.HoldsTurnedAway > 0
+		},
+		remedy: "The run's box asks the node holding its seat what to do next, and was answered 502 or 503 each time: " +
+			"no node holds the seat, the one that does cannot be reached from the node the box calls, or the " +
+			"coordination store takes no write. Read the mcp_bridge_no_holder, mcp_bridge_holder_lost and " +
+			"run_hold_unanswered lines for the run, which say which, and see that a node holds the seat. After " +
+			"three check intervals the run is ended and its turn resumed with what it did. See " +
+			"docs/concepts/code-sandbox.md, Who decides when a run ends.",
 	},
 	{
 		// Either kind: a cut figure counts against the cap short too.

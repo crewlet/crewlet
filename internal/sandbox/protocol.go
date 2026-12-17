@@ -1264,7 +1264,7 @@ type HoldTries struct {
 	// Last is the last try, whatever it was answered.
 	Last *time.Duration
 	// TurnedAway is the last try the engine answered it could not take: a 502 or a
-	// 503 whose body carries the engine's `code`.
+	// 503 with its own header (httpjson.EngineHeader), which a proxy's has not.
 	TurnedAway *time.Duration
 	// Answered is the HTTP status the last try was answered, zero where it got no
 	// answer: what a run ended for it says.

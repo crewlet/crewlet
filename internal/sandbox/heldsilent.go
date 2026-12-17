@@ -20,7 +20,7 @@ import (
 // One whose last try is as old is ended, and so is one that cannot say, after as
 // long again. One that goes on trying is ended once no report has LANDED for a
 // whole check interval: a check nobody answered. A try the engine turned away (its
-// seat moving, its store not answering) starts that over: no fault of the run's.
+// seat moving, its store not answering) starts that over, [heldTurnedAway] times.
 
 // HoldBeat is the longest a box holding a run goes without a word: often enough
 // that one that stopped is missed within minutes, at one write of the run's row
@@ -31,6 +31,12 @@ const HoldBeat = 5 * time.Minute
 // whatever a company sets its host's grace to: one or two are a slow store or a
 // bridge on its way to another node.
 const heldMissed = 3
+
+// heldTurnedAway is how many check intervals in a row the engine may turn a held
+// run's reports away before the run ends as [HeldUnchecked]: its state and not the
+// run's, so the run outlasts a seat's move or an upgrade, but nobody has asked its
+// agent since either. From the first it is alarmed ([Waiter.HoldsTurnedAway]).
+const heldTurnedAway = 3
 
 // HeldEnd is why the launching node ended a run held open; empty for one it did
 // not. A later build's reason is one all the same ([LaunchRecord.beingEnded]).
@@ -56,10 +62,13 @@ type heardFrom struct {
 	launch string
 	// heard is the report the record last held, zero for a box none of whose
 	// reports has landed, and landed when the poll first read it, or first found
-	// such a box trying, or when the engine last turned one away where that is
-	// later; zero until it has.
-	heard  coord.Stored[coord.InRuns]
-	landed time.Time
+	// such a box trying; zero until it has. away is when the engine last turned
+	// one away, and seat and missed the run's and whether a whole check interval
+	// passed with it turning them away.
+	heard        coord.Stored[coord.InRuns]
+	landed, away time.Time
+	seat         string
+	missed       bool
 	// tried is the latest the box is known to have tried, or, until landed, when
 	// the poll last looked; unread when it first could not say.
 	tried, unread time.Time
@@ -129,7 +138,7 @@ func (w *Waiter) timeHold(run PendingRun) (heardFrom, bool) {
 	}
 	seen, held := w.heard[run.TurnID]
 	if !held || seen.launch != run.LaunchID || !seen.heard.Shown().Equal(hold.HeardAt.Shown()) {
-		seen = heardFrom{launch: run.LaunchID, heard: hold.HeardAt, tried: now}
+		seen = heardFrom{launch: run.LaunchID, seat: run.AgentHandle, heard: hold.HeardAt, tried: now}
 		if !hold.HeardAt.IsZero() {
 			seen.landed = now
 		}
@@ -162,10 +171,19 @@ func (w *Waiter) heldEnd(ctx context.Context, run PendingRun, box Sandbox, asker
 	bound time.Duration) (HeldEnd, int) {
 
 	now := w.now()
-	unchecked := func() bool {
-		return w.holdCheck != nil && now.Sub(seen.landed) >= max(w.holdCheck(run.AgentHandle), bound)
+	var interval time.Duration // zero where none is checked
+	if w.holdCheck != nil {
+		interval = max(w.holdCheck(run.AgentHandle), bound)
 	}
-	if now.Sub(seen.tried) < bound && !unchecked() {
+	unchecked := func() bool {
+		since := seen.landed
+		if seen.away.After(since) {
+			since = seen.away
+		}
+		return interval > 0 && (now.Sub(since) >= interval || now.Sub(seen.landed) >= heldTurnedAway*interval)
+	}
+	missed := interval > 0 && now.Sub(seen.landed) >= interval
+	if now.Sub(seen.tried) < bound && !unchecked() && missed == seen.missed {
 		return "", 0
 	}
 	if asker == nil {
@@ -178,9 +196,7 @@ func (w *Waiter) heldEnd(ctx context.Context, run PendingRun, box Sandbox, asker
 	case err == nil:
 		seen.tried, seen.unread = now.Add(-max(*tries.Last, 0)), time.Time{}
 		if tries.TurnedAway != nil {
-			if away := now.Add(-max(*tries.TurnedAway, 0)); away.After(seen.landed) {
-				seen.landed = away
-			}
+			seen.away = now.Add(-max(*tries.TurnedAway, 0))
 		}
 		if unchecked() {
 			if tries.Answered < 100 || tries.Answered > 599 {
@@ -188,6 +204,7 @@ func (w *Waiter) heldEnd(ctx context.Context, run PendingRun, box Sandbox, asker
 			}
 			return HeldUnchecked, tries.Answered
 		}
+		seen.missed = missed
 	case seen.unread.IsZero():
 		seen.unread = now
 		log.WarnContext(ctx, "sandbox_held_box_unread", "turn_id", run.TurnID, "launch_id", run.LaunchID,
@@ -202,6 +219,32 @@ func (w *Waiter) heldEnd(ctx context.Context, run PendingRun, box Sandbox, asker
 	}
 	w.hear(run.TurnID, seen)
 	return "", 0
+}
+
+// HoldsTurnedAway is the runs held open whose reports the engine has turned away
+// for a whole check interval: how many, and of the one longest without a report
+// landed, its seat and since when. Zero where there is none.
+type HoldsTurnedAway struct {
+	Runs  int
+	Seat  string
+	Since time.Time
+}
+
+// HoldsTurnedAway is this node's, off what its poll has timed.
+func (w *Waiter) HoldsTurnedAway() HoldsTurnedAway {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out HoldsTurnedAway
+	for _, seen := range w.heard {
+		if !seen.missed {
+			continue
+		}
+		out.Runs++
+		if out.Since.IsZero() || seen.landed.Before(out.Since) {
+			out.Seat, out.Since = seen.seat, seen.landed
+		}
+	}
+	return out
 }
 
 // hear keeps seen as what turnID's box was last heard to do.
