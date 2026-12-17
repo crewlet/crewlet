@@ -12,7 +12,7 @@
 import { Tag } from "@crewlethq/ui";
 import { WITHHELD_WORDS } from "~/lib/access.ts";
 import { firstBlockText } from "~/lib/markdownText.ts";
-import type { ExecutorEnding, ExecutorRow, ExecutorStatus } from "~/protocol/index.ts";
+import type { ExecutorEnding, ExecutorRow, ExecutorStatus, RunHold } from "~/protocol/index.ts";
 
 /**
  * THE ENGINE'S OWN SIX WORDS, and only those: `sandbox.Active`, in
@@ -73,6 +73,7 @@ export function taskTitle(task: string | undefined): string {
 export function RunStatus({
   status,
   ending,
+  hold,
 }: {
   status: ExecutorStatus;
   /**
@@ -80,6 +81,11 @@ export function RunStatus({
    * draws an ended run as the status it was ended in by forgetting to say.
    */
   ending: ExecutorEnding | null | undefined;
+  /**
+   * What the run is held open for. REQUIRED for the same reason: a held run's
+   * agent has answered, and drawn as plain `running` it reads as still at work.
+   */
+  hold: RunHold | null | undefined;
 }) {
   if (ending) {
     // OVER, whatever status it was ended in: the engine's own word for it
@@ -87,6 +93,14 @@ export function RunStatus({
     return (
       <Tag variant="neutral" dot>
         ending
+      </Tag>
+    );
+  }
+  if (hold) {
+    // WAITING ON ITS OWN WORK, never a person's: the tone a run at work has.
+    return (
+      <Tag variant="info" dot>
+        held open
       </Tag>
     );
   }

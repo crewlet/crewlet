@@ -80,6 +80,7 @@ import { deliveredLine, fromPhaseEvent, type PhaseRecord, type PushedRef } from 
 import { changePath, parseChangeRef, refName } from "~/lib/code.ts";
 import { AnswerRunButton } from "~/components/answers.tsx";
 import { RunStatus, runTitle, taskTitle } from "./runStatus.tsx";
+import { HeldRunSummary } from "./HeldRun.tsx";
 import { LiveOutput } from "./trace/Waterfall.tsx";
 import { BrowserPanel } from "./browser/BrowserPanel.tsx";
 import { BrowserState } from "./browser/BrowserState.tsx";
@@ -319,7 +320,11 @@ export function doingLine(run: ExecutorRow): string {
         ? `Waiting since ${fmtDateTime(run.memory_wait_since)} for the node's memory, which other runs hold.`
         : "Setting up the box.";
     case "running":
-      return "The harness is working.";
+      // HELD, NOT STUCK: its agent has answered and the run waits on work it
+      // left running, which the hold names ([HeldRunSummary]).
+      return run.hold
+        ? "Its agent has ended its turn, and the run is held open for work still running."
+        : "The harness is working.";
     case "answered":
       return run.answer_refused
         ? "A reply was too long to take. Resuming to tell the executor."
@@ -475,7 +480,7 @@ export function RunPeek({ turnId }: { turnId: string }) {
               icon="square-terminal"
               identifier={run.turn_id.slice(0, 8)}
               title={runTitle(run)}
-              status={<RunStatus status={run.status} ending={run.ending} />}
+              status={<RunStatus status={run.status} ending={run.ending} hold={run.hold} />}
               facts={runFacts(run, nameOf)}
             />
             <div className="col gap-3">
@@ -495,6 +500,7 @@ export function RunPeek({ turnId }: { turnId: string }) {
                   <p className="t-body">{doingLine(run)}</p>
                 )}
               </section>
+              <HeldRunSummary run={run} />
 
               <section className="col gap-2">
                 <div className="t-label">The box</div>
@@ -658,7 +664,7 @@ export function Executors() {
                       with delegate
                     </Tag>
                   ) : (
-                    <RunStatus status={r.status} ending={r.ending} />
+                    <RunStatus status={r.status} ending={r.ending} hold={r.hold} />
                   );
                 },
               },
@@ -917,7 +923,7 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
         title={title}
         status={
           run ? (
-            <RunStatus status={run.status} ending={run.ending} />
+            <RunStatus status={run.status} ending={run.ending} hold={run.hold} />
           ) : settled ? (
             <Tag variant="neutral" dot>
               collected
@@ -1020,6 +1026,9 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
             ) : (
               <p className="t-body">{doingLine(run)}</p>
             )}
+            {/* WHAT IT IS HELD FOR, under its live output: a held run's
+                agent has answered, and this is what keeps the run open. */}
+            <HeldRunSummary run={run} />
           </Card>
         )}
         {/* ITS BROWSER, after what it is doing and outside it, so a park keeps
