@@ -665,16 +665,25 @@ var kimiWebServices = []string{
 
 // kimiDefaultTools is every tool Kimi Code offers a session by default, as
 // 2.7.2 lists them (`tool_select.initialized`), less AskUserQuestion
-// (a headless run has nobody to answer; ask_and_wait is on the bridge) and
-// ExitPlanMode (it asks for a plan's approval the same way), with WebSearch,
-// which a login's search service registers. An allowlist, so a tool a later
-// release adds is left out rather than let in unread; a name Kimi does not know
-// is only warned about.
+// (a headless run has nobody to answer; ask_and_wait is on the bridge),
+// ExitPlanMode (it asks for a plan's approval the same way) and
+// [kimiWorkflowTools]; with WebSearch, which a login's search service
+// registers. An allowlist, so a tool a later release adds is left out rather
+// than let in unread; a name Kimi does not know is only warned about.
 var kimiDefaultTools = []string{
-	"Agent", "AgentSwarm", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "FetchURL",
+	"Agent", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "FetchURL",
 	"GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "SetGoalBudget", "Skill", "TaskList", "TaskOutput",
 	"TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Write", "select_tools",
 }
+
+// kimiWorkflowTools is Kimi Code's multi-agent workflow, off in every run
+// (docs/concepts/llm-backends.md, "Workflows"): left out of every run's
+// allowlist and posted as the session's disabled_tools (kimi_driver.js), which
+// holds every agent of the session, one whose own profile lists it included.
+// Kimi's own refusal is not enough: it stands only while the session's swarm
+// mode is off, and a continued session keeps the mode it was left in (measured
+// on 2.7.2: with it on, the swarm ran).
+var kimiWorkflowTools = []string{"AgentSwarm"}
 
 // kimiGoalTools is Kimi's goal tools, offered only to a run with a turn cap:
 // Kimi Code 2.7.2 continues a goal turn after turn until the model completes

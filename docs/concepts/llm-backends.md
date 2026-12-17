@@ -585,7 +585,7 @@ admission rule like `effort`'s.
 | `copilot` | `dynamic_workflows_manage`, `run_dynamic_workflow` | off: `--excluded-tools` |
 | `antigravity-cli` | `run_workflow`, `swarm` | off: refused in every run |
 | `grok` | `Execute` | off: refused in every run |
-| `kimi-code` | `AgentSwarm` | off: Kimi refuses a call unless a person turned swarm mode on |
+| `kimi-code` | `AgentSwarm` | off: left out of the run's agent profile and posted as the session's `disabled_tools`, so a continued session with swarm mode on has none either |
 | `muse-code` | `workflow` | **still offered**, whatever the field says: its agents' requests are charged and counted |
 | the others | none | |
 
