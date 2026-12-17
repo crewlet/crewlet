@@ -143,9 +143,8 @@ func (s settled) responses() int {
 // thread an earlier run spawned, resumed and gave no work) owes nothing.
 // Codex 0.171.0 writes a finished sub-agent's result into its PARENT's
 // rollout, the run's or another sub-agent's (measured), and a wait_agent of
-// the run's own reads a sub-agent's sub-agent's into the run's (measured),
-// so each is judged in both ([rolloutRead.delivered]); one still active has
-// none yet.
+// any ancestor's reads it into that ancestor's (measured: the run's), so each
+// is judged up its chain ([settled.readUp]); one still active has none yet.
 func (s settled) undelivered() []string {
 	var owed []string
 	for id, t := range s.spawned {
@@ -153,14 +152,34 @@ func (s settled) undelivered() []string {
 		if t.Status.Type != "active" && !own.lastStarted.IsZero() && own.lastStarted.Before(s.run.start) {
 			continue
 		}
-		parent, ok := s.own[t.Parent]
-		delivered := s.run.delivered(id, own) || (ok && parent.delivered(id, own))
-		if t.Status.Type == "active" || !delivered {
+		if t.Status.Type == "active" || !s.readUp(id, own) {
 			owed = append(owed, id)
 		}
 	}
 	slices.Sort(owed)
 	return owed
+}
+
+// readUp reports whether one of child's ancestors, its parent up to the run,
+// took child's newest result (own's) up: a delivery in its rollout with a
+// response after it ([rolloutRead.delivered]). A reader not the run then
+// owes its own result upward, judged as any sub-agent's. A chain that loops
+// or leaves the threads held ends unread.
+func (s settled) readUp(child string, own rolloutRead) bool {
+	for at, n := s.spawned[child].Parent, 0; n <= len(s.spawned); n++ {
+		if at == s.thread {
+			return s.run.delivered(child, own)
+		}
+		if r, ok := s.own[at]; ok && r.delivered(child, own) {
+			return true
+		}
+		reader, ok := s.spawned[at]
+		if !ok {
+			return false
+		}
+		at = reader.Parent
+	}
+	return false
 }
 
 // settle reads the run's sub-agent threads over conn until none is active, or

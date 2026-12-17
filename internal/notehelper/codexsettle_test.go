@@ -422,3 +422,28 @@ func TestAResultASubAgentReadIsDeliveredAndTheReaderOwesItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// A RESULT ANY ANCESTOR READ IS DELIVERED: under `[agents] max_depth = 3` a
+// sub-agent two levels above a result's own parent may wait_agent on it, and
+// the result is delivered in that reader's rollout, as Codex writes it at
+// depth 2 (depthfollow's shapes); each reader still owes its own upward.
+//
+// Mutation: count only the parent's rollout and the run's, and the result
+// read two levels up reads undelivered.
+func TestAResultAnyAncestorReadIsDelivered(t *testing.T) {
+	t.Parallel()
+	run, spawned := settleRollouts(t, []settleRollout{
+		{thread: "run", lines: []string{settleNotified(t, "a", "A"), settleResponse()}},
+		{thread: "a", parent: "run", lines: []string{settleNotified(t, "b", "B"), settleWaited(t, "c", "C"),
+			settleResponse(), settleDone(t, "A")}},
+		{thread: "b", parent: "a", lines: []string{settleDone(t, "B")}},
+		{thread: "c", parent: "b", lines: []string{settleDone(t, "C")}},
+	})
+	s, err := readSettled("run", run, 0, spawned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.undelivered(); len(got) != 0 {
+		t.Errorf("undelivered %q; want none, the great-grandchild's result read by its grandparent", got)
+	}
+}
