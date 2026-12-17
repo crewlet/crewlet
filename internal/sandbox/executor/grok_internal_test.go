@@ -487,6 +487,41 @@ func TestAGrokRunIsOfferedNoGoalToolCappedOrNot(t *testing.T) {
 	}
 }
 
+// A GROK SUB-AGENT IS HELD TO THE RUN'S DENIAL, as recorded on 2.0.15
+// (subagent-denied.json): a Task sub-agent of a run passed today's
+// --disallowed-tools was offered none of the denied tools, and its CreateGoal
+// call was refused, so withholding the goal tools binds a sub-agent too. A
+// denial the recording was not made with fails until it is recorded again.
+//
+// Mutation: deny one tool fewer, or record a denied tool offered — the case
+// fails.
+func TestAGrokSubagentIsHeldToTheRunsDenial(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "grok", "2.0.15", "subagent-denied.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct {
+		Disallowed string   `json:"disallowed"`
+		Offered    []string `json:"subagent_offered"`
+		CreateGoal string   `json:"subagent_create_goal"`
+	}
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Join(grokDenied, ","); rec.Disallowed != want {
+		t.Fatalf("the recording denied %s, the runner %s: record a Task sub-agent again", rec.Disallowed, want)
+	}
+	for _, d := range grokDenied {
+		if slices.Contains(rec.Offered, d) {
+			t.Errorf("the recorded sub-agent was offered %s, which its run denied", d)
+		}
+	}
+	if !strings.HasPrefix(rec.CreateGoal, "Tool not found: CreateGoal") {
+		t.Errorf("the recorded sub-agent's CreateGoal returned %q, want it refused", rec.CreateGoal)
+	}
+}
+
 // grokDaemonRun runs a Grok Build run's daemon log parts of its script in a
 // box home holding launch as its daemon logs (name to bytes), then after, and
 // returns its home, and the stream lines the script adds once grok exits.
