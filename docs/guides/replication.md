@@ -1063,7 +1063,7 @@ Four are about a peer's reanchor ([a node a peer re-anchored past](retention.md#
 Two are about a broker restored from an older copy:
 
 - `statelog_log_diverged` (`ERROR`): the log holds, at this node's checkpoint, another record than the one it consumed there — the restored log was written past this node's rows. Written once, at boot or by the heartbeat; from then the domain applies nothing past its checkpoint and refuses until it is [re-anchored](retention.md#re-anchoring-a-recreated-or-restored-log) or its rows are replaced.
-- `statelog_checkpoint_unverified` (`WARN`): a heartbeat could not read the record at the checkpoint to compare it; the applier asks again before it applies past it.
+- `statelog_checkpoint_unverified` (`WARN`): at boot or on a heartbeat, the record at the checkpoint could not be read to compare it, or a divergence found there could not be recorded in the node's database (the divergence is still logged and refused on). The applier asks again before it applies past the checkpoint, and so does every heartbeat.
 
 Three are the same restore seen from a node whose rows are the copy's age:
 
