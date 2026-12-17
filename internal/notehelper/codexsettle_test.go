@@ -67,7 +67,7 @@ func TestASubAgentsResultIsDeliveredOnceAResponseFollowsIt(t *testing.T) {
 	}
 	for child, want := range map[string][2]bool{"early": {false, true}, "taken": {true, true}, "late": {false, false},
 		"silent": {false, false}} {
-		if got := [2]bool{read.delivered(child), whole.delivered(child)}; got != want {
+		if got := [2]bool{read.delivered(child, rolloutRead{}), whole.delivered(child, rolloutRead{})}; got != want {
 			t.Errorf("%s delivered (past the earlier run's line, whole): %v, want %v", child, got, want)
 		}
 	}
@@ -123,15 +123,15 @@ func settleFixture(t *testing.T, name, thread string) (run string, spawned map[s
 }
 
 // A MEASURED RUN'S SUB-AGENTS ARE JUDGED AS CODEX DELIVERS THEM (0.171.0): one
-// an earlier run spawned, resumed and gave no work owes this run nothing; a
-// sub-agent's own sub-agent's result goes into its parent's rollout and is
-// delivered there; with no usage stated no response follows a result, so it
-// stays undelivered for the bound to end; one re-tasked (send_input) after
-// its result was delivered finishes again unnotified, undelivered until a
-// further turn's wait_agent returns that newest result.
+// an earlier run resumed and gave no work owes nothing; a grandchild's result
+// is delivered in its parent's rollout; with no usage stated no response
+// follows a result; a child re-tasked (send_input) finishes again unnotified,
+// until a wait_agent returns its newest result; and one re-tasked in the
+// response its first result is notified after (resendrace) is matched by its
+// text, the notification carrying the first, never the newest.
 //
 // Mutation: judge every result in the run's rollout, count one idle since
-// before the run, ignore a result newer than its delivery, or take no
+// before the run, take any delivery for the newest result, or take no
 // wait_agent output for one, and a row goes red.
 func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 	t.Parallel()
@@ -144,6 +144,8 @@ func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 		{"nousage", "01a2815b-e969-79a3-bc36-842453234392", 0, 1},
 		{"resend", "01a28187-d1fa-72c0-b150-e26fcf345543", 0, 1},
 		{"resendfollow", "01a28187-ac7e-70b2-9137-68c827e212e2", 0, 0},
+		{"resendrace", "01a281b7-b447-75f3-b85e-d0548d52eb55", 0, 1},
+		{"resendrace2", "01a281bb-a94c-7bf3-a0bd-66a7a7b1e52d", 0, 1},
 	} {
 		run, spawned := settleFixture(t, tc.name, tc.thread)
 		s, err := readSettled(tc.thread, run, tc.after, spawned)
@@ -227,5 +229,42 @@ func TestAnEndMidReadSaysHowManySubAgentsStillWorked(t *testing.T) {
 	cancel()
 	if err := <-done; err == nil || !strings.Contains(err.Error(), "ended with 1 of them still working") {
 		t.Errorf("settle ended mid-read answered %v; want it to say one still worked", err)
+	}
+}
+
+// A RESULT IS MATCHED BY ITS TEXT AS A LINE HOLDS IT: a JSON string decoded,
+// escapes and surrogate pairs undone, to its closing quote (whole) or to the
+// line's cut, an escape the cut split dropped; two results are one where both
+// are whole and equal, or one is cut and a prefix of the other.
+//
+// Mutation: leave escapes undone, keep a split one, or take a whole text's
+// prefix for it, and a row goes red.
+func TestAResultIsMatchedByItsTextAsALineHoldsIt(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]carried{
+		`a\"b\\c\n\u00e9\ud83d\ude00"tail`: {"a\"b\\c\n\u00e9\U0001F600", true},
+		`cut \u00`:                         {"cut ", false},
+		`cut \`:                            {"cut ", false},
+		`open`:                             {"open", false},
+	} {
+		if got := unquoted([]byte(in)); got != want {
+			t.Errorf("unquoted(%q) = %+v, want %+v", in, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		a, b carried
+		want bool
+	}{
+		{carried{"OK-1", true}, carried{"OK-1", true}, true},
+		{carried{"OK-1", true}, carried{"OK-2", true}, false},
+		{carried{"done", true}, carried{"done more", true}, false},
+		{carried{"long resu", false}, carried{"long result", true}, true},
+		{carried{"long result", true}, carried{"long resu", false}, true},
+		{carried{"other", false}, carried{"long result", true}, false},
+		{carried{"long result and more", false}, carried{"long result", true}, false},
+	} {
+		if got := tc.a.same(tc.b); got != tc.want {
+			t.Errorf("%+v same %+v: %v, want %v", tc.a, tc.b, got, tc.want)
+		}
 	}
 }

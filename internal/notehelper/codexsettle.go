@@ -131,12 +131,11 @@ func (s settled) responses() int {
 }
 
 // undelivered is the run's sub-agents that worked in this run and have a
-// result that reached no request, its newest included, sorted. One idle
-// since before the run (its
-// newest task started before the run's first line: a thread an earlier run
-// spawned, resumed and given no work) owes nothing. Codex 0.171.0 writes a
-// finished sub-agent's result into its PARENT's rollout, the run's or another
-// sub-agent's (measured: a sub-agent's own sub-agent's), so each is judged
+// result, their newest, that reached no request, sorted. One idle since
+// before the run (its newest task started before the run's first line: a
+// thread an earlier run spawned, resumed and gave no work) owes nothing.
+// Codex 0.171.0 writes a finished sub-agent's result into its PARENT's
+// rollout, the run's or another sub-agent's (measured), so each is judged
 // there ([rolloutRead.delivered]); one still active has none yet.
 func (s settled) undelivered() []string {
 	var owed []string
@@ -149,9 +148,7 @@ func (s settled) undelivered() []string {
 		if !ok {
 			parent, ok = s.own[t.Parent]
 		}
-		// A RESULT NEWER THAN ITS DELIVERY, a child given more work since
-		// (send_input): Codex writes it no notification (measured).
-		if t.Status.Type == "active" || !ok || !parent.delivered(id) || own.lastDone.After(parent.notifiedAt[id]) {
+		if t.Status.Type == "active" || !ok || !parent.delivered(id, own) {
 			owed = append(owed, id)
 		}
 	}
@@ -270,28 +267,51 @@ func descends(id, root string, threads map[string]loadedThread) bool {
 }
 
 // rolloutRead is what a rollout's lines say: its model responses (each a
-// token_usage_record line), the place of the last one and of each child's
-// newest result, a notification or a wait_agent's output, by the child's
-// thread, with its instant; the instant of its first line read (start), and
-// of its newest task's start and end.
+// token_usage_record line) and the place of the last one; each child's
+// newest deliveries, notifications or wait_agent outputs, by the child's
+// thread; the instant of its first line read (start) and of its newest
+// task's start, and the result that task ended on (known where it named one).
 type rolloutRead struct {
-	responses, lastResponse      int
-	notified                     map[string]int
-	notifiedAt                   map[string]time.Time
-	start, lastStarted, lastDone time.Time
+	responses, lastResponse int
+	deliveries              map[string][]delivery
+	start, lastStarted      time.Time
+	result                  carried
+	resultKnown             bool
 }
 
-// delivered reports whether child's result reached a model request of the
-// rollout's thread. Codex 0.171.0 writes a finished child's result into its
-// parent's rollout, a user message `<subagent_notification>` naming the
-// thread as agent_path, as it puts it in front of the model: inside a turn,
-// before that turn's next request; between turns, before the next turn's
-// first (measured); a wait_agent's output names its result too, the newest,
-// even of a child that finished before the call (measured). So one with no
-// response after it reached no request.
-func (r rolloutRead) delivered(child string) bool {
-	at, ok := r.notified[child]
-	return ok && at < r.lastResponse
+// delivery is a child's result a rollout line handed its thread: the
+// line's place and the result it carried ([carried]).
+type delivery struct {
+	at     int
+	result carried
+}
+
+// maxDeliveries is how many of a child's newest deliveries a rollout keeps:
+// only its newest result is matched, and a later delivery holds it, so a
+// handful bounds the read's memory whatever a child is handed.
+const maxDeliveries = 8
+
+// deliver adds a delivery of child's result.
+func (r *rolloutRead) deliver(child string, d delivery) {
+	r.deliveries[child] = append(r.deliveries[child], d)
+	r.deliveries[child] = r.deliveries[child][max(0, len(r.deliveries[child])-maxDeliveries):]
+}
+
+// delivered reports whether child's newest result, the one its own rollout
+// own says its newest task ended on, reached a model request of the
+// rollout's thread: a delivery that carried it with a response after it.
+// Codex 0.171.0 writes a finished child's result into its parent's rollout,
+// a user message `<subagent_notification>` naming the thread as agent_path,
+// as it puts it in front of the model (measured); a wait_agent's output
+// names it too, the newest, even of a child that finished before the call
+// (measured). A child whose task named no result is matched by any delivery.
+func (r rolloutRead) delivered(child string, own rolloutRead) bool {
+	for _, d := range r.deliveries[child] {
+		if d.at < r.lastResponse && (!own.resultKnown || d.result.same(own.result)) {
+			return true
+		}
+	}
+	return false
 }
 
 // rolloutHead is how much of a rollout line is read: a line's type and a
@@ -299,14 +319,12 @@ func (r rolloutRead) delivered(child string) bool {
 const rolloutHead = 64 << 10
 
 var (
-	rolloutResponse  = []byte(`"type":"token_usage_record"`)
-	rolloutNotified  = []byte(`<subagent_notification>`)
-	rolloutStarted   = []byte(`"type":"task_started"`)
-	rolloutDone      = []byte(`"type":"task_complete"`)
-	rolloutOutput    = []byte(`"type":"function_call_output"`)
-	rolloutWaited    = regexp.MustCompile(`\\"([0-9A-Za-z-]+)\\":\{\\"[a-z_]+\\":`)
-	rolloutAgentPath = regexp.MustCompile(`\\"agent_path\\":\\"([0-9A-Za-z-]+)\\"`)
-	rolloutTime      = regexp.MustCompile(`^\{"timestamp":"([^"]+)"`)
+	rolloutResponse = []byte(`"type":"token_usage_record"`)
+	rolloutNotified = []byte(`<subagent_notification>`)
+	rolloutStarted  = []byte(`"type":"task_started"`)
+	rolloutDone     = []byte(`"type":"task_complete"`)
+	rolloutOutput   = []byte(`"type":"function_call_output"`)
+	rolloutTime     = regexp.MustCompile(`^\{"timestamp":"([^"]+)"`)
 )
 
 // lineTime is the instant a rollout line opens with, zero where it names
@@ -326,7 +344,7 @@ func lineTime(head []byte) time.Time {
 // readRollout reads the rollout at path past its first after lines, each to
 // [rolloutHead].
 func readRollout(path string, after int) (rolloutRead, error) {
-	read := rolloutRead{lastResponse: -1, notified: map[string]int{}, notifiedAt: map[string]time.Time{}}
+	read := rolloutRead{lastResponse: -1, deliveries: map[string][]delivery{}}
 	f, err := os.Open(path) //nolint:gosec // a rollout the run's app-server named, in the box's own home
 	if err != nil {
 		return read, err
@@ -351,18 +369,17 @@ func readRollout(path string, after int) (rolloutRead, error) {
 		case bytes.Contains(head, rolloutStarted):
 			read.lastStarted = lineTime(head)
 		case bytes.Contains(head, rolloutDone):
-			read.lastDone = lineTime(head)
+			read.result, read.resultKnown = lastMessage(head)
 		case bytes.Contains(head, rolloutResponse):
 			read.responses++
 			read.lastResponse = i
 		case bytes.Contains(head, rolloutNotified):
-			if m := rolloutAgentPath.FindSubmatch(head); m != nil {
-				read.notified[string(m[1])], read.notifiedAt[string(m[1])] = i, lineTime(head)
+			if child, result, ok := notifiedResult(head); ok {
+				read.deliver(child, delivery{at: i, result: result})
 			}
-		case bytes.Contains(head, rolloutOutput) && bytes.Contains(head, []byte(`{\"status\":{`)):
-			// A WAIT_AGENT'S OUTPUT, `{"status":{"<thread>":{"completed":…}}}`.
-			for _, m := range rolloutWaited.FindAllSubmatch(head, -1) {
-				read.notified[string(m[1])], read.notifiedAt[string(m[1])] = i, lineTime(head)
+		case bytes.Contains(head, rolloutOutput):
+			for child, result := range waitedResults(head) {
+				read.deliver(child, delivery{at: i, result: result})
 			}
 		}
 	}
