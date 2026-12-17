@@ -88,6 +88,14 @@ func qwenLifecycle(id, kind, rest string) string {
 		`","promptId":"s###1",` + rest + `}}}}}` + "\n"
 }
 
+// qwenChat is one line of Qwen Code's chat file on the request id.
+func qwenChat(id, rest string) string {
+	return `{"type":"system","subtype":"ui_telemetry","systemPayload":{"uiEvent":{"v":1,"kind":"request","executionId":"` + id +
+		`","promptId":"s###1",` + rest + `,"event.name":"request_lifecycle"}}}` + "\n"
+}
+
+var qwenAsks, qwenAnswered = qwenChat("e1", `"phase":"started"`), qwenChat("e1", `"phase":"ended","outcome":"success"`)
+
 // endedRows is each runner whose script reads its harness's own record for a
 // request unanswered as its run ended.
 var endedRows = map[string]endedRow{
@@ -128,6 +136,12 @@ var endedRows = map[string]endedRow{
 			"sent again": grokRetries(time.Now().Add(-time.Minute), 5*time.Second) + grokCut, "refused, then answered": grokRetries(time.Now(), time.Hour) + grokAnswered + grokSteps + grokCut},
 		over: map[string]string{"in a tool": grokSteps + grokAnswered, "broke off": grokSteps + grokDropped, "a side request given up": grokAnswered + grokSideCut,
 			"refused": grokSteps + grokRetries(time.Now(), time.Hour) + grokCut}},
+	// Its chat file, which alone holds a request of a background subagent's.
+	executor.QwenCodeName: {in: func(p executor.Paths) []string {
+		return []string{p.QwenDir() + "/projects/-w/chats/" + fixtureSession + ".jsonl"}
+	}, open: map[string]string{"asked": qwenAsks, "cut off": qwenAsks + qwenChat("e1", `"phase":"ended","outcome":"cancelled"`),
+		"a subagent's": qwenAsks + qwenChat("e2", `"subagentId":"a","phase":"started"`) + qwenAnswered},
+		over: map[string]string{"in a tool": qwenAsks + qwenAnswered, "refused": qwenAsks + qwenChat("e1", `"phase":"ended","outcome":"error"`)}},
 	// Hermes's plugin holds the mark itself (TestTheHermesPluginMarksAnOpenRequest).
 	executor.HermesName: {in: func(p executor.Paths) []string { return []string{p.HermesOpenRequests()} },
 		open: map[string]string{"asked": executor.UnansweredMark + "\n"}, over: map[string]string{"answered": ""}},
@@ -230,7 +244,7 @@ func TestARequestUnansweredAsItsRunEndedIsMarked(t *testing.T) {
 						if got := strings.Count(added, executor.UnansweredMark); got != 0 != open || got > 1 {
 							t.Fatalf("the script adds the mark %d times, for a request unanswered: %v:\n%s", got, open, added)
 						}
-						runner, b := reportedRun(t, h, statedStream(name)+"\n"+added)
+						runner, b := endedRun(t, name, added)
 						res, _ := collectedFrom(t, runner, b, nil)
 						if interrupted := res.SpendGapWhy == types.SpendWhyInterrupted; interrupted != open {
 							t.Errorf("the run is marked %q (%q), for a request unanswered: %v", res.SpendGap, res.SpendGapWhy, open)
@@ -388,6 +402,52 @@ func TestACodexRunHandedANoteIsMarkedAsRecorded(t *testing.T) {
 	}
 }
 
+// A CODEX SUB-AGENT CUT IN A TOOL LEAVES ITS RUN'S SPEND EXACT, off what Codex
+// 0.171.0 wrote of two runs stopped as a sub-agent worked: one waiting on its model
+// is named for it, and one inside a tool, every request of it answered, is charged
+// exactly. Either leaves the answer short of its work. A request out with no
+// sub-agent at work is a run interrupted.
+//
+// Mutation: mark a sub-agent at work whatever it did, or its request alone, and a
+// row goes red.
+func TestACodexSubAgentInAToolLeavesItsRunsSpendExact(t *testing.T) {
+	t.Parallel()
+	h := harnessOf(t, executor.CodexName)
+	for name, c := range map[string]struct {
+		recorded string
+		active   int
+		gap      types.SpendGap
+		why      types.SpendGapWhy
+	}{
+		"waiting on its model":           {"asked", 1, types.SpendCut, types.SpendWhySubagentCut},
+		"in a tool":                      {"in-a-tool", 1, "", ""},
+		"waiting, and no longer at work": {"asked", 0, types.SpendCut, types.SpendWhyInterrupted},
+	} {
+		read := func(kind string) string {
+			raw, err := os.ReadFile(filepath.Join("testdata", "codex", "0.171.0", "ended", c.recorded+"."+kind+".rollout.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(raw)
+		}
+		main, steps := read("main"), codexStepped("t", "t", "t")
+		if c.recorded == "asked" {
+			steps += codexStepped("u") // logged once its request's tools are over
+		}
+		in := endedRows[executor.CodexName].in
+		added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
+			return map[string]string{in(p)[0]: "{}\n" + main, in(p)[1]: read("subagent"), p.CodexServerLog(): steps}
+		})
+		runner, b := reportedRun(t, h, statedStream(executor.CodexName)+"\n"+subagentsWant(1, c.active, 1)+"\n"+added)
+		res, _ := collectedFrom(t, runner, b, nil)
+		if res.InputTokens != 15510 || res.OutputTokens != 307 || res.SpendGap != c.gap || res.SpendGapWhy != c.why ||
+			res.SubagentGap != types.SubagentCut {
+			t.Errorf("%s: charged %d in, %d out, marked %q (%q), sub-agents %q; want 15510, 307, %q (%q), cut", name, res.InputTokens,
+				res.OutputTokens, res.SpendGap, res.SpendGapWhy, res.SubagentGap, c.gap, c.why)
+		}
+	}
+}
+
 // A RECORD AN EARLIER RUN LEFT OPEN MARKS NO LATER ONE, for every runner whose
 // record a continued session's runs share.
 //
@@ -397,6 +457,7 @@ func TestAnEarlierRunsUnansweredRequestMarksNoLaterOne(t *testing.T) {
 	for name, ending := range map[string][2]string{
 		executor.CodexName: {codexContext + codexAsked, codexAnswered}, executor.KimiName: {kimiAsks, kimiAnswered},
 		executor.MuseName: {museAsks, museAnswered}, executor.GrokName: {grokSteps + grokCut, grokAnswered},
+		executor.QwenCodeName: {qwenAsks, qwenChat("e2", `"phase":"started"`) + qwenChat("e2", `"phase":"ended","outcome":"success"`)},
 	} {
 		in := endedRows[name].in
 		added := recordsAdded(t, harnessOf(t, name), func(p executor.Paths) map[string]string {
@@ -406,6 +467,26 @@ func TestAnEarlierRunsUnansweredRequestMarksNoLaterOne(t *testing.T) {
 			t.Errorf("%s: an earlier run's request marks this one:\n%s", name, added)
 		}
 	}
+}
+
+// endedRun is a run of the runner named that stated its spend, its stream closed
+// by lines. Qwen Code's has its chat file and usage line beside it, either missing
+// a gap of its own.
+func endedRun(t *testing.T, name, lines string) (*executor.Runner, *sandbox.FakeSandbox) {
+	t.Helper()
+	runner, b := reportedRun(t, harnessOf(t, name), statedStream(name)+"\n"+lines)
+	if name != executor.QwenCodeName {
+		return runner, b
+	}
+	chat, _ := qwenRunFixture(t, "subagent", "inline")
+	usage, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "subagent", "inline.usage.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = qwenChargeBox(t, runner, chat, 0, statedStream(name)+"\n"+lines, "0")
+	b.Put(executor.PathsFor(b).QwenUsageBefore(), "0\n")
+	b.Put(executor.PathsFor(b).QwenUsageRecord(), string(usage))
+	return runner, b
 }
 
 // A STREAM THAT ENDS ON AN UNANSWERED REQUEST SAYS SO, and one that ends inside a
@@ -422,18 +503,7 @@ func TestAStreamEndedOnAnUnansweredRequestMarksItsRun(t *testing.T) {
 				endings = row.open
 			}
 			for how, lines := range endings {
-				runner, b := reportedRun(t, harnessOf(t, name), statedStream(name)+"\n"+lines)
-				if name == executor.QwenCodeName {
-					// Its chat file and usage line beside it, either missing a gap of its own.
-					chat, _ := qwenRunFixture(t, "subagent", "inline")
-					usage, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "subagent", "inline.usage.jsonl"))
-					if err != nil {
-						t.Fatal(err)
-					}
-					b = qwenChargeBox(t, runner, chat, 0, statedStream(name)+"\n"+lines, "0")
-					b.Put(executor.PathsFor(b).QwenUsageBefore(), "0\n")
-					b.Put(executor.PathsFor(b).QwenUsageRecord(), string(usage))
-				}
+				runner, b := endedRun(t, name, lines)
 				res, _ := collectedFrom(t, runner, b, nil)
 				if got := res.SpendGapWhy == types.SpendWhyInterrupted; got != open {
 					t.Errorf("%s, %s: marked %q (%q), for a request unanswered: %v", name, how, res.SpendGap, res.SpendGapWhy, open)

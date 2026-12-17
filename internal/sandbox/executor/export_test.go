@@ -580,6 +580,14 @@ func HermesCharged(stdout []byte) sandbox.Result {
 	return spent.on(res)
 }
 
+// OpenCodeUnanswered reports whether stdout, an OpenCode run's, says a request
+// had no answer as it ended.
+func OpenCodeUnanswered(stdout []byte) bool {
+	dec := &openCodeEvents{}
+	decodeAll(dec, stdout)
+	return dec.unanswered()
+}
+
 // HermesCarryScript is the carry script a Hermes run's box holds.
 var HermesCarryScript = hermesCarryScript
 
@@ -623,7 +631,7 @@ const UnansweredMark = unansweredMark
 // spent off its own records: before its harness starts, and once it exits.
 func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
 	before, after = recordParts(t, h, p, session)
-	if h.Name() == ClaudeCodeName {
+	if h.Name() == ClaudeCodeName || h.Name() == QwenCodeName {
 		return before, after // its script owes its stream no reading of a record
 	}
 	return before + recordsDue(), after
@@ -655,6 +663,8 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 		childrenBefore, children := museChildUsage(p)
 		tracesBefore, traces := museTraces(p)
 		return s + childrenBefore + tracesBefore, traces + children
+	case QwenCodeName:
+		return s + qwenLocate(p) + "\n" + chatRunStartFrom() + "\n", qwenLocate(p) + "\n" + qwenLost()
 	}
 	t.Fatalf("%s reads no record by its script", h.Name())
 	return "", ""
@@ -693,6 +703,6 @@ func ShellsStopped(h Harness, stream []byte) []string {
 
 // SubagentGapOf is how far stream says a run of h fell short of its sub-agents.
 func SubagentGapOf(h Harness, stream []byte) types.SubagentGap {
-	gap, _, _ := subagentsOf(h, strings.Split(string(stream), "\n"))
+	gap, _ := subagentsOf(h, strings.Split(string(stream), "\n"))
 	return gap
 }
