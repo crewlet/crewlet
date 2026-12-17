@@ -134,10 +134,13 @@ var lostRows = map[string]lostRow{
 		return ofSession(p) + `d=` + shellword.Quote(p.MuseSessions()) + `/2026/12/16/$s; mkdir -p "$d/subagent/t1" && echo "{}" >> "$d/session.jsonl" && cat >> "$d/$at"`
 	}, lost: []string{
 		museRetryHead + `"error_kind":"transport","kind":"external_attempt","max_attempts":10,"next_attempt":2,"operation":"model.response","system":"meta"}],"phase":"retry_scheduled"},"kind":"status"}}}`,
+		// With a key no release measured writes between each two.
+		museRetryHead + `"error_kind":"transport","a":1,"kind":"external_attempt","b":{"c":2},"max_attempts":10,"d":[3],"next_attempt":2}],"phase":"retry_scheduled"},"kind":"status"}}}`,
 		museRetryHead + `"error_kind":"model_stream_first_event_timeout","kind":"external_attempt","max_attempts":2,"next_attempt":2,"operation":"retry","system":"turn"}],"phase":"retrying"},"kind":"status"}}}`,
 	}, refused: []string{
 		museRetryHead + `"error_kind":"transport_connect_unreachable","kind":"external_attempt","max_attempts":10,"next_attempt":2,"operation":"retry","system":"turn"}],"phase":"retrying"},"kind":"status"}}}`,
 		museRetryHead + `"error_kind":"server","http_status":500,"kind":"external_attempt","max_attempts":10,"next_attempt":2,"operation":"model.response","system":"meta"}],"phase":"retry_scheduled"},"kind":"status"}}}`,
+		museRetryHead + `"error_kind":"server","kind":"external_attempt","max_attempts":10,"next_attempt":2,"z_http":1,"http_status":500}],"phase":"retry_scheduled"},"kind":"status"}}}`,
 		museRetryHead + `"error_kind":"stream_succeeded","kind":"external_attempt","max_attempts":10,"operation":"model.response","system":"meta"}],"phase":"stream_succeeded"},"kind":"status"}}}`,
 	}},
 	// OpenCode's count plugin writes the file itself (TestAnOpenCodeCountPluginMarksALostRequest).
@@ -680,9 +683,10 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 }
 
 // CLAUDE CODE ON A RELEASE NOT MEASURED is short only where its stream cannot
-// state every lost request: its sub-agents', which only its log words, and one
-// whose reply went quiet, the answer to which came without streaming. A main
-// thread's it states by a field, read there too.
+// state every lost request: its sub-agents', which only its log words, one whose
+// reply went quiet, the answer to which came without streaming, a compaction's
+// summary and a web tool's own. The main thread's others it states by a field,
+// read there too.
 //
 // Mutation: gate Claude Code's field by its release, or hold its stream to state
 // every lost request, and a row goes red.
@@ -692,6 +696,10 @@ func TestClaudeCodeOnAReleaseNotMeasuredSaysWhatItsStreamCannot(t *testing.T) {
 	answer := func(parent, stop string) string {
 		return `{"type":"assistant","parent_tool_use_id":` + parent + `,"message":{"id":"m` + strings.ReplaceAll(stop+parent, `"`, "") + `","model":"claude-sonnet-4-5",` +
 			`"stop_reason":` + stop + `,"content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":2,"output_tokens":2}}}`
+	}
+	called := func(tool string) string {
+		return `{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-sonnet-4-5","stop_reason":null,` +
+			`"content":[{"type":"tool_use","id":"toolu_2","name":"` + tool + `","input":{}}],"usage":{"input_tokens":2,"output_tokens":2}}}`
 	}
 	const streamed = "null"
 	for name, c := range map[string]struct {
@@ -704,6 +712,10 @@ func TestClaudeCodeOnAReleaseNotMeasuredSaysWhatItsStreamCannot(t *testing.T) {
 		"a request lost": {[]string{`{"type":"system","subtype":"api_retry","attempt":1,"error_status":null}`,
 			answer("null", streamed)}, types.SpendWhyRequestLost},
 		"a sub-agent's requests":        {[]string{answer(`"toolu_1"`, streamed), answer("null", streamed)}, types.SpendWhyLostUnread},
+		"a compaction":                  {[]string{`{"type":"system","subtype":"compact_boundary"}`, answer("null", streamed)}, types.SpendWhyLostUnread},
+		"a tool that asks a model":      {[]string{called("WebFetch"), answer("null", streamed)}, types.SpendWhyLostUnread},
+		"another that asks a model":     {[]string{called("WebSearch"), answer("null", streamed)}, types.SpendWhyLostUnread},
+		"a tool that asks none":         {[]string{called("Bash"), answer("null", streamed)}, ""},
 		"an answer that did not stream": {[]string{answer("null", `"end_turn"`)}, types.SpendWhyLostUnread},
 	} {
 		runner, b := reportedRun(t, harnessOf(t, executor.ClaudeCodeName), strings.Join(append(c.lines, result), "\n")+"\n")
