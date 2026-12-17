@@ -354,8 +354,12 @@
 // # Holding a refused resume
 //
 // A refusal of this node's models is held in memory, never on the row
-// (ADR-0064); a seat's budget holds on the row, by the deadline:
-// each a fleet-time deadline (ADR-0203).
+// (ADR-0064); a seat's budget holds on the row, by a fleet-time
+// deadline (ADR-0203).
+//
+// # Holding a run open
+//
+// Its agent decides (ADR-0213).
 //
 // # Kept completions
 //
@@ -365,11 +369,8 @@
 // # Owed refusals
 //
 // Every refusal the control topic acknowledges is owed on the job's record
-// ([LaunchRecord.RefusalOwed]) first. [Draining] and [SeatLost] are handed on.
-//
-// # Where the record does not land
-//
-// The refusal is not acknowledged; it is the store's silence.
+// ([LaunchRecord.RefusalOwed]) first; one whose record does not land is not
+// acknowledged. [Draining] and [SeatLost] are handed on.
 //
 // # Re-arming owed refusals and holds
 //

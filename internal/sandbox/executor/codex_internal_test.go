@@ -373,7 +373,7 @@ func TestACodexRunIsCountedOneRequestAResponse(t *testing.T) {
 	var stream bytes.Buffer
 	for line := range bytes.SplitSeq(bytes.TrimSpace(rollout), []byte("\n")) {
 		live.Line(line)
-		if codexKept.Match(line) {
+		if codexKept().Match(line) {
 			stream.WriteString(`{"type":"` + codexRolloutEvent + `","line":` + string(line) + "}\n")
 		}
 	}

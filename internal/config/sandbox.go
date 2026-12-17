@@ -155,6 +155,17 @@ type SandboxProvider struct {
 	// A PLAIN INT: 0 is uncapped, any other value the cap, with no ceiling.
 	DefaultMaxTurns int `yaml:"default_max_turns,omitempty" json:"default_max_turns,omitempty" js:"min=0" desc:"Agentic-round cap for one executor run on seats that name none. Unset or 0 = uncapped."`
 
+	// DefaultHoldCheckSeconds is how often a run held open by what its agent
+	// left running is checked, for seats that name none
+	// (role.sandbox.hold_check_seconds): the agent is asked again whether to
+	// keep waiting, and the run ends where it does not answer that it should.
+	// Read it through [SandboxProvider.HoldCheck], which fills in
+	// [DefaultHoldCheck].
+	//
+	// A POINTER, because 0 is refused, not a setting: a hold nobody checks is
+	// one a hung command keeps open for good.
+	DefaultHoldCheckSeconds *int `yaml:"default_hold_check_seconds,omitempty" json:"default_hold_check_seconds,omitempty" js:"min=60;max=86400" desc:"How often an agent whose finished turn left work running is asked again whether to keep its run open, on seats that name none; no answer ends the run. Unset = 7200."`
+
 	// CommitAttribution says whether every commit an executor authors as itself
 	// credits Crewlet: `Co-authored-by: Crewlet <noreply@crewlet.com>`,
 	// `Crewlet-Seat:` the seat, `Crewlet-Run:` the run's turn and
@@ -195,6 +206,35 @@ func (s *SandboxProvider) MaxTurns() int {
 		return 0
 	}
 	return s.DefaultMaxTurns
+}
+
+// DefaultHoldCheck is how often a held run's agent is asked again where nobody
+// set it: TWO HOURS, chosen by the product's owner in place of a limit on the
+// hold. Long enough that a build or a test suite is seldom asked about, and a
+// re-ask is cheap (a tool call and the end of a turn); short enough that a run
+// held by a hung command or a dead harness is caught the same working day.
+const DefaultHoldCheck = 2 * time.Hour
+
+// MinHoldCheckSeconds is the shortest check: under a minute the asking costs
+// more requests than the wait it watches.
+const MinHoldCheckSeconds = 60
+
+// MaxHoldCheckSeconds is the longest check, a day: the check is all that ends a
+// run held by a hung command, and one that stands longer keeps its seat busy
+// past the working day somebody would have noticed it in.
+const MaxHoldCheckSeconds = 24 * 60 * 60
+
+// holdCheckInRange reports whether n can be a check interval.
+func holdCheckInRange(n int) bool { return n >= MinHoldCheckSeconds && n <= MaxHoldCheckSeconds }
+
+// HoldCheck is how often a held run is checked where its seat names no
+// interval ([SandboxProvider.DefaultHoldCheckSeconds]). Nil-safe, as
+// [SandboxProvider.MaxTurns] is.
+func (s *SandboxProvider) HoldCheck() time.Duration {
+	if s == nil || s.DefaultHoldCheckSeconds == nil {
+		return DefaultHoldCheck
+	}
+	return time.Duration(*s.DefaultHoldCheckSeconds) * time.Second
 }
 
 // AttributesCommits reports whether an executor's own commits credit Crewlet
@@ -373,6 +413,12 @@ func (s *SandboxProvider) validate(path Path) error {
 		p.add(at(path, "default_max_turns"), ErrOutOfRange,
 			"%d (a round cap cannot be negative; omit the field, or set 0, to "+
 				"leave executor runs uncapped)", s.DefaultMaxTurns)
+	}
+	if n := s.DefaultHoldCheckSeconds; n != nil && !holdCheckInRange(*n) {
+		p.add(at(path, "default_hold_check_seconds"), ErrOutOfRange,
+			"%d (a held run is checked at most once a minute and at least once a "+
+				"day; omit the field for the default of %d, or set it from %d to %d)",
+			*n, int(DefaultHoldCheck/time.Second), MinHoldCheckSeconds, MaxHoldCheckSeconds)
 	}
 	// A NEGATIVE value is refused: an unbounded pause is the leak this knob
 	// exists to prevent.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -592,7 +593,9 @@ func codexSpawnedRollouts(paths Paths) string {
 const codexSpawnedRecord = `[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"token_usage_record",`
 
 // codexKept matches a rollout line the script appends ([codexRolloutKinds]).
-var codexKept = regexp.MustCompile(codexRolloutKinds)
+var codexKept = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(codexRolloutKinds)
+})
 
 // codexPointer defines the script's `rollout`: the rollout of the thread the
 // run reported, named in [Paths.CountRecord] with the lines it held as the run

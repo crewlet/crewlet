@@ -68,7 +68,14 @@ const (
 	// [foldInRowBytes], [wroteRowBytes], [mediaRowBytes], [browserHoldRowBytes]).
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - foldInRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
-		browserHoldRowBytes - memoryRowBytes
+		browserHoldRowBytes - memoryRowBytes - holdRowBytes
+
+	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
+	// out of the room a later build adds keys in: three lists of [MaxHeldWork]
+	// ids, [MaxShellsNamed] pieces of work shown with their names at
+	// [MaxShellNameRunes], and the hold's own fields
+	// (TestTheWholeRowFitsItsBudget weighs them).
+	holdRowBytes = 24 << 10
 
 	// memoryRowBytes is the figure of the turn's harness memory fields
 	// ([PendingRun.MemoryAuthors], [PendingRun.MemoryLeftOut],
@@ -309,8 +316,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_470_522
-	measuredSpare       = 346_886
+	measuredOtherFields = 2_493_641
+	measuredSpare       = 348_343
 )
 
 // The per-call bounds of the bridged call log. See [MaxBridgeCallBytes].

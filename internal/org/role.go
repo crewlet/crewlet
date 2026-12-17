@@ -524,6 +524,11 @@ type RoleSandbox struct {
 	// one layer up from where the gate can see.
 	MaxTurns *int `yaml:"max_turns,omitempty" json:"max_turns,omitempty"`
 
+	// HoldCheckSeconds is how often this seat's agent is asked again whether to
+	// keep a run open for what its finished turn left running. Unset inherits
+	// the provider default.
+	HoldCheckSeconds *int `yaml:"hold_check_seconds,omitempty" json:"hold_check_seconds,omitempty"`
+
 	// MaxConcurrentRuns caps how many of this seat's executor runs hold it at
 	// once, at most one per conversation; read through
 	// [RoleSandbox.ConcurrentRuns], which answers the default for unset.
