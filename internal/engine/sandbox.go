@@ -3973,11 +3973,14 @@ func (e *Engine) prepareSeatSandbox(ctx context.Context, rt *sandboxRuntime,
 	// resumed while the pass reads the runs, which on a seat already held
 	// (an apply bringing the runtime up) this node's admission alone did not
 	// keep from happening (internal/sandbox's recoverygate.go).
+	handler := queue.Handler(func(ctx context.Context, ev *events.Event) queue.Result {
+		return controlOutcome(ctx, rt.coordinator.OnEvent(ctx, ev))
+	})
+	if e.controlHandler != nil {
+		handler = e.controlHandler(handler)
+	}
 	attach := func(ctx context.Context) error {
-		if err := e.backends.Queue.Subscribe(ctx, control, group,
-			func(ctx context.Context, ev *events.Event) queue.Result {
-				return controlOutcome(ctx, rt.coordinator.OnEvent(ctx, ev))
-			}); err != nil {
+		if err := e.backends.Queue.Subscribe(ctx, control, group, handler); err != nil {
 			return fmt.Errorf("attaching the sandbox control topic: %w", err)
 		}
 		// ATTACHED FROM HERE, whatever recovery says: a release has to

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/google/uuid"
 )
 
 // A DRAINING NODE STARTS NO TURN THROUGH A LAUNCH'S COMPLETION. The drain
@@ -65,6 +67,85 @@ type drainRig struct {
 	// bridge, when set, is the tool bridge each engine on the rig serves its
 	// runs' sessions on, in place of the one its environment would build.
 	bridge *mcpbridge.Bridge
+
+	mu sync.Mutex
+	// controls is each engine's watch on its seats' control handlers
+	// ([drainRig.control]).
+	controls map[*Engine]*controlWatch
+}
+
+// controlWatch is one engine's sandbox control handlers as they run
+// ([Options.controlHandler]): how many are mid-flight, and what each that
+// returned answered. A case waits on these, never on the queue's whole
+// in-flight count, which every other attachment's handlers move too (#2658).
+type controlWatch struct {
+	mu       sync.Mutex
+	running  int
+	answered []queue.Result
+}
+
+// wrap counts h's runs on w.
+func (w *controlWatch) wrap(h queue.Handler) queue.Handler {
+	return func(ctx context.Context, ev *events.Event) (res queue.Result) {
+		w.mu.Lock()
+		w.running++
+		w.mu.Unlock()
+		defer func() {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.running--
+			w.answered = append(w.answered, res)
+		}()
+		return h(ctx, ev)
+	}
+}
+
+// returned reports whether no control handler is mid-flight and at least n
+// have returned, and what it saw, for a case's message.
+func (w *controlWatch) returned(n int) (bool, string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.running == 0 && len(w.answered) >= n,
+		fmt.Sprintf("%d mid-flight, %d returned", w.running, len(w.answered))
+}
+
+// deferredOn reports whether a control handler that returned deferred its
+// delivery on cause.
+func (w *controlWatch) deferredOn(cause queue.DeferCause) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, res := range w.answered {
+		if res.Outcome == queue.OutcomeDefer && res.Cause == cause {
+			return true
+		}
+	}
+	return false
+}
+
+// control is e's [controlWatch].
+func (r *drainRig) control(e *Engine) *controlWatch {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.controls[e]
+}
+
+// handlersReturn waits until no control handler of e is mid-flight and at
+// least n have returned.
+func (r *drainRig) handlersReturn(t *testing.T, e *Engine, what string, n int) {
+	t.Helper()
+	w := r.control(e)
+	var seen string
+	// WHAT IT SAW, on a timeout: still running, or fewer returned than asked.
+	defer func() {
+		if t.Failed() {
+			t.Logf("%s: %s, want none mid-flight and %d returned", what, seen, n)
+		}
+	}()
+	eventually(t, what, func() bool {
+		done, now := w.returned(n)
+		seen = now
+		return done
+	})
 }
 
 func newDrainRig(t *testing.T) *drainRig {
@@ -93,15 +174,23 @@ func newDrainRig(t *testing.T) *drainRig {
 func (r *drainRig) start(t *testing.T) *Engine {
 	t.Helper()
 	b := r.b
+	watch := &controlWatch{}
 	e, err := New(t.Context(), Options{
 		Bootstrap: &b, Company: parseCompany(t, cmp.Or(r.doc, companyWithoutSandboxDoc)),
 		SandboxPollInterval: 50 * time.Millisecond,
 		resumeGate:          r.gate,
+		controlHandler:      watch.wrap,
 		Bridge:              r.bridge,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	r.mu.Lock()
+	if r.controls == nil {
+		r.controls = map[*Engine]*controlWatch{}
+	}
+	r.controls[e] = watch
+	r.mu.Unlock()
 	t.Cleanup(func() { e.Stop(context.Background()) })
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: r.provider},
@@ -295,6 +384,10 @@ func TestADrainingNodeLeavesACompletionForTheSeatsNextHolder(t *testing.T) {
 	e := r.start(t)
 	r.seedRun(t, e, "t1")
 	fired := firedCompletions(e)
+	// ANOTHER ATTACHMENT'S HANDLER, mid-flight as the drain starts and done
+	// before the completion arrives: the queue's whole in-flight count moves
+	// with it, so only the control handler's own return answers the wait.
+	released := unrelatedHandler(t, e)
 
 	// A TURN IN FLIGHT KEEPS THE DRAIN OPEN, as the two did when the engine
 	// was told to stop. Admitted as every turn is, so the drain waits on its
@@ -317,7 +410,8 @@ func TestADrainingNodeLeavesACompletionForTheSeatsNextHolder(t *testing.T) {
 		}
 		return errors.Is(err, node.ErrDraining)
 	})
-	handlers, turns := e.backends.Queue.InFlightCount(), e.node.InFlightTurns()
+	turns := e.node.InFlightTurns()
+	released()
 
 	// THE JOB FINISHES minutes into the drain, and the waiter fires.
 	r.runner.Finish(sandbox.Result{Success: true, Text: "fixed the flaky test"})
@@ -331,9 +425,10 @@ func TestADrainingNodeLeavesACompletionForTheSeatsNextHolder(t *testing.T) {
 	eventually(t, "the draining node to defer the completion", func() bool {
 		return r.collected.Load() > 0 || deferred(t, e)
 	})
-	eventually(t, "the deferred completion's handler to return", func() bool {
-		return e.backends.Queue.InFlightCount() == handlers
-	})
+	r.handlersReturn(t, e, "the deferred completion's handler to return", 1)
+	if !r.control(e).deferredOn(queue.DeferDraining) {
+		t.Fatal("no control handler deferred the completion on the drain")
+	}
 	if got := e.node.InFlightTurns(); got != turns {
 		t.Errorf("turns in flight rose from %d to %d on a draining node", turns, got)
 	}
@@ -620,7 +715,6 @@ func TestACompletionRefusedOnAWaitResumesOnceItClears(t *testing.T) {
 			}
 			e := r.start(t)
 			r.seedRun(t, e, "t1")
-			handlers := e.backends.Queue.InFlightCount()
 
 			r.runner.Finish(sandbox.Result{Success: true, Text: "fixed the flaky test"})
 			// TWO REFUSALS: the waiter announced the run again after the
@@ -628,9 +722,7 @@ func TestACompletionRefusedOnAWaitResumesOnceItClears(t *testing.T) {
 			eventually(t, "the waiter's completions to be refused twice", func() bool {
 				return refusals.Load() >= 2
 			})
-			eventually(t, "the refused completions' handlers to return", func() bool {
-				return e.backends.Queue.InFlightCount() == handlers
-			})
+			r.handlersReturn(t, e, "the refused completions' handlers to return", 2)
 			if deferred(t, e) {
 				t.Fatal("a completion refused on a wait quiesced the seat's control topic")
 			}
@@ -777,4 +869,43 @@ func TestAResumedTurnTakesASlotUnderTheNodesCeiling(t *testing.T) {
 	eventually(t, "the completion to be collected once the slot freed", func() bool {
 		return r.collected.Load() > 0
 	})
+}
+
+// unrelatedHandler starts a handler on an attachment of e's queue that is not
+// the seat's control topic, and returns once it is mid-flight; the returned
+// func lets it finish and waits for it to.
+func unrelatedHandler(t *testing.T, e *Engine) func() {
+	t.Helper()
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	if err := e.backends.Queue.Subscribe(t.Context(), "t.unrelated", "g",
+		func(context.Context, *events.Event) queue.Result {
+			once.Do(func() {
+				close(entered)
+				<-release
+				close(done)
+			})
+			return queue.Ack()
+		}); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	if err := e.backends.Queue.Publish(t.Context(), "t.unrelated",
+		&events.Event{ID: uuid.New(), Type: "notification"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	eventually(t, "the unrelated handler to start", func() bool { return closed(entered) })
+	return func() {
+		close(release)
+		eventually(t, "the unrelated handler to finish", func() bool { return closed(done) })
+	}
+}
+
+// closed reports whether ch is closed.
+func closed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
 }
