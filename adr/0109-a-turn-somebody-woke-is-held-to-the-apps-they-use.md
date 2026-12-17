@@ -3,12 +3,12 @@
 - **Status:** accepted
 - **Authority:** `internal/authz`
 - **Enforced-by:**
-  - `internal/engine.TestAnotherWritersRequestAsksOneFoldInOfTheRequesterAndTheLeads`
-  - `internal/engine.TestOnlyAnotherPersonsOrSeatsRequestIsAFoldInAndOnlyWithAnApprover`
-  - `internal/engine.TestAnApprovedFoldInJoinsAsASteerNamingBothClaimedAndBindingTheTurn`
-  - `internal/engine.TestARefusedOrExpiredFoldInLeavesTheWakeForATurnOfItsOwn`
-  - `internal/engine.TestAJobsFoldInsStopAtTheirBound`
-  - `internal/agent/builtin.TestAFoldInIsAnsweredByTheRequesterOrALeadNeverItsAskerAndOnce`
+  - `internal/authz.TestAnAskerCoversATurnOnlyHoldingEveryAppItHolds`
+  - `internal/authz.TestDecideWithinAppsAndHoldsAppAgreeOnEveryApp`
+  - `internal/engine.TestASeatsRequestJoinsARunningTurnWithNoAsk`
+  - `internal/engine.TestANarrowerWritersRequestWaitsForATurnOfItsOwn`
+  - `internal/engine.TestNothingTheModelWritesDecidesWhetherARequestJoins`
+  - `internal/engine.TestAWriterWhoseAppsCannotBeReadJoinsNothingYet`
   - `internal/sandbox.TestPendingStoreContract`
   - `internal/authz.TestARequesterWithoutTheAppRefusesItsVerbs`
   - `internal/authz.TestTheAskedArmAdmitsTheRequesterTheAskNames`
@@ -220,22 +220,22 @@ it, its delivery dropped `joined`, and the answer it was owed binding the turn, 
 writer's conversation. The turn never acts on another writer's request on its own word: a request waits for
 a turn of its own, held to its own writer.
 
-## Amendment: another writer's request joins only on approval
+## Amendment: another writer's request joins by the apps its writer holds
 
-A request from somebody the running turn does not work for joins that turn only on the approval of a person
-who may decide for its work: the turn's requester, or a lead of the seat (the precedent of a held call,
-[ADR-0077](0077-a-tool-call-that-needs-approval-parks-its-run-in-the-shape-a-runs-ask-does.md)). The engine
-puts it once per job and wake as a fold-in on the run's record, to the requester where a person holds that
-seat and to the people among the seat's leads, never the asker; it is answered with `answer_executor` under
-a run's question's authority (`runanswer.FoldIn`: the requester by the self arm, a lead of the seat, or an
-administrator), and never by its asker or a model. Approved, it joins as a steer note under the approver's
-name saying who asked and who approved, the asker's words in their fence, read from the delivery waiting on
-the inbox and never from the record's copy; the turn then works on it with its requester's apps, and the
-answer it was owed binds the turn. Refused, or unanswered when its job ends (the next job's opening clears
-it, so no later approval reaches later work), it waits for a turn of its own. A credential acting as no seat
-has nobody to be asked for, so its request is never one; with nobody to put it to, none is asked. The turn
-still works for one requester: the approval decides that their apps serve this request, and nothing the
-model wrote takes part in deciding it.
+A wake from somebody the running turn does not work for joins that turn only where its writer holds every
+app the turn holds. The engine composes both by the gate's own composer (`builtin.CeilingOfTurn`): the writer
+as the turn their wake would start (a carrier included, so a seat writing for a person is that person), and
+the turn off its run's record, where one naming nobody holds every app. `authz.Covers` compares them app by
+app by the predicate `authz.DecideWithinApps` decides by (`authz.HoldsApp`). A writer holding fewer (a person
+or a credential with narrower grants) waits for a turn of its own, worked with their own apps, decided before
+any model weighs the wake, so no triage ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md))
+can join their words; a person who leads the seat is weighed as ADR-0168 says. A writer who holds every app
+is triaged as ADR-0168 says, and their request joins as a steer note under their own name, their words in
+their fence, read from the delivery waiting on the inbox: the turn works on it with its requester's apps,
+every one of which the writer holds, and the agent decides when in the turn to take it up; the answer it was
+owed binds the turn. A side that cannot be composed decides nothing, and the next read asks again. No person
+is asked, and nothing the model wrote takes part. Every agent seat holds every app, so a seat's request joins
+a turn worked for anybody.
 
 ## Amendment: a requester crosses every ask
 

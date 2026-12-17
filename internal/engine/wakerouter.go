@@ -95,18 +95,14 @@ const (
 	ruleTriageRequest routeRule = "triage_request"
 	ruleTriageNoise   routeRule = "triage_noise"
 	ruleTriageFailed  routeRule = "triage_failed"
-	// A request from another writer put to the people who may let it join
-	// (foldin.go): asked, approved, refused, or closed unanswered with its job.
-	ruleFoldInAsked    routeRule = "foldin_asked"
-	ruleFoldInApproved routeRule = "foldin_approved"
-	ruleFoldInRefused  routeRule = "foldin_refused"
-	ruleFoldInExpired  routeRule = "foldin_expired"
+	// ruleNarrower: from another writer holding fewer apps than the turn,
+	// left for a turn of its own before any triage (joinrequest.go).
+	ruleNarrower routeRule = "narrower"
 )
 
 // routeRules is the closed set.
 var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleWrote, ruleNone, ruleRun, ruleTriageInput,
-	ruleTriageSteer, ruleTriageRequest, ruleTriageNoise, ruleTriageFailed, ruleFoldInAsked, ruleFoldInApproved,
-	ruleFoldInRefused, ruleFoldInExpired}
+	ruleTriageSteer, ruleTriageRequest, ruleTriageNoise, ruleTriageFailed, ruleNarrower}
 
 // Valid reports whether r is one of [routeRules].
 func (r routeRule) Valid() bool { return slices.Contains(routeRules, r) }
@@ -435,11 +431,6 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 		}()
 	}
 	route := e.seatRoute(handle)
-	defer func() {
-		route.mu.Lock()
-		defer route.mu.Unlock()
-		e.routerEnded(ctx, handle, route.memo)
-	}()
 	backstop := time.NewTimer(routeBackstop)
 	defer backstop.Stop()
 	for {
@@ -475,7 +466,6 @@ func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, m
 		return
 	}
 	runs = routableRuns(runs)
-	e.expireFoldIns(ctx, handle, runs, memo)
 	memo.prune(runs)
 	if len(runs) == 0 {
 		return
@@ -609,7 +599,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		// A MESSAGE THAT RUNS AFTER the running work is told so, once; one
 		// worked already runs nothing.
 		if why != stayWorked {
-			e.tellWaiting(ctx, handle, ev, id, o.login == "" && e.seatIsHuman(o.requester), runsAfterLine)
+			e.tellWaiting(ctx, handle, ev, id, o.login == "" && e.seatIsHuman(o.requester))
 		}
 	}
 }

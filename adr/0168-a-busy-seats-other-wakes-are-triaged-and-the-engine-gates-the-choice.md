@@ -9,7 +9,7 @@
   - `internal/engine.TestATriagePlaysOverTheRealToolSessionAndFencesTheWake`
   - `internal/engine.TestALeadsBurstIsOneNoteAndPastTheCapItStays`
   - `internal/engine.TestAnInputWakeFromAnotherWriterJoinsAsInformationAndBindsTheTurn`
-  - `internal/engine.TestNoiseIsAbsorbedOnlyOwingNothingAndARequestOrAFailureStays`
+  - `internal/engine.TestNoiseIsAbsorbedOnlyOwingNothingAndAFailedTriageStays`
   - `internal/engine.TestASteerNoteHoldsWholeWakesWithinANotesBound`
   - `internal/engine.TestAWaitingPersonIsToldWhyOncePerWake`
   - `internal/notify.TestAWaitingMessageIsToldWhyItWaits`
@@ -46,20 +46,21 @@
 
 **Claiming a lead's note at its read.** A note is read on more paths than a wake (a box hand-over, a brief, a hook, a poll, the review), and a park between filing and read would let the message run again beside its note.
 
-## Amendment: a request is put to who may let it join
+## Amendment: another writer's wake is weighed by the apps they hold
 
-The gate's `request` from a person or an agent seat other than the run's requester (a non-lead's `steer`
-included) is put to the run's requester and the seat's leads as a fold-in before it waits, and
-joins as a steer note once one of them approves it, under [ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)'s
-amendment "another writer's request joins only on approval", which states the rule. Until an answer it is
-left undecided, followed from the run's record at each read with no second triage; refused, unanswered when
-the job ends, past a job's four fold-ins, or with nobody to put it to, it waits for a turn of its own. A
-person whose wake waits is told why, once per wake and reason, on the conversation's queued line.
+A wake from somebody other than the run's requester, and not a person who leads the seat, waits for a turn
+of its own before it is triaged where its writer holds fewer apps than the turn, under
+[ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)'s amendment "another writer's request
+joins by the apps its writer holds", which states the rule: the triage is a model's description, and no
+description joins a narrower writer's words. A writer who holds every app is triaged as above, and the
+gate's `request` (a non-lead's `steer` included) then joins as a steer note under their own name; a
+person who leads the seat is weighed as above, and their `request` joins only where they hold every app.
+A person whose wake waits is told why, once per wake and reason, on the conversation's queued line.
 
 ## Amendment: a wake about a record the run wrote is a candidate
 
-A wake about a record the run created or wrote (ADR-0167's amendment, the same exact identity) is a candidate whoever wrote it, beside one in the run's conversation, about its item or a lead's, and the triage's message says so in the engine's line before the wake's fence. The gate is unchanged: such a wake's input joins as information, another writer's request is put as a fold-in (the amendment above), and noise is absorbed only owing nothing.
+A wake about a record the run created or wrote (ADR-0167's amendment, the same exact identity) is a candidate whoever wrote it, beside one in the run's conversation, about its item or a lead's, and the triage's message says so in the engine's line before the wake's fence. The gate is unchanged: such a wake's input joins as information, another writer's request joins or waits by the apps they hold (the amendment above), and noise is absorbed only owing nothing.
 
 ## Amendment: a person's message is never dropped unseen
 
-**Noise is absorbed only from the run's own conversation.** A wake from another thread or room waits for a turn of its own whatever its words, since the run answers nothing there; the triage is told where the wake was written against the run's conversation (here, elsewhere in its room, or elsewhere), and that the same words there ask for that conversation's work. **A person's message to the seat** (one it owes an answer, or a reply in a thread it follows) **is absorbed only once its message says so**: the engine records the take on its Chatlet receipt first (`chatlet.OpTake`), and a wake whose receipt cannot say it, a vendor's chat's included, waits. **Every take of a person's Chatlet message by a running turn** (a wake read, a lead's note, an approved fold-in, an absorption) is recorded on that receipt, `joined` or `absorbed`, which its sender reads on the message; an answer still lands over it.
+**Noise is absorbed only from the run's own conversation.** A wake from another thread or room waits for a turn of its own whatever its words, since the run answers nothing there; the triage is told where the wake was written against the run's conversation (here, elsewhere in its room, or elsewhere), and that the same words there ask for that conversation's work. **A person's message to the seat** (one it owes an answer, or a reply in a thread it follows) **is absorbed only once its message says so**: the engine records the take on its Chatlet receipt first (`chatlet.OpTake`), and a wake whose receipt cannot say it, a vendor's chat's included, waits. **Every take of a person's Chatlet message by a running turn** (a wake read, a lead's note, another writer's note, an absorption) is recorded on that receipt, `joined` or `absorbed`, which its sender reads on the message; an answer still lands over it.

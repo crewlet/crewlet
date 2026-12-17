@@ -194,16 +194,15 @@ func serviceInstruments() []Instrument {
 				"record the run created or wrote); the triage's " +
 				"`triage_input`, `triage_steer`, `triage_request`, " +
 				"`triage_noise`, or `triage_failed` for a triage that decided " +
-				"nothing; another writer's request put to the people who may " +
-				"let it join, `foldin_asked` (`left_queued` while it waits), " +
-				"then `foldin_approved` (`joined` as the approver's note), " +
-				"`foldin_refused`, or `foldin_expired` when its job ended " +
-				"unanswered; `run` for a wake waiting on a run other than by its " +
-				"conversation; or `none`. `triage_failed` climbing is a seat whose " +
-				"triage chain is failing, and `foldin_expired` beside few " +
-				"answers is approvers not reached. The `seat_wake_left_queued`, " +
-				"`seat_wake_triaged`, `seat_wake_foldin_*` and `seat_wake_aside` " +
-				"lines name the reason.",
+				"nothing (a request `joined` as its writer's note where they " +
+				"hold every app the turn holds); `narrower` for another " +
+				"writer's wake left for a turn of its own, untriaged, since " +
+				"they hold fewer apps than the turn; `run` for a wake waiting on " +
+				"a run other than by its conversation; or `none`. " +
+				"`triage_failed` climbing is a seat whose triage chain is " +
+				"failing. The `seat_wake_left_queued`, `seat_wake_triaged`, " +
+				"`seat_wake_request_joined` and `seat_wake_aside` lines name the " +
+				"reason.",
 		},
 		{
 			Name: SeatRunCalls, Kind: KindCounter, Unit: UnitCount,

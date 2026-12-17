@@ -367,22 +367,21 @@ func TestAnInputWakeFromAnotherWriterJoinsAsInformationAndBindsTheTurn(t *testin
 	}
 }
 
-// NOISE IS ABSORBED ONLY OWING NOTHING, AND A REQUEST OR A FAILED TRIAGE STAYS.
-// A message to the room that asks nothing, triaged noise, is recorded worked by
-// the running turn and its delivery skipped absorbed naming the turn; the same
-// verdict on a message addressed to the seat, which owes an answer, stays; so
-// does another writer's request, and a wake whose triage decided nothing.
+// NOISE IS ABSORBED ONLY OWING NOTHING, AND A FAILED TRIAGE STAYS. A message to
+// the room that asks nothing, triaged noise, is recorded worked by the running
+// turn and its delivery skipped absorbed naming the turn; the same verdict on a
+// message addressed to the seat, which owes an answer, stays; so does a wake
+// whose triage decided nothing.
 //
 // Mutation: absorb noise that owes anything, or join a failed triage, and
 // this goes red.
-func TestNoiseIsAbsorbedOnlyOwingNothingAndARequestOrAFailureStays(t *testing.T) {
+func TestNoiseIsAbsorbedOnlyOwingNothingAndAFailedTriageStays(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newTriageRig(t, decisionRun("noise", "thanks"), decisionRun("noise", "thanks"),
-		decisionRun("request", "new work"), llmtest.Run{Responses: []llmtest.Response{{Text: "unsure"}}})
+		llmtest.Run{Responses: []llmtest.Response{{Text: "unsure"}}})
 	chatter := r.publish(t, "ceo", "chat:C1", "nice work everyone", 7, false)
 	owing := r.post(t, "ceo", "chat:C1", "thanks!", 8)
-	ask := r.post(t, "ceo", "chat:C1", "can you also redo the logo?", 9)
 	unsure := r.post(t, "ceo", "chat:C1", "hmm", 10)
 	memo := newRouteMemo()
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
@@ -394,18 +393,12 @@ func TestNoiseIsAbsorbedOnlyOwingNothingAndARequestOrAFailureStays(t *testing.T)
 			t.Errorf("wake %q is undecided after its triage", ev.ID)
 		}
 	}
-	// ANOTHER WRITER'S REQUEST waits undecided on the people who may let it
-	// join (foldin.go), and joins nothing meanwhile.
-	_, asked := mustRow(t, r.store, "run-1").FoldInFor(ask.ID.String())
-	if decided := memo.done(r.job, ask.ID.String()); !asked || decided {
-		t.Errorf("the other writer's request was decided (%v) or put to nobody (asked %v)", decided, asked)
-	}
 	var observed []*events.Event
 	d := &Dispatcher{Completions: r.ledger, Ledgered: inbox.Ledgered,
 		Observe: func(_ context.Context, ev *events.Event) { observed = append(observed, ev) }}
-	all := []*events.Event{chatter, owing, ask, unsure}
+	all := []*events.Event{chatter, owing, unsure}
 	surviving, skipped := d.dropWorked(ctx, "swe", all)
-	if len(surviving) != 3 || skipped[chatter.ID] != skipTriaged {
+	if len(surviving) != 2 || skipped[chatter.ID] != skipTriaged {
 		t.Fatalf("%d deliveries run and the chatter's cause is %v, want the chatter absorbed alone",
 			len(surviving), skipped[chatter.ID])
 	}

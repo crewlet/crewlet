@@ -1456,20 +1456,6 @@ func (s *refusingStore) ListActiveOn(ctx context.Context, on RunsOn) ([]PendingR
 	return s.inner.ListActiveOn(ctx, on)
 }
 
-func (s *refusingStore) AskFoldIn(ctx context.Context, turnID string, f FoldIn) (FoldIn, error) {
-	if s.called("AskFoldIn") {
-		return FoldIn{}, errRefusedCall
-	}
-	return s.inner.AskFoldIn(ctx, turnID, f)
-}
-
-func (s *refusingStore) AnswerFoldIn(ctx context.Context, turnID, id string, a FoldInAnswered) (FoldIn, error) {
-	if s.called("AnswerFoldIn") {
-		return FoldIn{}, errRefusedCall
-	}
-	return s.inner.AnswerFoldIn(ctx, turnID, id, a)
-}
-
 func (s *refusingStore) TakeNotes(ctx context.Context, turnID string, take NoteTake) ([]RunNote, error) {
 	if s.called("TakeNotes") {
 		return nil, errRefusedCall

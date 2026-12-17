@@ -397,33 +397,20 @@ func isRequester(run sandbox.PendingRun, o wakeOrigin) bool {
 }
 
 // routeMemo is what a router remembers across reads, by job: the wakes
-// decided, each wake's triage verdict and how many triages each job made, and
-// the wakes whose fold-in it saw asked and no answer settle (foldin.go); and,
+// decided, each wake's triage verdict and how many triages each job made; and,
 // by turn and lead, a steer note's wakes whose filing the store did not
 // answer, filed as exactly that note again.
 type routeMemo struct {
 	decided    map[string]map[string]bool
 	verdicts   map[string]map[string]triageVerdict
 	triaged    map[string]int
-	foldIns    map[string]map[string]string
 	unanswered map[string][]string
 }
 
 func newRouteMemo() *routeMemo {
 	return &routeMemo{decided: map[string]map[string]bool{}, verdicts: map[string]map[string]triageVerdict{},
-		triaged: map[string]int{}, foldIns: map[string]map[string]string{}, unanswered: map[string][]string{}}
+		triaged: map[string]int{}, unanswered: map[string][]string{}}
 }
-
-// ask remembers that run's job's fold-in for wake is asked and unsettled.
-func (m *routeMemo) ask(run sandbox.PendingRun, wake string) {
-	if m.foldIns[run.LaunchID] == nil {
-		m.foldIns[run.LaunchID] = map[string]string{}
-	}
-	m.foldIns[run.LaunchID][wake] = run.TurnID
-}
-
-// settle forgets job's fold-in for wake: an answer settled it.
-func (m *routeMemo) settle(job, wake string) { delete(m.foldIns[job], wake) }
 
 func (m *routeMemo) done(job, id string) bool { return m.decided[job][id] }
 
@@ -525,11 +512,25 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		e.noteRouted(ctx, handle, run, id, routeLeftQueued, ruleNone, stayNoWords, nil)
 		return
 	}
-	// A FOLD-IN THE JOB ASKED FOR IT DECIDES IT, whatever this router
-	// remembers: the row is the question's one copy (foldin.go).
-	if f, asked := run.FoldInFor(id); asked {
-		e.followFoldIn(ctx, handle, run, w, f, ev, memo)
-		return
+	person := o.login == "" && e.seatIsHuman(o.requester)
+	requester := isRequester(run, o)
+	// ANOTHER WRITER HOLDING FEWER APPS THAN THE TURN waits for a turn of its
+	// own BEFORE ANY MODEL WEIGHS IT, so no triage can join their words
+	// (joinrequest.go); a person who leads the seat is weighed as ADR-0168 says.
+	covers := requester
+	if !requester {
+		var err error
+		if covers, err = e.askerCovers(ctx, handle, run, ev); err != nil {
+			log.WarnContext(ctx, "seat_wake_asker_unread", "seat", handle, "turn_id", run.TurnID, "wake_id", id,
+				"error", err.Error(), "detail", "whom it asks for could not be composed; the next read asks again")
+			return
+		}
+		if !covers && (!rel.lead || !person) {
+			memo.mark(job, id)
+			e.noteRouted(ctx, handle, run, id, routeLeftQueued, ruleNarrower, stayNarrower, nil)
+			e.tellWaiting(ctx, handle, ev, id, person)
+			return
+		}
 	}
 	v, known := memo.verdict(job, id)
 	if !known {
@@ -546,9 +547,8 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		memo.keep(job, id, v)
 		e.noteTriaged(ctx, handle, run, id, v)
 	}
-	person := o.login == "" && e.seatIsHuman(o.requester)
 	_, marked := receiptOf(ev)
-	facts := wakeFacts{requester: isRequester(run, o), lead: rel.lead, person: person, owes: owesAnything(ev),
+	facts := wakeFacts{requester: requester, lead: rel.lead, person: person, owes: owesAnything(ev),
 		here: rel.conversation, addresses: addressesSeat(ev, person), marked: marked}
 	switch gateOf(v, facts) {
 	case gateJoin:
@@ -572,18 +572,18 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		case v.decision == triageNoise:
 			why = stayUnmarked
 		}
-		// ANOTHER WRITER'S REQUEST IS PUT TO WHO MAY LET IT JOIN (foldin.go),
-		// and waits on their answer undecided.
-		if (why == stayRequest || why == stayNotLead) && foldable(o, facts) {
-			asked, refused := e.askFoldIn(ctx, handle, run, w, ev, memo)
-			if asked {
+		// ANOTHER WRITER'S REQUEST JOINS where they hold every app the turn
+		// holds (joinrequest.go); one holding fewer waits for its own turn.
+		if why == stayRequest || why == stayNotLead {
+			if covers {
+				e.fileRequest(ctx, handle, run, w, v.rule(), ev, memo)
 				return
 			}
-			why = refused
+			why = stayNarrower
 		}
 		memo.mark(job, id)
 		e.noteRouted(ctx, handle, run, id, routeLeftQueued, v.rule(), why, nil)
-		e.tellWaiting(ctx, handle, ev, id, facts.person, runsAfterLine)
+		e.tellWaiting(ctx, handle, ev, id, facts.person)
 	}
 }
 
@@ -634,7 +634,7 @@ func (e *Engine) absorbWake(ctx context.Context, handle string, run sandbox.Pend
 		case errors.Is(err, chatlet.ErrNotFound):
 			memo.mark(run.LaunchID, w.ID)
 			e.noteRouted(ctx, handle, run, w.ID, routeLeftQueued, ruleTriageNoise, stayUnmarked, nil)
-			e.tellWaiting(ctx, handle, ev, w.ID, true, runsAfterLine)
+			e.tellWaiting(ctx, handle, ev, w.ID, true)
 			return
 		case err != nil:
 			log.WarnContext(ctx, "seat_wake_not_absorbed", "seat", handle, "turn_id", run.TurnID,
