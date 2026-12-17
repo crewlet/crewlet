@@ -2349,7 +2349,12 @@ const CONTACT_VENDOR: Readonly<Record<HumanContactKey, Vendor>> = {
 };
 
 /** The executor box's own keys this section edits; the rest stay the document's. */
-const BOX_KEYS = new Set(["pause_ttl_seconds", "max_turns", "hold_check_seconds", "max_concurrent_runs"]);
+const BOX_KEYS = new Set([
+  "pause_ttl_seconds",
+  "max_turns",
+  "hold_check_seconds",
+  "max_concurrent_runs",
+]);
 
 /**
  * How an agent seat runs, beyond its model: which nodes may run it, and the
