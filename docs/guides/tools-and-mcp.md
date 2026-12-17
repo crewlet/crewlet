@@ -131,7 +131,7 @@ a person writes **as the seat they hold** — every person holds one — and so
 does a token the identity directory binds to a seat, with kind `human`, while a
 credential nobody is bound through writes under its own login (`token:<id>`),
 with kind `operator` — the credential
-itself is recorded beside either as the write's `operator_id`. Eleven more are a
+itself is recorded beside either as the write's `operator_id`. Twelve more are a
 person's decisions about the company rather than its work, and are served only
 there too: `pause_seat` and `resume_seat`; `reset_session_plans`, which drops
 the plans and task lists a seat's conversation carries into its next launch
@@ -139,7 +139,9 @@ the plans and task lists a seat's conversation carries into its next launch
 which deletes a file a seat's harness keeps between launches, or one entry of it
 ([Code Sandbox](../concepts/code-sandbox.md#deleting-a-seats-harness-memory)); `run_schedule`, which runs one
 schedule now, off its cron, decided on every seat it wakes
-([Running a schedule now](../concepts/scheduling.md#running-a-schedule-now));
+([Running a schedule now](../concepts/scheduling.md#running-a-schedule-now)); `cancel_followup`,
+which takes off a follow-up a seat scheduled for itself
+([A seat's follow-ups](../concepts/scheduling.md#a-seats-follow-ups));
 and `steer_turn` (a note to a
 running turn, decided on the seat its executor's record names once the executor
 is out in its box, and before that once a probe of the fleet names the turn's seat — a

@@ -67,6 +67,10 @@ type OperatorDeps struct {
 	// cron. The zero value omits the tool.
 	ScheduleRuns ScheduleRunDeps
 
+	// FollowUps is what a person cancels a seat's follow-up through. The
+	// zero value omits the tool.
+	FollowUps FollowUpCancelDeps
+
 	// Health is the health tools' — the SAME [HealthTools] list a seat's
 	// registry takes, its code half's Actor the request's principal. The
 	// zero value omits both.
@@ -214,6 +218,10 @@ func OperatorTools(deps OperatorDeps) []tools.Callable {
 		// its colleagues' turns, or its own, outside the times they set.
 		{&runSchedule{deps: deps.ScheduleRuns, authorize: deps.Authorize},
 			deps.ScheduleRuns.serves()},
+		// NOR THIS: when a seat's follow-ups wake it is a person's to stop;
+		// a seat cancels its own through its own tools, never a colleague's.
+		{&cancelFollowUp{deps: deps.FollowUps, authorize: deps.Authorize},
+			deps.FollowUps.serves()},
 		// NOR THIS: a note to a running turn is a person redirecting the
 		// work, and a seat that could steer a colleague's turn would be
 		// directing it past the person who asked for the work.
