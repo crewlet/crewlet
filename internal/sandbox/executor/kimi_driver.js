@@ -137,10 +137,15 @@ const webTools = ["FetchURL", "WebSearch"]
 // its own a run can set, so an uncapped one never ends (kimi.go, kimiGoalTools).
 const goalTools = ["CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal"]
 
-// disabledTools is the session's disabled_tools for this run ([webTools],
-// [goalTools]).
+// cronTools is Kimi's scheduling tools, posted as the session's disabled_tools
+// on every run, so no agent of it, a subagent included, schedules a prompt the
+// ended run never fires (kimi.go, kimiCronTools).
+const cronTools = ["CronCreate", "CronList", "CronDelete"]
+
+// disabledTools is the session's disabled_tools for this run ([cronTools],
+// [webTools], [goalTools]).
 function disabledTools() {
-  return [...(settings.webDenied ? webTools : []), ...(settings.turnCap > 0 ? [] : goalTools)]
+  return [...cronTools, ...(settings.webDenied ? webTools : []), ...(settings.turnCap > 0 ? [] : goalTools)]
 }
 
 // stepped holds the run to its turn cap across its turns, a goal's included,
