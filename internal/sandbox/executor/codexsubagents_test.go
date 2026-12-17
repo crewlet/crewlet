@@ -183,9 +183,6 @@ func TestACodexSubAgentWhoseResultReachedARequestTakesNoFurtherTurn(t *testing.T
 	}
 }
 
-// A CODEX RUN THAT SPAWNED NO SUB-AGENT TAKES NO FURTHER TURN: a thread the
-// app-server holds of another parent, working or not, is none of the run's.
-//
 // A CODEX RUN REFUSED AT ONCE IS NO RUN WHOSE SUB-AGENTS ARE UNREAD: its first
 // turn failed before the loop that reads its rollout (measured on 0.171.0: a
 // 400 on its first request, 0.8 s in), so the count reads the thread and its
@@ -206,6 +203,9 @@ func TestACodexRunRefusedAtOnceIsNoRunWhoseSubAgentsAreUnread(t *testing.T) {
 	}
 }
 
+// A CODEX RUN THAT SPAWNED NO SUB-AGENT TAKES NO FURTHER TURN: a thread the
+// app-server holds of another parent, working or not, is none of the run's.
+//
 // Mutation: count every thread the app-server holds, and the run waits.
 func TestACodexRunThatSpawnedNoSubAgentTakesNoFurtherTurn(t *testing.T) {
 	t.Parallel()
@@ -300,13 +300,6 @@ func TestACodexRunWhoseProviderStatesNoUsageStillHoldsItsCap(t *testing.T) {
 	}
 }
 
-// A CODEX RUN WHOSE FURTHER TURN FAILS KEEPS ITS ANSWER, MARKED CUT: the
-// further turn is the engine's delivery, not the main agent's work, so the run
-// keeps its last turn's answer and status, says the delivery failed beside it,
-// takes no other, and is marked cut, its charge too, as the failed request
-// states no usage.
-//
-// Mutation: read the further turn's failure as the run's, or go on taking
 // A BRIEF THE RUN CANNOT WRITE ENDS ITS FURTHER TURNS, NO TURN TAKEN: no
 // retry with no turn, no turn on another brief, and no delivery said to have
 // failed, since none was tried; the result it left undelivered is marked.
@@ -331,6 +324,13 @@ func TestACodexBriefItCannotWriteEndsItsFurtherTurns(t *testing.T) {
 	}
 }
 
+// A CODEX RUN WHOSE FURTHER TURN FAILS KEEPS ITS ANSWER, MARKED CUT: the
+// further turn is the engine's delivery, not the main agent's work, so the run
+// keeps its last turn's answer and status, says the delivery failed beside it,
+// takes no other, and is marked cut, its charge too, as the failed request
+// states no usage.
+//
+// Mutation: read the further turn's failure as the run's, or go on taking
 // further turns, and the run fails or never ends.
 func TestACodexRunWhoseFurtherTurnFailsKeepsItsAnswerMarkedCut(t *testing.T) {
 	t.Parallel()
