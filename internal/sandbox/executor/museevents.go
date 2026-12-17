@@ -671,7 +671,7 @@ func (d *museEvents) Result() sandbox.Result {
 	switch {
 	case d.capped != "":
 		res.Error = d.capped
-		res.RoundCapped = true
+		res.StoppedAtCap = true
 	case d.failure != "":
 		res.Error = d.failure
 		res.Event = d.failureLine

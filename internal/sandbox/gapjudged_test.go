@@ -8,15 +8,16 @@ import (
 )
 
 // A GAP THE RUN'S OWN END MAKES IS EXPECTED, AND NO OTHER: on the record of a
-// launch a person stopped, in its first request or after an answer, and one a
-// message reached as the model answered. A lost request is not, nor is the same
+// launch a person stopped, in its first request or after an answer, one its own
+// cap's enforcer stopped, past its cap too, and one a message reached as the
+// model answered. A lost request is not, nor is the same
 // cut made by the kernel's kill or a crash, even where the stop came after, nor
 // any gap of a job killed with its script, whose finished requests may be unread:
 // that reads as the kill.
 //
 // Mutation: expect every interruption, every gap of a stopped run or a killed
-// script's; name a kill as its runner does; or leave the verdict off the record,
-// and a row goes red.
+// script's; name a kill as its runner does; judge a cap's stop by the verdict
+// on the count; or leave the verdict off the record, and a row goes red.
 func TestAGapItsRunsOwnEndMakesIsExpected(t *testing.T) {
 	t.Parallel()
 	cut := func(why types.SpendGapWhy) Result {
@@ -45,7 +46,8 @@ func TestAGapItsRunsOwnEndMakesIsExpected(t *testing.T) {
 		"stopped, its figure missing":   {true, with(unread(types.SpendWhyUsageLineMissing), func(r *Result) { r.ScriptFinished = true; asked(r) }), "", false},
 		"out of memory, then stopped":   {true, with(cut(types.SpendWhyInterrupted), func(r *Result) { asked(r); noMemory(r) }), "", false},
 		"out of memory, script and all": {true, with(unread(types.SpendWhyRecordUnreached), noMemory), "", false},
-		"ended on its round cap":        {false, with(cut(types.SpendWhyInterrupted), func(r *Result) { r.RoundCapped, r.HarnessCutOff = true, true }), "", true},
+		"ended on its round cap":        {false, with(cut(types.SpendWhyInterrupted), func(r *Result) { r.RoundCapped, r.StoppedAtCap, r.HarnessCutOff = true, true, true }), "", true},
+		"stopped by its driver, past":   {false, with(cut(types.SpendWhySubagentCut), func(r *Result) { r.TurnCapExceeded, r.StoppedAtCap = true, true }), "", true},
 		"finished, a side request out":  {false, cut(types.SpendWhyInterrupted), "", true},
 		"a message mid-reply":           {false, cut(types.SpendWhyReplyDropped), "", true},
 		"a request lost":                {false, cut(types.SpendWhyRequestLost), "", false},

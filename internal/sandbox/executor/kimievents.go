@@ -665,7 +665,7 @@ func (d *kimiEvents) Result() sandbox.Result {
 		res.Error = d.refused
 	case last.Error != nil && (last.Error.Code == kimiMaxSteps || last.EndReason == kimiMaxStepsEnd):
 		res.Error = firstNonBlank(last.Error.Message, "the run reached its turn cap")
-		res.RoundCapped = true
+		res.StoppedAtCap = true
 	case last.Outcome == "failed":
 		res.Error = "the run's last turn failed"
 		if last.Error != nil {
@@ -685,7 +685,7 @@ func (d *kimiEvents) Result() sandbox.Result {
 		// such a run had none to send.
 		res.Error = "the run reached its turn cap, every turn's requests counted together, a goal's included, and was " +
 			"ended there with any sub-agent still at work"
-		res.RoundCapped = true
+		res.StoppedAtCap = true
 	case last.Outcome != "completed":
 		res.Error = fmt.Sprintf("the run's last turn ended %s", firstNonBlank(last.Outcome, "without an outcome"))
 	case d.code != 0:

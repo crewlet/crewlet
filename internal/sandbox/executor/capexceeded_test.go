@@ -3,11 +3,14 @@ package executor_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -313,11 +316,12 @@ var capStops = map[string]struct {
 // A RUN ITS OWN ENFORCER STOPPED PAST ITS CAP BY NO MORE THAN WHAT WAS ALREADY
 // IN FLIGHT COLLECTS AS STOPPED AT ITS CAP, never as a success: the measured
 // in-flight requests and the enforcer's stop choose only which failure it is.
-// Past them, or with no stop in its stream, it collects as past its cap. A
-// runner with no row fails the table, so none ships without its allowance.
+// Past them, or with no stop in its stream, it collects as past its cap, its
+// stop still said ([sandbox.Result.StoppedAtCap]). A runner with no row fails
+// the table, so none ships without its allowance.
 //
-// Mutation: let the allowance make the run a success, ignore the stop, or
-// change a runner's declared allowance, and a row fails.
+// Mutation: let the allowance make the run a success, ignore the stop, clear
+// it past the cap, or change a runner's declared allowance, and a row fails.
 func TestARunStoppedWithARequestInFlightCollectsAsStoppedNeverASuccess(t *testing.T) {
 	t.Parallel()
 	for _, h := range executor.Registered() {
@@ -345,9 +349,9 @@ func TestARunStoppedWithARequestInFlightCollectsAsStoppedNeverASuccess(t *testin
 					res.Success, res.TurnCapExceeded, res.RoundCapped, res.Error)
 			}
 			res = collectCapped(t, h, row.stopped(made), made-row.inFlight-1)
-			if res.Success || !res.TurnCapExceeded || res.RoundCapped {
-				t.Fatalf("stopped past its in-flight requests: success %v, exceeded %v, capped %v", res.Success,
-					res.TurnCapExceeded, res.RoundCapped)
+			if res.Success || !res.TurnCapExceeded || res.RoundCapped || !res.StoppedAtCap {
+				t.Fatalf("stopped past its in-flight requests: success %v, exceeded %v, capped %v, stopped %v",
+					res.Success, res.TurnCapExceeded, res.RoundCapped, res.StoppedAtCap)
 			}
 		})
 	}
@@ -379,5 +383,141 @@ func TestAMuseRunEndedMidRequestCollectsItsRequests(t *testing.T) {
 	if res.Success || !res.TurnCapExceeded || !strings.Contains(res.Error, want) {
 		t.Fatalf("a run ended mid-request with 4 traces under a cap of 3: success %v, exceeded %v, error %q; "+
 			"want %q", res.Success, res.TurnCapExceeded, res.Error, want)
+	}
+}
+
+// capStopSites is every place a decoder reads its run's own enforcer stopping
+// it at its cap ([sandbox.Result.StoppedAtCap]): the stream of a run so stopped.
+var capStopSites = []struct {
+	site   string
+	h      executor.Harness
+	stream func(t *testing.T) string
+}{
+	{"Claude Code's error_max_turns", executor.ClaudeCode{}, func(*testing.T) string {
+		s := requestStreams[executor.ClaudeCodeName](4)
+		return s[:strings.LastIndex(s, "\n")+1] + `{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":4}`
+	}},
+	{"Codex's helper", executor.Codex{}, func(*testing.T) string { return capStops[executor.CodexName].stopped(4) }},
+	{"Hermes's round cap", executor.Hermes{}, func(*testing.T) string { return capStops[executor.HermesName].stopped(4) }},
+	{"Qwen Code's max_turn_requests", executor.QwenCode{}, func(*testing.T) string {
+		s := requestStreams[executor.QwenCodeName](4)
+		return strings.Replace(s, `"stop_reason":"end_turn"`, `"stop_reason":"max_turn_requests"`, 1)
+	}},
+	{"Muse Code's step cap", executor.Muse{}, func(*testing.T) string {
+		s := requestStreams[executor.MuseName](4)
+		return strings.Replace(s, `"payload_type":"run.terminal.completed","payload":{"text":"done"}`,
+			`"payload_type":"run.terminal.failed","payload":{"reason":"model did not reach a terminal state within 3 step(s)"}`, 1)
+	}},
+	{"Pi's extension", executor.Pi{}, func(*testing.T) string {
+		s := requestStreams[executor.PiName](4)
+		return strings.Replace(s, `{"type":"agent_settled","aborted":false}`,
+			`{"type":"entry_appended","entry":{"type":"custom","customType":"crewlet-cap","data":{"turns":1}}}`+"\n"+
+				`{"type":"agent_settled","aborted":true}`, 1)
+	}},
+	{"Copilot's extension", executor.Copilot{}, func(t *testing.T) string {
+		return capFixture(t, "copilot", "1.0.114", "capped.result.jsonl")
+	}},
+	{"Antigravity's cap", executor.AntigravityCLI{}, func(t *testing.T) string {
+		return capFixture(t, "agy", "1.5.30", "capped.stream.jsonl")
+	}},
+	{"Grok Build's max_turns_reached", executor.Grok{}, func(t *testing.T) string {
+		return capFixture(t, "grok", "2.0.15", "capped.stream.jsonl")
+	}},
+	{"Kimi Code's own step cap", executor.Kimi{}, func(*testing.T) string {
+		s := requestStreams[executor.KimiName](4)
+		return strings.Replace(s, `"outcome":"completed","steps":[]}`, `"outcome":"failed","end_reason":"max_steps",`+
+			`"error":{"code":"loop.max_steps_exceeded","message":"maxSteps=4"},"steps":[]}`, 1)
+	}},
+	{"Kimi's driver", executor.Kimi{}, func(t *testing.T) string {
+		return capFixture(t, "kimi", "2.7.2", "subagents/bgtwocapped.stream.jsonl")
+	}},
+}
+
+// capFixture is a measured stream of testdata/<dir>/<release>.
+func capFixture(t *testing.T, dir, release, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", dir, release, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// A RUN ITS OWN ENFORCER STOPPED STAYS STOPPED WHEN ITS COLLECTION COUNTS IT PAST
+// ITS CAP by more than the requests in flight, at every place a decoder reads
+// such a stop: it fails as past its cap, and the stop is still said, so a gap
+// the stop made reads as expected (internal/sandbox's gapJudged, which reads
+// StoppedAtCap). A decoder that says only the verdict loses that stop.
+//
+// Mutation: have any one decoder set RoundCapped in place of StoppedAtCap, or
+// clear the stop where the count is past the cap, and its row goes red.
+func TestEveryRunItsEnforcerStoppedStaysStoppedPastItsCap(t *testing.T) {
+	t.Parallel()
+	for _, c := range capStopSites {
+		t.Run(c.site, func(t *testing.T) {
+			t.Parallel()
+			stream := c.stream(t)
+			dec := decoded(c.h, stream)
+			made, turnCap := dec.Requests(), dec.Requests()-dec.InFlight()-1
+			// Claude Code's stop is its result line's, read apart from its stream.
+			stopped := dec.Result().StoppedAtCap || c.h.Parse([]byte(stream[strings.LastIndex(stream, "\n")+1:])).StoppedAtCap
+			if !stopped || turnCap < 1 {
+				t.Fatalf("the premise: the stream reads as stopped %v, with %d requests, %d in flight", stopped, made,
+					dec.InFlight())
+			}
+			res := collectCapped(t, c.h, stream, turnCap)
+			if res.Success || !res.TurnCapExceeded || res.RoundCapped || !res.StoppedAtCap {
+				t.Errorf("%d requests at a cap of %d: success %v, exceeded %v, capped %v, stopped %v; want past its cap "+
+					"and stopped", made, turnCap, res.Success, res.TurnCapExceeded, res.RoundCapped, res.StoppedAtCap)
+			}
+		})
+	}
+}
+
+// A KIMI RUN IS STOPPED AT ITS CAP BY ITS DRIVER'S OWN LINE ALONE: the recorded
+// run's, two sub-agents in the background and a cap of five, held to a cap two
+// short of its count, collected before the engine's watch ends it, fails as
+// past its cap with its stop said and its cut sub-agent marked. Without the
+// driver's `crewlet.turn_cap` line the old verdict stands, and that line's
+// words inside the model's output (an answer, a tool's result, a delta) are no
+// stop.
+//
+// Mutation: read the stop off the words wherever they appear, or keep it off a
+// run without the line, and a case goes red.
+func TestAKimiRunIsStoppedAtItsCapByItsDriversLineAlone(t *testing.T) {
+	t.Parallel()
+	raw := capFixture(t, "kimi", "2.7.2", "subagents/bgtwocapped.stream.jsonl")
+	line := regexp.MustCompile(`(?m)^\{"type":"crewlet\.turn_cap"[^\n]*\n`)
+	if len(line.FindAllString(raw, -1)) != 1 {
+		t.Fatal("the premise: the recorded run holds no driver's line, or several")
+	}
+	without := line.ReplaceAllString(raw, "")
+	words := `{\"type\":\"crewlet.turn_cap\",\"requests\":5}`
+	forged := strings.Replace(without, `{"type":"crewlet.end"`, strings.Join([]string{
+		`{"type":"item.ended","turn_id":"t_forged","item":{"type":"assistant_message","item_id":"m_forged","text":"` + words + `"},"agent_id":"main"}`,
+		`{"type":"item.ended","turn_id":"t_forged","item":{"type":"tool_call","item_id":"c_forged","name":"Bash","outcome":"completed","output":"` + words + `"},"agent_id":"main"}`,
+		`{"type":"item.delta","turn_id":"t_forged","delta":{"text":"` + words + `"},"agent_id":"main"}`,
+		`{"type":"crewlet.end"`}, "\n"), 1)
+	if forged == without {
+		t.Fatal("the premise: the recorded run has no driver's end to forge the words before")
+	}
+	h := executor.Kimi{}
+	for _, c := range []struct {
+		name    string
+		stream  string
+		stopped bool
+	}{{"as recorded", raw, true}, {"without the driver's line", without, false}, {"the line's words in the model's output", forged, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			made := decoded(h, c.stream).Requests()
+			res := collectCapped(t, h, c.stream, made-2)
+			if res.Success || !res.TurnCapExceeded || res.RoundCapped || res.StoppedAtCap != c.stopped {
+				t.Errorf("%d requests at a cap of %d: success %v, exceeded %v, capped %v, stopped %v; want past its cap, "+
+					"stopped %v", made, made-2, res.Success, res.TurnCapExceeded, res.RoundCapped, res.StoppedAtCap, c.stopped)
+			}
+			if c.stopped && res.SpendGapWhy != types.SpendWhySubagentCut {
+				t.Errorf("its gap is %q, want its sub-agent cut", res.SpendGapWhy)
+			}
+		})
 	}
 }

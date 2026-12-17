@@ -368,7 +368,7 @@ func (d *hermesEvents) Result() sandbox.Result {
 	if !res.Success {
 		switch {
 		case d.roundCapped():
-			res.Error, res.RoundCapped = fmt.Sprintf("the run reached its round cap of %d tool rounds before "+
+			res.Error, res.StoppedAtCap = fmt.Sprintf("the run reached its round cap of %d tool rounds before "+
 				"it finished", d.capped), true
 		case !d.done:
 			res.Error = "the harness ended before it gave a result"

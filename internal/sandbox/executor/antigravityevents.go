@@ -433,7 +433,7 @@ func (d *agyEvents) Result() sandbox.Result {
 			"which a subagent's are in no stream"
 	case d.failure == agyCapWords:
 		res.Error = "the run reached its turn cap before it answered"
-		res.RoundCapped = true
+		res.StoppedAtCap = true
 	case strings.HasPrefix(d.failure, agyUnknownAgent):
 		res.Error = "Antigravity CLI found no agent to start the run as: the run writes it to " +
 			".agents/agents/<its agent>.md in its run directory (" + agyRunName + " under the box's " +

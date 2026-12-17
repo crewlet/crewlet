@@ -282,9 +282,9 @@ func TestACodexRunReadsAsCappedOnlyOnTheHelpersMarkAndAnInterrupt(t *testing.T) 
 		"the helper lost":            {"{\"type\":\"thread.started\",\"thread_id\":\"x\"}\n" + lost + aborted, false, "note helper ended"},
 	} {
 		res := Codex{}.Parse([]byte(tc.stream))
-		if res.Success || res.RoundCapped != tc.roundCapped || !strings.Contains(res.Error, tc.errorHolding) {
+		if res.Success || res.StoppedAtCap != tc.roundCapped || !strings.Contains(res.Error, tc.errorHolding) {
 			t.Errorf("%s: success %v, capped %v, %q; want capped %v, an error holding %q", name, res.Success,
-				res.RoundCapped, res.Error, tc.roundCapped, tc.errorHolding)
+				res.StoppedAtCap, res.Error, tc.roundCapped, tc.errorHolding)
 		}
 	}
 }

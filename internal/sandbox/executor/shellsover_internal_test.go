@@ -141,8 +141,8 @@ func TestAClaudeRunTheScriptEndedKeepsItsResult(t *testing.T) {
 func TestAQwenRunCappedOnANoticeKeepsItsBriefsAnswer(t *testing.T) {
 	t.Parallel()
 	res := QwenCode{}.Parse([]byte(strings.Join(subagentLines(t, QwenCode{}, "0.28.4", "cap3"), "\n")))
-	if res.Text != "MAIN-DONE" || res.Success || !res.RoundCapped {
-		t.Errorf("the run reads as text %q, success %v, capped %v; want MAIN-DONE and the cap", res.Text, res.Success, res.RoundCapped)
+	if res.Text != "MAIN-DONE" || res.Success || !res.StoppedAtCap {
+		t.Errorf("the run reads as text %q, success %v, capped %v; want MAIN-DONE and the cap", res.Text, res.Success, res.StoppedAtCap)
 	}
 }
 

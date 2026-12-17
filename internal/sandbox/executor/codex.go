@@ -335,7 +335,7 @@ func codexFreshRoutes(req sandbox.RunRequest, paths Paths) string {
 // AND the rollout lines the run appended record its turn aborted as
 // interrupted (the script's `aborted`): the cap is the run's model responses,
 // and a turn whose last counted response was its final answer completed.
-// Read as [sandbox.Result.RoundCapped] only beside that turn_aborted line
+// Read as [sandbox.Result.StoppedAtCap] only beside that turn_aborted line
 // too, so no other interrupt is taken for the cap.
 const codexCappedEvent = "crewlet.round_cap"
 

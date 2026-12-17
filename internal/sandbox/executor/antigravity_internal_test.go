@@ -61,8 +61,8 @@ func TestAnAntigravityStreamCollectsAsItEnded(t *testing.T) {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
 			res := AntigravityCLI{}.Parse(agyFixture(t, tc.fixture))
-			if res.Success != tc.success || res.RoundCapped != tc.capped || res.Turns != tc.turns {
-				t.Errorf("success %v, capped %v, turns %d; want %v, %v, %d (%s)", res.Success, res.RoundCapped,
+			if res.Success != tc.success || res.StoppedAtCap != tc.capped || res.Turns != tc.turns {
+				t.Errorf("success %v, capped %v, turns %d; want %v, %v, %d (%s)", res.Success, res.StoppedAtCap,
 					res.Turns, tc.success, tc.capped, tc.turns, res.Error)
 			}
 			if res.InputTokens != tc.in || res.CacheReadTokens != tc.cached {

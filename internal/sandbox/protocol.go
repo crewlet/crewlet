@@ -724,9 +724,17 @@ type Result struct {
 	ResumeRefused bool
 
 	// RoundCapped says the run ended on the round cap its launch handed it
-	// before it finished (types.ExecutorErrorMaxTurns): Claude Code's
-	// `error_max_turns`. Read only on a run that did not succeed.
+	// before it finished, within it (types.ExecutorErrorMaxTurns): the
+	// collection's verdict on a run StoppedAtCap whose count is not past the
+	// cap. Read only on a run that did not succeed.
 	RoundCapped bool
+
+	// StoppedAtCap says the run's own enforcer of that cap, its harness's or
+	// its runner's, stopped it there: Claude Code's `error_max_turns`, Kimi's
+	// driver's cancel. Set by a decoder alone and kept whatever the count says,
+	// so a gap the stop made reads as expected ([Result.gapJudged]) on a run
+	// past its cap too.
+	StoppedAtCap bool
 
 	// TurnCapExceeded says the run's stream shows more model requests than
 	// the round cap its launch handed it ([RunHandle.TurnCap],

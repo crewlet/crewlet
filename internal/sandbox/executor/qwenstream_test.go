@@ -163,7 +163,7 @@ func TestAFailedQwenRunSaysHow(t *testing.T) {
 // the engine records as ExecutorErrorMaxTurns.
 //
 // Mutations, each red: leave the cap out of the settings; write it at 0;
-// read max_turn_requests as any other stop (not RoundCapped).
+// read max_turn_requests as any other stop (not StoppedAtCap).
 func TestAQwenRunsRoundCapIsItsSessionTurnCapAndReadsAsCapped(t *testing.T) {
 	t.Parallel()
 	capped := sandbox.RunRequest{System: "SYSTEM", Brief: "x", Limits: sandbox.Limits{MaxTurns: 2}}
@@ -176,9 +176,9 @@ func TestAQwenRunsRoundCapIsItsSessionTurnCapAndReadsAsCapped(t *testing.T) {
 		t.Errorf("an uncapped run writes model.maxSessionTurns %v, want none", got)
 	}
 	res := executor.QwenCode{}.Parse(qwenFixture(t, "0.28.4", "stream-cap.jsonl"))
-	if res.Success || !res.RoundCapped || !strings.Contains(res.Error, "turn cap") {
+	if res.Success || !res.StoppedAtCap || !strings.Contains(res.Error, "turn cap") {
 		t.Errorf("a run ended at its cap reads %q (success %v, capped %v), want it failed at its turn cap",
-			res.Error, res.Success, res.RoundCapped)
+			res.Error, res.Success, res.StoppedAtCap)
 	}
 	if res.Turns != 2 {
 		t.Errorf("the capped run made %d requests, want the 2 its cap allowed", res.Turns)

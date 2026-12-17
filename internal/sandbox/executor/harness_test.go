@@ -203,21 +203,21 @@ func TestARunThatHitItsCapIsNotASuccess(t *testing.T) {
 	if res.Error != "error_max_turns" {
 		t.Fatalf("the failure says %q; want how the run ended", res.Error)
 	}
-	if !res.RoundCapped {
-		t.Fatal("a run that exhausted its turns is not marked as ended on its round cap")
+	if !res.StoppedAtCap {
+		t.Fatal("a run that exhausted its turns is not marked as stopped at its round cap")
 	}
 }
 
-// ONLY THE CAP'S OWN SUBTYPE marks a run round-capped: another failure, and a
-// success, are not.
-func TestOnlyTheCapsSubtypeMarksARunRoundCapped(t *testing.T) {
+// ONLY THE CAP'S OWN SUBTYPE marks a run stopped at its round cap: another
+// failure, and a success, are not.
+func TestOnlyTheCapsSubtypeMarksARunStoppedAtItsCap(t *testing.T) {
 	t.Parallel()
 	for _, line := range []string{
 		`{"type":"result","subtype":"error_during_execution","is_error":true}`,
 		`{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":30}`,
 	} {
-		if res := claude().Parse([]byte(line)); res.RoundCapped {
-			t.Errorf("%s read as ended on its round cap", line)
+		if res := claude().Parse([]byte(line)); res.StoppedAtCap {
+			t.Errorf("%s read as stopped at its round cap", line)
 		}
 	}
 }

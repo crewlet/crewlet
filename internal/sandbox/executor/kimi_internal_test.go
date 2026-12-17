@@ -185,7 +185,7 @@ func TestAKimiRateLimitIsReportedAsTheRecordsLine(t *testing.T) {
 func TestAKimiRunStoppedAtItsCapReadsAsCapped(t *testing.T) {
 	for _, release := range kimiReleases {
 		res, _ := kimiRead(t, release, "capped.stream.jsonl")
-		if res.Success || !res.RoundCapped || !strings.Contains(res.Error, "maxSteps=1") {
+		if res.Success || !res.StoppedAtCap || !strings.Contains(res.Error, "maxSteps=1") {
 			t.Fatalf("%s: result = %+v, want the cap", release, res)
 		}
 	}
@@ -223,12 +223,12 @@ func TestAKimiGoalRunHeldToItsCapIsStoppedAtIt(t *testing.T) {
 			t.Fatalf("%s: result = %+v with %d requests, want a failure with %d", c.name, res, dec.Requests(), c.requests)
 		}
 		count := sandbox.RequestCount{Requests: dec.Requests(), InFlight: dec.InFlight()}
-		verdict, past := capVerdict(3, count, res.RoundCapped)
+		verdict, past := capVerdict(3, count, res.StoppedAtCap)
 		if !past || verdict.exceeded != c.exceeded {
 			t.Errorf("%s: past %v, exceeded %v (%s), want past, exceeded %v", c.name, past, verdict.exceeded,
 				verdict.sentence, c.exceeded)
 		}
-		if !c.exceeded && (!res.RoundCapped || !strings.Contains(res.Error, "turn cap")) {
+		if !c.exceeded && (!res.StoppedAtCap || !strings.Contains(res.Error, "turn cap")) {
 			t.Errorf("%s: result = %+v, want it read as stopped at its cap", c.name, res)
 		}
 	}
@@ -250,7 +250,7 @@ func TestAKimiRunWhoseCapCutASubAgentIsStoppedAtIt(t *testing.T) {
 	if err := eachLine(strings.NewReader(raw), dec, maxLineBytes); err != nil {
 		t.Fatal(err)
 	}
-	if res := dec.Result(); res.Success || !res.RoundCapped || !strings.Contains(res.Error, "turn cap") ||
+	if res := dec.Result(); res.Success || !res.StoppedAtCap || !strings.Contains(res.Error, "turn cap") ||
 		!strings.Contains(res.Error, "sub-agent still at work") || strings.Contains(res.Error, "cancel") || res.Text == "" {
 		t.Errorf("result = %+v, want it ended at its cap, its answer kept, no cancel named", res)
 	}
@@ -262,7 +262,7 @@ func TestAKimiRunWhoseCapCutASubAgentIsStoppedAtIt(t *testing.T) {
 	if err := eachLine(strings.NewReader(string(kimiFixture(t, "2.7.2", "subagents/readcapped.stream.jsonl"))), heard, maxLineBytes); err != nil {
 		t.Fatal(err)
 	}
-	if res := heard.Result(); !heard.capped || !res.Success || res.RoundCapped || heard.subagentGap() != "" {
+	if res := heard.Result(); !heard.capped || !res.Success || res.StoppedAtCap || heard.subagentGap() != "" {
 		t.Errorf("with none cut: result = %+v, capped %v, marked %q, want a success", res, heard.capped, heard.subagentGap())
 	}
 }

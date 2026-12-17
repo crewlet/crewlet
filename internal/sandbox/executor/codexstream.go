@@ -719,7 +719,7 @@ func (d *codexEvents) Result() sandbox.Result {
 		res.Error = firstNonBlank(d.failure, d.lastError, "the harness produced no answer")
 		switch {
 		case d.roundCapped():
-			res.Error, res.RoundCapped = d.cappedWords(), true
+			res.Error, res.StoppedAtCap = d.cappedWords(), true
 		case d.helperLost && d.failure == "":
 			res.Error = codexHelperLostWords
 		}
