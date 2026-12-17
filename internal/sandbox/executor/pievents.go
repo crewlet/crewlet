@@ -554,7 +554,7 @@ func (d *piEvents) Result() sandbox.Result {
 		res.Error = "the seat's tools never reached the model: " + d.hidden
 	case d.capped > 0 && d.aborted:
 		res.Error = fmt.Sprintf("this run reached its turn cap of %d model turns and was stopped", d.capped)
-		res.RoundCapped = true
+		res.StoppedAtCap = true
 	case d.overflowFailed != "":
 		res.Error = "the conversation outgrew the model's context and pi could not compact it: " + d.overflowFailed
 		res.ContextExhausted = true

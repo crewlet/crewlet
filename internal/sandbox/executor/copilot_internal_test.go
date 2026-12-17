@@ -324,7 +324,7 @@ func TestACopilotRunStoppedAtItsCapReadsAsCapped(t *testing.T) {
 	dec := &copilotEvents{}
 	_ = eachLine(bytes.NewReader(stream), dec, maxLineBytes)
 	res := dec.Result()
-	if res.Success || !res.RoundCapped || !strings.Contains(res.Error, "turn cap of 3") {
+	if res.Success || !res.StoppedAtCap || !strings.Contains(res.Error, "turn cap of 3") {
 		t.Fatalf("result = %+v, want a run capped at 3", res)
 	}
 	var unlabelled []byte
@@ -335,7 +335,7 @@ func TestACopilotRunStoppedAtItsCapReadsAsCapped(t *testing.T) {
 	}
 	dec = &copilotEvents{}
 	_ = eachLine(bytes.NewReader(unlabelled), dec, maxLineBytes)
-	if res := dec.Result(); res.Success || res.RoundCapped || !strings.Contains(res.Error, "aborted") {
+	if res := dec.Result(); res.Success || res.StoppedAtCap || !strings.Contains(res.Error, "aborted") {
 		t.Fatalf("an abort with no cap line read as %+v, want an aborted run", res)
 	}
 }
@@ -354,7 +354,7 @@ func TestACopilotRunStoppedForAnUnkeptCountSaysWhy(t *testing.T) {
 	dec := &copilotEvents{}
 	_ = eachLine(bytes.NewReader(stream), dec, maxLineBytes)
 	res := dec.Result()
-	if res.Success || res.RoundCapped || res.Error != strings.TrimPrefix(copilotUnkeptMessage, "crewlet: ") {
+	if res.Success || res.StoppedAtCap || res.Error != strings.TrimPrefix(copilotUnkeptMessage, "crewlet: ") {
 		t.Fatalf("result = %+v, want a failure saying the count could not be kept", res)
 	}
 }
@@ -368,7 +368,7 @@ func TestACopilotCapLineWithoutAnAbortedExitIsIgnored(t *testing.T) {
 	dec := &copilotEvents{}
 	_ = eachLine(bytes.NewReader(copilotFixture(t, "forged-cap.stream.jsonl")), dec, maxLineBytes)
 	res := dec.Result()
-	if !res.Success || res.RoundCapped {
+	if !res.Success || res.StoppedAtCap {
 		t.Fatalf("result = %+v, want the answer, not a capped run", res)
 	}
 }
@@ -1172,14 +1172,13 @@ func TestACopilotRunHandsItsSignInUnderOneName(t *testing.T) {
 	}
 }
 
-// A WEB-DENIED ENTRY'S COPILOT RUN HAS NO WEB TOOL: web_fetch, web_search and
-// GitHub's code search on --excluded-tools, each value after a flag of its own
-// (a list flag reads a second value into its list), which on 1.0.114 under
-// --yolo left none of them to the run or its subagents. A run on an entry that
-// keeps the web excludes nothing.
+// A COPILOT RUN HAS NO WORKFLOW TOOL, AND NO WEB TOOL WHERE THE ENTRY DENIES IT
+// (web_fetch, web_search and GitHub's code search): all on --excluded-tools, each
+// value after a flag of its own (a list flag reads a second value into its list),
+// which on 1.0.114 under --yolo left none of them to the run or its subagents.
 //
 // Mutation: drop the exclusion, or leave a tool off it, and this fails.
-func TestAWebDeniedCopilotRunHasNoWebTool(t *testing.T) {
+func TestACopilotRunHasNoWorkflowToolNorADeniedWeb(t *testing.T) {
 	excluded := func(req sandbox.RunRequest) []string {
 		script := copilotScript(req, Session{ID: "s-1"}, Paths{Home: "/box"}, "", time.Second)
 		argv := strings.Fields(script[strings.Index(script, "copilot --output-format"):])
@@ -1195,13 +1194,13 @@ func TestAWebDeniedCopilotRunHasNoWebTool(t *testing.T) {
 		}
 		return out
 	}
-	got := excluded(sandbox.RunRequest{WebDenied: true})
-	slices.Sort(got)
-	if want := []string{"semantic_code_search", "web_fetch", "web_search"}; !slices.Equal(got, want) {
-		t.Errorf("the web-denied run excludes %q, want %q", got, want)
+	workflows := []string{"dynamic_workflows_manage", "run_dynamic_workflow"}
+	if got := excluded(sandbox.RunRequest{}); !slices.Equal(got, workflows) {
+		t.Errorf("a run excludes %q, want %q", got, workflows)
 	}
-	if got := excluded(sandbox.RunRequest{}); len(got) > 0 {
-		t.Errorf("a run that keeps the web excludes %q", got)
+	want := append(workflows, "web_fetch", "web_search", "semantic_code_search")
+	if got := excluded(sandbox.RunRequest{WebDenied: true}); !slices.Equal(got, want) {
+		t.Errorf("the web-denied run excludes %q, want %q", got, want)
 	}
 }
 

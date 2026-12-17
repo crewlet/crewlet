@@ -389,6 +389,9 @@ providers:
                                         #   passes none, so the harness runs at its default. Refused
                                         #   on a harness with no such setting or a level it does not
                                         #   take. See LLM Backends, "Reasoning effort"
+      workflows: false                  # optional: the harness's own multi-agent workflows in its
+                                        #   executor runs (default off). Refused on every harness in
+                                        #   this release. See LLM Backends, "Workflows"
       max_concurrent: 4                 # optional — live harness processes on this host at once
                                         #   (default 4). Each is a 120-630 MiB runtime that holds
                                         #   its slot for its whole run, and subscription plans

@@ -98,57 +98,51 @@ func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 	}
 }
 
-// A CLAUDE CODE RUN SCHEDULES NOTHING FOR LATER, AND A WEB-DENIED ENTRY'S RUN
-// HAS NO WEB TOOL: the argv the run's script hands claude (a stand-in records
-// it) holds one --disallowedTools, in either spelling, naming ScheduleWakeup
-// and the three Cron tools, and a web-denied one both web tools after them;
-// the list takes values until the next flag, so a flag or nothing follows it.
-// The harness runs with CLAUDE_CODE_DISABLE_CRON=1 over the seat's own value,
-// which removes the Cron tools and the scheduler that runs a project's
-// `.claude/scheduled_tasks.json` but not ScheduleWakeup (measured on 2.1.310).
+// A CLAUDE CODE RUN IS REFUSED ITS SCHEDULING, ITS WORKFLOWS, AND ITS WEB WHERE
+// THE ENTRY DENIES IT, all on one --disallowedTools, which on 2.1.330 refused
+// them under bypassPermissions, in subagents too: ScheduleWakeup and the three
+// Cron tools, Workflow, then both web tools. The list takes values until the
+// next flag, so nothing but those names stands before one. Read off the argv the
+// harness was started with, since a run's script adds flags of its own. Its
+// CLAUDE_CODE_DISABLE_CRON=1, over the seat's own value, removes the Cron tools
+// and the scheduler of `.claude/scheduled_tasks.json`, not ScheduleWakeup (2.1.310).
 //
-// Mutation: leave a scheduling or web tool off the list, list the web tools on
-// a run that keeps the web or in a flag of their own, add a second list by
-// any route to the argv, or drop the pin, and this fails.
-func TestAClaudeRunSchedulesNothingAndAWebDeniedOneHasNoWebTool(t *testing.T) {
+// Mutation: drop the list, leave a tool off it, or add a second one, in either
+// spelling, where the launch is built or where the script adds its flags; or
+// drop the pin.
+func TestAClaudeRunIsRefusedItsSchedulingItsWorkflowsAndADeniedWeb(t *testing.T) {
 	t.Parallel()
-	scheduling := []string{"ScheduleWakeup", "CronCreate", "CronList", "CronDelete"}
-	for name, c := range map[string]struct {
-		webDenied bool
-		want      []string
-	}{
-		"a run that keeps the web": {want: scheduling},
-		"a web-denied run":         {webDenied: true, want: append(slices.Clone(scheduling), "WebFetch", "WebSearch")},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			runner, b := sessionBox(t, "2.1.310")
-			runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: c.webDenied,
-				Env: map[string]string{"CLAUDE_CODE_DISABLE_CRON": "0"}})
-			args := strings.Split(strings.TrimSuffix(boxFile(t, b, b.Home()+"/argv"), "\n"), "\n")
-			var flags int
-			for _, a := range args {
-				if name, _, _ := strings.Cut(a, "="); name == "--disallowedTools" || name == "--disallowed-tools" {
-					flags++
+	kept := []string{"ScheduleWakeup", "CronCreate", "CronList", "CronDelete", "Workflow"}
+	for denied, want := range map[bool][]string{false: kept, true: append(slices.Clone(kept), "WebFetch", "WebSearch")} {
+		runner, b := sessionBox(t, "2.1.330")
+		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied,
+			Env: map[string]string{"CLAUDE_CODE_DISABLE_CRON": "0"}})
+		argv := argvOf(t, b)
+		var lists [][]string
+		for i, arg := range argv {
+			flag, value, joined := strings.Cut(arg, "=")
+			if flag != "--disallowedTools" && flag != "--disallowed-tools" {
+				continue
+			}
+			var list []string
+			if joined {
+				list = append(list, value)
+			}
+			for _, name := range argv[i+1:] {
+				if strings.HasPrefix(name, "-") {
+					break
 				}
+				list = append(list, name)
 			}
-			if flags != 1 {
-				t.Errorf("claude was handed %d lists of refused tools, want one: %q", flags, args)
-			}
-			at := slices.Index(args, "--disallowedTools")
-			if at < 0 || at+len(c.want) >= len(args) {
-				t.Fatalf("claude was handed no --disallowedTools list of %d: %q", len(c.want), args)
-			}
-			if got := args[at+1 : at+1+len(c.want)]; !slices.Equal(got, c.want) {
-				t.Errorf("--disallowedTools lists %q, want %q", got, c.want)
-			}
-			if rest := args[at+1+len(c.want):]; len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
-				t.Errorf("--disallowedTools is followed by %q, which its list would take", rest[0])
-			}
-			if env := strings.Split(boxFile(t, b, b.Home()+"/env"), "\n"); !slices.Contains(env, "CLAUDE_CODE_DISABLE_CRON=1") {
-				t.Errorf("the harness's environment lacks CLAUDE_CODE_DISABLE_CRON=1 over the seat's 0")
-			}
-		})
+			lists = append(lists, list)
+		}
+		// ONE FLAG: nothing here says whether Claude Code joins a second list or drops the first.
+		if len(lists) != 1 || !slices.Equal(lists[0], want) {
+			t.Errorf("web denied %v: the run is refused %q, want one list of %q: %q", denied, lists, want, argv)
+		}
+		if env := strings.Split(boxFile(t, b, b.Home()+"/env"), "\n"); !slices.Contains(env, "CLAUDE_CODE_DISABLE_CRON=1") {
+			t.Errorf("web denied %v: the harness's environment lacks CLAUDE_CODE_DISABLE_CRON=1 over the seat's 0", denied)
+		}
 	}
 }
 
@@ -223,21 +217,21 @@ func TestARunThatHitItsCapIsNotASuccess(t *testing.T) {
 	if res.Error != "error_max_turns" {
 		t.Fatalf("the failure says %q; want how the run ended", res.Error)
 	}
-	if !res.RoundCapped {
-		t.Fatal("a run that exhausted its turns is not marked as ended on its round cap")
+	if !res.StoppedAtCap {
+		t.Fatal("a run that exhausted its turns is not marked as stopped at its round cap")
 	}
 }
 
-// ONLY THE CAP'S OWN SUBTYPE marks a run round-capped: another failure, and a
-// success, are not.
-func TestOnlyTheCapsSubtypeMarksARunRoundCapped(t *testing.T) {
+// ONLY THE CAP'S OWN SUBTYPE marks a run stopped at its round cap: another
+// failure, and a success, are not.
+func TestOnlyTheCapsSubtypeMarksARunStoppedAtItsCap(t *testing.T) {
 	t.Parallel()
 	for _, line := range []string{
 		`{"type":"result","subtype":"error_during_execution","is_error":true}`,
 		`{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":30}`,
 	} {
-		if res := claude().Parse([]byte(line)); res.RoundCapped {
-			t.Errorf("%s read as ended on its round cap", line)
+		if res := claude().Parse([]byte(line)); res.StoppedAtCap {
+			t.Errorf("%s read as stopped at its round cap", line)
 		}
 	}
 }

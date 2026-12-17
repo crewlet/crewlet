@@ -185,7 +185,7 @@ func TestAKimiRateLimitIsReportedAsTheRecordsLine(t *testing.T) {
 func TestAKimiRunStoppedAtItsCapReadsAsCapped(t *testing.T) {
 	for _, release := range kimiReleases {
 		res, _ := kimiRead(t, release, "capped.stream.jsonl")
-		if res.Success || !res.RoundCapped || !strings.Contains(res.Error, "maxSteps=1") {
+		if res.Success || !res.StoppedAtCap || !strings.Contains(res.Error, "maxSteps=1") {
 			t.Fatalf("%s: result = %+v, want the cap", release, res)
 		}
 	}
@@ -223,12 +223,12 @@ func TestAKimiGoalRunHeldToItsCapIsStoppedAtIt(t *testing.T) {
 			t.Fatalf("%s: result = %+v with %d requests, want a failure with %d", c.name, res, dec.Requests(), c.requests)
 		}
 		count := sandbox.RequestCount{Requests: dec.Requests(), InFlight: dec.InFlight()}
-		verdict, past := capVerdict(3, count, res.RoundCapped)
+		verdict, past := capVerdict(3, count, res.StoppedAtCap)
 		if !past || verdict.exceeded != c.exceeded {
 			t.Errorf("%s: past %v, exceeded %v (%s), want past, exceeded %v", c.name, past, verdict.exceeded,
 				verdict.sentence, c.exceeded)
 		}
-		if !c.exceeded && (!res.RoundCapped || !strings.Contains(res.Error, "turn cap")) {
+		if !c.exceeded && (!res.StoppedAtCap || !strings.Contains(res.Error, "turn cap")) {
 			t.Errorf("%s: result = %+v, want it read as stopped at its cap", c.name, res)
 		}
 	}
@@ -250,7 +250,7 @@ func TestAKimiRunWhoseCapCutASubAgentIsStoppedAtIt(t *testing.T) {
 	if err := eachLine(strings.NewReader(raw), dec, maxLineBytes); err != nil {
 		t.Fatal(err)
 	}
-	if res := dec.Result(); res.Success || !res.RoundCapped || !strings.Contains(res.Error, "turn cap") ||
+	if res := dec.Result(); res.Success || !res.StoppedAtCap || !strings.Contains(res.Error, "turn cap") ||
 		!strings.Contains(res.Error, "sub-agent still at work") || strings.Contains(res.Error, "cancel") || res.Text == "" {
 		t.Errorf("result = %+v, want it ended at its cap, its answer kept, no cancel named", res)
 	}
@@ -262,7 +262,7 @@ func TestAKimiRunWhoseCapCutASubAgentIsStoppedAtIt(t *testing.T) {
 	if err := eachLine(strings.NewReader(string(kimiFixture(t, "2.7.2", "subagents/readcapped.stream.jsonl"))), heard, maxLineBytes); err != nil {
 		t.Fatal(err)
 	}
-	if res := heard.Result(); !heard.capped || !res.Success || res.RoundCapped || heard.subagentGap() != "" {
+	if res := heard.Result(); !heard.capped || !res.Success || res.StoppedAtCap || heard.subagentGap() != "" {
 		t.Errorf("with none cut: result = %+v, capped %v, marked %q, want a success", res, heard.capped, heard.subagentGap())
 	}
 }
@@ -630,17 +630,17 @@ func TestAWebDeniedKimiRunHasNoWebToolOrService(t *testing.T) {
 }
 
 // KIMI'S CONFIG IS ITS RUN'S OWN: a profile of a name no other run has, its
-// allowlist every default tool but the two that ask a person and the three
-// that schedule a prompt for later, and every MCP server's tools; Kimi's prompt
-// first and the run's text after it, told of notes only where it reads them;
-// the run's MCP servers in the home's file with their bearer, the engine's
-// wait, their own start bound (which a home's `[mcp] startup_timeout_ms` would
-// cut) and no deferral; the driver as embedded; and settings naming the
+// allowlist every default tool but the two that ask a person, the three that
+// schedule a prompt for later and AgentSwarm, and every MCP server's tools;
+// Kimi's prompt first and the run's text after it, told of notes only where it
+// reads them; the run's MCP servers in the home's file with their bearer, the
+// engine's wait and their own start bound (a home's `[mcp] startup_timeout_ms`
+// would cut it), undeferred; the driver as embedded; and settings naming the
 // profile, the login's model, the notes route, the report and the servers.
 //
-// Mutation: put the text before ${base_prompt}, list AskUserQuestion or a Cron
-// tool, defer the bridge, drop its start bound, name a key-signed run's model
-// in the session, or leave the guard's servers out: the case fails.
+// Mutation: put the text before ${base_prompt}, list AskUserQuestion, a Cron
+// tool or AgentSwarm, defer the bridge, drop its start bound, name a key-signed
+// run's model in the session, or leave the guard's servers out: the case fails.
 func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	paths := PathsFor(box)
@@ -668,7 +668,8 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	text := string(profile)
 	if !strings.Contains(text, "name: "+settings.Profile+"\n") || !strings.Contains(text, `  - "mcp__*"`) ||
 		strings.Contains(text, "AskUserQuestion") || strings.Contains(text, "ExitPlanMode") ||
-		strings.Contains(text, "Cron") || !strings.Contains(text, "  - Bash\n") {
+		strings.Contains(text, "Cron") || strings.Contains(text, "AgentSwarm") ||
+		!strings.Contains(text, "  - Bash\n") {
 		t.Errorf("profile:\n%s", text)
 	}
 	body := text[strings.Index(text, "\n---\n")+5:]

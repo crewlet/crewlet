@@ -181,8 +181,8 @@ func TestAHermesRunEndsOnItsRoundCapOnlyWhereBothSay(t *testing.T) {
 			false, "iteration limit"},
 	} {
 		res := (Hermes{}).Parse(c.stream)
-		if res.RoundCapped != c.want || res.Success {
-			t.Errorf("%s: capped %v success %v, want capped %v and no success (%s)", c.name, res.RoundCapped,
+		if res.StoppedAtCap != c.want || res.Success {
+			t.Errorf("%s: capped %v success %v, want capped %v and no success (%s)", c.name, res.StoppedAtCap,
 				res.Success, c.want, res.Error)
 		}
 		if c.failWith != "" && !strings.Contains(res.Error, c.failWith) {

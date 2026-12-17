@@ -285,6 +285,15 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 	return c.most, nil
 }
 
+// steps is the steps the record shows ([stepTally]), every request it counted
+// for a tally that does not tell them apart.
+func (c *recordCount) steps() int {
+	if t, ok := c.rec.(stepTally); ok {
+		return t.steps()
+	}
+	return c.most.Requests
+}
+
 // next is the tally the record's next line goes to: the run's own past the
 // lines skipped, else the earlier runs', nil where nobody asked for theirs.
 func (c *recordCount) next() recordTally {

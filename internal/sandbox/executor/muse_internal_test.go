@@ -134,7 +134,7 @@ func TestAMuseRateLimitIsReportedAsALimit(t *testing.T) {
 func TestAMuseRunItsCapStoppedReadsAsCapped(t *testing.T) {
 	for _, name := range []string{"capped.stream.jsonl", "capped-then-woken.result.jsonl"} {
 		res := (Muse{}).Parse(museFixture(t, name))
-		if res.Success || !res.RoundCapped || !strings.HasPrefix(res.Error, museCapped) {
+		if res.Success || !res.StoppedAtCap || !strings.HasPrefix(res.Error, museCapped) {
 			t.Errorf("%s: result %+v, want the round capped", name, res)
 		}
 	}
