@@ -269,7 +269,7 @@ esac
 					t.Fatal(err)
 				}
 			}
-			cmd := exec.Command(sh, "-c", museCronOff(paths)+"echo started")
+			cmd := exec.Command(sh, "-c", museCronOff(paths)+"echo LAUNCHED")
 			cmd.Env = append(os.Environ(), "D="+dir, "PATH="+dir+":"+os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
 			calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
@@ -277,7 +277,7 @@ esac
 				t.Errorf("the script installed the plugin: %v, want %v:\n%s", installed, tc.installs, calls)
 			}
 			if tc.fails == nil {
-				if err != nil || !strings.HasSuffix(string(out), "started\n") {
+				if err != nil || !strings.HasSuffix(string(out), "LAUNCHED\n") {
 					t.Fatalf("a run Muse reports live did not start: %v\n%s", err, out)
 				}
 				if !strings.Contains(string(calls), "plugins approve crewlet-cron-off") {
@@ -285,7 +285,7 @@ esac
 				}
 				return
 			}
-			if err == nil || strings.Contains(string(out), "started") {
+			if err == nil || strings.Contains(string(out), "LAUNCHED") {
 				t.Fatalf("the run started:\n%s", out)
 			}
 			for _, want := range append(tc.fails, "The run was refused before Muse Code started.") {
