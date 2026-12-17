@@ -99,26 +99,19 @@ func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 }
 
 // A CLAUDE CODE RUN SCHEDULES NOTHING FOR LATER, AND A WEB-DENIED ENTRY'S RUN
-// HAS NO WEB TOOL: every run's --disallowedTools names ScheduleWakeup and the
-// three Cron tools, and a web-denied one both web tools after them, in the one
-// such flag a run passes (a second list, in either spelling, is refused); the
-// list takes values until the next flag, so a flag follows it. The harness runs
-// with CLAUDE_CODE_DISABLE_CRON=1 over the seat's own value, which removes the
-// Cron tools and the scheduler that runs a project's `.claude/scheduled_tasks.json`
-// but not ScheduleWakeup (measured on 2.1.310).
+// HAS NO WEB TOOL: the argv the run's script hands claude (a stand-in records
+// it) holds one --disallowedTools, in either spelling, naming ScheduleWakeup
+// and the three Cron tools, and a web-denied one both web tools after them;
+// the list takes values until the next flag, so a flag or nothing follows it.
+// The harness runs with CLAUDE_CODE_DISABLE_CRON=1 over the seat's own value,
+// which removes the Cron tools and the scheduler that runs a project's
+// `.claude/scheduled_tasks.json` but not ScheduleWakeup (measured on 2.1.310).
 //
 // Mutation: leave a scheduling or web tool off the list, list the web tools on
-// a run that keeps the web or in a flag of their own, or drop the pin, and
-// this fails.
+// a run that keeps the web or in a flag of their own, add a second list by
+// any route to the argv, or drop the pin, and this fails.
 func TestAClaudeRunSchedulesNothingAndAWebDeniedOneHasNoWebTool(t *testing.T) {
 	t.Parallel()
-	argv := func(cmd string) []string {
-		i := strings.Index(cmd, "claude -p ")
-		if i < 0 {
-			t.Fatalf("no claude invocation in:\n%s", cmd)
-		}
-		return strings.Fields(cmd[i:])
-	}
 	scheduling := []string{"ScheduleWakeup", "CronCreate", "CronList", "CronDelete"}
 	for name, c := range map[string]struct {
 		webDenied bool
@@ -129,8 +122,10 @@ func TestAClaudeRunSchedulesNothingAndAWebDeniedOneHasNoWebTool(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			args := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", WebDenied: c.webDenied},
-				executor.Paths{}, "")))
+			runner, b := sessionBox(t, "2.1.310")
+			runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: c.webDenied,
+				Env: map[string]string{"CLAUDE_CODE_DISABLE_CRON": "0"}})
+			args := strings.Split(strings.TrimSuffix(boxFile(t, b, b.Home()+"/argv"), "\n"), "\n")
 			var flags int
 			for _, a := range args {
 				if name, _, _ := strings.Cut(a, "="); name == "--disallowedTools" || name == "--disallowed-tools" {
@@ -138,24 +133,22 @@ func TestAClaudeRunSchedulesNothingAndAWebDeniedOneHasNoWebTool(t *testing.T) {
 				}
 			}
 			if flags != 1 {
-				t.Errorf("the run passes %d lists of refused tools, want one: %q", flags, args)
+				t.Errorf("claude was handed %d lists of refused tools, want one: %q", flags, args)
 			}
 			at := slices.Index(args, "--disallowedTools")
-			if at < 0 || at+len(c.want)+1 >= len(args) {
-				t.Fatalf("the run names no --disallowedTools list of %d: %q", len(c.want), args)
+			if at < 0 || at+len(c.want) >= len(args) {
+				t.Fatalf("claude was handed no --disallowedTools list of %d: %q", len(c.want), args)
 			}
 			if got := args[at+1 : at+1+len(c.want)]; !slices.Equal(got, c.want) {
 				t.Errorf("--disallowedTools lists %q, want %q", got, c.want)
 			}
-			if next := args[at+1+len(c.want)]; !strings.HasPrefix(next, "-") && next != `"$@"` {
-				t.Errorf("--disallowedTools is followed by %q, which its list would take", next)
+			if rest := args[at+1+len(c.want):]; len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+				t.Errorf("--disallowedTools is followed by %q, which its list would take", rest[0])
+			}
+			if env := strings.Split(boxFile(t, b, b.Home()+"/env"), "\n"); !slices.Contains(env, "CLAUDE_CODE_DISABLE_CRON=1") {
+				t.Errorf("the harness's environment lacks CLAUDE_CODE_DISABLE_CRON=1 over the seat's 0")
 			}
 		})
-	}
-	runner, b := sessionBox(t, "2.1.310")
-	runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", Env: map[string]string{"CLAUDE_CODE_DISABLE_CRON": "0"}})
-	if env := strings.Split(boxFile(t, b, b.Home()+"/env"), "\n"); !slices.Contains(env, "CLAUDE_CODE_DISABLE_CRON=1") {
-		t.Errorf("the harness's environment lacks CLAUDE_CODE_DISABLE_CRON=1 over the seat's 0")
 	}
 }
 
