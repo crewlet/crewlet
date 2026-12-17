@@ -260,3 +260,23 @@ func TestAKimiSubAgentHoldsNoRunPastItsTurnCap(t *testing.T) {
 		})
 	}
 }
+
+// A KIMI SUB-AGENT'S OWN SUB-AGENT IS ITS CALLER'S TO HEAR, never the main agent's:
+// the recorded run whose main agent was refused the turn that carried its answer,
+// its sub-agent given another caller. Derived, since 2.7.2 offers a sub-agent no
+// Agent tool and refuses its call, though a record names each one's caller.
+//
+// Mutation: take every sub-agent for the main agent's.
+func TestAKimiSubAgentsOwnIsNotTheMainAgentsToHear(t *testing.T) {
+	t.Parallel()
+	lines := subagentLines(t, Kimi{}, "2.7.2", "refused")
+	for caller, want := range map[string]types.SubagentGap{"main": types.SubagentCut, "agent-9": ""} {
+		given := strings.ReplaceAll(strings.Join(lines, "\n"), `"callerAgentId":"main"`, `"callerAgentId":"`+caller+`"`)
+		if !strings.Contains(given, `"callerAgentId":"`+caller+`"`) {
+			t.Fatal("the record names no caller")
+		}
+		if got, _, _ := subagentsOf(Kimi{}, strings.Split(given, "\n")); got != want {
+			t.Errorf("a sub-agent %s started is marked %q, want %q", caller, got, want)
+		}
+	}
+}
