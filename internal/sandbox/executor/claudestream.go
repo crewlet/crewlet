@@ -52,6 +52,15 @@ type claudeEventWire struct {
 	// Source and Agent are the guard's line's words ([claudeUnbridgedEvent]).
 	Source json.RawMessage `json:"source"`
 	Agent  json.RawMessage `json:"agent"`
+	// TaskID, TaskType, Status and Patch are a task line's ([claudeEvents.task]).
+	TaskID   json.RawMessage `json:"task_id"`
+	TaskType json.RawMessage `json:"task_type"`
+	// ToolUseID and Description are a `task_started` line's: the call that
+	// started the task, and its words for it.
+	ToolUseID   json.RawMessage `json:"tool_use_id"`
+	Description json.RawMessage `json:"description"`
+	Status      json.RawMessage `json:"status"`
+	Patch       json.RawMessage `json:"patch"`
 }
 
 // claudeMessageWire is one line's message, each key raw: its content (blocks,
@@ -263,6 +272,12 @@ type claudeEvents struct {
 	// one summary request no assistant message names.
 	requests    idSet
 	compactions int
+	// spawned is how many of requests a sub-agent made ([claudeEvents.mainRequests]).
+	spawned int
+	subagentLedger
+	backgroundShells
+	// idle is whether the main agent's turn ended and none began since.
+	idle bool
 	undecidedLines
 
 	// own is the run's own spend, its results' per-model figures summed
@@ -485,8 +500,12 @@ func (d *claudeEvents) Line(line []byte) {
 		d.began = d.began || looseString(ev.Subtype) == "init"
 		if looseString(ev.Subtype) == subtypeCompactBoundary {
 			d.compactions++
+			if !claudeMainLine(ev.ParentToolUseID) {
+				d.spawned++
+			}
 			d.unsaid = true
 		}
+		d.task(ev)
 		if looseString(ev.Subtype) == "api_retry" && string(ev.ErrorStatus) == "null" {
 			d.retried = true
 		}
@@ -499,7 +518,7 @@ func (d *claudeEvents) Line(line []byte) {
 		// ended itself ("Autocompact is thrashing", measured on 2.1.330): no
 		// request of the model's.
 		if looseString(message.Model) != claudeSyntheticModel {
-			d.requested(looseString(message.ID))
+			d.requested(looseString(message.ID), !claudeMainLine(ev.ParentToolUseID))
 			d.since = true
 			d.named(looseString(message.Model))
 			// A reply gone quiet is asked for again without streaming, and no
@@ -522,12 +541,19 @@ func (d *claudeEvents) Line(line []byte) {
 					d.transcript.add(l)
 				}
 				if block.ID != "" {
-					d.calls.put(block.ID, claudeCall{seq: d.seq, at: claudeStamp(ev.Timestamp)})
+					d.calls.put(block.ID, claudeCall{seq: d.seq, at: claudeStamp(ev.Timestamp),
+						command: claudeShellCommand(block), stops: claudeStops(block)})
 				}
 			}
 			return nil
 		})
 	case "user":
+		// A MAIN-THREAD USER LINE, a call's result, leads its next request, as
+		// an `init` leads each turn's first.
+		if claudeMainLine(ev.ParentToolUseID) {
+			d.idle = false
+			d.mainAsks()
+		}
 		_ = eachClaudeBlock(claudeMessageOf(ev.Message).Content, func(block claudeBlock) error {
 			if block.Type != "tool_result" {
 				return nil
@@ -542,7 +568,7 @@ func (d *claudeEvents) Line(line []byte) {
 			return nil
 		})
 	case "result":
-		d.ended, d.since = true, false
+		d.ended, d.idle, d.since = true, true, false
 		// A run that succeeded ends on its final text, already carried as the
 		// assistant's last message, so its text is decoded only where it did
 		// not, to say how, as [ClaudeCode.Parse] reads the same line.
@@ -593,7 +619,9 @@ func (d *claudeEvents) Skipped(line LongLine) {
 	case "assistant":
 		if id := windowField(line.Head, "id", false); id != "" {
 			if windowField(line.Head, "model", false) != claudeSyntheticModel {
-				d.requested(id)
+				// A SKIPPED LINE WHOSE END NAMES NO PARENT is taken for a
+				// sub-agent's, whose transcript counts it: never twice.
+				d.requested(id, !bytes.Contains(line.Tail, []byte(`"parent_tool_use_id":null`)))
 				d.since = true
 			}
 		} else {
@@ -641,12 +669,88 @@ func (d *claudeEvents) Requests() int { return d.requests.len() + d.compactions 
 // stops before the next request (measured on 2.1.330: a cap of 3, 3 requests).
 func (d *claudeEvents) InFlight() int { return 0 }
 
-// requested records one assistant message's id.
-func (d *claudeEvents) requested(id string) {
-	if id == "" {
+// mainRequests implements [mainRequester]: the main agent's replies and its
+// compactions. A sub-agent's reply names the call that started it.
+func (d *claudeEvents) mainRequests() int { return d.Requests() - d.spawned }
+
+// claudeMainLine reports whether a line's parent_tool_use_id is the main
+// agent's: null, or absent on a release that writes none.
+func claudeMainLine(parent json.RawMessage) bool {
+	return parent == nil || bytes.Equal(parent, jsonNull)
+}
+
+// requested records one assistant message's id, spawned where a sub-agent's.
+func (d *claudeEvents) requested(id string, spawned bool) {
+	if id == "" || d.requests.has(id) {
 		return
 	}
 	d.requests.add(id)
+	if spawned {
+		d.spawned++
+	} else {
+		d.mainReplied()
+	}
+}
+
+// The tasks of Claude Code's that are sub-agents: one the Agent tool started,
+// and a workflow, whose agents answer through it. A background shell is a task
+// too, and no sub-agent.
+const (
+	claudeTaskAgent    = "local_agent"
+	claudeTaskWorkflow = "local_workflow"
+	claudeTaskShell    = "local_bash"
+)
+
+// task reads a turn's beginning, and one line of a task's life: `task_started`,
+// then its end on `task_updated` (its patch's status) and `task_notification`,
+// `completed`, `failed`, or `killed` and `stopped` where Claude Code's own wait
+// ran out or the main agent stopped it (measured on 2.1.310 and 2.1.330). A run
+// ended from outside writes no end.
+func (d *claudeEvents) task(ev claudeEventWire) {
+	id := looseString(ev.TaskID)
+	status := looseString(ev.Status)
+	switch looseString(ev.Subtype) {
+	case "init":
+		d.idle = false
+		d.mainAsks()
+		return
+	case "task_started":
+		switch looseString(ev.TaskType) {
+		case claudeTaskAgent, claudeTaskWorkflow:
+			d.subagentStarted(id)
+		case claudeTaskShell:
+			call, _ := d.calls.get(looseString(ev.ToolUseID))
+			d.shellStarted(id, firstNonBlank(call.command, looseString(ev.Description)))
+		}
+		return
+	case "task_updated":
+		var patch struct {
+			Status json.RawMessage `json:"status"`
+		}
+		if !wireObject(ev.Patch) || wireAlias(ev.Patch, &patch) != nil {
+			return
+		}
+		status = looseString(patch.Status)
+	case "task_notification":
+	default:
+		return
+	}
+	switch status {
+	case "completed", "failed":
+		d.subagentEnds(id, false)
+		d.shellEnded(id)
+	case "killed", "stopped":
+		if d.stoppedByMain(id) {
+			d.subagentDismissed(id)
+		}
+		d.subagentEnds(id, true)
+		// STOPPED WITH NO TURN UNDER WAY, by the run's end and not the model.
+		if d.idle && d.shellRuns(id) {
+			d.shellStopped(id, "")
+		} else {
+			d.shellEnded(id)
+		}
+	}
 }
 
 func (d *claudeEvents) Result() sandbox.Result {
@@ -737,11 +841,47 @@ func claudeToolSubject(block claudeBlock) string {
 	return compactInput(block.Input)
 }
 
+// claudeShellCommand is the command of a call that may leave a shell running,
+// "" for any other.
+func claudeShellCommand(block claudeBlock) string {
+	var in claudeToolInput
+	if (block.Name != "Bash" && block.Name != "Monitor") || !wireObject(block.Input) || wireDecode(block.Input, &in) != nil {
+		return ""
+	}
+	return looseString(in.Command)
+}
+
 // claudeCall is a call in flight: its number in the run, and when the line
 // that made it was written (zero where the line says no time).
 type claudeCall struct {
 	seq int
 	at  time.Time
+	// command is a shell call's, which the task it starts names by the call, and
+	// stops the task a TaskStop call names.
+	command, stops string
+}
+
+// claudeStops is the background task a call stops, "" for any other call.
+func claudeStops(block claudeBlock) string {
+	var in struct {
+		TaskID json.RawMessage `json:"task_id"`
+	}
+	if block.Name != "TaskStop" || !wireObject(block.Input) || wireAlias(block.Input, &in) != nil {
+		return ""
+	}
+	return looseString(in.TaskID)
+}
+
+// stoppedByMain reports whether a TaskStop call in flight names the task id: its
+// stop is told of before the call's result (measured on 2.1.310), and one the
+// run's end made has no call.
+func (d *claudeEvents) stoppedByMain(id string) bool {
+	for _, call := range d.calls.m {
+		if call.stops == id {
+			return true
+		}
+	}
+	return false
 }
 
 // took is how long the call ran, from its line's time to its result's: known

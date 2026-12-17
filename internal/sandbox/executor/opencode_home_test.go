@@ -165,7 +165,7 @@ func openCodeLoads(t *testing.T) {
 	// THE COUNT PLUGIN IS ONE OF THEM THOUGH THIS RUN HAS NO CAP: it also says
 	// which model requests the run's server lost, which every run's spend needs.
 	if want := []string{p.OpenCodeSteerPlugin(), p.OpenCodeSkillsPlugin(), p.OpenCodeCheckoutsPlugin(),
-		p.OpenCodeCountPlugin(), p.OpenCodeToolEnvPlugin()}; !slices.Equal(plugins, want) {
+		p.OpenCodeCountPlugin(), p.OpenCodeOverPlugin(), p.OpenCodeToolEnvPlugin()}; !slices.Equal(plugins, want) {
 		t.Errorf("the run's configuration names plugins %v, want its own %v", plugins, want)
 	}
 	// ITS ONE REMOVAL, OpenCode Desktop's browser, which every run's

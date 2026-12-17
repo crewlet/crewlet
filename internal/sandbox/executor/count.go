@@ -18,15 +18,24 @@ const recordReadBytes = 8 << 20
 // is counted off the stream through the node's reading of the run
 // ([follower.Count]): the decoder its collection goes on from, never a second
 // one. A harness whose stream shows them only once it exits is counted off its
-// own record of the session ([recordCounted]), the largest of its records and
-// counters beside its stream ([recordsCounted], [countersKept]), or its
-// session store ([storeCounted]).
+// own record of the session ([recordCounted]), each of its agents' summed
+// ([threadsCounted], beside its stream for a [threadsBesideStream]); one whose
+// stream misses some of its sub-agents' alone, off the stream and theirs
+// ([childrenBesideStream]); and one counted several ways, the largest of its records and counters beside its stream ([recordsCounted],
+// [countersKept]), or its session store ([storeCounted]).
 func (r *Runner) Count(sandbox.RunHandle) sandbox.Counter {
 	if sc, ok := r.harness.(storeCounted); ok {
 		return boxOnly{&storeCount{harness: sc, inFlight: r.harness.Events().InFlight()}}
 	}
 	if tc, ok := r.harness.(threadsCounted); ok {
-		return boxOnly{tc.threadsCount(r.recordCounter(tc))}
+		threads := tc.threadsCount(r.recordCounter(tc))
+		if _, ok := tc.(threadsBesideStream); ok {
+			return &maxCount{parts: []boxCount{threads}}
+		}
+		return boxOnly{threads}
+	}
+	if cb, ok := r.harness.(childrenBesideStream); ok {
+		return r.childCounter(cb, recordReadBytes)
 	}
 	if rc, ok := r.harness.(recordCounted); ok {
 		return boxOnly{r.recordCounter(rc)}

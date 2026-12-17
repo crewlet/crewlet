@@ -51,6 +51,11 @@ func qwenChatLine(i int, kind string) string {
 	return fmt.Sprintf(`{"uuid":"a%d","type":"assistant","message":{"role":"model","parts":[{"text":"step"}]}}`, i)
 }
 
+// kimiStep is the line of a Kimi Code wire log that begins a step, request i.
+func kimiStep(i int) string {
+	return fmt.Sprintf(`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"s%[1]d","turnId":"0","step":%[1]d},"time":1}`, i)
+}
+
 // of is the runner the fixture of row name is a record of.
 func (f recordFixture) of(name string) string {
 	if f.harness != "" {
@@ -131,6 +136,19 @@ var recordFixtures = map[string]recordFixture{
 		stream: func(own []string) string {
 			return wrapEach(own, func(l string) bool { return strings.Contains(l, executor.MuseTraceNeedle) },
 				`{"payload_type":"crewlet.muse_trace","line":`)
+		},
+	},
+	executor.KimiName: {
+		path: func(p executor.Paths) string {
+			return p.KimiSessions() + "/wd_workspace_1/session_" + fixtureSession + "/agents/main/wire.jsonl"
+		},
+		pointed: true, depth: 4,
+		earlier: []string{kimiStep(91), kimiStep(92)},
+		request: func(i int) []string {
+			return []string{kimiStep(i), fmt.Sprintf(`{"type":"usage.record","agentId":"main","usageScope":"turn","usage":{"inputOther":%d,"output":7}}`, i)}
+		},
+		stream: func(own []string) string {
+			return `{"type":"crewlet.usage"}` + "\n" + strings.Join(own, "\n") + "\n"
 		},
 	},
 	qwenChatRow: {

@@ -1,0 +1,30 @@
+{"type":"crewlet.usage"}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"1f96f1f9-5a1e-458d-a0a1-d6d31bbd4bf3","turnId":"0","step":1}}
+{"type":"usage.record","agentId":"agent-0","usage":{"inputOther":1002,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"72e13d23-e965-417a-8b2b-d1c15fa75d3d","turnId":"0","step":2}}
+{"type":"usage.record","agentId":"agent-0","usage":{"inputOther":1004,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"6878929a-5083-493b-8057-b8fc2291d909","turnId":"0","step":3}}
+{"type":"usage.record","agentId":"agent-0","usage":{"inputOther":1006,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"turn.ended","agentId":"agent-0","turnId":0,"reason":"failed"}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"1ce1aed0-b954-4533-a74b-50a35624a61a","turnId":"0","step":1}}
+{"type":"usage.record","agentId":"agent-1","usage":{"inputOther":1003,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"b1a02d16-d93d-446a-b9c1-450f6a17dcc0","turnId":"0","step":2}}
+{"type":"usage.record","agentId":"agent-1","usage":{"inputOther":1005,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"1ea157b1-e655-48ef-bfe2-c2a39b01c605","turnId":"0","step":3}}
+{"type":"usage.record","agentId":"agent-1","usage":{"inputOther":1007,"output":7,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"turn.ended","agentId":"agent-1","turnId":0,"reason":"failed"}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"5a0d3a17-b7a8-4396-b478-aa5a119f7c69","turnId":"0","step":1}}
+{"type":"usage.record","agentId":"main","usage":{"inputOther":100001,"output":100,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"subagent.spawned","subagentId":"agent-0","parentToolCallId":"call_49d2a57120c7","parentAgentId":"main","callerAgentId":"main","runInBackground":false,"taskId":"agent-l9uhambh"}
+{"type":"subagent.started","subagentId":"agent-0"}
+{"type":"subagent.spawned","subagentId":"agent-1","parentToolCallId":"call_3c2e9c4421cd","parentAgentId":"main","callerAgentId":"main","runInBackground":false,"taskId":"agent-cslj0frx"}
+{"type":"subagent.started","subagentId":"agent-1"}
+{"type":"subagent.failed","subagentId":"agent-0","error":"Subagent hit the per-turn step cap (maxSteps=3) before finishing its handoff."}
+{"type":"crewlet.task_result","agentId":"main","call":"call_49d2a57120c7","failed":true}
+{"type":"subagent.failed","subagentId":"agent-1","error":"Subagent hit the per-turn step cap (maxSteps=3) before finishing its handoff."}
+{"type":"crewlet.task_result","agentId":"main","call":"call_3c2e9c4421cd","failed":true}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"7aed4d49-4d16-4d00-b0a0-b4a4b586f175","turnId":"0","step":2}}
+{"type":"usage.record","agentId":"main","usage":{"inputOther":100008,"output":100,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"8fbd91fc-6fe6-4890-98ef-5f6ae51bf5c2","turnId":"0","step":3}}
+{"type":"usage.record","agentId":"main","usage":{"inputOther":100009,"output":100,"inputCacheCreation":0},"usageScope":"turn"}
+{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed"}

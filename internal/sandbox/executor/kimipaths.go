@@ -58,6 +58,10 @@ func (p Paths) KimiMCPConfigFresh() string { return p.WorkDir() + "/kimi-mcp-fre
 // other one.
 func (p Paths) KimiSettingsFresh() string { return p.WorkDir() + "/kimi-run-fresh.json" }
 
+// KimiAgentRecords is where a run's script names its subagents' wire.jsonl as
+// it finds them, for the live count ([kimiThreads]).
+func (p Paths) KimiAgentRecords() string { return p.WorkDir() + "/kimi-agent-records" }
+
 // KimiLinesBefore is where a continuing run's script records how many lines
 // each agent's wire.jsonl held before its driver started ([kimiLinesBefore]).
 func (p Paths) KimiLinesBefore() string { return p.WorkDir() + "/kimi-lines-before" }

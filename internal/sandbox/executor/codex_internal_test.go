@@ -472,3 +472,19 @@ func TestACodexRunKilledBeforeItsSubAgentsCountIsUnknown(t *testing.T) {
 		t.Errorf("a run whose count read its sub-agent delivered is marked %q, want none", res.SubagentGap)
 	}
 }
+
+// A CODEX DELIVERY TURN THAT FAILED IS NAMED BEFORE A SUB-AGENT CUT AT WORK, which a
+// stopped run expects: the failed turn's lost request raises either way.
+//
+// Mutation: name the cut first.
+func TestACodexRunsFailedDeliveryIsNotHiddenByACut(t *testing.T) {
+	t.Parallel()
+	cut := codexEvents{subagentsWorking: 1}
+	if _, why := cut.spendGap(); why != types.SpendWhySubagentCut {
+		t.Fatalf("a sub-agent at work is marked %q, want %q", why, types.SpendWhySubagentCut)
+	}
+	cut.furtherFailed = true
+	if _, why := cut.spendGap(); why != types.SpendWhyDeliveryFailed {
+		t.Errorf("with the delivery failed too, the run is marked %q, want %q", why, types.SpendWhyDeliveryFailed)
+	}
+}

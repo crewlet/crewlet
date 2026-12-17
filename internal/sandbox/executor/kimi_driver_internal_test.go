@@ -3,7 +3,9 @@ package executor
 import (
 	"bytes"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -61,6 +63,8 @@ type kimiProbe struct {
 	// with idleWhenSent the socket's last event does.
 	turnCap      int
 	idleOnCancel bool
+	// cancels is each `:cancel`'s body.
+	cancels      []string
 	idleWhenSent bool
 	sent         chan struct{}
 	sentOnce     sync.Once
@@ -99,6 +103,39 @@ type kimiProbe struct {
 	keepHands bool
 	// onIdle runs once, after the first `:wait` answered idle.
 	onIdle func()
+	// grows, where set, has every `:wait` answer at once that something runs
+	// in the background, the nth after its text is added to the agents'
+	// records, by agent (kimiGone has them go); records is what they hold as
+	// the run starts.
+	grows   []map[string]string
+	records map[string]string
+}
+
+// kimiGone in a grow has the named agent's record go, or every one for "".
+const kimiGone = ""
+
+// grow adds text to the session's records, by agent, where Kimi files them for
+// the run's working directory.
+func (p *kimiProbe) grow(text map[string]string) {
+	key := sha256.Sum256([]byte(p.work))
+	session := filepath.Join(p.home, "sessions", "wd_"+filepath.Base(p.work)+"_"+hex.EncodeToString(key[:])[:12], "session_probe")
+	if agent, gone := text[kimiGone]; gone {
+		if err := os.RemoveAll(filepath.Join(session, "agents", agent)); err != nil {
+			p.t.Error(err)
+		}
+		return
+	}
+	for agent, lines := range text {
+		wire := filepath.Join(session, "agents", agent, "wire.jsonl")
+		if err := os.MkdirAll(filepath.Dir(wire), 0o700); err != nil {
+			p.t.Error(err)
+			return
+		}
+		held, _ := os.ReadFile(wire)
+		if err := os.WriteFile(wire, append(held, lines...), 0o600); err != nil {
+			p.t.Error(err)
+		}
+	}
 }
 
 // kimiMCPHome is the home's MCP file the probe's run names in its settings.
@@ -255,7 +292,15 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				last = "failed"
 			}
 			p.mu.Unlock()
-			ok(map[string]any{"session": map[string]any{"activity": "idle", "last_turn_outcome": last},
+			activity := "idle"
+			if p.grows != nil {
+				activity = "background"
+				if p.idled <= len(p.grows) {
+					p.grow(p.grows[p.idled-1])
+				}
+				p.idle <- struct{}{}
+			}
+			ok(map[string]any{"session": map[string]any{"activity": activity, "last_turn_outcome": last},
 				"pending_interactions": []any{}, "timed_out": false})
 			p.mu.Lock()
 			idled := p.onIdle
@@ -268,6 +313,9 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case path == "/api/v1/sessions/session_probe:cancel":
 		p.record("cancel")
+		p.mu.Lock()
+		p.cancels = append(p.cancels, string(body))
+		p.mu.Unlock()
 		ok(map[string]any{})
 		if p.idleOnCancel {
 			go func() {
@@ -302,6 +350,7 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 	if err := os.MkdirAll(probe.work, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	probe.grow(probe.records)
 	kimi := filepath.Join(dir, "kimi")
 	ws := "ws://127.0.0.1:1/api/v1/ws"
 	if len(probe.events) > 0 {
@@ -448,18 +497,17 @@ func TestAKimiRunsBriefDisablesTheWebOfADeniedRunAndTheGoalsOfAnUncappedOne(t *t
 	}
 }
 
-// A KIMI RUN IS HELD TO ITS TURN CAP ACROSS ALL ITS TURNS, A GOAL'S INCLUDED:
-// the driver counts the main agent's steps off the session's events, every
-// turn's together, and as the capped one begins cancels the session once and
-// says `crewlet.turn_cap` on the stream; the request Kimi makes after the
-// cancel (aborted, measured on 2.7.2) neither cancels again nor says it again,
-// and neither a note that arrives past the cap nor the hand of a checkout a
-// tool call past it cloned is steered, as its turn would make more. The frames
-// are a real goal run's at a cap of 3, then a tool call's end.
+// A KIMI RUN IS HELD TO ITS TURN CAP ACROSS ALL ITS TURNS, A GOAL'S INCLUDED: the
+// driver counts the main agent's steps, every turn's together, and as the capped
+// one begins cancels its turn and says `crewlet.turn_cap` once. The request Kimi
+// makes after the cancel (aborted, 2.7.2) cancels nothing; a turn started since
+// does. No cancel takes the background: Kimi tells of a sub-agent one kills in a
+// turn of its own. Nor is a late note, or a late clone's hand, steered. The
+// frames are a real goal run's at a cap of 3, then a tool call's end.
 //
-// Mutation: count each turn's steps apart, cancel at a step past the cap or
-// before it, cancel on every step past it, or steer a note or a hand past it —
-// the case fails.
+// Mutation: count each turn's steps apart; cancel before or past the cap's step,
+// on every step past it, or the first turn past it alone, or the background too;
+// or steer a note or a hand past it — the case fails.
 func TestAKimiRunIsHeldToItsTurnCapAcrossAGoalsTurns(t *testing.T) {
 	var events []string
 	for _, line := range strings.Split(string(kimiFixture(t, "2.7.2", "goal-capped.stream.jsonl")), "\n") {
@@ -482,12 +530,18 @@ func TestAKimiRunIsHeldToItsTurnCapAcrossAGoalsTurns(t *testing.T) {
 	capAt := strings.Index(out, `{"type":"crewlet.turn_cap","requests":3}`)
 	if capAt < 0 || strings.Count(out, `"crewlet.turn_cap"`) != 1 ||
 		capAt < strings.Index(out, `"created_at":"2026-12-17T10:12:20.408Z"`) {
-		t.Errorf("stdout = %s, want one turn_cap of 3 requests, after the third request began", out)
+		t.Fatalf("stdout = %s, want one turn_cap of 3 requests, after the third request began", out)
 	}
 	probe.mu.Lock()
 	defer probe.mu.Unlock()
-	if n := slices.Index(probe.calls, "cancel"); n < 0 || slices.Contains(probe.calls[n+1:], "cancel") {
-		t.Errorf("calls = %q, want the session cancelled once", probe.calls)
+	past := strings.Count(out[capAt:], `"type":"turn.started"`)
+	if past == 0 || len(probe.cancels) != 1+past {
+		t.Errorf("%d cancels, want the capped turn's and one for each of the %d turns started since", len(probe.cancels), past)
+	}
+	for _, body := range probe.cancels {
+		if body != `{"include_background":false}` {
+			t.Errorf("a cancel at the cap says %s, want the main agent's turn alone", body)
+		}
 	}
 	if len(probe.steers) != 0 || len(kimiFired(t, dir)) != 2 {
 		t.Errorf("steers = %q after %d firings, want nothing steered past the cap, the hand's firing run",

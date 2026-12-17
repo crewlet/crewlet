@@ -595,16 +595,17 @@ func TestAContinuedClaudeSessionRunsUnderTheEnginesWindow(t *testing.T) {
 		t.Fatalf("the settings the harness was handed, %q, do not read: %v", named, err)
 	}
 	if want := map[string]string{
-		"CLAUDE_CODE_AUTO_COMPACT_WINDOW":     strconv.Itoa(executor.NewClaudeCode().PinnedWindow(model)),
-		"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":     "",
-		"CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE": "",
-		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN": "",
-		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP": "",
-		"DISABLE_AUTOUPDATER":                 "1",
-		"CLAUDE_CODE_DISABLE_AUTO_MEMORY":     "0",
-		"CLAUDE_CODE_POST_TURN_MEMORY":        "",
-		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG": "",
-		"CLAUDE_CODE_POST_TURN_MEMORY_SYNC":   "",
+		"CLAUDE_CODE_AUTO_COMPACT_WINDOW":      strconv.Itoa(executor.NewClaudeCode().PinnedWindow(model)),
+		"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":      "",
+		"CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE":  "",
+		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN":  "",
+		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP":  "",
+		"DISABLE_AUTOUPDATER":                  "1",
+		"CLAUDE_CODE_DISABLE_AUTO_MEMORY":      "0",
+		"CLAUDE_CODE_POST_TURN_MEMORY":         "",
+		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG":  "",
+		"CLAUDE_CODE_POST_TURN_MEMORY_SYNC":    "",
+		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
 	}; !maps.Equal(settings.Env, want) {
 		got, _ := json.Marshal(settings.Env)
 		t.Errorf("the settings the harness was handed, %q, hold env %s, want the window pinned and both "+
