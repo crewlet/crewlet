@@ -85,6 +85,7 @@ const HEADING = /^H([1-6])$/;
 const INTERACTIVE =
   'button, a[href], input, select, textarea, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="combobox"]';
 const NOTICE_ROLES = new Set(["status", "note", "log"]);
+const LIST = 'ol, ul, [role="list"]';
 
 /** The outline as it is built: its entries and whether any were left out. */
 interface Builder {
@@ -106,17 +107,31 @@ function push(b: Builder, node: AssistantViewNode): void {
   b.nodes.push(out);
 }
 
-/** The entries for a list whose items are steps (one marked `aria-current="step"`). */
-function steps(b: Builder, list: Element, depth: number): void {
+/** Where an entry sits, `depth` named sections deep: no deeper than the engine takes. */
+function sits(depth: number): { depth?: number } {
+  return depth > 0 ? { depth: Math.min(depth, MAX_DEPTH) } : {};
+}
+
+/**
+ * What marks the step a person is on in `list`, whose items are steps if
+ * anything does. Only its own items are asked: a row of a list may draw a
+ * stepper of its own, whose steps are not the list's.
+ */
+function stepMarks(list: Element): Element[] {
+  return Array.from(list.querySelectorAll('[aria-current="step"]')).filter(
+    (mark) => mark.closest(LIST) === list,
+  );
+}
+
+/** The entries for `list`, whose items are steps: the one holding any of `marks` is current. */
+function steps(b: Builder, list: Element, marks: readonly Element[], depth: number): void {
   for (const item of Array.from(list.children)) {
     if (!shown(item) || isPrivate(item)) continue;
-    const current =
-      item.getAttribute("aria-current") === "step" ||
-      item.querySelector('[aria-current="step"]') !== null;
+    const current = marks.some((mark) => item.contains(mark));
     push(b, {
       role: "step",
       name: textOf(item),
-      ...(depth ? { depth } : {}),
+      ...sits(depth),
       ...(current ? { current } : {}),
     });
   }
@@ -126,7 +141,7 @@ function steps(b: Builder, list: Element, depth: number): void {
 function walk(b: Builder, el: Element, depth: number): void {
   if (b.done.has(el) || !shown(el) || isPrivate(el) || el.tagName === "IFRAME") return;
   const role = el.getAttribute("role");
-  const at = depth > 0 ? { depth: Math.min(depth, MAX_DEPTH) } : {};
+  const at = sits(depth);
   const heading = HEADING.exec(el.tagName);
   if (heading || role === "heading") {
     const level = Number(el.getAttribute("aria-level") ?? heading?.[1] ?? 2);
@@ -193,14 +208,9 @@ function walk(b: Builder, el: Element, depth: number): void {
       return;
     }
   }
-  if (
-    (el.tagName === "OL" || el.tagName === "UL" || role === "list") &&
-    el.querySelector('[aria-current="step"]') !== null
-  ) {
-    steps(b, el, depth);
-    return;
-  }
-  // A NAMED REGION is a section of the outline, and what it holds sits one deeper.
+  const marks = el.matches(LIST) ? stepMarks(el) : [];
+  // A NAMED REGION is a section of the outline, and what it holds sits one
+  // deeper. So is a named list of steps, for several may follow each other.
   const legend = el.tagName === "FIELDSET" ? el.querySelector(":scope > legend") : null;
   const section =
     el.tagName === "SECTION" ||
@@ -209,13 +219,18 @@ function walk(b: Builder, el: Element, depth: number): void {
     role === "region" ||
     role === "group" ||
     role === "form" ||
-    role === "tabpanel"
+    role === "tabpanel" ||
+    marks.length > 0
       ? sectionName(el)
       : "";
   let inner = depth;
   if (section !== "") {
     push(b, { role: "section", name: section, ...at });
     inner = depth + 1;
+  }
+  if (marks.length > 0) {
+    steps(b, el, marks, inner);
+    return;
   }
   for (const child of Array.from(el.children)) {
     if (child === legend) continue;

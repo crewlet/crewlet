@@ -198,9 +198,10 @@ describe("the screen's outline", () => {
     expect(view.nodes).toEqual([
       { role: "tab", name: "Setup", current: true },
       { role: "tab", name: "Access" },
-      { role: "step", name: "Done, Create a service account" },
-      { role: "step", name: "Grant roles", current: true },
-      { role: "step", name: "Connect" },
+      { role: "section", name: "Steps" },
+      { role: "step", name: "Done, Create a service account", depth: 1 },
+      { role: "step", name: "Grant roles", current: true, depth: 1 },
+      { role: "step", name: "Connect", depth: 1 },
       { role: "notice", name: "Grant the role in the Google Cloud console first." },
       {
         role: "field",
@@ -210,6 +211,45 @@ describe("the screen's outline", () => {
         error: "Enter the project's ID, not its name",
       },
     ]);
+  });
+
+  // A ROW THAT DRAWS A STEPPER IS NO STEP ITSELF: its link and its controls are
+  // the row's, and the steps its stepper's, under that stepper's name, since
+  // several follow each other. Mutation: ask a list for a mark anywhere in it.
+  test("takes a list's items for steps only where one of its own is marked", () => {
+    const view = outline(`
+      <ul>
+        <li><a href="#ada">Ada: reading a file</a>
+          <ol aria-label="Ada's turn"><li>Context</li><li aria-current="step">Execute</li></ol></li>
+        <li><a href="#bo">Bo: planning</a>
+          <ol aria-label="Bo's turn"><li><button aria-current="step">Context</button></li><li>Execute</li></ol></li>
+      </ul>`);
+    expect(view.nodes).toEqual([
+      { role: "link", name: "Ada: reading a file" },
+      { role: "section", name: "Ada's turn" },
+      { role: "step", name: "Context", depth: 1 },
+      { role: "step", name: "Execute", current: true, depth: 1 },
+      { role: "link", name: "Bo: planning" },
+      { role: "section", name: "Bo's turn" },
+      { role: "step", name: "Context", current: true, depth: 1 },
+      { role: "step", name: "Execute", depth: 1 },
+    ]);
+  });
+
+  // PAST THE ENGINE'S DEEPEST ENTRY the whole question is refused. Mutation:
+  // give a step the depth it is drawn at.
+  test("puts no step deeper than the engine takes", () => {
+    const steps = `<ol><li aria-current="step">Connect</li></ol>`;
+    const nested = Array.from({ length: 9 }).reduce<string>(
+      (inner) => `<section aria-label="Section">${inner}</section>`,
+      steps,
+    );
+    expect(outline(nested).nodes.at(-1)).toEqual({
+      role: "step",
+      name: "Connect",
+      current: true,
+      depth: 8,
+    });
   });
 
   test("is bounded, and says so when it left entries out", () => {
