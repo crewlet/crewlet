@@ -14,8 +14,9 @@ const codexShellsEvent = "crewlet.codex_shells"
 // codexShellsJudge is the awk that reads a Codex rollout on stdin (its lines
 // from this run) and prints the shells that ended with it, measured on 0.171.0:
 // an exec_command call whose own output says "Process running with session ID
-// N" went on in the background (a write_stdin poll's says it too, of the same
-// session), and ended there unless a poll's output said it exited, or its
+// N" above its "Output:" (below it is the command's own) went on in the
+// background (a write_stdin poll's says it too, of the same session), and
+// ended there unless a poll's output said it exited, or its
 // CommandExecution item_completed came before the thread's last task_complete
 // or with an exit of its own; Codex's own end records one still working after
 // that task_complete with exit_code -1, a kill nothing. One line,
@@ -39,9 +40,10 @@ function argcmd(l,   i, c, t, esc) {
 /"type":"function_call"[,}]/ && /"name":"write_stdin"/ { id = call($0); if (id != "" && match($0, /\\"session_id\\": *[0-9]+/)) { s = substr($0, RSTART, RLENGTH); sub(/.*[^0-9]/, "", s); polled[id] = s }; next }
 /"type":"function_call_output"/ {
 	id = call($0); if (id == "") next
-	if ((id in execs) && !(id in yielded) && match($0, /Process running with session ID [0-9]+/)) {
-		yielded[id] = 1; order[++k] = id; s = substr($0, RSTART + 32, RLENGTH - 32); session[s] = id
-	} else if ((id in polled) && /Process exited with code/ && (polled[id] in session)) exited[session[polled[id]]] = 1
+	o = index($0, "\\nOutput:"); st = o ? substr($0, 1, o) : $0
+	if ((id in execs) && !(id in yielded) && match(st, /Process running with session ID [0-9]+/)) {
+		yielded[id] = 1; order[++k] = id; s = substr(st, RSTART + 32, RLENGTH - 32); session[s] = id
+	} else if ((id in polled) && st ~ /Process exited with code/ && (polled[id] in session)) exited[session[polled[id]]] = 1
 	next
 }
 /"type":"task_complete"/ { last = NR; next }

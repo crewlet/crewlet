@@ -88,13 +88,13 @@ func codexShellFinished(t *testing.T, rollout [][]byte) [][]byte {
 // running" of its session too) never are (measured on 0.171.0, under every
 // awk a box may carry), and the run's marks are as they were without them.
 //
-// Mutation: name a finished shell, miss an unfinished one, name it by its
-// call's id, count a poll as a shell or miss the exit it saw, or leave a
-// rollout out, and a case goes red.
+// Mutation: name a finished shell, miss an unfinished one (its output saying
+// an exit), name it by its call's id, count a poll as a shell or miss the exit
+// it saw, or leave a rollout out, and a case goes red.
 func TestACodexRunNamesTheShellsThatEndedWithItUnmarked(t *testing.T) {
 	t.Parallel()
 	const sid, aloneSid = "01a280f0-75bc-7861-923f-507045b15e9e", "01a280f0-6660-7a52-a95a-ee551a624445"
-	const pollSid = "01a28153-4f24-7b10-a8b3-699e1a2c06e6"
+	const pollSid, phraseSid = "01a28153-4f24-7b10-a8b3-699e1a2c06e6", "01a281b8-1da5-7451-a253-2672604bf53c"
 	alone := codexShellsFixture(t, "shalone.rollout.jsonl.gz")
 	main := codexShellsFixture(t, "shchild.rollout.jsonl.gz")
 	child := codexShellsFixture(t, "shchild.child1.rollout.jsonl.gz")
@@ -104,6 +104,9 @@ func TestACodexRunNamesTheShellsThatEndedWithItUnmarked(t *testing.T) {
 	// POLLED TO ITS EXIT: `sleep 12; echo built` yielded at 1 s, then write_stdin
 	// polls, each saying "Process running" of its session, the last its exit.
 	polled := codexShellsFixture(t, "poll.rollout.jsonl.gz")
+	// A COMMAND THAT PRINTS "Process exited with code 1", polled, still works.
+	phrase := codexShellsFixture(t, "pollphrase.rollout.jsonl.gz")
+	const phraseCmd = "echo 'Process exited with code 1'; sleep 2; echo 'Process exited with code 1'; sleep 900"
 	exitedByPoll := slices.DeleteFunc(slices.Clone(polled), func(l []byte) bool {
 		return bytes.Contains(l, []byte(`"CommandExecution","id":"call_b394ade5e0b6"`))
 	})
@@ -126,6 +129,7 @@ func TestACodexRunNamesTheShellsThatEndedWithItUnmarked(t *testing.T) {
 			{"ended by codex", aloneSid, alone, nil, []string{"sleep 100000"}},
 			{"polled to its exit", pollSid, polled, nil, nil},
 			{"its exit seen by a poll alone", pollSid, exitedByPoll, nil, nil},
+			{"its output saying an exit", phraseSid, phrase, nil, []string{phraseCmd}},
 			{"killed", aloneSid, killed, nil, []string{"sleep 100000"}},
 			{"finished before the last task_complete", aloneSid, codexShellFinished(t, alone), nil, nil},
 			{"beside a sub-agent", sid, main, [][][]byte{child}, []string{"sleep 100000"}},
