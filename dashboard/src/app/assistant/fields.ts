@@ -26,13 +26,22 @@ export function fold(text: string): string {
   return text.replace(CONTROL, " ").replace(/\s+/g, " ").trim();
 }
 
-/** Whether an element is drawn: not hidden, inert, `display: none` or invisible. */
+/**
+ * Whether an element is drawn: not hidden, inert, `display: none` or invisible.
+ * A box drawn as its contents (`display: contents`) is drawn where what holds
+ * it is: a browser's `checkVisibility` says it is not, having no box to show.
+ */
 export function shown(el: Element): boolean {
   if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") return false;
   if (el.hasAttribute("inert") || el.tagName === "TEMPLATE") return false;
   const check = (el as HTMLElement).checkVisibility;
-  if (typeof check === "function") return check.call(el, { visibilityProperty: true });
+  if (typeof check === "function" && check.call(el, { visibilityProperty: true })) return true;
   const style = el.ownerDocument.defaultView?.getComputedStyle(el);
+  if (style?.display === "contents") {
+    const holder = el.parentElement;
+    return style.visibility !== "hidden" && (holder === null || shown(holder));
+  }
+  if (typeof check === "function") return false;
   return !style || (style.display !== "none" && style.visibility !== "hidden");
 }
 
