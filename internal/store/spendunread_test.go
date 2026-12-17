@@ -26,21 +26,22 @@ func TestTheUnreadLaunchesAreTheWindowsGappedOnes(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	for i, c := range []struct {
 		role     string
+		why      types.SpendGapWhy
 		gap      types.SpendGap
 		ago      time.Duration
 		expected bool
 	}{
-		{"Lead", types.SpendUnknown, 3 * time.Hour, false},
-		{"Dev", types.SpendUnknown, time.Hour, false},
-		{"Ops", types.SpendCut, 30 * time.Minute, false},
-		{"Old", types.SpendUnknown, 30 * time.Hour, false},
-		{"Whole", "", 10 * time.Minute, false},
-		{"Stopped", types.SpendUnknown, 8 * time.Minute, true},
-		{"Told", types.SpendCut, 5 * time.Minute, true},
+		{"Lead", types.SpendWhyJobKilled, types.SpendUnknown, 3 * time.Hour, false},
+		{"Dev", types.SpendWhyLostUnread, types.SpendUnknown, time.Hour, false},
+		{"Ops", types.SpendWhyLostUnread, types.SpendCut, 30 * time.Minute, false},
+		{"Old", types.SpendWhyLostUnread, types.SpendUnknown, 30 * time.Hour, false},
+		{"Whole", "", "", 10 * time.Minute, false},
+		{"Stopped", types.SpendWhyInterrupted, types.SpendUnknown, 8 * time.Minute, true},
+		{"Told", types.SpendWhyReplyDropped, types.SpendCut, 5 * time.Minute, true},
 	} {
 		payload, err := json.Marshal(types.ExecutorCollected{Agent: "a-" + c.role, RoleName: c.role,
 			TurnID: "run-" + c.role, LaunchID: "job-" + c.role, Harness: "claude-code",
-			HarnessVersion: "2.1." + strconv.Itoa(i), SpendGapWhy: types.SpendWhyLostUnread,
+			HarnessVersion: "2.1." + strconv.Itoa(i), SpendGapWhy: c.why,
 			InputTokens: 10, OutputTokens: 2, TotalTokens: 12, SpendGap: c.gap, SpendGapExpected: c.expected})
 		if err != nil {
 			t.Fatal(err)

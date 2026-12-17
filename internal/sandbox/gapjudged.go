@@ -17,21 +17,24 @@ var killedUnread = []types.SpendGapWhy{types.SpendWhyNoResult, types.SpendWhyRec
 // job ended, which no runner can tell. ended says the engine ended the job, or
 // saw it working as it did.
 //
-// A JOB THE ENGINE KILLED WITH ITS SCRIPT was interrupted, whatever closing
-// record that cost ([killedUnread]), and reads so on every runner. AND A GAP THE
-// RUN'S OWN END MAKES IS EXPECTED ([types.SpendGapWhy.Expected]): one it was asked
-// for, by its script's record or this read's sight of it, or its round cap. A
-// harness that went by itself before its job was ended was not stopped, nor was
-// one the kernel killed for memory, whoever asked after.
+// A GAP THE RUN'S OWN END MAKES IS EXPECTED ([types.SpendGapWhy.Expected]): one
+// its script recorded being asked for, or its round cap. A harness that went by
+// itself before that was not stopped, nor was one the kernel killed for memory,
+// whoever asked after. NONE IS WHERE THE SCRIPT WAS KILLED: what it had yet to
+// record may be every request the run finished, which no cap then counts, and a
+// script that outlives its end is worth a look. Where the engine killed it, the
+// closing record that cost ([killedUnread]) is named for the kill.
 func (r Result) gapJudged(ended bool) Result {
 	if !r.SpendGap.Gapped() {
 		return r
 	}
-	killed := ended && !r.ScriptFinished && !r.OutOfMemory
-	if killed && slices.Contains(killedUnread, r.SpendGapWhy) {
-		r.SpendGapWhy = types.SpendWhyInterrupted
+	if !r.ScriptFinished {
+		if ended && !r.OutOfMemory && slices.Contains(killedUnread, r.SpendGapWhy) {
+			r.SpendGapWhy = types.SpendWhyJobKilled
+		}
+		return r
 	}
-	stopped := !r.OutOfMemory && (killed || r.JobEnd != "" || r.RoundCapped)
-	r.SpendGapExpected = r.SpendGapWhy.Expected(stopped, r.ScriptFinished && !r.HarnessCutOff)
+	stopped := !r.OutOfMemory && (r.JobEnd != "" || r.RoundCapped)
+	r.SpendGapExpected = r.SpendGapWhy.Expected(stopped, !r.HarnessCutOff)
 	return r
 }

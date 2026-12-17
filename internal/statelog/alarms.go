@@ -1918,10 +1918,13 @@ var table = []rule{
 			"Otherwise it is a harness release this build does not read, its usage or its lost requests (\"" +
 			string(types.SpendWhyLostUnread) + "\"): the alarm names the release the newest ran on. " +
 			"Run a release this build reads, or take the Crewlet build that measured that one. " +
+			"\"" + string(types.SpendWhyJobKilled) + "\" is a run the engine had to kill with its script, so even the " +
+			"requests it finished may be uncounted: its node logged the kill as sandbox_job_killed. " +
 			"An unknown launch (spend_gap unknown) counted nothing against the cap; a " +
 			"cut one counted what was read, a lower bound, and draws as \"at least\" its figure. Both " +
-			"are counted on crewlet.executor.spend.gaps by kind. A launch short only because a person or a " +
-			"limit stopped it, or a message reached it as the model answered, raises nothing here. The alarm clears " + spoken(SpendUnreadWindow) +
+			"are counted on crewlet.executor.spend.gaps by kind. A launch whose finished requests were " +
+			"read, short only because a person or a limit stopped it or a message reached it as the model answered, " +
+			"raises nothing here. The alarm clears " + spoken(SpendUnreadWindow) +
 			" after the newest such launch. See docs/guides/budgets-and-spend.md, Spend Crewlet could " +
 			"not read.",
 	},

@@ -8,14 +8,15 @@ import (
 )
 
 // A GAP THE RUN'S OWN END MAKES IS EXPECTED, AND NO OTHER: on the record of a
-// launch a person stopped, in its first request or after an answer, one a message
-// reached as the model answered, and one the engine had to kill, its script's
-// closing record lost with it. A lost request is not, nor is the same cut made by
-// the kernel's kill or a crash, even where the stop came after.
+// launch a person stopped, in its first request or after an answer, and one a
+// message reached as the model answered. A lost request is not, nor is the same
+// cut made by the kernel's kill or a crash, even where the stop came after, nor
+// any gap of a job killed with its script, whose finished requests may be unread:
+// that reads as the kill.
 //
-// Mutation: expect every interruption, or every gap of a stopped run; read a
-// stop's kill as the harness's own end; or leave the verdict off the record, and
-// a row goes red.
+// Mutation: expect every interruption, every gap of a stopped run or a killed
+// script's; name a kill as its runner does; or leave the verdict off the record,
+// and a row goes red.
 func TestAGapItsRunsOwnEndMakesIsExpected(t *testing.T) {
 	t.Parallel()
 	cut := func(why types.SpendGapWhy) Result {
@@ -25,6 +26,7 @@ func TestAGapItsRunsOwnEndMakesIsExpected(t *testing.T) {
 	unread := func(why types.SpendGapWhy) Result { return Result{SpendGap: types.SpendUnknown, SpendGapWhy: why} }
 	asked := func(r *Result) { r.JobEnd, r.HarnessCutOff = JobEndAsked, true }
 	died := func(r *Result) { r.HarnessCutOff = true }
+	noScript := func(r *Result) { r.ScriptFinished = false }
 	noMemory := func(r *Result) { r.HarnessCutOff, r.OutOfMemory = true, true }
 	for name, c := range map[string]struct {
 		stopped  bool
@@ -35,7 +37,10 @@ func TestAGapItsRunsOwnEndMakesIsExpected(t *testing.T) {
 		"stopped in its first request":  {true, with(unread(types.SpendWhyInterrupted), func(r *Result) { r.ScriptFinished = true; asked(r) }), "", true},
 		"stopped after an answer":       {true, with(cut(types.SpendWhyInterrupted), asked), "", true},
 		"stopped as a sub-agent asked":  {true, with(cut(types.SpendWhySubagentCut), asked), "", true},
-		"stopped by a kill":             {true, unread(types.SpendWhyRecordUnreached), types.SpendWhyInterrupted, true},
+		"killed as it was stopped":      {true, with(unread(types.SpendWhyNoResult), func(r *Result) { r.Turns = 3 }), types.SpendWhyJobKilled, false},
+		"killed, its first part read":   {true, with(cut(types.SpendWhyRecordUnreached), noScript), types.SpendWhyJobKilled, false},
+		"killed, its stream read":       {true, with(cut(types.SpendWhyInterrupted), noScript), "", false},
+		"killed, a reply dropped":       {true, with(cut(types.SpendWhyReplyDropped), noScript), "", false},
 		"stopped, a request lost":       {true, with(cut(types.SpendWhyRequestLost), asked), "", false},
 		"stopped, its figure missing":   {true, with(unread(types.SpendWhyUsageLineMissing), func(r *Result) { r.ScriptFinished = true; asked(r) }), "", false},
 		"out of memory, then stopped":   {true, with(cut(types.SpendWhyInterrupted), func(r *Result) { asked(r); noMemory(r) }), "", false},
