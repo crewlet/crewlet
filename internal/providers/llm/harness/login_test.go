@@ -915,7 +915,10 @@ func TestCapturingATokenStillShowsTheOperatorTheVendorsPrompts(t *testing.T) {
 
 // The captured stream is a rendered UI, not a report: it carries colour,
 // cursor moves, OSC-8 hyperlinks and \r redraws. A frame of decoration must
-// read as empty rather than be stored as the company's credential.
+// read as empty rather than be stored as the company's credential. Claude
+// Code ends by closing its terminal modes with CSI sequences whose parameter
+// bytes include `>` and `<` (`\x1b[>4m\x1b[<u`, measured on 2.1.310 to 2.1.330),
+// which the pattern read as text. Mutation: narrow the parameter bytes again.
 func TestATerminalFrameIsNotMistakenForAToken(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct{ raw, want string }{
@@ -924,6 +927,7 @@ func TestATerminalFrameIsNotMistakenForAToken(t *testing.T) {
 		"redraw with \\r":        {"waiting...\rsk-ant-oat01-C", "sk-ant-oat01-C"},
 		"decoration only at end": {"sk-ant-oat01-D\n\x1b[?25h\x1b[2K\n", "sk-ant-oat01-D"},
 		"nothing but decoration": {"\x1b[2K\x1b[?25h\n", ""},
+		"terminal modes closed":  {"sk-ant-oat01-E\r\n\x1b[>4m\x1b[<u\x1b[?1004l\x1b[?2004l", "sk-ant-oat01-E"},
 	}
 	for name, c := range cases {
 		if got := lastPrintedLine(c.raw); got != c.want {

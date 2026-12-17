@@ -194,7 +194,7 @@ func (p *Provider) CaptureToken(ctx context.Context, stamp Stamper, in io.Reader
 // words: CSI (cursor, colour), OSC (window title, and the hyperlinks a modern
 // harness wraps a sign-in URL in), and the bare two-character escapes.
 var ansiEscape = regexp.MustCompile(
-	"\x1b\\[[0-9;?]*[ -/]*[@-~]" + // CSI
+	"\x1b\\[[0-?]*[ -/]*[@-~]" + // CSI: parameter bytes 0x30-0x3F, as `\x1b[>4m`
 		"|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)" + // OSC, both terminators
 		"|\x1b[@-Z\\\\-_]") // the rest
 
