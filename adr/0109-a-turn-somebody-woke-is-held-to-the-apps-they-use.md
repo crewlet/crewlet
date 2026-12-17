@@ -3,12 +3,10 @@
 - **Status:** accepted
 - **Authority:** `internal/authz`
 - **Enforced-by:**
-  - `internal/authz.TestAnAskerCoversATurnOnlyHoldingEveryAppItHolds`
-  - `internal/authz.TestDecideWithinAppsAndHoldsAppAgreeOnEveryApp`
-  - `internal/engine.TestASeatsRequestJoinsARunningTurnWithNoAsk`
-  - `internal/engine.TestANarrowerWritersRequestWaitsForATurnOfItsOwn`
-  - `internal/engine.TestNothingTheModelWritesDecidesWhetherARequestJoins`
-  - `internal/engine.TestAWriterWhoseAppsCannotBeReadJoinsNothingYet`
+  - `internal/engine.TestAnotherWritersRequestIsATurnOfItsOwn`
+  - `internal/engine.TestTheRequestersOwnWakeJoins`
+  - `internal/engine.TestATurnNobodyWokeIsJoinedByNobody`
+  - `internal/engine.TestAnotherWritersWordsNeverReachTheRunningTurn`
   - `internal/sandbox.TestPendingStoreContract`
   - `internal/authz.TestARequesterWithoutTheAppRefusesItsVerbs`
   - `internal/authz.TestTheAskedArmAdmitsTheRequesterTheAskNames`
@@ -122,7 +120,7 @@
   - `internal/estate.TestAHomesQueueReadIsReadWholeOrRefused`
   - `internal/gitlet/host.TestABoxPushCarriesWhomItsRunWorksFor`
   - `internal/gitlet/host.TestABoxACredentialsTurnLaunchedPushesOnlyItsSeatsOwnWork`
-  - `internal/engine.TestAnInputWakeFromAnotherWriterJoinsAsInformationAndBindsTheTurn`
+  - `internal/engine.TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn`
   - `internal/agent/prompts.TestAnotherWritersWakeIsToldAsInformation`
 - **Measured:** `iamdomain.BenchmarkRequester`: one seat's requester, its holder and the holder's grants, is about 75 µs a question at people=100 and at people=10000 alike (beside as many removal tombstones), against about 64 µs for the seat's holder alone before. The document's decode adds about a fifth to the seeks, which still dominate. So the grants are read from the document the row already carries, and no column holds them apart.
 - **Cost-when-tried:** the ceiling before this gave every person every app (`internal/engine/requesters.go`: "holding every app and never admin … and never the grants"). A person the company kept off Worklet, Doclet, Chatlet or authoring artifacts could message any agent and have it use the app for them. ADR-0034's "writes for them only what they could write" was false for the authoring app. Worklet, Doclet and Chatlet tools were never decided for the requester at all.
@@ -213,29 +211,23 @@ amendment.
 ## Amendment: a turn may read another writer's input
 
 A turn still works for one requester: its apps, the `WorkingFor` its writes carry and the requester its
-asks hand on are that one's. But a running run may READ another writer's message about its work that the
-busy seat's triage found to be input ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)):
+asks hand on are that one's. But a running run may READ a message about its work from a person who leads
+the seat that the busy seat's triage found to be input ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)):
 handed as a wake item told as somebody else's information and never a request, claimed once a step reads
 it, its delivery dropped `joined`, and the answer it was owed binding the turn, which answers it in that
-writer's conversation. The turn never acts on another writer's request on its own word: a request waits for
-a turn of its own, held to its own writer.
+writer's conversation. Any other writer's message is a turn of its own (the amendment below).
 
-## Amendment: another writer's request joins by the apps its writer holds
+## Amendment: another writer's request is a turn of its own
 
-A wake from somebody the running turn does not work for joins that turn only where its writer holds every
-app the turn holds. The engine composes both by the gate's own composer (`builtin.CeilingOfTurn`): the writer
-as the turn their wake would start (a carrier included, so a seat writing for a person is that person), and
-the turn off its run's record, where one naming nobody holds every app. `authz.Covers` compares them app by
-app by the predicate `authz.DecideWithinApps` decides by (`authz.HoldsApp`). A writer holding fewer (a person
-or a credential with narrower grants) waits for a turn of its own, worked with their own apps, decided before
-any model weighs the wake, so no triage ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md))
-can join their words; a person who leads the seat is weighed as ADR-0168 says. A writer who holds every app
-is triaged as ADR-0168 says, and their request joins as a steer note under their own name, their words in
-their fence, read from the delivery waiting on the inbox: the turn works on it with its requester's apps,
-every one of which the writer holds, and the agent decides when in the turn to take it up; the answer it was
-owed binds the turn. A side that cannot be composed decides nothing, and the next read asks again. No person
-is asked, and nothing the model wrote takes part. Every agent seat holds every app, so a seat's request joins
-a turn worked for anybody.
+A request runs with its own writer's authority. A wake joins a running turn only where its writer is that
+turn's requester, the same principal its carrier composes
+([ADR-0167](0167-a-busy-seats-wake-from-its-requester-joins-the-running-run.md)); a person who leads the
+seat is weighed as [ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)
+says. A wake from any other writer is decided before the triage: it is never triaged, filed or absorbed,
+and no person is asked about it. It waits for a turn of its own, worked for its own writer, which takes
+the seat's other run where it relates to no run and otherwise starts once the run it relates to ends
+([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)). A turn nobody woke has no
+requester, so no wake joins it but a lead's.
 
 ## Amendment: a requester crosses every ask
 

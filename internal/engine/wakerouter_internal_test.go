@@ -201,10 +201,7 @@ func newRouterRigFor(t *testing.T, requester, conversation string) *routerRig {
 	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
 	seen := ledgerstore.NewMemorySeenThrough()
 	runs.seeingThrough(seen)
-	// EVERY PERSON OF THE RIGS HOLDS EVERY APP: another writer's request is
-	// weighed by the apps they hold (joinrequest.go), and a case narrows them.
-	e := &Engine{backends: &Backends{Queue: q, Fleet: fleet}, runSteers: runs,
-		router: peopleRouter(t, map[string][]iam.Grant{"lead": iam.Apps, "boss": iam.Apps, "ceo": iam.Apps}, nil)}
+	e := &Engine{backends: &Backends{Queue: q, Fleet: fleet}, runSteers: runs}
 	chart := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE"}, {Name: "Lead", Kind: org.KindHuman}}}
 	e.epoch.current.Store(&Company{Org: chart})
 	e.notify.registry = notify.NewRegistry(chart, nil)

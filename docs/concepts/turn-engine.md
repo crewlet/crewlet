@@ -612,16 +612,15 @@ as a wake, rendered as that writer's message rather than a note
 **A lead's chat message steers like `steer_turn`**: a message to the busy seat
 from a person who leads it, which the seat's triage finds redirects the work,
 is filed as that person's note, under a note's seal and bounds, several in one
-read as one note; anybody else's information about the work joins as a wake,
-and a request waits for a turn of its own
+read as one note; a lead's information about the work joins as a wake, and a
+request waits for a turn of its own
 ([Code Sandbox](code-sandbox.md#notes-to-a-running-run),
 [ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)).
-**Another writer's request steers too** where they hold every app the run's
-turn holds (every agent seat does): it is filed as their own note saying they
-asked, their words in their fence, and the run takes it up as part of the work.
-From somebody holding fewer apps it waits for a turn of its own, worked with
-their apps; no person or model decides it
-([Code Sandbox](code-sandbox.md#another-writers-request-joins-by-its-apps),
+**Another writer's request is a turn of its own**: a request runs with its own
+writer's authority, so a message from somebody other than the run's requester,
+a person or an agent seat, and not a lead of the seat, never steers the run. It
+waits for a turn of its own, worked for its own writer
+([Code Sandbox](code-sandbox.md#another-writers-request-is-a-turn-of-its-own),
 [ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)).
 
 ### Rules

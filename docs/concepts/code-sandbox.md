@@ -3325,25 +3325,25 @@ which other seats' runs on that work find it ([A seat's runs see each
 other](#a-seats-runs-see-each-other)); one a late call's write could not keep is
 said (`sandbox_run_written_keys_unkept`) and kept by its next recorded call.
 
-**Another writer's message about the work, and a lead's, is triaged.** A wake
-the requester rule leaves that was written in the run's conversation, about its
-work item, about a record the run wrote, or by somebody who [leads the seat](organization-model.md#management-hierarchy) is
-described once per job by one call on the seat's `llm_triage` chain (falling
+**The requester's message about the work, and a lead's, is triaged.** A wake
+the requester rule leaves, from the run's requester or somebody who
+[leads the seat](organization-model.md#management-hierarchy), that was written in
+the run's conversation, about its work item, about a record the run wrote, or
+by that lead is described once per job by one call on the seat's `llm_triage` chain (falling
 back to `llm`, then `default`): `input`, `steer`, `request` or `noise`. The
 model only describes it; the engine decides (ADR-0168):
 
 | Triage | What the engine does |
 |---|---|
-| `input` | Files it as a wake from anybody, its line adding that the writer is not whom the turn works for: information to read and, where it asks, answer where it was written, never a request to act on. Claimed at its read, as above. |
-| `steer` | From a person the chart says leads the seat, files it as that lead's [note](turn-engine.md#steering-a-running-turn), several of their messages in one read as one note, oldest first; claimed at the filing (`joined`, naming the turn). While a note of theirs waits unread, their next messages wait to become the next note; past the turn's ten notes they stay. Anybody else's steer is a request. |
-| `request` | From somebody other than the run's requester (a non-lead's `steer` too), [joins the running work](#another-writers-request-joins-by-its-apps) as their steer note where they hold every app the run's turn holds; otherwise it stays for a turn of its own, held to its own writer. |
+| `input` | Files it as a wake, a lead's line adding that the writer is not whom the turn works for: information to read and, where it asks, answer where it was written, never a request to act on. Claimed at its read, as above. |
+| `steer` | From a person the chart says leads the seat, files it as that lead's [note](turn-engine.md#steering-a-running-turn), several of their messages in one read as one note, oldest first; claimed at the filing (`joined`, naming the turn). While a note of theirs waits unread, their next messages wait to become the next note; past the turn's ten notes they stay. Any other steer is a request. |
+| `request` | Stays for a turn of its own, held to its own writer. |
 | `noise` | Absorbed (recorded worked by the running turn, `turn_trigger_skipped` disposition `absorbed` naming it) only when it owes nothing (no answer owed, not addressed to the seat, no question put to it) and was written in the run's own conversation. A person's message to the seat there (a reply in a thread it follows) is absorbed only once its Chatlet receipt says so. One that owes anything, or comes from another thread or room, stays for a turn of its own. |
 
 The triage is told where the wake was written against the run's conversation,
 so the same words in another thread read as that thread's request, not a repeat
 of the running task. **A person's Chatlet message a running turn takes says so
-on its receipt**: read as a wake, filed as a lead's note or another writer's,
-it reads "taken into its running work" until the seat answers; absorbed, it
+on its receipt**: read as a wake or filed as a lead's note, it reads "taken into its running work" until the seat answers; absorbed, it
 reads as settled, "nothing to answer, read in its running work". A message
 that keeps the seat no receipt, or is gone, is never absorbed.
 
@@ -3353,36 +3353,23 @@ answer) leaves the wake queued, logged `seat_wake_triaged` and counted
 is charged to the seat's budget as the turn's `wake_triage` spend. Every other
 wake waits with no call.
 
-### Another writer's request joins by its apps
+### Another writer's request is a turn of its own
 
-A message from somebody the run does not work for never runs with more apps
-than its writer holds, and no person or model decides that
+A request runs with its own writer's authority
 ([ADR-0109](https://github.com/crewlet/crewlet/blob/main/adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)'s
-amendment "another writer's request joins by the apps its writer holds"). The
-router compares the apps its writer holds (a seat writing for a person counts
-as that person) with those the run's turn holds, as the run's requester holds
-them, every app where the run works for nobody. Every agent seat holds every
-app, so a seat's request always qualifies.
+amendment "another writer's request is a turn of its own"). A message joins a
+running turn only from its requester, the same person, seat or credential the
+turn works for; a person who leads the seat is weighed as above. A message from
+anybody else, a person or an agent seat, is decided before the triage: it is
+never triaged, filed into the running work or absorbed, and nobody is asked
+about it. It waits for a turn of its own, worked for its own writer, which
+starts beside the run where it relates to no run and once the run it relates
+to ends otherwise. A turn nobody woke has no requester, so only a lead's
+message joins it.
 
-- **A writer holding fewer apps** (a person or a credential with narrower
-  grants) stays for a turn of its own, worked with their own apps. That is
-  decided before the triage weighs the message, so no triage can join it, as
-  information or anything else; a person who leads the seat is weighed as above.
-- **A writer holding every app** is triaged as above, and their request joins
-  at the run's next step as a [steer note](turn-engine.md#steering-a-running-turn)
-  under their own name, saying they asked, their words in their fence. It is
-  read from the message waiting on the inbox. The agent decides when in the
-  turn to take it up. It counts against the turn's notes; past the cap it
-  stays. Its delivery is claimed at the filing (`turn_trigger_skipped`
-  `joined`, naming the turn), and the answer it was owed binds the turn,
-  answered where it was written.
-- **A writer whose apps cannot be read** (the identity directory unreachable)
-  is decided at the router's next read.
-
-The router counts a narrower writer's message as `narrower` on
-`crewlet.seat.wakes.routed`, and logs `seat_wake_request_joined` naming the
-wake, the turn and the writer for a request that joins. A person whose message
-waits is [told why,
+The router counts such a message as `another_writer` on
+`crewlet.seat.wakes.routed`, and logs `seat_wake_left_queued` with the reason
+`another_writer`. A person whose message waits is [told why,
 once](event-system.md#a-person-waiting-goes-first-the-priority-lane).
 
 A proxy between the boxes and `CREWLET_MCP_BRIDGE_URL` holds a poll open for

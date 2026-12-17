@@ -275,13 +275,19 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 	// the turn's records, which no other node judges.
 	t.deadline = wallClockDeadline(e.FleetTime(), req.TimeoutSeconds)
 	t.role, t.agentID = seatIdentity(company, req.Handle)
-	who := e.whoAskedOf(company, req.Handle, req.Events, req.Ask())
-	t.interactions, t.senders, t.requester = who.interactions, who.senders, who.requester
-	t.requesterLogin, t.requesterApps, t.workingFor = who.login, who.apps, who.workingFor
+	// OFF THE ASK: a coalesced conversation's interactions come from the
+	// merged digest's own constituent list, which is the same set the
+	// partition held and the one place a merge combined them.
+	t.interactions = e.interactionsOf(req.Ask(), req.Handle)
 	// ONE READING OF WHO WROTE THE ASK, for the judgements that read it now
 	// and for the record that keeps it.
 	t.askParts = e.askOf(req)
 	t.ask, t.askLabel = t.askParts.Text(), t.askParts.Label()
+	t.senders = sendersSpoken(t.interactions)
+	t.requester = requesterIdentity(company, requesterOf(req.Events, t.interactions, req.Handle))
+	t.requesterLogin, t.requesterApps = credentialRequesterOf(req.Events, req.Ask(),
+		t.interactions, req.Handle)
+	t.workingFor = workingForIn(req.Events)
 	// The turn's own span, not the trigger's: the dispatcher restored the
 	// trigger's trace onto ctx before runTurn opened the turn span, so the trace
 	// id is the trigger's and the span id this turn's, parented on the trigger.
@@ -948,31 +954,6 @@ func seatAgentID(company *Company, handle string) (string, bool) {
 		return "", false
 	}
 	return id.String(), true
-}
-
-// whoAsked is who a turn of a seat that its events woke works for: the parts
-// its requester ceiling is composed from (builtin.CeilingOfTurn). One reading
-// for a turn and for a wake weighed beside a running one ([Engine.askerCovers]),
-// so both are composed alike.
-type whoAsked struct {
-	interactions     []types.InboundInteraction
-	senders          []types.CanonicalIdentity
-	requester, login string
-	apps             []iam.Grant
-	workingFor       *types.WorkingFor
-}
-
-// whoAskedOf is [whoAsked] for a turn of seat handle that evs woke, ask its
-// ask's constituents. OFF THE ASK: a coalesced conversation's interactions come
-// from the merged digest's own constituent list, the one place a merge
-// combined them.
-func (e *Engine) whoAskedOf(company *Company, handle string, evs, ask []*events.Event) whoAsked {
-	w := whoAsked{interactions: e.interactionsOf(ask, handle)}
-	w.senders = sendersSpoken(w.interactions)
-	w.requester = requesterIdentity(company, requesterOf(evs, w.interactions, handle))
-	w.login, w.apps = credentialRequesterOf(evs, ask, w.interactions, handle)
-	w.workingFor = workingForIn(evs)
-	return w
 }
 
 // requesterIdentity is a requester's handle, or "" for one the org does not

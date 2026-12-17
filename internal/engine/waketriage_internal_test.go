@@ -58,9 +58,9 @@ func TestOnlyAWakeAboutTheRunsWorkOrFromItsLeadIsTriaged(t *testing.T) {
 	}
 }
 
-// THE ENGINE DECIDES WHAT FOLLOWS A TRIAGE, NEVER THE MODEL. Input joins from
-// anybody; a steer joins as a note only from a person the chart says leads the
-// seat, and is a request from anybody else; a request waits; noise is absorbed
+// THE ENGINE DECIDES WHAT FOLLOWS A TRIAGE, NEVER THE MODEL, for the wakes it
+// weighs (the requester's and a lead's). Input joins; a steer joins as a note
+// only from a person the chart says leads the seat, and is a request otherwise; a request waits; noise is absorbed
 // only owing nothing, from the run's own conversation, and, a person's message
 // to the seat, one whose receipt says so; a triage that decided nothing waits.
 //
@@ -325,23 +325,23 @@ func personNotes(t *testing.T, r *routerRig) []steer.Note {
 	return out
 }
 
-// AN INPUT WAKE FROM ANOTHER WRITER JOINS AS INFORMATION, AND ONCE READ IT IS
-// CLAIMED AND BINDS THE TURN. Triaged input, it is filed as a wake item the run
-// is told is somebody else's information and never a request; read by a step,
+// AN INPUT WAKE FROM A LEAD OF THE SEAT JOINS AS INFORMATION, AND ONCE READ IT
+// IS CLAIMED AND BINDS THE TURN. Triaged input, it is filed as a wake item the
+// run is told is somebody else's information and never a request; read by a step,
 // its delivery is skipped joined naming the turn, and the answer it asks for
 // binds the resumed turn as the requester's own wake does (ADR-0109's
 // amendment).
 //
 // Mutation: drop the Informs flag from the filed wake, or its owed answer
 // from turnReply, and this goes red.
-func TestAnInputWakeFromAnotherWriterJoinsAsInformationAndBindsTheTurn(t *testing.T) {
+func TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newTriageRig(t, decisionRun("input", "a fact the work needs"))
-	fact := r.post(t, "ceo", "chat:C1", "the customer is on the EU region", 7)
+	fact := r.post(t, "boss", "chat:C1", "the customer is on the EU region", 7)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
 	if got := r.filed(t); !slices.Equal(got, []string{fact.ID.String()}) {
-		t.Fatalf("the record holds wakes %v, want the other writer's input", got)
+		t.Fatalf("the record holds wakes %v, want the lead's input", got)
 	}
 	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
 	viewHolds(t, box, 1)
@@ -367,8 +367,8 @@ func TestAnInputWakeFromAnotherWriterJoinsAsInformationAndBindsTheTurn(t *testin
 	}
 }
 
-// NOISE IS ABSORBED ONLY OWING NOTHING, AND A FAILED TRIAGE STAYS. A message to
-// the room that asks nothing, triaged noise, is recorded worked by the running
+// NOISE IS ABSORBED ONLY OWING NOTHING, AND A FAILED TRIAGE STAYS. A lead's
+// message to the room that asks nothing, triaged noise, is recorded worked by the running
 // turn and its delivery skipped absorbed naming the turn; the same verdict on a
 // message addressed to the seat, which owes an answer, stays; so does a wake
 // whose triage decided nothing.
@@ -380,9 +380,9 @@ func TestNoiseIsAbsorbedOnlyOwingNothingAndAFailedTriageStays(t *testing.T) {
 	ctx := t.Context()
 	r := newTriageRig(t, decisionRun("noise", "thanks"), decisionRun("noise", "thanks"),
 		llmtest.Run{Responses: []llmtest.Response{{Text: "unsure"}}})
-	chatter := r.publish(t, "ceo", "chat:C1", "nice work everyone", 7, false)
-	owing := r.post(t, "ceo", "chat:C1", "thanks!", 8)
-	unsure := r.post(t, "ceo", "chat:C1", "hmm", 10)
+	chatter := r.publish(t, "boss", "chat:C1", "nice work everyone", 7, false)
+	owing := r.post(t, "boss", "chat:C1", "thanks!", 8)
+	unsure := r.post(t, "boss", "chat:C1", "hmm", 10)
 	memo := newRouteMemo()
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
 	if got := r.filed(t); len(got) != 0 {

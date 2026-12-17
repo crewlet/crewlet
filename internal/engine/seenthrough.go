@@ -39,10 +39,6 @@ const (
 	// skipTriaged: a running turn's triage found it noise owing nothing
 	// ([absorbedKey], ADR-0168).
 	skipTriaged
-	// skipJoinedRequest: another writer's request, they holding every app a
-	// running turn holds, filed as their steer note there ([joinedRequestKey],
-	// ADR-0109).
-	skipJoinedRequest
 )
 
 // absorbed reports whether ev is at or below its seat's mark for its

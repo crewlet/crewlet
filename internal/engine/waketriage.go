@@ -345,10 +345,11 @@ const (
 // ([receiptOf]).
 type wakeFacts struct{ requester, lead, person, owes, here, addresses, marked bool }
 
-// gateOf is the engine's decision on v for a wake of facts (ADR-0168). Input
-// joins from anybody; a steer joins as a note only from a person who leads the
-// seat, and anybody else's is a request; a request waits; noise is absorbed
-// only where [absorbable]; a failure waits.
+// gateOf is the engine's decision on v for a wake of facts (ADR-0168), of the
+// requester or a lead, the only writers triaged (ADR-0109). Input joins; a
+// steer joins as a note only from a person who leads the seat, and is a request
+// otherwise; a request waits; noise is absorbed only where [absorbable]; a
+// failure waits.
 func gateOf(v triageVerdict, f wakeFacts) gateAction {
 	switch {
 	case v.failed():
@@ -487,15 +488,16 @@ func (r *routeRead) addSteer(run sandbox.PendingRun, lead string, w steer.Wake) 
 
 // Why a triaged wake stays, beside [routeOf]'s, as seat_wake_left_queued says.
 const (
-	stayTriageSpent = "triage_spent"  // the job weighed [maxJobTriages] already
-	stayNotLead     = "not_lead"      // a steer from somebody who does not lead the seat
-	stayOwes        = "owes"          // noise that owes an answer, so never absorbed
-	stayElsewhere   = "elsewhere"     // noise from another conversation, so never absorbed
-	stayUnmarked    = "unmarked"      // a person's noise whose message cannot say it was absorbed
-	stayRequest     = "request"       // asks for work of its own
-	stayNotesSpent  = "notes_spent"   // the turn took every note it takes
-	stayNoLedger    = "no_ledger"     // no completion ledger to record it worked in
-	stayUndecided   = "triage_failed" // the triage decided nothing
+	stayTriageSpent   = "triage_spent"   // the job weighed [maxJobTriages] already
+	stayNotLead       = "not_lead"       // a steer from somebody who does not lead the seat
+	stayOwes          = "owes"           // noise that owes an answer, so never absorbed
+	stayElsewhere     = "elsewhere"      // noise from another conversation, so never absorbed
+	stayUnmarked      = "unmarked"       // a person's noise whose message cannot say it was absorbed
+	stayRequest       = "request"        // asks for work of its own
+	stayAnotherWriter = "another_writer" // neither the requester nor a lead of the seat wrote it: never triaged
+	stayNotesSpent    = "notes_spent"    // the turn took every note it takes
+	stayNoLedger      = "no_ledger"      // no completion ledger to record it worked in
+	stayUndecided     = "triage_failed"  // the triage decided nothing
 )
 
 // triageRun weighs ev, which [routeOf] left on the inbox for run and which is a
@@ -514,23 +516,15 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 	}
 	person := o.login == "" && e.seatIsHuman(o.requester)
 	requester := isRequester(run, o)
-	// ANOTHER WRITER HOLDING FEWER APPS THAN THE TURN waits for a turn of its
-	// own BEFORE ANY MODEL WEIGHS IT, so no triage can join their words
-	// (joinrequest.go); a person who leads the seat is weighed as ADR-0168 says.
-	covers := requester
-	if !requester {
-		var err error
-		if covers, err = e.askerCovers(ctx, handle, run, ev); err != nil {
-			log.WarnContext(ctx, "seat_wake_asker_unread", "seat", handle, "turn_id", run.TurnID, "wake_id", id,
-				"error", err.Error(), "detail", "whom it asks for could not be composed; the next read asks again")
-			return
-		}
-		if !covers && (!rel.lead || !person) {
-			memo.mark(job, id)
-			e.noteRouted(ctx, handle, run, id, routeLeftQueued, ruleNarrower, stayNarrower, nil)
-			e.tellWaiting(ctx, handle, ev, id, person)
-			return
-		}
+	// ANOTHER WRITER'S WAKE IS A TURN OF ITS OWN (ADR-0109's amendment): a
+	// request runs with its own writer's authority, so a wake from neither the
+	// turn's requester nor a person who leads the seat (ADR-0168) is decided
+	// here, before any triage, and joins nothing.
+	if !requester && (!rel.lead || !person) {
+		memo.mark(job, id)
+		e.noteRouted(ctx, handle, run, id, routeLeftQueued, ruleAnotherWriter, stayAnotherWriter, nil)
+		e.tellWaiting(ctx, handle, ev, id, person)
+		return
 	}
 	v, known := memo.verdict(job, id)
 	if !known {
@@ -571,15 +565,6 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 			why = stayOwes
 		case v.decision == triageNoise:
 			why = stayUnmarked
-		}
-		// ANOTHER WRITER'S REQUEST JOINS where they hold every app the turn
-		// holds (joinrequest.go); one holding fewer waits for its own turn.
-		if why == stayRequest || why == stayNotLead {
-			if covers {
-				e.fileRequest(ctx, handle, run, w, v.rule(), ev, memo)
-				return
-			}
-			why = stayNarrower
 		}
 		memo.mark(job, id)
 		e.noteRouted(ctx, handle, run, id, routeLeftQueued, v.rule(), why, nil)

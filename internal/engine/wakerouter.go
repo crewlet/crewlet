@@ -95,14 +95,14 @@ const (
 	ruleTriageRequest routeRule = "triage_request"
 	ruleTriageNoise   routeRule = "triage_noise"
 	ruleTriageFailed  routeRule = "triage_failed"
-	// ruleNarrower: from another writer holding fewer apps than the turn,
-	// left for a turn of its own before any triage (joinrequest.go).
-	ruleNarrower routeRule = "narrower"
+	// ruleAnotherWriter: from neither the turn's requester nor a person who
+	// leads the seat, left for a turn of its own before any triage.
+	ruleAnotherWriter routeRule = "another_writer"
 )
 
 // routeRules is the closed set.
 var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleWrote, ruleNone, ruleRun, ruleTriageInput,
-	ruleTriageSteer, ruleTriageRequest, ruleTriageNoise, ruleTriageFailed, ruleNarrower}
+	ruleTriageSteer, ruleTriageRequest, ruleTriageNoise, ruleTriageFailed, ruleAnotherWriter}
 
 // Valid reports whether r is one of [routeRules].
 func (r routeRule) Valid() bool { return slices.Contains(routeRules, r) }
