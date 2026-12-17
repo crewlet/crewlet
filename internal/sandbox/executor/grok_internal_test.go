@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -459,6 +460,29 @@ func TestGrokDeniesOnlyToolsItIsOffered(t *testing.T) {
 	for _, d := range grokDenied {
 		if !slices.Contains(tools.Offered, d) || slices.Contains(tools.DenyRefused, d) {
 			t.Errorf("the run denies %s, which 2.0.15 does not offer as a name it denies", d)
+		}
+	}
+}
+
+// A GROK RUN IS OFFERED NO GOAL TOOL, CAPPED OR NOT: 2.0.15 continues a goal
+// with no bound that stops it cleanly ([grokDenied]), so the script denies
+// CreateGoal and UpdateGoal on an uncapped run and on a capped one alike.
+//
+// Mutation: deny them only where uncapped, or nowhere — a case fails.
+func TestAGrokRunIsOfferedNoGoalToolCappedOrNot(t *testing.T) {
+	t.Parallel()
+	denied := regexp.MustCompile(`--disallowed-tools '?([A-Za-z,]+)'?`)
+	for _, turnCap := range []int{0, 3} {
+		req := sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: turnCap}}
+		script := grokScript(req, Session{ID: "11111111-2222-4333-8444-00000000a001"}, Paths{Home: t.TempDir()}, time.Minute)
+		m := denied.FindStringSubmatch(script)
+		if m == nil {
+			t.Fatalf("cap %d: the script passes no --disallowed-tools:\n%s", turnCap, script)
+		}
+		for _, tool := range []string{"CreateGoal", "UpdateGoal"} {
+			if !slices.Contains(strings.Split(m[1], ","), tool) {
+				t.Errorf("cap %d: --disallowed-tools %s, want %s among them", turnCap, m[1], tool)
+			}
 		}
 	}
 }

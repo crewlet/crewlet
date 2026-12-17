@@ -1049,6 +1049,8 @@ grok --output-format streaming-json --always-approve --no-auto-update --no-memor
 
 **Its cap is held** by `--max-turns`, in Grok, and by the engine's count of its daemon logs ([Each runner's cap](#each-runners-cap)): the request lines written since the run began, each `invocationId` once, read through the box as the run goes.
 
+**No run is offered Grok's goal tools** (`CreateGoal`, `UpdateGoal`; `--disallowed-tools`), capped or not: Grok 2.0.15 continues a goal with no bound that stops it cleanly. It continues the goal turn after turn until the model calls it complete, `--max-turns` holds each turn alone, and its hooks fire at a tool's end and after the goal loop, never at a request, so nothing in the box can stop the goal at the cap (measured: a goal never completed, the model working each turn, made 387 requests in 54 s uncapped and 276 in 40 s at a cap of 3, and went on). The offer returns when a release gives a clean stop.
+
 **The image.** A box needs Grok's binary on the login `PATH`, as [Bring your own image](#bring-your-own-image) lays out. Each release is downloadable by its version from `https://x.ai/cli/unified/agent-host-<version>-linux-<arch>`, with its SHA-256 beside it (`.sha256`). The binary unpacks a 387 MB runtime (node, deno, Cursor's worker) into `~/.grok/runtime` on its first run in each home, 5.4 seconds measured; `GROK_AGENT_HOST_RUNTIME_DIR` names one unpacked ahead instead, and 2.0.15 ran from a read-only one (3.3 seconds), so an image unpacks it once (measured: a run against an API nothing answered unpacked it whole, then retried until a 120-second timeout ended it):
 
 ```dockerfile
