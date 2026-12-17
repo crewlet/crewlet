@@ -41,16 +41,21 @@ type lostStater interface{ statesLost() bool }
 
 // lostSigns is what a run said of the requests it lost: that one was sent again,
 // in its stream or by its record's line; that one had no answer when the run
-// ended, or its reply dropped for a newer message (requestended.go); that its
-// record could not be read; and whether its stream states each one sent again by
-// a field.
-type lostSigns struct{ streamed, recorded, unanswered, dropped, unread, stated bool }
+// ended, and whether a sub-agent was cut at work then ([subagentWorker]); that its
+// reply was dropped for a newer message, or a side one was given up, or could not
+// be told on this release (requestended.go); that its record could not be read;
+// and whether its stream states each one sent again by a field.
+type lostSigns struct{ streamed, recorded, unanswered, subagentCut, dropped, side, sideUnread, recallLogMissing, unread, stated bool }
 
 // lostSignsOf is what dec's stream and marks say of the run's lost requests.
 func lostSignsOf(dec Decoder, marks recordMarks) lostSigns {
-	signs := lostSigns{recorded: marks.lost, unanswered: marks.unanswered, dropped: marks.dropped, unread: marks.lostUnread}
+	signs := lostSigns{recorded: marks.lost, unanswered: marks.unanswered, dropped: marks.dropped,
+		side: marks.side, sideUnread: marks.sideUnread, recallLogMissing: marks.recallLogMissing, unread: marks.lostUnread}
 	if ender, ok := dec.(unanswerer); ok {
 		signs.unanswered = signs.unanswered || ender.unanswered()
+	}
+	if worker, ok := dec.(subagentWorker); ok {
+		signs.subagentCut = signs.unanswered && worker.subagentWorked()
 	}
 	if loser, ok := dec.(requestLoser); ok {
 		signs.streamed = loser.lostRequest()
@@ -107,7 +112,9 @@ var lostReleases = map[string][]string{
 // false, reads FIELDS (a status, a kind of failure), on every release, as the
 // rest of what its run is charged by is: words there only leave out a connection
 // never made. ended is the same of a request unanswered as the run ended
-// (requestended.go), which Grok Build's record alone tells by words.
+// or a side request given up (requestended.go), which Grok Build's record tells by
+// words. QWEN CODE IS NOT HERE: it words its recall's end alone, which its script
+// reads on the measured release and else says unread (qwenrecall.go).
 var lostWords = map[string]struct{ stream, record, ended bool }{
 	AntigravityCLIName: {record: true},
 	ClaudeCodeName:     {record: true},
@@ -118,29 +125,37 @@ var lostWords = map[string]struct{ stream, record, ended bool }{
 }
 
 // lostOn is why the spend of a run of harness, charged result, is short by its lost
-// requests, "" where it is not: by one sent again, said by a field or on a
-// release measured ([lostReleases]); on any other, or one that could not be told,
-// by the words not read there, but where its stream states each ([lostStater]);
-// by a record unread; or by one unanswered as the run ended. A run that left no
-// record of its session (started false) ran no harness, and one charged nothing
-// asked for nothing, so words not read leave neither short.
+// requests, "" where it is not. What its release words is read on a release measured
+// ([lostReleases]) and is words not read on any other, but where its stream states
+// each ([lostStater]). A run that left no record of its session (started false) ran
+// no harness, and one charged nothing asked for nothing: words not read leave
+// neither short.
 //
 // ONE REASON IS NAMED WHERE SEVERAL HOLD, AND IT NEVER HIDES AN ALARM: first one
 // that always raises `spend_unread`, then those the run's own end or a message
-// makes expected ([types.SpendGapWhy.Expected]), a sub-agent cut at work
-// ([lostShort]), a request still out, and a reply its harness chose to drop.
+// makes expected ([types.SpendGapWhy.Expected]), a sub-agent cut with
+// a request out, a request out with none at work, a side request given up, and a
+// reply dropped.
 func lostOn(harness string, result sandbox.Result, started bool, signs lostSigns) types.SpendGapWhy {
 	words, worded := lostWords[harness]
 	unmeasured := worded && started && !slices.Contains(lostReleases[harness], result.HarnessVersion)
 	switch {
 	case signs.streamed && (!unmeasured || !words.stream), signs.recorded && (!unmeasured || !words.record):
 		return types.SpendWhyRequestLost
-	case unmeasured && !signs.stated && result.InputTokens+result.OutputTokens != 0:
+	case (unmeasured && !signs.stated || signs.sideUnread) && result.InputTokens+result.OutputTokens != 0:
 		return types.SpendWhyLostUnread
+	case signs.recallLogMissing:
+		return types.SpendWhyRecallLogMissing
 	case signs.unread:
 		return types.SpendWhyRecordRefused
+	case signs.subagentCut && (!unmeasured || !words.ended):
+		// NO HARNESS'S MARK SAYS WHOSE REQUEST WAS OUT: the main agent's, out while
+		// a sub-agent ran a tool, is named here too. The spend is short either way.
+		return types.SpendWhySubagentCut
 	case signs.unanswered && (!unmeasured || !words.ended):
 		return types.SpendWhyInterrupted
+	case signs.side && (!unmeasured || !words.ended):
+		return types.SpendWhySideUnanswered
 	case signs.dropped && (!unmeasured || !words.record):
 		return types.SpendWhyReplyDropped
 	}

@@ -415,10 +415,10 @@ func (d *grokEvents) subagentGap() types.SubagentGap {
 	return d.subagentLedger.subagentGap()
 }
 
-// subagentUnpaid implements [subagentGapper].
-func (d *grokEvents) subagentUnpaid() bool {
+// subagentWorked implements [subagentWorker].
+func (d *grokEvents) subagentWorked() bool {
 	nested, _ := d.nestedCut()
-	return nested || d.cutAgain() || d.subagentLedger.subagentUnpaid()
+	return nested || d.cutAgain() || d.subagentLedger.subagentWorked()
 }
 
 // nestedCut reports whether a sub-agent no call of the main agent's record

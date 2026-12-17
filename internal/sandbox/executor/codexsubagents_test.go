@@ -379,8 +379,8 @@ func TestACodexFurtherTurnThatDeliversNothingEndsTheRunMarked(t *testing.T) {
 }
 
 // AN OPEN CODEX RUN STILL ENDS ON REQUEST: asked to end while its sub-agent
-// works, the run ends at once, takes no further turn, and its stream says the
-// sub-agent was still working, which marks its answer and its charge cut.
+// waits on its model, the run ends at once, takes no further turn, and its stream
+// says the sub-agent was still working, which marks its answer and its charge cut.
 //
 // Mutation: leave the wait out of the end protocol, or read the count only
 // where the wait finished, and the run never ends or says nothing.
@@ -394,6 +394,7 @@ func TestAnOpenCodexRunStillEndsOnRequest(t *testing.T) {
 	// LISTED TWICE: the first read found the sub-agent working, so the end,
 	// mid-read or between reads, says how many were.
 	waitForLines(t, filepath.Join(record, "listed"), 2, "the run to read its sub-agents' threads twice")
+	plantFile(t, endedRows[executor.CodexName].in(executor.PathsFor(box))[1], codexContext+codexAsked)
 	askEnd(t, runner, box, handle)
 	res := collected(t, runner, box, handle, "it was asked to end")
 	if res.Success || res.JobEnd == "" {

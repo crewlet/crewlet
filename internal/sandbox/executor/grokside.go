@@ -44,19 +44,20 @@ const (
 // grokUnanswered reads one daemon log's new lines for a request with no answer
 // when its run ended ([unansweredMark]), the log's last change (UTC, HH:MM:SS) in
 // the awk variable at: measured on 2.0.15, the first line for the main agent's or a
-// subagent's, the second for a side request's, as the session title's, which the
-// host drops once the turn is over. A reply that broke off is worded otherwise
-// (`TypeError: terminated`) and is sent again ([grokLostLine]).
+// subagent's, the second for a side request's ([sideMark]), as the session title's,
+// which the host drops once the turn is over. A reply that broke off is worded
+// otherwise (`TypeError: terminated`) and is sent again ([grokLostLine]).
 //
 // A REQUEST REFUSED AND WAITING TO BE SENT AGAIN ENDS ON THE SAME LINE, so one after
 // a retry's, nothing answered or asked since, counts only once that retry's delay
-// had passed; where no time says so, it counts.
+// had passed; where no time says so, it counts. Grok writes the line before it exits
+// where it ended by itself too, over a sub-agent's own sub-agent (4 runs of 4).
 const grokUnanswered = `function s(t, a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] } ` +
 	`/^` + grokUsagePrefix + `/ || /^@anysphere\/agent: Running step / { w = 0 } ` +
 	`/^[0-9:.]* *INFO *Retrying a model call meta=[{]/ { w = match($0, /delayMs: [0-9]+/) ? substr($0, RSTART + 9, RLENGTH - 9) / 1000 : 0; from = s($1) } ` +
 	`/^debug @anysphere\/agent-host:provider-runtime: Model call result rejected [{].*"error":"(AbortError:|Error: cancel_action)/ { ` +
 	`gone = at ? s(at) + 1 - from : w; if (gone < 0) gone += 86400; if (!w || gone >= w) o = 1; w = 0 } ` +
-	`/^[0-9:.]* *DEBUG *Model call result rejected meta=[{].*error: "AbortError:/ { o = 1 } `
+	`/^[0-9:.]* *DEBUG *Model call result rejected meta=[{].*error: "AbortError:/ { side = 1 } `
 
 // grokUsageMark is the type of the line a run's script adds to its stream once
 // its harness exits, before the daemon log lines past the launch
@@ -101,14 +102,15 @@ func grokDaemonLogs(paths Paths, each string) string {
 
 // grokDaemonUsage is the part of a run's script that adds to its stream, once
 // its harness has exited, the mark, the request lines the daemon logs gained
-// ([grokDaemonPast]) and whether one had no answer ([grokUnanswered]); nothing where the launch recorded no sizes (gsz,
+// ([grokDaemonPast]) and whether one, or a side request, had no answer
+// ([grokUnanswered]); nothing where the launch recorded no sizes (gsz,
 // [grokRunStart]), and a record of them gone since, or that cannot be read, is
 // said.
 func grokDaemonUsage(paths Paths) string {
 	return unreadRecordShell + `if [ -n "$gsz" ]; then printf '\n%s\n' ` +
 		shellword.Quote(`{"type":"`+grokUsageMark+`"}`) + `; if crplain ` + shellword.Quote(paths.GrokDaemonStart()) +
 		`; then ` + grokDaemonPast(paths) + `; ` + grokDaemonLogs(paths, `grokpast | awk -v at="$(date -u -r "$f" +%H:%M:%S 2> /dev/null)" `+
-		shellword.Quote(grokUnanswered+`END { if (o) print "\n" `+awkString(unansweredMark)+` }`)) +
+		shellword.Quote(grokUnanswered+`END { if (o) print "\n" `+awkString(unansweredMark)+`; if (side) print "\n" `+awkString(sideMark)+` }`)) +
 		`; else crunread; fi; fi` + "\n" + recordsRead()
 }
 
