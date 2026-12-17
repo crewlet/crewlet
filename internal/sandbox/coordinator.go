@@ -2780,10 +2780,11 @@ func (c *Coordinator) publishUnread(ctx context.Context, run PendingRun, result 
 }
 
 // unreadSpend is result, of a box that was never read, marked as spending what
-// nobody could read ([Result.SpendGap]) for why, its sub-agents' ends unknown
+// nobody could read ([Result.SpendGap]) for why, never an expected gap whatever it
+// held before ([Result.SpendGapExpected]), its sub-agents' ends unknown
 // with it ([Result.SubagentGap]): only its records say them.
 func unreadSpend(result Result, why types.SpendGapWhy) Result {
-	result.SpendGap, result.SpendGapWhy = types.SpendUnknown, why
+	result.SpendGap, result.SpendGapWhy, result.SpendGapExpected = types.SpendUnknown, why, false
 	result.SubagentGap = types.SubagentUnknown
 	return result
 }

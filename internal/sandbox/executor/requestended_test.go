@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -420,30 +421,34 @@ func TestAStreamEndedOnAnUnansweredRequestMarksItsRun(t *testing.T) {
 // A RUN STOPPED IN ITS FIRST REQUEST WAS INTERRUPTED, as Muse Code 1.4.25 and Qwen
 // Code 0.28.4 recorded one (their first-request.stream.jsonl): no figure is
 // missing where nothing was answered. One whose answered request's figure is
-// missing beside the one still out reads so.
+// missing beside the one still out reads so, and so does Qwen's usage line
+// missing of a run it had no time to write it for: its stream shows no memory
+// recall, which the line alone counts (first-request.recall-usage.jsonl, written
+// for one by a run asked to end in its first request). The kills past their grace
+// are written by hand: no recording holds one.
 //
-// Mutation: say interrupted of either wherever a request is out, or of neither,
-// and a row goes red.
+// Mutation: say interrupted of either wherever a request is out, of neither, or
+// of a Qwen run killed past its grace, and a row goes red.
 func TestARunStoppedInItsFirstRequestWasInterrupted(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		runner, dir string
-		answered    func(line string) string
-		missing     types.SpendGapWhy
+		runner, dir     string
+		answered        func(line string) string
+		missing, killed types.SpendGapWhy
 	}{
 		{executor.MuseName, "muse/1.4.25", func(line string) string {
 			if strings.Contains(line, "crewlet.muse_trace") {
 				return line + "\n" + line
 			}
 			return line
-		}, types.SpendWhyNothingStated},
+		}, types.SpendWhyNothingStated, types.SpendWhyInterrupted},
 		{executor.QwenCodeName, "qwen/0.28.4", func(line string) string {
 			if strings.Contains(line, `"phase":"started"`) {
 				return line + "\n" + qwenLifecycle("e0", "request", `"phase":"started"`) +
 					strings.TrimSpace(qwenLifecycle("e0", "request", `"phase":"ended","outcome":"success"`))
 			}
 			return line
-		}, types.SpendWhyUsageLineMissing},
+		}, types.SpendWhyUsageLineMissing, types.SpendWhyUsageLineMissing},
 	} {
 		raw, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(c.dir), "first-request.stream.jsonl"))
 		if err != nil {
@@ -456,18 +461,39 @@ func TestARunStoppedInItsFirstRequestWasInterrupted(t *testing.T) {
 		}
 		for _, run := range []struct {
 			lines []string
+			ended sandbox.JobEnd
+			usage string
 			why   types.SpendGapWhy
-		}{{first, types.SpendWhyInterrupted}, {second, c.missing}} {
+		}{
+			{first, sandbox.JobEndAsked, "", types.SpendWhyInterrupted},
+			{first, sandbox.JobEndKilled, "", c.killed},
+			{first, "", "", c.killed},
+			{second, sandbox.JobEndAsked, "", c.missing},
+			{first, sandbox.JobEndAsked, "first-request.recall-usage.jsonl", types.SpendWhyInterrupted},
+		} {
+			if run.usage != "" && c.runner != executor.QwenCodeName {
+				continue
+			}
 			stream := strings.Join(run.lines, "\n") + "\n"
 			runner, b := reportedRun(t, harnessOf(t, c.runner), stream)
 			if c.runner == executor.QwenCodeName {
 				b = qwenChargeBox(t, runner, []byte(`{"type":"user","message":{"role":"user"}}`+"\n"), 0, stream, "143")
 				b.Put(executor.PathsFor(b).QwenUsageBefore(), "0\n")
 			}
+			in, out, gap := 0, 0, types.SpendUnknown
+			if run.usage != "" {
+				line, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(c.dir), run.usage))
+				if err != nil {
+					t.Fatal(err)
+				}
+				b.Put(executor.PathsFor(b).QwenUsageRecord(), string(line))
+				in, out, gap = 5001, 100, types.SpendCut
+			}
+			b.Put(executor.PathsFor(b).JobEnded(), string(run.ended))
 			res, _ := collectedFrom(t, runner, b, nil)
-			if res.InputTokens+res.OutputTokens != 0 || res.SpendGap != types.SpendUnknown || res.SpendGapWhy != run.why {
-				t.Errorf("%s: charged %d in, %d out, marked %q (%q); want none, unknown (%q)", c.runner, res.InputTokens,
-					res.OutputTokens, res.SpendGap, res.SpendGapWhy, run.why)
+			if res.InputTokens != in || res.OutputTokens != out || res.SpendGap != gap || res.SpendGapWhy != run.why {
+				t.Errorf("%s, ended %q: charged %d in, %d out, marked %q (%q); want %d, %d, %q (%q)", c.runner, run.ended,
+					res.InputTokens, res.OutputTokens, res.SpendGap, res.SpendGapWhy, in, out, gap, run.why)
 			}
 		}
 	}

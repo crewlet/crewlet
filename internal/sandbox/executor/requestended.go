@@ -49,10 +49,17 @@ type noneAnswerer interface{ noneAnswered() bool }
 
 // neverAnswered is result, charged nothing, marked as interrupted, in place of a
 // figure gone missing, where no request of the run's was answered (none)
-// and one was still out as it ended: there was no figure to miss.
+// and one was still out as it ended: there was no figure to miss. QWEN CODE'S
+// STREAM SHOWS NO RECALL of its memory, which its usage line alone counts: that
+// line missing says nothing was answered only where the harness, asked to end,
+// went within its grace. It then writes the line for a recall alone, and none
+// for nothing (both recorded on 0.28.4).
 func neverAnswered(result sandbox.Result, none bool, signs lostSigns) sandbox.Result {
 	missing := result.SpendGap == "" || result.SpendGapWhy == types.SpendWhyUsageLineMissing
 	if !none || !signs.unanswered || !missing || result.InputTokens+result.OutputTokens != 0 {
+		return result
+	}
+	if result.SpendGapWhy == types.SpendWhyUsageLineMissing && result.JobEnd != sandbox.JobEndAsked {
 		return result
 	}
 	result.SpendGap, result.SpendGapWhy = types.SpendUnknown, types.SpendWhyInterrupted
