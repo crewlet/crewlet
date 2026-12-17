@@ -138,6 +138,42 @@ func TestWithEnvMatchesWholeEntriesAndTakesWhatTheyStarted(t *testing.T) {
 	}
 }
 
+// AN EMPTY ENVIRONMENT IS READ AGAIN WHILE ITS PROCESS STARTS A PROGRAM, and
+// taken as it is where the process started with none or holds no memory.
+//
+// Mutation: take the first reading, and the marked process is nobody's.
+func TestWithEnvReadsAgainWhileAProcessStartsAProgram(t *testing.T) {
+	t.Parallel()
+	// The fields from 23, vsize, to 51, env_end.
+	line := func(pid int, size, start, end string) string {
+		head := strings.Fields(treeLine(pid, 1, "R"))[:22]
+		rest := slices.Repeat([]string{"1"}, 29)
+		rest[0], rest[27], rest[28] = size, start, end
+		return strings.Join(append(head, rest...), " ") + "\n"
+	}
+	table := fakeTable(map[string]fakeProc{
+		"1":  {line: treeLine(1, 0, "S")},
+		"10": {line: line(10, "4096", "0", "0")},
+		"11": {line: line(11, "4096", "700", "700")},
+		"12": {line: line(12, "0", "0", "0")},
+	}, nil)
+	reads := map[int]int{}
+	table.environ = func(pid int) ([]byte, error) {
+		reads[pid]++
+		if pid == 10 && reads[pid] == 3 {
+			return []byte("MARK=b1\x00"), nil
+		}
+		return nil, nil
+	}
+	got, err := table.withEnv("MARK=b1")
+	if err != nil || !slices.Equal(pids(got), []int{10}) {
+		t.Fatalf("withEnv = %v, %v; want 10", pids(got), err)
+	}
+	if reads[11] != 1 || reads[12] != 1 {
+		t.Errorf("the settled ones were read %d and %d times, want once each", reads[11], reads[12])
+	}
+}
+
 // sentAt is one signal [end] sent, and when, from the start of the bubble.
 type sentAt struct {
 	pid int
@@ -159,7 +195,8 @@ func TestEndAsksOnceAndKillsOnlyOnceTheGraceIsOver(t *testing.T) {
 		var sent []sentAt
 		left := []Running{{PID: 1001, Start: "boot:1"}}
 		err := end(t.Context(), ending{
-			told: map[Running]bool{},
+			told: map[Running]bool{}, sent: map[Running]bool{},
+			alive: func(r Running) (bool, error) { return slices.Contains(left, r), nil },
 			list: func() ([]Running, error) {
 				if time.Since(began) >= time.Second && len(left) == 1 {
 					left = append(left, Running{PID: 1002, Start: "boot:2"})
@@ -188,6 +225,27 @@ func TestEndAsksOnceAndKillsOnlyOnceTheGraceIsOver(t *testing.T) {
 	})
 }
 
+// ONE SIGNALLED IS LEFT UNTIL IT HAS EXITED, whatever the listing says: its
+// caller deletes the files under it.
+//
+// Mutation: go by the listing alone.
+func TestEndWaitsForWhatItSignalledPastTheListing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const dying = time.Second
+		began, listed := time.Now(), []Running{{PID: 1001, Start: "boot:1"}}
+		err := end(t.Context(), ending{
+			told: map[Running]bool{}, sent: map[Running]bool{},
+			list:  func() ([]Running, error) { return listed, nil },
+			send:  func(Running, os.Signal) error { listed = nil; return nil },
+			alive: func(Running) (bool, error) { return time.Since(began) < dying, nil },
+		}, 0, time.Minute)
+		if took := time.Since(began); err != nil || took < dying {
+			t.Fatalf("End answered %v after %v, want it to wait the %v the process took to exit", err, took, dying)
+		}
+	})
+}
+
 // A ZERO GRACE SENDS SIGKILL ALONE: a paused box's reclaim must not let the run
 // execute again on its way out.
 //
@@ -197,8 +255,9 @@ func TestEndWithNoGraceOnlyKills(t *testing.T) {
 	var sent []os.Signal
 	left := []Running{{PID: 1001, Start: "boot:1"}}
 	err := end(t.Context(), ending{
-		told: map[Running]bool{},
-		list: func() ([]Running, error) { return left, nil },
+		told: map[Running]bool{}, sent: map[Running]bool{},
+		alive: func(r Running) (bool, error) { return slices.Contains(left, r), nil },
+		list:  func() ([]Running, error) { return left, nil },
 		send: func(_ Running, sig os.Signal) error {
 			sent, left = append(sent, sig), nil
 			return nil

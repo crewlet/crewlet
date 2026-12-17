@@ -39,7 +39,11 @@
 // [End] ends what a listing names: SIGTERM, a grace, SIGKILL. It lists again
 // until two listings in a row are empty, for a tree that forks while it is read:
 // one listing can miss a child born behind it, and one signal reaches no child
-// born after it.
+// born after it. A process it signalled is left until it has EXITED, whatever
+// the listing says: one being taken down loses its environment first.
+//
+// An environment is empty while a process replaces its program, too, so
+// [WithEnv] reads an empty one again until the execve is over.
 //
 // # What a group spent
 //

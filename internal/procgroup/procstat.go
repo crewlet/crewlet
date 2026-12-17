@@ -91,6 +91,21 @@ func statFields(stat string, last int) ([]string, error) {
 	return fields, nil
 }
 
+// startedWithNothing reports whether a /proc/<pid>/stat line is of a process
+// whose environment is empty for good: one that holds no memory (field 23,
+// vsize), which is a kernel thread or one on its way out, or one whose
+// environment is set out and holds nothing (fields 50 and 51, env_start and
+// env_end, zero until an execve has). A line without them is taken as one too.
+func startedWithNothing(stat string) bool {
+	const sizeField, startField, endField = 23, 50, 51
+	fields, err := statFields(stat, endField)
+	if err != nil {
+		return true
+	}
+	start, end := fields[startField-stateField], fields[endField-stateField]
+	return fields[sizeField-stateField] == "0" || end != "0" && start == end
+}
+
 // parseProcCPU reads the CPU a /proc/<pid>/stat line records, in clock ticks,
 // and the process group it belongs to (field 5, as [parseProcStat] reads it).
 //

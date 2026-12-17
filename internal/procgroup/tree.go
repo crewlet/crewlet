@@ -83,7 +83,8 @@ const endScan = 50 * time.Millisecond
 // grace, never the kill. An error is what the kernel had not taken wait after
 // the first SIGKILL, with why where that is known.
 func End(ctx context.Context, list func() ([]Running, error), grace, wait time.Duration) error {
-	return end(ctx, ending{list: list, send: Running.Signal, told: map[Running]bool{}}, grace, wait)
+	return end(ctx, ending{list: list, send: Running.Signal, alive: Running.Alive,
+		told: map[Running]bool{}, sent: map[Running]bool{}}, grace, wait)
 }
 
 // end is [End] with how a signal is sent handed in.
@@ -125,10 +126,15 @@ func end(ctx context.Context, e ending, grace, wait time.Duration) error {
 
 // ending is one [End] under way.
 type ending struct {
-	list func() ([]Running, error)
-	send func(Running, os.Signal) error
+	list  func() ([]Running, error)
+	send  func(Running, os.Signal) error
+	alive func(Running) (bool, error)
 	// told is who the signals of this stage have been sent to.
 	told map[Running]bool
+	// sent is who any signal has been sent to. One is left until it has exited,
+	// listed or not: a process the kernel is taking down loses its environment
+	// before it is gone, and its files after that.
+	sent map[Running]bool
 	// left is how many the last listing named, and err why the last pass could
 	// not list or signal.
 	left int
@@ -140,7 +146,7 @@ type ending struct {
 // True once two listings in a row named nothing.
 func (e *ending) pass(signals ...os.Signal) bool {
 	for empty := 0; empty < 2; {
-		procs, err := e.list()
+		procs, err := e.remaining()
 		if e.err = err; err != nil {
 			return false
 		}
@@ -155,7 +161,7 @@ func (e *ending) pass(signals ...os.Signal) bool {
 			if e.told[p] {
 				continue
 			}
-			fresh, e.told[p] = true, true
+			fresh, e.told[p], e.sent[p] = true, true, true
 			for _, sig := range signals {
 				if err := e.send(p, sig); err != nil && !errors.Is(err, ErrEnded) {
 					e.err = errors.Join(e.err, err)
@@ -167,6 +173,29 @@ func (e *ending) pass(signals ...os.Signal) bool {
 		}
 	}
 	return true
+}
+
+// remaining is who is listed, and who was signalled and has not exited.
+func (e *ending) remaining() ([]Running, error) {
+	procs, err := e.list()
+	if err != nil {
+		return nil, err
+	}
+	for p := range e.sent {
+		if slices.Contains(procs, p) {
+			continue
+		}
+		alive, err := e.alive(p)
+		if err != nil {
+			return nil, err
+		}
+		if !alive {
+			delete(e.sent, p)
+			continue
+		}
+		procs = append(procs, p)
+	}
+	return procs, nil
 }
 
 // scanned is one reading of the whole process table: every process by pid.
@@ -273,11 +302,12 @@ func (t procTable) withEnv(entry string) ([]Running, error) {
 		return nil, err
 	}
 	roots := map[int]bool{}
+	until := time.Now().Add(execWait)
 	for pid, p := range procs {
 		if p.Zombie {
 			continue
 		}
-		raw, err := t.environ(pid)
+		raw, err := t.startedWith(pid, until)
 		if err != nil {
 			// Another user's, one that forbids reading it, or one that has
 			// just ended: never one this caller can tell is its own.
@@ -288,4 +318,27 @@ func (t procTable) withEnv(entry string) ([]Running, error) {
 		}
 	}
 	return procs.living(procs.with(roots)), nil
+}
+
+// execWait is how long one listing waits, in all, for processes the kernel is
+// starting a program in. That takes it well under a millisecond, and the bound
+// is for one held up reading the program from a disk that does not answer.
+const execWait = time.Second
+
+// startedWith is the environment pid was started with. Between an execve's
+// taking the old program's memory and its setting out the new one's, /proc
+// gives an empty one, so an empty one is read again until the process's own
+// record says that it is, or until.
+func (t procTable) startedWith(pid int, until time.Time) ([]byte, error) {
+	for {
+		raw, err := t.environ(pid)
+		if err != nil || len(raw) > 0 {
+			return raw, err
+		}
+		line, found, err := t.record(pid)
+		if err != nil || !found || startedWithNothing(string(line)) || time.Now().After(until) {
+			return nil, err
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
