@@ -201,6 +201,51 @@ func TestKimisDriverWatchAndCollectionCountAlike(t *testing.T) {
 	}
 }
 
+// A KIMI RECORD WRITTEN ANEW IS NO SECOND RUN'S: the live count reads a record
+// that shrank from its start again, and the main agent's steps it showed before
+// stay its steps, never the requests beside them. Read whole, cut back to its
+// first step, then grown whole again, the compacted run's record counts what the
+// run made at every read, never more than its collection.
+//
+// Mutation: take the steps beside the count off the record's tally as it stands
+// (it restarts at the shrink) while its count holds, and a read goes past it.
+func TestAKimiRecordWrittenAnewCountsNoMore(t *testing.T) {
+	t.Parallel()
+	whole := kimiFixture(t, kimiSupported(), "compacted.wire.jsonl")
+	cut := bytes.Join(bytes.SplitAfter(whole, []byte("\n"))[:20], nil)
+	if bytes.Count(cut, []byte(kimiStepNeedle)) != 1 || bytes.Contains(cut, []byte(`"usageScope":"session"`)) {
+		t.Fatal("the premise: the cut record holds one step and no compaction")
+	}
+	stream := kimiFixture(t, kimiSupported(), "compacted.stream.jsonl")
+	stream = stream[:bytes.Index(stream, []byte(`{"type":"`+kimiUsageMark+`"}`))]
+	dec, _ := kimiCounted(t, map[string][]byte{kimiMain: whole}, stream, nil)
+	collected := dec.Requests()
+
+	box, p := threadsBox(t)
+	record := p.KimiSessions() + "/wd_workspace/" + kimiThreadsSession + "/agents/main/wire.jsonl"
+	runSh(t, "s=\n"+kimiLinesBefore(p))
+	if err := os.WriteFile(p.SessionReport(), []byte(kimiThreadsSession+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	streamed := &kimiEvents{}
+	if err := eachLine(bytes.NewReader(stream), streamed, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	counter := NewKimi().Count(sandbox.RunHandle{})
+	for i, body := range [][]byte{whole, cut, whole} {
+		writeLines(t, map[string][]byte{record: body}, func(string) int { return -1 })
+		runSh(t, unreadRecordShell+"s=\n"+kimiThreads(p)+"crthreads\n")
+		live, err := counter.Read(t.Context(), box, sandbox.RequestCount{Requests: streamed.Requests(), Main: mainRequests(streamed)})
+		if err != nil {
+			t.Fatalf("read %d: %v", i, err)
+		}
+		if live.Requests != collected {
+			t.Errorf("read %d of the record (%d bytes): live %+v, want the %d the run made and its collection counts",
+				i, len(body), live, collected)
+		}
+	}
+}
+
 // A CONTINUED KIMI SESSION'S EARLIER REQUESTS ARE NEVER THIS RUN'S, whichever
 // agent made them.
 //
