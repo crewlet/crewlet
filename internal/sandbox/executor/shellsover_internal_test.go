@@ -203,3 +203,18 @@ func TestACopilotRunTheScriptEndedIsWhatItsLastTurnWas(t *testing.T) {
 		}
 	}
 }
+
+// COPILOT'S NOTICE THAT A SUB-AGENT ENDED HANDS ITS ANSWER OVER BY ITSELF: 1.0.114
+// puts a `read_agent` of its own after each, and a main agent asked on the notice
+// alone has still been told.
+//
+// Mutation: take the read alone.
+func TestACopilotNoticeAloneHandsASubAgentsAnswerOver(t *testing.T) {
+	t.Parallel()
+	lines := slices.DeleteFunc(subagentLines(t, Copilot{}, "1.0.114", "mid"), func(l string) bool {
+		return strings.Contains(l, `"read_agent"`)
+	})
+	if gap, _, _ := subagentsOf(Copilot{}, lines); gap != "" {
+		t.Errorf("with the notice alone, sub-agents %q, want none", gap)
+	}
+}

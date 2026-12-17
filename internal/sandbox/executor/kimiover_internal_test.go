@@ -23,7 +23,7 @@ import (
 // Mutations, each red: hold for a shell; take an ended sub-agent as told; read
 // only the main agent's record; read a continued session's earlier lines; take
 // a missing record for a finished one; wait on records that went; pass over
-// half a line; end the run on a line that does not parse.
+// half a line; read nothing past a line that does not parse.
 func TestAKimiRunIsOverThoughAShellStillRuns(t *testing.T) {
 	t.Parallel()
 	turn := func(n string) string {
@@ -49,7 +49,7 @@ func TestAKimiRunIsOverThoughAShellStillRuns(t *testing.T) {
 		"no record yet":          {nil, []map[string]string{nil, main(turn("0") + shell + ended)}},
 		"records that went":      {nil, []map[string]string{main(turn("0") + sub + shell + ended), {kimiGone: ""}}},
 		"a record that went":     {nil, []map[string]string{main(turn("0") + sub + shell + ended), {kimiGone: "main"}}},
-		"a line none reads":      {nil, []map[string]string{main(turn("0") + `{"type":"task.started","info":{` + "\n" + shell + ended)}},
+		"a line none reads":      {nil, []map[string]string{main(turn("0") + `{"type":"task.started","info":{` + "\n" + sub + shell + ended), main(told), main(turn("1")), main(ended)}},
 		"a record read mid-line": {nil, []map[string]string{main(turn("0") + shell + ended[:30]), main(ended[30:])}},
 	} {
 		t.Run(name, func(t *testing.T) {
