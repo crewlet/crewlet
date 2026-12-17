@@ -793,7 +793,7 @@ describe("what needs the person's word", () => {
     await wait(5_000);
     expect(batches()).toHaveLength(1);
     expect(outbox.state().notice).toEqual({ kind: "too_long" });
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     expect(outbox.state().ask).toBeNull();
     await flush();
     expect(batches()[1]).toMatchObject({
@@ -834,14 +834,14 @@ describe("what needs the person's word", () => {
     await behindText("p1");
     await wait(1_000);
     expect(answers).toEqual([]);
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await flush();
     expect(batches().at(-1)?.events).toEqual([word("p1"), typed("x"), { kind: "copy" }, cut]);
     expect(answers).toEqual([copied]);
     // Kept out, it is answered lost, and the cut never plays.
     await wait(1_000);
     await behindText("p2");
-    outbox.dismissAsk();
+    outbox.dismissAsk(outbox.state().ask!);
     await wait(1_000);
     expect(answers).toEqual([copied, { kind: "lost" }]);
     expect(batches().filter((b) => b.events.some((e) => e.kind === "copy"))).toHaveLength(3);
@@ -851,7 +851,7 @@ describe("what needs the person's word", () => {
     await wait(100);
     expect(outbox.state().ask).toEqual({ what: "field", id: "f5", typed: 0 });
     expect(answers).toHaveLength(2);
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(100);
     expect(batches().at(-1)?.events).toEqual([word("f5"), { kind: "copy" }]);
     expect(answers).toEqual([copied, { kind: "lost" }, copied]);
@@ -862,7 +862,7 @@ describe("what needs the person's word", () => {
     expect(outbox.state().ask).toEqual({ what: "field", id: "f6", typed: 0 });
     expect(answers).toEqual([copied, { kind: "lost" }, copied, copied]);
     copying();
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(100);
     expect(batches().at(-1)?.events).toEqual([word("f6"), cut, { kind: "copy" }]);
     expect(answers).toHaveLength(5);
@@ -881,7 +881,7 @@ describe("what needs the person's word", () => {
       outbox.push([typed("x")]);
       await wait(100);
       expect(outbox.state().ask).toEqual({ what, id, typed: 0 });
-      outbox.confirmAsk();
+      outbox.confirmAsk(outbox.state().ask!);
       await wait(100);
       expect(batches().at(-1)?.events).toEqual([word(id), typed("x")]);
     }
@@ -900,6 +900,27 @@ describe("what needs the person's word", () => {
     }
   });
 
+  // A NEW ASK CAN BE DRAWN WITHIN A ROUND TRIP OF A YES, in the last one's
+  // place, so a word answers the ask it was given to and no other.
+  //
+  // Mutation: answer whatever is asked when the word comes.
+  test("a word answers the ask it was given to alone, never the one asked after it", async () => {
+    const { outbox } = await holding();
+    answer("input", asking(0, "f3"), asking(1, "p4"));
+    outbox.push([typed("ab")]);
+    await flush();
+    const first = outbox.state().ask!;
+    outbox.confirmAsk(first);
+    await flush();
+    const second = outbox.state().ask!;
+    expect(second).toEqual({ what: "page", id: "p4", typed: 0 });
+    outbox.confirmAsk(first);
+    outbox.dismissAsk(first);
+    await wait(1_000);
+    expect(outbox.state()).toEqual({ unavailable: false, ask: second, notice: null });
+    expect(batches()).toHaveLength(2);
+  });
+
   // Mutation: send the text whole, cut it by its UTF-16 units, or let what was done since go first.
   test("after the word only what was not typed goes, with what followed it, ahead of what was done since", async () => {
     const { outbox } = await holding();
@@ -914,7 +935,7 @@ describe("what needs the person's word", () => {
     await flush();
     expect(outbox.state().ask).toEqual({ what: "page", id: "p7", typed: 3 });
     outbox.push([typed("since", "ime")]);
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await flush();
     expect(batches()[2]?.events).toEqual([
       word("p7"),
@@ -928,7 +949,7 @@ describe("what needs the person's word", () => {
     answer("input", asking(0, "f6"));
     outbox.push(full);
     await flush();
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(200);
     expect(
       batches()
@@ -949,10 +970,10 @@ describe("what needs the person's word", () => {
     outbox.push([typed("hello w\u00f6rld"), key("Enter")]);
     await flush();
     expect(outbox.state().ask).toEqual({ what: "page", id: "p1", typed: 2 });
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await flush();
     expect(outbox.state().ask).toEqual({ what: "page", id: "p2", typed: 5 });
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(5_000);
     expect(outbox.state()).toEqual({
       unavailable: false,
@@ -984,7 +1005,7 @@ describe("what needs the person's word", () => {
     answer("input", asking(0, "p1", 1), refusedAt(0, "page_crashed"));
     outbox.push([typed("hello")]);
     await flush();
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(1_000);
     expect(outbox.state().notice).toEqual({ kind: "refused", reason: "page_crashed", typed: 1 });
     expect(batches()).toHaveLength(reasons.length + 2);
@@ -992,7 +1013,7 @@ describe("what needs the person's word", () => {
     answer("input", asking(0, "p2", 2), refusedAt(2, "page_unresponsive"));
     outbox.push([typed("hello"), key("Enter")]);
     await flush();
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(1_000);
     expect(batches().at(-1)?.events).toEqual([word("p2"), typed("llo"), key("Enter")]);
     expect(outbox.state().notice).toEqual({
@@ -1030,7 +1051,7 @@ describe("what needs the person's word", () => {
     outbox.push([typed("h\u00e9llo"), key("Enter")]);
     await wait(100);
     expect(outbox.state().ask).toEqual({ what: "page", id: "p1", typed: 5 });
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(100);
     expect(batches().at(-1)?.events).toEqual([word("p1"), key("Enter")]);
   });
@@ -1053,7 +1074,7 @@ describe("what needs the person's word", () => {
     outbox.push([button("up")]);
     outbox.push([typed("cats")]);
     void outbox.copy().then((a) => answers.push(a));
-    outbox.dismissAsk();
+    outbox.dismissAsk(outbox.state().ask!);
     const keptOut = { unavailable: false, ask: null, notice: { kind: "kept_out", typed: 1 } };
     expect(outbox.state()).toEqual(keptOut);
     await wait(1_000);
@@ -1071,7 +1092,7 @@ describe("what needs the person's word", () => {
       ask: { what: "page", id: "p1", typed: 0 },
       notice: null,
     });
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await flush();
     expect(batches().map((b) => b.events)).toEqual([
       [typed("he")],
@@ -1087,7 +1108,7 @@ describe("what needs the person's word", () => {
     outbox.push([typed("x")]);
     await flush();
     answer("input", engineJson({ result: "played" }, 200), asking(0, "p1"));
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await flush();
     expect(outbox.state()).toEqual({ unavailable: false, ask: null, notice: { kind: "lost" } });
     outbox.push([typed("y")]);
@@ -1109,21 +1130,21 @@ describe("what needs the person's word", () => {
     answer("input", asking(0, "p1"));
     outbox.push([typed("x"), button("up"), button("down"), button("up")]);
     await flush();
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(1_000);
     answer("input", asking(0, "p2"));
     outbox.push([typed("y"), button("down")]);
     await flush();
     // Their hands leave the picture to answer.
     outbox.release();
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(1_000);
     outbox.push([button("down")]);
     await flush();
     answer("input", asking(0, "p3"));
     outbox.push([typed("z"), button("up")]);
     await flush();
-    outbox.dismissAsk();
+    outbox.dismissAsk(outbox.state().ask!);
     await wait(1_000);
     expect(batches().map((b) => b.events)).toEqual([
       [button("down")],
@@ -1190,7 +1211,7 @@ describe("a new boot", () => {
     refused.outbox.push([typed("into a field")]);
     await flush();
     expect(refused.outbox.state().ask).toEqual({ what: "field", id: "f1", typed: 0 });
-    refused.outbox.dismissAsk();
+    refused.outbox.dismissAsk(refused.outbox.state().ask!);
     answer("input", refusedAt(0, "boot_changed"));
     refused.outbox.push([key("Enter")]);
     await flush();
@@ -1215,14 +1236,15 @@ describe("a new boot", () => {
     answer("input", asking(0, "p2", 4));
     asked.outbox.push([typed("cut part way")]);
     await flush();
-    expect(asked.outbox.state().ask).toEqual({ what: "page", id: "p2", typed: 4 });
+    const was = asked.outbox.state().ask!;
+    expect(was).toEqual({ what: "page", id: "p2", typed: 4 });
     asked.store.viewed(view("held"), REBOOT);
     expect(asked.outbox.state()).toEqual({
       unavailable: false,
       ask: null,
       notice: { kind: "restarted" },
     });
-    asked.outbox.confirmAsk();
+    asked.outbox.confirmAsk(was);
     await wait(1_000);
     expect(batches()).toHaveLength(1);
   });
@@ -1251,9 +1273,7 @@ describe("a new boot", () => {
         ask: null,
         notice: { kind: "restarted" },
       });
-      outbox.confirmAsk();
-      await wait(1_000);
-      // Nothing is let go of either: the box forgot the old boot's presses with its browser.
+      // Nothing is let go of: the box forgot the old boot's presses with its browser.
       expect(of("input")).toHaveLength(tries);
     }
   });
@@ -1421,7 +1441,7 @@ describe("building a batch", () => {
     outbox.push([typed("hello")]);
     await flush();
     // The bucket is spent, so the word waits for a token.
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     outbox.push([typed("!")]);
     await wait(50);
     expect(batches().at(-1)?.events).toEqual([word("p1"), typed("llo!")]);
@@ -1549,7 +1569,7 @@ describe("what the store is told", () => {
     outbox.push([typed("x")]);
     await flush();
     outbox.release();
-    outbox.dismissAsk();
+    outbox.dismissAsk(outbox.state().ask!);
     await wait(1_000);
     // Let in, the text refused at its first character.
     outbox.push([shifted]);
@@ -1558,7 +1578,7 @@ describe("what the store is told", () => {
     outbox.push([typed("y")]);
     await flush();
     outbox.release();
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(1_000);
     // In flight as the hands leave, refused at its first character.
     outbox.push([shifted]);
@@ -1582,7 +1602,7 @@ describe("what the store is told", () => {
     await flush();
     outbox.push([shifted]);
     outbox.release();
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(1_000);
     expect(batches().map((b) => b.events)).toEqual([
       [shifted],
@@ -1614,7 +1634,7 @@ describe("what the store is told", () => {
     // The wheel, played with no modifier, would have let Shift go, so nothing more is owed as their hands leave.
     outbox.release();
     await wait(30_000);
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(1_000);
     expect(batches().map((b) => b.events)).toEqual([
       [typed("a")],
@@ -1745,7 +1765,7 @@ describe("input waits a lease at most", () => {
     outbox.push([key("Enter")]);
     await wait(40_000);
     answer("input", ...Array.from({ length: 15 }, busy));
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(29_999);
     expect(outbox.state().notice).toBeNull();
     expect(batches()).toHaveLength(16);
@@ -1765,7 +1785,7 @@ describe("input waits a lease at most", () => {
     answer("input", asking(0, "f1"));
     const copied = outbox.copy();
     await wait(40_000);
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(1_000);
     expect(await copied).toEqual({ kind: "copied", text: "the selection", cut: false });
     expect(outbox.state().notice).toBeNull();
@@ -1775,7 +1795,7 @@ describe("input waits a lease at most", () => {
     answer("input", asking(0, "f2"), applied, ...Array.from({ length: 15 }, busy));
     outbox.push(full);
     await wait(1_000);
-    outbox.confirmAsk();
+    outbox.confirmAsk(outbox.state().ask!);
     await wait(40_000);
     expect(
       batches()
@@ -1803,7 +1823,7 @@ describe("input waits a lease at most", () => {
       await wait(10_000);
       outbox.push([typed("cats")]);
       await wait(waited - 10_000);
-      outbox.confirmAsk();
+      outbox.confirmAsk(outbox.state().ask!);
     };
     const click = [button("down"), button("up")];
     await asked("f1", click, 29_999);

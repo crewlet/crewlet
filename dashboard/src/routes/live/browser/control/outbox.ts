@@ -90,11 +90,12 @@
  * play: of a text only what it did not type, counted in code points (`typed`),
  * since sent whole its start would be typed twice, then what followed it in its
  * batch, ahead of what they did meanwhile. The box keeps the word a hold at
- * most: on a page, a frame or a field in a document it read (a canvas) while
- * that document is there, a frame asking on its own, and where the typing may
- * reach a document it could not read (a frame it cannot enter) until any frame
- * of the page navigates or goes. A later batch is then refused under a new id,
- * and asked about again. The word vouches for what it asked about and for the
+ * most, and while its id is among the last thousand it named: on a page, a
+ * frame or a field in a document it read (a canvas) while that document is
+ * there, a frame asking on its own, and where the typing may reach a document
+ * it could not read (a frame it cannot enter) until any frame of the page
+ * navigates or goes. A later batch is then refused under a new id, and asked
+ * about again. The word vouches for what it asked about and for the
  * typing, text and keys, that runs on from it, which go within a lease of the
  * word; what they did from their first other act on keeps its age. A key typed
  * may move the focus or load another page, so the rest may be refused in turn,
@@ -105,7 +106,8 @@
  * whose batch was lost is never given again unasked: the box may not have heard
  * it, so the next refusal asks again. An id of a letter this build does not
  * know is never asked about, since it could not say what the person would let
- * in: what it was refused for is dropped and said.
+ * in: what it was refused for is dropped and said. A word answers the ask it
+ * was given to alone, never one drawn after it.
  *
  * # What the box holds pressed
  *
@@ -168,8 +170,9 @@ export type AskedAbout = "field" | "page" | "prompt";
  * The person's word, asked before their input goes where the box cannot answer
  * for it: `field`, one field it could not read; `page`, a page's own key
  * listeners, or a frame's, which get their text as keys anywhere in that
- * document while it is there, a hold at most; `prompt`, a page's prompt, their
- * text its answer.
+ * document while the box keeps the word (the module doc's "What needs the
+ * person's word waits for it"); `prompt`, a page's prompt, their text its
+ * answer.
  */
 export interface InputAsk {
   what: AskedAbout;
@@ -618,14 +621,15 @@ export class Outbox {
   }
 
   /**
-   * The person gives their word: its id goes, then what waited on it, ahead of
-   * what they did meanwhile. What it asked about and the typing that runs on
-   * from it go within a lease from now; what they did from their first other
-   * act on, within a lease of when they did it.
+   * The person gives their word to ask: its id goes, then what waited on it,
+   * ahead of what they did meanwhile. What it asked about and the typing that
+   * runs on from it go within a lease from now; what they did from their first
+   * other act on, within a lease of when they did it. Nothing where ask is no
+   * longer the one asked: a word given to one ask never answers the next.
    */
-  confirmAsk(): void {
+  confirmAsk(ask: InputAsk): void {
     const asked = this.asked;
-    if (!asked) return;
+    if (asked?.ask !== ask) return;
     this.asked = null;
     const at = performance.now();
     // The box keeps the word past its batch, as long as the module doc says,
@@ -641,10 +645,13 @@ export class Outbox {
     this.pump();
   }
 
-  /** The person keeps it out: what waited on their word is dropped, with all they did since, and said. */
-  dismissAsk(): void {
+  /**
+   * The person keeps ask out: what waited on their word is dropped, with all
+   * they did since, and said. Nothing where ask is no longer the one asked.
+   */
+  dismissAsk(ask: InputAsk): void {
     const asked = this.asked;
-    if (!asked) return;
+    if (asked?.ask !== ask) return;
     this.asked = null;
     this.queue.unshift(...asked.groups);
     this.dropFrom(0);
