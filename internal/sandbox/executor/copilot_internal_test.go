@@ -324,7 +324,7 @@ func TestACopilotRunStoppedAtItsCapReadsAsCapped(t *testing.T) {
 	dec := &copilotEvents{}
 	_ = eachLine(bytes.NewReader(stream), dec, maxLineBytes)
 	res := dec.Result()
-	if res.Success || !res.RoundCapped || !strings.Contains(res.Error, "turn cap of 3") {
+	if res.Success || !res.StoppedAtCap || !strings.Contains(res.Error, "turn cap of 3") {
 		t.Fatalf("result = %+v, want a run capped at 3", res)
 	}
 	var unlabelled []byte
@@ -335,7 +335,7 @@ func TestACopilotRunStoppedAtItsCapReadsAsCapped(t *testing.T) {
 	}
 	dec = &copilotEvents{}
 	_ = eachLine(bytes.NewReader(unlabelled), dec, maxLineBytes)
-	if res := dec.Result(); res.Success || res.RoundCapped || !strings.Contains(res.Error, "aborted") {
+	if res := dec.Result(); res.Success || res.StoppedAtCap || !strings.Contains(res.Error, "aborted") {
 		t.Fatalf("an abort with no cap line read as %+v, want an aborted run", res)
 	}
 }
@@ -354,7 +354,7 @@ func TestACopilotRunStoppedForAnUnkeptCountSaysWhy(t *testing.T) {
 	dec := &copilotEvents{}
 	_ = eachLine(bytes.NewReader(stream), dec, maxLineBytes)
 	res := dec.Result()
-	if res.Success || res.RoundCapped || res.Error != strings.TrimPrefix(copilotUnkeptMessage, "crewlet: ") {
+	if res.Success || res.StoppedAtCap || res.Error != strings.TrimPrefix(copilotUnkeptMessage, "crewlet: ") {
 		t.Fatalf("result = %+v, want a failure saying the count could not be kept", res)
 	}
 }
@@ -368,7 +368,7 @@ func TestACopilotCapLineWithoutAnAbortedExitIsIgnored(t *testing.T) {
 	dec := &copilotEvents{}
 	_ = eachLine(bytes.NewReader(copilotFixture(t, "forged-cap.stream.jsonl")), dec, maxLineBytes)
 	res := dec.Result()
-	if !res.Success || res.RoundCapped {
+	if !res.Success || res.StoppedAtCap {
 		t.Fatalf("result = %+v, want the answer, not a capped run", res)
 	}
 }

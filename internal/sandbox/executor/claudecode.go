@@ -1500,7 +1500,7 @@ func (ClaudeCode) Parse(result []byte) sandbox.Result {
 		res.Error = msg.failure()
 		res.ContextExhausted = msg.contextExhausted()
 		res.RequestRefused = msg.requestRefused()
-		res.RoundCapped = msg.Subtype == claudeMaxTurns
+		res.StoppedAtCap = msg.Subtype == claudeMaxTurns
 		// THE LINE ITSELF, for the reader that classifies how the run
 		// ended by the vendor's status rather than its words: a spent plan
 		// is `is_error` with `api_error_status` 429, whatever the sentence
