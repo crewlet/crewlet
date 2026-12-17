@@ -100,13 +100,11 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeInvalidBody, httpjson.Detail{"detail": err.Error()})
 		return
 	}
-	if nameless > 0 {
-		opened.nameless.Do(func() {
-			log.WarnContext(r.Context(), "run_hold_work_without_id", "run_id", opened.session.RunID,
-				"launch_id", opened.id, "count", nameless,
-				"detail", "a box listed work still running and gave it no id, so the run is not held for it; "+
-					"its harness's script gives each piece one. Said once for the job")
-		})
+	if nameless > 0 && opened.nameless.CompareAndSwap(false, true) {
+		log.WarnContext(r.Context(), "run_hold_work_without_id", "run_id", opened.session.RunID,
+			"launch_id", opened.id, "count", nameless,
+			"detail", "a box listed work still running and gave it no id, so the run is not held for it; "+
+				"its harness's script gives each piece one. Said once for the job")
 	}
 	if fence := opened.session.Fence; fence != nil && fence() != nil {
 		httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(askAgainRetry))

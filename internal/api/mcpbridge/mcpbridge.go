@@ -1513,9 +1513,9 @@ type binding struct {
 	// filed, so read-only after.
 	other string
 
-	// nameless is done once the job's box was said to list work with no id
+	// nameless is whether the job's box was said to list work with no id
 	// ([Bridge.serveHold]).
-	nameless sync.Once
+	nameless atomic.Bool
 
 	// ctx is the launch context without its cancellation, what every call runs
 	// under. Held, against the rule, because a call arrives on a request whose
