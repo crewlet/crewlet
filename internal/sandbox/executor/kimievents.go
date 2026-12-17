@@ -143,7 +143,7 @@ type kimiEvents struct {
 	code         int
 
 	// capped is whether the driver held the run to its turn cap, its session
-	// cancelled as the capped request began ([kimiTurnCapEvent]).
+	// cancelled there ([kimiTurnCapEvent]).
 	capped bool
 
 	// refused is why the driver's guard ended the run (`crewlet.refused`),
@@ -424,11 +424,11 @@ func (d *kimiEvents) InFlight() int {
 	return 0
 }
 
-// kimiTurnCapEvent is the line the driver adds to the stream as the request at
-// the run's turn cap begins, across every turn, a goal's included, and it
-// cancels the session (kimi_driver.js, stepped): Kimi sends one request more
-// after a cancel and aborts it (measured on 2.7.2), so a run past its cap by
-// that one is stopped at its cap, where its last turn did not complete.
+// kimiTurnCapEvent is the line the driver adds to the stream as it cancels the
+// session at the run's turn cap, which earlier turns, a goal's included, brought
+// on (kimi_driver.js, stepped): Kimi sends one request more after a cancel and
+// aborts it (measured on 2.7.2), so a run past its cap by that one is stopped at
+// its cap, where its last turn did not complete.
 const kimiTurnCapEvent = "crewlet.turn_cap"
 
 // Result implements [Decoder]: the answer, and how the run ended, off its last

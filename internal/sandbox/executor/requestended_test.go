@@ -425,8 +425,8 @@ func TestAStreamEndedOnAnUnansweredRequestMarksItsRun(t *testing.T) {
 // at its cap, collects cut and `run interrupted while it worked`, which a round
 // cap makes expected. A goal run at a cap of 3 made one request past it; one at
 // a cap of 1 had its next turn's request aborted before it reached the model. A
-// run whose capped request was its final answer began nothing after it, and
-// collects whole, unmarked.
+// single-turn run whose capped request was its final answer (at caps of 1 and
+// 3, the answer 4 s long) is not cancelled, and collects whole, unmarked.
 //
 // Mutation: close a step `interrupted` in kimiUnanswered as one answered, or
 // leave the driver's cap line unread — the capped rows go red.
@@ -436,7 +436,7 @@ func TestAKimiRunItsDriverHeldToItsCapIsMarkedInterrupted(t *testing.T) {
 	for _, c := range []struct {
 		run    string
 		capped bool
-	}{{"goal-capped", true}, {"goal-capped-at-one", true}, {"plain-capped", false}} {
+	}{{"goal-capped", true}, {"goal-capped-at-one", true}, {"plain-capped", false}, {"plain-capped-three", false}} {
 		read := func(kind string) string {
 			raw, err := os.ReadFile(filepath.Join("testdata", "kimi", "2.7.2", c.run+"."+kind+".jsonl"))
 			if err != nil {

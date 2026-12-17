@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -56,9 +57,11 @@ type kimiProbe struct {
 	disabled      *[]string
 	steerDisabled []string
 	// turnCap is the run's settings' turnCap; with idleOnCancel, a `:cancel`
-	// has the session go idle once the socket has sent every event (sent).
+	// has the session go idle once the socket has sent every event (sent), and
+	// with idleWhenSent the socket's last event does.
 	turnCap      int
 	idleOnCancel bool
+	idleWhenSent bool
 	sent         chan struct{}
 	sentOnce     sync.Once
 	// idle is sent a value, by each steer, for a `:wait` to return idle; with
@@ -472,13 +475,13 @@ func TestAKimiRunIsHeldToItsTurnCapAcrossAGoalsTurns(t *testing.T) {
 		t.Fatalf("the driver exited %d, want the run judged:\n%s%s", code, stdout, &probe.stderr)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, `"step_index":1,"status":"running","created_at":"2026-12-17T09:56:56.265Z"`) ||
+	if !strings.Contains(out, `"step_index":1,"status":"running","created_at":"2026-12-17T10:12:20.408Z"`) ||
 		!strings.Contains(out, `"outcome":"interrupted","started_at"`) {
 		t.Fatalf("the driver did not forward the capped request's start and the one after the cancel:\n%s", out)
 	}
 	capAt := strings.Index(out, `{"type":"crewlet.turn_cap","requests":3}`)
 	if capAt < 0 || strings.Count(out, `"crewlet.turn_cap"`) != 1 ||
-		capAt < strings.Index(out, `"created_at":"2026-12-17T09:56:56.265Z"`) {
+		capAt < strings.Index(out, `"created_at":"2026-12-17T10:12:20.408Z"`) {
 		t.Errorf("stdout = %s, want one turn_cap of 3 requests, after the third request began", out)
 	}
 	probe.mu.Lock()
@@ -489,6 +492,49 @@ func TestAKimiRunIsHeldToItsTurnCapAcrossAGoalsTurns(t *testing.T) {
 	if len(probe.steers) != 0 || len(kimiFired(t, dir)) != 2 {
 		t.Errorf("steers = %q after %d firings, want nothing steered past the cap, the hand's firing run",
 			probe.steers, len(kimiFired(t, dir)))
+	}
+}
+
+// A KIMI RUN'S CAP IS KIMI'S TO STOP WITHIN ONE TURN AND THE DRIVER'S ACROSS
+// TURNS, off real 2.7.2 runs: a single-turn run whose final answer is its
+// cap-th request (at caps of 1 and 3, the answer 4 s long) is never cancelled,
+// as Kimi's own cap stops that turn exactly; a goal run at a cap of 3, whose
+// cap-th request opens its second turn, is cancelled as it begins; and one at a
+// cap of 1, whose first turn Kimi's own cap ended, as the goal's next turn
+// starts, the cap already spent.
+//
+// Mutation: cancel at the cap-th request whatever its turn, or not as a turn
+// starts past the cap — a case fails.
+func TestAKimiRunsCapIsKimisWithinOneTurnAndTheDriversAcrossTurns(t *testing.T) {
+	for _, c := range []struct {
+		run     string
+		turnCap int
+		cancels bool
+	}{{"goal-capped", 3, true}, {"goal-capped-at-one", 1, true}, {"plain-capped", 1, false}, {"plain-capped-three", 3, false}} {
+		t.Run(c.run, func(t *testing.T) {
+			var events []string
+			for _, line := range strings.Split(string(kimiFixture(t, "2.7.2", c.run+".stream.jsonl")), "\n") {
+				if strings.Contains(line, `"agent_id":"main"`) {
+					events = append(events, line)
+				}
+			}
+			probe := &kimiProbe{t: t, idle: make(chan struct{}, 1), turnCap: c.turnCap, idleWhenSent: true, events: events}
+			cmd, stdout := kimiDriverRun(t, probe, "")
+			if code := kimiDriverEnds(t, cmd); code != 0 && code != 1 {
+				t.Fatalf("the driver exited %d, want the run judged:\n%s%s", code, stdout, &probe.stderr)
+			}
+			out := stdout.String()
+			if want := strings.Count(strings.Join(events, "\n"), `"type":"turn.updated"`); strings.Count(out, `"type":"turn.updated"`) != want {
+				t.Fatalf("the driver forwarded %d of the run's %d step ends:\n%s", strings.Count(out, `"type":"turn.updated"`), want, out)
+			}
+			line := fmt.Sprintf(`{"type":"crewlet.turn_cap","requests":%d}`, c.turnCap)
+			probe.mu.Lock()
+			defer probe.mu.Unlock()
+			if cancelled := slices.Contains(probe.calls, "cancel"); cancelled != c.cancels || strings.Contains(out, line) != c.cancels ||
+				strings.Count(out, `"crewlet.turn_cap"`) > 1 {
+				t.Errorf("cancelled %v, stdout %s; want cancelled %v, saying %s", cancelled, out, c.cancels, line)
+			}
+		})
 	}
 }
 
@@ -653,6 +699,9 @@ func kimiEventSocket(t *testing.T, probe *kimiProbe) string {
 			_, _ = conn.Write(append(frame, event...))
 		}
 		probe.sentOnce.Do(func() { close(probe.sent) })
+		if probe.idleWhenSent {
+			probe.idle <- struct{}{}
+		}
 		<-t.Context().Done()
 	}))
 	t.Cleanup(srv.CloseClientConnections)

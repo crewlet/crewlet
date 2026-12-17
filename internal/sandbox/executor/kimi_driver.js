@@ -143,22 +143,34 @@ function disabledTools() {
   return [...(settings.webDenied ? webTools : []), ...(settings.turnCap > 0 ? [] : goalTools)]
 }
 
-// stepped notes the main agent's step an event is of, a model request each, and
-// holds the run to its turn cap across all its turns, a goal's included, which
-// Kimi's own cap (KIMI_LOOP_MAX_STEPS_PER_TURN) holds within one turn alone: as
-// the capped request's step STARTS, the session is cancelled. Kimi honours a
-// cancel 20 to 50 ms late, finishing the request in flight and aborting the one
-// it sends next (measured on 2.7.2); cancelled at a step's end instead, a
-// request it sent before the driver heard of that end slipped through too. So
-// the capped request completes, its answer kept, and at most one past the cap
-// is made, aborted, which `crewlet.turn_cap` says on the stream (kimievents.go).
+// stepped holds the run to its turn cap across its turns, a goal's included,
+// counting the main agent's steps (a model request each), as Kimi's own cap
+// (KIMI_LOOP_MAX_STEPS_PER_TURN) holds one turn alone. A cap-th step that is
+// also its turn's cap-th is Kimi's to stop exactly; one that earlier turns
+// brought on, any step past the cap, and any turn started once it is spent are
+// the driver's: it cancels the session as that step or turn begins. Kimi
+// honours a cancel 20 to 50 ms late, finishing the request in flight and
+// aborting the one it sends next (measured on 2.7.2; a cancel at a step's end
+// let a second through), so at most one past the cap is made, aborted, which
+// `crewlet.turn_cap` says on the stream (kimievents.go).
 function stepped(event) {
+  if (!(settings.turnCap > 0) || cancelled) return
+  if (event?.type === "turn.started") {
+    if (capped) cancelAtCap()
+    return
+  }
   const index = event?.type === "turn.updated" ? event.step?.index : event?.item?.step_index
   const turn = event?.turn_id
   if (!Number.isInteger(index) || typeof turn !== "string" || steps.has(turn + "/" + index)) return
   steps.add(turn + "/" + index)
-  if (capped || !(settings.turnCap > 0) || steps.size < settings.turnCap) return
+  if (steps.size < settings.turnCap) return
   capped = true
+  if (steps.size > settings.turnCap || index < settings.turnCap) cancelAtCap()
+}
+
+// cancelAtCap ends the session at the run's turn cap (stepped), once.
+function cancelAtCap() {
+  cancelled = true
   say({ type: "crewlet.turn_cap", requests: steps.size })
   call("POST", `/api/v1/sessions/${sid}:cancel`, { include_background: true }, endBoundMs, true)
 }
@@ -209,9 +221,11 @@ let firing = false
 let again = false
 // steps is every model request of the run's main agent the session's events
 // started, by turn and step, every turn's together, a goal's included; capped
-// whether the run reached its turn cap (stepped).
+// whether the run reached its turn cap, and cancelled whether the driver ended
+// the session there (stepped).
 const steps = new Set()
 let capped = false
+let cancelled = false
 
 process.on("SIGTERM", () => {
   if (asked) return
