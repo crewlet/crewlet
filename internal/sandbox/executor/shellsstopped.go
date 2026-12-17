@@ -7,7 +7,7 @@ import "slices"
 // it, for the next turn to be told of. A decoder embeds it.
 type backgroundShells struct {
 	running []backgroundShell
-	stopped []string
+	stopped []backgroundShell
 }
 
 // backgroundShell is one, by the harness's id for it and the command it runs.
@@ -26,8 +26,12 @@ func (s *backgroundShells) shellEnded(id string) {
 }
 
 // shellStopped says the shell id ran until the run's end, known by command
-// where nothing said it started.
+// where nothing said it started: once, though two records may say so, the run's
+// script's and its harness's.
 func (s *backgroundShells) shellStopped(id, command string) {
+	if slices.ContainsFunc(s.stopped, func(sh backgroundShell) bool { return sh.id == id }) {
+		return
+	}
 	for _, sh := range s.running {
 		if sh.id == id {
 			command = firstNonBlank(sh.command, command)
@@ -35,7 +39,7 @@ func (s *backgroundShells) shellStopped(id, command string) {
 	}
 	s.shellEnded(id)
 	if len(s.stopped) < maxPendingCalls {
-		s.stopped = append(s.stopped, firstNonBlank(command, id))
+		s.stopped = append(s.stopped, backgroundShell{id: id, command: command})
 	}
 }
 
@@ -47,7 +51,13 @@ func (s *backgroundShells) shellsLeft() {
 }
 
 // shellsStopped implements [shellsStopper].
-func (s *backgroundShells) shellsStopped() []string { return s.stopped }
+func (s *backgroundShells) shellsStopped() []string {
+	var names []string
+	for _, sh := range s.stopped {
+		names = append(names, firstNonBlank(sh.command, sh.id))
+	}
+	return names
+}
 
 // shellsStopper is a decoder that knows which background shells a run that
 // ended on its own was still running, which its end stopped: each one's command,

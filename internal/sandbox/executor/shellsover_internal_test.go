@@ -218,3 +218,17 @@ func TestACopilotNoticeAloneHandsASubAgentsAnswerOver(t *testing.T) {
 		t.Errorf("with the notice alone, sub-agents %q, want none", gap)
 	}
 }
+
+// A SHELL TWO RECORDS SAY THE END STOPPED IS NAMED ONCE: Kimi's driver says it of
+// one it kills, and Kimi of one its own cancel caught first.
+//
+// Mutation: name it for each line.
+func TestAShellStoppedTwiceIsNamedOnce(t *testing.T) {
+	t.Parallel()
+	lines := []string{`{"type":"` + kimiUsageMark + `"}`, `{"type":"` + kimiShellStopped + `","task":"bash-1","command":"serve"}`,
+		`{"type":"task.terminated","agentId":"agent-0","info":{"taskId":"bash-1","command":"serve","status":"killed","kind":"process"}}`,
+		`{"type":"task.terminated","agentId":"main","info":{"taskId":"bash-2","command":"serve","status":"killed","kind":"process"}}`}
+	if got := shellsOf(Kimi{}, lines); !slices.Equal(got, []string{"serve", "serve"}) {
+		t.Errorf("the run's end stopped %q, want each of its two shells once", got)
+	}
+}
