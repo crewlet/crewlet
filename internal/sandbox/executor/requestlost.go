@@ -41,10 +41,11 @@ type lostStater interface{ statesLost() bool }
 
 // lostSigns is what a run said of the requests it lost: that one was sent again,
 // in its stream or by its record's line; that one had no answer when the run
-// ended, its reply was dropped for a newer message, or a side one was given up, or
-// could not be told on this release (requestended.go); that its record could not
-// be read; and whether its stream states each one sent again by a field.
-type lostSigns struct{ streamed, recorded, unanswered, dropped, side, sideUnread, recallLogMissing, unread, stated bool }
+// ended, and whether a sub-agent was cut at work then ([subagentWorker]); that its
+// reply was dropped for a newer message, or a side one was given up, or could not
+// be told on this release (requestended.go); that its record could not be read;
+// and whether its stream states each one sent again by a field.
+type lostSigns struct{ streamed, recorded, unanswered, subagentCut, dropped, side, sideUnread, recallLogMissing, unread, stated bool }
 
 // lostSignsOf is what dec's stream and marks say of the run's lost requests.
 func lostSignsOf(dec Decoder, marks recordMarks) lostSigns {
@@ -52,6 +53,9 @@ func lostSignsOf(dec Decoder, marks recordMarks) lostSigns {
 		side: marks.side, sideUnread: marks.sideUnread, recallLogMissing: marks.recallLogMissing, unread: marks.lostUnread}
 	if ender, ok := dec.(unanswerer); ok {
 		signs.unanswered = signs.unanswered || ender.unanswered()
+	}
+	if worker, ok := dec.(subagentWorker); ok {
+		signs.subagentCut = signs.unanswered && worker.subagentWorked()
 	}
 	if loser, ok := dec.(requestLoser); ok {
 		signs.streamed = loser.lostRequest()
@@ -129,8 +133,9 @@ var lostWords = map[string]struct{ stream, record, ended bool }{
 //
 // ONE REASON IS NAMED WHERE SEVERAL HOLD, AND IT NEVER HIDES AN ALARM: first one
 // that always raises `spend_unread`, then those the run's own end or a message
-// makes expected ([types.SpendGapWhy.Expected]), a sub-agent cut at work
-// ([lostShort]), a request still out, a side request given up, and a reply dropped.
+// makes expected ([types.SpendGapWhy.Expected]), a sub-agent cut with
+// a request out, a request out with none at work, a side request given up, and a
+// reply dropped.
 func lostOn(harness string, result sandbox.Result, started bool, signs lostSigns) types.SpendGapWhy {
 	words, worded := lostWords[harness]
 	unmeasured := worded && started && !slices.Contains(lostReleases[harness], result.HarnessVersion)
@@ -143,6 +148,10 @@ func lostOn(harness string, result sandbox.Result, started bool, signs lostSigns
 		return types.SpendWhyRecallLogMissing
 	case signs.unread:
 		return types.SpendWhyRecordRefused
+	case signs.subagentCut && (!unmeasured || !words.ended):
+		// NO HARNESS'S MARK SAYS WHOSE REQUEST WAS OUT: the main agent's, out while
+		// a sub-agent ran a tool, is named here too. The spend is short either way.
+		return types.SpendWhySubagentCut
 	case signs.unanswered && (!unmeasured || !words.ended):
 		return types.SpendWhyInterrupted
 	case signs.side && (!unmeasured || !words.ended):

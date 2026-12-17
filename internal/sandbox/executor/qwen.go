@@ -159,7 +159,8 @@ func qwenPointer(paths Paths) string {
 // agent's or a subagent's: an `api_error` record naming no `status_code` whose
 // prompt a later request is started for, its connection made. Its notifications
 // end a lost request and a refused one alike (measured on 0.28.4). A record's
-// own text escapes its quotes, so none matches.
+// own text escapes its quotes, so none matches. It reads there too for a request
+// with no answer ([qwenUnanswered]).
 func qwenLost() string {
 	q := shellword.Quote
 	const id = `function id(k) { return match($0, "\"" k "\":\"[^\"]*\"") ? substr($0, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" } `
@@ -167,8 +168,16 @@ func qwenLost() string {
 		q(id+`/`+unreadRecordERE+`/ { print } `+
 			`/"event.name":"qwen-code.api_error"/ && !/"status_code":/ && !/ECONNREFUSED|ENOTFOUND|EAI_AGAIN/ { lost[id("prompt_id")] = 1 } `+
 			`/"event.name":"request_lifecycle"/ && /"phase":"started"/ && (id("promptId") in lost) { print "lost" }`) +
-		` | crlost '^lost$'` + "\n"
+		` | crlost '^lost$'` + "\n" + `[ -z "$cf" ] || crpast "${n:-0}" "$cf" 2> /dev/null | ` + qwenUnanswered + "\n"
 }
+
+// qwenUnanswered reads the chat file's lines for a request begun and not ended, or
+// ended `cancelled` ([unansweredMark]). THE STREAM SHOWS NONE OF A SUB-AGENT'S THAT
+// WORKS IN THE BACKGROUND, the chat file each one (measured on 0.28.4).
+var qwenUnanswered = `awk ` + shellword.Quote(
+	`/^[{].*"kind":"request",.*"event.name":"request_lifecycle"/ && match($0, /"executionId":"[^"]*"/) { i = substr($0, RSTART, RLENGTH); `+
+		`if (/"phase":"started"/) o[i] = 1; else if (!/"outcome":"cancelled"/) delete o[i] } `+
+		`END { for (i in o) u = 1; if (u) print "\n" `+awkString(unansweredMark)+` }`)
 
 // Output is the helper's stream on stdout, which is also the result: the
 // session/update lines Qwen Code sent and the helper's own, ending with how

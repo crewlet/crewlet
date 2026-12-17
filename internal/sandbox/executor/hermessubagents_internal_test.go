@@ -50,7 +50,7 @@ func TestAHermesRunWithNoRecordOfItsResponsesIsUnknown(t *testing.T) {
 		lines := slices.DeleteFunc(subagentLines(t, Hermes{}, "0.23.3", name), func(l string) bool {
 			return strings.Contains(l, `"crewlet.hermes_request"`)
 		})
-		if gap, _, _ := subagentsOf(Hermes{}, lines); gap != want {
+		if gap, _ := subagentsOf(Hermes{}, lines); gap != want {
 			t.Errorf("%s, unrecorded: sub-agents %q, want %q", name, gap, want)
 		}
 	}
@@ -69,7 +69,7 @@ func TestAHermesResponseBeforeADelegationHearsNothing(t *testing.T) {
 		t.Fatal("the record holds no response that delegated")
 	}
 	before := regexp.MustCompile(`"delegated":\[[^]]*\]`).ReplaceAllString(lines[at], `"delegated":[]`)
-	if gap, _, _ := subagentsOf(Hermes{}, slices.Insert(slices.Clone(lines), at, before)); gap != types.SubagentCut {
+	if gap, _ := subagentsOf(Hermes{}, slices.Insert(slices.Clone(lines), at, before)); gap != types.SubagentCut {
 		t.Errorf("with a response before it, sub-agents %q, want %q", gap, types.SubagentCut)
 	}
 }
