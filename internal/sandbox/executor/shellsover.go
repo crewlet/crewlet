@@ -20,7 +20,7 @@ func (p Paths) Over() string { return p.WorkDir() + "/run-over" }
 // end. over is the shell condition that says so from the harness's own
 // records, with `os` set on every look but the first; stop then ends the
 // harness. IT IS ENDED ON THE SECOND LOOK RUNNING, so one nothing holds leaves
-// by itself.
+// by itself, and keeps its own status.
 func overWatch(paths Paths, over, stop string) (watch, after string) {
 	mark := shellword.Quote(paths.Over())
 	watch = fmt.Sprintf(`( oc= os=; trap 'kill "$oc" 2> /dev/null; exit' TERM
@@ -28,6 +28,7 @@ while kill -0 "$harness" 2> /dev/null; do
   sleep 1 & oc=$!; wait "$oc"
   %s || { os=; continue; }
   [ -n "$os" ] || { os=1; continue; }
+  kill -0 "$harness" 2> /dev/null || exit
   : > %s; %s; exit
 done ) &
 opid=$!`, over, mark, stop)
