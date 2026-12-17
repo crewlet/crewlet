@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -212,53 +211,26 @@ func wroteAbout(wrote []types.WrittenRecord, o wakeOrigin) bool {
 // ownChannel is the wake types answered on a channel of their own ([routeOf]).
 var ownChannel = []string{types.DelegatedReviewType, types.A2ARequestType, types.A2AMessageType}
 
-// whom is whom a writer or a run acts as, by identity: a seat (with the login
-// a wake from it carries), or a credential by its login and the apps a carrier
-// names for it.
-type whom struct {
-	seat, login string
-	apps        []iam.Grant
+// as is whom o writes as toward seat's runs ([types.ActingAs]), by identity
+// alone, with no directory read.
+func (o wakeOrigin) as(seat string) types.ActsAs {
+	return types.ActingAs(seat, o.requester, o.login, nil, o.workingFor)
 }
 
-// whomOf is whom a writer (requester, login) carrying carrier acts as toward
-// seat's runs, in the order a turn's ceiling is composed
-// ([builtin.CeilingOfTurn], [builtin.WorkingForCeiling]): THE CARRIER FIRST, so
-// a seat writing for somebody writes as them, else the seat, else the
-// credential. False where nothing composes: nobody, the seat's own work, an
-// empty carrier, a stranger or a kind this build does not know. A run's
-// requester and a wake's writer are both read through it, so the relations
-// rest on one composition (ADR-0109).
-func whomOf(seat, requester, login string, carrier *types.WorkingFor) (whom, bool) {
-	if carrier != nil {
-		switch carrier.Kind {
-		case types.WorkingForSeat:
-			handle := strings.TrimSpace(carrier.Seat)
-			return whom{seat: handle}, handle != "" && handle != seat
-		case types.WorkingForCredential:
-			carried := strings.TrimSpace(carrier.Login)
-			return whom{login: carried, apps: carrier.Apps}, carried != ""
-		}
-		return whom{}, false
-	}
-	if handle := strings.TrimSpace(requester); handle != "" && handle != seat {
-		return whom{seat: handle, login: strings.TrimSpace(login)}, true
-	}
-	if credential := strings.TrimSpace(login); credential != "" {
-		return whom{login: credential}, true
-	}
-	return whom{}, false
+// runAs is whom run works for ([types.ActingAs]), read as a wake is: a
+// credential by its login, its writes' apps left to the ceiling.
+func runAs(run sandbox.PendingRun) types.ActsAs {
+	return types.ActingAs(run.AgentHandle, run.Requester, run.RequesterLogin, nil, run.WorkingFor)
 }
 
-// as is whom o writes as toward seat's runs ([whomOf]).
-func (o wakeOrigin) as(seat string) (whom, bool) {
-	return whomOf(seat, o.requester, o.login, o.workingFor)
+// somebody reports an identity a relation can name: a seat or a credential,
+// never nobody or a stranger.
+func somebody(as types.ActsAs) bool {
+	return as.Kind == types.ActsAsSeat || as.Kind == types.ActsAsCredential
 }
 
-// runComposes reports whether run works for anybody ([whomOf]).
-func runComposes(run sandbox.PendingRun) bool {
-	_, ok := whomOf(run.AgentHandle, run.Requester, run.RequesterLogin, run.WorkingFor)
-	return ok
-}
+// runComposes reports whether run works for somebody ([runAs]).
+func runComposes(run sandbox.PendingRun) bool { return somebody(runAs(run)) }
 
 // wakeFor is ev as the run's record holds it ([steer.Wake]): its id and keys
 // ([deliveryKeys]), its writer as o names them, where it was written (its
