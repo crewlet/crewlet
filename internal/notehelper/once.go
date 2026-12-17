@@ -44,6 +44,7 @@ var oneShots = map[string]oneShot{
 	"opencode-nested":   {run: runOpenCodeNested, config: true},
 	"codex-renew":       {run: runCodexRenew, config: true},
 	"codex-materialize": {run: runCodexMaterialize},
+	"codex-settle":      {run: runCodexSettle},
 	"agy-save":          {run: runAgySave},
 	"copilot-launch":    {run: runCopilotLaunch, config: true},
 	"copilot-nested":    {run: runCopilotNested, config: true},
@@ -75,6 +76,10 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.IntVar(&f.room, "room", 0, "")
 	set.BoolVar(&f.left, "left", false, "")
 	set.StringVar(&f.threadFile, "thread-file", "", "")
+	set.StringVar(&f.socket, "socket", "", "")
+	set.BoolVar(&f.once, "once", false, "")
+	set.IntVar(&f.after, "after", -1, "")
+	set.StringVar(&f.undelivered, "undelivered", "", "")
 	f.digests = digestFlag{}
 	set.Var(f.digests, "skill-digest", "")
 	set.StringVar(&f.rollout, "rollout", "", "")

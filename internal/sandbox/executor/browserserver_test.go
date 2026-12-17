@@ -171,7 +171,8 @@ func TestABrowserServerIsHandedToEachHarnessAsAPlainCommand(t *testing.T) {
 				t.Fatalf("%s is a registered runner with no reading of its browser server: add one to "+
 					"browserReads", h.Name())
 			}
-			box := sandbox.NewFakeSandbox("box-" + h.Name())
+			// A MACHINE THE NOTE HELPER IS BUILT FOR, as every real box reports one.
+			box := x86Box(h.Name())
 			p := executor.PathsFor(box)
 			req := sandbox.RunRequest{Brief: "x", MCPServers: map[string]sandbox.MCPServer{browser.ServerName: server}}
 			config, err := h.WriteConfig(t.Context(), box, req, h.Session(req), p)

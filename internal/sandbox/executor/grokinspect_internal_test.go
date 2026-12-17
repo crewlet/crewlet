@@ -51,8 +51,8 @@ func TestAGrokRunStartsOnlyWhereItsServersAreItsOwn(t *testing.T) {
 			var asked string
 			b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 				switch {
-				case cmd == "uname -m":
-					return sandbox.ExecResult{Stdout: "x86_64\n"}, nil
+				case cmd == noteHelperUname:
+					return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
 				case strings.Contains(cmd, "grok inspect --json"):
 					asked = cmd
 					return sandbox.ExecResult{Stdout: tc.inspect, ExitCode: tc.exit}, nil

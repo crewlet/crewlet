@@ -73,7 +73,7 @@ func (c *codexThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sand
 
 // name starts a count of each sub-agent's rollout the script newly named, held
 // to the place Codex keeps them ([recordPlace.holds]), as the run can write the
-// names too; and to [codexSpawnedMost] of them.
+// names too; and to [spawnedRecordsMost] of them.
 func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error {
 	paths := PathsFor(box)
 	raw, err := box.ReadFile(ctx, paths.CodexSpawnedRecords())
@@ -86,7 +86,7 @@ func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error
 		return nil
 	}
 	for _, path := range lines[1:] {
-		if len(c.spawned) >= codexSpawnedMost {
+		if len(c.spawned) >= spawnedRecordsMost {
 			return nil
 		}
 		if !codexRolloutPlace(paths).holds(path) || path == c.root.path || slices.ContainsFunc(c.spawned,
@@ -102,11 +102,11 @@ func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error
 // codexSessionID is a session's id as the script names one.
 var codexSessionID = regexp.MustCompile(`^[0-9A-Za-z-]+$`)
 
-// codexSpawnedMost is how many sub-agents' rollouts a live count reads, each
+// spawnedRecordsMost is how many sub-agents' records a live count reads, each
 // opened at every 2-second read of the watch. Each has made a request, so a run
 // of 256 is past any cap but one larger still, and the bound is what a run that
 // writes the names itself can cost its node. The collection counts every one.
-const codexSpawnedMost = 256
+const spawnedRecordsMost = 256
 
 // codexSpawnedRollout is a sub-agent's rollout as a record: its place is in the
 // names the script wrote, and it counts the session's records alone, as the
@@ -233,6 +233,103 @@ func (Muse) liveRecord(ctx context.Context, box sandbox.Sandbox, paths Paths) (s
 
 // recordTally implements [recordCounted].
 func (Muse) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, error) {
+	return &museTraceCount{}, nil
+}
+
+// threadsCount implements [threadsCounted].
+func (Muse) threadsCount(root *recordCount) boxCount { return &museThreadsCount{root: root} }
+
+// museThreadsCount is a Muse Code run's live count: its main thread's record
+// and each subagent's the script named ([musePointer]), a workflow's agents
+// among them, each counted by the rule its collection counts the lines the
+// script appends of it by ([museChildUsage]): its traces past the lines it held
+// as the run began, and its compactions' summaries.
+type museThreadsCount struct {
+	root     *recordCount
+	children []*recordCount
+	most     sandbox.RequestCount
+}
+
+// Read implements [boxCount]: a record that could not be read fails the read,
+// the others' count still standing.
+func (c *museThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
+	_, err := c.root.Read(ctx, box)
+	errs := []error{err}
+	if c.root.path != "" {
+		errs = append(errs, c.name(ctx, box))
+	}
+	for _, child := range c.children {
+		_, err := child.Read(ctx, box)
+		errs = append(errs, err)
+	}
+	own, _ := c.root.rec.(*museTraceCount)
+	if own == nil {
+		return c.most, errors.Join(errs...)
+	}
+	requests, undecided := own.requests(), own.undecided()
+	for _, child := range c.children {
+		if t, _ := child.rec.(*museTraceCount); t != nil {
+			requests += t.requests()
+			undecided += t.undecided()
+		}
+	}
+	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.root.inFlight,
+		Undecided: max(c.most.Undecided, undecided)}
+	return c.most, errors.Join(errs...)
+}
+
+// name starts a count of each subagent's record the script newly named, held
+// to the main thread's session directory's `subagent/` tree, as the run can
+// write the names too; and to [spawnedRecordsMost] of them.
+func (c *museThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error {
+	raw, err := box.ReadFile(ctx, PathsFor(box).MuseChildRecords())
+	if err != nil {
+		return fmt.Errorf("executor: reading the names of the run's subagents' records: %w", err)
+	}
+	under := c.root.path[:strings.LastIndex(c.root.path, "/")] + "/subagent/"
+	for _, line := range strings.Split(string(raw), "\n") {
+		if len(c.children) >= spawnedRecordsMost {
+			return nil
+		}
+		before, named, ok := strings.Cut(line, " ")
+		skip := lineCount(before)
+		if !ok || skip < 0 || !museChildPlace(under, named) || slices.ContainsFunc(c.children,
+			func(r *recordCount) bool { return r.path == named }) {
+			continue
+		}
+		c.children = append(c.children, &recordCount{harness: museChildRecord{}, path: named, skip: skip,
+			bound: c.root.bound, readBytes: c.root.readBytes, inFlight: c.root.inFlight})
+	}
+	return nil
+}
+
+// museChildPlace reports whether p is a subagent's record under the tree
+// under: a session.jsonl below it with no part that climbs, stays or names
+// nothing, as `find` lists one, a subagent's own subagents' included.
+func museChildPlace(under, p string) bool {
+	rest, ok := strings.CutPrefix(p, under)
+	if !ok || !strings.HasSuffix(rest, "/session.jsonl") {
+		return false
+	}
+	for _, part := range strings.Split(rest, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// museChildRecord is a subagent's record as a record: its place is in the names
+// the script wrote, and it counts as the main thread's does.
+type museChildRecord struct{}
+
+// liveRecord implements [recordCounted]; a count of one starts at its path.
+func (museChildRecord) liveRecord(context.Context, sandbox.Sandbox, Paths) (string, int, bool, error) {
+	return "", 0, false, nil
+}
+
+// recordTally implements [recordCounted].
+func (museChildRecord) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, error) {
 	return &museTraceCount{}, nil
 }
 

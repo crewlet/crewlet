@@ -692,3 +692,36 @@ func TestARunsNegativeUsageIsReadAsNothingSpent(t *testing.T) {
 		t.Errorf("harness_turns = %d, want a negative count read as none", rec.HarnessTurns)
 	}
 }
+
+// A COLLECTED LAUNCH WHOSE SUB-AGENT'S ANSWER NEVER REACHED ITS MAIN AGENT SAYS
+// SO EVERYWHERE IT IS READ: on its record, in the report its turn resumes on,
+// and to the node's meter, once, beside its spend gap; it still succeeds.
+//
+// Mutation: drop the record's field, the report's line or the count, and a
+// check goes red.
+func TestACollectedLaunchWhoseSubAgentWasCutSaysSoEverywhere(t *testing.T) {
+	t.Parallel()
+	meter := &countedMeter{}
+	rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.Collects = meter })
+	rig.launch("t1")
+	rig.runner.Finish(Result{Success: true, Text: "fixed the flake", InputTokens: 9000, OutputTokens: 700,
+		SpendGap: types.SpendCut, SpendGapWhy: types.SpendWhySubagentCut, SubagentGap: types.SubagentCut})
+	payload, ev := rig.completion("t1")
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+		t.Fatalf("OnCompleted: %v", err)
+	}
+	recs := rig.collected()
+	if len(recs) != 1 || recs[0].SubagentGap != types.SubagentCut || recs[0].Failed {
+		t.Fatalf("published %+v; want one record marked cut, not failed", recs)
+	}
+	resumed := rig.resumer.calls()
+	if len(resumed) != 1 || !resumed[0].Success || !strings.Contains(resumed[0].Answer, subagentCutWords) {
+		t.Errorf("the turn resumed on %+v; want a success whose report says its sub-agent was cut", resumed)
+	}
+	meter.mu.Lock()
+	defer meter.mu.Unlock()
+	if !slices.Equal(meter.subs, []types.SubagentGap{types.SubagentCut}) ||
+		!slices.Equal(meter.gaps, []types.SpendGap{types.SpendCut}) {
+		t.Errorf("the meter counted sub-agent gaps %v and spend gaps %v; want one cut each", meter.subs, meter.gaps)
+	}
+}

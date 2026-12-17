@@ -1,0 +1,36 @@
+# muse code 1.4.25 (1.4.25-R9361.1), the runner's real launch (Runner.Start in a direct box, its flags, settings and
+# hooks as shipped), the home's ~/.config/muse/auth.json pointing the meta provider at a stand-in model that logs each
+# request and answers it with a usage of its own: the main agent's 100000 + n prompt tokens and 100 reply tokens, a
+# subagent's 1000 + n and 7, n the request's place, a subagent's answer 1.5 s after its request. The main agent spawns
+# its subagents (subagent_spawn) or a workflow whose script runs one agent (host.agent), then runs `sleep 14` and
+# answers. A subagent makes one shell call a step and answers SUB-RESULT-<i>-OK.
+#
+# Records keep only the session lines a reader here reads (model_input_trace_recorded, model_completed, terminal),
+# each file gzipped; the streams only Muse's own lines the decoder reads. child<i> is the subagent the stand-in
+# numbered i, under <session>/subagent/<thread>/session.jsonl.
+#
+# requests the model answered, then those each record states (traces / model_completed), then the run's charge
+run	model	main	child1	child2	charged in/out (served)	what
+two	14	3/3	4/4	7/7	311105/377 (311105/377)	two subagents, both results in the main's last request
+two-cap3	12	3/3	4/4	5/5	309078/363 (309078/363)	--max-model-steps 3: child2's own terminal failed "model did not reach a terminal state within 5 step(s)"; that failure reached the main (subagent_result, "Child task failed") before it answered
+workflow	9	3/3	6/6	-	306045/342 (306045/342)	the workflow's agent is a subagent record; its completion reached the main as background_task_terminal
+#
+# Each run's collection, before this fix, counted the main thread's 3 alone, live and at collection; the charge was
+# whole in every run (museChildUsage). Every record ends on a terminal (completed or failed): no subagent was cut.
+#
+# With the subagents counted (the same launch, live count read every 0.3 s): two made 14 and was counted 14 live and
+# at collection, each request shown at most 0.15 s past its answer; at --max-model-steps 2 (11 made: main 3, child1 4,
+# child2 4, child2 failing "within 4 step(s)") and 5 (14 made, child2's 7 steps whole) live and collection counted
+# every request, and the charge was what the model served. Muse holds each subagent to N + 2 steps under a cap of N.
+#
+# A subagent's stop, a cancel by its main agent against an end from outside (cancel, ended; the same launch):
+run	model	main	child1	what
+cancel	main 4, child 1	4/4	1/0	the main cancels its working child (subagent_cancel) as its last act: the main records owner_command_recorded {command_kind:"stop", actor:{kind:"parent_agent"}, subagent_id} and child_session_bound {subagent_id, child_session_id}; the child's terminal is cancelled, "cancelled during model step"
+ended	main 2, child 4 (its 4th answered as the end cut it)	2/2	4/3	an end request while the child works: the child's terminal is the same cancelled "cancelled during model step", after the main's last request, and the main records no stop; Muse printed no run.usage
+#
+# A background shell (shalone, shchild; the same launch): the model runs `sleep 100000` in the background (the
+# shell's output chunk `execution_state: background_running`), then `echo m`, then answers; shchild first spawns a
+# child (3 shell steps). Muse kept its exec open after the main thread's final terminal, to the end request:
+run	model	main	child1	what
+shalone	main 3	3/3	-	held open to the end request (25 s), the sleep's chunk then `terminal_status: cancelled`; with the shell-hold end, success at 2.9 s
+shchild	main 5, child 4	5/5	4/4	the child's terminal before the main thread's last run ended; held open to the end request, then success at 8.9 s with the shell-hold end

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -43,6 +44,8 @@ type musePayload struct {
 		TaskKind       string     `json:"task_kind"`
 		IdempotencyKey string     `json:"idempotency_key"`
 		Usage          *museUsage `json:"usage"`
+		// Reason is a terminal's.
+		Reason string `json:"reason"`
 	} `json:"event"`
 
 	// CallID and Facts are a tool result's.
@@ -54,6 +57,9 @@ type musePayload struct {
 
 	// Models is the run's usage, once per run.
 	Models []museUsage `json:"models"`
+
+	// RunID is a session record's thread: a subagent's own.
+	RunID string `json:"run_id"`
 }
 
 // museTraceEvent is the type of the lines a run's script adds to its stream
@@ -68,7 +74,9 @@ const museTraceEvent = "crewlet.muse_trace"
 // 6 and 3 in three runs, as many as run.usage's calls answered or cut off),
 // one for a request the run's end cut off (4, where run.usage, which an ended
 // run never prints, said nothing), and none for an attempt a 429 or a 500
-// failed. museTraceNeedle is how the script picks such lines out.
+// failed. A subagent's record, a workflow agent's too, writes one as each of
+// its requests is made (4, 7, 5 and 6 for as many answered). museTraceNeedle
+// is how the script picks such lines out.
 const (
 	museTraceKind   = "model_input_trace_recorded"
 	museTraceNeedle = `"kind":"` + museTraceKind + `"`
@@ -200,6 +208,13 @@ const (
 	museCapped    = "model did not reach a terminal state within "
 )
 
+// museTerminalNeedle picks out the session record of a thread's run ending,
+// `terminal` completed or failed, which a subagent's record writes as its
+// last (measured on 1.4.25: every one of 7, a child failed by its own step
+// limit's included): a subagent the script added requests of and no
+// terminal was still working as the run ended ([museEvents.subagentGap]).
+const museTerminalNeedle = `"kind":"terminal"`
+
 // museChildMark is the type of the line a run's script adds to its stream
 // once its harness exits, after which every line is a `model_completed`
 // record of one of the session's subagents' threads written by this run
@@ -243,14 +258,26 @@ type museEvents struct {
 	seq   int
 
 	// spent is what the run's usage and its children's records state,
-	// stated whether `run.usage` was read, requests how many requests the
-	// main thread made, off its session ([museTraceEvent]), and compactions
-	// its sessions' summaries.
+	// stated whether `run.usage` was read, requests how many requests every
+	// thread made, off its record's traces ([museTraceEvent], and a child's
+	// after the mark), and compactions its sessions' summaries.
 	spent       museUsage
 	stated      bool
 	requests    int
 	marked      bool
 	compactions museCompactions
+
+	// children is each subagent thread the script added records of, by its
+	// last ([museChild]); lastRequest is the instant of the main thread's last
+	// request (its trace).
+	children    map[string]museChild
+	lastRequest int64
+	// sessionOf is each subagent's session (its records' run_id) by its
+	// subagent id, and stopped each subagent the main thread stopped itself.
+	sessionOf map[string]string
+	stopped   map[string]bool
+	// shells is the shells that ended with the run ([museShellsEvent]).
+	shells shellsSeen
 
 	transcript transcriptLines
 	following  bool
@@ -278,11 +305,12 @@ func (d *museEvents) Entries(end bool) []string {
 func (d *museEvents) Skipped(line LongLine) {
 	d.transcript.skip(line.Size, line.Bound)
 	switch t := windowField(line.Head, "payload_type", false); {
-	case t == museTraceEvent && inEither(line, museTraceNeedle):
+	case t == museTraceEvent && inEither(line, museTraceNeedle),
+		t == "runtime.session" && d.marked && inEither(line, museTraceNeedle):
 		d.requests++
 	case t == "run.usage", t == "runtime.session" && d.marked && inEither(line, "model_completed"):
 		d.skips.skip()
-	case t == museTraceEvent, t == "":
+	case t == museTraceEvent, t == "", t == "runtime.session" && d.marked:
 		// THE SCRIPT ADDS ONLY A TRACE: one whose kind neither end shows may
 		// be a request this count cannot read.
 		d.undecided++
@@ -335,16 +363,37 @@ func (d *museEvents) Line(line []byte) {
 	case museTraceEvent:
 		if museTraceLine(env.Line) {
 			d.requests++
+			var at struct {
+				RecordedAt int64 `json:"recorded_at"`
+			}
+			_ = json.Unmarshal(env.Line, &at)
+			d.lastRequest = max(d.lastRequest, at.RecordedAt)
 		} else {
 			d.compactions.line(env.Line)
+			d.control(env.Line)
 		}
 	case museChildMark:
 		d.marked = true
+	case museShellsEvent:
+		d.shells.line(line)
 	case "runtime.session":
 		// ONLY AFTER THE MARK: the script adds the run's subagents' requests
-		// there, and the stream itself prints no record of a session.
+		// there, and the stream itself prints no record of a session. A trace
+		// counts a request as the main thread's does, a completion charges it.
+		if d.marked && p.RunID != "" {
+			if d.children == nil {
+				d.children = map[string]museChild{}
+			}
+			// ITS LAST RECORD SAYS: a child woken again after a terminal works anew.
+			d.children[p.RunID] = museChild{}
+			if p.Event.Kind == "terminal" {
+				d.children[p.RunID] = museChild{ended: env.RecordedAt, midRequest: p.Event.Reason == museCutMidRequest}
+			}
+		}
 		switch {
 		case !d.marked:
+		case p.Event.Kind == museTraceKind:
+			d.requests++
 		case p.Event.Kind == "model_completed" && p.Event.Usage != nil:
 			d.spend(*p.Event.Usage)
 		case p.Event.Kind == museCandidateKind:
@@ -424,6 +473,106 @@ func (d *museEvents) runSpend() (runSpend, bool) {
 		cacheWrite: u.CacheWriteTokens, output: u.OutputTokens}, true
 }
 
+// subagentGap is the run's subagents' end ([sandbox.Result.SubagentGap]): cut
+// where a subagent's answer cannot have reached the main thread, its records
+// ending on no terminal or on one after the main thread's last request, which
+// Muse hands a finished child's result in (measured on 1.4.25: every child's
+// terminal before it, 5 of 5), but one the main agent stopped itself
+// ([museEvents.control]); unknown where the script added none at all.
+func (d *museEvents) subagentGap() types.SubagentGap {
+	if !d.marked {
+		return types.SubagentUnknown
+	}
+	for run, c := range d.children {
+		if (c.ended == 0 || c.ended > d.lastRequest) && !d.stoppedByMain(run) {
+			return types.SubagentCut
+		}
+	}
+	return ""
+}
+
+// museBoundNeedle and museStopNeedle pick out of the main thread's session the
+// record binding a subagent to its own session, and the main agent's own stop
+// of one ([museEvents.control]).
+const (
+	museBoundNeedle = `"kind":"child_session_bound"`
+	museStopNeedle  = `"command_kind":"stop"`
+)
+
+// control reads line, a line of the main thread's session, for a subagent's
+// session and for the main agent's own stop of one: subagent_cancel records
+// `owner_command_recorded` of kind stop by its parent agent (measured on
+// 1.4.25), where an end, the deadline or a kill records none, though either
+// leaves the child the same `cancelled` terminal.
+func (d *museEvents) control(line []byte) {
+	var rec struct {
+		PayloadType string `json:"payload_type"`
+		Payload     struct {
+			Record struct {
+				Kind        string `json:"kind"`
+				Child       string `json:"child_session_id"`
+				Subagent    string `json:"subagent_id"`
+				CommandKind string `json:"command_kind"`
+				Actor       struct {
+					Kind string `json:"kind"`
+				} `json:"actor"`
+			} `json:"record"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &rec) != nil || rec.Payload.Record.Subagent == "" {
+		return
+	}
+	r := rec.Payload.Record
+	switch {
+	case rec.PayloadType == "subagent.control.child_session_bound" && r.Child != "":
+		if d.sessionOf == nil {
+			d.sessionOf = map[string]string{}
+		}
+		d.sessionOf[r.Subagent] = r.Child
+	case rec.PayloadType == "subagent.control.owner_command_recorded" && r.CommandKind == "stop" &&
+		r.Actor.Kind == "parent_agent":
+		if d.stopped == nil {
+			d.stopped = map[string]bool{}
+		}
+		d.stopped[r.Subagent] = true
+	}
+}
+
+// stoppedByMain reports whether the subagent whose session is run the main
+// agent stopped itself.
+func (d *museEvents) stoppedByMain(run string) bool {
+	for subagent := range d.stopped {
+		if d.sessionOf[subagent] == run {
+			return true
+		}
+	}
+	return false
+}
+
+// museChild is how a subagent's records the script added end: ended, the
+// instant of its run's terminal where the last of them was one, else 0; and
+// midRequest, a terminal that cut a model request in flight.
+type museChild struct {
+	ended      int64
+	midRequest bool
+}
+
+// museCutMidRequest is the reason of a subagent's terminal that cut its model
+// request in flight, an end's and its own parent's stop alike (measured on
+// 1.4.25), where one between requests says otherwise.
+const museCutMidRequest = "cancelled during model step"
+
+// childCutMidRequest reports whether a subagent's request was in flight as it
+// ended, or as the run did: no record answers it, so its spend is short.
+func (d *museEvents) childCutMidRequest() bool {
+	for _, c := range d.children {
+		if c.ended == 0 || c.midRequest {
+			return true
+		}
+	}
+	return false
+}
+
 // limitReport is the run's rate limit or spent balance line ([limitReporter]):
 // its failed terminal, only where Muse's own failure names one.
 func (d *museEvents) limitReport() string { return d.limit }
@@ -432,9 +581,10 @@ func (d *museEvents) limitReport() string { return d.limit }
 // `run.terminal.failed`.
 func (d *museEvents) Ended() bool { return d.completed || d.failure != "" }
 
-// Requests implements [Decoder]: the model requests the main thread's session
-// records ([museTraceKind]), its every exec run's, and its sessions'
-// summaries ([museCompactions]).
+// Requests implements [Decoder]: the model requests the session's records
+// trace ([museTraceKind]), the main thread's every exec run's and each
+// subagent's, a workflow's agents among them, as the live count counts them
+// ([Muse.threadsCount]), and its sessions' summaries ([museCompactions]).
 func (d *museEvents) Requests() int { return d.requests + d.compactions.calls }
 
 // InFlight implements [Decoder]: none, as Muse's own --max-model-steps stops
@@ -451,7 +601,9 @@ func (d *museEvents) Result() sandbox.Result {
 	}
 	d.flush()
 	text := strings.TrimSpace(d.answer)
-	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
+	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests,
+		SubagentGap: d.subagentGap()}
+	res = d.shells.on(res)
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)

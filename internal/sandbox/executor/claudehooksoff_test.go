@@ -114,17 +114,18 @@ func TestClaudeCodesHooksCannotBeSwitchedOffUnseen(t *testing.T) {
 	}
 }
 
-// machineBox is a box whose `uname -m` answers machine, so a launch takes it
-// for a machine the note helper has no build for.
+// machineBox is a box whose kernel and machine ([executor.NoteHelperUname])
+// answer Linux and machine, so a launch takes it for a machine the note
+// helper has no build for.
 type machineBox struct {
 	sandbox.Sandbox
 	machine string
 }
 
-// Exec answers `uname -m` with b's machine and runs the rest in the box.
+// Exec answers b's kernel and machine, and runs the rest in the box.
 func (b machineBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
-	if cmd == "uname -m" {
-		return sandbox.ExecResult{Stdout: b.machine + "\n"}, nil
+	if cmd == executor.NoteHelperUname {
+		return sandbox.ExecResult{Stdout: "Linux " + b.machine + "\n"}, nil
 	}
 	return b.Sandbox.Exec(ctx, cmd, opts)
 }
