@@ -268,16 +268,27 @@ type claudeCanonical struct {
 // larger figure's, three ([sandbox.NextRequest.At]), so a model this build cannot
 // place holds a launch to more and never less.
 func claudeTextRateOf(model string) int {
+	if slices.Contains(claudeOlderTextModels, claudeCanonicalOf(model)) {
+		return claudeOlderTextRate
+	}
+	return claudeTextRate
+}
+
+// claudeCanonicalOf is the canonical id of model ([claudeCanonicalModels]), or,
+// of a family this build does not know, model itself, lowercased, less a `[1m]`
+// and a dated suffix, as Claude Code names it.
+func claudeCanonicalOf(model string) string {
 	m := strings.ToLower(strings.TrimSpace(model))
 	for _, c := range claudeCanonicalModels() {
 		if c.pattern.MatchString(m) {
-			if slices.Contains(claudeOlderTextModels, c.canonical) {
-				return claudeOlderTextRate
-			}
-			return claudeTextRate
+			return c.canonical
 		}
 	}
-	return claudeTextRate
+	m = strings.TrimSuffix(m, "[1m]")
+	if at := strings.LastIndexAny(m, "-@"); at > 0 && len(m)-at == len("-20060102") && strings.Trim(m[at+1:], "0123456789") == "" {
+		return m[:at]
+	}
+	return m
 }
 
 // claudeCodeWindow is the window a Claude Code run on model is pinned to: the

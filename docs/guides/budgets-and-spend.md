@@ -196,7 +196,7 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 | Harness | Read from | Measured on |
 |---|---|---|
 | Antigravity CLI | its stream, a reply cut off part-way; **words** of its own log, the rest | 1.5.30 |
-| Claude Code | its stream, the main thread's (`api_retry`, its `error_status`); **words** of its debug log at the `warn` level, the rest, which the run starts for this on these releases alone | 2.1.310, 2.1.322, 2.1.330 |
+| Claude Code | its stream, the main thread's (`api_retry`, its `error_status`); **words** of its debug log at the `warn` level, the rest, which the run starts for this on these releases alone. Known gap: on any other release, a lost request of a hook of type `prompt` or `agent` in the box's own settings is not marked where it ran on the run's own model, as a `prompt` one does by default | 2.1.310, 2.1.322, 2.1.330 |
 | Codex | **words** of its stream and of its server's log, where the run switches on what its core and its HTTP client say of a retry (`RUST_LOG`) | 0.171.0 |
 | Copilot | its stream's `model.call_failure` (`failureKind`, `statusCode`) | 1.0.114 |
 | Grok Build | **words** of its daemon logs | 2.0.15 |
@@ -208,7 +208,7 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 | Qwen Code | its chat file (`api_error`, its `status_code`) | 0.28.4 |
 
 - **A connection never made reads as one that broke** in Claude Code, Grok Build and Hermes Agent, and in Muse Code's own retries, so there it marks the run as well.
-- **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Claude Code's only where its stream would not say: its subagents made requests, it compacted, it called WebFetch or WebSearch (each asks a model itself), or a reply came without streaming, as the one after a reply gone quiet does. Run one of these releases, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text.
+- **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Claude Code's only where its stream would not say: its subagents made requests, it compacted, it called WebFetch or WebSearch (each asks a model itself), its result charges a model none of its answers named, or a reply came without streaming, as the one after a reply gone quiet does. Run one of these releases, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text.
 - **Only the fact is kept**, never a line of a log. Claude Code's debug log and Codex's server log are deleted as the run ends, a teardown included.
 - **A log that is there and cannot be read** marks the run as any record refused does, its cap held all the same.
 - **Not marked:** a compaction's of a Codex subagent cut off part-way, where Codex compacts by itself, which nothing says, and one still unanswered when a run ends, unless the run is marked for how it ended.

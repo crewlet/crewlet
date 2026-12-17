@@ -685,28 +685,39 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 // CLAUDE CODE ON A RELEASE NOT MEASURED is short only where its stream cannot
 // state every lost request: its sub-agents', which only its log words, one whose
 // reply went quiet, the answer to which came without streaming, a compaction's
-// summary and a web tool's own. The main thread's others it states by a field,
-// read there too.
+// summary, a web tool's own and one of a model no line named. The main thread's
+// others it states by a field, read there too.
 //
 // Mutation: gate Claude Code's field by its release, or hold its stream to state
 // every lost request, and a row goes red.
 func TestClaudeCodeOnAReleaseNotMeasuredSaysWhatItsStreamCannot(t *testing.T) {
 	t.Parallel()
-	const result = `{"type":"result","subtype":"success","result":"done","usage":{"input_tokens":2,"output_tokens":2},"model_usage_since_last_result":{"claude-sonnet-4-5":{"inputTokens":2,"outputTokens":2}}}`
-	answer := func(parent, stop string) string {
-		return `{"type":"assistant","parent_tool_use_id":` + parent + `,"message":{"id":"m` + strings.ReplaceAll(stop+parent, `"`, "") + `","model":"claude-sonnet-4-5",` +
+	charged := func(models ...string) string {
+		spend := `{"inputTokens":2,"outputTokens":2}`
+		return `{"type":"result","subtype":"success","result":"done","usage":{"input_tokens":2,"output_tokens":2},"model_usage_since_last_result":{"` +
+			strings.Join(models, `":`+spend+`,"`) + `":` + spend + `}}`
+	}
+	by := func(model, parent, stop string) string {
+		return `{"type":"assistant","parent_tool_use_id":` + parent + `,"message":{"id":"m` + strings.ReplaceAll(stop+parent, `"`, "") + `","model":"` + model + `",` +
 			`"stop_reason":` + stop + `,"content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":2,"output_tokens":2}}}`
 	}
+	const sonnet = "claude-sonnet-4-5"
+	answer := func(parent, stop string) string { return by(sonnet, parent, stop) }
 	called := func(tool string) string {
 		return `{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-sonnet-4-5","stop_reason":null,` +
 			`"content":[{"type":"tool_use","id":"toolu_2","name":"` + tool + `","input":{}}],"usage":{"input_tokens":2,"output_tokens":2}}}`
 	}
 	const streamed = "null"
 	for name, c := range map[string]struct {
-		lines []string
+		lines []string // its result's line last, where it names other models than its answer's
 		want  types.SpendGapWhy
 	}{
-		"its main thread alone": {[]string{answer("null", streamed)}, ""},
+		"a model no line named":      {[]string{answer("null", streamed), charged(sonnet, "claude-haiku-4-5")}, types.SpendWhyLostUnread},
+		"a model named by its date":  {[]string{by(sonnet+"-20250929", "null", streamed), charged(sonnet)}, ""},
+		"an unknown one by its date": {[]string{by("claude-quartz-9-20300102", "null", streamed), charged("claude-quartz-9[1m]")}, ""},
+		"two models, each named":     {[]string{by("claude-haiku-4-5", "null", streamed), answer("null", streamed), charged(sonnet, "claude-haiku-4-5")}, ""},
+		"another of its family":      {[]string{by("claude-sonnet-5", "null", streamed), charged(sonnet)}, types.SpendWhyLostUnread},
+		"its main thread alone":      {[]string{answer("null", streamed)}, ""},
 		"a request refused": {[]string{`{"type":"system","subtype":"api_retry","attempt":1,"error_status":500}`,
 			answer("null", streamed)}, ""},
 		"a request lost": {[]string{`{"type":"system","subtype":"api_retry","attempt":1,"error_status":null}`,
@@ -718,7 +729,10 @@ func TestClaudeCodeOnAReleaseNotMeasuredSaysWhatItsStreamCannot(t *testing.T) {
 		"a tool that asks none":         {[]string{called("Bash"), answer("null", streamed)}, ""},
 		"an answer that did not stream": {[]string{answer("null", `"end_turn"`)}, types.SpendWhyLostUnread},
 	} {
-		runner, b := reportedRun(t, harnessOf(t, executor.ClaudeCodeName), strings.Join(append(c.lines, result), "\n")+"\n")
+		if !strings.HasPrefix(c.lines[len(c.lines)-1], `{"type":"result"`) {
+			c.lines = append(c.lines, charged(sonnet))
+		}
+		runner, b := reportedRun(t, harnessOf(t, executor.ClaudeCodeName), strings.Join(c.lines, "\n")+"\n")
 		b.Put(executor.PathsFor(b).SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000001\ncontinued no\nwhy \nrelease 99.0.0\n")
 		wantGap := types.SpendCut
 		if c.want == "" {
