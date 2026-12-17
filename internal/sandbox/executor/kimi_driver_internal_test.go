@@ -472,13 +472,13 @@ func TestAKimiRunIsHeldToItsTurnCapAcrossAGoalsTurns(t *testing.T) {
 		t.Fatalf("the driver exited %d, want the run judged:\n%s%s", code, stdout, &probe.stderr)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, `"step_index":1,"status":"running","created_at":"2026-12-17T07:02:31.138Z"`) ||
+	if !strings.Contains(out, `"step_index":1,"status":"running","created_at":"2026-12-17T09:56:56.265Z"`) ||
 		!strings.Contains(out, `"outcome":"interrupted","started_at"`) {
 		t.Fatalf("the driver did not forward the capped request's start and the one after the cancel:\n%s", out)
 	}
 	capAt := strings.Index(out, `{"type":"crewlet.turn_cap","requests":3}`)
 	if capAt < 0 || strings.Count(out, `"crewlet.turn_cap"`) != 1 ||
-		capAt < strings.Index(out, `"created_at":"2026-12-17T07:02:31.138Z"`) {
+		capAt < strings.Index(out, `"created_at":"2026-12-17T09:56:56.265Z"`) {
 		t.Errorf("stdout = %s, want one turn_cap of 3 requests, after the third request began", out)
 	}
 	probe.mu.Lock()
