@@ -330,6 +330,9 @@ providers:
       effort: high                   # optional: reasoning effort in the harness's own
                                      #   levels; absent = the harness's default. See
                                      #   "Reasoning effort"
+      workflows: false               # optional: the harness's own multi-agent workflows in
+                                     #   its executor runs (default off; refused on every
+                                     #   harness in this release). See "Workflows"
       run_in: ""                     # where a seat's executor runs on this entry (a harness
                                      #   with a runner only): direct | container | kubernetes. Empty
                                      #   = providers.sandbox.default_run_in — see "Where the
@@ -562,6 +565,29 @@ overrides:
     args: ["--effort", "{effort}"]
     levels: [low, medium, high, xhigh, max, ultra]
 ```
+
+### Workflows
+
+Some harnesses can run a **workflow** of their own: one tool call starts a script
+that works many agents at once. `workflows: true` on an entry turns them on for
+the executor runs launched on it. To turn them on for one seat, give it an
+entry of its own, as with `effort`. The phases on this host never have them.
+
+They are **off unless turned on**, since one call can spend what many runs do, and
+**this release refuses the field on every harness**: a harness's workflows can be
+turned on only once a run is shown to charge their agents, hold them to its
+[turn cap](code-sandbox.md#each-runners-cap) and wait for them. It is an
+admission rule like `effort`'s.
+
+| Harness | Its workflows | In this release |
+|---|---|---|
+| `claude-code` | `Workflow` | off: refused by `--disallowedTools` and `CLAUDE_CODE_DISABLE_WORKFLOWS=1` |
+| `copilot` | `dynamic_workflows_manage`, `run_dynamic_workflow` | off: `--excluded-tools` |
+| `antigravity-cli` | `run_workflow`, `swarm` | off: refused in every run |
+| `grok` | `Execute` | off: refused in every run |
+| `kimi-code` | `AgentSwarm` | off: left out of the run's agent profile and posted as the session's `disabled_tools`, so a continued session with swarm mode on has none either |
+| `muse-code` | `workflow` | **still offered**, whatever the field says: its agents' requests are charged and counted |
+| the others | none | |
 
 ---
 

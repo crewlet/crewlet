@@ -18,7 +18,8 @@ var killedUnread = []types.SpendGapWhy{types.SpendWhyNoResult, types.SpendWhyRec
 // saw it working as it did.
 //
 // A GAP THE RUN'S OWN END MAKES IS EXPECTED ([types.SpendGapWhy.Expected]): one
-// its script recorded being asked for, or its round cap. A harness that went by
+// its script recorded being asked for, or its own cap's enforcer stopped it at
+// ([Result.StoppedAtCap]), past its cap or not. A harness that went by
 // itself before that was not stopped, nor was one the kernel killed for memory,
 // whoever asked after. NONE IS WHERE THE SCRIPT WAS KILLED: what it had yet to
 // record may be every request the run finished, which no cap then counts, and a
@@ -34,7 +35,7 @@ func (r Result) gapJudged(ended bool) Result {
 		}
 		return r
 	}
-	stopped := !r.OutOfMemory && (r.JobEnd != "" || r.RoundCapped)
+	stopped := !r.OutOfMemory && (r.JobEnd != "" || r.StoppedAtCap)
 	r.SpendGapExpected = r.SpendGapWhy.Expected(stopped, !r.HarnessCutOff)
 	return r
 }

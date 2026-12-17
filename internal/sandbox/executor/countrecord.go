@@ -285,6 +285,15 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 	return c.most, nil
 }
 
+// steps is the steps the record shows ([stepTally]), every request it counted
+// for a tally that does not tell them apart.
+func (c *recordCount) steps() int {
+	if t, ok := c.rec.(stepTally); ok {
+		return t.steps()
+	}
+	return c.most.Requests
+}
+
 // next is the tally the record's next line goes to: the run's own past the
 // lines skipped, else the earlier runs', nil where nobody asked for theirs.
 func (c *recordCount) next() recordTally {
@@ -491,9 +500,9 @@ type spendGap struct {
 // own. A record unread, missing or behind its stream leaves the stream's
 // figure, a lower bound; one with lines or tokens it could not read is short
 // too: each cut, or unknown where the charge is nothing. A record charged
-// whole clears the stream's gap, its figure replacing the stream's, but a cut
-// sub-agent's; a stream whose own gap is unknown keeps it. Each case names its
-// own reason, so the record, the alarm and the gap metric say it.
+// whole clears the stream's gap, its figure replacing the stream's; a stream
+// whose own gap is unknown keeps it. Each case names its own reason, so the
+// record, the alarm and the gap metric say it.
 func (g spendGap) mark(spent *runSpend, unread sandbox.WithheldReason, gap types.SpendGap, why types.SpendGapWhy) (
 	types.SpendGap, types.SpendGapWhy) {
 	short := func(w types.SpendGapWhy) (types.SpendGap, types.SpendGapWhy) {
@@ -517,9 +526,6 @@ func (g spendGap) mark(spent *runSpend, unread sandbox.WithheldReason, gap types
 		return short(types.SpendWhyRecordLineUnread)
 	case g.charged && g.uncharged > 0:
 		return short(types.SpendWhyRecordTokensUnread)
-	case g.charged && why == types.SpendWhySubagentCut:
-		// A REQUEST IN FLIGHT AS THE RUN ENDED is in no record either.
-		return short(why)
 	case g.charged:
 		return "", ""
 	}

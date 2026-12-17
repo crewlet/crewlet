@@ -199,9 +199,10 @@ type kimiEvents struct {
 	marked bool
 	spent  kimiRecord
 
-	// made is the requests the records after the mark show the main agent
-	// made, and spawned its sub-agents' ([kimiRequest]).
-	made, spawned int
+	// made is the steps the records after the mark show the main agent
+	// began, compacted its compactions, and spawned every request of its
+	// sub-agents' ([kimiRequest]).
+	made, compacted, spawned int
 
 	subagentLedger
 	// agents is each sub-agent the records show started, by its id, reads each
@@ -362,13 +363,14 @@ func (d *kimiEvents) stepped(turn string, s kimiStep) {
 // recorded notes one request agent's own record shows: a step's, or a
 // compaction's, which answers no sub-agent.
 func (d *kimiEvents) recorded(agent string, step bool) {
-	if agent != kimiMain {
+	switch {
+	case agent != kimiMain:
 		d.spawned++
-		return
-	}
-	d.made++
-	if step {
+	case step:
+		d.made++
 		d.mainAsksHanded()
+	default:
+		d.compacted++
 	}
 }
 
@@ -459,7 +461,7 @@ func (d *kimiEvents) subagentsOnRecord() bool { return true }
 // subagentGap implements [subagentGapper]: unknown where the script added no
 // record, killed before it could.
 func (d *kimiEvents) subagentGap() types.SubagentGap {
-	if !d.marked || d.made == 0 && d.requests() > 0 {
+	if !d.marked || d.made+d.compacted == 0 && d.requests() > 0 {
 		return types.SubagentUnknown
 	}
 	return d.subagentLedger.subagentGap()
@@ -605,11 +607,22 @@ func (d *kimiEvents) reportedWindow() int64 { return d.window }
 // `crewlet.end`, printed once the session it drives went idle.
 func (d *kimiEvents) Ended() bool { return d.ended && d.turns > 0 }
 
-// Requests implements [Decoder]: the main agent's, the larger of its turns'
-// steps ([kimiEvents.requests]) and its record's, which holds its compactions'
-// too, and every sub-agent's, off the records the script adds ([kimiUsage]),
-// counted as the live count counts them ([Kimi.threadsCount]).
-func (d *kimiEvents) Requests() int { return max(d.requests(), d.made) + d.spawned }
+// Requests implements [Decoder]: [kimiRequests] of its turns' steps
+// ([kimiEvents.requests]) and the records the script adds ([kimiUsage]).
+func (d *kimiEvents) Requests() int { return kimiRequests(d.requests(), d.made, d.compacted+d.spawned) }
+
+// kimiRequests is a Kimi run's count, its collection's ([kimiEvents.Requests])
+// and its live watch's ([Kimi.besideStream]) alike: the main agent's steps, the
+// larger of those its stream showed and those its record began, and beside
+// them every request no step of its holds (its compactions, and its
+// sub-agents' requests off their records). The driver mirrors it
+// (kimi_driver.js, requests) and MAY COUNT MORE, NEVER LESS: it takes each
+// sub-agent's steps off its socket too, which the stream leaves out.
+func kimiRequests(streamed, recorded, beside int) int { return max(streamed, recorded) + beside }
+
+// mainRequests implements [mainRequester]: the main agent's steps its turns
+// showed, which the live watch takes the larger of with its record's.
+func (d *kimiEvents) mainRequests() int { return d.requests() }
 
 // InFlight implements [Decoder]: none, as Kimi Code's own step limit stops
 // before the next request within a turn (measured on 2.7.2: a cap of 3, 3
@@ -624,8 +637,9 @@ func (d *kimiEvents) InFlight() int {
 
 // kimiTurnCapEvent is the line the driver adds to the stream as it ends the run
 // at its turn cap: a turn cancelled there, which earlier turns, a goal's
-// included, brought on (kimi_driver.js, stepped), or none, where the cap-th
-// request ended its turn with a sub-agent still at work (run). Kimi sends one request more after a cancel and
+// included, a sub-agent or a compaction brought on (kimi_driver.js, judged),
+// or none, where the cap-th request ended its turn with a sub-agent still at
+// work (run). Kimi sends one request more after a cancel and
 // aborts it (measured on 2.7.2), so a run past its cap by that one is stopped at
 // its cap, where its last turn did not complete.
 const kimiTurnCapEvent = "crewlet.turn_cap"
@@ -651,7 +665,7 @@ func (d *kimiEvents) Result() sandbox.Result {
 		res.Error = d.refused
 	case last.Error != nil && (last.Error.Code == kimiMaxSteps || last.EndReason == kimiMaxStepsEnd):
 		res.Error = firstNonBlank(last.Error.Message, "the run reached its turn cap")
-		res.RoundCapped = true
+		res.StoppedAtCap = true
 	case last.Outcome == "failed":
 		res.Error = "the run's last turn failed"
 		if last.Error != nil {
@@ -671,7 +685,7 @@ func (d *kimiEvents) Result() sandbox.Result {
 		// such a run had none to send.
 		res.Error = "the run reached its turn cap, every turn's requests counted together, a goal's included, and was " +
 			"ended there with any sub-agent still at work"
-		res.RoundCapped = true
+		res.StoppedAtCap = true
 	case last.Outcome != "completed":
 		res.Error = fmt.Sprintf("the run's last turn ended %s", firstNonBlank(last.Outcome, "without an outcome"))
 	case d.code != 0:

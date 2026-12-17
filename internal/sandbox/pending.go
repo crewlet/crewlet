@@ -1712,6 +1712,12 @@ type PendingRun struct {
 	// round; read through [PendingRun.RoundBrowserHolds].
 	BrowserHolds *BrowserHolds `json:"browser_holds,omitempty"`
 
+	// Hold is the hold of the job whose main agent came to rest with work still
+	// running: what the agent chose for it and, while the run is held, what a
+	// person is shown ([RunHold]). Nil until it is asked about or chosen for, and
+	// another job's read through [PendingRun.JobHold], which answers none.
+	Hold *RunHold `json:"hold,omitempty"`
+
 	// HeldFor and HeldUntil hold back the resume of a job whose seat's conditions refused
 	// it (today the token budget). The resume waits until HeldUntil (the refusal lifting
 	// on the clock) or until the condition HeldFor names is signalled
@@ -2562,6 +2568,14 @@ type PendingStore interface {
 	// exceed their share of the row ([ErrHeldCallTooLarge], [HeldArgsFit]).
 	RecordAsk(ctx context.Context, turnID, launch string, ask Ask) (AskOutcome, error)
 
+	// StepHold moves the hold of job `launch` ([PendingRun.Hold]) by step, given the
+	// job's hold as the row has it and the runs bucket's clock, and answers the hold as
+	// written. PINNED TO THE JOB AND ITS RUNNING, as [PendingStore.RecordAsk] is: false
+	// where the row no longer holds that job launching or running, with nothing written.
+	// step may run more than once, on a fresh copy each time, and the last run's stands.
+	// An unread clock is an error: a hold judged on none would be checked never.
+	StepHold(ctx context.Context, turnID, launch string, step func(RunHold, coord.StoreNow[coord.InRuns]) RunHold) (RunHold, bool, error)
+
 	// AddCodeHolds adds keys to the run's [PendingRun.CodeHolds], the turn's holds
 	// from Gitlet's expiry, written BEFORE the request each was taken for, through
 	// the read-decide-write every flip takes, so racing adds both land, each key once
@@ -2966,6 +2980,11 @@ type PendingStore interface {
 	// the job named outlive its harness by [JobEndWait]
 	// ([LaunchRecord.EndedPastHarness]), on the terms of MarkEndedAtTurnCap.
 	MarkEndedPastHarness(ctx context.Context, turnID, launch string) (bool, error)
+
+	// MarkEndedHeld records that the launching node's poll ended the job named
+	// while it was held open, and why ([LaunchRecord.EndedHeld]), on the terms of
+	// MarkEndedAtTurnCap.
+	MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd) (bool, error)
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
@@ -3909,6 +3928,11 @@ type LaunchRecord struct {
 	// first ([LaunchRecord.finishedItself]). An older build carries it through
 	// [LaunchRecord.Extra] and reads nothing of it.
 	EndedPastHarness bool `json:"ended_past_harness,omitempty"`
+
+	// EndedHeld says the launching node's poll ENDED THIS JOB WHILE IT WAS HELD
+	// OPEN (heldsilent.go), and why, on the terms of EndedPastHarness: an older
+	// build carries it unread.
+	EndedHeld HeldEnd `json:"ended_held,omitempty"`
 
 	// HostStoreSilentSince, where set, says the host of this job's box last answered a
 	// collection that its own store did not answer its read of the row

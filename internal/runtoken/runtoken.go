@@ -400,6 +400,19 @@ func (s *Signer) Validate(token string) string {
 	return parts[2]
 }
 
+// DeriveFor is a key for label under the key that signed token, or nil for a
+// token this signer does not hold valid: the same on every node and for as long
+// as the token verifies, whichever key is active by then.
+func (s *Signer) DeriveFor(token, label string) []byte {
+	if s.Validate(token) == "" {
+		return nil
+	}
+	mac := hmac.New(sha256.New, s.keys[strings.Split(token, ".")[1]])
+	// No token's payload begins so ([version]), so no signature is such a key.
+	mac.Write([]byte("derive|" + label))
+	return mac.Sum(nil)
+}
+
 // expiryOf is the deadline a token's expiry field encodes, in Unix seconds.
 //
 //fleettime:decode

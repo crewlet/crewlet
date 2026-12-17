@@ -2438,11 +2438,9 @@ func (d *openCodeEvents) Requests() int { return d.steps.len() }
 // spendGap is how the run's spend falls short of what it spent
 // ([sandbox.Result.SpendGap]): unknown where a run that made a request, or
 // started and said nothing, has no usage report after it, or one that does not list its session, or continued a
-// session whose report before it did not read; cut where its sessions may run
-// past the list; and short by a request stopped in flight, whose tokens no
-// total holds ([openCodeEvents.cutShort]). Either report the script could not
-// read, past its bound or not JSON, is the gap; OpenCode's own lines state no
-// usage the decoder could sum.
+// session whose report before it did not read; and cut where its sessions may
+// run past the list. Either report the script could not read, past its bound or
+// not JSON, is the gap; OpenCode's own lines state no usage the decoder could sum.
 func (d *openCodeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	switch {
 	case d.beforeUnread && d.usage != nil:
@@ -2455,11 +2453,13 @@ func (d *openCodeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendUnknown, types.SpendWhyReportAfter
 	case d.usage != nil && d.usageShort != "":
 		return types.SpendCut, d.usageShort
-	case d.usage != nil && d.cutShort():
-		return shortBy(d.ownSpend(), types.SpendWhyInterrupted)
 	}
 	return "", ""
 }
+
+// unanswered implements [unanswerer]: a request stopped in flight, whose tokens no
+// total holds ([openCodeEvents.cutShort]).
+func (d *openCodeEvents) unanswered() bool { return d.usage != nil && d.cutShort() }
 
 // openCodeWaits makes agents the sub-agents still at work: every other is heard.
 func (d *openCodeEvents) openCodeWaits(agents []string) {

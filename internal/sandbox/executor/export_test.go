@@ -580,6 +580,14 @@ func HermesCharged(stdout []byte) sandbox.Result {
 	return spent.on(res)
 }
 
+// OpenCodeUnanswered reports whether stdout, an OpenCode run's, says a request
+// had no answer as it ended.
+func OpenCodeUnanswered(stdout []byte) bool {
+	dec := &openCodeEvents{}
+	decodeAll(dec, stdout)
+	return dec.unanswered()
+}
+
 // HermesCarryScript is the carry script a Hermes run's box holds.
 var HermesCarryScript = hermesCarryScript
 
@@ -602,6 +610,20 @@ const LostRequestMark = lostRequestMark
 // DroppedMark is the line that says a reply was dropped for a newer message.
 const DroppedMark = droppedMark
 
+// SideMark, SideUnreadMark and RecallLogMissingMark say a side request was given
+// up, could not be told on the box's release, or left no log to tell it by.
+const (
+	SideMark             = sideMark
+	SideUnreadMark       = sideUnreadMark
+	RecallLogMissingMark = recallLogMissingMark
+)
+
+// QwenRecallParts are the parts of Qwen Code's script that keep its debug log and
+// read it with the session's chat file.
+func QwenRecallParts(p Paths) (start, read string) {
+	return qwenRecallStart(p), qwenLocate(p) + "\n" + qwenLost() + qwenRecallRead()
+}
+
 // UnansweredMark is the line that says a request had no answer when its run ended.
 const UnansweredMark = unansweredMark
 
@@ -609,7 +631,7 @@ const UnansweredMark = unansweredMark
 // spent off its own records: before its harness starts, and once it exits.
 func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
 	before, after = recordParts(t, h, p, session)
-	if h.Name() == ClaudeCodeName {
+	if h.Name() == ClaudeCodeName || h.Name() == QwenCodeName {
 		return before, after // its script owes its stream no reading of a record
 	}
 	return before + recordsDue(), after
@@ -641,6 +663,8 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 		childrenBefore, children := museChildUsage(p)
 		tracesBefore, traces := museTraces(p)
 		return s + childrenBefore + tracesBefore, traces + children
+	case QwenCodeName:
+		return s + qwenLocate(p) + "\n" + chatRunStartFrom() + "\n", qwenLocate(p) + "\n" + qwenLost()
 	}
 	t.Fatalf("%s reads no record by its script", h.Name())
 	return "", ""
@@ -672,6 +696,26 @@ func OverScript(p Paths, harness, over string) string {
 		`echo "code $code over ${over:-no}"` + "\n"
 }
 
+// AgyOver is the parts of an Antigravity CLI run's script that end it over its
+// shells alone: the condition as its second look has it, the commands its agent's
+// rest and its next request run around take, the answer a request past the end
+// gets, and a script that runs harness under them and prints what was stopped.
+func AgyOver(p Paths, take, harness string) (over, rests, asks, answer, script string) {
+	over, stop := agyOver(p)
+	watch, after := overWatch(p, over, stop)
+	return over, agyRests(p, take), agyAsks(p, ""), agyOverAnswer, endPrologue(p, sandbox.JobStopGrace) + endHarness("") + "k=no\n" +
+		agyLeft + agyShells + launchWatched(harness, watch, p) + after +
+		`echo "code $code over ${over:-no}"; ` + agySaysOver(p) + "\n"
+}
+
+// AgyRest is the parts of an Antigravity CLI run's script that say whether it is
+// over: the functions its condition calls, the condition, and the commands its
+// agent's rest, around take, and its next request run.
+func AgyRest(p Paths, take string) (functions, over, rests, asks string) {
+	over, _ = agyOver(p)
+	return agyLeft + agyShells, over, agyRests(p, take), agyAsks(p, "")
+}
+
 // ShellsStopped is the shells stream says the end of a run of h stopped.
 func ShellsStopped(h Harness, stream []byte) []string {
 	return shellsOf(h, strings.Split(string(stream), "\n"))
@@ -679,6 +723,6 @@ func ShellsStopped(h Harness, stream []byte) []string {
 
 // SubagentGapOf is how far stream says a run of h fell short of its sub-agents.
 func SubagentGapOf(h Harness, stream []byte) types.SubagentGap {
-	gap, _, _ := subagentsOf(h, strings.Split(string(stream), "\n"))
+	gap, _ := subagentsOf(h, strings.Split(string(stream), "\n"))
 	return gap
 }

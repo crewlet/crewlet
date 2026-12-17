@@ -210,7 +210,7 @@ func TestAKimiNoticeUnreadIsNotHeard(t *testing.T) {
 		"its turn over, nothing read":       {slices.Delete(slices.Clone(lines), read, read+2), ""},
 		"a reply, nothing read":             {slices.Delete(slices.Clone(lines[:last]), read, read+2), types.SubagentCut},
 	} {
-		if gap, _, _ := subagentsOf(Kimi{}, tc.lines); gap != tc.want {
+		if gap, _ := subagentsOf(Kimi{}, tc.lines); gap != tc.want {
 			t.Errorf("%s: sub-agents %q, want %q", name, gap, tc.want)
 		}
 	}
@@ -275,7 +275,7 @@ func TestAKimiSubAgentsOwnIsNotTheMainAgentsToHear(t *testing.T) {
 		if !strings.Contains(given, `"callerAgentId":"`+caller+`"`) {
 			t.Fatal("the record names no caller")
 		}
-		if got, _, _ := subagentsOf(Kimi{}, strings.Split(given, "\n")); got != want {
+		if got, _ := subagentsOf(Kimi{}, strings.Split(given, "\n")); got != want {
 			t.Errorf("a sub-agent %s started is marked %q, want %q", caller, got, want)
 		}
 	}

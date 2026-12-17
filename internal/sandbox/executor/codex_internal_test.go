@@ -282,9 +282,9 @@ func TestACodexRunReadsAsCappedOnlyOnTheHelpersMarkAndAnInterrupt(t *testing.T) 
 		"the helper lost":            {"{\"type\":\"thread.started\",\"thread_id\":\"x\"}\n" + lost + aborted, false, "note helper ended"},
 	} {
 		res := Codex{}.Parse([]byte(tc.stream))
-		if res.Success || res.RoundCapped != tc.roundCapped || !strings.Contains(res.Error, tc.errorHolding) {
+		if res.Success || res.StoppedAtCap != tc.roundCapped || !strings.Contains(res.Error, tc.errorHolding) {
 			t.Errorf("%s: success %v, capped %v, %q; want capped %v, an error holding %q", name, res.Success,
-				res.RoundCapped, res.Error, tc.roundCapped, tc.errorHolding)
+				res.StoppedAtCap, res.Error, tc.roundCapped, tc.errorHolding)
 		}
 	}
 }
@@ -479,12 +479,15 @@ func TestACodexRunKilledBeforeItsSubAgentsCountIsUnknown(t *testing.T) {
 // Mutation: name the cut first.
 func TestACodexRunsFailedDeliveryIsNotHiddenByACut(t *testing.T) {
 	t.Parallel()
-	cut := codexEvents{subagentsWorking: 1}
-	if _, why := cut.spendGap(); why != types.SpendWhySubagentCut {
-		t.Fatalf("a sub-agent at work is marked %q, want %q", why, types.SpendWhySubagentCut)
+	run := codexEvents{subagentsWorking: 1, furtherFailed: true}
+	_, why := run.spendGap()
+	signs := lostSignsOf(&run, recordMarks{unanswered: true})
+	if cut := lostOn(CodexName, chargedOn(lostReleases[CodexName][0]), true, signs); cut != types.SpendWhySubagentCut {
+		t.Fatalf("a sub-agent cut as it asked is named %q, want %q", cut, types.SpendWhySubagentCut)
 	}
-	cut.furtherFailed = true
-	if _, why := cut.spendGap(); why != types.SpendWhyDeliveryFailed {
-		t.Errorf("with the delivery failed too, the run is marked %q, want %q", why, types.SpendWhyDeliveryFailed)
+	res := chargedOn("")
+	res.SpendGap, res.SpendGapWhy = types.SpendCut, why
+	if got := lostShort(res, types.SpendWhySubagentCut).SpendGapWhy; got != types.SpendWhyDeliveryFailed {
+		t.Errorf("with the delivery failed too, the run is marked %q, want %q", got, types.SpendWhyDeliveryFailed)
 	}
 }

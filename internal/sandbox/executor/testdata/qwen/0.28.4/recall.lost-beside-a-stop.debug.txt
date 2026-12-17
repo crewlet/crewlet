@@ -1,0 +1,15 @@
+2026-12-17T12:50:04.655Z [DEBUG] [LOOP] acp shared
+2026-12-17T12:50:04.664Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T12:50:05.801Z [ERROR] [OPENAI_ERROR] OpenAI API Error: Connection error. (cause: read ECONNRESET) {
+  model: 'stub-model',
+  durationMs: 74,
+  errorType: 'APIConnectionError'
+}
+2026-12-17T12:50:05.813Z [WARN] [RETRY] Attempt 1 failed. Retrying with backoff in 2s... {
+  kind: 'transport',
+  diagnosis: 'retryable',
+  reason: 'transport-error',
+  transportCode: 'ECONNRESET'
+} Error: Connection error.
+    at OpenAI.makeRequest (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-2UOMCYQG.js:10:73631)
+2026-12-17T12:50:18.085Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
