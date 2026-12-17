@@ -29,6 +29,8 @@ any other. A schedule is a **conversation of each seat that runs it**: each fire
 continues the session the schedule's last fire left on that seat, and is told
 how the earlier fires ended
 ([Each fire continues the last fire's session](#each-fire-continues-the-last-fires-session)).
+The same tick fires the turns an agent seat scheduled for itself
+([A seat's follow-ups](#a-seats-follow-ups)).
 
 ```mermaid
 flowchart TD
@@ -560,6 +562,45 @@ own times. The next scheduled fire is unchanged.
 
 ---
 
+## A seat's follow-ups
+
+An agent seat can schedule a later turn of its own from a turn: a **follow-up**,
+once at an instant or on a cron until a date. It is no line of the company
+document but a row on the seats' executor log, so every data node holds it and it
+outlives the node and the turn that set it
+([ADR-0212](../../adr/0212-an-agents-follow-up-is-a-schedule-the-engine-keeps.md)).
+
+- **Fired by the same tick, the same way.** Each tick reads the follow-ups due
+  across every seat and sends each through the dispatcher a schedule's fire takes:
+  claimed in the `fires` slot first (at most once, scope `followup`, the
+  follow-up's id as its scope id and name, the fire's local minute as its label,
+  `once` for a one-shot), skipped while its seat is
+  [paused](#a-paused-seats-fires-are-skipped) or the company is on hold, held while
+  the seat's [mailbox](#fires-that-wait-for-a-seats-mailbox) is unconfirmed, and
+  run under the default [wall-clock cap](#hard-wall-clock-timeout). The fire is
+  recorded on the log after its publish: a one-shot is done, a recurrence moves to
+  its next fire. A recurrence missed while the loop was down fires its latest tick
+  once. A seat's fires show in the history like a schedule's, scope `followup`.
+- **Bounded.** At most ten pending per seat; nothing more than 90 days out (later
+  work belongs on a work item); a recurrence's fires never closer than the default
+  cap, 30 minutes, over its whole life. Every fault is said at once.
+- **Its own words, and no more authority than they came with.** The woken turn is
+  told it scheduled this itself, when, in which turn and for whom, and is handed
+  the task as its own earlier words, fenced. It works for whom the scheduling turn
+  worked for, as the company holds them now, and nothing the task says widens it.
+- **It continues its turn's conversation.** A fire continues the conversation of
+  the turn that set it, so it picks up where that turn left off; one set from a
+  turn of no conversation keys one of its own, `followup/<seat>/<id>`
+  ([Conversation Sessions](conversation-sessions.md#schedules)).
+- **Cancelled by the seat or a person.** A person reads a seat's pending ones with
+  the `seat_followups` question (the seat's trail) and cancels one with
+  `cancel_followup`
+  ([Cancelling a seat's follow-up](../reference/api-endpoints.md#cancelling-a-seats-follow-up)),
+  if they hold the seat, lead it or are an administrator. A seat's removal takes
+  its follow-ups.
+
+---
+
 ## Configuration
 
 System-level knobs live under a top-level `scheduling:` block:
@@ -652,7 +693,7 @@ The engine arms the tick loop when four things hold, re-checked on **every confi
 
 1. `scheduling.enabled` is not `false`,
 2. this node reaches the fleet's coordination store and the stream: the at-most-once claim lives there, because a process-local claim looks correct until there are two nodes, and then every company gets two standups. The node's own store is **not** a condition; without one the node only loses the history of its own fires,
-3. the company declares at least one role or unit schedule,
+3. the company declares at least one role or unit schedule, or holds an agent seat, whose [follow-ups](#a-seats-follow-ups) the tick fires,
 4. the company configures at least one model provider under `providers.llm`. With none its seats hold every delivery until a provider exists
    ([A Company With No Model Provider](configuration.md#a-company-with-no-model-provider)), so a firing loop would stack every missed standup and run the backlog when the provider arrived. Each node logs `schedules_waiting_for_a_model` instead.
 
@@ -685,3 +726,4 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 
 - **Multi-platform delivery.** The runner owns its outbound surfaces (Slack channel, Jira project), so delivery routing is the agent's job.
 - **Script-only monitors.** A cheap monitor runs as a low-budget role; the scheduler always dispatches to an agent turn.
+- **An agent editing the company's schedules.** A seat schedules turns of its own only, as [follow-ups](#a-seats-follow-ups); the schedules in the company document are its people's.
