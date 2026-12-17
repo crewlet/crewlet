@@ -63,10 +63,12 @@
   padding: 0;
   list-style: none;
 }
+/* A GAP BETWEEN ITS COLUMNS ALONE: on a narrow page an address goes under its
+   title, and stands nearer it than the next tab's. */
 .browser-tab {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--spacing-2);
+  column-gap: var(--spacing-2);
   align-items: baseline;
   min-width: 0;
 }

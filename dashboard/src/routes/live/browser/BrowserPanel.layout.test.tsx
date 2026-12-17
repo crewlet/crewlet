@@ -417,6 +417,27 @@ test("the panel folds by the page's width, not the window's", async () => {
   expect(getComputedStyle(row).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(1);
 });
 
+// AN ADDRESS IS READ WITH ITS OWN TITLE: on a narrow page it goes under it, and
+// stands nearer it than the next tab's.
+//
+// Mutation: give a tab's two lines the gap of its two columns.
+test("on a narrow page a tab's address stands nearest its own title", async () => {
+  await page.viewport(1440, 900);
+  const panel = await mount(PLACES[0]!, 443);
+  await eventually(() => expect(bodies.length).toBe(1));
+  bodies[0]!.send([hello(TURN, LAUNCH), view(browserView(TURN, LAUNCH, { tabs: TABS }))]);
+  const tabs = await eventually(() => {
+    const rows = [...panel.querySelectorAll(".browser-tab")];
+    expect(rows).toHaveLength(TABS.length);
+    return rows.map((row) => [...row.children].map((line) => line.getBoundingClientRect()));
+  });
+  tabs.slice(0, -1).forEach(([title, address], i) => {
+    const [next] = tabs[i + 1]!;
+    expect(address!.top, `tab ${i}`).toBeGreaterThanOrEqual(title!.bottom);
+    expect(address!.top - title!.bottom, `tab ${i}`).toBeLessThan(next!.top - address!.bottom);
+  });
+});
+
 // A FRAME REACHES THE <img> ONLY DECODED, in a real browser: every picture the
 // frame's <img> is handed is one whose decode() has answered, so its box is
 // never painted before its picture decodes, and one that cannot be decoded
