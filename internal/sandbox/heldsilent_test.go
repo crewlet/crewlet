@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -293,6 +294,54 @@ func TestAHoldTurnedAwayIsCountedUntilAReportLands(t *testing.T) {
 	rig.tick()
 	if got := rig.waiter.HoldsTurnedAway(); got != (HoldsTurnedAway{}) {
 		t.Errorf("counted as %+v once its box was told to end", got)
+	}
+}
+
+// A PARKED RUN IS NOT JUDGED BY ITS BOX'S SILENCE, however long the person takes: its
+// job is over and its box paused, though its row still holds the job's hold. Nor does
+// what was timed of it before keep its alarm up.
+//
+// Mutations, each red: keep what was timed of a run no longer polled; poll a parked run.
+func TestAParkedRunIsNotJudgedByItsBoxsSilence(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	const check = 4 * DefaultHostGrace
+	rig.waiter.holdCheck = func(string) time.Duration { return check }
+	rig.launch("t1")
+	state := JobRunning
+	rig.polls(&state)
+	rig.runner.HoldAsks = true
+	asked := 0
+	rig.runner.Tries = func() (HoldTries, error) {
+		asked++
+		return HoldTries{Last: new(time.Minute), TurnedAway: new(time.Minute), Answered: 503}, nil
+	}
+	rig.reports("t1", atRest(0, subWork))
+	rig.tick()
+	for waited := time.Duration(0); waited < check+HoldBeat; waited += HoldBeat - time.Second {
+		rig.now = rig.now.Add(HoldBeat - time.Second)
+		rig.tick()
+	}
+	if got := rig.waiter.HoldsTurnedAway().Runs; got != 1 {
+		t.Fatalf("the premise: %d runs counted as turned away", got)
+	}
+	rig.park("t1")
+	if run := rig.get("t1"); run.Hold == nil || run.JobHold().Ended != "" {
+		t.Fatalf("the premise: the parked run's row holds %+v", run.Hold)
+	}
+	rig.tick()
+	if got := rig.waiter.HoldsTurnedAway(); got != (HoldsTurnedAway{}) {
+		t.Errorf("parked, it is still counted as %+v", got)
+	}
+	asked = 0
+	for waited := time.Duration(0); waited < 2*check; waited += HoldBeat - time.Second {
+		rig.now = rig.now.Add(HoldBeat - time.Second)
+		if fired := rig.tick(); fired != 0 {
+			t.Fatalf("its end was announced %s after it parked", waited)
+		}
+	}
+	if run := rig.get("t1"); asked != 0 || !slices.Contains(Awaiting, run.Status) || run.Launch.EndedHeld != "" || run.Ending != nil {
+		t.Errorf("parked, its box was asked %d times and its row reads %s, ended %q", asked, run.Status, run.Launch.EndedHeld)
 	}
 }
 
