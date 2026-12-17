@@ -127,11 +127,38 @@ func partsUnder(under, p string) ([]string, bool) {
 }
 
 // threadsBesideStream is a [threadsCounted] harness whose stream shows its main
-// agent's requests as they are made too, so its live count is the larger of the
-// two: a record the script could not name costs nothing the stream shows.
+// agent's steps as they are made too, each a request its record shows as well,
+// beside requests no step holds ([besideThreads]), so a record the script could
+// not name costs nothing the stream shows.
 type threadsBesideStream interface {
 	threadsCounted
-	besideStream()
+	// besideStream is the run's count, as its collection counts it, off the
+	// main agent's steps its stream showed and its record began, and every
+	// other request the records show.
+	besideStream(streamed, recorded, beside int) int
+}
+
+// stepTally is a [recordTally] that tells its agent's steps among its requests.
+type stepTally interface{ steps() int }
+
+// besideThreads is the live count of a [threadsBesideStream] harness's run: root
+// is the main agent's record's count, and threads every agent's.
+type besideThreads struct {
+	of      threadsBesideStream
+	root    *recordCount
+	threads boxCount
+}
+
+// Sources implements [sandbox.Counter].
+func (besideThreads) Sources() (streamed, boxed bool) { return true, true }
+
+// Read implements [sandbox.Counter]: the stream's main-agent steps
+// ([sandbox.RequestCount.Main]) beside every agent's records.
+func (b besideThreads) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount) (sandbox.RequestCount, error) {
+	threads, err := b.threads.Read(ctx, box)
+	steps := b.root.steps()
+	threads.Requests = b.of.besideStream(stream.Main, steps, threads.Requests-steps)
+	return reachOf(stream, threads), err
 }
 
 // mainRequester is a decoder that tells its main agent's requests from its
@@ -259,9 +286,10 @@ func (Kimi) threadsCount(root *recordCount) boxCount {
 	return threadRecordsOf(root, threadRecords{names: Paths.KimiAgentRecords, holds: kimiAgentPlace, record: Kimi{}})
 }
 
-// besideStream implements [threadsBesideStream]: the stream shows the main
-// agent's turns alone.
-func (Kimi) besideStream() {}
+// besideStream implements [threadsBesideStream]: [kimiRequests].
+func (Kimi) besideStream(streamed, recorded, beside int) int {
+	return kimiRequests(streamed, recorded, beside)
+}
 
 // kimiAgentPlace reports whether p is a sub-agent's record of the session whose
 // main agent's is root: `agents/<id>/wire.jsonl` beside it.
@@ -275,12 +303,17 @@ func kimiAgentPlace(_ Paths, root, p string) bool {
 }
 
 // kimiWireCount counts one agent's wire.jsonl as the collection counts the
-// lines the script appends of it ([kimiRequest], [kimiUsage]).
-type kimiWireCount struct{ n, unread int }
+// lines the script appends of it ([kimiRequest], [kimiUsage]): its steps
+// ([stepTally]) and its compactions apart.
+type kimiWireCount struct{ stepped, compacted, unread int }
 
 func (k *kimiWireCount) Line(line []byte) {
-	if kimiRequest(line) {
-		k.n++
+	switch {
+	case !kimiRequest(line):
+	case bytes.HasPrefix(line, []byte(kimiLoopPrefix)):
+		k.stepped++
+	default:
+		k.compacted++
 	}
 }
 
@@ -290,20 +323,21 @@ func (k *kimiWireCount) Skipped(line LongLine) {
 	switch {
 	case bytes.HasPrefix(line.Head, []byte(kimiLoopPrefix)):
 		if bytes.Contains(line.Head, []byte(kimiStepNeedle)) {
-			k.n++
+			k.stepped++
 		}
 	case bytes.HasPrefix(line.Head, []byte(`{"type":"usage.record"`)):
 		switch windowField(line.Head, "usageScope", false) {
 		case "session":
-			k.n++
+			k.compacted++
 		case "":
 			k.unread++
 		}
 	}
 }
 
-func (k *kimiWireCount) requests() int  { return k.n }
+func (k *kimiWireCount) requests() int  { return k.stepped + k.compacted }
 func (k *kimiWireCount) undecided() int { return k.unread }
+func (k *kimiWireCount) steps() int     { return k.stepped }
 
 // kimiThreads is the part of a run's script that defines what its watcher names
 // every agent's record by ([threadsNamed]): those of the run's session, once

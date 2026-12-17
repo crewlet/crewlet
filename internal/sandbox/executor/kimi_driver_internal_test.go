@@ -592,6 +592,21 @@ func TestAKimiRunsCapIsKimisWithinOneTurnAndTheDriversAcrossTurns(t *testing.T) 
 	}
 }
 
+// kimiRecordBehind is the measured compacted run's record, its last step's
+// beginning cut off, as a record cut short is: its stream shows two steps, and
+// it one with the compaction; and that run's stream up to the script's mark.
+func kimiRecordBehind(t *testing.T) (record, stream []byte) {
+	t.Helper()
+	compacted := kimiFixture(t, kimiSupported(), "compacted.wire.jsonl")
+	last := bytes.LastIndex(compacted, []byte(kimiLoopPrefix+`,"agentId":"main","event":{"type":"step.begin"`))
+	record = append(slices.Clone(compacted[:last]), compacted[last+bytes.IndexByte(compacted[last:], '\n')+1:]...)
+	if bytes.Count(record, []byte(kimiStepNeedle)) != 1 {
+		t.Fatalf("the premise: the record behind its stream holds %d steps, want 1", bytes.Count(record, []byte(kimiStepNeedle)))
+	}
+	stream = kimiFixture(t, kimiSupported(), "compacted.stream.jsonl")
+	return record, stream[:bytes.Index(stream, []byte(`{"type":"`+kimiUsageMark+`"}`))]
+}
+
 // AN ASKED END CANCELS THE TURN AND STOPS THE SERVER: SIGTERM while the session
 // works is a `:cancel`, a shutdown, `crewlet.end` with asked, and exit 143.
 //

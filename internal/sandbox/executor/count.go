@@ -28,9 +28,10 @@ func (r *Runner) Count(sandbox.RunHandle) sandbox.Counter {
 		return boxOnly{&storeCount{harness: sc, inFlight: r.harness.Events().InFlight()}}
 	}
 	if tc, ok := r.harness.(threadsCounted); ok {
-		threads := tc.threadsCount(r.recordCounter(tc))
-		if _, ok := tc.(threadsBesideStream); ok {
-			return &maxCount{parts: []boxCount{threads}}
+		root := r.recordCounter(tc)
+		threads := tc.threadsCount(root)
+		if bs, ok := tc.(threadsBesideStream); ok {
+			return besideThreads{of: bs, root: root, threads: threads}
 		}
 		return boxOnly{threads}
 	}

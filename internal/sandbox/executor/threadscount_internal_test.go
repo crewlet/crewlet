@@ -66,17 +66,36 @@ var kimiThreadsRuns = []struct {
 }{{"two", 2, 14}, {"bgtwo", 2, 18}, {"cut", 1, 7}}
 
 // kimiThreadsCounted is a measured run collected and counted live in a real
-// box, its records holding earlier's lines as its driver started: the
-// collection's decoder over the stream and what the script added to it, and
-// the live count off the records the script named.
+// box ([kimiCounted]).
 func kimiThreadsCounted(t *testing.T, name string, agents int, earlier func(map[string][]byte) map[string]int) (*kimiEvents, sandbox.RequestCount) {
+	t.Helper()
+	records := map[string][]byte{kimiMain: threadsFixture(t, "kimi/2.7.2/subagents", name+".main.wire.jsonl")}
+	for i := range agents {
+		agent := "agent-" + strconv.Itoa(i)
+		records[agent] = threadsFixture(t, "kimi/2.7.2/subagents", name+"."+agent+".wire.jsonl")
+	}
+	return kimiCounted(t, records, threadsFixture(t, "kimi/2.7.2/subagents", name+".stream.jsonl"), earlier)
+}
+
+// kimiCounted is a run collected and counted live in a real box, its agents'
+// records by agent, its records holding earlier's lines as its driver started:
+// the collection's decoder over the stream and what the script added to it, and
+// the live count off the records the script named beside the stream's count.
+// A continued run's stream is the whole run's, so its live count is its
+// records' alone.
+func kimiCounted(t *testing.T, agents map[string][]byte, stream []byte, earlier func(map[string][]byte) map[string]int) (*kimiEvents, sandbox.RequestCount) {
 	t.Helper()
 	box, p := threadsBox(t)
 	dir := p.KimiSessions() + "/wd_workspace/" + kimiThreadsSession + "/agents/"
-	records := map[string][]byte{dir + "main/wire.jsonl": threadsFixture(t, "kimi/2.7.2/subagents", name+".main.wire.jsonl")}
-	for i := range agents {
-		agent := "agent-" + strconv.Itoa(i)
-		records[dir+agent+"/wire.jsonl"] = threadsFixture(t, "kimi/2.7.2/subagents", name+"."+agent+".wire.jsonl")
+	records := map[string][]byte{}
+	for agent, body := range agents {
+		records[dir+agent+"/wire.jsonl"] = body
+	}
+	streamed := &kimiEvents{}
+	if earlier == nil {
+		if err := eachLine(bytes.NewReader(stream), streamed, maxLineBytes); err != nil {
+			t.Fatal(err)
+		}
 	}
 	head := "s=\n"
 	if earlier != nil {
@@ -90,12 +109,12 @@ func kimiThreadsCounted(t *testing.T, name string, agents int, earlier func(map[
 		t.Fatal(err)
 	}
 	runSh(t, unreadRecordShell+head+kimiThreads(p)+"crthreads\n")
-	live, err := NewKimi().Count(sandbox.RunHandle{}).Read(t.Context(), box, sandbox.RequestCount{})
+	live, err := NewKimi().Count(sandbox.RunHandle{}).Read(t.Context(), box,
+		sandbox.RequestCount{Requests: streamed.Requests(), Main: mainRequests(streamed)})
 	if err != nil {
 		t.Fatalf("the live count: %v", err)
 	}
 	dec := &kimiEvents{}
-	stream := threadsFixture(t, "kimi/2.7.2/subagents", name+".stream.jsonl")
 	added := recordsAdded(t, runSh(t, head+kimiSessionOf(p)+kimiUsage(p)))
 	if err := eachLine(bytes.NewReader(append(stream, added...)), dec, maxLineBytes); err != nil {
 		t.Fatal(err)
@@ -129,6 +148,39 @@ func TestAKimiRunIsCountedWithItsSubAgentsRequests(t *testing.T) {
 	}
 }
 
+// KIMI'S LIVE WATCH AND ITS COLLECTION COUNT ONE COUNT ([kimiRequests]): the
+// main agent's steps, the larger of its stream's and its record's, then its
+// compactions, which no step holds, and every sub-agent's request. A record
+// behind its stream (a compacted run's, its last step's beginning cut off)
+// still adds its compaction to the steps the stream shows.
+//
+// Mutation: count a compaction inside the max, or leave the stream's steps out
+// of the live count, and a case goes red.
+func TestKimisWatchAndCollectionCountAlike(t *testing.T) {
+	t.Parallel()
+	behind, stream := kimiRecordBehind(t)
+	for _, c := range []struct {
+		name    string
+		records map[string][]byte
+		stream  []byte
+		want    int
+	}{
+		{"sub-agents", map[string][]byte{kimiMain: threadsFixture(t, "kimi/2.7.2/subagents", "two.main.wire.jsonl"),
+			"agent-0": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-0.wire.jsonl"),
+			"agent-1": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-1.wire.jsonl")},
+			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14},
+		{"a compaction, its record behind its stream", map[string][]byte{kimiMain: behind}, stream, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dec, live := kimiCounted(t, c.records, c.stream, nil)
+			if dec.Requests() != c.want || live.Requests != c.want {
+				t.Errorf("collection counts %d, live %+v; want %d", dec.Requests(), live, c.want)
+			}
+		})
+	}
+}
+
 // A CONTINUED KIMI SESSION'S EARLIER REQUESTS ARE NEVER THIS RUN'S, whichever
 // agent made them.
 //
@@ -152,7 +204,7 @@ func TestAContinuedKimiRunCountsNoEarlierRunsRequests(t *testing.T) {
 	if before == 0 {
 		t.Fatal("the premise: the earlier lines hold no request")
 	}
-	if got, want := dec.made+dec.spawned, 14-before; got != want || live.Requests != want {
+	if got, want := dec.made+dec.compacted+dec.spawned, 14-before; got != want || live.Requests != want {
 		t.Errorf("the records show %d at collection, live %+v; want the %d this run made", got, live, want)
 	}
 }

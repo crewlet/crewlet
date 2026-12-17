@@ -199,9 +199,10 @@ type kimiEvents struct {
 	marked bool
 	spent  kimiRecord
 
-	// made is the requests the records after the mark show the main agent
-	// made, and spawned its sub-agents' ([kimiRequest]).
-	made, spawned int
+	// made is the steps the records after the mark show the main agent
+	// began, compacted its compactions, and spawned every request of its
+	// sub-agents' ([kimiRequest]).
+	made, compacted, spawned int
 
 	subagentLedger
 	// agents is each sub-agent the records show started, by its id, reads each
@@ -362,13 +363,14 @@ func (d *kimiEvents) stepped(turn string, s kimiStep) {
 // recorded notes one request agent's own record shows: a step's, or a
 // compaction's, which answers no sub-agent.
 func (d *kimiEvents) recorded(agent string, step bool) {
-	if agent != kimiMain {
+	switch {
+	case agent != kimiMain:
 		d.spawned++
-		return
-	}
-	d.made++
-	if step {
+	case step:
+		d.made++
 		d.mainAsksHanded()
+	default:
+		d.compacted++
 	}
 }
 
@@ -459,7 +461,7 @@ func (d *kimiEvents) subagentsOnRecord() bool { return true }
 // subagentGap implements [subagentGapper]: unknown where the script added no
 // record, killed before it could.
 func (d *kimiEvents) subagentGap() types.SubagentGap {
-	if !d.marked || d.made == 0 && d.requests() > 0 {
+	if !d.marked || d.made+d.compacted == 0 && d.requests() > 0 {
 		return types.SubagentUnknown
 	}
 	return d.subagentLedger.subagentGap()
@@ -605,11 +607,20 @@ func (d *kimiEvents) reportedWindow() int64 { return d.window }
 // `crewlet.end`, printed once the session it drives went idle.
 func (d *kimiEvents) Ended() bool { return d.ended && d.turns > 0 }
 
-// Requests implements [Decoder]: the main agent's, the larger of its turns'
-// steps ([kimiEvents.requests]) and its record's, which holds its compactions'
-// too, and every sub-agent's, off the records the script adds ([kimiUsage]),
-// counted as the live count counts them ([Kimi.threadsCount]).
-func (d *kimiEvents) Requests() int { return max(d.requests(), d.made) + d.spawned }
+// Requests implements [Decoder]: [kimiRequests] of its turns' steps
+// ([kimiEvents.requests]) and the records the script adds ([kimiUsage]).
+func (d *kimiEvents) Requests() int { return kimiRequests(d.requests(), d.made, d.compacted+d.spawned) }
+
+// kimiRequests is a Kimi run's count, its collection's ([kimiEvents.Requests])
+// and its live watch's ([Kimi.besideStream]) alike: the main agent's steps, the
+// larger of those its stream showed and those its record began, and beside
+// them every request no step of its holds (its compactions, and its
+// sub-agents' requests off their records).
+func kimiRequests(streamed, recorded, beside int) int { return max(streamed, recorded) + beside }
+
+// mainRequests implements [mainRequester]: the main agent's steps its turns
+// showed, which the live watch takes the larger of with its record's.
+func (d *kimiEvents) mainRequests() int { return d.requests() }
 
 // InFlight implements [Decoder]: none, as Kimi Code's own step limit stops
 // before the next request within a turn (measured on 2.7.2: a cap of 3, 3
