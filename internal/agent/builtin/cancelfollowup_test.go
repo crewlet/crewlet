@@ -55,15 +55,15 @@ func cancelTool(t *testing.T, c *canceller, caller iam.Principal) (tools.Callabl
 
 const followUpID = "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c70"
 
-// A SEAT'S FOLLOW-UP IS ITS LEADS' TO CANCEL, or an admin's (ADR-0212): when
+// A PERSON CANCELS A SEAT'S FOLLOW-UP AS ITS LEAD OR AN ADMIN (ADR-0212): when
 // a seat's later turns start is a person's decision about it, decided on the
-// seat the handle resolves to, so a colleague and a seat however granted are
-// refused before anything is asked of the engine, and the person is what the
-// engine is handed to record.
+// seat the handle resolves to, so a colleague, and another seat however
+// granted, are refused before anything is asked of the engine, and the person
+// is what the engine is handed to record.
 //
-// Mutation: decide on another action, serve a seat, or hand the engine the
-// system as its actor, and a case goes red.
-func TestAFollowUpsCancelIsTheSeatLeadsAlone(t *testing.T) {
+// Mutation: decide on another action, admit another seat, or hand the engine
+// the system as its actor, and a case goes red.
+func TestAPersonCancelsAFollowUpAsTheSeatsLeadOrAnAdmin(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string

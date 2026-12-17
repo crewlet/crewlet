@@ -4887,7 +4887,7 @@ land, and nothing a call does not name changes:
 | `set_pins` | `views` and `favorites`, each `{add, remove}` or `{set}` — never both, and a bare list is refused naming the shape. The caps are held against the list the change would leave. |
 | `set_priorities` | `handle`, `items` — the whole order, most important first — and `if_match`, the `version` `get_person` answered: given, a reorder against an older record is refused `stale_version`. |
 
-Plus **thirty-four no seat is given**: `list_work_views`, `save_work_view`,
+Plus **thirty-three no seat is given**: `list_work_views`, `save_work_view`,
 `delete_work_view`, `write_work_catalogue`, `get_person`, `work_inbox`,
 `mark_inbox`, `set_pins`, `set_priorities`,
 `remove_work_item`, `restore_work_item`,
@@ -4897,7 +4897,6 @@ Plus **thirty-four no seat is given**: `list_work_views`, `save_work_view`,
 [`reset_session_plans`](#resetting-a-conversations-plans),
 [`delete_seat_memory`](#deleting-a-seats-harness-memory),
 [`run_schedule`](#running-a-schedule-now),
-[`cancel_followup`](#cancelling-a-seats-follow-up),
 [`steer_turn`](#steering-a-running-turn),
 [`atlas_refresh`](#asking-for-a-read-of-an-atlas-source),
 [`save_home_board`](#saving-your-home-board),
@@ -5105,7 +5104,9 @@ It refuses `conflict` for a schedule switched off (`enabled: false`), a company 
 |---|---|
 | `cancel_followup` | `handle` — the agent seat; `followup_id` — the follow-up's id, as [`seat_followups`](#queries) lists it |
 
-**Who may**: the seat's holder, whoever leads it, or `admin`; never a seat (a seat cancels its own through its own tools).
+**Who may**: the seat's holder, whoever leads it, or `admin`. An agent seat holds the same tool and takes off its own follow-ups alone, never a seat's it leads; its call may leave `handle` out.
+
+The dashboard offers it as **Cancel** on a follow-up's row, through `/operator/act`, where the viewer may cancel it.
 
 It answers `{"handle", "followup_id", "outcome"}`: `applied` means the cancel is on the executor log, written by the engine for the caller, who is recorded on it. It refuses `not_found` for a handle naming no agent seat or a follow-up not pending (fired its last, cancelled, or never set), `invalid` for an id that is no follow-up's, and `unavailable` while a node applying the executor log does not read a follow-up yet, during a rolling upgrade.
 

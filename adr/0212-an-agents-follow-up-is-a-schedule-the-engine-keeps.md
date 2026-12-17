@@ -23,8 +23,15 @@
   - `internal/engine.TestACompanyWithAnAgentSeatArmsTheLoopForItsFollowUps`
   - `internal/events/types.TestAFollowUpsTaskIsFencedAsTheSeatsOwnEarlierWords`
   - `internal/notify.TestAFollowUpContinuesItsTurnsConversationOrKeysOneOfItsOwn`
-  - `internal/agent/builtin.TestAFollowUpsCancelIsTheSeatLeadsAlone`
+  - `internal/agent/builtin.TestAPersonCancelsAFollowUpAsTheSeatsLeadOrAnAdmin`
   - `internal/api/queries.TestASeatsFollowUpsAreItsTrail`
+  - `internal/authz.TestASeatCancelsItsOwnFollowUpAndNoOtherSeats`
+  - `internal/authz.TestAnOwnSeatRowIsARelationOnAnOwner`
+  - `internal/agent/builtin.TestASeatSchedulesAFollowUpOfItsOwnSeatAlone`
+  - `internal/agent/builtin.TestAFollowUpWorksForTheSchedulingTurnsCeiling`
+  - `internal/agent/builtin.TestEveryFaultOfAFollowUpComesBackAtOnce`
+  - `internal/agent/builtin.TestASeatCancelsItsOwnFollowUpAndNoOtherSeats`
+  - `internal/agent/builtin.TestEveryUntrustedReadIsFenced`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -58,8 +65,12 @@ for whom (ADR-0040), so a task naming apps or an override widens nothing. The
 fire continues the scheduling turn's conversation, or keys one of its own,
 which ADR-0113, ADR-0120 and ADR-0169 treat as a schedule's.
 
-A person cancels one with `cancel_followup` (their seat's lead or an admin,
-ADR-0024); the seat cancels its own; a seat's removal takes its follow-ups.
+The seat schedules, lists and cancels its own through its tools
+(`schedule_followup`, `list_followups`, `cancel_followup`), the seat always the
+turn's (ADR-0113). A person cancels one with the same `cancel_followup` (the
+seat's lead or an admin, ADR-0024); the seat cancels its own and no other
+seat's, even one it leads (`authz`'s own-seat arm). A seat's removal takes its
+follow-ups.
 
 ## Why the obvious alternative is wrong
 
@@ -76,8 +87,8 @@ ADR-0024); the seat cancels its own; a seat's removal takes its follow-ups.
 
 ## What this does not decide
 
-- How a seat schedules one: its tools and their arguments, and the dashboard's
-  view of them.
+- The tools' arguments and the dashboard's view, which
+  `docs/guides/tools-and-mcp.md` and `docs/concepts/scheduling.md` describe.
 - Spend: a fired turn is charged as any turn is (ADR-0019); the cap bounds how
   many there can be, not what each costs.
 - A follow-up across a seat's handle change: a handle is the seat's identity,
