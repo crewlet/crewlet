@@ -83,9 +83,9 @@ type hermesEvents struct {
 // ([hermesRequest]), kept as running figures rather than each record, so
 // what a reading holds and what its measure walks ([heldBytes]) stay the
 // same however many responses the run made: their count, their usage summed,
-// the least window any stated, and the last one's turn with how many of that
-// turn's responses called a tool, as a turn's responses are recorded together
-// in the order its loop made them.
+// the least window any stated, and the main agent's last turn with how many of
+// its responses called a tool, its sub-agents' among them in the record and not
+// in the count.
 type hermesRecord struct {
 	requests int
 	spend    runSpend
@@ -108,6 +108,9 @@ func (h *hermesRecord) add(r hermesRequest) {
 	if r.ContextLength > 0 && (h.window == 0 || r.ContextLength < h.window) {
 		h.window = r.ContextLength
 	}
+	if hermesDelegated(r.TurnID) {
+		return
+	}
 	if r.TurnID != h.turn {
 		h.turn, h.rounds = r.TurnID, 0
 	}
@@ -115,6 +118,11 @@ func (h *hermesRecord) add(r hermesRequest) {
 		h.rounds++
 	}
 }
+
+// hermesDelegated reports whether a turn is a sub-agent's: a turn's id is its
+// session, its task and a digest, and a sub-agent's task is `sa-` and its place
+// in its delegation (measured on 0.23.3).
+func hermesDelegated(turn string) bool { return strings.Contains(turn, ":sa-") }
 
 // bound is [hermesEvents.readBound], or [sandbox.MaxFileBytes] where unset.
 func (d *hermesEvents) bound() int {
