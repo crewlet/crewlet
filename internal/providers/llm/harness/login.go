@@ -216,10 +216,10 @@ var ansiEscape = regexp.MustCompile(
 // 2.1.310 and 2.1.322, three on 2.1.330). Every doubt is a refusal, since a
 // stored guess loses the token the vendor shows once: no such value, two that
 // differ (a redraw's repeat is one), one sharing its line (a frame, a cut), one
-// holding a control character, or one whose line runs on unspaced into the
-// next (broken at the screen's edge). Measured, the token is whole on a line
-// of its own on all three releases, even 300 characters under an 80-column
-// terminal, while the sign-in link above it breaks. Escapes come off first.
+// holding a control character, or one ending a line the next one does not
+// leave blank (broken at the screen's edge). Measured, the token is whole on a
+// line of its own, a blank one under it, on all three releases, even at 300
+// characters under 80 columns, while the sign-in link breaks. Escapes go first.
 func mintedToken(raw, prefix string) (string, error) {
 	cleaned := strings.ReplaceAll(ansiEscape.ReplaceAllString(raw, ""), "\r\n", "\n")
 	lines := strings.Split(strings.ReplaceAll(cleaned, "\r", "\n"), "\n")
@@ -231,7 +231,7 @@ func mintedToken(raw, prefix string) (string, error) {
 				continue
 			}
 			if j == len(fields)-1 && i+1 < len(lines) {
-				if next := strings.TrimSpace(lines[i+1]); next != "" && !strings.ContainsFunc(next, unicode.IsSpace) {
+				if strings.TrimSpace(lines[i+1]) != "" {
 					return "", fmt.Errorf("the value beginning with %s runs on into the next line, "+
 						"so it may be a token broken at the screen's edge", prefix)
 				}

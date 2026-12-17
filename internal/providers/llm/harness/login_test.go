@@ -973,16 +973,16 @@ var foundValue = regexp.MustCompile(`sk-ant-oat01-[A-Za-z0-9_-]+`)
 
 // ONLY THE ONE TOKEN THE OUTPUT HOLDS IS TAKEN, alone on its line, and anything
 // else is refused, since a stored guess loses the token the vendor shows once.
-// The stream is a rendered UI (colour, OSC-8 links, \r redraws, its closing
-// terminal modes): decoration is blank and a redraw's repeat one value, while a
-// line broken at the screen's edge, a value sharing its line (a frame) or one a
-// stray control character ran into is refused, never quoting the value.
+// Decoration (colour, OSC-8 links, \r redraws, closing modes) is blank and a
+// redraw's repeat one value; a token with text on the line under it (broken at
+// the screen's edge), one sharing its line or one a stray control character ran
+// into is refused, never quoting the value.
 //
-// Mutation: take the first value with the prefix, and two tokens store one; drop
-// the run-on check, and the broken token stores its first half; widen the CSI
-// parameter bytes back, and the closing modes read as a run-on; take a value
-// sharing its line, and the framed token is stored; drop the control check, and
-// the cursor save is stored inside it.
+// Mutation: take the first value with the prefix, and two tokens store one; let
+// a spaced next line pass, and the tail with words after it is cut off; narrow
+// the CSI parameter bytes back, and the closing modes read as a run-on; take a
+// value sharing its line, and the framed token is stored; drop the control
+// check, and the cursor save is stored inside it.
 func TestOnlyTheOneTokenTheOutputHoldsIsTaken(t *testing.T) {
 	t.Parallel()
 	const prefix = "sk-ant-oat01-"
@@ -1006,11 +1006,14 @@ func TestOnlyTheOneTokenTheOutputHoldsIsTaken(t *testing.T) {
 		{name: "a token broken at the screen's edge",
 			raw:     strings.Replace(printed, fixtureToken, fixtureToken[:60]+"\n "+fixtureToken[60:], 1),
 			refused: "runs on into the next line"},
+		{name: "a token broken with words after its tail",
+			raw:     strings.Replace(printed, fixtureToken, fixtureToken[:60]+"\n"+fixtureToken[60:]+" (valid for 1 year)", 1),
+			refused: "runs on into the next line"},
 		{name: "a token drawn in a frame", raw: " ╭──────╮\n │ sk-ant-oat01-H │\n ╰──────╯\n",
 			refused: "the value beginning with sk-ant-oat01- shares its line with other text"},
 		{name: "words after it", raw: "sk-ant-oat01-I is your token\n", refused: "shares its line with other text"},
-		{name: "alone and again in a frame", raw: "sk-ant-oat01-J\n│ sk-ant-oat01-J │\n", want: "sk-ant-oat01-J"},
-		{name: "alone, and another sharing a line", raw: "sk-ant-oat01-K\nor use sk-ant-oat01-L\n",
+		{name: "alone and again in a frame", raw: "sk-ant-oat01-J\n\n│ sk-ant-oat01-J │\n", want: "sk-ant-oat01-J"},
+		{name: "alone, and another sharing a line", raw: "sk-ant-oat01-K\n\nor use sk-ant-oat01-L\n",
 			refused: "2 different values"},
 		{name: "a cursor save run into it", raw: "sk-ant-oat01-M\x1b7\n", refused: "control character"},
 		{name: "a charset switch run into it", raw: "sk-ant-oat01-N\x1b(B\n", refused: "control character"},
