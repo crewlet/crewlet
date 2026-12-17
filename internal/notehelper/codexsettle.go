@@ -296,7 +296,7 @@ func descends(id, root string, threads map[string]loadedThread) bool {
 // token_usage_record line) and the place of the last one; each child's
 // newest deliveries, notifications or wait_agent outputs, by the child's
 // thread; the instant of its first line read (start) and of its newest
-// task's start, and the result that task ended on (known where it named one).
+// task's start and end, and how that task ended and on what ([taskEnd]).
 type rolloutRead struct {
 	responses, lastResponse int
 	// turns is each turn a response of the rollout's own thread was made in,
@@ -306,13 +306,16 @@ type rolloutRead struct {
 	deliveries         map[string][]delivery
 	start, lastStarted time.Time
 	result             carried
-	resultKnown        bool
+	ended              taskEnd
+	endedAt            time.Time
 }
 
 // delivery is a child's result a rollout line handed its thread: the
-// line's place and the result it carried ([carried]).
+// line's place and instant, the status it carried and its result ([carried]).
 type delivery struct {
 	at     int
+	when   time.Time
+	status string
 	result carried
 }
 
@@ -335,16 +338,30 @@ func (r *rolloutRead) deliver(child string, d delivery) {
 // as it puts it in front of the model (measured); a wait_agent's output
 // names it too, the newest, even of a child that finished before the call
 // (measured). Neither carries an id of the result (the child's turn), so
-// the text is matched; two identical results are one delivery, the main
-// agent having got the same words. A child whose task named no result
-// (null, one that failed) is matched by any delivery, its error's.
+// the text is matched ([delivery.carries]); two identical results are one
+// delivery, the main agent having got the same words.
 func (r rolloutRead) delivered(child string, own rolloutRead) bool {
 	for _, d := range r.deliveries[child] {
-		if d.at < r.lastResponse && (!own.resultKnown || d.result.same(own.result)) {
+		if d.at < r.lastResponse && d.carries(own) {
 			return true
 		}
 	}
 	return false
+}
+
+// carries reports whether d carried the result the child's newest task
+// ended on (own's): its text, for a task that ended on one; for one that
+// failed (null), a status other than completed (errored, measured) written
+// at or after that end, which a delivery of an earlier result is not; for
+// an end unread, any.
+func (d delivery) carries(own rolloutRead) bool {
+	switch own.ended {
+	case endText:
+		return d.result.same(own.result)
+	case endNull:
+		return d.status != statusCompleted && !d.when.Before(own.endedAt)
+	}
+	return true
 }
 
 // rolloutHead is how much of a rollout line is read: a line's type and a
@@ -417,7 +434,8 @@ func readRollout(path string, after int) (rolloutRead, error) {
 		case bytes.Contains(head, rolloutStarted):
 			read.lastStarted = lineTime(head)
 		case bytes.Contains(head, rolloutDone):
-			read.result, read.resultKnown = lastMessage(head)
+			read.result, read.ended = lastMessage(head)
+			read.endedAt = lineTime(head)
 		case bytes.Contains(head, rolloutResponse):
 			read.responses++
 			read.lastResponse = i
@@ -427,12 +445,12 @@ func readRollout(path string, after int) (rolloutRead, error) {
 				read.under[root]++
 			}
 		case bytes.Contains(head, rolloutNotified):
-			if child, result, ok := notifiedResult(head); ok {
-				read.deliver(child, delivery{at: i, result: result})
+			if child, status, result, ok := notifiedResult(head); ok {
+				read.deliver(child, delivery{at: i, when: lineTime(head), status: status, result: result})
 			}
 		case bytes.Contains(head, rolloutOutput):
-			for child, result := range waitedResults(head) {
-				read.deliver(child, delivery{at: i, result: result})
+			for child, w := range waitedResults(head) {
+				read.deliver(child, delivery{at: i, when: lineTime(head), status: w.status, result: w.result})
 			}
 		}
 	}

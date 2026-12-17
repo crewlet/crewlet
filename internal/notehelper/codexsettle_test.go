@@ -124,16 +124,16 @@ func settleFixture(t *testing.T, name, thread string) (run string, spawned map[s
 }
 
 // A MEASURED RUN'S SUB-AGENTS ARE JUDGED AS CODEX DELIVERS THEM (0.171.0): one
-// an earlier run resumed and gave no work owes nothing; a grandchild's result
-// is delivered in its parent's rollout, or in the run's where a wait_agent of
-// its read it (depthfollow); with no usage stated no response follows a
-// result; a child re-tasked (send_input) finishes again unnotified until a
-// wait_agent returns its newest result; one re-tasked in the response its
-// first result is notified after (resendrace) is matched by its text.
+// an earlier run gave no work owes nothing; a grandchild's result is
+// delivered where its parent or the run read it; with no usage stated none
+// is; a re-tasked child's newest result (resend, resendrace) is matched by
+// its text; a failed task (subfail, resendfail: null) only by an errored
+// delivery written after it (resendfailwait), and an interrupted one by its
+// completed retry (interrupt).
 //
 // Mutation: judge every result in the run's rollout alone or the parent's
 // alone, count one idle since before the run, take any delivery for the
-// newest result, or take no wait_agent output for one, and a row goes red.
+// newest result or a failure, or take no wait_agent output, and a row goes red.
 func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -150,6 +150,8 @@ func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 		{"depthfollow", "01a281bb-84bb-78f3-a56f-aa526d472307", 0, 0},
 		{"subfail", "01a281b9-2fb9-79f1-a55b-930fc9f845b8", 0, 0},
 		{"interrupt", "01a281b9-41d7-7fb0-af33-dcf328e5a860", 0, 0},
+		{"resendfail", "01a281e1-8030-7da3-8ece-0be757135d0d", 0, 1},
+		{"resendfailwait", "01a281e5-0789-72c3-91b6-448ddb622516", 0, 0},
 	} {
 		run, spawned := settleFixture(t, tc.name, tc.thread)
 		s, err := readSettled(tc.thread, run, tc.after, spawned)
@@ -445,5 +447,47 @@ func TestAResultAnyAncestorReadIsDelivered(t *testing.T) {
 	}
 	if got := s.undelivered(); len(got) != 0 {
 		t.Errorf("undelivered %q; want none, the great-grandchild's result read by its grandparent", got)
+	}
+}
+
+// A FAILED TASK IS DELIVERED ONLY BY AN ERROR WRITTEN AFTER IT: a child whose
+// task failed (null) is delivered by an errored notification or wait_agent
+// output written at or after that failure, never by one of an earlier
+// failure, nor by a completed result.
+//
+// Mutation: take an errored delivery of an earlier failure, and the newer
+// failure reads delivered.
+func TestAFailedTaskIsDeliveredOnlyByAnErrorWrittenAfterIt(t *testing.T) {
+	t.Parallel()
+	at := func(ts, line string) string {
+		return strings.Replace(line, `"timestamp":"t"`, `"timestamp":"`+ts+`"`, 1)
+	}
+	errored := func(ts string) string {
+		inner := settleJSON(t, map[string]any{"agent_path": "child", "status": map[string]string{"errored": "refused"}})
+		return at(ts, `{"timestamp":"t","ordinal":3,"type":"response_item","payload":{"type":"message","role":"user",`+
+			`"content":[{"type":"input_text","text":`+settleJSON(t, "<subagent_notification>\n"+inner+"\n</subagent_notification>")+`}]}}`)
+	}
+	failed := `{"timestamp":"t","ordinal":2,"type":"event_msg","payload":{"type":"task_complete","turn_id":"c1","last_agent_message":null}}`
+	for _, tc := range []struct {
+		name string
+		run  []string
+		want int
+	}{
+		{"an error after the failure", []string{errored("2026-12-17T00:00:03.000Z"), settleResponse()}, 0},
+		{"an error of an earlier failure", []string{errored("2026-12-17T00:00:01.500Z"), settleResponse()}, 1},
+		{"a completed result", []string{at("2026-12-17T00:00:03.000Z", settleNotified(t, "child", "done")), settleResponse()}, 1},
+	} {
+		run, spawned := settleRollouts(t, []settleRollout{
+			{thread: "run", lines: tc.run},
+			{thread: "child", parent: "run", lines: []string{at("2026-12-17T00:00:01.000Z", failed),
+				at("2026-12-17T00:00:02.000Z", failed)}},
+		})
+		s, err := readSettled("run", run, 0, spawned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(s.undelivered()); got != tc.want {
+			t.Errorf("a failed task with %s: %d undelivered, want %d", tc.name, got, tc.want)
+		}
 	}
 }
