@@ -1,0 +1,99 @@
+/* ---- A seat's browser, controlled ----------------------------------------------
+   The controls' own sheet: imported by `routes/live/browser/control/ControlLayer.tsx`,
+   so it arrives with the controls rather than with the panel every reader
+   watches. Every rule selects a class of the controls' own.
+
+   BESIDE THE PICTURE, WHERE THE PANEL HAS THE ROOM, AND UNDER IT WHERE NOT. The
+   panel wraps its children, each on a row of its own but the picture and the
+   controls, which share one while both keep their least width: 320px of
+   controls, the narrowest page they work on alone, and 640px of picture, under
+   which a page 1280px wide is drawn at less than half its size, its words too
+   small to read and act on. So the panel's own width decides, whatever page or
+   card it stands in, with no breakpoint to keep in step, and the picture's
+   element is the same in both. What is left over goes to the picture, which is
+   what the person works in. */
+.browser-panel:has(> .browser-control-layer) {
+  flex-flow: row wrap;
+  align-items: flex-start;
+  column-gap: var(--spacing-4);
+}
+/* Never wider than the panel: a row that wraps would grow to its longest word. */
+.browser-panel:has(> .browser-control-layer) > * {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+.browser-panel:has(> .browser-control-layer) > .browser-frame {
+  flex: 999 1 40rem;
+}
+.browser-panel > .browser-control-layer {
+  display: flex;
+  flex: 1 1 20rem;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--spacing-3);
+  max-width: var(--size-measure-narrow);
+  /* Under the picture, what follows stands as far off as its own parts do. */
+  margin-block-end: var(--spacing-1);
+  overflow-wrap: anywhere;
+}
+.browser-control-who {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+.browser-control-says {
+  margin: 0;
+  font-size: var(--font-size-compact);
+  color: var(--color-text-secondary);
+}
+/* A time is one word: it never breaks between its figures. */
+.browser-control-elapsed {
+  white-space: nowrap;
+}
+.browser-control-watchers {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+.browser-control-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+}
+.browser-control-title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+.browser-control-ask strong {
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+.browser-control-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+/* WHAT THE PERSON WROTE, as they wrote it: its lines kept, each in the
+   direction its own words take, set apart from Crewlet's words by the rule a
+   quotation takes. */
+.browser-control-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+.browser-control-note p {
+  margin: 0;
+}
+.browser-control-note-words {
+  padding-inline-start: var(--spacing-3);
+  border-inline-start: 2px solid var(--color-border-strong);
+  font-size: var(--font-size-compact);
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}

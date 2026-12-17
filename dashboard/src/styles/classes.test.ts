@@ -1002,9 +1002,11 @@ describe("every class the dashboard names", () => {
 // change's conversation and files, the listings), which every module drawing
 // a `code-` class imports — Home's changes waiting on a person and Settings ›
 // Gitlet among them; `gitlet-code.css`, code coloured by kind in Gitlet, which
-// `routes/gitlet/syntax.tsx` imports; and `browser.css`, a seat's browser
+// `routes/gitlet/syntax.tsx` imports; `browser.css`, a seat's browser
 // panel (a run's page, a parked turn's Executor card and an open launch span),
-// which `routes/live/browser/BrowserPanel.tsx` imports. Each is appended after
+// which `routes/live/browser/BrowserPanel.tsx` imports; and
+// `browser-control.css`, the controls a person takes that browser by, which
+// `routes/live/browser/control/ControlLayer.tsx` imports. Each is appended after
 // the entry's sheets, so each of its rules must select a class of the screen
 // it arrives with, or a tie it wins would change other screens from the moment
 // a reader first opened that one.
@@ -1080,6 +1082,10 @@ const LAZY_SHEETS: Readonly<Record<string, { importer: string; owns: RegExp }>> 
   "browser.css": {
     importer: "routes/live/browser/BrowserPanel.tsx",
     owns: /\.browser-[a-z-]+\b/,
+  },
+  "browser-control.css": {
+    importer: "routes/live/browser/control/ControlLayer.tsx",
+    owns: /\.browser-control-[a-z-]+\b/,
   },
 };
 

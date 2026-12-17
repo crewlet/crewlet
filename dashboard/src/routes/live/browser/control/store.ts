@@ -33,8 +33,24 @@
  * A take's `202` begins a hold its box has yet to play. The store is `held`
  * once a view says `held` at the take's own epoch, never on `you`, which marks
  * the person in every tab. A held store whose view says anything else (no
- * control, `free`, `taking` or another epoch) is suspended: it renews at once,
- * so an end shows within a round trip, goes on renewing, and offers Let go.
+ * control, `free`, or `taking` at its epoch) is suspended: it renews at once,
+ * so an end shows within a round trip, goes on renewing, and offers Let go. A
+ * view of a hold at a later epoch ends the take at once, `unknown`, with
+ * nothing to let go: a launch's epoch is a fencing token that only rises, one
+ * owner holding at a time, so that hold began after the take's ended. A
+ * hand-back still asked is let say how it ended instead.
+ *
+ * # Whose hold a view shows
+ *
+ * A view says `you` in every tab of the person's, so whether the hold it shows
+ * is this page's is read off its epoch ([ours]): at or below the newest a take
+ * of this page was told, since a launch's epochs only rise, or any of the
+ * person's while a take may hold at an epoch this page was never told, its
+ * answer out or lost. Both are in the state while no take of the page is
+ * live, so a hold let go is never said to be another tab's while a view still
+ * shows it, and is said to be once the take that might have held it is
+ * answered. A take refused `browser_held` is shown until a view says who
+ * holds the browser, which says more, and is not shown again once nobody does.
  *
  * # The lease is counted on this page's clock
  *
@@ -136,23 +152,43 @@ import { endedWords, type ControlEnd, type NoteFate } from "./words.ts";
 export type HandBackResult = (typeof BROWSER_HAND_BACK_RESULTS)[number];
 
 /**
+ * What [ours] reads while no take of the page is live: the newest epoch a take
+ * of it was told, 0 before any, and whether one may hold at an epoch it was
+ * never told, its answer out or lost.
+ */
+export interface Told {
+  told: number;
+  untold: boolean;
+}
+
+/**
  * Where a person's control of one launch's browser stands, as its panel draws
  * it. A live hold names its `take`, which input under it names too.
  */
 export type ControlState =
   /** Nothing taken: Take is offered, beside the last take's refusal, if any. */
-  | { phase: "idle"; refusal: RestError | null }
+  | ({ phase: "idle"; refusal: RestError | null } & Told)
   /** Take pressed: its warning shown, waiting for the person to confirm. */
-  | { phase: "confirming" }
-  /** The take asked: its `202` once answered, and whether the box is late to hold. */
-  | { phase: "taking"; take: string; taken: BrowserControlTaken | null; overdue: boolean }
-  /** A view says held at the take's epoch: whether it is unused past the warning,
-   *  and the last hand-back's refusal, if any. */
+  | ({ phase: "confirming" } & Told)
+  /** The take asked, `since` the confirm in epoch ms: its `202` once answered,
+   *  whether the box is late to hold, and before the `202`, the last try's
+   *  refusal or lost answer while it is asked again. */
+  | {
+      phase: "taking";
+      take: string;
+      since: number;
+      taken: BrowserControlTaken | null;
+      overdue: boolean;
+      refusal: RestError | null;
+    }
+  /** A view says held at the take's epoch: since when the browser has gone
+   *  unused, in epoch ms, once that is past the warning, and the last
+   *  hand-back's refusal, if any. */
   | {
       phase: "held";
       take: string;
       taken: BrowserControlTaken;
-      idle: boolean;
+      unusedSince: number | null;
       refusal: RestError | null;
     }
   /** Held, the view no longer saying so: renewals go on, and Let go is offered. */
@@ -160,13 +196,28 @@ export type ControlState =
       phase: "suspended";
       take: string;
       taken: BrowserControlTaken;
-      idle: boolean;
+      unusedSince: number | null;
       refusal: RestError | null;
     }
   /** Hand back asked, renewals going on until it is answered. */
   | { phase: "handing_back"; take: string; taken: BrowserControlTaken }
-  /** Control ended: how, what became of a hand-back's note, and the words for both. */
-  | { phase: "ended"; end: ControlEnd; note: NoteFate | null; words: string };
+  /** Control ended: how, what became of a hand-back's note, the note that
+   *  hand-back carried (null where `note` is), and the words for both. */
+  | ({
+      phase: "ended";
+      end: ControlEnd;
+      note: NoteFate | null;
+      sent: string | null;
+      words: string;
+    } & Told);
+
+/**
+ * Whether the hold control shows is a take of this page's, one now over: the
+ * module doc's "Whose hold a view shows".
+ */
+export function ours(state: Told, control: BrowserControl): boolean {
+  return control.you && (state.untold || control.epoch <= state.told);
+}
 
 /**
  * How long a take's answer is waited, in ms: a third of the hold, as a
@@ -298,6 +349,11 @@ export function noteOf(raw: string): { note: string; left: number } {
   return { note, left: BROWSER_NOTE_MAX_CHARS - [...note].length };
 }
 
+/** Whether a view says who holds the browser, which refusal, a take's, says less well. */
+function overtaken(refusal: RestError | null, control: BrowserControl | null | undefined): boolean {
+  return refusal?.code === "browser_held" && control != null && control.phase !== "free";
+}
+
 /** Sends a request whose answer nobody reads: the page is going, or a hold is over. */
 function bestEffort(sent: Promise<unknown>): void {
   sent.catch(() => undefined);
@@ -324,6 +380,8 @@ interface Lease {
   renewAt: number;
   /** Whether a view has said held at the epoch: the idle clock's first anchor. */
   seenHeld: boolean;
+  /** The idle clock's anchor, in epoch ms, and whether it is past the warning. */
+  usedAt: number;
   idle: boolean;
   overdue: boolean;
   /**
@@ -343,6 +401,8 @@ interface Lease {
 /** One take, from the person's confirm until it is over and let go. */
 interface Hold {
   readonly take: string;
+  /** When the person confirmed it, in epoch ms, for a page to count from. */
+  readonly since: number;
   lease: Lease | null;
   /** Ended or let go: nothing more is sent for it but its release. */
   over: boolean;
@@ -352,6 +412,8 @@ interface Hold {
   asking: boolean;
   lost: boolean;
   takesFailed: number;
+  /** The last take's refusal or lost answer, while it is asked again. */
+  retried: RestError | null;
   readonly timers: Map<TimerName, ReturnType<typeof setTimeout>>;
 }
 
@@ -360,7 +422,7 @@ type Mode =
   | { kind: "idle"; refusal: RestError | null }
   | { kind: "confirming" }
   | { kind: "live"; hold: Hold }
-  | { kind: "ended"; end: ControlEnd; note: NoteFate | null; words: string };
+  | { kind: "ended"; end: ControlEnd; note: NoteFate | null; sent: string | null; words: string };
 
 /** Whether two states say the same, member by member. */
 function same(a: ControlState, b: ControlState): boolean {
@@ -373,7 +435,7 @@ function same(a: ControlState, b: ControlState): boolean {
 /** A person's control of one launch's browser ([controlOf]); the module doc says how it is kept. */
 export class ControlStore {
   private mode: Mode = { kind: "idle", refusal: null };
-  private snapshot: ControlState = { phase: "idle", refusal: null };
+  private snapshot: ControlState = { phase: "idle", refusal: null, told: 0, untold: false };
   private readonly listeners = new Set<() => void>();
   private panels = 0;
   /** The newest view's word on control; undefined before any. */
@@ -383,6 +445,11 @@ export class ControlStore {
   private readonly releasing = new Set<Hold>();
   /** A take confirmed while [background] held one, first asked once it is empty. */
   private waitingTake: Hold | null = null;
+  /** The epoch its last take was told, 0 before any: the newest, since its
+   *  takes are asked one at a time ([confirm]). */
+  private told = 0;
+  /** Whether a take of it may hold at an epoch it was never told, its last answer lost. */
+  private untold = false;
 
   constructor(
     readonly turnId: string,
@@ -421,8 +488,13 @@ export class ControlStore {
   /** What the newest view of the launch says of control, from whichever panel shows it. */
   viewed(control: BrowserControl | null): void {
     this.control = control;
+    if (!control?.you) this.untold = false;
     const hold = this.live();
     if (hold) this.judge(hold);
+    else if (this.mode.kind === "idle" && overtaken(this.mode.refusal, control)) {
+      this.set({ kind: "idle", refusal: null });
+    }
+    this.publish();
   }
 
   /** Take pressed: its warning is shown, nothing sent. */
@@ -439,12 +511,14 @@ export class ControlStore {
     if (this.mode.kind !== "confirming") return;
     const hold: Hold = {
       take: newTake(),
+      since: Date.now(),
       lease: null,
       over: false,
       cancelled: false,
       asking: false,
       lost: false,
       takesFailed: 0,
+      retried: null,
       timers: new Map(),
     };
     this.set({ kind: "live", hold });
@@ -540,6 +614,12 @@ export class ControlStore {
     return this.mode.kind === "live" ? this.mode.hold : null;
   }
 
+  /** [Told] as it stands: a cancelled take still to be answered may hold untold. */
+  private get toldNow(): Told {
+    const unanswered = [...this.background].some((hold) => hold.lease === null);
+    return { told: this.told, untold: this.untold || unanswered };
+  }
+
   private set(mode: Mode): void {
     this.mode = mode;
     this.publish();
@@ -555,23 +635,30 @@ export class ControlStore {
 
   private stateOf(): ControlState {
     const mode = this.mode;
-    if (mode.kind !== "live") {
-      return mode.kind === "ended"
-        ? { phase: "ended", end: mode.end, note: mode.note, words: mode.words }
-        : mode.kind === "idle"
-          ? { phase: "idle", refusal: mode.refusal }
-          : { phase: "confirming" };
+    switch (mode.kind) {
+      case "ended": {
+        const { end, note, sent, words } = mode;
+        return { phase: "ended", end, note, sent, words, ...this.toldNow };
+      }
+      case "idle":
+        return { phase: "idle", refusal: mode.refusal, ...this.toldNow };
+      case "confirming":
+        return { phase: "confirming", ...this.toldNow };
     }
-    const { take, lease } = mode.hold;
-    if (!lease) return { phase: "taking", take, taken: null, overdue: false };
+    const { take, since, lease, retried } = mode.hold;
+    if (!lease) {
+      return { phase: "taking", take, since, taken: null, overdue: false, refusal: retried };
+    }
     const taken = lease.taken;
     switch (lease.phase) {
       case "taking":
-        return { phase: "taking", take, taken, overdue: lease.overdue };
+        return { phase: "taking", take, since, taken, overdue: lease.overdue, refusal: null };
       case "handing_back":
         return { phase: "handing_back", take, taken };
-      default:
-        return { phase: lease.phase, take, taken, idle: lease.idle, refusal: lease.refusal };
+      default: {
+        const unusedSince = lease.idle ? lease.usedAt : null;
+        return { phase: lease.phase, take, taken, unusedSince, refusal: lease.refusal };
+      }
     }
   }
 
@@ -602,8 +689,9 @@ export class ControlStore {
     for (const name of [...hold.timers.keys()]) if (name !== "take") this.clear(hold, name);
     const handing = hold.lease?.handing;
     const fate = note === null || !handing ? null : handing.note === "" ? "none" : note;
+    const sent = fate === null || !handing ? null : handing.note;
     const words = endedWords(end, fate, hold.lease?.taken ?? null);
-    if (this.live() === hold) this.set({ kind: "ended", end, note: fate, words });
+    if (this.live() === hold) this.set({ kind: "ended", end, note: fate, sent, words });
     this.forgetIfSettled();
   }
 
@@ -640,11 +728,20 @@ export class ControlStore {
     if (this.settled && stores.get(this.launchId) === this) stores.delete(this.launchId);
   }
 
-  /** Reads hold's place in the newest view: held at its epoch, or not. */
+  /**
+   * Reads hold's place in the newest view: held at its epoch, or not, or over
+   * where it shows a hold at a later one (the module doc's "Held is the
+   * view's word").
+   */
   private judge(hold: Hold): void {
     const lease = hold.lease;
     if (!lease || hold.over) return;
     const c = this.control;
+    const later = c != null && c.phase !== "free" && c.epoch > lease.taken.epoch;
+    if (later && lease.phase !== "handing_back") {
+      this.endHold(hold, "unknown", abandoned(lease));
+      return;
+    }
     const heldHere = c?.phase === "held" && c.epoch === lease.taken.epoch;
     if (lease.phase === "taking" && heldHere) {
       lease.phase = "held";
@@ -665,6 +762,7 @@ export class ControlStore {
 
   /** The idle clock, from the first held and each batch queued: warned at `idle_warn_ms`. */
   private anchorIdle(hold: Hold, lease: Lease): void {
+    lease.usedAt = Date.now();
     lease.idle = false;
     this.at(hold, "idle", lease.taken.idle_warn_ms, () => {
       lease.idle = true;
@@ -694,8 +792,14 @@ export class ControlStore {
     }
     hold.asking = false;
     const taken = readTaken(body);
+    const epoch = (body as { epoch?: unknown } | null)?.epoch;
+    if (positive(epoch)) {
+      this.told = epoch;
+      this.untold = false;
+    }
+    hold.retried = null;
+    this.publish();
     if (taken === null) {
-      const epoch = (body as { epoch?: unknown } | null)?.epoch;
       if (positive(epoch)) bestEffort(this.deleteOnce(hold.take, epoch, false));
       if (!hold.over) {
         hold.over = true;
@@ -715,6 +819,7 @@ export class ControlStore {
       failed: 0,
       renewAt: 0,
       seenHeld: false,
+      usedAt: 0,
       idle: false,
       overdue: false,
       handing: null,
@@ -743,6 +848,9 @@ export class ControlStore {
   /** A take refused or unanswered: asked again, ended, shown refused, or, cancelled, finished. */
   private takeRefused(hold: Hold, err: RestError, last: boolean): void {
     hold.lost = err.unanswered;
+    // A refusal that says the hold it marked is over names no epoch either.
+    this.untold = err.unanswered || err.code === "control_not_held";
+    this.publish();
     if (hold.cancelled) {
       if (hold.lost && !last) {
         const wait = namedWaitMs(err) ?? backoffMs(hold.takesFailed++);
@@ -757,6 +865,8 @@ export class ControlStore {
       ? (namedWaitMs(err) ?? backoffMs(hold.takesFailed++))
       : namedWaitMs(err);
     if (wait !== null) {
+      hold.retried = err;
+      this.publish();
       this.at(hold, "take", wait, () => void this.takeOnce(hold));
     } else if (err.needsSignIn) {
       this.endHold(hold, "signed_out");
@@ -765,7 +875,7 @@ export class ControlStore {
       this.endHold(hold, "missed");
     } else {
       hold.over = true;
-      this.set({ kind: "idle", refusal: err });
+      this.set({ kind: "idle", refusal: overtaken(err, this.control) ? null : err });
       this.forgetIfSettled();
     }
   }
@@ -788,6 +898,8 @@ export class ControlStore {
       this.waitingTake = null;
       if (!next.over) void this.takeOnce(next);
     }
+    // A cancelled take answered at last says whether it may hold untold.
+    this.publish();
     this.forgetIfSettled();
   }
 
