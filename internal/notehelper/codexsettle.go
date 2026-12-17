@@ -307,16 +307,16 @@ type rolloutRead struct {
 	start, lastStarted time.Time
 	result             carried
 	ended              taskEnd
-	endedAt            time.Time
 }
 
-// delivery is a child's result a rollout line handed its thread: the
-// line's place and instant, the status it carried and its result ([carried]).
+// delivery is a child's end a rollout line handed its thread: the line's
+// place, the status it carried, and its result ([carried]) where it carried
+// a text (text).
 type delivery struct {
 	at     int
-	when   time.Time
 	status string
 	result carried
+	text   bool
 }
 
 // maxDeliveries is how many of a child's newest deliveries a rollout keeps:
@@ -349,17 +349,20 @@ func (r rolloutRead) delivered(child string, own rolloutRead) bool {
 	return false
 }
 
-// carries reports whether d carried the result the child's newest task
-// ended on (own's): its text, for a task that ended on one; for one that
-// failed (null), a status other than completed (errored, measured) written
-// at or after that end, which a delivery of an earlier result is not; for
-// an end unread, any.
+// carries reports whether d carried the end the child's newest task ended on
+// (own's): its text for a task that ended on one, a completed with none
+// (null) for one that ended empty, an error for one that failed (the child's
+// own record tells the two apart, measured), and any for an end unread. Two
+// equal outcomes are one delivery, the main agent having the same news:
+// identical texts, two empty answers, or two failures.
 func (d delivery) carries(own rolloutRead) bool {
 	switch own.ended {
 	case endText:
-		return d.result.same(own.result)
-	case endNull:
-		return d.status != statusCompleted && !d.when.Before(own.endedAt)
+		return d.text && d.result.same(own.result)
+	case endEmpty:
+		return d.status == statusCompleted && !d.text
+	case endFailed:
+		return d.status == statusErrored
 	}
 	return true
 }
@@ -435,7 +438,6 @@ func readRollout(path string, after int) (rolloutRead, error) {
 			read.lastStarted = lineTime(head)
 		case bytes.Contains(head, rolloutDone):
 			read.result, read.ended = lastMessage(head)
-			read.endedAt = lineTime(head)
 		case bytes.Contains(head, rolloutResponse):
 			read.responses++
 			read.lastResponse = i
@@ -445,12 +447,12 @@ func readRollout(path string, after int) (rolloutRead, error) {
 				read.under[root]++
 			}
 		case bytes.Contains(head, rolloutNotified):
-			if child, status, result, ok := notifiedResult(head); ok {
-				read.deliver(child, delivery{at: i, when: lineTime(head), status: status, result: result})
+			if child, status, result, text, ok := notifiedResult(head); ok {
+				read.deliver(child, delivery{at: i, status: status, result: result, text: text})
 			}
 		case bytes.Contains(head, rolloutOutput):
 			for child, w := range waitedResults(head) {
-				read.deliver(child, delivery{at: i, when: lineTime(head), status: w.status, result: w.result})
+				read.deliver(child, delivery{at: i, status: w.status, result: w.result, text: w.text})
 			}
 		}
 	}

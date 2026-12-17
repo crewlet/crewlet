@@ -114,30 +114,35 @@ func escapedRune(b []byte) (rune, int, bool) {
 var (
 	resultLastMessage = []byte(`"last_agent_message":"`)
 	resultNullMessage = []byte(`"last_agent_message":null`)
+	resultError       = []byte(`"error":{`)
 	resultOutput      = []byte(`"output":"`)
 	// resultNotified and resultWaited open a status's text in a notification
 	// and a wait_agent's output, each decoded once: {"agent_path":"<thread>",
 	// "status":{"completed":"<text>"}} and {"status":{"<thread>":{…}}}.
-	resultNotified = regexp.MustCompile(`"agent_path":"([0-9A-Za-z-]+)","status":(?:\{"([a-z_]+)":")?`)
-	resultWaited   = regexp.MustCompile(`"([0-9A-Za-z-]+)":\{"([a-z_]+)":"`)
+	resultNotified = regexp.MustCompile(`"agent_path":"([0-9A-Za-z-]+)","status":(?:\{"([a-z_]+)":(?:(")|null))?`)
+	resultWaited   = regexp.MustCompile(`"([0-9A-Za-z-]+)":\{"([a-z_]+)":(?:(")|null)`)
 )
 
-// taskEnd is how a task_complete line says its task ended: on a result's
-// text, on none (null: a task that failed, measured), or unread (no
-// last_agent_message in its head).
+// taskEnd is how a task_complete line says its task ended (measured on
+// 0.171.0): on a result's text; on none, empty (`"last_agent_message":null`)
+// or failed (null beside an `"error":{…}`); or unread (none in its head).
 type taskEnd int
 
 const (
 	endUnread taskEnd = iota
 	endText
-	endNull
+	endEmpty
+	endFailed
 )
 
 // lastMessage is the text a task_complete line says its task ended on, and
 // how it ended ([taskEnd]).
 func lastMessage(head []byte) (carried, taskEnd) {
-	if bytes.Contains(head, resultNullMessage) {
-		return carried{}, endNull
+	switch {
+	case bytes.Contains(head, resultNullMessage) && bytes.Contains(head, resultError):
+		return carried{}, endFailed
+	case bytes.Contains(head, resultNullMessage):
+		return carried{}, endEmpty
 	}
 	at := bytes.Index(head, resultLastMessage)
 	if at < 0 {
@@ -146,33 +151,40 @@ func lastMessage(head []byte) (carried, taskEnd) {
 	return unquoted(head[at+len(resultLastMessage):]), endText
 }
 
-// statusCompleted is the status a delivery of a task's result carries; any
-// other (errored, a closed child's) carries no result of a task's.
-const statusCompleted = "completed"
+// statusCompleted and statusErrored are the statuses a delivery of a task's
+// end carries: a result's text or none (null, an empty answer), or an error.
+const (
+	statusCompleted = "completed"
+	statusErrored   = "errored"
+)
 
-// notifiedResult is the child, the status and the result a notification
-// line carried; a status with no text (a closed child's) carries an empty
-// cut text and no status.
-func notifiedResult(head []byte) (string, string, carried, bool) {
+// notifiedResult is the child a notification line carried, its status and
+// its result: none (no text) where the status holds no string, null or a
+// closed child's.
+func notifiedResult(head []byte) (string, string, carried, bool, bool) {
 	at := bytes.Index(head, rolloutNotified)
 	if at < 0 {
-		return "", "", carried{}, false
+		return "", "", carried{}, false, false
 	}
 	text := unquoted(head[at:]).text
 	m := resultNotified.FindStringSubmatchIndex(text)
-	if m == nil {
-		return "", "", carried{}, false
+	switch {
+	case m == nil:
+		return "", "", carried{}, false, false
+	case m[4] < 0:
+		return text[m[2]:m[3]], "", carried{}, false, true
+	case m[6] < 0:
+		return text[m[2]:m[3]], text[m[4]:m[5]], carried{}, false, true
 	}
-	if m[4] < 0 {
-		return text[m[2]:m[3]], "", carried{}, true
-	}
-	return text[m[2]:m[3]], text[m[4]:m[5]], unquoted([]byte(text[m[1]:])), true
+	return text[m[2]:m[3]], text[m[4]:m[5]], unquoted([]byte(text[m[1]:])), true, true
 }
 
-// waited is a child's status and result a wait_agent's output carried.
+// waited is a child's status and result a wait_agent's output carried, and
+// whether it carried a text (not null).
 type waited struct {
 	status string
 	result carried
+	text   bool
 }
 
 // waitedResults is each child's status and result a wait_agent's output
@@ -188,7 +200,11 @@ func waitedResults(head []byte) map[string]waited {
 	}
 	got := map[string]waited{}
 	for _, m := range resultWaited.FindAllStringSubmatchIndex(text, -1) {
-		got[text[m[2]:m[3]]] = waited{status: text[m[4]:m[5]], result: unquoted([]byte(text[m[1]:]))}
+		w := waited{status: text[m[4]:m[5]]}
+		if m[6] >= 0 {
+			w.result, w.text = unquoted([]byte(text[m[1]:])), true
+		}
+		got[text[m[2]:m[3]]] = w
 	}
 	return got
 }

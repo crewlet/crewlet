@@ -127,13 +127,13 @@ func settleFixture(t *testing.T, name, thread string) (run string, spawned map[s
 // an earlier run gave no work owes nothing; a grandchild's result is
 // delivered where its parent or the run read it; with no usage stated none
 // is; a re-tasked child's newest result (resend, resendrace) is matched by
-// its text; a failed task (subfail, resendfail: null) only by an errored
-// delivery written after it (resendfailwait), and an interrupted one by its
-// completed retry (interrupt).
+// its text; a failed task (subfail, resendfail) only by an error
+// (resendfailwait), an empty one (lateempty, waitokempty) only by a null, and
+// an interrupted one by its completed retry (interrupt).
 //
 // Mutation: judge every result in the run's rollout alone or the parent's
 // alone, count one idle since before the run, take any delivery for the
-// newest result or a failure, or take no wait_agent output, and a row goes red.
+// newest result or a null one, or take no wait_agent output, and a row goes red.
 func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -152,6 +152,8 @@ func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 		{"interrupt", "01a281b9-41d7-7fb0-af33-dcf328e5a860", 0, 0},
 		{"resendfail", "01a281e1-8030-7da3-8ece-0be757135d0d", 0, 1},
 		{"resendfailwait", "01a281e5-0789-72c3-91b6-448ddb622516", 0, 0},
+		{"lateempty", "01a281e6-093e-7ee0-83c3-441a574bc79e", 0, 0},
+		{"waitokempty", "01a281e6-1fff-7820-a047-c04c23f5e5ec", 0, 0},
 	} {
 		run, spawned := settleFixture(t, tc.name, tc.thread)
 		s, err := readSettled(tc.thread, run, tc.after, spawned)
@@ -450,44 +452,57 @@ func TestAResultAnyAncestorReadIsDelivered(t *testing.T) {
 	}
 }
 
-// A FAILED TASK IS DELIVERED ONLY BY AN ERROR WRITTEN AFTER IT: a child whose
-// task failed (null) is delivered by an errored notification or wait_agent
-// output written at or after that failure, never by one of an earlier
-// failure, nor by a completed result.
+// AN END IS DELIVERED ONLY BY A DELIVERY OF ITS KIND: a task that failed
+// (null beside an error) only by an errored notification or wait_agent
+// output, one that ended empty (null alone) only by a completed with no text
+// (null), never one by the other nor by a completed result's text; and two
+// equal outcomes are one delivery, an earlier failure's error delivering a
+// newer failure (measured shapes, 0.171.0).
 //
-// Mutation: take an errored delivery of an earlier failure, and the newer
-// failure reads delivered.
-func TestAFailedTaskIsDeliveredOnlyByAnErrorWrittenAfterIt(t *testing.T) {
+// Mutation: take any delivery for a null end, a completed with text for one,
+// or an error for an empty one, or read a null delivery as none, and a row
+// goes red.
+func TestAnEndIsDeliveredOnlyByADeliveryOfItsKind(t *testing.T) {
 	t.Parallel()
-	at := func(ts, line string) string {
-		return strings.Replace(line, `"timestamp":"t"`, `"timestamp":"`+ts+`"`, 1)
+	notified := func(status any) string {
+		inner := settleJSON(t, map[string]any{"agent_path": "child", "status": map[string]any{"completed": status}})
+		if status == "error" {
+			inner = settleJSON(t, map[string]any{"agent_path": "child", "status": map[string]string{"errored": "refused"}})
+		}
+		return `{"timestamp":"t","ordinal":3,"type":"response_item","payload":{"type":"message","role":"user",` +
+			`"content":[{"type":"input_text","text":` + settleJSON(t, "<subagent_notification>\n"+inner+"\n</subagent_notification>") + `}]}}`
 	}
-	errored := func(ts string) string {
-		inner := settleJSON(t, map[string]any{"agent_path": "child", "status": map[string]string{"errored": "refused"}})
-		return at(ts, `{"timestamp":"t","ordinal":3,"type":"response_item","payload":{"type":"message","role":"user",`+
-			`"content":[{"type":"input_text","text":`+settleJSON(t, "<subagent_notification>\n"+inner+"\n</subagent_notification>")+`}]}}`)
-	}
-	failed := `{"timestamp":"t","ordinal":2,"type":"event_msg","payload":{"type":"task_complete","turn_id":"c1","last_agent_message":null}}`
+	waitedNull := `{"timestamp":"t","ordinal":4,"type":"response_item","payload":{"type":"function_call_output",` +
+		`"call_id":"c","output":` + settleJSON(t, `{"status":{"child":{"completed":null}},"timed_out":false}`) + `}}`
+	failed := `{"timestamp":"t","ordinal":2,"type":"event_msg","payload":{"type":"task_complete","turn_id":"c2",` +
+		`"last_agent_message":null,"error":{"message":"refused"}}}`
+	empty := `{"timestamp":"t","ordinal":2,"type":"event_msg","payload":{"type":"task_complete","turn_id":"c1",` +
+		`"last_agent_message":null}}`
 	for _, tc := range []struct {
-		name string
-		run  []string
-		want int
+		name      string
+		ends, run []string
+		want      int
 	}{
-		{"an error after the failure", []string{errored("2026-12-17T00:00:03.000Z"), settleResponse()}, 0},
-		{"an error of an earlier failure", []string{errored("2026-12-17T00:00:01.500Z"), settleResponse()}, 1},
-		{"a completed result", []string{at("2026-12-17T00:00:03.000Z", settleNotified(t, "child", "done")), settleResponse()}, 1},
+		{"a failure, an error", []string{failed}, []string{notified("error")}, 0},
+		{"a failure, a null", []string{failed}, []string{notified(nil)}, 1},
+		{"a failure, a text", []string{failed}, []string{notified("done")}, 1},
+		{"a failure after an earlier one's error", []string{failed, failed}, []string{notified("error")}, 0},
+		{"empty, a null", []string{empty}, []string{notified(nil)}, 0},
+		{"empty, a waited null", []string{empty}, []string{waitedNull}, 0},
+		{"empty, an error", []string{empty}, []string{notified("error")}, 1},
+		{"empty, a text", []string{empty}, []string{notified("done")}, 1},
+		{"empty then failed, the empty delivered", []string{empty, failed}, []string{notified(nil)}, 1},
 	} {
 		run, spawned := settleRollouts(t, []settleRollout{
-			{thread: "run", lines: tc.run},
-			{thread: "child", parent: "run", lines: []string{at("2026-12-17T00:00:01.000Z", failed),
-				at("2026-12-17T00:00:02.000Z", failed)}},
+			{thread: "run", lines: append(tc.run, settleResponse())},
+			{thread: "child", parent: "run", lines: tc.ends},
 		})
 		s, err := readSettled("run", run, 0, spawned)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := len(s.undelivered()); got != tc.want {
-			t.Errorf("a failed task with %s: %d undelivered, want %d", tc.name, got, tc.want)
+			t.Errorf("%s: %d undelivered, want %d", tc.name, got, tc.want)
 		}
 	}
 }
