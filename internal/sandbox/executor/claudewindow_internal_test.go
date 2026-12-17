@@ -207,3 +207,28 @@ func TestATellingJudgesAnEntryOnItsCoarseRoute(t *testing.T) {
 		}
 	}
 }
+
+// A MODEL'S TEXT RATE IS ITS FAMILY'S, however the launch names the model: by
+// a dated, a regional or a long-window id. An alias and an id this build does
+// not know take the current models' rate, the one that holds a launch to more.
+//
+// Mutation: match the fourteen by the id as given, and a row goes red.
+func TestAModelsTextRateIsItsFamilys(t *testing.T) {
+	t.Parallel()
+	for model, want := range map[string]int{
+		"claude-sonnet-4-5":                            claudeOlderTextRate,
+		"claude-sonnet-4-5-20250929":                   claudeOlderTextRate,
+		"us.anthropic.claude-sonnet-4-5-20250929-v1:0": claudeOlderTextRate,
+		"Claude-Sonnet-4-5[1m]":                        claudeOlderTextRate,
+		"claude-opus-4-20250514":                       claudeOlderTextRate,
+		"claude-opus-4-8":                              claudeTextRate,
+		"claude-sonnet-5-5-20260901":                   claudeTextRate,
+		"claude-quartz-9-20300102":                     claudeTextRate,
+		"sonnet":                                       claudeTextRate,
+		"":                                             claudeTextRate,
+	} {
+		if got := claudeTextRateOf(model); got != want {
+			t.Errorf("claudeTextRateOf(%q) = %d, want %d", model, got, want)
+		}
+	}
+}
