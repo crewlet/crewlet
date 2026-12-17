@@ -114,6 +114,10 @@ var lostRows = map[string]lostRow{
 		codexRequest("Request failed", "is_connect", true, "is_timeout", false), // a later field's false is not its own
 		codexRequest("Request completed", "status", "500 Internal Server Error", "headers", `{"x-said": "a person's words"}`),
 		codexRecord("codex_core::server", codexRequest("Request failed", "is_timeout", false, "is_connect", false)), // a record that quotes one
+		// Another part's records of the same words, naming the retries' parts elsewhere.
+		codexRecord("codex_core::server", "Request failed", "method", "POST", "url", "http://127.0.0.1:1/v1/responses",
+			"is_timeout", false, "is_connect", false, "by", "codex_http_client::client"),
+		codexRecord("codex_core::server", "stream disconnected - retrying sampling request (1/5 in 218ms)...", "by", "codex_core::responses_retry"),
 	}},
 	executor.GrokName: {into: func(p executor.Paths) string { return appendTo(p.GrokDaemonLogs() + "/daemon-1-aa.log") },
 		lost: []string{
@@ -548,17 +552,24 @@ func TestClaudeCodeKeepsItsLogOnAMeasuredReleaseAlone(t *testing.T) {
 
 // A CODEX RUN THAT FAILS SAYS ITS SERVER'S LAST WORDS AND NONE OF ITS RETRIES',
 // which hold what a vendor answered, whether its server never listened or its
-// turn failed, and leaves no log: exactly the retries' records are dropped,
-// whatever their text holds, and no other line, one that quotes such a record or
-// is no record at all.
+// turn failed, and leaves no log: the retries' records are dropped, whatever
+// their text holds, and no other record, one that quotes such a record among
+// them. A line that is no record, which a retry's would be on a release that does
+// not log JSON, is said only of a server that never listened.
 //
-// Mutation: print the whole log, drop a line by its text alone, or remove the log
-// on one of the two ways out, and a row goes red.
+// Mutation: print the whole log, drop a line by its text alone, say a plain line
+// of a failed turn's, or remove the log on one of the two ways out, and a row
+// goes red.
 func TestACodexRunsFailureHoldsNoRetrysWords(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]struct{ end, says string }{
-		"its turn failed":           {"", "codex app-server said:"},
-		"its server never listened": {"kill -9 $PPID\n", "codex app-server exited before it listened:"},
+	plain := []string{"panicked at src/main.rs", "a panic's own line"}
+	for name, c := range map[string]struct {
+		end, says    string
+		holds, lacks []string
+	}{
+		"its turn failed": {"", "codex app-server said:", []string{executor.CodexLogUnformed}, plain},
+		"its server never listened": {"kill -9 $PPID\n", "codex app-server exited before it listened:", plain,
+			[]string{executor.CodexLogUnformed}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -588,13 +599,15 @@ func TestACodexRunsFailureHoldsNoRetrysWords(t *testing.T) {
 			}
 			awaitOver(t, runner, b, handle, time.Minute, "a stand-in failing at once takes seconds")
 			said := boxFile(t, b, p.Err())
-			for _, want := range []string{c.says, "the disk is full", "panicked at src/main.rs", "a panic's own line"} {
+			for _, want := range append([]string{c.says, "the disk is full"}, c.holds...) {
 				if !strings.Contains(said, want) {
 					t.Errorf("the run's error stream lacks %q:\n%s", want, said)
 				}
 			}
-			if strings.Contains(said, "placeholder-token") {
-				t.Errorf("the run's error stream holds a retry's words:\n%s", said)
+			for _, no := range append([]string{"placeholder-token"}, c.lacks...) {
+				if strings.Contains(said, no) {
+					t.Errorf("the run's error stream holds %q:\n%s", no, said)
+				}
 			}
 			if _, err := os.Stat(p.CodexServerLog()); !os.IsNotExist(err) {
 				t.Errorf("the server's log is left in the box (%v)", err)

@@ -182,8 +182,13 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// quit: a teardown signal's end, as OpenCode's ([openCodeScript]): exec
 	// first, then everything beside it, then the session packed.
 	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$tpid"; tpid=; thread || :; stop; finish; rm -f %s; exit "$1"; }`, serverLog)
-	// said: the end of what the server printed, its retries' records left out.
-	line(`said() { grep -a -v -e %s %s | tail -c %d; }`, q(codexRetryRecord), serverLog, codexServerLogShown)
+	// said: the end of what the server printed, its retries' records left out. A
+	// line that is no JSON record is not the form asked for, so nothing tells
+	// whether it is a retry's: it is not said, only that it was there. `said all`
+	// is a server's that never listened: it had made no request to retry, and
+	// says why it ended in plain words.
+	line(`said() { if [ "${1-}" = all ]; then grep -a -v -e %[3]s %[1]s | tail -c %[4]d; else if grep -a -v -e %[2]s %[1]s | tr -d '\000' | grep -a -q .; then echo %[5]s; fi; grep -a -e %[2]s %[1]s | grep -a -v -e %[3]s | tail -c %[4]d; fi; }`,
+		serverLog, q(codexRecordOpens), q(codexRetryRecord), codexServerLogShown, q(codexLogUnformed))
 	// The server's log goes however the script ends, before the run as after it.
 	line(`trap 'stop; rm -f %s' EXIT`, serverLog)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
@@ -231,7 +236,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`wfrom=$(%s)`, times.clock)
 	line(`until [ -S %s ]; do`, sock)
 	line(`  [ -z "$endasked" ] || endbefore`)
-	line(`  if ! kill -0 "$apid" 2> /dev/null; then echo 'crewlet: codex app-server exited before it listened:' >&2; said >&2; exit 1; fi`)
+	line(`  if ! kill -0 "$apid" 2> /dev/null; then echo 'crewlet: codex app-server exited before it listened:' >&2; said all >&2; exit 1; fi`)
 	line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then echo 'crewlet: codex app-server did not listen on its socket within %s' >&2; exit 1; fi`,
 		secs(times.listen), times.listen)
 	line(`  sleep 0.1`)
@@ -297,9 +302,8 @@ const (
 // codexServerLogShown is how much of the app-server's own output, from its
 // end, a run that failed or never started is given in its error stream, its
 // retries' records left out, since each holds what its vendor answered
-// ([codexRetryLog]): 4 KiB, a few of its
-// lines, since the run's failure is read from that stream's end within
-// [sandbox.MaxFailureBytes] beside exec's own words.
+// ([codexRetryLog]): 4 KiB, a few of its lines, since the run's failure is read
+// from that stream's end within [sandbox.MaxFailureBytes] beside exec's own words.
 const codexServerLogShown = 4 << 10
 
 // codexFreshRoutes hands the note helper of a continued run that started a
@@ -483,13 +487,15 @@ if [ -n "$r" ]; then ! crrecord "$r" || crpast "$before" "$r" | grep -E -e '%[2]
 // field `is_connect` alone, since its line of a request answered holds the
 // answer's headers. Neither holds a request's headers or body (its source).
 //
-// The log is JSON, so a string's quotes are escaped and no vendor's words spell
-// a field or a target. codexRetryRecord matches either part's record, which never
-// leaves the box; codexLostLine one of a request lost, the client's only where
-// the connection had been made; codexRefusedLine the core's of one a status
-// refused, which bills nothing. Measured on 0.171.0.
+// It is JSON, so no vendor's words spell a field or a target. codexRecordOpens is
+// how a record opens; codexRetryRecord matches either part's, which never leaves
+// the box; codexLostLine one of a request lost, the client's only where it had
+// connected; codexRefusedLine the core's of one a status refused, which bills
+// nothing. Measured on 0.171.0.
 const (
 	codexRetryLog    = "codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug"
+	codexRecordOpens = `^{"timestamp":"[^"]*","level":"[A-Z]*","fields":{`
+	codexLogUnformed = "the server's log was not in the expected form"
 	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\)"`
 	codexLostLine    = `"message":"\(stream disconnected - retrying sampling request\|remote compaction v2 stream failed; retrying\)` +
 		`.*"target":"codex_core::responses_retry"` +

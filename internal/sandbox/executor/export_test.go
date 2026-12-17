@@ -581,6 +581,9 @@ const (
 // LostReleases is each runner's releases its lost requests were measured on.
 var LostReleases = lostReleases
 
+// CodexLogUnformed is what a run says of a server's log that is not JSON.
+const CodexLogUnformed = codexLogUnformed
+
 // LostRequestMark is the line that says a run's harness lost a model request.
 const LostRequestMark = lostRequestMark
 
