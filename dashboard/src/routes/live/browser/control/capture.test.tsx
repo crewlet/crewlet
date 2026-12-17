@@ -157,11 +157,12 @@ afterEach(() => {
   delete (navigator as { platform?: string }).platform;
 });
 
-// EVERY KEY THE CAPTURE READS IS CLAIMED, so the dashboard's chords, which
+// EVERY KEY THE CAPTURE TAKES IS CLAIMED, so the dashboard's chords, which
 // skip a claimed press, stand aside: the four that fire from inside a field
 // would otherwise open search, the assistant or the sidebar, or close the
-// peek, under a person typing into the page. A key the box takes no place
-// for is claimed and goes nowhere.
+// peek, under a person typing into the page. A shortcut the box takes no
+// place for is claimed and goes nowhere. The keys it leaves to the browser
+// are the module doc's.
 //
 // Mutation: leave a shortcut unclaimed, or Escape, and a page chord acts on it.
 test("every captured key is claimed, and no page chord acts on it", () => {
@@ -223,12 +224,15 @@ test("Cmd is sent as Control on a Mac", () => {
 
 // A MAC'S CARET AND DELETION CHORDS do on the box what they do on the Mac,
 // whose Chromium on Linux binds them otherwise: each goes as the Linux chord
-// doing the same, Shift beside an arrow kept. A chord Linux has none for,
-// and one of more modifiers, goes as the Mac's keys do elsewhere.
+// doing the same, Shift beside an arrow kept and beside a deletion dropped,
+// as a Mac reads it. A chord Linux has none for, and one of more modifiers,
+// goes as the Mac's keys do elsewhere.
 //
 // Mutation: send Command with an arrow as Control's, and the caret moves a
-// word on the box where the person meant the line's end; or drop Shift, and
-// a selection is never made.
+// word on the box where the person meant the line's end; drop Shift beside an
+// arrow, and a selection is never made; or keep it beside a deletion, and
+// Shift with Delete cuts there, and Option with Shift and Backspace does
+// nothing.
 test("a Mac's caret and deletion chords go as Linux's that do the same", () => {
   onAMac();
   const { sink } = mount();
@@ -244,13 +248,18 @@ test("a Mac's caret and deletion chords go as Linux's that do the same", () => {
     ["Backspace", { metaKey: true }],
     ["Delete", { metaKey: true }],
     ["ArrowUp", { altKey: true }],
+    ["Delete", { shiftKey: true }],
+    ["Backspace", { shiftKey: true }],
     ["Backspace", { altKey: true, shiftKey: true }],
+    ["Delete", { altKey: true, shiftKey: true }],
+    ["Backspace", { metaKey: true, shiftKey: true }],
     ["ArrowLeft", { metaKey: true, altKey: true }],
     ["ArrowLeft", { ctrlKey: true }],
   ];
   for (const [name, held] of macChords) {
     expect(press(sink, { key: name, code: name, ...held })).toBe(true);
   }
+  expect(copies).toEqual([]);
   expect(pushed).toEqual([
     [key("Home")],
     [key("End", ["Shift"])],
@@ -263,7 +272,11 @@ test("a Mac's caret and deletion chords go as Linux's that do the same", () => {
     [key("Backspace", ["Control", "Shift"])],
     [key("Delete", ["Control"])],
     [key("ArrowUp", ["Alt"])],
-    [key("Backspace", ["Alt", "Shift"])],
+    [key("Delete")],
+    [key("Backspace")],
+    [key("Backspace", ["Control"])],
+    [key("Delete", ["Control"])],
+    [key("Backspace", ["Control", "Shift"])],
     [key("ArrowLeft", ["Alt", "Control"])],
     [key("ArrowLeft", ["Control"])],
   ]);
@@ -382,6 +395,86 @@ test("Mod+C copies, Mod+V pastes, and Mod+X cuts through copy", () => {
   expect(copies).toEqual([[], [code("KeyX", ["Control"])], [], []]);
   expect(onCopy).toHaveBeenCalledTimes(4);
   expect(pushed).toEqual([[text("one\ntwo", "paste")], [code("KeyC", ["Control", "Shift"])]]);
+});
+
+// THE BOX'S OTHER CLIPBOARD CHORDS GO AS THEIR MOD FORMS DO, since as their
+// keys alone the box would copy into its own clipboard or paste out of it,
+// never the person's: Control+Insert copies as Mod+C, Shift+Delete cuts as
+// Mod+X with its own keys, and Shift+Insert is the browser's paste, as Mod+V,
+// Mod+Shift+V and a Mac's Option+Shift+Command+V are, Command going as
+// Control. A Mac's Shift+Delete deletes forward, and an Insert or a Delete
+// the box binds to no clipboard goes as itself.
+//
+// Mutation: send Shift+Insert, Control+Insert or Shift+Delete as its keys,
+// and the box's clipboard stands in for the person's; claim a Mac's paste, and
+// it never comes; or match a chord loosely, and a key the box binds to no
+// clipboard never reaches the page.
+test("the box's other clipboard chords go as their Mod forms do, and a Mac's as its own", () => {
+  const { sink } = mount();
+  const beside: [string, KeyboardEventInit][] = [
+    ["Insert", {}],
+    ["Insert", { ctrlKey: true, shiftKey: true }],
+    ["Delete", {}],
+    ["Delete", { ctrlKey: true }],
+    ["Delete", { ctrlKey: true, shiftKey: true }],
+  ];
+  for (const [name, held] of beside) {
+    expect(press(sink, { key: name, code: name, ...held })).toBe(true);
+  }
+  expect(copies).toEqual([]);
+  expect(pushed).toEqual([
+    [key("Insert")],
+    [key("Insert", ["Control", "Shift"])],
+    [key("Delete")],
+    [key("Delete", ["Control"])],
+    [key("Delete", ["Control", "Shift"])],
+  ]);
+
+  const clipboardData = { getData: (type: string) => (type === "text/plain" ? "one" : "") };
+  const platforms = [
+    {
+      platform: "elsewhere",
+      mod: { ctrlKey: true },
+      claimed: [true, true, false, false, true],
+      copies: [[], [key("Delete", ["Shift"])]],
+      pushed: [[code("KeyV", ["Alt", "Control", "Shift"])], [text("one", "paste")]],
+    },
+    {
+      platform: "a Mac",
+      mod: { metaKey: true },
+      claimed: [true, true, false, false, false],
+      copies: [[]],
+      pushed: [[key("Delete")], [text("one", "paste")]],
+    },
+  ];
+  for (const { platform, mod, ...want } of platforms) {
+    if (platform === "a Mac") onAMac();
+    pushed = [];
+    copies = [];
+    const claimed = [
+      press(sink, { key: "Insert", code: "Insert", ...mod }),
+      press(sink, { key: "Delete", code: "Delete", shiftKey: true }),
+      press(sink, { key: "Insert", code: "Insert", shiftKey: true }),
+      press(sink, { key: "V", code: "KeyV", shiftKey: true, ...mod }),
+      press(sink, { key: "\u25ca", code: "KeyV", altKey: true, shiftKey: true, ...mod }),
+    ];
+    fireEvent.paste(sink, { clipboardData });
+    expect({ platform, claimed, copies, pushed }).toEqual({ platform, ...want });
+  }
+});
+
+// THE BROWSER'S OWN COPY AND CUT go as Mod+C and Mod+X do, its menu's or a
+// keyboard's Copy key, since the sink holds nothing for them to copy.
+//
+// Mutation: drop either listener, and the menu's Copy copies nothing; or cut
+// with no keys after the copy, and the page keeps what the person cut.
+test("the browser's own Copy and Cut go as Mod+C and Mod+X do", () => {
+  const { sink } = mount();
+  fireEvent.copy(sink);
+  fireEvent.cut(sink);
+  expect(copies).toEqual([[], [code("KeyX", ["Control"])]]);
+  expect(onCopy).toHaveBeenCalledTimes(2);
+  expect(pushed).toEqual([]);
 });
 
 // AN INPUT METHOD'S WORDS GO ONCE, AT ITS COMMIT, never a keystroke of the
@@ -629,6 +722,37 @@ test("a press is read on the picture, and its let go anywhere ends it", () => {
   expect(taken).toHaveBeenCalledTimes(1);
   expect(fireEvent.mouseDown(picture, { ...at, button: 0 })).toBe(true);
   expect(fireEvent.contextMenu(picture, at)).toBe(true);
+});
+
+// A MIDDLE LET GO IS CLAIMED, and its auxclick, since on Linux the person's
+// browser would paste their own selection into the focus, the sink among
+// them: Chromium at the let go, Firefox at the auxclick. The press and its
+// let go still reach the page, and another button's auxclick is left alone.
+//
+// Mutation: leave either unclaimed, and the person's selection goes to the
+// page as a paste.
+test("a middle let go pastes nothing of the person's", () => {
+  const { picture } = mount();
+  const at = { clientX: 100, clientY: 50 };
+  const auxclick = (button: number) =>
+    fireEvent(
+      picture,
+      new MouseEvent("auxclick", { ...at, button, bubbles: true, cancelable: true }),
+    );
+  const mouse = (action: string, extra: Record<string, unknown> = {}) => ({
+    kind: "mouse",
+    action,
+    x: 200,
+    y: 100,
+    button: "middle",
+    ...extra,
+    frame: REF,
+  });
+  expect(fireEvent.mouseDown(picture, { ...at, button: 1, detail: 1 })).toBe(false);
+  expect(fireEvent.mouseUp(picture, { ...at, button: 1 })).toBe(false);
+  expect(auxclick(1)).toBe(false);
+  expect(auxclick(2)).toBe(true);
+  expect(pushed).toEqual([[mouse("down", { clicks: 1 })], [mouse("up")]]);
 });
 
 // A MOVE CARRIES THE MODIFIERS HELD, as every pointer event does: the box

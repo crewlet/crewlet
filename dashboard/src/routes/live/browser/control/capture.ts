@@ -7,17 +7,24 @@
  *
  * On the picture, through its element's props: the mouse's presses, moves and
  * let gos, each read on the frame drawn (`mapping.ts`), a press taking the
- * pointer so its let go comes back wherever it lands. The wheel and the text
+ * pointer so its let go comes back wherever it lands. A middle let go is
+ * claimed, and its auxclick, since on Linux the person's browser would paste
+ * their own selection into whatever holds the focus, the sink among them,
+ * wherever on the picture it lands (Chromium at the mouseup, Firefox at the
+ * auxclick); the box pastes none of its own either. The wheel and the text
  * an edit puts in are read by listeners of their own, since React's wheel
  * listener is passive, so the dashboard would scroll too, and its
  * `onBeforeInput` carries no `inputType`, so a phone's Backspace would read as
  * nothing. Keys and text are read on a sink, a hidden text area a press on
  * the picture focuses, so an input method composes in it; it brings up no
  * keyboard on a phone, whose words go through the text-input mode's field.
- * Every key it reads is claimed (`preventDefault`) but a character it types
- * and a paste, so the dashboard's chords, which skip a claimed key, stand
- * aside. It never joins the kit's layer stack, which would cover the page and
- * close its stream.
+ * Every key it reads is claimed (`preventDefault`), so the dashboard's
+ * chords, which skip a claimed key, stand aside, but those it leaves to the
+ * browser: a character it types, a paste, every key while an input method
+ * composes, and a key the box names nothing for pressed with no shortcut's
+ * modifier (a keyboard's Copy and Cut keys among them, whose copy and cut the
+ * sink then reads). It never joins the kit's layer stack, which would cover
+ * the page and close its stream.
  *
  * # Keys and text
  *
@@ -32,9 +39,19 @@
  * Chromium on Linux, whose shortcuts are Control's. A Mac's caret and
  * deletion chords, which that Chromium binds otherwise, go as the Linux
  * chords doing the same ([MAC_CHORDS]). A key an input method reports as 229
- * goes by what it does to the text. Mod+C and Mod+X go through the outbox's
- * copy, the cut's key in its batch; Mod+V is left to the browser, whose paste
- * goes as text.
+ * goes by what it does to the text.
+ *
+ * No chord the box's Chromium binds to its own clipboard goes as its keys
+ * alone, which would copy into that clipboard or paste out of it, never the
+ * person's ([CLIPBOARD]): Mod+C and Control+Insert go through the outbox's
+ * copy, and so do Mod+X and Shift+Delete, each with its own keys after the
+ * copy in its batch; Mod+V, Mod+Shift+V, Shift+Insert and a Mac's
+ * Option+Shift+Command+V ([MAC_PASTES]) are left to the browser, whose paste
+ * goes as text, and go nowhere where it pastes nothing. The browser's own Copy
+ * and Cut (its menu's, a keyboard's Copy key) go as Mod+C and Mod+X do. A
+ * cut's keys still cut into the box's clipboard, where the agent's next paste
+ * finds it: Blink's cut is what fires the page's cut event and takes the
+ * selection out as the page expects, and what it holds was the page's.
  *
  * Space and every other character go as the text the sink commits, an input
  * method's once, at its commit, since the engine's keys name no Space, and a
@@ -105,7 +122,10 @@ export interface CaptureOptions {
   outbox: CaptureOutbox;
   /** The frame drawn now, null with none: a point is read on its figures, and names it. */
   frame: () => BrowserFrameMeta | null;
-  /** A copy asked, its answer to come: called within the person's key press, as a clipboard write must be. */
+  /**
+   * A copy asked, its answer to come: called within the person's key press or
+   * the browser's copy or cut, as a clipboard write must be.
+   */
   onCopy: (answer: Promise<CopyAnswer>) => void;
   /** The leave hold ended capture: the panel takes focus. */
   onLeave: () => void;
@@ -172,7 +192,9 @@ function modifiersOf(e: Held): BrowserModifier[] {
  * Command with left or right goes to the line's ends, with up or down to the
  * text's; Option with left, right, Backspace or Delete goes by the word; and
  * Command with Backspace deletes to the line's start. Any other chord goes as
- * its keys, Command as Control.
+ * its keys, Command as Control. A Mac reads Shift beside Backspace or Delete
+ * as the chord without it, its key bindings naming no Shift form of either,
+ * so Shift with Delete deletes forward there, where Linux's cuts.
  */
 const MAC_CHORDS: Partial<Record<string, { key: NamedKey; modifiers: BrowserModifier[] }>> = {
   "Meta ArrowLeft": { key: "Home", modifiers: [] },
@@ -188,17 +210,25 @@ const MAC_CHORDS: Partial<Record<string, { key: NamedKey; modifiers: BrowserModi
 
 /**
  * A named key's event as the box takes it: a Mac's caret or deletion chord
- * ([MAC_CHORDS]) as Linux's, Shift beside an arrow kept, and any other key
- * with the modifiers e holds.
+ * ([MAC_CHORDS]) as Linux's, Shift beside an arrow kept and beside a deletion
+ * dropped, and any other key with the modifiers e holds.
  */
 function namedKey(key: NamedKey, e: Held): { key: NamedKey; modifiers?: BrowserModifier[] } {
-  const one = e.metaKey !== e.altKey && !e.ctrlKey ? (e.metaKey ? "Meta" : "Alt") : null;
+  const apple = isApplePlatform();
+  const deletion = apple && (key === "Backspace" || key === "Delete");
+  const read: Held = {
+    altKey: e.altKey,
+    ctrlKey: e.ctrlKey,
+    metaKey: e.metaKey,
+    shiftKey: e.shiftKey && !deletion,
+  };
+  const one =
+    read.metaKey !== read.altKey && !read.ctrlKey ? (read.metaKey ? "Meta" : "Alt") : null;
   const arrow = key.startsWith("Arrow");
-  const mac =
-    one && isApplePlatform() && (arrow || !e.shiftKey) ? MAC_CHORDS[`${one} ${key}`] : null;
-  if (!mac) return { key, ...holding(modifiersOf(e)) };
+  const mac = one && apple && (arrow || !read.shiftKey) ? MAC_CHORDS[`${one} ${key}`] : null;
+  if (!mac) return { key, ...holding(modifiersOf(read)) };
   const held = BROWSER_MODIFIERS.filter(
-    (m) => mac.modifiers.includes(m) || (m === "Shift" && e.shiftKey),
+    (m) => mac.modifiers.includes(m) || (m === "Shift" && read.shiftKey),
   );
   return { key: mac.key, ...holding(held) };
 }
@@ -206,6 +236,34 @@ function namedKey(key: NamedKey, e: Held): { key: NamedKey; modifiers?: BrowserM
 /** An event's modifiers member: left out with none held. */
 function holding(modifiers: BrowserModifier[]): { modifiers?: BrowserModifier[] } {
   return modifiers.length > 0 ? { modifiers } : {};
+}
+
+/**
+ * The chords the box's Chromium plays on its own clipboard, by the modifiers
+ * and the key it would play them with: Blink's key bindings on Linux, the
+ * chords a browser on Windows or Linux copies, cuts and pastes with. The
+ * module doc says where each goes instead.
+ */
+const CLIPBOARD: Partial<Record<string, "copy" | "cut" | "paste">> = {
+  "Control KeyC": "copy",
+  "Control Insert": "copy",
+  "Control KeyX": "cut",
+  "Shift Delete": "cut",
+  "Control KeyV": "paste",
+  "Control+Shift KeyV": "paste",
+  "Shift Insert": "paste",
+};
+
+/**
+ * The chords a Mac's browser pastes with that the box binds to nothing, by
+ * the modifiers and the key the box would play: Option+Shift+Command+V, Paste
+ * and Match Style in Safari and Firefox and Chrome's alternate for it.
+ */
+const MAC_PASTES = new Set(["Alt+Control+Shift KeyV"]);
+
+/** What a chord, as the box would play it, does to a clipboard ([CLIPBOARD], [MAC_PASTES]). */
+function clipboardOf(chord: string): "copy" | "cut" | "paste" | undefined {
+  return isApplePlatform() && MAC_PASTES.has(chord) ? "paste" : CLIPBOARD[chord];
 }
 
 /** The key a shortcut names by its place: the letter or digit typed, else the key's own place. */
@@ -266,6 +324,22 @@ class Capturer {
     this.options.outbox.push([
       { kind: "key", action: "press", key: "Escape", ...holding(modifiers) },
     ]);
+  }
+
+  /**
+   * Claims e and sends key, the box's for it (nothing where the box takes
+   * none), but a clipboard's chord goes through the person's clipboard
+   * ([clipboardOf]): a paste is left to the browser, unclaimed.
+   */
+  private sendKey(e: KeyboardEvent<HTMLTextAreaElement>, key: Kind<"key"> | null): void {
+    const clip = key && clipboardOf(`${key.modifiers?.join("+") ?? ""} ${key.key ?? key.code}`);
+    // The browser's own paste, whose text the paste event reads.
+    if (clip === "paste") return;
+    e.preventDefault();
+    if (!key) return;
+    const { outbox } = this.options;
+    if (clip) this.options.onCopy(outbox.copy(clip === "cut" ? [key] : []));
+    else outbox.push([key]);
   }
 
   /** Ends the leave hold, sending nothing. */
@@ -354,6 +428,8 @@ class Capturer {
       ]);
     },
     onMouseUp: (e: MouseEvent<HTMLElement>): void => {
+      // No paste of the person's own selection, as the module doc says.
+      if (e.button === 1) e.preventDefault();
       const button = BUTTONS[e.button];
       if (!button || !this.buttons.delete(button)) return;
       const at = this.point(e.currentTarget, e.clientX, e.clientY);
@@ -362,6 +438,9 @@ class Capturer {
       if (!up || !this.options.outbox.push([{ ...up, ...holding(modifiersOf(e)) }])) {
         this.options.outbox.release();
       }
+    },
+    onAuxClick: (e: MouseEvent<HTMLElement>): void => {
+      if (e.button === 1) e.preventDefault();
     },
     onContextMenu: (e: MouseEvent<HTMLElement>): void => {
       if (this.options.outbox.accepting()) e.preventDefault();
@@ -386,7 +465,6 @@ class Capturer {
         return;
       }
       this.down.add(place);
-      const { outbox } = this.options;
       const held = modifiersOf(e);
       if (e.key === "Escape") {
         e.preventDefault();
@@ -406,8 +484,7 @@ class Capturer {
         return;
       }
       if (NAMED.has(e.key)) {
-        e.preventDefault();
-        outbox.push([{ kind: "key", action: "press", ...namedKey(e.key as NamedKey, e) }]);
+        this.sendKey(e, { kind: "key", action: "press", ...namedKey(e.key as NamedKey, e) });
         return;
       }
       const altGraph = e.getModifierState("AltGraph");
@@ -418,17 +495,7 @@ class Capturer {
         return;
       }
       const code = codeOf(e);
-      const chord = held.join("+");
-      // The browser's own paste, whose text the paste event reads.
-      if (code === "KeyV" && (chord === "Control" || chord === "Control+Shift")) return;
-      e.preventDefault();
-      if (!code) return;
-      if (chord === "Control" && (code === "KeyC" || code === "KeyX")) {
-        const cut: BrowserInputEvent = { kind: "key", action: "press", code, modifiers: held };
-        this.options.onCopy(outbox.copy(code === "KeyX" ? [cut] : []));
-        return;
-      }
-      outbox.push([{ kind: "key", action: "press", code, ...holding(held) }]);
+      this.sendKey(e, code ? { kind: "key", action: "press", code, modifiers: held } : null);
     },
     onKeyUp: (e: KeyboardEvent<HTMLTextAreaElement>): void => {
       this.down.delete(e.code || e.key);
@@ -455,6 +522,20 @@ class Capturer {
       e.preventDefault();
       const text = committed(e.clipboardData.getData("text/plain"));
       if (text) this.options.outbox.push([{ kind: "text", text, source: "paste" }]);
+    },
+    // The browser's own Copy and Cut, left to run, as the sink holds nothing
+    // for them to copy or take out. A key the capture claims runs neither.
+    onCopy: (): void => {
+      this.options.onCopy(this.options.outbox.copy());
+    },
+    onCut: (): void => {
+      const cut: BrowserInputEvent = {
+        kind: "key",
+        action: "press",
+        code: "KeyX",
+        modifiers: ["Control"],
+      };
+      this.options.onCopy(this.options.outbox.copy([cut]));
     },
     onBlur: (): void => {
       this.down.clear();
