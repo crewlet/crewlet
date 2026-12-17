@@ -21,7 +21,9 @@
  *
  * # Keys and text
  *
- * A named key goes as itself, with the modifiers held, again as it repeats. A
+ * A named key goes as itself, with the modifiers held, again as it repeats; a
+ * key whose press went elsewhere (to the button that brought focus here, to an
+ * input method) repeats nowhere, since the page was never given its press. A
  * bare modifier never goes alone, but rides the events it is held through,
  * and the box keeps it down until a later event names others. A letter or
  * digit held with Control or Meta, or with Alt off an Apple platform, goes by
@@ -241,6 +243,8 @@ class Capturer {
   /** Escape held: its modifiers, and whether another key cut its hold short and sent it. */
   private escape: { modifiers: BrowserModifier[]; sent: boolean } | null = null;
   private leaveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The keys pressed on the sink and still down, by their place: only these repeat as the page's. */
+  private readonly down = new Set<string>();
   /** An input method is composing in the sink, whose words stay there until it commits. */
   private composing = false;
   /** Whether the key last gone down is a space under Shift left to the sink, whose text says so. */
@@ -376,6 +380,12 @@ class Capturer {
     onKeyDownCapture: (e: KeyboardEvent<HTMLTextAreaElement>): void => {
       this.shiftSpace = false;
       if (isComposing(e)) return;
+      const place = e.code || e.key;
+      if (e.repeat && !this.down.has(place)) {
+        e.preventDefault();
+        return;
+      }
+      this.down.add(place);
       const { outbox } = this.options;
       const held = modifiersOf(e);
       if (e.key === "Escape") {
@@ -421,6 +431,7 @@ class Capturer {
       outbox.push([{ kind: "key", action: "press", code, ...holding(held) }]);
     },
     onKeyUp: (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+      this.down.delete(e.code || e.key);
       const escape = this.escape;
       if (e.key !== "Escape" || !escape) return;
       e.preventDefault();
@@ -446,6 +457,7 @@ class Capturer {
       if (text) this.options.outbox.push([{ kind: "text", text, source: "paste" }]);
     },
     onBlur: (): void => {
+      this.down.clear();
       this.stop();
       this.letGo();
     },

@@ -526,6 +526,58 @@ test("a short Escape is sent, a 2-second hold leaves", () => {
   expect(pushed).toEqual([]);
 });
 
+// A HELD KEY REPEATS WHERE ITS PRESS WENT. The Enter that pressed a button
+// which then brought focus to the sink is still down as it arrives, and so is
+// the one that committed an input method's words: each repeats here, and the
+// page would take every repeat as a press of its own, a form sent with nobody
+// asking. A character's repeats are claimed too, so no text comes of them, and
+// Escape's start no leave hold. A key pressed on the sink repeats as the
+// page's, until the sink loses focus: a space under Shift saying Shift each
+// time, though Shift went down before the sink had it.
+//
+// Mutation: take a repeat whatever pressed it, and the button's Enter is sent
+// to the page; keep a key past a blur, and one held across it goes on; or keep
+// only a named key's press, and a held space stops repeating.
+test("a key held since before the sink had it repeats nowhere", () => {
+  vi.useFakeTimers();
+  const { sink } = mount();
+  const enter = { key: "Enter", code: "Enter" };
+  expect(press(sink, { ...enter, repeat: true })).toBe(true);
+  expect(press(sink, { key: "a", code: "KeyA", repeat: true })).toBe(true);
+  expect(press(sink, { key: "Escape", code: "Escape", repeat: true })).toBe(true);
+  act(() => vi.advanceTimersByTime(2_000));
+  fireEvent.keyUp(sink, { key: "Escape", code: "Escape" });
+  fireEvent.keyUp(sink, enter);
+  expect(pushed).toEqual([]);
+  expect(onLeave).not.toHaveBeenCalled();
+
+  press(sink, enter);
+  press(sink, { ...enter, repeat: true });
+  expect(pushed).toEqual([[key("Enter")], [key("Enter")]]);
+  act(() => sink.blur());
+  act(() => sink.focus());
+  expect(press(sink, { ...enter, repeat: true })).toBe(true);
+  fireEvent.keyUp(sink, enter);
+  expect(pushed).toHaveLength(2);
+
+  pushed = [];
+  fireEvent.compositionStart(sink, { data: "" });
+  press(sink, { ...enter, keyCode: 229, isComposing: true });
+  fireEvent.compositionEnd(sink, { data: "日本" });
+  press(sink, { ...enter, repeat: true });
+  expect(pushed).toEqual([[text("日本", "ime")]]);
+
+  pushed = [];
+  const space = { key: " ", code: "Space", shiftKey: true };
+  expect(press(sink, { key: "Shift", code: "ShiftLeft", shiftKey: true, repeat: true })).toBe(true);
+  expect(press(sink, space)).toBe(false);
+  edit(sink, "insertText", " ");
+  expect(press(sink, { ...space, repeat: true })).toBe(false);
+  edit(sink, "insertText", " ");
+  const shiftSpace = { kind: "text", text: " ", source: "typed", modifiers: ["Shift"] };
+  expect(pushed).toEqual([[shiftSpace], [shiftSpace]]);
+});
+
 // A PRESS IS READ ON THE PICTURE, with its button and its clicks, the third
 // of a triple click at most; one off the page focuses the sink and sends
 // nothing. A press takes the pointer while the browser is held, so its let
