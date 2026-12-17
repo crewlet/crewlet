@@ -53,6 +53,8 @@ import signal
 import sqlite3
 import stat
 import sys
+import threading
+import time
 from pathlib import Path
 
 # The store's own bookkeeping, whole but for state_meta's keys of one session or one admission, carried
@@ -692,6 +694,15 @@ class _Late(BaseException):
     """cronoff's deadline: a BaseException, so no `except Exception` of Hermes's own swallows it."""
 
 
+def _orphaned_ends_group(parent):
+    """Kills this process's group, the plugin host in it, once its parent is no longer parent: the run's script
+    was killed outright, which no trap of its own sees. Every fifth of a second: the parent's death is read
+    nowhere else, and a host the check started lives at most that long past it."""
+    while os.getppid() == parent:
+        time.sleep(0.2)
+    os.killpg(0, signal.SIGKILL)
+
+
 def cronoff(name, within):
     """Which cron scheduler the box's gateway would start, asked of Hermes's own code as the gateway asks it
     (run_bootstrap's _start_gateway_start_cron_and_housekeeping on 0.23.3): ok where it is name, the run's provider
@@ -699,11 +710,15 @@ def cronoff(name, within):
     for a provider it cannot find, load or use, and for any provider once it ticks more than one profile home. A
     module that moved raises, and the run's script refuses a run on any answer but ok. The ask leads a process group
     of its own, so the script's kill at its bound takes the plugin host it may start too; and it answers late within
-    `within` seconds, ending the host's block first so Hermes stops the host itself (its shutdown, a few seconds)."""
+    `within` seconds, ending the host's block first so Hermes stops the host itself (its shutdown, a few seconds).
+    Out of the job's group, a teardown's kill of that group misses it, so it ends its group once the script that
+    launched it is gone (reparented)."""
     try:
         os.setpgid(0, 0)
     except OSError:  # already a session's leader: the script's kill of its pid is all there is
         pass
+    else:
+        threading.Thread(target=_orphaned_ends_group, args=(os.getppid(),), daemon=True).start()
 
     def late(signum, frame):
         raise _Late()

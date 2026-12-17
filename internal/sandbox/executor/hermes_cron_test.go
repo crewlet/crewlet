@@ -204,15 +204,16 @@ func hermesCronMeasured(t *testing.T) string {
 // script's cronoff reads, its plugin host a child process started in the
 // block and stopped on its way out, as transient_plugin_host does (Popen,
 // then a kill once its shutdown call goes unanswered). CASE is how the ask
-// goes: "ok" answers the run's scheduler at once; "hangs" never answers; "stop
-// hangs" never answers and the host's stop hangs too.
+// goes: "ok" answers the run's scheduler at once; "stop slow" too, its host's
+// stop taking 6 s; "hangs" never answers; "stop hangs" never answers and the
+// host's stop hangs too. A fifo at $D/up is told once the host runs.
 var hermesCronAskStandIn = map[string]string{
 	"cron/__init__.py": "", "gateway/__init__.py": "", "hermes_cli/__init__.py": "",
 	"cron/scheduler_provider.py": `import os, time
 class _Ours:
     name = "crewlet_cron_off"
 def resolve_cron_scheduler():
-    if os.environ["CASE"] != "ok":
+    if os.environ["CASE"] not in ("ok", "stop slow"):
         time.sleep(60)
     return _Ours()
 def scheduler_for_profile_mode(chosen, multiplex_profiles=False):
@@ -232,11 +233,16 @@ def transient_plugin_host(before_stop=None):
     host = subprocess.Popen(["sleep", "60"])
     with open(os.path.join(d, "host"), "w") as f:
         f.write(str(host.pid))
+    if os.path.exists(os.path.join(d, "up")):
+        with open(os.path.join(d, "up"), "w") as f:
+            f.write("up")
     try:
         yield
     finally:
         if os.environ["CASE"] == "stop hangs":
             time.sleep(60)
+        if os.environ["CASE"] == "stop slow":
+            time.sleep(6)
         host.kill()
         host.wait()
         with open(os.path.join(d, "stopped"), "w") as f:
@@ -251,39 +257,22 @@ def transient_plugin_host(before_stop=None):
 // host, and answers late; one whose stop hangs too is killed at the bound with
 // its process group, the host in it. Each refuses the run, under every sh a
 // box may run, and no process of the ask outlives it; one answering in time
-// starts the run. Mutations, each red: no deadline; kill the ask's pid alone;
-// start the run on a late answer.
+// starts the run, even when its host's stop runs past the deadline. Mutations,
+// each red: no deadline; kill the ask's pid alone; start the run on a late
+// answer; keep the deadline armed after the answer.
 func TestAHermesCronAskPastItsTimeLeavesNothingRunning(t *testing.T) {
 	t.Parallel()
-	python := prereqtest.OnPath(t, "python3", "the case runs the run's carry script", "install python3")
 	const within, bound = 5 * time.Second, 8 * time.Second
 	forEachShell(t, func(t *testing.T, sh boxShell) {
 		for _, tc := range []struct {
 			name           string
 			refused, stops bool // the run refused; the host ended by Hermes's own stop
-		}{{"ok", false, true}, {"hangs", true, true}, {"stop hangs", true, false}} {
+		}{{"ok", false, true}, {"stop slow", false, true}, {"hangs", true, true}, {"stop hangs", true, false}} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				dir := t.TempDir()
-				paths := executor.Paths{Home: dir}
-				for name, src := range hermesCronAskStandIn {
-					writeIn(t, filepath.Join(dir, "py"), name, src)
-				}
-				writeIn(t, dir, strings.TrimPrefix(paths.HermesCarry(), dir+"/"), string(executor.HermesCarryScript))
-				run := "import runpy, sys; sys.path.insert(0, " + strconv.Quote(filepath.Join(dir, "py")) +
-					"); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
-				launcher := "#!/bin/sh\n[ \"$1 $2 $3 $4\" = '--run-module cProfile -o /dev/null' ] || exit 2\nshift 4\nexec " +
-					shellword.Quote(python) + " -I -c " + shellword.Quote(run) + " \"$@\"\n"
-				writeIn(t, filepath.Join(dir, "bin"), "hermes", launcher)
-				if err := os.Chmod(filepath.Join(dir, "bin", "hermes"), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				argv := append(slices.Clone(sh.argv), "-c", sh.prelude+executor.HermesCronCheck(paths, within, bound)+"echo LAUNCHED\n")
-				if len(sh.argv) == 0 {
-					argv = append([]string{"sh"}, argv...)
-				}
-				cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the case's own shell
-				cmd.Env = append(os.Environ(), "D="+dir, "CASE="+tc.name, "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"))
+				dir, cmd := hermesCronAskRun(t, sh, tc.name, func(paths executor.Paths) string {
+					return executor.HermesCronCheckEnd + executor.HermesCronCheck(paths, within, bound) + "echo LAUNCHED\n"
+				})
 				out, err := cmd.CombinedOutput()
 				if !tc.refused && (err != nil || !strings.HasSuffix(string(out), "LAUNCHED\n")) {
 					t.Fatalf("an ask answering in time did not start the run: %v\n%s", err, out)
@@ -303,6 +292,106 @@ func TestAHermesCronAskPastItsTimeLeavesNothingRunning(t *testing.T) {
 			})
 		}
 	})
+}
+
+// A HERMES RUN ENDED DURING ITS CRON CHECK LEAVES NOTHING OF THE CHECK RUNNING:
+// the ask leads its own process group, out of the job's, so a run's end
+// reaches it only through the script: an end request stops the check and
+// skips its answer, the script's own end (quit) ends it, and a job killed
+// outright, which no trap sees, leaves an ask that ends its group itself. The
+// ask hangs with its plugin host running, under every sh a box may run, and
+// the run ends well before the ask's own deadline. Mutations, each red: drop
+// endcheck from the end request or the TERM trap; drop the ask's watch on its
+// script; drop endcheck from quit (TestAHermesRunsEndStopsItsGateway).
+func TestAHermesRunEndedDuringItsCronCheckLeavesNothingRunning(t *testing.T) {
+	t.Parallel()
+	check := func(paths executor.Paths) string {
+		return executor.HermesCronCheckEnd + `endasked=; endask() { endasked=1; }; trap endask USR1; trap 'endcheck; exit 143' TERM
+` + executor.HermesCronCheck(paths, time.Minute, time.Minute) + `[ -z "$endasked" ] || { echo ENDED; exit 143; }
+echo LAUNCHED
+`
+	}
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		for _, tc := range []struct {
+			name string
+			end  func(cmd *exec.Cmd) error
+		}{
+			{"end request", func(cmd *exec.Cmd) error { return cmd.Process.Signal(syscall.SIGUSR1) }},
+			{"terminated", func(cmd *exec.Cmd) error { return cmd.Process.Signal(syscall.SIGTERM) }},
+			{"killed outright", func(cmd *exec.Cmd) error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				dir, cmd := hermesCronAskRun(t, sh, "hangs", check)
+				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // the job's own group, as a box's job has
+				up := filepath.Join(dir, "up")
+				if err := syscall.Mkfifo(up, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				var out strings.Builder
+				cmd.Stdout, cmd.Stderr = &out, &out
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				if said, err := os.ReadFile(up); err != nil || string(said) != "up" { // the host runs
+					t.Fatalf("the ask's host never came up: %q, %v", said, err)
+				}
+				if err := tc.end(cmd); err != nil {
+					t.Fatal(err)
+				}
+				ended := make(chan error, 1)
+				go func() { ended <- cmd.Wait() }()
+				giveUp := time.After(10 * time.Second) //fixedwait:liveness
+				var err error
+				select {
+				case err = <-ended:
+				case <-giveUp: // the ask's own deadline is a minute off
+					t.Fatalf("the run's end waited on its cron check:\n%s", out.String())
+				}
+				if err == nil || strings.Contains(out.String(), "LAUNCHED") || strings.Contains(out.String(), "did not say") {
+					t.Fatalf("a run ended during its check: %v, want it ended, neither started nor refused:\n%s", err, out.String())
+				}
+				for _, which := range []string{"ask", "host"} {
+					pid := readIn(t, dir, which)
+					for !processGone(t, pid) {
+						select {
+						case <-giveUp:
+							t.Fatalf("the ask's %s (pid %s) outlived the run's end", which, pid)
+						case <-time.After(20 * time.Millisecond): //fixedwait:liveness
+						}
+					}
+				}
+			})
+		}
+	})
+}
+
+// hermesCronAskRun is a run of the script for its paths under sh, against
+// [hermesCronAskStandIn] in a directory of its own, the ask going as ask says.
+func hermesCronAskRun(t *testing.T, sh boxShell, ask string, script func(executor.Paths) string) (string, *exec.Cmd) {
+	t.Helper()
+	python := prereqtest.OnPath(t, "python3", "the case runs the run's carry script", "install python3")
+	dir := t.TempDir()
+	paths := executor.Paths{Home: dir}
+	for name, src := range hermesCronAskStandIn {
+		writeIn(t, filepath.Join(dir, "py"), name, src)
+	}
+	writeIn(t, dir, strings.TrimPrefix(paths.HermesCarry(), dir+"/"), string(executor.HermesCarryScript))
+	run := "import runpy, sys; sys.path.insert(0, " + strconv.Quote(filepath.Join(dir, "py")) +
+		"); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+	launcher := "#!/bin/sh\n[ \"$1 $2 $3 $4\" = '--run-module cProfile -o /dev/null' ] || exit 2\nshift 4\nexec " +
+		shellword.Quote(python) + " -I -c " + shellword.Quote(run) + " \"$@\"\n"
+	writeIn(t, filepath.Join(dir, "bin"), "hermes", launcher)
+	if err := os.Chmod(filepath.Join(dir, "bin", "hermes"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	argv := append(slices.Clone(sh.argv), "-c", sh.prelude+script(paths))
+	if len(sh.argv) == 0 {
+		argv = append([]string{"sh"}, argv...)
+	}
+	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the case's own shell
+	cmd.Env = append(os.Environ(), "D="+dir, "CASE="+ask, "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"))
+	return dir, cmd
 }
 
 // processGone reports whether the process pid is gone: no such process, or

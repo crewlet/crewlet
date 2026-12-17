@@ -79,17 +79,27 @@ var hermesCronOffSource []byte
 // answer, a module moved on a newer release, refuses the run, and so does an
 // ask past within, which then stops the plugin host it started and answers
 // late, or still going at bound, whose process group (the ask leads its own)
-// is killed. Hermes runs directly, as hcarry runs it, so the pid is its own.
+// is killed ([hermesCronCheckEnd]), as on an end request, which skips the
+// answer. Hermes runs directly, as hcarry runs it, so the pid is its own.
 func hermesCronCheck(paths Paths, within, bound time.Duration) string {
 	late := fmt.Sprintf(`printf 'crewlet: Hermes Agent'"'"'s own code did not say within %g s which cron scheduler it would start, so the jobs its box holds could fire in the run. The run was refused before Hermes Agent started.\n' >&2; exit 1`,
 		bound.Seconds())
 	return fmt.Sprintf(`rm -f %[3]s; hermes --run-module cProfile -o /dev/null %[4]s cronoff %[1]s %[7]g < /dev/null > %[3]s 2> %[2]s & cp=$!; cn=0
-while [ "$cn" -lt %[5]d ] && kill -0 "$cp" 2> /dev/null; do cn=$((cn + 1)); sleep 0.1; done
-if kill -0 "$cp" 2> /dev/null; then kill -9 -"$cp" 2> /dev/null; kill -9 "$cp" 2> /dev/null; wait "$cp" 2> /dev/null; %[6]s; fi
-wait "$cp" 2> /dev/null; co=$(tail -n 1 %[3]s 2> /dev/null); case "$co" in 'crewlet-carry ok') ;; 'crewlet-carry late') %[6]s;; 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would fire the scheduled jobs its box holds: %%s. The run was refused before Hermes Agent started.\n' "${co#crewlet-carry refused }" >&2; exit 1;; *) printf 'crewlet: Hermes Agent'"'"'s own code did not say which cron scheduler it would start, so the jobs its box holds could fire in the run: %%s. The run was refused before Hermes Agent started.\n' "$(tail -c 400 %[2]s 2> /dev/null)" >&2; exit 1;; esac
+while [ "$cn" -lt %[5]d ] && [ -z "$endasked" ] && kill -0 "$cp" 2> /dev/null; do cn=$((cn + 1)); sleep 0.1; done
+if [ -n "$endasked" ]; then endcheck; elif kill -0 "$cp" 2> /dev/null; then endcheck; %[6]s; fi
+wait "$cp" 2> /dev/null; cp=; [ -n "$endasked" ] || { co=$(tail -n 1 %[3]s 2> /dev/null); case "$co" in 'crewlet-carry ok') ;; 'crewlet-carry late') %[6]s;; 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would fire the scheduled jobs its box holds: %%s. The run was refused before Hermes Agent started.\n' "${co#crewlet-carry refused }" >&2; exit 1;; *) printf 'crewlet: Hermes Agent'"'"'s own code did not say which cron scheduler it would start, so the jobs its box holds could fire in the run: %%s. The run was refused before Hermes Agent started.\n' "$(tail -c 400 %[2]s 2> /dev/null)" >&2; exit 1;; esac; }
 `, hermesCronOffName, shellword.Quote(paths.HermesCarryErrors()), shellword.Quote(paths.WorkDir()+"/hermes-cronoff"),
 		shellword.Quote(paths.HermesCarry()), int(bound/(100*time.Millisecond)), late, within.Seconds())
 }
+
+// hermesCronCheckEnd defines endcheck, which kills a [hermesCronCheck] still
+// running with its process group: out of the job's group, a teardown's kill of
+// that group misses it, so the script's own end (quit) and an end request take
+// it, and the ask ends its group once the script is gone (the carry script's
+// cronoff). cp is empty outside the check, so no later pid is taken for it.
+const hermesCronCheckEnd = `cp=
+endcheck() { [ -z "$cp" ] || { kill -9 -"$cp" 2> /dev/null; kill -9 "$cp" 2> /dev/null; wait "$cp" 2> /dev/null; cp=; }; }
+`
 
 // hermesCronCheckBound is how long [hermesCronCheck] waits for Hermes's
 // answer. The guard's ask of the same plugin discovery answers in about 4 s
