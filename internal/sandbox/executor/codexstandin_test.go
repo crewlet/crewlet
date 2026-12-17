@@ -339,6 +339,7 @@ EOF
   [ ! -e "$rec/notify-after" ] || cat "$rec/notify-after" >> "$f"
   [ ! -e "$rec/spawn" ] || mkdir -p "$CODEX_HOME/sessions/2026/11/22"
   [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do case "$name" in *!) printf '%%s' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-${name%%!}.jsonl";; *) printf '%%s\n' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-$name.jsonl";; esac; done
+  if [ -e "$rec/first-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"refused"}}'; exit 1; fi
   if [ -e "$rec/block" ]; then trap 'echo exec >> "$rec/order"; exit 143' TERM; : > "$rec/working"; until [ -s "$rec/interrupted" ] || grep -qx server "$rec/order" 2> /dev/null; do sleep 0.05; done; [ ! -s "$rec/interrupted" ] || printf '%%s\n' '{"timestamp":"2026-11-22T09:00:03.000Z","ordinal":93,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t9","reason":"interrupted"}}' >> "$f"; exit 1; fi
   printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"done"}}' '{"type":"turn.completed","usage":{"input_tokens":9999,"cached_input_tokens":0,"output_tokens":9999}}'
   exit 0;;

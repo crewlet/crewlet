@@ -262,8 +262,9 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; fi`, q(paths.CodexHelperLost()), codexHelperLostEvent)
 	}
 	// The watcher stopped before the last read, so no two writers race on the
-	// report's staging file.
-	line(`end "$tpid"; tpid=; thread || :`)
+	// report's staging file; the rollout read too, for the count of a run
+	// whose first turn failed and never reached the loop that reads it.
+	line(`end "$tpid"; tpid=; thread || :; rollout || :`)
 	b.WriteString(codexSettledLine(paths))
 	if limit := req.Limits.MaxTurns; limit > 0 {
 		// THE CAP ENDED THE RUN only where the helper marked it AND the turn

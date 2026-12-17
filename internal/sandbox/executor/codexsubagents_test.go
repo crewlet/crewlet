@@ -186,6 +186,26 @@ func TestACodexSubAgentWhoseResultReachedARequestTakesNoFurtherTurn(t *testing.T
 // A CODEX RUN THAT SPAWNED NO SUB-AGENT TAKES NO FURTHER TURN: a thread the
 // app-server holds of another parent, working or not, is none of the run's.
 //
+// A CODEX RUN REFUSED AT ONCE IS NO RUN WHOSE SUB-AGENTS ARE UNREAD: its first
+// turn failed before the loop that reads its rollout (measured on 0.171.0: a
+// 400 on its first request, 0.8 s in), so the count reads the thread and its
+// rollout itself, finds no sub-agent, and marks nothing.
+//
+// Mutation: leave the rollout unread past the loop, and the run reads as one
+// whose sub-agents' ends nobody read.
+func TestACodexRunRefusedAtOnceIsNoRunWhoseSubAgentsAreUnread(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, nil)
+	plantFile(t, filepath.Join(record, "first-fails"), "")
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out"})
+	if res.Success || res.SubagentGap != "" {
+		t.Errorf("a refused run collects success %v, sub-agents %q; want a failure, unmarked", res.Success, res.SubagentGap)
+	}
+	if got := subagentsLine(t, box); got != subagentsWant(0, 0, 0) {
+		t.Errorf("the stream's sub-agent count is %q", got)
+	}
+}
+
 // Mutation: count every thread the app-server holds, and the run waits.
 func TestACodexRunThatSpawnedNoSubAgentTakesNoFurtherTurn(t *testing.T) {
 	t.Parallel()
