@@ -1081,12 +1081,12 @@ var safeField = map[string]any{"class": "safe", "typed": false, "inserts": true,
 // release a click lands at, a release event, a Tab, Enter or Escape, a key
 // under Alt, Control or Meta, a tab, a navigation, a dialog's answer or a
 // choice has the next read it again, as the next batch and another page do,
-// a move, a wheel or another key not; text, after any event the page heard,
+// a move, a wheel or another key not; text, after anything the page heard,
 // a copy and a word alone reaching the box. Each Node, on the probe's clock.
 //
 // Mutations, each red: read the guard at every key; keep the finding past a
-// Tab, a press, its release, a release event, a shortcut, a dialog's answer
-// or a choice, or onto another page; keep it for text past a key.
+// Tab, a press, its release, a release event, a shortcut, a dialog's answer,
+// a choice or onto another page, or for text past a key or a modifier let go.
 func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
 	x, y := 5.0, 5.0
 	at := func(action browser.MouseAction) browser.Event {
@@ -1106,7 +1106,8 @@ func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
 		}{
 			{"keys held down after text", []browser.Event{typed("ab"), pressed(browser.KeyBackspace),
 				pressed(browser.KeyBackspace), pressed(browser.KeyArrowLeft, browser.ModifierShift)}, 1},
-			{"text after keys", []browser.Event{typed("ab"), pressed(browser.KeyBackspace), typed("c")}, 2},
+			{"text after keys, Shift let go", []browser.Event{typed("ab"), pressed(browser.KeyBackspace), typed("c")},
+				3},
 			{"text after text", []browser.Event{typed("a"), typed("b")}, 2},
 			{"a move and a wheel between keys", []browser.Event{pressed(browser.KeyArrowLeft), moveTo(1), wheel,
 				pressed(browser.KeyArrowRight)}, 1},
@@ -1118,7 +1119,7 @@ func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
 			{"a release event between", []browser.Event{typed("a"), {Kind: browser.EventRelease}, typed("b")}, 2},
 			{"a Tab between", []browser.Event{typed("a"), pressed(browser.KeyTab), typed("b")}, 2},
 			{"a Shift-Tab between", []browser.Event{typed("a"), pressed(browser.KeyTab, browser.ModifierShift),
-				typed("b")}, 2},
+				typed("b")}, 3},
 			{"Enter between", []browser.Event{typed("a"), pressed(browser.KeyEnter), typed("b")}, 2},
 			{"Escape between", []browser.Event{pressed(browser.KeyArrowUp), pressed(browser.KeyEscape),
 				pressed(browser.KeyArrowUp)}, 2},
@@ -1132,9 +1133,9 @@ func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
 			{"a choice between", []browser.Event{typed("a"), chosen("s1", "b"), typed("b")}, 2},
 			{"a shortcut between", []browser.Event{typed("a"), {Kind: browser.EventKey,
 				Action: string(browser.KeyPress), Code: browser.CodeKeyK,
-				Modifiers: []browser.Modifier{browser.ModifierControl}}, typed("b")}, 2},
+				Modifiers: []browser.Modifier{browser.ModifierControl}}, typed("b")}, 3},
 			{"Alt on a named key between", []browser.Event{typed("a"), pressed(browser.KeyArrowLeft,
-				browser.ModifierAlt), typed("b")}, 2},
+				browser.ModifierAlt), typed("b")}, 3},
 			{"two batches", []browser.Event{typed("a")}, 1},
 		} {
 			seq := int64(i + 1)

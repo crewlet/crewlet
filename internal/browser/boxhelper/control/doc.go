@@ -183,7 +183,7 @@
 // hold checked after (not_held): at a batch's first of them and at each copy,
 // with its selection, and kept while that page stays in view until an event
 // that may move the focus (input.mjs's moves), and for text, whose words a
-// stale finding would misplace, until any event the page hears. Read at each
+// stale finding would misplace, until the page hears anything. Read at each
 // key, 64 keys two out-of-process frames deep outlast an answer's 1.5 s; kept,
 // 0.36 s. A sensitive field takes none (sensitive_field); an unknown one takes
 // no key or text (unknown_field, naming its id) until a confirm_field names it

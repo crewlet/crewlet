@@ -16,10 +16,11 @@ import (
 // a canvas #cv at 20, 220, a div #lock and a canvas #cvpw labelled Password
 // at 20, 270 and 20, 320, those three focusable, and a button #mark at 400,
 // 20, 80 by 30. Outside every field its shortcuts /, p and e focus #q, #pin
-// and #ed, typing nothing, and PageDown, anywhere, #pin. It beacons scrolled
-// at its first scroll, #q's value at each input, and at each press on #mark
-// how many it has had, the keys gone down so far (a space as Space, a / as
-// Slash), the element focused before it, and #pin's and #ed's text.
+// and #ed, typing nothing, PageDown, anywhere, #pin, and Control let go on the
+// body #pin. It beacons scrolled at its first scroll, #q's value at each
+// input, and at each press on #mark how many it has had, the keys gone down so
+// far (a space as Space, a / as Slash), the element focused before it, and
+// #pin's and #ed's text.
 const outsidePage = `() => {
 	const at = (top) => 'position:fixed;left:20px;width:200px;height:30px;top:' + top + 'px'
 	document.body.style.cssText = 'margin:0;height:4000px'
@@ -38,6 +39,9 @@ const outsidePage = `() => {
 			e.target.isContentEditable)) return
 		e.preventDefault()
 		byId(to).focus()
+	}, true)
+	addEventListener('keyup', (e) => {
+		if (e.key === 'Control' && e.target === document.body) byId('pin').focus()
 	}, true)
 	byId('go').addEventListener('click', () => {
 		history.pushState(null, '', '?pushed')
@@ -179,10 +183,13 @@ func TestAKeyThatMovesTheFocusSendsTheRestByItsNewFieldsRules(t *testing.T) {
 // TEXT AFTER A KEY THE PAGE ANSWERED READS THE FIELD AGAIN: once the person's
 // word names the page's document, a PageDown on its body that the page
 // answers by focusing a password field, a key that moves no focus of the
-// box's own reckoning, has the text after it refused sensitive_field, no key
-// of it reaching the password field. On each pin with its Node.
+// box's own reckoning, has the text after it refused sensitive_field, as has
+// text after Control held down there, which lets Control go first, its up
+// answered so: no key of either reaching the password field. On each pin
+// with its Node.
 //
-// Mutation: keep the finding for text past a named key.
+// Mutations, each red: keep the finding for text past a named key, or past
+// the modifier the text let go of.
 func TestTextAfterAKeyThePageAnsweredReadsTheFieldAgain(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		c, f := outsideOn(t, env)
@@ -191,6 +198,10 @@ func TestTextAfterAKeyThePageAnsweredReadsTheFieldAgain(t *testing.T) {
 		refusedAt(t, "text after a PageDown on the body", c.apply(t, f, word(doc), pressed(browser.KeyPageDown),
 			typed("x")), 2, browser.RefusedSensitiveField)
 		m.mark(t, "text after a PageDown on the body", "PageDown-pin--")
+		control := browser.Event{Kind: browser.EventKey, Action: string(browser.KeyDown), Key: browser.KeyControl}
+		refusedAt(t, "text after Control held down on the body", c.apply(t, f, onBody, control, typed("x")), 2,
+			browser.RefusedSensitiveField)
+		m.mark(t, "text after Control held down on the body", "PageDown.Control-pin--")
 	})
 }
 
@@ -459,7 +470,7 @@ func TestTextOutsideEveryFieldGoesAKeyACharacterTheGuardReadBeforeEach(t *testin
 			browser.RefusedUnknownField, "f8", 1, "check", "type", "check")
 		shiftDown := browser.Event{Kind: browser.EventKey, Action: string(browser.KeyDown), Key: browser.KeyShift}
 		sent("text with Shift held down", keysOnly, []browser.Event{shiftDown, confirm, typed("ab")}, 0, "", "", 0,
-			"check", "key_down", "check", "key_up", "type", "check", "type")
+			"check", "key_down", "check", "key_up", "check", "type", "check", "type")
 
 		// stopped has the first key of a text sent once the person's word
 		// names its document, on a page in view, finish only once the page
@@ -493,6 +504,49 @@ func TestTextOutsideEveryFieldGoesAKeyACharacterTheGuardReadBeforeEach(t *testin
 		stopped("text whose first key opened a dialog", browser.RefusedDialogOpen, func() {
 			p.do("dialog", true)
 		})
+	})
+}
+
+// TEXT READS THE FIELD AGAIN ONCE THE MODIFIERS HELD CHANGE: text after
+// Shift held down lets it go first, which the page hears, so the guard is
+// read again before any key: where the page answered by focusing a password
+// field the text is refused sensitive_field, and where it opened a dialog
+// dialog_open, nothing typed. On the probe, over stand-ins, each Node.
+//
+// Mutations, each red: type on the finding read before the modifier went
+// up; look for a dialog only before letting it go.
+func TestTextReadsTheFieldAgainOnceTheModifiersHeldChange(t *testing.T) {
+	confirm := word("p7")
+	shiftDown := browser.Event{Kind: browser.EventKey, Action: string(browser.KeyDown), Key: browser.KeyShift}
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		// refused fails t unless the input's last answer of seq refused it
+		// why at 2, nothing typed, its calls from the from-th on calls.
+		refused := func(what string, seq int64, why browser.RefusalReason, from int, calls ...string) {
+			t.Helper()
+			if got := p.last.answers(seq); len(got) != 1 || got[0].Reason != why || got[0].Index == nil ||
+				*got[0].Index != 2 || got[0].Typed != 0 {
+				t.Errorf("%s: answered %+v, want %s at 2, nothing typed", what, got, why)
+			}
+			if made := p.last.calls(from); !slices.Equal(made, calls) {
+				t.Errorf("%s: the page was called %q, want %q", what, made, calls)
+			}
+		}
+		p.do("found", keysOnlyField, keysOnlyField, map[string]any{"class": "sensitive"})
+		from := len(p.last.Applied)
+		p.send(1, shiftDown, confirm, typed("ab"))
+		refused("text whose letting go of Shift the page answers by focusing a password field", 1,
+			browser.RefusedSensitiveField, from, "check", "key_down", "check", "key_up", "check")
+
+		p.do("found", keysOnlyField)
+		p.do("stall", []string{"key_up"})
+		from = len(p.last.Applied)
+		p.send(2, shiftDown, confirm, typed("ab"))
+		p.do("dialog", true)
+		p.do("stall", false)
+		p.do("apply_done")
+		refused("text whose letting go of Shift the page answers by opening a dialog", 2, browser.RefusedDialogOpen,
+			from, "check", "key_down", "check", "key_up")
 	})
 }
 

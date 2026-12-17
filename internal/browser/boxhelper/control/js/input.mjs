@@ -305,7 +305,8 @@ export class Input {
   // applies, keeps the guard's finding read at its first key, text or copy
   // (found), for the page it was read on (on), until an event that may move
   // the page's focus or a key text pressed: one check a batch for a person's
-  // keys. Text reads it again where the page heard an event since (fresh).
+  // keys. Text reads it again where the page heard anything since: an event
+  // (fresh), or a modifier the text let go of.
   async play(job, b, told) {
     const events = this.read(b)
     if (events === undefined) return refused(0, "undeclared")
@@ -616,15 +617,16 @@ export class Input {
 
   // text applies e's committed text on the page in view, none of the
   // modifiers held, by the focus the guard finds, read again where the page
-  // heard an event since (fresh), whose own listeners may have moved it:
-  // inserted whole, as an input method commits it, whatever the layout, where
-  // the focus takes inserted text, since the browser commits it elsewhere at
-  // a selection the focus may have left in another field; elsewhere typed a
-  // key a character (PRESSABLE), the guard read again before each, the rest
-  // going by the new focus's rules. A focus the guard names by an id takes it
-  // once the person's word names that id. Refused part way, the answer says
-  // how many characters went first (typed), none of a call left to run
-  // (LATE). The package doc's "The guard" carries the argument.
+  // heard an event since (fresh) or a modifier the text let go of, whose own
+  // listeners may have moved it: inserted whole, as an input method commits
+  // it, whatever the layout, where the focus takes inserted text, since the
+  // browser commits it elsewhere at a selection the focus may have left in
+  // another field; elsewhere typed a key a character (PRESSABLE), the guard
+  // read again before each, the rest going by the new focus's rules. A focus
+  // the guard names by an id takes it once the person's word names that id.
+  // Refused part way, the answer says how many characters went first (typed),
+  // none of a call left to run (LATE). The package doc's "The guard" carries
+  // the argument.
   async text(turn, e) {
     const chars = [...e.text]
     let typed = 0
@@ -643,8 +645,15 @@ export class Input {
       const why = untyped(found, rest, e.source) ?? this.asked(turn, found.field)
       if (why !== undefined) return stop(why)
       this.prompts.touched(record.page)
+      const was = this.modifiersOn(record)
       const held = await this.modifiers(record, [])
       if (held !== undefined) return stop(held)
+      if (this.modifiersOn(record) !== was) {
+        // The page heard a key go up, which its listeners may have answered
+        // by moving the focus or opening a dialog: all is read again first.
+        turn.found = undefined
+        continue
+      }
       const keyboard = record.page.keyboard
       if (found.inserts) return stop(await this.call(record, () => keyboard.insertText(rest.join(""))))
       const stopped = await this.call(record, () => keyboard.type(rest[0]))
@@ -758,6 +767,13 @@ export class Input {
       this.held = { record, pressed: [] }
     }
     return this.held.pressed
+  }
+
+  // modifiersOn is which of MODIFIERS record's page holds down, as one string
+  // to compare.
+  modifiersOn(record) {
+    const pressed = this.held?.record === record ? this.held.pressed : []
+    return MODIFIERS.filter((m) => pressed.some((h) => h.key === m)).join(" ")
   }
 
   // letGo forgets one press on record's page.
