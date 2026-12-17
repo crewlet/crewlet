@@ -300,7 +300,7 @@ func sweep(dir string) error {
 		return fmt.Errorf("hostbox: reading %q for what a killed login write staged: %w", dir, err)
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), stagedPrefix) {
+		if Staged(entry.Name()) {
 			staged = append(staged, filepath.Join(dir, entry.Name()))
 		}
 	}
@@ -498,6 +498,21 @@ func SyncDir(dir string) error {
 		return err
 	}
 	defer func() { _ = d.Close() }()
+	return syncNames(d)
+}
+
+// SyncRoot is [SyncDir] of the directory root is.
+func SyncRoot(root *os.Root) error {
+	d, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return syncNames(d)
+}
+
+// syncNames syncs d, nil where its filesystem syncs no directory ([SyncDir]).
+func syncNames(d *os.File) error {
 	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
 		return err
 	}

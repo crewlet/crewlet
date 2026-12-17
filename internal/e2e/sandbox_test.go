@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -1198,6 +1199,72 @@ func TestTheContainerModeRunsTheSameProtocol(t *testing.T) {
 	res, err := box.Exec(t.Context(), "cat "+p.WorkDir()+"/probe", sandbox.ExecOptions{})
 	if err != nil || res.ExitCode != 0 || !strings.Contains(res.Stdout, "hello") {
 		t.Fatalf("Exec = %+v, %v", res, err)
+	}
+}
+
+// A KEPT CONTAINER OUTLIVES THE ENGINE THAT KEPT IT, on a real runtime: the next
+// engine on the host shares only the box root with the last, reads the box's
+// record there and starts the very container again, so what its turn wrote in its
+// home is there and what it wrote outside, in the container's own layer, too.
+//
+// Mutation: keep the record off the box root, and the second engine lists none.
+func TestAKeptContainerOutlivesItsEngine(t *testing.T) {
+	t.Parallel()
+	runtime := usableContainerRuntime(t)
+	if runtime == "" {
+		t.Skip("no usable container runtime; internal/sandbox proves the restart on a stand-in one")
+	}
+	root := t.TempDir()
+	// boot is an engine process's own view of the host: its cell and its record.
+	boot := func() (*sandbox.Local, *sandbox.KeptFiles) {
+		local, err := sandbox.NewLocal(sandbox.LocalOptions{
+			Placement: sandbox.Container, StateDir: root,
+			Image: sandboxImage(), Runtime: filepath.Base(runtime),
+		})
+		if err != nil {
+			t.Fatalf("NewLocal: %v", err)
+		}
+		files, err := sandbox.NewKeptFiles(root)
+		if err != nil {
+			t.Fatalf("NewKeptFiles: %v", err)
+		}
+		return local, files
+	}
+
+	local, files := boot()
+	box, _, err := local.CreateProvisioned(t.Context(), sandbox.Spec{TurnID: "turn-1"}, nil)
+	if err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	t.Cleanup(func() { box.Close(context.Background()) })
+	if res, err := box.Exec(t.Context(), "echo home > $HOME/work && echo layer > /tmp/work",
+		sandbox.ExecOptions{}); err != nil || res.ExitCode != 0 {
+		t.Fatalf("Exec = %+v, %v", res, err)
+	}
+	facts, err := local.KeepBox(t.Context(), box.ID(), nil)
+	if err != nil {
+		t.Fatalf("KeepBox: %v", err)
+	}
+	if err := files.Keep(t.Context(), sandbox.KeptBox{Box: box.ID(), Turn: "turn-1", Placement: sandbox.Container,
+		ImageID: facts.ImageID, SetupKey: facts.SetupKey, Bytes: facts.Bytes, KeptAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("Keep: %v", err)
+	}
+
+	local, files = boot()
+	records, err := files.List(t.Context())
+	if err != nil || len(records) != 1 || records[0].Box != box.ID() {
+		t.Fatalf("the next engine reads %+v, %v; want the kept box's record", records, err)
+	}
+	if lost, err := files.Take(t.Context(), box.ID(), "turn-1", "turn-2"); err != nil || lost != "" {
+		t.Fatalf("Take = %q, %v", lost, err)
+	}
+	taken, outcome, err := local.TakeBox(t.Context(), records[0], sandbox.Spec{TurnID: "turn-2"})
+	if err != nil || outcome != executorkeep.BoxInPlace {
+		t.Fatalf("TakeBox = %q, %v; want the box in place", outcome, err)
+	}
+	res, err := taken.Exec(t.Context(), "cat $HOME/work /tmp/work", sandbox.ExecOptions{})
+	if err != nil || res.ExitCode != 0 || res.Stdout != "home\nlayer\n" {
+		t.Errorf("the kept container holds %+v, %v; want the turn's work in its home and its layer", res, err)
 	}
 }
 

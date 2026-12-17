@@ -760,11 +760,9 @@ type CoordinatorOptions struct {
 	// ([LaunchRequest.BoxWeight]). Nil admits every launch at once.
 	BoxBudget *BoxBudget
 
-	// KeptBoxes is this node's record of the boxes it keeps after their turn
-	// for their conversation's next turn, and Heads what decides whether one
-	// is continued by anybody (keptbox.go); either nil keeps no box. KeptMeter
-	// records them, nil for none.
-	KeptBoxes KeptBoxes
+	// Heads decides whether a box kept after its turn is continued by anybody
+	// (keptbox.go); nil keeps no box, whatever the manager records
+	// ([ManagerOptions.KeptBoxes]). KeptMeter records them, nil for none.
 	Heads     ConversationHeads
 	KeptMeter KeptMeter
 
@@ -940,7 +938,7 @@ type Coordinator struct {
 	boxBudget  *BoxBudget
 	boxStart   sync.Mutex
 	boxStarted bool
-	// kept is the node's kept boxes ([CoordinatorOptions.KeptBoxes]).
+	// kept is the node's kept boxes (keptbox.go).
 	kept keptState
 	// memoryWaits is each launch waiting for the box line now, by turn
 	// ([Coordinator.MemoryWaits]).
@@ -1305,9 +1303,9 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	}
 	// THE NODE'S KEPT BOXES, and its watch over them for the coordinator's
 	// life (keptbox.go).
-	c.kept.store, c.kept.heads, c.kept.meter = opts.KeptBoxes, opts.Heads, opts.KeptMeter
+	c.kept.heads, c.kept.meter = opts.Heads, opts.KeptMeter
 	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]launchKey{}, map[string]bool{}, make(chan struct{}, 1)
-	c.kept.parked = map[string]int64{}
+	c.kept.parked, c.kept.taking = map[restingBox]int64{}, map[string]int{}
 	c.kept.archives, c.kept.sealing, c.kept.sealWake = opts.BoxArchives, map[string]*sealJob{}, make(chan struct{}, 1)
 	c.kept.seals = make(chan struct{}, SealsAtOnce)
 	c.kept.restores = sync.OnceValue(func() chan struct{} {
@@ -1317,7 +1315,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		}
 		return make(chan struct{}, n)
 	})
-	if c.kept.store != nil {
+	if c.kept.heads != nil {
 		c.inflight.Go(func() { c.RunKeptWatch(c.life) })
 		if c.kept.archives != nil {
 			c.inflight.Go(func() { c.runSealer(c.life) })
@@ -4805,6 +4803,11 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 	current, found, err := c.pending.Get(readCtx, run.TurnID)
 	readDone()
 	switch {
+	case err != nil && c.mayHaveKept(run):
+		// THE ONE STEP NOT HARMLESS REPEATED: the box may be its next turn's by
+		// now, which only the row says ([PendingRun.BoxDone]).
+		return fmt.Errorf("sandbox: ending run %s, whose row could not be read for whether its box "+
+			"is done with: %w", run.TurnID, err)
 	case err != nil:
 		// Read as handed: each step is harmless repeated, the delete decides.
 	case !found || current.Ending == nil || current.Ending.ID != run.Ending.ID:
@@ -4884,17 +4887,30 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 				run, rowRead = current, true
 			}
 		}
-		if run.Ending.Reclaim && !reclaimed {
+		if run.Ending.Reclaim && !reclaimed && !run.BoxDone {
 			// THE BOX THE ROW NAMES, on a context of its own (often dead on failure
 			// paths), KEPT WHERE IT RAN where its conversation's next turn may
 			// continue in it (keptbox.go). One whose kill failed keeps its own
 			// record, and its host's sweep tries again once the row is gone.
 			killCtx, cancel := detached(ctx)
-			if !c.keepBox(killCtx, run) {
+			kept := c.keepBox(killCtx, run)
+			if !kept {
 				_ = c.reclaimBox(ctx, killCtx, run)
 			}
 			cancel()
 			reclaimed = true
+			if kept || c.mayHaveKept(run) {
+				// BEFORE THE TURN'S END IS RECORDED, which lets a next turn take the
+				// box, or says nobody keeps it: kept after that, it waits for nobody.
+				markCtx, markDone := c.endingCall(ctx)
+				_, markErr := c.pending.MarkBoxDone(markCtx, run.TurnID, run.Ending.ID)
+				markDone()
+				if markErr != nil {
+					return fmt.Errorf("sandbox: ending run %s, whose row does not say yet that its box "+
+						"is kept or let go: %w", run.TurnID, markErr)
+				}
+				run.BoxDone = true
+			}
 		}
 		if run.announces() && !announced {
 			if err := c.announceEnding(ctx, run); err != nil {

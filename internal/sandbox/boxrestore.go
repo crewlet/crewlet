@@ -49,7 +49,9 @@ var ErrBoxBaseMismatch = errors.New("sandbox: this node's cached home is not the
 // (evicted), an ask (askers, [Coordinator.SealAsked]), or both; outcome is
 // how it ended, read once done is closed.
 type sealJob struct {
+	// record is the box's, and manager the one whose records and cells it is of.
 	record     KeptBox
+	manager    *Manager
 	cancel     context.CancelFunc
 	done       chan struct{}
 	committing bool
@@ -91,15 +93,15 @@ func (c *Coordinator) sealOff(ctx context.Context, keeper boxKeeper) string {
 // evictKept takes kept box r out of the node's budget: sealed in the
 // background where it may be ([Coordinator.sealOff]), else deleted, its next
 // turn told it was evicted. True where it left the budget.
-func (c *Coordinator) evictKept(ctx context.Context, keeper boxKeeper, r KeptBox) bool {
+func (c *Coordinator) evictKept(ctx context.Context, m *Manager, keeper boxKeeper, r KeptBox) bool {
 	if why := c.sealOff(ctx, keeper); why != "" {
 		log.DebugContext(ctx, "sandbox_kept_unsealed", "sandbox_id", r.Box, "turn_id", r.Turn, "detail", why)
-		return c.dropKept(ctx, r, executorkeep.BoxEvicted)
+		return c.dropKept(ctx, m, r, executorkeep.BoxEvicted)
 	}
 	c.kept.mu.Lock()
 	job, queued := c.kept.sealing[r.Box]
 	if !queued {
-		job = &sealJob{record: r, done: make(chan struct{})}
+		job = &sealJob{record: r, manager: m, done: make(chan struct{})}
 		c.kept.sealing[r.Box] = job
 	}
 	job.evicted = true
@@ -245,14 +247,18 @@ func (c *Coordinator) sealKept(ctx, sealCtx context.Context, job *sealJob) {
 			"reason", string(out.loss), "error", out.err.Error(), "detail", "the box is deleted, and its "+
 				"conversation's next turn starts in a new one")
 	}
-	c.dropKept(ctx, r, out.loss)
+	if !c.dropKept(ctx, job.manager, r, out.loss) && out.loss == "" {
+		// ITS ARCHIVE IS THE BOX NOW, so no record may stand beside it: the box
+		// left behind, recorded by nothing, is the sweep's.
+		c.forgetKept(ctx, job.manager, r)
+	}
 	c.meterKept(ctx)
 }
 
 // sealBox is [Coordinator.sealKept]'s seal ([sealOutcome]).
 func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
 	r := job.record
-	keeper := c.keeperOf(r.Placement)
+	keeper, store := keeperAndRecordsIn(job.manager, r.Placement)
 	sealer, _ := keeper.(boxSealer)
 	budget, off := c.kept.archives.Sealing(ctx)
 	evicted := func(err error) sealOutcome { return sealOutcome{loss: executorkeep.BoxEvicted, err: err} }
@@ -310,6 +316,14 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
 		LeftOutMore: r.RemovedMore, MemoryLaunch: r.MemoryLaunch}
 	name, cancel := detached(ctx)
 	defer cancel()
+	// THE BOX OUT OF REACH BEFORE ITS ARCHIVE IS IN IT: from here it is deleted
+	// whatever the name's answer, and a process that dies between the two would
+	// leave it for one turn to take in place and another to restore.
+	leaving := r
+	leaving.Gone, leaving.Bytes = executorkeep.BoxEvicted, 0
+	if err = store.Keep(name, leaving); err != nil {
+		return evicted(fmt.Errorf("its record could not be closed before its archive was named: %w", err))
+	}
 	err = c.kept.archives.Name(name, sealed, budget)
 	switch {
 	case errors.Is(err, ErrNoBoxArchive):
