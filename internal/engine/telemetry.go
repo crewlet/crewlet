@@ -1069,7 +1069,8 @@ func writersIn(evs []*events.Event) []*types.NotificationWriter {
 // workingForIn is who the wake that started a turn handed it on to work for
 // ([types.WorkingFor]), off the first event as [requesterOf] reads the asker:
 // a colleague's ask carries whom the asking turn worked for; the answer to
-// this seat's own ask, whom this seat worked for when it asked; an agent's
+// this seat's own ask, whom this seat worked for when it asked; a follow-up's
+// fire, whom the turn that scheduled it worked for; an agent's
 // write on Worklet, Doclet, Chatlet or Gitlet, or the engine's Gitlet record
 // about an agent's earlier enqueue, whom that was made for ([writtenForIn]).
 // Nil for any other wake, and for one that carried nobody.
@@ -1087,6 +1088,11 @@ func workingForIn(evs []*events.Event) *types.WorkingFor {
 		// A PICKUP IS WORKED FOR WHOM ITS ITEM IS FOR (ADR-0109, ADR-0112).
 		if pickup, ok := events.DataAs[*types.WorkPickup](ev); ok && pickup != nil {
 			return pickup.WorkingFor
+		}
+		// A FOLLOW-UP IS WORKED FOR WHOM ITS SCHEDULING TURN WORKED FOR
+		// (ADR-0212), off the engine's carrier alone, never its task's words.
+		if fire, ok := events.DataAs[*types.TaskAssigned](ev); ok && fire != nil && fire.FollowUp != nil {
+			return fire.FollowUp.WorkingFor
 		}
 		// A WRITE IS WORKED FOR WHOM IT WAS WRITTEN FOR (ADR-0109).
 		if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && n != nil {
