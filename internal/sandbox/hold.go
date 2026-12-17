@@ -305,8 +305,8 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 		ids[i] = w.ID
 	}
 	canAsk := !report.Deaf && (report.RequestsLeft < 0 || report.RequestsLeft >= holdAskRequests)
-	asks := h.Why == WhyUnchosen || h.Why == WhyCheck
-	if h.Open && (len(ids) > 0 || !asks) {
+	tells := h.Why == WhyFinished || h.Why == WhyUnlisted // worth saying with nothing left running
+	if h.Open && (len(ids) > 0 || tells) {
 		if report.Said < h.Said && canAsk {
 			if h.SaidAt.StoodFor(now, check) {
 				// A NOTE THE AGENT WAS NOT GIVEN IN A WHOLE INTERVAL is a check nobody
@@ -317,11 +317,14 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 			// under its own number, which the box admits once.
 			return h, HoldAnswer{Do: HoldSay, Why: h.Why, Said: h.Said, Named: h.Named}
 		}
-		if asks {
+		if h.Why != WhyFinished {
 			h.Unanswered++
 		}
-		if h.Why == WhyCheck {
+		switch {
+		case h.Why == WhyCheck:
 			return h, HoldAnswer{Do: HoldStop, Why: WhyCheck}
+		case h.Why == WhyUnlisted && len(ids) > 0 && canAsk && h.Unanswered < holdAsks:
+			return h.say(WhyUnlisted, h.Named, now)
 		}
 	}
 	h.Open = false

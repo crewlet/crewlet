@@ -162,6 +162,7 @@ func TestANoteNobodyTakesIsBounded(t *testing.T) {
 		WhyUnchosen: {RunHold{}, atRest(0, shellWork), 0},
 		WhyFinished: {keep, atRest(0, shellWork), time.Minute},
 		WhyCheck:    {keep, atRest(0, subWork, shellWork), testCheck},
+		WhyUnlisted: {RunHold{}.Choose(HoldKeepOpen, []string{"a1"}, 0, holdAt(0)), atRest(0, shellWork), 0},
 	} {
 		open, _ := wantHold(t, c.from, c.report, c.at, HoldSay, why)
 		again, _ := wantHold(t, open, c.report, c.at+testCheck-time.Second, HoldSay, why)
@@ -182,13 +183,17 @@ func TestAMistypedIDStopsNothing(t *testing.T) {
 	if !slices.Equal(got.Named, []string{"s9"}) {
 		t.Errorf("the note names %v, want s9", got.Named)
 	}
-	h, _ = wantHold(t, h, atRest(1, subWork, shellWork), time.Minute, HoldWait, "")
+	// ASKED AGAIN AS ANY ASK IS, then held to the check, which ends it unanswered.
+	h, _ = wantHold(t, h, atRest(1, subWork, shellWork), time.Minute, HoldSay, WhyUnlisted)
+	h, _ = wantHold(t, h, atRest(2, subWork, shellWork), 2*time.Minute, HoldWait, "")
 	if len(h.HeldFor) != 2 {
 		t.Errorf("held for %v, want all that runs", h.HeldFor)
 	}
-	told := atRest(1, shellWork)
+	checked, _ := wantHold(t, h, atRest(2, subWork, shellWork), testCheck, HoldSay, WhyCheck)
+	wantHold(t, checked, atRest(3, subWork, shellWork), testCheck+time.Minute, HoldStop, WhyCheck)
+	told := atRest(2, shellWork)
 	told.Tells = true
-	wantHold(t, h, told, 2*time.Minute, HoldWait, "")
+	wantHold(t, h, told, 3*time.Minute, HoldWait, "")
 
 	deaf := atRest(0, shellWork)
 	deaf.Deaf = true
