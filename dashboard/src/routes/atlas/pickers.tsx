@@ -118,7 +118,7 @@ export function OwnerField({
 }: {
   value: OwnerChoice;
   onChange: (owner: OwnerChoice) => void;
-  /** What picking nobody is called: "No owner yet", "Clear the owner". */
+  /** What the field says while nobody is picked, and picking nobody is called: "No owner yet". */
   nobody: string;
 }) {
   const index = useOrgIndex();
@@ -148,7 +148,8 @@ export function OwnerField({
       {(field) => (
         <Select
           id={field.id}
-          value={value ? `${value.kind}:${value.name}` : NOBODY}
+          value={value ? `${value.kind}:${value.name}` : undefined}
+          placeholder={nobody}
           options={options}
           searchable
           searchPlaceholder="Search the chart"
