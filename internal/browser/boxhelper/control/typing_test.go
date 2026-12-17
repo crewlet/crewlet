@@ -79,8 +79,9 @@ func TestCommittedTextArrivesWholeWhateverTheLayout(t *testing.T) {
 // at 20, 20, which it focuses, a popup select #menu at 20, 70 after it in the
 // tab order, a password field #pin at 20, 170, a button #go at 20, 220 and a
 // checkbox #box at 20, 270, each 200 by 30; at each press, a button #mark at
-// 400, 20 beacons how many it has had, the id of the element focused before
-// it, and #name's and #pin's values.
+// 400, 20 beacons how many it has had, the keys that went down on the page so
+// far, the id of the element focused before it, and #name's and #pin's
+// values.
 const focusPage = `() => {
 	const at = (top) => 'position:absolute;left:20px;width:200px;height:30px;top:' + top + 'px'
 	document.body.innerHTML = '<input id=name style="' + at(20) + '"><select id=menu style="' + at(70) +
@@ -88,9 +89,11 @@ const focusPage = `() => {
 		'"><button id=go style="' + at(220) + '">go</button><input id=box type=checkbox style="' + at(270) + '">' +
 		'<button id=mark style="position:absolute;left:400px;top:20px;width:80px;height:30px">mark</button>'
 	const value = (id) => encodeURIComponent(document.getElementById(id).value)
+	const keys = []
+	addEventListener('keydown', (e) => keys.push(e.key), true)
 	let marks = 0
 	document.getElementById('mark').addEventListener('mousedown', () => fetch('/beacon/mark-' + ++marks + '-' +
-		document.activeElement.id + '-' + value('name') + '-' + value('pin')))
+		keys.join('.') + '-' + document.activeElement.id + '-' + value('name') + '-' + value('pin')))
 	document.getElementById('name').focus()
 	return 'armed'
 }`
@@ -99,10 +102,12 @@ const focusPage = `() => {
 // took the focus from a password field to a button, or from a text field to
 // a checkbox, or a Tab took it on to a popup select, changes no field and
 // leaves the focus where it went, though the browser commits inserted text at
-// the selection those fields kept: only a field that takes inserted text is
-// given it. On each pin with its Node.
+// the selection those fields kept: once the person's word names the page's
+// document, it goes as its keys, which the page sees and which commit nothing
+// there. On each pin with its Node.
 //
-// Mutation: insert text wherever the guard lets it reach.
+// Mutations, each red: insert text wherever the guard lets it reach; press
+// it there unasked.
 func TestTextReachesNoFieldTheFocusLeft(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		c := panelOn(t, env, boxhelpertest.Options{})
@@ -110,21 +115,31 @@ func TestTextReachesNoFieldTheFocusLeft(t *testing.T) {
 		c.take(t, 30_000)
 		f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
 		name, tab := clickAt(120, 35), pressed(browser.KeyTab)
+		keys := ""
 		for i, step := range []struct {
 			what   string
-			events []browser.Event
-			mark   string
+			focus  []browser.Event
+			key    string
+			keys   string
+			marked string
 		}{
 			{"text once a click took the focus from #pin to a button", []browser.Event{clickAt(120, 185),
-				clickAt(120, 235), typed("x")}, "go--"},
-			{"text once a click took it from #name to a checkbox", []browser.Event{name, clickAt(30, 285),
-				typed("y")}, "box--"},
-			{"text once a Tab took it from #name to a popup select", []browser.Event{name, tab, typed("z")},
+				clickAt(120, 235)}, "x", "x", "go--"},
+			{"text once a click took it from #name to a checkbox", []browser.Event{name, clickAt(30, 285)}, "y",
+				".y", "box--"},
+			{"text once a Tab took it from #name to a popup select", []browser.Event{name, tab}, "z", ".Tab.z",
 				"menu--"},
 		} {
-			ok(t, step.what, c.apply(t, f, step.events...), len(step.events))
+			events := append(slices.Clone(step.focus), typed(step.key))
+			if i == 0 {
+				doc := askedFor(t, step.what+" before the person's word", c.apply(t, f, events...), len(step.focus),
+					docID)
+				events = append(slices.Clone(step.focus), word(doc), typed(step.key))
+			}
+			ok(t, step.what, c.apply(t, f, events...), len(events))
+			keys += step.keys
 			ok(t, "a press on #mark after "+step.what, c.apply(t, f, clickAt(440, 35)), 1)
-			awaitBeacon(t, c.page, "mark-"+strconv.Itoa(i+1)+"-"+step.mark)
+			awaitBeacon(t, c.page, "mark-"+strconv.Itoa(i+1)+"-"+keys+"-"+step.marked)
 		}
 	})
 }

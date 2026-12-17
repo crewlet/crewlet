@@ -13,15 +13,11 @@
 //
 // # What attaches
 //
-// The live view builds the control beside itself, on the supervisor's clock and
-// log, hands it relay.sock's hold, ended, told and batch records, each relay's
-// hello, each browser the supervisor serves, its registry of pages, the frames
-// its screen sent and the model connection's job, lets it observe its pages,
-// send its job's relay a record and tell its screen of a batch that drew or a
-// dialog opened, puts its hold and what pages ask in each state, and names in
-// each check-in what it plays, hold and batch (internal/browser's Play). It
-// builds on the supervisor's hooks for the model's calls
-// (internal/browser/boxhelper's "Serving the browser").
+// The live view builds the control beside itself, hands it what relay.sock, the
+// supervisor and its screen see (control.mjs), puts its hold and what pages ask
+// in each state, and names in each check-in what it plays, hold and batch
+// (internal/browser's Play). It builds on the supervisor's hooks for the
+// model's calls (internal/browser/boxhelper's "Serving the browser").
 //
 // # The hold
 //
@@ -146,10 +142,10 @@
 // bound. Everything pressed is let go, the last first, before the next batch,
 // at a release event, a tab event, every end of the hold, and a gap timed out
 // in its turn under its own hold alone, so nothing stays down under the model's
-// next click; a relaunch forgets it, its browser holding none. Each answer goes
-// to the batch's relay as an outcome to post; a batch not applied whole is
-// logged by its epoch, seq, kind counts and outcome, with a refused field's id,
-// never by a word, a key, a value, a point or what a copy read.
+// next click; a relaunch forgets it, its browser holding none. Each outcome
+// goes to the batch's relay to post; a batch not applied whole is logged by its
+// epoch, seq, kind counts and outcome, with a refused field's id, never by a
+// word, a key, a value, a point or what a copy read.
 //
 // # The guard
 //
@@ -169,39 +165,45 @@
 // of a closed list (SENSITIVE_WORDS) as whole words, a card's or a code's
 // phrase also as one, in its name, id or autocomplete, split at digits and
 // punctuation, and again at case changes, or its aria-label, placeholder or
-// labels. Unknown: an editable element but a native field, a canvas, a plugin's
-// embed or object, a fenced frame, an element a script draws with any role of a
-// textbox, searchbox or combobox, a custom element with no native field inside.
-// Safe: the rest. An unknown field is named f and a number of the boot, the
-// same while among the last thousand named and its document lives, or, where
-// its typing may reach one unread, until its page is told a frame navigated or
-// went.
+// labels; any other element so named takes keys but no text. Unknown: an
+// editable element but a native field, a canvas, a plugin's embed or object, a
+// fenced frame, an element a script draws with any role of a textbox, searchbox
+// or combobox, a custom element with no native field inside. Safe: the rest.
+//
+// An unknown field is named f and a number of the boot. A safe focus that takes
+// keys alone is named by its document, whose listeners hear every element's
+// keys: p and a number. Each id lasts while among the last thousand named and
+// while its document lives, through a navigation within it (its history, a
+// fragment), or, where the typing may reach a document unread, until its page
+// is told a frame navigated or went.
 //
 // Each key, text and copy event but a held key's up, which types nothing, waits
 // for the guard's finding on the page in view, never asked under a dialog open
 // there (dialog_open), read within control.event_ms (page_unresponsive), the
 // hold checked after (not_held): at a batch's first of them and at each copy,
 // with its selection, and kept while that page stays in view until an event
-// that may move the focus: a mouse event but a move (a release clicks, and
-// sends a press held back), a release event, a Tab, Enter or Escape, a key
-// under Alt, Control or Meta (a shortcut may focus a field), a tab, a
-// navigation, a dialog's answer or a choice; text takes none read before an
-// event the page heard, whose listeners may move it. Read at each key, 64 keys
-// two out-of-process frames deep outlast an answer's 1.5 s; kept, 0.36 s (both
-// pins). A sensitive field takes none (sensitive_field); an unknown one takes
+// that may move the focus (input.mjs's moves), and for text, whose words a
+// stale finding would misplace, until any event the page hears. Read at each
+// key, 64 keys two out-of-process frames deep outlast an answer's 1.5 s; kept,
+// 0.36 s. A sensitive field takes none (sensitive_field); an unknown one takes
 // no key or text (unknown_field, naming its id) until a confirm_field names it
 // for that hold, as a prompt's answer, words in a field the guard cannot see,
 // waits for one naming its dialog. Text is inserted whole, as an input method
 // commits it, whatever the layout, only into a text field, an editable element,
 // or a fenced frame or field the guard could not read once named: elsewhere the
 // browser would commit it at a selection the focus left, perhaps in another
-// field. A date or time input's segments take no inserted text (both pins): its
-// printable ASCII alone, which Playwright presses, goes a key a call while the
-// hold holds and no dialog is open, the guard read before each, the rest going
-// by the new focus's rules. A copy reads the focused field's selection, else
-// its document's, followed through shadow roots, closed ones too, to the field
-// holding it, unshown once the focus left; a sensitive one refuses it. The
-// outcome hands back its first control.text_chars code points
+// field. Elsewhere it goes a key a call, committing nothing there, the view and
+// guard read before each, the rest going by the new focus's rules: into a date
+// or time input's segments, an unknown field taking none (a canvas) once named,
+// and, where the focus takes keys alone, its document's listeners, which may
+// draw a field the guard cannot read, once a confirm_field names that document.
+// There a key or chord, typing nothing, goes unasked; a character no key types
+// (any but printable ASCII) and a paste but into a date, its characters keys
+// never pressed, are keys_only; text refused part way says how many characters
+// it typed. All measured on both pins. A copy reads the focused field's
+// selection, else its document's, followed through shadow roots, closed ones
+// too, to the field holding it, unshown once the focus left; a sensitive one
+// refuses it. The outcome hands back its first control.text_chars code points
 // (internal/browser's MaxTextChars), controls but LF and TAB stripped, cut
 // where more followed; none selected is no_selection.
 //
@@ -277,13 +279,13 @@
 // unsent: a left press on a writable date or time input's indicator, on an
 // enabled colour input or its label, slotted content too (not a closed shadow
 // root's, hidden from script); and, on such an input or a popup select the
-// guard finds focused, a key or typed space that opens its picker (input.mjs's
-// OPENING), never a key let go. A left press on interactive content in such a
-// label waits for its release, refused where the browser's click on the nearest
-// element holding both falls in the label, never sent where its point holds
-// another node by then (input.mjs's pressBack). A press on the segments is
-// dispatched: a person types a date or time there, picks a select's option as
-// offered, and cannot set a colour, which the model can (browser_fill_form).
+// guard finds focused, a key that opens its picker (input.mjs's OPENING), never
+// one let go, or text holding a space. A left press on interactive content in
+// such a label waits for its release, refused where the browser's click on the
+// nearest element holding both falls in the label, never sent where its point
+// holds another node by then (input.mjs's pressBack). A press on the segments
+// is dispatched: a person types a date or time there, picks a select's option
+// as offered, and cannot set a colour, which the model can (browser_fill_form).
 // All measured on both pins.
 //
 // # The box's claim, not a boundary
@@ -298,14 +300,11 @@
 //
 // # The suite
 //
-// Real-browser cases (boxhelpertest) run on the newest pair alone (Newest)
-// where the supervisor decides, the hold and the tab the model acts on, and on
-// each pin (Each) where the browser does: dialogs, the file chooser and a
-// person's input. They speak relay.sock as a relay would (Box.DialRelay), or
-// run the job's relay against a stand-in bridge (FakeBridge), and drive the
-// model through the shim, holding a call open (MCP.Begin) on a page whose
-// request the case lets go (HeldPage). The probe runs the control over its
-// clock and stand-ins, the guard on its own supervisor too
-// (boxhelper_probe.mjs); internal/browser/screen carries a hold across the real
-// bridge from a lease.
+// Real-browser cases run on the newest pair alone (boxhelpertest.Newest) where
+// the supervisor decides, the hold and the tab the model acts on, and on each
+// pin (boxhelpertest.Each) where the browser does: dialogs, the file chooser
+// and a person's input, boxhelpertest's stand-ins playing the relay, its bridge
+// and the model. The probe runs the control over its clock and stand-ins, the
+// guard on its own supervisor too (boxhelper_probe.mjs);
+// internal/browser/screen carries a hold across the real bridge from a lease.
 package control
