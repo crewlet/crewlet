@@ -755,9 +755,10 @@ agent_turn_browser_held    # a person's hold of this turn's browser, once it
                            # fast the person's input showed (latency, null
                            # where the node took no sample): key_to_paint,
                            # their screen's, from a batch's first event to
-                           # its paint of the frame showing it, and box, the
-                           # box's claim, from its relay handing the batch
-                           # over to that frame, two clocks never compared,
+                           # the first paint showing it, and box, the box's
+                           # claim, from its relay handing over the newest
+                           # batch a tag lists to the frame it tags, two
+                           # clocks never compared,
                            # each {samples, p50_ms, p95_ms} by nearest rank
                            # over its newest 1,024 samples, one a batch, or
                            # null.

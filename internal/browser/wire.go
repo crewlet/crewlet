@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/toolname"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // The wire a box's relay posts its browser on (the package doc, "The box's
@@ -53,8 +54,8 @@ const (
 	// frame: a faster pace would capture more and show input no sooner, and
 	// half the pace would move a page at about four frames a second.
 	ControlFPS = 10
-	// MaxFrameMetaBytes bounds FrameHeader: its fourteen fields, a batch's
-	// tag among them, take under 400 bytes.
+	// MaxFrameMetaBytes bounds FrameHeader: its fourteen fields, a tag of
+	// MaxTagBatches batches among them, take under 700 bytes.
 	MaxFrameMetaBytes = 1 << 10
 	// MaxDeviceSize bounds a frame's device width and height and its offset
 	// from the top, and a person's point in CSS pixels ([Event]), and
@@ -245,7 +246,7 @@ func (c FrameCapture) Valid() bool { return c == CaptureScreencast || c == Captu
 // FrameMeta is a frame's metadata, as [FrameHeader] carries it: the boot and
 // number it was made under, the tab it shows, how and when it was taken, its
 // JPEG's size, the page's layout it maps clicks through, its bytes, and the
-// newest batch of a person's input it is the first to show, nil for none.
+// batches of a person's input it is the first to show, nil for none.
 type FrameMeta struct {
 	V            int          `json:"v"`
 	Boot         string       `json:"boot"`
@@ -263,14 +264,32 @@ type FrameMeta struct {
 	Batch        *BatchTag    `json:"batch,omitempty"`
 }
 
-// BatchTag names the newest batch of a person's input a frame is the first the
-// box took after applying (the package doc's "The box's screen on the wire"):
-// the batch's epoch and seq, and BoxMS from the relay's handing it over to the
-// frame, both instants the box's clock, which nothing compares with another.
+// BatchTag lists the batches of a person's input a frame is the first to show
+// (the package doc's "The box's screen on the wire"): the Seqs of Epoch's,
+// rising, at most [MaxTagBatches], and BoxMS from the relay's handing the last
+// of them over to the frame, both instants the box's clock, which nothing
+// compares with another. Only the box knows which those are: a batch between
+// two of them drew nothing, was refused, or is one the box let go.
 type BatchTag struct {
-	Epoch int64 `json:"epoch"`
-	Seq   int64 `json:"seq"`
-	BoxMS int64 `json:"box_ms"`
+	Epoch int64   `json:"epoch"`
+	Seqs  []int64 `json:"seqs"`
+	BoxMS int64   `json:"box_ms"`
+}
+
+// Newest is the last batch a parsed tag lists, the one its BoxMS times.
+func (t BatchTag) Newest() int64 { return t.Seqs[len(t.Seqs)-1] }
+
+// rising is whether seqs lists 1 to MaxTagBatches batches of a person's input,
+// each numbered past the one before.
+func rising(seqs []int64) bool {
+	last := int64(0)
+	for _, seq := range seqs {
+		if seq <= last || seq > MaxBatchSeq {
+			return false
+		}
+		last = seq
+	}
+	return len(seqs) >= 1 && len(seqs) <= MaxTagBatches
 }
 
 // ParseFrameMeta reads header, a frame's [FrameHeader], for a body of body
@@ -312,9 +331,10 @@ func ParseFrameMeta(header string, body int) (FrameMeta, error) {
 	case m.Bytes != body || body < 1 || body > MaxFrameBytes:
 		return FrameMeta{}, refuse(WhyMetadata, "bytes is %d, and the body %d, at most %d", m.Bytes, body,
 			MaxFrameBytes)
-	case m.Batch != nil && (m.Batch.Epoch < 1 || m.Batch.Seq < 1 || m.Batch.Seq > MaxBatchSeq):
-		return FrameMeta{}, refuse(WhyMetadata, "the batch tag's epoch is %d and seq %d, each from 1, the seq to %d",
-			m.Batch.Epoch, m.Batch.Seq, MaxBatchSeq)
+	case m.Batch != nil && (m.Batch.Epoch < 1 || !rising(m.Batch.Seqs)):
+		return FrameMeta{}, refuse(WhyMetadata, "the batch tag's epoch is %d and its seqs are %s: the epoch is "+
+			"from 1, and the seqs 1 to %d, rising, from 1 to %d", m.Batch.Epoch,
+			words.AndMore(m.Batch.Seqs, MaxTagBatches), MaxTagBatches, MaxBatchSeq)
 	case m.Batch != nil && (m.Batch.BoxMS < 0 || m.Batch.BoxMS > MaxLatencyMS):
 		return FrameMeta{}, refuse(WhyMetadata, "the batch tag's box_ms is %d, outside 0 to %d", m.Batch.BoxMS,
 			MaxLatencyMS)

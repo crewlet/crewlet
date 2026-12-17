@@ -228,19 +228,22 @@
 //   {"op":"show","id":I}                   the page in view moves to page I,
 //                                          opened at its first show as t1 was,
 //                                          on a session of its own
-//   {"op":"cdp_shots","shots_b64":L,"cast_b64":C}
+//   {"op":"cdp_shots","shots_b64":L,"cast_b64":C,"cast_late_ms":T}
 //                                          the page in view's session answers
 //                                          its next captures with L's JPEGs in
 //                                          turn, the last of them every later
-//                                          one, and with C each start's frame
-//                                          shows C rather than the last capture
+//                                          one, with C each start's frame
+//                                          shows C rather than the last
+//                                          capture, and with T it comes T ms
+//                                          after it was drawn
 //   {"op":"cdp_viewport","width":W,"height":H,"scale":S}
 //                                          the page in view's session reads its
 //                                          page as W by H at page scale S from
 //                                          then on
 //   {"op":"cdp_frame","jpeg_b64":J,"metadata":D,"session_id":I}
 //                                          the page in view's session sends
-//                                          the screen a frame
+//                                          the screen a frame, drawn now unless
+//                                          D's timestamp says when
 //   {"op":"cdp_hold","on":O}               with O, every session holds its
 //                                          answer to each stop of its
 //                                          screencast until O is false
@@ -1057,15 +1060,16 @@ function countUnhandled() {
 // in turn, the last of them every later one; each start of its screencast
 // is answered, then followed by a frame of its page, start1, start2 and on,
 // as Chromium's every start is, of what the last capture showed or of cast
-// where a case set one, stamped as drawn then; while stops or captures are
-// held it answers none of them; and a capture asked while it hangs is never
-// answered.
+// where a case set one, stamped as drawn then and coming castLate ms on;
+// while stops or captures are held it answers none of them; and a capture
+// asked while it hangs is never answered.
 class Session {
   constructor(tab, shot, viewport) {
     this.tab = tab
     this.shots = [shot]
     this.page = shot
     this.cast = undefined
+    this.castLate = 0
     this.starts = 0
     this.viewport = viewport
     this.scale = 1
@@ -1109,7 +1113,9 @@ class Session {
       const metadata = { deviceWidth: this.viewport.width, deviceHeight: this.viewport.height, offsetTop: 0,
         pageScaleFactor: this.scale, timestamp: clock.now() / 1000 }
       const frame = { data: this.cast ?? this.page, metadata, sessionId: `start${this.starts}` }
-      setImmediate(() => this.emit("Page.screencastFrame", frame))
+      const come = () => this.emit("Page.screencastFrame", frame)
+      if (this.castLate > 0) clock.setTimeout(come, this.castLate)
+      else setImmediate(come)
     }
     return {}
   }
@@ -1468,9 +1474,10 @@ const commands = {
     screen.show(stage)
     return screenAnswer()
   },
-  cdp_shots({ shots_b64: shots, cast_b64: cast }) {
+  cdp_shots({ shots_b64: shots, cast_b64: cast, cast_late_ms: late }) {
     stage.session.shots = [...shots]
     if (cast !== undefined) stage.session.cast = cast
+    if (late !== undefined) stage.session.castLate = late
     return screenAnswer()
   },
   cdp_viewport({ width, height, scale }) {
@@ -1487,7 +1494,8 @@ const commands = {
     return screenAnswer()
   },
   cdp_frame({ jpeg_b64: jpeg, metadata, session_id: sessionId }) {
-    stage.session.emit("Page.screencastFrame", { data: jpeg, metadata, sessionId })
+    const drawn = { timestamp: clock.now() / 1000, ...metadata }
+    stage.session.emit("Page.screencastFrame", { data: jpeg, metadata: drawn, sessionId })
     return screenAnswer()
   },
   cdp_resized({ times }) {

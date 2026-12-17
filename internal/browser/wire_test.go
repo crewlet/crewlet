@@ -262,34 +262,51 @@ func TestFrameMetadataOutsideItsBoundsIsRefusedNeverClamped(t *testing.T) {
 	refusedAs(t, "metadata that is no object", err, browser.WhyMetadata)
 }
 
-// A FRAME'S BATCH TAG IS HELD TO ITS BOUNDS: a tag naming an epoch from 1 and
-// a seq from 1 to browser.MaxBatchSeq, with box_ms from 0 to
-// browser.MaxLatencyMS, is read as sent, and one past any of them refuses the
-// frame, why metadata, never taken untagged; an untagged frame, or one tagged
-// null, is taken; a tagged header read as an older build reads one, its struct
-// naming no batch, reads every other field the same, so a tag reaching an older
-// hub is ignored; and the widest tagged header a box writes, its page scale in
-// 17 significant digits, stays under the 400 bytes MaxFrameMetaBytes' comment
-// counts. Mutations, each red: accept a box_ms of 60,001, or a seq past
-// MaxBatchSeq.
+// A FRAME'S BATCH TAG IS HELD TO ITS BOUNDS: a tag naming an epoch from 1, 1
+// to browser.MaxTagBatches seqs rising from 1 to browser.MaxBatchSeq and a
+// box_ms from 0 to browser.MaxLatencyMS is read as sent, and one outside any
+// of them refuses the frame, why metadata, never taken untagged; an untagged
+// frame, or one tagged null, is taken; a tagged header read as an older build
+// reads one, its struct naming no batch, reads every other field the same, so
+// a tag reaching an older hub is ignored; and the widest tagged header a box
+// writes, its page scale in 17 significant digits, stays under the 700 bytes
+// MaxFrameMetaBytes' comment counts. Mutations, each red: accept a box_ms of
+// 60,001, a seq past MaxBatchSeq, one at or below the one before it, no seq,
+// or seventeen.
 func TestAFramesBatchTagIsHeldToItsBounds(t *testing.T) {
 	t.Parallel()
 	const n = 4096
+	// full is as many seqs as a tag lists, the last newest.
+	full := func(newest int64) []int64 {
+		seqs := make([]int64, browser.MaxTagBatches)
+		for i := range seqs {
+			seqs[i] = newest - int64(len(seqs)-1-i)
+		}
+		return seqs
+	}
 	for _, tc := range []struct {
 		name string
 		tag  *browser.BatchTag
 		want browser.Why
 	}{
 		{"untagged", nil, ""},
-		{"a tag at its least", &browser.BatchTag{Epoch: 1, Seq: 1, BoxMS: 0}, ""},
-		{"a tag at its most", &browser.BatchTag{Epoch: math.MaxInt64, Seq: browser.MaxBatchSeq,
+		{"a tag at its least", &browser.BatchTag{Epoch: 1, Seqs: []int64{1}, BoxMS: 0}, ""},
+		{"a tag at its most", &browser.BatchTag{Epoch: math.MaxInt64, Seqs: full(browser.MaxBatchSeq),
 			BoxMS: browser.MaxLatencyMS}, ""},
-		{"an epoch of 0", &browser.BatchTag{Epoch: 0, Seq: 1, BoxMS: 10}, browser.WhyMetadata},
-		{"a seq of 0", &browser.BatchTag{Epoch: 1, Seq: 0, BoxMS: 10}, browser.WhyMetadata},
-		{"a seq past MaxBatchSeq", &browser.BatchTag{Epoch: 1, Seq: browser.MaxBatchSeq + 1, BoxMS: 10},
+		{"seqs apart", &browser.BatchTag{Epoch: 2, Seqs: []int64{1, 3, browser.MaxBatchSeq}, BoxMS: 10}, ""},
+		{"an epoch of 0", &browser.BatchTag{Epoch: 0, Seqs: []int64{1}, BoxMS: 10}, browser.WhyMetadata},
+		{"seqs null", &browser.BatchTag{Epoch: 1, BoxMS: 10}, browser.WhyMetadata},
+		{"no seq", &browser.BatchTag{Epoch: 1, Seqs: []int64{}, BoxMS: 10}, browser.WhyMetadata},
+		{"a seq of 0", &browser.BatchTag{Epoch: 1, Seqs: []int64{0, 1}, BoxMS: 10}, browser.WhyMetadata},
+		{"a seq named twice", &browser.BatchTag{Epoch: 1, Seqs: []int64{3, 3}, BoxMS: 10}, browser.WhyMetadata},
+		{"a seq below the one before", &browser.BatchTag{Epoch: 1, Seqs: []int64{4, 3}, BoxMS: 10},
 			browser.WhyMetadata},
-		{"a box_ms below 0", &browser.BatchTag{Epoch: 1, Seq: 1, BoxMS: -1}, browser.WhyMetadata},
-		{"a box_ms of 60,001", &browser.BatchTag{Epoch: 1, Seq: 1, BoxMS: browser.MaxLatencyMS + 1},
+		{"a seq past MaxBatchSeq", &browser.BatchTag{Epoch: 1, Seqs: []int64{1, browser.MaxBatchSeq + 1}, BoxMS: 10},
+			browser.WhyMetadata},
+		{"seventeen seqs", &browser.BatchTag{Epoch: 1, Seqs: append([]int64{1}, full(90)...), BoxMS: 10},
+			browser.WhyMetadata},
+		{"a box_ms below 0", &browser.BatchTag{Epoch: 1, Seqs: []int64{1}, BoxMS: -1}, browser.WhyMetadata},
+		{"a box_ms of 60,001", &browser.BatchTag{Epoch: 1, Seqs: []int64{1}, BoxMS: browser.MaxLatencyMS + 1},
 			browser.WhyMetadata},
 	} {
 		sent := meta(320, 200, n)
@@ -305,12 +322,12 @@ func TestAFramesBatchTagIsHeldToItsBounds(t *testing.T) {
 		}
 	}
 	tagged := meta(320, 200, n)
-	tagged.Batch = &browser.BatchTag{Epoch: 4, Seq: 9, BoxMS: 87}
+	tagged.Batch = &browser.BatchTag{Epoch: 4, Seqs: []int64{7, 9}, BoxMS: 87}
 	header, err := json.Marshal(tagged)
 	if err != nil {
 		t.Fatal(err)
 	}
-	null := strings.Replace(string(header), `"batch":{"epoch":4,"seq":9,"box_ms":87}`, `"batch":null`, 1)
+	null := strings.Replace(string(header), `"batch":{"epoch":4,"seqs":[7,9],"box_ms":87}`, `"batch":null`, 1)
 	if got, err := browser.ParseFrameMeta(null, n); err != nil || got.Batch != nil {
 		t.Errorf("a frame tagged null was read as tagged %+v (%v), want it taken untagged", got.Batch, err)
 	}
@@ -347,9 +364,9 @@ func TestAFramesBatchTagIsHeldToItsBounds(t *testing.T) {
 		Capture: browser.CaptureScreenshot, AtMS: 1<<53 - 1, Width: browser.MaxFrameWidth,
 		Height: browser.MaxFrameHeight, DeviceWidth: browser.MaxDeviceSize, DeviceHeight: browser.MaxDeviceSize,
 		OffsetTop: browser.MaxDeviceSize, PageScale: math.Nextafter(0.3, 1), Bytes: browser.MaxFrameBytes,
-		Batch: &browser.BatchTag{Epoch: 1<<53 - 1, Seq: browser.MaxBatchSeq, BoxMS: browser.MaxLatencyMS}}
-	if raw, err := json.Marshal(widest); err != nil || len(raw) >= 400 || len(raw) > browser.MaxFrameMetaBytes {
-		t.Errorf("the widest tagged header a box writes takes %d bytes (%v), want under 400", len(raw), err)
+		Batch: &browser.BatchTag{Epoch: 1<<53 - 1, Seqs: full(browser.MaxBatchSeq), BoxMS: browser.MaxLatencyMS}}
+	if raw, err := json.Marshal(widest); err != nil || len(raw) >= 700 || len(raw) > browser.MaxFrameMetaBytes {
+		t.Errorf("the widest tagged header a box writes takes %d bytes (%v), want under 700", len(raw), err)
 	}
 }
 
