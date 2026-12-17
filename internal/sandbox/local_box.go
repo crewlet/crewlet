@@ -296,6 +296,11 @@ func (b *directBox) StartBackground(ctx context.Context, cmd string, opts ExecOp
 	// nil stdio is os/exec's /dev/null, which is what we want: nothing reads
 	// these, and a pipe nobody drains would block the agent on a full buffer.
 	proc.Stdin, proc.Stdout, proc.Stderr = nil, nil, nil
+	report, err := listen(proc)
+	if err != nil {
+		return "", localErrorf("local sandbox %s could not start a background job: %v", b.layout.id, err)
+	}
+	defer report.Close()
 
 	if err = proc.Start(); err != nil {
 		return "", localErrorf("local sandbox %s could not start a background job: %v", b.layout.id, err)
@@ -313,17 +318,31 @@ func (b *directBox) StartBackground(ctx context.Context, cmd string, opts ExecOp
 		// Without the record no later process can reach this job's group, so it
 		// would run unkillable. Kill it now, while the unreaped leader still makes
 		// the group certainly the job's.
-		killBelowPID(ctx, b.layout.id, pid, JobStopGrace)
-		logSignal("kill", pid, procgroup.Kill(pid))
-		go reap(proc)
+		b.abandon(ctx, proc)
 		return "", localErrorf("local sandbox %s could not record its job's process group: %v", b.layout.id, err)
 	}
+	// HEARD AFTER IT IS RECORDED, so an engine that stops in between leaves a job
+	// the next one can end.
+	gap, err := report.Await(supervisorStartWait)
+	if err != nil {
+		b.abandon(ctx, proc)
+		return "", localErrorf("local sandbox %s could not start a background job: %v", b.layout.id, err)
+	}
+	logUnsupervised(b.layout.id, gap)
 	go reap(proc)
 	// THIS PROCESS SAW IT START, and is its witness until another process
 	// of this engine finds it running ([witnessJob]).
 	witnessJob(b.layout)
 	localLog.Info("local_sandbox_job_started", "sandbox_id", b.layout.id, "pid", pid)
 	return strconv.Itoa(pid), nil
+}
+
+// abandon kills a job whose start failed, and what is below it, its leader held
+// unreaped until then so its pid is still its own.
+func (b *directBox) abandon(ctx context.Context, proc *exec.Cmd) {
+	killBelowPID(ctx, b.layout.id, proc.Process.Pid, JobStopGrace)
+	logSignal("kill", proc.Process.Pid, procgroup.Kill(proc.Process.Pid))
+	go reap(proc)
 }
 
 // Job implements [Sandbox] for a job on the engine host.

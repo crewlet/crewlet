@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,16 +22,9 @@ import (
 // length. Its program's pages are the engine's own, held once for both.
 const Memory = 10 << 20
 
-// Available reports whether this kernel lets the engine's processes be child
-// subreapers; the error is why not: a seccomp filter over the engine, since
-// every kernel from 3.4 has it. Asked by the call [Run] makes, with the value
-// that changes nothing: the engine is no subreaper, and stays none.
-func Available() error {
-	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0); err != nil {
-		return fmt.Errorf("the kernel refused PR_SET_CHILD_SUBREAPER: %w", err)
-	}
-	return nil
-}
+// reportFD is the descriptor a supervisor says how its job started on, once,
+// where whoever started it left a pipe there ([Listen]).
+const reportFD = 3
 
 // supervise is [Run] for a parsed command.
 func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
@@ -43,18 +37,25 @@ func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT,
 		syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE, syscall.SIGALRM)
 
-	// Refused, the command still runs and ends with its group: the engine said
-	// so once, when it probed the cell ([Available]).
+	// Refused (a seccomp filter over the engine, since every kernel from 3.4 has
+	// it), the command still runs and ends with its group, and whoever started
+	// this hears of it ([Report.Await]).
+	var gap string
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
-		fmt.Fprintf(stderr, "crewlet %s: a process this job detaches outlives it: %v\n", Command, err)
+		gap = fmt.Sprintf("the kernel refused PR_SET_CHILD_SUBREAPER: %v", err)
+		fmt.Fprintf(stderr, "crewlet %s: a process this job detaches outlives it: %s\n", Command, gap)
 	}
+	report := reporter()
 	// NOT os/exec: its Wait and the reaping below would race for the command's
 	// exit, and this process must reap children it never started.
 	job, err := syscall.ForkExec(argv[0], argv, &syscall.ProcAttr{
 		Env: os.Environ(), Files: []uintptr{0, 1, 2}})
 	if err != nil {
-		return fmt.Errorf("job-supervisor: starting %s: %w", argv[0], err)
+		err = fmt.Errorf("job-supervisor: starting %s: %w", argv[0], err)
+		report(reportFailed, err.Error())
+		return err
 	}
+	report(reportStarted, gap)
 
 	over, none := make(chan struct{}), make(chan struct{})
 	go reap(job, over, none)
@@ -92,5 +93,20 @@ func reap(job int, over, none chan<- struct{}) {
 		case pid == job:
 			close(over)
 		}
+	}
+}
+
+// reporter is the supervisor's side: it says one thing, once. Started by hand,
+// a supervisor has no pipe at [reportFD], and says nothing.
+func reporter() func(word, what string) {
+	var at syscall.Stat_t
+	if err := syscall.Fstat(reportFD, &at); err != nil || at.Mode&syscall.S_IFMT != syscall.S_IFIFO {
+		return func(string, string) {}
+	}
+	// The job is no part of this, and one holding the pipe would keep it open.
+	syscall.CloseOnExec(reportFD)
+	return func(word, what string) {
+		_, _ = syscall.Write(reportFD, []byte(word+" "+strings.ReplaceAll(what, "\n", " ")+"\n"))
+		_ = syscall.Close(reportFD)
 	}
 }

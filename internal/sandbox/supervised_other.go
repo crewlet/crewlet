@@ -4,8 +4,11 @@ package sandbox
 
 import (
 	"context"
+	"os/exec"
 	"syscall"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/jobsupervisor"
 )
 
 // No other platform has what a supervisor rests on, a child subreaper (go doc
@@ -14,9 +17,15 @@ import (
 
 func supervised(argv []string) []string { return argv }
 
-func supervisionGap() string {
-	return "a process a run detaches from its process group outlives the run on this platform"
+const supervisorStartWait = 0
+
+func listen(*exec.Cmd) (*jobsupervisor.Report, error) { return &jobsupervisor.Report{}, nil }
+
+func supervisionGap() (string, error) {
+	return "a process a run detaches from its process group outlives the run on this platform", nil
 }
+
+func logUnsupervised(string, string) {}
 
 func endSupervised(context.Context, boxLayout) bool { return false }
 

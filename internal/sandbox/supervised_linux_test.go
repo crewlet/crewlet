@@ -334,3 +334,17 @@ func TestADirectCellThatCanEndEverythingSaysNoMore(t *testing.T) {
 		t.Fatalf("the probe says %q, want %q", got, want)
 	}
 }
+
+// A START FROM A BINARY THAT DISPATCHES NO SUPERVISOR FAILS, naming what to call
+// and where: its job would be a run that is lost with no reason given.
+//
+// Mutation: take the start without the supervisor's report.
+func TestAStartFromABinaryThatDispatchesNoSupervisorFails(t *testing.T) {
+	t.Parallel()
+	box := mustCreate(t, newDirect(t), Spec{})
+	handle, err := box.StartBackground(t.Context(), "exit 0",
+		ExecOptions{Env: map[string]string{"CREWLET_TEST_UNDISPATCHED": "1"}})
+	if err == nil || !strings.Contains(err.Error(), "jobsupervisor.DispatchIfSupervisor") {
+		t.Fatalf("StartBackground: handle %q, error %v; want one naming jobsupervisor.DispatchIfSupervisor", handle, err)
+	}
+}

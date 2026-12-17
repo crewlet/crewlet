@@ -3,6 +3,8 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"os/exec"
+	"sync"
 	"syscall"
 	"time"
 
@@ -23,13 +25,42 @@ func supervised(argv []string) []string {
 	return jobsupervisor.Argv(selfExe, JobStopGrace, argv)
 }
 
+// supervisorStartWait is how long a supervisor has to say its job runs. One
+// starts in about 40 ms; a start given up on is a run that fails, so this is for
+// a host with hundreds of times less to spare, or a binary that never answers.
+const supervisorStartWait = 30 * time.Second
+
+// listen has proc, started as [supervised] says, report how its job starts.
+func listen(proc *exec.Cmd) (*jobsupervisor.Report, error) { return jobsupervisor.Listen(proc) }
+
+// detachedGap says what a kernel's refusal of a supervisor means for a run.
+const detachedGap = "a process a run detaches is ended only when its box is kept or released: "
+
 // supervisionGap is what a direct cell on this host cannot do for its jobs, ""
-// for a host where it can do it all ([ProbeDirect]).
-func supervisionGap() string {
-	if err := jobsupervisor.Available(); err != nil {
-		return "a process a run detaches is ended only when its box is kept or released: " + err.Error()
+// for a host where it can do it all ([ProbeDirect]); an error is a host where no
+// job starts.
+func supervisionGap() (string, error) {
+	gap, err := jobsupervisor.Probe(selfExe, supervisorStartWait)
+	if gap != "" {
+		gap = detachedGap + gap
 	}
-	return ""
+	return gap, err
+}
+
+// unsupervised is said once: what the kernel refuses one supervisor of this
+// engine it refuses them all, for as long as the engine runs.
+var unsupervised sync.Once
+
+// logUnsupervised says that box id's job runs with gap, what its supervisor
+// cannot do for it.
+func logUnsupervised(id, gap string) {
+	if gap == "" {
+		return
+	}
+	unsupervised.Do(func() {
+		localLog.Warn("local_sandbox_job_unsupervised", "sandbox_id", id, "detail", detachedGap+gap+
+			"; so it is for every direct job of this engine, and it is said once")
+	})
 }
 
 // supervisorSlack is what a supervisor is given past the grace it gives its

@@ -3335,6 +3335,9 @@ then `SIGKILL`. Then it exits. See
   setting. Its environment is the box's, which it hands to the command.
 - **Do not kill it with `SIGKILL`.** It is what ties a process the run detached
   to the run. Send `SIGTERM`, which ends the whole job.
+- **It says how the command started**, one line on descriptor 3 where that is a
+  pipe, which is where the engine listens: a job whose supervisor says it did not
+  start, or nothing for 30 s, fails at its start with the reason.
 - It does not report the command's exit status: a job writes its result to its
   box's files.
 

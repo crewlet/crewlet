@@ -34,6 +34,16 @@
 // Then it exits. No other signal ends it but SIGKILL, which the engine sends
 // only once nothing is left below it.
 //
+// # It says how its job started
+//
+// Whoever starts it leaves a pipe at descriptor 3 ([Listen]) and hears one line:
+// the job runs, with what the kernel refused the supervisor, or it does not, and
+// why. Without it a kernel that refuses a subreaper would be said on a job's
+// stderr, which nobody reads, and a binary that does not dispatch this command
+// would lose every job it starts with no reason given. A cell is probed the same
+// way ([Probe]), by starting one: a filter may refuse the call a supervisor makes
+// and allow the same call with another value.
+//
 // # What it cannot do
 //
 // A direct job runs as the engine's own user, so it can kill its supervisor,
@@ -92,9 +102,9 @@ func Run(args []string, stderr io.Writer) error {
 // one and exits; otherwise it returns at once.
 //
 // For every test binary that starts a job in a direct box: the box names its
-// own executable, under `go test` the test binary, which without this would run
-// its whole suite once per job. The binary's own dispatch is [Run] in its
-// command switch.
+// own executable, under `go test` the test binary, which without this runs its
+// suite instead, and the start fails saying so ([Report.Await]). The binary's own
+// dispatch is [Run] in its command switch.
 func DispatchIfSupervisor() {
 	if len(os.Args) < 2 || os.Args[1] != Command {
 		return

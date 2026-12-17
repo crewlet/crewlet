@@ -38,9 +38,9 @@ type CellProbe struct {
 	Fix string
 }
 
-// ProbeDirect probes the direct cell: a box root the engine can write. A host
-// that cannot end everything a run detaches is ready all the same, and its
-// Detail says so here, once, rather than in a warning per job ([supervisionGap]).
+// ProbeDirect probes the direct cell: a box root the engine can write, and a
+// job's supervisor that starts ([supervisionGap]). A host that cannot end
+// everything a run detaches is ready all the same, and its Detail says so.
 func ProbeDirect(stateDir string) CellProbe {
 	root := BoxRoot(stateDir)
 	if err := writable(root); err != nil {
@@ -48,7 +48,12 @@ func ProbeDirect(stateDir string) CellProbe {
 			Fix: "Make providers.sandbox.local.state_dir a directory the engine can write on this node"}
 	}
 	detail := "box root " + root + " writable"
-	if gap := supervisionGap(); gap != "" {
+	gap, err := supervisionGap()
+	if err != nil {
+		return CellProbe{Detail: fmt.Sprintf("%s, but no job starts here: %v", detail, err),
+			Fix: "Let the engine start its own binary and /bin/sh on this node, then restart it"}
+	}
+	if gap != "" {
 		detail += "; " + gap
 	}
 	return CellProbe{Ready: true, Detail: detail}
