@@ -88,7 +88,6 @@ const KeyWorkLeftRunning = "work_left_running"
 const workLeftRunningSection = "\n## Work still running when you finish" +
 	"\nBefore you end your turn with sub-agents or shells still running, say what becomes of them with `" +
 	toolname.FinishRun + "`, where you have it: end the run, which stops them, or keep it open for them. " +
-	"A message, an answer, a watched item or a schedule wakes you without keeping it open. " +
 	"Say nothing, and sub-agents are waited for and shells are stopped."
 
 // KeyCodeHistory is the outline key of the guidance on answering questions

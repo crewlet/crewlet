@@ -36,8 +36,8 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // (referenceExecutor), measured with EVERY section a tool on it turns on
 // (escalation, which a lead on the default tracker carries every turn, and the
 // code guidance, which only a company hosting code renders) and no tool
-// catalogue, which the harness delivers. Measured at ~1,234, with `## Your
-// memory` (~77, ADR-0211), the work left running (~95, ADR-0213: chosen before
+// catalogue, which the harness delivers. Measured at ~1,212, with `## Your
+// memory` (~77, ADR-0211), the work left running (~73, ADR-0213: chosen before
 // the turn ends, so no tool's answer can teach it) and the notes' room
 // (MemoryNoteTokens, ~101): ~3% headroom, so the next sentence justifies a raise.
 //
@@ -47,7 +47,7 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t)).Text
-	withinBudget(t, "executor", p, 1270)
+	withinBudget(t, "executor", p, 1248)
 }
 
 // THE REFERENCE RENDERS EVERY GATED SECTION: a budget measured on an input
@@ -145,7 +145,7 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // wholeTurnBudget is the budget TestTheWholeTurnStaysUnderBudget holds the
 // turn to, and the size its control has to exceed: one number, so the control
 // cannot go on proving the allowance against a budget the assertion left.
-const wholeTurnBudget = 2832
+const wholeTurnBudget = 2810
 
 // THE LADDER, and it is an order rather than a set: a lead reads profiles,
 // then names, then one line telling it where the rest of its team went. A
