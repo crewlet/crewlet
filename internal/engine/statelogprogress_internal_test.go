@@ -30,9 +30,10 @@ func TestEveryHealthInputIsPopulated(t *testing.T) {
 	// snapshot gate read, listed rather than derived because the list IS the
 	// claim. `Drained` is read only by the gate deciding whether this node may
 	// donate a snapshot (the shed deliberately ignores it), so a list of the two
-	// readiness functions alone would let it go back to a zero value.
+	// readiness functions alone would let it go back to a zero value. `Identity`
+	// is the sentence a `wrong_stream` refusal carries.
 	want := []string{"Err", "Stalled", "Evicted", "Floor", "Drained", "Deferred",
-		"LastSeq", "StreamRecreated", "GenerationPassed"}
+		"LastSeq", "StreamRecreated", "GenerationPassed", "LogDiverged", "Identity"}
 
 	// THE FUNCTIONS A HEALTH IS ASSEMBLED IN: the entry point, the half read
 	// before the published floors land, and the floor that completes it

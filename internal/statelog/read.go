@@ -1155,6 +1155,8 @@ func (r *Reader) refusePaid(h Health, q Query, code ReadRefusal, detail string, 
 // refusalDetail says what an operator has to do about a local refusal.
 func (r *Reader) refusalDetail(h Health, code ReadRefusal, now time.Time) string {
 	switch code {
+	case RefuseWrongStream:
+		return h.wrongStream(r.stream)
 	case RefuseEvicted:
 		return "this node has been removed from the fleet; an operator readmits it"
 	case RefuseFloorUnknown:
