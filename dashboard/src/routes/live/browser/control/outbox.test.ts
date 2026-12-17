@@ -797,6 +797,63 @@ describe("answers", () => {
     });
   });
 
+  // Mutation: leave a notice standing past a copy of nothing; or clear it by
+  // what followed the copy in its batch, unplayed, or by the copy's act alone.
+  test("a copy of nothing clears a notice said before it, as an act applied does", async () => {
+    const { outbox } = await holding();
+    const tooLong = () => {
+      expect(outbox.push([typed("x".repeat(BROWSER_TEXT_MAX_CHARS + 1), "paste")])).toBe(false);
+      expect(outbox.state().notice).toEqual({ kind: "too_long" });
+    };
+    tooLong();
+    answer("input", refusedAt(0, "no_selection"));
+    const copy = outbox.copy();
+    await flush();
+    expect(await copy).toEqual({ kind: "refused", reason: "no_selection" });
+    expect(outbox.state().notice).toBeNull();
+    await wait(1_000);
+
+    // A copy done before the notice says nothing of it, nor does the typing
+    // after it in its batch until that plays.
+    const out = deferred();
+    answer("input", out.promise);
+    outbox.push([key("Home")]);
+    await flush();
+    void outbox.copy();
+    tooLong();
+    outbox.push([typed("y")]);
+    const typing = deferred();
+    answer("input", refusedAt(0, "no_selection"), typing.promise);
+    out.give(applied(batches().at(-1)!));
+    await flush();
+    expect(batches().map((b) => b.events)).toEqual([
+      [{ kind: "copy" }],
+      [key("Home")],
+      [{ kind: "copy" }, typed("y")],
+      [typed("y")],
+    ]);
+    expect(outbox.state().notice).toEqual({ kind: "too_long" });
+    typing.give(applied(batches().at(-1)!));
+    await flush();
+    expect(outbox.state().notice).toBeNull();
+    await wait(1_000);
+
+    // The word let through ahead of it in its batch, given since, clears it.
+    const asked = deferred();
+    answer("input", asked.promise);
+    outbox.push([typed("z")]);
+    await flush();
+    void outbox.copy();
+    asked.give(asking(0, "p1")(batches().at(-1)!));
+    await flush();
+    tooLong();
+    answer("input", refusedAt(2, "no_selection"));
+    outbox.confirmAsk(outbox.state().ask!);
+    await flush();
+    expect(batches().at(-1)?.events).toEqual([word("p1"), typed("z"), { kind: "copy" }]);
+    expect(outbox.state().notice).toBeNull();
+  });
+
   // Mutation: read a 200 whose body this build cannot read as applied whole, or one refusing past the batch.
   test("a `200` this build cannot read lets go of what it may have pressed, and says so", async () => {
     const { outbox } = await holding();

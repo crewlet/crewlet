@@ -97,3 +97,17 @@
   white-space: pre-wrap;
   unicode-bidi: plaintext;
 }
+
+/* ---- A copy taken by hand ------------------------------------------------------
+   A held page's copy the person's web browser would not write: its words in a
+   field they can read and not change, and the press that puts them away. */
+.browser-control-by-hand {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+.browser-control-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
