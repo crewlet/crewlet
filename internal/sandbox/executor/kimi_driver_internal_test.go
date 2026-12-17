@@ -497,19 +497,17 @@ func TestAKimiRunsBriefDisablesTheWebOfADeniedRunAndTheGoalsOfAnUncappedOne(t *t
 	}
 }
 
-// A KIMI RUN IS HELD TO ITS TURN CAP ACROSS ALL ITS TURNS, A GOAL'S INCLUDED:
-// the driver counts the main agent's steps off the session's events, every
-// turn's together, and as the capped one begins cancels its turn and says
-// `crewlet.turn_cap` on the stream, once; the request Kimi makes after the
-// cancel (aborted, measured on 2.7.2) does not cancel again, and a turn that
-// starts after it does. The background is left out of each cancel, since Kimi
-// tells the main agent of a sub-agent one kills in a turn of its own; neither a note that arrives past the cap nor the hand of a checkout a
-// tool call past it cloned is steered, as its turn would make more. The frames
-// are a real goal run's at a cap of 3, then a tool call's end.
+// A KIMI RUN IS HELD TO ITS TURN CAP ACROSS ALL ITS TURNS, A GOAL'S INCLUDED: the
+// driver counts the main agent's steps, every turn's together, and as the capped
+// one begins cancels its turn and says `crewlet.turn_cap` once. The request Kimi
+// makes after the cancel (aborted, 2.7.2) cancels nothing; a turn started since
+// does. No cancel takes the background: Kimi tells of a sub-agent one kills in a
+// turn of its own. Nor is a late note, or a late clone's hand, steered. The
+// frames are a real goal run's at a cap of 3, then a tool call's end.
 //
-// Mutation: count each turn's steps apart, cancel at a step past the cap or
-// before it, cancel on every step past it, or the first turn past it alone, or
-// the background too, or steer a note or a hand past it — the case fails.
+// Mutation: count each turn's steps apart; cancel before or past the cap's step,
+// on every step past it, or the first turn past it alone, or the background too;
+// or steer a note or a hand past it — the case fails.
 func TestAKimiRunIsHeldToItsTurnCapAcrossAGoalsTurns(t *testing.T) {
 	var events []string
 	for _, line := range strings.Split(string(kimiFixture(t, "2.7.2", "goal-capped.stream.jsonl")), "\n") {
