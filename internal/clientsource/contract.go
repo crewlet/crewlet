@@ -676,6 +676,8 @@ var contract = []Entry{
 	{"BROWSER_CONTROL_ENDS", ReadLiteral, "internal/coord.TestTheDashboardKnowsEveryEndOfAPersonsControl"},
 	{"BROWSER_CONTROL_TTL_MS", ReadScalar,
 		"internal/coord.TestTheDashboardAsksAStalledTakeAgainWithinItsHold"},
+	{"BROWSER_HOLD_REPORT_WAIT_MS", ReadScalar,
+		"internal/browser/control.TestTheDashboardAsksForAHoldsRecordOnceItIsDue"},
 	{"BROWSER_HAND_BACK_RESULTS", ReadLiteral,
 		"internal/browser.TestTheDashboardHandsABrowserBackAsTheEngineReadsIt"},
 	{"BROWSER_NOTE_MAX_CHARS", ReadScalar, "internal/browser.TestTheDashboardHandsABrowserBackAsTheEngineReadsIt"},

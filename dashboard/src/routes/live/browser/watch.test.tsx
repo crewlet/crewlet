@@ -14,6 +14,7 @@ import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { REDUCED_MOTION } from "~/components/time/SpanBar.tsx";
+import { BROWSER_HOLD_REPORT_WAIT_MS } from "~/contract/browser.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { RUNS_POLL_MS } from "~/lib/runs.ts";
 import { LiveSocket, Store, setTabReader } from "~/protocol/index.ts";
@@ -30,6 +31,7 @@ import {
 } from "~/test/browserStream.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import { NearBy } from "~/test/nearBy.ts";
+import { onHoldRecordDue } from "./holdEnds.ts";
 import { useBrowserWatch, type BrowserWatch } from "./watch.ts";
 
 const TURN = "turn-7";
@@ -43,6 +45,8 @@ let restoreDecode: () => void;
 let bodies: ReturnType<typeof fedBody>[];
 /** What the next frames request is answered with, where not a stream. */
 let refuse: Response | null;
+/** Stops the case's reader of its turn's trace. */
+let leave: () => void;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -53,6 +57,7 @@ beforeEach(() => {
   });
   bodies = [];
   refuse = null;
+  leave = () => {};
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => {
@@ -66,6 +71,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  leave();
   restoreDecode();
   uninstall();
   vi.unstubAllGlobals();
@@ -129,6 +135,31 @@ function mount(
     </ClientContext.Provider>,
   );
   return { asked, now: () => watch! };
+}
+
+/** A device asking for less motion: the panel opens stopped, so each poll's answer is the newest. */
+function lessMotion() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === REDUCED_MOTION,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
+/** An answer for a browser nobody holds. */
+const FREE = status({
+  control: { phase: "free", epoch: 0, holder: "", you: false, since: null },
+});
+
+/** Reads turnId's trace from now on: each hold it is told of as due, and how long from now. */
+function dueOf(turnId: string): () => [launch: string, epoch: number, at: number][] {
+  const from = Date.now();
+  const told: [string, number, number][] = [];
+  leave = onHoldRecordDue(turnId, ({ launchId, epoch }) =>
+    told.push([launchId, epoch, Date.now() - from]),
+  );
+  return () => told;
 }
 
 /** Let what the clock and the bodies started land. */
@@ -338,12 +369,7 @@ test("a place with no box card opens no stream on an answer it held while its pa
 // Mutation: read the emptied read as one turned off, and the last answer
 // outlives the refusal.
 test("a refusal about the job empties the answer, as it empties the read's data", async () => {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === REDUCED_MOTION,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  }));
+  lessMotion();
   const { now } = mount([status(), new Error("unauthorized")]);
   await settle();
   expect(now().latest).not.toBeNull();
@@ -504,4 +530,154 @@ test("on a turn's place a launch change with no picture held draws no failure of
   );
   await settle();
   expect(now().error, "the next launch's own failure").toBe("timeout");
+});
+
+// A HOLD IS OVER WHERE THE BROWSER THE ANSWERS SHOWED HELD IS FREE, OR HELD AT
+// ANOTHER EPOCH, OR ITS JOB IS PARKED OR OVER, which says nothing of control:
+// nowhere else. Not where its taking comes to be held, nor at any other answer
+// with no word of control, a silent node's, after which it may be held still.
+//
+// Mutations, each red: read a silent node's answer as a free browser's; tell of
+// a hold as its taking is held; tell of one only where the browser is free; say
+// nothing at a park, or as the job is over.
+test("a hold the answers showed live is told of as it is over, and at no other answer", async () => {
+  lessMotion();
+  const held = (epoch: number, phase: "taking" | "held" = "held") =>
+    status({
+      control: { phase, epoch, holder: "jane", you: false, since: "2026-06-15T12:00:00Z" },
+    });
+  const unsaid = status({ outcome: "owner_silent", node: "node-b" });
+  const parked = status({ outcome: "box_paused" });
+  const over = status({ outcome: "not_running", status: "ended" });
+  const answers = [
+    FREE,
+    held(3, "taking"),
+    held(3),
+    unsaid,
+    held(3),
+    unsaid,
+    FREE,
+    FREE,
+    held(4, "taking"),
+    held(5),
+    parked,
+    parked,
+    held(6),
+    over,
+  ];
+  const due = dueOf(TURN);
+  mount(answers);
+  await settle();
+  for (const _ of answers) await settle(RUNS_POLL_MS);
+  /** When a hold seen over at the nth answer is told of. */
+  const after = (n: number) => n * RUNS_POLL_MS + BROWSER_HOLD_REPORT_WAIT_MS + 2_000;
+  expect(due()).toEqual([
+    [LAUNCH, 3, after(6)],
+    [LAUNCH, 4, after(9)],
+    [LAUNCH, 5, after(10)],
+    [LAUNCH, 6, after(13)],
+  ]);
+});
+
+// ANOTHER JOB'S ANSWER SAYS NOTHING OF THIS ONE'S HOLD: a place that moves to
+// the run's next launch is answered for that one.
+//
+// Mutation: end the hold shown at whatever job's answer comes next.
+test("a place that moves to another launch tells of no hold by that launch's answer", async () => {
+  lessMotion();
+  const due = dueOf(TURN);
+  const { move } = follow([
+    status({
+      control: {
+        phase: "held",
+        epoch: 3,
+        holder: "jane",
+        you: false,
+        since: "2026-06-15T12:00:00Z",
+      },
+    }),
+    { ...FREE, launch_id: NEXT },
+  ]);
+  await settle();
+  move(NEXT);
+  await settle();
+  await settle(2 * RUNS_POLL_MS);
+  expect(due()).toEqual([]);
+});
+
+/** The browser held by jane at epoch, as a view or an answer says it. */
+const heldAt = (epoch: number) => ({
+  phase: "held" as const,
+  epoch,
+  holder: "jane",
+  you: false,
+  since: "2026-06-15T12:00:00Z",
+});
+
+/** How long after a hold is seen over its record is due. */
+const DUE = BROWSER_HOLD_REPORT_WAIT_MS + 2_000;
+
+// WHILE THE PANEL STREAMS, A HOLD'S END ARRIVES AS THE STREAM'S VIEW: the
+// status read is off while a stream is open, so for every reader but one asking
+// for less motion, this is how a hold is seen over.
+//
+// Mutations, each red: read no control off a stream's view; end nothing while
+// the stream is live.
+test("a hold a stream's view showed live is told of as its next view frees it", async () => {
+  const due = dueOf(TURN);
+  const { now } = mount([status()]);
+  await settle();
+  await say(hello(TURN, LAUNCH), view(browserView(TURN, LAUNCH, { rev: 1, control: heldAt(3) })));
+  expect(now().screen.state).toBe("live");
+  await say(view(browserView(TURN, LAUNCH, { rev: 2, control: FREE.control })));
+  await settle(DUE);
+  expect(due()).toEqual([[LAUNCH, 3, DUE]]);
+});
+
+// A HOLD THE STATUS READ SHOWED, freed by the stream's first view, is over: the
+// two are one watch's answers, the newest by arrival.
+//
+// Mutation: end only a hold a stream's view showed.
+test("a hold a status answer showed is told of as the stream's first view frees it", async () => {
+  const due = dueOf(TURN);
+  mount([status({ control: heldAt(3) })]);
+  await settle();
+  await say(
+    hello(TURN, LAUNCH),
+    view(browserView(TURN, LAUNCH, { rev: 1, control: FREE.control })),
+  );
+  await settle(DUE);
+  expect(due()).toEqual([[LAUNCH, 3, DUE]]);
+});
+
+// A HOLD LIVE AS THE STREAM ENDS WITH ITS JOB is over with the job, which the
+// status asked as the stream closes says.
+//
+// Mutation: end nothing while the stream is live, nor at the answer after it.
+test("a hold live as the stream ends with its job is told of", async () => {
+  const due = dueOf(TURN);
+  mount([status(), status({ outcome: "not_running", status: "ended" })]);
+  await settle();
+  await say(hello(TURN, LAUNCH), view(browserView(TURN, LAUNCH, { rev: 1, control: heldAt(3) })));
+  await say(
+    end("not_running", { error: "not_running", status: "ended", message: "Not running." }, 409),
+  );
+  await settle(DUE);
+  expect(due().map(([launch, epoch]) => [launch, epoch])).toEqual([[LAUNCH, 3]]);
+});
+
+// AND BY THE STREAM'S OWN END where nothing answers the status asked as it
+// closes, a silent node's: that end says the job is over.
+//
+// Mutation: read a job's end off a status answer alone.
+test("a hold live as the stream ends with its job is told of by that end alone", async () => {
+  const due = dueOf(TURN);
+  mount([status(), PENDING]);
+  await settle();
+  await say(hello(TURN, LAUNCH), view(browserView(TURN, LAUNCH, { rev: 1, control: heldAt(3) })));
+  await say(
+    end("not_running", { error: "not_running", status: "ended", message: "Not running." }, 409),
+  );
+  await settle(DUE);
+  expect(due()).toEqual([[LAUNCH, 3, DUE]]);
 });

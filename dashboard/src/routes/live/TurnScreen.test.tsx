@@ -18,13 +18,17 @@ import { useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TURN_TABS, TurnPeek, TurnScreen } from "./Turn.tsx";
 import { WATCH_TAB, watchHref } from "~/lib/turns.ts";
+import { BROWSER_HOLD_REPORT_WAIT_MS } from "~/contract/browser.ts";
 import { ABSORBED } from "~/contract/turnbands.ts";
 import { Router } from "~/app/router.tsx";
+import { REDUCED_MOTION } from "~/components/time/SpanBar.tsx";
+import { RUNS_POLL_MS } from "~/lib/runs.ts";
 import { HOLD_FRAMES } from "~/lib/scroller.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type { EventRecord, TurnAnswer } from "~/protocol/index.ts";
+import { engineFile } from "~/test/engineFiles.ts";
 import { ZERO_VERSIONS } from "~/test/liveCall.ts";
 import { afterMicrotasks, settled } from "~/test/settle.ts";
 import {
@@ -1403,6 +1407,105 @@ test("a parked turn's Executor card draws its launch's browser after the live ou
   );
   expect(await screen.findByText("running go test ./provisioner/...")).toBeTruthy();
   expect(document.querySelector(".browser-panel")).toBeNull();
+});
+
+/** The holds the engine's own type writes, one of each way a hold ends. */
+const HOLDS = engineFile<Record<string, Record<string, unknown>>>(
+  "internal/events/types/testdata/browser_holds.json",
+);
+
+// A HOLD OF THE BROWSER ENDS WITH NO PHASE OF THE TURN, so nothing else asks
+// for the turn it is recorded on while its launch runs: where a panel on the
+// page saw one end, the turn is asked for again as its record is due, unless
+// an answer since has that hold's. A launch counts its holds from 1, so an
+// earlier launch's hold of the same epoch is another hold.
+//
+// Mutations, each red: never ask for it; ask as the hold ends; ask whatever an
+// answer since holds; take an earlier hold of the launch for it; take another
+// launch's hold of its epoch for it.
+test("an open trace asks again once the record of a hold its panel saw end is due, and not before", async () => {
+  vi.useFakeTimers();
+  // The panel opens stopped, so each poll of the browser's state is its newest.
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === REDUCED_MOTION,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  const FREE = { phase: "free", epoch: 0, holder: "", you: false, since: null };
+  const heldAt = (epoch: number) => ({
+    phase: "held",
+    epoch,
+    holder: "jane",
+    you: false,
+    since: "2026-09-13T10:02:00Z",
+  });
+  const recordOf = (name: string, epoch: number, launch = "L1") =>
+    event({
+      id: `hold-${launch}-${epoch}`,
+      type: "agent_turn_browser_held",
+      timestamp: "2026-09-13T10:03:00Z",
+      payload: { ...HOLDS[name]!, turn_id: TURN, launch_id: launch, epoch },
+    });
+  let control: Record<string, unknown> = heldAt(3);
+  let events = [launched("2026-09-13T10:01:20Z", "L1", "ready"), recordOf("revoked", 5, "L0")];
+  let asked = 0;
+  location.hash = `#/live/turns/${TURN}?span=run:L1`;
+  const store = new Store();
+  store.applySeats([parkedSeat()] as never);
+  const socket = new LiveSocket(store);
+  (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what: string) => {
+    if (what === "executor_browser")
+      return Promise.resolve({
+        ...KEPT_BROWSER,
+        outcome: "ready",
+        running: "running",
+        checkin: { connected: true, supervisor: "answering", since: "2026-09-13T10:01:30Z" },
+        control,
+      });
+    if (what !== "turn") return Promise.resolve({});
+    asked++;
+    return Promise.resolve({ turn_id: TURN, events, truncated: false, nodes: [] });
+  };
+  frame(store, socket);
+  const pass = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const drawn = () => [asked, document.querySelectorAll(".browser-hold").length];
+  const due = BROWSER_HOLD_REPORT_WAIT_MS + 2_000;
+  await pass();
+  expect(document.querySelector(".browser-panel"), "the panel of the open launch").not.toBeNull();
+
+  // A HOLD WHOSE RECORD A PHASE'S READ BROUGHT before it was due is asked for no more.
+  control = FREE;
+  await pass(RUNS_POLL_MS);
+  events = [...events, recordOf("handed_back", 3)];
+  act(() => store.applyEvent({ ...phase("2026-09-13T10:03:30Z", 1_000), failed: false }));
+  await pass();
+  expect(drawn()).toEqual([2, 2]);
+  await pass(due);
+  expect(drawn(), "asked for a record an answer has").toEqual([2, 2]);
+
+  // THE NEXT, WHOSE RECORD NOTHING BRINGS: in the answer from its end on, so a
+  // read before it was due would draw it.
+  control = heldAt(4);
+  await pass(RUNS_POLL_MS - due);
+  control = FREE;
+  events = [...events, recordOf("released", 4)];
+  await pass(RUNS_POLL_MS);
+  await pass(due - 1);
+  expect(drawn()).toEqual([2, 2]);
+  await pass(1);
+  expect(drawn()).toEqual([3, 3]);
+
+  // AND ONE OF THE EPOCH AN EARLIER LAUNCH'S RECORDED HOLD HAS.
+  control = heldAt(5);
+  await pass(RUNS_POLL_MS - due);
+  control = FREE;
+  events = [...events, recordOf("released", 5)];
+  await pass(RUNS_POLL_MS);
+  await pass(due - 1);
+  expect(drawn()).toEqual([3, 3]);
+  await pass(1);
+  expect(drawn()).toEqual([4, 4]);
 });
 
 // A LAUNCH WHOSE ANNOUNCEMENT HAS NOT BEEN READ YET is still said to be out:

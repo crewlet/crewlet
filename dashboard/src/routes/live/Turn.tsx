@@ -68,6 +68,7 @@ import { useTurnOrdinal } from "./trace/useTurnOrdinal.ts";
 import { browserHolds } from "./trace/holds.ts";
 import { LiveOutput, NoJobCaption, steerMarks, Waterfall } from "./trace/Waterfall.tsx";
 import { BrowserPanel } from "./browser/BrowserPanel.tsx";
+import { onHoldRecordDue } from "./browser/holdEnds.ts";
 import { useBrowserWatch } from "./browser/watch.ts";
 import { QueryState, SeatChip } from "~/components/common.tsx";
 import { withoutActor } from "~/lib/words.ts";
@@ -479,6 +480,20 @@ export function useTurnView(turnId: string): TurnView {
   }, [landed, stage, turnMoved]);
 
   const events = useMemo(() => [...(data?.events ?? [])].sort(oldestFirst), [data]);
+
+  // AND ONCE THE RECORD OF A PERSON'S HOLD OF ITS SEAT'S BROWSER IS DUE, where a
+  // panel in this tab saw the hold end: no phase lands with it
+  // (`browser/holdEnds.ts`). An answer since may have it already.
+  useEffect(
+    () =>
+      onHoldRecordDue(turnId, ({ launchId, epoch }) => {
+        const recorded = browserHolds(events).read.some(
+          (hold) => hold.launchId === launchId && hold.epoch === epoch,
+        );
+        if (!recorded) turnMoved();
+      }),
+    [turnId, events, turnMoved],
+  );
 
   // EVERY TRACE THIS TURN TOUCHED, not the first one to arrive.
   //
