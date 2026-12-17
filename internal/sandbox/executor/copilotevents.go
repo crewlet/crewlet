@@ -342,12 +342,16 @@ func (d *copilotEvents) Line(line []byte) {
 		if d.unbridged == "" && strings.HasPrefix(data.Message, copilotUnbridgedMessage) {
 			d.unbridged = strings.TrimPrefix(data.Message, "crewlet: ")
 		}
-		d.failure, d.failureType = firstNonBlank(data.Message, data.ErrorType, "the session failed"), data.ErrorType
-		d.failureLine = boundedEvent(line)
+		failure, event := firstNonBlank(data.Message, data.ErrorType, "the session failed"), boundedEvent(line)
 		if data.ErrorType == copilotRateLimit || data.ErrorType == copilotQuota {
-			d.limit = d.failureLine
+			d.limit = event
 		}
-		d.transcript.add(activityline.Words(activityline.TagError, d.failure))
+		// A SUB-AGENT'S ERROR IS NOT THE RUN'S: its main agent is told it failed
+		// and goes on (measured on 1.0.114). A limit it met is the plan's.
+		if root {
+			d.failure, d.failureType, d.failureLine = failure, data.ErrorType, event
+		}
+		d.transcript.add(activityline.Words(activityline.TagError, failure))
 	case "abort":
 		d.aborted = true
 	case "assistant.idle":

@@ -1744,3 +1744,29 @@ func TestACopilotCompactionWithNoStatedUsageStillCountsOneRequest(t *testing.T) 
 		t.Errorf("every compaction stated marks (%q, %q), want unmarked", gap, why)
 	}
 }
+
+// A COPILOT RUN IS NOT FAILED BY ITS SUB-AGENT'S ERROR: its main agent was told
+// the sub-agent failed, and answered. The same error of the main agent's own
+// fails the run. A recorded run, up to where its own answer ended it.
+//
+// Mutation: take any agent's session error for the run's.
+func TestACopilotRunIsNotFailedByItsSubAgentsError(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "subagents", "copilot-1.0.114", "failed.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const of = `{"type":"session.error","agentId":"0f5f68a6-377a-4a5a-b68f-a89b19446961",`
+	run, _, ended := strings.Cut(string(raw), `{"type":"abort"`)
+	if !ended || !strings.Contains(run, of) {
+		t.Fatal("the record holds no sub-agent's error before its end")
+	}
+	run += `{"type":"result","exitCode":0}` + "\n"
+	if res := (Copilot{}).Parse([]byte(run)); !res.Success || res.Text != "MAIN-DONE" {
+		t.Errorf("the run reads as success %v, error %q, text %q; want its main agent's answer", res.Success, res.Error, res.Text)
+	}
+	own := strings.Replace(run, of, `{"type":"session.error",`, 1)
+	if res := (Copilot{}).Parse([]byte(own)); res.Success || !strings.Contains(res.Error, "400 stub refuses") {
+		t.Errorf("its own error reads as success %v, error %q; want the error", res.Success, res.Error)
+	}
+}
