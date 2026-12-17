@@ -57,9 +57,12 @@ func mountBridge(mux httpjson.Router, bridge *mcpbridge.Bridge) {
 	// every verb 404, so on the probe surface, whose direct boxes never run a
 	// browser, they are routes nothing calls.
 	mux.Handle(mcpbridge.BrowserPattern, bridge.BrowserHandler())
+	// AND ITS HOLD ROUTE, the same way: a box whose main agent rests with work
+	// still running asks there what to do (internal/api/mcpbridge, hold.go).
+	mux.Handle(mcpbridge.HoldPattern, bridge.HoldHandler())
 	log.Info("mcp_bridge_mounted", "path", mcpbridge.PathPrefix+"{token}",
 		"servers", mcpbridge.ServerPattern, "notes", mcpbridge.SteerPattern,
-		"skills", mcpbridge.SkillPattern, "browser", mcpbridge.BrowserPattern)
+		"skills", mcpbridge.SkillPattern, "browser", mcpbridge.BrowserPattern, "hold", mcpbridge.HoldPattern)
 }
 
 // mountOperator registers the operator surface's two transports — MCP for an

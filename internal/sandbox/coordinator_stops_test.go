@@ -1234,6 +1234,15 @@ func (s *refusingStore) AppendBridgeCall(ctx context.Context, turnID string, a B
 	return s.inner.AppendBridgeCall(ctx, turnID, a)
 }
 
+func (s *refusingStore) StepHold(ctx context.Context, turnID, launch string,
+	step func(RunHold, coord.StoreNow[coord.InRuns]) RunHold) (RunHold, bool, error) {
+
+	if s.called("StepHold") {
+		return RunHold{}, false, errRefusedCall
+	}
+	return s.inner.StepHold(ctx, turnID, launch, step)
+}
+
 func (s *refusingStore) RecordAsk(ctx context.Context, turnID, launch string, ask Ask) (AskOutcome, error) {
 	if s.called("RecordAsk") {
 		return "", errRefusedCall
@@ -1575,6 +1584,13 @@ func (s *refusingStore) MarkEndedPastHarness(ctx context.Context, turnID, launch
 		return false, errRefusedCall
 	}
 	return s.inner.MarkEndedPastHarness(ctx, turnID, launch)
+}
+
+func (s *refusingStore) MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd) (bool, error) {
+	if s.called("MarkEndedHeld") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkEndedHeld(ctx, turnID, launch, why)
 }
 
 func (s *refusingStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, read EndRead) (bool, error) {

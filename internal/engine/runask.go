@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -32,6 +33,18 @@ func (d runAsks) RecordAsk(ctx context.Context, turnID, launch string, ask sandb
 		return "", errNoRunStore
 	}
 	return rt.pending.RecordAsk(ctx, turnID, launch, ask)
+}
+
+// StepHold records the run's choice about the work it leaves running; see
+// [sandbox.PendingStore.StepHold].
+func (d runAsks) StepHold(ctx context.Context, turnID, launch string,
+	step func(sandbox.RunHold, coord.StoreNow[coord.InRuns]) sandbox.RunHold) (sandbox.RunHold, bool, error) {
+
+	rt := d.engine.sandbox.Load()
+	if rt == nil || rt.pending == nil {
+		return sandbox.RunHold{}, false, errNoRunStore
+	}
+	return rt.pending.StepHold(ctx, turnID, launch, step)
 }
 
 // Get reads the run's row; see [sandbox.PendingStore.Get].

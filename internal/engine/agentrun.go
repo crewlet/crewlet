@@ -1106,6 +1106,10 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	s.Launch, s.LastSeq, s.CallIDMeta, s.CallCeiling = job.LaunchID, job.LastSeq, job.CallIDMeta, job.CallCeiling
 	s.ParkedCalls = job.ParkedCalls
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)
+	s.Hold = nil
+	if job.AsksHold {
+		s.Hold = e.runHold(s.RunID, job.LaunchID, s.Handle, sessionFence(s.Surface))
+	}
 	inbox.Bind(ctx, job.LaunchID, sessionFence(s.Surface))
 	jobBrowser, err := e.browserHub(s, job) //nolint:contextcheck // its control reads on the node's own lifetime, past this call
 	if err != nil {
@@ -1312,13 +1316,31 @@ var _ runner.MemoryNoter = (*agentLauncher)(nil)
 // None where the chain cannot be walked, which the launch then refuses with
 // its own reason.
 func (l *agentLauncher) MemoryNote(context.Context) string {
+	return executor.MemoryNotes(l.chainHarnesses())
+}
+
+var _ runner.HoldAsker = (*agentLauncher)(nil)
+
+// AsksHold is [runner.HoldAsker]: whether any harness of the seat's executor
+// chain does ([sandbox.HoldAsker]), whichever a launch picks.
+func (l *agentLauncher) AsksHold(context.Context) bool {
+	return slices.ContainsFunc(l.chainHarnesses(), func(name string) bool {
+		r, err := l.company.catalogue.RunnerFor(name)
+		asker, ok := r.(sandbox.HoldAsker)
+		return err == nil && ok && asker.AsksHold()
+	})
+}
+
+// chainHarnesses is the harness of each member of the seat's executor chain, in
+// order; none where the chain cannot be walked.
+func (l *agentLauncher) chainHarnesses() []string {
 	manager := l.company.catalogue
 	if manager == nil {
-		return ""
+		return nil
 	}
 	members, err := executorRunners(l.company, l.seat, manager)
 	if err != nil {
-		return ""
+		return nil
 	}
 	runners := make([]string, 0, len(members))
 	for _, m := range members {
@@ -1326,7 +1348,7 @@ func (l *agentLauncher) MemoryNote(context.Context) string {
 			runners = append(runners, agent.Harness())
 		}
 	}
-	return executor.MemoryNotes(runners)
+	return runners
 }
 
 // executorRunners is seat's executor chain as a launch can take it: every

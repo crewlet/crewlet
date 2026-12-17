@@ -3247,6 +3247,9 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// session as it works: decided from the coordinator's memory and taken
 		// on its lifetime, never the poll's ([sandbox.WaiterOptions.Save]).
 		Save: rt.coordinator.SaveRunning,
+		// AND A HELD RUN NONE OF WHOSE REPORTS LANDS is over after its seat's
+		// check interval, read at each judgement as its answers' is (runhold.go).
+		HoldCheck: func(handle string) time.Duration { return holdCheckOf(e.Company(), handle) },
 		// AND EVERY PASS RECOUNTS THE NODE'S BOX BUDGET from the runs it lists,
 		// and reclaims paused boxes for a launch that waits on it.
 		Boxes: rt.coordinator,

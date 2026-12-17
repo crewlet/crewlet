@@ -471,6 +471,9 @@ func (m *Manager) JobTerms(harness string) JobTerms {
 	if ceilinged, ok := runner.(CallCeilinged); ok {
 		terms.CallCeiling = ceilinged.MCPCallCeiling()
 	}
+	if asker, ok := runner.(HoldAsker); ok {
+		terms.AsksHold = asker.AsksHold()
+	}
 	return terms
 }
 
