@@ -618,7 +618,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		// A MESSAGE THAT RUNS AFTER the running work is told so, once; one
 		// worked already runs nothing.
 		if why != stayWorked {
-			e.tellWaiting(ctx, handle, ev, id, o.login == "" && e.seatIsHuman(o.requester))
+			e.tellWaiting(ctx, handle, ev, id, e.writesAsPerson(o, handle))
 		}
 	}
 }

@@ -228,6 +228,6 @@ func (e *Engine) tellAside(ctx context.Context, handle string, ev *events.Event,
 		return
 	}
 	o := e.originOf(handle, ev)
-	e.explainWait(ctx, handle, ev, ev.ID.String(), o.login == "" && e.seatIsHuman(o.requester), why,
+	e.explainWait(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(o, handle), why,
 		e.waitsTold.first)
 }

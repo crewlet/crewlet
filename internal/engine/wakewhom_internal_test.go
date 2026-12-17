@@ -171,3 +171,46 @@ func TestAWriterWhoseCarrierComposesToNobodyIsNeitherLeadNorRequester(t *testing
 		}
 	}
 }
+
+// EVERY FACT OF A STEER IS READ FROM WHOM ITS WAKE WRITES AS: a person's wake
+// carrying chief, a seat that leads swe, writes as chief, so a triage calling
+// it a steer files no note (a steer note is a person lead's own) and it waits
+// as a request; boss, a person who leads swe, writing as themselves, files
+// their note under their own seat.
+//
+// Mutation: read the person, or the steer's filer, from the raw writer, and
+// this goes red.
+func TestASteerIsFiledOnlyAsThePersonItWritesAs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, writer string
+		carrier      *types.WorkingFor
+		by           string
+	}{
+		{"a person writing for a lead seat", "ceo", forSeat("chief"), ""},
+		{"a person lead writing as themselves", "boss", nil, "boss"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newTriageRig(t, decisionRun("steer", "it changes course"))
+			withSeats(r)
+			ev := r.postAs(t, iam.ActorHuman, tc.writer, "@swe stop the migration", 7)
+			o := r.e.originOf("swe", ev)
+			o.workingFor = tc.carrier
+			run := mustRow(t, r.store, "run-1")
+			memo, read := newRouteMemo(), &routeRead{}
+			r.e.triageRun(ctx, "swe", run, ev, o, r.e.relationsOf(ctx, "swe", run, o, false), memo, read)
+			r.e.fileSteers(ctx, "swe", read, memo)
+			notes := personNotes(t, r)
+			switch {
+			case len(r.filed(t)) != 0:
+				t.Errorf("the steer was joined as a wake item %v", r.filed(t))
+			case tc.by == "" && len(notes) != 0:
+				t.Errorf("a steer written as chief was filed as %s's note", notes[0].By)
+			case tc.by != "" && (len(notes) != 1 || notes[0].By != tc.by):
+				t.Errorf("the lead's steer is filed as %v, want one note by %s", notes, tc.by)
+			}
+		})
+	}
+}

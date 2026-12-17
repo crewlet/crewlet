@@ -398,6 +398,14 @@ func owesAnything(ev *events.Event) bool {
 	return obliges(ev) || ReplyFor([]*events.Event{ev}).Awaited()
 }
 
+// writesAsPerson reports whether o writes as a person toward seat's runs,
+// read from whom it writes as ([wakeOrigin.as]): a human seat writing for
+// nobody else, carrying no login.
+func (e *Engine) writesAsPerson(o wakeOrigin, seat string) bool {
+	writes := o.as(seat)
+	return o.login == "" && o.workingFor == nil && writes.Kind == types.ActsAsSeat && e.seatIsHuman(writes.Seat)
+}
+
 // isRequester reports whether o writes as run's requester, both read in one
 // order ([types.ActingAs]); never where either is nobody or a stranger.
 func isRequester(run sandbox.PendingRun, o wakeOrigin) bool {
@@ -521,7 +529,7 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		e.noteRouted(ctx, handle, run, id, routeLeftQueued, ruleNone, stayNoWords, nil)
 		return
 	}
-	person := o.login == "" && e.seatIsHuman(o.requester)
+	writes, person := o.as(handle), e.writesAsPerson(o, handle)
 	requester := isRequester(run, o)
 	v, known := memo.verdict(job, id)
 	if !known {
@@ -546,7 +554,7 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		w.Informs = !facts.requester
 		e.fileJoin(ctx, handle, run, w, memo)
 	case gateSteer:
-		read.addSteer(run, o.requester, w)
+		read.addSteer(run, writes.Seat, w)
 	case gateAbsorb:
 		e.absorbWake(ctx, handle, run, w, ev, facts.addresses, memo)
 	default:
