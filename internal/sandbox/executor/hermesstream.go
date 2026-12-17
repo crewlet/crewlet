@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -42,7 +43,9 @@ type hermesRequest struct {
 	FinishReason  string `json:"finish_reason"`
 	ContextLength int64  `json:"context_length"`
 	ToolCalls     int    `json:"tool_calls"`
-	Usage         struct {
+	// Delegated is the calls of it that ran sub-agents.
+	Delegated []string `json:"delegated"`
+	Usage     struct {
 		Input      int `json:"input_tokens"`
 		Output     int `json:"output_tokens"`
 		CacheRead  int `json:"cache_read_tokens"`
@@ -80,6 +83,9 @@ type hermesEvents struct {
 	// limited is whether a sub-agent met its own step limit ([hermesEnded]).
 	limited bool
 	record  hermesRecord
+	// calledSince is whether the main agent called a tool with a delegation
+	// yet to be heard, and recorded whether the plugin recorded a response of it.
+	calledSince, recorded bool
 }
 
 // hermesRecord is what the plugin's records say together, one a response
@@ -165,7 +171,9 @@ func (d *hermesEvents) Line(line []byte) {
 		d.mainAnswered()
 		d.words.WriteString(ev.Text)
 	case "tool_use":
-		d.mainAnswered()
+		// NO REPLY BY ITSELF: one beside a delegation, in the same response, runs
+		// once the delegation is over ([hermesEvents.replied]).
+		d.calledSince = d.calledSince || d.open.len() > 0
 		if ev.Name == hermesDelegate {
 			d.subagentStarted(ev.CallID)
 		}
@@ -209,12 +217,39 @@ func (d *hermesEvents) Line(line []byte) {
 		}
 	case hermesRequestEvent:
 		var r hermesRequest
-		if !d.following && json.Unmarshal(ev.Line, &r) == nil {
+		if json.Unmarshal(ev.Line, &r) != nil {
+			return
+		}
+		if !d.following {
 			d.record.add(r)
+		}
+		if r.AuxTask == "" && !hermesDelegated(r.TurnID) {
+			d.replied(r.Delegated)
 		}
 	case hermesCappedEvent:
 		d.capped = max(ev.Rounds, 1)
 	}
+}
+
+// replied says the main agent made a response, with the delegations it called:
+// it heard those of its responses before, and the next one hears these.
+func (d *hermesEvents) replied(delegated []string) {
+	d.recorded = true
+	d.mainAsksHanded()
+	d.mainReplied()
+	for _, id := range delegated {
+		d.subagentHanded(id)
+	}
+}
+
+// subagentGap implements [subagentGapper]: unknown where the main agent called a
+// tool after a delegation's end and no record says whether in a new response.
+func (d *hermesEvents) subagentGap() types.SubagentGap {
+	gap := d.subagentLedger.subagentGap()
+	if gap != "" && d.calledSince && !d.recorded && !d.subagentUnpaid() {
+		return types.SubagentUnknown
+	}
+	return gap
 }
 
 // hermesDelegate is the tool that runs Hermes's sub-agents, its call returning
@@ -233,7 +268,9 @@ func hermesEnded(output string) (interrupted, limited bool) {
 		} `json:"results"`
 	}
 	if json.Unmarshal([]byte(output), &delegated) != nil {
-		return false, false
+		// CUT SHORT, by a box's own plugin say, it is read by its words: a quote
+		// inside a summary is escaped, so a bare one is a key's.
+		return strings.Contains(output, `"status": "interrupted"`), strings.Contains(output, `"exit_reason": "max_iterations"`)
 	}
 	for _, r := range delegated.Results {
 		interrupted = interrupted || r.Status == "interrupted"
