@@ -165,6 +165,7 @@ func TestASetOfIdsIsChargedAtLeastWhatItHolds(t *testing.T) {
 func TestEveryMapAReadingHoldsIsChargedAtItsPuts(t *testing.T) {
 	t.Parallel()
 	neverDeletes := map[string]string{
+		"claudeEvents.models":   "each model the run's answers named, set, never deleted: at most a result's models",
 		"kimiEvents.steps":      "each turn's most steps, set and raised, never deleted",
 		"codexResponses.turns":  "each of the run's own turns, set, never deleted",
 		"codexResponses.under":  "each root turn's sub-agent responses, raised, never deleted",
