@@ -349,13 +349,11 @@ dashboard declares none of its own: `dashboard/src/main.tsx` imports the palette
 density scale, the faces and the document baseline, in that order, above every
 other import (imports evaluate in source order and components carry their own stylesheets, and
 the baseline must be what a component rule outranks). The dashboard's own sheets (`tokens.css`, `base.css`,
-`components.css`, `frame.css`, `screens.css`) come last. The rest are each a
-screen's own, imported by the module that draws it so it arrives with
-that chunk: `create.css`, the create pages'
-(`routes/artifacts/new/CreateShell.tsx`), `charter.css`, the Principles
-editor's, `brand.css`, the brand's, and `folders.css`, the folders'. Each lands after every other sheet, so it selects
-only its own classes (`styles/classes.test.ts`), and never a kit class
-(`TestNoLazyStylesheetCarriesTheDesignSystem`).
+`components.css`, `frame.css`, `screens.css`) come last. The rest are screens'
+own, each imported by the modules that draw its classes so it arrives with
+their chunks. Each lands after every other sheet, so it selects only its own
+classes (`styles/classes.test.ts`, which lists every such sheet), and never a
+kit class (`TestNoLazyStylesheetCarriesTheDesignSystem`).
 
 **There is no alias layer.** Every stylesheet in `dashboard/src` reads the
 package's tokens under their own names (`--color-text-tertiary`,
