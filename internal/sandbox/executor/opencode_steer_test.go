@@ -885,17 +885,16 @@ func (p *openCodePlugin) UnmarshalJSON(raw []byte) error {
 	return json.Unmarshal(raw, (*entry)(p))
 }
 
-// runPlugins is plugins without the removals of OpenCode's own plugins, the two
-// every run's configuration names last, its count plugin
-// ([Paths.OpenCodeCountPlugin]) and its tool-environment plugin
-// ([Paths.OpenCodeToolEnvPlugin]), and the checkouts plugin a run on a box with
-// the note helper names ([Paths.OpenCodeCheckoutsPlugin]), which their own cases
-// hold (opencode_config_test.go, toolenv_test.go, opencode_checkout_test.go).
+// runPlugins is plugins without the removals of OpenCode's own plugins, the
+// three every run's configuration names ([Paths.OpenCodeCountPlugin],
+// [Paths.OpenCodeOverPlugin], and [Paths.OpenCodeToolEnvPlugin] last) and the checkouts plugin a run on a box
+// with the note helper names ([Paths.OpenCodeCheckoutsPlugin]), which their
+// own cases hold (opencode_config_test.go, opencodeover_test.go,
+// toolenv_test.go, opencode_checkout_test.go).
 func runPlugins(plugins []openCodePlugin) []openCodePlugin {
 	return slices.DeleteFunc(slices.Clone(plugins), func(p openCodePlugin) bool {
-		return p.Removes != "" || path.Base(p.Package) == "opencode-tool-env" ||
-			path.Base(p.Package) == "opencode-count" ||
-			path.Base(p.Package) == "opencode-checkouts-plugin"
+		return p.Removes != "" || slices.Contains([]string{"opencode-count", "opencode-over-plugin", "opencode-tool-env",
+			"opencode-checkouts-plugin"}, path.Base(p.Package))
 	})
 }
 

@@ -1223,14 +1223,14 @@ func TestACopilotRunIsPinnedToItsHomeAndTrust(t *testing.T) {
 	want := map[string]string{"COPILOT_HOME": "/box/.copilot", "COPILOT_AUTO_UPDATE": "false",
 		"COPILOT_TELEMETRY_DISABLED": "true", "COPILOT_MCP_TOOL_CACHE": "false", "COPILOT_ALLOW_ALL": "true",
 		"GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS": "true", "GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP": "true",
-		"GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS": "true"}
+		"GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS": "true", "COPILOT_TASK_WAIT_TIMEOUT_SECONDS": "1000000000000"}
 	for k, v := range want {
 		if pins[k] != v {
 			t.Errorf("%s = %q, want %q", k, pins[k], v)
 		}
 	}
 	unset := (Copilot{}).Output(paths).Unset
-	for _, name := range []string{"COPILOT_TASK_WAIT_TIMEOUT_SECONDS", "COPILOT_CLI_DIST_DIR", "COPILOT_OFFLINE"} {
+	for _, name := range []string{"COPILOT_CLI_DIST_DIR", "COPILOT_OFFLINE"} {
 		if !slices.Contains(unset, name) {
 			t.Errorf("%s is not unset", name)
 		}
@@ -1742,5 +1742,40 @@ func TestACopilotCompactionWithNoStatedUsageStillCountsOneRequest(t *testing.T) 
 	_ = eachLine(strings.NewReader(lines[strings.Index(lines, "\n")+1:]), stated, maxLineBytes)
 	if gap, why := stated.spendGap(); gap != "" {
 		t.Errorf("every compaction stated marks (%q, %q), want unmarked", gap, why)
+	}
+}
+
+// A COPILOT RUN IS NOT FAILED BY ITS SUB-AGENT'S ERROR: its main agent was told
+// the sub-agent failed, and answered. The same error of the main agent's own
+// fails the run where no turn answered since, and not where one did. A recorded
+// run, up to where its own answer ended it.
+//
+// Mutations, each red: take any agent's session error for the run's; keep one a
+// later turn answered after.
+func TestACopilotRunIsNotFailedByItsSubAgentsError(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "subagents", "copilot-1.0.114", "failed.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const of = `,"agentId":"0f5f68a6-377a-4a5a-b68f-a89b19446961"}`
+	run, _, ended := strings.Cut(string(raw), `{"type":"abort"`)
+	_, after, _ := strings.Cut(run, `{"type":"session.error"`)
+	after, _, _ = strings.Cut(after, "\n")
+	failed := `{"type":"session.error"` + after
+	if !ended || !strings.HasSuffix(failed, of) {
+		t.Fatal("the record holds no sub-agent's error before its end")
+	}
+	const result = `{"type":"result","exitCode":0}` + "\n"
+	own := strings.TrimSuffix(failed, of) + "}"
+	for name, tc := range map[string]struct{ run, want string }{
+		"a sub-agent's error":                  {run + result, ""},
+		"its own error, a later turn answered": {strings.Replace(run, failed, own, 1) + result, ""},
+		"its own error, that no turn followed": {run + own + "\n" + result, "400 stub refuses"},
+	} {
+		res := (Copilot{}).Parse([]byte(tc.run))
+		if res.Success != (tc.want == "") || !strings.Contains(res.Error, tc.want) || res.Text != "MAIN-DONE" {
+			t.Errorf("%s: success %v, error %q, text %q; want the error %q", name, res.Success, res.Error, res.Text, tc.want)
+		}
 	}
 }

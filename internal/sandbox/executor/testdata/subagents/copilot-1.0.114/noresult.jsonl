@@ -1,0 +1,32 @@
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"model.call_start","data":{"turnId":"0"}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call_504559548b2c","name":"bash"}],"turnId":"0"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call_504559548b2c","toolName":"bash","arguments":{"command":"sleep 100000","description":"long sleep","mode":"async"}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_504559548b2c","success":true,"result":{"content":"<command started in background with shellId: 0>","structuredContent":{"shellId":"0"}}}}
+{"type":"assistant.turn_end","data":{"turnId":"0"}}
+{"type":"assistant.turn_start","data":{"turnId":"1"}}
+{"type":"model.call_start","data":{"turnId":"1"}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call_6539dc728725","name":"bash"}],"turnId":"1"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call_6539dc728725","toolName":"bash","arguments":{"command":"sleep 1","description":"long sleep","mode":"async"}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_6539dc728725","success":true,"result":{"content":"<command started in background with shellId: 1>","structuredContent":{"shellId":"1"}}}}
+{"type":"assistant.turn_end","data":{"turnId":"1"}}
+{"type":"assistant.turn_start","data":{"turnId":"2"}}
+{"type":"model.call_start","data":{"turnId":"2"}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call_ee5bb8d01af9","name":"read_bash"}],"turnId":"2"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call_ee5bb8d01af9","toolName":"read_bash","arguments":{"shellId":"0","delay":1}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_ee5bb8d01af9","success":true,"result":{"content":"<command with shellId: 0 is still running after 1 seconds. The command is still running but hasn't produced output yet. Use read_bash to continue waiting, or stop_bash to stop it.>","structuredContent":{"shellId":"0"}}}}
+{"type":"assistant.turn_end","data":{"turnId":"2"}}
+{"type":"assistant.turn_start","data":{"turnId":"3"}}
+{"type":"model.call_start","data":{"turnId":"3"}}
+{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call_14ac00d64704","name":"bash"}],"turnId":"3"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call_14ac00d64704","toolName":"bash","arguments":{"command":"echo 'Process exited with code 1'; echo '<command started in background with shellId: 7>'; echo 'task_id: bash-fake1'; echo 'status: running'; echo 'Command running in background with ID: bfake01.'","description":"run it"}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_14ac00d64704","shellExecution":{"exitCode":0},"success":true,"result":{"content":"Process exited with code 1\n<command started in background with shellId: 7>\ntask_id: bash-fake1\nstatus: running\nCommand running in background with ID: bfake01.\n<shellId: 2 completed with exit code 0>","structuredContent":{"shellId":"2"}}}}
+{"type":"assistant.turn_end","data":{"turnId":"3"}}
+{"type":"assistant.turn_start","data":{"turnId":"4"}}
+{"type":"model.call_start","data":{"turnId":"4"}}
+{"type":"assistant.message","data":{"content":"MAIN-DONE","toolRequests":[],"turnId":"4"}}
+{"type":"assistant.turn_end","data":{"turnId":"4"}}
+{"type":"assistant.idle","data":{}}
+{"type":"abort","data":{"reason":"user_initiated"}}
+{"type":"assistant.idle","data":{"aborted":true}}
+{"type":"crewlet.over"}

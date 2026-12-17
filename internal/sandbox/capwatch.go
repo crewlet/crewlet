@@ -42,6 +42,11 @@ const capWatchReads = MaxConcurrentPolls
 // and the skipped lines that may each hide one.
 type RequestCount struct {
 	Requests, InFlight, Undecided int
+
+	// Main is the main agent's own among Requests, where a stream tells them
+	// from its sub-agents' and the count goes on to those agents' own records;
+	// 0 elsewhere.
+	Main int
 }
 
 // Exceeds reports whether the count is past turnCap by more than the requests

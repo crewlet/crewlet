@@ -758,6 +758,46 @@ func TestAContinuedGrokSessionIsHandedEachLaunchsInstructions(t *testing.T) {
 	}
 }
 
+// NO GROK LAUNCH STOPS A SHELL ITS SUB-AGENTS STILL USE: Grok Build 2.0.15 counts
+// --background-shell-timeout from the main agent's turn, a sub-agent at work or
+// not, so every launch hands it a wait no run reaches and is ended by its own
+// script ([grokOver]); and the wait for its sub-agents is left unbounded, which
+// --background-wait-timeout would bound as well.
+//
+// Mutation, red: drop the flag, hand it a second, pass the other, or launch
+// with no watch.
+func TestEveryGrokLaunchIsEndedByItsScriptAlone(t *testing.T) {
+	t.Parallel()
+	paths := PathsFor(sandbox.NewFakeSandbox("b"))
+	const session = "11111111-2222-4333-8444-00000000a001"
+	for name, launch := range map[string]struct {
+		req sandbox.RunRequest
+		s   Session
+	}{
+		"fresh": {sandbox.RunRequest{Brief: "Do the task."}, Session{ID: session}},
+		"resumed": {sandbox.RunRequest{Brief: "Go on.", Resume: session, Limits: sandbox.Limits{MaxTurns: 3}},
+			Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}},
+	} {
+		launches := 0
+		script := grokScript(launch.req, launch.s, paths, sandbox.JobStopGrace)
+		if watch, _ := overWatch(paths, grokOver(paths), overInterrupt); !strings.Contains(script, watch) {
+			t.Errorf("the %s launch's script never ends it", name)
+		}
+		for line := range strings.Lines(script) {
+			if !strings.Contains(line, "grok --output-format") {
+				continue
+			}
+			launches++
+			if !strings.Contains(line, " --background-shell-timeout 31536000 ") || strings.Contains(line, "--background-wait-timeout") {
+				t.Errorf("the %s launch stops a shell, or no longer waits on its sub-agents: %s", name, line)
+			}
+		}
+		if launches == 0 {
+			t.Errorf("the %s launch's script runs no grok", name)
+		}
+	}
+}
+
 // NO MEMORY-V2 STORE AND NO CAPTURE CALL IN A SEAT'S BOX: every launch, new
 // or resumed, web denied or not, capped or not, passes --no-memory, which
 // outranks GROK_MEMORY and every config layer (measured on 2.0.15), and the
@@ -928,5 +968,26 @@ func TestARunThatWritesGrokMemoryMarksItsSpendShort(t *testing.T) {
 	}
 	if gap, _ := gapOf(&grokEvents{}, whole); gap != "" {
 		t.Errorf("a run that wrote no memory marks %q, want no gap", gap)
+	}
+}
+
+// A GROK RUN WHOSE MAIN AGENT WAS REFUSED ONCE AND WENT ON SUCCEEDS: 2.0.15 writes
+// the first prompt's `error` only as it exits, though a turn a sub-agent's end
+// opened answered since. The script's line says the latest turn ended by itself;
+// without it the refusal is how the run ended.
+//
+// Mutations, each red: take the error for the run's end whatever followed; take
+// any failed run for one that went on.
+func TestAGrokRunThatWentOnFromARefusalSucceeds(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"recovered", "recoveredshell"} {
+		lines := subagentLines(t, Grok{}, "2.0.15", name)
+		if res := (Grok{}).Parse([]byte(strings.Join(lines, "\n") + "\n")); !res.Success || res.Text != "MAIN-DONE" || res.Error != "" {
+			t.Errorf("%s: success %v, text %q, error %q; want a success and MAIN-DONE", name, res.Success, res.Text, res.Error)
+		}
+		refused := slices.DeleteFunc(lines, func(l string) bool { return strings.Contains(l, `"`+grokTurnDone+`"`) })
+		if res := (Grok{}).Parse([]byte(strings.Join(refused, "\n") + "\n")); res.Success || !strings.Contains(res.Error, "refuses this request") {
+			t.Errorf("%s, its latest turn failed: success %v, error %q; want the refusal", name, res.Success, res.Error)
+		}
 	}
 }

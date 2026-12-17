@@ -95,6 +95,7 @@ const (
 	SpendWhyRequestLogsUnread  SpendGapWhy = "request logs unread"
 	SpendWhyRequestLogPartial  SpendGapWhy = "request log line unread"
 	SpendWhySubagentCut        SpendGapWhy = "sub-agent cut while working"
+	SpendWhySummaryUnstated    SpendGapWhy = "step limit's summary states no usage"
 	SpendWhyDeliveryFailed     SpendGapWhy = "sub-agents' delivery turn failed"
 	SpendWhyRequestLost        SpendGapWhy = "lost request sent again"
 	SpendWhyReplyDropped       SpendGapWhy = "reply dropped for a newer message"
@@ -112,8 +113,8 @@ var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, Spe
 	SpendWhyRecordTokensUnread,
 	SpendWhyUsageLineUnread, SpendWhyEndedUnsaid, SpendWhyInterrupted, SpendWhyStreamMissing, SpendWhyBoxLost, SpendWhyStopUnread,
 	SpendWhyMemoryUncounted, SpendWhyUsageLineMissing, SpendWhyCompactionUnread, SpendWhyRequestLogsUnread, SpendWhyRequestLogPartial,
-	SpendWhySubagentCut, SpendWhyDeliveryFailed, SpendWhyRequestLost, SpendWhyReplyDropped, SpendWhyLostUnread,
-	SpendWhyJobKilled}
+	SpendWhySubagentCut, SpendWhySummaryUnstated, SpendWhyDeliveryFailed, SpendWhyRequestLost, SpendWhyReplyDropped,
+	SpendWhyLostUnread, SpendWhyJobKilled}
 
 // Valid reports whether w is one of [SpendGapWhys]: a reason a newer build
 // writes is a value this one shows as it stands, never a panic.

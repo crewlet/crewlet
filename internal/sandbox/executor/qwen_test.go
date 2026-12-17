@@ -68,7 +68,7 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 		`"enableManagedAutoDream":false`, `"enableAutoSkill":false`, `"usageStatisticsEnabled":false`,
 		`"enableAutoUpdate":false`,
 		`"chatRecording":true`, `"enableFollowupSuggestions":false`,
-		`"directories":["` + p.QwenSkills() + `"]`, `"matcher":"skill"`, `"matcher":"^agent$"`, `"timeout":10,"type":"command"`,
+		`"directories":["` + p.QwenSkills() + `"]`, `"matcher":"skill"`, `"timeout":10,"type":"command"`,
 	} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("the settings lack %s:\n%s", want, raw)
@@ -107,12 +107,8 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 
 	bare := sandbox.RunRequest{System: "SYSTEM", Brief: "x"}
 	settings, helper, b, p = writtenQwen(t, bare)
-	// EVERY RUN KEEPS ITS SUBAGENTS INLINE, wired or not: its one turn is all
-	// there is to hear one in.
-	inline := `{"PreToolUse":[{"hooks":[{"command":"node '` + p.QwenHelper() +
-		`' inline","timeout":10,"type":"command"}],"matcher":"^agent$"}]}`
-	if hooks, _ := json.Marshal(settings["hooks"]); string(hooks) != inline {
-		t.Errorf("a run wired to nothing has the hooks %s, want %s", hooks, inline)
+	if hooks := settings["hooks"]; hooks != nil {
+		t.Errorf("a run wired to nothing has the hooks %v, want none", hooks)
 	}
 	if agents, _ := json.Marshal(settings["agents"]); string(agents) != `{"defaultBackground":false}` {
 		t.Errorf("the run's subagents are set %s, want them inline by default", agents)

@@ -622,8 +622,7 @@ func copilotOnDemand(paths Paths, session string, at packAt) string {
 // copilotSwitchesOff is every variable that changes how a Copilot run reaches
 // its model, how long it waits or what code runs, removed whatever set it
 // (1.0.114): COPILOT_OFFLINE cuts it off its model; the compaction thresholds
-// and COPILOT_TASK_WAIT_TIMEOUT_SECONDS move compaction and the wait for
-// background agents; COPILOT_ASSISTED_APPROVAL puts a judge before approvals;
+// move compaction; COPILOT_ASSISTED_APPROVAL puts a judge before approvals;
 // and the binary's loader (sea-loader.js) runs code not its own package's
 // where COPILOT_CLI_DIST_DIR names a directory whose index.js it runs, or
 // COPILOT_SEA_EXTRACT_ONLY has it unpack and exit (measured). Not
@@ -633,7 +632,7 @@ func copilotOnDemand(paths Paths, session string, at packAt) string {
 // directories and the loader's cache homes stay.
 var copilotSwitchesOff = []string{
 	"COPILOT_OFFLINE", "COPILOT_BACKGROUND_COMPACTION_THRESHOLD", "COPILOT_BUFFER_EXHAUSTION_THRESHOLD",
-	"COPILOT_TASK_WAIT_TIMEOUT_SECONDS", "COPILOT_ASSISTED_APPROVAL",
+	"COPILOT_ASSISTED_APPROVAL",
 	"COPILOT_CLI_DIST_DIR", "COPILOT_SEA_EXTRACT_ONLY",
 }
 
@@ -653,6 +652,12 @@ func (Copilot) Output(paths Paths) Output {
 // hooks and skills load exactly as under trustedFolders.
 const copilotTrust = "true"
 
+// copilotTaskWait is the COPILOT_TASK_WAIT_TIMEOUT_SECONDS every run sets: no
+// bound, where Copilot stops waiting for its background agents ten minutes
+// after the main agent's turn by default and ends the run without them
+// (1.0.114). Thirty thousand years, since at 0 it stops waiting at once.
+const copilotTaskWait = "1000000000000"
+
 // copilotPromptMode is the variables that load in prompt mode what an
 // interactive session loads from a trusted repository: its hooks, its MCP
 // servers and its extensions. Each is read as exactly `true` (the 1.0.114
@@ -664,8 +669,9 @@ var copilotPromptMode = []string{"GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS",
 // Pins is the run's home and posture, over whatever the seat's env, the image
 // or a profile set: COPILOT_HOME ([Paths.CopilotHome]); updates, the client's
 // telemetry and the MCP tool cache off (a cached list showed the previous run's
-// tools, measured); the folder trusted ([copilotTrust]); and a repository's
-// hooks, MCP servers and extensions loaded ([copilotPromptMode]).
+// tools, measured); the folder trusted ([copilotTrust]); no bound on the wait
+// for background agents ([copilotTaskWait]); and a repository's hooks, MCP
+// servers and extensions loaded ([copilotPromptMode]).
 func (Copilot) Pins(_ context.Context, _ sandbox.RunRequest, paths Paths) []Pinned {
 	pins := []Pinned{
 		{Name: "COPILOT_HOME", Value: paths.CopilotHome()},
@@ -673,6 +679,7 @@ func (Copilot) Pins(_ context.Context, _ sandbox.RunRequest, paths Paths) []Pinn
 		{Name: "COPILOT_TELEMETRY_DISABLED", Value: "true"},
 		{Name: "COPILOT_MCP_TOOL_CACHE", Value: "false"},
 		{Name: "COPILOT_ALLOW_ALL", Value: copilotTrust},
+		{Name: "COPILOT_TASK_WAIT_TIMEOUT_SECONDS", Value: copilotTaskWait},
 	}
 	for _, name := range copilotPromptMode {
 		pins = append(pins, Pinned{Name: name, Value: "true"})

@@ -236,87 +236,22 @@ func (Muse) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, e
 	return &museTraceCount{}, nil
 }
 
-// threadsCount implements [threadsCounted].
-func (Muse) threadsCount(root *recordCount) boxCount { return &museThreadsCount{root: root} }
-
-// museThreadsCount is a Muse Code run's live count: its main thread's record
-// and each subagent's the script named ([musePointer]), a workflow's agents
-// among them, each counted by the rule its collection counts the lines the
-// script appends of it by ([museChildUsage]): its traces past the lines it held
-// as the run began, and its compactions' summaries.
-type museThreadsCount struct {
-	root     *recordCount
-	children []*recordCount
-	most     sandbox.RequestCount
+// threadsCount implements [threadsCounted]: the main thread's record and each
+// subagent's the script named ([musePointer]), a workflow's agents among them,
+// each counted by the rule its collection counts the lines the script appends of
+// it by ([museChildUsage]): its traces past the lines it held as the run began,
+// and its compactions' summaries.
+func (Muse) threadsCount(root *recordCount) boxCount {
+	return threadRecordsOf(root, threadRecords{names: Paths.MuseChildRecords, holds: museChildPlace,
+		record: museChildRecord{}})
 }
 
-// Read implements [boxCount]: a record that could not be read fails the read,
-// the others' count still standing.
-func (c *museThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
-	_, err := c.root.Read(ctx, box)
-	errs := []error{err}
-	if c.root.path != "" {
-		errs = append(errs, c.name(ctx, box))
-	}
-	for _, child := range c.children {
-		_, err := child.Read(ctx, box)
-		errs = append(errs, err)
-	}
-	own, _ := c.root.rec.(*museTraceCount)
-	if own == nil {
-		return c.most, errors.Join(errs...)
-	}
-	requests, undecided := own.requests(), own.undecided()
-	for _, child := range c.children {
-		if t, _ := child.rec.(*museTraceCount); t != nil {
-			requests += t.requests()
-			undecided += t.undecided()
-		}
-	}
-	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.root.inFlight,
-		Undecided: max(c.most.Undecided, undecided)}
-	return c.most, errors.Join(errs...)
-}
-
-// name starts a count of each subagent's record the script newly named, held
-// to the main thread's session directory's `subagent/` tree, as the run can
-// write the names too; and to [spawnedRecordsMost] of them.
-func (c *museThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error {
-	raw, err := box.ReadFile(ctx, PathsFor(box).MuseChildRecords())
-	if err != nil {
-		return fmt.Errorf("executor: reading the names of the run's subagents' records: %w", err)
-	}
-	under := c.root.path[:strings.LastIndex(c.root.path, "/")] + "/subagent/"
-	for _, line := range strings.Split(string(raw), "\n") {
-		if len(c.children) >= spawnedRecordsMost {
-			return nil
-		}
-		before, named, ok := strings.Cut(line, " ")
-		skip := lineCount(before)
-		if !ok || skip < 0 || !museChildPlace(under, named) || slices.ContainsFunc(c.children,
-			func(r *recordCount) bool { return r.path == named }) {
-			continue
-		}
-		c.children = append(c.children, &recordCount{harness: museChildRecord{}, path: named, skip: skip,
-			bound: c.root.bound, readBytes: c.root.readBytes, inFlight: c.root.inFlight})
-	}
-	return nil
-}
-
-// museChildPlace reports whether p is a subagent's record under the tree
-// under: a session.jsonl below it with no part that climbs, stays or names
-// nothing, as `find` lists one, a subagent's own subagents' included.
-func museChildPlace(under, p string) bool {
-	rest, ok := strings.CutPrefix(p, under)
-	if !ok || !strings.HasSuffix(rest, "/session.jsonl") {
-		return false
-	}
-	for _, part := range strings.Split(rest, "/") {
-		if part == "" || part == "." || part == ".." {
-			return false
-		}
-	}
-	return true
+// museChildPlace reports whether p is a subagent's record of the session whose
+// main thread's is root: a session.jsonl below its `subagent/` tree, as `find`
+// lists one, a subagent's own subagents' included.
+func museChildPlace(_ Paths, root, p string) bool {
+	parts, ok := partsUnder(root[:strings.LastIndex(root, "/")]+"/subagent", p)
+	return ok && len(parts) > 1 && parts[len(parts)-1] == "session.jsonl"
 }
 
 // museChildRecord is a subagent's record as a record: its place is in the names
