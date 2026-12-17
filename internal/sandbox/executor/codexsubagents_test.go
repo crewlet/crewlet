@@ -260,6 +260,26 @@ func TestACodexRunAtItsCapTakesNoFurtherTurn(t *testing.T) {
 	}
 }
 
+// A CODEX RUN WHOSE PROVIDER STATES NO USAGE STILL HOLDS ITS CAP: its rollout
+// records no response (measured on 0.171.0, a provider whose responses state
+// no usage), so the cap counts the run's own turns, each at least one
+// request: at a cap of one, its own turn leaves room for no further one, and
+// the result it left undelivered is marked.
+//
+// Mutation: count the cap by the stated responses alone, and the run turns again.
+func TestACodexRunWhoseProviderStatesNoUsageStillHoldsItsCap(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+	plantFile(t, filepath.Join(record, "no-usage"), "")
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Limits: sandbox.Limits{MaxTurns: 1}})
+	if execs := recorded(t, record, "execs"); len(execs) != 1 {
+		t.Errorf("execs %q; want the run's own turn alone", execs)
+	}
+	if res.SubagentGap != types.SubagentCut {
+		t.Errorf("the run is marked %q; want cut", res.SubagentGap)
+	}
+}
+
 // A CODEX RUN WHOSE FURTHER TURN FAILS KEEPS ITS ANSWER, MARKED CUT: the
 // further turn is the engine's delivery, not the main agent's work, so the run
 // keeps its last turn's answer and status, says the delivery failed beside it,
