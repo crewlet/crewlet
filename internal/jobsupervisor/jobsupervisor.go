@@ -1,0 +1,110 @@
+// Package jobsupervisor is the process a `direct` box's job runs under:
+// `crewlet job-supervisor <grace> <command...>`, this same binary, which starts
+// the command as its child and, once it is over, ends everything it left.
+//
+// # Why a process, and not the engine
+//
+// A job is a tree an agent controls. A process in it that starts a session of
+// its own (setsid, a double fork, a daemon) leaves the job's process group, and
+// once its parent exits nothing in the kernel's table ties it to the job: it is
+// init's child, like any other. Signalling the group never reaches it.
+//
+// Linux ties it back for a process that asked to be a CHILD SUBREAPER: an
+// orphan is handed to its nearest living ancestor that is one, not to init. So
+// with one above the job, everything the job ever starts stays below it
+// whatever it does to its session, its group or its environment, and
+// [procgroup.Under] finds it.
+//
+// The engine is not that ancestor. It would inherit the orphans of every job
+// and of every other child it has with no way to tell them apart, it would have
+// to reap them beside os/exec's own waits, and its restart, which a direct job
+// outlives on purpose, would let go of them all.
+//
+// # What it does
+//
+// It leads the job's session and process group, so the pid and start time a box
+// records are its own, and the job is over when it exits. It starts the command
+// in that same group with the streams and environment it was given, reaps
+// whatever dies below it, and ends what is left ([procgroup.End]: SIGTERM, the
+// grace, SIGKILL, and the grace again for the kernel) when either happens:
+//
+//   - the command ends, however it ends, the engine running or not;
+//   - it is sent SIGTERM, which is how the engine ends a job before its time.
+//
+// Then it exits. No other signal ends it but SIGKILL, which the engine sends
+// only once nothing is left below it.
+//
+// # What it cannot do
+//
+// A direct job runs as the engine's own user, so it can kill its supervisor,
+// and what it had already detached is then nobody's. The box's environment
+// marks every process started in it, and the engine looks for the mark when the
+// box is kept or released (internal/sandbox). A run that kills its supervisor
+// AND clears its processes' environment leaves them running: `direct` is no
+// isolation boundary, and docs/concepts/code-sandbox.md says so.
+//
+// # It reads nothing but its argument
+//
+// As internal/mcprelay does, and for its reason: the environment is the box's,
+// not the engine's. The command arrives on argv, which is where a job's command
+// line already was.
+//
+// Linux alone: no other platform has a subreaper, and elsewhere a job starts
+// with no supervisor.
+package jobsupervisor
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"syscall"
+	"time"
+)
+
+// Command is the subcommand a supervisor runs as, one name for the binary's
+// dispatch, the argv a box starts and the test binaries that stand in for the
+// engine ([DispatchIfSupervisor]).
+const Command = "job-supervisor"
+
+// Argv is the command that supervises argv: exe is this binary, and grace is
+// what each process argv leaves behind is given between SIGTERM and SIGKILL.
+func Argv(exe string, grace time.Duration, argv []string) []string {
+	return append([]string{exe, Command, grace.String()}, argv...)
+}
+
+// Run supervises the command in args, `<grace> <command...>`, and returns once
+// nothing it started is running. The command's own result is not reported: a
+// job writes its result to its box's files, which is all its reader reads.
+func Run(args []string, stderr io.Writer) error {
+	if len(args) < 2 {
+		fmt.Fprintf(stderr, "usage: crewlet %s <grace> <command...>\n", Command)
+		return errors.New("job-supervisor: expects a grace and the command to run")
+	}
+	grace, err := time.ParseDuration(args[0])
+	if err != nil || grace <= 0 {
+		return fmt.Errorf("job-supervisor: %q is not a grace: want a duration such as 5s", args[0])
+	}
+	return supervise(grace, args[1:], stderr)
+}
+
+// DispatchIfSupervisor runs this process as a supervisor when it was started as
+// one and exits; otherwise it returns at once.
+//
+// For every test binary that starts a job in a direct box: the box names its
+// own executable, under `go test` the test binary, which without this would run
+// its whole suite once per job. The binary's own dispatch is [Run] in its
+// command switch.
+func DispatchIfSupervisor() {
+	if len(os.Args) < 2 || os.Args[1] != Command {
+		return
+	}
+	code := 0
+	if err := Run(os.Args[2:], os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		code = 1
+	}
+	// NOT os.Exit: a race-built binary that exits 0 sleeps a second in the race
+	// runtime's finaliser, and a box's job is over only when this process is.
+	syscall.Exit(code)
+}
