@@ -523,6 +523,14 @@ func TestATokenPipedToBeStoredIsBounded(t *testing.T) {
 	if _, err := tokenFromReader(strings.NewReader(" \n")); err == nil {
 		t.Error("whitespace alone was taken as a token")
 	}
+	// A TOKEN PASTED ACROSS LINES, or one a terminal's bell ran into, is no
+	// token: stored, it signs nothing in. Mutation: trim only the ends again.
+	for _, broken := range []string{"sk-ant-oat01-AB\nCD\n", "sk-ant-oat01-AB CD", "sk-ant-oat01-ABCD\x07"} {
+		if got, err := tokenFromReader(strings.NewReader(broken)); err == nil ||
+			!strings.Contains(err.Error(), "pipe the token alone, on one line") || strings.Contains(err.Error(), "AB") {
+			t.Errorf("%q read as %q, %v; want it refused, naming no part of it", broken, got, err)
+		}
+	}
 	endless := &endlessReader{}
 	if _, err := tokenFromReader(endless); !errors.Is(err, secrets.ErrValueTooLarge) {
 		t.Fatalf("a stream that never ends answered %v, want ErrValueTooLarge", err)
@@ -658,6 +666,46 @@ func TestARefusedMintNeverRepeatsTheTokenItSaw(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// -print-token ON A TERMINAL IS REFUSED BEFORE ANYTHING IS MINTED OR READ. Asked
+// only at the print, the vendor had already minted a token that was then
+// neither stored nor printed: one nobody holds.
+//
+// Mutation: ask at the print again, and the mint runs and stdin is read.
+func TestPrintingATokenToATerminalIsRefusedBeforeTheMint(t *testing.T) {
+	t.Parallel()
+	terminal, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0) // a character device, as a tty is
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = terminal.Close() })
+	minted := filepath.Join(t.TempDir(), "minted")
+	p, err := harness.New(harness.Config{
+		Key: "claude", Harness: "claude-code", Model: "sonnet", StateDir: t.TempDir(),
+		Timeout: 30 * time.Second, MaxConcurrent: 1,
+		Overrides: map[string]any{"binary": "sh",
+			"capture_token_args": []any{"-c", "touch '" + minted + "'; echo sk-ant-oat01-MINTED"}},
+		Auth: harness.Auth{Mode: harness.AuthSubscription},
+	})
+	if err != nil {
+		t.Fatalf("harness.New: %v", err)
+	}
+	for _, req := range []loginRequest{{captureToken: true}, {tokenStdin: true}} {
+		stdin := &endlessReader{}
+		req.printToken, req.key, req.stdin = true, "claude", stdin
+		req.providers = []harnessProvider{{key: "claude", provider: p}}
+		err := loginLLM(t.Context(), req, terminal, &bytes.Buffer{})
+		if !errors.Is(err, errPrintTokenOnTerminal) {
+			t.Errorf("capture %t: loginLLM = %v, want the terminal refused", req.captureToken, err)
+		}
+		if stdin.read > 0 {
+			t.Errorf("capture %t: read %d bytes of stdin before the refusal", req.captureToken, stdin.read)
+		}
+	}
+	if _, statErr := os.Stat(minted); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Errorf("the minting command ran before the refusal (%v)", statErr)
 	}
 }
 
