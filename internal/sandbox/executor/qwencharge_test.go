@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -244,4 +245,148 @@ func TestAQwenRunIsChargedEachLineWhateverModelItNames(t *testing.T) {
 		t.Errorf("charged %d in (%d cached), %d out, $%v; want both lines' tokens and no price: 5000 in "+
 			"(100 cached), 50 out", res.InputTokens, res.CacheReadTokens, res.OutputTokens, res.CostUSD)
 	}
+}
+
+// qwenContinued is the runs of testdata/qwen/0.28.4/continued: each a session's
+// second run, a real launch against a stand-in (the home's path rewritten and
+// the stream's listing of commands left out), with the lines its chat file held
+// as it began. in and out are what the stand-in charged the second run, over
+// answer requests answered.
+var qwenContinued = []struct {
+	name                   string
+	began, in, out, answer int
+}{
+	{name: "finished", began: 23, in: 10009, out: 200, answer: 2},
+	{name: "stopped-in-a-tool", began: 14, in: 5002, out: 100, answer: 1},
+	{name: "unanswered", began: 18, in: 10007, out: 200, answer: 2},
+	{name: "failed-request", began: 26, in: 10011, out: 200, answer: 2},
+}
+
+// qwenContinuedBox is a box as continued run c left it, and its usage file's
+// line of each run.
+func qwenContinuedBox(t *testing.T, runner *executor.Runner, name string, began int) (*sandbox.FakeSandbox, []string) {
+	t.Helper()
+	chat, stream := qwenRunFixture(t, "continued", name)
+	raw, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "continued", name+".usage.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := strings.SplitAfter(string(raw), "\n")
+	if len(usage) != 3 {
+		t.Fatalf("the fixture's usage file holds %d lines, want one a run", len(usage)-1)
+	}
+	b := qwenChargeBox(t, runner, chat, began, stream, "0")
+	p := executor.PathsFor(b)
+	b.Put(p.QwenRunStart(), fmt.Sprintf("%s %d\n", fixtureSession, began))
+	b.Put(p.QwenUsageBefore(), fmt.Sprintf("%d\n", len(usage[0])))
+	b.Put(p.QwenUsageRecord(), string(raw))
+	return b, usage
+}
+
+// A CONTINUED RUN IS CHARGED ONLY THE REQUESTS IT MADE, AND HELD TO ITS CAP BY
+// THEM: as it resumes a session Qwen Code replays the chat file's requests,
+// answered and failed, into the counters its usage line states, so the line
+// holds the session's earlier runs' beside the run's own.
+//
+// Mutation: charge the usage line whole, take off the earlier requests without
+// the failed ones, or their tokens without their count, and a row goes red.
+func TestAContinuedQwenCodeRunIsChargedOnlyItsOwnRequests(t *testing.T) {
+	t.Parallel()
+	for _, c := range qwenContinued {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			runner := executor.New(executor.QwenCode{})
+			b, _ := qwenContinuedBox(t, runner, c.name, c.began)
+			res := qwenCharged(t, runner, b)
+			if res.InputTokens != c.in || res.OutputTokens != c.out || res.SpendGap != "" {
+				t.Errorf("charged %d in, %d out, marked %q (%q); want its own %d and %d, unmarked", res.InputTokens,
+					res.OutputTokens, res.SpendGap, res.SpendGapWhy, c.in, c.out)
+			}
+			for turnCap, over := range map[int]bool{c.answer: false, c.answer - 1: c.answer > 1} {
+				if turnCap == 0 {
+					continue
+				}
+				got, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(got.Error, "was exceeded") != over {
+					t.Errorf("a run of %d requests under a cap of %d says %q; want it over its cap = %v", c.answer, turnCap,
+						got.Error, over)
+				}
+			}
+		})
+	}
+}
+
+// A CONTINUED RUN WHOSE EARLIER REQUESTS DO NOT READ IS NEVER CHARGED THE
+// SESSION'S TOTAL: the usage line cannot be told apart from the earlier runs'
+// spend, so the run keeps its record's charge, marked short, or reads unknown.
+//
+// Mutation: charge the line whole where the chat file is gone, where an earlier
+// answer's tokens do not read, or where the line shows less than the chat file
+// held, and a row goes red.
+func TestAContinuedQwenCodeRunOfAnUnreadSessionIsNeverChargedTheSession(t *testing.T) {
+	t.Parallel()
+	c := qwenContinued[0]
+	for _, u := range []struct {
+		name    string
+		leave   func(b *sandbox.FakeSandbox, p executor.Paths, usage []string)
+		in, out int
+		gap     types.SpendGap
+	}{
+		{"no chat file", func(b *sandbox.FakeSandbox, p executor.Paths, _ []string) { b.Put(p.CountRecord(), "") },
+			0, 0, types.SpendUnknown},
+		{"nor where it began", func(b *sandbox.FakeSandbox, p executor.Paths, _ []string) {
+			b.Put(p.CountRecord(), "")
+			b.Put(p.QwenRunStart(), "")
+		}, 0, 0, types.SpendUnknown},
+		{"an earlier answer too long to read", func(b *sandbox.FakeSandbox, p executor.Paths, _ []string) {
+			qwenPadEarlier(t, b, p)
+		}, c.in, c.out, types.SpendCut},
+		{"a line of fewer tokens than the chat file held", func(b *sandbox.FakeSandbox, p executor.Paths, usage []string) {
+			b.Put(p.QwenUsageRecord(), usage[0]+`{"models":{"stub-model":{"requests":5,"inputTokens":10009,`+
+				`"outputTokens":200,"cachedTokens":0}}}`+"\n")
+		}, c.in, c.out, types.SpendCut},
+	} {
+		t.Run(u.name, func(t *testing.T) {
+			t.Parallel()
+			runner := executor.Bounded(executor.New(executor.QwenCode{}), sandbox.MaxFailureBytes, qwenLineBytes)
+			b, usage := qwenContinuedBox(t, runner, c.name, c.began)
+			p := executor.PathsFor(b)
+			// THE STREAM STATES NOTHING HERE, so that only the line could charge.
+			if u.in == 0 {
+				b.Put(executor.QwenCode{}.Output(p).Stdout, "")
+			}
+			u.leave(b, p, usage)
+			res := qwenCharged(t, runner, b)
+			if res.InputTokens != u.in || res.OutputTokens != u.out || res.SpendGap != u.gap {
+				t.Errorf("charged %d in, %d out, marked %q (%q); want %d, %d, %q", res.InputTokens, res.OutputTokens,
+					res.SpendGap, res.SpendGapWhy, u.in, u.out, u.gap)
+			}
+		})
+	}
+}
+
+// qwenLineBytes is the line bound those runs are collected under.
+const qwenLineBytes = 64 << 10
+
+// qwenPadEarlier makes the first answered request of b's chat file a line past
+// the bound a record's line is read whole within.
+func qwenPadEarlier(t *testing.T, b *sandbox.FakeSandbox, p executor.Paths) {
+	t.Helper()
+	named, err := b.ReadFile(t.Context(), p.CountRecord())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, _, _ := strings.Cut(string(named), "\n")
+	chat, err := b.ReadFile(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const head = `"event.name":"qwen-code.api_response",`
+	if !strings.Contains(string(chat), head) {
+		t.Fatal("the fixture's chat file holds no answered request")
+	}
+	b.Put(path, strings.Replace(string(chat), head, head+`"pad":"`+strings.Repeat("x", qwenLineBytes)+`",`, 1))
 }

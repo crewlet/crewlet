@@ -305,11 +305,16 @@ func (qwenChatRecord) collectsFromRecord() {}
 // written whole by Qwen Code with its keys in this order (0.28.4).
 const qwenResponseHead = `"subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_response"`
 
+// qwenErrorHead opens the line of a request that failed, as qwenResponseHead
+// does an answered one's.
+const qwenErrorHead = `"subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_error"`
+
 // qwenChatCount is a chat file's count of its answered requests and what they
-// spent: uncharged is the requests it counted whose tokens it could not read.
+// spent: uncharged is the requests it counted whose tokens it could not read,
+// and failed its api_error lines, which n leaves out.
 type qwenChatCount struct {
-	n, unread, uncharged int
-	spend                runSpend
+	n, unread, uncharged, failed int
+	spend                        runSpend
 }
 
 // Line counts an answered request's line and charges its tokens, which hold
@@ -339,7 +344,13 @@ func (q *qwenChatCount) Line(line []byte) {
 		return
 	}
 	ev := entry.SystemPayload.UIEvent
-	if entry.Type != "system" || entry.Subtype != "ui_telemetry" || ev.Name != "qwen-code.api_response" {
+	if entry.Type != "system" || entry.Subtype != "ui_telemetry" {
+		return
+	}
+	if ev.Name == "qwen-code.api_error" {
+		q.failed++
+	}
+	if ev.Name != "qwen-code.api_response" {
 		return
 	}
 	q.n++
@@ -358,6 +369,8 @@ func (q *qwenChatCount) Skipped(line LongLine) {
 	case bytes.Contains(line.Head, []byte(`"type":"system"`)) && bytes.Contains(line.Head, []byte(qwenResponseHead)):
 		q.n++
 		q.uncharged++
+	case bytes.Contains(line.Head, []byte(`"type":"system"`)) && bytes.Contains(line.Head, []byte(qwenErrorHead)):
+		q.failed++
 	case windowField(line.Head, "type", false) == "":
 		q.unread++
 	}
@@ -365,7 +378,8 @@ func (q *qwenChatCount) Skipped(line LongLine) {
 
 // recordSpend implements [recordSpender].
 func (q *qwenChatCount) recordSpend() recordSpend {
-	return recordSpend{spend: q.spend, requests: q.n, uncharged: q.uncharged, unread: q.unread}
+	return recordSpend{spend: q.spend, requests: q.n, uncharged: q.uncharged, unread: q.unread,
+		failed: q.failed}
 }
 
 func (q *qwenChatCount) requests() int  { return q.n }
