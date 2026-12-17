@@ -253,6 +253,12 @@ var trustDoors = map[string]trustDoor{
 	"internal/engine/runsaround.go:file": {vendor, []string{
 		"internal/engine.TestAnotherRunsMessageIsReadFencedAtTheNextStepAsInformation",
 	}},
+	// A FOLLOW-UP'S TASK, as its fire's brief hands it back to the seat that
+	// scheduled it (ADR-0212): its own model's earlier words, so the rule for
+	// a kept session (ExecutorSession), read at the least trust.
+	"internal/events/types/task.go:Quoted": {vendor, []string{
+		"internal/events/types.TestAFollowUpsTaskIsFencedAsTheSeatsOwnEarlierWords",
+	}},
 	// A LOST SESSION'S NEWEST SUMMARY, as a brief hands it to the run that does
 	// not continue that session (ADR-0073's amendment): its harness's model's
 	// account of a past run, written from tool output and people's words, so
