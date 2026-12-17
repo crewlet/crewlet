@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -230,6 +231,38 @@ func TestAKimiGoalRunHeldToItsCapIsStoppedAtIt(t *testing.T) {
 		if !c.exceeded && (!res.RoundCapped || !strings.Contains(res.Error, "turn cap")) {
 			t.Errorf("%s: result = %+v, want it read as stopped at its cap", c.name, res)
 		}
+	}
+}
+
+// A KIMI RUN WHOSE CAP CUT A SUB-AGENT AT WORK WAS STOPPED AT ITS CAP, though its
+// main agent's last turn ended beside the cancel: the recorded run's, two
+// sub-agents in the background and a cap of five, reached as one still worked.
+// With none cut, such a run is the success its last turn says.
+//
+// Mutation: read the last turn's outcome alone.
+func TestAKimiRunWhoseCapCutASubAgentIsStoppedAtIt(t *testing.T) {
+	t.Parallel()
+	raw := string(kimiFixture(t, "2.7.2", "subagents/bgtwocapped.stream.jsonl"))
+	if strings.Count(raw, `{"type":"subagent.cancelled","subagentId":"agent-1"`) != 1 || !strings.Contains(raw, `"type":"crewlet.turn_cap"`) {
+		t.Fatal("the record's cap cut no sub-agent")
+	}
+	dec := &kimiEvents{}
+	if err := eachLine(strings.NewReader(raw), dec, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	if res := dec.Result(); res.Success || !res.RoundCapped || !strings.Contains(res.Error, "turn cap") || res.Text == "" {
+		t.Errorf("result = %+v, want it stopped at its cap, its answer kept", res)
+	}
+	if gap := dec.subagentGap(); gap != types.SubagentCut || !dec.subagentUnpaid() {
+		t.Errorf("its sub-agents are marked %q, charged whole %v, want cut and short", gap, !dec.subagentUnpaid())
+	}
+	// The run whose sub-agent was read before its cap: no sub-agent is cut.
+	heard := &kimiEvents{}
+	if err := eachLine(strings.NewReader(string(kimiFixture(t, "2.7.2", "subagents/readcapped.stream.jsonl"))), heard, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	if res := heard.Result(); !heard.capped || !res.Success || res.RoundCapped || heard.subagentGap() != "" {
+		t.Errorf("with none cut: result = %+v, capped %v, marked %q, want a success", res, heard.capped, heard.subagentGap())
 	}
 }
 

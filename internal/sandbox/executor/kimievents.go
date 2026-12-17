@@ -664,7 +664,9 @@ func (d *kimiEvents) Result() sandbox.Result {
 		res.Error = fmt.Sprintf("the run was ended on request, and exited with status %d", d.code)
 	case d.turns == 0:
 		res.Error = "the harness ended its run before any turn of it ended"
-	case d.capped && last.Outcome != "completed":
+	case d.capped && (last.Outcome != "completed" || d.subagentGap() == types.SubagentCut):
+		// A TURN THAT ENDED BESIDE THE CANCEL is still the cap's end where the
+		// cancel cut a sub-agent, or its answer, off.
 		res.Error = "the run reached its turn cap: its session was cancelled as the capped request began, a goal's " +
 			"turns counted with the rest"
 		res.RoundCapped = true
