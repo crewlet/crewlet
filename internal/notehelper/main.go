@@ -394,9 +394,11 @@ type flags struct {
 	// agy-save's: the conversation's store, and the file its save is written to.
 	db, out string
 	// codex-settle's: read the run's sub-agents once rather than until none
-	// works, and the lines of -rollout an earlier run wrote.
-	once  bool
-	after int
+	// works, the lines of -rollout an earlier run wrote, and the file holding
+	// the threads it last found undelivered.
+	once        bool
+	after       int
+	undelivered string
 }
 
 // run is the whole program: the exit status for args, the environment

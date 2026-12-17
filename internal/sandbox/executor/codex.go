@@ -568,7 +568,7 @@ func (Codex) Parse(stdout []byte) sandbox.Result { return decodeAll(&codexEvents
 func (Codex) artifactFiles(p Paths) []string {
 	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
-		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexFollowUp(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
+		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexUndelivered(), p.CodexUndelivered() + ".next", p.CodexFollowUp(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(),
 		p.WorkDir() + "/codex-server.log"}
 }

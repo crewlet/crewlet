@@ -289,6 +289,31 @@ func TestACodexRunWhoseFurtherTurnFailsKeepsItsAnswerMarkedCut(t *testing.T) {
 	}
 }
 
+// A FURTHER TURN THAT DELIVERS NOTHING ENDS THE LOOP, MARKED: a turn that
+// left as many results undelivered as before it would leave them so again
+// (measured on 0.171.0: a result Codex never puts in the run's rollout, a
+// grandchild's or one with no usage to read, turned a run hundreds of times
+// until its end), so the run ends after it, its answer that turn's, marked cut.
+//
+// Mutation: drop the bound, and the run turns again (the stand-in's second
+// silent turn fails, so the case ends).
+func TestACodexFurtherTurnThatDeliversNothingEndsTheRunMarked(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+	plantFile(t, filepath.Join(record, "follow-silent"), "")
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out"})
+	if execs := recorded(t, record, "execs"); len(execs) != 2 {
+		t.Errorf("execs %q; want the run's turn and one further one", execs)
+	}
+	if !res.Success || res.Text != "after-subagents" || res.SubagentGap != types.SubagentCut {
+		t.Errorf("the run collects success %v, %q (%q), sub-agents %q; want the further turn's answer, marked cut",
+			res.Success, res.Text, res.Error, res.SubagentGap)
+	}
+	if got := subagentsLine(t, box); got != subagentsWant(1, 0, 1) {
+		t.Errorf("the stream's sub-agent count is %q", got)
+	}
+}
+
 // AN OPEN CODEX RUN STILL ENDS ON REQUEST: asked to end while its sub-agent
 // works, the run ends at once, takes no further turn, and its stream says the
 // sub-agent was still working, which marks its answer and its charge cut.
@@ -302,7 +327,9 @@ func TestAnOpenCodexRunStillEndsOnRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	waitForFile(t, filepath.Join(record, "listed"), "the run to read its sub-agents' threads")
+	// LISTED TWICE: the first read found the sub-agent working, so the end,
+	// mid-read or between reads, says how many were.
+	waitForLines(t, filepath.Join(record, "listed"), 2, "the run to read its sub-agents' threads twice")
 	askEnd(t, runner, box, handle)
 	res := collected(t, runner, box, handle, "it was asked to end")
 	if res.Success || res.JobEnd == "" {

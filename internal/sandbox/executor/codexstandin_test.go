@@ -316,6 +316,9 @@ exec)
   printf '%%s\n' "$*" >> "$rec/execs"; cat > "$rec/stdin.in"
   if grep -q '^Your sub-agents have finished' "$rec/stdin.in"; then mv "$rec/stdin.in" "$rec/stdin-follow"; printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$6"
     if [ -e "$rec/follow-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
+    if [ -e "$rec/follow-silent" ]; then
+      if [ -e "$rec/followed" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"turned again"}}'; exit 1; fi
+      : > "$rec/followed"; printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"after-subagents"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'; exit 0; fi
     printf '%%s\n' '{"timestamp":"2026-11-22T09:00:05.000Z","ordinal":95,"type":"token_usage_record","payload":{"turn_id":"tf","response_id":"resp_f","usage":{"input_tokens":1,"output_tokens":1}}}' >> "$(find "$CODEX_HOME/sessions" -name "rollout-*-$6.jsonl" | head -n 1)"
     if [ -e "$rec/again" ]; then printf '%%s %%s\n' "$(cat "$rec/again")" "$6" >> "$rec/threads"; : > "$rec/active-$(cat "$rec/again")"; rm "$rec/again"; fi
     printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"after-subagents"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'; exit 0; fi

@@ -7,21 +7,25 @@ import (
 )
 
 // A CODEX RUN IS KEPT OPEN UNTIL ITS SUB-AGENTS' ANSWERS REACH IT. Codex
-// 0.171.0's spawn_agent runs the sub-agent's thread beside its parent's, and
-// `exec --remote` returns once the run's own turn completes, a sub-agent still
-// working on the app-server, whose answer reaches the model only in a later
-// request of its parent (measured: never, where the script then stopped the
-// server). So the run's harness is [codexRun]: exec, then the note helper's
-// codex-settle until every thread the run spawned is idle on the app-server's
-// own status, then, while a result its rollout records reached no request,
-// one more turn on the run's thread, whose first request carries it (measured),
-// its answer the run's; again until none is left, a later turn's own
-// sub-agents included. A cap, an end, the deadline or the cap's watch ends it.
+// 0.171.0's `exec --remote` returns once the run's own turn completes, a
+// spawned sub-agent still working on the app-server, whose answer reaches the
+// model only in a later request of its parent (measured: never, where the
+// script then stopped the server). So the run's harness is [codexRun]: exec,
+// then codex-settle until every thread the run spawned is idle, then, while a
+// result reached no request, one more turn on the run's thread, whose first
+// request carries it (measured), its answer the run's; again while each turn
+// delivers one of them (one that delivered none would again: the run ends
+// there, marked). A cap, an end, the deadline or the cap's watch ends it.
 
 // CodexSettled is where a run's script keeps codex-settle's count, `spawned
 // <n> active <m> undelivered <u> responses <r>`, once it has read the run's
 // sub-agent threads.
 func (p Paths) CodexSettled() string { return p.WorkDir() + "/codex-settled" }
+
+// CodexUndelivered is where a run's codex-settle keeps the sub-agent threads it
+// last found undelivered, for the next to say how many a further turn
+// delivered ([codexRun]).
+func (p Paths) CodexUndelivered() string { return p.WorkDir() + "/codex-undelivered" }
 
 // CodexFollowUp is the brief of the turn a run takes once its sub-agents'
 // threads are idle ([codexSubagentsFollowUp]).
@@ -54,8 +58,9 @@ const codexSubagentsEvent = "crewlet.subagents"
 // on the script's stdin; then, while its last turn completed with no cap fired
 // and the run's responses are under its cap (limit, 0 none: a further turn's
 // request would take it past), codex-settle until the run's sub-agent threads
-// are idle and, where a result reached no request, `exec --remote resume` of
-// the thread on [codexSubagentsFollowUp] ([codexFurtherEvent]); the status of
+// are idle and, where a result reached no request (after a further turn, ft,
+// only where that turn delivered one, sd), `exec --remote resume` of the thread on
+// [codexSubagentsFollowUp] ([codexFurtherEvent]); the status of
 // the last turn that did not fail is the run's. A TERM, an end's, ends
 // whichever runs, as the end protocol ends a harness.
 func codexRun(paths Paths, limit int) string {
@@ -66,18 +71,20 @@ func codexRun(paths Paths, limit int) string {
 exec 3<&0
 codex exec --json --remote %[1]s "$@" - <&3 3<&- & cp=$!
 exec 3<&-
-wait "$cp"; c=$?
+wait "$cp"; c=$?; ft=; rm -f %[14]s
 while [ "$c" = 0 ] && [ ! -s %[2]s ]; do
 thread || :; rollout || :
-%[3]s -rollout "$(sed -n 1p %[7]s)" -after "$(sed -n 2p %[7]s)" > %[4]s.next & cp=$!
-wait "$cp" && mv -f %[4]s.next %[4]s && read -r _ _ _ _ _ su _ sr < %[4]s || break
-{ %[11]s && [ "$su" -gt 0 ]; } && { [ %[8]d = 0 ] || { %[12]s && [ "$sr" -lt %[8]d ]; }; } || break
+%[3]s -rollout "$(sed -n 1p %[7]s)" -after "$(sed -n 2p %[7]s)" -undelivered %[14]s > %[4]s.next & cp=$!
+wait "$cp" && mv -f %[4]s.next %[4]s && read -r _ _ _ _ _ su _ sr _ sd < %[4]s || break
+{ %[11]s && [ "$su" -gt 0 ]; } && { [ -z "$ft" ] || { %[13]s && [ "$sd" -gt 0 ]; }; } && { [ %[8]d = 0 ] || { %[12]s && [ "$sr" -lt %[8]d ]; }; } || break
+ft=1
 printf '%%s\n' %[5]s > %[6]s && printf '{"type":"%[9]s"}\n' && { codex exec --json --remote %[1]s resume "$tid" - < %[6]s & cp=$!; wait "$cp"; fc=$?; }
 [ "$fc" = 0 ] || { printf '{"type":"%[10]s"}\n'; break; }
 done
 exit "$c"; }
 `, sock, q(paths.CodexCapFired()), codexSettle(paths), settled, q(codexSubagentsFollowUp), follow, pointer, limit,
-		codexFurtherEvent, codexFurtherFailedEvent, countHeld("su"), countHeld("sr"))
+		codexFurtherEvent, codexFurtherFailedEvent, countHeld("su"), countHeld("sr"), countHeld("sd"),
+		q(paths.CodexUndelivered()))
 }
 
 // codexSettle is the note helper's codex-settle on the run's app-server and

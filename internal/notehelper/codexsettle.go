@@ -11,20 +11,22 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 )
 
 // runCodexSettle is -adapter codex-settle. Codex 0.171.0's `exec --remote`
-// returns once the run's own turn completes, its sub-agents' threads still
-// working on the app-server (measured), so the run's script runs this once it
-// has: the run's thread off -thread-file, the app-server joined over -socket,
-// and every thread it holds whose parent chain leads to the run's read until
-// none is active, or once with -once. It prints `spawned <n> active <m>
-// undelivered <u> responses <r>`: the run's sub-agent threads, those still
-// working, those whose result the run's rollout (-rollout, past its first
-// -after lines) holds no request after ([undelivered]), and the run's model
-// responses, its own and its sub-agents'. 0 once it printed; 1 where it
-// cannot read them, or was ended before none was active.
+// returns once the run's own turn completes, its sub-agents still working on
+// the app-server (measured), so the run's script runs this then: the run's
+// thread off -thread-file, the app-server over -socket, every thread whose
+// parent chain leads to the run's read until none is active (once, -once).
+// It prints `spawned <n> active <m> undelivered <u> responses <r>`: those
+// threads, those working, those that worked in this run whose result reached
+// no request ([settled.undelivered]), and the responses of the run (-rollout
+// past its first -after lines) and its sub-agents; with -undelivered, then
+// `delivered <d>`, how many that file's threads (last undelivered) are no
+// longer, the file then holding those now. 0 once printed, else 1.
 func runCodexSettle(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer,
 	_ func(string) string) int {
 	if f.socket == "" || f.threadFile == "" || f.rollout == "" || f.after < 0 {
@@ -48,26 +50,110 @@ func runCodexSettle(ctx context.Context, f flags, _ io.Reader, stdout, stderr io
 		fmt.Fprintf(stderr, "notehelper: the run's sub-agents: %v\n", err)
 		return exitError
 	}
-	run, err := readRollout(f.rollout, f.after)
+	s, err := readSettled(thread, f.rollout, f.after, spawned)
 	if err != nil {
-		fmt.Fprintf(stderr, "notehelper: the run's rollout -rollout %s: %v\n", f.rollout, err)
+		fmt.Fprintf(stderr, "notehelper: %v\n", err)
 		return exitError
 	}
-	responses := run.responses
-	for _, t := range spawned {
+	owed := s.undelivered()
+	line := fmt.Sprintf("spawned %d active %d undelivered %d responses %d", len(spawned), active, len(owed),
+		s.responses())
+	if f.undelivered != "" {
+		delivered, err := lastOwed(f.undelivered, owed)
+		if err != nil {
+			fmt.Fprintf(stderr, "notehelper: the threads last found undelivered, -undelivered %s: %v\n", f.undelivered, err)
+			return exitError
+		}
+		line += fmt.Sprintf(" delivered %d", delivered)
+	}
+	fmt.Fprintln(stdout, line)
+	return exitDone
+}
+
+// lastOwed is how many of the threads the file at path holds, one a line,
+// are not in owed, the threads undelivered now, which it then holds instead:
+// the results a further turn delivered, where the file held those before it.
+func lastOwed(path string, owed []string) (int, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	delivered := 0
+	for id := range strings.FieldsSeq(string(raw)) {
+		if !slices.Contains(owed, id) {
+			delivered++
+		}
+	}
+	next := path + ".next"
+	if err := os.WriteFile(next, []byte(strings.Join(owed, "\n")), 0o600); err != nil {
+		return 0, err
+	}
+	return delivered, os.Rename(next, path)
+}
+
+// settled is a run's rollout, past the lines an earlier run wrote, and its
+// sub-agent threads with each one's rollout, read whole.
+type settled struct {
+	thread  string
+	run     rolloutRead
+	spawned map[string]loadedThread
+	own     map[string]rolloutRead
+}
+
+// readSettled reads the run's rollout at path past its first after lines,
+// and the rollout of each of spawned that has written one.
+func readSettled(thread, path string, after int, spawned map[string]loadedThread) (settled, error) {
+	run, err := readRollout(path, after)
+	if err != nil {
+		return settled{}, fmt.Errorf("the run's rollout -rollout %s: %w", path, err)
+	}
+	s := settled{thread: thread, run: run, spawned: spawned, own: map[string]rolloutRead{}}
+	for id, t := range spawned {
 		sub, err := readRollout(t.Path, 0)
 		if errors.Is(err, os.ErrNotExist) || t.Path == "" {
 			continue // a sub-agent not yet started has written none
 		}
 		if err != nil {
-			fmt.Fprintf(stderr, "notehelper: a sub-agent's rollout %s: %v\n", t.Path, err)
-			return exitError
+			return settled{}, fmt.Errorf("a sub-agent's rollout %s: %w", t.Path, err)
 		}
-		responses += sub.responses
+		s.own[id] = sub
 	}
-	fmt.Fprintf(stdout, "spawned %d active %d undelivered %d responses %d\n", len(spawned), active,
-		run.undelivered(spawned), responses)
-	return exitDone
+	return s, nil
+}
+
+// responses is the run's model responses, its own and its sub-agents'.
+func (s settled) responses() int {
+	n := s.run.responses
+	for _, sub := range s.own {
+		n += sub.responses
+	}
+	return n
+}
+
+// undelivered is the run's sub-agents that worked in this run and have a
+// result that reached no request, sorted. One idle since before the run (its
+// newest task started before the run's first line: a thread an earlier run
+// spawned, resumed and given no work) owes nothing. Codex 0.171.0 writes a
+// finished sub-agent's result into its PARENT's rollout, the run's or another
+// sub-agent's (measured: a sub-agent's own sub-agent's), so each is judged
+// there ([rolloutRead.delivered]); one still active has none yet.
+func (s settled) undelivered() []string {
+	var owed []string
+	for id, t := range s.spawned {
+		own := s.own[id]
+		if t.Status.Type != "active" && !own.lastStarted.IsZero() && own.lastStarted.Before(s.run.start) {
+			continue
+		}
+		parent, ok := s.run, t.Parent == s.thread
+		if !ok {
+			parent, ok = s.own[t.Parent]
+		}
+		if t.Status.Type == "active" || !ok || !parent.delivered(id) {
+			owed = append(owed, id)
+		}
+	}
+	slices.Sort(owed)
+	return owed
 }
 
 // settle reads the run's sub-agent threads over conn until none is active, or
@@ -82,13 +168,17 @@ func settle(ctx context.Context, conn net.Conn, thread string, once bool, p paci
 		return nil, 0, err
 	}
 	defer a.close()
-	seen := map[string]loadedThread{}
+	seen, active := map[string]loadedThread{}, 0
 	for wait := time.Duration(0); ; {
 		threads, err := loadedThreads(ctx, a)
+		if err != nil && ctx.Err() != nil {
+			// ENDED MID-READ, as between two: the last read says how many worked.
+			return seen, active, fmt.Errorf("ended with %d of them still working: %w", active, ctx.Err())
+		}
 		if err != nil {
 			return seen, 0, err
 		}
-		active := 0
+		active = 0
 		for id, t := range threads {
 			if id != thread && descends(id, thread, threads) {
 				seen[id] = t
@@ -177,27 +267,24 @@ func descends(id, root string, threads map[string]loadedThread) bool {
 }
 
 // rolloutRead is what a rollout's lines say: its model responses (each a
-// token_usage_record line), and the place of the last one and of each
-// sub-agent's newest result notification, by the sub-agent's thread.
+// token_usage_record line), the place of the last one and of each child's
+// newest result notification, by the child's thread, the instant of its
+// first line read (start) and of its newest task's start.
 type rolloutRead struct {
 	responses, lastResponse int
 	notified                map[string]int
+	start, lastStarted      time.Time
 }
 
-// undelivered is how many of spawned have a result the rollout holds no
-// response after. Codex 0.171.0 writes a finished sub-agent's result into its
+// delivered reports whether child's result reached a model request of the
+// rollout's thread. Codex 0.171.0 writes a finished child's result into its
 // parent's rollout, a user message `<subagent_notification>` naming the
 // thread as agent_path, as it puts it in front of the model: inside a turn,
 // before that turn's next request; between turns, before the next turn's
-// first (measured). So one with no response after it reached no model request.
-func (r rolloutRead) undelivered(spawned map[string]loadedThread) int {
-	n := 0
-	for id := range spawned {
-		if at, ok := r.notified[id]; !ok || at > r.lastResponse {
-			n++
-		}
-	}
-	return n
+// first (measured). So one with no response after it reached no request.
+func (r rolloutRead) delivered(child string) bool {
+	at, ok := r.notified[child]
+	return ok && at < r.lastResponse
 }
 
 // rolloutHead is how much of a rollout line is read: a line's type and a
@@ -207,8 +294,24 @@ const rolloutHead = 64 << 10
 var (
 	rolloutResponse  = []byte(`"type":"token_usage_record"`)
 	rolloutNotified  = []byte(`<subagent_notification>`)
+	rolloutStarted   = []byte(`"type":"task_started"`)
 	rolloutAgentPath = regexp.MustCompile(`\\"agent_path\\":\\"([0-9A-Za-z-]+)\\"`)
+	rolloutTime      = regexp.MustCompile(`^\{"timestamp":"([^"]+)"`)
 )
+
+// lineTime is the instant a rollout line opens with, zero where it names
+// none Codex's way.
+func lineTime(head []byte) time.Time {
+	m := rolloutTime.FindSubmatch(head)
+	if m == nil {
+		return time.Time{}
+	}
+	at, err := time.Parse(time.RFC3339Nano, string(m[1]))
+	if err != nil {
+		return time.Time{}
+	}
+	return at
+}
 
 // readRollout reads the rollout at path past its first after lines, each to
 // [rolloutHead].
@@ -231,6 +334,12 @@ func readRollout(path string, after int) (rolloutRead, error) {
 			return read, err
 		case i < after:
 			continue
+		case i == after && read.start.IsZero():
+			read.start = lineTime(head)
+		}
+		switch {
+		case bytes.Contains(head, rolloutStarted):
+			read.lastStarted = lineTime(head)
 		case bytes.Contains(head, rolloutResponse):
 			read.responses++
 			read.lastResponse = i
