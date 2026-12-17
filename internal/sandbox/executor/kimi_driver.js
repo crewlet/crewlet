@@ -127,8 +127,8 @@ const handPrefix = "crewlet-checkouts-"
 
 // webTools is Kimi's own web tools, posted with the brief and every steered
 // note as the session's disabled_tools on a web-denied run, which every agent
-// of the session is held to, a subagent included; any other run posts none,
-// so a session a denied run carried here gets its web back (kimi.go,
+// of the session is held to, a subagent included; any other run leaves them
+// out, so a session a denied run carried here gets its web back (kimi.go,
 // kimiWebTools).
 const webTools = ["FetchURL", "WebSearch"]
 
@@ -137,10 +137,15 @@ const webTools = ["FetchURL", "WebSearch"]
 // its own a run can set, so an uncapped one never ends (kimi.go, kimiGoalTools).
 const goalTools = ["CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal"]
 
-// disabledTools is the session's disabled_tools for this run ([webTools],
-// [goalTools]).
+// workflowTools is Kimi's multi-agent workflow, posted as the session's
+// disabled_tools on every run beside the allowlist that leaves it out (kimi.go,
+// kimiWorkflowTools, says which of the two was measured).
+const workflowTools = ["AgentSwarm"]
+
+// disabledTools is the session's disabled_tools for this run ([workflowTools],
+// [webTools], [goalTools]).
 function disabledTools() {
-  return [...(settings.webDenied ? webTools : []), ...(settings.turnCap > 0 ? [] : goalTools)]
+  return [...workflowTools, ...(settings.webDenied ? webTools : []), ...(settings.turnCap > 0 ? [] : goalTools)]
 }
 
 // stepped holds the run to its turn cap across its turns, a goal's included,

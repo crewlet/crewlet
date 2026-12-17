@@ -3491,6 +3491,15 @@
             "number",
             "null"
           ]
+        },
+        "workflows": {
+          "description": "Turn on the harness's own multi-agent workflows in executor runs on this entry (default off). Refused on every harness: this release supports turning on none's.",
+          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
         }
       },
       "type": [

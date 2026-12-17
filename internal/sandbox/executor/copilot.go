@@ -120,6 +120,12 @@ func (Copilot) Command(req sandbox.RunRequest, session Session, paths Paths, con
 	return "sh -c " + shellword.Quote(copilotScript(req, session, paths, configPath, sandbox.JobStopGrace))
 }
 
+// copilotWorkflowTools is Copilot's own multi-agent workflows, which start many
+// agents at once: the tool that writes them and the one that runs them, off in
+// every run. Excluded, neither is offered and a call is answered "does not exist"
+// (measured on 1.0.114).
+var copilotWorkflowTools = []string{"dynamic_workflows_manage", "run_dynamic_workflow"}
+
 // copilotScript is a Copilot run's script, giving its harness stop to go once
 // asked to end: the end protocol (end.go); the release read and held to
 // [copilotFloor]; the provider variables the entry did not set removed
@@ -173,10 +179,12 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// general-purpose and research subagents and in a repository's own agent
 	// listing them. --deny-tool would not do: --yolo allows every URL, and a
 	// denied web_fetch still fetched. Each value after a flag of its own.
+	excluded := slices.Clone(copilotWorkflowTools)
 	if req.WebDenied {
-		for _, tool := range []string{"web_fetch", "web_search", "semantic_code_search"} {
-			parts = append(parts, "--excluded-tools", tool)
-		}
+		excluded = append(excluded, "web_fetch", "web_search", "semantic_code_search")
+	}
+	for _, tool := range excluded {
+		parts = append(parts, "--excluded-tools", tool)
 	}
 	parts = append(parts, `"$@"`)
 

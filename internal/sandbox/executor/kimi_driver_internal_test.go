@@ -453,18 +453,17 @@ func TestTheKimiDriverReportsOnceAndSteersEachNoteUnderItsInboxID(t *testing.T) 
 	}
 }
 
-// A WEB-DENIED KIMI RUN'S BRIEF DISABLES THE WEB TOOLS, AND AN UNCAPPED RUN'S
-// THE GOAL TOOLS, FOR THE WHOLE SESSION: FetchURL and WebSearch on a denied
-// run, CreateGoal, GetGoal, SetGoalBudget and UpdateGoal on a run with no turn
-// cap (Kimi continues a goal with no bound of its own), posted as the
-// disabled_tools of the brief and of every steered note, which every agent of
-// the session is held to, a subagent included, a note's turn at idle too
-// (measured on 2.7.2); a capped run that keeps the web posts an empty list, so
-// a session another run carried gets them back.
+// A KIMI RUN'S BRIEF DISABLES ITS WORKFLOW, A WEB-DENIED RUN'S THE WEB TOOLS,
+// AND AN UNCAPPED RUN'S THE GOAL TOOLS, FOR THE WHOLE SESSION: AgentSwarm on
+// every run, FetchURL and WebSearch on a denied one, the four goal tools on one
+// with no turn cap, posted as the disabled_tools of the brief and of every
+// steered note, which every agent of the session is held to, a subagent
+// included (measured on 2.7.2); a capped run that keeps the web posts the
+// workflow alone, so a carried session gets the others back.
 //
-// Mutation: post either list on every run, post none where it is due, leave a
-// tool off it, or post none with a note — a case fails.
-func TestAKimiRunsBriefDisablesTheWebOfADeniedRunAndTheGoalsOfAnUncappedOne(t *testing.T) {
+// Mutation: post a list on every run that is not due on it, post none where it
+// is due, leave a tool off it, or post none with a note — a case fails.
+func TestAKimiRunsBriefDisablesWorkflowsTheWebOfADeniedRunAndTheGoalsOfAnUncappedOne(t *testing.T) {
 	for _, c := range []struct {
 		denied  bool
 		turnCap int
@@ -476,7 +475,7 @@ func TestAKimiRunsBriefDisablesTheWebOfADeniedRunAndTheGoalsOfAnUncappedOne(t *t
 		if code := kimiDriverEnds(t, cmd); code != 0 {
 			t.Fatalf("%+v: the driver exited %d, want 0:\n%s", c, code, stdout)
 		}
-		want := []string{}
+		want := slices.Clone(kimiWorkflowTools)
 		if c.denied {
 			want = append(want, kimiWebTools...)
 		}
