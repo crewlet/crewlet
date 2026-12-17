@@ -356,6 +356,16 @@ export const ACTIONS = {
     refreshes: ["seat_harness_memory", "seat_harness_file"],
     scope: "person",
   },
+  cancel_followup: {
+    // A FOLLOW-UP AN AGENT SCHEDULED, cancelled from its seat's Schedules or
+    // the company's: the executor log's record, which no question reads at a
+    // floor, so it raises none; the seat's follow-ups are asked again.
+    args: ["handle", "followup_id"],
+    domain: null,
+    apps: [],
+    refreshes: ["seat_followups"],
+    scope: "person",
+  },
   run_schedule: {
     // A SCHEDULE'S RUN NOW, on its page and its peek: one fire off its cron,
     // for every seat it wakes. It writes no log a question reads (the claim

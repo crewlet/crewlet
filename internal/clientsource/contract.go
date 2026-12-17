@@ -469,6 +469,8 @@ var contract = []Entry{
 	{"SESSION_UNNAMED_LOSS", ReadScalar, "internal/api/queries.TestTheSessionsScreenReadsWhatTheAnswersSend"},
 	{"SCHEDULE_CONVERSATION_PREFIX", ReadScalar,
 		"internal/api/queries.TestTheSessionsScreenReadsWhatTheAnswersSend"},
+	{"FOLLOWUP_CONVERSATION_PREFIX", ReadScalar,
+		"internal/api/queries.TestTheSessionsScreenReadsWhatTheAnswersSend"},
 	{"LIVE_KEPT", ReadScalar, "internal/api/queries.TestTheSessionsScreenReadsWhatTheAnswersSend"},
 	{"ExecutorSessionPlansAnswer", ReadInterface,
 		"internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
@@ -507,6 +509,17 @@ var contract = []Entry{
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 	{"HarnessMemoryLeftOut", ReadInterface,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
+
+	// followups.ts
+	{"FOLLOWUP_SCOPE", ReadScalar, "internal/api/queries.TestTheFollowUpsScreenReadsWhatTheAnswerSends"},
+	{"FollowUpWorkingForKind", ReadUnion,
+		"internal/api/queries.TestTheFollowUpsScreenReadsWhatTheAnswerSends"},
+	{"FollowUpScheduledByKind", ReadUnion,
+		"internal/api/queries.TestTheFollowUpsScreenReadsWhatTheAnswerSends"},
+	{"FollowUpWorkingFor", ReadInterface,
+		"internal/api/queries.TestTheFollowUpsScreenReadsWhatTheAnswerSends"},
+	{"FollowUpRow", ReadInterface, "internal/api/queries.TestTheFollowUpsScreenReadsWhatTheAnswerSends"},
+	{"FollowUpsAnswer", ReadInterface, "internal/api/queries.TestTheFollowUpsScreenReadsWhatTheAnswerSends"},
 
 	// identity.ts
 	{"GRANTS", ReadLiteral, "internal/api/iamapi.TestTheDashboardOffersExactlyTheEnginesGrants"},

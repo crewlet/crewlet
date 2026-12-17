@@ -216,6 +216,12 @@ const WRITE_MODULES: Readonly<Record<string, { why: string; suite: string | null
       "schedule's own reason where it is paused or nobody can run it",
     suite: "routes/agents/Schedules.test.tsx",
   },
+  "routes/agents/FollowUps.tsx": {
+    why:
+      "a follow-up's Cancel (cancel_followup), on its seat's Schedules and the company's, " +
+      "drawn only where the reader reads the seat's trail, held with the reason a reader cannot cancel",
+    suite: "routes/agents/FollowUps.test.tsx",
+  },
   "routes/agents/seat/SessionPlans.tsx": {
     why:
       "a session's Reset plans (reset_session_plans), drawn only where its harness keeps " +

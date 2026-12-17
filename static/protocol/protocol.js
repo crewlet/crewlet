@@ -4559,6 +4559,13 @@ var ACTIONS = {
 		refreshes: ["seat_harness_memory", "seat_harness_file"],
 		scope: "person"
 	},
+	cancel_followup: {
+		args: ["handle", "followup_id"],
+		domain: null,
+		apps: [],
+		refreshes: ["seat_followups"],
+		scope: "person"
+	},
 	run_schedule: {
 		args: [
 			"scope_type",

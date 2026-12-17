@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
@@ -97,5 +98,69 @@ func TestASeatsFollowUpsAreItsTrail(t *testing.T) {
 	var refusal *queries.Refusal
 	if !errors.As(err, &refusal) || refused.asked {
 		t.Errorf("a caller leading nobody read bo's: %v (asked %v)", err, refused.asked)
+	}
+}
+
+// THE FOLLOW-UPS SCREEN READS WHAT THE ANSWER SENDS. `contract/followups.ts`
+// types the seat's and the company's follow-ups; every member it declares is a
+// key some row sends (a required one on every row) and every key sent is
+// declared. Fixtures cover a one-shot working for a seat, a recurrence in a
+// zone that has fired and works for nobody, and one working for a credential;
+// the two unions are the engine's closed sets, and the scope a fire is
+// recorded under the engine's.
+//
+// Mutation: rename a JSON key on either side, add one on one side, add a kind
+// to one union alone, or respell the scope, and this names it.
+func TestTheFollowUpsScreenReadsWhatTheAnswerSends(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
+	rows := []executordomain.FollowUp{
+		{ID: uuid.New(), Handle: "bo", Turn: uuid.NewString(), ConversationKey: "chat:room",
+			Task: "Check the deploy.", At: at, Until: at, Next: at,
+			WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ana"},
+			ByKind:     string(iam.ActorAgent), By: "bo", ScheduledAt: at.Add(-time.Hour)},
+		{ID: uuid.New(), Handle: "bo", Turn: uuid.NewString(), Task: "Read the alerts.",
+			Cron: "0 9 * * *", Timezone: "Europe/Berlin", Until: at.Add(240 * time.Hour), Next: at,
+			LastFire: at.Add(-24 * time.Hour), ByKind: string(iam.ActorAgent), By: "bo", ScheduledAt: at},
+		{ID: uuid.New(), Handle: "bo", Turn: uuid.NewString(), Task: "Post the digest.", At: at,
+			Until: at, Next: at, WorkingFor: &types.WorkingFor{Kind: types.WorkingForCredential,
+				Login: "ci-bot", Apps: []iam.Grant{iam.GrantWorklet}},
+			ByKind: string(iam.ActorAgent), By: "bo", ScheduledAt: at},
+	}
+	got, err := askHolding(t, followUpSources(t, &stubFollowUps{rows: rows}), "pat", "seat_followups",
+		map[string]any{"handle": "bo"}, iam.GrantAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := asMap(t, got)
+	holdShape(t, "FollowUpsAnswer", []map[string]any{answer}, false)
+	sent := rowsOf(t, answer["followups"])
+	holdShape(t, "FollowUpRow", sent, false)
+	var workingFor []map[string]any
+	for _, row := range sent {
+		if w, ok := row["working_for"].(map[string]any); ok {
+			workingFor = append(workingFor, w)
+		}
+	}
+	holdShape(t, "FollowUpWorkingFor", workingFor, false)
+	for name, engine := range map[string][]string{
+		"FollowUpWorkingForKind":  stringsOf(types.WorkingForKinds),
+		"FollowUpScheduledByKind": stringsOf(iam.ActorKinds),
+	} {
+		declared, err := clientsource.Union(clientsource.Tree(t), name)
+		if err != nil {
+			t.Fatalf("%v — this gate cannot run without the client's declaration", err)
+		}
+		if want := slices.Sorted(slices.Values(engine)); !slices.Equal(slices.Sorted(slices.Values(declared)), want) {
+			t.Errorf("the dashboard's %s is %v; the engine sends %v", name, declared, want)
+		}
+	}
+	scope, err := clientsource.Scalar(clientsource.Tree(t), "FOLLOWUP_SCOPE")
+	if err != nil {
+		t.Fatalf("%v — this gate cannot run without the client's declaration", err)
+	}
+	if scope != string(types.ScheduleScopeFollowUp) {
+		t.Errorf("the dashboard knows a follow-up's fire by scope %q; the engine records it under %q", scope,
+			types.ScheduleScopeFollowUp)
 	}
 }
