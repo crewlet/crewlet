@@ -28,7 +28,7 @@ const unansweredMark = `{"type":"crewlet.request_unanswered"}`
 // KNOWN LIMIT, read in Codex's source and not measured: a message that lands as
 // its core waits to send a REFUSED request again ends it as a dropped reply does,
 // so the run is marked though nothing was billed. A refusal its HTTP client sends
-// again by itself does not, nor does any of Kimi Code's (both measured).
+// again by itself is not taken for one, nor is any of Kimi Code's (both measured).
 
 // droppedMark is the line that says a reply of the run's was dropped for a newer
 // message. No decoder is handed it ([recordMarks.take]).
