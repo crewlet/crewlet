@@ -135,6 +135,8 @@ export interface SeatForm {
   readonly pauseTTL: string;
   /** `sandbox.max_turns` as typed: digits, or empty for the default. */
   readonly maxTurns: string;
+  /** `sandbox.hold_check_seconds` as typed: digits, or empty for the default. */
+  readonly holdCheck: string;
   /** `sandbox.max_concurrent_runs` as typed: digits, or empty for the default. */
   readonly maxRuns: string;
 }
@@ -257,6 +259,7 @@ export function seatForm(
     placementLabels: labelEntries(getPath(data, ["placement", "labels"])),
     pauseTTL: numberText(getPath(data, ["sandbox", "pause_ttl_seconds"])),
     maxTurns: numberText(getPath(data, ["sandbox", "max_turns"])),
+    holdCheck: numberText(getPath(data, ["sandbox", "hold_check_seconds"])),
     maxRuns: numberText(getPath(data, ["sandbox", "max_concurrent_runs"])),
   };
 }
@@ -297,6 +300,21 @@ export function wholeNumberError(typed: string): string | undefined {
   const t = typed.trim();
   if (t === "" || /^\d+$/.test(t)) return undefined;
   return "Write a whole number, or leave it empty for the default.";
+}
+
+/** The shortest and the longest `hold_check_seconds` the engine takes. */
+const MIN_HOLD_CHECK = 60;
+const MAX_HOLD_CHECK = 86_400;
+
+/**
+ * Why a typed check interval cannot be written, or undefined: a held run is
+ * always checked, so 0 is refused as the engine refuses it, never "unchecked".
+ */
+export function holdCheckError(typed: string): string | undefined {
+  const t = typed.trim();
+  const inRange = Number(t) >= MIN_HOLD_CHECK && Number(t) <= MAX_HOLD_CHECK;
+  if (t === "" || (/^\d+$/.test(t) && inRange)) return undefined;
+  return `Write a whole number from ${MIN_HOLD_CHECK} to ${MAX_HOLD_CHECK}, or leave it empty for the default.`;
 }
 
 /**
@@ -553,6 +571,11 @@ export function seatParts(
       wholeValue(form.pauseTTL),
     ),
     ...changed(["sandbox", "max_turns"], wholeValue(initial.maxTurns), wholeValue(form.maxTurns)),
+    ...changed(
+      ["sandbox", "hold_check_seconds"],
+      wholeValue(initial.holdCheck),
+      wholeValue(form.holdCheck),
+    ),
     ...changed(
       ["sandbox", "max_concurrent_runs"],
       wholeValue(initial.maxRuns),

@@ -724,9 +724,17 @@ type Result struct {
 	ResumeRefused bool
 
 	// RoundCapped says the run ended on the round cap its launch handed it
-	// before it finished (types.ExecutorErrorMaxTurns): Claude Code's
-	// `error_max_turns`. Read only on a run that did not succeed.
+	// before it finished, within it (types.ExecutorErrorMaxTurns): the
+	// collection's verdict on a run StoppedAtCap whose count is not past the
+	// cap. Read only on a run that did not succeed.
 	RoundCapped bool
+
+	// StoppedAtCap says the run's own enforcer of that cap, its harness's or
+	// its runner's, stopped it there: Claude Code's `error_max_turns`, Kimi's
+	// driver's cancel. Set by a decoder alone and kept whatever the count says,
+	// so a gap the stop made reads as expected ([Result.gapJudged]) on a run
+	// past its cap too.
+	StoppedAtCap bool
 
 	// TurnCapExceeded says the run's stream shows more model requests than
 	// the round cap its launch handed it ([RunHandle.TurnCap],
@@ -1248,6 +1256,27 @@ type Runner interface {
 // renamed method would read as a harness declaring nothing, and every id would
 // be dropped without a word.
 type CallIdentifier interface{ CallIDMeta() string }
+
+// HoldTries is how a box's reports have gone, each as how long ago on the box's own
+// MONOTONIC clock: a report the engine turned away is no silence of the box's, nor
+// its agent's (heldsilent.go). Nil is never.
+type HoldTries struct {
+	// Last is the last try, whatever it was answered.
+	Last *time.Duration
+	// TurnedAway is the last try the engine answered it could not take: a 502 or a
+	// 503 whose body carries the engine's `code`.
+	TurnedAway *time.Duration
+}
+
+// HoldAsker is the optional word of a runner whose box asks the engine what to
+// do once its main agent rests with work of its own still running ([RunHold]):
+// its run is offered the tool that chooses. A runner without it ends its run by
+// the default policy itself, so the choice would change nothing.
+type HoldAsker interface {
+	AsksHold() bool
+	// HoldTries is how the reports of run's script in box have gone.
+	HoldTries(ctx context.Context, box Sandbox, run RunHandle) (HoldTries, error)
+}
 
 // CallCeilinged is a [Runner] that states how long its harness waits for one
 // call over the bridge whatever its box's settings say: MCPCallCeiling is that

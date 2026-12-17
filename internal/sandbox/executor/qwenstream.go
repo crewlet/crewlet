@@ -590,7 +590,7 @@ func (d *qwenEvents) Result() sandbox.Result {
 		res.Error = "the harness stopped before it reported how its run ended: its stream has no end line"
 	default:
 		res.Error = firstNonBlank(d.errText, qwenStopSaid(d.stop))
-		res.RoundCapped = d.stop == qwenMaxTurns
+		res.StoppedAtCap = d.stop == qwenMaxTurns
 		// THE LIMIT LINE WHERE THERE IS ONE, the provider's words for the 429,
 		// else the end line: what the run's ending is classified by.
 		res.Event = string(firstNonEmpty(d.limit, d.end))

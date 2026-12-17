@@ -601,6 +601,7 @@ func TestAContinuedClaudeSessionRunsUnderTheEnginesWindow(t *testing.T) {
 		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN":  "",
 		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP":  "",
 		"DISABLE_AUTOUPDATER":                  "1",
+		"CLAUDE_CODE_DISABLE_WORKFLOWS":        "1",
 		"CLAUDE_CODE_DISABLE_AUTO_MEMORY":      "0",
 		"CLAUDE_CODE_POST_TURN_MEMORY":         "",
 		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG":  "",
@@ -644,6 +645,23 @@ func TestABoxsClaudeCodeReleaseCannotChangeUnderItsSession(t *testing.T) {
 	if got, set := settings.Env["DISABLE_AUTOUPDATER"]; !set || got != "1" {
 		t.Errorf("the settings the harness was handed, %q, set DISABLE_AUTOUPDATER to %q, want 1 over a "+
 			"repository's own", named, got)
+	}
+}
+
+// A CLAUDE CODE RUN STARTS WITH ITS WORKFLOWS OFF, over the seat's own value, on
+// a release below the settings pin's floor too, whose environment alone says it.
+//
+// Mutation: drop CLAUDE_CODE_DISABLE_WORKFLOWS from claudeSessionLayout's pins,
+// and the seat's value stands.
+func TestAClaudeRunStartsWithItsWorkflowsOff(t *testing.T) {
+	t.Parallel()
+	for _, release := range []string{"2.1.309", "2.1.310"} {
+		runner, box := sessionBox(t, release)
+		runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin",
+			Env: map[string]string{"CLAUDE_CODE_DISABLE_WORKFLOWS": "0"}})
+		if env := strings.Split(boxFile(t, box, box.Home()+"/env"), "\n"); !slices.Contains(env, "CLAUDE_CODE_DISABLE_WORKFLOWS=1") {
+			t.Errorf("%s: the harness's environment lacks CLAUDE_CODE_DISABLE_WORKFLOWS=1, the seat's own value replaced", release)
+		}
 	}
 }
 

@@ -170,7 +170,19 @@ func (o *binding) offeredTool(def llm.ToolDef) bool { return o.session.lists(def
 // lists reports whether an opening of the session lists def to the run's
 // harness: every tool its surface offers whose schema a harness can take
 // ([toolsession.Listable]), but the bridge's own skill loader to a harness
-// that loads its skills itself ([Session.Skills]).
+// that loads its skills itself ([Session.Skills]), and the choice of how the
+// run ends to one whose box never asks ([Session.Hold]), which it would change
+// nothing for.
 func (s *Session) lists(def llm.ToolDef) bool {
-	return (def.Name != toolname.LoadToolSkill || !s.nativeSkills()) && toolsession.Listable(def)
+	switch def.Name {
+	case toolname.LoadToolSkill:
+		if s.nativeSkills() {
+			return false
+		}
+	case toolname.FinishRun:
+		if s.Hold == nil {
+			return false
+		}
+	}
+	return toolsession.Listable(def)
 }

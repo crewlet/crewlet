@@ -25,6 +25,13 @@ type agyEvent struct {
 	Result *agyResult `json:"result"`
 	// Tool is [agyDeniedEvent]'s: the refused tool the run's watch saw run.
 	Tool string `json:"tool"`
+	// Error is [agyOverEvent]'s: the failure the agent had come to rest on.
+	Error string `json:"error"`
+	// Shells is [agyOverEvent]'s: the background commands the script stopped.
+	Shells []struct {
+		ID      string `json:"id"`
+		Command string `json:"command"`
+	} `json:"shells"`
 }
 
 // agyDeniedEvent is the line the run's script appends to the stream once
@@ -108,6 +115,7 @@ var agyLimitWords = []string{"QuotaFailure", "PerDay"}
 // whole conversation a resumed run continues.
 type agyEvents struct {
 	undecidedLines
+	backgroundShells
 
 	sawLine, sawEvent bool
 	sessionID         string
@@ -203,6 +211,23 @@ func (d *agyEvents) Line(line []byte) {
 		d.result(e.Result, line)
 	case e.Event == agyDeniedEvent:
 		d.denied = firstNonBlank(d.denied, e.Tool, "a refused tool")
+	case e.Event == agyOverEvent:
+		for _, sh := range e.Shells {
+			d.shellStopped(sh.ID, sh.Command)
+		}
+		// THE STOP'S END, not the run's: how the script had agy leave, which agy
+		// writes over a failure the agent had come to rest on.
+		if d.failure != agyOverWords && (d.finish != agyInterrupted || d.failure != agyInterrupted) {
+			return
+		}
+		if d.failure = e.Error; d.failure == "" {
+			d.status = agySucceeded
+			return
+		}
+		d.transcript.add(activityline.Words(activityline.TagError, d.failure))
+		if agyQuotaSpent(d.failure) {
+			d.limit = boundedEvent(line)
+		}
 	}
 }
 
@@ -433,7 +458,7 @@ func (d *agyEvents) Result() sandbox.Result {
 			"which a subagent's are in no stream"
 	case d.failure == agyCapWords:
 		res.Error = "the run reached its turn cap before it answered"
-		res.RoundCapped = true
+		res.StoppedAtCap = true
 	case strings.HasPrefix(d.failure, agyUnknownAgent):
 		res.Error = "Antigravity CLI found no agent to start the run as: the run writes it to " +
 			".agents/agents/<its agent>.md in its run directory (" + agyRunName + " under the box's " +

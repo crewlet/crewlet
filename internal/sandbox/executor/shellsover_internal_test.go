@@ -141,8 +141,8 @@ func TestAClaudeRunTheScriptEndedKeepsItsResult(t *testing.T) {
 func TestAQwenRunCappedOnANoticeKeepsItsBriefsAnswer(t *testing.T) {
 	t.Parallel()
 	res := QwenCode{}.Parse([]byte(strings.Join(subagentLines(t, QwenCode{}, "0.28.4", "cap3"), "\n")))
-	if res.Text != "MAIN-DONE" || res.Success || !res.RoundCapped {
-		t.Errorf("the run reads as text %q, success %v, capped %v; want MAIN-DONE and the cap", res.Text, res.Success, res.RoundCapped)
+	if res.Text != "MAIN-DONE" || res.Success || !res.StoppedAtCap {
+		t.Errorf("the run reads as text %q, success %v, capped %v; want MAIN-DONE and the cap", res.Text, res.Success, res.StoppedAtCap)
 	}
 }
 
@@ -214,7 +214,7 @@ func TestACopilotNoticeAloneHandsASubAgentsAnswerOver(t *testing.T) {
 	lines := slices.DeleteFunc(subagentLines(t, Copilot{}, "1.0.114", "mid"), func(l string) bool {
 		return strings.Contains(l, `"read_agent"`)
 	})
-	if gap, _, _ := subagentsOf(Copilot{}, lines); gap != "" {
+	if gap, _ := subagentsOf(Copilot{}, lines); gap != "" {
 		t.Errorf("with the notice alone, sub-agents %q, want none", gap)
 	}
 }

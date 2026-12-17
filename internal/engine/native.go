@@ -248,7 +248,7 @@ var errNoCore = errors.New("engine: Worklet, Doclet and Chatlet run over the " +
 func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Company) error {
 	// THE HARNESSES ITS BOXES RUN ON THIS HOST, before any line is sized from
 	// them: Gitlet's reserve and the runtime's limit read them.
-	e.holdBoxHarnesses(c.Config)
+	e.holdHostRuns(c.Config)
 	// A NODE WITHOUT `data` answers its seats' tools through a node that does.
 	if !HoldsEstate(boot) {
 		if err := e.limitMemory(boot, nil); err != nil {

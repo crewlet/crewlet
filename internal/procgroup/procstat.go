@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// parseProcStat reads the three things this package takes from a Linux
-// /proc/<pid>/stat line: whether the process has exited, which process group
-// it belongs to, and when it started.
+// parseProcStat reads the four things this package takes from a Linux
+// /proc/<pid>/stat line: whether the process has exited, its parent, which
+// process group it belongs to, and when it started.
 //
 // Portable, so the parse runs on every platform the suite runs on.
 //
@@ -23,7 +23,7 @@ import (
 // job's token. Field 5, `pgrp`, is how [procTable.groupLiving] tells a
 // group's members from other entries.
 func parseProcStat(stat, boot string) (Process, error) {
-	const groupField, threadsField, startField = 5, 20, 22
+	const parentField, groupField, threadsField, startField = 4, 5, 20, 22
 	fields, err := statFields(stat, startField)
 	if err != nil {
 		return Process{}, err
@@ -31,6 +31,10 @@ func parseProcStat(stat, boot string) (Process, error) {
 	ticks := fields[startField-stateField]
 	if _, err = strconv.ParseUint(ticks, 10, 64); err != nil {
 		return Process{}, fmt.Errorf("starttime %q is not a tick count", ticks)
+	}
+	parent, err := strconv.Atoi(fields[parentField-stateField])
+	if err != nil {
+		return Process{}, fmt.Errorf("ppid %q is not a process id", fields[parentField-stateField])
 	}
 	group, err := strconv.Atoi(fields[groupField-stateField])
 	if err != nil {
@@ -57,6 +61,7 @@ func parseProcStat(stat, boot string) (Process, error) {
 	}
 	return Process{
 		Start:  StartTime(boot + ":" + ticks),
+		Parent: parent,
 		Group:  group,
 		Zombie: exited,
 	}, nil
@@ -84,6 +89,21 @@ func statFields(stat string, last int) ([]string, error) {
 		return nil, fmt.Errorf("%d fields after the command, want at least %d", len(fields), last-stateField+1)
 	}
 	return fields, nil
+}
+
+// startedWithNothing reports whether a /proc/<pid>/stat line is of a process
+// whose environment is empty for good: one that holds no memory (field 23,
+// vsize), which is a kernel thread or one on its way out, or one whose
+// environment is set out and holds nothing (fields 50 and 51, env_start and
+// env_end, zero until an execve has). A line without them is taken as one too.
+func startedWithNothing(stat string) bool {
+	const sizeField, startField, endField = 23, 50, 51
+	fields, err := statFields(stat, endField)
+	if err != nil {
+		return true
+	}
+	start, end := fields[startField-stateField], fields[endField-stateField]
+	return fields[sizeField-stateField] == "0" || end != "0" && start == end
 }
 
 // parseProcCPU reads the CPU a /proc/<pid>/stat line records, in clock ticks,
@@ -131,6 +151,8 @@ type procTable struct {
 	stat func(pid int) ([]byte, error)
 	// boot is the kernel's boot id.
 	boot func() (string, error)
+	// environ reads /proc/<pid>/environ.
+	environ func(pid int) ([]byte, error)
 	// hz is how many clock ticks make a second, the unit a stat record's
 	// times are counted in.
 	hz func() (uint64, error)

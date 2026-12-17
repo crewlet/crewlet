@@ -2,12 +2,14 @@ package queries
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -262,5 +264,44 @@ func TestARunRowSaysWhatItsMemoryTakeLeftOut(t *testing.T) {
 	run.MemoryLeftOut = nil
 	if got, _ := runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))["memory_left_out"].(*executorkeep.LeftOuts); got != nil {
 		t.Errorf("a run whose take left nothing out says %v, want null", got)
+	}
+}
+
+// A HELD RUN'S ROW SAYS SO TO EVERYBODY, and what it is held for only to whoever
+// reads the seat's trail: a command line and a sub-agent's name are its agent's
+// words. A run held for nothing, or ending, says null.
+//
+// Mutations, each red: hand the names, or the ids, to a reader shown no body;
+// leave the hold out of their row; keep an ending run's.
+func TestAHeldRunsRowNamesItsWorkOnlyToTheSeatsReaders(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	run := sandbox.PendingRun{TurnID: "t1", LaunchID: "launch-t1", Status: sandbox.StatusRunning, Hold: &sandbox.RunHold{
+		Launch: "launch-t1", HeldSince: coord.StoredOn[coord.InRuns](at),
+		NextCheckAt: coord.StoredOn[coord.InRuns](at.Add(2 * time.Hour)), HoldBy: sandbox.HeldByAgent,
+		HeldFor: []sandbox.HeldWork{{ID: "task-4", Kind: sandbox.WorkShell, Name: "npm run dev"}}, HeldForMore: 1}}
+	row := func(run sandbox.PendingRun, r livestate.Reach) *runHold {
+		hold, ok := serialiseRun(run, sandbox.BridgeLog{}, r, runOpened{}, runanswer.Waiting{})["hold"].(*runHold)
+		if !ok {
+			t.Fatal("the row carries no hold")
+		}
+		return hold
+	}
+	want := runHold{HeldSince: "2026-01-02T03:04:05Z", NextCheckAt: "2026-01-02T05:04:05Z", HeldForMore: 1,
+		HoldBy: sandbox.HeldByAgent, HeldFor: run.Hold.HeldFor}
+	if got := row(run, livestate.Reach{Body: true}); got == nil || !reflect.DeepEqual(*got, want) {
+		t.Errorf("the seat's reader is told %+v, want %+v", got, want)
+	}
+	want.HeldFor = []sandbox.HeldWork{{Kind: sandbox.WorkShell}}
+	if got := row(run, livestate.Reach{}); got == nil || !reflect.DeepEqual(*got, want) {
+		t.Errorf("everybody else is told %+v, want %+v", got, want)
+	}
+	ending, earlier := run, run
+	ending.Ending = &sandbox.RecordedEnding{}
+	earlier.LaunchID = "launch-t1-again"
+	for name, run := range map[string]sandbox.PendingRun{"ending": ending, "relaunched": earlier} {
+		if got := row(run, livestate.Reach{Body: true}); got != nil {
+			t.Errorf("a run %s is told held for %+v", name, got)
+		}
 	}
 }

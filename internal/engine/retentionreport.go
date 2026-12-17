@@ -148,7 +148,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 				Detail: healthErr.Error(),
 			}
 		} else {
-			d.NotReady = health.NotReady(now, d.Stream, running.runner.StreamIdentity())
+			d.NotReady = health.NotReady(now, d.Stream)
 		}
 		if truncated := running.runner.Truncated(); truncated != nil {
 			d.WritesRefused = &statelog.DomainRefusal{

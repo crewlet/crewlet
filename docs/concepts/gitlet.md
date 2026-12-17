@@ -2148,7 +2148,7 @@ seats also holds its harness calls
 ([Replica count](../guides/deployment.md#replica-count)), and its boxes' harness
 runs on its own host keep a line of their own, sized after one run and Gitlet's
 shape ([The boxes' line](../guides/deployment.md#the-boxes-line)): with Claude
-Code's 216 MiB runs, a seats node of 8 GiB on four cores keeps Gitlet 4 GiB, two
+Code's 226 MiB runs in `direct` boxes, a seats node of 8 GiB on four cores keeps Gitlet 4 GiB, two
 cores' shape, and its boxes 398 MiB.
 The rest is the budget of its background work, never less than its
 **floor**: one compaction of a repository of 100 000 objects at the default

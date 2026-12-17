@@ -842,7 +842,7 @@ func (d *copilotEvents) Result() sandbox.Result {
 		res.Event = d.failureLine
 	case capped:
 		res.Error = d.capped
-		res.RoundCapped = true
+		res.StoppedAtCap = true
 	case d.unkept != "":
 		// A FAILURE THAT SAYS WHY, never a cap: the extension stopped the run
 		// because no restart of it could have held the cap.

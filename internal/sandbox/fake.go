@@ -924,6 +924,12 @@ type FakeRunner struct {
 	// launch whose job should mint.
 	Reports func(ctx context.Context, box Sandbox, handle RunHandle) (string, error)
 
+	// HoldAsks is what [FakeRunner.AsksHold] answers.
+	HoldAsks bool
+
+	// Tries is what [FakeRunner.HoldTries] answers.
+	Tries func() (HoldTries, error)
+
 	// CallIDKey is what [FakeRunner.CallIDMeta] answers: the `_meta` key the
 	// harness this fake stands in for sends each call's id under, "" for
 	// none. Set it before the launch that should read it.
@@ -1237,8 +1243,21 @@ func (r *FakeRunner) DefersMCPAt() int { return r.DeferAt }
 // harness names each of its calls gives the launch ([CallIdentifier]).
 func (r *FakeRunner) CallIDMeta() string { return r.CallIDKey }
 
+// AsksHold answers [FakeRunner.HoldAsks] ([HoldAsker]).
+func (r *FakeRunner) AsksHold() bool { return r.HoldAsks }
+
+// HoldTries answers [FakeRunner.Tries], and a box that never tried where it is
+// unset ([HoldAsker]).
+func (r *FakeRunner) HoldTries(context.Context, Sandbox, RunHandle) (HoldTries, error) {
+	if r.Tries == nil {
+		return HoldTries{}, nil
+	}
+	return r.Tries()
+}
+
 var (
 	_ CallIdentifier = (*FakeRunner)(nil)
+	_ HoldAsker      = (*FakeRunner)(nil)
 	_ MCPDeferrer    = (*FakeRunner)(nil)
 )
 

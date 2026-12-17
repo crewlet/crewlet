@@ -1,0 +1,41 @@
+{"type":"crewlet.records_due"}
+{"type":"usage","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"tool_call","toolCallId":"call_c11afff63ca3","title":"spawn_subagent","kind":"task","status":"pending","toolName":"spawn_subagent","rawInput":{"prompt":"SUBTASKMARK-1 run the steps, then answer","description":"sub 1"},"content":[],"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_c11afff63ca3","status":null,"content":[],"rawOutput":null,"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_c11afff63ca3","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Subagent started in background.\nsubagent_id: 35e5b200-b78d-4029-a0c5-47558322e613"}}],"rawOutput":{"type":"Text","text":"Subagent started in background.\nsubagent_id: 35e5b200-b78d-4029-a0c5-47558322e613"},"locations":[]}
+{"type":"usage","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"tool_call","toolCallId":"call_3c05f50ddd24","title":"run_terminal_command","kind":"execute","status":"pending","toolName":"run_terminal_command","rawInput":{"command":"sleep 4","description":"run it"},"content":[],"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_3c05f50ddd24","status":null,"content":[{"type":"content","content":{"type":"text","text":"run it"}}],"rawOutput":null,"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_3c05f50ddd24","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":""}}],"rawOutput":{"type":"Bash","output":[],"output_for_prompt":"","exit_code":0,"command":"sleep 4","truncated":false,"signal":null,"timed_out":false,"description":null,"current_dir":"/home/box","output_file":"","total_bytes":0},"locations":[]}
+{"type":"usage","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"tool_call","toolCallId":"call_388d5c569b71","title":"spawn_subagent","kind":"task","status":"pending","toolName":"spawn_subagent","rawInput":{"prompt":"SUBTASKMARK-9 grandchild, answer","description":"sub 9"},"content":[],"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_388d5c569b71","status":null,"content":[],"rawOutput":null,"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_388d5c569b71","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Subagent started in background.\nsubagent_id: b92c226d-5d2c-4b3e-a4c1-a9928876ad0e"}}],"rawOutput":{"type":"Text","text":"Subagent started in background.\nsubagent_id: b92c226d-5d2c-4b3e-a4c1-a9928876ad0e"},"locations":[]}
+{"type":"text","data":"SUB-RESULT-1-OK"}
+{"type":"usage","usage":{"input_tokens":1010,"output_tokens":14,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"tool_call_update","toolCallId":"call_3c05f50ddd24","status":"completed","content":[{"type":"content","content":{"type":"text","text":""}}],"rawOutput":{"type":"Bash","output":[],"output_for_prompt":"","exit_code":0,"command":"sleep 4","truncated":false,"signal":null,"timed_out":false,"description":"run it","current_dir":"/home/box","output_file":"","total_bytes":0},"locations":[]}
+{"type":"text","data":"MAIN-DONE"}
+{"type":"usage","usage":{"input_tokens":15012,"output_tokens":300,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"text","data":"MAIN-DONE"}
+{"type":"usage","usage":{"input_tokens":5008,"output_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"end","stopReason":"end_turn","sessionId":"cfd820db-832c-405d-bc1f-1af9bb9ad4de","requestId":"8abe80b6-24d5-4cce-99ed-e9625ca13d11","cwd":"/home/box","usage":{"input_tokens":20020,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":400,"reasoning_tokens":0,"total_tokens":20420},"num_turns":4,"modelUsage":{"stub-model":{"inputTokens":20020,"outputTokens":400,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"modelCalls":4}}}
+{"type":"crewlet.subagent","agent":"35e5b200-b78d-4029-a0c5-47558322e613","status":"success"}
+{"type":"crewlet.subagent","agent":"b92c226d-5d2c-4b3e-a4c1-a9928876ad0e","status":"aborted"}
+{"type":"crewlet.turn_done"}
+{"type":"crewlet.grok_usage"}
+xai-grok-agent-host usage {"conversationId":"cfd820db-832c-405d-bc1f-1af9bb9ad4de","usage":{"invocationId":"9d20ab97-ea6b-440e-8f40-df3270e03001","modelId":"stub-model","observedAt":"2026-12-17T16:45:36.463Z","status":1,"usage":{"inputTokens":5001,"outputTokens":100,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"cfd820db-832c-405d-bc1f-1af9bb9ad4de","usage":{"invocationId":"122962ff-af42-41d3-9bb9-37c6dc628c88","modelId":"stub-model","observedAt":"2026-12-17T16:45:36.616Z","status":1,"usage":{"inputTokens":5002,"outputTokens":100,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"cfd820db-832c-405d-bc1f-1af9bb9ad4de","usage":{"invocationId":"5c233cd6-4f4e-4c6a-bac1-b2d5376b7ea1","modelId":"stub-model","observedAt":"2026-12-17T16:45:36.965Z","status":1,"usage":{"inputTokens":5003,"outputTokens":100,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"35e5b200-b78d-4029-a0c5-47558322e613","usage":{"invocationId":"5c82572a-e549-4fd3-b023-1e07b82cadd6","modelId":"stub-model","observedAt":"2026-12-17T16:45:37.221Z","status":1,"usage":{"inputTokens":504,"outputTokens":7,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"b92c226d-5d2c-4b3e-a4c1-a9928876ad0e","usage":{"invocationId":"57049d2c-1202-4404-bd06-441a951607ad","modelId":"stub-model","observedAt":"2026-12-17T16:45:37.653Z","status":1,"usage":{"inputTokens":505,"outputTokens":7,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"35e5b200-b78d-4029-a0c5-47558322e613","usage":{"invocationId":"6c743974-6b03-42ef-970b-e6f693985e5a","modelId":"stub-model","observedAt":"2026-12-17T16:45:37.690Z","status":1,"usage":{"inputTokens":506,"outputTokens":7,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"cfd820db-832c-405d-bc1f-1af9bb9ad4de","usage":{"invocationId":"9496fb20-a758-41e2-ae37-bb1b1701dfe0","modelId":"stub-model","observedAt":"2026-12-17T16:45:41.171Z","status":1,"usage":{"inputTokens":5007,"outputTokens":100,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"cfd820db-832c-405d-bc1f-1af9bb9ad4de","usage":{"invocationId":"4676da22-fcee-415f-ab8a-d8e6a2805bf7","modelId":"stub-model","observedAt":"2026-12-17T16:45:41.336Z","status":1,"usage":{"inputTokens":5008,"outputTokens":100,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+{"type":"crewlet.records_read"}
+{"type":"crewlet.main_record"}
+{"user":{"content":[{"text":{"text":"MAINBRIEF run the steps as asked, then finish"}}]}}
+{"assistant":{"content":[{"toolCall":{"toolCallId":"call_c11afff63ca3","toolName":"Task","argsJson":"{\"description\":\"sub 1\",\"prompt\":\"SUBTASKMARK-1 run the steps, then answer\",\"subagent_type\":\"generalPurpose\",\"run_in_background\":true}"}}]}}
+{"assistant":{"content":[{"toolCall":{"toolCallId":"call_3c05f50ddd24","toolName":"Shell","argsJson":"{\"command\":\"sleep 4\",\"description\":\"run it\",\"block_until_ms\":30000}"}}]}}
+{"assistant":{"content":[{"text":{"text":"MAIN-DONE"}}]}}
+{"user":{"content":[{"text":{"text":"<system_notification>\nThe following task has finished. If you were already aware, ignore this notification and do not restate prior responses.\n\n<task>\nkind: subagent\nstatus: success\ntask_id: 35e5b200-b78d-4029-a0c5-47558322e613"}}]}}
+{"assistant":{"content":[{"text":{"text":"MAIN-DONE"}}]}}

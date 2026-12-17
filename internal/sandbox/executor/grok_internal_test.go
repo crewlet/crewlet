@@ -65,8 +65,8 @@ func TestAGrokStreamReadsAsItsRunEnded(t *testing.T) {
 			stream = grokFixture(t, tc.name+".stream.jsonl")
 		}
 		got := Grok{}.Parse(stream)
-		if got.Success != tc.success || got.RoundCapped != tc.capped || (got.Limits != "") != tc.lim {
-			t.Errorf("%s: success %v, capped %v, limits %q (error %q)", tc.name, got.Success, got.RoundCapped,
+		if got.Success != tc.success || got.StoppedAtCap != tc.capped || (got.Limits != "") != tc.lim {
+			t.Errorf("%s: success %v, capped %v, limits %q (error %q)", tc.name, got.Success, got.StoppedAtCap,
 				got.Limits, got.Error)
 		}
 		if tc.success && got.Text != tc.text {

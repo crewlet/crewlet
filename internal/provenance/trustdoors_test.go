@@ -259,6 +259,11 @@ var trustDoors = map[string]trustDoor{
 	"internal/events/types/task.go:Quoted": {vendor, []string{
 		"internal/events/types.TestAFollowUpsTaskIsFencedAsTheSeatsOwnEarlierWords",
 	}},
+	// THE WORK A RUN'S AGENT LEFT RUNNING, as the note that asks about it names
+	// it: command lines and sub-agents' names, a harness's words (Executor).
+	"internal/engine/runhold.go:holdMessage": {vendor, []string{
+		"internal/engine.TestTheNamesOfHeldWorkAreFenced",
+	}},
 	// A LOST SESSION'S NEWEST SUMMARY, as a brief hands it to the run that does
 	// not continue that session (ADR-0073's amendment): its harness's model's
 	// account of a past run, written from tool output and people's words, so

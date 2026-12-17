@@ -1,0 +1,6 @@
+2026-12-17T10:04:12.492Z [DEBUG] [LOOP] acp shared
+2026-12-17T10:04:12.504Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T10:04:16.625Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T10:04:16.709Z [DEBUG] [LOOP] agent-core shared
+2026-12-17T10:04:16.712Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T10:04:16.854Z [DEBUG] [AUTO_MEMORY_EXTRACT] Managed auto-memory extract completed with 0 touched topic(s).

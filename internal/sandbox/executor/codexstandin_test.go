@@ -21,6 +21,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"golang.org/x/net/websocket"
 
+	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -43,6 +44,8 @@ const (
 // pod's reaper (kubetest), as internal/sandbox's suite does, or the stand-in
 // app-server; else the suite, with the note helper built.
 func TestMain(m *testing.M) {
+	// A direct box's job runs under this binary as its supervisor.
+	jobsupervisor.DispatchIfSupervisor()
 	kubetest.RunReaper()
 	if socket := os.Getenv(codexStandInSocket); socket != "" {
 		os.Exit(serveCodexStandIn(socket, os.Getenv(codexStandInRecord)))
