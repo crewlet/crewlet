@@ -228,7 +228,9 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	line(`chome() { %s; }; trap chome EXIT`, ClaudeCode{}.checkoutHome(paths).restore())
 	// WHAT IT LOST READ, AND THE LOG REMOVED, on a teardown's signal as at its
 	// own end, once the harness is gone.
-	line("lost() {\n%s >> %s\nrm -f %s; }", lostRequestRead(paths.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt),
+	b.WriteString(claudeTotalsRead)
+	line("claudeended() {\n%s\n}", claudeEndedRead(paths))
+	line("lost() {\n{ %s\nclaudeended; } >> %s\nrm -f %s; }", lostRequestRead(paths.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt),
 		shellword.Quote(paths.ClaudeMarks()), shellword.Quote(paths.ClaudeDebugLog()))
 	line(`trap 'end "$harness"; lost; chome; trap - EXIT; exit 143' TERM; trap 'end "$harness"; lost; chome; trap - EXIT; exit 130' INT; trap 'end "$harness"; lost; chome; trap - EXIT; exit 129' HUP`)
 	// THE CHECKOUTS' INSTRUCTIONS AND SKILLS, and the hook that hands a later
@@ -262,6 +264,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// ([parseSessionRecord]).
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$v" > %s`,
 		shellword.Quote(paths.SessionRecord()))
+	b.WriteString(claudeTotalsBefore(paths))
 	b.WriteString(claudeStateLink(paths))
 	// THE RUN'S OWN SERVER CONNECTED AS IT STARTS, or the run ended saying
 	// what switched it off ([claudeGuard]).

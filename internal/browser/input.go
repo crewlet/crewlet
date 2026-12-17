@@ -49,8 +49,10 @@ const (
 	// paste a panel takes at once, and one bound, so what a person may type
 	// and what they may copy agree. Four-byte characters take 8,000 bytes as
 	// a panel's JSON writes them, inside MaxBatchBytes. Typed a key a call
-	// into a date or time field, the box's guard read before each, 2,000
-	// take 17 to 24 s (both pins).
+	// where the focus takes no inserted text, the box's guard read before
+	// each, 2,000 take 10 to 30 s (both pins), longer on a loaded machine: a
+	// person's typing comes a batch at a time, and a paste goes as no key but
+	// into a date.
 	MaxTextChars = 2_000
 )
 
@@ -112,9 +114,10 @@ type Event struct {
 	Dialog string     `json:"dialog,omitzero"`
 	Select string     `json:"select,omitzero"`
 	Value  string     `json:"value,omitzero" untrusted:"name"`
-	// Field is the id a confirm_field names: an unknown field's, or a prompt's
-	// dialog's, which the person lets their words into for the hold, while the
-	// box names it so.
+	// Field is the id a confirm_field names, which the person lets their
+	// words into for the hold, while the box names it so: an unknown field's
+	// (f), the document's of a focus that takes keys alone (p), or a prompt's
+	// dialog's (d).
 	Field string `json:"field,omitzero"`
 }
 
@@ -394,13 +397,24 @@ const (
 	RefusedOutOfView RefusalReason = "out_of_view"
 	// RefusedSensitiveField is a key, text or copy where the page's focus
 	// is on a field the box reads as holding a secret, which no person's
-	// word lets text into; RefusedUnknownField one the box cannot read,
-	// or a prompt's answer, which the outcome's field names until a
-	// confirm_field names it; RefusedNoSelection a copy with nothing
+	// word lets text into, or text where the focus names itself one;
+	// RefusedUnknownField one the box cannot read, a prompt's answer, or
+	// text where the focus takes keys alone, outside every field, whose
+	// document's own key listeners the box cannot read: the outcome's field
+	// names it, the document (its page's or a frame's) or the dialog, until
+	// a confirm_field names that id; RefusedNoSelection a copy with nothing
 	// selected.
 	RefusedSensitiveField RefusalReason = "sensitive_field"
 	RefusedUnknownField   RefusalReason = "unknown_field"
 	RefusedNoSelection    RefusalReason = "no_selection"
+	// RefusedKeysOnly is text where the focus takes no inserted text, a date
+	// or time field's segments, a field the box cannot read that takes none
+	// (a canvas) or a document's own key listeners outside every field, each
+	// character typed as its key, at a character no key the box presses
+	// types (past printable ASCII, a line feed, a tab), or a paste but into
+	// a date's segments, whose characters would each be a key the person
+	// never pressed.
+	RefusedKeysOnly RefusalReason = "keys_only"
 	// RefusedPickerHidden is a press, a key or text holding a space that the
 	// box finds would open a date, time or colour input's picker or a
 	// select's popup, which the screen hides while it stays open, taking
@@ -424,7 +438,7 @@ const (
 	// it began or at any call it made.
 	RefusedNotHeld RefusalReason = "not_held"
 	// RefusedPageUnresponsive is an event the browser did not finish within
-	// the box's bound.
+	// the box's bound, which may still take effect.
 	RefusedPageUnresponsive RefusalReason = "page_unresponsive"
 	// RefusedUndeclared is a batch the box's build cannot read whole: a kind,
 	// a member, a value or a bound it does not know, at its first event.
@@ -434,8 +448,8 @@ const (
 // RefusalReasons is every reason a box of this build refuses an event with.
 func RefusalReasons() []RefusalReason {
 	return []RefusalReason{RefusedDialogOpen, RefusedTabChanged, RefusedFrameUnknown, RefusedOutOfView,
-		RefusedSensitiveField, RefusedUnknownField, RefusedNoSelection, RefusedPickerHidden, RefusedNoDialog,
-		RefusedNoSelect, RefusedOptionUnknown, RefusedNoTab, RefusedNavFailed, RefusedPageCrashed,
+		RefusedSensitiveField, RefusedUnknownField, RefusedKeysOnly, RefusedNoSelection, RefusedPickerHidden,
+		RefusedNoDialog, RefusedNoSelect, RefusedOptionUnknown, RefusedNoTab, RefusedNavFailed, RefusedPageCrashed,
 		RefusedBootChanged, RefusedNotHeld, RefusedPageUnresponsive, RefusedUndeclared}
 }
 

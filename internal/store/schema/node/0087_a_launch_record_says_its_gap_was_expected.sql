@@ -1,0 +1,11 @@
+-- A launch record says whether its spend's gap was expected.
+--
+-- `spend_gap_expected` is the launch record's `spend_gap_expected`: 1 for a gap
+-- its run's own stop or a message to it makes, 0 for every other and for a row
+-- with none. Promoted beside `spend_gap` (0083), so the `spend_unread` alarm
+-- leaves those out by a column, never by reading every launch's payload.
+--
+-- NO BACKFILL: no record written before this build carries the key.
+--
+-- WHO HAS TO AGREE ON IT: this node alone, as every column of its event log.
+ALTER TABLE crewlet_events ADD COLUMN spend_gap_expected INTEGER NOT NULL DEFAULT 0;

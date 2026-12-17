@@ -138,8 +138,12 @@ func (g *guarding) awaitUnknown(t *testing.T, what string) {
 	}
 }
 
-// fieldID is a field id the guard names, f and a number of the boot.
-var fieldID = regexp.MustCompile(`^f[1-9][0-9]{0,8}$`)
+// fieldID is a field id the guard names, f and a number of the boot, and
+// docID a document's, p and one.
+var (
+	fieldID = regexp.MustCompile(`^f[1-9][0-9]{0,8}$`)
+	docID   = regexp.MustCompile(`^p[1-9][0-9]{0,8}$`)
+)
 
 // passwordFrame is a page of the other site holding a password field at 10,
 // 10, which answers a message with its value.
@@ -196,18 +200,17 @@ const fieldValues = `async () => {
 		window.closedField.value].join('|')
 }`
 
-// oopRef is the ref the model's snapshot gives passwordFrame's field, once
-// fieldsPage's #oop has loaded.
-func (g *guarding) oopRef(t *testing.T) string {
+// click has the model click the element of role its snapshot names name, in
+// whichever frame holds it.
+func (g *guarding) click(t *testing.T, role, name string) {
 	t.Helper()
-	g.focus(t, "nothing, the other site's frame loaded", oopLoaded)
 	r := g.model.Call("browser_snapshot", nil)
 	acted(t, r, "the snapshot")
-	m := regexp.MustCompile(`textbox "Framed secret"[^\n]*\[ref=([^\]]+)\]`).FindStringSubmatch(r.Text())
+	m := regexp.MustCompile(role + ` "` + name + `"[^\n]*\[ref=([^\]]+)\]`).FindStringSubmatch(r.Text())
 	if m == nil {
-		t.Fatalf("the snapshot names no ref of the other site's field: %q", r.Text())
+		t.Fatalf("the snapshot names no ref of the %s %s: %q", role, name, r.Text())
 	}
-	return m[1]
+	acted(t, g.model.Call("browser_click", map[string]any{"element": name, "target": m[1]}), "the click on "+name)
 }
 
 // THE GUARD REFUSES A SENSITIVE FIELD WHEREVER FOCUS IS: a password field
@@ -245,9 +248,8 @@ func TestTheGuardRefusesASensitiveFieldWhereverFocusIs(t *testing.T) {
 				t.Errorf("%s is %+v, want sensitive", f.what, got)
 			}
 		}
-		ref := g.oopRef(t)
-		acted(t, g.model.Call("browser_click", map[string]any{"element": "Framed secret", "target": ref}),
-			"the click into the other site's field")
+		g.focus(t, "nothing, the other site's frame loaded", oopLoaded)
+		g.click(t, "textbox", "Framed secret")
 		if got := g.focused(t, "the other site's frame's field"); got.Class != "sensitive" {
 			t.Errorf("the other site's frame's field is %+v, want sensitive", got)
 		}
@@ -399,20 +401,21 @@ func TestAnUnknownFieldWaitsForThePersonsWord(t *testing.T) {
 	})
 }
 
-// askedFor is the field o, its batch refused at its first event, asks the
-// person's word on, failing t unless its id is none of was.
-func askedFor(t *testing.T, what string, o outcome, was ...string) string {
+// askedFor is the id o, its batch refused at index, asks the person's word on,
+// failing t unless it is one of grammar, a field's or a document's, and none
+// of was.
+func askedFor(t *testing.T, what string, o outcome, index int, grammar *regexp.Regexp, was ...string) string {
 	t.Helper()
-	refusedAt(t, what, o, 0, browser.RefusedUnknownField)
-	if !fieldID.MatchString(o.Field) || slices.Contains(was, o.Field) {
-		t.Fatalf("%s: the refusal names field %q, want a new id, none of %q", what, o.Field, was)
+	refusedAt(t, what, o, index, browser.RefusedUnknownField)
+	if !grammar.MatchString(o.Field) || slices.Contains(was, o.Field) {
+		t.Fatalf("%s: the refusal names %q, want an id of %s, none of %q", what, o.Field, grammar, was)
 	}
 	return o.Field
 }
 
-// word is a person's word on field.
-func word(field string) browser.Event {
-	return browser.Event{Kind: browser.EventConfirmField, Field: field}
+// word is a person's word on id, a field's or a document's.
+func word(id string) browser.Event {
+	return browser.Event{Kind: browser.EventConfirmField, Field: id}
 }
 
 // documentPage is a page whose input #f beacons name and its value at each
@@ -476,7 +479,7 @@ fetch('/held/gone').then(() => { document.querySelector('iframe').remove(); f.fo
 				awaitBeacon(t, g.page, reached)
 				t.Fatalf("%s was inserted unasked, the page beaconing %q", what, reached)
 			}
-			named = append(named, askedFor(t, what, o, named...))
+			named = append(named, askedFor(t, what, o, 0, fieldID, named...))
 			return named[len(named)-1]
 		}
 
@@ -572,7 +575,7 @@ func TestAWordOnAPDFLastsAsLongAsThatPDF(t *testing.T) {
 			at := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
 			ok(t, "a click into "+pdf, c.apply(t, at, clickAt(450, 250)), 1)
 			g.awaitUnknown(t, "a click into "+pdf)
-			return askedFor(t, "a key into "+pdf, c.apply(t, f, key), was...)
+			return askedFor(t, "a key into "+pdf, c.apply(t, f, key), 0, fieldID, was...)
 		}
 
 		one := into("pdf-1")
@@ -600,14 +603,12 @@ const safePage = `<!doctype html><title>Safe</title>
 // A SAFE FIELD TAKES THE TEXT: a text input and a textarea are safe and take
 // inserted text, and a date input is safe and typed key by key, its segments
 // taking no inserted text, its picker a calendar the screen hides, the focus
-// on its segments; the page's own element focused is safe, taking none, though
-// DevTools names its frame on it as on a frame's owner; text and keys a person
-// types into the input, and after clicking it, into the textarea, reach each
-// as typed. On each pin with its Node.
+// on its segments, none of them asking for a person's word; text and keys a
+// person types into the input, and after clicking it, into the textarea,
+// reach each as typed. On each pin with its Node.
 //
 // Mutations, each red: refuse everything; refuse every key and text; read
-// the date's focus as on its indicator; enter a frame from any element
-// DevTools names one on.
+// the date's focus as on its indicator; name a field that takes text.
 func TestASafeFieldTakesTheText(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		g := guardOn(t, env)
@@ -622,14 +623,6 @@ func TestASafeFieldTakesTheText(t *testing.T) {
 			if got := g.focused(t, "#"+f.id); got != want {
 				t.Errorf("#%s is %+v, want %+v", f.id, got, want)
 			}
-		}
-		g.focus(t, "the page's own element", `() => {
-			document.documentElement.tabIndex = -1
-			document.documentElement.focus()
-			return 'focused'
-		}`)
-		if got := g.focused(t, "the page's own element"); got != (finding{Class: "safe"}) {
-			t.Errorf("the page's own element, focused, is %+v, want safe", got)
 		}
 
 		c, f := typingOn(t, env, "name")
@@ -658,16 +651,16 @@ func textInput(extra map[string]any) map[string]any { return facts("input", "inp
 
 // THE GUARD'S WORDS HOLD EVERY DISGUISE AND NO NEAR MISS: a field is sensitive
 // by its type, a CSS mask, a credential's or card's token as its autocomplete,
-// name or id, or a closed list's word, whole in any case, in those split at
-// case, digits and punctuation, a phrase also run in, or its aria-label,
-// placeholder or labels; near misses are safe; a field a script draws, by any
-// role, an embedded one, a frame not entered and a bare custom element are
-// unknown; a date is typed as keys, its picker a calendar but read-only, a
-// colour's a colour and a popup select's a menu; only a text field, an editable
-// element or a fenced frame takes inserted text. On the probe, each Node.
+// name or id, or a closed list's word, whole in any case, split at case, digits
+// and punctuation, a phrase also run in, or its aria-label, placeholder or
+// labels, near misses safe; a field a script draws, by any role, an embedded
+// one, a frame not entered and a bare custom element are unknown; a date takes
+// keys, its picker a calendar but read-only, a colour's a colour, a popup
+// select's a menu; a text field, an editable element or a fenced frame alone
+// takes inserted text; and anything so named says so (named). Each Node.
 // Mutations, each red: match inside a word; split no identifier; miss a run-in
 // phrase, a token as a name or a later role; name no colour's or select's
-// picker, or a read-only date's; let every field take inserted text.
+// picker, or a read-only date's; insert anywhere; name only an entry.
 func TestTheGuardsWordsHoldEveryDisguiseAndNoNearMiss(t *testing.T) {
 	type want struct {
 		Class  string `json:"class"`
@@ -779,6 +772,19 @@ func TestTheGuardsWordsHoldEveryDisguiseAndNoNearMiss(t *testing.T) {
 		"a fenced frame":           {facts("fencedframe", "", "", nil), true},
 		"a textbox a script draws": {facts("div", "", "", map[string]any{"role": "textbox"}), false},
 	}
+	named := map[string]struct {
+		facts map[string]any
+		want  bool
+	}{
+		"a focusable div labelled Password": {facts("div", "", "", map[string]any{"aria_label": "Password"}), true},
+		"a canvas labelled Password":        {facts("canvas", "", "", map[string]any{"aria_label": "Password"}), true},
+		"a password reset button":           {facts("button", "", "", map[string]any{"id": "password-reset"}), true},
+		"a cc-exp button":                   {facts("button", "", "", map[string]any{"id": "cc-exp"}), true},
+		"a PIN placeholder":                 {facts("input", "input", "tel", map[string]any{"placeholder": "PIN"}), true},
+		"a password input":                  {facts("input", "input", "password", nil), false},
+		"a passenger's name":                {textInput(map[string]any{"placeholder": "Passenger name"}), false},
+		"a button":                          {facts("button", "", "", nil), false},
+	}
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
 		for what, c := range cases {
@@ -786,6 +792,15 @@ func TestTheGuardsWordsHoldEveryDisguiseAndNoNearMiss(t *testing.T) {
 			probe.Do(map[string]any{"op": "classify", "facts": c.facts}, &got)
 			if got != c.want {
 				t.Errorf("%s is %+v, want %+v", what, got, c.want)
+			}
+		}
+		for what, c := range named {
+			var got struct {
+				Named bool `json:"named"`
+			}
+			probe.Do(map[string]any{"op": "classify", "facts": c.facts}, &got)
+			if got.Named != c.want {
+				t.Errorf("%s names itself a secret: %t, want %t", what, got.Named, c.want)
 			}
 		}
 		for what, c := range inserts {
@@ -916,28 +931,29 @@ func TestAFieldsIdIsItsBootsAndAFieldNotReadIsUnknown(t *testing.T) {
 	})
 }
 
-// AN UNKNOWN FIELD'S ID ENDS WITH ITS DOCUMENT, OR, THAT UNREAD, AS ITS PAGE IS
-// TOLD OF A NAVIGATION, a person's word being said for the id: read twice, a
-// field keeps it; a canvas and a plugin's embed keep it as their page is told
-// a frame navigated or went, not past their own document; a field whose typing
-// may reach a document unread takes another at each: on a page with no session,
+// AN ID ENDS WITH ITS DOCUMENT, OR, THAT UNREAD, AS ITS PAGE IS TOLD OF A
+// NAVIGATION, a person's word being said for the id: read twice, each keeps it;
+// the ids of a canvas, an embed and the document that a button or no element
+// is named by last as their page is told a frame navigated or went, not past
+// their own document, though the next has its loader; where the typing may
+// reach one unread, each end told takes another: on a page with no session,
 // where every call or the descent failed, past either bound, at a frame the
 // guard cannot enter and on a fenced frame. On the probe, each Node.
-//
 // Mutations, each red: name an unread field by its key alone, at any of those
-// sites; count navigations alone, or frames gone alone; count for a canvas, or
-// an embed, too.
-func TestAnUnknownFieldsIDEndsWithItsDocumentOrAsItsPageNavigates(t *testing.T) {
+// sites; count navigations alone, or frames gone alone; count for a canvas, an
+// embed or a document too; name a document without its loader or its own node.
+func TestAnIDEndsWithItsDocumentOrAsItsPageNavigates(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
 		var got struct {
 			IDs map[string][]string `json:"ids"`
 		}
 		probe.Do(map[string]any{"op": "field_documents"}, &got)
-		read, unread := []string{"f1", "f1", "f1", "f1", "f2"}, []string{"f1", "f1", "f2", "f3", "f4"}
+		read, unread := []string{"f1", "f1", "f1", "f1", "f2", "f3"}, []string{"f1", "f1", "f2", "f3", "f4", "f5"}
+		page, document := []string{"f1", "f1", "f2", "f3", "f3", "f3"}, []string{"p1", "p1", "p1", "p1", "p2", "p3"}
 		want := map[string][]string{
-			"sessionless":  {"f1", "f1", "f2", "f3", "f3"},
-			"failing":      {"f1", "f1", "f2", "f3", "f3"},
+			"sessionless":  page,
+			"failing":      page,
 			"failed_after": unread,
 			"past_roots":   unread,
 			"past_frames":  unread,
@@ -945,14 +961,16 @@ func TestAnUnknownFieldsIDEndsWithItsDocumentOrAsItsPageNavigates(t *testing.T) 
 			"fenced":       unread,
 			"embed":        read,
 			"canvas":       read,
+			"button":       document,
+			"no_element":   document,
 		}
 		if len(got.IDs) != len(want) {
-			t.Errorf("the probe named fields %d ways, %v, want %d", len(got.IDs), got.IDs, len(want))
+			t.Errorf("the probe named what is focused %d ways, %v, want %d", len(got.IDs), got.IDs, len(want))
 		}
 		for way, ids := range want {
 			if !slices.Equal(got.IDs[way], ids) {
-				t.Errorf("%s: read twice, after a navigation, a frame gone and on another document, the field was "+
-					"named %q, want %q", way, got.IDs[way], ids)
+				t.Errorf("%s: read twice, after a navigation, a frame gone, on another document and on one more of "+
+					"its loader, what is focused was named %q, want %q", way, got.IDs[way], ids)
 			}
 		}
 	})

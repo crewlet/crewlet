@@ -6,10 +6,11 @@
 // applied only under a held hold of its epoch, on the page in view, a call
 // done once it returns, a dialog its page opens or control.event_ms passes;
 // the modifiers a pointer or key event names held through it, everything
-// pressed let go at every end; a key, text or copy only on a field the guard
-// (guard.mjs) lets it reach. Each answer goes to the batch's relay, an epoch's
-// last control.records kept for a batch sent again.
-// internal/browser/boxhelper/control's package doc carries the argument.
+// pressed let go at every end; a key, text or copy only where the guard
+// (guard.mjs) lets it, text a focus takes no inserted text in as keys. Each
+// answer goes to the batch's relay, an epoch's last control.records kept for a
+// batch sent again. internal/browser/boxhelper/control's package doc carries
+// the argument.
 
 import { describe } from "./common.mjs"
 import { PICKER, drop, lands, popup } from "./hit.mjs"
@@ -56,19 +57,21 @@ export const KEY_CODES = Object.freeze([
 export const TEXT_SOURCES = Object.freeze(["typed", "paste", "ime"])
 const SHORTCUT = Object.freeze(["Alt", "Control", "Meta"])
 
-// PRESSABLE is a character of text a date or time field takes as a key: a
-// printable ASCII one, each a key of Playwright's US layout, which its
-// keyboard.type presses. It would press Enter for a line feed or a carriage
-// return, which may submit the field's form, and insert any other character
-// at the frame's selection, which the guard never read.
+// PRESSABLE is a character of text that goes as a key where the focus takes
+// no inserted text: a printable ASCII one, each a key of Playwright's US
+// layout, which its keyboard.type presses. It would press Enter for a line
+// feed or a carriage return, which may submit a form or follow a link, and
+// insert any other character at the frame's selection, which the guard never
+// read; so text stops at any other, keys_only, which no key the box presses
+// would type as the person's own keyboard did.
 const PRESSABLE = /^[\x20-\x7e]$/
 
 // REASONS is every reason the box refuses an event with, internal/browser's
 // RefusalReasons: refused answers no other.
 export const REASONS = Object.freeze([
   ...["dialog_open", "tab_changed", "frame_unknown", "out_of_view", "sensitive_field", "unknown_field"],
-  ...["no_selection", "picker_hidden", "no_dialog", "no_select", "option_unknown", "no_tab", "nav_failed"],
-  ...["page_crashed", "boot_changed", "not_held", "page_unresponsive", "undeclared"],
+  ...["keys_only", "no_selection", "picker_hidden", "no_dialog", "no_select", "option_unknown", "no_tab"],
+  ...["nav_failed", "page_crashed", "boot_changed", "not_held", "page_unresponsive", "undeclared"],
 ])
 
 // NAVIGATE is the page's method each navigation calls.
@@ -86,12 +89,12 @@ const QUIET = Object.freeze(["copy", "confirm_field"])
 
 // The grammars of what a batch names: a boot, and the ids of a tab, a dialog
 // and a select of it, and of what a person's word lets their typing into, an
-// unknown field (guard.mjs) or a prompt's dialog.
+// unknown field (f) or a document (p), guard.mjs's, or a prompt's dialog (d).
 const BOOT = /^[0-9a-f]{16}$/
 const TAB = /^t[0-9]{1,9}$/
 const DIALOG = /^d[0-9]{1,9}$/
 const SELECT = /^s[0-9]{1,9}$/
-const FIELD = /^[fd][0-9]{1,9}$/
+const FIELD = /^[fpd][0-9]{1,9}$/
 
 // EPOCHS is how many epochs' records are kept: the live epoch's and the one
 // before it, whose batches a hub may still be retrying as the next begins.
@@ -301,8 +304,8 @@ export class Input {
   // applied read, told.drew set where one applied draws. turn, playing as it
   // applies, keeps the guard's finding read at its first key, text or copy
   // (found), for the page it was read on (on), until an event that may move
-  // the page's focus: one check a batch for a person's keys. Text reads it
-  // again where the page heard an event since (fresh).
+  // the page's focus or a key text pressed: one check a batch for a person's
+  // keys. Text reads it again where the page heard an event since (fresh).
   async play(job, b, told) {
     const events = this.read(b)
     if (events === undefined) return refused(0, "undeclared")
@@ -614,61 +617,76 @@ export class Input {
   // text applies e's committed text on the page in view, none of the
   // modifiers held, by the focus the guard finds, read again where the page
   // heard an event since (fresh), whose own listeners may have moved it:
-  // inserted whole, as an input method commits it, whatever the person's
-  // layout, only where the field takes it (the guard's inserts), since the
-  // browser commits it at a selection a focus elsewhere may have left in
-  // another field; or, in a date or time field, whose segments take no
-  // inserted text, typed a key a call, PRESSABLE's alone, the guard read
-  // again before each, as a key may move the focus, the rest going by the
-  // new focus's rules.
+  // inserted whole, as an input method commits it, whatever the layout, where
+  // the focus takes inserted text, since the browser commits it elsewhere at
+  // a selection the focus may have left in another field; elsewhere typed a
+  // key a character (PRESSABLE), the guard read again before each, the rest
+  // going by the new focus's rules. A focus the guard names by an id takes it
+  // once the person's word names that id. Refused part way, the answer says
+  // how many characters went first (typed), none of a call left to run
+  // (LATE). The package doc's "The guard" carries the argument.
   async text(turn, e) {
     const chars = [...e.text]
-    for (let at = 0; at < chars.length; ) {
-      if (!this.holds()) return "not_held"
+    let typed = 0
+    const stop = (why) => (why === undefined || typed === 0 ? why : { ...reasonOf(why), typed })
+    while (typed < chars.length) {
+      if (!this.holds()) return stop("not_held")
       const record = this.pages.view
-      if (record === undefined || record.closed) return "no_tab"
-      if (record.crashed) return "page_crashed"
-      if (this.prompts.dialogOn(record.page)) return "dialog_open"
+      if (record === undefined || record.closed) return stop("no_tab")
+      if (record.crashed) return stop("page_crashed")
+      if (this.prompts.dialogOn(record.page)) return stop("dialog_open")
       if (!turn.fresh) turn.found = undefined
-      const field = await this.field(turn, record)
-      if (field !== undefined) return field
+      const unread = await this.finding(turn, record)
+      if (unread !== undefined) return stop(unread)
       const found = turn.found
-      const rest = chars.slice(at)
-      if (opens(found.picker, { kind: "text", text: rest.join("") })) return "picker_hidden"
+      const rest = chars.slice(typed)
+      const why = untyped(found, rest, e.source) ?? this.asked(turn, found.field)
+      if (why !== undefined) return stop(why)
       this.prompts.touched(record.page)
       const held = await this.modifiers(record, [])
-      if (held !== undefined) return held
+      if (held !== undefined) return stop(held)
       const keyboard = record.page.keyboard
-      if (!found.typed) return found.inserts ? this.call(record, () => keyboard.insertText(rest.join(""))) : undefined
-      const next = rest.findIndex((c) => PRESSABLE.test(c))
-      if (next < 0) return undefined
-      const stopped = await this.call(record, () => keyboard.type(rest[next]))
-      if (stopped !== undefined) return stopped
+      if (found.inserts) return stop(await this.call(record, () => keyboard.insertText(rest.join(""))))
+      const stopped = await this.call(record, () => keyboard.type(rest[0]))
+      if (stopped !== undefined) return stop(stopped)
+      typed++
       turn.found = undefined
-      at += next + 1
     }
     return undefined
   }
 
-  // field is why the focused field of record's page takes no key or text of
-  // turn's person: it is sensitive, or unknown with no word of theirs on its
-  // id, or the guard's read of it outlasted control.event_ms or the hold. The
-  // finding is read again where turn keeps none of record's page.
+  // field is why the focused field of record's page takes no key of turn's
+  // person: it is sensitive, or unknown with no word of theirs on its id, or
+  // the guard's finding could not be read (finding). A safe focus that takes
+  // keys alone takes them unasked: a named key or a chord carries no text.
   async field(turn, record) {
-    if (turn.found === undefined || turn.on !== record) {
-      const read = await this.within(this.guard.check(record))
-      if (read === LATE || read.error !== undefined) return "page_unresponsive"
-      if (!this.holds()) return "not_held"
-      turn.found = read.value
-      turn.on = record
-      turn.fresh = true
-    }
+    const unread = await this.finding(turn, record)
+    if (unread !== undefined) return unread
     const found = turn.found
     if (found.class === "sensitive") return "sensitive_field"
-    if (found.class === "unknown" && !this.guard.confirmed(turn.job, turn.epoch, found.field)) {
-      return { reason: "unknown_field", field: found.field }
-    }
+    if (found.class === "unknown") return this.asked(turn, found.field)
     return undefined
+  }
+
+  // finding reads the guard's finding on record's page into turn where turn
+  // keeps none of that page's, answering why not: the read outlasted
+  // control.event_ms or the hold.
+  async finding(turn, record) {
+    if (turn.found !== undefined && turn.on === record) return undefined
+    const read = await this.within(this.guard.check(record))
+    if (read === LATE || read.error !== undefined) return "page_unresponsive"
+    if (!this.holds()) return "not_held"
+    turn.found = read.value
+    turn.on = record
+    turn.fresh = true
+    return undefined
+  }
+
+  // asked is unknown_field naming id, an unknown field's or a document's,
+  // until turn's person's word names it in this hold; nothing for no id.
+  asked(turn, id) {
+    if (id === undefined || this.guard.confirmed(turn.job, turn.epoch, id)) return undefined
+    return { reason: "unknown_field", field: id }
   }
 
   // copy reads the text selected in the focused field of the page in view,
@@ -901,46 +919,57 @@ export class Input {
 }
 
 // refused is a batch refused at index for why, one of REASONS or {reason,
-// field}, the events before it applied.
+// field, typed}, the events before it applied.
 function refused(index, why) {
-  const reason = typeof why === "string" ? why : why.reason
+  const { reason, field, typed } = reasonOf(why)
   if (!REASONS.includes(reason)) throw new Error(`the box declares no reason ${reason}`)
-  if (typeof why === "string") return { result: "refused", applied: index, index, reason }
-  return { result: "refused", applied: index, index, reason, field: why.field }
+  return { result: "refused", applied: index, index, reason, field, typed }
 }
 
-// OPENING is what opens each picker the guard names from its field, focused,
-// as measured on both pins: on a date or time input's segments, ArrowDown
-// under Alt, F4 under any modifiers and a space; on its indicator, which a
-// Tab reaches, Enter but under Alt, Control or Meta, and a space; on a colour
-// input, that Enter; on a popup select, ArrowDown or ArrowUp under Alt, F4
-// but under Alt or Control, and that Enter. A key let go opens none, nor do
-// the others there. A space comes only in text, which a date or time input's
-// segments take as a key, and a colour input or a select takes none.
+// reasonOf is why, a reason or {reason, field, typed}, as the latter.
+function reasonOf(why) {
+  return typeof why === "string" ? { reason: why } : why
+}
+
+// untyped is why text whose rest is chars, of source, goes nowhere found
+// says: a sensitive field takes none, nor does any focus naming itself as
+// one does (named), its keys typing the person's words (sensitive_field);
+// where the focus takes no inserted text, a character no key types, and a
+// paste but into a date's segments, its characters keys never pressed
+// (keys_only); and a space where it opens a picker the screen hides
+// (picker_hidden).
+function untyped(found, chars, source) {
+  if (found.class === "sensitive" || found.named === true) return "sensitive_field"
+  if (!found.inserts && (!PRESSABLE.test(chars[0]) || (!found.typed && source === "paste"))) return "keys_only"
+  return OPENING[found.picker] !== undefined && chars.includes(" ") ? "picker_hidden" : undefined
+}
+
+// OPENING is the keys that open each picker the guard names from its field,
+// focused, as measured on both pins: on a date or time input's segments,
+// ArrowDown under Alt and F4 under any modifiers; on its indicator, which a
+// Tab reaches, Enter but under Alt, Control or Meta; on a colour input, that
+// Enter; on a popup select, ArrowDown or ArrowUp under Alt, F4 but under Alt
+// or Control, and that Enter. A key let go opens none, nor do the others
+// there; a space opens each (untyped).
 const OPENING = Object.freeze({
-  calendar: Object.freeze({ keys: [{ key: "ArrowDown", needs: "Alt" }, { key: "F4" }], space: true }),
-  indicator: Object.freeze({ keys: [{ key: "Enter", unless: SHORTCUT }], space: true }),
-  colour: Object.freeze({ keys: [{ key: "Enter", unless: SHORTCUT }], space: false }),
-  menu: Object.freeze({
-    keys: [
-      { key: "ArrowDown", needs: "Alt" },
-      { key: "ArrowUp", needs: "Alt" },
-      { key: "F4", unless: ["Alt", "Control"] },
-      { key: "Enter", unless: SHORTCUT },
-    ],
-    space: false,
-  }),
+  calendar: Object.freeze([{ key: "ArrowDown", needs: "Alt" }, { key: "F4" }]),
+  indicator: Object.freeze([{ key: "Enter", unless: SHORTCUT }]),
+  colour: Object.freeze([{ key: "Enter", unless: SHORTCUT }]),
+  menu: Object.freeze([
+    { key: "ArrowDown", needs: "Alt" },
+    { key: "ArrowUp", needs: "Alt" },
+    { key: "F4", unless: ["Alt", "Control"] },
+    { key: "Enter", unless: SHORTCUT },
+  ]),
 })
 
-// opens is whether e, a key or text event on a field whose picker the guard
-// named, opens it (OPENING).
+// opens is whether e, a key event on a field whose picker the guard named,
+// opens it (OPENING).
 function opens(picker, e) {
-  const opening = OPENING[picker]
-  if (opening === undefined) return false
-  if (e.kind === "text") return opening.space && e.text.includes(" ")
-  if (e.action === "up") return false
+  const keys = OPENING[picker]
+  if (keys === undefined || e.action === "up") return false
   const held = e.modifiers ?? []
-  return opening.keys.some(
+  return keys.some(
     (k) =>
       k.key === e.key &&
       (k.needs === undefined || held.includes(k.needs)) &&

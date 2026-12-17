@@ -526,8 +526,8 @@
 //                                          its class, whether it is typed key
 //                                          by key, whether it takes inserted
 //                                          text, its picker, an unknown
-//                                          field's id; null with no page in
-//                                          view
+//                                          field's or a document's id; null
+//                                          with no page in view
 //   {"op":"sessionless"}                   the page in view of that supervisor
 //                                          holds no DevTools session of the
 //                                          helper's from now on, as the
@@ -547,14 +547,15 @@
 //                                          page whose every DevTools call
 //                                          fails, with how many descents it
 //                                          tried and what it logged
-//   {"op":"field_documents"}               by way the guard may find a
-//                                          field, the ids a guard of its own
-//                                          names the field focused on a
-//                                          stand-in page: read twice, once
-//                                          Playwright told the page a frame of
-//                                          it navigated, once it told one was
-//                                          taken away, and once the frames the
-//                                          session shows hold another document
+//   {"op":"field_documents"}               by way the guard may find what is
+//                                          focused, the ids a guard of its own
+//                                          names it by on a stand-in page:
+//                                          read twice, once Playwright told
+//                                          the page a frame of it navigated,
+//                                          once it told one was taken away,
+//                                          once the frames the session shows
+//                                          hold another loader's document, and
+//                                          once another of that same loader's
 //   {"op":"field_words"}                   whether a person's word on f1,
 //                                          said for job J's epoch 1, holds for
 //                                          that hold, for epoch 2, and once
@@ -1326,10 +1327,11 @@ function standIn({ inView = false } = {}) {
 }
 
 // focusing is a stand-in DevTools session showing frames F0 to F<depth>, each
-// holding the document doc.loader names, whose element n, focused in frame
-// n's guard world or inside element n-1's closed root, is as node(n)
-// describes it, saying tag of itself in that world: where tag is undefined,
-// that read fails, as a call to a page going away does.
+// holding the document of doc.loader numbered doc.node, whose element n,
+// numbered n + 1 past it and focused in frame n's guard world or inside
+// element n-1's closed root, is as node(n) describes it, none focused where
+// node is undefined, saying tag of itself in that world: where tag is
+// undefined, that read fails, as a call to a page going away does.
 function focusing(doc, depth, node, tag) {
   const n = (id) => Number(String(id).slice(1))
   const answers = {
@@ -1340,8 +1342,14 @@ function focusing(doc, depth, node, tag) {
       },
     }),
     "Page.createIsolatedWorld": ({ frameId }) => ({ executionContextId: n(frameId) }),
-    "Runtime.evaluate": ({ contextId }) => ({ result: { objectId: `e${contextId}` } }),
-    "DOM.describeNode": ({ objectId }) => ({ node: { backendNodeId: n(objectId), ...node(n(objectId)) } }),
+    "Runtime.evaluate": ({ contextId, expression }) => {
+      if (expression === "document") return { result: { objectId: "document" } }
+      return { result: node === undefined ? {} : { objectId: `e${contextId}` } }
+    },
+    "DOM.describeNode": ({ objectId }) => {
+      if (objectId === "document") return { node: { backendNodeId: doc.node } }
+      return { node: { backendNodeId: doc.node + n(objectId) + 1, ...node(n(objectId)) } }
+    },
     "DOM.resolveNode": ({ backendNodeId }) => ({ object: { objectId: `r${backendNodeId}` } }),
     "Runtime.callFunctionOn": ({ objectId, returnByValue }) => {
       if (returnByValue !== true) return { result: { objectId: `e${n(objectId) + 1}` } }
@@ -2375,15 +2383,14 @@ const commands = {
     const failed = await g.check({ id: "t1", page: standIn().page, session: failing })
     return { ids, boot: pages.boot, failed, tried, logged }
   },
-  // field_documents is, by way, the guard's ids of the field focused on a
-  // stand-in page, on a guard of its own: read twice, once Playwright told the
-  // page a frame of it navigated, once it told one was taken away, and once
-  // the frames the session shows hold another document: on a page with no
-  // session (sessionless), every DevTools call failing (failing), the descent
-  // failing once it described an element (failed_after), past the closed
-  // roots' and the frames' bounds (past_roots, past_frames), at a frame it
-  // cannot enter (not_entered), and on a fenced frame, a plugin's embed and a
-  // canvas its world classes unknown.
+  // field_documents is, by way, the guard's ids of what is focused on a
+  // stand-in page, on a guard of its own, each read in turn as the header
+  // says: on a page with no session (sessionless), every DevTools call failing
+  // (failing), the descent failing once it described an element
+  // (failed_after), past the closed roots' and the frames' bounds (past_roots,
+  // past_frames), at a frame it cannot enter (not_entered), on a fenced frame,
+  // a plugin's embed and a canvas its world classes unknown, and on a button
+  // and no element, where the document is named.
   async field_documents() {
     const bounds = (await readConfig(folder)).control
     // ways are each way's session, or the focus a session focusing shows.
@@ -2399,6 +2406,8 @@ const commands = {
       fenced: { node: () => ({ localName: "fencedframe" }), tag: "fencedframe" },
       embed: { node: () => ({ localName: "embed" }), tag: "embed" },
       canvas: { node: () => ({ localName: "canvas" }), tag: "canvas" },
+      button: { node: () => ({ localName: "button" }), tag: "button" },
+      no_element: {},
     }
     const ids = {}
     for (const [way, focus] of Object.entries(ways)) {
@@ -2411,8 +2420,9 @@ const commands = {
         mainFrame: () => main,
         context: () => ({ newCDPSession: async () => Promise.reject(new Error("the probe opens no session")) }),
       })
-      const doc = { loader: "L1" }
-      const session = focus?.node === undefined ? focus : focusing(doc, bounds.guard_frames, focus.node, focus.tag)
+      const doc = { loader: "L1", node: 1 }
+      const given = focus === undefined || focus.send !== undefined
+      const session = given ? focus : focusing(doc, bounds.guard_frames, focus.node, focus.tag)
       const record = { id: "t1", page, session }
       const field = async () => (await g.check(record)).field
       ids[way] = [await field(), await field()]
@@ -2420,8 +2430,10 @@ const commands = {
         page.emit(told, main)
         ids[way].push(await field())
       }
-      doc.loader = "L2"
-      ids[way].push(await field())
+      for (const next of [{ loader: "L2" }, { node: 1001 }]) {
+        Object.assign(doc, next)
+        ids[way].push(await field())
+      }
     }
     return { ids }
   },

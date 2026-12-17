@@ -69,11 +69,14 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 // measured, but where its stream states each by a field.
 //
 // Mutation: take the words of a stream or of a record on any release, gate a
-// field, or drop what a stream states, and a row goes red.
+// field, drop what a stream states, or name another reason first where several
+// hold, and a row goes red.
 func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 	t.Parallel()
 	const lost, notRead, refused = types.SpendWhyRequestLost, types.SpendWhyLostUnread, types.SpendWhyRecordRefused
+	const cut = types.SpendWhyInterrupted
 	streamed, recorded, unread := lostSigns{streamed: true}, lostSigns{recorded: true}, lostSigns{unread: true}
+	unanswered, dropped := lostSigns{unanswered: true}, lostSigns{dropped: true}
 	for _, c := range []struct {
 		harness             string
 		signs               lostSigns
@@ -96,6 +99,15 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{PiName, streamed, lost, notRead},
 		{QwenCodeName, recorded, lost, lost},
 		{QwenCodeName, unread, refused, refused},
+		// A request unanswered, and a reply dropped.
+		{CodexName, unanswered, cut, cut},
+		{GrokName, unanswered, cut, notRead},
+		{CodexName, dropped, types.SpendWhyReplyDropped, notRead},
+		{KimiName, dropped, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},
+		// The reason named where several hold.
+		{KimiName, lostSigns{unanswered: true, recorded: true, dropped: true, unread: true}, cut, cut},
+		{KimiName, lostSigns{recorded: true, dropped: true, unread: true}, lost, lost},
+		{KimiName, lostSigns{dropped: true, unread: true}, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},
 	} {
 		if got := lostOn(c.harness, lostReleases[c.harness][0], true, c.signs); got != c.measured {
 			t.Errorf("%s, %+v, on a release measured: %q, want %q", c.harness, c.signs, got, c.measured)

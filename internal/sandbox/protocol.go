@@ -462,6 +462,11 @@ type Result struct {
 	SpendGap    types.SpendGap
 	SpendGapWhy types.SpendGapWhy
 
+	// SpendGapExpected says the gap is what the run's own stop or a message to it
+	// makes, which asks nothing of anybody ([Result.gapJudged]). Set by the read of
+	// the box, never by a runner, and carried to the node that collects.
+	SpendGapExpected bool
+
 	// SubagentGap says the run ended without a sub-agent's answer reaching its
 	// main agent (cut), or that its records could not say (unknown):
 	// the run's answer is then not the whole of its work, whatever it says
