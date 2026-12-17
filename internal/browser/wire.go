@@ -279,6 +279,22 @@ type BatchTag struct {
 // Newest is the last batch a parsed tag lists, the one its BoxMS times.
 func (t BatchTag) Newest() int64 { return t.Seqs[len(t.Seqs)-1] }
 
+// After is t as the tag of a frame handed on in place of one tagged last that
+// nobody was handed: the first now to show last's batches too, it lists them
+// before its own, the newest [MaxTagBatches] of them all, at t's BoxMS. A nil
+// t is last itself. A last of another epoch, its hold over, or whose batches
+// do not all come before t's adds nothing.
+func (t *BatchTag) After(last *BatchTag) *BatchTag {
+	switch {
+	case t == nil:
+		return last
+	case last == nil || last.Epoch != t.Epoch || last.Newest() >= t.Seqs[0]:
+		return t
+	}
+	seqs := slices.Concat(last.Seqs, t.Seqs)
+	return &BatchTag{Epoch: t.Epoch, Seqs: seqs[max(0, len(seqs)-MaxTagBatches):], BoxMS: t.BoxMS}
+}
+
 // rising is whether seqs lists 1 to MaxTagBatches batches of a person's input,
 // each numbered past the one before.
 func rising(seqs []int64) bool {

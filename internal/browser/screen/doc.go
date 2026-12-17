@@ -177,13 +177,14 @@
 //
 // A watched hub's sender, one goroutine its node's publisher counts, takes the
 // newest view and frame as it sends them, so a broker that lags costs older
-// frames, never the box's post, which is answered once the hub keeps the
-// frame. Each message is numbered as it is sent, from one, so a gap a follower
-// hears is a message lost, never one the hub replaced; the hub keeps the
-// numbers that last sent its view and its frame. A view is sent where it
-// differs from the last one sent, when the relay was last heard aside, which
-// moves on every post and poll; past [RelaySilent] with nothing heard the
-// view says so, counted from the hub's start for a relay never heard.
+// frames, never the box's post, answered as the hub keeps the frame. A frame
+// that replaces one nobody was handed lists its batches too
+// (browser.BatchTag.After). Each message is numbered as it is sent, from one,
+// so a gap a follower hears is a message lost, never one the hub replaced. A
+// view is sent where it differs from the last one sent, when the relay was
+// last heard aside, which moves on every post and poll; past [RelaySilent]
+// with nothing heard the view says so, counted from the hub's start for a
+// relay never heard.
 //
 // A hub closed while watched, its opening ended by its job's collection, its
 // run's ending, a recovery, a relaunch or its seat's release, broadcasts
@@ -225,9 +226,8 @@
 // of each kind: a reply states what its hub held as of its number, so nothing
 // numbered at or below it is newer, carried or not. It keeps, until a reply
 // names it, the newest of each kind of a hub none has named, so nothing sent
-// between a reply's making and its arrival is lost, and a copy of a message
-// replayed shows nothing, as a message of a version this build does not read
-// shows nothing.
+// between a reply's making and its arrival is lost. A copy of a message
+// replayed shows nothing, nor does one of a version this build does not read.
 //
 // Only the run's record ends a stream ([Ended]): not_running, or no_browser
 // where the launch's browser turned out none, withheld or below the floor,

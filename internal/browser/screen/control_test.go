@@ -815,14 +815,7 @@ func TestAHubHandsItsControlTheTagOfEachFrameItTakesAsTheNewest(t *testing.T) {
 			// THE LIMITS ARE NOT THIS CASE'S: each frame waits out the job's
 			// rate.
 			time.Sleep(time.Second)
-			body := shot()
-			meta, err := json.Marshal(browser.FrameMeta{V: 1, Boot: boot, Seq: seq, Tab: "t1",
-				Capture: browser.CaptureScreenshot, AtMS: 1, Width: 8, Height: 8, DeviceWidth: 8, DeviceHeight: 8,
-				PageScale: 1, Bytes: len(body), Batch: tag})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return h.Frame(t.Context(), string(meta), readOf(body))
+			return postTagged(t, h, boot, seq, tag)
 		}
 		unwatched := browser.BatchTag{Epoch: 2, Seqs: []int64{3, 4}, BoxMS: 120}
 		watched := browser.BatchTag{Epoch: 2, Seqs: []int64{5}, BoxMS: 60}

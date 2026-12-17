@@ -1,8 +1,10 @@
 package screen
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -177,6 +179,60 @@ func TestAWatchedHubBroadcastsItsNewestSealedAndNumberedAtSend(t *testing.T) {
 		}
 		if f := got[1].Frame; f == nil || f.Meta.Seq != 3 || f.Meta.Boot != boot || len(f.JPEG) != len(shot()) {
 			t.Errorf("the frame broadcast is %+v, want frame 3 of boot %s whole", f, boot)
+		}
+	})
+}
+
+// A FRAME SENT FOR ONE REPLACED UNSENT LISTS ITS BATCHES TOO: of three frames
+// posted while the broker lags, tagged with batch 3, untagged and tagged with
+// batch 5, the one sent lists both, at its own box_ms, so a batch shown late
+// is measured as late as it was shown; the frame after it, the last one sent,
+// lists its own alone.
+//
+// Mutations, each red: keep the unsent frame's batches from the next; take in
+// those of a frame already sent.
+func TestAFrameSentForOneReplacedUnsentListsItsBatchesToo(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		heard := listenTo(t, broker, job)
+		lag := shut(startedClient(t, broker))
+		h := newHubOn(t, job, NewLimits(nil), newPublisher(t, lag))
+		if err := h.Watch("node-a", nextOrder(), nil, 0); err != nil {
+			t.Fatal(err)
+		}
+		boot := bootOf(7)
+		tag := func(box int64, seqs ...int64) *browser.BatchTag {
+			return &browser.BatchTag{Epoch: 2, Seqs: seqs, BoxMS: box}
+		}
+		for i, tagged := range []*browser.BatchTag{tag(90, 3), nil, tag(40, 5)} {
+			if err := postTagged(t, h, boot, int64(i+1), tagged); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// sent is the tag of each frame broadcast, the zero one for none.
+		sent := func() (tags []browser.BatchTag) {
+			t.Helper()
+			for _, m := range heard.all(t) {
+				if m.Kind == liveFrame {
+					tags = append(tags, *cmp.Or(m.Frame.Meta.Batch, &browser.BatchTag{}))
+				}
+			}
+			return tags
+		}
+		lag.open()
+		want := []browser.BatchTag{*tag(40, 3, 5)}
+		if got := sent(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("of three frames posted while the broker lagged the hub broadcast frames tagged %+v, want one "+
+				"tagged %+v", got, want)
+		}
+		if err := postTagged(t, h, boot, 4, tag(30, 6)); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, *tag(30, 6))
+		if got := sent(); !reflect.DeepEqual(got, want) {
+			t.Errorf("a frame after it, nothing unsent before, had the hub broadcast frames tagged %+v, want %+v", got,
+				want)
 		}
 	})
 }

@@ -96,6 +96,21 @@ type frame struct {
 	JPEG []byte            `json:"jpeg"`
 }
 
+// after is f as it is handed on in place of last, which nobody was handed, nil
+// for none: where both are of one boot it is now the first to show last's
+// batches of a person's input, so its tag lists them too
+// (browser.BatchTag.After), and a person whose connection lags has their input
+// measured by the frame they did see. f itself is never changed, since every
+// stream of a job shares it.
+func (f *frame) after(last *frame) *frame {
+	if last == nil || last.Meta.Batch == nil || last.Meta.Boot != f.Meta.Boot {
+		return f
+	}
+	next := *f
+	next.Meta.Batch = f.Meta.Batch.After(last.Meta.Batch)
+	return &next
+}
+
 // liveKind is what a live message carries.
 type liveKind string
 

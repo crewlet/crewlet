@@ -370,6 +370,53 @@ func TestAFramesBatchTagIsHeldToItsBounds(t *testing.T) {
 	}
 }
 
+// A TAG TAKES IN THE BATCHES OF A FRAME NOBODY WAS HANDED: the tag of the
+// frame handed on in its place lists that frame's batches before its own, the
+// newest browser.MaxTagBatches of them all, at its own box_ms; an untagged one
+// takes the whole tag; and a tag of another epoch, or one whose batches do not
+// all come before, which a frame handed on already passed, adds nothing.
+// Neither tag is changed, since the frames that carry them are shared.
+// Mutations, each red: leave the older out; take the older's box_ms; keep the
+// oldest; take in another epoch's, or a batch twice; append in place.
+func TestATagTakesInTheBatchesOfAFrameNobodyWasHanded(t *testing.T) {
+	t.Parallel()
+	tag := func(epoch, box int64, seqs ...int64) *browser.BatchTag {
+		// ROOM PAST ITS LAST, so a list built in place would write into it.
+		return &browser.BatchTag{Epoch: epoch, Seqs: append(make([]int64, 0, 2*browser.MaxTagBatches), seqs...),
+			BoxMS: box}
+	}
+	for _, tc := range []struct {
+		name            string
+		tag, last, want *browser.BatchTag
+	}{
+		{"neither tagged", nil, nil, nil},
+		{"nothing before", tag(2, 40, 7), nil, tag(2, 40, 7)},
+		{"untagged after a tag", nil, tag(2, 90, 3, 5), tag(2, 90, 3, 5)},
+		{"a tag after a tag", tag(2, 40, 7, 8), tag(2, 90, 3, 5), tag(2, 40, 3, 5, 7, 8)},
+		{"another epoch's", tag(3, 40, 7), tag(2, 90, 3), tag(3, 40, 7)},
+		{"one already taken in", tag(2, 40, 3, 5, 7), tag(2, 90, 3, 5), tag(2, 40, 3, 5, 7)},
+		{"past MaxTagBatches", tag(2, 40, 17, 18), tag(2, 90, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
+			tag(2, 40, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18)},
+	} {
+		was := [2]string{fmt.Sprintf("%+v", tc.tag), fmt.Sprintf("%+v", tc.last)}
+		got := tc.tag.After(tc.last)
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: the tag lists %+v, want %+v", tc.name, got, tc.want)
+		}
+		if now := [2]string{fmt.Sprintf("%+v", tc.tag), fmt.Sprintf("%+v", tc.last)}; now != was {
+			t.Errorf("%s: the tags were changed from %v to %v", tc.name, was, now)
+		}
+		if got != nil && got != tc.tag && got != tc.last {
+			for _, own := range []*browser.BatchTag{tc.tag, tc.last} {
+				if past := own.Seqs[:cap(own.Seqs)]; slices.ContainsFunc(past[len(own.Seqs):],
+					func(seq int64) bool { return seq != 0 }) {
+					t.Errorf("%s: the list was built in place, past a tag's own: %v", tc.name, past)
+				}
+			}
+		}
+	}
+}
+
 // state is a state within every bound, of tabs.
 func state(tabs ...browser.Tab) browser.State {
 	return browser.State{V: 1, Boot: "0123456789abcdef", Rev: 3, Running: browser.RunStateRunning, Tabs: tabs}
