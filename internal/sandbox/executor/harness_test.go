@@ -98,14 +98,12 @@ func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 	}
 }
 
-// A WEB-DENIED ENTRY'S CLAUDE CODE RUN HAS NO WEB TOOL: both of Claude Code's
-// own web tools on --disallowedTools, which on 2.1.330 refused them under
-// bypassPermissions, in subagents too, whatever the repository's settings
-// allowed. The list takes values until the next flag, so a flag follows it.
-// A run on an entry that keeps the web names no such list.
+// A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS, AND ITS WEB WHERE THE ENTRY DENIES
+// IT, all on one --disallowedTools, which on 2.1.330 refused them under
+// bypassPermissions, in subagents too. The list takes values until the next flag, so a flag follows it.
 //
-// Mutation: drop the list, or leave a web tool off it, and this fails.
-func TestAWebDeniedClaudeRunHasNoWebTool(t *testing.T) {
+// Mutation: drop the list, or leave a tool off it, and this fails.
+func TestAClaudeRunIsRefusedItsWorkflowsAndADeniedWeb(t *testing.T) {
 	t.Parallel()
 	argv := func(cmd string) []string {
 		i := strings.Index(cmd, "claude -p ")
@@ -114,21 +112,19 @@ func TestAWebDeniedClaudeRunHasNoWebTool(t *testing.T) {
 		}
 		return strings.Fields(cmd[i:])
 	}
-	denied := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", WebDenied: true},
-		executor.Paths{}, "")))
-	at := slices.Index(denied, "--disallowedTools")
-	if at < 0 || at+3 >= len(denied) {
-		t.Fatalf("the web-denied run names no --disallowedTools list: %q", denied)
-	}
-	if got := denied[at+1 : at+3]; !slices.Equal(got, []string{"WebFetch", "WebSearch"}) {
-		t.Errorf("--disallowedTools lists %q, want WebFetch and WebSearch", got)
-	}
-	if next := denied[at+3]; !strings.HasPrefix(next, "-") && next != `"$@"` {
-		t.Errorf("--disallowedTools is followed by %q, which its list would take", next)
-	}
-	allowed := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, "")))
-	if slices.Contains(allowed, "--disallowedTools") {
-		t.Errorf("a run that keeps the web denies tools: %q", allowed)
+	for denied, want := range map[bool][]string{false: {"Workflow"}, true: {"Workflow", "WebFetch", "WebSearch"}} {
+		args := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", WebDenied: denied},
+			executor.Paths{}, "")))
+		at := slices.Index(args, "--disallowedTools")
+		if at < 0 || at+len(want)+1 >= len(args) {
+			t.Fatalf("web denied %v: the run names no --disallowedTools list: %q", denied, args)
+		}
+		if got := args[at+1 : at+1+len(want)]; !slices.Equal(got, want) {
+			t.Errorf("web denied %v: --disallowedTools lists %q, want %q", denied, got, want)
+		}
+		if next := args[at+1+len(want)]; !strings.HasPrefix(next, "-") && next != `"$@"` {
+			t.Errorf("web denied %v: --disallowedTools is followed by %q, which its list would take", denied, next)
+		}
 	}
 }
 
