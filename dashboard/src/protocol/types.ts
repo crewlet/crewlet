@@ -6931,8 +6931,9 @@ export interface TurnRow {
  *  its name), `colleague_ask` (`id` the colleague channel's), `code_change`
  *  (`id` the change as the Gitlet screens name it, `web!42`, `reason` the code
  *  notice's), `alarm` (`id` the alarm instance as the alarms page names it,
- *  `reason` its transition: `fired` or `cleared`) or `delegated_request`
- *  (`id` the request a delegate decides, `reason` its act). OPEN, for
+ *  `reason` its transition: `fired` or `cleared`), `delegated_request`
+ *  (`id` the request a delegate decides, `reason` its act) or `followup`
+ *  (`id` the follow-up the seat scheduled for itself). OPEN, for
  *  a kind a newer engine adds. */
 export interface TurnOrigin {
   kind:
@@ -6943,6 +6944,7 @@ export interface TurnOrigin {
     | "code_change"
     | "alarm"
     | "delegated_request"
+    | "followup"
     | (string & {});
   id: string;
   reason?: string;
