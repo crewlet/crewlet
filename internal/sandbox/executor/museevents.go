@@ -83,17 +83,17 @@ const (
 	museSummaryMetrics  = "summary_call_metrics"
 )
 
-// museLostNeedle matches a session record of a model request that failed with no
-// HTTP status and is sent again, the main thread's or a subagent's: measured on
-// 1.4.25, one for a request dropped mid-reply (`transport`), where a 500's names
-// its `http_status` between the two keys. A record's own text escapes its
-// quotes, so none matches. museUnsentNeedle matches the one of a turn's request
-// whose connection was never made; the client's own retries of it read as those
-// of one that broke (`transport`), so they are marked.
-const (
-	museUnsentNeedle = `"error_kind":"transport_connect_unreachable"`
-	museLostNeedle   = `"error_kind":"[a-z_]*","kind":"external_attempt","max_attempts":[0-9]*,"next_attempt":`
-)
+// museLost is the part of a run's script that reads the session records on its
+// input for a model request that failed with no HTTP status that refused it and is
+// sent again, the main thread's or a subagent's: measured on 1.4.25, an attempt's
+// record for a request dropped mid-reply (`transport`), where a 500's names its
+// `http_status`. Each key is matched on its own, wherever the record has it, and a
+// record is one attempt's. Its own text escapes its quotes, so none matches. One
+// whose connection was never made is told by a turn's request alone; the client's
+// own retries of it read as those of one that broke, so they are marked.
+const museLost = `awk '/` + unreadRecordERE + `/ { print } ` +
+	`/"kind":"external_attempt"/ && /"error_kind":"/ && /"next_attempt":/ && !/"http_status":[45]/ && ` +
+	`!/"error_kind":"transport_connect_unreachable"/ { print "lost" }' | crlost '^lost$'`
 
 // museCompactions is the compactions' summary requests a run's session
 // records, which Muse makes outside the run's loop: no trace counts them and
