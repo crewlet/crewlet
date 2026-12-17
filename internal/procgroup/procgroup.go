@@ -36,11 +36,13 @@
 // ties to it). Each listed process is a [Running], its pid AND its start time,
 // checked as it is signalled, since a listing is old the moment it is read.
 //
-// [End] ends what a listing names: SIGTERM, a grace, SIGKILL. It lists again
-// until two listings in a row are empty, for a tree that forks while it is read:
-// one listing can miss a child born behind it, and one signal reaches no child
-// born after it. A process it signalled is left until it has EXITED, whatever
-// the listing says: one being taken down loses its environment first.
+// [End] ends what a listing names: SIGTERM, a grace, SIGKILL. SIGTERM goes to
+// the first listing alone, as one to a group goes to its members of that moment:
+// what starts after it is the ending's own work, and has the grace. It lists
+// again until two listings in a row are empty, for a tree that forks while it is
+// read: one listing can miss a child born behind it, and one signal reaches no
+// child born after it. A process it signalled is left until it has EXITED,
+// whatever the listing says: one being taken down loses its environment first.
 //
 // An environment is empty while a process replaces its program, too, so
 // [WithEnv] reads an empty one again until the execve is over.

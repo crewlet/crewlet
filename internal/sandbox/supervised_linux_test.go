@@ -335,6 +335,30 @@ func TestADirectCellThatCanEndEverythingSaysNoMore(t *testing.T) {
 	}
 }
 
+// A JOB ASKED TO END FINISHES WHAT ITS SCRIPT STARTS TO END WITH: a harness's
+// script packs its session and puts its checkout back on SIGTERM, in programs
+// that start after it and would each end on one of their own.
+//
+// Mutation: send SIGTERM to whatever a later listing finds.
+func TestAJobsOwnTeardownRunsToItsEnd(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ready, packed := filepath.Join(dir, "ready"), filepath.Join(dir, "packed")
+	box := mustCreate(t, newDirect(t), Spec{})
+	handle, err := box.StartBackground(t.Context(),
+		"trap 'trap - TERM; sleep 0.5 && echo whole > "+packed+"; exit 143' TERM; echo > "+ready+"; "+staying, ExecOptions{})
+	if err != nil {
+		t.Fatalf("StartBackground: %v", err)
+	}
+	waitFor(t, 5*time.Second, func() bool { _, err := os.Stat(ready); return err == nil }, "the job never started")
+	if err := box.KillJob(t.Context(), handle); err != nil {
+		t.Fatalf("KillJob: %v", err)
+	}
+	if raw, err := os.ReadFile(packed); err != nil || string(raw) != "whole\n" { //nolint:gosec // the case's own file
+		t.Fatalf("the teardown left %q (%v), want it to have run to its end", raw, err)
+	}
+}
+
 // A START FROM A BINARY THAT DISPATCHES NO SUPERVISOR FAILS, naming what to call
 // and where: its job would be a run that is lost with no reason given.
 //

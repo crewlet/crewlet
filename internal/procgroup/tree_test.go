@@ -182,11 +182,11 @@ type sentAt struct {
 }
 
 // EACH IS ASKED ONCE, AT ONCE, AND KILLED WHEN THE GRACE IS OVER: neither
-// before it, nor never. One that appears inside the grace is asked when it is
-// first listed and killed with the rest.
+// before it, nor never. One that appears inside the grace is the work of
+// whoever was asked: it is never asked itself, and is killed with the rest.
 //
-// Mutation: start at SIGKILL, send SIGTERM on every listing, or end the grace a
-// listing early.
+// Mutation: start at SIGKILL, send SIGTERM on every listing or to whoever is new
+// in one, or end the grace a listing early.
 func TestEndAsksOnceAndKillsOnlyOnceTheGraceIsOver(t *testing.T) {
 	t.Parallel()
 	const grace = 5 * time.Second
@@ -216,7 +216,6 @@ func TestEndAsksOnceAndKillsOnlyOnceTheGraceIsOver(t *testing.T) {
 		}
 		want := []sentAt{
 			{1001, syscall.SIGTERM, 0}, {1001, syscall.SIGCONT, 0},
-			{1002, syscall.SIGTERM, time.Second}, {1002, syscall.SIGCONT, time.Second},
 			{1001, syscall.SIGKILL, grace}, {1002, syscall.SIGKILL, grace},
 		}
 		if !slices.Equal(sent, want) {

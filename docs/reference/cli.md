@@ -3328,7 +3328,8 @@ crewlet job-supervisor <grace> <command...>
 starts the command, and once that has ended, or the supervisor is sent
 `SIGTERM`, it ends every process the command started and left, in a session of
 its own or not: `SIGTERM`, the grace (a duration, `5s` as the engine starts it),
-then `SIGKILL`. Then it exits. See
+then `SIGKILL`. One that starts during the grace is sent no `SIGTERM`: it is the
+command's own teardown at work. Then it exits. See
 [Local sandboxes](../concepts/code-sandbox.md#local-sandboxes).
 
 - **It reads its arguments and nothing else**: no config file, no logging

@@ -71,13 +71,10 @@ func (r Running) Alive() (bool, error) {
 // of a core over the seconds a grace lasts.
 const endScan = 50 * time.Millisecond
 
-// End ends every process list names, and every one it names later: SIGTERM
-// once to each, then, grace later, SIGKILL, until list names none. Each is
-// continued after its SIGTERM, since a stopped process never runs to act on one.
-//
-// LISTED AGAIN UNTIL NOTHING IS LEFT, twice in a row, rather than signalled
-// once: a process that forks between a listing and its signal leaves a child
-// no signal was sent to, and one listing can miss a child born behind it.
+// End ends every process list names, and every one it names later, as the
+// package doc says: SIGTERM to each of the first listing alone, then, grace
+// later, SIGKILL to each, until two listings in a row are empty. Each is
+// continued after its SIGTERM, since a stopped one never runs to act on it.
 //
 // A zero grace sends SIGKILL alone and continues nothing. ctx's end ends the
 // grace, never the kill. An error is what the kernel had not taken wait after
@@ -94,8 +91,11 @@ func end(ctx context.Context, e ending, grace, wait time.Duration) error {
 	if grace > 0 {
 		over := time.NewTimer(grace)
 		defer over.Stop()
-		for waiting := true; waiting; {
-			if e.pass(syscall.SIGTERM, syscall.SIGCONT) {
+		for asked, waiting := false, true; waiting; {
+			if !asked {
+				asked = e.ask()
+			}
+			if e.pass() {
 				return nil
 			}
 			select {
@@ -141,6 +141,21 @@ type ending struct {
 	err  error
 }
 
+// ask sends SIGTERM to every process listed, and reports whether there was one.
+func (e *ending) ask() bool {
+	procs, err := e.list()
+	for _, p := range procs {
+		e.told[p], e.sent[p] = true, true
+		for _, sig := range []os.Signal{syscall.SIGTERM, syscall.SIGCONT} {
+			if e.send(p, sig) != nil {
+				// Gone, or refused: the kill after the grace says which.
+				break
+			}
+		}
+	}
+	return err == nil && len(procs) > 0
+}
+
 // pass signals every process listed and not yet told, and lists again at once
 // while that finds one: something is forking, and a pause is its next child.
 // True once two listings in a row named nothing.
@@ -161,8 +176,9 @@ func (e *ending) pass(signals ...os.Signal) bool {
 			if e.told[p] {
 				continue
 			}
-			fresh, e.told[p], e.sent[p] = true, true, true
+			fresh, e.told[p] = true, true
 			for _, sig := range signals {
+				e.sent[p] = true
 				if err := e.send(p, sig); err != nil && !errors.Is(err, ErrEnded) {
 					e.err = errors.Join(e.err, err)
 				}
