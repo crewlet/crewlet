@@ -315,7 +315,10 @@ func (r *rolloutRead) deliver(child string, d delivery) {
 // a user message `<subagent_notification>` naming the thread as agent_path,
 // as it puts it in front of the model (measured); a wait_agent's output
 // names it too, the newest, even of a child that finished before the call
-// (measured). A child whose task named no result is matched by any delivery.
+// (measured). Neither carries an id of the result (the child's turn), so
+// the text is matched; two identical results are one delivery, the main
+// agent having got the same words. A child whose task named no result
+// (null, one that failed) is matched by any delivery, its error's.
 func (r rolloutRead) delivered(child string, own rolloutRead) bool {
 	for _, d := range r.deliveries[child] {
 		if d.at < r.lastResponse && (!own.resultKnown || d.result.same(own.result)) {

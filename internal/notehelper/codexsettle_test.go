@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -147,6 +148,8 @@ func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 		{"resendrace", "01a281b7-b447-75f3-b85e-d0548d52eb55", 0, 1},
 		{"resendrace2", "01a281bb-a94c-7bf3-a0bd-66a7a7b1e52d", 0, 1},
 		{"depthfollow", "01a281bb-84bb-78f3-a56f-aa526d472307", 0, 0},
+		{"subfail", "01a281b9-2fb9-79f1-a55b-930fc9f845b8", 0, 0},
+		{"interrupt", "01a281b9-41d7-7fb0-af33-dcf328e5a860", 0, 0},
 	} {
 		run, spawned := settleFixture(t, tc.name, tc.thread)
 		s, err := readSettled(tc.thread, run, tc.after, spawned)
@@ -290,5 +293,132 @@ func TestASubAgentsResponsesCountOnlyUnderTheRunsOwnTurns(t *testing.T) {
 	if got, owed := s.responses(), len(s.undelivered()); got != 4 || owed != 1 {
 		t.Errorf("the continued run counts %d responses and %d undelivered; want its own 3 and its sub-agent's 1 "+
 			"under its turn, and the re-tasked result undelivered", got, owed)
+	}
+}
+
+// settleRollouts writes each rollout's lines to a file of its own in a
+// temporary directory, the first the run's, and gives each but the run's the
+// parent its thread names: thread -> lines, parent.
+func settleRollouts(t *testing.T, rollouts []settleRollout) (string, map[string]loadedThread) {
+	t.Helper()
+	dir, run, spawned := t.TempDir(), "", map[string]loadedThread{}
+	for i, r := range rollouts {
+		path := filepath.Join(dir, r.thread+".jsonl")
+		if err := os.WriteFile(path, []byte(strings.Join(r.lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			run = path
+			continue
+		}
+		sub := loadedThread{Parent: r.parent, Path: path}
+		sub.Status.Type = "idle"
+		spawned[r.thread] = sub
+	}
+	return run, spawned
+}
+
+// settleRollout is one thread's rollout lines and its parent.
+type settleRollout struct {
+	thread, parent string
+	lines          []string
+}
+
+// Lines a rollout holds, Codex 0.171.0's shapes: a response, a task's end on
+// text, a notification of a child's text, and a wait_agent's output of it.
+func settleResponse() string {
+	return `{"timestamp":"t","ordinal":1,"type":"token_usage_record","payload":{"turn_id":"t1","root_turn_id":"t1"}}`
+}
+
+func settleDone(t *testing.T, text string) string {
+	return `{"timestamp":"t","ordinal":2,"type":"event_msg","payload":{"type":"task_complete","turn_id":"c1",` +
+		`"last_agent_message":` + settleJSON(t, text) + `}}`
+}
+
+func settleNotified(t *testing.T, child, text string) string {
+	inner := settleJSON(t, map[string]any{"agent_path": child, "status": map[string]string{"completed": text}})
+	return `{"timestamp":"t","ordinal":3,"type":"response_item","payload":{"type":"message","role":"user",` +
+		`"content":[{"type":"input_text","text":` + settleJSON(t, "<subagent_notification>\n"+inner+"\n</subagent_notification>") +
+		`}]}}`
+}
+
+func settleWaited(t *testing.T, child, text string) string {
+	inner := settleJSON(t, map[string]any{"status": map[string]any{child: map[string]string{"completed": text}},
+		"timed_out": false})
+	return `{"timestamp":"t","ordinal":4,"type":"response_item","payload":{"type":"function_call_output",` +
+		`"call_id":"c","output":` + settleJSON(t, inner) + `}}`
+}
+
+// settleJSON is v as Codex writes JSON: `<` and `>` as they are, never
+// escaped for HTML as json.Marshal escapes them.
+func settleJSON(t *testing.T, v any) string {
+	t.Helper()
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// A LONG RESULT IS MATCHED ON WHAT THE HEAD KEEPS OF IT: a result past a line's
+// 64 KiB head is cut in both the child's end and the delivery, and matches as
+// the same prefix; another long result, differing within the head, does not.
+//
+// Mutation: compare a cut text whole, or match any delivery, and a row goes red.
+func TestALongResultIsMatchedOnWhatTheHeadKeeps(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a long result line, \"quoted\" and escaped\n", 3000)
+	other := "a different one " + long
+	for _, tc := range []struct {
+		name, carried string
+		want          int
+	}{{"the same", long, 0}, {"another", other, 1}} {
+		run, spawned := settleRollouts(t, []settleRollout{
+			{thread: "run", lines: []string{settleNotified(t, "child", tc.carried), settleResponse()}},
+			{thread: "child", parent: "run", lines: []string{settleDone(t, long)}},
+		})
+		s, err := readSettled("run", run, 0, spawned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(s.undelivered()); got != tc.want || len(s.run.deliveries["child"]) != 1 {
+			t.Errorf("%s long result: %d undelivered of %d deliveries read, want %d of 1", tc.name, got,
+				len(s.run.deliveries["child"]), tc.want)
+		}
+	}
+}
+
+// A RESULT A SUB-AGENT READ IS DELIVERED IN ITS ROLLOUT, AND THE READER OWES ITS
+// OWN: a sub-agent that read its own sub-agent's result (wait_agent) took it
+// up there, with a response after it; the reader's result is then judged as
+// any child's, delivered where the run's rollout holds it.
+//
+// Mutation: judge a sub-agent's sub-agent in the run's rollout alone, and the
+// read result reads undelivered.
+func TestAResultASubAgentReadIsDeliveredAndTheReaderOwesItsOwn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		run  []string
+		want []string
+	}{
+		{"the reader's result reached the run", []string{settleNotified(t, "child", "C"), settleResponse()}, nil},
+		{"the reader's result did not", []string{settleResponse()}, []string{"child"}},
+	} {
+		run, spawned := settleRollouts(t, []settleRollout{
+			{thread: "run", lines: tc.run},
+			{thread: "child", parent: "run", lines: []string{settleWaited(t, "grandchild", "G"), settleResponse(),
+				settleDone(t, "C")}},
+			{thread: "grandchild", parent: "child", lines: []string{settleDone(t, "G")}},
+		})
+		s, err := readSettled("run", run, 0, spawned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.undelivered(); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: undelivered %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
