@@ -1,6 +1,10 @@
 package nodebudget_test
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -10,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -644,5 +649,49 @@ func TestADirectRunIsWeighedWithItsSupervisor(t *testing.T) {
 		if floor, by := n.BoxFloor(); floor != 3*tc.most || by != "claude-code" {
 			t.Errorf("%s: three runs keep %d by %q, want %d by claude-code", name, floor, by, 3*tc.most)
 		}
+	}
+}
+
+// THE DEPLOYMENT GUIDE STATES THE READINGS A NODE KEEPS, as this build sizes
+// them: the floor and its two parts, the most a node whose boxes have memory of
+// their own keeps, and what a two-core node of Claude Code's direct runs keeps
+// at three sizes. A bound that grows moves every one of them.
+//
+// Mutation: state any figure as it was.
+func TestTheDeploymentGuideStatesTheReadingsANodeKeeps(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "guides", "deployment.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := strings.Join(strings.Fields(string(raw)), " ")
+	mib := func(n int64) string { return fmt.Sprintf("%.0f MiB", float64(n)/(1<<20)) }
+	tenth := func(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
+	const gib = int64(1) << 30
+	budget := func(n nodebudget.Node, memory int64) int64 { return n.WithSets(memory, 0, 0).ReadingBudget }
+	unlined, claude := seatsNode(2), seatsNode(2, "claude-code")
+	most := budget(unlined, 64*gib)
+	if at := budget(unlined, 8*gib); at != most {
+		t.Errorf("at 8 GiB such a node keeps %s, and the guide says it reaches its most, %s, from about there",
+			mib(at), mib(most))
+	}
+	for _, want := range []string{
+		"**readings' floor** (" + mib(nodebudget.ReadingsFloorLine()) + "): one reading",
+		"one reading at its bound, " + tenth(executor.ReadingAtBoundBytes()) + " (",
+		"and a typical one, 11.75 MiB (",
+		"heaviest runner's): " + tenth(executor.ReadingsFloorBytes()) + ", " + mib(nodebudget.ReadingsFloorLine()) +
+			" of the runtime's line",
+		"at most " + mib(most) + " at the defaults, " + mib(executor.ReadingPoolBytes(most)*10/9) +
+			" of the runtime's line, which such a node reaches from about 8 GiB (" + mib(budget(unlined, 4*gib)) +
+			" at 4 GiB)",
+		"A node of two cores with a line of Claude Code's `direct` runs keeps " + mib(budget(claude, 4*gib)) +
+			" at 4 GiB, " + mib(budget(claude, 8*gib)) + " at 8 GiB and " + mib(budget(claude, 16*gib)) + " at 16 GiB.",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("docs/guides/deployment.md does not say %q", want)
+		}
+	}
+	if executor.ReadingTypicalBytes != 47<<20/4 {
+		t.Errorf("a typical reading is %d bytes, and the guide says 11.75 MiB", executor.ReadingTypicalBytes)
 	}
 }
