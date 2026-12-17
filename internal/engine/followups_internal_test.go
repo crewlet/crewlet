@@ -20,13 +20,13 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
-// A FOLLOW-UP'S RECORDS WAIT FOR EVERY READER: its fire's record is written
-// only once every node the executor log counts reads
-// executordomain.FollowUpRecordVersion, so no older applier defers it and holds
-// the log back behind it; the fire is left due, not lost.
+// A FOLLOW-UP'S RECORDS WAIT FOR EVERY READER: its fire's record, and a
+// seat's set of one, are written only once every node the executor log counts
+// reads executordomain.FollowUpRecordVersion, so no older applier defers them
+// and holds the log back behind them; the fire is left due, the set refused.
 //
-// Mutation: gate on the version before, or record the fire ungated, and a
-// case goes red.
+// Mutation: gate on the version before, or record the fire or the set
+// ungated, and a case goes red.
 func TestAFollowUpsRecordsWaitForEveryReader(t *testing.T) {
 	t.Parallel()
 	version := executordomain.FollowUpRecordVersion
@@ -65,6 +65,10 @@ func TestAFollowUpsRecordsWaitForEveryReader(t *testing.T) {
 			err := followUpBook{e: e}.FollowUpFired(t.Context(), f, f.Next, executordomain.FollowUpOnceLabel)
 			if !errors.Is(err, builtin.ErrFollowUpsNotYet) {
 				t.Errorf("a fire's record behind the gate answered %v, want %v", err, builtin.ErrFollowUpsNotYet)
+			}
+			set := executordomain.NewFollowUp{ID: uuid.New(), Handle: "swe", Turn: uuid.NewString(), Task: "x"}
+			if _, err := e.SetFollowUp(t.Context(), f.Next, set); !errors.Is(err, builtin.ErrFollowUpsNotYet) {
+				t.Errorf("a seat's set behind the gate answered %v, want %v", err, builtin.ErrFollowUpsNotYet)
 			}
 		})
 	}
