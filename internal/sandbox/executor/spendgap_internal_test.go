@@ -309,12 +309,12 @@ type spendGapRow struct {
 // its harness: a stream changed or still being written, requests made with no
 // spend stated, a box lost or stopped before it was read, a script ended before
 // it read its run's records, a request its harness lost and sent again, left
-// unanswered or dropped the reply of, a harness's release whose lost requests this
+// unanswered or dropped the reply of, or a side one it gave up, a harness's release whose lost requests this
 // build does not read, and a job killed before its script closed its records.
 var sharedSpendGaps = []types.SpendGapWhy{types.SpendWhyStreamChanged, types.SpendWhyStreamRefused,
 	types.SpendWhyStreamUnended, types.SpendWhyNothingStated, types.SpendWhyBoxLost, types.SpendWhyStopUnread,
 	types.SpendWhyRecordUnreached, types.SpendWhyRequestLost, types.SpendWhyInterrupted,
-	types.SpendWhyReplyDropped, types.SpendWhyLostUnread, types.SpendWhyJobKilled}
+	types.SpendWhyReplyDropped, types.SpendWhySideUnanswered, types.SpendWhyLostUnread, types.SpendWhyJobKilled}
 
 var usageLines = []types.SpendGapWhy{types.SpendWhyUsageLineUnread}
 
@@ -331,7 +331,7 @@ var spendGapRows = map[string]spendGapRow{
 	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
 		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordRefused,
 		types.SpendWhyRecordLineUnread, types.SpendWhyRecordTokensUnread, types.SpendWhyMemoryUncounted,
-		types.SpendWhyUsageLineMissing}},
+		types.SpendWhyUsageLineMissing, types.SpendWhyRecallLogMissing}},
 	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
 		types.SpendWhyReportAfter, types.SpendWhySessionUnlisted, types.SpendWhySessionsPastList,
 		types.SpendWhyInterrupted}},

@@ -1,0 +1,23 @@
+2026-12-17T09:52:00.468Z [DEBUG] [LOOP] acp shared
+2026-12-17T09:52:00.483Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T09:52:01.343Z [ERROR] [OPENAI_ERROR] OpenAI API Error: Connection error. (cause: read ECONNRESET) {
+  model: 'stub-model',
+  durationMs: 719,
+  errorType: 'APIConnectionError'
+}
+2026-12-17T09:52:01.355Z [WARN] [RETRY] Attempt 1 failed. Retrying with backoff in 2s... {
+  kind: 'transport',
+  diagnosis: 'retryable',
+  reason: 'transport-error',
+  transportCode: 'ECONNRESET'
+} Error: Connection error.
+    at OpenAI.makeRequest (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-2UOMCYQG.js:10:73631)
+2026-12-17T09:52:02.494Z [WARN] [AUTO_MEMORY_RECALL] Model-driven auto-memory recall failed; using heuristic fallback. Error: Invalid side query response: params must have required property 'selected_memories'
+    at runSideQuery (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-5JRAZTA3.js:5:1541)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async selectRelevantAutoMemoryDocumentsByModel (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-SDZQBXJZ.js:66:182)
+    at async resolveRelevantAutoMemoryPromptForQuery (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-SDZQBXJZ.js:68:6155)
+2026-12-17T09:52:13.552Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T09:52:13.611Z [DEBUG] [LOOP] agent-core shared
+2026-12-17T09:52:13.613Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T09:52:13.743Z [DEBUG] [AUTO_MEMORY_EXTRACT] Managed auto-memory extract completed with 0 touched topic(s).
