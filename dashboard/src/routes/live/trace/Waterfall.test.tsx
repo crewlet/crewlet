@@ -766,6 +766,18 @@ describe("a person's note", () => {
     );
   });
 
+  // A TURN WHOSE ANSWER HOLDS ITS NOTES AND NOTHING TIMED draws the notes: the
+  // node that stored its launch may not have answered the fleet's read, and
+  // "Nothing recorded yet" would say nobody sent one.
+  //
+  // Mutation: decide the empty trace by its spans alone.
+  test("a turn with notes and nothing timed draws its notes", async () => {
+    mount([event("agent_turn_steered", 2_000, { note_id: "n1", outcome: "expired" })], RUNNING);
+    await flush();
+    expect(screen.queryByText("Nothing recorded yet.")).toBeNull();
+    expect(screen.getByRole("region", { name: "Notes sent to this turn" })).toBeTruthy();
+  });
+
   // NAMED BY ITS HEADING, which a screen reader announces: an `aria-label` on
   // a plain `div` is ignored, so the list had no name and no landmark.
   test("the notes are a region a screen reader can find by name", async () => {

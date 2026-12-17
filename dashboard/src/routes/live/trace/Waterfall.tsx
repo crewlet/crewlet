@@ -340,7 +340,7 @@ export function Waterfall({
     rowOf(id)?.focus();
   };
 
-  if (!spans.length && !untimed.length) {
+  if (!spans.length && !untimed.length && !marks.length) {
     return <p className="t-caption waterfall-empty">Nothing recorded yet.</p>;
   }
 
