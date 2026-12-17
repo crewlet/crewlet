@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -55,7 +56,7 @@ func postHold(t *testing.T, endpoint, method, body string) (*http.Response, stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpxtest.Pool(t).Do(req)
 	if err != nil {
 		t.Fatalf("%s the hold route: %v", method, err)
 	}
