@@ -97,36 +97,52 @@ func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
 }
 
 // ONE ID NOBODY COULD REPEAT COSTS NO REPORT: it would be refused each time, and
-// its run held with nobody asked. The work is kept under a plain stand-in, the
-// same from report to report and its own.
+// its run held with nobody asked. The work is kept under a plain stand-in, its own
+// and the same from report to report whatever it is called by then, derived under a
+// key of this job's, so another job's is another. Work with no id, which is no
+// piece of work two reports could agree on, is left out, and it alone.
 func TestWorkWithAnIDNobodyCanRepeatIsKept(t *testing.T) {
 	t.Parallel()
 	var got []sandbox.HeldWork
-	endpoint := openHold(t, func(s *mcpbridge.Session) {
-		s.Hold = func(_ context.Context, r sandbox.HoldReport) (mcpbridge.HoldWord, error) {
-			got = append(got, r.Work...)
-			return mcpbridge.HoldWord{Do: sandbox.HoldWait, WaitSeconds: 1}, nil
-		}
-	})
-	report := `{"work":[{"id":"the build","kind":"shell"},{"id":"` + strings.Repeat("x", sandbox.MaxWorkIDBytes+1) +
-		`","kind":"shell"},{"kind":"shell","name":"make watch"},{"id":"s1","kind":"shell"}]}`
-	for range 2 {
+	open := func(job string) string {
+		return openHold(t, func(s *mcpbridge.Session) {
+			s.Launch = job
+			s.Hold = func(_ context.Context, r sandbox.HoldReport) (mcpbridge.HoldWord, error) {
+				got = r.Work
+				return mcpbridge.HoldWord{Do: sandbox.HoldWait, WaitSeconds: 1}, nil
+			}
+		})
+	}
+	ids := func(endpoint, name string) []string {
+		t.Helper()
+		got = nil
+		report := `{"work":[{"id":"the build","kind":"shell","name":"` + name + `"},{"kind":"shell","name":"` + name +
+			`"},{"id":"` + strings.Repeat("x", sandbox.MaxWorkIDBytes+1) + `","kind":"shell","name":"` + name +
+			`"},{"id":"the tests","kind":"shell"},{"kind":"shell"},{"id":"s1","kind":"shell"}]}`
 		if resp, body := postHold(t, endpoint, http.MethodPost, report); resp.StatusCode != http.StatusOK {
 			t.Fatalf("answered %d %s, want the report taken", resp.StatusCode, body)
 		}
-	}
-	if len(got) != 8 || !reflect.DeepEqual(got[:4], got[4:]) || got[3].ID != "s1" {
-		t.Fatalf("the session was told %+v, want four pieces, the same twice, the last as it named itself", got)
-	}
-	ids := map[string]bool{}
-	for _, w := range got {
-		ids[w.ID] = true
-		if !sandbox.ValidWorkID(w.ID) {
-			t.Errorf("work is kept as %q, which no agent can repeat", w.ID)
+		var ids []string
+		for _, w := range got {
+			ids = append(ids, w.ID)
+			if !sandbox.ValidWorkID(w.ID) {
+				t.Errorf("work is kept as %q, which no agent can repeat", w.ID)
+			}
 		}
+		return ids
 	}
-	if len(ids) != 4 {
-		t.Errorf("four pieces of work are known by %d ids", len(ids))
+	first := open("job-1")
+	kept := ids(first, "make watch")
+	if len(kept) != 4 || kept[3] != "s1" || len(slices.Compact(slices.Sorted(slices.Values(kept)))) != 4 {
+		t.Fatalf("the work is known by %q, want four ids of four pieces, the last as it named itself", kept)
+	}
+	if again := ids(first, "make test"); !slices.Equal(again, kept) {
+		t.Errorf("under another name the same work is known by %q, first %q", again, kept)
+	}
+	for i, id := range ids(open("job-2"), "make watch")[:3] {
+		if id == kept[i] {
+			t.Errorf("another job's work of the same id is known by %q too", id)
+		}
 	}
 }
 

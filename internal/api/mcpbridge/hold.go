@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -87,10 +88,22 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 		httpjson.Refuse(w, err)
 		return
 	}
-	report, err := readHold(body)
+	token := r.PathValue("token")
+	report, nameless, err := readHold(body, func() []byte {
+		// The job's own, and the same for both of its tokens.
+		return b.signer.DeriveFor(token, "hold-work|"+opened.id+"|"+opened.session.RunID)
+	})
 	if err != nil {
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeInvalidBody, httpjson.Detail{"detail": err.Error()})
 		return
+	}
+	if nameless > 0 {
+		opened.nameless.Do(func() {
+			log.WarnContext(r.Context(), "run_hold_work_without_id", "run_id", opened.session.RunID,
+				"launch_id", opened.id, "count", nameless,
+				"detail", "a box listed work still running and gave it no id, so the run is not held for it; "+
+					"its harness's script gives each piece one. Said once for the job")
+		})
 	}
 	if fence := opened.session.Fence; fence != nil && fence() != nil {
 		httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(askAgainRetry))
@@ -108,23 +121,27 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 
 // readHold reads a report. Nothing about one piece of work refuses it, which
 // would cost the box its hold: an id no agent could repeat is given a stand-in
-// ([sandbox.WorkID]), and a kind this build does not know, a newer box's, is
-// kept as [sandbox.WorkUnknown], as a key it does not know is left unread.
-func readHold(body []byte) (sandbox.HoldReport, error) {
+// under key ([sandbox.WorkID]), work with none is left out and counted, and a
+// kind this build does not know, a newer box's, is kept as [sandbox.WorkUnknown],
+// as a key it does not know is left unread.
+func readHold(body []byte, key func() []byte) (sandbox.HoldReport, int, error) {
 	var in holdReport
 	if err := json.Unmarshal(body, &in); err != nil {
-		return sandbox.HoldReport{}, fmt.Errorf("a report is a JSON object of work, said, tells, requests_left, deaf and working: %w", err)
+		return sandbox.HoldReport{}, 0, fmt.Errorf("a report is a JSON object of work, said, tells, requests_left, deaf and working: %w", err)
 	}
-	for i, work := range in.Work {
-		in.Work[i].ID = sandbox.WorkID(work.ID, work.Name)
+	named := slices.DeleteFunc(slices.Clone(in.Work), func(w sandbox.HeldWork) bool { return w.ID == "" })
+	for i, work := range named {
+		if !sandbox.ValidWorkID(work.ID) {
+			named[i].ID = sandbox.WorkID(work.ID, key())
+		}
 		if !work.Kind.Valid() {
-			in.Work[i].Kind = sandbox.WorkUnknown
+			named[i].Kind = sandbox.WorkUnknown
 		}
 	}
 	left := -1
 	if in.RequestsLeft != nil {
 		left = max(*in.RequestsLeft, 0)
 	}
-	return sandbox.HoldReport{Work: in.Work, Said: in.Said, Tells: in.Tells, RequestsLeft: left,
-		Deaf: in.Deaf, Working: in.Working}, nil
+	return sandbox.HoldReport{Work: named, Said: in.Said, Tells: in.Tells, RequestsLeft: left,
+		Deaf: in.Deaf, Working: in.Working}, len(in.Work) - len(named), nil
 }

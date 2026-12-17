@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"cmp"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -66,16 +67,17 @@ func ValidWorkID(id string) bool {
 	})
 }
 
-// WorkID is the id a hold knows a piece of work by: its harness's own where that
-// is plain, else a stand-in made from it, or from its name where it has none, so
-// the same work keeps it from report to report. A report refused for one id would
-// be refused each time, and its run held with nobody asked.
-func WorkID(id, name string) string {
-	if ValidWorkID(id) {
+// WorkID is the id a hold knows a piece of work by: its box's own where that is
+// plain, else a stand-in derived from it with key, which the engine keeps, so the
+// same work has the same id in every report. Empty for work given none, which
+// nothing could tell from other work, or from itself under another name.
+func WorkID(id string, key []byte) string {
+	if id == "" || ValidWorkID(id) {
 		return id
 	}
-	sum := sha256.Sum256([]byte(cmp.Or(id, name)))
-	return "work-" + hex.EncodeToString(sum[:8])
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(id))
+	return "work-" + hex.EncodeToString(mac.Sum(nil)[:8])
 }
 
 // keptWork is the work a hold is decided over: the first [MaxHeldWork] of it,
