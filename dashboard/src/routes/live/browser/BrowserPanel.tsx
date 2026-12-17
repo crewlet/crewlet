@@ -390,8 +390,10 @@ export function BrowserPanel({ watch, agent }: { watch: BrowserWatch; agent: str
       {...{ [PRIVATE_ATTRIBUTE]: "" }}
     >
       <div className="browser-panel-label">
-        <GlobeGlyph size="sm" />
-        <span className="browser-panel-name t-label">{label}</span>
+        <span className="browser-panel-name">
+          <GlobeGlyph size="sm" />
+          <span className="t-label">{label}</span>
+        </span>
         {open ? (
           <Button ref={control} size="small" variant="secondary" onClick={screen.halt}>
             {PANEL_ACTIONS.stop}

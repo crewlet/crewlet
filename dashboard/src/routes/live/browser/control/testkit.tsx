@@ -144,7 +144,9 @@ function StandInPanel({
       {...{ [PRIVATE_ATTRIBUTE]: "" }}
     >
       <div className="browser-panel-label">
-        <span className="browser-panel-name t-label">Ada's browser, as its box reports it</span>
+        <span className="browser-panel-name">
+          <span className="t-label">Ada's browser, as its box reports it</span>
+        </span>
         <button type="button">Stop watching</button>
       </div>
       <div className="browser-frame" style={{ aspectRatio: "1280 / 800" }}>

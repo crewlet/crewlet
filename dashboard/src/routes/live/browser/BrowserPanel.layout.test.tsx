@@ -211,6 +211,36 @@ test("on a narrow page a tab's address stands nearest its own title", async () =
   });
 });
 
+// A NAME LONGER THAN THE LABEL'S LINE stays in the panel and beside its glyph:
+// its words wrap there, and a word no line holds breaks.
+//
+// Mutations: drop the label's break, and the one word spills past the card; lay
+// the glyph out beside the name's words rather than with them, and a name that
+// wraps leaves it on a line of its own.
+test("a long name keeps to the panel, beside its glyph", async () => {
+  await page.viewport(390, 844);
+  for (const seat of [
+    "Site Reliability Engineer",
+    "Donaudampfschifffahrtselektrizitaetenhauptbetriebswerkbauunteroffizier",
+  ]) {
+    const panel = await mountPlace(BROWSER_PLACES[0]!, 390, { seat });
+    const { card } = cardOf(panel);
+    const label = panel.querySelector(".browser-panel-label")!;
+    const letters = await eventually(() => {
+      const found = glyphs(label).filter((g) => g.c.trim());
+      expect(found.map((g) => g.c).join("")).toContain(seat.replaceAll(" ", ""));
+      return found;
+    });
+    expect(overflowing(card), seat).toEqual([]);
+    const words = label.querySelector(".t-label")!.getBoundingClientRect();
+    const globe = label.querySelector("svg")!.getBoundingClientRect();
+    expect(new Set(letters.map((g) => Math.round(g.bottom))).size, seat).toBeGreaterThan(1);
+    expect(globe.bottom, `${seat}: the glyph beside its name`).toBeGreaterThan(words.top);
+    expect(globe.right, `${seat}: the glyph before its name`).toBeLessThanOrEqual(words.left);
+    unmountPlaces();
+  }
+});
+
 // A FRAME REACHES THE <img> ONLY DECODED, in a real browser: every picture the
 // frame's <img> is handed is one whose decode() has answered, so its box is
 // never painted before its picture decodes, and one that cannot be decoded
