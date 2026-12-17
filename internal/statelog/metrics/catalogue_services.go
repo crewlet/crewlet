@@ -519,6 +519,14 @@ func serviceInstruments() []Instrument {
 				"Rising for one harness is a release whose usage this build does not read.",
 		},
 		{
+			Name: ExecutorSubagentGaps, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"kind", "harness"},
+			Shows: "Launches this node published that ended without a sub-agent's answer reaching their " +
+				"main agent, by `kind` (`cut`; `unknown`, the records that would say were not read) and " +
+				"`harness`: the launch's report says its answer is not the whole of its work. Rising for " +
+				"one harness is runs ended at their deadline or cap with sub-agents still working.",
+		},
+		{
 			Name: ExecutorCollectWithheld, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"piece", "reason"},
 			Shows: "Pieces of a run's box this node's reads of it refused or did not " +

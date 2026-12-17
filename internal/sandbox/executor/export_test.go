@@ -10,6 +10,7 @@ import (
 	"maps"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +60,9 @@ func UnreadNote(unread int64) string { return unreadNote(unread, false) }
 
 // MaxLineBytes is the line bound every runner New builds reads to.
 const MaxLineBytes = maxLineBytes
+
+// NoteHelperUname is what a box is asked for its note helper's build.
+const NoteHelperUname = noteHelperUname
 
 // ClaudeResultModelsMax is the most models a Claude Code result's spend model
 // by model is read for.
@@ -467,6 +471,12 @@ func CounterKept(h Harness) bool {
 
 // CodexRolloutKinds is the rollout lines a Codex run's script appends.
 const CodexRolloutKinds = codexRolloutKinds
+
+// CodexSubagentsFollowUp is the brief of the turn a Codex run takes once its
+// sub-agents' threads are idle.
+func CodexSubagentsFollowUp(threads ...string) string {
+	return codexFollowUpHead + strings.Join(threads, " ") + codexFollowUpTail
+}
 
 // MuseTraceNeedle is how a Muse Code run's script picks its traces out.
 const MuseTraceNeedle = museTraceNeedle

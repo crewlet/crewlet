@@ -57,10 +57,53 @@ func TestNoRunnerStartsWithoutTheHelperItsBoxHasABuildFor(t *testing.T) {
 func x86Box(name string) *sandbox.FakeSandbox {
 	box := sandbox.NewFakeSandbox("box-" + name)
 	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-		if cmd == "uname -m" {
-			return sandbox.ExecResult{Stdout: "x86_64\n"}, nil
+		if cmd == executor.NoteHelperUname {
+			return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
 		}
 		return sandbox.ExecResult{}, nil
 	}
 	return box
+}
+
+// A BOX THE HELPER HAS NO BUILD FOR REFUSES CODEX, CLEARLY, AND NO OTHER RUNNER:
+// the helper is built for Linux on x86_64 and aarch64 alone, so a `direct` box
+// on a macOS host (its kernel Darwin, on arm64, a machine the helper is built
+// for), a box with no uname and one of another machine each refuse a Codex
+// run, which needs the helper, naming what the box answered, while every
+// other runner starts there without it.
+//
+// Mutation: drop the kernel's check, and the macOS box takes the Linux build.
+func TestABoxTheHelperHasNoBuildForRefusesCodexAlone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		answer sandbox.ExecResult
+		said   string
+	}{
+		{"a macOS host's", sandbox.ExecResult{Stdout: "Darwin arm64\n"}, `kernel is "Darwin"`},
+		{"one with no uname", sandbox.ExecResult{ExitCode: 127, Stderr: "sh: uname: not found\n"}, "has it no uname?"},
+		{"another machine's", sandbox.ExecResult{Stdout: "Linux riscv64\n"}, `machine is "riscv64"`},
+		{"one whose uname says its kernel alone", sandbox.ExecResult{Stdout: "Linux\n"}, "has it no uname?"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for _, h := range executor.Registered() {
+				box := sandbox.NewFakeSandbox("box-" + h.Name())
+				box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+					if cmd == executor.NoteHelperUname {
+						return tc.answer, nil
+					}
+					return sandbox.ExecResult{}, nil
+				}
+				req := sandbox.RunRequest{Brief: "x"}
+				_, err := h.WriteConfig(t.Context(), box, req, h.Session(req), executor.PathsFor(box))
+				switch {
+				case h.Name() == executor.CodexName && (err == nil || !strings.Contains(err.Error(), tc.said)):
+					t.Errorf("codex in %s box: WriteConfig answered %v, want a refusal saying %s", tc.name, err, tc.said)
+				case h.Name() != executor.CodexName && err != nil:
+					t.Errorf("%s in %s box: WriteConfig answered %v, want it started without the helper", h.Name(), tc.name, err)
+				}
+			}
+		})
+	}
 }

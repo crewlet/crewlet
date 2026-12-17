@@ -1912,10 +1912,12 @@ var table = []rule{
 		},
 		remedy: "Each such launch's record says why in spend_gap_why, and the node logged it as " +
 			"sandbox_spend_gap. Read the run's transcript and its harness's own usage to see " +
-			"what it spent, and raise the seat's cap or pause it if it ran past. Two causes are usual. " +
+			"what it spent, and raise the seat's cap or pause it if it ran past. Three causes are usual. " +
 			"\"" + string(types.SpendWhyRequestLost) + "\" is a model request whose connection dropped or timed out, " +
 			"which the vendor may have billed: on many runs, look at the box's network and the vendor's status. " +
-			"Otherwise it is a harness release this build does not read, its usage or its lost requests (\"" +
+			"\"" + string(types.SpendWhyInterrupted) + "\" and \"" + string(types.SpendWhyReplyDropped) + "\" are a " +
+			"model request cut off by the run's own end, or by a message sent to it as the model answered, and need " +
+			"no repair. Otherwise it is a harness release this build does not read, its usage or its lost requests (\"" +
 			string(types.SpendWhyLostUnread) + "\"): the alarm names the release the newest ran on. " +
 			"Run a release this build reads, or take the Crewlet build that measured that one. " +
 			"An unknown launch (spend_gap unknown) counted nothing against the cap; a " +

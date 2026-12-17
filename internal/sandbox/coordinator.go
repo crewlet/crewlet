@@ -2214,6 +2214,9 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	default:
 		result = endedAtDeadline(result, run.Deadline.Shown(), run.Question)
 	}
+	if ended {
+		result = withoutShells(result)
+	}
 	c.warnNotesUnasked(ctx, run, result)
 	// WHAT IT PUSHED, read here, where the result is used: the push record is
 	// Gitlet's, which the seat's node reaches ([RunPushes]).
@@ -2776,9 +2779,11 @@ func (c *Coordinator) publishUnread(ctx context.Context, run PendingRun, result 
 }
 
 // unreadSpend is result, of a box that was never read, marked as spending what
-// nobody could read ([Result.SpendGap]) for why.
+// nobody could read ([Result.SpendGap]) for why, its sub-agents' ends unknown
+// with it ([Result.SubagentGap]): only its records say them.
 func unreadSpend(result Result, why types.SpendGapWhy) Result {
 	result.SpendGap, result.SpendGapWhy = types.SpendUnknown, why
+	result.SubagentGap = types.SubagentUnknown
 	return result
 }
 
@@ -2805,8 +2810,23 @@ func (c *Coordinator) publishLaunch(ctx context.Context, run PendingRun, result 
 		c.meterCarry(facts, result, rec.SessionNotContinued)
 	}
 	c.meterGap(ctx, run, result)
+	c.meterSubagentGap(ctx, run, result)
 	facts.Published = true
 	return facts
+}
+
+// meterSubagentGap counts and says a published launch's sub-agent gap
+// ([Result.SubagentGap]), once, with its record, at info: its report says it.
+func (c *Coordinator) meterSubagentGap(ctx context.Context, run PendingRun, result Result) {
+	gap := result.SubagentGap
+	if !gap.Gapped() {
+		return
+	}
+	if c.collectMeter != nil {
+		c.collectMeter.SubagentGap(gap, run.Harness)
+	}
+	log.InfoContext(ctx, "sandbox_subagent_gap", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+		"agent_id", run.AgentID, "harness", run.Harness, "gap", string(gap))
 }
 
 // meterGap counts and says a published launch's spend gap ([Result.SpendGap]),
@@ -2874,6 +2894,7 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		HarnessTurns:  result.Turns,
 		SpendGap:      result.SpendGap,
 		SpendGapWhy:   result.SpendGapWhy,
+		SubagentGap:   result.SubagentGap,
 		WorkItem:      run.WorkItem,
 		Harness:       run.Harness,
 		SandboxID:     run.SandboxID,
@@ -6218,6 +6239,17 @@ func runReport(run PendingRun, result Result) string {
 		status = "succeeded"
 	}
 	lines := []string{"The executor's run " + status + "."}
+	// NOT THE WHOLE OF ITS WORK where a sub-agent was cut, whatever it reports.
+	switch result.SubagentGap {
+	case "":
+	case types.SubagentCut:
+		lines = append(lines, subagentCutWords)
+	default:
+		lines = append(lines, subagentUnknownWords)
+	}
+	if len(result.ShellsStopped) > 0 {
+		lines = append(lines, shellsStoppedText(result))
+	}
 	switch {
 	case len(result.DeliveredRefs) > 0:
 		delivered := "Delivered: " + strings.Join(result.DeliveredRefs, ", ")
@@ -6254,6 +6286,14 @@ func runReport(run PendingRun, result Result) string {
 	}
 	return redact.Secrets(strings.Join(lines, "\n"))
 }
+
+// subagentCutWords and subagentUnknownWords are what a run's report says of a
+// sub-agent whose answer never reached the main agent, and of sub-agents whose
+// ends its records could not say ([Result.SubagentGap]).
+const (
+	subagentCutWords     = "A sub-agent's answer never reached the main agent before the run ended: this report is not the whole of its work."
+	subagentUnknownWords = "Whether every sub-agent its harness started had finished could not be read."
+)
 
 // AskedRun is what a person's answer resumes a parked run with
 // ([ResumeRequest.Asked]). Redacted, like everything a resume hands the turn,

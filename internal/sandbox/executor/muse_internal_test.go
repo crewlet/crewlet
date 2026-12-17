@@ -209,8 +209,8 @@ func recordsAdded(t *testing.T, out []byte) []byte {
 }
 
 // THE SCRIPT ADDS ONLY THIS RUN'S SUBAGENT REQUESTS: lines a subagent's record
-// held before the harness started are an earlier run's, and only the
-// `model_completed` records after them follow the mark.
+// held before the harness started are an earlier run's, and only the records
+// after them follow the mark.
 //
 // Mutation: drop the count kept before the launch, and the earlier run's
 // request is charged again.
@@ -236,8 +236,8 @@ func TestTheMuseScriptAddsOnlyThisRunsSubagentRequests(t *testing.T) {
 	_ = f.Close()
 	out := runSh(t, "s="+session+"\n"+after)
 	got := bytes.Split(bytes.TrimSpace(out), []byte("\n"))
-	if len(got) != 4 || !bytes.Contains(got[0], []byte(museChildMark)) ||
-		!bytes.Contains(got[1], []byte(`"input_tokens":1017`)) || len(got[2]) != 0 || string(got[3]) != recordsReadMark {
+	if !bytes.Contains(got[0], []byte(museChildMark)) || !bytes.Contains(out, []byte(`"input_tokens":1017`)) ||
+		bytes.Contains(out, bytes.TrimSpace(lines[first])) || string(got[len(got)-1]) != recordsReadMark {
 		t.Fatalf("the script added %q, want the mark, the second request alone and that it read them", out)
 	}
 }
@@ -686,7 +686,7 @@ func TestAMuseArchiveReadsAsTheSessionsTranscript(t *testing.T) {
 func TestAMuseRunsArtifactsAreItsOwnFiles(t *testing.T) {
 	p := Paths{Home: "/h"}
 	files, dirs := (Muse{}).artifactFiles(p), (Muse{}).artifactDirs(p)
-	if !slices.Equal(files, []string{p.MuseChildLines(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
+	if !slices.Equal(files, []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
 		p.MuseHomeRulesOwn()}) ||
 		!slices.Equal(dirs, []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin()}) {
@@ -897,8 +897,8 @@ func TestAMuseRunHoldsTheNestedRejectWhereItReinstallsThePlugin(t *testing.T) {
 	for _, loads := range []bool{true, false} {
 		box := sandbox.NewFakeSandbox("b")
 		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-			if cmd == "uname -m" {
-				return sandbox.ExecResult{Stdout: "x86_64\n"}, nil
+			if cmd == noteHelperUname {
+				return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
 			}
 			return sandbox.ExecResult{}, nil
 		}

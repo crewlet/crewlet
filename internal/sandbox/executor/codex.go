@@ -131,16 +131,16 @@ at %[2]s || { echo "crewlet: this box runs Codex $v; the codex runner drives %[1
 }
 
 // codexScript is a Codex run's script ([Codex.Command]): the end protocol
-// (end.go); the release, refused below [codexFloor]; the session settled and
-// its configuration installed ([codexSessionGate], [codexFreshRoutes]), and
-// recorded; the app-server started on [Paths.CodexSocket], its
-// output kept off the stream; the note helper beside it where the run is wired
-// to its notes; a watcher writing the thread `exec --json` reports to
-// [Paths.CodexThread] and reporting it ([reportSession]); `exec --remote`
-// under the end protocol ([launchHarness]); the helper and server stopped;
-// then the rollout lines the run appended, of the kinds the result reads
-// ([codexRolloutEvent]), and the session packed ([codexCapture]). Codex is the
-// script's child, never PID 1 (a container's is its `--init`): no reaper.
+// (end.go); the release, refused below [codexFloor]; the session settled, its
+// configuration installed ([codexSessionGate], [codexFreshRoutes]) and
+// recorded; the app-server on [Paths.CodexSocket], its output off the stream;
+// the note helper beside it where the run is wired to its notes; a watcher
+// writing the thread `exec --json` reports to [Paths.CodexThread], reported
+// ([reportSession]); `exec --remote`, held open until its sub-agents are done
+// ([codexRun]), under the end protocol, and their count ([codexSettledLine]);
+// the helper and server stopped; then the rollout lines the run appended, of
+// the kinds the result reads ([codexRolloutEvent]), and the session packed
+// ([codexCapture]). Codex is the script's child, never PID 1: no reaper.
 func codexScript(req sandbox.RunRequest, session Session, paths Paths, times codexTimes) string {
 	q := shellword.Quote
 	stream := q(paths.Result())
@@ -251,7 +251,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexPointer(paths))
 	b.WriteString(codexSpawnedPointer(paths))
 	line(`( while kill -0 $$ 2> /dev/null; do thread && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do rollout && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do spawned; sleep %s; done ) &`,
-		codexSpawnedPoll)
+		spawnedRecordsPoll)
 	line(`tpid=$!`)
 
 	if helped {
@@ -263,18 +263,21 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	} else {
 		line(`set --`)
 	}
-	// THE BRIEF ON STDIN (`-`), as `exec --remote` reads it (measured on 0.171.0).
+	// THE BRIEF ON STDIN (`-`), as `exec --remote` reads it (measured on 0.171.0),
+	// and the run held open until its sub-agents are done ([codexRun]).
+	b.WriteString(codexRun(paths, req.Limits.MaxTurns))
 	b.WriteString(recordsDue())
-	b.WriteString(launchHarness(fmt.Sprintf(`codex exec --json --remote %s "$@" -`,
-		q("unix://"+paths.CodexSocket())), paths))
+	b.WriteString(launchHarness(`codexrun "$@"`, paths))
 	if helped {
 		// The guard first, so a helper stopped below is never taken for lost.
 		line(`end "$gpid"; gpid=`)
 		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; fi`, q(paths.CodexHelperLost()), codexHelperLostEvent)
 	}
 	// The watcher stopped before the last read, so no two writers race on the
-	// report's staging file.
-	line(`end "$tpid"; tpid=; thread || :`)
+	// report's staging file; the rollout read too, for the count of a run
+	// whose first turn failed and never reached the loop that reads it.
+	line(`end "$tpid"; tpid=; thread || :; rollout || :`)
+	b.WriteString(codexSettledLine(paths))
 	if limit := req.Limits.MaxTurns; limit > 0 {
 		// THE CAP ENDED THE RUN only where the helper marked it AND the turn
 		// was aborted by an interrupt: a turn whose Nth response was its final
@@ -459,8 +462,9 @@ func codexAborted(paths Paths) string {
 // appended of the kinds the result reads go to the stream
 // ([codexRolloutEvent]), each told by the kind its line opens with, as
 // [codexRolloutKinds] matches it, a rollout that is there and cannot be read
-// said ([unreadRecordShell]), then its sub-agents' spend ([codexSpawned]); and
-// the session is packed ([codexCapture]).
+// said ([unreadRecordShell]), then its sub-agents' spend ([codexSpawned]) and
+// the shells that ended with it ([codexShells]); and the session is packed
+// ([codexCapture]).
 func codexFinish(paths Paths) string {
 	var b strings.Builder
 	b.WriteString(unreadRecordShell)
@@ -474,6 +478,7 @@ if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep 
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
 	b.WriteString(codexSpawned(paths))
 	b.WriteString(codexRequestsRead(paths))
+	b.WriteString(codexShells(paths))
 	b.WriteString(lostRequestRead(paths.CodexServerLog(), codexLostLine, codexRefusedLine) + "\n")
 	b.WriteString(recordsRead())
 	b.WriteString(codexCapture(paths))
@@ -603,10 +608,11 @@ func codexPointer(paths Paths) string {
 // each rollout's path, each on a line of its own, written whole.
 func (p Paths) CodexSpawnedRecords() string { return p.WorkDir() + "/codex-spawned-records" }
 
-// codexSpawnedPoll is how often the watcher looks for a new sub-agent's
-// rollout: once a second, so the engine's next count, 2 seconds after its
-// last, reads one that started between the two.
-const codexSpawnedPoll = "1"
+// spawnedRecordsPoll is how often a script's watcher looks for a new
+// sub-agent's record (Codex's rollout, Muse Code's session.jsonl): once a
+// second, so the engine's next count, 2 seconds after its last, reads one that
+// started between the two.
+const spawnedRecordsPoll = "1"
 
 // codexSpawnedPointer defines the script's `spawned`: every rollout but the
 // run's own written since its record was, found as `finish` finds them
@@ -651,7 +657,7 @@ func (Codex) Parse(stdout []byte) sandbox.Result { return decodeAll(&codexEvents
 func (Codex) artifactFiles(p Paths) []string {
 	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
-		p.CodexThread(), p.CodexThread() + ".next", p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
+		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexUndelivered(), p.CodexUndelivered() + ".next", p.CodexFollowUp(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(),
 		p.CodexServerLog()}
 }
