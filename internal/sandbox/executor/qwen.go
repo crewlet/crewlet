@@ -127,12 +127,15 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		`; printf 'release %s\n' "$v"; } > ` + q(paths.SessionRecord()))
 	line(`printf '%s %s\n' "$s" "$n" > ` + q(paths.QwenRunStart()))
 	line(`if [ "$k" = yes ]; then m=load; else m=new; fi`)
+	// ITS DEBUG LOG KEPT, for its memory recall ([qwenRecallStart]).
+	b.WriteString(qwenRecallStart(paths))
 	// ITS CHAT FILE, named for the live count once Qwen Code writes it ([qwenPointer]).
 	b.WriteString(qwenPointer(paths) + "\n")
 	b.WriteString(launchHarness("node "+q(paths.QwenHelper())+" run "+q(paths.QwenHelperConfig())+` "$s" "$m"`, paths))
 	line(`kill "$qwp" 2> /dev/null`)
 	line(qwenLocate(paths))
 	b.WriteString(qwenLost())
+	b.WriteString(qwenRecallRead())
 	b.WriteString(chatCapture(paths, paths.QwenDir(), QwenCode{}))
 	line(`exit "$code"`)
 	return b.String()

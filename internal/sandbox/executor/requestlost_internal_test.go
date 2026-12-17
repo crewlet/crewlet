@@ -75,7 +75,7 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 	t.Parallel()
 	const lost, notRead, refused = types.SpendWhyRequestLost, types.SpendWhyLostUnread, types.SpendWhyRecordRefused
-	const cut = types.SpendWhyInterrupted
+	const cut, noLog = types.SpendWhyInterrupted, types.SpendWhyRecallLogMissing
 	streamed, recorded, unread := lostSigns{streamed: true}, lostSigns{recorded: true}, lostSigns{unread: true}
 	unanswered, dropped := lostSigns{unanswered: true}, lostSigns{dropped: true}
 	for _, c := range []struct {
@@ -105,9 +105,21 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{GrokName, unanswered, cut, notRead},
 		{CodexName, dropped, types.SpendWhyReplyDropped, notRead},
 		{KimiName, dropped, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},
+		// A side request given up, or not to be told.
+		{GrokName, lostSigns{side: true}, types.SpendWhySideUnanswered, notRead},
+		{QwenCodeName, lostSigns{side: true}, types.SpendWhySideUnanswered, types.SpendWhySideUnanswered},
+		{QwenCodeName, lostSigns{sideUnread: true}, notRead, notRead},
+		{QwenCodeName, lostSigns{recallLogMissing: true}, noLog, noLog},
 		// The reason named where several hold.
 		{KimiName, lostSigns{unanswered: true, recorded: true, dropped: true, unread: true}, lost, lost},
 		{KimiName, lostSigns{unanswered: true, dropped: true, unread: true}, refused, refused},
+		{KimiName, lostSigns{unanswered: true, dropped: true, side: true}, cut, cut},
+		{KimiName, lostSigns{dropped: true, side: true}, types.SpendWhySideUnanswered, types.SpendWhySideUnanswered},
+		{GrokName, lostSigns{side: true, unanswered: true}, cut, notRead},
+		{QwenCodeName, lostSigns{side: true, recorded: true}, lost, lost},
+		{QwenCodeName, lostSigns{side: true, unread: true}, refused, refused},
+		{QwenCodeName, lostSigns{sideUnread: true, unanswered: true}, notRead, notRead},
+		{QwenCodeName, lostSigns{recallLogMissing: true, unanswered: true}, noLog, noLog},
 		{KimiName, lostSigns{unanswered: true, dropped: true}, cut, cut},
 	} {
 		if got := lostOn(c.harness, chargedOn(lostReleases[c.harness][0]), true, c.signs); got != c.measured {
@@ -149,6 +161,8 @@ func TestNoExpectedGapHidesOneThatRaises(t *testing.T) {
 			"cut, a reply dropped":           {cut, "", lostSigns{dropped: true}, cut, false, true},
 			"cut, a request lost":            {cut, "", lostSigns{recorded: true}, lost, true, true},
 			"cut, one lost and one out":      {cut, "", lostSigns{recorded: true, unanswered: true}, lost, true, true},
+			"cut, a side request given up":   {cut, "", lostSigns{side: true}, cut, false, true},
+			"cut, the recall's log missing":  {cut, "", lostSigns{recallLogMissing: true}, types.SpendWhyRecallLogMissing, true, true},
 			"cut, the record refused":        {cut, "", lostSigns{unread: true, unanswered: true}, types.SpendWhyRecordRefused, true, true},
 			"one lost and one out":           {"", "", lostSigns{recorded: true, unanswered: true}, lost, true, true},
 			"its decoder's own, and a loss":  {types.SpendWhyInterrupted, "", lostSigns{recorded: true}, lost, true, true},

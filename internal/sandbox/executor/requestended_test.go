@@ -120,9 +120,9 @@ var endedRows = map[string]endedRow{
 	}, open: map[string]string{"asked": museAsks, "cut off": museAsks + museOpens + museStopped, "asked again": museAsks + museRefused + museOpens},
 		over: map[string]string{"in a tool": museAsks + museAnswered + museStopped, "refused": museAsks + museOpens + museRefused, "failed": museAsks + museFailed}},
 	executor.GrokName: {in: func(p executor.Paths) []string { return []string{p.GrokDaemonLogs() + "/daemon-1-aa.log"} },
-		open: map[string]string{"cut off": grokSteps + grokCut, "stalled": grokSteps + grokStalled, "a side request": grokAnswered + grokSideCut,
+		open: map[string]string{"cut off": grokSteps + grokCut, "stalled": grokSteps + grokStalled,
 			"sent again": grokRetries(time.Now().Add(-time.Minute), 5*time.Second) + grokCut, "refused, then answered": grokRetries(time.Now(), time.Hour) + grokAnswered + grokSteps + grokCut},
-		over: map[string]string{"in a tool": grokSteps + grokAnswered, "broke off": grokSteps + grokDropped,
+		over: map[string]string{"in a tool": grokSteps + grokAnswered, "broke off": grokSteps + grokDropped, "a side request given up": grokAnswered + grokSideCut,
 			"refused": grokSteps + grokRetries(time.Now(), time.Hour) + grokCut}},
 	// Hermes's plugin holds the mark itself (TestTheHermesPluginMarksAnOpenRequest).
 	executor.HermesName: {in: func(p executor.Paths) []string { return []string{p.HermesOpenRequests()} },
@@ -234,6 +234,27 @@ func TestARequestUnansweredAsItsRunEndedIsMarked(t *testing.T) {
 					})
 				}
 			}
+		}
+	}
+}
+
+// A SIDE REQUEST GROK BUILD GAVE UP IS NAMED FOR WHAT IT IS, not as a run
+// interrupted: its run finished. One whose main request was out too is interrupted.
+//
+// Mutation: say either as the other, and a row goes red.
+func TestASideRequestGrokGaveUpIsNamed(t *testing.T) {
+	t.Parallel()
+	for log, want := range map[string]types.SpendGapWhy{
+		grokSteps + grokAnswered + grokSideCut: types.SpendWhySideUnanswered,
+		grokSteps + grokCut + grokSideCut:      types.SpendWhyInterrupted,
+	} {
+		h := harnessOf(t, executor.GrokName)
+		added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
+			return map[string]string{p.GrokDaemonLogs() + "/daemon-1-aa.log": log}
+		})
+		runner, b := reportedRun(t, h, statedStream(executor.GrokName)+"\n"+added)
+		if res, _ := collectedFrom(t, runner, b, nil); res.SpendGapWhy != want {
+			t.Errorf("the run is marked %q (%q), want %q, for:\n%s", res.SpendGap, res.SpendGapWhy, want, log)
 		}
 	}
 }

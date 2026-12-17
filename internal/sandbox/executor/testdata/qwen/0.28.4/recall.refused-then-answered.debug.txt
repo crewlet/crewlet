@@ -1,0 +1,32 @@
+2026-12-17T09:51:49.901Z [DEBUG] [LOOP] acp shared
+2026-12-17T09:51:49.916Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T09:51:50.883Z [ERROR] [OPENAI_ERROR] OpenAI API Error: 500 stub says try again {
+  model: 'stub-model',
+  durationMs: 31,
+  errorType: 'InternalServerError',
+  statusCode: 500,
+  providerCode: '500',
+  providerMessage: 'stub says try again',
+  transport: 'http'
+}
+2026-12-17T09:51:50.888Z [ERROR] [RETRY] Attempt 1 failed with status 500. Retrying with backoff in 2s... {
+  kind: 'http',
+  diagnosis: 'retryable',
+  reason: 'server-error',
+  statusCode: 500,
+  providerCode: '500',
+  providerMessage: 'stub says try again'
+} Error: 500 stub says try again
+    at APIError.generate (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-2UOMCYQG.js:3:3781)
+    at OpenAI.makeStatusError (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-2UOMCYQG.js:10:70389)
+    at OpenAI.makeRequest (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-2UOMCYQG.js:10:75155)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+2026-12-17T09:51:52.157Z [WARN] [AUTO_MEMORY_RECALL] Model-driven auto-memory recall failed; using heuristic fallback. Error: Invalid side query response: params must have required property 'selected_memories'
+    at runSideQuery (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-5JRAZTA3.js:5:1541)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async selectRelevantAutoMemoryDocumentsByModel (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-SDZQBXJZ.js:66:182)
+    at async resolveRelevantAutoMemoryPromptForQuery (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-SDZQBXJZ.js:68:6155)
+2026-12-17T09:52:03.609Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T09:52:03.816Z [DEBUG] [LOOP] agent-core shared
+2026-12-17T09:52:03.818Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T09:52:04.269Z [DEBUG] [AUTO_MEMORY_EXTRACT] Managed auto-memory extract completed with 0 touched topic(s).
