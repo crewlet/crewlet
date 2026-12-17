@@ -77,15 +77,18 @@ var hermesCronOffSource []byte
 // cannot find, load or use, and for any provider once it ticks more than one
 // profile home (read in 0.23.3's source). Unlike the guard it fails closed: no
 // answer, a module moved on a newer release, refuses the run, and so does an
-// ask still going at bound, which is killed (Hermes run directly, as hcarry
-// runs it, so the pid is its own).
-func hermesCronCheck(paths Paths, bound time.Duration) string {
-	return fmt.Sprintf(`rm -f %[3]s; hermes --run-module cProfile -o /dev/null %[4]s cronoff %[1]s < /dev/null > %[3]s 2> %[2]s & cp=$!; cn=0
+// ask past within, which then stops the plugin host it started and answers
+// late, or still going at bound, whose process group (the ask leads its own)
+// is killed. Hermes runs directly, as hcarry runs it, so the pid is its own.
+func hermesCronCheck(paths Paths, within, bound time.Duration) string {
+	late := fmt.Sprintf(`printf 'crewlet: Hermes Agent'"'"'s own code did not say within %g s which cron scheduler it would start, so the jobs its box holds could fire in the run. The run was refused before Hermes Agent started.\n' >&2; exit 1`,
+		bound.Seconds())
+	return fmt.Sprintf(`rm -f %[3]s; hermes --run-module cProfile -o /dev/null %[4]s cronoff %[1]s %[7]g < /dev/null > %[3]s 2> %[2]s & cp=$!; cn=0
 while [ "$cn" -lt %[5]d ] && kill -0 "$cp" 2> /dev/null; do cn=$((cn + 1)); sleep 0.1; done
-if kill -0 "$cp" 2> /dev/null; then kill -9 "$cp" 2> /dev/null; wait "$cp" 2> /dev/null; printf 'crewlet: Hermes Agent'"'"'s own code did not say within %[6]s which cron scheduler it would start, so the jobs its box holds could fire in the run. The run was refused before Hermes Agent started.\n' >&2; exit 1; fi
-wait "$cp" 2> /dev/null; co=$(tail -n 1 %[3]s 2> /dev/null); case "$co" in 'crewlet-carry ok') ;; 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would fire the scheduled jobs its box holds: %%s. The run was refused before Hermes Agent started.\n' "${co#crewlet-carry refused }" >&2; exit 1;; *) printf 'crewlet: Hermes Agent'"'"'s own code did not say which cron scheduler it would start, so the jobs its box holds could fire in the run: %%s. The run was refused before Hermes Agent started.\n' "$(tail -c 400 %[2]s 2> /dev/null)" >&2; exit 1;; esac
+if kill -0 "$cp" 2> /dev/null; then kill -9 -"$cp" 2> /dev/null; kill -9 "$cp" 2> /dev/null; wait "$cp" 2> /dev/null; %[6]s; fi
+wait "$cp" 2> /dev/null; co=$(tail -n 1 %[3]s 2> /dev/null); case "$co" in 'crewlet-carry ok') ;; 'crewlet-carry late') %[6]s;; 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent would fire the scheduled jobs its box holds: %%s. The run was refused before Hermes Agent started.\n' "${co#crewlet-carry refused }" >&2; exit 1;; *) printf 'crewlet: Hermes Agent'"'"'s own code did not say which cron scheduler it would start, so the jobs its box holds could fire in the run: %%s. The run was refused before Hermes Agent started.\n' "$(tail -c 400 %[2]s 2> /dev/null)" >&2; exit 1;; esac
 `, hermesCronOffName, shellword.Quote(paths.HermesCarryErrors()), shellword.Quote(paths.WorkDir()+"/hermes-cronoff"),
-		shellword.Quote(paths.HermesCarry()), int(bound/(100*time.Millisecond)), fmt.Sprintf("%g s", bound.Seconds()))
+		shellword.Quote(paths.HermesCarry()), int(bound/(100*time.Millisecond)), late, within.Seconds())
 }
 
 // hermesCronCheckBound is how long [hermesCronCheck] waits for Hermes's
@@ -94,6 +97,11 @@ wait "$cp" 2> /dev/null; co=$(tail -n 1 %[3]s 2> /dev/null); case "$co" in 'crew
 // first import takes several times that: a minute is past any slow answer, so
 // an ask still going is hung, and the run is not held behind it.
 const hermesCronCheckBound = time.Minute
+
+// hermesCronAskWithin is the ask's own deadline, before [hermesCronCheckBound]
+// by what Hermes 0.23.3's stop of a plugin host may take (a shutdown call,
+// then a wait, each _SHUTDOWN_GRACE_SECS = 3 s, then a kill), and a margin.
+const hermesCronAskWithin = hermesCronCheckBound - 10*time.Second
 
 // hermesBrowserToolset is Hermes's own browser (browser_exec and its
 // siblings), which installs and runs a Chromium in whatever box the run lands

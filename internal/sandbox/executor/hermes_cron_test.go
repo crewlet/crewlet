@@ -2,12 +2,16 @@ package executor_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -194,4 +198,140 @@ func hermesCronMeasured(t *testing.T) string {
 		t.Fatalf("the record holds no refusal:\n%s", record)
 	}
 	return strings.TrimSpace(refusal)
+}
+
+// hermesCronAskStandIn is the slice of Hermes 0.23.3's modules the carry
+// script's cronoff reads, its plugin host a child process started in the
+// block and stopped on its way out, as transient_plugin_host does (Popen,
+// then a kill once its shutdown call goes unanswered). CASE is how the ask
+// goes: "ok" answers the run's scheduler at once; "hangs" never answers; "stop
+// hangs" never answers and the host's stop hangs too.
+var hermesCronAskStandIn = map[string]string{
+	"cron/__init__.py": "", "gateway/__init__.py": "", "hermes_cli/__init__.py": "",
+	"cron/scheduler_provider.py": `import os, time
+class _Ours:
+    name = "crewlet_cron_off"
+def resolve_cron_scheduler():
+    if os.environ["CASE"] != "ok":
+        time.sleep(60)
+    return _Ours()
+def scheduler_for_profile_mode(chosen, multiplex_profiles=False):
+    return chosen
+`,
+	"gateway/run.py": `def load_gateway_config_for_runner():
+    return {}
+def _cron_tick_profile_homes(config):
+    return []
+`,
+	"hermes_cli/plugin_isolation.py": `import contextlib, os, subprocess, time
+@contextlib.contextmanager
+def transient_plugin_host(before_stop=None):
+    d = os.environ["D"]
+    with open(os.path.join(d, "ask"), "w") as f:
+        f.write(str(os.getpid()))
+    host = subprocess.Popen(["sleep", "60"])
+    with open(os.path.join(d, "host"), "w") as f:
+        f.write(str(host.pid))
+    try:
+        yield
+    finally:
+        if os.environ["CASE"] == "stop hangs":
+            time.sleep(60)
+        host.kill()
+        host.wait()
+        with open(os.path.join(d, "stopped"), "w") as f:
+            f.write("yes")
+`,
+}
+
+// A HERMES CRON ASK PAST ITS TIME LEAVES NOTHING RUNNING AND REFUSES THE RUN:
+// the carry script's cronoff, launched as Hermes launches it (its interpreter
+// exec'd), against modules whose plugin host is a child process like 0.23.3's.
+// One past its deadline ends the host's block, so Hermes's own stop ends the
+// host, and answers late; one whose stop hangs too is killed at the bound with
+// its process group, the host in it. Each refuses the run, under every sh a
+// box may run, and no process of the ask outlives it; one answering in time
+// starts the run. Mutations, each red: no deadline; kill the ask's pid alone;
+// start the run on a late answer.
+func TestAHermesCronAskPastItsTimeLeavesNothingRunning(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case runs the run's carry script", "install python3")
+	const within, bound = 5 * time.Second, 8 * time.Second
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		for _, tc := range []struct {
+			name           string
+			refused, stops bool // the run refused; the host ended by Hermes's own stop
+		}{{"ok", false, true}, {"hangs", true, true}, {"stop hangs", true, false}} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				paths := executor.Paths{Home: dir}
+				for name, src := range hermesCronAskStandIn {
+					writeIn(t, filepath.Join(dir, "py"), name, src)
+				}
+				writeIn(t, dir, strings.TrimPrefix(paths.HermesCarry(), dir+"/"), string(executor.HermesCarryScript))
+				run := "import runpy, sys; sys.path.insert(0, " + strconv.Quote(filepath.Join(dir, "py")) +
+					"); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+				launcher := "#!/bin/sh\n[ \"$1 $2 $3 $4\" = '--run-module cProfile -o /dev/null' ] || exit 2\nshift 4\nexec " +
+					shellword.Quote(python) + " -I -c " + shellword.Quote(run) + " \"$@\"\n"
+				writeIn(t, filepath.Join(dir, "bin"), "hermes", launcher)
+				if err := os.Chmod(filepath.Join(dir, "bin", "hermes"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				argv := append(slices.Clone(sh.argv), "-c", sh.prelude+executor.HermesCronCheck(paths, within, bound)+"echo LAUNCHED\n")
+				if len(sh.argv) == 0 {
+					argv = append([]string{"sh"}, argv...)
+				}
+				cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the case's own shell
+				cmd.Env = append(os.Environ(), "D="+dir, "CASE="+tc.name, "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"))
+				out, err := cmd.CombinedOutput()
+				if !tc.refused && (err != nil || !strings.HasSuffix(string(out), "LAUNCHED\n")) {
+					t.Fatalf("an ask answering in time did not start the run: %v\n%s", err, out)
+				}
+				const late = "Hermes Agent's own code did not say within 8 s which cron scheduler it would start"
+				if tc.refused && (err == nil || strings.Contains(string(out), "LAUNCHED") || !strings.Contains(string(out), late)) {
+					t.Fatalf("a late ask: %v, want the run refused saying %q:\n%s", err, late, out)
+				}
+				if _, err := os.Stat(filepath.Join(dir, "stopped")); (err == nil) != tc.stops {
+					t.Errorf("the host ended by Hermes's own stop: %v, want %v", err == nil, tc.stops)
+				}
+				for _, which := range []string{"ask", "host"} {
+					if pid := readIn(t, dir, which); !processGone(t, pid) {
+						t.Errorf("the ask's %s (pid %s) outlived the check", which, pid)
+					}
+				}
+			})
+		}
+	})
+}
+
+// processGone reports whether the process pid is gone: no such process, or
+// one that exited and waits only to be reaped.
+func processGone(t *testing.T, pid string) bool {
+	t.Helper()
+	n, err := strconv.Atoi(strings.TrimSpace(pid))
+	if err != nil {
+		t.Fatalf("pid %q: %v", pid, err)
+	}
+	if err := syscall.Kill(n, 0); errors.Is(err, syscall.ESRCH) {
+		return true
+	}
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(n), "stat"))
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	_, rest, _ := strings.Cut(string(stat), ") ")
+	return strings.HasPrefix(rest, "Z")
+}
+
+// writeIn writes body to the file rel names under dir, its directories made.
+func writeIn(t *testing.T, dir, rel, body string) {
+	t.Helper()
+	path := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

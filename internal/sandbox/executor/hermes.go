@@ -199,7 +199,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesSystemWithCheckouts(paths))
 	b.WriteString(hermesSessionGate(req, session, paths, req.FreshWiring != nil))
 	b.WriteString(hermesGuard(req))
-	b.WriteString(hermesCronCheck(paths, hermesCronCheckBound))
+	b.WriteString(hermesCronCheck(paths, hermesCronAskWithin, hermesCronCheckBound))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$v" > %s`,
 		q(paths.SessionRecord()))
 	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))

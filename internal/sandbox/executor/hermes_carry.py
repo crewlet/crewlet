@@ -34,7 +34,7 @@
 # the store holds no session of that title (or, for renew, no launch Hermes froze with it; for route, no
 # route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, live
 # `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers
-# `crewlet-carry taken` and why, and guard `crewlet-carry refused <why>` where the box would switch the run's
+# `crewlet-carry taken` and why, cronoff `crewlet-carry late` past its deadline, and guard `crewlet-carry refused <why>` where the box would switch the run's
 # own plugin or servers off. Anything else is a failure, its traceback on stderr. CHECKOUT_INTERNALS names what the
 # script reads of Hermes's own code for checkout handing, CONTRACT_INTERNALS what the rest reads.
 #
@@ -49,6 +49,7 @@ import copy
 import json
 import os
 import re
+import signal
 import sqlite3
 import stat
 import sys
@@ -687,21 +688,42 @@ def box_layers():
     return layers, box_dir
 
 
-def cronoff(name):
+class _Late(BaseException):
+    """cronoff's deadline: a BaseException, so no `except Exception` of Hermes's own swallows it."""
+
+
+def cronoff(name, within):
     """Which cron scheduler the box's gateway would start, asked of Hermes's own code as the gateway asks it
     (run_bootstrap's _start_gateway_start_cron_and_housekeeping on 0.23.3): ok where it is name, the run's provider
     that fires nothing, else why not. Hermes falls back to its built-in ticker, which fires every job the box holds,
     for a provider it cannot find, load or use, and for any provider once it ticks more than one profile home. A
-    module that moved raises, and the run's script refuses a run on any answer but ok."""
-    from cron.scheduler_provider import resolve_cron_scheduler, scheduler_for_profile_mode
-    from gateway.run import _cron_tick_profile_homes, load_gateway_config_for_runner
-    from hermes_cli.plugin_isolation import transient_plugin_host
-    try:  # the gateway's own fallback: no profile homes read, one home ticked
-        homes = _cron_tick_profile_homes(load_gateway_config_for_runner())
-    except Exception:
-        homes = []
-    with transient_plugin_host():  # an isolated plugin host started here is not left running
-        chosen = scheduler_for_profile_mode(resolve_cron_scheduler(), multiplex_profiles=len(homes) > 1)
+    module that moved raises, and the run's script refuses a run on any answer but ok. The ask leads a process group
+    of its own, so the script's kill at its bound takes the plugin host it may start too; and it answers late within
+    `within` seconds, ending the host's block first so Hermes stops the host itself (its shutdown, a few seconds)."""
+    try:
+        os.setpgid(0, 0)
+    except OSError:  # already a session's leader: the script's kill of its pid is all there is
+        pass
+
+    def late(signum, frame):
+        raise _Late()
+    signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, float(within))
+    try:
+        from cron.scheduler_provider import resolve_cron_scheduler, scheduler_for_profile_mode
+        from gateway.run import _cron_tick_profile_homes, load_gateway_config_for_runner
+        from hermes_cli.plugin_isolation import transient_plugin_host
+        try:  # the gateway's own fallback: no profile homes read, one home ticked
+            homes = _cron_tick_profile_homes(load_gateway_config_for_runner())
+        except Exception:
+            homes = []
+        with transient_plugin_host():  # an isolated plugin host started here is not left running
+            chosen = scheduler_for_profile_mode(resolve_cron_scheduler(), multiplex_profiles=len(homes) > 1)
+            signal.setitimer(signal.ITIMER_REAL, 0)  # answered: the host's stop is not cut short
+    except _Late:
+        return "late"
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
     got = getattr(chosen, "name", None)
     if got == name:
         return "ok"
@@ -1214,7 +1236,7 @@ def guard(plugin, servers, skills):
 
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "overlay": (overlay, 3),
             "top": (top, 1), "requests": (requests, 4), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
-            "guard": (guard, 3), "plugoff": (plugoff, 1), "cronoff": (cronoff, 1), "gate": (gate, 4)}
+            "guard": (guard, 3), "plugoff": (plugoff, 1), "cronoff": (cronoff, 2), "gate": (gate, 4)}
 
 if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
@@ -1222,7 +1244,7 @@ if __name__ == "__main__":
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
                          "restore MEMBER DB POLICY TITLE | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER RECORD | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
-                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | cronoff PROVIDER | "
+                         "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | cronoff PROVIDER WITHIN | "
                          "gate PEEK OUT MODEL BOUND\n")
         sys.exit(2)
     sys.stdout.write("crewlet-carry %s\n" % command[0](*sys.argv[2:]))
