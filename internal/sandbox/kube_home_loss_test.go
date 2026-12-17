@@ -1028,3 +1028,37 @@ func TestAHomeWhoseKeepLandedUnansweredStaysForItsNextTurn(t *testing.T) {
 		t.Errorf("the next turn's take = %q, counted %q; want the kept home", loss, counted)
 	}
 }
+
+// A HOME WHOSE RECORD CANNOT BE READ STAYS FOR ITS NEXT TURN: an ending run again
+// after its keep, the API server listing no claim, retires the pod the keep left
+// and nothing else. The record lies on the home, so forgetting it, as a box's on
+// the node's disk is forgotten there, would delete the turn's work.
+//
+// Mutation: forget the record of any cell's box by its turn, and the home goes.
+func TestAHomeWhoseRecordCannotBeReadStaysForItsNextTurn(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	// THE KEEP'S OWN END OF THE POD FAILS, so one is left for the ending.
+	stuck := true
+	f.cluster.API().Core.(*fake.Clientset).PrependReactor("delete", "pods",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return stuck, nil, errors.New("the API server is restarting")
+		})
+	box, record := keepOneFor(t, f, homes, "swe")
+	stuck = false
+	if pods := f.cluster.Pods(); len(pods) != 1 {
+		t.Fatalf("the premise: pods %v are up beside the kept home, want its box's", pods)
+	}
+	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+	node.EndUnread(t, record)
+	if pods := f.cluster.Pods(); len(pods) != 0 {
+		t.Errorf("the ending left pods %v of box %s running", pods, box)
+	}
+	if left, kept := node.Left(t, "t1"); !kept || left.Box != box {
+		t.Fatalf("the home's record is %+v (%v), want box %s's still there", left, kept, box)
+	}
+	if loss, counted := node.Take(t, "t1", "t2", conversing("t2")); loss != "" {
+		t.Errorf("the next turn's take = %q, counted %q; want the kept home", loss, counted)
+	}
+}

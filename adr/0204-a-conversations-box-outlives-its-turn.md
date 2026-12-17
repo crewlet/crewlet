@@ -30,6 +30,7 @@
   - `internal/sandbox.TestABoxTheAskingTurnTookAndNeverRanInIsSealedForIt`
   - `internal/sandbox.TestABoxOfAWipedVolumeStaysGoneOnceTheNodeKeepsAnother`
   - `internal/sandbox.TestAHomeWhoseKeepLandedUnansweredStaysForItsNextTurn`
+  - `internal/sandbox.TestAHomeWhoseRecordCannotBeReadStaysForItsNextTurn`
   - `internal/engine.TestAKeptBoxOutlivesANodeThatDiscardsItsStore`
   - `internal/config.TestTheKeptBoxBudgetIsHeldToItsRange`
   - `internal/agent/prompts.TestARunInTheKeptBoxIsToldItsWorkIsThere`

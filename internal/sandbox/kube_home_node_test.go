@@ -78,6 +78,31 @@ func (n *KeptHomesNode) KeepUnanswered(t *testing.T, r KeptBox) error {
 	return n.rig.coordinator.recordKept(t.Context(), n.manager, store, r)
 }
 
+// EndUnread is the ending of r's turn run again after an attempt cut between its
+// keep and its row's mark, no record read: the whole ending, its row deleted last.
+func (n *KeptHomesNode) EndUnread(t *testing.T, r KeptBox) {
+	t.Helper()
+	if _, err := n.rig.pending.BeginLaunch(t.Context(), PendingRun{
+		TurnID: r.Turn, AgentHandle: r.Handle, AgentID: sweID, Role: "SWE", Harness: r.Harness,
+		ConversationKey: "chat:D1", CreatedAt: n.rig.now, LaunchNode: n.rig.coordinator.node,
+		Placement: string(r.Placement),
+	}, Fence{}); err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	if err := n.rig.pending.AttachSandbox(t.Context(), r.Turn, BoxRef{
+		SandboxID: r.Box, CommandID: "cmd-" + r.Turn, Harness: r.Harness, Placement: string(r.Placement),
+		Node: n.rig.coordinator.node, PauseTTLSec: DefaultPauseTTL.Seconds(),
+	}, Fence{}); err != nil {
+		t.Fatalf("AttachSandbox: %v", err)
+	}
+	run := decideSettled(t, n.rig, r.Turn, CaptureLanded)
+	n.unanswered = true
+	defer func() { n.unanswered = false }()
+	if err := n.rig.coordinator.finishEnding(t.Context(), run, true, true); err != nil || !n.rig.gone(r.Turn) {
+		t.Fatalf("the ending = %v, want its row deleted", err)
+	}
+}
+
 // NewKeptHomesNode is a node of homes at now, its conversation's last turn t1
 // having left a kept session.
 func NewKeptHomesNode(t *testing.T, homes *KubeHomes, now time.Time) *KeptHomesNode {
