@@ -1038,11 +1038,9 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	// names: a restored broker written past this node's rows ends at or past
 	// the checkpoint, so the end reading finds nothing. Through the runner,
 	// which also recalls a divergence recorded before a restart. An unreadable
-	// log or estate is left to the loop, which will not apply past the
-	// checkpoint before answering it.
-	if established, readErr := runner.VerifyCheckpoint(ctx); readErr == nil && established != nil {
-		s.logDiverged(ctx, domain.Name(), established)
-	}
+	// log or estate is warned of and left to the loop, which will not apply
+	// past the checkpoint before answering it.
+	s.verifyCheckpoint(ctx, domain.Name(), runner)
 
 	reserve, err := reserveFor(domain, spec, appendTo)
 	if err != nil {
@@ -1574,6 +1572,32 @@ func (s *stateLog) observeEnd(ctx context.Context, domain string,
 				"the applier compares that record with the one it consumed there "+
 				"before it applies anything past it, and a different one is "+
 				"statelog_log_diverged — a refusal that does not lift")
+	}
+}
+
+// checkpointVerifier is the runner's checkpoint verification, as boot and the
+// heartbeat ask it.
+type checkpointVerifier interface {
+	VerifyCheckpoint(ctx context.Context) (established, err error)
+}
+
+// verifyCheckpoint asks v once and names what it found: a divergence whenever
+// it established one, and apart from it a failure to read the log or to record
+// the verdict. A divergence whose record failed is held all the same, and no
+// later verification establishes it again, so a line skipped here is never
+// written. Boot and the heartbeat share it.
+func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkpointVerifier) {
+	established, err := v.VerifyCheckpoint(ctx)
+	if established != nil {
+		s.logDiverged(ctx, domain, established)
+	}
+	if err != nil && ctx.Err() == nil {
+		log.WarnContext(ctx, "statelog_checkpoint_unverified",
+			"node", s.nodeID, "domain", domain, "error", err.Error(),
+			"detail", "the record at this node's checkpoint could not be read, "+
+				"or a divergence found there could not be recorded in this "+
+				"node's database; the applier asks again before it applies "+
+				"past the checkpoint, and so does every heartbeat")
 	}
 }
 
@@ -3535,10 +3559,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			// covers a node with nothing to apply (a restored log written
 			// exactly to its checkpoint), a stopped one, and a broker
 			// restored between the loop's moments. One direct read a beat.
-			established, verifyErr := running.runner.VerifyCheckpoint(ctx)
-			if established != nil {
-				s.logDiverged(ctx, name, established)
-			}
+			s.verifyCheckpoint(ctx, name, running.runner)
 			// Whether a peer's rows hold records this log lost, which refuses
 			// this node's writes of it: against the same end, and only on the
 			// reading the passed verdict was judged from.
@@ -3554,14 +3575,6 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 							"could not be established this beat; the verdict stays "+
 							"where it was until one can")
 				}
-			}
-			if verifyErr != nil && ctx.Err() == nil {
-				log.WarnContext(ctx, "statelog_checkpoint_unverified",
-					"node", s.nodeID, "domain", name, "error", verifyErr.Error(),
-					"detail", "whether the log still holds the record at this "+
-						"node's checkpoint could not be read this beat; the "+
-						"applier asks again before it applies past it, and so "+
-						"does the next beat")
 			}
 			// A recreation verdict the live instant contradicts
 			// ([statelog.Runner.RecreationStale]): only a join re-keys it
