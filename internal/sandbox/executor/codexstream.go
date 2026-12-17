@@ -473,15 +473,14 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendCut, types.SpendWhyRolloutLineTorn
 	case d.furtherFailed:
 		// A FAILED TURN'S LAST REQUEST, a stream that broke, writes no
-		// token_usage_record (0.171.0 writes one per response it completes). Named
-		// before a sub-agent cut, which may be expected ([lostOn]).
+		// token_usage_record (0.171.0 writes one per response it completes).
 		return types.SpendCut, types.SpendWhyDeliveryFailed
-	case d.subagentsWorking > 0:
-		// A REQUEST IN FLIGHT as the run ended states no usage anywhere.
-		return types.SpendCut, types.SpendWhySubagentCut
 	}
 	return "", ""
 }
+
+// subagentWorked implements [subagentWorker], by the script's count.
+func (d *codexEvents) subagentWorked() bool { return d.subagentsWorking > 0 }
 
 // codexEnding is what of a run's stream its answer and status are read off.
 type codexEnding struct {

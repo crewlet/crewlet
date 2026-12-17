@@ -246,7 +246,7 @@ func (d *hermesEvents) replied(delegated []string) {
 // tool after a delegation's end and no record says whether in a new response.
 func (d *hermesEvents) subagentGap() types.SubagentGap {
 	gap := d.subagentLedger.subagentGap()
-	if gap != "" && d.calledSince && !d.recorded && !d.subagentUnpaid() {
+	if gap != "" && d.calledSince && !d.recorded && !d.subagentWorked() {
 		return types.SubagentUnknown
 	}
 	return gap

@@ -500,9 +500,9 @@ type spendGap struct {
 // own. A record unread, missing or behind its stream leaves the stream's
 // figure, a lower bound; one with lines or tokens it could not read is short
 // too: each cut, or unknown where the charge is nothing. A record charged
-// whole clears the stream's gap, its figure replacing the stream's, but a cut
-// sub-agent's; a stream whose own gap is unknown keeps it. Each case names its
-// own reason, so the record, the alarm and the gap metric say it.
+// whole clears the stream's gap, its figure replacing the stream's; a stream
+// whose own gap is unknown keeps it. Each case names its own reason, so the
+// record, the alarm and the gap metric say it.
 func (g spendGap) mark(spent *runSpend, unread sandbox.WithheldReason, gap types.SpendGap, why types.SpendGapWhy) (
 	types.SpendGap, types.SpendGapWhy) {
 	short := func(w types.SpendGapWhy) (types.SpendGap, types.SpendGapWhy) {
@@ -526,9 +526,6 @@ func (g spendGap) mark(spent *runSpend, unread sandbox.WithheldReason, gap types
 		return short(types.SpendWhyRecordLineUnread)
 	case g.charged && g.uncharged > 0:
 		return short(types.SpendWhyRecordTokensUnread)
-	case g.charged && why == types.SpendWhySubagentCut:
-		// A REQUEST IN FLIGHT AS THE RUN ENDED is in no record either.
-		return short(why)
 	case g.charged:
 		return "", ""
 	}

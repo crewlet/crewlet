@@ -254,8 +254,8 @@ func TestAKimiRunWhoseCapCutASubAgentIsStoppedAtIt(t *testing.T) {
 		!strings.Contains(res.Error, "sub-agent still at work") || strings.Contains(res.Error, "cancel") || res.Text == "" {
 		t.Errorf("result = %+v, want it ended at its cap, its answer kept, no cancel named", res)
 	}
-	if gap := dec.subagentGap(); gap != types.SubagentCut || !dec.subagentUnpaid() {
-		t.Errorf("its sub-agents are marked %q, charged whole %v, want cut and short", gap, !dec.subagentUnpaid())
+	if gap := dec.subagentGap(); gap != types.SubagentCut || !dec.subagentWorked() {
+		t.Errorf("its sub-agents are marked %q, one cut at work %v; want cut, true", gap, dec.subagentWorked())
 	}
 	// The run whose sub-agent was read before its cap: no sub-agent is cut.
 	heard := &kimiEvents{}

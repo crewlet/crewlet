@@ -276,8 +276,6 @@ func TestARecordChargedRunIsMarkedWhereItsRecordFallsShort(t *testing.T) {
 			types.SpendUnknown, types.SpendWhyRecordTokensUnread},
 		{"a whole record over an unended stream", some, 2, &recordSpend{spend: *some, requests: 3}, "",
 			types.SpendCut, "", ""},
-		{"a whole record of a run a sub-agent was cut in", some, 2, &recordSpend{spend: *some, requests: 3}, "",
-			types.SpendCut, types.SpendCut, types.SpendWhySubagentCut},
 		{"no record behind an unknown stream", nil, 3, &recordSpend{}, "", types.SpendUnknown,
 			types.SpendUnknown, types.SpendWhyStreamUnended},
 	} {
@@ -285,9 +283,6 @@ func TestARecordChargedRunIsMarkedWhereItsRecordFallsShort(t *testing.T) {
 		streamWhy := types.SpendGapWhy("")
 		if c.streamGap != "" {
 			streamWhy = types.SpendWhyStreamUnended
-		}
-		if c.why == types.SpendWhySubagentCut {
-			streamWhy = c.why
 		}
 		got, why := charge.mark(spent, c.unread, c.streamGap, streamWhy)
 		if got != c.want || why != c.why {
@@ -309,12 +304,13 @@ type spendGapRow struct {
 // its harness: a stream changed or still being written, requests made with no
 // spend stated, a box lost or stopped before it was read, a script ended before
 // it read its run's records, a request its harness lost and sent again, left
-// unanswered or dropped the reply of, a harness's release whose lost requests this
-// build does not read, and a job killed before its script closed its records.
+// unanswered (a sub-agent cut as it asked), or dropped the reply of, or a side one
+// it gave up, a harness's release whose lost requests this build does not read,
+// and a job killed before its script closed its records.
 var sharedSpendGaps = []types.SpendGapWhy{types.SpendWhyStreamChanged, types.SpendWhyStreamRefused,
 	types.SpendWhyStreamUnended, types.SpendWhyNothingStated, types.SpendWhyBoxLost, types.SpendWhyStopUnread,
-	types.SpendWhyRecordUnreached, types.SpendWhyRequestLost, types.SpendWhyInterrupted,
-	types.SpendWhyReplyDropped, types.SpendWhyLostUnread, types.SpendWhyJobKilled}
+	types.SpendWhyRecordUnreached, types.SpendWhyRequestLost, types.SpendWhyInterrupted, types.SpendWhySubagentCut,
+	types.SpendWhyReplyDropped, types.SpendWhySideUnanswered, types.SpendWhyLostUnread, types.SpendWhyJobKilled}
 
 var usageLines = []types.SpendGapWhy{types.SpendWhyUsageLineUnread}
 
@@ -327,14 +323,13 @@ var spendGapRows = map[string]spendGapRow{
 	ClaudeCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyNoResult, types.SpendWhyModelUsageUnread,
 		types.SpendWhySubagentsUnsaid}},
 	CodexName: {Cases: []types.SpendGapWhy{types.SpendWhyRolloutUnread, types.SpendWhyRolloutLineTorn,
-		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread, types.SpendWhySubagentCut, types.SpendWhyDeliveryFailed}},
+		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread, types.SpendWhyDeliveryFailed}},
 	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
 		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordRefused,
 		types.SpendWhyRecordLineUnread, types.SpendWhyRecordTokensUnread, types.SpendWhyMemoryUncounted,
-		types.SpendWhyUsageLineMissing}},
+		types.SpendWhyUsageLineMissing, types.SpendWhyRecallLogMissing}},
 	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
-		types.SpendWhyReportAfter, types.SpendWhySessionUnlisted, types.SpendWhySessionsPastList,
-		types.SpendWhyInterrupted}},
+		types.SpendWhyReportAfter, types.SpendWhySessionUnlisted, types.SpendWhySessionsPastList}},
 	CopilotName: {Cases: compactions},
 	GrokName: {Cases: []types.SpendGapWhy{types.SpendWhyUsageLineUnread, types.SpendWhyMemoryUncounted,
 		types.SpendWhyRequestLogsUnread, types.SpendWhyRequestLogPartial}},

@@ -214,7 +214,7 @@ func TestACopilotNoticeAloneHandsASubAgentsAnswerOver(t *testing.T) {
 	lines := slices.DeleteFunc(subagentLines(t, Copilot{}, "1.0.114", "mid"), func(l string) bool {
 		return strings.Contains(l, `"read_agent"`)
 	})
-	if gap, _, _ := subagentsOf(Copilot{}, lines); gap != "" {
+	if gap, _ := subagentsOf(Copilot{}, lines); gap != "" {
 		t.Errorf("with the notice alone, sub-agents %q, want none", gap)
 	}
 }

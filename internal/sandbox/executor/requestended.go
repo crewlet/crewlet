@@ -8,8 +8,8 @@ import (
 
 // A REQUEST STILL UNANSWERED WHEN ITS RUN ENDED is spend nobody stated either:
 // its vendor had it, and may bill what it made of it, while no harness's figure
-// holds it (measured on every runner, stopped, killed outright or, a sub-agent's
-// or a side call's, as the run itself finished). The run is charged what it
+// holds it (measured on every runner, stopped, killed outright or, a sub-agent's,
+// as the run itself finished). The run is charged what it
 // states and marked short ([types.SpendWhyInterrupted]). A RUN ENDED INSIDE A
 // TOOL CALL asked for nothing more, so it is charged exactly and not marked,
 // and neither is one whose last request was refused, with nothing sent since.
@@ -37,6 +37,22 @@ const unansweredMark = `{"type":"crewlet.request_unanswered"}`
 // droppedMark is the line that says a reply of the run's was dropped for a newer
 // message. No decoder is handed it ([recordMarks.take]).
 const droppedMark = `{"type":"crewlet.request_dropped"}`
+
+// A SIDE REQUEST ITS HARNESS GAVE UP, one beside the work that the run went on
+// without, is spend nobody stated too: Grok Build's session title as its turn
+// ends, and Qwen Code's recall of its memory (qwenrecall.go). It is named for what
+// it is ([types.SpendWhySideUnanswered]), since it interrupted nothing.
+
+// sideMark is the line that says a side request of the run's was given up
+// unanswered, sideUnreadMark the one that says the run may have asked one on a
+// release whose words for it were not measured, and recallLogMissingMark the one
+// that says it may have on one measured whose log is gone (qwenrecall.go). No
+// decoder is handed any ([recordMarks.take]).
+const (
+	sideMark             = `{"type":"crewlet.side_unanswered"}`
+	sideUnreadMark       = `{"type":"crewlet.side_unread"}`
+	recallLogMissingMark = `{"type":"crewlet.recall_log_missing"}`
+)
 
 // unanswerer is a decoder whose stream says whether a request of its run had no
 // answer when the stream ended. Asked once the stream is over.

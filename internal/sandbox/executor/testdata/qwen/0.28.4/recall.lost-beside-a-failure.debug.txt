@@ -1,0 +1,74 @@
+2026-12-17T11:45:42.668Z [DEBUG] [LOOP] acp shared
+2026-12-17T11:45:42.676Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T11:45:43.434Z [ERROR] [OPENAI_ERROR] OpenAI API Error: Connection error. (cause: read ECONNRESET) {
+  model: 'stub-model',
+  durationMs: 605,
+  errorType: 'APIConnectionError'
+}
+2026-12-17T11:45:43.436Z [WARN] [RETRY] Attempt 1 failed. Retrying with backoff in 2s... {
+  kind: 'transport',
+  diagnosis: 'retryable',
+  reason: 'transport-error',
+  transportCode: 'ECONNRESET'
+} Error: Connection error.
+    at OpenAI.makeRequest (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-2UOMCYQG.js:10:73631)
+2026-12-17T11:45:55.761Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T11:45:56.307Z [ERROR] [OPENAI_ERROR] OpenAI API Error: terminated (cause: UND_ERR_SOCKET: other side closed) {
+  model: 'stub-model',
+  durationMs: 520,
+  errorType: 'TypeError:UND_ERR_SOCKET'
+}
+2026-12-17T11:45:56.313Z [WARN] [QWEN_CODE_CHAT] Transport stream continuation scheduled {
+  retryPath: 'stream',
+  retryDecision: 'continue',
+  attempt: 1,
+  maxRetries: 3,
+  retryDelayMs: 1000,
+  errorKind: 'transport',
+  transportCode: 'UND_ERR_SOCKET',
+  classificationReason: 'transport-error',
+  providerCode: undefined,
+  requestId: undefined,
+  deliveredChars: 9
+}
+2026-12-17T11:45:57.829Z [ERROR] [OPENAI_ERROR] OpenAI API Error: terminated (cause: UND_ERR_SOCKET: other side closed) {
+  model: 'stub-model',
+  durationMs: 513,
+  errorType: 'TypeError:UND_ERR_SOCKET'
+}
+2026-12-17T11:45:57.840Z [WARN] [QWEN_CODE_CHAT] Transport stream continuation scheduled {
+  retryPath: 'stream',
+  retryDecision: 'continue',
+  attempt: 2,
+  maxRetries: 3,
+  retryDelayMs: 2000,
+  errorKind: 'transport',
+  transportCode: 'UND_ERR_SOCKET',
+  classificationReason: 'transport-error',
+  providerCode: undefined,
+  requestId: undefined,
+  deliveredChars: 9
+}
+2026-12-17T11:46:00.360Z [ERROR] [OPENAI_ERROR] OpenAI API Error: terminated (cause: UND_ERR_SOCKET: other side closed) {
+  model: 'stub-model',
+  durationMs: 517,
+  errorType: 'TypeError:UND_ERR_SOCKET'
+}
+2026-12-17T11:46:00.363Z [WARN] [QWEN_CODE_CHAT] Transport stream continuation scheduled {
+  retryPath: 'stream',
+  retryDecision: 'continue',
+  attempt: 3,
+  maxRetries: 3,
+  retryDelayMs: 3000,
+  errorKind: 'transport',
+  transportCode: 'UND_ERR_SOCKET',
+  classificationReason: 'transport-error',
+  providerCode: undefined,
+  requestId: undefined,
+  deliveredChars: 9
+}
+2026-12-17T11:46:03.890Z [ERROR] [OPENAI_ERROR] OpenAI API Error: terminated (cause: UND_ERR_SOCKET: other side closed) {
+  model: 'stub-model',
+  durationMs: 522,
+  errorType: 'TypeError:UND_ERR_SOCKET'
+}
