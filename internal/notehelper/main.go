@@ -40,12 +40,12 @@
 //
 // # The routes are secrets
 //
-// The notes route and the skill route carry the run's bridge token in their
-// paths (mcpbridge.SteerURL, mcpbridge.SkillURL), so each is read from the
-// environment variable -notes-env or -skills-env names, never from the
-// command line, which every process in the box can read, and never printed:
-// an error names "the notes route" or "the skill route", never its address
-// ([route.scrub]).
+// The notes, skill and hold routes carry the run's bridge token in their
+// paths (mcpbridge.SteerURL, mcpbridge.SkillURL, mcpbridge.HoldURL), so each
+// is read from the environment variable -notes-env, -skills-env or -hold-env
+// names, never from the command line, which every process in the box can
+// read, and never printed: an error names the route ("the hold route"),
+// never its address ([route.scrub]).
 //
 // # When it polls
 //
@@ -295,8 +295,8 @@
 // over); 1 when the harness cannot be reached; 2 for a command line or
 // environment it cannot run with; checkout-launch exits 1 where it could not
 // write the instructions, codex-renew where it could not renew them, and
-// codex-bridge where the run may not start or it cannot tell, codex-settle
-// where it cannot read the threads, codex-materialize where a compressed
+// codex-bridge where the run may not start or it cannot tell, codex-settle and
+// codex-hold where they cannot read the threads, codex-materialize where a compressed
 // rollout is left, and agy-save where it wrote no store. A route that refuses
 // the helper (401 or 404: its token no longer resolves, or the run has no such
 // route) ends only what that route is for, logged: the notes route its polls,
@@ -399,6 +399,13 @@ type flags struct {
 	once        bool
 	after       int
 	undelivered string
+	// codex-hold's: the variable holding the hold route, the record of its
+	// tries, where what the engine says is kept, the last of it the run's agent
+	// was given, the run's cap and the turns it has taken, and whether its agent
+	// has a turn.
+	holdEnv, tries, say string
+	said, limit, turns  int
+	working             bool
 }
 
 // run is the whole program: the exit status for args, the environment

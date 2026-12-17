@@ -266,7 +266,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	}
 	// THE BRIEF ON STDIN (`-`), as `exec --remote` reads it (measured on 0.171.0),
 	// and the run held open until its sub-agents are done ([codexRun]).
-	b.WriteString(codexRun(paths, req.Limits.MaxTurns))
+	b.WriteString(codexRun(paths, req.Limits.MaxTurns, req.Hold != ""))
 	b.WriteString(recordsDue())
 	b.WriteString(launchHarness(`codexrun "$@"`, paths))
 	if helped {
@@ -311,7 +311,7 @@ const (
 const codexServerLogShown = 4 << 10
 
 // codexFreshRoutes hands the note helper of a continued run that started a
-// session of its own (k=no) the notes and skill-load routes under the job's
+// session of its own (k=no) the notes, skill-load and hold routes under the job's
 // other token, as the gate hands Codex that token's configuration
 // ([codexSessionGate]), and removes the other routes otherwise: the one place
 // a run's helper routes are chosen.
@@ -327,6 +327,9 @@ func codexFreshRoutes(req sandbox.RunRequest, paths Paths) string {
 	}
 	if len(req.Skills) > 0 {
 		route(paths.CodexSkillsURL(), paths.CodexSkillsURLFresh())
+	}
+	if req.Hold != "" {
+		route(paths.HoldURL(), paths.HoldURLFresh())
 	}
 	return b.String()
 }
@@ -661,7 +664,7 @@ func (Codex) Parse(stdout []byte) sandbox.Result { return decodeAll(&codexEvents
 func (Codex) artifactFiles(p Paths) []string {
 	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
-		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexUndelivered(), p.CodexUndelivered() + ".next", p.CodexFollowUp(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
+		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexUndelivered(), p.CodexUndelivered() + ".next", p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld() + ".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(),
 		p.CodexServerLog()}
 }

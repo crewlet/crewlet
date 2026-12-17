@@ -188,7 +188,7 @@ func (s settled) readUp(child string, own rolloutRead) bool {
 // thread file's own: a thread's status is the app-server's, and Codex 0.171.0
 // keeps a finished one loaded, idle (measured).
 func settle(ctx context.Context, conn net.Conn, thread string, once bool, p pacing) (map[string]loadedThread, int, error) {
-	a, err := openAppSession(ctx, conn, "", p, events{}, skillSet{})
+	a, err := openAppSession(ctx, conn, "", p, events{}, skillSet{}, nil)
 	if err != nil {
 		_ = conn.Close()
 		return nil, 0, err
@@ -224,11 +224,13 @@ func settle(ctx context.Context, conn net.Conn, thread string, once bool, p paci
 }
 
 // loadedThread is what thread/read says of a thread: its parent, its rollout,
-// and its status (`active`, `idle`, `notLoaded` or `systemError`).
+// what it was first asked, and its status (`active`, `idle`, `notLoaded` or
+// `systemError`).
 type loadedThread struct {
-	Parent string `json:"parentThreadId"`
-	Path   string `json:"path"`
-	Status struct {
+	Parent  string `json:"parentThreadId"`
+	Path    string `json:"path"`
+	Preview string `json:"preview"`
+	Status  struct {
 		Type string `json:"type"`
 	} `json:"status"`
 }

@@ -780,7 +780,8 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 		}
 	}
 	for _, kv := range recorded(t, record, "env") {
-		if strings.HasPrefix(kv, "CREWLET_NOTES_URL=") || strings.HasPrefix(kv, "CREWLET_SKILLS_URL=") {
+		if strings.HasPrefix(kv, "CREWLET_NOTES_URL=") || strings.HasPrefix(kv, "CREWLET_SKILLS_URL=") ||
+			strings.HasPrefix(kv, "CREWLET_HOLD_URL=") {
 			t.Errorf("Codex's environment carries a route meant for the helper alone: %s", kv)
 		}
 	}
@@ -789,7 +790,7 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 	// SERVER'S LOG FILTER: those are what Codex's shell_environment_policy
 	// excludes, and nothing else, the sign-in and every OTEL_ variable included.
 	excluded := codexShellExcluded(t, recorded(t, record, "server-argv"))
-	if want := []string{"CREWLET_NOTES_URL", "CREWLET_SKILLS_URL", "RUST_LOG", "LOG_FORMAT"}; !slices.Equal(excluded, want) {
+	if want := []string{"CREWLET_NOTES_URL", "CREWLET_SKILLS_URL", "CREWLET_HOLD_URL", "RUST_LOG", "LOG_FORMAT"}; !slices.Equal(excluded, want) {
 		t.Errorf("the commands the model runs start without %q, want %q", excluded, want)
 	}
 	if got := boxFile(t, box, p.CodexNotesURL()); got != codexBridgeURL+"/steer" {

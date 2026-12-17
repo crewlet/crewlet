@@ -7,12 +7,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -56,6 +59,12 @@ func (r *record[T]) all() []T {
 
 // await blocks until holds is true of the record, and answers it.
 func (r *record[T]) await(holds func([]T) bool) []T {
+	items, _ := r.awaitOr(nil, holds)
+	return items
+}
+
+// awaitOr is [record.await] until stop closes, false then.
+func (r *record[T]) awaitOr(stop <-chan struct{}, holds func([]T) bool) ([]T, bool) {
 	for {
 		r.mu.Lock()
 		items := append([]T(nil), r.items...)
@@ -65,9 +74,13 @@ func (r *record[T]) await(holds func([]T) bool) []T {
 		changed := r.changed
 		r.mu.Unlock()
 		if holds(items) {
-			return items
+			return items, true
 		}
-		<-changed
+		select {
+		case <-changed:
+		case <-stop:
+			return nil, false
+		}
 	}
 }
 
@@ -236,6 +249,18 @@ type fakeAppServer struct {
 	child, childOf string
 	readsAnswered  int
 	reads          record[string]
+	// held, where set, is every thread listed in child's place, by id, and
+	// terminals each one's commands left running, page by page.
+	held      map[string]heldThread
+	terminals map[string][][]string
+	// hello is each initialize's params.
+	hello record[json.RawMessage]
+}
+
+// heldThread is a thread as fakeAppServer.held lists it.
+type heldThread struct {
+	parent, preview string
+	active          bool
 }
 
 // refuseJoins refuses the next n thread/resumes.
@@ -299,6 +324,27 @@ func (s *fakeAppServer) serve(ws *websocket.Conn) {
 		switch m.Method {
 		case "initialized":
 			continue
+		case "initialize":
+			s.hello.add(m.Params)
+		case "thread/backgroundTerminals/list":
+			var p struct {
+				ThreadID string `json:"threadId"`
+				Cursor   string `json:"cursor"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			pages := s.terminals[p.ThreadID]
+			page, _ := strconv.Atoi(p.Cursor)
+			data, cursor := []map[string]string{}, ""
+			if page < len(pages) {
+				for _, c := range pages[page] {
+					item, command, _ := strings.Cut(c, " ")
+					data = append(data, map[string]string{"itemId": item, "processId": "1", "command": command})
+				}
+				if page+1 < len(pages) {
+					cursor = strconv.Itoa(page + 1)
+				}
+			}
+			answer["result"] = map[string]any{"data": data, "nextCursor": cursor}
 		case "thread/resume":
 			var p resume
 			_ = json.Unmarshal(m.Params, &p)
@@ -313,18 +359,30 @@ func (s *fakeAppServer) serve(ws *websocket.Conn) {
 			s.mu.Unlock()
 			s.resumed.add(p)
 		case "thread/loaded/list":
-			answer["result"] = map[string]any{"data": []string{s.child}}
+			ids := []string{s.child}
+			if s.held != nil {
+				ids = slices.Sorted(maps.Keys(s.held))
+			}
+			answer["result"] = map[string]any{"data": ids}
 		case "thread/read":
 			var p struct {
 				ThreadID string `json:"threadId"`
 			}
 			_ = json.Unmarshal(m.Params, &p)
 			s.reads.add(p.ThreadID)
-			if len(s.reads.all()) > s.readsAnswered {
+			if s.held == nil && len(s.reads.all()) > s.readsAnswered {
 				continue
 			}
 			answer["result"] = map[string]any{"thread": map[string]any{"parentThreadId": s.childOf,
 				"status": map[string]any{"type": "active"}}}
+			if t, ok := s.held[p.ThreadID]; ok {
+				status := "idle"
+				if t.active {
+					status = "active"
+				}
+				answer["result"] = map[string]any{"thread": map[string]any{"parentThreadId": t.parent,
+					"preview": t.preview, "status": map[string]any{"type": status}}}
+			}
 		case "thread/turns/list":
 			s.mu.Lock()
 			turns := []map[string]string{{"id": "turn-before", "status": "completed"}}

@@ -45,6 +45,7 @@ var oneShots = map[string]oneShot{
 	"codex-renew":       {run: runCodexRenew, config: true},
 	"codex-materialize": {run: runCodexMaterialize},
 	"codex-settle":      {run: runCodexSettle},
+	"codex-hold":        {run: runCodexHold},
 	"agy-save":          {run: runAgySave},
 	"copilot-launch":    {run: runCopilotLaunch, config: true},
 	"copilot-nested":    {run: runCopilotNested, config: true},
@@ -80,6 +81,13 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.BoolVar(&f.once, "once", false, "")
 	set.IntVar(&f.after, "after", -1, "")
 	set.StringVar(&f.undelivered, "undelivered", "", "")
+	set.StringVar(&f.holdEnv, "hold-env", "", "")
+	set.StringVar(&f.tries, "tries", "", "")
+	set.StringVar(&f.say, "say", "", "")
+	set.IntVar(&f.said, "said", 0, "")
+	set.IntVar(&f.limit, "limit", 0, "")
+	set.IntVar(&f.turns, "turns", 0, "")
+	set.BoolVar(&f.working, "working", false, "")
 	f.digests = digestFlag{}
 	set.Var(f.digests, "skill-digest", "")
 	set.StringVar(&f.rollout, "rollout", "", "")

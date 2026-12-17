@@ -120,7 +120,7 @@ func checkCodexBridge(ctx context.Context, config string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	a, err := openAppSession(ctx, conn, "", p, events{}, skillSet{})
+	a, err := openAppSession(ctx, conn, "", p, events{}, skillSet{}, nil)
 	if err != nil {
 		_ = conn.Close()
 		return nil, err

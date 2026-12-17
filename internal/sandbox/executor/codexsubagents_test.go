@@ -23,7 +23,10 @@ const codexStandInSub = "019a1f62-0000-7000-8000-0000000000a1"
 // record/follow-fails fails its turn (exit 1); else appends a response to the
 // run's rollout, adds the thread record/again names, working, beside the
 // run's, and answers `after-subagents`. record/notify-first and notify-after
-// are appended to the rollout before and after a first exec's turn.
+// are appended to the rollout before and after a first exec's turn. Its `exec`
+// on a brief opening HOLDNOTE (the engine's note) keeps it in record/stdin-note,
+// appends record/note-notifies and a response to the run's rollout, and answers
+// `after-note`.
 func codexSubAgentBox(t *testing.T, threads []string, active ...string) (*executor.Runner, sandbox.Sandbox, string) {
 	t.Helper()
 	runner, box, record := codexBox(t, "0.171.0")
