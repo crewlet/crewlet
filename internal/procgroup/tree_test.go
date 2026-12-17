@@ -88,6 +88,42 @@ func TestAnOrphanMadeMidScanIsStillUnderItsSubreaper(t *testing.T) {
 	}
 }
 
+// A PROCESS BORN WHILE THE TABLE IS READ IS LISTED. Pid 11 forks 12 and exits
+// after /proc was listed and before 11's record is read, so the first listing
+// holds nobody below 10 and never names 12; the next listing does, and 12,
+// handed to 10, is read. A supervisor that took the first reading for nothing
+// left would end its job while 12 forks on.
+//
+// Mutation: read the names of one listing alone, and 10 has nobody below it.
+func TestAProcessBornWhileTheTableIsReadIsListed(t *testing.T) {
+	t.Parallel()
+	table := fakeTable(map[string]fakeProc{
+		"1":  {line: treeLine(1, 0, "S")},
+		"10": {line: treeLine(10, 1, "S")},
+	}, nil)
+	listings, stat := 0, table.stat
+	table.list = func() ([]string, error) {
+		listings++
+		if listings == 1 {
+			return []string{"1", "10", "11"}, nil
+		}
+		return []string{"1", "10", "12"}, nil
+	}
+	table.stat = func(pid int) ([]byte, error) {
+		switch pid {
+		case 11:
+			return nil, fs.ErrNotExist
+		case 12:
+			return []byte(treeLine(12, 10, "S")), nil
+		}
+		return stat(pid)
+	}
+	got, err := table.under(10)
+	if err != nil || !slices.Equal(pids(got), []int{12}) {
+		t.Fatalf("under(10) = %v, %v; want 12, born while the table was read", pids(got), err)
+	}
+}
+
 // A TABLE THAT HIDES OTHER USERS' ENTRIES still names this user's, after a
 // bounded number of readings: some parent is missing from every one of them.
 func TestAHiddenParentEndsTheReadingsAndHidesNobodyElse(t *testing.T) {
