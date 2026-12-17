@@ -5,9 +5,11 @@ package executor_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -212,7 +214,13 @@ func TestARequestUnansweredAsItsRunEndedIsMarked(t *testing.T) {
 						t.Parallel()
 						added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
 							main := row.in(p)[0]
-							return map[string]string{main: "{}\n", row.in(p)[at]: lines}
+							files := map[string]string{main: "{}\n"}
+							if len(row.in(p)) > 1 {
+								// A SUBAGENT'S RECORD THAT ENDED ANSWERED says nothing of the main's.
+								files[row.in(p)[1]] = row.over[slices.Sorted(maps.Keys(row.over))[0]]
+							}
+							files[row.in(p)[at]] = lines
+							return files
 						})
 						if got := strings.Count(added, executor.UnansweredMark); got != 0 != open || got > 1 {
 							t.Fatalf("the script adds the mark %d times, for a request unanswered: %v:\n%s", got, open, added)
@@ -277,9 +285,9 @@ func TestAReplyDroppedForANewerMessageIsMarked(t *testing.T) {
 		{"and a thread that holds its records again", executor.CodexName, codexStepped("t", "t", "t"),
 			opens("t") + calls("t", "1") + told("t"), opens("t") + calls("t", "1") + codexTurn("t", "1", codexAnswered), true},
 		{"the message came during a tool", executor.CodexName, codexStepped("t", "t"), opens("t") + calls("t", "1") + told("t"), "", false},
-		{"a compaction a thread holds again", executor.CodexName, codexStepped("t", "t"),
+		{"a compaction a thread holds again", executor.CodexName, codexStepped("t", "t", "t"),
 			opens("t") + calls("t", "1") + codexTurn("t", "c", codexAnswered) + codexCompacted + told("t"),
-			codexTurn("t", "c", codexAnswered) + codexCompacted, false},
+			opens("t") + codexTurn("t", "own", codexAnswered) + codexTurn("t", "c", codexAnswered) + codexCompacted, false},
 		{"its own", executor.KimiName, "", kimiAsks + kimiAnswered + kimiAsks + kimiCut + kimiAsks + kimiAnswered, "", true},
 		{"a subagent's", executor.KimiName, "", kimiAsks + kimiAnswered, kimiAsks + kimiCut + kimiAsks + kimiAnswered, true},
 		{"the message came during a tool", executor.KimiName, "", kimiAsks + kimiAnswered + kimiCut + kimiAsks + kimiAnswered, "", false},

@@ -555,7 +555,7 @@ func TestClaudeCodeKeepsItsLogOnAMeasuredReleaseAlone(t *testing.T) {
 
 // A CODEX RUN THAT FAILS SAYS ITS SERVER'S LAST WORDS AND NONE OF ITS RETRIES',
 // which hold what a vendor answered, whether its server never listened or its
-// turn failed, and leaves no log: the retries' records are dropped, whatever
+// turn failed, and leaves no log: the retries' records and each request's end are dropped, whatever
 // their text holds, and no other record, one that quotes such a record among
 // them. A line that is no record, which a retry's would be on a release that does
 // not log JSON, is said only of a server that never listened.
@@ -587,6 +587,7 @@ func TestACodexRunsFailureHoldsNoRetrysWords(t *testing.T) {
 			scenario := "{ " + appendTo(p.CodexServerLog()) + "; } <<'LINE'\n" + strings.Join([]string{
 				codexRecord("codex_core::server", `the disk is full, "target":"codex_core::responses_retry"`),
 				codexRetry("unexpected status 500: Bearer placeholder-token\n2026-12-16T18:40:01.000000Z ERROR codex_core: placeholder-token"),
+				strings.TrimSuffix(codexStepped("turn-placeholder"), "\n"),
 				"thread 'main' panicked at src/main.rs:1:1:",
 				"a panic's own line",
 				codexRequest("Request completed", "status", "200 OK", "headers", `{"set-cookie": "placeholder-token"}`),
@@ -607,7 +608,7 @@ func TestACodexRunsFailureHoldsNoRetrysWords(t *testing.T) {
 					t.Errorf("the run's error stream lacks %q:\n%s", want, said)
 				}
 			}
-			for _, no := range append([]string{"placeholder-token"}, c.lacks...) {
+			for _, no := range append([]string{"placeholder-token", "turn-placeholder"}, c.lacks...) {
 				if strings.Contains(said, no) {
 					t.Errorf("the run's error stream holds %q:\n%s", no, said)
 				}
