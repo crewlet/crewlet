@@ -177,6 +177,9 @@ func (t *FinishRun) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	case !recorded || held.Ended != "":
 		return refused(tools.RefusalNotRunning, "This run is no longer running, so there is nothing to keep open "+
 			"or end. End your turn."), nil
+	case held.Asked():
+		return refused(tools.RefusalNotRunning, "This run already stopped for an answer, so it ends with this turn "+
+			"whatever still runs, and the answer arrives as your next prompt. Nothing was chosen. END YOUR TURN NOW."), nil
 	case in.Then == sandbox.HoldEnd:
 		return tools.Result{Output: "Recorded: the run ends with this turn, and everything still running is stopped. " +
 			"Finish what you have to say and end your turn."}, nil

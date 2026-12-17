@@ -8,6 +8,7 @@
   - `internal/sandbox.TestAnAgentsOwnWaitNeverPutsTheCheckOff`
   - `internal/sandbox.TestAnAgentThatCannotAnswerIsNotAsked`
   - `internal/sandbox.TestARunWhoseBoxStopsReportingIsEnded`
+  - `internal/sandbox.TestAQuestionEndsTheHold`
   - `internal/api/mcpbridge.TestAHoldThatCannotBeAnsweredIsAskedAgain`
   - `internal/api/mcpbridge.TestTheChoiceIsListedOnlyToARunThatIsAsked`
   - `internal/engine.TestAHoldIsCheckedAsTheSeatSays`
@@ -40,6 +41,12 @@ most of a day.
 item and a schedule each start the seat's next turn already, so an agent that
 wants one sets it and ends its run. A third value would be a second way to
 write the same record.
+
+**A question to a person ends the hold.** It reaches them only once the run has
+ended and parked, so held on, they would wait for the work instead of it. The
+work is lost, as `ask_and_wait` says before the agent asks. A run that stopped
+for its own call or another run keeps nobody waiting and had no warning: its
+sub-agents get one check interval.
 
 ## Why the engine answers, and not the box
 

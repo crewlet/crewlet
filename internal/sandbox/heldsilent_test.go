@@ -440,6 +440,10 @@ func TestAnEndForSilenceIsRecordedAndSaysWhy(t *testing.T) {
 	if fired := rig.tick(); fired != 1 {
 		t.Fatalf("the next poll fired %d completions, want the end announced", fired)
 	}
+	// AND WHAT IT HAD ASKED, which parks on nothing now: dropped, no one would know.
+	if got := endedHeld(Result{}, LaunchRecord{EndedHeld: HeldSilent}, "Which branch?"); !strings.Contains(got.Error, "It had asked: Which branch?") {
+		t.Errorf("a run that asked and went silent reports %q", got.Error)
+	}
 	for why, says := range map[HeldEnd]string{HeldSilent: "had stopped reporting;", HeldUnread: "could not be read",
 		HeldUnchecked: "no report of its box"} {
 		if got := endedHeld(Result{Success: true, Text: "so far"}, LaunchRecord{EndedHeld: why}, ""); got.Success || !strings.Contains(got.Error, says) {

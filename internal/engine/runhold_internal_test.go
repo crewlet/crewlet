@@ -161,6 +161,34 @@ func TestAnEndSaysWhy(t *testing.T) {
 	}
 }
 
+// A RUN THAT ASKED A PERSON IS ENDED AS ITS AGENT RESTS, whatever it chose, and one
+// that asked as its agent rested hears within a beat, the longest a box goes
+// without a report.
+func TestAQuestionEndsARunHeldOpen(t *testing.T) {
+	t.Parallel()
+	store, job, report := heldRun(t)
+	if _, ok, err := store.StepHold(t.Context(), "run-1", job,
+		func(h sandbox.RunHold, now coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+			return h.Choose(sandbox.HoldKeepOpen, nil, 0, now)
+		}); !ok || err != nil {
+		t.Fatalf("the choice = %v, %v", ok, err)
+	}
+	if word := report(working(0)); word.Do != sandbox.HoldWait || word.WaitSeconds > int(sandbox.HoldBeat/time.Second) {
+		t.Fatalf("answered %+v, want it held and heard from within a beat", word)
+	}
+	if err := sandboxtest.RecordAsk(t.Context(), store, "run-1", sandboxtest.Question("Which branch?", sandbox.AskToRequester)); err != nil {
+		t.Fatal(err)
+	}
+	turn := working(0)
+	turn.Working = true
+	if word := report(turn); word.Do != sandbox.HoldWait {
+		t.Errorf("its agent still in a turn, answered %+v, want it left to finish", word)
+	}
+	if word := report(working(0)); word.Do != sandbox.HoldStop || word.Why != sandbox.WhyAsked {
+		t.Errorf("answered %+v, want the run ended for its question", word)
+	}
+}
+
 // A BOX OF A RUN THAT IS OVER IS TOLD TO END, and one whose node cannot read
 // the run's record is told nothing, which it asks again on.
 func TestAHoldOfARunThatIsOverEnds(t *testing.T) {
