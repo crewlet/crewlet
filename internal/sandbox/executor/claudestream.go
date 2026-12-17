@@ -299,11 +299,11 @@ type claudeEvents struct {
 	// unsaid is whether the main thread made a request whose loss no `api_retry`
 	// is known to say ([claudeEvents.statesLost]).
 	unsaid bool
-	// models is the models the assistant lines named, by canonical id, at most
-	// [claudeResultModelsMax]: one the result names and none did made a request
-	// the stream never showed ([claudeEvents.state]). BY CANONICAL ID: a line
-	// names the dated id the answer did, the result the one asked for (measured
-	// on [lostReleases]).
+	// models is the models the assistant lines named, by version
+	// ([claudeVersionOf]), at most [claudeResultModelsMax]: one the result names
+	// and none did made a request the stream never showed ([claudeEvents.state]).
+	// BY VERSION, since a line names the dated id the answer did and the result
+	// the one asked for (measured on [lostReleases]).
 	models map[string]bool
 }
 
@@ -408,7 +408,7 @@ func (d *claudeEvents) named(model string) {
 	if d.models == nil {
 		d.models = map[string]bool{}
 	}
-	if id := claudeCanonicalOf(model); len(d.models) < claudeResultModelsMax {
+	if id := claudeVersionOf(model); len(d.models) < claudeResultModelsMax {
 		d.models[id] = true
 	}
 }
@@ -419,7 +419,7 @@ func (d *claudeEvents) state(models map[string]claudeModelUsage) {
 	d.stated = true
 	for _, name := range slices.Sorted(maps.Keys(models)) {
 		m := models[name]
-		d.unsaid = d.unsaid || !d.models[claudeCanonicalOf(name)]
+		d.unsaid = d.unsaid || !d.models[claudeVersionOf(name)]
 		if m.ContextWindow > 0 && (d.window == 0 || m.ContextWindow < d.window) {
 			d.window = m.ContextWindow
 		}

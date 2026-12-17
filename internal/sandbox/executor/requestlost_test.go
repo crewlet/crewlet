@@ -712,12 +712,14 @@ func TestClaudeCodeOnAReleaseNotMeasuredSaysWhatItsStreamCannot(t *testing.T) {
 		lines []string // its result's line last, where it names other models than its answer's
 		want  types.SpendGapWhy
 	}{
-		"a model no line named":      {[]string{answer("null", streamed), charged(sonnet, "claude-haiku-4-5")}, types.SpendWhyLostUnread},
-		"a model named by its date":  {[]string{by(sonnet+"-20250929", "null", streamed), charged(sonnet)}, ""},
-		"an unknown one by its date": {[]string{by("claude-quartz-9-20300102", "null", streamed), charged("claude-quartz-9[1m]")}, ""},
-		"two models, each named":     {[]string{by("claude-haiku-4-5", "null", streamed), answer("null", streamed), charged(sonnet, "claude-haiku-4-5")}, ""},
-		"another of its family":      {[]string{by("claude-sonnet-5", "null", streamed), charged(sonnet)}, types.SpendWhyLostUnread},
-		"its main thread alone":      {[]string{answer("null", streamed)}, ""},
+		"a model no line named":        {[]string{answer("null", streamed), charged(sonnet, "claude-haiku-4-5")}, types.SpendWhyLostUnread},
+		"a model named by its date":    {[]string{by(sonnet+"-20250929", "null", streamed), charged(sonnet)}, ""},
+		"an unknown one by its date":   {[]string{by("claude-quartz-9-20300102", "null", streamed), charged("claude-quartz-9[1m]")}, ""},
+		"two models, each named":       {[]string{by("claude-haiku-4-5", "null", streamed), answer("null", streamed), charged(sonnet, "claude-haiku-4-5")}, ""},
+		"a later minor of its version": {[]string{by("claude-sonnet-5", "null", streamed), charged("claude-sonnet-5", "claude-sonnet-5-1")}, types.SpendWhyLostUnread},
+		"its first minor, unnamed":     {[]string{by("claude-sonnet-4-20250514", "null", streamed), charged("claude-sonnet-4-0")}, ""},
+		"another of its family":        {[]string{by("claude-sonnet-5", "null", streamed), charged(sonnet)}, types.SpendWhyLostUnread},
+		"its main thread alone":        {[]string{answer("null", streamed)}, ""},
 		"a request refused": {[]string{`{"type":"system","subtype":"api_retry","attempt":1,"error_status":500}`,
 			answer("null", streamed)}, ""},
 		"a request lost": {[]string{`{"type":"system","subtype":"api_retry","attempt":1,"error_status":null}`,
