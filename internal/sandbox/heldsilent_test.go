@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -85,7 +86,8 @@ func TestARunWhoseBoxStopsReportingIsEnded(t *testing.T) {
 //
 // Mutations: end it without asking; end an unreadable box at the first failure,
 // never, or as a silent one; time no box whose poll fails, or none of whose
-// reports landed; let a try stand for a report; take the box's clock as it comes.
+// reports landed; let a try stand for a report, or a report the engine turned
+// away for one refused; take the box's clock as it comes.
 func TestAHoldNobodyHearsOfEnds(t *testing.T) {
 	t.Parallel()
 	const bound, check = DefaultHostGrace, 4 * DefaultHostGrace
@@ -103,17 +105,22 @@ func TestAHoldNobodyHearsOfEnds(t *testing.T) {
 		// unlanded is a box whose first report did not land; never, one that
 		// made none.
 		unlanded, never bool
-		want            HeldEnd
-		after, by       time.Duration
+		// turnedAway is a box the engine answered at each try that it could not
+		// take its report.
+		turnedAway bool
+		want       HeldEnd
+		after, by  time.Duration
 	}{
 		"still trying":                            {quiet: trying, want: HeldUnchecked, after: check, by: check + HoldBeat},
-		"turned away from its first":              {quiet: trying, unlanded: true, want: HeldUnchecked, after: check, by: check + 3*HoldBeat},
+		"refused from its first":                  {quiet: trying, unlanded: true, want: HeldUnchecked, after: check, by: check + 3*HoldBeat},
+		"turned away by the engine":               {quiet: trying, turnedAway: true},
+		"turned away from its first":              {quiet: trying, unlanded: true, turnedAway: true},
 		"its first and then no more":              {quiet: func(int) (time.Duration, error) { return time.Hour, nil }, unlanded: true, want: HeldSilent, after: HoldBeat, by: bound + 2*HoldBeat},
 		"a clock that stepped back, then no more": {quiet: steppedBack, want: HeldSilent, after: 2 * bound, by: 2*bound + 2*HoldBeat},
 		"stopped long ago":                        {quiet: func(int) (time.Duration, error) { return time.Hour, nil }, want: HeldSilent, after: bound, by: bound + HoldBeat},
 		"not to be read":                          {quiet: func(int) (time.Duration, error) { return 0, dead }, want: HeldUnread, after: 2 * bound, by: 2*bound + 2*HoldBeat},
 		"not to be polled":                        {quiet: func(int) (time.Duration, error) { return 0, dead }, pollErr: dead, want: HeldUnread, after: 2 * bound, by: 2*bound + 2*HoldBeat},
-		"a job that holds nothing":                {quiet: func(int) (time.Duration, error) { return NeverTried, nil }, never: true},
+		"a job that holds nothing":                {quiet: func(int) (time.Duration, error) { return 0, nil }, never: true},
 		"unread, and it holds nothing":            {quiet: func(int) (time.Duration, error) { return 0, dead }, never: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -124,7 +131,18 @@ func TestAHoldNobodyHearsOfEnds(t *testing.T) {
 			rig.runner.PollFunc = func(context.Context, Sandbox) (JobState, error) { return JobRunning, c.pollErr }
 			asked := 0
 			rig.runner.HoldAsks = true
-			rig.runner.Quiet = func() (time.Duration, error) { asked++; return c.quiet(asked) }
+			rig.runner.Tries = func() (HoldTries, error) {
+				asked++
+				quiet, err := c.quiet(asked)
+				if err != nil || c.never {
+					return HoldTries{}, err
+				}
+				tries := HoldTries{Last: &quiet}
+				if c.turnedAway {
+					tries.TurnedAway = &quiet
+				}
+				return tries, nil
+			}
 			if !c.unlanded && !c.never {
 				rig.reports("t1", atRest(0, subWork))
 			}
@@ -156,11 +174,11 @@ func TestAHoldHeardOfGoesOn(t *testing.T) {
 	rig.polls(&state)
 	asked := 0
 	rig.runner.HoldAsks = true
-	rig.runner.Quiet = func() (time.Duration, error) {
+	rig.runner.Tries = func() (HoldTries, error) {
 		if asked++; asked%2 == 0 {
-			return time.Minute, nil
+			return HoldTries{Last: new(time.Minute)}, nil
 		}
-		return 0, errors.New("the box did not answer")
+		return HoldTries{}, errors.New("the box did not answer")
 	}
 	for range 3 {
 		rig.reports("t1", atRest(0, subWork))
@@ -173,6 +191,36 @@ func TestAHoldHeardOfGoesOn(t *testing.T) {
 	}
 	if asked == 0 {
 		t.Error("the premise: the box was never asked when it last tried")
+	}
+}
+
+// A LATER BUILD'S REASON ENDS A RUN AS THIS ONE'S DO: a job a newer node recorded
+// as ended, in a fleet mid-upgrade, is collected as ended and said to be.
+//
+// Mutation: ask in [LaunchRecord.beingEnded] whether the reason is one of this
+// build's, and this goes red.
+func TestAHoldEndedForALaterReasonIsEnded(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.launch("t1")
+	state := JobRunning
+	rig.polls(&state)
+	rig.reports("t1", atRest(0, subWork))
+	if _, ok, err := rig.pending.mutate(t.Context(), "t1", func(run *PendingRun) bool {
+		return json.Unmarshal([]byte(`{"ended_held":"later"}`), &run.Launch) == nil
+	}); err != nil || !ok {
+		t.Fatalf("recording a later build's reason = %v, %v", ok, err)
+	}
+	run := rig.get("t1")
+	if run.Launch.EndedHeld != "later" || !run.Launch.beingEnded() {
+		t.Fatalf("the record reads %q, being ended %v", run.Launch.EndedHeld, run.Launch.beingEnded())
+	}
+	if fired := rig.tick(); fired != 1 {
+		t.Errorf("fired %d completions of a job a newer node ended, want 1", fired)
+	}
+	got := endedHeld(Result{Success: true}, run.Launch.EndedHeld, "")
+	if got.Success || !strings.Contains(got.Error, "held open") || strings.Contains(got.Error, "stopped reporting") {
+		t.Errorf("the run reports success %v, %q; want an end, for no reason this build would be guessing", got.Success, got.Error)
 	}
 }
 

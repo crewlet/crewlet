@@ -28,7 +28,7 @@ func (e *Engine) runHold(turnID, job, handle string, boundary provenance.Boundar
 	return func(ctx context.Context, report sandbox.HoldReport) (mcpbridge.HoldWord, error) {
 		rt := e.sandbox.Load()
 		if rt == nil || rt.pending == nil {
-			return mcpbridge.HoldWord{}, errNoRunStore
+			return mcpbridge.HoldWord{}, fmt.Errorf("%w (%w)", errNoRunStore, coord.ErrUnavailable)
 		}
 		// READ PER REPORT, so a changed interval reaches a run already held.
 		check := holdCheckOf(e.Company(), handle)
@@ -50,11 +50,12 @@ func (e *Engine) runHold(turnID, job, handle string, boundary provenance.Boundar
 			return mcpbridge.HoldWord{Do: sandbox.HoldStop}, nil
 		}
 		word := mcpbridge.HoldWord{Do: answer.Do}
+		if answer.Do != sandbox.HoldStop {
+			word.WaitSeconds = max(int(min(answer.Wait, sandbox.HoldBeat)/time.Second), 1)
+		}
 		switch answer.Do {
 		case sandbox.HoldSay:
 			word.Said, word.Say = answer.Said, holdMessage(answer, report.Work, held, handle, boundary)
-		case sandbox.HoldWait:
-			word.WaitSeconds = max(int(min(answer.Wait, sandbox.HoldBeat)/time.Second), 1)
 		case sandbox.HoldStop:
 			word.Why = answer.Why
 		}

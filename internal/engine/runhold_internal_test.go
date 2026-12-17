@@ -55,6 +55,10 @@ func TestAnAgentIsAskedWhatToDoWithItsWork(t *testing.T) {
 	if word.Do != sandbox.HoldSay || word.Said != 1 {
 		t.Fatalf("answered %+v, want the agent asked", word)
 	}
+	// And heard from while it answers, or a long turn reads as a silent box.
+	if word.WaitSeconds != int(sandbox.HoldBeat/time.Second) {
+		t.Errorf("its box is to report again within %d s, want a beat", word.WaitSeconds)
+	}
 	for _, want := range []string{"a1 (sub-agent): survey the code", "b2 (shell): make watch", "`finish_run`",
 		"`then: \"end\"`", "`then: \"keep_open\"`", "sub-agents are waited for and shells are stopped"} {
 		if !strings.Contains(word.Say, want) {

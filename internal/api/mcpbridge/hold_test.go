@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -191,7 +193,10 @@ func TestAHoldThatCannotBeAnsweredIsAskedAgain(t *testing.T) {
 		want, asks   int
 		retry        bool
 	}{
-		{"the store is away", answer(errors.New("away"), nil), http.MethodPost, `{}`, http.StatusServiceUnavailable, 1, true},
+		{"the store is away", answer(fmt.Errorf("the row: %w", coord.ErrUnavailable), nil), http.MethodPost, `{}`,
+			http.StatusServiceUnavailable, 1, true},
+		{"the report cannot be recorded", answer(errors.New("the row is past its bound"), nil), http.MethodPost, `{}`,
+			http.StatusInternalServerError, 1, false},
 		{"the seat is leaving", answer(nil, func() error { return errors.New("not held") }), http.MethodPost, `{}`,
 			http.StatusServiceUnavailable, 0, true},
 		{"a run whose box never asks", nil, http.MethodPost, `{}`, http.StatusNotFound, 0, false},

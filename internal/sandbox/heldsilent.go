@@ -13,11 +13,11 @@ import (
 // end. One that stopped can ask its agent nothing, so no check would end its run.
 // The launching node's poll times it in its own memory, so a restarted engine
 // never reads its own absence as the box's. Past [Manager.HostGrace], and three
-// reports at least, it asks the box when it last TRIED ([HoldAsker.HoldQuiet]): a
-// report the engine turned away moved no record. One whose last try is as old is
-// ended, and so is one that cannot say, after as long again. A box that goes on
-// trying is ended too once no report has LANDED for a whole check interval: its
-// agent could not be asked, which is a check nobody answered.
+// reports at least, it asks the box when it last TRIED ([HoldAsker.HoldTries]).
+// One whose last try is as old is ended, and so is one that cannot say, after as
+// long again. One that goes on trying is ended once no report has LANDED for a
+// whole check interval: a check nobody answered. A try the engine turned away (its
+// seat moving, its store not answering) starts that over: no fault of the run's.
 
 // HoldBeat is the longest a box holding a run goes without a word: often enough
 // that one that stopped is missed within minutes, at one write of the run's row
@@ -40,8 +40,8 @@ const (
 	// HeldUnread: its box stopped reporting and could not be read to say when it
 	// last tried.
 	HeldUnread HeldEnd = "unread"
-	// HeldUnchecked: its box tried and no report landed for a whole check
-	// interval, so its agent was not asked again.
+	// HeldUnchecked: its box tried, and for a whole check interval no report
+	// landed and the engine turned none away, so its agent was not asked again.
 	HeldUnchecked HeldEnd = "unchecked"
 )
 
@@ -53,7 +53,8 @@ type heardFrom struct {
 	launch string
 	// heard is the report the record last held, zero for a box none of whose
 	// reports has landed, and landed when the poll first read it, or first found
-	// such a box trying; zero until it has.
+	// such a box trying, or when the engine last turned one away where that is
+	// later; zero until it has.
 	heard  coord.Stored[coord.InRuns]
 	landed time.Time
 	// tried is the latest the box is known to have tried, or, until landed, when
@@ -145,8 +146,8 @@ func (w *Waiter) lookForTries(ctx context.Context, run PendingRun, box Sandbox, 
 	seen.tried = now
 	// A box that cannot be read has not been seen to hold anything: what bounds
 	// any other run's box bounds it.
-	if quiet, err := asker.HoldQuiet(ctx, box, run.Handle()); err == nil && quiet < NeverTried {
-		seen.landed, seen.tried = now, now.Add(-max(quiet, 0))
+	if tries, err := asker.HoldTries(ctx, box, run.Handle()); err == nil && tries.Last != nil {
+		seen.landed, seen.tried = now, now.Add(-max(*tries.Last, 0))
 	}
 	w.hear(run.TurnID, seen)
 }
@@ -157,20 +158,29 @@ func (w *Waiter) heldEnd(ctx context.Context, run PendingRun, box Sandbox, asker
 	bound time.Duration) HeldEnd {
 
 	now := w.now()
-	switch {
-	case w.holdCheck != nil && now.Sub(seen.landed) >= max(w.holdCheck(run.AgentHandle), bound):
-		return HeldUnchecked
-	case now.Sub(seen.tried) < bound:
+	unchecked := func() bool {
+		return w.holdCheck != nil && now.Sub(seen.landed) >= max(w.holdCheck(run.AgentHandle), bound)
+	}
+	if now.Sub(seen.tried) < bound && !unchecked() {
 		return ""
-	case asker == nil:
+	}
+	if asker == nil {
 		return HeldSilent
 	}
-	quiet, err := asker.HoldQuiet(ctx, box, run.Handle())
+	tries, err := asker.HoldTries(ctx, box, run.Handle())
 	switch {
-	case err == nil && quiet >= bound:
+	case err == nil && (tries.Last == nil || *tries.Last >= bound):
 		return HeldSilent
 	case err == nil:
-		seen.tried, seen.unread = now.Add(-max(quiet, 0)), time.Time{}
+		seen.tried, seen.unread = now.Add(-max(*tries.Last, 0)), time.Time{}
+		if tries.TurnedAway != nil {
+			if away := now.Add(-max(*tries.TurnedAway, 0)); away.After(seen.landed) {
+				seen.landed = away
+			}
+		}
+		if unchecked() {
+			return HeldUnchecked
+		}
 	case seen.unread.IsZero():
 		seen.unread = now
 		log.WarnContext(ctx, "sandbox_held_box_unread", "turn_id", run.TurnID, "launch_id", run.LaunchID,
@@ -197,13 +207,16 @@ func (w *Waiter) hear(turnID string, seen heardFrom) {
 // said is e as a log line and a run's result say it.
 func (e HeldEnd) said() string {
 	switch e {
+	case HeldSilent:
+		return "the run was held open for work still running, and its box had stopped reporting"
 	case HeldUnread:
 		return "the run was held open for work still running, and its box had stopped reporting and could not be read to say why"
 	case HeldUnchecked:
 		return "the run was held open for work still running, and no report of its box had reached the engine for a whole " +
 			"check interval, so its agent could not be asked again"
 	}
-	return "the run was held open for work still running, and its box had stopped reporting"
+	// A later build's reason, which this one cannot say.
+	return "the run was held open for work still running, and the node that launched it could not go on holding it"
 }
 
 // endedHeld is what a run the launching node ended while it was held reports

@@ -274,7 +274,8 @@ type HoldAnswer struct {
 	// Said numbers the note to say, and Named is the work it names.
 	Said  int
 	Named []string
-	// Wait is how long until the hold is next due, for a box told to hold.
+	// Wait is how long until the hold is next due, for a box told to hold or
+	// given a note.
 	Wait time.Duration
 }
 
@@ -305,7 +306,10 @@ func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow
 	}
 	report.Work = keptWork(report.Work)
 	next, answer := h.decide(report, check, now)
-	if answer.Do == HoldStop {
+	switch answer.Do {
+	case HoldSay:
+		answer.Wait = check
+	case HoldStop:
 		none := coord.Stored[coord.InRuns]{}
 		next.HeldSince, next.NextCheckAt, next.HeardAt = none, none, none
 		next.HeldFor, next.HeldForMore, next.HoldBy = nil, 0, ""

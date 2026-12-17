@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -1250,8 +1249,16 @@ type Runner interface {
 // be dropped without a word.
 type CallIdentifier interface{ CallIDMeta() string }
 
-// NeverTried is [HoldAsker.HoldQuiet] of a box that made no report.
-const NeverTried time.Duration = math.MaxInt64
+// HoldTries is how a box's reports have gone, each as how long ago on the box's own
+// MONOTONIC clock: a report the engine turned away is no silence of the box's, nor
+// its agent's (heldsilent.go). Nil is never.
+type HoldTries struct {
+	// Last is the last try, whatever it was answered.
+	Last *time.Duration
+	// TurnedAway is the last try the engine answered it could not take: a 502 or a
+	// 503 whose body carries the engine's `code`.
+	TurnedAway *time.Duration
+}
 
 // HoldAsker is the optional word of a runner whose box asks the engine what to
 // do once its main agent rests with work of its own still running ([RunHold]):
@@ -1259,11 +1266,8 @@ const NeverTried time.Duration = math.MaxInt64
 // the default policy itself, so the choice would change nothing.
 type HoldAsker interface {
 	AsksHold() bool
-	// HoldQuiet is how long ago, on box's own MONOTONIC clock, run's script last
-	// tried to report, whatever it was answered, and [NeverTried] where it never
-	// did: a report the engine turned away is no silence of the box's
-	// (heldsilent.go).
-	HoldQuiet(ctx context.Context, box Sandbox, run RunHandle) (time.Duration, error)
+	// HoldTries is how the reports of run's script in box have gone.
+	HoldTries(ctx context.Context, box Sandbox, run RunHandle) (HoldTries, error)
 }
 
 // CallCeilinged is a [Runner] that states how long its harness waits for one

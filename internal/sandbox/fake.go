@@ -927,8 +927,8 @@ type FakeRunner struct {
 	// HoldAsks is what [FakeRunner.AsksHold] answers.
 	HoldAsks bool
 
-	// Quiet is what [FakeRunner.HoldQuiet] answers.
-	Quiet func() (time.Duration, error)
+	// Tries is what [FakeRunner.HoldTries] answers.
+	Tries func() (HoldTries, error)
 
 	// CallIDKey is what [FakeRunner.CallIDMeta] answers: the `_meta` key the
 	// harness this fake stands in for sends each call's id under, "" for
@@ -1246,13 +1246,13 @@ func (r *FakeRunner) CallIDMeta() string { return r.CallIDKey }
 // AsksHold answers [FakeRunner.HoldAsks] ([HoldAsker]).
 func (r *FakeRunner) AsksHold() bool { return r.HoldAsks }
 
-// HoldQuiet answers [FakeRunner.Quiet], and a box that never tried where it is
+// HoldTries answers [FakeRunner.Tries], and a box that never tried where it is
 // unset ([HoldAsker]).
-func (r *FakeRunner) HoldQuiet(context.Context, Sandbox, RunHandle) (time.Duration, error) {
-	if r.Quiet == nil {
-		return NeverTried, nil
+func (r *FakeRunner) HoldTries(context.Context, Sandbox, RunHandle) (HoldTries, error) {
+	if r.Tries == nil {
+		return HoldTries{}, nil
 	}
-	return r.Quiet()
+	return r.Tries()
 }
 
 var (

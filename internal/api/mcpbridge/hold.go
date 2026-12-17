@@ -2,11 +2,13 @@ package mcpbridge
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -53,8 +55,9 @@ type HoldWord struct {
 	// number, which the box reports once the turn it opened ends.
 	Say  string `json:"say,omitempty"`
 	Said int    `json:"said"`
-	// WaitSeconds is how long a box told to hold waits before it reports
-	// again; it reports at once when what is running changes.
+	// WaitSeconds is the longest the box goes before it reports again, zero only
+	// where it is told to end: one whose agent has a turn says so (`working`), and
+	// one whose agent rests reports at once when what is running changes.
 	WaitSeconds int `json:"wait_seconds"`
 	// Why is why a box is told to end, so its run's record can say a check went
 	// unanswered rather than that its agent chose to end; empty for a run that
@@ -69,9 +72,9 @@ func (b *Bridge) HoldHandler() http.Handler { return b.routed(b.serveHold, nil) 
 //
 // A BOX ENDS ITS RUN ON A 404 OR A 401 AND ASKS AGAIN ON ANYTHING ELSE, so a
 // seat on its way to another node and a store that did not answer are a 503:
-// read as the run's end, either would cut work its agent chose to wait for. A
-// 400 is a report this build cannot read at all; a box that makes no other has
-// its run ended by the node that launched it ([sandbox.HeldUnchecked]).
+// read as the run's end, either would cut work its agent chose to wait for. A box
+// turned away so does not count towards [sandbox.HeldUnchecked]; a report that
+// cannot be read (400) or recorded (500), each of which may be so every time, does.
 func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *binding) {
 	hold := opened.session.Hold
 	if hold == nil {
@@ -113,6 +116,10 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 	if err != nil {
 		log.WarnContext(r.Context(), "run_hold_unanswered", "run_id", opened.session.RunID, "error", err.Error(),
 			"detail", "the run stays open and its box asks again")
+		if !errors.Is(err, coord.ErrUnavailable) {
+			httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
+			return
+		}
 		httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(askAgainRetry))
 		return
 	}

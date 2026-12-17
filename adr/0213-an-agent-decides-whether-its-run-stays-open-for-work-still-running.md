@@ -60,8 +60,9 @@ memory, so a node that was itself away does not read its absence as the box's.
 Past the bound on every other silence of a run's host it asks the box when it
 last tried to report, and ends the run only where that too is as long ago, or
 where the box could not be read to say for as long again, recorded as that. A try
-is no report, though: where none has landed for a whole check interval, whatever
-turned them away, the agent was not asked again, and the run ends as that too.
+is no report, though: where none has landed for a whole check interval, the
+agent was not asked again, and the run ends as that too. A report the engine
+itself turned away, as while the seat moves, starts that interval over.
 
 **An id nobody lists is asked about, not refused.** `finish_run` cannot tell a
 mistyped id from work started in the same turn, which no box has listed yet. The
