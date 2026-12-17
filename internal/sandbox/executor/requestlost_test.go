@@ -366,7 +366,7 @@ func TestEveryRegisteredRunnersLostRequestIsDriven(t *testing.T) {
 // A STREAM'S LOST REQUEST MARKS THE RUN COLLECTED FROM IT, and nothing else of
 // the run, for every runner whose stream says it.
 //
-// Mutation: hand [recordMarks.lostWhy] false for the decoder's answer, and every
+// Mutation: leave the decoder's answer out of [lostSignsOf], and every
 // row goes red.
 func TestAStreamsLostRequestMarksTheRunCollected(t *testing.T) {
 	t.Parallel()
@@ -616,17 +616,26 @@ func TestACodexRunsFailureHoldsNoRetrysWords(t *testing.T) {
 	}
 }
 
-// A RUN ON A RELEASE NOT MEASURED SAYS ITS LOST REQUESTS WERE NOT READ, whatever
-// its stream says of one: that release may word one otherwise. One on a release
-// measured is not short, a run charged nothing is none short, and a gap the run
-// has of its own stands, as the fixtures of the runners not named have: they make
-// requests and state no spend. Every runner's releases are held by [TestEveryRegisteredRunnerSaysALostRequest].
+// A RUN ON A RELEASE NOT MEASURED SAYS ITS LOST REQUESTS WERE NOT READ where
+// words of its harness tell one from a refusal, whatever they say there; where a
+// field does it is read as on any other, and a run with none lost is not short. A
+// run charged nothing is none short, and a gap the run has of its own stands, as
+// the fixtures of the runners not named have: they make requests and state no
+// spend. Every runner's kind is held by [TestEveryRegisteredRunnerSaysALostRequest].
 //
-// Mutation: take the words of any release, mark over the run's own gap, or mark
-// a run charged nothing, and a row goes red.
+// Mutation: take the words of any release, gate a field by it, mark over the
+// run's own gap, or mark a run charged nothing, and a row goes red.
 func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 	t.Parallel()
-	stated := []string{executor.AntigravityCLIName, executor.ClaudeCodeName, executor.CodexName, executor.CopilotName}
+	const lost, unread = types.SpendWhyRequestLost, types.SpendWhyLostUnread
+	// What a run says there with no mark, and with its script's: Claude Code's
+	// stream states its main thread's alone, so a mark its script cannot have
+	// written there says nothing of it.
+	elsewhere := map[string][2]types.SpendGapWhy{
+		executor.AntigravityCLIName: {unread, unread}, executor.ClaudeCodeName: {"", ""},
+		executor.CodexName: {unread, unread}, executor.CopilotName: {"", lost},
+		executor.HermesName: {unread, unread}, executor.MuseName: {"", lost}, executor.PiName: {unread, lost},
+	}
 	chargeNone := []string{executor.HermesName, executor.MuseName, executor.PiName}
 	for _, name := range executor.Names() {
 		h := harnessOf(t, name)
@@ -639,8 +648,8 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 		releases := executor.LostReleases[name]
 		measured := releases[len(releases)-1]
 		ownGap, own := marked(measured, "")
-		none := slices.Contains(chargeNone, name)
-		if (none || slices.Contains(stated, name)) != (ownGap == "") {
+		says, whole := elsewhere[name]
+		if whole != (ownGap == "") {
 			t.Errorf("%s on a release measured, no request lost, is marked %q (%q)", name, ownGap, own)
 			continue
 		}
@@ -648,16 +657,17 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 			release, mark string
 			want          types.SpendGapWhy
 		}{
-			{measured, executor.LostRequestMark, types.SpendWhyRequestLost},
-			{"99.0.0", "", types.SpendWhyLostUnread},
-			{"99.0.0", executor.LostRequestMark, types.SpendWhyLostUnread},
-			{"", "", types.SpendWhyLostUnread},
+			{measured, executor.LostRequestMark, lost},
+			{"99.0.0", "", says[0]},
+			{"99.0.0", executor.LostRequestMark, says[1]},
+			{"", "", says[0]},
 		} {
 			wantGap, want := types.SpendCut, c.want
+			none := slices.Contains(chargeNone, name)
 			switch {
 			case ownGap != "":
 				wantGap, want = ownGap, own
-			case none && want == types.SpendWhyLostUnread:
+			case want == "", none && want == unread:
 				wantGap, want = "", ""
 			case none:
 				wantGap = types.SpendUnknown
@@ -665,6 +675,45 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 			if gap, why := marked(c.release, c.mark); gap != wantGap || why != want {
 				t.Errorf("%s %q, mark %q: marked %q (%q), want %q (%q)", name, c.release, c.mark, gap, why, wantGap, want)
 			}
+		}
+	}
+}
+
+// CLAUDE CODE ON A RELEASE NOT MEASURED is short only where its stream cannot
+// state every lost request: its sub-agents', which only its log words, and one
+// whose reply went quiet, the answer to which came without streaming. A main
+// thread's it states by a field, read there too.
+//
+// Mutation: gate Claude Code's field by its release, or hold its stream to state
+// every lost request, and a row goes red.
+func TestClaudeCodeOnAReleaseNotMeasuredSaysWhatItsStreamCannot(t *testing.T) {
+	t.Parallel()
+	const result = `{"type":"result","subtype":"success","result":"done","usage":{"input_tokens":2,"output_tokens":2},"model_usage_since_last_result":{"claude-sonnet-4-5":{"inputTokens":2,"outputTokens":2}}}`
+	answer := func(parent, stop string) string {
+		return `{"type":"assistant","parent_tool_use_id":` + parent + `,"message":{"id":"m` + strings.ReplaceAll(stop+parent, `"`, "") + `","model":"claude-sonnet-4-5",` +
+			`"stop_reason":` + stop + `,"content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":2,"output_tokens":2}}}`
+	}
+	const streamed = "null"
+	for name, c := range map[string]struct {
+		lines []string
+		want  types.SpendGapWhy
+	}{
+		"its main thread alone": {[]string{answer("null", streamed)}, ""},
+		"a request refused": {[]string{`{"type":"system","subtype":"api_retry","attempt":1,"error_status":500}`,
+			answer("null", streamed)}, ""},
+		"a request lost": {[]string{`{"type":"system","subtype":"api_retry","attempt":1,"error_status":null}`,
+			answer("null", streamed)}, types.SpendWhyRequestLost},
+		"a sub-agent's requests":        {[]string{answer(`"toolu_1"`, streamed), answer("null", streamed)}, types.SpendWhyLostUnread},
+		"an answer that did not stream": {[]string{answer("null", `"end_turn"`)}, types.SpendWhyLostUnread},
+	} {
+		runner, b := reportedRun(t, harnessOf(t, executor.ClaudeCodeName), strings.Join(append(c.lines, result), "\n")+"\n")
+		b.Put(executor.PathsFor(b).SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000001\ncontinued no\nwhy \nrelease 99.0.0\n")
+		wantGap := types.SpendCut
+		if c.want == "" {
+			wantGap = ""
+		}
+		if res, _ := collectedFrom(t, runner, b, nil); res.SpendGap != wantGap || res.SpendGapWhy != c.want {
+			t.Errorf("%s: marked %q (%q), want %q (%q)", name, res.SpendGap, res.SpendGapWhy, wantGap, c.want)
 		}
 	}
 }

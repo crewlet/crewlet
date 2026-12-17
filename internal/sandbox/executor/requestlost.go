@@ -34,6 +34,28 @@ const (
 // and sent it again.
 type requestLoser interface{ lostRequest() bool }
 
+// lostStater is a requestLoser whose stream may state every request its run
+// lost by a field, so its record's words are missed only where statesLost says
+// it does not.
+type lostStater interface{ statesLost() bool }
+
+// lostSigns is what a run said of its lost requests: that one was, in its stream
+// or by its record's line; that its record could not be read; and whether its
+// stream states each by a field.
+type lostSigns struct{ streamed, recorded, unread, stated bool }
+
+// lostSignsOf is what dec's stream and marks say of the run's lost requests.
+func lostSignsOf(dec Decoder, marks recordMarks) lostSigns {
+	signs := lostSigns{recorded: marks.lost, unread: marks.lostUnread}
+	if loser, ok := dec.(requestLoser); ok {
+		signs.streamed = loser.lostRequest()
+	}
+	if stater, ok := dec.(lostStater); ok {
+		signs.stated = stater.statesLost()
+	}
+	return signs
+}
+
 // lostRequestShell defines crlost, which reads a harness's lines on its input
 // and writes [lostRequestMark] where one matches the basic regular expression
 // $1 and, given one, not $2, and [lostUnreadMark] for an [unreadRecordMark]
@@ -55,12 +77,11 @@ func lostRequestRead(file, lost, except string) string {
 		q(lost) + ` ` + q(except)
 }
 
-// lostReleases is, for each runner that reads its harness's lost requests, the
-// releases whose words for one were measured. A SET, NEVER A RANGE: another
-// release may word one otherwise, and what it lost would go unsaid. A runner's
-// own pinned release is in its set (TestEveryRegisteredRunnerSaysALostRequest).
-// Claude Code's debug log is kept on its set alone: another's may hold a
-// request's own text at that level.
+// lostReleases is, for each runner, the releases what it says of a lost request
+// was measured on. A SET, NEVER A RANGE: another release may word one otherwise,
+// and what it lost would go unsaid. A runner's own pinned release is in its set
+// (TestEveryRegisteredRunnerSaysALostRequest). Claude Code's debug log is kept on
+// its set alone: another's may hold a request's own text at that level.
 var lostReleases = map[string][]string{
 	AntigravityCLIName: {"1.5.30"},
 	ClaudeCodeName:     {"2.1.310", "2.1.322", "2.1.330"},
@@ -75,15 +96,38 @@ var lostReleases = map[string][]string{
 	QwenCodeName:       {"0.28.4"},
 }
 
-// lostOn is lost as a run of harness on release says it: its own word on a
-// release measured ([lostReleases]), and on any other, or one that could not be
-// told, that its lost requests were not read. A run that left no record of its
-// session (started false) ran no harness.
-func lostOn(harness, release string, started bool, lost types.SpendGapWhy) types.SpendGapWhy {
-	if measured, reads := lostReleases[harness]; !reads || !started || slices.Contains(measured, release) {
-		return lost
+// lostWords is the runners that tell a lost request from a refused one by WORDS
+// of their harness, in its stream, in its record, or in both. Such words are read
+// on [lostReleases] alone. A runner not here, and the side of one that says
+// false, reads FIELDS (a status, a kind of failure), on every release, as the
+// rest of what its run is charged by is: words there only leave out a connection
+// never made.
+var lostWords = map[string]struct{ stream, record bool }{
+	AntigravityCLIName: {record: true},
+	ClaudeCodeName:     {record: true},
+	CodexName:          {stream: true, record: true},
+	GrokName:           {record: true},
+	HermesName:         {record: true},
+	PiName:             {stream: true},
+}
+
+// lostOn is why the spend of a run of harness on release is short by its lost
+// requests, "" where it is not: by one said, by a field or on a release measured
+// ([lostReleases]); on any other, or one that could not be told, by the words
+// not read there, but where its stream states each ([lostStater]); or by a record
+// unread. A run that left no record of its session (started false) ran no harness.
+func lostOn(harness, release string, started bool, signs lostSigns) types.SpendGapWhy {
+	words, worded := lostWords[harness]
+	unmeasured := worded && started && !slices.Contains(lostReleases[harness], release)
+	switch {
+	case signs.streamed && (!unmeasured || !words.stream), signs.recorded && (!unmeasured || !words.record):
+		return types.SpendWhyRequestLost
+	case unmeasured && !signs.stated:
+		return types.SpendWhyLostUnread
+	case signs.unread:
+		return types.SpendWhyRecordRefused
 	}
-	return types.SpendWhyLostUnread
+	return ""
 }
 
 // lostShort is result, as charged, marked short for why, "" where no request of

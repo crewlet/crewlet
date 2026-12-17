@@ -191,24 +191,24 @@ A model request whose connection drops, or that goes unanswered until its client
 
 A request the vendor **refused**, a 429 or a 500, is billed nothing and marks nothing. Nor does a request never sent, its port refused or its host unknown, or one the harness did not send again. On Codex and Grok Build an error the vendor sends inside a reply it had begun is marked too, since they word it as a reply cut off.
 
-Where Crewlet reads that a request was lost, and the releases its words were measured on:
+Where Crewlet reads that a request was lost: by a field, or where the harness gives none, by its **words**; and the releases either was measured on:
 
 | Harness | Read from | Measured on |
 |---|---|---|
-| Antigravity CLI | its stream, and its own log | 1.5.30 |
-| Claude Code | its stream, and its debug log at the `warn` level, which the run starts for this on these releases alone | 2.1.310, 2.1.322, 2.1.330 |
-| Codex | its stream, and its server's log, where the run switches on what its core and its HTTP client say of a retry (`RUST_LOG`) | 0.171.0 |
-| Copilot | its stream | 1.0.114 |
-| Grok Build | its daemon logs | 2.0.15 |
-| Hermes Agent | its own warnings, through the run's plugin | 0.23.3 |
-| Kimi Code | its server's events, each subagent's included | 2.7.2 |
-| Muse Code | its session's `session.jsonl` and each subagent's | 1.4.25 |
-| OpenCode | its server's events, through the run's count plugin | 2.3.2 |
-| Pi | its stream | 1.6.0 |
-| Qwen Code | its chat file | 0.28.4 |
+| Antigravity CLI | its stream, a reply cut off part-way; **words** of its own log, the rest | 1.5.30 |
+| Claude Code | its stream, the main thread's (`api_retry`, its `error_status`); **words** of its debug log at the `warn` level, the rest, which the run starts for this on these releases alone | 2.1.310, 2.1.322, 2.1.330 |
+| Codex | **words** of its stream and of its server's log, where the run switches on what its core and its HTTP client say of a retry (`RUST_LOG`) | 0.171.0 |
+| Copilot | its stream's `model.call_failure` (`failureKind`, `statusCode`) | 1.0.114 |
+| Grok Build | **words** of its daemon logs | 2.0.15 |
+| Hermes Agent | **words** of its own warnings, through the run's plugin | 0.23.3 |
+| Kimi Code | its server's events, each subagent's included (a retry's `status_code`) | 2.7.2 |
+| Muse Code | its session's `session.jsonl` and each subagent's (`error_kind`, `http_status`) | 1.4.25 |
+| OpenCode | its server's events, through the run's count plugin (a retry's `status`) | 2.3.2 |
+| Pi | **words** of its stream's retries | 1.6.0 |
+| Qwen Code | its chat file (`api_error`, its `status_code`) | 0.28.4 |
 
 - **A connection never made reads as one that broke** in Claude Code, Grok Build and Hermes Agent, and in Muse Code's own retries, so there it marks the run as well.
-- **On any other release** a lost request may be worded otherwise, so none is read: a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release. Run one of these, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text.
+- **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Claude Code's only where its subagents made requests or a reply came without streaming, as the one after a reply gone quiet does. Run one of these releases, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text.
 - **Only the fact is kept**, never a line of a log. Claude Code's debug log and Codex's server log are deleted as the run ends, a teardown included.
 - **A log that is there and cannot be read** marks the run as any record refused does, its cap held all the same.
 - **Not marked:** a compaction's of a Codex subagent cut off part-way, where Codex compacts by itself, which nothing says, and one still unanswered when a run ends, unless the run is marked for how it ended.

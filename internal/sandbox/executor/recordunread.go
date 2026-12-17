@@ -110,18 +110,6 @@ func (m recordMarks) short() (sandbox.WithheldReason, types.SpendGapWhy) {
 	return "", ""
 }
 
-// lostWhy is why a figure is short by a request the harness lost, as these marks
-// or its stream (streamed) say one was, "" where neither does.
-func (m recordMarks) lostWhy(streamed bool) types.SpendGapWhy {
-	switch {
-	case m.lost || streamed:
-		return types.SpendWhyRequestLost
-	case m.lostUnread:
-		return types.SpendWhyRecordRefused
-	}
-	return ""
-}
-
 // unreadGap is the gap of a stream that said a record of the run unread, for
 // short, whatever gap its decoder found: what it charged is short by the record.
 func unreadGap(spent *runSpend, short types.SpendGapWhy) (types.SpendGap, types.SpendGapWhy) {

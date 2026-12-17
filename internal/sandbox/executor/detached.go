@@ -1286,7 +1286,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		undecided int
 		gap       types.SpendGap
 		gapWhy    types.SpendGapWhy
-		lost      types.SpendGapWhy
+		lost      lostSigns
 	)
 	var last streamLast
 	if out.Events {
@@ -2125,9 +2125,8 @@ type decodedStream struct {
 	// left unsaid ([recordMarks]), "" where they were: its requests and spend are
 	// lower bounds.
 	unread sandbox.WithheldReason
-	// lost is why the figure is short by a request the harness lost and sent
-	// again, "" for none ([recordMarks.lostWhy]).
-	lost types.SpendGapWhy
+	// lost is what the run said of the requests its harness lost ([lostSignsOf]).
+	lost lostSigns
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

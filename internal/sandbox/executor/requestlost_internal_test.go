@@ -52,12 +52,56 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 		if len(measured) == 0 {
 			t.Errorf("%s's lost requests are read on no release: measure them, then add it to lostReleases", h.Name())
 		}
-		if got := lostOn(h.Name(), "99.0.0", true, ""); got != types.SpendWhyLostUnread {
-			t.Errorf("%s on a release not measured says %q of its lost requests, want %q", h.Name(), got, types.SpendWhyLostUnread)
+		worded := slices.Contains([]string{AntigravityCLIName, ClaudeCodeName, CodexName, GrokName, HermesName, PiName}, h.Name())
+		if got := lostOn(h.Name(), "99.0.0", true, lostSigns{}); (got == types.SpendWhyLostUnread) != worded || !worded && got != "" {
+			t.Errorf("%s on a release not measured says %q of its lost requests, read by its words %v", h.Name(), got, worded)
 		}
 		if drives := runnerFloor(h.Name()); drives != "" && !slices.Contains(measured, drives) {
 			t.Errorf("%s's runner drives %s, and what it says of a lost request was measured on %v: measure it there, then add it",
 				h.Name(), drives, measured)
+		}
+	}
+}
+
+// WORDS ARE READ ON A RELEASE MEASURED ALONE, FIELDS ON ANY: what a run's stream
+// or its record says of a lost request by a field marks it wherever it ran, and
+// what either says in words marks it as not read where the release was not
+// measured, but where its stream states each by a field.
+//
+// Mutation: take the words of a stream or of a record on any release, gate a
+// field, or drop what a stream states, and a row goes red.
+func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
+	t.Parallel()
+	const lost, notRead, refused = types.SpendWhyRequestLost, types.SpendWhyLostUnread, types.SpendWhyRecordRefused
+	streamed, recorded, unread := lostSigns{streamed: true}, lostSigns{recorded: true}, lostSigns{unread: true}
+	for _, c := range []struct {
+		harness             string
+		signs               lostSigns
+		measured, elsewhere types.SpendGapWhy
+	}{
+		{AntigravityCLIName, streamed, lost, lost},
+		{AntigravityCLIName, recorded, lost, notRead},
+		{ClaudeCodeName, lostSigns{streamed: true, stated: true}, lost, lost},
+		{ClaudeCodeName, lostSigns{stated: true}, "", ""},
+		{ClaudeCodeName, recorded, lost, notRead},
+		{CodexName, streamed, lost, notRead},
+		{CodexName, recorded, lost, notRead},
+		{CodexName, unread, refused, notRead},
+		{CopilotName, streamed, lost, lost},
+		{GrokName, recorded, lost, notRead},
+		{HermesName, recorded, lost, notRead},
+		{KimiName, recorded, lost, lost},
+		{MuseName, recorded, lost, lost},
+		{OpenCodeName, recorded, lost, lost},
+		{PiName, streamed, lost, notRead},
+		{QwenCodeName, recorded, lost, lost},
+		{QwenCodeName, unread, refused, refused},
+	} {
+		if got := lostOn(c.harness, lostReleases[c.harness][0], true, c.signs); got != c.measured {
+			t.Errorf("%s, %+v, on a release measured: %q, want %q", c.harness, c.signs, got, c.measured)
+		}
+		if got := lostOn(c.harness, "99.0.0", true, c.signs); got != c.elsewhere {
+			t.Errorf("%s, %+v, on another release: %q, want %q", c.harness, c.signs, got, c.elsewhere)
 		}
 	}
 }
@@ -176,13 +220,13 @@ func TestALostRequestLeavesTheSpendShort(t *testing.T) {
 		if unread, _ := marks.short(); unread != "" {
 			t.Errorf("%s: the run's cap is not held (%s), which no request is counted off", c.name, unread)
 		}
-		got := lostShort(c.res, marks.lostWhy(false))
+		got := lostShort(c.res, lostOn(CodexName, lostReleases[CodexName][0], true, lostSigns{recorded: marks.lost, unread: marks.lostUnread}))
 		if got.SpendGap != c.gap || got.SpendGapWhy != c.why {
 			t.Errorf("%s: marked %q (%q), want %q (%q)", c.name, got.SpendGap, got.SpendGapWhy, c.gap, c.why)
 		}
 	}
 	// On a release not measured, a run charged nothing is none short.
-	notRead := lostOn(CodexName, "99.0.0", true, "")
+	notRead := lostOn(CodexName, "99.0.0", true, lostSigns{})
 	if got := lostShort(sandbox.Result{}, notRead); notRead == "" || got.SpendGap != "" {
 		t.Errorf("a run charged nothing, its lost requests not read (%q), is marked %q", notRead, got.SpendGap)
 	}
