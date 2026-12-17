@@ -612,7 +612,7 @@ Neither text is recorded where the engine reads back: the run's record holds the
 
 Runs headless:
 
-`claude -p --output-format stream-json --verbose --permission-mode bypassPermissions --disallowedTools Workflow --settings <home>/.crewlet/claude-settings-notes-pinned.json --append-system-prompt-file <home>/.crewlet/system-notes.md`
+`claude -p --output-format stream-json --verbose --permission-mode bypassPermissions --disallowedTools ScheduleWakeup CronCreate CronList CronDelete Workflow --settings <home>/.crewlet/claude-settings-notes-pinned.json --append-system-prompt-file <home>/.crewlet/system-notes.md`
 
 - That is the [settings every run has](#a-claude-code-runs-session) with the run's [hooks](#claude-codes-hooks), and its [standing instructions](#what-a-harness-is-told) told of notes: every seat's executor run on Claude Code 2.1.163 or later.
 - A run not wired to notes: `--settings <home>/.crewlet/claude-settings.json` (the settings every run has, nothing else) and `--append-system-prompt-file <home>/.crewlet/system.md`, a run that starts [its own skills](#a-runs-own-skills)' hook or [its checkouts'](#a-claude-code-run-is-handed-its-repositories-instructions-and-skills) among them.
