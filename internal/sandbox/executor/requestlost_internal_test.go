@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -119,6 +120,7 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{QwenCodeName, lostSigns{side: true, unread: true}, refused, refused},
 		{QwenCodeName, lostSigns{sideUnread: true, unanswered: true}, notRead, notRead},
 		{QwenCodeName, lostSigns{recallLogMissing: true, unanswered: true}, noLog, noLog},
+		{KimiName, lostSigns{unanswered: true, dropped: true}, cut, cut},
 	} {
 		if got := lostOn(c.harness, chargedOn(lostReleases[c.harness][0]), true, c.signs); got != c.measured {
 			t.Errorf("%s, %+v, on a release measured: %q, want %q", c.harness, c.signs, got, c.measured)
@@ -134,24 +136,54 @@ func chargedOn(release string) sandbox.Result {
 	return sandbox.Result{HarnessVersion: release, InputTokens: 1}
 }
 
-// A GAP THAT MAY BE EXPECTED HIDES NONE THAT RAISES, where its runner named the
-// first itself: the run takes the reason that raises, and keeps its own over any
-// other.
+// A REASON THAT MAY BE EXPECTED HIDES NONE THAT RAISES: a run that cut a
+// sub-agent at work, and lost a request too, raises `spend_unread` stopped or
+// finished, whatever else was still out. The cut is named before a request still
+// out and a dropped reply, so a run its harness finished over one raises.
 //
-// Mutation: let the runner's own gap stand whatever was lost, or give way to
-// every reason, and a row goes red.
-func TestAQuietGapOfItsRunnersOwnHidesNoAlarm(t *testing.T) {
+// Mutations, each red: let the cut stand over a lost request, a record refused
+// or a release not read; name a request still out before a lost one; or let
+// either name a cut sub-agent's gap.
+func TestNoExpectedGapHidesOneThatRaises(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ own, why, want types.SpendGapWhy }{
-		{types.SpendWhyInterrupted, types.SpendWhyRecordRefused, types.SpendWhyRecordRefused},
-		{types.SpendWhyInterrupted, types.SpendWhySideUnanswered, types.SpendWhyInterrupted},
-		{types.SpendWhyUsageLineUnread, types.SpendWhyRequestLost, types.SpendWhyUsageLineUnread},
-		{types.SpendWhyInterrupted, "", types.SpendWhyInterrupted},
-	} {
-		res := chargedOn("")
-		res.SpendGap, res.SpendGapWhy = types.SpendCut, c.own
-		if got := lostShort(res, c.why); got.SpendGap != types.SpendCut || got.SpendGapWhy != c.want {
-			t.Errorf("%q beside %q: marked %q (%q), want %q", c.own, c.why, got.SpendGap, got.SpendGapWhy, c.want)
+	const cut, lost = types.SpendWhySubagentCut, types.SpendWhyRequestLost
+	for _, harness := range []string{CodexName, ClaudeCodeName, CopilotName, GrokName, HermesName, KimiName, OpenCodeName, QwenCodeName} {
+		for name, c := range map[string]struct {
+			own     types.SpendGapWhy
+			release string
+			signs   lostSigns
+			want    types.SpendGapWhy
+			// stopped is whether it raises where the run was stopped; finished,
+			// where it ended by itself.
+			stopped, finished bool
+		}{
+			"cut, a request still out":       {cut, "", lostSigns{unanswered: true}, cut, false, true},
+			"cut, a reply dropped":           {cut, "", lostSigns{dropped: true}, cut, false, true},
+			"cut, a request lost":            {cut, "", lostSigns{recorded: true}, lost, true, true},
+			"cut, one lost and one out":      {cut, "", lostSigns{recorded: true, unanswered: true}, lost, true, true},
+			"cut, a side request given up":   {cut, "", lostSigns{side: true}, cut, false, true},
+			"cut, the recall's log missing":  {cut, "", lostSigns{recallLogMissing: true}, types.SpendWhyRecallLogMissing, true, true},
+			"cut, the record refused":        {cut, "", lostSigns{unread: true, unanswered: true}, types.SpendWhyRecordRefused, true, true},
+			"one lost and one out":           {"", "", lostSigns{recorded: true, unanswered: true}, lost, true, true},
+			"its decoder's own, and a loss":  {types.SpendWhyInterrupted, "", lostSigns{recorded: true}, lost, true, true},
+			"a gap that raises, and a loss":  {types.SpendWhySummaryUnstated, "", lostSigns{recorded: true}, types.SpendWhySummaryUnstated, true, true},
+			"one out alone":                  {"", "", lostSigns{unanswered: true}, types.SpendWhyInterrupted, false, false},
+			"cut, on a release not measured": {cut, "99.0.0", lostSigns{unanswered: true}, types.SpendWhyLostUnread, true, true},
+		} {
+			if _, worded := lostWords[harness]; c.release != "" && !worded {
+				continue
+			}
+			res := chargedOn(cmp.Or(c.release, lostReleases[harness][0]))
+			if c.own != "" {
+				res.SpendGap, res.SpendGapWhy = types.SpendCut, c.own
+			}
+			got := lostShort(res, lostOn(harness, res, true, c.signs))
+			if got.SpendGap != types.SpendCut || got.SpendGapWhy != c.want {
+				t.Errorf("%s, %s: marked %q (%q), want %q", harness, name, got.SpendGap, got.SpendGapWhy, c.want)
+			}
+			if stopped, finished := !got.SpendGapWhy.Expected(true, false), !got.SpendGapWhy.Expected(false, true); stopped != c.stopped || finished != c.finished {
+				t.Errorf("%s, %s: raises %v stopped and %v finished, want %v and %v", harness, name, stopped, finished, c.stopped, c.finished)
+			}
 		}
 	}
 }

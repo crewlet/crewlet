@@ -1,0 +1,397 @@
+//go:build unix
+
+package executor
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// threadsFixture is a file of testdata/<dir>: a measured run's records and
+// stream, reduced to the lines the script and the counts read.
+func threadsFixture(t *testing.T, dir, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// threadsBox is a box on this host, its work directory made.
+func threadsBox(t *testing.T) (sandbox.Sandbox, Paths) {
+	t.Helper()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewLocal: %v", err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { box.Close(t.Context()) })
+	p := PathsFor(box)
+	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return box, p
+}
+
+// half holds, of each record, the first half of its lines: an earlier run's.
+func half(records map[string][]byte) map[string]int {
+	held := map[string]int{}
+	for path, body := range records {
+		held[path] = bytes.Count(body, []byte("\n")) / 2
+	}
+	return held
+}
+
+const kimiThreadsSession = "session_0b5e0000-0000-4000-8000-0000000027a2"
+
+// kimiThreadsRuns are measured Kimi Code 2.7.2 runs, the sub-agents each
+// started and the requests the stand-in model was asked, the one an end cut
+// off before its answer among them (cut).
+var kimiThreadsRuns = []struct {
+	name          string
+	agents, asked int
+}{{"two", 2, 14}, {"bgtwo", 2, 18}, {"cut", 1, 7}}
+
+// kimiThreadsCounted is a measured run collected and counted live in a real
+// box, its records holding earlier's lines as its driver started: the
+// collection's decoder over the stream and what the script added to it, and
+// the live count off the records the script named.
+func kimiThreadsCounted(t *testing.T, name string, agents int, earlier func(map[string][]byte) map[string]int) (*kimiEvents, sandbox.RequestCount) {
+	t.Helper()
+	box, p := threadsBox(t)
+	dir := p.KimiSessions() + "/wd_workspace/" + kimiThreadsSession + "/agents/"
+	records := map[string][]byte{dir + "main/wire.jsonl": threadsFixture(t, "kimi/2.7.2/subagents", name+".main.wire.jsonl")}
+	for i := range agents {
+		agent := "agent-" + strconv.Itoa(i)
+		records[dir+agent+"/wire.jsonl"] = threadsFixture(t, "kimi/2.7.2/subagents", name+"."+agent+".wire.jsonl")
+	}
+	head := "s=\n"
+	if earlier != nil {
+		held := earlier(records)
+		head = "s=" + kimiThreadsSession + "\n"
+		writeLines(t, records, func(path string) int { return held[path] })
+	}
+	runSh(t, head+kimiLinesBefore(p))
+	writeLines(t, records, func(string) int { return -1 })
+	if err := os.WriteFile(p.SessionReport(), []byte(kimiThreadsSession+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runSh(t, unreadRecordShell+head+kimiThreads(p)+"crthreads\n")
+	live, err := NewKimi().Count(sandbox.RunHandle{}).Read(t.Context(), box, sandbox.RequestCount{})
+	if err != nil {
+		t.Fatalf("the live count: %v", err)
+	}
+	dec := &kimiEvents{}
+	stream := threadsFixture(t, "kimi/2.7.2/subagents", name+".stream.jsonl")
+	added := recordsAdded(t, runSh(t, head+kimiSessionOf(p)+kimiUsage(p)))
+	if err := eachLine(bytes.NewReader(append(stream, added...)), dec, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	return dec, live
+}
+
+// A KIMI CODE RUN IS COUNTED WITH EVERY AGENT'S REQUESTS, live and at its
+// collection alike: its stream shows the main agent's turns alone, and its cap
+// holds each agent apart, so a run judged on the stream went past its cap by
+// every request its sub-agents made.
+//
+// Mutation: name no sub-agent's record, or append none of their steps, and a
+// count falls to the main agent's.
+func TestAKimiRunIsCountedWithItsSubAgentsRequests(t *testing.T) {
+	t.Parallel()
+	for _, run := range kimiThreadsRuns {
+		t.Run(run.name, func(t *testing.T) {
+			t.Parallel()
+			dec, live := kimiThreadsCounted(t, run.name, run.agents, nil)
+			if dec.Requests() != run.asked || live.Requests != run.asked || live.Undecided != 0 {
+				t.Errorf("collection counts %d, live %+v; want the %d the model was asked", dec.Requests(), live, run.asked)
+			}
+			if turns := dec.Result().Turns; turns != run.asked {
+				t.Errorf("the result says %d requests, want %d", turns, run.asked)
+			}
+			if dec.requests() >= run.asked {
+				t.Fatalf("the premise: the turns alone show %d of %d", dec.requests(), run.asked)
+			}
+		})
+	}
+}
+
+// A CONTINUED KIMI SESSION'S EARLIER REQUESTS ARE NEVER THIS RUN'S, whichever
+// agent made them.
+//
+// Mutation: count past no lines, live or collected, and a count holds the
+// earlier run's.
+func TestAContinuedKimiRunCountsNoEarlierRunsRequests(t *testing.T) {
+	t.Parallel()
+	before := 0
+	// The stream is the whole run's, so only its records are judged here.
+	dec, live := kimiThreadsCounted(t, "two", 2, func(records map[string][]byte) map[string]int {
+		held := half(records)
+		for path, body := range records {
+			for _, line := range bytes.Split(body, []byte("\n"))[:held[path]] {
+				if kimiRequest(line) {
+					before++
+				}
+			}
+		}
+		return held
+	})
+	if before == 0 {
+		t.Fatal("the premise: the earlier lines hold no request")
+	}
+	if got, want := dec.made+dec.spawned, 14-before; got != want || live.Requests != want {
+		t.Errorf("the records show %d at collection, live %+v; want the %d this run made", got, live, want)
+	}
+}
+
+// A KIMI COMPACTION'S REQUEST COUNTS ONCE, off the usage its record writes: no
+// step holds it. A line of another kind naming a step in its text is none.
+//
+// Mutation: count steps alone, or any line holding the words, and it goes red.
+func TestAKimiRecordCountsStepsAndCompactions(t *testing.T) {
+	t.Parallel()
+	c := &kimiWireCount{}
+	for line := range bytes.SplitSeq(kimiFixture(t, kimiSupported(), "compacted.wire.jsonl"), []byte("\n")) {
+		c.Line(line)
+	}
+	c.Line([]byte(`{"type":"context.append_message","agentId":"main","message":{"content":"` +
+		strings.ReplaceAll(kimiStepNeedle, `"`, `\"`) + `"}}`))
+	if c.requests() != 3 {
+		t.Errorf("a record of two steps and a compaction counts %d, want 3", c.requests())
+	}
+}
+
+const claudeThreadsSession = "0b5e0000-0000-4000-8000-0000000027a2"
+
+// claudeThreadsRuns are measured Claude Code runs: a foreground sub-agent, two of
+// them, a workflow's agent, and a fork, whose transcript repeats the reply that
+// started it, with what the stream names and what the stand-in model answered.
+var claudeThreadsRuns = []struct {
+	release, name      string
+	agents             int
+	workflow           bool
+	streamed, answered int
+}{{"2.1.310", "fg", 1, false, 6, 7}, {"2.1.310", "fgtwo", 2, false, 12, 14}, {"2.1.310", "wf", 1, true, 4, 8},
+	{"2.1.330", "fork", 1, false, 6, 7}}
+
+// claudeThreadsCounted is a measured run counted live and by its collection in
+// a real box, its sub-agents' transcripts holding earlier's lines as its harness
+// started.
+func claudeThreadsCounted(t *testing.T, release, name string, agents int, workflow bool, earlier func(map[string][]byte) map[string]int) (stream, live, collected sandbox.RequestCount) {
+	t.Helper()
+	box, p := threadsBox(t)
+	dir := p.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/" + claudeThreadsSession + "/subagents"
+	if workflow {
+		dir += "/workflows/wf_99dfe6f5-9b9"
+	}
+	records := map[string][]byte{}
+	for i := 1; i <= agents; i++ {
+		records[fmt.Sprintf("%s/agent-a%d.jsonl", dir, i)] = threadsFixture(t, "subagents/claude-code-"+release+"/threads",
+			fmt.Sprintf("%s.agent%d.jsonl", name, i))
+	}
+	head := "s=" + claudeThreadsSession + "\n"
+	if earlier != nil {
+		held := earlier(records)
+		writeLines(t, records, func(path string) int { return held[path] })
+	}
+	runSh(t, head+claudeThreads(p))
+	writeLines(t, records, func(string) int { return -1 })
+	raw, err := os.ReadFile(p.ClaudeThreadLines())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// THE LAUNCH'S COUNT STANDS: naming them again counts no lines anew.
+	runSh(t, head+claudeThreads(p)+"cat > "+p.ClaudeThreadLines()+" <<'LINES'\n"+string(raw)+"LINES\ncrthreads\n")
+
+	dec := ClaudeCode{}.Events()
+	if err := eachLine(bytes.NewReader(threadsFixture(t, "subagents/claude-code-"+release+"/threads", name+".stream.jsonl")), dec, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	stream = decoderCount(dec)
+	r := NewClaudeCode()
+	if live, err = r.Count(sandbox.RunHandle{}).Read(t.Context(), box, stream); err != nil {
+		t.Fatalf("the live count: %v", err)
+	}
+	got, err := r.collectedRecords(t.Context(), box, stream, 1)
+	if err != nil || got.unread != "" || got.unheld != "" {
+		t.Fatalf("the collection's count: %+v (%v)", got, err)
+	}
+	return stream, live, got.count
+}
+
+// A CLAUDE CODE RUN IS COUNTED WITH EVERY SUB-AGENT'S REQUESTS, live and at its
+// collection alike: its stream leaves out a foreground sub-agent's last reply
+// and every one of a workflow's agents, which their transcripts hold.
+//
+// Mutation: count the stream alone, add the transcripts to the whole stream
+// rather than its main agent's, or count a fork's parent's reply, and a count is
+// short or over.
+func TestAClaudeRunIsCountedWithItsSubAgentsRequests(t *testing.T) {
+	t.Parallel()
+	for _, run := range claudeThreadsRuns {
+		t.Run(run.name, func(t *testing.T) {
+			t.Parallel()
+			stream, live, collected := claudeThreadsCounted(t, run.release, run.name, run.agents, run.workflow, nil)
+			if stream.Requests != run.streamed {
+				t.Fatalf("the premise: the stream names %d, want %d", stream.Requests, run.streamed)
+			}
+			if live.Requests != run.answered || collected.Requests != run.answered || live.Undecided+collected.Undecided != 0 {
+				t.Errorf("live %+v, collected %+v; want the %d the model answered", live, collected, run.answered)
+			}
+		})
+	}
+}
+
+// A CONTINUED CLAUDE CODE SESSION'S SUB-AGENT COUNTS ITS NEW REPLIES ALONE.
+//
+// Mutation: count past no lines and the earlier run's replies are this run's.
+func TestAContinuedClaudeRunCountsNoEarlierRunsReplies(t *testing.T) {
+	t.Parallel()
+	before := &claudeAgentCount{}
+	_, live, collected := claudeThreadsCounted(t, "2.1.310", "wf", 1, true, func(records map[string][]byte) map[string]int {
+		held := half(records)
+		for path, body := range records {
+			for _, line := range bytes.Split(body, []byte("\n"))[:held[path]] {
+				before.Line(line)
+			}
+		}
+		return held
+	})
+	if before.requests() == 0 {
+		t.Fatal("the premise: the earlier lines hold no reply")
+	}
+	if want := 8 - before.requests(); live.Requests != want || collected.Requests != want {
+		t.Errorf("live %+v, collected %+v; want the %d this run made", live, collected, want)
+	}
+}
+
+// A CLAUDE CODE SUB-AGENT'S TRANSCRIPT IS COUNTED BY THE STREAM'S RULE: an id
+// once however many lines repeat it, a compaction once, Claude Code's own
+// `<synthetic>` message never, a reply too long to decode by the id its line
+// opens with, and one whose opening names none as undecided.
+//
+// Mutation: count lines, count a synthetic one, or pass over a long one, and it
+// goes red.
+func TestAClaudeSubAgentsTranscriptCountsAsTheStreamDoes(t *testing.T) {
+	t.Parallel()
+	reply := func(id, model string) string {
+		return `{"parentUuid":null,"isSidechain":true,"message":{"id":"` + id + `","type":"message","role":"assistant","model":"` +
+			model + `","content":[]},"type":"assistant"}`
+	}
+	c := &claudeAgentCount{}
+	for _, line := range []string{reply("msg_1", "m"), reply("msg_1", "m"), reply("msg_2", "m"), reply("x", claudeSynthetic),
+		`{"type":"user","message":{"role":"user","content":"the \"assistant\" said compact_boundary"}}`,
+		`{"isSidechain":true,"type":"system","subtype":"compact_boundary"}`} {
+		c.Line([]byte(line))
+	}
+	if c.requests() != 3 || c.undecided() != 0 {
+		t.Fatalf("two replies and a compaction count %d, %d undecided", c.requests(), c.undecided())
+	}
+	for _, head := range []string{reply("msg_2", "m"), reply("msg_4", claudeSynthetic), `{"message":{"role":"user","content":"`} {
+		c.Skipped(LongLine{Size: 1 << 30, Bound: 1, Head: []byte(head)})
+		if c.requests() != 3 || c.undecided() != 0 {
+			t.Fatalf("a long line opening %.60q counts %d, %d undecided; want no new request", head, c.requests(), c.undecided())
+		}
+	}
+	c.Skipped(LongLine{Size: 1 << 30, Bound: 1, Head: []byte(reply("msg_3", "m"))})
+	c.Skipped(LongLine{Size: 1 << 30, Bound: 1, Head: []byte(`{"message":{"type":"message","role":"assistant","content":"`)})
+	if c.requests() != 4 || c.undecided() != 1 {
+		t.Errorf("a long reply and one naming no id count %d, %d undecided; want 4 and 1", c.requests(), c.undecided())
+	}
+}
+
+// A SUB-AGENT'S RECORD IS COUNTED ONLY WHERE ITS HARNESS KEEPS ONE: the run can
+// write the names too, so a path outside the session, one that climbs, the main
+// agent's own, and a file of another name are refused.
+//
+// Mutation: hold a name to a prefix alone and a climbing path is read.
+func TestASubAgentsRecordIsHeldToItsPlace(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: "/box/projects/home"}
+	session := p.KimiSessions() + "/wd/session_1/agents/"
+	for path, want := range map[string]bool{
+		session + "agent-0/wire.jsonl":                                    true,
+		session + "main/wire.jsonl":                                       false,
+		session + "../agents/wire.jsonl":                                  false,
+		session + "agent-0/other.jsonl":                                   false,
+		session + "agent-0/x/wire.jsonl":                                  false,
+		p.KimiSessions() + "/wd/session_2/agents/agent-0/wire.jsonl":      false,
+		"/elsewhere" + session + "agent-0/wire.jsonl":                     false,
+		p.KimiSessions() + "/wd/session_1/agents-x/agent-0/../wire.jsonl": false,
+	} {
+		if got := kimiAgentPlace(p, session+"main/wire.jsonl", path); got != want {
+			t.Errorf("kimi holds %s: %v, want %v", path, got, want)
+		}
+	}
+	projects := p.ClaudeConfigDir() + "/projects/crewlet/"
+	for path, want := range map[string]bool{
+		projects + "s1/subagents/agent-a1.jsonl":                true,
+		projects + "s1/subagents/workflows/wf_1/agent-a1.jsonl": true,
+		projects + "s1/subagents/other/wf_1/agent-a1.jsonl":     false,
+		projects + "s1/subagents/workflows/../agent-a1.jsonl":   false,
+		projects + "s1/subagents/journal.jsonl":                 false,
+		projects + "s1.jsonl":                                   false,
+		projects + "s1/tool-results/agent-a1.jsonl":             false,
+		"/box/projects/crewlet/s1/subagents/agent-a1.jsonl":     false,
+	} {
+		if got := claudeAgentPlace(p, "", path); got != want {
+			t.Errorf("claude holds %s: %v, want %v", path, got, want)
+		}
+	}
+}
+
+// A CLAUDE CODE SUB-AGENT STARTED AS THE RUN ENDS IS STILL COLLECTED: the
+// script names the transcripts once more when its harness is gone, so one the
+// watcher's second had not reached is counted.
+//
+// Mutation: leave the naming to the watcher and the transcript is not named.
+func TestTheClaudeScriptNamesATranscriptWrittenAsItsHarnessExits(t *testing.T) {
+	t.Parallel()
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	_, p := threadsBox(t)
+	transcript := p.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/" + claudeThreadsSession + "/subagents/agent-a1.jsonl"
+	bin := t.TempDir()
+	// THE WATCHER'S SLEEP IS HELD until the script ends it, so only the last
+	// naming can have named the transcript.
+	for name, body := range map[string]string{
+		"claude": `if [ "$1" = --version ]; then echo "2.1.330 (Claude Code)"; exit 0; fi
+n=0; while [ ! -e ` + p.ClaudeAgentRecords() + ` ] && [ "$n" -lt 100 ]; do /bin/sleep 0.1; n=$((n+1)); done
+mkdir -p ` + filepath.Dir(transcript) + `; echo '{"type":"assistant","message":{"id":"msg_1"}}' > ` + transcript,
+		"sleep": `[ "$1" = ` + spawnedRecordsPoll + ` ] && exec /bin/sleep 5; exec /bin/sleep "$@"`,
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil { //nolint:gosec // a stand-in the script runs
+			t.Fatal(err)
+		}
+	}
+	script := claudeScript(sandbox.RunRequest{Brief: "x"}, Session{ID: claudeThreadsSession}, p, "", sandbox.JobStopGrace)
+	cmd := exec.Command(sh, "-c", script) //nolint:gosec // the script under test
+	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + p.Home}
+	cmd.Stdin = strings.NewReader("x")
+	out, err := os.Create(filepath.Join(bin, "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = out.Close() }()
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Run(); err != nil {
+		said, _ := os.ReadFile(out.Name())
+		t.Fatalf("the script: %v\n%s", err, said)
+	}
+	named, err := os.ReadFile(p.ClaudeAgentRecords())
+	if err != nil || string(named) != "0 "+transcript+"\n" {
+		t.Errorf("the script named %q (%v), want the transcript its harness wrote last", named, err)
+	}
+}

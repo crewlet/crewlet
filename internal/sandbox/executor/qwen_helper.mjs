@@ -15,15 +15,13 @@
 //     stdout as it came, a line each, with the helper's own lines
 //     (`crewlet_qwen_*`) between them: the stream the runner reads
 //     (qwenstream.go). Stops with session/cancel, never a signal: SIGTERM
-//     tears the chat file Qwen Code is writing (measured on 0.28.4).
+//     tears the chat file Qwen Code is writing (measured on 0.28.4). A run is
+//     over once its turn is and every subagent left in the background has
+//     reported to it (settle).
 //
 //   node qwen-helper.mjs skill <config>
 //     The PostToolUse hook on the `skill` tool: reports the skill loaded to
 //     the run's skill route by the name the engine handed it under.
-//
-//   node qwen-helper.mjs inline
-//     The PreToolUse hook on the `agent` tool: has every subagent answer
-//     inline, whatever the call asked for (qwen.go, qwenInlineAgents).
 //
 //   node qwen-helper.mjs restore <config> <session id> <chat file>
 //     Files a session carried from another box (qwencarry.go) under this
@@ -88,6 +86,17 @@ const stoppedExit = 143
 // measured bridge went from disconnected to connected 0.4 to 0.7 s after
 // session/new, so a quarter second costs at most that much of the start.
 const mcpPollMs = 250
+
+// taskPollMs is the pause between two asks of what still works in the
+// background; a turn's end asks at once.
+const taskPollMs = 1_000
+
+// taskTold is the ends of a background task Qwen Code tells the main agent of.
+const taskTold = new Set(["completed", "failed"])
+
+// taskOver is every state a run does not wait in. A PAUSED subagent is one:
+// only a person resumes it, and no person is at a headless run.
+const taskOver = new Set([...taskTold, "cancelled", "paused"])
 
 // pollAbortMs bounds one poll of the notes route: the engine holds an empty
 // poll ten seconds (internal/api/mcpbridge, pollHold), so twenty is that
@@ -155,24 +164,6 @@ async function skill() {
   process.stdout.write("{}")
 }
 
-// ---- the subagent hook ----------------------------------------------------
-
-// inline hands the `agent` call back with run_in_background false. NOTHING
-// FAILS THE CALL: an input that does not read goes on as it came.
-function inline() {
-  try {
-    const input = JSON.parse(fs.readFileSync(0, "utf8"))?.tool_input
-    if (input && typeof input === "object") {
-      const updatedInput = { ...input, run_in_background: false }
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput } }))
-      return
-    }
-  } catch {
-    // Said above: the call goes on as it came.
-  }
-  process.stdout.write("{}")
-}
-
 // ---- the run --------------------------------------------------------------
 
 // run is the whole turn, and the helper's exit status.
@@ -200,6 +191,19 @@ class Host {
     this.outputClosed = false
     this.stopping = false
     this.inbox = new Inbox(config, out)
+    // untold is every subagent the main agent left in the background, by the
+    // call that started it, or gave more work, by its task, and whose end it has
+    // not been told of; messages is the task each message under way is to. turns
+    // is the turns of Qwen Code's own under way, and lastTurn how the newest
+    // ended.
+    this.untold = new Set()
+    this.messages = new Map()
+    this.turns = new Set()
+    this.turned = 0
+    this.lastTurn = "end_turn"
+    // settling is set while the run waits on them, and nudge ends one wait.
+    this.settling = false
+    this.nudge = () => {}
   }
 
   async run(brief) {
@@ -259,6 +263,14 @@ class Host {
       ended = { error: { message: String(err?.message ?? err) } }
     }
     this.prompting = false
+    const briefed = ended?.result?.stopReason
+    const shells = await this.settle(session, briefed === "end_turn")
+    if (briefed === "end_turn") {
+      if (this.stopping) ended = { result: { stopReason: "cancelled" } }
+      else if (this.outputClosed) ended = { error: { message: "Qwen Code closed its output with subagents at work" } }
+      else ended = { result: { stopReason: this.lastTurn } }
+    }
+    if (shells.length > 0) this.out({ type: "crewlet_qwen_shells", shells })
     await this.inbox.stop(this.stopping)
     if (!this.stopping && !this.outputClosed) {
       const usage = await this.call("qwen/status/session/context_usage", { sessionId: session }, true, stopWaitMs)
@@ -279,7 +291,9 @@ class Host {
       }
       this.out({ type: "crewlet_qwen_end", error })
     } else {
-      this.out({ type: "crewlet_qwen_end", stop_reason: String(ended?.result?.stopReason ?? "") })
+      // THE BRIEF'S OWN TURN BESIDE IT, whose answer stands where a later turn's
+      // cap left none.
+      this.out({ type: "crewlet_qwen_end", stop_reason: String(ended?.result?.stopReason ?? ""), brief_reason: String(briefed ?? "") })
     }
     if (this.stopping) code = stoppedExit
     const gone = await this.close()
@@ -334,12 +348,74 @@ class Host {
       "The run was not started"
   }
 
+  // told follows what the main agent left in the background and what it was told
+  // of it. EVERY END IS TOLD IN A NOTICE: in a turn of its own, or inside a turn
+  // already under way, which no _qwencode/start_turn announces. A task a message
+  // reached works again, or on, so its next end is told anew; the message names
+  // it on the update that starts the call (all measured on 0.28.4).
+  told(update) {
+    if (update?._meta?.source === "background_notification") {
+      this.untold.delete(update._meta.backgroundTask?.toolUseId)
+      this.untold.delete(update._meta.backgroundTask?.taskId)
+    }
+    if (update?.rawOutput?.executionMode === "background" && !update._meta?.parentToolCallId) this.untold.add(update.toolCallId)
+    if (update?._meta?.toolName !== "send_message" || update._meta.parentToolCallId) return
+    if (update.rawInput?.task_id) this.messages.set(update.toolCallId, String(update.rawInput.task_id))
+    if (update.status !== "completed" && update.status !== "failed") return
+    const task = this.messages.get(update.toolCallId)
+    if (this.messages.delete(update.toolCallId) && update.status === "completed") this.untold.add(task)
+  }
+
+  // settle waits, where wait is set, for every subagent the turn left in the
+  // background, and answers the shells still running as the run ends, which end
+  // with it. Each is done once its task is and the main agent was told of it
+  // (told); one the main agent stopped is told of nowhere (measured on 0.28.4).
+  // A shell may never end, so none is waited for.
+  async settle(session, wait) {
+    this.settling = wait
+    let shells = []
+    while (!this.stopping && !this.outputClosed) {
+      const asked = this.turned
+      const reply = await this.call("qwen/status/session/tasks", { sessionId: session }, true, stopWaitMs)
+      const tasks = Array.isArray(reply?.result?.tasks) ? reply.result.tasks : []
+      if (reply?.error) {
+        // CANNOT BE TOLD: the run ends, and the runner marks one that had not
+        // reported (qwenstream.go).
+        process.stderr.write("crewlet: Qwen Code did not list its background tasks: " + String(reply.error.message ?? "") + "\n")
+        break
+      }
+      shells = tasks.filter((t) => t?.kind === "shell" && t.status === "running")
+        .map((t) => ({ id: String(t.id ?? ""), command: String(t.description ?? t.label ?? "") }))
+      const held = tasks.some((t) => t?.kind === "agent" && t.isBackgrounded === true && (!taskOver.has(t.status) ||
+        (taskTold.has(t.status) && (this.untold.has(t.toolUseId) || this.untold.has(t.id)))))
+      if (!wait || (reply && !held && this.turns.size === 0 && asked === this.turned)) break
+      await this.pause(taskPollMs)
+    }
+    // A TURN THE STOP CUT reports its own end, with what it spent.
+    if (this.stopping && this.turns.size > 0 && !this.outputClosed) await this.pause(stopWaitMs)
+    this.settling = false
+    return this.stopping ? [] : shells
+  }
+
+  // pause waits ms, or until a turn ends, a signal stops the run or Qwen Code
+  // goes.
+  pause(ms) {
+    const over = new AbortController()
+    const nudged = new Promise((resolve) => (this.nudge = resolve))
+    return Promise.race([sleep(ms, over.signal), nudged]).finally(() => over.abort())
+  }
+
   // stop ends the turn as a signal asks: session/cancel, which Qwen Code
   // answers by ending the prompt with stopReason cancelled; the rest of the
   // run's end follows from there.
   stop() {
     if (this.stopping) return
     this.stopping = true
+    if (this.settling) {
+      this.notify("session/cancel", { sessionId: this.config.session })
+      this.nudge()
+      return
+    }
     if (!this.prompting) {
       this.close()
       return
@@ -430,6 +506,7 @@ class Host {
   // closed settles everything still waiting on an answer that will not come.
   closed(why) {
     this.outputClosed = true
+    this.nudge()
     for (const [, settle] of this.pending) settle({ error: { message: why } })
     this.pending.clear()
   }
@@ -454,11 +531,23 @@ class Host {
       if (life?.kind === "request" && life.phase === "ended" && life.outcome === "error") {
         this.failedRequest = String(life.executionId ?? "")
       }
+      const update = m.params?.update
+      this.told(update)
       process.stdout.write(line + "\n")
       return
     }
+    if (m.method === "_qwencode/end_turn" && this.turns.delete(m.params?.turnId)) {
+      this.lastTurn = String(m.params?.reason ?? "")
+      this.nudge()
+    }
     if (m.id === undefined) return
     switch (m.method) {
+      case "_qwencode/start_turn":
+        // AT ONCE, as the ask above: a late answer breaks the turn.
+        this.turned++
+        this.turns.add(m.params?.turnId)
+        this.answer(m.id, {})
+        return
       case "craft/drainMidTurnQueue":
         // AT ONCE, from what is held: the ask's 2 s are Qwen Code's.
         this.answer(m.id, { messages: this.inbox.drain() })
@@ -1146,8 +1235,6 @@ function realpath(dir) {
 // run's Host would not yet exist where the mode is read.
 if (mode === "skill") {
   await skill()
-} else if (mode === "inline") {
-  inline()
 } else if (mode === "run") {
   process.exitCode = await run()
 } else if (mode === "restore") {

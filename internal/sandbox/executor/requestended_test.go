@@ -439,6 +439,53 @@ func TestAStreamEndedOnAnUnansweredRequestMarksItsRun(t *testing.T) {
 	}
 }
 
+// A KIMI RUN ITS DRIVER HELD TO ITS CAP IS MARKED INTERRUPTED, off real 2.7.2
+// runs, each its driver's stream and its main agent's wire.jsonl read by the
+// run's script: the request Kimi begins after the driver's cancel is aborted
+// with no usage record, so the script marks it unanswered and the run, stopped
+// at its cap, collects cut and `run interrupted while it worked`, which a round
+// cap makes expected. A goal run at a cap of 3 made one request past it; one at
+// a cap of 1 had its next turn's request aborted before it reached the model. A
+// single-turn run whose capped request was its final answer (at caps of 1 and
+// 3, the answer 4 s long) is not cancelled, and collects whole, unmarked.
+//
+// Mutation: close a step `interrupted` in kimiUnanswered as one answered, or
+// leave the driver's cap line unread — the capped rows go red.
+func TestAKimiRunItsDriverHeldToItsCapIsMarkedInterrupted(t *testing.T) {
+	t.Parallel()
+	h := harnessOf(t, executor.KimiName)
+	for _, c := range []struct {
+		run    string
+		capped bool
+	}{{"goal-capped", true}, {"goal-capped-at-one", true}, {"plain-capped", false}, {"plain-capped-three", false}} {
+		read := func(kind string) string {
+			raw, err := os.ReadFile(filepath.Join("testdata", "kimi", "2.7.2", c.run+"."+kind+".jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(raw)
+		}
+		stream, wire := read("stream"), read("wire")
+		// THE DRIVER'S OWN LINES, its `crewlet.end` the last: what the script adds
+		// after them comes of the record, read again here.
+		driver := stream[:strings.Index(stream, `{"type":"crewlet.end"`)]
+		driver += stream[len(driver) : len(driver)+strings.Index(stream[len(driver):], "\n")+1]
+		added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
+			return map[string]string{endedRows[executor.KimiName].in(p)[0]: wire}
+		})
+		runner, b := reportedRun(t, h, driver+added)
+		res, _ := collectedFrom(t, runner, b, nil)
+		switch {
+		case c.capped && (!res.RoundCapped || res.SpendGap != types.SpendCut || res.SpendGapWhy != types.SpendWhyInterrupted):
+			t.Errorf("%s: capped %v, spend %q (%q), want stopped at its cap, cut, %q", c.run, res.RoundCapped,
+				res.SpendGap, res.SpendGapWhy, types.SpendWhyInterrupted)
+		case !c.capped && (!res.Success || res.SpendGap != ""):
+			t.Errorf("%s: success %v, spend %q (%q), want a success charged whole", c.run, res.Success, res.SpendGap,
+				res.SpendGapWhy)
+		}
+	}
+}
+
 // A RUN STOPPED IN ITS FIRST REQUEST WAS INTERRUPTED, as Muse Code 1.4.25 and Qwen
 // Code 0.28.4 recorded one (their first-request.stream.jsonl): no figure is
 // missing where nothing was answered. One whose answered request's figure is

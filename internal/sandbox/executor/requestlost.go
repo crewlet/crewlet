@@ -121,17 +121,16 @@ var lostWords = map[string]struct{ stream, record, ended bool }{
 }
 
 // lostOn is why the spend of a run of harness, charged result, is short by its lost
-// requests, "" where it is not: by one sent again, said by a field or on a
-// release measured ([lostReleases]); on any other, or one that could not be told,
-// by the words not read there, but where its stream states each ([lostStater]);
-// by a record unread; or by one unanswered as the run ended. A run that left no
-// record of its session (started false) ran no harness, and one charged nothing
-// asked for nothing, so words not read leave neither short.
+// requests, "" where it is not. What its release words is read on a release measured
+// ([lostReleases]) and is words not read on any other, but where its stream states
+// each ([lostStater]). A run that left no record of its session (started false) ran
+// no harness, and one charged nothing asked for nothing: words not read leave
+// neither short.
 //
 // ONE REASON IS NAMED WHERE SEVERAL HOLD, AND IT NEVER HIDES AN ALARM: first one
 // that always raises `spend_unread`, then those the run's own end or a message
-// makes expected ([types.SpendGapWhy.Expected]): a request still out, a side
-// request it gave up, and, always expected, a reply its harness chose to drop.
+// makes expected ([types.SpendGapWhy.Expected]), a sub-agent cut at work
+// ([lostShort]), a request still out, a side request given up, and a reply dropped.
 func lostOn(harness string, result sandbox.Result, started bool, signs lostSigns) types.SpendGapWhy {
 	words, worded := lostWords[harness]
 	unmeasured := worded && started && !slices.Contains(lostReleases[harness], result.HarnessVersion)

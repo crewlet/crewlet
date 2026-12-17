@@ -405,27 +405,70 @@ func TestAContinuedOpenCodeSessionIsReImportedBeforeTheRun(t *testing.T) {
 	})
 }
 
+// A CONTINUED OPENCODE SESSION IS RE-IMPORTED FROM ITS REAL EXPORT, which
+// OpenCode pretty-prints: the gate reads the id it leads with, whitespace
+// stripped, so a real export's `"id": "ses_…"` is the session and the run
+// continues it rather than start a new one
+// ([TestAContinuedOpenCodeSessionIsReImportedBeforeTheRun] holds the order,
+// with the stand-in's compact export).
+//
+// Mutation: match the export's text for the compact `"id":"…"`, and every
+// continued run starts the minted session saying the export names another.
+func TestAContinuedOpenCodeSessionIsReImportedFromItsRealExport(t *testing.T) {
+	t.Parallel()
+	doc, err := os.ReadFile(filepath.Join("testdata", "opencode", "2.3.2", "export.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(doc, []byte(`"id":"`+carriedOpenCode+`"`)) {
+		t.Fatalf("the real export is no longer pretty-printed, so this case tests nothing")
+	}
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		run := runScript(t, scriptOpts{shell: sh, session: &continuingOpenCode, held: []string{carriedOpenCode},
+			env: []string{"FAKE_SESSION_EXPORT=" + string(doc)},
+			req: sandbox.RunRequest{Resume: carriedOpenCode, MCPServers: bridgeOnly}})
+		if run.code != 0 {
+			t.Fatalf("exit %d:\n%s", run.code, run.stderr)
+		}
+		if got := sessionOf(t, run); got != carriedOpenCode {
+			t.Fatalf("the run worked in %q saying %q, want the session it continued, %q", got,
+				recordedWhy(t, run), carriedOpenCode)
+		}
+		if got := readIn(t, run.dir, "imported-session"); got != string(doc)+"\n" {
+			t.Errorf("the re-import was handed %d bytes, want the real export's %d", len(got), len(doc)+1)
+		}
+		if want := "id " + carriedOpenCode + "\ncontinued yes\n"; !strings.HasPrefix(recordOf(t, run), want) {
+			t.Errorf("the record is %q, want it to begin %q", recordOf(t, run), want)
+		}
+	})
+}
+
 // A CONTINUED OPENCODE SESSION THE GATE CANNOT RE-IMPORT STARTS FRESH, saying
 // why, never on the copy as it stood: no database to bound the export's memory
-// by, an export that failed or names another session (the box's copy never
-// deleted for either), a delete that failed, and an import that failed, whose
-// export is kept for the reason to point at.
+// by, an export that failed, leads with no session's id (OpenCode writes
+// `info.id` first) or names another (the box's copy never deleted for any), a delete that failed, and an import that failed,
+// whose export is kept for the reason to point at.
 //
 // Mutation: delete before the export's checks, resume a copy the re-import
 // failed on, or drop the export an import failed on, and a row goes red.
 func TestAContinuedOpenCodeSessionTheGateCannotReImportStartsFresh(t *testing.T) {
 	t.Parallel()
-	other := `{"info":{"id":"` + freshOpenCode + `","title":"crewlet"},"messages":[]}`
+	other := "{\n  \"info\": {\n    \"id\": \"" + freshOpenCode + "\",\n    \"title\": \"crewlet\"\n  },\n  \"messages\": []\n}"
+	reordered := "{\n  \"info\": {\n    \"title\": \"crewlet\",\n    \"id\": \"" + carriedOpenCode + "\"\n  },\n  \"messages\": []\n}"
+	const lead = "does not lead with a session's id"
 	for name, c := range map[string]struct {
 		env              []string
 		noDatabase, kept bool
 		failsAt, said    string
 	}{
-		"no database":      {noDatabase: true, failsAt: "export", said: "its database is not at"},
-		"the export fails": {env: []string{"FAKE_EXPORT_FAILS=1"}, failsAt: "delete", said: "did not export it"},
-		"another session":  {env: []string{"FAKE_SESSION_EXPORT=" + other}, failsAt: "delete", said: "names another session"},
-		"the delete fails": {env: []string{"FAKE_DELETE=fail"}, failsAt: "import", said: "did not delete it"},
-		"the import fails": {env: []string{"FAKE_IMPORT=empty"}, kept: true, said: "did not re-import it"},
+		"no database":       {noDatabase: true, failsAt: "export", said: "its database is not at"},
+		"the export fails":  {env: []string{"FAKE_EXPORT_FAILS=1"}, failsAt: "delete", said: "did not export it"},
+		"another session":   {env: []string{"FAKE_SESSION_EXPORT=" + other}, failsAt: "delete", said: "names another session"},
+		"no info.id":        {env: []string{"FAKE_SESSION_EXPORT={}"}, failsAt: "delete", said: lead},
+		"an id no string":   {env: []string{`FAKE_SESSION_EXPORT={"info":{"id":1}}`}, failsAt: "delete", said: lead},
+		"info.id not first": {env: []string{"FAKE_SESSION_EXPORT=" + reordered}, failsAt: "delete", said: lead},
+		"the delete fails":  {env: []string{"FAKE_DELETE=fail"}, failsAt: "import", said: "did not delete it"},
+		"the import fails":  {env: []string{"FAKE_IMPORT=empty"}, kept: true, said: "did not re-import it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

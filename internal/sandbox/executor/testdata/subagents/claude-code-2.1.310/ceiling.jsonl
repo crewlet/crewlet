@@ -1,0 +1,14 @@
+{"type":"system","subtype":"init"}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_2f072c95cc47","model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"tool_use","id":"toolu_546caa36608147fa","name":"Agent","input":{"description":"sub 1","prompt":"SUBTASKMARK-1 run the steps, then answer"}}]}}
+{"type":"system","subtype":"task_started","task_id":"ae1178207b276e921","task_type":"local_agent","is_backgrounded":true,"tool_use_id":"toolu_546caa36608147fa"}
+{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_546caa36608147fa"}]}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_539afc2baeb5","model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"tool_use","id":"toolu_aa813b859b9245b4","name":"Bash","input":{"command":"echo m","description":"run it"}}]}}
+{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_aa813b859b9245b4","is_error":false}]}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_499c22dcbd2c","model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"text","text":"MAIN-DONE"}]}}
+{"type":"assistant","parent_tool_use_id":"toolu_546caa36608147fa","message":{"id":"msg_1397e20ea7f8","model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"tool_use","id":"toolu_9c3e84da47c845d3","name":"Bash","input":{"command":"echo s1-1","description":"run it"}}]}}
+{"type":"user","parent_tool_use_id":"toolu_546caa36608147fa","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9c3e84da47c845d3","is_error":false}]}}
+{"type":"assistant","parent_tool_use_id":"toolu_546caa36608147fa","message":{"id":"msg_6318e5a0e1e2","model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"tool_use","id":"toolu_4d0d9adaea1b42ae","name":"Bash","input":{"command":"echo s1-2","description":"run it"}}]}}
+{"type":"user","parent_tool_use_id":"toolu_546caa36608147fa","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_4d0d9adaea1b42ae","is_error":false}]}}
+{"type":"system","subtype":"task_updated","task_id":"ae1178207b276e921","patch":{"status":"killed","end_time":1797440464448}}
+{"type":"system","subtype":"task_notification","task_id":"ae1178207b276e921","status":"stopped","tool_use_id":"toolu_546caa36608147fa"}
+{"type":"result","subtype":"success","is_error":false,"result":"MAIN-DONE"}

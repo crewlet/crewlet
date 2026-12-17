@@ -48,6 +48,10 @@ func (p Paths) GrokDaemonLogs() string { return p.GrokHome() + "/agent-host/daem
 // began, a line each ([grokRunStart]), for its spend and count.
 func (p Paths) GrokDaemonStart() string { return p.WorkDir() + "/grok-daemon-start" }
 
+// GrokLog is Grok's own log, a line an event, each naming its session: its
+// `agent-host live turn` lines say how the main agent's turns went.
+func (p Paths) GrokLog() string { return p.GrokHome() + "/logs/unified.jsonl" }
+
 // GrokSkills is where a Grok Build run's own skills are written, one directory
 // each, named as listed (`crewlet:<name>`): the box home's `.grok/skills`,
 // which Grok lists by each file's absolute path (measured on 2.0.15).

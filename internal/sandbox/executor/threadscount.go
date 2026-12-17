@@ -1,0 +1,444 @@
+package executor
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// A HARNESS THAT KEEPS A RECORD FOR EACH OF ITS AGENTS (Muse Code's
+// session.jsonl, Kimi Code's wire.jsonl, Claude Code's transcripts) is counted
+// off all of them: the main agent's, named in [Paths.CountRecord], and each
+// sub-agent's, named as the run starts it ([threadRecords]). Its cap holds each
+// agent apart, so only their sum says what the run asked its model.
+
+// threadRecords is where a harness keeps its sub-agents' records, and how they
+// are counted.
+type threadRecords struct {
+	// names is the file the script names them in, each on a line of its own,
+	// `<lines before the launch> <path>`.
+	names func(Paths) string
+	// holds reports whether path is a sub-agent's record where the harness
+	// keeps them: beside the main agent's, root, or anywhere it keeps one for a
+	// count that reads no root (""). The run can write the names too.
+	holds func(paths Paths, root, path string) bool
+	// record is one of them as a record, counted as the main agent's is.
+	record recordCounted
+}
+
+// threadRecordsCount is the count off a run's agents' records: live, as they
+// grow, and, for a harness whose collection reads them too
+// ([childrenBesideStream]), whole.
+type threadRecordsCount struct {
+	// root is the main agent's record, nil for a harness whose stream counts
+	// that agent; as is how each sub-agent's is read.
+	root    *recordCount
+	as      recordCount
+	of      threadRecords
+	spawned []*recordCount
+	most    sandbox.RequestCount
+}
+
+// threadRecordsOf is the count off root, the main agent's record, and its
+// sub-agents' as of.
+func threadRecordsOf(root *recordCount, of threadRecords) *threadRecordsCount {
+	return &threadRecordsCount{root: root, of: of,
+		as: recordCount{bound: root.bound, readBytes: root.readBytes, inFlight: root.inFlight}}
+}
+
+// Read implements [boxCount]: a record that could not be read fails the read,
+// the others' count still standing.
+func (c *threadRecordsCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
+	return c.read(ctx, box, false)
+}
+
+// read is [threadRecordsCount.Read]; with end the job is over, and each record
+// is read as one version ([recordCount.oneVersion]).
+func (c *threadRecordsCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (sandbox.RequestCount, error) {
+	var errs []error
+	under, records := "", []*recordCount{}
+	if c.root != nil {
+		_, err := c.root.read(ctx, box, end)
+		errs = append(errs, err)
+		under, records = c.root.path, append(records, c.root)
+	}
+	if c.root == nil || under != "" {
+		errs = append(errs, c.name(ctx, box, under, end))
+	}
+	for _, s := range c.spawned {
+		_, err := s.read(ctx, box, end)
+		errs = append(errs, err)
+	}
+	requests, undecided := 0, 0
+	for _, r := range append(records, c.spawned...) {
+		requests += r.most.Requests
+		undecided += r.most.Undecided
+	}
+	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.as.inFlight,
+		Undecided: max(c.most.Undecided, undecided)}
+	return c.most, errors.Join(errs...)
+}
+
+// name starts a count of each sub-agent's record the script newly named, held
+// to its place: [spawnedRecordsMost] of them live, every one at the collection.
+func (c *threadRecordsCount) name(ctx context.Context, box sandbox.Sandbox, root string, end bool) error {
+	paths := PathsFor(box)
+	raw, err := box.ReadFile(ctx, c.of.names(paths))
+	if err != nil {
+		return fmt.Errorf("executor: reading the names of the run's sub-agents' records: %w", err)
+	}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if !end && len(c.spawned) >= spawnedRecordsMost {
+			return nil
+		}
+		before, named, ok := strings.Cut(line, " ")
+		skip := lineCount(before)
+		if !ok || skip < 0 || !c.of.holds(paths, root, named) || slices.ContainsFunc(c.spawned,
+			func(r *recordCount) bool { return r.path == named }) {
+			continue
+		}
+		c.spawned = append(c.spawned, &recordCount{harness: c.of.record, path: named, skip: skip,
+			bound: c.as.bound, readBytes: c.as.readBytes, inFlight: c.as.inFlight})
+	}
+	return nil
+}
+
+// partsUnder is p's parts below the directory under, false where it is not
+// below it or a part climbs, stays or names nothing, so it would clean to
+// another path.
+func partsUnder(under, p string) ([]string, bool) {
+	rest, ok := strings.CutPrefix(p, under+"/")
+	if !ok {
+		return nil, false
+	}
+	parts := strings.Split(rest, "/")
+	if slices.ContainsFunc(parts, func(part string) bool { return part == "" || part == "." || part == ".." }) {
+		return nil, false
+	}
+	return parts, true
+}
+
+// threadsBesideStream is a [threadsCounted] harness whose stream shows its main
+// agent's requests as they are made too, so its live count is the larger of the
+// two: a record the script could not name costs nothing the stream shows.
+type threadsBesideStream interface {
+	threadsCounted
+	besideStream()
+}
+
+// mainRequester is a decoder that tells its main agent's requests from its
+// sub-agents' ([childrenBesideStream]).
+type mainRequester interface{ mainRequests() int }
+
+// mainRequests is the main agent's own requests dec shows, 0 where it does not
+// tell them apart ([sandbox.RequestCount.Main]).
+func mainRequests(dec Decoder) int {
+	if m, ok := dec.(mainRequester); ok {
+		return m.mainRequests()
+	}
+	return 0
+}
+
+// childrenBesideStream is a harness whose stream shows every request of its main
+// agent and not every one of its sub-agents', whose records show them all: its
+// count, live and at its collection alike, is the stream's of the main agent
+// ([sandbox.RequestCount.Main]) and the records' of the rest, or the stream's
+// whole where that is larger.
+type childrenBesideStream interface {
+	childRecords() threadRecords
+}
+
+// childCounter is the live count of a [childrenBesideStream] harness's run.
+type childCounter struct{ children *threadRecordsCount }
+
+// childCounter is one count of the job off h's sub-agents' records, reading at
+// most readBytes of each at a time.
+func (r *Runner) childCounter(h childrenBesideStream, readBytes int64) childCounter {
+	return childCounter{&threadRecordsCount{of: h.childRecords(), as: recordCount{bound: r.lineBound,
+		readBytes: readBytes, inFlight: r.harness.Events().InFlight()}}}
+}
+
+// Sources implements [sandbox.Counter].
+func (childCounter) Sources() (streamed, boxed bool) { return true, true }
+
+// Read implements [sandbox.Counter]: a record that could not be read fails the
+// read, the others' count still standing.
+func (c childCounter) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount) (sandbox.RequestCount, error) {
+	return c.read(ctx, box, stream, false)
+}
+
+func (c childCounter) read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount, end bool) (sandbox.RequestCount, error) {
+	children, err := c.children.read(ctx, box, end)
+	return reachOf(stream, sandbox.RequestCount{Requests: stream.Main + children.Requests, InFlight: stream.InFlight,
+		Undecided: stream.Undecided + children.Undecided}), err
+}
+
+// threadsNamed defines the script's `crthreads`, which names every agent's
+// record for the count: of the paths list prints, the one the shell pattern
+// root matches in [Paths.CountRecord], once ("" for none), and every other in
+// names, each with the lines it held as the run began off the file lines
+// (`<lines> <path>`, one not listed holding none). Nothing is named where lines
+// was not written: an earlier run's requests are never counted as this one's.
+// $1 is the fresh copy's suffix, so a last naming and a watcher's never write
+// one file.
+func threadsNamed(paths Paths, list, root, lines, names string) string {
+	q := shellword.Quote
+	pointer, lines, names := q(paths.CountRecord()), q(lines), q(names)
+	name := `printf '%s %s\n' "${n:-0}" "$f"`
+	if root != "" {
+		name = `case "$f" in ` + root + `) [ -s ` + pointer + ` ] || { printf '%s\n%s\n' "$f" "${n:-0}" > ` + pointer +
+			`.next && mv -f ` + pointer + `.next ` + pointer + `; } ;; *) ` + name + ` ;; esac`
+	}
+	return `crthreads() { crplain ` + lines + ` || return 0; { ` + list + `; } | LC_ALL=C sort | while IFS= read -r f; do crplain "$f" || continue; ` +
+		`n=; [ ! -s ` + lines + ` ] || n=$(while IFS=' ' read -r a b; do [ "$b" != "$f" ] || { echo "$a"; break; }; done < ` + lines + `); ` +
+		name + `; done > ` + names + `"${1:-.next}" && mv -f ` + names + `"${1:-.next}" ` + names + `; }
+`
+}
+
+// threadsWatch is the two parts of a run's script around its harness that keep
+// `crthreads` ([threadsNamed]) named for the live count: a watcher started
+// before the launch, every [spawnedRecordsPoll] seconds, and its stop.
+func threadsWatch() (start, stop string) {
+	return `( while kill -0 $$ 2> /dev/null; do crthreads; sleep ` + spawnedRecordsPoll + `; done ) &
+ctp=$!
+`, `kill "$ctp" 2> /dev/null
+`
+}
+
+// KIMI CODE.
+
+// kimiStepNeedle is what a wire.jsonl line that begins a step holds, one model
+// request each, written as the request is made: 2.7.2 wrote as many as the
+// stand-in was asked in fifteen runs, main agent and sub-agents alike, the one
+// an end cut off included. A string's own quotes are escaped, so no tool's
+// output or message holds it.
+const (
+	kimiLoopPrefix = `{"type":"context.append_loop_event"`
+	kimiStepNeedle = `"event":{"type":"step.begin"`
+)
+
+// kimiRequest reports whether a wire.jsonl line is one of its agent's model
+// requests: a step's beginning ([kimiStepNeedle]), or the usage of a
+// compaction's, which no step holds (`usageScope: session`).
+func kimiRequest(line []byte) bool {
+	if bytes.HasPrefix(line, []byte(kimiLoopPrefix)) {
+		return bytes.Contains(line, []byte(kimiStepNeedle))
+	}
+	var u struct {
+		Type  string `json:"type"`
+		Scope string `json:"usageScope"`
+	}
+	return bytes.HasPrefix(line, []byte(`{"type":"usage.record"`)) && json.Unmarshal(line, &u) == nil && u.Scope == "session"
+}
+
+// kimiMain is the main agent's id, the directory its record is in.
+const kimiMain = "main"
+
+// liveRecord implements [recordCounted]: the main agent's wire.jsonl, and its
+// lines as the run began ([kimiThreads]).
+func (Kimi) liveRecord(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, int, bool, error) {
+	return recordPlace{root: paths.KimiSessions(), depth: 4,
+		name: regexp.MustCompile(`^wire\.jsonl$`)}.named(ctx, box, paths)
+}
+
+// recordTally implements [recordCounted].
+func (Kimi) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, error) {
+	return &kimiWireCount{}, nil
+}
+
+// threadsCount implements [threadsCounted].
+func (Kimi) threadsCount(root *recordCount) boxCount {
+	return threadRecordsOf(root, threadRecords{names: Paths.KimiAgentRecords, holds: kimiAgentPlace, record: Kimi{}})
+}
+
+// besideStream implements [threadsBesideStream]: the stream shows the main
+// agent's turns alone.
+func (Kimi) besideStream() {}
+
+// kimiAgentPlace reports whether p is a sub-agent's record of the session whose
+// main agent's is root: `agents/<id>/wire.jsonl` beside it.
+func kimiAgentPlace(_ Paths, root, p string) bool {
+	agents, ok := strings.CutSuffix(root, "/"+kimiMain+"/wire.jsonl")
+	if !ok {
+		return false
+	}
+	parts, ok := partsUnder(agents, p)
+	return ok && len(parts) == 2 && parts[0] != kimiMain && parts[1] == "wire.jsonl"
+}
+
+// kimiWireCount counts one agent's wire.jsonl as the collection counts the
+// lines the script appends of it ([kimiRequest], [kimiUsage]).
+type kimiWireCount struct{ n, unread int }
+
+func (k *kimiWireCount) Line(line []byte) {
+	if kimiRequest(line) {
+		k.n++
+	}
+}
+
+// Skipped judges a line too long to decode by its opening, where the wire
+// names its type and an event's.
+func (k *kimiWireCount) Skipped(line LongLine) {
+	switch {
+	case bytes.HasPrefix(line.Head, []byte(kimiLoopPrefix)):
+		if bytes.Contains(line.Head, []byte(kimiStepNeedle)) {
+			k.n++
+		}
+	case bytes.HasPrefix(line.Head, []byte(`{"type":"usage.record"`)):
+		switch windowField(line.Head, "usageScope", false) {
+		case "session":
+			k.n++
+		case "":
+			k.unread++
+		}
+	}
+}
+
+func (k *kimiWireCount) requests() int  { return k.n }
+func (k *kimiWireCount) undecided() int { return k.unread }
+
+// kimiThreads is the part of a run's script that defines what its watcher names
+// every agent's record by ([threadsNamed]): those of the run's session, once
+// its driver reported it ([kimiSessionOf]), past the lines each held as the run
+// began ([kimiLinesBefore]).
+func kimiThreads(paths Paths) string {
+	return threadsNamed(paths, strings.TrimSuffix(kimiSessionOf(paths), "\n")+`
+[ -z "$s" ] || printf '%s\n' `+shellword.Quote(paths.KimiSessions())+`/*/"$s"/agents/*/wire.jsonl`,
+		"*/agents/"+kimiMain+"/wire.jsonl", paths.KimiLinesBefore(), paths.KimiAgentRecords())
+}
+
+// CLAUDE CODE.
+
+// claudeAgentName is a sub-agent's transcript's file name.
+var claudeAgentName = regexp.MustCompile(`^agent-[0-9A-Za-z_-]+\.jsonl$`)
+
+// childRecords implements [childrenBesideStream]. THE STREAM LEAVES OUT a
+// foreground sub-agent's last reply and every request of a workflow's agents
+// (measured on 2.1.310 and 2.1.330: 6 of 7, 12 of 14 and 4 of 8); their
+// transcripts held every one. The main agent's transcript is never counted
+// off: the stream shows its every reply, and the harness trims that file as it
+// grows ([claudeLocalGCFloor]), never a sub-agent's.
+func (ClaudeCode) childRecords() threadRecords {
+	return threadRecords{names: Paths.ClaudeAgentRecords, holds: claudeAgentPlace, record: claudeAgentRecord{}}
+}
+
+// claudeAgentPlace reports whether p is a sub-agent's transcript: in its
+// session's sidecar, `projects/<project>/<session>/subagents`, or, a workflow's
+// agent's, in `workflows/<id>` there.
+func claudeAgentPlace(paths Paths, _, p string) bool {
+	parts, ok := partsUnder(paths.ClaudeConfigDir()+"/projects", p)
+	return ok && (len(parts) == 4 || len(parts) == 6 && parts[3] == "workflows") && parts[2] == "subagents" &&
+		claudeAgentName.MatchString(parts[len(parts)-1])
+}
+
+// claudeAgentRecord is a sub-agent's transcript as a record: its place is in the
+// names the script wrote.
+type claudeAgentRecord struct{}
+
+// liveRecord implements [recordCounted]; a count of one starts at its path.
+func (claudeAgentRecord) liveRecord(context.Context, sandbox.Sandbox, Paths) (string, int, bool, error) {
+	return "", 0, false, nil
+}
+
+// recordTally implements [recordCounted].
+func (claudeAgentRecord) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, error) {
+	return &claudeAgentCount{}, nil
+}
+
+// claudeAgentCount counts one sub-agent's transcript by the stream's rule
+// ([claudeEvents.Requests]): each assistant message's id once, however many
+// lines repeat it, never a `<synthetic>` one, and one for each compaction.
+//
+// A FORK'S OPENS WITH ITS PARENT'S REPLY, the one that started it, between its
+// `fork-context-ref` line and its first user line (measured on 2.1.310 and
+// 2.1.330): the stream counts that one as the main agent's.
+type claudeAgentCount struct {
+	ids                 idSet
+	compactions, unread int
+	parents             bool
+}
+
+// claudeForkRef is the type of the line a fork's transcript opens with.
+const claudeForkRef = "fork-context-ref"
+
+func (c *claudeAgentCount) Line(line []byte) {
+	assistant := bytes.Contains(line, []byte(`"assistant"`))
+	if !assistant && !c.parents && !bytes.Contains(line, []byte(subtypeCompactBoundary)) &&
+		!bytes.Contains(line, []byte(claudeForkRef)) {
+		return
+	}
+	var entry struct {
+		Type    string `json:"type"`
+		Subtype string `json:"subtype"`
+		Message struct {
+			ID    string `json:"id"`
+			Model string `json:"model"`
+		} `json:"message"`
+	}
+	switch err := json.Unmarshal(line, &entry); {
+	case err != nil:
+		if assistant {
+			c.unread++
+		}
+	case entry.Type == claudeForkRef:
+		c.parents = true
+	case entry.Type == "user":
+		c.parents = false
+	case entry.Type == "system" && entry.Subtype == subtypeCompactBoundary:
+		c.compactions++
+	case entry.Type == "assistant" && !c.parents && entry.Message.ID != "" && entry.Message.Model != claudeSynthetic:
+		c.ids.add(entry.Message.ID)
+	}
+}
+
+// claudeLongID is a reply's id where a transcript line opens its message with
+// it, as 2.1.330 writes one.
+var claudeLongID = regexp.MustCompile(`"message":\{"id":"([0-9A-Za-z_-]+)"`)
+
+// Skipped reads a reply too long to decode at its opening, where its message's
+// id is; a reply whose opening names none may be a request of its own.
+func (c *claudeAgentCount) Skipped(line LongLine) {
+	switch id := claudeLongID.FindSubmatch(line.Head); {
+	case bytes.Contains(line.Head, []byte(`"role":"user"`)):
+		c.parents = false
+	case c.parents:
+	case bytes.Contains(line.Head, []byte(`"model":"`+claudeSynthetic+`"`)):
+	case id != nil:
+		c.ids.add(string(id[1]))
+	case bytes.Contains(line.Head, []byte(`"role":"assistant"`)):
+		c.unread++
+	}
+}
+
+func (c *claudeAgentCount) requests() int  { return c.ids.len() + c.compactions }
+func (c *claudeAgentCount) undecided() int { return c.unread }
+
+// ClaudeThreadLines is where a Claude Code run's script records how many lines
+// each sub-agent's transcript of a session it continues held as it began.
+func (p Paths) ClaudeThreadLines() string { return p.WorkDir() + "/claude-thread-lines" }
+
+// ClaudeAgentRecords is where a Claude Code run's script names its sub-agents'
+// transcripts ([threadRecords.names]).
+func (p Paths) ClaudeAgentRecords() string { return p.WorkDir() + "/claude-agent-records" }
+
+// claudeThreads is the part of a run's script, once its session s is settled,
+// that counts the lines every sub-agent's transcript of it holds already and
+// defines what its watcher names them by ([threadsNamed]). BY NAME, NOT find: an
+// image may hold none, and a session files an agent at two places alone.
+func claudeThreads(paths Paths) string {
+	q := shellword.Quote
+	lines := q(paths.ClaudeThreadLines())
+	dir := q(paths.ClaudeConfigDir()+"/projects") + `/*/"$s"/subagents`
+	list := `printf '%s\n' ` + dir + `/agent-*.jsonl ` + dir + `/workflows/*/agent-*.jsonl`
+	return unreadRecordShell + `{ ` + list + `; } | { cl=; while IFS= read -r f; do [ -f "$f" ] || continue; ` +
+		`n=$(wc -l < "$f") || cl=1; printf '%s %s\n' "${n##* }" "$f"; done > ` + lines + `; [ -z "$cl" ] || rm -f ` + lines + `; }
+` + threadsNamed(paths, list, "", paths.ClaudeThreadLines(), paths.ClaudeAgentRecords())
+}

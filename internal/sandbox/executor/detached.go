@@ -619,7 +619,7 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
 		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next",
-		p.CountRecord(), p.CountRecord() + ".next",
+		p.CountRecord(), p.CountRecord() + ".next", p.Over(),
 		// THE ERROR STREAM TOO, and the event stream below, so each job
 		// writes them as new files: a `>` into the last job's would cut it
 		// under a read of it still under way, which then joins two jobs'
@@ -1281,11 +1281,15 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		window    int64
 		limits    string
 		requests  int
+		main      int
 		unheld    string
 		inFlight  int
 		undecided int
 		gap       types.SpendGap
 		gapWhy    types.SpendGapWhy
+		subagents types.SubagentGap
+		shells    []string
+		more      int
 		lost      lostSigns
 		// noneAnswered is [decodedStream.noneAnswered].
 		noneAnswered bool
@@ -1300,9 +1304,11 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			refused = append(refused, refusal)
 		}
 		result, spent, request = streamed.result, streamed.spent, streamed.request
-		gap, gapWhy = streamed.gap, streamed.gapWhy
+		gap, gapWhy, subagents = streamed.gap, streamed.gapWhy, streamed.subagents
+		shells, more = streamed.shells, streamed.shellsMore
 		window, limits, ended = streamed.window, streamed.limits, streamed.ended
-		requests, unheld, inFlight = streamed.requests, streamed.unheld, streamed.inFlight
+		requests, main = streamed.requests, streamed.main
+		unheld, inFlight = streamed.unheld, streamed.inFlight
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
 		noneAnswered = streamed.noneAnswered
 		if streamed.unread != "" {
@@ -1321,7 +1327,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	doubted := 0
 	if countedBeside(r.harness) {
 		got, err := r.collectedRecords(ctx, box, sandbox.RequestCount{Requests: requests,
-			Undecided: undecided}, handle.TurnCap)
+			Main: main, Undecided: undecided}, handle.TurnCap)
 		if err != nil {
 			return sandbox.Result{}, err
 		}
@@ -1428,6 +1434,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		// engine's own reading of the model's window.
 		result.ReportedWindow = window
 		result.Limits = limits
+		result.SubagentGap = subagents
+		result.ShellsStopped, result.ShellsStoppedMore = shells, more
 	}
 
 	// Which session the run took up, as its script recorded before its harness
@@ -1948,7 +1956,7 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 	error) {
 	stream := pieces.stream
 	if stream.refusal != "" {
-		return decodedStream{request: contextRead{why: "the run's event stream was not read: " +
+		return decodedStream{subagents: types.SubagentUnknown, request: contextRead{why: "the run's event stream was not read: " +
 			stream.refusal}, gap: types.SpendUnknown, gapWhy: types.SpendWhyStreamRefused}, stream.refusal, nil
 	}
 	if !keepLast {
@@ -1983,7 +1991,7 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 	case read.change == sandbox.FileChanged:
 		refusal := stream.withhold(sandbox.WithheldChanged, changedPiece(stream.path, stream.what,
 			stream.from+read.read, stream.size))
-		return decodedStream{request: contextRead{why: "the run's event stream was not read: " + refusal},
+		return decodedStream{subagents: types.SubagentUnknown, request: contextRead{why: "the run's event stream was not read: " + refusal},
 			gap: types.SpendUnknown, gapWhy: types.SpendWhyStreamChanged}, refusal, nil
 	case !read.whole():
 		decoded.result.Transcript = strings.TrimSpace(unendedNote() + "\n" + decoded.result.Transcript)
@@ -2114,8 +2122,9 @@ type decodedStream struct {
 	limits string
 	// ended is whether the stream said how the run ended ([Decoder.Ended]).
 	ended bool
-	// requests is the model requests the stream shows ([Decoder.Requests]).
-	requests int
+	// requests is the model requests the stream shows ([Decoder.Requests]), and
+	// main its main agent's, where it tells them apart ([mainRequester]).
+	requests, main int
 	// unheld is why what holds the run to its cap never ran
 	// ([enforcerReporter]), "" where it ran.
 	unheld string
@@ -2127,6 +2136,13 @@ type decodedStream struct {
 	// ([spendGapper], [Runner.decodeStream]).
 	gap    types.SpendGap
 	gapWhy types.SpendGapWhy
+	// subagents is how the run's answer falls short of its sub-agents' work
+	// ([subagentGapper]), unknown where the stream was not read.
+	subagents types.SubagentGap
+	// shells and shellsMore are the background shells the run's end stopped, as
+	// its result names them ([shellsStopper]).
+	shells     []string
+	shellsMore int
 	// unread is why the run's records were not read whole, as its script said or
 	// left unsaid ([recordMarks]), "" where they were: its requests and spend are
 	// lower bounds.

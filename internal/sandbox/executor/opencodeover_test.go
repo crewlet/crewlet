@@ -1,0 +1,155 @@
+package executor_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+)
+
+// probeOver runs the over plugin under node in a run whose session is ses_main,
+// with the server's events (JSON, a list of lists one instance each), answering
+// the word it leaves.
+func probeOver(t *testing.T, events string) string {
+	t.Helper()
+	options, _ := json.Marshal(map[string]string{"file": filepath.Join(t.TempDir(), "over")})
+	cmd := exec.CommandContext(t.Context(), nodeForNotes(t), "opencode_count_probe.mjs", "opencode_over.js", string(options), events) //nolint:gosec // the probe under test
+	cmd.Env = append(os.Environ(), "CREWLET_RUN_SESSION=ses_main")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("the probe: %v\n%s", err, out)
+	}
+	var got struct {
+		File string `json:"file"`
+	}
+	if err = json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("the probe's report: %v\n%s", err, out)
+	}
+	return got.File
+}
+
+// AN OPENCODE RUN IS OVER ONCE ITS MAIN AGENT AND ITS SUBAGENTS ARE DONE,
+// WHATEVER SHELL STILL RUNS: the plugin's word names the main session's last
+// step, and stands only while no session works, each subagent's end has reached
+// the session that began it, and a shell runs; a turn that failed is in it as
+// the line the client would print. Events are 2.3.2's, in the order it sends
+// them.
+//
+// Mutations, each red: count an ended subagent as told at its end; wait for
+// the shell; leave the word where work began again; keep no failure; judge a
+// copy of an event another instance heard.
+func TestAnOpenCodeRunIsOverThoughAShellStillRuns(t *testing.T) {
+	t.Parallel()
+	id := 0
+	event := func(kind, data string) string {
+		id++
+		return fmt.Sprintf(`{"id":"evt_%d","type":%q,"data":{%s}}`, id, kind, data)
+	}
+	of := func(kind, session string) string { return event(kind, `"sessionID":"`+session+`"`) }
+	step := func(session, message string) string {
+		return of("session.step.started", session) + "," + event("session.step.ended", `"sessionID":"`+session+`","assistantMessageID":"`+message+`"`)
+	}
+	started := of("session.execution.started", "ses_main") + "," + step("ses_main", "msg_1")
+	shell := event("shell.created", `"info":{"id":"sh_1","status":"running"}`)
+	child := event("session.created", `"sessionID":"ses_sub","parentID":"ses_main"`) + "," + of("session.execution.started", "ses_sub")
+	answered := step("ses_main", "msg_2") + "," + of("session.execution.succeeded", "ses_main")
+	childDone := step("ses_sub", "msg_s") + "," + of("session.execution.succeeded", "ses_sub")
+	woken := of("session.execution.started", "ses_main") + "," + step("ses_main", "msg_3") + "," + of("session.execution.succeeded", "ses_main")
+	for name, tc := range map[string]struct{ events, want string }{
+		"a shell alone":                       {started + "," + shell + "," + answered, "^msg_2\n$"},
+		"no shell":                            {started + "," + answered, "^$"},
+		"a shell that ended":                  {started + "," + shell + "," + answered + "," + event("shell.exited", `"id":"sh_1"`), "^$"},
+		"its turn still going":                {started + "," + shell, "^$"},
+		"a subagent at work":                  {started + "," + child + "," + shell + "," + answered, "^$"},
+		"a subagent ended, its main not told": {started + "," + child + "," + shell + "," + answered + "," + childDone, "^$"},
+		"a subagent ended, its main told":     {started + "," + child + "," + shell + "," + answered + "," + childDone + "," + woken, "^msg_3\n$"},
+		"work begun again":                    {started + "," + shell + "," + answered + "," + of("session.execution.started", "ses_main"), "^$"},
+		"a turn that failed": {started + "," + shell + "," + event("session.execution.failed", `"sessionID":"ses_main","error":{"type":"provider.auth","message":"no"}`),
+			`^msg_1\n\{"type":"error","timestamp":\d+,"sessionID":"ses_main","error":\{"type":"provider.auth","message":"no"\}\}\n$`},
+	} {
+		if got := probeOver(t, "["+tc.events+"]"); !regexp.MustCompile(tc.want).MatchString(got) {
+			t.Errorf("%s: the word is %q, want %s", name, got, tc.want)
+		}
+	}
+	// A SECOND INSTANCE HEARS THE SAME EVENTS LATE, up to the main's start.
+	if got := probeOver(t, "[["+started+","+shell+","+answered+"],["+started+"]]"); got != "msg_2\n" {
+		t.Errorf("a copy heard late: the word is %q, want it to stand", got)
+	}
+}
+
+// EVERY OPENCODE RUN LOADS THE PLUGIN THAT SAYS IT IS OVER, wired to its notes
+// or not, capped or not, its word where the run's script looks for it.
+//
+// Mutation: write it for a capped run alone, or hand it another file.
+func TestEveryOpenCodeRunLoadsThePluginThatSaysItIsOver(t *testing.T) {
+	t.Parallel()
+	source, err := os.ReadFile("opencode_over.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, req := range map[string]sandbox.RunRequest{"plain": {Brief: "x"},
+		"capped": {Brief: "x", Limits: sandbox.Limits{MaxTurns: 3}}} {
+		_, raw, b := writeOpenCodeConfigIn(t, req)
+		p := executor.PathsFor(b)
+		var cfg struct {
+			Plugins []json.RawMessage `json:"plugins"`
+		}
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		var over struct {
+			Package string            `json:"package"`
+			Options map[string]string `json:"options"`
+		}
+		for _, entry := range cfg.Plugins {
+			if strings.Contains(string(entry), p.OpenCodeOverPlugin()+`"`) {
+				if err := json.Unmarshal(entry, &over); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if over.Options["file"] != p.OpenCodeOver() {
+			t.Errorf("%s: the plugin writes its word at %q, want %q:\n%s", name, over.Options["file"], p.OpenCodeOver(), raw)
+		}
+		if written, err := b.ReadFile(t.Context(), p.OpenCodeOverPlugin()+"/index.js"); err != nil || !bytes.Equal(written, source) {
+			t.Errorf("%s: the plugin in the box is not opencode_over.js (%v)", name, err)
+		}
+	}
+}
+
+// THE RUN'S SCRIPT ENDS A CLIENT THAT ONLY A SHELL HOLDS, AND THE RUN IS WHAT
+// ITS TURNS WERE: on the plugin's word it waits for the main agent's last step
+// to be in the stream and for the server to list no job but shells, then kills
+// the client, and the run succeeds, or fails with the error the word carries.
+//
+// Mutations, each red: drop the look at the stream, or at the jobs' kinds; leave
+// the killed client's status; drop the failure's line or its status.
+func TestAnOpenCodeScriptEndsAClientOnlyAShellHolds(t *testing.T) {
+	t.Parallel()
+	const failed = `{"type":"error","timestamp":1,"sessionID":"ses_main","error":{"type":"provider.auth","message":"the key was refused"}}`
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		run := runScript(t, scriptOpts{shell: sh, env: []string{"FAKE_OVER=msg_last", "FAKE_JOBS_BUSY=1"}})
+		res := executor.OpenCode{}.Parse([]byte(run.stdout))
+		if run.code != 0 || !res.Success || res.Text != "done" {
+			t.Errorf("exit %d, %+v, want the finished run's success\n%s", run.code, res, run.stderr)
+		}
+		if got := readIn(t, run.dir, "jobs-asked"); got != "printed\nprinted\nprinted\n" {
+			t.Errorf("the jobs were asked for at %q, want once the last step was printed, again while another kind ran, and a second look at shells alone", got)
+		}
+		assertServerStopped(t, run)
+
+		run = runScript(t, scriptOpts{shell: sh, env: []string{"FAKE_OVER=msg_last\n" + failed}})
+		res = executor.OpenCode{}.Parse([]byte(run.stdout))
+		if run.code != 1 || res.Success || !strings.Contains(res.Error, "the key was refused") {
+			t.Errorf("exit %d, success %v, error %q; want the failed turn's", run.code, res.Success, res.Error)
+		}
+	})
+}

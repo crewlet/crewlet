@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -390,7 +392,7 @@ func EachLine(r io.Reader, dec Decoder, bound int) error { return eachLine(r, de
 func CollectedCount(r *Runner, stream []byte) (sandbox.RequestCount, error) {
 	events := r.newEventReading(false)
 	read, err := r.decodeLines(bytes.NewReader(stream), &events, func() bool { return true })
-	return sandbox.RequestCount{Requests: read.requests, InFlight: read.inFlight, Undecided: read.undecided}, err
+	return sandbox.RequestCount{Requests: read.requests, Main: read.main, InFlight: read.inFlight, Undecided: read.undecided}, err
 }
 
 // RecordReadBytes is the most one read of a record's live count takes.
@@ -656,4 +658,41 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	}
 	t.Fatalf("%s reads no record by its script", h.Name())
 	return "", ""
+}
+
+// OverConditions is each runner's [overWatch] condition judged by its stream
+// alone, by harness.
+func OverConditions(p Paths) map[string]string {
+	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p), Grok{}.Name(): grokAgents(p) + grokTurns(p) + grokOver(p)}
+}
+
+// GrokOverStores puts a main session's store whose agent has answered its
+// sub-agent's end, heard.sqlite, and one whose agent has yet to, owed.sqlite, in
+// dir, with the helper p's run has, and answers the node runtime it runs on.
+func GrokOverStores(t *testing.T, p Paths, dir string) string {
+	t.Helper()
+	untar(t, grokFixture(t, "over.session.tgz"), dir)
+	if err := os.WriteFile(p.GrokHelper(), grokHelperScript, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return grokNodeRuntime(t)
+}
+
+// OverScript is a script that runs harness as a runner's does, ended under
+// [overWatch] once over holds, its status and what the watch made of it printed.
+func OverScript(p Paths, harness, over string) string {
+	watch, after := overWatch(p, over, overInterrupt)
+	return endPrologue(p, sandbox.JobStopGrace) + endHarness("") + "k=no\n" + launchWatched(harness, watch, p) + after +
+		`echo "code $code over ${over:-no}"` + "\n"
+}
+
+// ShellsStopped is the shells stream says the end of a run of h stopped.
+func ShellsStopped(h Harness, stream []byte) []string {
+	return shellsOf(h, strings.Split(string(stream), "\n"))
+}
+
+// SubagentGapOf is how far stream says a run of h fell short of its sub-agents.
+func SubagentGapOf(h Harness, stream []byte) types.SubagentGap {
+	gap, _, _ := subagentsOf(h, strings.Split(string(stream), "\n"))
+	return gap
 }

@@ -99,15 +99,21 @@ func (Grok) Command(req sandbox.RunRequest, session Session, paths Paths, _ stri
 }
 
 // grokDenied is every tool of Grok Build 2.0.15 a run removes by name, each one
-// 2.0.15 offers a run and takes as a `--disallowed-tools` name (measured):
-// SwitchMode, which moves the run into plan mode, where it writes nothing and
-// waits on an approval a headless run cannot give; Execute, the workflow
-// realm, whose background runs outlive the turn and whose calls skip the
-// run's hooks; and AskQuestion, which a headless run only answers with "No
-// user is available". Every other tool stays, Task's subagents included
-// ([grokPackAt]). TestGrokDeniesOnlyToolsItIsOffered holds each name to the
-// tools the fixture records 2.0.15 offering.
-var grokDenied = []string{"AskQuestion", "SwitchMode", "Execute"}
+// it offers a run and takes as a `--disallowed-tools` name (measured;
+// TestGrokDeniesOnlyToolsItIsOffered): SwitchMode, into plan mode, which waits
+// on an approval a headless run cannot give; Execute, whose background runs
+// outlive the turn and skip the run's hooks; AskQuestion, answered only "No user
+// is available"; and CreateGoal and UpdateGoal, capped or not, as 2.0.15
+// continues a goal with no bound that stops it cleanly: `--max-turns` holds each
+// turn alone and its hooks fire at a tool's end and after the goal loop, never
+// at a request (measured: 387 requests in 54 s uncapped, 276 in 40 s at a cap
+// of 3, still going). Every other tool stays, Task's subagents included.
+var grokDenied = []string{"AskQuestion", "SwitchMode", "Execute", "CreateGoal", "UpdateGoal"}
+
+// grokShellWait is the seconds Grok Build leaves a run's background shells once
+// its latest turn has ended: a year, past any run's length, as it would stop
+// them under a sub-agent still at work ([grokOver] ends the run instead).
+const grokShellWait = "31536000"
 
 // grokWebTools are Grok Build's own web tools, removed where the entry denies
 // web ([sandbox.RunRequest.WebDenied]): `--disable-web-search`, after which
@@ -147,6 +153,10 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		// /etc/grok's, or an unsigned ~/.grok/requirements.toml for the one
 		// launch it is there at, as Grok deletes it then (measured).
 		"--no-memory",
+		// A SUBAGENT ALWAYS HOLDS A RUN: with this flag Grok waits on its
+		// subagents with no limit, in place of one wait for them and the shells,
+		// ten minutes, that a subagent was cut at.
+		"--background-shell-timeout", grokShellWait,
 		"--disallowed-tools", q(strings.Join(grokDenied, ",")),
 	}
 	if req.WebDenied {
@@ -210,10 +220,18 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// THE DAEMON LOGS AS THE RUN BEGINS, for its spend and count ([grokRunStart]).
 	b.WriteString(grokRunStart(paths))
 	b.WriteString(recordsDue())
-	b.WriteString(launchHarness(strings.Join(parts, " "), paths))
+	b.WriteString(grokAgents(paths))
+	b.WriteString(grokTurns(paths))
+	watch, unwatch := overWatch(paths, grokOver(paths), overInterrupt)
+	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
+	b.WriteString(unwatch)
 	line(`grokput; trap - EXIT TERM INT HUP`)
 	// BEFORE THE DAEMON LINES' MARK, after which every line is a log's.
 	b.WriteString(grokMemoryWritten(paths))
+	b.WriteString(grokShells(paths))
+	b.WriteString(grokAgentsEnded())
+	line(`! grokturn | grep -qF '"outcome":"Completed"' || printf '\n%%s\n' %s`, q(`{"type":"`+grokTurnDone+`"}`))
+	line(`[ -z "$over" ] || printf '\n%%s\n' %s`, q(`{"type":"`+grokOverEvent+`"}`))
 	b.WriteString(grokDaemonUsage(paths))
 	b.WriteString(grokNode(paths))
 	b.WriteString(grokMainRecord(paths))
