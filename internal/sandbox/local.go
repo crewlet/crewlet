@@ -248,7 +248,7 @@ func (l boxLayout) envFile() string { return filepath.Join(l.records(), envRecor
 // job it names and nothing else. Only the exec knows the group: the handle is
 // the job's first process, which leads none. A record of the engine's, out of
 // the job's reach, since what is signalled through it is read back from it.
-func (l boxLayout) groupFile() string { return filepath.Join(l.records(), groupRecord) }
+func (l boxLayout) startFile() string { return filepath.Join(l.records(), startRecord) }
 
 // witnessFile records the engine process that last saw the box's job running,
 // which is how a job its engine's restart killed is told from one that ended
@@ -264,7 +264,7 @@ const (
 	runRecord         = "run.json"
 	envRecord         = "env"
 	witnessRecord     = "witness"
-	groupRecord       = "job.group"
+	startRecord       = "job.start"
 )
 
 // seededCredential is one login file a box was seeded with, as the box's
@@ -875,33 +875,27 @@ func removeRecord(l boxLayout, name string) error {
 	return nil
 }
 
-// containerJobGroup is the in-container process group a container box
-// recorded for the job pid names as it started ([boxLayout.groupFile]), false
-// where there is none: an older build's job, a runtime whose exec led no
-// session of its own ([containerBox.StartBackground]), another job's record,
-// or an unreadable one, which is said. A job with none is killed through its
-// first process's group ([killFirstProcessGroup]).
-func containerJobGroup(l boxLayout, pid int) (int, bool) {
-	raw, err := readRecord(l, groupRecord)
+// containerJobStart is what a container box recorded of the job pid names as it
+// started ([boxLayout.startFile]), the zero value where there is none: another
+// job's record, or an unreadable one, which is said. The sweep then reads the
+// same words off the job's first process ([sweepKnown]).
+func containerJobStart(l boxLayout, pid int) jobStart {
+	raw, err := readRecord(l, startRecord)
 	if absent(err) {
-		return 0, false
+		return jobStart{}
 	}
 	if err != nil {
-		localLog.Warn("local_sandbox_job_group_unreadable", "sandbox_id", l.id, "path", l.groupFile(),
-			"error", err.Error(), "detail", "the job's process group in its container could not be read, "+
-				"so its kill reads the group off the job's first process instead")
-		return 0, false
+		localLog.Warn("local_sandbox_job_start_unreadable", "sandbox_id", l.id, "path", l.startFile(),
+			"error", err.Error(), "detail", "when the job started in its container could not be read, "+
+				"so its kill reads it off the job's first process instead")
+		return jobStart{}
 	}
-	fields := strings.Fields(string(raw))
-	if len(fields) != 2 {
-		return 0, false
+	var job jobStart
+	var first int
+	if n, err := fmt.Sscan(string(raw), &job.start, &job.group, &first); err != nil || n != 3 || first != pid {
+		return jobStart{}
 	}
-	group, groupErr := strconv.Atoi(fields[0])
-	job, jobErr := strconv.Atoi(fields[1])
-	if groupErr != nil || jobErr != nil || group < 2 || job != pid {
-		return 0, false
-	}
-	return group, true
+	return job
 }
 
 // killJobGroup ends a direct box's job and leaves the box and its files

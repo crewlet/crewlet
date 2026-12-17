@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,12 +15,43 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// reap serves spawns until the suite closes the socket, then kills what is
-// left and returns.
+// reap runs the pod's runtime below this process, says its pid on stdout, and
+// reaps whatever the pod orphans until the runtime is over, which is the pod's
+// end: then it kills what is left and returns.
 func reap() error {
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("PR_SET_CHILD_SUBREAPER: %w", err)
 	}
+	if err := os.Setenv(reaperEnv, asRuntime); err != nil {
+		return err
+	}
+	served, err := os.StartProcess(os.Args[0], os.Args[:1], &os.ProcAttr{
+		Env:   os.Environ(),
+		Files: []*os.File{nil, nil, os.Stderr, os.NewFile(3, "spawns")}})
+	if err != nil {
+		return fmt.Errorf("start the pod's runtime: %w", err)
+	}
+	fmt.Println(served.Pid)
+	for {
+		var ws syscall.WaitStatus
+		pid, err := syscall.Wait4(-1, &ws, 0, nil)
+		switch {
+		case errors.Is(err, syscall.EINTR):
+		case err != nil:
+			return fmt.Errorf("wait for the pod's processes: %w", err)
+		case pid == served.Pid:
+			killAll()
+			if ws.ExitStatus() != 0 {
+				return fmt.Errorf("the pod's runtime ended %v", ws)
+			}
+			return nil
+		}
+	}
+}
+
+// serveExecs is the pod's runtime: it serves spawns until the suite closes the
+// socket, which is the pod's end.
+func serveExecs() error {
 	conn, err := net.FileConn(os.NewFile(3, "reaper"))
 	if err != nil {
 		return err
@@ -30,16 +60,15 @@ func reap() error {
 	if !ok {
 		return errors.New("fd 3 is no unix socket")
 	}
-	r := &reaper{status: map[int]*os.File{}, spawned: make(chan struct{}, 1)}
+	r := &execs{status: map[int]*os.File{}, spawned: make(chan struct{}, 1)}
 	go r.wait()
-	buf, oob := make([]byte, 1<<16), make([]byte, unix.CmsgSpace(4*4))
+	buf, oob := make([]byte, 1<<18), make([]byte, unix.CmsgSpace(4*4))
 	for {
 		n, oobn, _, _, err := sock.ReadMsgUnix(buf, oob)
 		if errors.Is(err, io.EOF) {
 			break // THE SUITE CLOSED THE SOCKET: the pod ended. Go reads a seqpacket's zero read as EOF.
 		}
 		if err != nil {
-			r.killAll()
 			return fmt.Errorf("read a spawn: %w", err)
 		}
 		files, err := received(oob[:oobn])
@@ -59,7 +88,6 @@ func reap() error {
 		}
 		r.start(req, files)
 	}
-	r.killAll()
 	return nil
 }
 
@@ -82,9 +110,9 @@ func received(oob []byte) ([]*os.File, error) {
 	return files, nil
 }
 
-// reaper is the state of one pod's reaper: where each exec shell's status
+// execs is the state of one pod's runtime: where each exec shell's status
 // goes, by its pid.
-type reaper struct {
+type execs struct {
 	mu      sync.Mutex
 	status  map[int]*os.File
 	spawned chan struct{}
@@ -93,7 +121,7 @@ type reaper struct {
 // start starts req's shell in a session of its own on its three files, its
 // status to go to the fourth. Held under the lock, so the wait that reaps the
 // shell finds where its status goes.
-func (r *reaper) start(req spawn, files []*os.File) {
+func (r *execs) start(req spawn, files []*os.File) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	proc, err := os.StartProcess(req.Argv[0], req.Argv, &os.ProcAttr{Dir: req.Dir, Env: req.Env,
@@ -113,10 +141,10 @@ func (r *reaper) start(req spawn, files []*os.File) {
 	}
 }
 
-// wait reaps every child, an exec shell or a job its exit orphaned, and
+// wait reaps every exec's shell, what it orphaned being the reaper's, and
 // writes each shell's status as a shell reports it: its exit, or 128 and
 // the signal that ended it.
-func (r *reaper) wait() {
+func (r *execs) wait() {
 	for {
 		var ws syscall.WaitStatus
 		pid, err := syscall.Wait4(-1, &ws, 0, nil)
@@ -144,19 +172,19 @@ func (r *reaper) wait() {
 	}
 }
 
-// killAll kills every process below this one until none is left, the wait
-// reaping each.
-func (r *reaper) killAll() {
+// killAll kills every process below this one until none is left, and reaps
+// each.
+func killAll() {
 	self := os.Getpid()
 	for {
-		left := descendants(self)
-		if len(left) == 0 {
-			return
-		}
-		for _, pid := range left {
+		for _, pid := range descendants(self) {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
-		runtime.Gosched()
+		// Blocks for one to end, so a listing is read again only once it can
+		// have changed; ECHILD is nothing left.
+		if _, err := syscall.Wait4(-1, nil, 0, nil); err != nil && !errors.Is(err, syscall.EINTR) {
+			return
+		}
 	}
 }
 

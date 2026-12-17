@@ -102,6 +102,7 @@ type Cluster struct {
 type reaperConn struct {
 	sock *net.UnixConn
 	cmd  *exec.Cmd
+	ends podEnds
 }
 
 // New is an empty cluster, stopped with t.
@@ -749,29 +750,51 @@ func (c *Cluster) reaperLocked(pod string) (*reaperConn, error) {
 	if err := os.WriteFile(filepath.Join(dir, "run", "env"), env, 0o600); err != nil {
 		return nil, err
 	}
+	r, err := startReaper()
+	if err != nil {
+		return nil, err
+	}
+	c.reapers[pod] = r
+	return r, nil
+}
+
+// startReaper starts a pod's reaper and its runtime, whose pids it waits to
+// hear.
+func startReaper() (_ *reaperConn, err error) {
 	ours, theirs, err := socketPair()
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = theirs.Close() }()
-	cmd := exec.Command(os.Args[0]) //nolint:noctx // the reaper ends when the pod does ([Cluster.endProcesses])
-	cmd.Env = append(os.Environ(), reaperEnv+"=1")
+	cmd := exec.Command(os.Args[0]) //nolint:noctx // the reaper ends when its socket closes
+	cmd.Env = append(os.Environ(), reaperEnv+"="+asReaper)
 	cmd.ExtraFiles = []*os.File{theirs}
 	cmd.Stderr = os.Stderr
-	if err = cmd.Start(); err != nil {
+	says, err := cmd.StdoutPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
 		_ = ours.Close()
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
 	conn, err := net.FileConn(ours)
 	_ = ours.Close()
 	if err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
 		return nil, err
 	}
-	r := &reaperConn{sock: conn.(*net.UnixConn), cmd: cmd}
-	c.reapers[pod] = r
-	return r, nil
+	ends := podEnds{init: cmd.Process.Pid}
+	if _, err = fmt.Fscanln(says, &ends.outside); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("kubetest: the pod's reaper did not say its runtime's pid: %w", err)
+	}
+	return &reaperConn{sock: conn.(*net.UnixConn), cmd: cmd, ends: ends}, nil
 }
 
 // endProcesses ends every process of the pod named name, as its runtime does
@@ -802,14 +825,17 @@ func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []s
 	line, _ := in.ReadString('\n')
 	script := unflatten(strings.TrimSuffix(line, "\n"))
 	moves := c.moves(pod)
-	script = strings.NewReplacer(moves...).Replace(script)
+	script, err := r.ends.inScript(strings.NewReplacer(moves...).Replace(script))
+	if err != nil {
+		return 0, err
+	}
 	line = strings.NewReplacer(`\`, `\\`, "\n", `\n`).Replace(script) + "\n"
 
 	var pipes [4][2]*os.File // stdin, stdout, stderr, status: [ours, theirs] read/write as each needs
 	for i := range pipes {
-		rd, wr, err := os.Pipe()
-		if err != nil {
-			return 0, err
+		rd, wr, pipeErr := os.Pipe()
+		if pipeErr != nil {
+			return 0, pipeErr
 		}
 		if i == 0 {
 			pipes[i] = [2]*os.File{wr, rd}
@@ -827,7 +853,7 @@ func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []s
 	for i := range pipes {
 		theirs[i] = int(pipes[i][1].Fd())
 	}
-	err := sendSpawn(r.sock, req, theirs)
+	err = sendSpawn(r.sock, req, theirs)
 	for i := range pipes {
 		_ = pipes[i][1].Close()
 	}

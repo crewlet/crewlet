@@ -90,6 +90,40 @@ func (r *coordRig) watchEnd(box *FakeSandbox) *steps {
 	return seen
 }
 
+// A FINISHED JOB'S LEFTOVERS END BEFORE ANYTHING OF ITS BOX IS READ, whether it
+// finished inside its cap or the cap has passed since. What a run detached can
+// still write the session, the report and the memory the collection reads.
+//
+// Mutation: collect a finished job without the kill, or after the read, and
+// nothing is killed before it.
+func TestWhatAFinishedJobLeftEndsBeforeItsBoxIsRead(t *testing.T) {
+	t.Parallel()
+	for name, left := range map[string]time.Duration{"inside its cap": time.Hour, "its cap passed": -time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			launched := rig.launchUntil("t1", rig.now.Add(left))
+			rig.coordinator.countRun("swe", StatusRunning)
+			rig.runner.Finish(Result{Success: true, Text: "done"})
+			seen := &steps{}
+			rig.provider.Box(launched.SandboxID).KillJobFunc = func(context.Context, string) error {
+				seen.note("killed")
+				return nil
+			}
+			rig.runner.CollectFunc = func(context.Context) error {
+				seen.note("read")
+				return nil
+			}
+			if err := rig.complete("t1"); err != nil {
+				t.Fatalf("OnCompleted: %v", err)
+			}
+			if got := seen.all(); !slices.Equal(got, []string{"killed", "read"}) {
+				t.Fatalf("the collection went %v, want what the job left killed, then its box read", got)
+			}
+		})
+	}
+}
+
 // A STOP ENDS ITS JOB BEFORE IT TAKES ITS SESSION. The frame that decides the
 // stop closes the run's bridge session and goes; the ending's retry reads the
 // box, and the read ENDS THE JOB first (asks its script, which ends it, then
