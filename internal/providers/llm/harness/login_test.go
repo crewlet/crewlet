@@ -899,7 +899,7 @@ func TestCapturingATokenStillShowsTheOperatorTheVendorsPrompts(t *testing.T) {
 	ui := "Browser didn't open? Use the url below to sign in\nhttps://example.com/oauth?code=true\n"
 	p := fakeProvider(t, map[string]string{"FAKE_STDOUT": ui + "sk-ant-oat01-EXAMPLE\n"},
 		map[string]any{"capture_token_args": []any{"-test.run=TestFakeHarness"},
-			"token_env": "FAKE_TOKEN"})
+			"token_env": "FAKE_TOKEN", "token_prefix": "sk-ant-oat01-"})
 	var seen bytes.Buffer
 	token, err := p.CaptureToken(t.Context(), ownTime, nil, &seen)
 	if err != nil {
@@ -913,25 +913,100 @@ func TestCapturingATokenStillShowsTheOperatorTheVendorsPrompts(t *testing.T) {
 	}
 }
 
-// The captured stream is a rendered UI, not a report: it carries colour,
-// cursor moves, OSC-8 hyperlinks and \r redraws. A frame of decoration must
-// read as empty rather than be stored as the company's credential. Claude
-// Code ends by closing its terminal modes with CSI sequences whose parameter
-// bytes include `>` and `<` (`\x1b[>4m\x1b[<u`, measured on 2.1.310 to 2.1.330),
-// which the pattern read as text. Mutation: narrow the parameter bytes again.
-func TestATerminalFrameIsNotMistakenForAToken(t *testing.T) {
-	t.Parallel()
-	cases := map[string]struct{ raw, want string }{
-		"trailing colour reset":  {"instructions\n\x1b[32msk-ant-oat01-A\x1b[0m\n", "sk-ant-oat01-A"},
-		"osc-8 hyperlink after":  {"sk-ant-oat01-B\n\x1b]8;;https://example.com\x07\x1b]8;;\x07\n", "sk-ant-oat01-B"},
-		"redraw with \\r":        {"waiting...\rsk-ant-oat01-C", "sk-ant-oat01-C"},
-		"decoration only at end": {"sk-ant-oat01-D\n\x1b[?25h\x1b[2K\n", "sk-ant-oat01-D"},
-		"nothing but decoration": {"\x1b[2K\x1b[?25h\n", ""},
-		"terminal modes closed":  {"sk-ant-oat01-E\r\n\x1b[>4m\x1b[<u\x1b[?1004l\x1b[?2004l", "sk-ant-oat01-E"},
+// fixtureToken is the made-up token testdata/claude-code's setup-token outputs
+// were minted with: a real one's length, and its prefix.
+const fixtureToken = "sk-ant-oat01-FAKEfakeFAKE-not_a_real_token_0123456789-" +
+	"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY_AA"
+
+// setupTokenOutput is what release's `claude setup-token` printed on stdout,
+// whole: measured with its sign-in answered by a stand-in and fixtureToken
+// minted, stdin a terminal and stdout a pipe, as the capture runs it.
+func setupTokenOutput(t *testing.T, release string) (path, printed string) {
+	t.Helper()
+	path, err := filepath.Abs(filepath.Join("testdata", "claude-code", "setup-token-"+release+".out"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, c := range cases {
-		if got := lastPrintedLine(c.raw); got != c.want {
-			t.Errorf("%s: lastPrintedLine(%q) = %q, want %q", name, c.raw, got, c.want)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path, string(raw)
+}
+
+// THE TOKEN IS TAKEN BY ITS SHAPE FROM WHAT EACH RELEASE PRINTS. Claude Code
+// prints instructions under the token, two lines on 2.1.310 and 2.1.322 and
+// three on 2.1.330, so the capture took the last line, stored an instruction as
+// the token and reported success. Each release's whole output runs through the
+// capture as the vendor's command, under the shipped profile.
+//
+// Mutation: take the last line again, and every release stores an instruction.
+func TestTheMintedTokenIsTakenByItsShapeFromWhatEachReleasePrints(t *testing.T) {
+	t.Parallel()
+	for _, release := range []string{"2.1.310", "2.1.322", "2.1.330"} {
+		t.Run(release, func(t *testing.T) {
+			t.Parallel()
+			path, _ := setupTokenOutput(t, release)
+			dir := t.TempDir()
+			t.Cleanup(func() { forgetWorkspace(dir) })
+			p, err := New(Config{
+				Key: "sub", Harness: "claude-code", Model: "sonnet", StateDir: dir,
+				Timeout: 30 * time.Second, MaxConcurrent: 1, Auth: Auth{Mode: AuthSubscription},
+				Overrides: map[string]any{"binary": "cat", "capture_token_args": []any{path}},
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			token, err := p.CaptureToken(t.Context(), ownTime, nil, &bytes.Buffer{})
+			if err != nil || token != fixtureToken {
+				t.Errorf("CaptureToken = %q, %v; want the minted token", token, err)
+			}
+		})
+	}
+}
+
+// ONLY THE ONE TOKEN THE OUTPUT HOLDS IS TAKEN, and anything else is refused,
+// since storing a guess loses the token the vendor shows once. The stream is a
+// rendered UI (colour, OSC-8 hyperlinks, \r redraws, the closing sequences of
+// its terminal modes), so a frame of decoration counts as blank, a redraw's
+// repeat as one value, and a line broken at the screen's edge, as the sign-in
+// link above the token is, as a refusal rather than half a token.
+//
+// Mutation: take the first value with the prefix, and two tokens store one; drop
+// the run-on check, and the broken token stores its first half; give the CSI
+// pattern its old parameter bytes, and the closing sequences read as a run-on.
+func TestOnlyTheOneTokenTheOutputHoldsIsTaken(t *testing.T) {
+	t.Parallel()
+	const prefix = "sk-ant-oat01-"
+	_, printed := setupTokenOutput(t, "2.1.330")
+	for _, tc := range []struct{ name, raw, want, refused string }{
+		{name: "the output as printed", raw: printed, want: fixtureToken},
+		{name: "colour around it", raw: "instructions\n\x1b[32msk-ant-oat01-A\x1b[0m\n\nmore words\n",
+			want: "sk-ant-oat01-A"},
+		{name: "an osc-8 hyperlink after it", raw: "sk-ant-oat01-B\n\x1b]8;;https://example.com\x07\x1b]8;;\x07\n",
+			want: "sk-ant-oat01-B"},
+		{name: "a redraw with \\r", raw: "waiting...\rsk-ant-oat01-C", want: "sk-ant-oat01-C"},
+		{name: "redrawn twice", raw: "sk-ant-oat01-D\n\nsk-ant-oat01-D\n", want: "sk-ant-oat01-D"},
+		{name: "the terminal modes closed under it", raw: "sk-ant-oat01-E\r\n\x1b[>4m\x1b[<u\x1b[?1004l\x1b[?2004l",
+			want: "sk-ant-oat01-E"},
+		{name: "a last line that is no token",
+			raw:     strings.Replace(printed, fixtureToken, "", 1),
+			refused: "nothing it printed begins with sk-ant-oat01-"},
+		{name: "nothing but decoration", raw: "\x1b[2K\x1b[?25h\n", refused: "nothing it printed"},
+		{name: "the prefix alone", raw: "Your token starts with sk-ant-oat01-\n", refused: "nothing it printed"},
+		{name: "two tokens", raw: "sk-ant-oat01-F\n\nsk-ant-oat01-G\n", refused: "2 different values"},
+		{name: "a token broken at the screen's edge",
+			raw:     strings.Replace(printed, fixtureToken, fixtureToken[:60]+"\n "+fixtureToken[60:], 1),
+			refused: "runs on into the next line"},
+	} {
+		got, err := mintedToken(tc.raw, prefix)
+		switch {
+		case tc.refused == "" && (err != nil || got != tc.want):
+			t.Errorf("%s: mintedToken = %q, %v; want %q", tc.name, got, err, tc.want)
+		case tc.refused != "" && (err == nil || !strings.Contains(err.Error(), tc.refused)):
+			t.Errorf("%s: mintedToken = %q, %v; want it refused saying %q", tc.name, got, err, tc.refused)
+		case tc.refused != "" && strings.Contains(err.Error(), "sk-ant-oat01-F"):
+			t.Errorf("%s: the refusal shows a value it found: %v", tc.name, err)
 		}
 	}
 }
@@ -1219,7 +1294,7 @@ func TestAHeadlessTokenDoesNotEndALogout(t *testing.T) {
 	if err := p.Logout(t.Context(), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("Logout: %v", err)
 	}
-	p.profile.Binary = "sh"
+	p.profile.Binary, p.profile.TokenPrefix = "sh", "sk-ant-oat01-"
 
 	p.profile.CaptureTokenArgs = []string{"-c", "echo sk-ant-oat01-PRINTED"}
 	if token, err := p.CaptureToken(t.Context(), ownTime, nil, &bytes.Buffer{}); err != nil || token != "sk-ant-oat01-PRINTED" {

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -183,9 +184,13 @@ func (p *Provider) CaptureToken(ctx context.Context, stamp Stamper, in io.Reader
 		}); err != nil {
 		return "", err
 	}
-	token := lastPrintedLine(printed)
-	if token == "" {
-		return "", fmt.Errorf("harness: %q printed no token", p.harness)
+	token, refused := mintedToken(printed, p.profile.TokenPrefix)
+	if refused != nil {
+		// The token, if the vendor minted one, is on the operator's screen:
+		// the mirror above showed them everything the command printed.
+		return "", fmt.Errorf("harness: %s: %w, so nothing was stored; if the sign-in finished, "+
+			"copy the token it showed and pipe it to `crewlet llm login %s -token-stdin`",
+			command, refused, p.key)
 	}
 	return token, nil
 }
@@ -198,26 +203,48 @@ var ansiEscape = regexp.MustCompile(
 		"|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)" + // OSC, both terminators
 		"|\x1b[@-Z\\\\-_]") // the rest
 
-// lastPrintedLine reads the token out of what a minting command printed.
-//
-// The LAST non-empty line, because these commands print their instructions
-// above the token and storing the whole output would store the instructions.
-//
-// Escape sequences come off first, and \r splits a line like \n does: the same
-// interactivity that makes the mirror above necessary means this stream is a
-// rendered UI rather than a report, so it carries cursor moves, colour and
-// OSC-8 hyperlinks, and it redraws in place. A line that is only decoration
-// has to count as EMPTY rather than be stored as a credential — a token has no
-// escape sequence in it, and a frame of one is not a token.
-func lastPrintedLine(raw string) string {
-	cleaned := ansiEscape.ReplaceAllString(raw, "")
-	lines := strings.FieldsFunc(cleaned, func(r rune) bool { return r == '\n' || r == '\r' })
-	for i := len(lines) - 1; i >= 0; i-- {
-		if line := strings.TrimSpace(lines[i]); line != "" {
-			return line
+// mintedToken reads the token a minting command printed by its SHAPE: the one
+// whitespace-delimited value beginning with the profile's token_prefix, which
+// validation requires beside capture_token_args. Never by position: Claude Code
+// prints instructions under the token (two lines on 2.1.310 and 2.1.322, three
+// on 2.1.330). None, or two that differ, is refused: a stored guess loses the
+// token the vendor shows once; a redraw's repeat is one value. A value ending
+// its line with the next running on unspaced is refused too, as a line broken
+// at the screen's edge. Measured, the token never is (the capture's stdout is
+// no terminal, so the UI lays out with no width), but the sign-in link above it
+// is. Escapes come off first, and \r splits a line like \n: the stream is a UI.
+func mintedToken(raw, prefix string) (string, error) {
+	if prefix == "" {
+		return "", errors.New("the harness's profile declares no token_prefix to find its token by")
+	}
+	cleaned := strings.ReplaceAll(ansiEscape.ReplaceAllString(raw, ""), "\r\n", "\n")
+	lines := strings.Split(strings.ReplaceAll(cleaned, "\r", "\n"), "\n")
+	var found []string
+	for i, line := range lines {
+		fields := strings.Fields(line)
+		for j, field := range fields {
+			if !strings.HasPrefix(field, prefix) || field == prefix {
+				continue
+			}
+			if j == len(fields)-1 && i+1 < len(lines) {
+				if next := strings.TrimSpace(lines[i+1]); next != "" && !strings.ContainsFunc(next, unicode.IsSpace) {
+					return "", fmt.Errorf("the value beginning with %s runs on into the next line, "+
+						"so it may be a token broken at the screen's edge", prefix)
+				}
+			}
+			if !slices.Contains(found, field) {
+				found = append(found, field)
+			}
 		}
 	}
-	return ""
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("nothing it printed begins with %s, the harness's token prefix", prefix)
+	case 1:
+		return found[0], nil
+	}
+	return "", fmt.Errorf("it printed %d different values beginning with %s, and taking one would be a guess",
+		len(found), prefix)
 }
 
 // CredentialLogin drives a profile's declared username/password login.

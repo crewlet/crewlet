@@ -1,0 +1,40 @@
+[?2004h[?2031h[?1004hWelcome to Claude Code v2.1.330
+
+ This will guide you through long-lived (1-year) auth token setup for your Claude account. Claude subscription required.
+Welcome to Claude Code v2.1.330
+
+ This will guide you through long-lived (1-year) auth token setup for your Claude account. Claude subscription required.
+
+ Browser didn't open? Use the URL below to sign in (c to copy)
+
+]8;id=LINK;https://claude.ai/oauth/authorize?SHORTLINKhttps://claude.ai/oauth/authorize?SHORTLINK]8;;
+
+ Paste code here if prompted
+ ╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ [7m [27m                                                                                                                   │
+ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[3C[2A[3D[2BWelcome to Claude Code v2.1.330
+
+ This will guide you through long-lived (1-year) auth token setup for your Claude account. Claude subscription required.
+
+ ✢ Finishing sign-in…Welcome to Claude Code v2.1.330
+
+ This will guide you through long-lived (1-year) auth token setup for your Claude account. Claude subscription required.
+
+ * Finishing sign-in…Welcome to Claude Code v2.1.330
+
+ This will guide you through long-lived (1-year) auth token setup for your Claude account. Claude subscription required.
+
+
+ ✔ Long-lived authentication token created
+
+ Your OAuth token (valid for 1 year):
+
+ sk-ant-oat01-FAKEfakeFAKE-not_a_real_token_0123456789-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY_AA
+
+ Store this token securely. You won't be able to see it again.
+
+ Use this token by setting: export CLAUDE_CODE_OAUTH_TOKEN=<token>
+
+ You can revoke it later at https://claude.ai/settings/claude-code
+
+[>4m[<u[?1004l[?2031l[?2004l
