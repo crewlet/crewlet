@@ -10,6 +10,7 @@ import (
 	"maps"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -473,7 +474,9 @@ const CodexRolloutKinds = codexRolloutKinds
 
 // CodexSubagentsFollowUp is the brief of the turn a Codex run takes once its
 // sub-agents' threads are idle.
-const CodexSubagentsFollowUp = codexSubagentsFollowUp
+func CodexSubagentsFollowUp(threads ...string) string {
+	return codexFollowUpHead + strings.Join(threads, " ") + codexFollowUpTail
+}
 
 // MuseTraceNeedle is how a Muse Code run's script picks its traces out.
 const MuseTraceNeedle = museTraceNeedle

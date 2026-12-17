@@ -131,7 +131,8 @@ func (s settled) responses() int {
 }
 
 // undelivered is the run's sub-agents that worked in this run and have a
-// result that reached no request, sorted. One idle since before the run (its
+// result that reached no request, its newest included, sorted. One idle
+// since before the run (its
 // newest task started before the run's first line: a thread an earlier run
 // spawned, resumed and given no work) owes nothing. Codex 0.171.0 writes a
 // finished sub-agent's result into its PARENT's rollout, the run's or another
@@ -148,7 +149,9 @@ func (s settled) undelivered() []string {
 		if !ok {
 			parent, ok = s.own[t.Parent]
 		}
-		if t.Status.Type == "active" || !ok || !parent.delivered(id) {
+		// A RESULT NEWER THAN ITS DELIVERY, a child given more work since
+		// (send_input): Codex writes it no notification (measured).
+		if t.Status.Type == "active" || !ok || !parent.delivered(id) || own.lastDone.After(parent.notifiedAt[id]) {
 			owed = append(owed, id)
 		}
 	}
@@ -268,12 +271,14 @@ func descends(id, root string, threads map[string]loadedThread) bool {
 
 // rolloutRead is what a rollout's lines say: its model responses (each a
 // token_usage_record line), the place of the last one and of each child's
-// newest result notification, by the child's thread, the instant of its
-// first line read (start) and of its newest task's start.
+// newest result, a notification or a wait_agent's output, by the child's
+// thread, with its instant; the instant of its first line read (start), and
+// of its newest task's start and end.
 type rolloutRead struct {
-	responses, lastResponse int
-	notified                map[string]int
-	start, lastStarted      time.Time
+	responses, lastResponse      int
+	notified                     map[string]int
+	notifiedAt                   map[string]time.Time
+	start, lastStarted, lastDone time.Time
 }
 
 // delivered reports whether child's result reached a model request of the
@@ -281,7 +286,9 @@ type rolloutRead struct {
 // parent's rollout, a user message `<subagent_notification>` naming the
 // thread as agent_path, as it puts it in front of the model: inside a turn,
 // before that turn's next request; between turns, before the next turn's
-// first (measured). So one with no response after it reached no request.
+// first (measured); a wait_agent's output names its result too, the newest,
+// even of a child that finished before the call (measured). So one with no
+// response after it reached no request.
 func (r rolloutRead) delivered(child string) bool {
 	at, ok := r.notified[child]
 	return ok && at < r.lastResponse
@@ -295,6 +302,9 @@ var (
 	rolloutResponse  = []byte(`"type":"token_usage_record"`)
 	rolloutNotified  = []byte(`<subagent_notification>`)
 	rolloutStarted   = []byte(`"type":"task_started"`)
+	rolloutDone      = []byte(`"type":"task_complete"`)
+	rolloutOutput    = []byte(`"type":"function_call_output"`)
+	rolloutWaited    = regexp.MustCompile(`\\"([0-9A-Za-z-]+)\\":\{\\"[a-z_]+\\":`)
 	rolloutAgentPath = regexp.MustCompile(`\\"agent_path\\":\\"([0-9A-Za-z-]+)\\"`)
 	rolloutTime      = regexp.MustCompile(`^\{"timestamp":"([^"]+)"`)
 )
@@ -316,7 +326,7 @@ func lineTime(head []byte) time.Time {
 // readRollout reads the rollout at path past its first after lines, each to
 // [rolloutHead].
 func readRollout(path string, after int) (rolloutRead, error) {
-	read := rolloutRead{lastResponse: -1, notified: map[string]int{}}
+	read := rolloutRead{lastResponse: -1, notified: map[string]int{}, notifiedAt: map[string]time.Time{}}
 	f, err := os.Open(path) //nolint:gosec // a rollout the run's app-server named, in the box's own home
 	if err != nil {
 		return read, err
@@ -340,12 +350,19 @@ func readRollout(path string, after int) (rolloutRead, error) {
 		switch {
 		case bytes.Contains(head, rolloutStarted):
 			read.lastStarted = lineTime(head)
+		case bytes.Contains(head, rolloutDone):
+			read.lastDone = lineTime(head)
 		case bytes.Contains(head, rolloutResponse):
 			read.responses++
 			read.lastResponse = i
 		case bytes.Contains(head, rolloutNotified):
 			if m := rolloutAgentPath.FindSubmatch(head); m != nil {
-				read.notified[string(m[1])] = i
+				read.notified[string(m[1])], read.notifiedAt[string(m[1])] = i, lineTime(head)
+			}
+		case bytes.Contains(head, rolloutOutput) && bytes.Contains(head, []byte(`{\"status\":{`)):
+			// A WAIT_AGENT'S OUTPUT, `{"status":{"<thread>":{"completed":…}}}`.
+			for _, m := range rolloutWaited.FindAllSubmatch(head, -1) {
+				read.notified[string(m[1])], read.notifiedAt[string(m[1])] = i, lineTime(head)
 			}
 		}
 	}

@@ -148,7 +148,7 @@ func TestACodexRunWaitsForItsSubAgentsThenAnswersOnTheirResults(t *testing.T) {
 	if len(execs) != 2 || !strings.Contains(execs[1], "resume "+codexStandInThread+" -") {
 		t.Fatalf("execs %q; want the run's turn, then one on its own thread", execs)
 	}
-	if follow := strings.TrimSpace(strings.Join(recorded(t, record, "stdin-follow"), "\n")); follow != executor.CodexSubagentsFollowUp {
+	if follow := strings.TrimSpace(strings.Join(recorded(t, record, "stdin-follow"), "\n")); follow != executor.CodexSubagentsFollowUp(codexStandInSub) {
 		t.Errorf("the turn after the sub-agents was briefed %q", follow)
 	}
 	if !res.Success || res.Text != "after-subagents" || res.SubagentGap != "" {

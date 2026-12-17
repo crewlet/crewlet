@@ -28,15 +28,21 @@ func (p Paths) CodexSettled() string { return p.WorkDir() + "/codex-settled" }
 func (p Paths) CodexUndelivered() string { return p.WorkDir() + "/codex-undelivered" }
 
 // CodexFollowUp is the brief of the turn a run takes once its sub-agents'
-// threads are idle ([codexSubagentsFollowUp]).
+// threads are idle ([codexFollowUpHead]).
 func (p Paths) CodexFollowUp() string { return p.WorkDir() + "/codex-follow-up" }
 
-// codexSubagentsFollowUp is that turn's brief, Crewlet's words: the results
-// are in the request the turn makes (Codex puts each in front of the model
-// there, measured), and the turn's answer is the run's, so it asks for the
-// final answer in their light, never for more work.
-const codexSubagentsFollowUp = "Your sub-agents have finished, and their results are above. " +
-	"Give your final answer to the task, including what they found."
+// codexFollowUpHead and codexFollowUpTail are that turn's brief, Crewlet's
+// words, around the threads codex-settle last found undelivered
+// ([Paths.CodexUndelivered]): Codex puts a result in front of the model in
+// the turn's request (measured), but writes none for a child given more work
+// since its last (send_input), whose newest wait_agent returns at once
+// (measured); the turn's answer is the run's, so it asks for the final
+// answer in their light, never for more work.
+const (
+	codexFollowUpHead = "Your sub-agents have finished. Their results are above; where the newest result of " +
+		"one of these agents is not, call wait_agent on it to read it: "
+	codexFollowUpTail = ". Then give your final answer to the task, including what they found."
+)
 
 // codexFurtherEvent and codexFurtherFailedEvent are the lines a run's script
 // adds to its stream before each further turn ([codexRun]) and after one that
@@ -60,7 +66,7 @@ const codexSubagentsEvent = "crewlet.subagents"
 // request would take it past), codex-settle until the run's sub-agent threads
 // are idle and, where a result reached no request (after a further turn, ft,
 // only where that turn delivered one, sd), `exec --remote resume` of the thread on
-// [codexSubagentsFollowUp] ([codexFurtherEvent]); the status of
+// its brief ([codexFollowUpHead]) ([codexFurtherEvent]); the status of
 // the last turn that did not fail is the run's. A TERM, an end's, ends
 // whichever runs, as the end protocol ends a harness.
 func codexRun(paths Paths, limit int) string {
@@ -78,13 +84,13 @@ thread || :; rollout || :
 wait "$cp" && mv -f %[4]s.next %[4]s && read -r _ _ _ _ _ su _ sr _ sd < %[4]s || break
 { %[11]s && [ "$su" -gt 0 ]; } && { [ -z "$ft" ] || { %[13]s && [ "$sd" -gt 0 ]; }; } && { [ %[8]d = 0 ] || { %[12]s && [ "$sr" -lt %[8]d ]; }; } || break
 ft=1
-printf '%%s\n' %[5]s > %[6]s && printf '{"type":"%[9]s"}\n' && { codex exec --json --remote %[1]s resume "$tid" - < %[6]s & cp=$!; wait "$cp"; fc=$?; }
+{ printf '%%s' %[5]s; tr '\n' ' ' < %[14]s | sed 's/ *$//'; printf '%%s\n' %[15]s; } > %[6]s && printf '{"type":"%[9]s"}\n' && { codex exec --json --remote %[1]s resume "$tid" - < %[6]s & cp=$!; wait "$cp"; fc=$?; }
 [ "$fc" = 0 ] || { printf '{"type":"%[10]s"}\n'; break; }
 done
 exit "$c"; }
-`, sock, q(paths.CodexCapFired()), codexSettle(paths), settled, q(codexSubagentsFollowUp), follow, pointer, limit,
+`, sock, q(paths.CodexCapFired()), codexSettle(paths), settled, q(codexFollowUpHead), follow, pointer, limit,
 		codexFurtherEvent, codexFurtherFailedEvent, countHeld("su"), countHeld("sr"), countHeld("sd"),
-		q(paths.CodexUndelivered()))
+		q(paths.CodexUndelivered()), q(codexFollowUpTail))
 }
 
 // codexSettle is the note helper's codex-settle on the run's app-server and

@@ -122,16 +122,17 @@ func settleFixture(t *testing.T, name, thread string) (run string, spawned map[s
 	return run, spawned
 }
 
-// A MEASURED RUN'S SUB-AGENTS ARE JUDGED AS CODEX DELIVERS THEM (measured on
-// 0.171.0): a sub-agent an earlier run spawned, resumed and given no work owes
-// this run nothing, its result before the run's lines; a sub-agent's own
-// sub-agent's result goes into its parent's rollout, never the run's, and
-// counts as delivered there; and a run whose provider states no usage leaves
-// no response to read after a result, so it stays undelivered, for the
-// loop's bound to end.
+// A MEASURED RUN'S SUB-AGENTS ARE JUDGED AS CODEX DELIVERS THEM (0.171.0): one
+// an earlier run spawned, resumed and gave no work owes this run nothing; a
+// sub-agent's own sub-agent's result goes into its parent's rollout and is
+// delivered there; with no usage stated no response follows a result, so it
+// stays undelivered for the bound to end; one re-tasked (send_input) after
+// its result was delivered finishes again unnotified, undelivered until a
+// further turn's wait_agent returns that newest result.
 //
-// Mutation: judge every result in the run's rollout, or count a sub-agent idle
-// since before the run, and a row goes red.
+// Mutation: judge every result in the run's rollout, count one idle since
+// before the run, ignore a result newer than its delivery, or take no
+// wait_agent output for one, and a row goes red.
 func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -141,6 +142,8 @@ func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 		{"reopen", "01a2815b-a9ea-7bb3-bc8e-05dbaf786e51", 26, 0},
 		{"depth", "01a2815b-c49a-72e2-badf-499f2584c498", 0, 0},
 		{"nousage", "01a2815b-e969-79a3-bc36-842453234392", 0, 1},
+		{"resend", "01a28187-d1fa-72c0-b150-e26fcf345543", 0, 1},
+		{"resendfollow", "01a28187-ac7e-70b2-9137-68c827e212e2", 0, 0},
 	} {
 		run, spawned := settleFixture(t, tc.name, tc.thread)
 		s, err := readSettled(tc.thread, run, tc.after, spawned)
