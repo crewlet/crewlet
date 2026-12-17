@@ -46,6 +46,18 @@ function clip(text: string, max: number): string {
   return runes.length <= max ? runes.join("") : `${runes.slice(0, max - 1).join("")}…`;
 }
 
+/** What is chosen in a group or a list of options. */
+const CHOSEN = '[aria-checked="true"], [aria-selected="true"], input:checked';
+
+/** Whether `node` shows any words but a placeholder's. */
+function written(node: Node): boolean {
+  if (node.nodeType === 3) return fold(node.textContent ?? "") !== "";
+  if (node.nodeType !== 1) return false;
+  const el = node as Element;
+  if (!shown(el) || el.matches(".is-placeholder")) return false;
+  return Array.from(el.childNodes).some(written);
+}
+
 /** Whether a field holds a value, read without ever keeping the value. */
 function filledOf(el: Element, kind: AssistantViewFieldKind): boolean {
   if (el.tagName === "INPUT") {
@@ -58,12 +70,11 @@ function filledOf(el: Element, kind: AssistantViewFieldKind): boolean {
   if (el.tagName === "SELECT") return (el as HTMLSelectElement).value !== "";
   const checked = el.getAttribute("aria-checked");
   if (checked !== null) return checked === "true";
-  if (el.getAttribute("role") === "radiogroup") {
-    return el.querySelector('[aria-checked="true"], input:checked') !== null;
-  }
+  const role = el.getAttribute("role");
+  if (role === "radiogroup" || role === "listbox") return el.querySelector(CHOSEN) !== null;
   const value = el.getAttribute("aria-valuetext") ?? el.getAttribute("aria-valuenow");
   if (value !== null) return value !== "";
-  return (el.textContent ?? "").trim() !== "";
+  return written(el);
 }
 
 function disabledOf(el: Element): boolean {

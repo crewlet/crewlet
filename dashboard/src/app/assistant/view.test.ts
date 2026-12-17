@@ -252,6 +252,15 @@ describe("the screen's outline", () => {
     });
   });
 
+  // A LIST'S OPTIONS ARE NOT ITS VALUE. Mutation: call a list filled for the
+  // words it draws.
+  test("says a list of options is filled only once one is chosen", () => {
+    const list = (chosen: boolean) =>
+      `<div role="listbox" aria-label="Region"><div role="option" aria-selected="${chosen}">Europe</div></div>`;
+    expect(outline(list(false)).nodes).toEqual([field("Region", { field: "choice" })]);
+    expect(outline(list(true)).nodes).toEqual([field("Region", { field: "choice", filled: true })]);
+  });
+
   test("is bounded, and says so when it left entries out", () => {
     const many = Array.from(
       { length: ASSISTANT_PAGE_VIEW_MAX_NODES + 20 },

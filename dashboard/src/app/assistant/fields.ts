@@ -45,12 +45,13 @@ function reachable(el: Element): boolean {
   return el.closest(`[${PRIVATE_ATTRIBUTE}], [aria-hidden="true"], [inert]`) === null && shown(el);
 }
 
+/** What opens a list to choose from, and draws what was chosen as its own text. */
+const PICKER = '[role="combobox"], [aria-haspopup="listbox"]';
+
 /** A form control, whose text is a value and never read. */
 function isControl(el: Element): boolean {
   return (
-    el.tagName === "INPUT" ||
-    el.tagName === "TEXTAREA" ||
-    el.tagName === "SELECT" ||
+    el.matches(`input, textarea, select, ${PICKER}`) ||
     (el as HTMLElement).isContentEditable === true ||
     el.getAttribute("contenteditable") === "true"
   );
@@ -133,7 +134,7 @@ export function sectionName(el: Element): string {
 /** A field's kind, and whether it is a field at all. */
 export function fieldKind(el: Element): AssistantViewFieldKind | null {
   const role = el.getAttribute("role");
-  if (role === "combobox" || role === "listbox") return "choice";
+  if (role === "listbox" || el.matches(PICKER)) return "choice";
   if (role === "switch" || role === "checkbox") return "check";
   if (el.tagName === "INPUT") {
     const input = el as HTMLInputElement;
@@ -173,8 +174,7 @@ export function fieldKind(el: Element): AssistantViewFieldKind | null {
 }
 
 /** What may be a field; [fieldKind] says which of them is one. */
-const FIELD_LIKE =
-  'input, textarea, select, [role="combobox"], [role="listbox"], [role="switch"], [role="checkbox"], [role="radiogroup"], [role="slider"], [role="textbox"], [role="searchbox"], [role="spinbutton"]';
+const FIELD_LIKE = `input, textarea, select, ${PICKER}, [role="listbox"], [role="switch"], [role="checkbox"], [role="radiogroup"], [role="slider"], [role="textbox"], [role="searchbox"], [role="spinbutton"]`;
 
 const SECTION_LIKE = "section, fieldset, [role='region'], [role='group']";
 
