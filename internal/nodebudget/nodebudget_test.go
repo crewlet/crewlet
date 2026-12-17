@@ -1,13 +1,20 @@
 package nodebudget_test
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -107,18 +114,22 @@ func TestANodesRuntimeLineCountsItsObjectStoresBuffers(t *testing.T) {
 }
 
 // seatsNode is a node of cores running seats beside its boxes, on a company
-// whose boxes on its host run harnesses: its live readings redact at most at
+// whose direct boxes run harnesses: its live readings redact at most at
 // its cores (executor.LiveAdvancesAtMost, its 32 turns past them).
 func seatsNode(cores int, harnesses ...string) nodebudget.Node {
+	var runs []config.HostRun
+	for _, name := range harnesses {
+		runs = append(runs, config.HostRun{Harness: name, Cell: config.PlacementDirect})
+	}
 	return nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true},
-		Conns: 32, PageCacheSized: true, Harnesses: harnesses, LiveAdvancesAtMost: cores,
+		Conns: 32, PageCacheSized: true, Runs: runs, LiveAdvancesAtMost: cores,
 		LiveAdvancesAtMostBy: "cores"}
 }
 
-// baseOf is name's one-turn peak, as its runner declares it.
+// baseOf is name's one-turn peak in a direct box, as its runner declares it.
 func baseOf(t *testing.T, name string) int64 {
 	t.Helper()
-	p, ok := executor.ResidentPeakOf(name)
+	p, ok := executor.ResidentPeakOn(name, sandbox.Direct)
 	if !ok {
 		t.Fatalf("no runner declares %s's peak", name)
 	}
@@ -278,7 +289,7 @@ func TestANodeKeepsTheReadingsFloorBesideItsFirstSet(t *testing.T) {
 					l.Runtime != at.MemoryPools(memory)*10/9 {
 					t.Errorf("%v, %d GiB, %d read slots: a readings' budget of %d for %d readings beside %d "+
 						"sets in a runtime line of %d; want one at its bound and one typical, %d, beside the "+
-						"first set, in the line", n.Harnesses, memory/gib, slots, l.ReadingBudget, l.Readings,
+						"first set, in the line", n.Runs, memory/gib, slots, l.ReadingBudget, l.Readings,
 						l.LiveAdvances, l.Runtime, floor)
 				}
 				bare := at
@@ -607,5 +618,80 @@ func TestANodeThatSealsItsBoxesKeepsASealAndItsRestoresInTheRuntimesLine(t *test
 	}
 	if l := seatsNode(8).WithSets(64*gib, 0, 0); l.Restores != 0 || l.RestoresBy != "" {
 		t.Errorf("a node sealing none keeps %d restores (%q), want none", l.Restores, l.RestoresBy)
+	}
+}
+
+// A DIRECT RUN IS WEIGHED WITH ITS SUPERVISOR, which the node holds for as long
+// as the run's job does: its floor is the harness's peak with
+// sandbox.JobMemory beside it, for every run node.max_box_runs names, and a
+// harness run in a container sharing the host as well is weighed by the cell
+// that holds more. Nothing is added where the cell adds nothing.
+//
+// Mutation: size the line by the harness's peak alone, or by one supervisor
+// whatever the runs.
+func TestADirectRunIsWeighedWithItsSupervisor(t *testing.T) {
+	t.Parallel()
+	bare, _ := executor.ResidentPeakOf("claude-code")
+	direct := config.HostRun{Harness: "claude-code", Cell: config.PlacementDirect}
+	shared := config.HostRun{Harness: "claude-code", Cell: config.PlacementContainer}
+	supervised := bare.Base() + sandbox.JobMemory(sandbox.Direct)
+	for name, tc := range map[string]struct {
+		runs []config.HostRun
+		most int64
+	}{
+		"direct":             {[]config.HostRun{direct}, supervised},
+		"a shared container": {[]config.HostRun{shared}, bare.Base()},
+		"the same in both":   {[]config.HostRun{shared, direct}, supervised},
+		"both, direct first": {[]config.HostRun{direct, shared}, supervised},
+	} {
+		n := seatsNode(4)
+		n.Runs, n.BoxRuns = tc.runs, 3
+		if floor, by := n.BoxFloor(); floor != 3*tc.most || by != "claude-code" {
+			t.Errorf("%s: three runs keep %d by %q, want %d by claude-code", name, floor, by, 3*tc.most)
+		}
+	}
+}
+
+// THE DEPLOYMENT GUIDE STATES THE READINGS A NODE KEEPS, as this build sizes
+// them: the floor and its two parts, the most a node whose boxes have memory of
+// their own keeps, and what a two-core node of Claude Code's direct runs keeps
+// at three sizes. A bound that grows moves every one of them.
+//
+// Mutation: state any figure as it was.
+func TestTheDeploymentGuideStatesTheReadingsANodeKeeps(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "guides", "deployment.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := strings.Join(strings.Fields(string(raw)), " ")
+	mib := func(n int64) string { return fmt.Sprintf("%.0f MiB", float64(n)/(1<<20)) }
+	tenth := func(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
+	const gib = int64(1) << 30
+	budget := func(n nodebudget.Node, memory int64) int64 { return n.WithSets(memory, 0, 0).ReadingBudget }
+	unlined, claude := seatsNode(2), seatsNode(2, "claude-code")
+	most := budget(unlined, 64*gib)
+	if at := budget(unlined, 8*gib); at != most {
+		t.Errorf("at 8 GiB such a node keeps %s, and the guide says it reaches its most, %s, from about there",
+			mib(at), mib(most))
+	}
+	for _, want := range []string{
+		"**readings' floor** (" + mib(nodebudget.ReadingsFloorLine()) + "): one reading",
+		"one reading at its bound, " + tenth(executor.ReadingAtBoundBytes()) + " (",
+		"and a typical one, 11.75 MiB (",
+		"heaviest runner's): " + tenth(executor.ReadingsFloorBytes()) + ", " + mib(nodebudget.ReadingsFloorLine()) +
+			" of the runtime's line",
+		"at most " + mib(most) + " at the defaults, " + mib(executor.ReadingPoolBytes(most)*10/9) +
+			" of the runtime's line, which such a node reaches from about 8 GiB (" + mib(budget(unlined, 4*gib)) +
+			" at 4 GiB)",
+		"A node of two cores with a line of Claude Code's `direct` runs keeps " + mib(budget(claude, 4*gib)) +
+			" at 4 GiB, " + mib(budget(claude, 8*gib)) + " at 8 GiB and " + mib(budget(claude, 16*gib)) + " at 16 GiB.",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("docs/guides/deployment.md does not say %q", want)
+		}
+	}
+	if executor.ReadingTypicalBytes != 47<<20/4 {
+		t.Errorf("a typical reading is %d bytes, and the guide says 11.75 MiB", executor.ReadingTypicalBytes)
 	}
 }

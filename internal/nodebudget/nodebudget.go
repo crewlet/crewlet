@@ -27,9 +27,10 @@
 //
 // A run in a `direct` box, or a `container` box held to no memory of its own,
 // is its harness's whole runtime in the node's memory beside the engine. A run
-// is weighed at least at the largest one-turn peak among the harnesses its
-// company places there (internal/sandbox/executor's ResidentPeak,
-// config.Company.HostHarnesses). The node's line for them is node.max_box_runs
+// is weighed at least at the largest one-turn peak among the runs its company
+// places there (config.Company.HostRuns): its harness's
+// (internal/sandbox/executor's ResidentPeak) with what its cell holds for a job
+// beside it, a `direct` one's supervisor (internal/sandbox's JobMemory). The node's line for them is node.max_box_runs
 // such runs where set, else what the memory
 // leaves past the engine's lines and Gitlet's own shape, never below one run
 // ([Node.Of]'s order of keeping). Each launch is admitted against it by the
@@ -139,9 +140,11 @@
 package nodebudget
 
 import (
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -247,11 +250,11 @@ type Node struct {
 	// memory, as a running node does, or keeps the floor, as a test binary
 	// does (internal/engine's storeSizedBy).
 	PageCacheSized bool
-	// Harnesses are the harnesses its company runs in boxes on the node's own
-	// host (config.Company.HostHarnesses).
-	Harnesses []string
+	// Runs are the kinds of run its company makes in boxes on the node's own
+	// host (config.Company.HostRuns).
+	Runs []config.HostRun
 	// BoxRuns is node.max_box_runs: the runs its box line is sized for, at
-	// the largest one-turn peak among Harnesses; zero sizes the line by what
+	// the largest one-turn peak among Runs; zero sizes the line by what
 	// the node's memory leaves ([Node.Of]).
 	BoxRuns int
 	// LiveAdvancesAtMost is the most reads of its live readings may redact at
@@ -270,7 +273,7 @@ type Node struct {
 
 // BoxFloor is the least n keeps for its boxes' harness runs, and the harness
 // that sets it: [Node.BoxRuns] runs, or one where that is unset, at the
-// largest one-turn peak among [Node.Harnesses] (executor.ResidentPeak's Base);
+// largest one-turn peak among [Node.Runs] (executor.ResidentPeakOn's Base);
 // zero and "" where it hosts no boxes or none on its own host.
 func (n Node) BoxFloor() (int64, string) {
 	if !n.Work.Boxes {
@@ -278,10 +281,10 @@ func (n Node) BoxFloor() (int64, string) {
 	}
 	var most int64
 	var by string
-	for _, name := range n.Harnesses {
-		peak, ok := executor.ResidentPeakOf(name)
+	for _, run := range n.Runs {
+		peak, ok := executor.ResidentPeakOn(run.Harness, sandbox.Placement(run.Cell))
 		if ok && peak.Base() > most {
-			most, by = peak.Base(), name
+			most, by = peak.Base(), run.Harness
 		}
 	}
 	return int64(max(1, n.BoxRuns)) * most, by
@@ -494,12 +497,12 @@ func (n Node) UnsizedReadingBudget() int64 {
 	return executor.ReadingBudgetCeiling(n.Work.Turns)
 }
 
-// lightestBase is the smallest one-turn base among n's harnesses
-// (executor.ResidentPeak), zero where none declares one.
+// lightestBase is the smallest one-turn base among n's runs
+// (executor.ResidentPeakOn), zero where none declares one.
 func (n Node) lightestBase() int64 {
 	var least int64
-	for _, name := range n.Harnesses {
-		if peak, ok := executor.ResidentPeakOf(name); ok && peak.Base() > 0 && (least == 0 || peak.Base() < least) {
+	for _, run := range n.Runs {
+		if peak, ok := executor.ResidentPeakOn(run.Harness, sandbox.Placement(run.Cell)); ok && peak.Base() > 0 && (least == 0 || peak.Base() < least) {
 			least = peak.Base()
 		}
 	}

@@ -904,16 +904,22 @@ func containerJobGroup(l boxLayout, pid int) (int, bool) {
 	return group, true
 }
 
-// killJobGroup ends a direct box's job group the way its teardown always has, and
-// leaves the box and its files ([Sandbox.KillJob]): SIGCONT first — a stopped
-// process never runs again to handle SIGTERM — then SIGTERM, up to
-// [JobStopGrace] for the group to go, SIGKILL, and up to [JobStopGrace] more
-// for the kernel to take it ([JobKillWait]).
+// killJobGroup ends a direct box's job and leaves the box and its files
+// ([Sandbox.KillJob]): through its supervisor where one runs ([endSupervised]),
+// which ends every process the job started. Where none does (no Linux, or the
+// job killed it), by the group alone: SIGCONT first — a stopped process never
+// runs again to handle SIGTERM — then SIGTERM, up to [JobStopGrace] for the
+// group to go, SIGKILL, and up to [JobStopGrace] more for the kernel to take it
+// ([JobKillWait]). What left that group is found by the box's mark, at its keep
+// and its release ([endMarked]).
 //
 // Each signal re-reads the job's identity ([signalJob]) rather than reusing one
 // reading: the group may end between two of them, and its pid is then free to
 // be reissued to a stranger before the next.
 func killJobGroup(ctx context.Context, l boxLayout) {
+	if endSupervised(ctx, l) {
+		return
+	}
 	if signalLogged(l, "continue", procgroup.Continue) {
 		signalLogged(l, "terminate", procgroup.Terminate)
 		awaitJobExit(ctx, l)
@@ -1472,16 +1478,21 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 		if err := box.remove(ctx); err != nil {
 			return err
 		}
-	} else if signalLogged(layout, "kill", procgroup.Kill) {
+	} else {
 		// SIGKILL alone, with NO SIGCONT first: SIGKILL takes a stopped process
 		// directly, and waking the group would let a paused run execute again on
 		// its way out, which this method exists to prevent.
 		//
+		// WHAT IS BELOW THE SUPERVISOR FIRST, and the group, which holds the
+		// supervisor, after: once it is gone an orphan is nobody's.
+		killBelow(ctx, layout, JobStopGrace)
+		signalLogged(layout, "kill", procgroup.Kill)
 		// And WAIT for it to go: the kernel takes the process down moments after
 		// delivery, and until then the wrapper still writes its exit code and
 		// marker, so removing the tree under it fails non-empty and leaves the box
 		// for a later reclaim.
 		awaitJobExit(ctx, layout)
+		endMarked(ctx, layout, 0)
 	}
 	// A teardown like any other: the box may hold a login the run refreshed,
 	// and collecting it needs no resume. Nothing in the box runs after SIGKILL or
