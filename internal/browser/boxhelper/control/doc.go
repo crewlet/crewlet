@@ -22,22 +22,21 @@
 // # The hold
 //
 // A relay places the hold on relay.sock as each poll's answer states it
-// (internal/browser's Hold): of the relay's own job, at an epoch of at least
-// 1, for a time to live of at most control.ttl_max_ms (coord's
-// BrowserControlTTL, the lease's own, as no holder states a longer one), with
-// the engine's three sentences, the refusal, the cut, and the words for an end
-// the box never heard, each 1 to control.words_bytes (internal/browser's
-// MaxHoldWordsBytes). A hold, ended or told off its shape, or setting a key the
-// box does not declare, ends the relay's connection: it would be carried out
-// short. While the hold lives, every call of an allowed tool on its job's model
-// connection is answered with the refusal, an error never fenced or forwarded.
-// The hold arms while a call of the job runs, as the supervisor counts them,
-// and holds once none does, so a take completes only once the model has the
-// answer to the call it made first. One still arming control.arm_limit_ms
-// after it was placed (internal/browser's ArmLimit: a script awaiting its
-// page's own promise has no bound of the server's) cuts the job's running
-// calls off with the cut, each cancelled toward the server, and holds: the
-// words say the call may have partly run.
+// (internal/browser's Hold): of the relay's own job, at an epoch of at least 1,
+// for a time to live of at most control.ttl_max_ms (coord's BrowserControlTTL,
+// the lease's own, as no holder states a longer one), with the engine's three
+// sentences, the refusal, the cut, and the words for an end the box never
+// heard, each 1 to control.words_bytes (internal/browser's MaxHoldWordsBytes).
+// A hold, ended or told off its shape, or setting a key the box does not
+// declare, ends the relay's connection: it would be carried out short. While
+// the hold lives, every call of an allowed tool on its job's model connection
+// is answered with the refusal, an error never fenced or forwarded. The hold
+// arms while a call of the job runs, as the supervisor counts them, and holds
+// once none does, so a take completes only once the model has the answer to the
+// call it made first. One still arming control.arm_limit_ms after it was placed
+// (internal/browser's ArmLimit) cuts the job's running calls off with the cut,
+// each cancelled toward the server, and holds: the words say the call may have
+// partly run.
 //
 // Each poll's answer restates the hold, which renews it: its time to live
 // starts again, its sentences the restated ones. It ends at an ended of its
@@ -133,19 +132,20 @@
 // of the last frames.kept the screen sent of this boot, and refused where that
 // frame's tab left view, past its viewport or under an open dialog; it is
 // rounded once to the whole pixel the mouse is sent to, the modifiers it names
-// held through it, as a key or text event's are. A call is done as it returns,
-// as a dialog opens on its page or at once while one is open there, since the
-// browser holds a press or a choice whose page opens a dialog, and a wheel
-// while one is open (the wheel's own move may open it), until it is answered
-// (both pins), or at control.event_ms, page_unresponsive, left to run and its
-// late failure logged; a navigation is done as it commits, nav_failed past that
-// bound. Everything pressed is let go, the last first, before the next batch,
-// at a release event, a tab event, every end of the hold, and a gap timed out
-// in its turn under its own hold alone, so nothing stays down under the model's
-// next click; a relaunch forgets it, its browser holding none. Each outcome
-// goes to the batch's relay to post; a batch not applied whole is logged by its
-// epoch, seq, kind counts and outcome, with a refused field's id, never by a
-// word, a key, a value, a point or what a copy read.
+// held through it, as a key or text event's are; a middle press's release
+// pastes none of the box's own selection (hit.mjs's unpaste). A call is done as
+// it returns, as a dialog opens on its page or at once while one is open there,
+// since the browser holds a press or a choice whose page opens a dialog, and a
+// wheel while one is open (the wheel's own move may open it), until it is
+// answered (both pins), or at control.event_ms, page_unresponsive, left to run
+// and its late failure logged; a navigation is done as it commits, nav_failed
+// past that bound. Everything pressed is let go, the last first, before the
+// next batch, at a release event, a tab event, every end of the hold, and a gap
+// timed out in its turn under its own hold alone, so nothing stays down under
+// the model's next click; a relaunch forgets it, its browser holding none. Each
+// outcome goes to the batch's relay to post; a batch not applied whole is
+// logged by its epoch, seq, kind counts and outcome, with a refused field's id,
+// never by a word, a key, a value, a point or what a copy read.
 //
 // # The guard
 //
@@ -303,8 +303,8 @@
 // Real-browser cases run on the newest pair alone (boxhelpertest.Newest) where
 // the supervisor decides, the hold and the tab the model acts on, and on each
 // pin (boxhelpertest.Each) where the browser does: dialogs, the file chooser
-// and a person's input, boxhelpertest's stand-ins playing the relay, its bridge
-// and the model. The probe runs the control over its clock and stand-ins, the
-// guard on its own supervisor too (boxhelper_probe.mjs);
-// internal/browser/screen carries a hold across the real bridge from a lease.
+// and a person's input, stand-ins playing the relay, its bridge and the model.
+// The probe runs the control over its clock and stand-ins, the guard on its own
+// supervisor too (boxhelper_probe.mjs); internal/browser/screen carries a hold
+// across the real bridge from a lease.
 package control

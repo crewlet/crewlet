@@ -463,6 +463,76 @@ func TestAnHtml5DragCompletesThroughThePanelsMouse(t *testing.T) {
 	})
 }
 
+// middlePage holds words to select, a field, a link, and a frame of other's
+// site holding a field of its own (middleFrame): each field beacons its value
+// as it changes, and the page each auxclick's button.
+func middlePage(other string) string {
+	return `<!doctype html><title>Middle</title>
+<style>body{margin:0}p,a{position:absolute;left:20px;margin:0;font:20px/30px monospace}
+textarea{position:absolute;left:20px;top:100px;width:300px;height:60px}
+iframe{position:absolute;left:400px;top:100px;width:320px;height:100px;border:0}</style>
+<p style="top:20px">words the box selects</p><textarea></textarea>
+<a style="top:220px" href="/opened">a link</a><iframe src="` + other + `middle-frame"></iframe>
+<script>
+const field = document.querySelector('textarea')
+field.addEventListener('input', () => fetch('/beacon/top-' + field.value))
+document.addEventListener('auxclick', (e) => fetch('/beacon/aux-' + e.button))
+</script>`
+}
+
+// middleFrame is middlePage's frame: a field at 10, 10, 280 by 60.
+const middleFrame = `<!doctype html><title>Frame</title>
+<style>body{margin:0}textarea{position:absolute;left:10px;top:10px;width:280px;height:60px}</style>
+<textarea></textarea>
+<script>
+const field = document.querySelector('textarea')
+field.addEventListener('input', () => fetch('/beacon/oop-' + field.value))
+</script>`
+
+// A MIDDLE CLICK PASTES NOTHING OF THE BOX'S OWN: Chromium on Linux pastes
+// its own selection at a middle release in a field, words a person's drag
+// selected in the box among them, which the person never meant to paste; so
+// a middle click in a field, of the top document or another site's frame,
+// leaves only what is typed after it, while a link still opens a tab under
+// it and the page hears each auxclick. On each pin with its Node.
+//
+// Mutation: arm no frame at a middle press, and each field takes the words.
+func TestAMiddleClickPastesNothingOfTheBoxsOwn(t *testing.T) {
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		c := panelOn(t, env, boxhelpertest.Options{})
+		c.page.Serve("/middle-frame", middleFrame)
+		c.page.Serve("/middle", middlePage(c.page.Other()))
+		acted(t, c.model.Call("browser_navigate", map[string]any{"url": c.page.URL() + "middle"}), "the page")
+		c.take(t, 30_000)
+		f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+		selected := func() {
+			t.Helper()
+			ok(t, "the drag across the words", c.apply(t, f, pointAt(browser.MouseDown, browser.ButtonLeft, 21, 35),
+				pointAt(browser.MouseMove, "", 200, 35), pointAt(browser.MouseMove, "", 380, 35),
+				pointAt(browser.MouseUp, browser.ButtonLeft, 380, 35)), 4)
+		}
+		middle := func(x, y float64) browser.Event {
+			return pointAt(browser.MouseClick, browser.ButtonMiddle, x, y)
+		}
+
+		selected()
+		ok(t, "a middle click in the field, and x", c.apply(t, f, middle(100, 130), typed("x")), 2)
+		if got := c.beaconed(0, 2); !slices.Equal(got, []string{"aux-1", "top-x"}) {
+			t.Errorf("the field heard %q, want its auxclick and x alone", got)
+		}
+		selected()
+		ok(t, "a middle click in the frame's field, and y", c.apply(t, f, middle(500, 140), typed("y")), 2)
+		if got := c.beaconed(2, 1); !slices.Equal(got, []string{"oop-y"}) {
+			t.Errorf("the frame's field heard %q, want y alone", got)
+		}
+		ok(t, "a middle click on the link", c.apply(t, f, middle(40, 235)), 1)
+		c.asked(t, "the link's tab", func(s browser.State) bool { return len(s.Tabs) == 2 })
+		if got := c.beaconed(3, 1); !slices.Equal(got, []string{"aux-1"}) {
+			t.Errorf("the link's middle click reached the page as %q, want its auxclick", got)
+		}
+	})
+}
+
 // BACK AND RELOAD WAIT FOR COMMIT, NOT FOR LOAD: a reload of a page whose
 // load a subresource holds open is applied once it commits, the subresource
 // still held; a back from a page that asks before it leaves is applied as

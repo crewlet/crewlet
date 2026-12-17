@@ -13,7 +13,7 @@
 // the argument.
 
 import { describe } from "./common.mjs"
-import { PICKER, drop, lands, popup } from "./hit.mjs"
+import { PICKER, drop, lands, popup, unpaste } from "./hit.mjs"
 import { LINE_CONTROLS } from "./state.mjs"
 
 // KINDS is every kind of event this build reads, each with the members it
@@ -498,7 +498,9 @@ export class Input {
   // instead of dispatched, its release with it, one that would open a date,
   // time or colour input's picker refused, and one on interactive content
   // inside a colour input's label held back until its release (pressBack);
-  // and otherwise the modifiers it names held, as Playwright's mouse sends it.
+  // a middle press's frame armed first to paste nothing at its release
+  // (unpaste); and otherwise the modifiers it names held, as Playwright's
+  // mouse sends it.
   async pointer(e) {
     const record = this.pages.view
     if (record === undefined || record.closed) return "no_tab"
@@ -547,6 +549,10 @@ export class Input {
         if (e.action === "down") this.offered = record
         return void this.prompts.offer(record, read.value)
       }
+    }
+    if (e.kind === "mouse" && e.button === "middle" && press) {
+      const armed = await this.within(unpaste(record, x, y, this.log))
+      if (armed === LATE || !this.holds()) return armed === LATE ? "page_unresponsive" : "not_held"
     }
     let why = await this.modifiers(record, e.modifiers ?? [])
     why ??= await this.call(record, () => page.mouse.move(x, y))
