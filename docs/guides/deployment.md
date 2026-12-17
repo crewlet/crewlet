@@ -1319,7 +1319,8 @@ A node whose company runs seats' harnesses in `direct` boxes, or in `container`
 boxes `run_args` give no memory of their own, keeps a line of its memory for
 those runs, each weighed at least at the largest one-turn peak among them: its
 harness's ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory))
-and, in a `direct` box on Linux, 10 MiB for the supervisor its job runs under.
+and, in a `direct` box on Linux or macOS, 10 MiB for the supervisor its job runs
+under.
 With `node.max_box_runs` set, the line is that many such runs. Unset, it is what
 the memory leaves, in this order of keeping:
 

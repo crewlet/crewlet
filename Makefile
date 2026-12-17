@@ -511,9 +511,15 @@ test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (
 # Linux `make test` runs them with the rest, so `check` does not depend on it.
 CAPTURE_CASES := ^(TestAPinIsHeldWhileAChildHoldsItsDescription|TestAProbeLeavesNoLockBehind|TestAPinRefusedByAnotherDescriptionIsAnError|TestNothingWrittenAfterTheEndIsRead|TestAPinLastsWhileAnyHolderHoldsTheDescription|TestAFileThatShrankUnderTheReaderIsRefused|TestACaptureOnAFilesystemWithoutPerDescriptionLocksIsRefused|TestAHeldCaptureIsEmptiedAtTheEnd|TestAnEscapedWriterCannotGrowItsCaptureAfterTheEnd|TestACapturePathReplacedBeforeItsReopenIsNamedAsSuch|TestACredentialCaptureIsInMemory|TestWhatWasReadPastTheBoundIsGivenBackAndRoomKeptAhead|TestARecordPastTheBoundIsReadWholeAndGivenBack|TestTheEndWaitsForTheHarnesssGroup)$$
 
-test-capture: ## run flock's pin cases, the harness capture's cases and the socket counts' (ci: macOS)
+# WHAT A DIRECT JOB DETACHED, on macOS, where it rests on a call Apple does not
+# document (internal/procgroup's tree_darwin.go): these are what says a later
+# macOS still answers it.
+SUPERVISOR_CASES := ^(TestAJobsOwnTeardownRunsToItsEnd|TestWhatAJobDetached.*|TestWhatASetupStepLeftEndsWithItsBox|TestPauseStopsWhatAJobDetached|TestAKillDoesNotRestOnTheSupervisorItAsked|TestARunCannotNameAnotherBoxsMark|TestADirectCellThat.*|TestAStartFromABinaryThatDispatchesNoSupervisorFails|TestADirectBoxKillsEveryProcessOfItsJobAndKeepsTheBox|TestADirectBoxEndsOnlyAProcessOfItsJob)$$
+
+test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a direct job's supervisor (ci: macOS)
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/
-	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/sockcount/
+	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/sockcount/ ./internal/procgroup/ ./internal/jobsupervisor/
+	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(SUPERVISOR_CASES)' ./internal/sandbox/
 
 # THE REAL DICTATION RECOGNIZER on a fixture WAV: the pinned library and model
 # (internal/speech's known-answer test, build tag speechmodel), fetched into

@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package procgroup
 
 import (
@@ -23,7 +25,7 @@ func marked(t *testing.T, entry string, argv ...string) int {
 }
 
 // A PROCESS THAT KEEPS REPLACING ITS PROGRAM IS IN EVERY LISTING, though about
-// one reading in six of its environment is empty.
+// one reading in six of its environment is empty on Linux.
 //
 // Mutation: read the environment once.
 func TestAProcessReplacingItsProgramIsAlwaysListed(t *testing.T) {

@@ -15,6 +15,14 @@
 // whatever it does to its session, its group or its environment, and
 // [procgroup.Under] finds it.
 //
+// macOS has no subreaper, and launchd takes every orphan. It ties a process
+// back by who is RESPONSIBLE for it, which a fork and an exec pass on whatever
+// the process does, so a supervisor there makes itself responsible for itself,
+// and everything the job starts names it ([gather]). That is an undocumented
+// facility of the kernel: looked up, never linked, and where a macOS lacks it
+// ([Report.Await]) a supervisor reaches its group and its living descendants, and
+// the rest is left to the box's mark (below).
+//
 // The engine is not that ancestor. It would inherit the orphans of every job
 // and of every other child it has with no way to tell them apart, it would have
 // to reap them beside os/exec's own waits, and its restart, which a direct job
@@ -38,10 +46,10 @@
 //
 // Whoever starts it leaves a pipe at descriptor 3 ([Listen]) and hears one line:
 // the job runs, with what the kernel refused the supervisor, or it does not, and
-// why. Without it a kernel that refuses a subreaper would be said on a job's
-// stderr, which nobody reads, and a binary that does not dispatch this command
-// would lose every job it starts with no reason given. A cell is probed the same
-// way ([Probe]), by starting one: a filter may refuse the call a supervisor makes
+// why. Without it a kernel's refusal would be said on a job's stderr, which
+// nobody reads, and a binary that does not dispatch this command would lose
+// every job it starts with no reason given. A cell is probed the same way
+// ([Probe]), by starting one: a filter may refuse the call a supervisor makes
 // and allow the same call with another value.
 //
 // # What it cannot do
@@ -59,8 +67,7 @@
 // not the engine's. The command arrives on argv, which is where a job's command
 // line already was.
 //
-// Linux alone: no other platform has a subreaper, and elsewhere a job starts
-// with no supervisor.
+// Linux and macOS alone: elsewhere a job starts with no supervisor.
 package jobsupervisor
 
 import (

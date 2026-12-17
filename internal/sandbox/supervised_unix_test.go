@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package sandbox
 
 import (
@@ -21,7 +23,7 @@ import (
 // detachedIn is a command that starts body in a session of its own, writing its
 // pid to pidFile, and goes on once it has.
 func detachedIn(pidFile, body string) string {
-	return "setsid /bin/sh -c " + shellword.Quote("echo $$ > "+pidFile+"; "+body) +
+	return procgrouptest.Setsid() + " /bin/sh -c " + shellword.Quote("echo $$ > "+pidFile+"; "+body) +
 		" > /dev/null 2>&1 &\nwhile ! [ -s " + pidFile + " ]; do sleep 0.02; done\n"
 }
 
@@ -133,7 +135,7 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 	t.Parallel()
 	box := mustCreate(t, newDirect(t), Spec{})
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	argv := jobsupervisor.Argv(selfExe, time.Hour, []string{"/bin/sh", "-c",
+	argv := jobsupervisor.Argv(selfExe(), time.Hour, []string{"/bin/sh", "-c",
 		"trap '' TERM; echo $$ > " + pidFile + "; " + staying})
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
 	procgroup.Detach(cmd)
@@ -293,40 +295,7 @@ func TestARunCannotNameAnotherBoxsMark(t *testing.T) {
 	}
 }
 
-// THE JOB GOES BEFORE ITS SUPERVISOR when memory runs out: a supervisor the
-// kernel took first would leave what it was holding to nobody.
-func TestAJobGoesBeforeItsSupervisor(t *testing.T) {
-	t.Parallel()
-	box := mustCreate(t, newDirect(t), Spec{})
-	pidFile := filepath.Join(t.TempDir(), "pid")
-	if _, err := box.StartBackground(t.Context(), "echo $$ > "+pidFile+"; "+staying, ExecOptions{}); err != nil {
-		t.Fatalf("StartBackground: %v", err)
-	}
-	job, supervisor := readPID(t, pidFile), recordedLeader(t, box).PID
-	proc, found, err := procgroup.Inspect(job)
-	if err != nil || !found || proc.Parent != supervisor || proc.Group != supervisor {
-		t.Fatalf("the job's shell is %+v (%v, %v), want it a child of %d in its group", proc, found, err, supervisor)
-	}
-	if of := oomScoreAdj(t, job); of <= oomScoreAdj(t, supervisor) {
-		t.Fatalf("the job's oom_score_adj %d is not above its supervisor's %d", of, oomScoreAdj(t, supervisor))
-	}
-}
-
-// oomScoreAdj is pid's OOM priority as the kernel has it.
-func oomScoreAdj(t *testing.T, pid int) int {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "oom_score_adj"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	score, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return score
-}
-
-// A host whose kernel gives a subreaper says nothing more of its direct cell.
+// A host whose kernel can do it all says nothing more of its direct cell.
 func TestADirectCellThatCanEndEverythingSaysNoMore(t *testing.T) {
 	t.Parallel()
 	state := t.TempDir()

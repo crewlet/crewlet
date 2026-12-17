@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package sandbox
 
 import (
@@ -12,17 +14,12 @@ import (
 	"github.com/crewlet/crewlet/internal/procgroup"
 )
 
-// selfExe is this very binary, whatever its path holds now: an upgrade that
-// replaced the file under a running engine starts no other version's
-// supervisor, and one that removed it still starts this one.
-const selfExe = "/proc/self/exe"
-
 // supervised is argv started under a job's supervisor (go doc
 // ./internal/jobsupervisor), which takes argv's place as the job's recorded
 // process. It stays at the engine's OOM priority, argv raising its own
 // ([oomFirst]): the kernel takes the job before what ends the job.
 func supervised(argv []string) []string {
-	return jobsupervisor.Argv(selfExe, JobStopGrace, argv)
+	return jobsupervisor.Argv(selfExe(), JobStopGrace, argv)
 }
 
 // supervisorStartWait is how long a supervisor has to say its job runs. One
@@ -40,7 +37,7 @@ const detachedGap = "a process a run detaches is ended only when its box is kept
 // for a host where it can do it all ([ProbeDirect]); an error is a host where no
 // job starts.
 func supervisionGap() (string, error) {
-	gap, err := jobsupervisor.Probe(selfExe, supervisorStartWait)
+	gap, err := jobsupervisor.Probe(selfExe(), supervisorStartWait)
 	if gap != "" {
 		gap = detachedGap + gap
 	}

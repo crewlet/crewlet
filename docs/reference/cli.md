@@ -3324,8 +3324,8 @@ crewlet job-supervisor <grace> <command...>
 ```
 
 **You never run this.** It is what the engine starts a run's job under in a
-`direct` box on Linux, and the process you see leading such a job in `ps`. It
-starts the command, and once that has ended, or the supervisor is sent
+`direct` box, and the process you see leading such a job in `ps`, on macOS as
+`crewlet-job-supervisor`. It starts the command, and once that has ended, or the supervisor is sent
 `SIGTERM`, it ends every process the command started and left, in a session of
 its own or not: `SIGTERM`, the grace (a duration, `5s` as the engine starts it),
 then `SIGKILL`. One that starts during the grace is sent no `SIGTERM`: it is the

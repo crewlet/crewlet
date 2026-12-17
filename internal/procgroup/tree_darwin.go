@@ -1,0 +1,137 @@
+package procgroup
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/ebitengine/purego"
+	"golang.org/x/sys/unix"
+)
+
+// XNU keeps, for every process, the process RESPONSIBLE for it: what started
+// it, inherited across fork and exec whatever a process does to its session,
+// its parent or its environment, until that process ends and each names itself.
+// It is how the system attributes a helper to its app, and libSystem answers it
+// through a call no SDK header declares. So the symbol is looked up and never
+// linked against, and where a later macOS has dropped it [Under] is left with
+// what the process table says.
+const responsibleSymbol = "responsibility_get_pid_responsible_for_pid"
+
+// responsibleFor looks the call up once.
+var responsibleFor = sync.OnceValues(func() (func(int32) int32, error) { return lookUpResponsible(responsibleSymbol) })
+
+func lookUpResponsible(symbol string) (func(int32) int32, error) {
+	at, err := purego.Dlsym(purego.RTLD_DEFAULT, symbol)
+	if err != nil {
+		return nil, fmt.Errorf("this macOS has no %s: %w", symbol, err)
+	}
+	var ask func(int32) int32
+	purego.RegisterFunc(&ask, at)
+	return ask, nil
+}
+
+// Responsible is the pid of the process the kernel holds responsible for pid.
+// [errors.ErrUnsupported] is a macOS that does not answer it.
+func Responsible(pid int) (int, error) {
+	ask, err := responsibleFor()
+	if err != nil {
+		return 0, fmt.Errorf("procgroup: %w: %w", errors.ErrUnsupported, err)
+	}
+	got := ask(int32(pid)) //nolint:gosec // a pid
+	if got <= 0 {
+		return 0, fmt.Errorf("procgroup: %w: no process is said to be responsible for pid %d", errors.ErrUnsupported, pid)
+	}
+	return int(got), nil
+}
+
+// Under is every living process of this user that pid is responsible for,
+// descends from pid or is in its process group, pid itself left out. The first
+// holds only for a pid responsible for itself (internal/jobsupervisor makes
+// itself so), and only while it runs; without it a process that left the group
+// and lost its parent is not listed.
+func Under(pid int) ([]Running, error) {
+	ask, err := responsibleFor()
+	if err != nil {
+		ask = func(int32) int32 { return 0 }
+	}
+	return under(pid, ask)
+}
+
+// under is [Under] asking ask who is responsible for each.
+func under(pid int, ask func(int32) int32) ([]Running, error) {
+	procs, err := table()
+	if err != nil {
+		return nil, err
+	}
+	roots := map[int]bool{pid: true}
+	for other, p := range procs {
+		if p.Group == pid || int(ask(int32(other))) == pid { //nolint:gosec // a pid
+			roots[other] = true
+		}
+	}
+	all := procs.with(roots)
+	delete(all, pid)
+	return procs.living(all), nil
+}
+
+// WithEnv is every living process of this user that was started with entry, a
+// whole NAME=value, in its environment, and everything that descends from one.
+//
+// THE ENVIRONMENT IT WAS STARTED WITH, as the kernel keeps it: a process that
+// cleared it for its children, or wrote over its own, is not found by it.
+func WithEnv(entry string) ([]Running, error) {
+	procs, err := table()
+	if err != nil {
+		return nil, err
+	}
+	roots := map[int]bool{}
+	for pid, p := range procs {
+		if p.Zombie {
+			continue
+		}
+		// An error is one that forbids reading it or has just ended: never one
+		// this caller can tell is its own.
+		if raw, err := unix.SysctlRaw("kern.procargs2", pid); err == nil && slices.Contains(startedWith(raw), entry) {
+			roots[pid] = true
+		}
+	}
+	return procs.living(procs.with(roots)), nil
+}
+
+// startedWith is the environment in a kern.procargs2 reading: the count of
+// arguments, the executable's path, padding, then each argument and each
+// variable, all NUL-terminated. The arguments are skipped by the count, so one
+// spelled NAME=value is no variable.
+func startedWith(raw []byte) []string {
+	if len(raw) < 4 {
+		return nil
+	}
+	argc := int(binary.NativeEndian.Uint32(raw))
+	_, rest, _ := bytes.Cut(raw[4:], []byte{0})
+	words := strings.Split(string(bytes.TrimLeft(rest, "\x00")), "\x00")
+	if argc < 0 || argc > len(words) {
+		return nil
+	}
+	return words[argc:]
+}
+
+// table is every process of this user, from one sysctl: the kernel copies it
+// under its process-list lock, so no parent is missed by a process that exits
+// meanwhile.
+func table() (scanned, error) {
+	all, err := unix.SysctlKinfoProcSlice("kern.proc.uid", os.Geteuid())
+	if err != nil {
+		return nil, fmt.Errorf("procgroup: sysctl kern.proc.uid: %w", err)
+	}
+	procs := make(scanned, len(all))
+	for i := range all {
+		procs[int(all[i].Proc.P_pid)] = processOf(&all[i])
+	}
+	return procs, nil
+}
