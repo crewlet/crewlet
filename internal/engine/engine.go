@@ -83,6 +83,11 @@ type Company struct {
 	// engine.
 	AskTool runner.RunAsk
 
+	// FinishTool is `finish_run`, through which an executor's run says how it
+	// ends ([runner.Config.Finish]), held apart for AskTool's reason. Nil on an
+	// epoch with no builtins.
+	FinishTool tools.Callable
+
 	// CheckoutTool is `code_checkout`, an executor's run's checkout of a
 	// Gitlet repository (ADR-0093), on that run's surface alone
 	// ([runner.Config.Checkout]) for AskTool's reason: it grants to the
@@ -361,6 +366,7 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		Ask:      c.AskTool,
 		Checkout: c.CheckoutTool,
 		Browser:  browserWait,
+		Finish:   c.FinishTool,
 		Hold:     c.HoldTool,
 		Runs:     c.RunsAround,
 		// Opened by the caller, which files it where a person's note finds it.

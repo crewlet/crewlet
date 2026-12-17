@@ -1,0 +1,124 @@
+package mcpbridge
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// WHETHER A RUN IS HELD OPEN: a box whose main agent rests with sub-agents or
+// shells of its own still running asks here what to do, behind the run's own
+// token, routed as every route under the prefix is. The bridge reads the
+// report and answers what the session says; [sandbox.RunHold] decides.
+
+// HoldPattern is the hold route's mux pattern, under the bridge's own prefix
+// so every gate that covers the bridge covers it, as [SteerPattern] is.
+const HoldPattern = PathPrefix + "{token}/hold"
+
+// holdSuffix joins a job's endpoint to its hold route.
+const holdSuffix = "/hold"
+
+// HoldURL is the hold route of the job whose endpoint is given: what the
+// engine hands the job's box. "" for none.
+func HoldURL(endpoint string) string {
+	if endpoint == "" {
+		return ""
+	}
+	return endpoint + holdSuffix
+}
+
+// holdReportBody bounds a report: [sandbox.MaxHeldWork] pieces of work named
+// by command lines of a few KiB each.
+const holdReportBody = 256 << 10
+
+// holdReport is a box's report as it posts it.
+type holdReport struct {
+	Work  []sandbox.HeldWork `json:"work"`
+	Said  int                `json:"said"`
+	Tells bool               `json:"tells"`
+	// RequestsLeft is absent for a run with no cap.
+	RequestsLeft *int `json:"requests_left"`
+	Deaf         bool `json:"deaf"`
+	Working      bool `json:"working"`
+}
+
+// HoldWord is what the box is told to do next.
+type HoldWord struct {
+	Do sandbox.HoldDo `json:"do"`
+	// Say is the message to put in front of the main agent, and Said its
+	// number, which the box reports once the turn it opened ends.
+	Say  string `json:"say,omitempty"`
+	Said int    `json:"said,omitempty"`
+	// WaitSeconds is how long a box told to hold waits before it reports
+	// again; it reports at once when what is running changes.
+	WaitSeconds int `json:"wait_seconds,omitempty"`
+}
+
+// HoldHandler serves the hold route ([HoldPattern]).
+func (b *Bridge) HoldHandler() http.Handler { return b.routed(b.serveHold, nil) }
+
+// serveHold answers one report on the opening that holds the job.
+//
+// A BOX ASKS AGAIN ON A 503 AND ENDS ITS RUN ON A 404 OR A 401, so a seat on
+// its way to another node and a store that did not answer are the first: read
+// as the run's end, either would cut work its agent chose to wait for.
+func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *binding) {
+	hold := opened.session.Hold
+	if hold == nil {
+		httpjson.Fail(w, http.StatusNotFound, httpjson.CodeNotFound)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		httpjson.Fail(w, http.StatusMethodNotAllowed, httpjson.CodeMethodNotAllowed)
+		return
+	}
+	body, err := httpjson.ReadBody(w, r, holdReportBody)
+	if err != nil {
+		httpjson.Refuse(w, err)
+		return
+	}
+	report, err := readHold(body)
+	if err != nil {
+		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeInvalidBody, httpjson.Detail{"detail": err.Error()})
+		return
+	}
+	if fence := opened.session.Fence; fence != nil && fence() != nil {
+		httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(askAgainRetry))
+		return
+	}
+	word, err := hold(r.Context(), report)
+	if err != nil {
+		log.WarnContext(r.Context(), "run_hold_unanswered", "run_id", opened.session.RunID, "error", err.Error(),
+			"detail", "the run stays open and its box asks again")
+		httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(askAgainRetry))
+		return
+	}
+	httpjson.Write(w, http.StatusOK, word)
+}
+
+// readHold reads a report, refusing work it could not name to the agent. A key
+// this build does not know is a newer box's, and is left unread.
+func readHold(body []byte) (sandbox.HoldReport, error) {
+	var in holdReport
+	if err := json.Unmarshal(body, &in); err != nil {
+		return sandbox.HoldReport{}, fmt.Errorf("a report is a JSON object of work, said, tells, requests_left, deaf and working: %w", err)
+	}
+	for i, work := range in.Work {
+		switch {
+		case !sandbox.ValidWorkID(work.ID):
+			return sandbox.HoldReport{}, fmt.Errorf("work[%d].id is empty, past %d bytes or no plain id", i, sandbox.MaxWorkIDBytes)
+		case !work.Kind.Valid():
+			return sandbox.HoldReport{}, fmt.Errorf("work[%d].kind is neither %s nor %s", i, sandbox.WorkSubagent, sandbox.WorkShell)
+		}
+	}
+	left := -1
+	if in.RequestsLeft != nil {
+		left = max(*in.RequestsLeft, 0)
+	}
+	return sandbox.HoldReport{Work: in.Work, Said: in.Said, Tells: in.Tells, RequestsLeft: left,
+		Deaf: in.Deaf, Working: in.Working}, nil
+}

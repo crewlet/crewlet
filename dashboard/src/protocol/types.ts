@@ -980,6 +980,25 @@ export interface MemoryLeftOut {
   more: number;
 }
 
+/** One piece of work a run is held open for. Its id and name are empty for a
+ *  reader not shown the run's body. */
+export interface HeldWork {
+  id: string;
+  kind: "subagent" | "shell";
+  name?: string;
+}
+
+/** What a run whose agent ended its turn with work still running is held open
+ *  for: since when, whose choice it is, and when its agent is next asked. */
+export interface RunHold {
+  held_since: string;
+  held_for: HeldWork[];
+  /** How many more pieces than `held_for` names. */
+  held_for_more: number;
+  next_check_at: string;
+  hold_by: "agent" | "default";
+}
+
 export interface ExecutorRow {
   /** The turn this launch belongs to — one execution of a turn, and this
    *  record's own key. See `adr/0017`. */
@@ -1046,6 +1065,9 @@ export interface ExecutorRow {
   /** When the launch began waiting for its node's memory for its box's
    *  harness run, which other runs hold; empty on every other row. */
   memory_wait_since?: string;
+  /** What the run is held open for; null for one that is not, and absent on a
+   *  live entry whose durable row has not been read yet. */
+  hold?: RunHold | null;
   /** What the newest take of the run's harness memory left out, each file by
    *  why; null where it left nothing out. Absent for a reader the seat's
    *  trail is withheld from. */

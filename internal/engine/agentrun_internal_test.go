@@ -1611,11 +1611,13 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
+			asks := sandbox.NewFakeRunner(executor.AntigravityCLIName)
+			asks.HoldAsks = true
 			manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 				Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
 				DefaultPlacement: sandbox.Direct,
 				Runners: map[string]sandbox.Runner{
-					executor.AntigravityCLIName: sandbox.NewFakeRunner(executor.AntigravityCLIName),
+					executor.AntigravityCLIName: asks,
 					"claude-code":               sandbox.NewFakeRunner("claude-code"),
 				},
 			})

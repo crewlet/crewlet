@@ -314,6 +314,10 @@ type Waiter struct {
 	// closings is the job of each turn the poll found closing, and since when
 	// ([Waiter.closing]).
 	closings map[string]closingSince
+
+	// heard is the job of each turn held open, and since when its record has
+	// held the report it does (heldsilent.go).
+	heard map[string]heardFrom
 	// walk stops the walk still handing out slots; the next pass replaces
 	// it with one over a fresher listing.
 	walk context.CancelFunc
@@ -395,6 +399,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		settled:   map[string]uint64{},
 		announced: map[string]announced{},
 		closings:  map[string]closingSince{},
+		heard:     map[string]heardFrom{},
 		following: map[string]bool{},
 		absent:    map[string]time.Time{},
 		watched:   map[string]*capWatch{},
@@ -955,6 +960,11 @@ func (w *Waiter) forget(runs []PendingRun) {
 			delete(w.closings, id)
 		}
 	}
+	for id := range w.heard {
+		if !active[id] {
+			delete(w.heard, id)
+		}
+	}
 }
 
 type pollState int
@@ -1098,8 +1108,8 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 	}
 	if run.Launch.beingEnded() {
 		// ITS TURN CAP'S WATCH ENDED IT (capwatch.go), or this poll did once its
-		// script outlived its harness (closing.go), as a passed deadline does
-		// below, and said so when it did: announced again until a collection
+		// script outlived its harness (closing.go) or its held box went silent
+		// (heldsilent.go), as a passed deadline does below, and said so when it did: announced again until a collection
 		// claims it, which ends the job.
 		return pollDone
 	}
@@ -1121,6 +1131,9 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		return w.closing(ctx, run, box, runner)
 	}
 	w.notClosing(run)
+	if w.heldSilent(ctx, run, manager.HostGrace()) {
+		return pollDone
+	}
 	if offerer := w.offerer(ctx); w.save != nil && offerer.Err() == nil {
 		w.save(offerer, run, runner)
 	}

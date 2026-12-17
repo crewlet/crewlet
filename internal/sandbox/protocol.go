@@ -1249,6 +1249,12 @@ type Runner interface {
 // be dropped without a word.
 type CallIdentifier interface{ CallIDMeta() string }
 
+// HoldAsker is the optional word of a runner whose box asks the engine what to
+// do once its main agent rests with work of its own still running ([RunHold]):
+// its run is offered the tool that chooses. A runner without it ends its run by
+// the default policy itself, so the choice would change nothing.
+type HoldAsker interface{ AsksHold() bool }
+
 // CallCeilinged is a [Runner] that states how long its harness waits for one
 // call over the bridge whatever its box's settings say: MCPCallCeiling is that
 // wait, which the bridge answers a call still running before

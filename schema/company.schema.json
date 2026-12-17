@@ -4596,7 +4596,7 @@
         },
         "sandbox": {
           "$ref": "#/$defs/RoleSandbox",
-          "description": "What this seat's executor box reads beyond providers.sandbox: setup, env, optional_keys, mcp, pause_ttl_seconds, max_turns, max_concurrent_runs, browser. Absent = the engine-wide settings only."
+          "description": "What this seat's executor box reads beyond providers.sandbox: setup, env, optional_keys, mcp, pause_ttl_seconds, max_turns, hold_check_seconds, max_concurrent_runs, browser. Absent = the engine-wide settings only."
         },
         "schedules": {
           "description": "Recurring work fired into this seat's inbox.",
@@ -5766,6 +5766,14 @@
             "null"
           ]
         },
+        "hold_check_seconds": {
+          "description": "How often this seat's agent is asked again whether to keep a run open for the work its finished turn left running; no answer ends the run. Unset = providers.sandbox.default_hold_check_seconds.",
+          "minimum": 60,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "max_concurrent_runs": {
           "description": "How many of this seat's executor runs hold it at once, at most one per conversation. Unset = 2.",
           "minimum": 1,
@@ -6254,6 +6262,14 @@
           "type": [
             "boolean",
             "string",
+            "null"
+          ]
+        },
+        "default_hold_check_seconds": {
+          "description": "How often an agent whose finished turn left work running is asked again whether to keep its run open, on seats that name none; no answer ends the run. Unset = 7200.",
+          "minimum": 60,
+          "type": [
+            "integer",
             "null"
           ]
         },

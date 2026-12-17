@@ -1,0 +1,158 @@
+package mcpbridge_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/runtoken"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/toolname"
+	"github.com/crewlet/crewlet/internal/tools"
+)
+
+// openHold opens a session whose surface holds finish_run, readied by edit, and
+// answers its endpoint.
+func openHold(t *testing.T, edit func(*mcpbridge.Session)) string {
+	t.Helper()
+	reg := tools.NewRegistry()
+	for _, name := range []string{"read_page", toolname.FinishRun} {
+		if err := reg.Register(&stubTool{name: name}, tools.OriginBuiltin); err != nil {
+			t.Fatalf("Register(%s): %v", name, err)
+		}
+	}
+	mux := http.NewServeMux()
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
+		Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL})
+	mountAll(mux, bridge)
+	session := &mcpbridge.Session{RunID: "run-1", Launch: "job-1", Handle: "dev", Role: "Engineer", Ledger: &ledger{},
+		Surface: tools.NewSurface("execute", reg.Snapshot(), []string{"read_page", toolname.FinishRun}).ForTurn(seatTurn())}
+	if edit != nil {
+		edit(session)
+	}
+	endpoint := bridge.Open(t.Context(), session)
+	if endpoint == "" {
+		t.Fatal("the bridge opened no session")
+	}
+	return endpoint
+}
+
+// postHold makes one request of endpoint's hold route.
+func postHold(t *testing.T, endpoint, method, body string) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, mcpbridge.HoldURL(endpoint), strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s the hold route: %v", method, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, string(got)
+}
+
+// A BOX'S REPORT REACHES THE SESSION WHOLE and its answer the box: a run with
+// no cap has no requests left to count, which is not none left.
+func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
+	t.Parallel()
+	var got []sandbox.HoldReport
+	endpoint := openHold(t, func(s *mcpbridge.Session) {
+		s.Hold = func(_ context.Context, r sandbox.HoldReport) (mcpbridge.HoldWord, error) {
+			got = append(got, r)
+			return mcpbridge.HoldWord{Do: sandbox.HoldSay, Say: "choose", Said: 3}, nil
+		}
+	})
+	resp, body := postHold(t, endpoint, http.MethodPost,
+		`{"work":[{"id":"a1","kind":"subagent","name":"survey"}],"said":2,"tells":true,"requests_left":0,"later":1}`)
+	var word mcpbridge.HoldWord
+	if err := json.Unmarshal([]byte(body), &word); err != nil || resp.StatusCode != http.StatusOK ||
+		word != (mcpbridge.HoldWord{Do: sandbox.HoldSay, Say: "choose", Said: 3}) {
+		t.Errorf("answered %d %s (%v), want the session's word", resp.StatusCode, body, err)
+	}
+	if resp, body = postHold(t, endpoint, http.MethodPost, `{"work":[]}`); resp.StatusCode != http.StatusOK {
+		t.Errorf("a report of nothing running answered %d %s", resp.StatusCode, body)
+	}
+	want := []sandbox.HoldReport{{Work: []sandbox.HeldWork{{ID: "a1", Kind: sandbox.WorkSubagent, Name: "survey"}},
+		Said: 2, Tells: true}, {Work: []sandbox.HeldWork{}, RequestsLeft: -1}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the session was told %+v, want %+v", got, want)
+	}
+}
+
+// WHAT A BOX ASKS AGAIN ON, AND WHAT ENDS ITS RUN, are told apart by status: a
+// store that did not answer and a seat leaving this node are a 503 with a
+// Retry-After, since an end would cut work the agent chose to wait for.
+func TestAHoldThatCannotBeAnsweredIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	asked := 0
+	answer := func(err error, fence func() error) func(*mcpbridge.Session) {
+		return func(s *mcpbridge.Session) {
+			s.Fence = fence
+			s.Hold = func(context.Context, sandbox.HoldReport) (mcpbridge.HoldWord, error) {
+				asked++
+				return mcpbridge.HoldWord{Do: sandbox.HoldStop}, err
+			}
+		}
+	}
+	for _, c := range []struct {
+		name         string
+		edit         func(*mcpbridge.Session)
+		method, body string
+		want, asks   int
+		retry        bool
+	}{
+		{"the store is away", answer(errors.New("away"), nil), http.MethodPost, `{}`, http.StatusServiceUnavailable, 1, true},
+		{"the seat is leaving", answer(nil, func() error { return errors.New("not held") }), http.MethodPost, `{}`,
+			http.StatusServiceUnavailable, 0, true},
+		{"a run whose box never asks", nil, http.MethodPost, `{}`, http.StatusNotFound, 0, false},
+		{"a read", answer(nil, nil), http.MethodGet, ``, http.StatusMethodNotAllowed, 0, false},
+		{"no report", answer(nil, nil), http.MethodPost, `[`, http.StatusBadRequest, 0, false},
+		{"an id nobody can repeat", answer(nil, nil), http.MethodPost, `{"work":[{"id":"the build","kind":"shell"}]}`,
+			http.StatusBadRequest, 0, false},
+		{"work of no kind", answer(nil, nil), http.MethodPost, `{"work":[{"id":"a1","kind":"timer"}]}`,
+			http.StatusBadRequest, 0, false},
+		{"a body past its bound", answer(nil, nil), http.MethodPost, `{"later":"` + strings.Repeat("x", 256<<10) + `"}`,
+			http.StatusRequestEntityTooLarge, 0, false},
+	} {
+		asked = 0
+		resp, body := postHold(t, openHold(t, c.edit), c.method, c.body)
+		if resp.StatusCode != c.want || asked != c.asks || (resp.Header.Get("Retry-After") != "") != c.retry {
+			t.Errorf("%s: answered %d (Retry-After %q, asked %d times) %s; want %d", c.name, resp.StatusCode,
+				resp.Header.Get("Retry-After"), asked, body, c.want)
+		}
+	}
+}
+
+// THE CHOICE IS OFFERED ONLY WHERE IT COUNTS: a run whose box never asks ends
+// by the default policy, and told it could keep itself open it would stop with
+// work it was counting on.
+func TestTheChoiceIsListedOnlyToARunThatIsAsked(t *testing.T) {
+	t.Parallel()
+	asks := func(s *mcpbridge.Session) {
+		s.Hold = func(context.Context, sandbox.HoldReport) (mcpbridge.HoldWord, error) {
+			return mcpbridge.HoldWord{}, nil
+		}
+	}
+	if names, _ := listed(t, openHold(t, asks)); !slices.Equal(names, []string{toolname.FinishRun, "read_page"}) {
+		t.Errorf("a run that is asked is listed %v, want finish_run too", names)
+	}
+	if names, _ := listed(t, openHold(t, nil)); !slices.Equal(names, []string{"read_page"}) {
+		t.Errorf("a run that is never asked is listed %v, want read_page alone", names)
+	}
+}

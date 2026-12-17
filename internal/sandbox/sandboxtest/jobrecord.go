@@ -210,13 +210,15 @@ func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandb
 	}{
 		{"turn-cap", s.MarkEndedAtTurnCap, sandbox.LaunchRecord{EndedAtTurnCap: true}},
 		{"past-harness", s.MarkEndedPastHarness, sandbox.LaunchRecord{EndedPastHarness: true}},
+		{"held-silent", s.MarkEndedHeldSilent, sandbox.LaunchRecord{EndedHeldSilent: true}},
 	} {
 		t.Run(end.name, func(t *testing.T) {
 			ctx := t.Context()
 			id := func(state string) string { return "t-" + end.name + "-" + state }
 			said := func(turnID string) sandbox.LaunchRecord {
 				l := mustGet(t, s, turnID).Launch
-				return sandbox.LaunchRecord{EndedAtTurnCap: l.EndedAtTurnCap, EndedPastHarness: l.EndedPastHarness}
+				return sandbox.LaunchRecord{EndedAtTurnCap: l.EndedAtTurnCap, EndedPastHarness: l.EndedPastHarness,
+					EndedHeldSilent: l.EndedHeldSilent}
 			}
 			launching := mustBeginLaunch(t, s, run(id("launching")))
 			if ok, err := end.mark(ctx, id("launching"), launching); err != nil || ok {
@@ -233,7 +235,7 @@ func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandb
 				t.Errorf("a second record of the end = %v, %v, want nothing written", ok, err)
 			}
 			for _, mark := range []func(context.Context, string, string) (bool, error){
-				s.MarkEndedAtTurnCap, s.MarkEndedPastHarness} {
+				s.MarkEndedAtTurnCap, s.MarkEndedPastHarness, s.MarkEndedHeldSilent} {
 				if ok, err := mark(ctx, id("ended"), launch); err != nil || ok {
 					t.Errorf("recording an end beside the one recorded = %v, %v, want nothing written", ok, err)
 				}

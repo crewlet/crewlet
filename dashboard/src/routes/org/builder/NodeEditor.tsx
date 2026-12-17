@@ -87,6 +87,7 @@ import {
   companyForm,
   companyParts,
   editIntent,
+  holdCheckError,
   renames,
   scheduleRuns,
   schedulesOf,
@@ -1224,7 +1225,10 @@ function SeatEditor({
   const budgetErrors = human ? {} : tokenBudgetErrors(form.tokenBudget);
   const labelsError = placementLabelsError(form.placementLabels);
   const boxError =
-    wholeNumberError(form.pauseTTL) ?? wholeNumberError(form.maxTurns) ?? runCapError(form.maxRuns);
+    wholeNumberError(form.pauseTTL) ??
+    wholeNumberError(form.maxTurns) ??
+    holdCheckError(form.holdCheck) ??
+    runCapError(form.maxRuns);
   const blocked =
     form.name.trim() === ""
       ? "A seat needs a name."
@@ -2345,11 +2349,11 @@ const CONTACT_VENDOR: Readonly<Record<HumanContactKey, Vendor>> = {
 };
 
 /** The executor box's own keys this section edits; the rest stay the document's. */
-const BOX_KEYS = new Set(["pause_ttl_seconds", "max_turns", "max_concurrent_runs"]);
+const BOX_KEYS = new Set(["pause_ttl_seconds", "max_turns", "hold_check_seconds", "max_concurrent_runs"]);
 
 /**
  * How an agent seat runs, beyond its model: which nodes may run it, and the
- * three numbers of its executor box. Each is the seat's own key, written through Apply like
+ * four numbers of its executor box. Each is the seat's own key, written through Apply like
  * every other field.
  */
 function RuntimeSection({
@@ -2420,6 +2424,16 @@ function RuntimeSection({
             disabled={disabled}
             help="The most agentic rounds one run may take. Empty is the default, 0 is uncapped."
             error={wholeNumberError(form.maxTurns) ?? errorFor(["sandbox", "max_turns"])}
+          />
+          <ConfigField
+            label="Checked every, in seconds"
+            kind="id"
+            value={form.holdCheck}
+            onChange={(holdCheck) => set({ holdCheck })}
+            required={false}
+            disabled={disabled}
+            help="How often the agent is asked again whether to keep a run open for work still running. Empty is the default."
+            error={holdCheckError(form.holdCheck) ?? errorFor(["sandbox", "hold_check_seconds"])}
           />
           <ConfigField
             label="Runs at once"
