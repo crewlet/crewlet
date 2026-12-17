@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-17T05:26:57.079579Z","level":"TRACE","fields":{"message":"post sampling token estimate","turn_id":"t","estimated_token_count":"Some(6586)"},"target":"codex_core::post_sampling_token_estimate"}
+{"timestamp":"2026-12-17T05:26:57.161975Z","level":"TRACE","fields":{"message":"post sampling token estimate","turn_id":"t","estimated_token_count":"Some(6596)"},"target":"codex_core::post_sampling_token_estimate"}

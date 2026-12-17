@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -390,7 +392,7 @@ func EachLine(r io.Reader, dec Decoder, bound int) error { return eachLine(r, de
 func CollectedCount(r *Runner, stream []byte) (sandbox.RequestCount, error) {
 	events := r.newEventReading(false)
 	read, err := r.decodeLines(bytes.NewReader(stream), &events, func() bool { return true })
-	return sandbox.RequestCount{Requests: read.requests, InFlight: read.inFlight, Undecided: read.undecided}, err
+	return sandbox.RequestCount{Requests: read.requests, Main: read.main, InFlight: read.inFlight, Undecided: read.undecided}, err
 }
 
 // RecordReadBytes is the most one read of a record's live count takes.
@@ -597,10 +599,33 @@ const CodexLogUnformed = codexLogUnformed
 // LostRequestMark is the line that says a run's harness lost a model request.
 const LostRequestMark = lostRequestMark
 
+// DroppedMark is the line that says a reply was dropped for a newer message.
+const DroppedMark = droppedMark
+
+// SideMark, SideUnreadMark and RecallLogMissingMark say a side request was given
+// up, could not be told on the box's release, or left no log to tell it by.
+const (
+	SideMark             = sideMark
+	SideUnreadMark       = sideUnreadMark
+	RecallLogMissingMark = recallLogMissingMark
+)
+
+// QwenRecallParts are the parts of Qwen Code's script that keep its debug log and
+// read it with the session's chat file.
+func QwenRecallParts(p Paths) (start, read string) {
+	return qwenRecallStart(p), qwenLocate(p) + "\n" + qwenLost() + qwenRecallRead()
+}
+
+// UnansweredMark is the line that says a request had no answer when its run ended.
+const UnansweredMark = unansweredMark
+
 // RecordParts is the parts of h's script that read what the run of session
 // spent off its own records: before its harness starts, and once it exits.
 func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
 	before, after = recordParts(t, h, p, session)
+	if h.Name() == ClaudeCodeName {
+		return before, after // its script owes its stream no reading of a record
+	}
 	return before + recordsDue(), after
 }
 
@@ -609,6 +634,9 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	q := shellword.Quote
 	s := "s=" + q(session) + "\n"
 	switch h.Name() {
+	case ClaudeCodeName:
+		return s + "printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead + claudeTotalsBefore(p),
+			"claudeended() {\n" + claudeEndedRead(p) + "\n}\nclaudeended\n"
 	case CodexName:
 		// The record, as the launch writes it before the run: a sub-agent's
 		// rollout older than it is an earlier run's ([codexSpawned]).
@@ -630,4 +658,41 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	}
 	t.Fatalf("%s reads no record by its script", h.Name())
 	return "", ""
+}
+
+// OverConditions is each runner's [overWatch] condition judged by its stream
+// alone, by harness.
+func OverConditions(p Paths) map[string]string {
+	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p), Grok{}.Name(): grokAgents(p) + grokTurns(p) + grokOver(p)}
+}
+
+// GrokOverStores puts a main session's store whose agent has answered its
+// sub-agent's end, heard.sqlite, and one whose agent has yet to, owed.sqlite, in
+// dir, with the helper p's run has, and answers the node runtime it runs on.
+func GrokOverStores(t *testing.T, p Paths, dir string) string {
+	t.Helper()
+	untar(t, grokFixture(t, "over.session.tgz"), dir)
+	if err := os.WriteFile(p.GrokHelper(), grokHelperScript, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return grokNodeRuntime(t)
+}
+
+// OverScript is a script that runs harness as a runner's does, ended under
+// [overWatch] once over holds, its status and what the watch made of it printed.
+func OverScript(p Paths, harness, over string) string {
+	watch, after := overWatch(p, over, overInterrupt)
+	return endPrologue(p, sandbox.JobStopGrace) + endHarness("") + "k=no\n" + launchWatched(harness, watch, p) + after +
+		`echo "code $code over ${over:-no}"` + "\n"
+}
+
+// ShellsStopped is the shells stream says the end of a run of h stopped.
+func ShellsStopped(h Harness, stream []byte) []string {
+	return shellsOf(h, strings.Split(string(stream), "\n"))
+}
+
+// SubagentGapOf is how far stream says a run of h fell short of its sub-agents.
+func SubagentGapOf(h Harness, stream []byte) types.SubagentGap {
+	gap, _, _ := subagentsOf(h, strings.Split(string(stream), "\n"))
+	return gap
 }

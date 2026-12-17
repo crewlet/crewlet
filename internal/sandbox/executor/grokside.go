@@ -41,6 +41,23 @@ const (
 	grokLostCall = `^[0-9:.]* *INFO *Retrying a model call meta={.*failure: "transport"`
 )
 
+// grokUnanswered reads one daemon log's new lines for a request with no answer
+// when its run ended ([unansweredMark]), the log's last change (UTC, HH:MM:SS) in
+// the awk variable at: measured on 2.0.15, the first line for the main agent's or a
+// subagent's, the second for a side request's ([sideMark]), as the session title's,
+// which the host drops once the turn is over. A reply that broke off is worded
+// otherwise (`TypeError: terminated`) and is sent again ([grokLostLine]).
+//
+// A REQUEST REFUSED AND WAITING TO BE SENT AGAIN ENDS ON THE SAME LINE, so one after
+// a retry's, nothing answered or asked since, counts only once that retry's delay
+// had passed; where no time says so, it counts.
+const grokUnanswered = `function s(t, a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] } ` +
+	`/^` + grokUsagePrefix + `/ || /^@anysphere\/agent: Running step / { w = 0 } ` +
+	`/^[0-9:.]* *INFO *Retrying a model call meta=[{]/ { w = match($0, /delayMs: [0-9]+/) ? substr($0, RSTART + 9, RLENGTH - 9) / 1000 : 0; from = s($1) } ` +
+	`/^debug @anysphere\/agent-host:provider-runtime: Model call result rejected [{].*"error":"(AbortError:|Error: cancel_action)/ { ` +
+	`gone = at ? s(at) + 1 - from : w; if (gone < 0) gone += 86400; if (!w || gone >= w) o = 1; w = 0 } ` +
+	`/^[0-9:.]* *DEBUG *Model call result rejected meta=[{].*error: "AbortError:/ { side = 1 } `
+
 // grokUsageMark is the type of the line a run's script adds to its stream once
 // its harness exits, before the daemon log lines past the launch
 // ([grokDaemonUsage]); the main record's mark ends them.
@@ -68,22 +85,32 @@ func grokRunStart(paths Paths) string {
 // may pass a 32-bit shell's integers.
 func grokDaemonPast(paths Paths) string {
 	q := shellword.Quote
-	return `if crrecords ` + q(paths.GrokDaemonLogs()) + `; then for f in ` + q(paths.GrokDaemonLogs()) +
-		`/*.log; do crrecord "$f" || continue; o=$(awk -v n="${f##*/}" '$2 == n { print $1; exit }' ` + q(paths.GrokDaemonStart()) + `) || { crunread; continue; }; ` +
-		`{ if [ -z "$o" ] || [ "$o" = 0 ]; then cat "$f"; else tail -c +"$o" "$f"; fi || crunread; echo; } | ` +
-		`sed -n -e ` + q("/^"+grokUsagePrefix+"/p") + ` -e ` + q("/^"+unreadRecordMark+"$/p") + ` -e ` +
-		q("s/"+grokLostLine+".*/"+lostRequestMark+"/p") + ` -e ` + q("s/"+grokLostCall+".*/"+lostRequestMark+"/p") + `; done; fi`
+	return grokDaemonLogs(paths, `grokpast | sed -n -e `+q("/^"+grokUsagePrefix+"/p")+` -e `+q("/^"+unreadRecordMark+"$/p")+` -e `+
+		q("s/"+grokLostLine+".*/"+lostRequestMark+"/p")+` -e `+q("s/"+grokLostCall+".*/"+lostRequestMark+"/p"))
+}
+
+// grokDaemonLogs is the shell that runs each, a command, for every daemon log
+// ([grokDaemonPast]): its path in f, and the lines it gained what grokpast prints.
+func grokDaemonLogs(paths Paths, each string) string {
+	q := shellword.Quote
+	return `grokpast() { { if [ -z "$o" ] || [ "$o" = 0 ]; then cat "$f"; else tail -c +"$o" "$f"; fi || crunread; echo; }; }; ` +
+		`if crrecords ` + q(paths.GrokDaemonLogs()) + `; then for f in ` + q(paths.GrokDaemonLogs()) +
+		`/*.log; do crrecord "$f" || continue; o=$(awk -v n="${f##*/}" '$2 == n { print $1; exit }' ` + q(paths.GrokDaemonStart()) +
+		`) || { crunread; continue; }; ` + each + `; done; fi`
 }
 
 // grokDaemonUsage is the part of a run's script that adds to its stream, once
-// its harness has exited, the mark and the request lines the daemon logs
-// gained ([grokDaemonPast]); nothing where the launch recorded no sizes (gsz,
+// its harness has exited, the mark, the request lines the daemon logs gained
+// ([grokDaemonPast]) and whether one, or a side request, had no answer
+// ([grokUnanswered]); nothing where the launch recorded no sizes (gsz,
 // [grokRunStart]), and a record of them gone since, or that cannot be read, is
 // said.
 func grokDaemonUsage(paths Paths) string {
 	return unreadRecordShell + `if [ -n "$gsz" ]; then printf '\n%s\n' ` +
 		shellword.Quote(`{"type":"`+grokUsageMark+`"}`) + `; if crplain ` + shellword.Quote(paths.GrokDaemonStart()) +
-		`; then ` + grokDaemonPast(paths) + `; else crunread; fi; fi` + "\n" + recordsRead()
+		`; then ` + grokDaemonPast(paths) + `; ` + grokDaemonLogs(paths, `grokpast | awk -v at="$(date -u -r "$f" +%H:%M:%S 2> /dev/null)" `+
+		shellword.Quote(grokUnanswered+`END { if (o) print "\n" `+awkString(unansweredMark)+`; if (side) print "\n" `+awkString(sideMark)+` }`)) +
+		`; else crunread; fi; fi` + "\n" + recordsRead()
 }
 
 // storeRequests implements [storeCounted]: the requests the daemon logs gained
@@ -163,6 +190,82 @@ func (g *grokDaemon) line(line []byte) {
 	g.spent.input += in - cached
 	g.spent.cacheRead += cached
 	g.spent.output += out
+}
+
+// grokShellMark is the type of the line a run's script adds for each shell the
+// run left in the background: its task, and how the file Grok keeps its output
+// in, which its start in the stream names, says it ended.
+const grokShellMark = "crewlet.shell"
+
+// grokShells is the part of a run's script that adds the [grokShellMark] lines:
+// Grok stops a shell its run left without a line in the stream or the session's
+// record, and writes `status: aborted` in the shell's file (2.0.15). Before the
+// daemon lines' mark, after which every line is a log's.
+func grokShells(paths Paths) string {
+	return fmt.Sprintf(`grep -F '"type":"BackgroundTaskStarted"' %s | sed -n 's/.*"task_id":"\([^" \\]*\)".*"output_file":"\([^"\\]*\)".*/\1 \2/p' | while read -r gi gt; do gs=$(sed -n 's/^status: *\([a-z_]*\).*/\1/p' "$gt" 2> /dev/null | head -n 1); printf '{"type":"%s","task_id":"%%s","status":"%%s"}\n' "$gi" "$gs"; done
+`, shellword.Quote(Grok{}.Output(paths).Stdout), grokShellMark)
+}
+
+// grokAgentMark is the type of the line a run's script adds for each sub-agent
+// the run left at work in the background, one a sub-agent started included:
+// Grok's word for how its latest turn ended, "" for none.
+const grokAgentMark = "crewlet.subagent"
+
+// grokOverEvent is the type of the line the script adds where it ended the
+// harness ([grokOver]): the `end` Grok writes then, `cancelled`, is that end's.
+const grokOverEvent = "crewlet.over"
+
+// grokAgents is the shell function that prints each sub-agent the stream shows
+// left at work in the background, with how its latest turn ended, `working`
+// for one still in it: the last line of its transcript, one file an agent
+// whatever started it, `{"type":"turn_ended","status":"success"}`, or `aborted`
+// for one stopped (2.0.15).
+func grokAgents(paths Paths) string {
+	q := shellword.Quote
+	return fmt.Sprintf(`grokagents() { sed -n '/"type":"tool_call_update"/s/.*"Subagent started in background\.\\nsubagent_id: \([0-9a-f-]*\)\\n.*/\1/p' %s | sort -u | while read -r ga; do
+  ge=working; for gf in %s/*/agent-transcripts/*/subagents/"$ga".jsonl; do gl=$(tail -n 1 "$gf" 2> /dev/null | sed -n 's/^{"type":"turn_ended","status":"\([a-z_]*\)".*/\1/p'); [ -z "$gl" ] || ge=$gl; done
+  echo "$ga $ge"; done; }
+`, q(Grok{}.Output(paths).Stdout), q(paths.GrokProjects()))
+}
+
+// grokTurnDone is the type of the line the script adds where the main agent's
+// latest turn ended by itself: 2.0.15 writes its `error` for a run's first
+// prompt only as it exits, whatever the turn a sub-agent's end opened since came
+// to (measured).
+const grokTurnDone = "crewlet.turn_done"
+
+// grokTurns is the shell function that prints Grok's log's line of the main
+// agent's latest turn: its start or, with its outcome, its end. Of the lines past
+// the log's size as the run begins alone, since a home keeps its log; its last
+// byte, the newline before them, comes with them.
+func grokTurns(paths Paths) string {
+	return fmt.Sprintf(`gl=%s; gls=$(wc -c < "$gl" 2> /dev/null) || gls=0
+grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | grep -F '"msg":"agent-host live turn ' | tail -n 1; }
+`, shellword.Quote(paths.GrokLog()))
+}
+
+// grokOver is [overWatch]'s condition for a Grok Build run, whose stream tags
+// no line with its agent: a background shell was started, since Grok leaves by
+// itself where none runs; every sub-agent left in the background has ended;
+// and the main agent has answered the last one, by its session's record, read
+// by the run's helper on the node Grok unpacks as it first starts, or its latest
+// turn failed or met the run's turn cap, by Grok's log: GROK WAITS ON A SHELL
+// AFTER EITHER as after any other, and opens a turn on a sub-agent's end at once
+// (measured on 2.0.15).
+func grokOver(paths Paths) string {
+	q := shellword.Quote
+	return fmt.Sprintf(`{ grep -qF '"type":"BackgroundTaskStarted"' %s && ! grokagents | grep -q ' working$' && {
+    grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || {
+    %s    [ -n "$gn" ] && "$gn" --no-warnings %s over %s/"$s"/session.sqlite %s %s 2> /dev/null; }; }; }`,
+		q(Grok{}.Output(paths).Stdout), grokNode(paths), q(paths.GrokHelper()), q(paths.GrokSessions()),
+		q(grokSummaryOpen), q(grokFeedbackOpen))
+}
+
+// grokAgentsEnded is the part of a run's script that adds the [grokAgentMark]
+// lines, before the daemon lines' mark, after which every line is a log's.
+func grokAgentsEnded() string {
+	return fmt.Sprintf(`grokagents | while read -r ga ge; do [ "$ge" != working ] || ge=; printf '\n{"type":"%s","agent":"%%s","status":"%%s"}\n' "$ga" "$ge"; done
+`, grokAgentMark)
 }
 
 // grokMemoryWritten is the part of a run's script that marks its stream

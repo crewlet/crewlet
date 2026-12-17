@@ -174,6 +174,9 @@ func fakeStore() {
 		if verb == "store-token-only-login" {
 			_ = os.Remove(filepath.Join(filepath.Dir(file), "config.toml"))
 		}
+	case "store-token":
+		// A minted headless token, under instructions as a vendor prints them.
+		fmt.Println("Your token:\n\nfake-oat-MINTED\n\nStore it securely.")
 	case "store-device-login":
 		fakeDeviceLogin()
 	case "store-status":

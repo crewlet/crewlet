@@ -127,12 +127,15 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		`; printf 'release %s\n' "$v"; } > ` + q(paths.SessionRecord()))
 	line(`printf '%s %s\n' "$s" "$n" > ` + q(paths.QwenRunStart()))
 	line(`if [ "$k" = yes ]; then m=load; else m=new; fi`)
+	// ITS DEBUG LOG KEPT, for its memory recall ([qwenRecallStart]).
+	b.WriteString(qwenRecallStart(paths))
 	// ITS CHAT FILE, named for the live count once Qwen Code writes it ([qwenPointer]).
 	b.WriteString(qwenPointer(paths) + "\n")
 	b.WriteString(launchHarness("node "+q(paths.QwenHelper())+" run "+q(paths.QwenHelperConfig())+` "$s" "$m"`, paths))
 	line(`kill "$qwp" 2> /dev/null`)
 	line(qwenLocate(paths))
 	b.WriteString(qwenLost())
+	b.WriteString(qwenRecallRead())
 	b.WriteString(chatCapture(paths, paths.QwenDir(), QwenCode{}))
 	line(`exit "$code"`)
 	return b.String()
@@ -374,7 +377,9 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 		"ui":          map[string]any{"enableFollowupSuggestions": false},
 		"privacy":     map[string]any{"usageStatisticsEnabled": false},
 		"permissions": map[string]any{"deny": qwenDenied},
-		"agents":      map[string]any{"defaultBackground": false},
+		// A SUBAGENT ANSWERS INLINE UNLESS ITS CALL ASKS FOR THE BACKGROUND,
+		// where the run waits for it to report (qwen_helper.mjs, settle).
+		"agents": map[string]any{"defaultBackground": false},
 		// A 429 reaches the run's end in about a minute (seven attempts, the
 		// SDK's own backoff), as the text phases set it (the qwen-code
 		// profile): Qwen Code's own policy holds a refused request for most
@@ -416,26 +421,10 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 	if helped {
 		used = append(used, qwenCheckoutsEntry(paths))
 	}
-	hooks := map[string]any{"PreToolUse": []any{qwenInlineAgents(paths)}}
 	if len(used) > 0 {
-		hooks["PostToolUse"] = used
+		settings["hooks"] = map[string]any{"PostToolUse": used}
 	}
-	settings["hooks"] = hooks
 	return settings
-}
-
-// qwenInlineAgents is the PreToolUse entry that has every subagent the run
-// starts answer inline (qwen_helper.mjs, `inline`). Qwen Code starts one in the
-// background unless told otherwise, to report in a later turn; a run is one
-// turn, so it ended with its subagents cut off mid-work and their answers lost
-// (measured on 0.28.4). agents.defaultBackground settles a call that does not
-// say; this, one that asks for the background. NOT COVERED: a call that asks so
-// where the home's or the checkout's settings switch every hook off.
-func qwenInlineAgents(paths Paths) map[string]any {
-	return map[string]any{"matcher": "^agent$", "hooks": []any{map[string]any{
-		"type": "command", "timeout": int(qwenHookTimeout / time.Second),
-		"command": "node " + shellword.Quote(paths.QwenHelper()) + " inline",
-	}}}
 }
 
 // qwenHookTimeout bounds one firing of the skill hook, in Qwen Code's whole

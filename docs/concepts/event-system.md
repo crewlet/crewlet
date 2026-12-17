@@ -838,7 +838,10 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # `cut` (a lower bound), `spend_gap_why`
                            # naming which read fell short in one of
                            # Crewlet's own phrases (`closing report
-                           # missing`), never a harness's words.
+                           # missing`), never a harness's words, and
+                           # `spend_gap_expected` on one the run's own
+                           # stop or a message to it made, which raises
+                           # no `spend_unread`.
                            # `subagent_gap` marks a launch that
                            # ended without a sub-agent's answer
                            # reaching its main agent, but one the

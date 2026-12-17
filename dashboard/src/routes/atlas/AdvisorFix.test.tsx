@@ -5,12 +5,14 @@
  * holds every control for a reader the engine would refuse.
  */
 
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { buildPageView } from "~/app/assistant/view.ts";
 import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
 import { grownCompany, reviewAnswer, waitingItems } from "~/test/atlas.ts";
 import { mountAtlas } from "~/test/atlasMount.tsx";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
+import { withDerived } from "~/test/org.ts";
 import { AdvisorAtlasFix, type AtlasFinding, atlasPlace } from "./AdvisorFix.tsx";
 
 /** A holder of Atlas who is no administrator. */
@@ -115,6 +117,28 @@ describe("an atlas finding's fix", () => {
     expect(press.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(press);
     expect(posted).toEqual([]);
+  });
+
+  // NOBODY IS NO ANSWER: Ask Crewlet reads the field as empty until an owner is
+  // picked, and again once nobody is. Mutation: give the picker its option for
+  // nobody as its value.
+  test("asks for an owner in a field that is filled only while one is picked", async () => {
+    const { store } = mount(finding({}));
+    act(() =>
+      store.applyOrg(withDerived({ name: "Acme", roles: [{ name: "SRE", handle: "sre" }] })),
+    );
+    const field = await screen.findByRole("button", { name: "Owner" });
+    const pick = (option: string) => {
+      fireEvent.click(field);
+      fireEvent.mouseDown(screen.getByRole("option", { name: new RegExp(option) }));
+    };
+    const read = () => buildPageView(document.body).nodes.find((n) => n.name === "Owner");
+    const empty = { role: "field", name: "Owner", field: "choice", filled: false, depth: 1 };
+    expect(read()).toEqual(empty);
+    pick("SRE");
+    expect(read()).toEqual({ ...empty, filled: true });
+    pick("Pick an owner");
+    expect(read()).toEqual(empty);
   });
 
   test("names the owner on record that left the chart", async () => {

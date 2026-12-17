@@ -76,8 +76,10 @@ func recordsRead() string { return "printf '\\n%s\\n' '" + recordsReadMark + "'\
 
 // recordMarks is what a stream's own lines say of its run's records: one the
 // script could not read, any it still owes a reading, and a request those
-// records say was lost ([lostRequestMark]).
-type recordMarks struct{ unread, due, lost, lostUnread bool }
+// records say was lost ([lostRequestMark]), never answered ([unansweredMark]) or
+// dropped for a newer message ([droppedMark]), and a side request given up, or
+// that could not be told ([sideMark]).
+type recordMarks struct{ unread, due, lost, lostUnread, unanswered, dropped, side, sideUnread, recallLogMissing bool }
 
 // take reads line where it is one of the marks, which no decoder is handed.
 func (m *recordMarks) take(line []byte) bool {
@@ -92,6 +94,16 @@ func (m *recordMarks) take(line []byte) bool {
 		m.lost = true
 	case lostUnreadMark:
 		m.lostUnread = true
+	case unansweredMark:
+		m.unanswered = true
+	case droppedMark:
+		m.dropped = true
+	case sideMark:
+		m.side = true
+	case sideUnreadMark:
+		m.sideUnread = true
+	case recallLogMissingMark:
+		m.recallLogMissing = true
 	default:
 		return false
 	}

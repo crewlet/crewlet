@@ -8,7 +8,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { FieldSpotlight, type FieldSpotlightHandle } from "@crewlethq/ui";
 import { clearRing, useNamedSpotlight, type Spotlight } from "~/app/assistant/spotlight.ts";
-import { fieldsNamed, sectionsNamed } from "~/app/assistant/fields.ts";
 import { useIsCurrent } from "~/app/router.tsx";
 import { screenScroller } from "~/lib/scroller.ts";
 
@@ -80,10 +79,7 @@ export function SpotlitFields() {
     const measure = () => {
       frame = 0;
       const at = main.getBoundingClientRect();
-      // A CHANGE WITH NO FIELD ON ITS SCREEN rings the section that shows it.
-      const fields = fieldsNamed(main, spot.names);
-      const shown = fields.length > 0 ? fields : sectionsNamed(main, spot.names);
-      const next = shown.map((el) => {
+      const next = spot.find(main, spot.names).map((el) => {
         const r = el.getBoundingClientRect();
         return {
           top: r.top - at.top + main.scrollTop,

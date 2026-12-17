@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -28,10 +29,15 @@ type grokEvent struct {
 			Text string `json:"text"`
 		} `json:"content"`
 	} `json:"content"`
-	Usage      grokUsage `json:"usage"`
-	StopReason string    `json:"stopReason"`
-	SessionID  string    `json:"sessionId"`
-	Message    string    `json:"message"`
+	RawOutput  json.RawMessage `json:"rawOutput"`
+	Usage      grokUsage       `json:"usage"`
+	StopReason string          `json:"stopReason"`
+	SessionID  string          `json:"sessionId"`
+	Message    string          `json:"message"`
+	// TaskID is a [grokShellMark] line's, whose Status says how its shell ended.
+	TaskID string `json:"task_id"`
+	// Agent is a [grokAgentMark] line's, whose Status says how it ended.
+	Agent      string `json:"agent"`
 	ModelUsage map[string]struct {
 		ModelCalls int `json:"modelCalls"`
 	} `json:"modelUsage"`
@@ -111,8 +117,12 @@ type grokEvents struct {
 	marked   bool
 	recorded string
 
-	ended       bool
-	stop        string
+	ended bool
+	stop  string
+	// turnDone is the script's word that the main agent's latest turn ended by itself
+	// ([grokTurnDone]), and over that it ended the harness ([grokOver]).
+	turnDone    bool
+	over        bool
 	capped      bool
 	failure     string
 	failureLine string
@@ -120,6 +130,21 @@ type grokEvents struct {
 
 	calls peakMap[string, museCall]
 	seq   int
+
+	// spawns is each sub-agent the stream shows started, by its call
+	// ([grokSpawned]), which the main session's record then follows
+	// ([grokEvents.record]), and agents each one's latest call.
+	spawns peakMap[string, grokSpawnCall]
+	// delegated is whether the stream shows any started, since the record's
+	// reading takes spawns, and passed whether a line of the record was past
+	// the bound, so who was heard is not all read.
+	delegated, passed bool
+	agents            peakMap[string, string]
+	// agentEnds is how each sub-agent left in the background ended, as the
+	// script's lines say ([grokAgentMark]).
+	agentEnds peakMap[string, string]
+	subagentLedger
+	backgroundShells
 
 	// daemon is the run's requests off its daemon logs. spent is every
 	// `usage` line's, a subagent's among them, untagged (measured on 2.0.15),
@@ -158,9 +183,13 @@ func (d *grokEvents) Skipped(line LongLine) {
 		d.undecided++
 	case "usage":
 		d.skips.skip()
+	case "tool_call":
+		if windowField(line.Head, "title", false) == grokSpawn {
+			d.spawning(windowField(line.Head, "toolCallId", false))
+		}
 	}
 	if d.marked {
-		d.recorded = ""
+		d.recorded, d.passed = "", true
 		return
 	}
 	d.transcript.skip(n, bound)
@@ -209,6 +238,18 @@ func (d *grokEvents) Line(line []byte) {
 		d.started(e)
 	case "tool_call_update":
 		d.updated(e)
+	case grokShellMark:
+		if e.Status != nil && *e.Status == "aborted" && d.shellRuns(e.TaskID) {
+			d.shellStopped(e.TaskID, "")
+		}
+	case grokAgentMark:
+		if e.Status != nil {
+			d.agentEnds.put(e.Agent, *e.Status)
+		}
+	case grokOverEvent:
+		d.over = true
+	case grokTurnDone:
+		d.turnDone = true
 	case "max_turns_reached":
 		d.capped = true
 	case "error":
@@ -261,10 +302,27 @@ func (d *grokEvents) record(line []byte) {
 	}
 	switch {
 	case l.User != nil && l.Hook == "":
-		if len(l.User.Content) > 0 && !grokOwnPrompt(l.User.Content[0].words()) {
-			d.recorded = ""
+		if len(l.User.Content) == 0 {
+			break
+		}
+		words := l.User.Content[0].words()
+		d.notified(words)
+		if grokOwnPrompt(words) {
+			break
+		}
+		d.recorded = ""
+		// A BRIEF: the record is the session's whole, and a sub-agent an earlier
+		// run started, heard or cut, is none of this one's.
+		if !strings.HasPrefix(words, grokFeedbackOpen) {
+			d.subagentLedger, d.agents = subagentLedger{}, peakMap[string, string]{}
 		}
 	case l.Assistant != nil:
+		d.mainAnswered()
+		for _, p := range l.Assistant.Content {
+			if p.ToolCall != nil && p.ToolCall.Name == grokRecordSpawn {
+				d.spawned(p.ToolCall.ID)
+			}
+		}
 		var words strings.Builder
 		for _, p := range l.Assistant.Content {
 			if p.ToolCall != nil {
@@ -279,6 +337,126 @@ func (d *grokEvents) record(line []byte) {
 	}
 }
 
+// The tool that starts a sub-agent, as Grok's stream names it and as its record
+// does (measured on 2.0.15).
+const (
+	grokSpawn       = "spawn_subagent"
+	grokRecordSpawn = "Task"
+)
+
+// grokSpawned is how a sub-agent's call returned: not yet, with the sub-agent's
+// end, or leaving it at work in the background, as one asked for does at once
+// and a foreground one after 600 s (measured on 2.0.15).
+type grokSpawned string
+
+const (
+	grokSpawnRunning    grokSpawned = ""
+	grokSpawnDone       grokSpawned = "done"
+	grokSpawnBackground grokSpawned = "background"
+)
+
+// grokSpawnCall is a sub-agent's call: how it returned, and the sub-agent it
+// left at work.
+type grokSpawnCall struct {
+	how   grokSpawned
+	agent string
+}
+
+// spawned follows a sub-agent the main agent's record shows it started: one
+// whose call returned its end is heard by the reply after it, and one left in
+// the background by the reply after its notice ([grokEvents.notified]).
+//
+// THE MAIN AGENT STOPS NONE: Grok offers its model no tool for it (the one its
+// guide names, kill_command_or_subagent, is refused), and one that interrupts a
+// sub-agent resumes it, by a call of its own that alone is told of its end, so
+// the call before it is owed nothing (both measured on 2.0.15).
+func (d *grokEvents) spawned(id string) {
+	d.subagentStarted(id)
+	call, _ := d.spawns.take(id)
+	if call.how == grokSpawnDone {
+		d.subagentEnds(id, false)
+	}
+	if call.agent == "" {
+		return
+	}
+	if earlier, ok := d.agents.get(call.agent); ok {
+		d.subagentDismissed(earlier)
+	}
+	d.agents.put(call.agent, id)
+}
+
+// notified reads the ends a notice of Grok's own names, each background task's
+// by the call that started it.
+func (d *grokEvents) notified(words string) {
+	if !strings.HasPrefix(words, "<system_notification>") {
+		return
+	}
+	for line := range strings.Lines(words) {
+		if id, ok := strings.CutPrefix(strings.TrimSpace(line), "tool_call_id: "); ok {
+			d.subagentEnds(id, false)
+		}
+	}
+}
+
+// subagentsOnRecord implements [subagentsOnRecord]: its stream shows each
+// start, and its main session's record who was heard.
+func (d *grokEvents) subagentsOnRecord() bool { return d.delegated }
+
+// subagentGap implements [subagentGapper]: unknown where the run started one
+// and its script added no record, killed before it could, or one not all read.
+func (d *grokEvents) subagentGap() types.SubagentGap {
+	nested, told := d.nestedCut()
+	switch {
+	case nested || d.cutAgain():
+		return types.SubagentCut
+	case d.delegated && (!d.marked || d.passed || !told):
+		return types.SubagentUnknown
+	}
+	return d.subagentLedger.subagentGap()
+}
+
+// subagentUnpaid implements [subagentGapper].
+func (d *grokEvents) subagentUnpaid() bool {
+	nested, _ := d.nestedCut()
+	return nested || d.cutAgain() || d.subagentLedger.subagentUnpaid()
+}
+
+// nestedCut reports whether a sub-agent no call of the main agent's record
+// started was cut at work in the background, and whether the script said how
+// each of them ended: GROK WAITS FOR NONE A SUB-AGENT STARTED, and stops it as
+// it leaves (measured on 2.0.15). One a compaction took out of the record is
+// among them.
+func (d *grokEvents) nestedCut() (cut, told bool) {
+	told = true
+	for _, call := range d.spawns.m {
+		if call.how != grokSpawnBackground || !d.marked {
+			continue
+		}
+		how, said := d.agentEnds.get(call.agent)
+		told = told && said
+		cut = cut || said && grokCut(how)
+	}
+	return cut, told
+}
+
+// cutAgain is whether the run's end stopped a background sub-agent its main agent
+// had heard: one's own sub-agent's end wakes it to work again, and no line of the
+// record says so (measured on 2.0.15).
+func (d *grokEvents) cutAgain() bool {
+	for agent, call := range d.agents.m {
+		if _, open := d.open.get(call); !open {
+			if how, said := d.agentEnds.get(agent); said && grokCut(how) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// grokCut is whether a sub-agent whose latest turn ended as how was stopped at
+// work, "" being a turn that never ended.
+func grokCut(how string) bool { return how == "" || how == "aborted" }
+
 // grokOwnPrompt reports whether a prompt's words are Grok's own: its notice
 // that a background task finished, or a compaction's summary (both measured
 // on 2.0.15), never a brief of the run's.
@@ -286,9 +464,18 @@ func grokOwnPrompt(words string) bool {
 	return strings.HasPrefix(words, "<system_notification>") || strings.HasPrefix(words, grokSummaryOpen)
 }
 
+// spawning notes a sub-agent's call as the stream shows it.
+func (d *grokEvents) spawning(call string) {
+	d.spawns.put(call, grokSpawnCall{})
+	d.delegated = true
+}
+
 // started notes a call's start and adds its line: the tool the model asked for,
 // use_tool's by the name it gave.
 func (d *grokEvents) started(e grokEvent) {
+	if e.ToolName == grokSpawn {
+		d.spawning(e.ToolCallID)
+	}
 	d.seq++
 	tool := firstNonBlank(e.ToolName, "tool")
 	var input struct {
@@ -309,6 +496,37 @@ func (d *grokEvents) started(e grokEvent) {
 	}
 }
 
+// shell notes the background shell a call's update says it started.
+func (d *grokEvents) shell(e grokEvent) {
+	var out struct {
+		Type    string `json:"type"`
+		TaskID  string `json:"task_id"`
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(e.RawOutput, &out) == nil && out.Type == "BackgroundTaskStarted" {
+		d.shellStarted(out.TaskID, out.Command)
+	}
+}
+
+// grokSpawnEnd is how a sub-agent's call returned, off its final update: failed,
+// as one past its own step limit is, or `SubagentCompleted`, with its end; any
+// other completion left it at work.
+func grokSpawnEnd(status string, output json.RawMessage) grokSpawnCall {
+	var said struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	switch _ = json.Unmarshal(output, &said); {
+	case status == "failed", status == "completed" && said.Type == "SubagentCompleted":
+		return grokSpawnCall{how: grokSpawnDone}
+	case status == "completed":
+		_, named, _ := strings.Cut(said.Text, "\nsubagent_id: ")
+		agent, _, _ := strings.Cut(named, "\n")
+		return grokSpawnCall{how: grokSpawnBackground, agent: strings.Clone(agent)}
+	}
+	return grokSpawnCall{}
+}
+
 // updated adds a call's end: a final status's, `completed` or `failed`, its
 // text the reason of one that failed. An update with no status is the call
 // starting.
@@ -316,10 +534,14 @@ func (d *grokEvents) updated(e grokEvent) {
 	if e.Status == nil {
 		return
 	}
+	if _, ok := d.spawns.get(e.ToolCallID); ok {
+		d.spawns.put(e.ToolCallID, grokSpawnEnd(*e.Status, e.RawOutput))
+	}
 	call, ok := d.calls.get(e.ToolCallID)
 	if !ok {
 		return
 	}
+	d.shell(e)
 	switch *e.Status {
 	case "completed":
 		d.calls.take(e.ToolCallID)
@@ -368,11 +590,20 @@ func (d *grokEvents) runSpend() (runSpend, bool) {
 
 // limitReport is the run's rate limit or spent plan line ([limitReporter]): its
 // error, only where Grok's words name one.
-func (d *grokEvents) limitReport() string { return d.limit }
+func (d *grokEvents) limitReport() string {
+	if d.recovered() {
+		return ""
+	}
+	return d.limit
+}
+
+// recovered is whether the main agent went on from a turn that failed: a
+// sub-agent's end opened another, and that one ended by itself.
+func (d *grokEvents) recovered() bool { return d.failure != "" && d.turnDone }
 
 // Ended implements [Decoder]: the run's `end`, its turn cap's event, or an
 // `error`, which 2.0.15 prints with no `end` after it (measured).
-func (d *grokEvents) Ended() bool { return d.ended || d.capped || d.failure != "" }
+func (d *grokEvents) Ended() bool { return d.ended || d.capped || d.failure != "" || d.over }
 
 // Requests implements [Decoder]: the run's daemon lines ([grokDaemon]), else
 // the model calls its `end` counts, its main agent's and a foreground
@@ -412,24 +643,27 @@ func (d *grokEvents) Result() sandbox.Result {
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}
+	over := d.over || d.recovered()
 	switch {
 	case d.capped || d.stop == grokCapped:
 		res.Error = "the run reached its turn cap before it answered"
 		res.RoundCapped = true
-	case d.failure != "":
+	case d.failure != "" && !d.recovered():
 		res.Error = d.failure
 		res.Event = d.failureLine
-	case !d.ended:
+	// ENDED BY THE SCRIPT WITH ITS WORK DONE ([grokOver]), an `end` is that
+	// end's, not the run's.
+	case !d.ended && !over:
 		res.Error = "the harness stopped before it reported how its run ended"
-	case d.stop == grokCancelled:
+	case d.stop == grokCancelled && !over:
 		res.Error = "the harness cancelled its run before it answered: it was signalled to stop"
-	case d.stop != grokEndTurn:
+	case d.stop != grokEndTurn && !over:
 		res.Error = "the harness ended its run on " + firstNonBlank(d.stop, "no stop reason")
 	case text == "":
 		res.Error = "the harness produced no answer"
 	default:
 		res.Success = true
 	}
-	res.Limits = d.limit
+	res.Limits = d.limitReport()
 	return res
 }

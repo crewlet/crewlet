@@ -1,0 +1,59 @@
+2026-12-17T09:51:51.575Z [DEBUG] [LOOP] acp shared
+2026-12-17T09:51:51.583Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T09:51:52.011Z [ERROR] [OPENAI_ERROR] OpenAI API Error: 429 stub says try again {
+  model: 'stub-model',
+  durationMs: 330,
+  errorType: 'RateLimitError',
+  statusCode: 429,
+  providerCode: '429',
+  providerMessage: 'stub says try again',
+  transport: 'http'
+}
+2026-12-17T09:51:52.015Z [WARN] [RETRY] Attempt 1 failed with status 429. Retrying with backoff in 2s... {
+  kind: 'http',
+  diagnosis: 'retryable',
+  reason: 'rate-limit',
+  statusCode: 429,
+  providerCode: '429',
+  providerMessage: 'stub says try again'
+} Error: 429 stub says try again
+    at APIError.generate (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-2UOMCYQG.js:3:3709)
+    at OpenAI.makeStatusError (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-2UOMCYQG.js:10:70389)
+    at OpenAI.makeRequest (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-2UOMCYQG.js:10:75155)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+2026-12-17T09:51:53.825Z [ERROR] [OPENAI_ERROR] OpenAI API Error: 429 stub says try again {
+  model: 'stub-model',
+  durationMs: 13,
+  errorType: 'RateLimitError',
+  statusCode: 429,
+  providerCode: '429',
+  providerMessage: 'stub says try again',
+  transport: 'http'
+}
+2026-12-17T09:51:53.826Z [WARN] [RETRY] Attempt 2 failed with status 429. Retrying with backoff in 4s... {
+  kind: 'http',
+  diagnosis: 'retryable',
+  reason: 'rate-limit',
+  statusCode: 429,
+  providerCode: '429',
+  providerMessage: 'stub says try again'
+} Error: 429 stub says try again
+    at APIError.generate (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-2UOMCYQG.js:3:3709)
+    at OpenAI.makeStatusError (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-2UOMCYQG.js:10:70389)
+    at OpenAI.makeRequest (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-2UOMCYQG.js:10:75155)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+2026-12-17T09:51:54.432Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T09:51:54.482Z [WARN] [AUTO_MEMORY_RECALL] Model-driven auto-memory recall failed; using heuristic fallback. Error: Retry aborted by signal
+    at AbortSignal.onAbort (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-U2GKGPZX.js:5:22477)
+    at [nodejs.internal.kHybridDispatch] (node:internal/event_target:872:20)
+    at AbortSignal.dispatchEvent (node:internal/event_target:813:26)
+    at runAbort (node:internal/abort_controller:563:10)
+    at abortSignal (node:internal/abort_controller:533:5)
+    at AbortController.abort (node:internal/abort_controller:582:5)
+    at LlmClient.cancelPendingMemoryPrefetch (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-SDZQBXJZ.js:899:20169)
+    at LlmClient.sendMessageStream (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-SDZQBXJZ.js:899:111589)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async runModelRound (file:///usr/lib/node_modules/@qwen-code/qwen-code/chunks/chunk-SDZQBXJZ.js:497:28702)
+2026-12-17T09:51:54.522Z [DEBUG] [LOOP] agent-core shared
+2026-12-17T09:51:54.527Z [DEBUG] [AGENT_LOOP] runModelRound on the shared agent loop
+2026-12-17T09:51:54.735Z [DEBUG] [AUTO_MEMORY_EXTRACT] Managed auto-memory extract completed with 0 touched topic(s).

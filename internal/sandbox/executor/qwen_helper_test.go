@@ -750,35 +750,6 @@ func TestAQwenSkillLoadIsReportedByTheNameItWasHandedUnder(t *testing.T) {
 	}
 }
 
-// A SUBAGENT THE MODEL ASKED FOR IN THE BACKGROUND ANSWERS INLINE: driven as
-// Qwen Code runs the PreToolUse hook, with the input it hands one (measured on
-// 0.28.4), the call comes back whole with run_in_background false; an input
-// that does not read is answered with nothing, so the call goes on.
-//
-// Mutation: hand back the flag alone, which loses the prompt, or leave it as
-// it was asked, and a case goes red.
-func TestAQwenSubagentAskedForInTheBackgroundAnswersInline(t *testing.T) {
-	t.Parallel()
-	node := nodeForQwen(t)
-	for name, tc := range map[string]struct{ input, want string }{
-		"asked for": {`{"hook_event_name":"PreToolUse","tool_name":"agent","tool_input":{"prompt":"look","run_in_background":true}}`,
-			`{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"prompt":"look","run_in_background":false}}}`},
-		"not said": {`{"tool_name":"agent","tool_input":{"prompt":"look"}}`,
-			`{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"prompt":"look","run_in_background":false}}}`},
-		"no input": {`{"tool_name":"agent"}`, `{}`},
-		"not JSON": {`{"tool_na`, `{}`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			cmd := exec.CommandContext(t.Context(), node, "qwen_helper.mjs", "inline")
-			cmd.Stdin = strings.NewReader(tc.input)
-			if out, err := cmd.Output(); err != nil || string(out) != tc.want {
-				t.Errorf("the hook answered %q, %v; want %s", out, err, tc.want)
-			}
-		})
-	}
-}
-
 // A REAL BOX'S NOTES REACH THE BRIDGE'S ROUTE, for Qwen Code: the helper, with
 // the configuration a run is handed, polls a real bridge's notes route (its
 // inbox a stand-in of the engine's), hands the note to 0.28.4's replayed

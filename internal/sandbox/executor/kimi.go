@@ -150,8 +150,11 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	line(`kserver() { p=$(cat %s 2> /dev/null) || p=; case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2> /dev/null && end "$p" ;; esac; }`,
 		q(paths.KimiServerPid()))
 	b.WriteString(home.gate())
+	watched, unwatched := threadsWatch()
+	b.WriteString(kimiThreads(paths) + watched)
 	b.WriteString(recordsDue())
 	b.WriteString(launchHarness("node "+q(paths.KimiDriver())+" "+q(settings)+` "$@"`, paths))
+	b.WriteString(unwatched)
 	line(`kserver; kput; trap - EXIT TERM INT HUP`)
 	line(`%s`, kimiRestoreMCP(paths))
 	b.WriteString(kimiSessionOf(paths))
@@ -177,16 +180,47 @@ at() { [ -z "$a" ] || [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "
 // `usage.record`s ([kimiUsage]).
 const kimiUsageMark = "crewlet.usage"
 
+// The lines the script adds for a call that concerns a sub-agent or a background
+// task, and for its result: the whole line holds what the call read and wrote.
+const (
+	kimiTaskCall   = "crewlet.task_call"
+	kimiTaskResult = "crewlet.task_result"
+)
+
+// kimiRecordLines is the awk program that takes a wire.jsonl's lines past the
+// first n as [kimiUsage] adds them: those the engine reads whole, and, of the
+// calls, the ones that started a sub-agent or name a task, by their ids alone.
+// A quote inside a string is escaped, so a needle with bare ones is a key's.
+const kimiRecordLines = `function val(s, k,  i) { i = index(s, "\"" k "\":\""); if (!i) return ""
+  s = substr(s, i + length(k) + 4); return substr(s, 1, index(s, "\"") - 1) }
+function opens(s) { return index($0, "{\"type\":\"" s) == 1 }
+NR <= n { next }
+opens("subagent.spawned\"") { call[val($0, "parentToolCallId")] = 1; task[val($0, "taskId")] = 1 }
+opens("usage.record\"") || opens("turn.ended\"") || opens("subagent.") || opens("task.terminated\"") { print; next }
+!opens("context.append_loop_event\"") { next }
+index($0, "\"event\":{\"type\":\"step.begin\"") { print; next }
+index($0, "\"event\":{\"type\":\"tool.call\"") {
+  id = val($0, "toolCallId"); tool = val($0, "name"); t = tool == "TaskStop" ? val($0, "task_id") : ""
+  if (tool != "TaskStop") for (k in task) if (k != "" && index($0, k)) t = t (t == "" ? "" : " ") k
+  if (t == "" || id == "") next
+  call[id] = 1
+  printf "{\"type\":\"` + kimiTaskCall + `\",\"agentId\":\"%s\",\"call\":\"%s\",\"tool\":\"%s\",\"tasks\":\"%s\"}\n", val($0, "agentId"), id, tool, t; next
+}
+index($0, "\"event\":{\"type\":\"tool.result\"") && (id = val($0, "toolCallId")) in call && id != "" {
+  printf "{\"type\":\"` + kimiTaskResult + `\",\"agentId\":\"%s\",\"call\":\"%s\",\"failed\":%s}\n", val($0, "agentId"), id, index($0, "\"isError\":true") ? "true" : "false"
+}`
+
 // kimiUsage is the part of a run's script that adds to its stream the run's own
-// record of its spend and its turns' ends, once its driver has exited: the mark
-// ([kimiUsageMark]), then every `usage.record` and `turn.ended` line of every
-// agent's wire.jsonl in the run's session ([kimiSessionOf]) past the lines it
-// held before the run ([kimiLinesBefore]) — the main agent's requests
-// (`usageScope: turn`), its compactions' (`session`) and each subagent's,
-// which KAP's turns leave out (measured on 2.7.2). One that is there and
-// cannot be read is said ([unreadRecordShell]), and none is read where the
-// lines it held before cannot be: an earlier run's spend is never charged. A
-// box with no awk adds no mark, and says so.
+// record of its spend, its requests and its turns' ends, once its driver has
+// exited: the mark ([kimiUsageMark]), then every `usage.record`, `turn.ended`,
+// step's beginning ([kimiStepNeedle]) and line of a sub-agent's or a task's life
+// ([kimiRecordLines]) of every agent's wire.jsonl in the
+// run's session ([kimiSessionOf]) past the lines it held before the run
+// ([kimiLinesBefore]) — the main agent's, its compactions' and each subagent's,
+// which KAP's turns leave out (measured on 2.7.2). One that is there and cannot
+// be read is said ([unreadRecordShell]), and none is read where the lines it held
+// before cannot be: an earlier run's are never this one's. A box with no awk
+// adds no mark, and says so.
 func kimiUsage(paths Paths) string {
 	q := shellword.Quote
 	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
@@ -205,7 +239,8 @@ func kimiUsage(paths Paths) string {
         w=$w/wire.jsonl
         before=$(awk -v f="$w" '{ n = $1; sub(/^[0-9]+ /, ""); if ($0 == f) { print n; exit } }' ` +
 		q(paths.KimiLinesBefore()) + ` 2> /dev/null) || { crunread; continue; }
-        awk -v n="${before:-0}" 'NR > n && (index($0, "{\"type\":\"usage.record\"") == 1 || index($0, "{\"type\":\"turn.ended\"") == 1)' "$w" 2> /dev/null || crunread
+        awk -v n="${before:-0}" ` + q(kimiRecordLines) + ` "$w" 2> /dev/null || crunread
+        crpast "${before:-0}" "$w" 2> /dev/null | ` + kimiUnanswered + `
       done
     done; fi
   fi
@@ -214,6 +249,18 @@ func kimiUsage(paths Paths) string {
 fi
 `
 }
+
+// kimiUnanswered reads one agent's wire records for a request with no answer when
+// they end ([unansweredMark]): a step or a compaction begun, with neither its
+// `usage.record` after it nor, for one refused, a step ended on anything but
+// `interrupted`, which Kimi writes for a step cut off in its request and one cut
+// off in its tool alike. One cut off in its request with another begun after it
+// was dropped for a message steered in ([droppedMark]). Measured on 2.7.2.
+var kimiUnanswered = `awk ` + shellword.Quote(
+	`/^[{]"type":"usage.record"/ { o = c = 0 } `+
+		`/^[{]"type":"context.append_loop_event"/ && /"event":[{]"type":"step.end"/ { if (/"finishReason":"interrupted"/) c = o; else o = c = 0 } `+
+		`/^[{]"type":"context.append_loop_event"/ && /"event":[{]"type":"step.begin"/ || /^[{]"type":"full_compaction.begin"/ { if (c) d = 1; o = 1; c = 0 } `+
+		`END { if (o) print "\n" `+awkString(unansweredMark)+`; if (d) print "\n" `+awkString(droppedMark)+` }`)
 
 // kimiRouting is every variable that routes Kimi's model calls or its login to
 // a provider or host of the box's own (2.7.2's bundle): the env model
@@ -322,9 +369,9 @@ func (Kimi) Output(paths Paths) Output {
 // (KIMI_LOOP_MAX_STEPS_PER_TURN, a model request a step); and the env model's
 // name where a key signs the run in ([kimiModelPins]).
 //
-// THE CAP IS EACH TURN'S: a note opens a turn of its own, as a steer does on
-// KAP, and that turn is held to the cap afresh, as OpenCode's `steps` holds
-// each of its prompts.
+// KIMI'S CAP IS EACH TURN'S: a note or a goal opens a turn of its own, held to
+// it afresh; the driver holds the run's turns together to the cap
+// (kimi_driver.js, stepped).
 func (Kimi) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinned {
 	pins := []Pinned{
 		{Name: "KIMI_CODE_HOME", Value: paths.KimiHome()},
@@ -368,6 +415,11 @@ type kimiSettings struct {
 	// WebDenied has the driver post the brief with Kimi's web tools on the
 	// session's disabled_tools ([kimiWebTools]).
 	WebDenied bool `json:"webDenied,omitempty"`
+	// TurnCap is the run's cap on its model requests, every turn's together
+	// ([sandbox.Limits.MaxTurns], 0 none): the driver holds the run to it
+	// across a goal's turns, and offers no goal tool where there is none
+	// ([kimiGoalTools]).
+	TurnCap int `json:"turnCap,omitempty"`
 	// Checkouts is the driver's hand of a checkout cloned during the run
 	// ([kimiNested]), nil in a box with no note helper for its machine.
 	Checkouts *kimiNestedHand `json:"checkouts,omitempty"`
@@ -419,7 +471,8 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		system = withNoteInstruction(system, k.NoteInstruction())
 	}
 	profile := paths.KimiAgents() + "/" + kimiProfileDir + "/" + name + ".md"
-	if err := box.WriteFile(ctx, profile, []byte(kimiProfile(name, system, req.WebDenied))); err != nil {
+	if err := box.WriteFile(ctx, profile, []byte(kimiProfile(name, system, req.WebDenied,
+		req.Limits.MaxTurns <= 0))); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's agent profile: %w", err)
 	}
 	if err := writeKimiMCP(ctx, box, paths.KimiMCPConfig(), home, req.MCPServers); err != nil {
@@ -431,6 +484,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	settings := kimiSettings{Profile: name, Thinking: req.Effort, Report: paths.SessionReport(),
 		Staging: paths.sessionReportStaging(), ServerPid: paths.KimiServerPid(),
 		Servers: slices.Sorted(maps.Keys(req.MCPServers)), MCPConfig: paths.KimiMCPConfig(), WebDenied: req.WebDenied,
+		TurnCap:       max(req.Limits.MaxTurns, 0),
 		ServerStartMs: kimiServerStartMs}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
 	// the checkouts below the start directory theirs ([Kimi.checkoutHome]); a
@@ -622,6 +676,15 @@ var kimiDefaultTools = []string{
 	"TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Write", "select_tools",
 }
 
+// kimiGoalTools is Kimi's goal tools, offered only to a run with a turn cap:
+// Kimi Code 2.7.2 continues a goal turn after turn until the model completes
+// it, with no bound of its own a run can set (a goal's budget is the model's,
+// SetGoalBudget), and an uncapped run (providers.sandbox.default_max_turns is
+// 0 by default) would go on until a person stopped it (measured: 553 requests
+// in 30 s, still going). A capped run is held to its cap across the goal's
+// turns (kimi_driver.js). The driver posts them as disabled_tools likewise.
+var kimiGoalTools = []string{"CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal"}
+
 // kimiProfile is a run's agent profile: its name, the allowlist
 // ([kimiDefaultTools] and every MCP server's tools, the run's, the home's and
 // the repository's alike, as a person's session offers them), and the body
@@ -629,14 +692,15 @@ var kimiDefaultTools = []string{
 // Kimi's own prompt. Kimi renders its template variables across the whole body
 // with no escape, the engine's text included: a `${cwd}` in a seat's prompt
 // reaches the model as the run's directory (the kimi-code profile's note). A
-// web-denied run's allowlist leaves out [kimiWebTools].
-func kimiProfile(name, system string, webDenied bool) string {
+// web-denied run's allowlist leaves out [kimiWebTools], an uncapped run's
+// (goalDenied) [kimiGoalTools].
+func kimiProfile(name, system string, webDenied, goalDenied bool) string {
 	var b strings.Builder
 	b.WriteString("---\nname: " + name + "\n")
 	b.WriteString("description: The Crewlet seat this run serves. Its own tools are the crewlet MCP server's.\n")
 	b.WriteString("tools:\n")
 	for _, tool := range kimiDefaultTools {
-		if !webDenied || !slices.Contains(kimiWebTools, tool) {
+		if (!webDenied || !slices.Contains(kimiWebTools, tool)) && (!goalDenied || !slices.Contains(kimiGoalTools, tool)) {
 			b.WriteString("  - " + tool + "\n")
 		}
 	}
@@ -795,7 +859,7 @@ func kimiMCP(s sandbox.MCPServer) map[string]any {
 // session its driver reported goes with every run's ([Runner.ClearArtifacts]).
 func (Kimi) artifactFiles(p Paths) []string {
 	return []string{p.KimiDriver(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
-		p.KimiMCPConfigFresh(), p.KimiLinesBefore()}
+		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords() + ".next"}
 }
 
 // artifactDirs is the directory a Kimi run leaves in its box of its own: its

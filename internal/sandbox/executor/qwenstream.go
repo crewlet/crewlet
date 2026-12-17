@@ -24,6 +24,7 @@ const (
 	qwenNoteEvent    = "crewlet_qwen_note"
 	qwenWindowEvent  = "crewlet_qwen_window"
 	qwenLimitEvent   = "crewlet_qwen_limit"
+	qwenShellsEvent  = "crewlet_qwen_shells"
 	qwenEndEvent     = "crewlet_qwen_end"
 )
 
@@ -61,7 +62,12 @@ type qwenLineWire struct {
 	Message       json.RawMessage `json:"message"`
 	ContextWindow json.RawMessage `json:"context_window"`
 	StopReason    json.RawMessage `json:"stop_reason"`
-	Error         json.RawMessage `json:"error"`
+	// BriefReason is how the brief's own turn ended, where turns of Qwen Code's
+	// own on its background subagents followed it.
+	BriefReason json.RawMessage `json:"brief_reason"`
+	Error       json.RawMessage `json:"error"`
+	// Shells is the background shells the run's end stopped ([qwenShellsEvent]).
+	Shells json.RawMessage `json:"shells"`
 }
 
 // qwenUpdateWire is one session/update's update.
@@ -72,6 +78,7 @@ type qwenUpdateWire struct {
 	Status        json.RawMessage `json:"status"`
 	Title         json.RawMessage `json:"title"`
 	RawInput      json.RawMessage `json:"rawInput"`
+	RawOutput     json.RawMessage `json:"rawOutput"`
 	Meta          json.RawMessage `json:"_meta"`
 }
 
@@ -81,7 +88,43 @@ type qwenMetaWire struct {
 	ParentToolCallID json.RawMessage `json:"parentToolCallId"`
 	DurationMs       json.RawMessage `json:"durationMs"`
 	Usage            json.RawMessage `json:"usage"`
+	Source           json.RawMessage `json:"source"`
+	BackgroundTask   json.RawMessage `json:"backgroundTask"`
+	BackgroundTurn   json.RawMessage `json:"backgroundTurn"`
+	Lifecycle        json.RawMessage `json:"executionLifecycle"`
 }
+
+// qwenLifecycleWire is how far one execution came: a model request's start, and
+// its end with its outcome.
+type qwenLifecycleWire struct {
+	Kind        json.RawMessage `json:"kind"`
+	ExecutionID json.RawMessage `json:"executionId"`
+	Phase       json.RawMessage `json:"phase"`
+	Outcome     json.RawMessage `json:"outcome"`
+}
+
+// qwenTaskWire is the background task a notice of Qwen Code's own is about: what
+// it is, and the call that started it.
+type qwenTaskWire struct {
+	Kind      json.RawMessage `json:"kind"`
+	ToolUseID json.RawMessage `json:"toolUseId"`
+}
+
+// qwenAgentTool starts a sub-agent; qwenStopTool stops a background one and
+// qwenSendTool gives it more work, one that ended too, each naming it by its
+// task ([qwenTaskOf]). qwenNotified is the source of the notice that opens
+// the turn an ended one's answer reaches the main agent in, and qwenReplied that
+// of the main agent's words in it (all measured on 0.28.4).
+const (
+	qwenAgentTool = "agent"
+	qwenStopTool  = "task_stop"
+	qwenSendTool  = "send_message"
+	qwenNotified  = "background_notification"
+	qwenReplied   = "background_notification_response"
+	// qwenTurnFailed begins Qwen Code's own words for a notice's turn the model's
+	// provider refused, on a chunk that names the turn and no source.
+	qwenTurnFailed = "[notification error] "
+)
 
 // qwenUsageWire is one request's counts, on an empty agent_message_chunk.
 type qwenUsageWire struct {
@@ -103,6 +146,18 @@ type qwenErrorWire struct {
 type qwenCall struct {
 	seq  int
 	tool string
+	// background is whether an agent call left its sub-agent in the background,
+	// as its result says, asked for or its file's default (`background: true`),
+	// and task the one a stop or a message names ([qwenEvents.spawns]).
+	background bool
+	task       string
+}
+
+// qwenTaskOf reports whether task is the sub-agent the call started: its name is
+// the sub-agent's kind and that call (`general-purpose-<call>`, 0.28.4). A
+// sub-agent of an earlier run's, given more work, is kept by its task's name.
+func qwenTaskOf(task, call string) bool {
+	return call != "" && (task == call || strings.HasSuffix(task, "-"+call))
 }
 
 // qwenEvents decodes one stream into the answer, the result and a readable
@@ -115,6 +170,11 @@ type qwenCall struct {
 // subagent the run starts with the agent tool ([qwenDenied]) is the run's.
 type qwenEvents struct {
 	undecidedLines
+	subagentLedger
+	backgroundShells
+	// fresh is whether a notice opened a turn that has said nothing yet: its
+	// first words start the answer over.
+	fresh bool
 
 	transcript transcriptLines
 
@@ -124,6 +184,11 @@ type qwenEvents struct {
 
 	calls peakMap[string, *qwenCall]
 	seq   int
+	// asked is the requests started and not ended by the model's own answer or
+	// refusal ([qwenEvents.unanswered]).
+	asked peakMap[string, struct{}]
+	// answered is whether any request of them ended in an answer.
+	answered bool
 
 	session  string
 	window   int64
@@ -132,6 +197,7 @@ type qwenEvents struct {
 	end      []byte
 	endSaid  bool
 	stop     string
+	briefed  string
 	errText  string
 	limit    []byte
 	sawLine  bool
@@ -185,13 +251,22 @@ func (d *qwenEvents) Line(line []byte) {
 		if n := looseInt(ev.ContextWindow); n > 0 && (d.window == 0 || n < d.window) {
 			d.window = n
 		}
+	case qwenShellsEvent:
+		var shells []struct {
+			ID      string `json:"id"`
+			Command string `json:"command"`
+		}
+		_ = json.Unmarshal(ev.Shells, &shells)
+		for _, sh := range shells {
+			d.shellStopped(sh.ID, sh.Command)
+		}
 	case qwenLimitEvent:
 		if !d.following {
 			d.limit = bytes.Clone(line)
 		}
 	case qwenEndEvent:
 		d.endSaid = true
-		d.stop = looseString(ev.StopReason)
+		d.stop, d.briefed = looseString(ev.StopReason), looseString(ev.BriefReason)
 		d.errText = qwenErrorText(ev.Error)
 		if !d.following {
 			d.end = bytes.Clone(line)
@@ -219,7 +294,16 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 	if chunk && wireObject(meta.Usage) {
 		d.countRequest(meta.Usage)
 	}
+	d.request(meta.Lifecycle)
 	if looseString(meta.ParentToolCallID) != "" {
+		return
+	}
+	if chunk && wireObject(meta.Usage) {
+		d.mainReplied()
+	}
+	if chunk && wireObject(meta.BackgroundTask) && looseString(meta.Source) != qwenReplied {
+		// QWEN CODE'S OWN WORDS about a background task, no reply of the model's.
+		d.noticed(looseString(meta.Source), meta.BackgroundTask)
 		return
 	}
 	switch looseString(u.SessionUpdate) {
@@ -229,8 +313,19 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		}
 		if wireObject(u.Content) && wireAlias(u.Content, &content) == nil {
 			chunk := looseString(content.Text)
+			if wireObject(meta.BackgroundTurn) && looseString(meta.Source) == "" && strings.HasPrefix(chunk, qwenTurnFailed) {
+				// NO REPLY OF THE MODEL'S, whose words there name their source: the
+				// answer before the turn stands.
+				d.flushSaid()
+				d.transcript.add(activityline.Words(activityline.TagError, strings.TrimPrefix(chunk, qwenTurnFailed)))
+				return
+			}
 			d.said.WriteString(chunk)
 			if !d.following {
+				if d.fresh && strings.TrimSpace(chunk) != "" {
+					d.resetAnswer()
+					d.fresh = false
+				}
 				d.keepAnswer(chunk)
 			}
 		}
@@ -243,6 +338,9 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		}
 		call := &qwenCall{tool: firstNonBlank(looseString(meta.ToolName), looseString(u.Title), "tool")}
 		d.calls.put(id, call)
+		if call.tool == qwenAgentTool {
+			d.subagentStarted(id)
+		}
 		if qwenHasInput(u.RawInput) {
 			d.opened(call, u.RawInput)
 		}
@@ -251,10 +349,22 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		if !ok {
 			return
 		}
+		// A DEFERRED TOOL'S CALL OPENS AS `tool_call` and is named for the tool it
+		// reaches once it starts (task_stop's, measured on 0.28.4).
+		if name := looseString(meta.ToolName); call.seq == 0 && strings.TrimSpace(name) != "" {
+			call.tool = name
+		}
 		if call.seq == 0 && qwenHasInput(u.RawInput) {
 			d.flushSaid()
 			d.opened(call, u.RawInput)
 		}
+		var made struct {
+			Mode json.RawMessage `json:"executionMode"`
+		}
+		if wireObject(u.RawOutput) && wireAlias(u.RawOutput, &made) == nil {
+			call.background = call.background || looseString(made.Mode) == "background"
+		}
+		d.spawns(looseString(u.ToolCallID), call, looseString(u.Status))
 		switch looseString(u.Status) {
 		case "completed":
 			d.flushSaid()
@@ -271,6 +381,33 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 	}
 }
 
+// request follows one request's start and end, the main agent's, a subagent's or
+// the memory's. One ended `cancelled` was cut off as the run ended, its answer
+// never read; a refused or lost one ends an `error`, and is asked again or
+// ends the run by itself.
+func (d *qwenEvents) request(raw json.RawMessage) {
+	var l qwenLifecycleWire
+	if !wireObject(raw) || json.Unmarshal(raw, &l) != nil || looseString(l.Kind) != "request" {
+		return
+	}
+	id := looseString(l.ExecutionID)
+	switch {
+	case id == "":
+	case looseString(l.Phase) == "started":
+		d.asked.put(id, struct{}{})
+	case looseString(l.Phase) == "ended" && looseString(l.Outcome) != "cancelled":
+		d.asked.take(id)
+		d.answered = d.answered || looseString(l.Outcome) == "success"
+	}
+}
+
+// unanswered implements [unanswerer]: the helper's stream says so itself, up to
+// a kill that cut it off (measured on 0.28.4).
+func (d *qwenEvents) unanswered() bool { return d.asked.len() > 0 }
+
+// noneAnswered implements [noneAnswerer].
+func (d *qwenEvents) noneAnswered() bool { return !d.answered }
+
 // opened writes call's line, once: Qwen Code opens a call before its input
 // is known (`rawInput` empty) and states it on the update that starts it, so
 // the line waits for the input, or for the result of a call that never said.
@@ -283,6 +420,62 @@ func (d *qwenEvents) opened(call *qwenCall, input json.RawMessage) {
 	for _, l := range activityline.Call(call.seq, call.tool, qwenToolSubject(input)) {
 		d.transcript.add(l)
 	}
+	if call.tool == qwenStopTool || call.tool == qwenSendTool {
+		var asked struct {
+			Task json.RawMessage `json:"task_id"`
+		}
+		if wireObject(input) && wireAlias(input, &asked) == nil {
+			call.task = looseString(asked.Task)
+		}
+	}
+}
+
+// spawns follows a sub-agent by its calls: one that answered inline ended as its
+// call did, its answer the call's result; one in the background works on
+// ([qwenEvents.noticed]); one a message names works again; and one a stop call
+// names was stopped by the main agent itself, whose turn goes on: Qwen Code opens
+// none about it (measured on 0.28.4).
+func (d *qwenEvents) spawns(id string, call *qwenCall, status string) {
+	if status != "completed" && status != "failed" {
+		return
+	}
+	switch {
+	case call.tool == qwenAgentTool && (status == "failed" || !call.background):
+		d.subagentEnds(id, false)
+	case call.tool == qwenStopTool && status == "completed":
+		for agent := range d.open.m {
+			if qwenTaskOf(call.task, agent) {
+				d.subagentDismissed(agent)
+			}
+		}
+	case call.tool == qwenSendTool && status == "completed" && call.task != "":
+		agent := call.task
+		for id := range d.open.m {
+			if qwenTaskOf(call.task, id) {
+				agent = id
+			}
+		}
+		d.subagentStarted(agent)
+	default:
+		return
+	}
+	d.mainAsks()
+}
+
+// noticed reads a notice about a background task: the one that opens the main
+// agent's turn on it is the request its answer is in.
+func (d *qwenEvents) noticed(source string, task json.RawMessage) {
+	d.fresh = d.fresh || source == qwenNotified
+	var t qwenTaskWire
+	if source != qwenNotified || wireAlias(task, &t) != nil || looseString(t.Kind) != qwenAgentTool {
+		return
+	}
+	for agent := range d.open.m {
+		if qwenTaskOf(agent, looseString(t.ToolUseID)) {
+			d.subagentEnds(agent, false)
+		}
+	}
+	d.mainAsks()
 }
 
 // countRequest adds one request's counts to the run's spend. INPUT HOLDS THE
@@ -378,8 +571,9 @@ func (d *qwenEvents) Result() sandbox.Result {
 			"a run's answer is read to)", humanSize(int64(d.dropped+held)), humanSize(sandbox.MaxFileBytes)))
 	}
 	success := d.endSaid && d.stop == qwenEndTurn
-	if !success {
-		// A FAILED RUN'S WORDS ARE ITS ERROR'S.
+	if !success && d.briefed != qwenEndTurn {
+		// A FAILED RUN'S WORDS ARE ITS ERROR'S, but where its brief was answered
+		// before a later turn failed.
 		text = ""
 	}
 	res := sandbox.Result{Text: text, Success: success, SessionID: d.session,

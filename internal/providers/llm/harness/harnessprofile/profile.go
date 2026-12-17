@@ -1112,7 +1112,9 @@ type Profile struct {
 	// LoginArgs brokers the vendor's own interactive login.
 	LoginArgs []string `yaml:"login_args,omitempty"`
 
-	// CaptureTokenArgs mints a headless token on stdout.
+	// CaptureTokenArgs mints a headless token on stdout, where the capture
+	// finds it as the one value beginning with [Profile.TokenPrefix], which it
+	// requires: the vendor prints instructions around it.
 	CaptureTokenArgs []string `yaml:"capture_token_args,omitempty"`
 
 	// StatusArgs asks the harness who it is logged in as.
@@ -1171,8 +1173,9 @@ type Profile struct {
 
 	// TokenPrefix and APIKeyPrefix are how the vendor's headless token and
 	// its API key begin (`sk-ant-oat01-`, `sk-ant-api03-`): shown in a
-	// credential's hint, and telling a key pasted where a token belongs. Empty
-	// where the vendor's credentials share no prefix.
+	// credential's hint, telling a key pasted where a token belongs, and finding
+	// the token [Profile.CaptureTokenArgs] prints. Empty where the vendor's
+	// credentials share no prefix, so on no profile that mints a token.
 	TokenPrefix  string `yaml:"token_prefix,omitempty"`
 	APIKeyPrefix string `yaml:"api_key_prefix,omitempty"`
 

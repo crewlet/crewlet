@@ -513,7 +513,8 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
 		"kimicarry.go": true, "muse.go": true, "musetrim.go": true, "opencode.go": true, "opencodeended.go": true,
-		"pi.go": true, "planshed.go": true, "qwenusage.go": true, "trim.go": true, "trimwhole.go": true}
+		"pi.go": true, "planshed.go": true, "qwenrecall.go": true, "qwenusage.go": true, "threadscount.go": true, "trim.go": true,
+		"trimwhole.go": true}
 	files, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)

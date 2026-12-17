@@ -1,0 +1,13 @@
+{"type":"system","subtype":"init"}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_5cf702720541","model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"tool_use","id":"toolu_353cc1d8c37146ed","name":"Workflow","input":{"script":"export const meta = { name: 'fan', description: 'fan out one agent', phases: [{ title: 'run' }] }\nconst r = await agent('SUBTASKMARK-1 run the steps, then answer', { label: 'sub 1' })\nreturn r\n"}}]}}
+{"type":"system","subtype":"task_started","task_id":"wv2av51oj","task_type":"local_workflow","tool_use_id":"toolu_353cc1d8c37146ed"}
+{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_353cc1d8c37146ed","is_error":false}]}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_20d6ed004498","model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"tool_use","id":"toolu_93458c1322e44383","name":"Bash","input":{"command":"echo m","description":"run it"}}]}}
+{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_93458c1322e44383","is_error":false}]}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_acee9367d63f","model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"text","text":"MAIN-DONE"}]}}
+{"type":"system","subtype":"task_updated","task_id":"wv2av51oj","patch":{"status":"completed","end_time":1797439919864}}
+{"type":"system","subtype":"task_notification","task_id":"wv2av51oj","status":"completed","tool_use_id":"toolu_353cc1d8c37146ed"}
+{"type":"system","subtype":"init"}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_0f1f105d6505","model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"text","text":"MAIN-DONE"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"MAIN-DONE"}
+{"type":"result","subtype":"success","is_error":false,"result":"MAIN-DONE"}

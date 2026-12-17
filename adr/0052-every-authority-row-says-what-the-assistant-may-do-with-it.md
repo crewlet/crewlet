@@ -27,6 +27,7 @@
   - `internal/api.TestTheBrowserIsNeverReadThroughTheAssistant`
   - `internal/api/browserapi.TestOnlyAPersonSignedInThroughTheirOwnBrowserTakesABrowser`
   - the dashboard's `src/routes/live/browser/BrowserPanel.test.tsx` (the panel is never part of the page outline Ask Crewlet is sent)
+  - the dashboard's `src/app/assistant/view.test.ts` (nothing in a subtree marked `data-assistant-private` is in that outline)
 - **Tag-status:** unreleased
 
 ## The decision

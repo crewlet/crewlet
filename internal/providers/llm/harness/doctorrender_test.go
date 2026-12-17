@@ -120,6 +120,7 @@ func doctorRenderCases() []renderCase {
 					"credential_paths":      []any{".fake/creds.json"},
 					"host_credential_paths": []any{".fake/creds.json"},
 					"token_env":             "FAKE_OAUTH_TOKEN",
+					"token_prefix":          "fake-oat-",
 					"capture_token_args":    []any{"setup-token"},
 				},
 				Env: fakeChildEnv(map[string]string{"FAKE_STDOUT": "fake-cli 1.0.0"}),

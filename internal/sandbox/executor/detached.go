@@ -619,7 +619,7 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
 		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next",
-		p.CountRecord(), p.CountRecord() + ".next",
+		p.CountRecord(), p.CountRecord() + ".next", p.Over(),
 		// THE ERROR STREAM TOO, and the event stream below, so each job
 		// writes them as new files: a `>` into the last job's would cut it
 		// under a read of it still under way, which then joins two jobs'
@@ -1281,12 +1281,18 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		window    int64
 		limits    string
 		requests  int
+		main      int
 		unheld    string
 		inFlight  int
 		undecided int
 		gap       types.SpendGap
 		gapWhy    types.SpendGapWhy
+		subagents types.SubagentGap
+		shells    []string
+		more      int
 		lost      lostSigns
+		// noneAnswered is [decodedStream.noneAnswered].
+		noneAnswered bool
 	)
 	var last streamLast
 	if out.Events {
@@ -1298,10 +1304,13 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			refused = append(refused, refusal)
 		}
 		result, spent, request = streamed.result, streamed.spent, streamed.request
-		gap, gapWhy = streamed.gap, streamed.gapWhy
+		gap, gapWhy, subagents = streamed.gap, streamed.gapWhy, streamed.subagents
+		shells, more = streamed.shells, streamed.shellsMore
 		window, limits, ended = streamed.window, streamed.limits, streamed.ended
-		requests, unheld, inFlight = streamed.requests, streamed.unheld, streamed.inFlight
+		requests, main = streamed.requests, streamed.main
+		unheld, inFlight = streamed.unheld, streamed.inFlight
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
+		noneAnswered = streamed.noneAnswered
 		if streamed.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: streamed.unread})
@@ -1318,7 +1327,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	doubted := 0
 	if countedBeside(r.harness) {
 		got, err := r.collectedRecords(ctx, box, sandbox.RequestCount{Requests: requests,
-			Undecided: undecided}, handle.TurnCap)
+			Main: main, Undecided: undecided}, handle.TurnCap)
 		if err != nil {
 			return sandbox.Result{}, err
 		}
@@ -1425,6 +1434,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		// engine's own reading of the model's window.
 		result.ReportedWindow = window
 		result.Limits = limits
+		result.SubagentGap = subagents
+		result.ShellsStopped, result.ShellsStoppedMore = shells, more
 	}
 
 	// Which session the run took up, as its script recorded before its harness
@@ -1481,17 +1492,34 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		}
 		result.SpendGap, result.SpendGapWhy = gap, gapWhy
 	}
+
+	// Whether the job was ended on request, as its script recorded
+	// ([Paths.JobEnded]): such a run did not finish, whatever it wrote or exited
+	// with (a harness may exit 0 on SIGTERM), so it is never a success and its
+	// failure says so first. A word this build does not know is no end.
+	endedText, refusal, err := pieces.ended.text()
+	if err != nil {
+		return sandbox.Result{}, err
+	}
+	if refusal != "" {
+		refused = append(refused, refusal)
+	}
+	if ended := sandbox.JobEnd(strings.TrimSpace(endedText)); ended.Valid() {
+		result.JobEnd = ended
+	}
+
+	result = neverAnswered(result, noneAnswered, lost)
 	result = silentZero(result, spent, requests)
 	// A REQUEST LOST AND SENT AGAIN, judged last and of what the run is charged:
 	// a record that replaced the stream's figure states none of it either.
 	started := recorded != "" || recordRefusal != ""
-	result = lostShort(result, lostOn(r.harness.Name(), result.HarnessVersion, started, lost))
+	result = lostShort(result, lostOn(r.harness.Name(), result, started, lost))
 
 	// The transcript is the observability surface of an agent with no
 	// telemetry: the parser's from streamed events, else the error stream's
 	// end, read only where it is shown, and once for the failure detail too.
-	if refusal := pieces.stderr.refusal; refusal != "" {
-		refused = append(refused, refusal)
+	if pieces.stderr.refusal != "" {
+		refused = append(refused, pieces.stderr.refusal)
 	}
 	stderrTail := sync.OnceValues(func() (failureTail, error) {
 		return r.readFailureTail(ctx, pieces.stderr, r.failureBound, handle.FailureReadBy)
@@ -1529,21 +1557,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		}
 	}
 
-	// Whether the job was ended on request, as its script recorded
-	// ([Paths.JobEnded]): such a run did not finish, whatever it wrote or exited
-	// with (a harness may exit 0 on SIGTERM), so it is never a success and its
-	// failure says so first. A word this build does not know is no end.
-	endedText, refusal, err := pieces.ended.text()
-	if err != nil {
-		return sandbox.Result{}, err
-	}
-	if refusal != "" {
-		refused = append(refused, refusal)
-	}
-	if ended := sandbox.JobEnd(strings.TrimSpace(endedText)); ended.Valid() {
-		result.JobEnd = ended
-	}
-	// AND WHETHER ITS HARNESS EXITED CLEANLY, for the session its script
+	// WHETHER ITS HARNESS EXITED CLEANLY, for the session its script
 	// packed after it whatever its status: one killed while the wrapper lived
 	// on — a signal, its memory limit — may end mid-record, and so may one
 	// whose status the box never recorded ([sandbox.Result.HarnessCutOff]).
@@ -1942,7 +1956,7 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 	error) {
 	stream := pieces.stream
 	if stream.refusal != "" {
-		return decodedStream{request: contextRead{why: "the run's event stream was not read: " +
+		return decodedStream{subagents: types.SubagentUnknown, request: contextRead{why: "the run's event stream was not read: " +
 			stream.refusal}, gap: types.SpendUnknown, gapWhy: types.SpendWhyStreamRefused}, stream.refusal, nil
 	}
 	if !keepLast {
@@ -1977,7 +1991,7 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 	case read.change == sandbox.FileChanged:
 		refusal := stream.withhold(sandbox.WithheldChanged, changedPiece(stream.path, stream.what,
 			stream.from+read.read, stream.size))
-		return decodedStream{request: contextRead{why: "the run's event stream was not read: " + refusal},
+		return decodedStream{subagents: types.SubagentUnknown, request: contextRead{why: "the run's event stream was not read: " + refusal},
 			gap: types.SpendUnknown, gapWhy: types.SpendWhyStreamChanged}, refusal, nil
 	case !read.whole():
 		decoded.result.Transcript = strings.TrimSpace(unendedNote() + "\n" + decoded.result.Transcript)
@@ -2108,8 +2122,9 @@ type decodedStream struct {
 	limits string
 	// ended is whether the stream said how the run ended ([Decoder.Ended]).
 	ended bool
-	// requests is the model requests the stream shows ([Decoder.Requests]).
-	requests int
+	// requests is the model requests the stream shows ([Decoder.Requests]), and
+	// main its main agent's, where it tells them apart ([mainRequester]).
+	requests, main int
 	// unheld is why what holds the run to its cap never ran
 	// ([enforcerReporter]), "" where it ran.
 	unheld string
@@ -2121,12 +2136,22 @@ type decodedStream struct {
 	// ([spendGapper], [Runner.decodeStream]).
 	gap    types.SpendGap
 	gapWhy types.SpendGapWhy
+	// subagents is how the run's answer falls short of its sub-agents' work
+	// ([subagentGapper]), unknown where the stream was not read.
+	subagents types.SubagentGap
+	// shells and shellsMore are the background shells the run's end stopped, as
+	// its result names them ([shellsStopper]).
+	shells     []string
+	shellsMore int
 	// unread is why the run's records were not read whole, as its script said or
 	// left unsaid ([recordMarks]), "" where they were: its requests and spend are
 	// lower bounds.
 	unread sandbox.WithheldReason
 	// lost is what the run said of the requests its harness lost ([lostSignsOf]).
 	lost lostSigns
+	// noneAnswered is whether it said that none of its requests was answered
+	// ([noneAnswerer]).
+	noneAnswered bool
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

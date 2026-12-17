@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-17T05:26:49.157343Z","level":"TRACE","fields":{"message":"post sampling token estimate","turn_id":"t","estimated_token_count":"Some(6587)"},"target":"codex_core::post_sampling_token_estimate"}
+{"timestamp":"2026-12-17T05:26:49.177189Z","level":"DEBUG","fields":{"message":"Request failed","method":"POST","url":"http://127.0.0.1:1/v1/responses","is_timeout":false,"is_connect":false},"target":"codex_http_client::client"}
+{"timestamp":"2026-12-17T05:26:58.416900Z","level":"TRACE","fields":{"message":"post sampling token estimate","turn_id":"t","estimated_token_count":"Some(6587)"},"target":"codex_core::post_sampling_token_estimate"}
+{"timestamp":"2026-12-17T05:26:58.489283Z","level":"TRACE","fields":{"message":"post sampling token estimate","turn_id":"t","estimated_token_count":"Some(6597)"},"target":"codex_core::post_sampling_token_estimate"}

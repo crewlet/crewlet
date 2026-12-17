@@ -12,6 +12,7 @@
 
 import type { AssistantNarrowFrame } from "~/protocol/assistantWire.ts";
 import type { AssistantCardEvent, AssistantProposalCard } from "~/contract/assistant.ts";
+import { fieldsNamed, sectionsNamed } from "../fields.ts";
 import { clearSpotlight, spotlight } from "../spotlight.ts";
 
 /** The catalogue's tool a setup plan's change step is proposed with. */
@@ -47,6 +48,15 @@ let approved: { proposal: string; path: readonly string[]; names: string[] } | n
 export function ringWhenApplied(proposal: AssistantProposalCard, path: readonly string[]): void {
   const names = proposal.changes.filter((c) => c.kind !== "fact").map((c) => c.label);
   approved = names.length > 0 ? { proposal: proposal.proposal_id, path, names } : null;
+}
+
+/**
+ * What a change's labels ring: the fields `screen` draws under them, else the
+ * sections that show the change.
+ */
+function ringed(screen: Element, names: readonly string[]): Element[] {
+  const fields = fieldsNamed(screen, names);
+  return fields.length > 0 ? fields : sectionsNamed(screen, names);
 }
 
 /** Forget a change waiting to be ringed: its plan stopped. */
@@ -111,6 +121,7 @@ export function proposalMoved(
       spotlight({
         names,
         path,
+        find: ringed,
         label: "Changed by Ask Crewlet",
         tone: "success",
         pulse: false,

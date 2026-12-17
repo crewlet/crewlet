@@ -988,15 +988,15 @@ func TestEveryMuseCompactionSummaryIsChargedAndCountedOnce(t *testing.T) {
 	}
 	_, _ = f.Write(museFixture(t, "compacted.session.jsonl"))
 	_ = f.Close()
-	// The main loop's own usage, as `run.usage` states it: 1000 in (100
-	// cached), 10 out.
-	usage := `{"payload_type":"run.usage","payload":{"models":[{"input_tokens":1000,"cached_tokens":100,"output_tokens":10}]}}` + "\n"
+	// The main loop's own usage, as `run.usage` states it: what the fixture's
+	// four answered requests record, which is charged once beside it.
+	usage := `{"payload_type":"run.usage","payload":{"models":[{"input_tokens":154362,"cached_tokens":1600,"output_tokens":200}]}}` + "\n"
 	stream := append(append([]byte(usage), runSh(t, "s="+session+"\nmb="+mb+"\n"+after)...), museTraceLines(4)...)
 	dec := museDecoded(t, stream)
 	spent, stated := dec.runSpend()
 	charged := spent.on(sandbox.Result{})
-	if !stated || charged.InputTokens != 1000+11422+11731+11714 || charged.CacheReadTokens != 100+3*400 ||
-		charged.OutputTokens != 10+3*50 {
+	if !stated || charged.InputTokens != 154362+11422+11731+11714 || charged.CacheReadTokens != 1600+3*400 ||
+		charged.OutputTokens != 200+3*50 {
 		t.Errorf("charged %+v (stated %v), want the loop's usage and each summary's once", charged, stated)
 	}
 	if got := dec.Requests(); got != 4+3 {
