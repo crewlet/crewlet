@@ -136,17 +136,13 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 		// host, `direct` does not) beside the run env's credentials.
 		"--permission-mode", "bypassPermissions",
 	}
-	// NO TOOL THAT SCHEDULES WORK FOR LATER ([claudeSchedulingTools]), and THE
-	// ENTRY'S WEB TOOLS OFF where it denies them, as its runs on the engine host
-	// have none: on 2.1.330, under bypassPermissions, both are refused as
-	// "disabled for this session, in subagents as well as here", and a
-	// repository's settings allowing them, or an agent of its own listing them,
-	// do not bring them back. Before "$@", whose first value is a flag, so the
-	// list takes these alone.
-	parts = append(parts, "--disallowedTools")
-	parts = append(parts, claudeSchedulingTools...)
-	if req.WebDenied {
-		parts = append(parts, "WebFetch", "WebSearch")
+	// Every tool [claudeDisallowedTools] refuses: on 2.1.330, under
+	// bypassPermissions, each is "disabled for this session, in subagents as
+	// well as here", and a repository's settings allowing it, or an agent of its
+	// own listing it, do not bring it back. Before "$@", whose first value is a
+	// flag, so the list takes these alone.
+	if refused := claudeDisallowedTools(req); len(refused) > 0 {
+		parts = append(append(parts, "--disallowedTools"), refused...)
 	}
 	parts = append(parts,
 		// WHAT THE SCRIPT DECIDED BY THE HARNESS'S RELEASE: the run's settings, and
@@ -1113,6 +1109,17 @@ func (ClaudeCode) Pins(ctx context.Context, req sandbox.RunRequest, paths Paths)
 // tools and the scheduler that runs `.claude/scheduled_tasks.json`, but not
 // ScheduleWakeup (measured on 2.1.310), so the list names all four.
 var claudeSchedulingTools = []string{"ScheduleWakeup", "CronCreate", "CronList", "CronDelete"}
+
+// claudeDisallowedTools is every tool of Claude Code's own a run is refused,
+// in one order: [claudeSchedulingTools], then the entry's web tools where it
+// denies them, as its runs on the engine host have none.
+func claudeDisallowedTools(req sandbox.RunRequest) []string {
+	refused := slices.Clone(claudeSchedulingTools)
+	if req.WebDenied {
+		refused = append(refused, "WebFetch", "WebSearch")
+	}
+	return refused
+}
 
 // claudeProjectDir is the name every Claude Code run in a box files its
 // sessions under — `<config>/projects/crewlet/<session>.jsonl` — pinned as
