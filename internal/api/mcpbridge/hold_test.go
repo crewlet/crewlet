@@ -277,3 +277,77 @@ func TestTheChoiceIsListedOnlyToARunThatIsAsked(t *testing.T) {
 		t.Errorf("a run that is never asked is listed %v, want read_page alone", names)
 	}
 }
+
+// holdAwareStub is a tool whose description and answer name finish_run only to
+// a reader offered it, as ask_and_wait's do.
+type holdAwareStub struct{ stubTool }
+
+func (h *holdAwareStub) Description() string { return h.DescriptionAmong(nil) }
+
+func (h *holdAwareStub) DescriptionAmong(offered []string) string {
+	if slices.Contains(offered, toolname.FinishRun) {
+		return "Ask, keeping your work running with " + toolname.FinishRun + "."
+	}
+	return "Ask."
+}
+
+func (h *holdAwareStub) Call(ctx context.Context, _ map[string]any) (tools.Result, error) {
+	if tools.Offers(ctx, toolname.FinishRun) {
+		return tools.Result{Output: "Asked; " + toolname.FinishRun + " keeps the run open."}, nil
+	}
+	return tools.Result{Output: "Asked."}, nil
+}
+
+// A RUN IS TOLD OF ANOTHER TOOL ONLY WHERE ITS BRIDGE LISTS IT (ADR-0214): each
+// description is rendered among what the opening lists, not the surface's whole
+// offer, and every call carries that list, so a run whose box never asks, listed
+// no finish_run though its surface holds it, reads of that tool in no
+// description or answer, and one whose box asks reads of it in both.
+//
+// Mutations, each red: render the descriptions among the surface's active
+// names; put no list on a call, or let the surface's offer replace it.
+func TestARunIsToldOfAToolOnlyWhereItsBridgeListsIt(t *testing.T) {
+	t.Parallel()
+	for name, asks := range map[string]bool{"a run whose box asks": true, "a run whose box never asks": false} {
+		endpoint := openHold(t, func(s *mcpbridge.Session) {
+			reg := tools.NewRegistry()
+			for _, tool := range []tools.Callable{&holdAwareStub{stubTool{name: "ask"}},
+				&stubTool{name: toolname.FinishRun}} {
+				if err := reg.Register(tool, tools.OriginBuiltin); err != nil {
+					t.Fatalf("Register(%s): %v", tool.Name(), err)
+				}
+			}
+			s.Surface = tools.NewSurface("execute", reg.Snapshot(), []string{"ask", toolname.FinishRun}).
+				ForTurn(seatTurn())
+			if asks {
+				s.Hold = func(context.Context, sandbox.HoldReport) (mcpbridge.HoldWord, error) {
+					return mcpbridge.HoldWord{}, nil
+				}
+			}
+		})
+		sess := dial(t, endpoint)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		res, err := sess.ListTools(ctx, nil)
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: ListTools: %v", name, err)
+		}
+		var names []string
+		description := ""
+		for _, tool := range res.Tools {
+			names = append(names, tool.Name)
+			if tool.Name == "ask" {
+				description = tool.Description
+			}
+		}
+		if slices.Contains(names, toolname.FinishRun) != asks {
+			t.Fatalf("the premise: %s is listed %v", name, names)
+		}
+		answer := text(callTool(t, sess, "ask", map[string]any{}))
+		for where, said := range map[string]string{"the description": description, "the answer": answer} {
+			if strings.Contains(said, toolname.FinishRun) != asks {
+				t.Errorf("%s reads %s in %s: %q", name, toolname.FinishRun, where, said)
+			}
+		}
+	}
+}

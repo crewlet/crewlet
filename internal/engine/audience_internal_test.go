@@ -122,13 +122,20 @@ func TestAQuestionFromASeatTheChartLostIsPutToNobody(t *testing.T) {
 // THE HARNESS IS TOLD HOW TO ASK, WITH NAMES THE PARK RESOLVES, AND TO
 // GIVE ITS OPTIONS AS OPTIONS: the roster, the manager and the people who lead
 // the seat, whom a browser seat's run is told of, are handles, so a `to` copied
-// from any resolves to that seat, and options are answered with a press.
+// from any resolves to that seat, and options are answered with a press. A
+// question it can go on without goes on the work item where the run is listed
+// the comment tool, and in a message where it is not, which never reads it;
+// neither names a place to send one, which a turn a schedule woke lacks.
+//
+// Mutation: name the comment tool to a run listed none, or send either to
+// where it was asked, and this goes red.
 func TestTheAskBriefNamesWhomTheParkCanResolve(t *testing.T) {
 	t.Parallel()
 	o := audienceChart(t)
 	seat := o.SeatByHandle("swe")
 	told := askBrief(o, seat)
-	brief := told.Text
+	listed := []string{builtin.AskAndWaitTool, runner.SubmitWorkTool}
+	brief := told.Text(append(slices.Clone(listed), builtin.CommentOnWorkTool))
 	if !strings.Contains(brief, "`"+builtin.AskAndWaitTool+"`") {
 		t.Fatalf("the brief does not tell the harness how to ask:\n%s", brief)
 	}
@@ -143,6 +150,22 @@ func TestTheAskBriefNamesWhomTheParkCanResolve(t *testing.T) {
 		!strings.Contains(brief, runner.SubmitWorkTool) {
 		t.Fatalf("the brief does not tell the harness to ask with its tools and "+
 			"finish when it can go on without the answer:\n%s", brief)
+	}
+	without := told.Text(listed)
+	if strings.Contains(without, builtin.CommentOnWorkTool) ||
+		!strings.Contains(without, "send whoever owes the answer a message. Then "+
+			"finish your turn as usual with `"+runner.SubmitWorkTool+"`") {
+		t.Fatalf("a run listed no comment tool is not told to ask in a message and finish, or is told "+
+			"of the tool:\n%s", without)
+	}
+	if !strings.Contains(brief, "puts the question on the work item, or send them a message. Then") {
+		t.Fatalf("a run listed the comment tool is not told to ask with it or in a message:\n%s", brief)
+	}
+	for _, text := range []string{brief, without} {
+		if strings.Contains(text, "where you were asked") {
+			t.Errorf("the brief sends a message to where the run was asked, which a turn a schedule "+
+				"woke never was:\n%s", text)
+		}
 	}
 	if !strings.Contains(brief, "Teammates you can name: cto, ada, qa.") ||
 		!strings.Contains(brief, "Your manager: cto.") {

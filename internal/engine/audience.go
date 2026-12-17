@@ -209,10 +209,10 @@ func leadChain(o *org.Organization, seat *org.Role) []string {
 // its box on every question, and told of neither it guesses. It asks for
 // OPTIONS as the tool's options, never prose a person cannot answer with one
 // press. The roster and manager are handles, so a `to` copying either resolves
-// through [exactTiers] rather than falling back.
-//
-// Beside it go the PEOPLE who lead the seat, to whom a browser seat's brief
-// sends its run: the manager this text names may be an agent.
+// through [exactTiers] rather than falling back. Written for the tools the run
+// is listed ([askWithoutWaiting]). Beside it go the PEOPLE who lead the seat,
+// to whom a browser seat's brief sends its run: the manager this text names
+// may be an agent.
 func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
 	var roster, leads []string
 	manager := ""
@@ -229,14 +229,7 @@ func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
 			manager = m.Handle()
 		}
 	}
-	lines := []string{
-		"## When you need a person's answer",
-		"### If you can go on without it",
-		"Ask with your tools and keep working: `" + builtin.CommentOnWorkTool + "` with `ask` " +
-			"naming whoever owes the answer puts the question on the work item, or send them a " +
-			"message where you were asked. Then finish your turn as usual with `" +
-			runner.SubmitWorkTool + "`, saying what is waiting on whom. Their answer wakes a " +
-			"new turn of yours; do not wait for it here.",
+	parked := []string{
 		"### If you cannot go on without the answer",
 		"You CANNOT pause to ask interactively, so park this run rather than guess:",
 		"1. Commit and push your work in progress.",
@@ -259,10 +252,31 @@ func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
 			"does a fresh run start from that branch with your question and their answer.",
 	}
 	if len(roster) > 0 {
-		lines = append(lines, "Teammates you can name: "+strings.Join(roster, ", ")+".")
+		parked = append(parked, "Teammates you can name: "+strings.Join(roster, ", ")+".")
 	}
 	if manager != "" {
-		lines = append(lines, "Your manager: "+manager+".")
+		parked = append(parked, "Your manager: "+manager+".")
 	}
-	return sandbox.AskBrief{Text: strings.Join(lines, "\n"), Leads: leads}
+	return sandbox.AskBrief{Leads: leads, Text: func(tools []string) string {
+		return strings.Join(append([]string{
+			"## When you need a person's answer",
+			"### If you can go on without it",
+			askWithoutWaiting(tools),
+		}, parked...), "\n")
+	}}
+}
+
+// askWithoutWaiting is how a run asks a question it can go on without: with the
+// comment tool where tools, the run's, hold it, which a run of a company on
+// another tracker or none does not, and in a message. It names no place to
+// send one: a turn a schedule woke was asked nowhere.
+func askWithoutWaiting(tools []string) string {
+	with := "send whoever owes the answer a message"
+	if slices.Contains(tools, builtin.CommentOnWorkTool) {
+		with = "`" + builtin.CommentOnWorkTool + "` with `ask` naming whoever owes the answer puts " +
+			"the question on the work item, or send them a message"
+	}
+	return "Ask with your tools and keep working: " + with + ". Then finish your turn as usual with `" +
+		runner.SubmitWorkTool + "`, saying what is waiting on whom. Their answer wakes a new turn of " +
+		"yours; do not wait for it here."
 }

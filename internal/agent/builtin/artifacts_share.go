@@ -80,7 +80,7 @@ func (t *shareArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if refusal != nil {
 		return *refusal, nil
 	}
-	audience, refusal := t.deps.audienceArg(t.deps.orgFor(turn), t.Name(), argString(args, "to"))
+	audience, refusal := t.deps.audienceArg(ctx, t.deps.orgFor(turn), t.Name(), argString(args, "to"))
 	if refusal != nil {
 		return *refusal, nil
 	}
@@ -158,7 +158,7 @@ func (t *unshareArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	// A WITHDRAWAL NAMES WHATEVER A STORED SHARE NAMES, which may outlive
 	// the seat or the unit it was made to, so the chart is not asked.
-	audience, refusal := t.deps.audienceArg(nil, t.Name(), argString(args, "from"))
+	audience, refusal := t.deps.audienceArg(ctx, nil, t.Name(), argString(args, "from"))
 	if refusal != nil {
 		return *refusal, nil
 	}
@@ -179,7 +179,9 @@ func (t *unshareArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 // audienceArg reads an audience as a tool names it: a bare seat handle,
 // `seat:<handle>`, `unit:<key>` or `company`. With a chart (a share being
 // GRANTED) the seat or unit must be one the company holds.
-func (d ArtifactDeps) audienceArg(o *org.Organization, tool, raw string) (artifacts.Audience, *tools.Result) {
+func (d ArtifactDeps) audienceArg(ctx context.Context, o *org.Organization, tool, raw string) (
+	artifacts.Audience, *tools.Result) {
+
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		r := failed(tool + " needs an audience: a seat handle, `unit:<key>` or `company`.")
@@ -200,8 +202,8 @@ func (d ArtifactDeps) audienceArg(o *org.Organization, tool, raw string) (artifa
 	switch a.Kind {
 	case artifacts.AudienceSeat:
 		if o.SeatByHandle(a.ID) == nil {
-			r := failed(fmt.Sprintf("%s: the company has no seat %q. Find the colleague "+
-				"with "+LookupColleagueTool+" and share with their handle.", tool, a.ID))
+			r := failed(fmt.Sprintf("%s: the company has no seat %q.%s", tool, a.ID, ifOffers(ctx,
+				LookupColleagueTool, " Find the colleague with "+LookupColleagueTool+" and share with their handle.")))
 			return artifacts.Audience{}, &r
 		}
 	case artifacts.AudienceUnit:

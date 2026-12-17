@@ -955,7 +955,8 @@ func TestAStoppedSeatLaunchesNothing(t *testing.T) {
 // run's system text is the only place that says when to use it: without it a
 // run guessed rather than parked. Both ways are said (the tools for a question
 // the run can go on without, `ask_and_wait` with its options for one it
-// cannot) with the names the chart gives the seat.
+// cannot) with the names the chart gives the seat; this run, offered no comment
+// tool, asks in a message and is told of no such tool.
 func TestALaunchedRunIsToldHowToGetAPersonsAnswer(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
@@ -971,10 +972,13 @@ func TestALaunchedRunIsToldHowToGetAPersonsAnswer(t *testing.T) {
 		t.Fatalf("%d jobs started, want 1", len(started))
 	}
 	for _, said := range []string{"`" + builtin.AskAndWaitTool + "` with", "`options`",
-		"`" + builtin.CommentOnWorkTool + "` with `ask`"} {
+		"send whoever owes the answer a message. Then"} {
 		if !strings.Contains(started[0].System, said) {
 			t.Errorf("the run's system text does not say %q:\n%s", said, started[0].System)
 		}
+	}
+	if strings.Contains(started[0].System, builtin.CommentOnWorkTool) {
+		t.Errorf("a run offered no %s is told of it:\n%s", builtin.CommentOnWorkTool, started[0].System)
 	}
 }
 
@@ -1658,7 +1662,6 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		members []chainMember
 		sandbox *org.RoleSandbox
 		want    prompts.SeatMemory
-		asks    bool
 		home    string
 	}{
 		"copilot on github, the seat's env naming a provider": {members: []chainMember{cop}, sandbox: ownURL,
@@ -1676,13 +1679,13 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 			sandbox: &org.RoleSandbox{Env: map[string]string{"COPILOT_MODEL": "standin/gpt-4.1"}},
 			want:    prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
 		"antigravity alone": {members: []chainMember{agy},
-			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}, asks: true},
+			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}},
 		"antigravity twice": {members: []chainMember{agy, agyAgain},
-			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}, asks: true},
+			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}},
 		"claude code alone": {members: []chainMember{claude},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}}},
 		"claude code, then antigravity": {members: []chainMember{claude, agy},
-			want: prompts.SeatMemory{Keepers: []string{"Claude Code", "Antigravity CLI"}, Note: agyNote}, asks: true},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code", "Antigravity CLI"}, Note: agyNote}},
 		"claude code, then opencode": {members: []chainMember{claude, oc},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
 		"opencode alone": {members: []chainMember{oc}, want: prompts.SeatMemory{Unkept: true}},
@@ -1712,15 +1715,13 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
 			seat.Sandbox = tc.sandbox
-			asks := sandbox.NewFakeRunner(executor.AntigravityCLIName)
-			asks.HoldAsks = true
 			provider := sandbox.NewFakeProvider()
 			provider.Home = tc.home
 			manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 				Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},
 				DefaultPlacement: sandbox.Direct,
 				Runners: map[string]sandbox.Runner{
-					executor.AntigravityCLIName: asks,
+					executor.AntigravityCLIName: sandbox.NewFakeRunner(executor.AntigravityCLIName),
 					"claude-code":               sandbox.NewFakeRunner("claude-code"),
 					executor.OpenCodeName:       sandbox.NewFakeRunner(executor.OpenCodeName),
 					executor.CopilotName:        sandbox.NewFakeRunner(executor.CopilotName),
@@ -1755,11 +1756,6 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 				if got := reads.VendorKept(handle); got != nil {
 					t.Errorf("a reader of %q's harness memory is told %q, want nothing", handle, got)
 				}
-			}
-			// AND WHETHER IT IS TOLD OF THE CHOICE, which counts only where a
-			// harness of its chain asks.
-			if got := l.AsksHold(context.Background()); got != tc.asks {
-				t.Errorf("the seat is told it may keep its run open: %v, want %v", got, tc.asks)
 			}
 		})
 	}

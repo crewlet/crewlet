@@ -631,6 +631,11 @@ func (s *Server) run(ctx context.Context, cat catalogue, c Call) (tools.Result, 
 	// the same form, so a retry spelt "Draft" after "draft" is one call.
 	args := tools.ArgsOf(tool, false, c.Args)
 	c.Args = args.Map()
+	// WHAT THE CALLER IS OFFERED, the catalogue it reads its descriptions
+	// among ([Server.mcpServer]), which an answer naming another tool asks
+	// ([tools.Offers], ADR-0214): restore_work_item where this one holds it,
+	// never a seat's lookup_colleague.
+	ctx = tools.WithOffered(ctx, cat.names())
 	// THROUGH [tools.Invoke], as every caller calls a tool: an operator's
 	// call is held to the schema the tool advertises like a seat's
 	// (ADR-0059), a value the tool would misread refused before it runs.

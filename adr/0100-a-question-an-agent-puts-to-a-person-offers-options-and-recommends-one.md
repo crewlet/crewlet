@@ -44,9 +44,11 @@ decide:
    refused the same way: otherwise the question reaches the person as a
    mention, never among the decisions waiting on them. So is such a comment on
    a page, which carries no decision: its refusal points at the work item the
-   question concerns. A chat message is left out: a conversation the person
-   reads as it happens, where an answer in words is the medium. A question
-   between two agent seats may still be asked in words, and so may a person's.
+   question concerns, or, for an agent offered no comment tool (a company on
+   another tracker or none), at a message. A chat message is left out: a
+   conversation the person reads as it happens, where an answer in words is
+   the medium. A question between two agent seats may still be asked in
+   words, and so may a person's.
 
 A question recorded before this, with no decision, is read as it was stored and
 answered in words: nothing is migrated.

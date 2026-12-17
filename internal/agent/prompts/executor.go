@@ -202,20 +202,6 @@ func MemoryKeepersFit(keepers []string) bool {
 	return utf8.RuneCountInString(harnesses(keepers)) <= MemoryKeepersRunes
 }
 
-// KeyWorkLeftRunning is the outline key of what becomes of the work a run's
-// main agent leaves running.
-const KeyWorkLeftRunning = "work_left_running"
-
-// workLeftRunningSection is the choice an agent makes before it ends its turn,
-// and what happens where it makes none. Said here as well as in the tool's
-// description, since a harness may show its tools only once they are searched.
-// "Where you have it" because a chain can fall back to a harness that never asks
-// (internal/sandbox's HoldAsker), whose run is not given the tool.
-const workLeftRunningSection = "\n## Work still running when you finish" +
-	"\nBefore you end your turn with sub-agents or shells still running, say what becomes of them with `" +
-	toolname.FinishRun + "`, where you have it: end the run, which stops them, or keep it open for them. " +
-	"Say nothing, and sub-agents are waited for and shells are stopped."
-
 // KeyCodeHistory is the outline key of the guidance on answering questions
 // about the company's own code.
 const KeyCodeHistory = "code_history"
@@ -331,11 +317,6 @@ type ExecutorInput struct {
 	// harnesses keeps any.
 	Memory SeatMemory
 
-	// AsksHold is whether a harness of the seat's executor chain asks what
-	// becomes of the work its agent leaves running, so the seat is told of the
-	// choice. From the chain's configuration, as Memory is.
-	AsksHold bool
-
 	// Access is the rendered "## Your access" section (internal/capability's
 	// YourAccess), current on every turn, so it outranks what an earlier turn
 	// of a continued session said. Empty where no integration is connected.
@@ -387,9 +368,6 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	// After the contract: the one case where finishing the arc means stopping
 	// until somebody answers.
 	b.Heading("escalation", BuildEscalationSection(in.AvailableTools)...)
-	if in.AsksHold {
-		b.Heading(KeyWorkLeftRunning, workLeftRunningSection)
-	}
 	// How to read fenced text, before any of it. Unconditional and constant
 	// ([provenance.StandingInstruction]): the token lives in the fences, so
 	// these bytes never vary and cost the prompt cache nothing.

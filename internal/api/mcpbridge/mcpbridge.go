@@ -499,8 +499,10 @@ type Session struct {
 // Surface is what a session serves: the four things the bridge asks of a live
 // tool surface, declared here by the consumer. A seat's is *tools.Surface.
 type Surface interface {
-	// ToolDefs is the set to advertise.
-	ToolDefs() []llm.ToolDef
+	// ToolDefsListed is the set to advertise: each tool lists admits (nil
+	// admits every one), described among those alone
+	// ([tools.Surface.ToolDefsListed]).
+	ToolDefsListed(lists func(llm.ToolDef) bool) []llm.ToolDef
 	// AnnotationsOf is one tool's hints.
 	AnnotationsOf(name string) crewletmcp.Annotations
 	// Admit fixes one call's place in the run's call log and returns it,
@@ -1517,6 +1519,12 @@ type binding struct {
 	// ([Bridge.serveHold]).
 	nameless atomic.Bool
 
+	// offer is the names [binding.Offered] lists, which every call of the
+	// opening carries ([binding.execute]). Fixed for the opening: a surface's
+	// offer is fixed when it is built, and what the session lists of it once
+	// the session is opened ([Session.lists]).
+	offer func() []string
+
 	// ctx is the launch context without its cancellation, what every call runs
 	// under. Held, against the rule, because a call arrives on a request whose
 	// context is the box's connection ([Bridge.Open]).
@@ -1605,6 +1613,13 @@ func newBinding(ctx context.Context, s *Session, where route, calls *bridgedCall
 	opened := &binding{id: s.Launch, session: s, caller: s.caller(), route: where,
 		ctx: context.WithoutCancel(ctx), arrived: s.LastSeq, parked: s.ParkedCalls, steer: s.Steer,
 		browser: s.Browser, calls: calls, running: map[*bridgedCall]struct{}{}}
+	opened.offer = sync.OnceValue(func() []string {
+		var names []string
+		for _, tool := range opened.Offered() {
+			names = append(names, tool.Def.Name)
+		}
+		return names
+	})
 	// EVERY ENDPOINT IS FILED BEFORE ANY SERVER IS BUILT: a server lists its tools
 	// as built, reading which endpoint lists each off the map; one built before
 	// its siblings were filed would list theirs.
@@ -1680,15 +1695,13 @@ func (o *binding) over() bool {
 
 // Offered is what the surface offers now, with the registry's hints so a
 // client can tell a read from a write; the bridge's own skill loader is left
-// out for a harness loading skills itself ([binding.offeredTool]).
+// out for a harness loading skills itself ([binding.offeredTool]), and each
+// description names another tool only where the opening lists it too.
 func (o *binding) Offered() []toolsession.Tool {
 	surface := o.session.Surface
-	defs := surface.ToolDefs()
+	defs := surface.ToolDefsListed(o.offeredTool)
 	out := make([]toolsession.Tool, 0, len(defs))
 	for _, def := range defs {
-		if !o.offeredTool(def) {
-			continue
-		}
 		out = append(out, toolsession.Tool{Def: def, Annotations: surface.AnnotationsOf(def.Name)})
 	}
 	return out
@@ -2360,8 +2373,12 @@ func (o *binding) execute(admitted toolloop.Admitted, name string, args map[stri
 	//
 	// AND THE MODEL THE CALL WAS MADE ON, set here only: the one model the engine
 	// knows a harness's loop runs is the one the launch named ([Session.Model]).
-	ctx := turnctx.WithJob(toolloop.WithCallModel(o.caller.Acting(o.ctx), o.session.Model),
-		o.session.Launch)
+	//
+	// AND WHAT THE OPENING LISTS, which the surface narrows the offer an
+	// answer naming another tool goes by ([tools.Offers]) to, for this call
+	// alone ([tools.WithListed]).
+	ctx := tools.WithListed(turnctx.WithJob(toolloop.WithCallModel(o.caller.Acting(o.ctx),
+		o.session.Model), o.session.Launch), o.offer())
 	res, err = admitted(ctx, llm.ToolCall{Name: name, Arguments: args})
 	return res, nil, err
 }
