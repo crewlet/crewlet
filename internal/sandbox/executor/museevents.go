@@ -83,6 +83,18 @@ const (
 	museSummaryMetrics  = "summary_call_metrics"
 )
 
+// museLost is the part of a run's script that reads the session records on its
+// input for a model request that failed with no HTTP status that refused it and is
+// sent again, the main thread's or a subagent's: measured on 1.4.25, an attempt's
+// record for a request dropped mid-reply (`transport`), where a 500's names its
+// `http_status`. Each key is matched on its own, wherever the record has it, and a
+// record is one attempt's. Its own text escapes its quotes, so none matches. One
+// whose connection was never made is told by a turn's request alone; the client's
+// own retries of it read as those of one that broke, so they are marked.
+const museLost = `awk '/` + unreadRecordERE + `/ { print } ` +
+	`/"kind":"external_attempt"/ && /"error_kind":"/ && /"next_attempt":/ && !/"http_status":[45]/ && ` +
+	`!/"error_kind":"transport_connect_unreachable"/ { print "lost" }' | crlost '^lost$'`
+
 // museCompactions is the compactions' summary requests a run's session
 // records, which Muse makes outside the run's loop: no trace counts them and
 // `run.usage` leaves them out (measured on 1.4.25 against a stand-in: 10

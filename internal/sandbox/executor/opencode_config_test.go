@@ -241,6 +241,51 @@ func TestTheRunsConfigurationIsWrittenUnderItsWorkDirectory(t *testing.T) {
 	}
 }
 
+// EVERY OPENCODE RUN COUNTS ITS REQUESTS, capped or not: its stream shows no
+// sub-agent's, so the count plugin is loaded on both, told which it is.
+//
+// Mutation: load the plugin under a cap alone, and the uncapped run loads none.
+func TestEveryOpenCodeRunLoadsTheCountPlugin(t *testing.T) {
+	t.Parallel()
+	for _, turns := range []int{0, 40} {
+		_, box := openCodeBox(t, filepath.Join(t.TempDir(), "home"))
+		p := executor.PathsFor(box)
+		path, err := executor.OpenCode{}.WriteConfig(t.Context(), box, sandbox.RunRequest{
+			Limits: sandbox.Limits{MaxTurns: turns}}, executor.Session{}, p)
+		if err != nil {
+			t.Fatalf("WriteConfig: %v", err)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			Plugins []json.RawMessage `json:"plugins"`
+		}
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		loaded := false
+		for _, entry := range cfg.Plugins {
+			var plugin struct {
+				Package string `json:"package"`
+				Options struct {
+					File   string `json:"file"`
+					Capped *bool  `json:"capped"`
+				} `json:"options"`
+			}
+			if json.Unmarshal(entry, &plugin) != nil || plugin.Package != p.OpenCodeCountPlugin() {
+				continue
+			}
+			loaded = plugin.Options.File == p.OpenCodeCount() && plugin.Options.Capped != nil &&
+				*plugin.Options.Capped == (turns > 0)
+		}
+		if !loaded {
+			t.Errorf("a run capped at %d loads no count plugin told so: %s", turns, raw)
+		}
+	}
+}
+
 // EVERY SERVER VALUE IS READ FROM A FILE OF ITS OWN. Each MCP server's url,
 // header value and environment value is a `{file:<path>}` reference to a 0600
 // file under the run's values directory holding the value as it is, and the

@@ -301,10 +301,11 @@ type spendGapRow struct {
 // sharedSpendGaps are the reasons every runner's collection names, whatever
 // its harness: a stream changed or still being written, requests made with no
 // spend stated, a box lost or stopped before it was read, a script ended before
-// it read its run's records.
+// it read its run's records, a request its harness lost and sent again, and a
+// harness's release whose lost requests this build does not read.
 var sharedSpendGaps = []types.SpendGapWhy{types.SpendWhyStreamChanged, types.SpendWhyStreamRefused,
 	types.SpendWhyStreamUnended, types.SpendWhyNothingStated, types.SpendWhyBoxLost, types.SpendWhyStopUnread,
-	types.SpendWhyRecordUnreached}
+	types.SpendWhyRecordUnreached, types.SpendWhyRequestLost, types.SpendWhyLostUnread}
 
 var usageLines = []types.SpendGapWhy{types.SpendWhyUsageLineUnread}
 

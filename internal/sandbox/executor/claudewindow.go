@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -197,19 +198,17 @@ const (
 )
 
 // claudeOlderTextModels is the fourteen canonical model ids Claude Code
-// estimates text for at four characters a token, every other model at three
-// (2.1.322's K$ @286842571 read by F_ @286842850; 2.1.310's eH and ry, the
-// same fourteen).
+// estimates text for at four characters a token, every other model at three,
+// the same fourteen on 2.1.310, 2.1.322 and 2.1.330.
 var claudeOlderTextModels = []string{"claude-3-opus", "claude-3-sonnet", "claude-3-haiku", "claude-3-5-sonnet",
 	"claude-3-5-haiku", "claude-3-7-sonnet", "claude-opus-4-0", "claude-opus-4-1", "claude-opus-4-5",
 	"claude-opus-4-6", "claude-sonnet-4-0", "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-haiku-4-5"}
 
 // claudeCanonicalModels is how Claude Code names a model id canonically before
-// it asks the rate of it (2.1.322's x$ @286839278, read by r_): lowercased, the
+// it asks the rate of it (read in 2.1.310, 2.1.322 and 2.1.330): lowercased, the
 // first of these whose pattern the id holds, in this order, so an id holding a
 // newer family's name is that family's whatever older name it also holds; an
-// id holding none keeps its own name, less a dated suffix, which names none of
-// the fourteen. A Bedrock region or vendor prefix, a dated or version suffix
+// id holding none is placed nowhere ([claudeCanonicalOf]). A Bedrock region or vendor prefix, a dated or version suffix
 // and a `[1m]` opt-in each leave the family's name in the id. Compiled at first
 // use: at init its patterns alone put every push's hook past its bound.
 var claudeCanonicalModels = sync.OnceValue(func() []claudeCanonical {
@@ -227,6 +226,9 @@ var claudeCanonicalModels = sync.OnceValue(func() []claudeCanonical {
 		{regexp.MustCompile(`claude-opus-4-6`), "claude-opus-4-6"},
 		{regexp.MustCompile(`claude-opus-4-5`), "claude-opus-4-5"},
 		{regexp.MustCompile(`claude-opus-4-1`), "claude-opus-4-1"},
+		// The harness places the two `-4-0` ids by their parsed version, which it
+		// tries before these patterns, none of which its own chain has for them.
+		{regexp.MustCompile(`claude-opus-4-0(?:$|[^0-9])`), "claude-opus-4-0"},
 		// `claude-opus-4` NOT FOLLOWED BY A SINGLE DIGIT'S PART: the harness's
 		// lookahead (?!-\d(?!\d)), which Go's regexp has no form of, spelled as
 		// what may follow instead: the end, a character that is no `-`, a `-`
@@ -237,6 +239,7 @@ var claudeCanonicalModels = sync.OnceValue(func() []claudeCanonical {
 		{regexp.MustCompile(`claude-sonnet-5`), "claude-sonnet-5"},
 		{regexp.MustCompile(`claude-sonnet-4-6`), "claude-sonnet-4-6"},
 		{regexp.MustCompile(`claude-sonnet-4-5`), "claude-sonnet-4-5"},
+		{regexp.MustCompile(`claude-sonnet-4-0(?:$|[^0-9])`), "claude-sonnet-4-0"},
 		{regexp.MustCompile(`claude-sonnet-4(?:$|[^-]|-$|-[^0-9]|-[0-9][0-9])`), "claude-sonnet-4-0"},
 		{regexp.MustCompile(`claude-haiku-5-5`), "claude-haiku-5-5"},
 		{regexp.MustCompile(`claude-haiku-4-5`), "claude-haiku-4-5"},
@@ -266,18 +269,65 @@ type claudeCanonical struct {
 // (`sonnet`, `opus`, `default`) names a model only through the account's
 // settings and the member's platform, and the rate a reader takes is the
 // larger figure's, three ([sandbox.NextRequest.At]), so a model this build cannot
-// place holds a launch to more and never less.
+// place holds a launch to more and never less. Three too for an older Opus the
+// harness runs on its newest instead ([claudeRemappedModels]).
 func claudeTextRateOf(model string) int {
+	if slices.Contains(claudeRemappedModels, strings.TrimSuffix(strings.ToLower(strings.TrimSpace(model)), "[1m]")) {
+		return claudeTextRate
+	}
+	if canonical, placed := claudeCanonicalOf(model); placed && slices.Contains(claudeOlderTextModels, canonical) {
+		return claudeOlderTextRate
+	}
+	return claudeTextRate
+}
+
+// claudeCanonicalOf is the canonical id of model and true, or "" and false where
+// no pattern of [claudeCanonicalModels] places it. UNPLACED IS NO ID: an id this
+// build does not know is never compared with the ones it does.
+func claudeCanonicalOf(model string) (string, bool) {
 	m := strings.ToLower(strings.TrimSpace(model))
 	for _, c := range claudeCanonicalModels() {
 		if c.pattern.MatchString(m) {
-			if slices.Contains(claudeOlderTextModels, c.canonical) {
-				return claudeOlderTextRate
-			}
-			return claudeTextRate
+			return c.canonical, true
 		}
 	}
-	return claudeTextRate
+	return "", false
+}
+
+// claudeRemappedModels is the model arguments Claude Code runs on its newest Opus
+// instead of the model they name, with a `[1m]` or without: each asked for
+// claude-opus-5-5 on 2.1.310, 2.1.322 and 2.1.330 (measured with an API key,
+// against a stand-in for Anthropic's API). EXACT NAMES, as the harness holds
+// them: a date on claude-opus-4-0, or a platform's spelling of any, is asked for
+// as written. Not measured on Bedrock, Vertex or Foundry, where an exact name is
+// rated three all the same, which holds a launch to more and never less.
+var claudeRemappedModels = []string{"claude-opus-4-20250514", "claude-opus-4-1-20250805", "claude-opus-4-0",
+	"claude-opus-4-1"}
+
+// claudeVersioned is a Claude model id as Claude Code reads its version off one
+// (2.1.322): the family and version, either first, between what a platform adds
+// before them and a `-fast`, a `-latest`, a date and a platform's version suffix
+// after.
+var claudeVersioned = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:(?:[a-z-]+\.)?anthropic\.)?claude-` +
+		`(?:([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?|(\d{1,2})(?:-(\d{1,2}))?-([a-z]+))` +
+		`(?:-fast|-latest)?(?:-v\d{1,3}@\d{8}|[-@]\d{8})?(?:-v\d{1,3}(?::\d{1,3})?)?$`)
+})
+
+// claudeVersionOf names the model an id spells, the same for every spelling of
+// one version and for no two versions: its family and version, where a version
+// with no minor number is its `.0` (claude-opus-4 is claude-opus-4-0), as Claude
+// Code compares two (2.1.322). An id of another form is itself,
+// lowercased, less a `[1m]`. NOT [claudeCanonicalOf], whose patterns hold ids of
+// one rate together, a claude-sonnet-5-1 with claude-sonnet-5 among them.
+func claudeVersionOf(model string) string {
+	m := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(model)), "[1m]")
+	v := claudeVersioned().FindStringSubmatch(m[strings.LastIndex(m, "/")+1:])
+	if v == nil {
+		return m
+	}
+	family, major, minor := v[1]+v[6], v[2]+v[4], v[3]+v[5]
+	return family + " " + major + "." + cmp.Or(minor, "0")
 }
 
 // claudeCodeWindow is the window a Claude Code run on model is pinned to: the

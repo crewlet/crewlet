@@ -148,7 +148,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	thread := q(paths.CodexThread())
 	threadNext := q(paths.CodexThread() + ".next")
 	runStart, runStartNext := q(paths.CodexRunStart()), q(paths.CodexRunStart()+".next")
-	serverLog := q(paths.WorkDir() + "/codex-server.log")
+	serverLog := q(paths.CodexServerLog())
 	helped := codexHelped(req)
 
 	var b strings.Builder
@@ -181,8 +181,16 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexAborted(paths))
 	// quit: a teardown signal's end, as OpenCode's ([openCodeScript]): exec
 	// first, then everything beside it, then the session packed.
-	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$tpid"; tpid=; thread || :; stop; finish; exit "$1"; }`)
-	line(`trap 'stop' EXIT`)
+	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$tpid"; tpid=; thread || :; stop; finish; rm -f %s; exit "$1"; }`, serverLog)
+	// said: the end of what the server printed, its retries' records left out. A
+	// line that is no JSON record is not the form asked for, so nothing tells
+	// whether it is a retry's: it is not said, only that it was there. `said all`
+	// is a server's that never listened: it had made no request to retry, and
+	// says why it ended in plain words.
+	line(`said() { if [ "${1-}" = all ]; then grep -a -v -e %[3]s %[1]s | tail -c %[4]d; else if grep -a -v -e %[2]s %[1]s | tr -d '\000' | grep -a -q .; then echo %[5]s; fi; grep -a -e %[2]s %[1]s | grep -a -v -e %[3]s | tail -c %[4]d; fi; }`,
+		serverLog, q(codexRecordOpens), q(codexRetryRecord), codexServerLogShown, q(codexLogUnformed))
+	// The server's log goes however the script ends, before the run as after it.
+	line(`trap 'stop; rm -f %s' EXIT`, serverLog)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
 	b.WriteString(codexSessionGate(session, paths, req.FreshWiring != nil))
 	if session.Continues && req.FreshWiring != nil {
@@ -216,15 +224,19 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// ([codexConfigOver]), as a person's session loads the home's. Started in the
 	// script's own directory, exec's: under --remote a relative path and an
 	// item's cwd resolve against the SERVER's (CODEX-MEASURE §18).
-	line(`codex app-server --listen %s %s ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
-		q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
+	// ITS RETRIES LOGGED ([codexRetryLog]), the box's own filter kept before
+	// them and, where it has one or a format, handed back to the model's
+	// commands, which start without the server's ([codexShellExcluded]).
+	line(`back() { [ -z "$2" ] || printf 'shell_environment_policy.set.%%s="%%s"' "$1" "$(printf '%%s' "$2" | sed 's/[\\"]/\\&/g')"; }`)
+	line(`rl=$(back RUST_LOG "${RUST_LOG-}"); lf=$(back LOG_FORMAT "${LOG_FORMAT-}")`)
+	line(`RUST_LOG="${RUST_LOG:-error},%s" LOG_FORMAT=json codex app-server --listen %s %s ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
+		codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
 	line(`apid=$!`)
 	b.WriteString(sinceShell(times.clock))
 	line(`wfrom=$(%s)`, times.clock)
 	line(`until [ -S %s ]; do`, sock)
 	line(`  [ -z "$endasked" ] || endbefore`)
-	line(`  if ! kill -0 "$apid" 2> /dev/null; then echo 'crewlet: codex app-server exited before it listened:' >&2; cat %s >&2; exit 1; fi`,
-		serverLog)
+	line(`  if ! kill -0 "$apid" 2> /dev/null; then echo 'crewlet: codex app-server exited before it listened:' >&2; said all >&2; exit 1; fi`)
 	line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then echo 'crewlet: codex app-server did not listen on its socket within %s' >&2; exit 1; fi`,
 		secs(times.listen), times.listen)
 	line(`  sleep 0.1`)
@@ -273,8 +285,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`stop`)
 	line(`finish`)
 	line(`trap - EXIT TERM INT HUP`)
-	line(`[ "$code" = 0 ] || [ ! -s %s ] || { echo 'crewlet: codex app-server said:' >&2; tail -c %d %s >&2; }`,
-		serverLog, codexServerLogShown, serverLog)
+	line(`[ "$code" = 0 ] || [ -z "$(said | tr -d '\000' | head -c 1)" ] || { echo 'crewlet: codex app-server said:' >&2; said >&2; }`)
+	line(`rm -f %s`, serverLog)
 	line(`exit "$code"`)
 	return b.String()
 }
@@ -288,9 +300,10 @@ const (
 )
 
 // codexServerLogShown is how much of the app-server's own output, from its
-// end, a failed run's error stream is given: 4 KiB, a few of its lines, since
-// the run's failure is read from that stream's end within
-// [sandbox.MaxFailureBytes] beside exec's own words.
+// end, a run that failed or never started is given in its error stream, its
+// retries' records left out, since each holds what its vendor answered
+// ([codexRetryLog]): 4 KiB, a few of its lines, since the run's failure is read
+// from that stream's end within [sandbox.MaxFailureBytes] beside exec's own words.
 const codexServerLogShown = 4 << 10
 
 // codexFreshRoutes hands the note helper of a continued run that started a
@@ -460,11 +473,35 @@ if [ -n "$r" ]; then ! crrecord "$r" || crpast "$before" "$r" | grep -E -e '%[2]
 		shellword.Quote(paths.CodexSessions()), codexRolloutKinds, unreadRecordERE,
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
 	b.WriteString(codexSpawned(paths))
+	b.WriteString(lostRequestRead(paths.CodexServerLog(), codexLostLine, codexRefusedLine) + "\n")
 	b.WriteString(recordsRead())
 	b.WriteString(codexCapture(paths))
 	b.WriteString("}\n")
 	return b.String()
 }
+
+// codexRetryLog is the server's log filter that writes each model request Codex
+// sends again, a sub-agent's too, which nothing else states: its core's where a
+// reply was cut off (but a compaction's of its own making, [codexResentNotice]),
+// and its HTTP client's where the connection broke before one, its line with the
+// field `is_connect` alone, since its line of a request answered holds the
+// answer's headers. Neither holds a request's headers or body (its source).
+//
+// It is JSON, so no vendor's words spell a field or a target. codexRecordOpens is
+// how a record opens; codexRetryRecord matches either part's, which never leaves
+// the box; codexLostLine one of a request lost, the client's only where it had
+// connected; codexRefusedLine the core's of one a status refused, which bills
+// nothing. Measured on 0.171.0.
+const (
+	codexRetryLog    = "codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug"
+	codexRecordOpens = `^{"timestamp":"[^"]*","level":"[A-Z]*","fields":{`
+	codexLogUnformed = "the server's log was not in the expected form"
+	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\)"`
+	codexLostLine    = `"message":"\(stream disconnected - retrying sampling request\|remote compaction v2 stream failed; retrying\)` +
+		`.*"target":"codex_core::responses_retry"` +
+		`\|"message":"Request failed","method":"POST","url":"[^"]*/responses.*"is_connect":false.*"target":"codex_http_client::client"`
+	codexRefusedLine = `"\(sampling\|compact\)_error":"[^"]*status:* [0-9]`
+)
 
 // codexRolloutKinds matches a rollout line of a kind a run's result reads, as
 // Codex 0.171.0 opens one (its envelope's time, ordinal and type, and an
@@ -565,5 +602,5 @@ func (Codex) artifactFiles(p Paths) []string {
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
 		p.CodexThread(), p.CodexThread() + ".next", p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(),
-		p.WorkDir() + "/codex-server.log"}
+		p.CodexServerLog()}
 }

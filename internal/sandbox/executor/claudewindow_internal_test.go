@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -205,5 +207,109 @@ func TestATellingJudgesAnEntryOnItsCoarseRoute(t *testing.T) {
 		if got := claudeRouteOf(signIn); got != want {
 			t.Errorf("an entry signed in %q is judged on the route %q, want %q", signIn, got, want)
 		}
+	}
+}
+
+// A MODEL'S TEXT RATE IS CLAUDE CODE'S OWN FOR IT, however the launch names it:
+// by a dated, a regional or a long-window id. An older Opus it runs on its
+// newest takes the newest's; an alias, an id this build cannot place and no
+// model take three, which holds a launch to more. Every canonical id is here.
+//
+// Mutation: match the fourteen by the id as given, rate a remapped name as
+// itself, drop a `-4-0` row, or rate an unplaced id by its name, and a row goes
+// red.
+func TestAModelsTextRateIsClaudeCodesOwn(t *testing.T) {
+	t.Parallel()
+	older := []string{"claude-3-opus", "claude-3-sonnet", "claude-3-haiku", "claude-3-5-sonnet", "claude-3-5-haiku",
+		"claude-3-7-sonnet", "claude-opus-4-5", "claude-opus-4-6", "claude-sonnet-4-0", "claude-sonnet-4-5",
+		"claude-sonnet-4-6", "claude-haiku-4-5", "claude-sonnet-4"}
+	current := []string{"claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-mythos-5-2", "claude-mythos-5-1",
+		"claude-mythos-5", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-5-5",
+		"claude-sonnet-5", "claude-sonnet-5-1", "claude-haiku-5-5", "claude-opus-4-9", "claude-sonnet-4-9", "claude-quartz-9"}
+	want := map[string]int{"": claudeTextRate, "default": claudeTextRate, "best": claudeTextRate, "opus": claudeTextRate,
+		"opusplan": claudeTextRate, "sonnet": claudeTextRate, "haiku": claudeTextRate, "fable": claudeTextRate,
+		"stub-model": claudeTextRate}
+	spelled := func(id string, rate int) {
+		for _, s := range []string{"%s", "%s[1m]", "%s-20260101", "%s-20260101[1m]", "%s@20260101", "us.anthropic.%s-20260101-v1:0", "anthropic.%s"} {
+			want[fmt.Sprintf(s, id)] = rate
+		}
+		want[strings.ToUpper(id)] = rate
+	}
+	for _, id := range older {
+		spelled(id, claudeOlderTextRate)
+	}
+	for _, id := range current {
+		spelled(id, claudeTextRate)
+	}
+	// Its older Opuses, where it asks for them as written and where it does not.
+	for _, id := range []string{"claude-opus-4-0", "claude-opus-4-1", "claude-opus-4"} {
+		spelled(id, claudeOlderTextRate)
+	}
+	for _, id := range []string{"claude-opus-4-0", "claude-opus-4-1", "claude-opus-4-20250514", "claude-opus-4-1-20250805"} {
+		want[id], want[id+"[1m]"], want[strings.ToUpper(id)] = claudeTextRate, claudeTextRate, claudeTextRate
+	}
+	for model, rate := range want {
+		if got := claudeTextRateOf(model); got != rate {
+			t.Errorf("claudeTextRateOf(%q) = %d, want %d", model, got, rate)
+		}
+	}
+}
+
+// AN UNPLACED MODEL IS NO CANONICAL ID, and every canonical id is placed as
+// itself, so no id this build cannot place is taken for one it can.
+//
+// Mutation: name an unplaced model by its own id, or drop a row of the table,
+// and it goes red.
+func TestAModelIsPlacedAsItselfOrNowhere(t *testing.T) {
+	t.Parallel()
+	for _, c := range claudeCanonicalModels() {
+		if got, placed := claudeCanonicalOf(c.canonical); !placed || got != c.canonical {
+			t.Errorf("claudeCanonicalOf(%q) = %q, %v; want it placed as itself", c.canonical, got, placed)
+		}
+	}
+	for _, id := range claudeOlderTextModels {
+		if got, placed := claudeCanonicalOf(id); !placed || got != id {
+			t.Errorf("claudeCanonicalOf(%q) = %q, %v; want it placed as itself", id, got, placed)
+		}
+	}
+	for _, id := range []string{"", "opus", "stub-model", "claude-quartz-9", "claude-opus-4-9", "claude-sonnet-4-9-20300102"} {
+		if got, placed := claudeCanonicalOf(id); placed || got != "" {
+			t.Errorf("claudeCanonicalOf(%q) = %q, %v; want it unplaced", id, got, placed)
+		}
+	}
+}
+
+// ONE VERSION IS ONE MODEL HOWEVER IT IS SPELLED, AND TWO ARE NEVER ONE: a date,
+// a `[1m]`, a platform's prefix and suffix are spelling; a version number is not.
+//
+// Mutation: compare by the rate table's id, or leave a spelling in the name, and
+// a pair goes red.
+func TestAModelsVersionIsItsFamilyAndNumbers(t *testing.T) {
+	t.Parallel()
+	for _, same := range [][]string{
+		{"claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-sonnet-4-5[1m]", "claude-sonnet-4-5@20250929",
+			"us.anthropic.claude-sonnet-4-5-20250929-v1:0", "anthropic.claude-sonnet-4-5", "Claude-Sonnet-4-5 ",
+			"anthropic/claude-sonnet-4-5"},
+		{"claude-opus-4", "claude-opus-4-0", "claude-opus-4-20250514", "claude-opus-4@20250514", "claude-opus-4-0[1m]"},
+		{"claude-3-7-sonnet-latest", "claude-3-7-sonnet-20250219", "claude-3-7-sonnet", "claude-3-7-sonnet-v1@20250219"},
+		{"claude-quartz-9", "claude-quartz-9-20300102[1m]"},
+		{"My-Gateway-Model", "my-gateway-model[1m]"},
+	} {
+		for _, other := range same[1:] {
+			if a, b := claudeVersionOf(same[0]), claudeVersionOf(other); a != b {
+				t.Errorf("%q is %q and %q is %q; want one model", same[0], a, other, b)
+			}
+		}
+	}
+	named := map[string]string{}
+	for _, id := range []string{"claude-sonnet-5", "claude-sonnet-5-1", "claude-sonnet-5-5", "claude-sonnet-5-15", "claude-sonnet-4-5",
+		"claude-sonnet-4", "claude-opus-5", "claude-opus-5-5", "claude-opus-4-1", "claude-opus-4", "claude-haiku-5-5",
+		"claude-3-5-sonnet", "claude-3-7-sonnet", "claude-3-sonnet", "claude-3-opus", "claude-fable-5", "claude-fable-5-1",
+		"claude-fable-5-2", "claude-sonnet-5-preview", "my-model-1", "my-model-2", ""} {
+		v := claudeVersionOf(id)
+		if other, taken := named[v]; taken {
+			t.Errorf("%q and %q are both %q; want two models", id, other, v)
+		}
+		named[v] = id
 	}
 }
