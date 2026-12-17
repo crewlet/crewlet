@@ -217,6 +217,12 @@ type Spend struct {
 	// other row and on a launch read whole. node/0082.
 	Gap types.SpendGap `json:"gap,omitempty"`
 
+	// GapExpected is a launch record's `spend_gap_expected`: its gap is its run's
+	// own stop's or a message's, which `spend_unread` leaves out ([DB.SpendUnread]).
+	//
+	//wiregate:absent-is-false a row with no gap, or one the alarm counts, says nothing more
+	GapExpected bool `json:"gap_expected,omitempty"`
+
 	// Days is the record's spend per company day its charges counted in, the
 	// oldest first, its calls summing to Calls ([SpendFor]): what a usage day
 	// counts, into crewlet_spend_days (node/0079). None on a record that names
@@ -455,10 +461,11 @@ INSERT INTO crewlet_events (
 	cache_read_tokens, cache_write_tokens, provider_key, work_item,
 	calls, spend_stage, answered_by, node,
 	read_repo_id, read_principal_kind, read_principal, read_via, read_seat, read_bytes, read_reads,
-	segment_start, segment_ms, work_start, work_ms, wait_from_ms, wait_ms, spend_gap
+	segment_start, segment_ms, work_start, work_ms, wait_from_ms, wait_ms, spend_gap,
+	spend_gap_expected
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (event_time, event_id) DO NOTHING`
 
 // ErrIncompleteRecord reports a record missing part of its identity.
@@ -650,7 +657,7 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 		read.repo, read.kind, read.principal, read.via, read.seat, read.bytes, read.reads,
 		r.segment.start, r.segment.ms,
 		r.segment.work.start, r.segment.work.ms, r.segment.work.waitFrom, r.segment.work.waitMS,
-		string(spend.Gap),
+		string(spend.Gap), spend.GapExpected,
 	); err != nil {
 		return err
 	}

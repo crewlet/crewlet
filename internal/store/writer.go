@@ -249,6 +249,7 @@ func SpendFor(eventType string, payload []byte) *Spend {
 		// WHAT OF IT WENT UNREAD, kept as written: a kind a newer build writes
 		// still marks the figure short ([types.SpendGap.Gapped]).
 		spend.Gap = types.SpendGap(jsonString(body["spend_gap"]))
+		spend.GapExpected = string(body["spend_gap_expected"]) == "true"
 	case auxiliarySpendType:
 		// AUXILIARY SPEND, filed where every reader already
 		// looks for it: phase `auxiliary`, its purpose as the worker. The

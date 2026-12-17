@@ -514,7 +514,8 @@ func serviceInstruments() []Instrument {
 			Attributes: []string{"kind", "harness"},
 			Shows: "Launches whose spend this node published short of what they spent, by `kind` " +
 				"(`unknown`, no figure: the launch counts zero; `cut`, the figure is a lower bound) and " +
-				"`harness`. Either kind raises `spend_unread`; a `cut` draws as \"at least\" its figure. " +
+				"`harness`. Either kind raises `spend_unread`, unless the run's own stop or a message to it " +
+				"made the gap; a `cut` draws as \"at least\" its figure. " +
 				"The launch's record names which read fell short in `spend_gap_why`. " +
 				"Rising for one harness is a release whose usage this build does not read.",
 		},

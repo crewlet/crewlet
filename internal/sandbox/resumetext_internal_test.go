@@ -87,4 +87,8 @@ func TestARunWhoseSubAgentWasCutSaysItsReportIsNotItsWholeWork(t *testing.T) {
 	if got := unreadSpend(Result{}, types.SpendWhyBoxLost).SubagentGap; got != types.SubagentUnknown {
 		t.Errorf("a box nobody read leaves its sub-agents %q", got)
 	}
+	// Mutation: keep the verdict of a gap read before, and this goes red.
+	if got := unreadSpend(Result{SpendGapExpected: true}, types.SpendWhyStopUnread); got.SpendGapExpected {
+		t.Error("a box nobody read is expected to have spent what nobody read")
+	}
 }

@@ -98,7 +98,7 @@ var lostRows = map[string]lostRow{
 	}},
 	// Codex's server logs its retries where its launch asked it to.
 	executor.CodexName: {into: func(p executor.Paths) string {
-		return `case ",$RUST_LOG,$LOG_FORMAT," in *,"codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug",json,*) { printf '\0\n'; cat; } | { ` + appendTo(p.CodexServerLog()) + `; };; esac`
+		return `case ",$RUST_LOG,$LOG_FORMAT," in *,"codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug,codex_core::post_sampling_token_estimate=trace",json,*) { printf '\0\n'; cat; } | { ` + appendTo(p.CodexServerLog()) + `; };; esac`
 	}, lost: []string{
 		codexRetry("stream disconnected before completion: Transport error: network error: error decoding response body"),
 		codexRetry("stream disconnected before completion: idle timeout waiting for SSE"),
@@ -555,7 +555,7 @@ func TestClaudeCodeKeepsItsLogOnAMeasuredReleaseAlone(t *testing.T) {
 
 // A CODEX RUN THAT FAILS SAYS ITS SERVER'S LAST WORDS AND NONE OF ITS RETRIES',
 // which hold what a vendor answered, whether its server never listened or its
-// turn failed, and leaves no log: the retries' records are dropped, whatever
+// turn failed, and leaves no log: the retries' records and each request's end are dropped, whatever
 // their text holds, and no other record, one that quotes such a record among
 // them. A line that is no record, which a retry's would be on a release that does
 // not log JSON, is said only of a server that never listened.
@@ -587,6 +587,7 @@ func TestACodexRunsFailureHoldsNoRetrysWords(t *testing.T) {
 			scenario := "{ " + appendTo(p.CodexServerLog()) + "; } <<'LINE'\n" + strings.Join([]string{
 				codexRecord("codex_core::server", `the disk is full, "target":"codex_core::responses_retry"`),
 				codexRetry("unexpected status 500: Bearer placeholder-token\n2026-12-16T18:40:01.000000Z ERROR codex_core: placeholder-token"),
+				strings.TrimSuffix(codexStepped("turn-placeholder"), "\n"),
 				"thread 'main' panicked at src/main.rs:1:1:",
 				"a panic's own line",
 				codexRequest("Request completed", "status", "200 OK", "headers", `{"set-cookie": "placeholder-token"}`),
@@ -607,7 +608,7 @@ func TestACodexRunsFailureHoldsNoRetrysWords(t *testing.T) {
 					t.Errorf("the run's error stream lacks %q:\n%s", want, said)
 				}
 			}
-			for _, no := range append([]string{"placeholder-token"}, c.lacks...) {
+			for _, no := range append([]string{"placeholder-token", "turn-placeholder"}, c.lacks...) {
 				if strings.Contains(said, no) {
 					t.Errorf("the run's error stream holds %q:\n%s", no, said)
 				}
@@ -806,7 +807,7 @@ func TestACodexRunsLogFilterIsItsServersAlone(t *testing.T) {
 		if first == "" {
 			first = "error"
 		}
-		if got := boxFile(t, b, b.Home()+"/observed"); got != first+",codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug\njson\n" {
+		if got := boxFile(t, b, b.Home()+"/observed"); got != first+",codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug,codex_core::post_sampling_token_estimate=trace\njson\n" {
 			t.Errorf("RUST_LOG=%q: the server logs by %q", own, got)
 		}
 		if excluded := codexShellExcluded(t, argv); !slices.Contains(excluded, "RUST_LOG") || !slices.Contains(excluded, "LOG_FORMAT") {

@@ -64,6 +64,11 @@ const openCodeUsageBefore = "crewlet.usage_before"
 // spend is then unknown ([openCodeEvents.spendGap]).
 const openCodeUsageBeforeUnread = "crewlet.usage_before_unread"
 
+// openCodeBeganEvent is the type of the line a run's script writes just before
+// its client starts, so a job killed outright with nothing said after it is told
+// from one that never started ([openCodeEvents.spendGap]).
+const openCodeBeganEvent = "crewlet.began"
+
 // openCodeContextEvent is the type of the lines a run's script adds once its
 // session is exported: each a page of the session's message list as its server
 // answered it, or a marker that a page was past what the pages may put into
@@ -694,6 +699,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		line(`if [ "$k" = yes ]; then if bounded before %d e opencode api --server "$url" session.get --param sessionID="$sid" > %s 2> /dev/null && before=$(cat %s) && case "$before" in '{'*) :;; *) false;; esac; then printf '{"type":"%s","report":%%s}\n' "$before"; else printf '{"type":"%s"}\n'; fi; fi; rm -f %s`,
 			secs(times.call), ans, ans, openCodeUsageBefore, openCodeUsageBeforeUnread, ans)
 	}
+	line(`[ -n "$endasked" ] || printf '%%s\n' '{"type":"%s"}'`, openCodeBeganEvent)
 	b.WriteString(launchHarness(strings.Join(run, " "), paths))
 	// A COUNT THE PLUGIN COULD NOT WRITE ended the server, marked beside the
 	// counter, and fails the run, saying why ([openCodeCountLostEvent]). The
@@ -1981,6 +1987,8 @@ type openCodeEvents struct {
 	overflowed bool
 	sawEvent   bool
 	sawLine    bool
+	// began is whether the script started the client ([openCodeBeganEvent]).
+	began bool
 	// ended is whether the newest step ended the run ([openCodeEvents.Ended]).
 	ended bool
 	// steps is each message a step_start or step_finish named: one model
@@ -2045,8 +2053,13 @@ func (d *openCodeEvents) Line(line []byte) {
 	if len(bytes.TrimSpace(line)) == 0 {
 		return
 	}
-	d.sawLine = true
 	ev, ok := decodeOpenCodeEvent(line)
+	if ok && ev.Type == openCodeBeganEvent {
+		// The script's, and no output of the harness's.
+		d.began = true
+		return
+	}
+	d.sawLine = true
 	if !ok {
 		if !d.sawEvent {
 			d.keepPlain(line)
@@ -2328,8 +2341,8 @@ func (d *openCodeEvents) Ended() bool { return d.ended }
 func (d *openCodeEvents) Requests() int { return d.steps.len() }
 
 // spendGap is how the run's spend falls short of what it spent
-// ([sandbox.Result.SpendGap]): unknown where a run that made a request has no
-// usage report after it, or one that does not list its session, or continued a
+// ([sandbox.Result.SpendGap]): unknown where a run that made a request, or
+// started and said nothing, has no usage report after it, or one that does not list its session, or continued a
 // session whose report before it did not read; cut where its sessions may run
 // past the list; and short by a request stopped in flight, whose tokens no
 // total holds ([openCodeEvents.cutShort]). Either report the script could not
@@ -2343,7 +2356,7 @@ func (d *openCodeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendUnknown, types.SpendWhyReportsMissing
 	case d.usage == nil && d.usageShort != "" && d.steps.len() > 0:
 		return types.SpendUnknown, d.usageShort
-	case d.usage == nil && d.steps.len() > 0:
+	case d.usage == nil && (d.steps.len() > 0 || d.began && d.usageShort == ""):
 		return types.SpendUnknown, types.SpendWhyReportAfter
 	case d.usage != nil && d.usageShort != "":
 		return types.SpendCut, d.usageShort

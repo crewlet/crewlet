@@ -211,6 +211,8 @@ type piEvents struct {
 	settled, aborted bool
 	overflowFailed   string
 	requests         int
+	// asking is whether a model request is out ([piEvents.unanswered]).
+	asking bool
 	// retrying is whether the last request ended in a failed attempt, which
 	// the next assistant message retries ([piEvents.counted]).
 	retrying bool
@@ -245,6 +247,7 @@ func (d *piEvents) Skipped(line LongLine) {
 	// AN ASSISTANT MESSAGE'S STOP FOLLOWS ITS CONTENT, so the tail reads it.
 	switch lineType(line) {
 	case "message_end":
+		d.asking = false
 		role := windowField(line.Head, "role", false)
 		stop := windowField(line.Tail, "stopReason", true)
 		switch {
@@ -258,6 +261,7 @@ func (d *piEvents) Skipped(line LongLine) {
 			}
 		}
 	case "compaction_end":
+		d.asking = false
 		d.skips.skip()
 	case "":
 		d.undecided++
@@ -280,8 +284,11 @@ func (d *piEvents) Line(line []byte) {
 		d.sessionID = firstNonBlank(ev.ID, d.sessionID)
 	case piExtensionMark:
 		d.marked = true
+	case "turn_start", "compaction_start":
+		d.asking = true
 	case "message_end":
 		if ev.Message != nil && ev.Message.Role == "assistant" {
+			d.asking = false
 			d.assistant(*ev.Message)
 		}
 	case "tool_execution_start":
@@ -297,6 +304,7 @@ func (d *piEvents) Line(line []byte) {
 		d.transcript.add(activityline.Words(activityline.TagError, fmt.Sprintf("retrying (attempt %d of %d): %s",
 			ev.Attempt, ev.MaxAttempts, firstLine(ev.ErrorMessage, transcriptDetailLimit))))
 	case "compaction_end":
+		d.asking = false
 		d.compacted(ev)
 	case "agent_settled":
 		d.settled, d.aborted = true, ev.Aborted
@@ -474,6 +482,12 @@ var piUnsent = regexp.MustCompile(`\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b`)
 
 // lostRequest implements [requestLoser]: pi runs no sub-agent of its own.
 func (d *piEvents) lostRequest() bool { return d.lost }
+
+// unanswered implements [unanswerer]: pi dies on its end's signal and says
+// nothing more, so a turn or a compaction begun with no message ended after it
+// is a request cut off. One refused ended in an error's message, and pi waits to
+// try again before it begins the next turn (measured on 1.6.0).
+func (d *piEvents) unanswered() bool { return d.asking }
 
 // counted counts the request one assistant message ended. PI WRITES EVERY
 // FAILED ATTEMPT AS A MESSAGE OF ITS OWN (`stopReason: "error"`), then retries
