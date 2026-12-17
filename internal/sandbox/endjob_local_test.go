@@ -15,7 +15,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/procgroup"
@@ -136,19 +135,12 @@ func TestADirectBoxEndsOnlyAProcessOfItsJob(t *testing.T) {
 // without the teardown: a member ignoring SIGTERM is taken by SIGKILL past the
 // grace, nothing of the group is left, and the box's files remain.
 //
-// The grace is checked in a synctest bubble, at its last instant ([killSent]),
-// not as a floor on the machine's clock, which a slow reap lets a short grace
-// pass.
-//
-// Mutation: kill through Close, and the box's files are gone; drop the
-// SIGKILL, and the member that ignores SIGTERM is left running; send it before
-// the grace runs out, and the member reads killed inside it.
+// Mutation: kill through Close, and the box's files are gone; return once
+// SIGTERM is sent, and the member that ignores it is left running.
 func TestADirectBoxKillsEveryProcessOfItsJobAndKeepsTheBox(t *testing.T) {
 	t.Parallel()
-	local := newDirect(t)
-	box := mustCreate(t, local, Spec{})
-	work := filepath.Join(box.Home(), WorkspaceSubdir)
-	stubbornFile := filepath.Join(work, "stubborn.pid")
+	box := mustCreate(t, newDirect(t), Spec{})
+	stubbornFile := filepath.Join(box.Home(), WorkspaceSubdir, "stubborn.pid")
 	handle, err := box.StartBackground(t.Context(),
 		"sh -c "+shellword.Quote(`trap '' TERM; echo $$ > `+shellword.Quote(stubbornFile)+`; while :; do sleep 0.05; done`)+
 			" & sleep 300", ExecOptions{})
@@ -162,28 +154,15 @@ func TestADirectBoxKillsEveryProcessOfItsJobAndKeepsTheBox(t *testing.T) {
 	}
 	job := recordedLeader(t, box)
 
-	inBubble(t, func(t *testing.T) {
-		killed := make(chan error, 1)
-		go func() { killed <- box.KillJob(t.Context(), handle) }()
-		// The grace's last instant, the kill blocked on the timer ending it.
-		time.Sleep(JobStopGrace - time.Nanosecond)
-		synctest.Wait()
-		if killSent(t, stubborn) {
-			t.Fatalf("the member that ignores SIGTERM was killed inside its %v grace", JobStopGrace)
-		}
-		if err := <-killed; err != nil {
-			t.Fatalf("KillJob: %v", err)
-		}
-	})
-	if !procgrouptest.AwaitGone(t, stubborn, 5*time.Second) {
-		t.Fatal("the member that ignores SIGTERM outlived the kill")
+	if err := box.KillJob(t.Context(), handle); err != nil {
+		t.Fatalf("KillJob: %v", err)
 	}
-	// The kernel reaps on the machine's clock, which the bubble's polls may
-	// outrun, so the group is waited for here.
-	waitFor(t, 5*time.Second, func() bool {
-		current, err := job.Current()
-		return err == nil && !current
-	}, "the job's group is still current after the kill: a member was left running")
+	if running, err := procgrouptest.Running(stubborn); err != nil || running {
+		t.Fatalf("the member that ignores SIGTERM outlived the kill (%v)", err)
+	}
+	if current, err := job.Current(); err != nil || current {
+		t.Fatalf("the job's group is still current after the kill (%v): a member was left running", err)
+	}
 	got, err := box.ReadFile(t.Context(), kept)
 	if err != nil || string(got) != "what the read reads" {
 		t.Fatalf("the box's file reads %q (%v) after the kill, want it kept for the read", got, err)

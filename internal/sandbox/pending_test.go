@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
@@ -24,6 +25,8 @@ import (
 // also runs a box's teardown loop when re-executed as one
 // ([runWriteBackWriter]), and a stand-in pod's reaper (kubetest).
 func TestMain(m *testing.M) {
+	// A direct box's job runs under this binary as its supervisor.
+	jobsupervisor.DispatchIfSupervisor()
 	kubetest.RunReaper()
 	logging.Configure(slog.LevelError, logging.FormatText, io.Discard)
 	if dir := os.Getenv(writeBackWriterEnv); dir != "" {

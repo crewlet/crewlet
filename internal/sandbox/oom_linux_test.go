@@ -43,8 +43,8 @@ func requireAheadOfTheEngine(t *testing.T, what, reported string) {
 }
 
 // Every process a direct box runs goes before its engine when memory runs
-// out: an exec or setup command and what it starts, and the detached job —
-// the process the box records, and what it starts.
+// out: an exec or setup command and what it starts, and the detached job and
+// what it starts. Its supervisor does not ([TestAJobGoesBeforeItsSupervisor]).
 func TestEveryProcessADirectBoxRunsGoesBeforeItsEngine(t *testing.T) {
 	t.Parallel()
 	box := mustCreate(t, newDirect(t), Spec{})
@@ -55,7 +55,7 @@ func TestEveryProcessADirectBoxRunsGoesBeforeItsEngine(t *testing.T) {
 	}
 	requireAheadOfTheEngine(t, "a command an exec started", res.Stdout)
 
-	pid, err := box.StartBackground(t.Context(),
+	_, err = box.StartBackground(t.Context(),
 		"cat /proc/self/oom_score_adj > adj.tmp && mv adj.tmp adj && exec sleep 60", ExecOptions{})
 	if err != nil {
 		t.Fatalf("StartBackground: %v", err)
@@ -67,14 +67,6 @@ func TestEveryProcessADirectBoxRunsGoesBeforeItsEngine(t *testing.T) {
 		return err == nil
 	}, "the job never reported its oom_score_adj")
 	requireAheadOfTheEngine(t, "a command the detached job started", string(child))
-
-	// The job's own process — its leader, by the pid its record names — read
-	// from the kernel while it sleeps.
-	leader, err := os.ReadFile(filepath.Join("/proc", pid, "oom_score_adj"))
-	if err != nil {
-		t.Fatalf("reading the job's oom_score_adj: %v", err)
-	}
-	requireAheadOfTheEngine(t, "the detached job", string(leader))
 }
 
 // A container box is started ahead of its engine — the runtime gives every

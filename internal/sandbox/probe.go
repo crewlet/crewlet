@@ -38,14 +38,20 @@ type CellProbe struct {
 	Fix string
 }
 
-// ProbeDirect probes the direct cell: a box root the engine can write.
+// ProbeDirect probes the direct cell: a box root the engine can write. A host
+// that cannot end everything a run detaches is ready all the same, and its
+// Detail says so here, once, rather than in a warning per job ([supervisionGap]).
 func ProbeDirect(stateDir string) CellProbe {
 	root := BoxRoot(stateDir)
 	if err := writable(root); err != nil {
 		return CellProbe{Detail: fmt.Sprintf("the box root %s is not writable: %v", root, err),
 			Fix: "Make providers.sandbox.local.state_dir a directory the engine can write on this node"}
 	}
-	return CellProbe{Ready: true, Detail: "box root " + root + " writable"}
+	detail := "box root " + root + " writable"
+	if gap := supervisionGap(); gap != "" {
+		detail += "; " + gap
+	}
+	return CellProbe{Ready: true, Detail: detail}
 }
 
 // writable makes dir if it is missing and proves a file can be created in it.
