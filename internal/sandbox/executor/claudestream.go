@@ -476,6 +476,9 @@ func (d *claudeEvents) Line(line []byte) {
 	case "system":
 		if looseString(ev.Subtype) == subtypeCompactBoundary {
 			d.compactions++
+			if !claudeMainLine(ev.ParentToolUseID) {
+				d.spawned++
+			}
 			d.unsaid = true
 		}
 		d.task(ev)
