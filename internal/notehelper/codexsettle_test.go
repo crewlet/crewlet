@@ -124,15 +124,15 @@ func settleFixture(t *testing.T, name, thread string) (run string, spawned map[s
 
 // A MEASURED RUN'S SUB-AGENTS ARE JUDGED AS CODEX DELIVERS THEM (0.171.0): one
 // an earlier run resumed and gave no work owes nothing; a grandchild's result
-// is delivered in its parent's rollout; with no usage stated no response
-// follows a result; a child re-tasked (send_input) finishes again unnotified,
-// until a wait_agent returns its newest result; and one re-tasked in the
-// response its first result is notified after (resendrace) is matched by its
-// text, the notification carrying the first, never the newest.
+// is delivered in its parent's rollout, or in the run's where a wait_agent of
+// its read it (depthfollow); with no usage stated no response follows a
+// result; a child re-tasked (send_input) finishes again unnotified until a
+// wait_agent returns its newest result; one re-tasked in the response its
+// first result is notified after (resendrace) is matched by its text.
 //
-// Mutation: judge every result in the run's rollout, count one idle since
-// before the run, take any delivery for the newest result, or take no
-// wait_agent output for one, and a row goes red.
+// Mutation: judge every result in the run's rollout alone or the parent's
+// alone, count one idle since before the run, take any delivery for the
+// newest result, or take no wait_agent output for one, and a row goes red.
 func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -146,6 +146,7 @@ func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 		{"resendfollow", "01a28187-ac7e-70b2-9137-68c827e212e2", 0, 0},
 		{"resendrace", "01a281b7-b447-75f3-b85e-d0548d52eb55", 0, 1},
 		{"resendrace2", "01a281bb-a94c-7bf3-a0bd-66a7a7b1e52d", 0, 1},
+		{"depthfollow", "01a281bb-84bb-78f3-a56f-aa526d472307", 0, 0},
 	} {
 		run, spawned := settleFixture(t, tc.name, tc.thread)
 		s, err := readSettled(tc.thread, run, tc.after, spawned)

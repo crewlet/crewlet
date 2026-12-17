@@ -142,8 +142,10 @@ func (s settled) responses() int {
 // before the run (its newest task started before the run's first line: a
 // thread an earlier run spawned, resumed and gave no work) owes nothing.
 // Codex 0.171.0 writes a finished sub-agent's result into its PARENT's
-// rollout, the run's or another sub-agent's (measured), so each is judged
-// there ([rolloutRead.delivered]); one still active has none yet.
+// rollout, the run's or another sub-agent's (measured), and a wait_agent of
+// the run's own reads a sub-agent's sub-agent's into the run's (measured),
+// so each is judged in both ([rolloutRead.delivered]); one still active has
+// none yet.
 func (s settled) undelivered() []string {
 	var owed []string
 	for id, t := range s.spawned {
@@ -151,11 +153,9 @@ func (s settled) undelivered() []string {
 		if t.Status.Type != "active" && !own.lastStarted.IsZero() && own.lastStarted.Before(s.run.start) {
 			continue
 		}
-		parent, ok := s.run, t.Parent == s.thread
-		if !ok {
-			parent, ok = s.own[t.Parent]
-		}
-		if t.Status.Type == "active" || !ok || !parent.delivered(id, own) {
+		parent, ok := s.own[t.Parent]
+		delivered := s.run.delivered(id, own) || (ok && parent.delivered(id, own))
+		if t.Status.Type == "active" || !delivered {
 			owed = append(owed, id)
 		}
 	}
