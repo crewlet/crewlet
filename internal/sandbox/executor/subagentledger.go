@@ -17,15 +17,13 @@ type subagentLedger struct {
 	// cut is whether one was stopped from outside, its answer never to come
 	// whatever the main agent replied since.
 	cut bool
-	// unpaid is whether one was stopped at work, by anybody: no record states
-	// what its request in flight spent, heard or not.
-	unpaid bool
 }
 
-// subagentState is how far an unheard sub-agent came: ended; told, the main agent
-// having made a request since; handed, its answer put to the main agent; and
-// asked, the main agent having made a request since that.
-type subagentState struct{ ended, told, handed, asked bool }
+// subagentState is how far an unheard sub-agent came: ended, stopped at work
+// where it was; told, the main agent having made a request since; handed, its
+// answer put to the main agent; and asked, the main agent having made a request
+// since that.
+type subagentState struct{ ended, stopped, told, handed, asked bool }
 
 // subagentStarted says the sub-agent id works, again where it ended before.
 func (l *subagentLedger) subagentStarted(id string) {
@@ -39,8 +37,7 @@ func (l *subagentLedger) subagentStarted(id string) {
 // a harness says one end on several lines.
 func (l *subagentLedger) subagentEnds(id string, stopped bool) {
 	if state, ok := l.open.get(id); ok && !state.ended {
-		l.open.put(id, subagentState{ended: true})
-		l.unpaid = l.unpaid || stopped
+		l.open.put(id, subagentState{ended: true, stopped: stopped})
 	}
 }
 
@@ -138,14 +135,16 @@ func (l *subagentLedger) subagentGap() types.SubagentGap {
 	return ""
 }
 
-// subagentUnpaid implements [subagentGapper].
+// subagentUnpaid implements [subagentGapper]. NOT ONE THE MAIN AGENT STOPPED
+// ITSELF, or went on from: it cost the run no answer, and whether a request of
+// its own was out is read as any request's is (requestended.go).
 func (l *subagentLedger) subagentUnpaid() bool {
 	for _, state := range l.open.m {
-		if !state.ended {
+		if !state.ended || state.stopped {
 			return true
 		}
 	}
-	return l.cut || l.unpaid
+	return l.cut
 }
 
 // subagentGapper is a decoder that knows which of its run's sub-agents the main
