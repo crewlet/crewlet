@@ -165,6 +165,20 @@ func (g *grokDaemon) line(line []byte) {
 	g.spent.output += out
 }
 
+// grokShellMark is the type of the line a run's script adds for each shell the
+// run left in the background: its task, and how the file Grok keeps its output
+// in, which its start in the stream names, says it ended.
+const grokShellMark = "crewlet.shell"
+
+// grokShells is the part of a run's script that adds the [grokShellMark] lines:
+// Grok stops a shell its run left without a line in the stream or the session's
+// record, and writes `status: aborted` in the shell's file (2.0.15). Before the
+// daemon lines' mark, after which every line is a log's.
+func grokShells(paths Paths) string {
+	return fmt.Sprintf(`grep -F '"type":"BackgroundTaskStarted"' %s | sed -n 's/.*"task_id":"\([^" \\]*\)".*"output_file":"\([^"\\]*\)".*/\1 \2/p' | while read -r gi gt; do gs=$(sed -n 's/^status: *\([a-z_]*\).*/\1/p' "$gt" 2> /dev/null | head -n 1); printf '{"type":"%s","task_id":"%%s","status":"%%s"}\n' "$gi" "$gs"; done
+`, shellword.Quote(Grok{}.Output(paths).Stdout), grokShellMark)
+}
+
 // grokMemoryWritten is the part of a run's script that marks its stream
 // ([grokMemoryMark]) where the run wrote under ~/.grok/memory-v2 anyway:
 // `--no-memory` keeps memory-v2 off unless a requirements.toml turns it on,

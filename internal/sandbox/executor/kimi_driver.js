@@ -188,6 +188,15 @@ process.on("SIGTERM", () => {
   life.abort()
 })
 
+// recordLines is how many bytes of each agent's wire.jsonl have been read, up
+// to its last whole line. atWork is the background tasks but shells those lines
+// show begun, an ended one of the main agent's kept as `told` until the step
+// that carries its result. turning is whether they leave the main agent in a
+// turn, as they do until the run's first is written.
+const recordLines = new Map()
+const atWork = new Map()
+let turning = true
+
 const say = (line) => process.stdout.write(JSON.stringify(line) + "\n")
 const fail = (why) => {
   process.stderr.write("crewlet: " + why + "\n")
@@ -240,6 +249,7 @@ async function run() {
   if (asked) return 143
 
   await subscribe()
+  skipRecords()
   const briefID = briefPrefix + randomUUID()
   ours.add(briefID)
   const posted = await call("POST", `/api/v1/sessions/${sid}/prompts`, { prompt_id: briefID, content: [{ type: "text", text: brief }], disabled_tools: disabledTools() })
@@ -264,10 +274,11 @@ async function run() {
     // NOT IDLE WHILE A PROMPT IS ACTIVE OR QUEUED: between the turn a note was
     // steered into and the turn it opens, the session reads idle for an
     // instant, and a run ended there cancels the note's turn (measured on
-    // 2.7.2); the steered note is the active prompt throughout. Background
-    // tasks run on and their end opens a turn. Either way `:wait` returns at
+    // 2.7.2); the steered note is the active prompt throughout. Nor while a
+    // sub-agent works, whose end opens a turn; a background shell, which may
+    // never end, holds nothing (subagentsHold). Either way `:wait` returns at
     // once outside a turn, so the session is looked at again after a pause.
-    if (session.activity === "background" || !(await settled())) {
+    if ((session.activity === "background" && subagentsHold()) || !(await settled())) {
       await sleep(settleMs, life.signal)
       continue
     }
@@ -654,6 +665,80 @@ async function subscribe() {
       ws.onerror = () => {}
     })
   if (!(await open())) process.stderr.write("crewlet: the session's events could not be subscribed, so the live view stays empty\n")
+}
+
+// agentRecords is every agent's record of the session, the main agent's first.
+function agentRecords() {
+  const agents = path.join(sessionDir(sid), "agents")
+  return fs.readdirSync(agents).sort((a, b) => (b === "main") - (a === "main")).map((agent) => [agent, path.join(agents, agent, "wire.jsonl")])
+}
+
+// skipRecords passes over the lines an earlier run left in a continued
+// session: a task it was cut off in never ends there.
+function skipRecords() {
+  try {
+    for (const [, file] of agentRecords()) if (fs.existsSync(file)) recordLines.set(file, fs.statSync(file).size)
+  } catch {
+    // A new session has no record yet.
+  }
+}
+
+// subagentsHold is whether the session's background is more than shells: the
+// server says only that something runs (`activity`), and the agents' records
+// say what, a task's kind `agent` or `process` (measured on 2.7.2). A sub-agent
+// holds the run until its main agent has gone on from its end; one of a
+// sub-agent's own, until it ends. Records that are not written yet, or that
+// have not caught up with the turn's end, hold it too. ONES THAT WENT, OR
+// CANNOT BE READ, HOLD NOTHING: they would for good, so the run ends, and is
+// marked for a sub-agent they no longer tell of (kimievents.go).
+function subagentsHold() {
+  try {
+    const records = agentRecords()
+    for (const file of recordLines.keys()) fs.accessSync(file)
+    for (const [agent, file] of records) if (fs.existsSync(file)) readRecord(agent, file)
+  } catch (err) {
+    if (err.code === "ENOENT" && recordLines.size === 0) return true
+    process.stderr.write("crewlet: what works in the background could not be read: " + err.message + "\n")
+    return false
+  }
+  return turning || atWork.size > 0
+}
+
+// readRecord reads what agent's record has gained into atWork and turning.
+function readRecord(agent, file) {
+  const at = recordLines.get(file) ?? 0
+  const fd = fs.openSync(file, "r")
+  let grown
+  try {
+    grown = Buffer.alloc(Math.max(0, fs.fstatSync(fd).size - at))
+    grown = grown.subarray(0, fs.readSync(fd, grown, 0, grown.length, at))
+  } finally {
+    fs.closeSync(fd)
+  }
+  // BYTES UP TO THE LAST WHOLE LINE, so no character is decoded in halves.
+  const whole = grown.lastIndexOf(10) + 1
+  recordLines.set(file, at + whole)
+  for (const line of grown.subarray(0, whole).toString("utf8").split("\n")) noteRecord(agent, line)
+}
+
+// noteRecord reads one line of agent's record: a background task but a shell
+// begun or ended, a step, and the main agent's turns.
+function noteRecord(agent, line) {
+  if (line.startsWith('{"type":"context.append_loop_event"')) {
+    if (line.includes('"event":{"type":"step.begin"')) for (const [id, task] of atWork) if (task.of === agent && task.told) atWork.delete(id)
+    return
+  }
+  if (!/^\{"type":"(task\.started|task\.terminated|turn\.prompt|turn\.ended)"/.test(line)) return
+  if (line.startsWith('{"type":"turn.')) {
+    if (agent === "main") turning = line.startsWith('{"type":"turn.prompt"')
+    return
+  }
+  const event = JSON.parse(line)
+  const { taskId, kind, detached } = event.info ?? {}
+  if (kind === "process" || detached !== true) return
+  if (event.type === "task.started") atWork.set(taskId, { of: agent, told: false })
+  else if (agent === "main" && atWork.has(taskId)) atWork.set(taskId, { of: agent, told: true })
+  else atWork.delete(taskId)
 }
 
 // settled is whether the session holds no active or queued prompt.

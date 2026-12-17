@@ -1,0 +1,42 @@
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"assistant.message","data":{"turnId":"0","content":""}}
+{"type":"subagent.started","agentId":"103e5511-d77a-420f-8ce5-d28337624ec6","data":{"toolCallId":"call_e2f3b2d8c9dc"}}
+{"type":"subagent.started","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"toolCallId":"call_3fa91be13353"}}
+{"type":"assistant.turn_start","data":{"turnId":"1"}}
+{"type":"assistant.message","data":{"turnId":"1","content":""}}
+{"type":"assistant.turn_start","agentId":"103e5511-d77a-420f-8ce5-d28337624ec6","data":{"turnId":"0","parentToolCallId":"call_e2f3b2d8c9dc"}}
+{"type":"assistant.turn_start","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"0","parentToolCallId":"call_3fa91be13353"}}
+{"type":"assistant.turn_start","data":{"turnId":"2"}}
+{"type":"assistant.message","data":{"turnId":"2","content":"MAIN-DONE"}}
+{"type":"assistant.idle","data":{}}
+{"type":"assistant.message","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"0","content":""}}
+{"type":"assistant.message","agentId":"103e5511-d77a-420f-8ce5-d28337624ec6","data":{"turnId":"0","content":""}}
+{"type":"assistant.turn_start","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"1","parentToolCallId":"call_3fa91be13353"}}
+{"type":"assistant.turn_start","agentId":"103e5511-d77a-420f-8ce5-d28337624ec6","data":{"turnId":"1","parentToolCallId":"call_e2f3b2d8c9dc"}}
+{"type":"assistant.message","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"1","content":""}}
+{"type":"assistant.message","agentId":"103e5511-d77a-420f-8ce5-d28337624ec6","data":{"turnId":"1","content":""}}
+{"type":"assistant.turn_start","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"2","parentToolCallId":"call_3fa91be13353"}}
+{"type":"assistant.turn_start","agentId":"103e5511-d77a-420f-8ce5-d28337624ec6","data":{"turnId":"2","parentToolCallId":"call_e2f3b2d8c9dc"}}
+{"type":"assistant.message","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"2","content":""}}
+{"type":"assistant.message","agentId":"103e5511-d77a-420f-8ce5-d28337624ec6","data":{"turnId":"2","content":""}}
+{"type":"assistant.turn_start","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"3","parentToolCallId":"call_3fa91be13353"}}
+{"type":"assistant.turn_start","agentId":"103e5511-d77a-420f-8ce5-d28337624ec6","data":{"turnId":"3","parentToolCallId":"call_e2f3b2d8c9dc"}}
+{"type":"assistant.message","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"3","content":""}}
+{"type":"assistant.message","agentId":"103e5511-d77a-420f-8ce5-d28337624ec6","data":{"turnId":"3","content":"SUB-RESULT-1-OK"}}
+{"type":"assistant.turn_start","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"4","parentToolCallId":"call_3fa91be13353"}}
+{"type":"subagent.completed","agentId":"103e5511-d77a-420f-8ce5-d28337624ec6","data":{"toolCallId":"call_e2f3b2d8c9dc"}}
+{"type":"assistant.message","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"4","content":""}}
+{"type":"assistant.turn_start","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"5","parentToolCallId":"call_3fa91be13353"}}
+{"type":"assistant.message","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"5","content":""}}
+{"type":"assistant.turn_start","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"6","parentToolCallId":"call_3fa91be13353"}}
+{"type":"assistant.message","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"turnId":"6","content":"SUB-RESULT-2-OK"}}
+{"type":"subagent.completed","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","data":{"toolCallId":"call_3fa91be13353"}}
+{"type":"system.notification","data":{"content":"<system_notification>\nAgent \"sub1\" (general-purpose) has finished processing and is now idle.\n</system_notification>","kind":{"type":"agent_idle","agentId":"103e5511-d77a-420f-8ce5-d28337624ec6","agentType":"general-purpose","displayName":"sub1","description":"sub 1"}}}
+{"type":"assistant.message","data":{"content":""}}
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"session.warning","data":{"warningType":"notification","message":"crewlet: this run reached its turn cap of 3 model turns and was stopped"}}
+{"type":"abort","data":{"reason":"user_initiated"}}
+{"type":"system.notification","data":{"content":"<system_notification>\nAgent \"sub2\" (general-purpose) has finished processing and is now idle.\n</system_notification>","kind":{"type":"agent_idle","agentId":"50f4db4e-c532-4c46-a8bd-6f7cb3d82870","agentType":"general-purpose","displayName":"sub2","description":"sub 2"}}}
+{"type":"assistant.message","data":{"content":""}}
+{"type":"assistant.idle","data":{"aborted":true}}
+{"type":"result","exitCode":1}

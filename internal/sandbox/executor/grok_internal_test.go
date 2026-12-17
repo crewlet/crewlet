@@ -682,6 +682,40 @@ func TestAContinuedGrokSessionIsHandedEachLaunchsInstructions(t *testing.T) {
 	}
 }
 
+// A BACKGROUND SHELL HOLDS NO GROK RUN OPEN: every launch bounds the wait for
+// one once its turns are over to the second Grok Build 2.0.15 takes at least,
+// and leaves the wait for its sub-agents unbounded, which --background-wait-timeout
+// would bound as well.
+//
+// Mutation, red: drop the flag, or pass the other.
+func TestEveryGrokLaunchEndsWhateverShellStillRuns(t *testing.T) {
+	t.Parallel()
+	paths := PathsFor(sandbox.NewFakeSandbox("b"))
+	const session = "11111111-2222-4333-8444-00000000a001"
+	for name, launch := range map[string]struct {
+		req sandbox.RunRequest
+		s   Session
+	}{
+		"fresh": {sandbox.RunRequest{Brief: "Do the task."}, Session{ID: session}},
+		"resumed": {sandbox.RunRequest{Brief: "Go on.", Resume: session, Limits: sandbox.Limits{MaxTurns: 3}},
+			Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}},
+	} {
+		launches := 0
+		for line := range strings.Lines(grokScript(launch.req, launch.s, paths, sandbox.JobStopGrace)) {
+			if !strings.Contains(line, "grok --output-format") {
+				continue
+			}
+			launches++
+			if !strings.Contains(line, " --background-shell-timeout 1 ") || strings.Contains(line, "--background-wait-timeout") {
+				t.Errorf("the %s launch waits on a shell, or no longer on its sub-agents: %s", name, line)
+			}
+		}
+		if launches == 0 {
+			t.Errorf("the %s launch's script runs no grok", name)
+		}
+	}
+}
+
 // NO MEMORY-V2 STORE AND NO CAPTURE CALL IN A SEAT'S BOX: every launch, new
 // or resumed, web denied or not, capped or not, passes --no-memory, which
 // outranks GROK_MEMORY and every config layer (measured on 2.0.15), and the

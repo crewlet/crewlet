@@ -127,7 +127,10 @@ type grokPart struct {
 	Text *struct {
 		Text string `json:"text"`
 	} `json:"text"`
-	ToolCall *struct{} `json:"toolCall"`
+	ToolCall *struct {
+		ID   string `json:"toolCallId"`
+		Name string `json:"toolName"`
+	} `json:"toolCall"`
 }
 
 // words is a part's text, "" for none.

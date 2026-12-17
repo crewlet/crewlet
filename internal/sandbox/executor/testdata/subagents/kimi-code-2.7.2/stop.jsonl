@@ -1,0 +1,11 @@
+{"type":"crewlet.usage"}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"9b787e64-bd00-4727-a21f-fdad3039d4e7","turnId":"0","step":1}}
+{"type":"subagent.spawned","subagentId":"agent-0","subagentName":"coder","parentToolCallId":"call_80cb66530253","parentAgentId":"main","callerAgentId":"main","description":"sub 1","runInBackground":true,"taskId":"agent-sh7z8nsu"}
+{"type":"subagent.started","subagentId":"agent-0"}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"fb3f9cdb-146b-4ebd-8687-2b8ce1dba506","turnId":"0","step":2}}
+{"type":"subagent.cancelled","subagentId":"agent-0"}
+{"type":"task.terminated","agentId":"main","info":{"taskId":"agent-sh7z8nsu","status":"killed","stopReason":"Stopped by TaskStop","kind":"agent","agentId":"agent-0","detached":true}}
+{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed","durationMs":325}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"fbfee39f-7000-4aaf-a375-e1f9f2deaf62","turnId":"1","step":1}}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"6858d676-5d45-4df3-8d0d-cd0511741eb3","turnId":"1","step":2}}
+{"type":"turn.ended","agentId":"main","turnId":1,"reason":"completed","durationMs":140}

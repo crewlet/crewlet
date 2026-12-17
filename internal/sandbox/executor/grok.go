@@ -109,6 +109,10 @@ func (Grok) Command(req sandbox.RunRequest, session Session, paths Paths, _ stri
 // tools the fixture records 2.0.15 offering.
 var grokDenied = []string{"AskQuestion", "SwitchMode", "Execute"}
 
+// grokShellWait is the seconds a run's background shells are left once its
+// latest turn has ended, the least Grok Build 2.0.15 takes.
+const grokShellWait = "1"
+
 // grokWebTools are Grok Build's own web tools, removed where the entry denies
 // web ([sandbox.RunRequest.WebDenied]): `--disable-web-search`, after which
 // 2.0.15 offered a run no web tool (measured), and it ships no fetch.
@@ -147,6 +151,11 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		// /etc/grok's, or an unsigned ~/.grok/requirements.toml for the one
 		// launch it is there at, as Grok deletes it then (measured).
 		"--no-memory",
+		// A SHELL NEVER HOLDS A FINISHED RUN, AND A SUBAGENT ALWAYS DOES: Grok
+		// stops the background shells this long after its latest turn and waits
+		// on its subagents with no limit, in place of one wait for both, ten
+		// minutes, that a never-ending shell sat out and a subagent was cut at.
+		"--background-shell-timeout", grokShellWait,
 		"--disallowed-tools", q(strings.Join(grokDenied, ",")),
 	}
 	if req.WebDenied {
@@ -214,6 +223,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	line(`grokput; trap - EXIT TERM INT HUP`)
 	// BEFORE THE DAEMON LINES' MARK, after which every line is a log's.
 	b.WriteString(grokMemoryWritten(paths))
+	b.WriteString(grokShells(paths))
 	b.WriteString(grokDaemonUsage(paths))
 	b.WriteString(grokNode(paths))
 	b.WriteString(grokMainRecord(paths))

@@ -1,0 +1,23 @@
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"assistant.message","data":{"turnId":"0","content":""}}
+{"type":"subagent.started","agentId":"39f40433-14c1-498d-879b-aa8011e6c73e","data":{"toolCallId":"call_4b4cf4bba19b"}}
+{"type":"assistant.turn_start","data":{"turnId":"1"}}
+{"type":"assistant.message","data":{"turnId":"1","content":""}}
+{"type":"assistant.turn_start","agentId":"39f40433-14c1-498d-879b-aa8011e6c73e","data":{"turnId":"0","parentToolCallId":"call_4b4cf4bba19b"}}
+{"type":"assistant.turn_start","data":{"turnId":"2"}}
+{"type":"assistant.message","data":{"turnId":"2","content":"MAIN-DONE"}}
+{"type":"assistant.idle","data":{}}
+{"type":"assistant.message","agentId":"39f40433-14c1-498d-879b-aa8011e6c73e","data":{"turnId":"0","content":""}}
+{"type":"assistant.turn_start","agentId":"39f40433-14c1-498d-879b-aa8011e6c73e","data":{"turnId":"1","parentToolCallId":"call_4b4cf4bba19b"}}
+{"type":"assistant.message","agentId":"39f40433-14c1-498d-879b-aa8011e6c73e","data":{"turnId":"1","content":""}}
+{"type":"assistant.turn_start","agentId":"39f40433-14c1-498d-879b-aa8011e6c73e","data":{"turnId":"2","parentToolCallId":"call_4b4cf4bba19b"}}
+{"type":"assistant.message","agentId":"39f40433-14c1-498d-879b-aa8011e6c73e","data":{"turnId":"2","content":""}}
+{"type":"assistant.turn_start","agentId":"39f40433-14c1-498d-879b-aa8011e6c73e","data":{"turnId":"3","parentToolCallId":"call_4b4cf4bba19b"}}
+{"type":"assistant.message","agentId":"39f40433-14c1-498d-879b-aa8011e6c73e","data":{"turnId":"3","content":"SUB-RESULT-1-OK"}}
+{"type":"subagent.completed","agentId":"39f40433-14c1-498d-879b-aa8011e6c73e","data":{"toolCallId":"call_4b4cf4bba19b"}}
+{"type":"system.notification","data":{"content":"<system_notification>\nAgent \"sub1\" (general-purpose) has finished processing and is now idle.\n</system_notification>","kind":{"type":"agent_idle","agentId":"39f40433-14c1-498d-879b-aa8011e6c73e","agentType":"general-purpose","displayName":"sub1","description":"sub 1"}}}
+{"type":"assistant.message","data":{"content":""}}
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"assistant.message","data":{"turnId":"0","content":"MAIN-DONE"}}
+{"type":"assistant.idle","data":{}}
+{"type":"result","exitCode":0}

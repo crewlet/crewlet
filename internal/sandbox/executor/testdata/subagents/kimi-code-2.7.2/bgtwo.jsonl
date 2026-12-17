@@ -1,0 +1,32 @@
+{"type":"crewlet.usage"}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"26101fdf-5bbd-45b5-b3ee-8d6453274f9e","turnId":"0","step":1}}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"4dd36696-4913-421e-946c-a795941ab0ac","turnId":"0","step":2}}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"febe5056-aed3-4529-b6d6-dedd87a3fc43","turnId":"0","step":3}}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"e82acf7e-2d1b-4aa5-9a47-a7c7a5bf74e2","turnId":"0","step":4}}
+{"type":"turn.ended","agentId":"agent-0","turnId":0,"reason":"completed","durationMs":6208}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"42d50414-f889-4efd-9a1c-3f22fce42a65","turnId":"0","step":1}}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"4f3cbd50-81a8-4cdf-bbdd-84202e4620f8","turnId":"0","step":2}}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"f52520e2-42e0-4dd7-baf5-48455c8a3c72","turnId":"0","step":3}}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"f2421cb1-cfcb-42c8-afee-c2b9d6163c54","turnId":"0","step":4}}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"97429695-1c09-4653-bd52-d856965b7049","turnId":"0","step":5}}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"f83bae31-e98f-44ea-a16c-b21b04826103","turnId":"0","step":6}}
+{"type":"context.append_loop_event","agentId":"agent-1","event":{"type":"step.begin","uuid":"a4b882c9-b676-4b14-a0e4-d18f4f177ec2","turnId":"0","step":7}}
+{"type":"turn.ended","agentId":"agent-1","turnId":0,"reason":"completed","durationMs":10931}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"80430730-b6d7-41da-9ba8-a6cd3e06d251","turnId":"0","step":1}}
+{"type":"subagent.spawned","subagentId":"agent-0","subagentName":"coder","parentToolCallId":"call_2da91203b623","parentAgentId":"main","callerAgentId":"main","description":"sub 1","runInBackground":true,"taskId":"agent-d7nf8qrb"}
+{"type":"subagent.started","subagentId":"agent-0"}
+{"type":"subagent.spawned","subagentId":"agent-1","subagentName":"coder","parentToolCallId":"call_8e7da5a86c78","parentAgentId":"main","callerAgentId":"main","description":"sub 2","runInBackground":true,"taskId":"agent-326x7mci"}
+{"type":"subagent.started","subagentId":"agent-1"}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"6ce9865b-c57e-4279-893b-5250e840942d","turnId":"0","step":2}}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"0f6d0841-fd15-44ca-b3e1-543669c55c38","turnId":"0","step":3}}
+{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed","durationMs":484}
+{"type":"subagent.completed","subagentId":"agent-0","resultSummary":"SUB-RESULT-1-OK","contextTokens":374}
+{"type":"task.terminated","agentId":"main","info":{"taskId":"agent-d7nf8qrb","status":"completed","kind":"agent","agentId":"agent-0","detached":true}}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"57fec884-cf44-4c8c-8c08-ddeb64cf0b90","turnId":"1","step":1}}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"ec8203e1-4ef0-49c1-8778-5e751974f58b","turnId":"1","step":2}}
+{"type":"turn.ended","agentId":"main","turnId":1,"reason":"completed","durationMs":159}
+{"type":"subagent.completed","subagentId":"agent-1","resultSummary":"SUB-RESULT-2-OK","contextTokens":419}
+{"type":"task.terminated","agentId":"main","info":{"taskId":"agent-326x7mci","status":"completed","kind":"agent","agentId":"agent-1","detached":true}}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"a740e3d3-8777-491f-be6f-e5f8cce10a39","turnId":"2","step":1}}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"8e2f7a64-0235-4e80-b6cc-1ea6ae198b84","turnId":"2","step":2}}
+{"type":"turn.ended","agentId":"main","turnId":2,"reason":"completed","durationMs":106}

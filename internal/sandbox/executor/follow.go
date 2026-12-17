@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -714,7 +715,27 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 	if gapper, ok := events.(spendGapper); ok {
 		out.gap, out.gapWhy = gapper.spendGap()
 	}
+	out.subagents = out.result.SubagentGap
+	if agents, ok := events.(subagentGapper); ok {
+		if out.subagents = agents.subagentGap(); out.subagents == "" && !whole {
+			out.subagents = types.SubagentUnknown
+		}
+		if out.gap == "" && agents.subagentUnpaid() {
+			var spent runSpend
+			if out.spent != nil {
+				spent = *out.spent
+			}
+			out.gap, out.gapWhy = shortBy(spent, types.SpendWhySubagentCut)
+		}
+	}
+	out.shells, out.shellsMore = out.result.ShellsStopped, out.result.ShellsStoppedMore
+	if shells, ok := events.(shellsStopper); ok {
+		out.shells, out.shellsMore = sandbox.BoundShells(shells.shellsStopped())
+	}
 	if unread, why := e.records.short(); unread != "" {
+		if agents, ok := events.(subagentsOnRecord); ok && agents.subagentsOnRecord() && out.subagents == "" {
+			out.subagents = types.SubagentUnknown
+		}
 		out.unread = unread
 		out.gap, out.gapWhy = unreadGap(out.spent, why)
 	}

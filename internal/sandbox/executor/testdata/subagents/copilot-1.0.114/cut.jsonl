@@ -1,0 +1,17 @@
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"assistant.message","data":{"turnId":"0","content":""}}
+{"type":"subagent.started","agentId":"46e8e4f1-fee0-40df-9103-c22e55d612c8","data":{"toolCallId":"call_f8602dc1da09"}}
+{"type":"assistant.turn_start","data":{"turnId":"1"}}
+{"type":"assistant.turn_start","agentId":"46e8e4f1-fee0-40df-9103-c22e55d612c8","data":{"turnId":"0","parentToolCallId":"call_f8602dc1da09"}}
+{"type":"assistant.message","data":{"turnId":"1","content":""}}
+{"type":"assistant.turn_start","data":{"turnId":"2"}}
+{"type":"assistant.message","data":{"turnId":"2","content":"MAIN-DONE"}}
+{"type":"assistant.idle","data":{}}
+{"type":"assistant.message","agentId":"46e8e4f1-fee0-40df-9103-c22e55d612c8","data":{"turnId":"0","content":""}}
+{"type":"assistant.turn_start","agentId":"46e8e4f1-fee0-40df-9103-c22e55d612c8","data":{"turnId":"1","parentToolCallId":"call_f8602dc1da09"}}
+{"type":"assistant.message","agentId":"46e8e4f1-fee0-40df-9103-c22e55d612c8","data":{"turnId":"1","content":""}}
+{"type":"assistant.turn_start","agentId":"46e8e4f1-fee0-40df-9103-c22e55d612c8","data":{"turnId":"2","parentToolCallId":"call_f8602dc1da09"}}
+{"type":"abort","data":{"reason":"user_abort"}}
+{"type":"abort","agentId":"46e8e4f1-fee0-40df-9103-c22e55d612c8","data":{"reason":"remote_command"}}
+{"type":"subagent.completed","agentId":"46e8e4f1-fee0-40df-9103-c22e55d612c8","data":{"toolCallId":"call_f8602dc1da09","cancelled":true}}
+{"type":"result","exitCode":143}

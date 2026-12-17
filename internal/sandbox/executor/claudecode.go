@@ -265,10 +265,10 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(claudeStateLink(paths))
 	// THE RUN'S OWN SERVER CONNECTED AS IT STARTS, or the run ended saying
 	// what switched it off ([claudeGuard]).
-	watch := ""
+	watch, unwatch := overWatch(paths, claudeOver(paths), overInterrupt)
 	if servers := crewletServers(req.MCPServers); len(servers) > 0 {
 		b.WriteString(claudeGuard(paths, servers, req.MCPServers))
-		watch = "claudeguard"
+		watch += "\nclaudeguard"
 	}
 	// THE BRIDGE'S CALL GUARD, where it is on: a call it refused fails the run
 	// in its words, the harness's result kept inside them ([claudeGuardLines]).
@@ -285,7 +285,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(claudeThreads(paths) + watched)
 	b.WriteString(guardBefore)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
-	b.WriteString(unwatched + "crthreads .last\n")
+	b.WriteString(unwatched + "crthreads .last\n" + unwatch + claudeOverLine(paths))
 	b.WriteString(guardAfter)
 	line(`lost`)
 	b.WriteString(claudeCapture(paths))
@@ -1119,9 +1119,9 @@ const claudeProjectDir = "crewlet"
 // where a local box is seeded); CLAUDE_CODE_PROJECT_DIR_NAME, [claudeProjectDir],
 // so a transcript is `<config>/projects/crewlet/<session>.jsonl` whatever the
 // working directory (2.1.234+); auto memory off below the pinned settings; the
-// compaction window; and DISABLE_AUTOUPDATER 1 (the package doc's "A box's release is pinned"). The
-// transcript's trim is the script's, by release ([claudeLocalGCFloor]); the
-// retention sweep is held off by [claudeSettings], since no variable reaches it.
+// compaction window; DISABLE_AUTOUPDATER 1 (the package doc's "A box's release is pinned"); and
+// [claudeWaitCeiling]. The transcript's trim is the script's, by release
+// ([claudeLocalGCFloor]); [claudeSettings] holds off the retention sweep.
 func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow) []Pinned {
 	return []Pinned{
 		{Name: "CLAUDE_CONFIG_DIR", Value: paths.ClaudeConfigDir()},
@@ -1137,6 +1137,7 @@ func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow) []Pinned {
 		// unset ([claudeCompactionOff]) and pinned in the settings.
 		{Name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", Value: strconv.Itoa(window.Tokens)},
 		{Name: "DISABLE_AUTOUPDATER", Value: "1"},
+		{Name: claudeWaitCeiling, Value: "0"},
 	}
 }
 
@@ -1202,7 +1203,8 @@ func newClaudePinnedSettings(env map[string]string) claudeSettings {
 // claudeSettingsPin is the `env` block of every pinned settings file
 // ([claudeSettingsPinFloor]): CLAUDE_CODE_AUTO_COMPACT_WINDOW at the window
 // [claudeSessionLayout] pins, the two compaction overrides and every resume
-// switch ([claudeResumeSwitches]) blank, and DISABLE_AUTOUPDATER 1.
+// switch ([claudeResumeSwitches]) blank, DISABLE_AUTOUPDATER 1 and
+// [claudeWaitCeiling] 0.
 //
 // THE WRAPPER'S AND SCRIPT'S PINS AGAIN: the harness assigns every settings
 // source's `env` after it starts, a later source winning (2.1.310, 2.1.322), so a
@@ -1216,6 +1218,7 @@ func claudeSettingsPin(window sandbox.ExecutorWindow) map[string]string {
 		"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":     "",
 		"CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE": "",
 		"DISABLE_AUTOUPDATER":                 "1",
+		claudeWaitCeiling:                     "0",
 		// THE SEAT'S MEMORY ON (ADR-0211), over the wrapper's "1"
 		// ([claudeSessionLayout]) and whatever a repository's settings say: a
 		// defined, false value is "forced_on", which no setting outranks
@@ -1231,6 +1234,12 @@ func claudeSettingsPin(window sandbox.ExecutorWindow) map[string]string {
 	}
 	return pin
 }
+
+// claudeWaitCeiling is how long Claude Code's print mode waits for background
+// agents once its main agent's turn is done, 0 for no limit: by default it
+// stops them after ten minutes (2.1.310). A background shell it waits for too
+// is the script's to end ([claudeOver]).
+const claudeWaitCeiling = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
 
 // claudeMemoryPassOff is the post-turn memory pass's switches, unset by the
 // wrapper and blank in every pinned copy: set, the harness runs a model call
@@ -1953,6 +1962,9 @@ func decodeClaudeResult(text []byte) (claudeResult, bool) {
 	var w claudeResultWire
 	if wireAlias(text, &w) != nil {
 		return claudeResult{}, false
+	}
+	if looseString(w.Type) == claudeOverEvent {
+		return decodeClaudeResult(w.Result)
 	}
 	return w.result(), true
 }

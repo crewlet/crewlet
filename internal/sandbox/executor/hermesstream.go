@@ -58,6 +58,7 @@ type hermesEvents struct {
 	skips usageSkips
 
 	undecidedLines
+	subagentLedger
 
 	transcript transcriptLines
 	// seq numbers the run's tool calls, and calls each started call's number.
@@ -159,8 +160,13 @@ func (d *hermesEvents) Line(line []byte) {
 		// the refused launch's ending is not the run's.
 		d.done, d.answer, d.failure, d.exitCode = false, "", "", 0
 	case "text":
+		d.mainAnswered()
 		d.words.WriteString(ev.Text)
 	case "tool_use":
+		d.mainAnswered()
+		if ev.Name == hermesDelegate {
+			d.subagentStarted(ev.CallID)
+		}
 		d.sayWords()
 		d.seq++
 		d.calls.put(ev.CallID, d.seq)
@@ -168,6 +174,9 @@ func (d *hermesEvents) Line(line []byte) {
 			d.transcript.add(l)
 		}
 	case "tool_result":
+		if d.subagentAtWork(ev.CallID) {
+			d.subagentEnds(ev.CallID, hermesInterrupted(ev.Output))
+		}
 		seq, known := d.calls.take(ev.CallID)
 		if !known {
 			d.seq++
@@ -182,6 +191,9 @@ func (d *hermesEvents) Line(line []byte) {
 		}
 		d.transcript.add(activityline.OK(seq, activityline.Took{}))
 	case "result":
+		if strings.TrimSpace(ev.Text) != "" {
+			d.mainAnswered()
+		}
 		d.sayWords()
 		d.done, d.exitCode = true, ev.ExitCode
 		d.failure = strings.TrimSpace(ev.Error)
@@ -199,6 +211,30 @@ func (d *hermesEvents) Line(line []byte) {
 	case hermesCappedEvent:
 		d.capped = max(ev.Rounds, 1)
 	}
+}
+
+// hermesDelegate is the tool that runs Hermes's sub-agents, its call returning
+// once each ended.
+const hermesDelegate = "delegate_task"
+
+// hermesInterrupted reports whether a delegation's result says any of its
+// sub-agents was stopped at work, as Hermes ends them where it is asked to end
+// (`status: interrupted`, measured on 0.23.3).
+func hermesInterrupted(output string) bool {
+	var delegated struct {
+		Results []struct {
+			Status string `json:"status"`
+		} `json:"results"`
+	}
+	if json.Unmarshal([]byte(output), &delegated) != nil {
+		return false
+	}
+	for _, r := range delegated.Results {
+		if r.Status == "interrupted" {
+			return true
+		}
+	}
+	return false
 }
 
 // sayWords adds the model's words since its last call as one entry.

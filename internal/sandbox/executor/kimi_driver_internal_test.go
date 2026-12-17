@@ -3,7 +3,9 @@ package executor
 import (
 	"bytes"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -90,6 +92,39 @@ type kimiProbe struct {
 	keepHands bool
 	// onIdle runs once, after the first `:wait` answered idle.
 	onIdle func()
+	// grows, where set, has every `:wait` answer at once that something runs
+	// in the background, the nth after its text is added to the agents'
+	// records, by agent (kimiGone has them go); records is what they hold as
+	// the run starts.
+	grows   []map[string]string
+	records map[string]string
+}
+
+// kimiGone in a grow has the named agent's record go, or every one for "".
+const kimiGone = ""
+
+// grow adds text to the session's records, by agent, where Kimi files them for
+// the run's working directory.
+func (p *kimiProbe) grow(text map[string]string) {
+	key := sha256.Sum256([]byte(p.work))
+	session := filepath.Join(p.home, "sessions", "wd_"+filepath.Base(p.work)+"_"+hex.EncodeToString(key[:])[:12], "session_probe")
+	if agent, gone := text[kimiGone]; gone {
+		if err := os.RemoveAll(filepath.Join(session, "agents", agent)); err != nil {
+			p.t.Error(err)
+		}
+		return
+	}
+	for agent, lines := range text {
+		wire := filepath.Join(session, "agents", agent, "wire.jsonl")
+		if err := os.MkdirAll(filepath.Dir(wire), 0o700); err != nil {
+			p.t.Error(err)
+			return
+		}
+		held, _ := os.ReadFile(wire)
+		if err := os.WriteFile(wire, append(held, lines...), 0o600); err != nil {
+			p.t.Error(err)
+		}
+	}
 }
 
 // kimiMCPHome is the home's MCP file the probe's run names in its settings.
@@ -246,7 +281,15 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				last = "failed"
 			}
 			p.mu.Unlock()
-			ok(map[string]any{"session": map[string]any{"activity": "idle", "last_turn_outcome": last},
+			activity := "idle"
+			if p.grows != nil {
+				activity = "background"
+				if p.idled <= len(p.grows) {
+					p.grow(p.grows[p.idled-1])
+				}
+				p.idle <- struct{}{}
+			}
+			ok(map[string]any{"session": map[string]any{"activity": activity, "last_turn_outcome": last},
 				"pending_interactions": []any{}, "timed_out": false})
 			p.mu.Lock()
 			idled := p.onIdle
@@ -287,6 +330,7 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 	if err := os.MkdirAll(probe.work, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	probe.grow(probe.records)
 	kimi := filepath.Join(dir, "kimi")
 	ws := "ws://127.0.0.1:1/api/v1/ws"
 	if len(probe.events) > 0 {

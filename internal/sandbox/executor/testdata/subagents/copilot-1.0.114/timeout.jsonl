@@ -1,0 +1,15 @@
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"assistant.message","data":{"turnId":"0","content":""}}
+{"type":"subagent.started","agentId":"812eab4e-23c3-4977-bcbd-9c118842ffdb","data":{"toolCallId":"call_34139261d238"}}
+{"type":"assistant.turn_start","data":{"turnId":"1"}}
+{"type":"assistant.message","data":{"turnId":"1","content":""}}
+{"type":"assistant.turn_start","agentId":"812eab4e-23c3-4977-bcbd-9c118842ffdb","data":{"turnId":"0","parentToolCallId":"call_34139261d238"}}
+{"type":"assistant.turn_start","data":{"turnId":"2"}}
+{"type":"assistant.message","data":{"turnId":"2","content":"MAIN-DONE"}}
+{"type":"assistant.idle","data":{}}
+{"type":"assistant.message","agentId":"812eab4e-23c3-4977-bcbd-9c118842ffdb","data":{"turnId":"0","content":""}}
+{"type":"assistant.turn_start","agentId":"812eab4e-23c3-4977-bcbd-9c118842ffdb","data":{"turnId":"1","parentToolCallId":"call_34139261d238"}}
+{"type":"assistant.message","agentId":"812eab4e-23c3-4977-bcbd-9c118842ffdb","data":{"turnId":"1","content":""}}
+{"type":"assistant.turn_start","agentId":"812eab4e-23c3-4977-bcbd-9c118842ffdb","data":{"turnId":"2","parentToolCallId":"call_34139261d238"}}
+{"type":"session.warning","data":{"warningType":"background_task_wait_timeout","message":"Timed out after 60s waiting for background tasks to finish; giving up on the wait with work still pending. Set COPILOT_TASK_WAIT_TIMEOUT_SECONDS to change the limit."}}
+{"type":"result","exitCode":0}

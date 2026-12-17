@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -630,4 +631,29 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	}
 	t.Fatalf("%s reads no record by its script", h.Name())
 	return "", ""
+}
+
+// OverConditions is each runner's [overWatch] condition judged by its stream
+// alone, by harness.
+func OverConditions(p Paths) map[string]string {
+	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p)}
+}
+
+// OverScript is a script that runs harness as a runner's does, ended under
+// [overWatch] once over holds, its status and what the watch made of it printed.
+func OverScript(p Paths, harness, over string) string {
+	watch, after := overWatch(p, over, overInterrupt)
+	return endPrologue(p, sandbox.JobStopGrace) + endHarness("") + "k=no\n" + launchWatched(harness, watch, p) + after +
+		`echo "code $code over ${over:-no}"` + "\n"
+}
+
+// ShellsStopped is the shells stream says the end of a run of h stopped.
+func ShellsStopped(h Harness, stream []byte) []string {
+	return shellsOf(h, strings.Split(string(stream), "\n"))
+}
+
+// SubagentGapOf is how far stream says a run of h fell short of its sub-agents.
+func SubagentGapOf(h Harness, stream []byte) types.SubagentGap {
+	gap, _, _ := subagentsOf(h, strings.Split(string(stream), "\n"))
+	return gap
 }

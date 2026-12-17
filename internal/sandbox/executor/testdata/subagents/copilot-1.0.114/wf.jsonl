@@ -1,0 +1,22 @@
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"assistant.message","data":{"turnId":"0","content":""}}
+{"type":"assistant.turn_start","data":{"turnId":"1"}}
+{"type":"assistant.message","data":{"turnId":"1","content":""}}
+{"type":"assistant.turn_start","data":{"turnId":"2"}}
+{"type":"assistant.message","data":{"turnId":"2","content":""}}
+{"type":"subagent.started","agentId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7","data":{"toolCallId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7"}}
+{"type":"assistant.turn_start","agentId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7","data":{"turnId":"0","parentToolCallId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7"}}
+{"type":"assistant.message","agentId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7","data":{"turnId":"0","content":""}}
+{"type":"assistant.turn_start","agentId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7","data":{"turnId":"1","parentToolCallId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7"}}
+{"type":"assistant.message","agentId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7","data":{"turnId":"1","content":""}}
+{"type":"assistant.turn_start","agentId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7","data":{"turnId":"2","parentToolCallId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7"}}
+{"type":"assistant.message","agentId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7","data":{"turnId":"2","content":""}}
+{"type":"assistant.turn_start","agentId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7","data":{"turnId":"3","parentToolCallId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7"}}
+{"type":"assistant.message","agentId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7","data":{"turnId":"3","content":"SUB-RESULT-1-OK"}}
+{"type":"subagent.completed","agentId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7","data":{"toolCallId":"3aa3f2d6-9cf8-4dda-a724-8657fd23c8c7"}}
+{"type":"assistant.turn_start","data":{"turnId":"3"}}
+{"type":"system.notification","data":{"content":"<system_notification>\nWorkflow \"fanout\" run 77306adc-c12c-45b1-bccb-8cc7baec2cc5 reached terminal status completed. Spent 0 AI credits across 1 subagents. Result preview: \"SUB-RESULT-1-OK\".\n</system_notification>","kind":{"type":"workflow_completed","runId":"77306adc-c12c-45b1-bccb-8cc7baec2cc5","workflowName":"fanout","status":"completed","consumedSubagents":1,"consumedNanoAiu":0,"elapsedMs":6659,"attempt":1,"resultPreview":"\"SUB-RESULT-1-OK\""}}}
+{"type":"assistant.message","data":{"content":""}}
+{"type":"assistant.message","data":{"turnId":"3","content":"MAIN-DONE"}}
+{"type":"assistant.idle","data":{}}
+{"type":"result","exitCode":0}

@@ -1,0 +1,138 @@
+package executor_test
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+)
+
+// shellRun runs script under sh, and answers what it printed.
+func shellRun(t *testing.T, sh boxShell, script string) string {
+	t.Helper()
+	argv := sh.argv
+	if len(argv) == 0 {
+		argv = []string{"sh"}
+	}
+	cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", sh.prelude+script)...) //nolint:gosec // the script under test
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("the script: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+// A RUN IS OVER ONLY ONCE ITS MAIN AGENT HAS ANSWERED ITS LAST SUB-AGENT AND
+// ONLY SHELLS ARE LEFT, judged by the harness's stream as it grew, a line at a
+// time: never while a sub-agent works, nor as one ended and the main agent is
+// yet to be told, nor with the main agent at work. A failed turn is over too.
+//
+// Mutations, each red: judge Claude Code by its result, or by its task list,
+// alone; judge Copilot idle whatever its sub-agents do, or take an end no turn
+// has followed as heard, or miss that one given more work began again, or ended.
+func TestARunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
+	t.Parallel()
+	for _, run := range []struct {
+		harness, stream string
+		// over is every line at which the run is over.
+		over string
+	}{
+		{executor.ClaudeCodeName, "claude-code-2.1.310/shell", "25 26 27 28 "},
+		{"copilot", "copilot-1.0.114/shell", "38 39 "},
+		{"copilot", "copilot-1.0.114/again", "73 74 "},
+		{"copilot", "copilot-1.0.114/againcut", ""},
+		{executor.ClaudeCodeName, "claude-code-2.1.310/default", ""},
+		{executor.ClaudeCodeName, "claude-code-2.1.310/ceiling", ""},
+	} {
+		t.Run(run.stream, func(t *testing.T) {
+			t.Parallel()
+			from, err := filepath.Abs(filepath.Join("testdata", "subagents", run.stream+".jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				p := boxPaths(t)
+				stream := p.Stream()
+				if run.harness == "copilot" {
+					stream = p.Result()
+				}
+				got := shellRun(t, sh, fmt.Sprintf("l=$(wc -l < %s); n=1; while [ $n -le $l ]; do head -n $n %[1]s > %s; "+
+					"if %s; then printf '%%s ' $n; fi; n=$((n + 1)); done", from, stream, executor.OverConditions(p)[run.harness]))
+				if got != run.over {
+					t.Errorf("over at lines %q, want %q", got, run.over)
+				}
+			})
+		})
+	}
+}
+
+// A RESULT WITH A SUB-AGENT STILL AT WORK IS NO END OF A CLAUDE CODE RUN, whatever
+// shell works beside it: the recorded run's result, put where its sub-agent and
+// its shell both ran, does not end it.
+//
+// Mutation: read a task list that names a sub-agent as naming shells alone.
+func TestARunIsNotOverWithASubAgentAtWork(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "subagents", "claude-code-2.1.310", "shell.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(raw), "\n")
+	result := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, `"type":"result"`) })
+	ended := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, `"subtype":"task_updated"`) })
+	if result < 0 || ended < 0 || ended > result || !strings.Contains(strings.Join(lines[:ended], ""), `"task_type":"local_bash"`) {
+		t.Fatalf("the record's sub-agent ends at line %d and its result is at %d, after a shell started", ended+1, result+1)
+	}
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		p := boxPaths(t)
+		if err := os.WriteFile(p.Stream(), []byte(strings.Join(lines[:ended], "")+lines[result]), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := shellRun(t, sh, "if "+executor.OverConditions(p)[executor.ClaudeCodeName]+"; then echo over; else echo on; fi"); got != "on\n" {
+			t.Errorf("the run is %q with its sub-agent at work, want on", strings.TrimSpace(got))
+		}
+	})
+}
+
+// boxPaths is the paths of an empty box, its work directory made.
+func boxPaths(t *testing.T) executor.Paths {
+	t.Helper()
+	p := executor.Paths{Home: t.TempDir()}
+	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A HARNESS ONLY SHELLS HOLD IS INTERRUPTED AND ITS RUN SUCCEEDS; ONE THAT IS
+// LEAVING KEEPS ITS OWN STATUS: the run is ended once it is over at two looks
+// running, and its status is then none of the harness's.
+//
+// Mutations, each red: end it at the first look; keep the interrupted status.
+func TestAHarnessOnlyShellsHoldIsEnded(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		p := boxPaths(t)
+		// IN NODE, as the harnesses are: a shell started in the background can
+		// trap no SIGINT, which its parent has it ignore.
+		ready := p.WorkDir() + "/ready"
+		held := nodeForNotes(t) + ` -e 'process.on("SIGINT", () => { console.log("interrupted"); process.exit(130) }); ` +
+			`setInterval(() => {}, 1000); require("fs").writeFileSync("` + ready + `", "")'`
+		if got := shellRun(t, sh, executor.OverScript(p, held, "[ -e "+ready+" ]")); got != "interrupted\ncode 0 over 1\n" {
+			t.Errorf("a held harness: %q", got)
+		}
+		p = boxPaths(t)
+		looks := p.WorkDir() + "/looks"
+		leaving := `sh -c 'until [ "$(grep -c . ` + looks + `)" = 3 ]; do sleep 0.1; done; exit 3'`
+		// OVER AT EVERY OTHER LOOK, so never at two running.
+		over := `{ echo look >> ` + looks + `; case $(grep -c . ` + looks + `) in 1 | 3) true ;; *) false ;; esac; }`
+		if got := shellRun(t, sh, executor.OverScript(p, leaving, over)); got != "code 3 over no\n" {
+			t.Errorf("a harness leaving by itself: %q", got)
+		}
+	})
+}

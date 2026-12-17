@@ -36,6 +36,10 @@ type copilotData struct {
 	// of.
 	ParentToolCallID string `json:"parentToolCallId"`
 
+	// TurnID is the turn a message replies in; one Copilot writes itself, as it
+	// hands over a finished sub-agent's answer, names none (measured on 1.0.114).
+	TurnID string `json:"turnId"`
+
 	// Content is a message's text; ClientTurnID and Delivery a user
 	// message's: the id its sender chose, and `idle` (the brief), `steering`
 	// (sent while a tool ran) or `queued` (sent as the agent stopped).
@@ -52,8 +56,18 @@ type copilotData struct {
 	MCPConfigSource string          `json:"mcpConfigSource"`
 	Success         json.RawMessage `json:"success"`
 	Result          struct {
-		Content string `json:"content"`
+		Content    string `json:"content"`
+		Structured struct {
+			ShellID string `json:"shellId"`
+		} `json:"structuredContent"`
 	} `json:"result"`
+	// ShellExecution is on the call of a shell that ended in it.
+	ShellExecution json.RawMessage `json:"shellExecution"`
+	// Kind is what a `system.notification` tells of.
+	Kind struct {
+		Type    string `json:"type"`
+		ShellID string `json:"shellId"`
+	} `json:"kind"`
 	Error json.RawMessage `json:"error"`
 
 	// A session error's kind and words, and the warning or notice a session
@@ -62,6 +76,8 @@ type copilotData struct {
 	ErrorCode string `json:"errorCode"`
 	Message   string `json:"message"`
 
+	// Cancelled is a `subagent.completed` whose work was stopped.
+	Cancelled bool `json:"cancelled"`
 	// FailureKind and StatusCode are a `model.call_failure`'s: how a model
 	// request failed, and the HTTP status that refused it.
 	FailureKind string          `json:"failureKind"`
@@ -197,6 +213,11 @@ type copilotEvents struct {
 	// was aborted, and capped the extension's line saying the cap stopped the
 	// run ([copilotCapMessage]): the three together are a capped run.
 	aborted, idleAborted bool
+	// over is the script's word that it ended the harness ([copilotOver]), and
+	// stopped whether the main agent's latest turn was aborted BEFORE that: by
+	// its first idle, since an interrupt at rest may write one more, `aborted`
+	// (one run in three, measured on 1.0.114).
+	over, idled, stopped bool
 	capped               string
 	// unkept is the extension's line saying it stopped a capped run whose
 	// count it could not keep or read back ([copilotUnkeptMessage]).
@@ -232,6 +253,10 @@ type copilotEvents struct {
 	// the [copilotCompactionMark] lines after the mark, which stated compactionRequests
 	// requests ([copilotEvents.Requests]).
 	compactions, compacted, compactionRequests int
+	subagentLedger
+	// concluded is each sub-agent whose turn's latest message asks for no tool.
+	concluded peakMap[string, struct{}]
+	backgroundShells
 	undecidedLines
 
 	// blocked is a refusal of the static budget ([copilotStaticBlocked]),
@@ -250,6 +275,10 @@ type copilotCall struct {
 	seq  int
 	tool string
 	seat bool
+	// command is a shell call's.
+	command string
+	// agent is the sub-agent a call gives more work.
+	agent string
 }
 
 var (
@@ -312,10 +341,40 @@ func (d *copilotEvents) Line(line []byte) {
 		d.result = true
 		d.sessionID = firstNonBlank(ev.SessionID, d.sessionID)
 		d.exit = int(looseInt(ev.ExitCode))
+	case "assistant.turn_start":
+		if root {
+			d.mainAsks()
+			d.idled, d.stopped = false, false
+		} else if !d.subagentAtWork(ev.AgentID) {
+			// GIVEN MORE WORK after it ended: it starts and ends again with its
+			// own turns, and no `subagent` line says so (measured on 1.0.114).
+			d.subagentStarted(ev.AgentID)
+		}
+		d.concluded.take(ev.AgentID)
+	case "assistant.turn_end":
+		if _, ok := d.concluded.take(ev.AgentID); ok {
+			d.subagentEnds(ev.AgentID, false)
+		}
+	case "subagent.started":
+		d.subagentStarted(ev.AgentID)
+	case "subagent.completed", "subagent.failed":
+		// An abort completes one `cancelled`; Copilot giving up its own wait
+		// (`background_task_wait_timeout`) writes no end at all (both measured
+		// on 1.0.114).
+		d.subagentEnds(ev.AgentID, data.Cancelled)
 	case "assistant.message":
 		d.answered = true
 		if !root {
+			d.concluded.take(ev.AgentID)
+			if string(bytes.TrimSpace(data.ToolRequests)) == "[]" {
+				d.concluded.put(ev.AgentID, struct{}{})
+			}
 			return
+		}
+		// A TURN THE CAP ABORTED began and has no reply: its sub-agent's answer
+		// reached nobody (measured on 1.0.114 at a cap of 3).
+		if data.TurnID != "" {
+			d.mainReplied()
 		}
 		if !d.following {
 			d.answer = data.Content
@@ -354,8 +413,18 @@ func (d *copilotEvents) Line(line []byte) {
 		d.transcript.add(activityline.Words(activityline.TagError, failure))
 	case "abort":
 		d.aborted = true
+	case copilotOverEvent:
+		d.over = true
+		d.shellsLeft()
+	case "system.notification":
+		if data.Kind.Type == "shell_completed" {
+			d.shellEnded(data.Kind.ShellID)
+		}
 	case "assistant.idle":
 		d.idleAborted = d.idleAborted || (root && data.Aborted)
+		if root && !d.idled {
+			d.idled, d.stopped = true, data.Aborted
+		}
 	case "session.warning", "session.info":
 		if data.WarningType == copilotStaticBlocked {
 			d.blocked, d.blockedLate = true, d.answered
@@ -417,6 +486,7 @@ func (d *copilotEvents) nextAttempt() {
 	d.answer, d.result, d.exit = "", false, 0
 	d.failure, d.failureLine, d.failureType, d.limit = "", "", "", ""
 	d.aborted, d.idleAborted, d.capped, d.unkept, d.armed, d.denied = false, false, "", "", false, ""
+	d.idled, d.stopped = false, false
 	d.blocked, d.blockedLate, d.answered = false, false, false
 	d.calls = peakMap[string, copilotCall]{}
 }
@@ -463,7 +533,8 @@ func (d *copilotEvents) started(data copilotData) {
 	// repository's `.mcp.json` server is the workspace's.
 	seat := data.MCPServerName != "" && data.MCPConfigSource == "user"
 	if d.calls.len() < maxPendingCalls {
-		d.calls.put(data.ToolCallID, copilotCall{seq: d.seq, tool: tool, seat: seat})
+		d.calls.put(data.ToolCallID, copilotCall{seq: d.seq, tool: tool, seat: seat, command: copilotShellCommand(data),
+			agent: copilotGivenAgent(data)})
 	}
 	for _, l := range activityline.Call(d.seq, tool, copilotSubject(data.Arguments)) {
 		d.transcript.add(l)
@@ -477,7 +548,14 @@ func (d *copilotEvents) completed(data copilotData) {
 		d.seq++
 		call = copilotCall{seq: d.seq, tool: firstNonBlank(data.ToolName, "tool")}
 	}
+	if id := data.Result.Structured.ShellID; id != "" {
+		d.shell(id, call, data)
+	}
 	if looseTrue(data.Success) {
+		if !d.subagentAtWork(call.agent) {
+			// It takes the work up only as the main agent's turn ends.
+			d.subagentStarted(call.agent)
+		}
 		d.transcript.add(activityline.OK(call.seq, activityline.Took{}))
 		return
 	}
@@ -492,6 +570,43 @@ func (d *copilotEvents) completed(data copilotData) {
 		d.denied = fmt.Sprintf("a hook refused the seat's tool %s, so the run could not do its work through it: %s",
 			call.tool, failed.Message)
 	}
+}
+
+// shell follows the shell id a call's result names: left running by the call
+// that began it, or found ended, or stopped, by one that asked after it
+// (measured on 1.0.114).
+func (d *copilotEvents) shell(id string, call copilotCall, data copilotData) {
+	switch {
+	case call.command != "" && data.ShellExecution == nil:
+		d.shellStarted(id, call.command)
+	case call.tool == "stop_bash" && looseTrue(data.Success), strings.Contains(data.Result.Content, "<shellId: "+id+" completed"):
+		d.shellEnded(id)
+	}
+}
+
+// copilotGivenAgent is the sub-agent a `write_agent` call writes to, "" for
+// another tool's.
+func copilotGivenAgent(data copilotData) string {
+	var input struct {
+		Agent string `json:"agent_id"`
+	}
+	if data.ToolName != "write_agent" || json.Unmarshal(data.Arguments, &input) != nil {
+		return ""
+	}
+	return input.Agent
+}
+
+// copilotShellCommand is the command a `bash` call runs, "" for another tool's
+// and for one the model detached, which Copilot's end does not stop.
+func copilotShellCommand(data copilotData) string {
+	var input struct {
+		Command string `json:"command"`
+		Detach  bool   `json:"detach"`
+	}
+	if data.ToolName != "bash" || json.Unmarshal(data.Arguments, &input) != nil || input.Detach {
+		return ""
+	}
+	return input.Command
 }
 
 // copilotSubject is a call's input as a transcript names it: the field that
@@ -588,7 +703,10 @@ func (d *copilotEvents) Result() sandbox.Result {
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}
-	capped := d.capped != "" && d.aborted && d.idleAborted && d.result && d.exit == 1 && d.failure == ""
+	capped := d.capped != "" && d.aborted && d.idleAborted && d.result && (d.exit == 1 || d.over) && d.failure == ""
+	// ENDED BY THE SCRIPT WITH ITS WORK DONE ([copilotOver]): the abort and the
+	// status after it are that end's, unless a turn was aborted before.
+	done := d.over && !d.stopped
 	switch {
 	case d.refused != "":
 		res.Error = d.refused
@@ -622,11 +740,11 @@ func (d *copilotEvents) Result() sandbox.Result {
 		// A FAILURE THAT SAYS WHY, never a cap: the extension stopped the run
 		// because no restart of it could have held the cap.
 		res.Error = d.unkept
-	case !d.result:
+	case !d.result && !done:
 		res.Error = "the harness stopped before it reported how its run ended"
-	case d.aborted:
+	case d.aborted && !done:
 		res.Error = fmt.Sprintf("the run was aborted before it finished, and exited with status %d", d.exit)
-	case d.exit != 0:
+	case d.exit != 0 && !done:
 		res.Error = fmt.Sprintf("the harness exited with status %d", d.exit)
 	case text == "":
 		res.Error = "the harness produced no answer"

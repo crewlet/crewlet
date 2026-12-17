@@ -1,0 +1,148 @@
+package executor
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// A RUN NAMES THE SHELLS ITS END STOPPED, off its harness's own records, so the
+// next turn is told: each by its command, or by the harness's id for it where
+// the record holds no command.
+//
+// Mutation: drop any runner's line for it, and its row names nothing.
+func TestARunNamesTheShellsItsEndStopped(t *testing.T) {
+	t.Parallel()
+	for _, run := range []struct {
+		harness Harness
+		release string
+	}{{ClaudeCode{}, "2.1.310"}, {Copilot{}, "1.0.114"}, {Kimi{}, "2.7.2"}, {OpenCode{}, "2.3.2"}, {Grok{}, "2.0.15"}} {
+		t.Run(run.harness.Name(), func(t *testing.T) {
+			t.Parallel()
+			lines := subagentLines(t, run.harness, run.release, "shell")
+			if got := shellsOf(run.harness, lines); !slices.Equal(got, []string{"sleep 100000"}) {
+				t.Errorf("the run's end stopped %q, want the shell its main agent left running", got)
+			}
+		})
+	}
+}
+
+// A SHELL THAT ENDED BEFORE THE RUN, BY ITSELF OR BY THE MODEL, IS NOT NAMED:
+// the next turn is told only what it may have been counting on.
+//
+// Mutations, each red: take every stop as the run's end; drop a runner's line
+// for a shell that finished.
+func TestARunNamesNoShellThatEndedBeforeIt(t *testing.T) {
+	t.Parallel()
+	claude := []string{
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"make watch"}}]},"parent_tool_use_id":null}`,
+		`{"type":"system","subtype":"task_started","task_id":"b1","tool_use_id":"t1","task_type":"local_bash","description":"d"}`}
+	claudeEnd := []string{`{"type":"result","subtype":"success","result":"done"}`}
+	copilot := []string{
+		`{"type":"tool.execution_start","data":{"toolCallId":"c1","toolName":"bash","arguments":{"command":"make watch","mode":"async"}}}`,
+		`{"type":"tool.execution_complete","data":{"toolCallId":"c1","success":true,"result":{"content":"<command started in background with shellId: 0>","structuredContent":{"shellId":"0"}}}}`}
+	grok := []string{
+		`{"type":"tool_call","toolCallId":"c1","toolName":"run_terminal_command","rawInput":{"command":"make watch"}}`,
+		`{"type":"tool_call_update","toolCallId":"c1","status":"completed","rawOutput":{"type":"BackgroundTaskStarted","task_id":"c1","command":"make watch"}}`}
+	for name, tc := range map[string]struct {
+		harness            Harness
+		begun, ended, over []string
+	}{
+		"claude-code, finished": {ClaudeCode{}, claude, []string{`{"type":"system","subtype":"task_notification","task_id":"b1","status":"completed"}`}, claudeEnd},
+		"claude-code, stopped by the model": {ClaudeCode{}, claude,
+			[]string{`{"type":"system","subtype":"task_updated","task_id":"b1","patch":{"status":"killed"}}`}, claudeEnd},
+		"copilot, finished": {Copilot{}, copilot,
+			[]string{`{"type":"system.notification","data":{"kind":{"type":"shell_completed","shellId":"0"}}}`}, []string{`{"type":"crewlet.over"}`}},
+		"copilot, read as finished": {Copilot{}, copilot, []string{
+			`{"type":"tool.execution_start","data":{"toolCallId":"c2","toolName":"read_bash","arguments":{"shellId":"0"}}}`,
+			`{"type":"tool.execution_complete","data":{"toolCallId":"c2","success":true,"result":{"content":"<shellId: 0 completed with exit code 0>","structuredContent":{"shellId":"0"}}}}`},
+			[]string{`{"type":"crewlet.over"}`}},
+		"copilot, stopped by the model": {Copilot{}, copilot, []string{
+			`{"type":"tool.execution_start","data":{"toolCallId":"c2","toolName":"stop_bash","arguments":{"shellId":"0"}}}`,
+			`{"type":"tool.execution_complete","data":{"toolCallId":"c2","success":true,"result":{"content":"stopped","structuredContent":{"shellId":"0"}}}}`},
+			[]string{`{"type":"crewlet.over"}`}},
+		"grok, finished": {Grok{}, grok, []string{`{"type":"crewlet.shell","task_id":"c1","status":"succeeded"}`}, nil},
+		"kimi-code, stopped by the model": {Kimi{}, []string{`{"type":"crewlet.usage"}`},
+			[]string{`{"type":"task.terminated","agentId":"main","info":{"taskId":"b1","status":"killed","kind":"process","command":"make watch"}}`},
+			[]string{`{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed"}`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := shellsOf(tc.harness, slices.Concat(tc.begun, tc.ended, tc.over)); len(got) > 0 {
+				t.Errorf("a shell that ended before the run is named: %q", got)
+			}
+		})
+	}
+}
+
+// A COLLECTION TAKES THE NAMES A RUNNER'S OWN RESULT HOLDS as it takes a
+// decoder's list, the count past them too: Muse Code's script bounds its own.
+//
+// Mutation: take a decoder's list alone, and a Muse run names nothing.
+func TestACollectionKeepsTheShellsARunnersResultNames(t *testing.T) {
+	t.Parallel()
+	reading := &eventReading{dec: Muse{}.Events()}
+	reading.dec.Line([]byte(`{"payload_type":"` + museShellsEvent + `","stopped":7,"names":["make watch","npm run dev"]}`))
+	out := reading.decodedOf(true)
+	if !slices.Equal(out.shells, []string{"make watch", "npm run dev"}) || out.shellsMore != 5 {
+		t.Errorf("the collection names %q and %d more, want both names and 5 more", out.shells, out.shellsMore)
+	}
+}
+
+// shellsOf is the shells the stream lines say the run's end stopped.
+func shellsOf(h Harness, lines []string) []string {
+	dec := h.Events()
+	for _, line := range lines {
+		dec.Line([]byte(line))
+	}
+	return dec.(shellsStopper).shellsStopped()
+}
+
+// A RESULT A RUN'S SCRIPT ENDED AFTER IS THE RUN'S: the line that closes the
+// stream of a Claude Code run the script ended holds it, and is read as it.
+//
+// Mutation: read the line as Claude Code's own, and the run never reported.
+func TestAClaudeRunTheScriptEndedKeepsItsResult(t *testing.T) {
+	t.Parallel()
+	lines := subagentLines(t, ClaudeCode{}, "2.1.310", "shell")
+	last := lines[len(lines)-1]
+	if !strings.HasPrefix(last, `{"type":"`+claudeOverEvent+`"`) {
+		t.Fatalf("the stream ends in %.80q", last)
+	}
+	if res := (ClaudeCode{}).Parse([]byte(last)); !res.Success || res.Text != "MAIN-DONE" || res.InputTokens == 0 {
+		t.Errorf("the run reads as %+v, want its own success, answer and spend", res)
+	}
+}
+
+// A COPILOT RUN THE SCRIPT ENDED IS WHAT ITS MAIN AGENT'S LAST TURN WAS:
+// it succeeds though Copilot wrote an `aborted` idle as it was interrupted, which
+// it does at times. One whose last turn was aborted before that did not finish,
+// nor one whose main agent's own turn failed. All but the last two as recorded.
+//
+// Mutations, each red: judge the end's status; take any aborted idle for its last
+// turn's, or none.
+func TestACopilotRunTheScriptEndedIsWhatItsLastTurnWas(t *testing.T) {
+	t.Parallel()
+	late := subagentLines(t, Copilot{}, "1.0.114", "lateidle")
+	// last is its main agent's last turn's end: the second of two such lines.
+	last := slices.Index(late, `{"type":"abort","data":{"reason":"user_initiated"}}`) - 1
+	with := func(lines []string, at int, line string) []string {
+		lines = slices.Clone(lines)
+		lines[at] = line
+		return lines
+	}
+	for name, tc := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"a finished run":                      {subagentLines(t, Copilot{}, "1.0.114", "shell"), ""},
+		"an aborted idle after the interrupt": {late, ""},
+		"a turn aborted before it":            {with(late, last, `{"type":"assistant.idle","data":{"aborted":true}}`), "aborted"},
+		"a turn that failed":                  {with(late, last, `{"type":"session.error","data":{"errorType":"query","message":"400 refused"}}`), "400 refused"},
+	} {
+		res := Copilot{}.Parse([]byte(strings.Join(tc.lines, "\n") + "\n"))
+		if res.Success != (tc.want == "") || !strings.Contains(res.Error, tc.want) || res.Text != "MAIN-DONE" {
+			t.Errorf("%s: success %v, error %q, text %q; want the error %q", name, res.Success, res.Error, res.Text, tc.want)
+		}
+	}
+}

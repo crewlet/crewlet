@@ -63,6 +63,14 @@ func (p Paths) OpenCodeCount() string { return p.WorkDir() + "/opencode-count.js
 // it could not write ([openCodeCountLostEvent]).
 func (p Paths) OpenCodeCountLost() string { return p.OpenCodeCount() + ".lost" }
 
+// OpenCodeOverPlugin is the directory an OpenCode run's plugin that says the
+// run is over is written in ([openCodeOverPlugin]).
+func (p Paths) OpenCodeOverPlugin() string { return p.WorkDir() + "/opencode-over-plugin" }
+
+// OpenCodeOver is that plugin's word that the run is over though a background
+// shell still runs ([openCodeOver]), cleared with every run.
+func (p Paths) OpenCodeOver() string { return p.WorkDir() + "/opencode-over" }
+
 // OpenCodeRequestLost marks that the run's server lost a model request and sent
 // it again, as its count plugin saw ([lostRequestMark]).
 func (p Paths) OpenCodeRequestLost() string { return p.WorkDir() + "/opencode-request-lost" }

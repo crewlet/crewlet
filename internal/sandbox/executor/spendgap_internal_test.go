@@ -234,7 +234,8 @@ func TestAnUnendedStreamAndASilentZeroAreNeverWhole(t *testing.T) {
 // (Qwen Code's chat file), each case under its own reason: one changed while
 // read, none found or one behind the stream leaves the stream's figure, cut,
 // or unknown where that is nothing; a record with a line or tokens it could
-// not read is cut; one charged whole clears the stream's own gap.
+// not read is cut; one charged whole clears the stream's own gap, but a cut
+// sub-agent's, whose request in flight no record holds.
 //
 // Mutation: drop a case of mark, swap two cases' reasons, or keep the
 // stream's gap under a whole record, and a row here goes red.
@@ -275,6 +276,8 @@ func TestARecordChargedRunIsMarkedWhereItsRecordFallsShort(t *testing.T) {
 			types.SpendUnknown, types.SpendWhyRecordTokensUnread},
 		{"a whole record over an unended stream", some, 2, &recordSpend{spend: *some, requests: 3}, "",
 			types.SpendCut, "", ""},
+		{"a whole record of a run a sub-agent was cut in", some, 2, &recordSpend{spend: *some, requests: 3}, "",
+			types.SpendCut, types.SpendCut, types.SpendWhySubagentCut},
 		{"no record behind an unknown stream", nil, 3, &recordSpend{}, "", types.SpendUnknown,
 			types.SpendUnknown, types.SpendWhyStreamUnended},
 	} {
@@ -282,6 +285,9 @@ func TestARecordChargedRunIsMarkedWhereItsRecordFallsShort(t *testing.T) {
 		streamWhy := types.SpendGapWhy("")
 		if c.streamGap != "" {
 			streamWhy = types.SpendWhyStreamUnended
+		}
+		if c.why == types.SpendWhySubagentCut {
+			streamWhy = c.why
 		}
 		got, why := charge.mark(spent, c.unread, c.streamGap, streamWhy)
 		if got != c.want || why != c.why {

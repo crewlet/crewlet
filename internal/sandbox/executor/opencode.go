@@ -694,7 +694,10 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		line(`if [ "$k" = yes ]; then if bounded before %d e opencode api --server "$url" session.get --param sessionID="$sid" > %s 2> /dev/null && before=$(cat %s) && case "$before" in '{'*) :;; *) false;; esac; then printf '{"type":"%s","report":%%s}\n' "$before"; else printf '{"type":"%s"}\n'; fi; fi; rm -f %s`,
 			secs(times.call), ans, ans, openCodeUsageBefore, openCodeUsageBeforeUnread, ans)
 	}
-	b.WriteString(launchHarness(strings.Join(run, " "), paths))
+	over, endClient, ifOver := openCodeOver(paths, secs(times.call))
+	watch, unwatch := overWatch(paths, over, endClient)
+	b.WriteString(launchWatched(strings.Join(run, " "), watch, paths))
+	b.WriteString(unwatch + ifOver)
 	// A COUNT THE PLUGIN COULD NOT WRITE ended the server, marked beside the
 	// counter, and fails the run, saying why ([openCodeCountLostEvent]). The
 	// server's own output is no place for it: the script unlinks that once it
@@ -1410,7 +1413,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	cfg["agents"] = map[string]any{openCodeAgent: agent}
 	// NO PLUGIN, SEAT SKILL OR SERVER OF THE RUN'S A CONFIGURATION STOPS,
 	// judged under the run's own rules ([openCodePolicy]).
-	own := []string{paths.OpenCodeToolEnvPlugin(), paths.OpenCodeCountPlugin()}
+	own := []string{paths.OpenCodeToolEnvPlugin(), paths.OpenCodeOverPlugin(), paths.OpenCodeCountPlugin()}
 	if req.Steer.Set() {
 		own = append(own, paths.OpenCodeSteerPlugin())
 	}
@@ -1513,6 +1516,13 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 		"options": map[string]any{"file": paths.OpenCodeCount(), "lost": paths.OpenCodeRequestLost(),
 			"capped": req.Limits.MaxTurns > 0},
 	})
+	// THE PLUGIN THAT SAYS THE RUN IS OVER though a background shell still
+	// runs, on every run ([openCodeOver]).
+	if err := box.WriteFile(ctx, paths.OpenCodeOverPlugin()+"/"+openCodeSteerEntry, openCodeOverPlugin); err != nil {
+		return "", fmt.Errorf("executor: writing the plugin that says an OpenCode run is over: %w", err)
+	}
+	plugins = append(plugins, map[string]any{"package": paths.OpenCodeOverPlugin(),
+		"options": map[string]string{"file": paths.OpenCodeOver()}})
 	// AND ON EVERY RUN THE PLUGIN THAT KEEPS [openCodeHarnessEnv] OUT OF THE
 	// COMMANDS ITS MODEL RUNS (opencode_toolenv.js), last.
 	if err := box.WriteFile(ctx, paths.OpenCodeToolEnvPlugin()+"/"+openCodeSteerEntry, openCodeToolEnvPlugin); err != nil {
@@ -1792,6 +1802,12 @@ type openCodeEvent struct {
 			Error  string          `json:"error"`
 			Output string          `json:"output"`
 			Input  json.RawMessage `json:"input"`
+			// Metadata names the session a `subagent` call started.
+			Metadata struct {
+				Metadata struct {
+					SessionID string `json:"sessionID"`
+				} `json:"metadata"`
+			} `json:"metadata"`
 			// Time is when the call started and ended, in Unix ms.
 			Time struct {
 				Start int64 `json:"start"`
@@ -1806,7 +1822,27 @@ type openCodeEvent struct {
 	// on the line the script adds once the run ended ([openCodeUsageEvent]).
 	Session  string            `json:"session"`
 	Sessions *openCodeSessions `json:"sessions"`
+	// Jobs are what a main agent that stopped still waits on
+	// ([openCodeWaitEvent]).
+	Jobs []struct {
+		ID   string `json:"id"`
+		Kind string `json:"kind"`
+	} `json:"jobs"`
+	// Answer is the jobs the server listed as the script ended the client
+	// ([openCodeJobsEvent]).
+	Answer struct {
+		Data []struct {
+			ID      string `json:"id"`
+			Command string `json:"command"`
+		} `json:"data"`
+	} `json:"answer"`
 }
+
+// openCodeWaitEvent is the line OpenCode prints once its main agent stops with
+// work in the background: each sub-agent still at work, by its session (measured
+// on 2.3.2). It ends the run only once none is left, and prints no line that
+// would repeat its last ([openCodeEvents.openCodeStops]).
+const openCodeWaitEvent = "background_wait"
 
 // openCodeReport is `opencode api session.get`'s answer, a session's totals.
 type openCodeReport struct {
@@ -1958,6 +1994,18 @@ type openCodeEvents struct {
 	// not write ([openCodeCountLostEvent]).
 	countLost bool
 
+	subagentLedger
+	backgroundShells
+	// waited is whether the sub-agents open are those the main agent last
+	// stopped to wait on, and woken whether it took a step since, so at least
+	// one of them ended. stepping is whether its latest step has not finished.
+	waited, woken, stepping bool
+	// listed is the sub-agents on the latest wait line, again is whether one of
+	// them was given more work since, and presumed is whether those open are
+	// only taken to be at work ([openCodeEvents.openCodeStops]).
+	listed          []string
+	again, presumed bool
+
 	// answers is the text of the latest message that produced any, in
 	// order, and message that message's id. A text event that names no
 	// message belongs to the latest one: only a message that names itself
@@ -2065,10 +2113,16 @@ func (d *openCodeEvents) Line(line []byte) {
 	}
 	switch ev.Type {
 	case "step_start":
-		d.ended = false
+		d.ended, d.woken, d.stepping = false, d.waited, true
 		d.step(ev.Part.MessageID)
 	case "step_finish":
-		d.ended = ev.Part.Reason != openCodeStepCalls
+		d.ended, d.stepping = ev.Part.Reason != openCodeStepCalls, false
+		if d.ended {
+			d.openCodeStops()
+		} else if d.woken && d.open.len() == 1 {
+			// THE ONLY ONE IT WAITED ON is answered.
+			d.openCodeWaits(nil)
+		}
 		d.step(ev.Part.MessageID)
 	case "text":
 		if chunk := strings.TrimSpace(ev.Part.Text); chunk != "" {
@@ -2077,7 +2131,34 @@ func (d *openCodeEvents) Line(line []byte) {
 			}
 			d.transcript.add(chunk)
 		}
+	case openCodeWaitEvent:
+		var agents []string
+		for _, job := range ev.Jobs {
+			if job.Kind == "subagent" {
+				agents = append(agents, job.ID)
+			}
+		}
+		// A STEP THAT BEGAN AND NEVER FINISHED FAILED, and answered none of
+		// those that ended before it (measured on 2.3.2).
+		var unheard []string
+		for id := range d.open.m {
+			if d.stepping && !slices.Contains(agents, id) {
+				unheard = append(unheard, id)
+			}
+		}
+		d.openCodeWaits(append(agents, unheard...))
+		for _, id := range unheard {
+			d.subagentEnds(id, false)
+		}
+		d.waited, d.stepping = true, false
+		d.listed, d.again = agents, false
 	case "tool_use":
+		if firstNonBlank(ev.Part.Tool, ev.Tool) == "subagent" {
+			id := ev.Part.State.Metadata.Metadata.SessionID
+			d.subagentStarted(id)
+			d.again = d.again || slices.Contains(d.listed, id)
+			d.waited, d.woken = false, false
+		}
 		d.seq++
 		for _, l := range toolLines(d.seq, ev) {
 			d.transcript.add(l)
@@ -2087,12 +2168,17 @@ func (d *openCodeEvents) Line(line []byte) {
 		d.errText = errorText(ev.Error)
 		d.overflowed = openCodeContextOverflow(ev.Error)
 		d.transcript.add(activityline.Words(activityline.TagError, d.errText))
+	case openCodeJobsEvent:
+		for _, job := range ev.Answer.Data {
+			d.shellStopped(job.ID, job.Command)
+		}
 	case openCodeUsageEvent:
 		if ev.Sessions != nil {
 			var note string
 			if d.usage, d.stopped, d.usageShort, note = openCodeRunUsage(ev.Session, ev.Sessions.Data); note != "" {
 				d.transcript.add(activityline.Words(activityline.TagNote, note))
 			}
+			d.presumedAtWork()
 		}
 	case openCodeStoppedEvent:
 		d.stoppedLine(line)
@@ -2353,6 +2439,52 @@ func (d *openCodeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	return "", ""
 }
 
+// openCodeWaits makes agents the sub-agents still at work: every other is heard.
+func (d *openCodeEvents) openCodeWaits(agents []string) {
+	d.subagentLedger, d.waited, d.woken, d.presumed = subagentLedger{}, false, false, false
+	for _, id := range agents {
+		d.subagentStarted(id)
+	}
+}
+
+// openCodeStops says the main agent stopped: every sub-agent is answered, and
+// the wait line after names those still at work. OPENCODE PRINTS NO LINE THAT
+// WOULD REPEAT ITS LAST (measured on 2.3.2), so where one that line named was
+// given more work since, the same are taken to be at work, until the sessions'
+// list says ([openCodeEvents.presumedAtWork]).
+func (d *openCodeEvents) openCodeStops() {
+	if !d.again {
+		d.openCodeWaits(nil)
+		return
+	}
+	d.openCodeWaits(d.listed)
+	d.waited, d.again, d.presumed = true, false, true
+}
+
+// presumedAtWork settles which of the sub-agents taken to be at work were, off
+// the run's sessions as it ended: OpenCode leaves by itself only once none is.
+func (d *openCodeEvents) presumedAtWork() {
+	if !d.presumed || d.usage == nil {
+		return
+	}
+	for id := range d.open.m {
+		if !slices.Contains(d.stopped, id) {
+			d.open.take(id)
+		}
+	}
+	d.presumed = false
+}
+
+// subagentGap implements [subagentGapper]. A RUN CUT IN A STEP THAT ANSWERS ONE
+// OF SEVERAL is unknown: no line says which of them ended. So is one whose
+// sessions went unread where no wait line was printed.
+func (d *openCodeEvents) subagentGap() types.SubagentGap {
+	if d.woken || d.presumed && d.open.len() > 0 {
+		return types.SubagentUnknown
+	}
+	return d.subagentLedger.subagentGap()
+}
+
 // InFlight implements [Decoder]: none, as OpenCode's own steps stops before
 // the next request (measured on 2.3.2: a cap of 3, 3 requests).
 func (d *openCodeEvents) InFlight() int { return 0 }
@@ -2559,7 +2691,8 @@ func (OpenCode) notesOffWhy() string {
 // artifactFiles is the files an OpenCode run leaves in its box of its own.
 func (OpenCode) artifactFiles(p Paths) []string {
 	return []string{p.OpenCodeConfig(), p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
-		p.OpenCodeCountLost(), p.OpenCodeRequestLost()}
+		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
+		p.OpenCodeOver() + ".jobs"}
 }
 
 // artifactDirs is the directories an OpenCode run leaves in its box of its
@@ -2567,5 +2700,5 @@ func (OpenCode) artifactFiles(p Paths) []string {
 func (OpenCode) artifactDirs(p Paths) []string {
 	return []string{p.OpenCodeValues(), p.OpenCodeValuesFresh(), p.OpenCodeSteerPlugin(), p.OpenCodeSkills(),
 		p.OpenCodeSkillsPlugin(), p.OpenCodeToolEnvPlugin(), p.OpenCodeCheckouts(), p.OpenCodeCheckoutsPlugin(),
-		p.OpenCodeCountPlugin()}
+		p.OpenCodeCountPlugin(), p.OpenCodeOverPlugin()}
 }

@@ -1,0 +1,15 @@
+{"type":"crewlet.usage"}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"42401283-5545-420b-a4ea-aea48b55e3e7","turnId":"0","step":1}}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"a5d3a420-cf8e-4664-83d1-8c4aa1ea6a64","turnId":"0","step":2}}
+{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"step.begin","uuid":"142e4a23-4575-43b9-bd7a-d5034c887b34","turnId":"0","step":3}}
+{"type":"turn.ended","agentId":"agent-0","turnId":0,"reason":"cancelled","durationMs":55353}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"89d52f10-8e27-4dd5-a63d-ec69b321b05d","turnId":"0","step":1}}
+{"type":"subagent.spawned","subagentId":"agent-0","subagentName":"coder","parentToolCallId":"call_1973f6ccb2b5","parentAgentId":"main","callerAgentId":"main","description":"sub 1","runInBackground":true,"taskId":"agent-l90zd02w"}
+{"type":"subagent.started","subagentId":"agent-0"}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"9a2a36ab-c389-4aa7-a5d3-cc3b4ebb4044","turnId":"0","step":2}}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"449b77b9-fe8d-410f-94f3-ea283a14071b","turnId":"0","step":3}}
+{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed","durationMs":419}
+{"type":"subagent.cancelled","subagentId":"agent-0"}
+{"type":"task.terminated","agentId":"main","info":{"taskId":"agent-l90zd02w","status":"killed","stopReason":"Aborted by the user","kind":"agent","agentId":"agent-0","detached":true}}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"e5442d0d-0ebf-4983-a9ef-66de96bcc82b","turnId":"1","step":1}}
+{"type":"turn.ended","agentId":"main","turnId":1,"reason":"completed","durationMs":45}
