@@ -616,6 +616,51 @@ func TestAMintThatPrintsNoTokenStoresNothing(t *testing.T) {
 	}
 }
 
+// A REFUSED MINT NEVER REPEATS THE TOKEN IT SAW. Output that holds a token the
+// capture will not take (drawn in a frame, beside a second, broken at the
+// screen's edge) is refused with nothing stored and nothing on stdout, and the
+// refusal names no value: an error is logged and pasted where a token must not
+// go. The vendor's own screen, mirrored to stderr, is the one place it shows.
+//
+// Mutation: take a value that shares its line, and the framed token is stored.
+func TestARefusedMintNeverRepeatsTheTokenItSaw(t *testing.T) {
+	t.Parallel()
+	const tokenVar, seen = "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-SEENonSCREEN"
+	for name, printed := range map[string]string{
+		"drawn in a frame":   setupTokenPrints(" │ " + seen + " │"),
+		"beside a second":    setupTokenPrints(" "+seen) + "\n sk-ant-oat01-OTHER\n",
+		"broken at the edge": setupTokenPrints(" " + seen[:15] + "\n" + seen[15:]),
+	} {
+		for _, toStdout := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, -print-token %t", name, toStdout), func(t *testing.T) {
+				t.Parallel()
+				cfg := bootstrapWithKeyring(t, "k1")
+				req := loginRequest{captureToken: true, printToken: toStdout, key: "claude",
+					stdin: strings.NewReader(""), providers: printingTokenProvider(t, harness.AuthSubscription, printed)}
+				req.companySecrets = llmStoreAt(t, noEnviron, "login", "-config", cfg)
+				var out, errOut bytes.Buffer
+				err := loginLLM(t.Context(), req, &out, &errOut)
+				req.companySecrets.Close()
+				if err == nil || !strings.Contains(err.Error(), "nothing was stored") {
+					t.Fatalf("the mint was not refused: %v\nstdout %q", err, out.String())
+				}
+				if strings.Contains(err.Error(), seen[:15]) || strings.Contains(err.Error(), seen[15:]) {
+					t.Errorf("the refusal repeats the token: %v", err)
+				}
+				if out.Len() > 0 {
+					t.Errorf("stdout = %q, want nothing", out.String())
+				}
+				if !strings.Contains(errOut.String(), seen[15:]) {
+					t.Errorf("the premise: the vendor's screen was not mirrored to stderr: %q", errOut.String())
+				}
+				if got, _, getErr := secretsCmd(t, cfg, "get", tokenVar, "-reveal"); !errors.Is(getErr, secrets.ErrNotFound) {
+					t.Errorf("%s read back as %q (%v), where nothing must be stored", tokenVar, got, getErr)
+				}
+			})
+		}
+	}
+}
+
 // NOTHING IS MINTED FOR A STORE THAT WOULD REFUSE ITS AUTHOR. Written with the
 // engine stopped, a row records this host's account, and the store refuses one
 // past a login's width; asked only at the write, the vendor had already issued

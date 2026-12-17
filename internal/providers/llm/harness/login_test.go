@@ -8,9 +8,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -965,16 +967,22 @@ func TestTheMintedTokenIsTakenByItsShapeFromWhatEachReleasePrints(t *testing.T) 
 	}
 }
 
-// ONLY THE ONE TOKEN THE OUTPUT HOLDS IS TAKEN, and anything else is refused,
-// since storing a guess loses the token the vendor shows once. The stream is a
-// rendered UI (colour, OSC-8 hyperlinks, \r redraws, the closing sequences of
-// its terminal modes), so a frame of decoration counts as blank, a redraw's
-// repeat as one value, and a line broken at the screen's edge, as the sign-in
-// link above the token is, as a refusal rather than half a token.
+// foundValue matches a value a refusal must not quote: the prefix with any of
+// a token's characters after it.
+var foundValue = regexp.MustCompile(`sk-ant-oat01-[A-Za-z0-9_-]+`)
+
+// ONLY THE ONE TOKEN THE OUTPUT HOLDS IS TAKEN, alone on its line, and anything
+// else is refused, since a stored guess loses the token the vendor shows once.
+// The stream is a rendered UI (colour, OSC-8 links, \r redraws, its closing
+// terminal modes): decoration is blank and a redraw's repeat one value, while a
+// line broken at the screen's edge, a value sharing its line (a frame) or one a
+// stray control character ran into is refused, never quoting the value.
 //
 // Mutation: take the first value with the prefix, and two tokens store one; drop
-// the run-on check, and the broken token stores its first half; give the CSI
-// pattern its old parameter bytes, and the closing sequences read as a run-on.
+// the run-on check, and the broken token stores its first half; widen the CSI
+// parameter bytes back, and the closing modes read as a run-on; take a value
+// sharing its line, and the framed token is stored; drop the control check, and
+// the cursor save is stored inside it.
 func TestOnlyTheOneTokenTheOutputHoldsIsTaken(t *testing.T) {
 	t.Parallel()
 	const prefix = "sk-ant-oat01-"
@@ -998,6 +1006,15 @@ func TestOnlyTheOneTokenTheOutputHoldsIsTaken(t *testing.T) {
 		{name: "a token broken at the screen's edge",
 			raw:     strings.Replace(printed, fixtureToken, fixtureToken[:60]+"\n "+fixtureToken[60:], 1),
 			refused: "runs on into the next line"},
+		{name: "a token drawn in a frame", raw: " ╭──────╮\n │ sk-ant-oat01-H │\n ╰──────╯\n",
+			refused: "the value beginning with sk-ant-oat01- shares its line with other text"},
+		{name: "words after it", raw: "sk-ant-oat01-I is your token\n", refused: "shares its line with other text"},
+		{name: "alone and again in a frame", raw: "sk-ant-oat01-J\n│ sk-ant-oat01-J │\n", want: "sk-ant-oat01-J"},
+		{name: "alone, and another sharing a line", raw: "sk-ant-oat01-K\nor use sk-ant-oat01-L\n",
+			refused: "2 different values"},
+		{name: "a cursor save run into it", raw: "sk-ant-oat01-M\x1b7\n", refused: "control character"},
+		{name: "a charset switch run into it", raw: "sk-ant-oat01-N\x1b(B\n", refused: "control character"},
+		{name: "a bell run into it", raw: "sk-ant-oat01-O\x07\n", refused: "control character"},
 	} {
 		got, err := mintedToken(tc.raw, prefix)
 		switch {
@@ -1005,8 +1022,12 @@ func TestOnlyTheOneTokenTheOutputHoldsIsTaken(t *testing.T) {
 			t.Errorf("%s: mintedToken = %q, %v; want %q", tc.name, got, err, tc.want)
 		case tc.refused != "" && (err == nil || !strings.Contains(err.Error(), tc.refused)):
 			t.Errorf("%s: mintedToken = %q, %v; want it refused saying %q", tc.name, got, err, tc.refused)
-		case tc.refused != "" && strings.Contains(err.Error(), "sk-ant-oat01-F"):
-			t.Errorf("%s: the refusal shows a value it found: %v", tc.name, err)
+		case tc.refused != "":
+			for _, value := range foundValue.FindAllString(tc.raw, -1) {
+				if strings.Contains(err.Error(), value) {
+					t.Errorf("%s: the refusal shows a value it found: %v", tc.name, err)
+				}
+			}
 		}
 	}
 }
@@ -1323,6 +1344,26 @@ func TestAHeadlessTokenDoesNotEndALogout(t *testing.T) {
 	}
 	if err := p.RestoreConfiguredBundle(t.Context()); err != nil {
 		t.Errorf("after a capture that left a login, the restore = %v, want the logout over", err)
+	}
+}
+
+// NOTHING IS MINTED WITHOUT A PREFIX TO FIND THE TOKEN BY. Validation refuses
+// such a profile, and the capture asks again before running the command: a
+// mint cannot be undone, and its token could then only be guessed at.
+//
+// Mutation: ask only once the command has printed, and the mint runs.
+func TestNoTokenIsMintedWithoutAPrefixToFindItBy(t *testing.T) {
+	t.Parallel()
+	p := loginProvider(t)
+	minted := filepath.Join(t.TempDir(), "minted")
+	p.profile.Binary, p.profile.TokenPrefix = "sh", ""
+	p.profile.CaptureTokenArgs = []string{"-c", "touch '" + minted + "'; echo sk-ant-oat01-MINTED"}
+	token, err := p.CaptureToken(t.Context(), ownTime, nil, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "declares no token_prefix") {
+		t.Errorf("CaptureToken = %q, %v; want it refused for the missing token_prefix", token, err)
+	}
+	if _, statErr := os.Stat(minted); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Errorf("the minting command ran before the refusal (%v)", statErr)
 	}
 }
 

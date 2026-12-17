@@ -127,6 +127,13 @@ func (p *Provider) CaptureToken(ctx context.Context, stamp Stamper, in io.Reader
 		return "", fmt.Errorf("%w: the %q harness mints no headless token, so sign it in "+
 			"with a login instead: %s", ErrNoLoginCommand, p.harness, p.loginRemedy(nil))
 	}
+	if p.profile.TokenPrefix == "" {
+		// Validation requires it beside capture_token_args; asked again BEFORE
+		// the mint, which cannot be undone, since without it the token could
+		// only be guessed at among the lines the command prints.
+		return "", fmt.Errorf("harness: the %q profile declares no token_prefix to find a minted "+
+			"token by, so none was minted; declare it under providers.llm.%s.overrides", p.harness, p.key)
+	}
 	// MIRRORED WHILE IT IS CAPTURED. A minting command is INTERACTIVE: the harness
 	// renders its UI whenever STDIN is a terminal (it is, for the browser sign-in)
 	// and writes every byte of it to STDOUT: the sign-in URL, the "paste code
@@ -204,22 +211,19 @@ var ansiEscape = regexp.MustCompile(
 		"|\x1b[@-Z\\\\-_]") // the rest
 
 // mintedToken reads the token a minting command printed by its SHAPE: the one
-// whitespace-delimited value beginning with the profile's token_prefix, which
-// validation requires beside capture_token_args. Never by position: Claude Code
-// prints instructions under the token (two lines on 2.1.310 and 2.1.322, three
-// on 2.1.330). None, or two that differ, is refused: a stored guess loses the
-// token the vendor shows once; a redraw's repeat is one value. A value ending
-// its line with the next running on unspaced is refused too, as a line broken
-// at the screen's edge. Measured, the token never is (the capture's stdout is
-// no terminal, so the UI lays out with no width), but the sign-in link above it
-// is. Escapes come off first, and \r splits a line like \n: the stream is a UI.
+// value beginning with the profile's token_prefix, alone on its line. Never by
+// position: Claude Code prints instructions under the token (two lines on
+// 2.1.310 and 2.1.322, three on 2.1.330). Every doubt is a refusal, since a
+// stored guess loses the token the vendor shows once: no such value, two that
+// differ (a redraw's repeat is one), one sharing its line (a frame, a cut), one
+// holding a control character, or one whose line runs on unspaced into the
+// next (broken at the screen's edge). Measured, the token is whole on a line
+// of its own on all three releases, even 300 characters under an 80-column
+// terminal, while the sign-in link above it breaks. Escapes come off first.
 func mintedToken(raw, prefix string) (string, error) {
-	if prefix == "" {
-		return "", errors.New("the harness's profile declares no token_prefix to find its token by")
-	}
 	cleaned := strings.ReplaceAll(ansiEscape.ReplaceAllString(raw, ""), "\r\n", "\n")
 	lines := strings.Split(strings.ReplaceAll(cleaned, "\r", "\n"), "\n")
-	var found []string
+	var alone, sharing []string
 	for i, line := range lines {
 		fields := strings.Fields(line)
 		for j, field := range fields {
@@ -232,19 +236,50 @@ func mintedToken(raw, prefix string) (string, error) {
 						"so it may be a token broken at the screen's edge", prefix)
 				}
 			}
-			if !slices.Contains(found, field) {
-				found = append(found, field)
+			if err := CheckToken(field); err != nil {
+				return "", fmt.Errorf("the value beginning with %s %w", prefix, err)
+			}
+			if len(fields) > 1 {
+				sharing = appendNew(sharing, field)
+			} else {
+				alone = appendNew(alone, field)
 			}
 		}
 	}
-	switch len(found) {
-	case 0:
-		return "", fmt.Errorf("nothing it printed begins with %s, the harness's token prefix", prefix)
-	case 1:
-		return found[0], nil
+	if distinct := len(appendNew(slices.Clone(alone), sharing...)); distinct > 1 {
+		return "", fmt.Errorf("it printed %d different values beginning with %s, and taking one would be a guess",
+			distinct, prefix)
 	}
-	return "", fmt.Errorf("it printed %d different values beginning with %s, and taking one would be a guess",
-		len(found), prefix)
+	switch {
+	case len(alone) == 1:
+		return alone[0], nil
+	case len(sharing) > 0:
+		return "", fmt.Errorf("the value beginning with %s shares its line with other text, so it may be "+
+			"a token cut short or drawn inside a frame", prefix)
+	}
+	return "", fmt.Errorf("nothing it printed begins with %s, the harness's token prefix", prefix)
+}
+
+// appendNew appends each of values not already in list.
+func appendNew(list []string, values ...string) []string {
+	for _, v := range values {
+		if !slices.Contains(list, v) {
+			list = append(list, v)
+		}
+	}
+	return list
+}
+
+// CheckToken refuses a headless token holding whitespace or a control
+// character, which no vendor's token does: a token pasted across two lines, or
+// one a terminal's drawing (a cursor save, a bell) ran into. Named, never
+// quoted, so the refusal can be shown. Asked of a minted token and of one piped
+// to `crewlet llm login -token-stdin`.
+func CheckToken(token string) error {
+	if strings.ContainsFunc(token, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return errors.New("holds whitespace or a control character, which no token does")
+	}
+	return nil
 }
 
 // CredentialLogin drives a profile's declared username/password login.

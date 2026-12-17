@@ -2198,11 +2198,13 @@ Minting is *interactive*: the harness opens the same browser sign-in as option
 stdout, which leaves `-print-token` free to pipe into your own secret manager.
 
 The token is found by its shape, not its place: the one value the command
-prints that begins with the profile's `token_prefix` (`sk-ant-oat01-`), since
-`claude setup-token` prints instructions under it. If the output holds no such
-value, two different ones, or one that runs on into the next line (a line broken
-at the screen's edge), the command stores and prints nothing and says so. The
-token it showed you is still on your screen: pipe it to `-token-stdin`.
+prints that begins with the profile's `token_prefix` (`sk-ant-oat01-`), alone
+on its line, since `claude setup-token` prints instructions under it. If the
+output holds no such value, two different ones, or one that shares its line,
+runs on into the next (a line broken at the screen's edge) or holds a control
+character, the command stores and prints nothing and says so, without repeating
+the value. The token it showed you is still on your screen: pipe it to
+`-token-stdin`.
 
 Already have a token?
 
