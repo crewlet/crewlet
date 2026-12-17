@@ -171,11 +171,16 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 	b.WriteString(agyWatch(paths))
 	logged, lost := agyLost(paths)
 	b.WriteString(logged)
-	b.WriteString(launchWatched(agyCommand(req), `( agywatch ) & wpid=$!`, paths))
+	b.WriteString(agyLeft + agyShells)
+	over, endShells := agyOver(paths)
+	watch, unwatch := overWatch(paths, over, endShells)
+	b.WriteString(launchWatched(agyCommand(req), "( agywatch ) & wpid=$!\n"+watch, paths))
+	b.WriteString(unwatch)
 	line(`end "$wpid"; wpid=; end "$tpid"; tpid=; agythread || :`)
 	b.WriteString(lost)
 	line(`[ ! -s %[1]s ] || printf '{"event":%[2]q,"tool":"%%s"}\n' "$(cat %[1]s)" >> %[3]s`,
 		q(paths.AgyDenied()), agyDeniedEvent, q(paths.Result()))
+	line(`[ -z "$over" ] || printf '{"event":"%s","shells":[%%s]}\n' "$(cat %s)" >> %s`, agyOverEvent, q(paths.Over()), q(paths.Result()))
 	line(`rm -rf "$rd"; trap - EXIT TERM INT HUP`)
 	b.WriteString(agyCapture(paths))
 	line(`exit "$code"`)
@@ -370,7 +375,8 @@ func (AntigravityCLI) Parse(stdout []byte) sandbox.Result { return decodeAll(&ag
 // next run ([artifactHolder]).
 func (AntigravityCLI) artifactFiles(p Paths) []string {
 	return []string{p.AgyBrief(), p.AgyFreshBrief(), p.AgyTakeConfig(), p.AgyTakeConfigFresh(), p.AgyNames(),
-		p.AgyNoteHelper(), p.AgyCheckoutLaunch(), p.AgyCheckoutSections(), p.AgyCheckoutCopied(), p.AgyDenied()}
+		p.AgyNoteHelper(), p.AgyCheckoutLaunch(), p.AgyCheckoutSections(), p.AgyCheckoutCopied(), p.AgyDenied(),
+		p.AgyAtRest(), p.AgyAtRest() + ".next", p.AgyEnding()}
 }
 
 // artifactDirs is every directory of the run's own the clear removes.
@@ -498,10 +504,10 @@ func (a AntigravityCLI) system(req sandbox.RunRequest, servers []string, paths P
 
 // agyHooks is the run directory's `.agents/hooks.json`, every hook under the
 // run's hook name: PreToolUse denying the refused tools ([agyDenied]) with a
-// printf of its own; and, where the box holds the note helper,
-// PreInvocation running its agy-hook, where the run is capped or wired to its
-// notes, and its agy-nested ([agyCheckouts]), and Stop its agy-hook, where
-// wired to its notes.
+// printf of its own; PreInvocation and Stop saying whether the agent rests
+// ([agyAsks], [agyRests]); and, where the box holds the note helper, the two
+// running its agy-hook, where the run is capped or wired to its notes, and
+// PreInvocation its agy-nested ([agyCheckouts]).
 func agyHooks(paths Paths, name string, cap int, notes, helper bool) ([]byte, error) {
 	q := shellword.Quote
 	type command struct {
@@ -519,22 +525,26 @@ func agyHooks(paths Paths, name string, cap int, notes, helper bool) ([]byte, er
 	}
 	events := map[string]any{"PreToolUse": []group{{Matcher: "^(" + strings.Join(agyDenied, "|") + ")$",
 		Hooks: []command{{Type: "command", Command: deny, Timeout: agyHookTimeout}}}}}
+	once := func(shell string) []command {
+		return []command{{Type: "command", Command: shell, Timeout: agyHookTimeout}}
+	}
 	if !helper {
+		events["PreInvocation"], events["Stop"] = once(agyAsks(paths, "")), once(agyRests(paths, ""))
 		return json.Marshal(map[string]any{name: events})
 	}
-	run := func(adapter, config string, more ...string) command {
-		return command{Type: "command", Timeout: agyHookTimeout, Command: strings.Join(append([]string{
-			q(paths.AgyNoteHelper()), "-adapter", adapter, "-config", q(config)}, more...), " ")}
+	run := func(adapter, config string, more ...string) string {
+		return strings.Join(append([]string{q(paths.AgyNoteHelper()), "-adapter", adapter, "-config", q(config)}, more...), " ")
 	}
 	take := run("agy-hook", paths.AgyTakeConfig(), "-step-cap", strconv.Itoa(cap))
-	var before []command
+	before, rests := "", ""
 	if cap > 0 || notes {
-		before = append(before, take)
+		before = take
 	}
-	events["PreInvocation"] = append(before, run("agy-nested", paths.AgyCheckouts()+"/nested.json"))
 	if notes {
-		events["Stop"] = []command{take}
+		rests = take
 	}
+	events["PreInvocation"] = append(once(agyAsks(paths, before)), once(run("agy-nested", paths.AgyCheckouts()+"/nested.json"))...)
+	events["Stop"] = once(agyRests(paths, rests))
 	return json.Marshal(map[string]any{name: events})
 }
 

@@ -686,6 +686,18 @@ func OverScript(p Paths, harness, over string) string {
 		`echo "code $code over ${over:-no}"` + "\n"
 }
 
+// AgyOver is the parts of an Antigravity CLI run's script that end it over its
+// shells alone: the condition as its second look has it, the commands its agent's
+// rest and its next request run around take, the answer a request past the end
+// gets, and a script that runs harness under them and prints what was stopped.
+func AgyOver(p Paths, take, harness string) (over, rests, asks, answer, script string) {
+	over, stop := agyOver(p)
+	watch, after := overWatch(p, over, stop)
+	return over, agyRests(p, take), agyAsks(p, ""), agyOverAnswer, endPrologue(p, sandbox.JobStopGrace) + endHarness("") + "k=no\n" +
+		agyLeft + agyShells + launchWatched(harness, watch, p) + after +
+		`echo "code $code over ${over:-no}"; printf '[%s]' "$(cat ` + shellword.Quote(p.Over()) + `)"` + "\n"
+}
+
 // ShellsStopped is the shells stream says the end of a run of h stopped.
 func ShellsStopped(h Harness, stream []byte) []string {
 	return shellsOf(h, strings.Split(string(stream), "\n"))

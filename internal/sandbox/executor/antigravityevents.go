@@ -25,6 +25,11 @@ type agyEvent struct {
 	Result *agyResult `json:"result"`
 	// Tool is [agyDeniedEvent]'s: the refused tool the run's watch saw run.
 	Tool string `json:"tool"`
+	// Shells is [agyOverEvent]'s: the background commands the script stopped.
+	Shells []struct {
+		ID      string `json:"id"`
+		Command string `json:"command"`
+	} `json:"shells"`
 }
 
 // agyDeniedEvent is the line the run's script appends to the stream once
@@ -108,6 +113,7 @@ var agyLimitWords = []string{"QuotaFailure", "PerDay"}
 // whole conversation a resumed run continues.
 type agyEvents struct {
 	undecidedLines
+	backgroundShells
 
 	sawLine, sawEvent bool
 	sessionID         string
@@ -203,6 +209,14 @@ func (d *agyEvents) Line(line []byte) {
 		d.result(e.Result, line)
 	case e.Event == agyDeniedEvent:
 		d.denied = firstNonBlank(d.denied, e.Tool, "a refused tool")
+	case e.Event == agyOverEvent:
+		for _, sh := range e.Shells {
+			d.shellStopped(sh.ID, sh.Command)
+		}
+		// ITS OWN END, not the run's: how the script had agy leave.
+		if d.failure == agyOverWords || d.finish == agyInterrupted {
+			d.status, d.failure = agySucceeded, ""
+		}
 	}
 }
 
