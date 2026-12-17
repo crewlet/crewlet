@@ -37,6 +37,16 @@ const codexLimitsEvent = "crewlet.codex_rate_limits"
 // request ("Reconnecting... 2/5 (…)", measured on 0.171.0).
 const codexRetryNotice = "Reconnecting..."
 
+// codexResentNotice matches the notice of a request of the main agent's that
+// Codex lost part-way and sends again: a turn's, which its server logs too, or a
+// compaction's of its own making, which nothing else says ([codexRetryLog]). A
+// refused request's notice has the status's words in their place, and a
+// connection never made says it waits for the network (measured on 0.171.0).
+var codexResentNotice = regexp.MustCompile(`^Reconnecting\.\.\. \d+/\d+ \(stream disconnected before completion: `)
+
+// lostRequest reports whether the stream says a request was lost ([requestLoser]).
+func (d *codexEvents) lostRequest() bool { return d.resent }
+
 // codexEvent is the part of one `exec --json` line this runner reads.
 type codexEvent struct {
 	Type     string          `json:"type"`
@@ -117,6 +127,8 @@ type codexEvents struct {
 	furtherFailed bool
 	// shells is the shells that ended with the run ([codexShellsEvent]).
 	shells shellsSeen
+	// resent says a request was lost and sent again ([codexResentNotice]).
+	resent bool
 	// responses is the model responses the run's rollout lines record
 	// ([codexEvents.Requests]), counted as each line is fed, whatever the
 	// rollout's bound kept of it; skippedResponses, those of lines past the
@@ -200,6 +212,7 @@ func (d *codexEvents) Line(line []byte) {
 		if !strings.HasPrefix(ev.Message, codexRetryNotice) {
 			d.lastError = ev.Message
 		}
+		d.resent = d.resent || codexResentNotice.MatchString(ev.Message)
 		d.transcript.add(activityline.Words(activityline.TagNote, ev.Message))
 	case codexRolloutEvent:
 		d.keepRollout(ev.Line)

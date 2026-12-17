@@ -403,10 +403,11 @@ func serviceInstruments() []Instrument {
 				"(the runtime had lost it or refused its start); `restored`, one " +
 				"restored from its archived box; `fresh`, a new box on a fresh " +
 				"checkout, by `reason`: `not_kept` (none was: its cell keeps none, " +
-				"as `kubernetes` with no `storage_class`, its keep was refused, or " +
-				"it was released with its session), `taken` (another turn took " +
-				"it first), `elsewhere` (kept on another node), `gone` (its home " +
-				"left this node's disk, or a kubernetes home's claim was deleted " +
+				"as `kubernetes` with no `storage_class`, its keep was refused, it " +
+				"was released with its session, or its record went without " +
+				"saying why), `taken` (another turn took it first, and may have " +
+				"kept it since), `elsewhere` (kept on another node), `gone` (its home " +
+				"left this node's disk, alone or with the whole volume, or a kubernetes home's claim was deleted " +
 				"outside the engine), `unknown_host` (no record here, and a " +
 				"node applying the executor log, mid rolling upgrade, reads no " +
 				"end naming the keeping node), `mismatch` (its harness, cell, " +

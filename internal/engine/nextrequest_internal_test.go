@@ -96,8 +96,9 @@ func TestTheFloorReadsTheNextRequestWhereTheRecordHoldsOne(t *testing.T) {
 // characters a token for fourteen older models and at three for every other, so
 // a continued session's next request is held at the rate of the model the
 // launch's member hands its harness, read off its canonical id however a
-// platform or an opt-in decorates it; an alias, whose model this build cannot
-// place, at three, the larger figure.
+// platform or an opt-in decorates it; an older Opus it runs on its newest, at
+// the newest's three; an alias, whose model this build cannot place, at three,
+// the larger figure.
 //
 // Mutation: read the three-character figure for every model, and this goes red.
 func TestTheFloorReadsTheMembersRate(t *testing.T) {
@@ -108,8 +109,10 @@ func TestTheFloorReadsTheMembersRate(t *testing.T) {
 	for model, want := range map[string]int64{
 		"claude-haiku-4-5":           90_000,
 		"claude-sonnet-4-5-20250929": 90_000,
-		"claude-opus-4-20250514":     90_000,
-		"claude-opus-4-1":            90_000,
+		"claude-sonnet-4-0":          90_000,
+		"claude-opus-4-1@20250805":   90_000,
+		"claude-opus-4-20250514":     120_000,
+		"claude-opus-4-1":            120_000,
 		"claude-opus-4-6[1m]":        90_000,
 		"claude-3-7-sonnet-latest":   90_000,
 		"claude-opus-5-5":            120_000,

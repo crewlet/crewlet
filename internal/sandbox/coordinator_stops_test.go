@@ -467,12 +467,13 @@ var coordinatorEntries = map[string][]entryDrive{
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.Stop() },
 	}},
 	// THE KEPT-BOX WATCH ENDS NOTHING: a kept box is a settled run's, whose
-	// record is gone, and the watch reads only kept_boxes and the executor log.
+	// record is gone, and the watch reads only the kept boxes' records and the log.
 	"KeepsBox": {{
 		name: "a host's sweep asking whether a box it found is kept",
 		call: func(t *testing.T, rig *coordRig) {
 			run, _, _ := rig.pending.Get(t.Context(), "t1")
-			_, _ = rig.coordinator.KeepsBox(t.Context(), HostBox{SandboxID: run.SandboxID, TurnID: run.TurnID})
+			_, _ = rig.coordinator.KeepsBox(t.Context(), rig.coordinator.Manager(),
+				HostBox{SandboxID: run.SandboxID, TurnID: run.TurnID}, run)
 		},
 	}},
 	"KeptBoxOf": {{
@@ -493,7 +494,7 @@ var coordinatorEntries = map[string][]entryDrive{
 		},
 		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.SealedBoxOf(t.Context(), "swe", "t1") },
 	}},
-	// AN ASK TO SEAL A KEPT BOX MOVES NO RUN: it reads kept_boxes and the
+	// AN ASK TO SEAL A KEPT BOX MOVES NO RUN: it reads the kept boxes' records and the
 	// executor log, and seals only a waiting box, a settled run's, so the run
 	// in front of it, in whatever status, is answered from the log as no box
 	// kept here and left as it was.
@@ -1654,6 +1655,13 @@ func (s *refusingStore) OweEnd(ctx context.Context, turnID string, ending json.R
 		return PendingRun{}, false, errRefusedCall
 	}
 	return s.inner.OweEnd(ctx, turnID, ending)
+}
+
+func (s *refusingStore) MarkBoxDone(ctx context.Context, turnID, ending string) (bool, error) {
+	if s.called("MarkBoxDone") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkBoxDone(ctx, turnID, ending)
 }
 
 func (s *refusingStore) ClearEnd(ctx context.Context, turnID string, owed json.RawMessage) (bool, error) {

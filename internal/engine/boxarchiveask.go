@@ -130,7 +130,7 @@ func (a *archiveAsks) reply(ctx context.Context, raw []byte) sandbox.BoxArchiveR
 	case signedask.NotAddressed:
 		if to, _, ok := incarnation.Split(req.Node); ok && to == a.node {
 			// RESTARTED since the asker read its presence: the box record
-			// is in the node's own file, so the boot answering now may be
+			// is beside the box on its host, so the boot answering now may be
 			// asked once.
 			return sandbox.BoxArchiveReply{Request: admitted.ID, Code: sandbox.BoxArchiveRestarted,
 				Boot: a.owner, Detail: a.node + " restarted since the asker read its presence"}

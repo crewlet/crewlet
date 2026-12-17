@@ -727,6 +727,10 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	line(`unsync`)
 	line(`[ -z "$imported" ] || keep last %s --server "$url"`, next)
 	line(`stop; ocput; trap - EXIT TERM INT HUP`)
+	// A REQUEST THE SERVER LOST AND SENT AGAIN, any session's, which the count
+	// plugin marked ([Paths.OpenCodeRequestLost]): the stream shows the main
+	// session's alone. After stop, the server's last retry written.
+	line(`[ ! -e %s ] || printf '%%s\n' '%s'`, shellword.Quote(paths.OpenCodeRequestLost()), lostRequestMark)
 	line(`exit "$code"`)
 	return b.String()
 }
@@ -1406,10 +1410,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	cfg["agents"] = map[string]any{openCodeAgent: agent}
 	// NO PLUGIN, SEAT SKILL OR SERVER OF THE RUN'S A CONFIGURATION STOPS,
 	// judged under the run's own rules ([openCodePolicy]).
-	own := []string{paths.OpenCodeToolEnvPlugin()}
-	if req.Limits.MaxTurns > 0 {
-		own = append(own, paths.OpenCodeCountPlugin())
-	}
+	own := []string{paths.OpenCodeToolEnvPlugin(), paths.OpenCodeCountPlugin()}
 	if req.Steer.Set() {
 		own = append(own, paths.OpenCodeSteerPlugin())
 	}
@@ -1501,17 +1502,17 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if req.WebDenied {
 		plugins = append(plugins, "-opencode.tool.webfetch", "-opencode.tool.websearch")
 	}
-	// A CAPPED RUN'S COUNT PLUGIN, counting each request its server answers
-	// for the turn cap ([openCodeCountCounter]).
-	if req.Limits.MaxTurns > 0 {
-		if err := box.WriteFile(ctx, paths.OpenCodeCountPlugin()+"/"+openCodeSteerEntry, openCodeCountPlugin); err != nil {
-			return "", fmt.Errorf("executor: writing OpenCode's count plugin: %w", err)
-		}
-		plugins = append(plugins, map[string]any{
-			"package": paths.OpenCodeCountPlugin(),
-			"options": map[string]string{"file": paths.OpenCodeCount()},
-		})
+	// THE COUNT PLUGIN, on every run, counting each request its server answers,
+	// a subagent's included ([openCodeCountCounter]). Only a capped run is ended
+	// where its count cannot be written.
+	if err := box.WriteFile(ctx, paths.OpenCodeCountPlugin()+"/"+openCodeSteerEntry, openCodeCountPlugin); err != nil {
+		return "", fmt.Errorf("executor: writing OpenCode's count plugin: %w", err)
 	}
+	plugins = append(plugins, map[string]any{
+		"package": paths.OpenCodeCountPlugin(),
+		"options": map[string]any{"file": paths.OpenCodeCount(), "lost": paths.OpenCodeRequestLost(),
+			"capped": req.Limits.MaxTurns > 0},
+	})
 	// AND ON EVERY RUN THE PLUGIN THAT KEEPS [openCodeHarnessEnv] OUT OF THE
 	// COMMANDS ITS MODEL RUNS (opencode_toolenv.js), last.
 	if err := box.WriteFile(ctx, paths.OpenCodeToolEnvPlugin()+"/"+openCodeSteerEntry, openCodeToolEnvPlugin); err != nil {
@@ -2558,7 +2559,7 @@ func (OpenCode) notesOffWhy() string {
 // artifactFiles is the files an OpenCode run leaves in its box of its own.
 func (OpenCode) artifactFiles(p Paths) []string {
 	return []string{p.OpenCodeConfig(), p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
-		p.OpenCodeCountLost()}
+		p.OpenCodeCountLost(), p.OpenCodeRequestLost()}
 }
 
 // artifactDirs is the directories an OpenCode run leaves in its box of its

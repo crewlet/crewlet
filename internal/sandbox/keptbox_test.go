@@ -14,10 +14,31 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
-// keptStore is a node's kept-box records in memory ([KeptBoxes]).
+// keptStore is a host's kept-box records in memory ([NodeKeptBoxes]).
 type keptStore struct {
 	mu    sync.Mutex
 	boxes map[string]KeptBox
+	// ever is whether a box was recorded, and began when the first was, both
+	// cleared once wiped.
+	ever  bool
+	began time.Time
+	// failKeep, where set, answers the next keep it is asked of: whether the
+	// record landed, and the keep's error.
+	failKeep func() (landed bool, err error)
+	listErr  error
+}
+
+// wipe forgets every record and that there ever was one.
+func (s *keptStore) wipe() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.boxes, s.ever, s.began = map[string]KeptBox{}, false, time.Time{}
+}
+
+func (s *keptStore) Began(context.Context) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.began, s.ever, nil
 }
 
 func newKeptStore() *keptStore { return &keptStore{boxes: map[string]KeptBox{}} }
@@ -25,7 +46,18 @@ func newKeptStore() *keptStore { return &keptStore{boxes: map[string]KeptBox{}} 
 func (s *keptStore) Keep(_ context.Context, box KeptBox) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failKeep != nil {
+		if landed, err := s.failKeep(); err != nil {
+			if landed {
+				s.boxes[box.Box] = box
+			}
+			return err
+		}
+	}
 	s.boxes[box.Box] = box
+	if !s.ever {
+		s.ever, s.began = true, time.Now().UTC()
+	}
 	return nil
 }
 
@@ -35,7 +67,7 @@ func (s *keptStore) Take(_ context.Context, box, turn, by string) (executorkeep.
 	switch r, ok := s.boxes[box]; {
 	case !ok:
 		return executorkeep.BoxUnkept, nil
-	case r.Turn != turn || !r.waiting():
+	case r.Turn != turn || !r.WaitsFor(by):
 		return cmp.Or(r.Gone, executorkeep.BoxTaken), nil
 	default:
 		r.TakenBy = by
@@ -47,6 +79,9 @@ func (s *keptStore) Take(_ context.Context, box, turn, by string) (executorkeep.
 func (s *keptStore) List(context.Context) ([]KeptBox, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
 	var out []KeptBox
 	for _, id := range slices.Sorted(func(yield func(string) bool) {
 		for id := range s.boxes {
@@ -66,6 +101,8 @@ func (s *keptStore) Forget(_ context.Context, box KeptBox) error {
 	delete(s.boxes, box.Box)
 	return nil
 }
+
+func (s *keptStore) Tidy(context.Context) error { return nil }
 
 // record is box's record and whether there is one.
 func (s *keptStore) record(box string) (KeptBox, bool) {
@@ -243,15 +280,15 @@ func keepingNodeOf(t *testing.T, budget int64, cell func(*keepingProvider) Provi
 	t.Helper()
 	rig, logbook, _ := conversingRig(t)
 	provider := newKeepingProvider(rig.provider)
+	store, meter := newKeptStore(), &keptMeterSpy{}
 	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: cell(provider)},
-		Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: budget})
+		Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: budget, KeptBoxes: store})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
 	rig.coordinator.SetManager(m)
 	rig.coordinator.node = "node-a"
-	store, meter := newKeptStore(), &keptMeterSpy{}
-	rig.coordinator.kept.store, rig.coordinator.kept.heads = store, headsSpy{}
+	rig.coordinator.kept.heads = headsSpy{}
 	rig.coordinator.kept.meter = meter
 	keptOnRead(rig, true)
 	return rig, logbook, provider, store, meter, m
@@ -297,7 +334,7 @@ func launchBase(t *testing.T, rig *coordRig, m *Manager, logbook *conversationLo
 
 	t.Helper()
 	req := continuingBase(turnID, frozenReadOf(logbook, base))
-	req.Session = runnerWrote(t, rig, req.Base, nil)
+	req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
 	if decided != nil {
 		req.Decided = func(d LaunchDecision) { *decided = append(*decided, d) }
 	}
@@ -376,7 +413,7 @@ func TestAConversationsNextTurnContinuesInTheBoxItsLastTurnLeft(t *testing.T) {
 		rig.coordinator.syncSeat(t.Context(), "swe")
 		provider.key = "setup-2"
 		other := continuingBase("t4", frozenReadOf(logbook, logbook.endedTurn(t, "t2", "s-t2", "t2's")))
-		other.Session = runnerWrote(t, rig, other.Base, nil)
+		other.Session = runnerWrote(t, rig, other.Base, other.Turn.TurnID, nil)
 		if _, err := rig.coordinator.Launch(t.Context(), m, other); err != nil {
 			t.Fatalf("launching t4: %v", err)
 		}
@@ -663,7 +700,7 @@ func TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst(t *testing.T) {
 				KeptAt: at.Add(time.Duration(i) * time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at),
 				Placement: Direct})
 		}
-		if !rig.coordinator.roomFor(t.Context(), keeper, 2<<30) {
+		if !rig.coordinator.roomFor(t.Context(), rig.coordinator.mgr(), keeper, 2<<30) {
 			t.Fatal("no room was made for a box the budget holds")
 		}
 		if r, _ := store.record("box-1"); r.Gone != executorkeep.BoxEvicted {
@@ -673,7 +710,7 @@ func TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst(t *testing.T) {
 			t.Errorf("the newer box was evicted too: %+v", r)
 		}
 		provider.free = 1 << 30
-		rig.coordinator.roomFor(t.Context(), keeper, 0)
+		rig.coordinator.roomFor(t.Context(), rig.coordinator.mgr(), keeper, 0)
 		if r, _ := store.record("box-2"); r.Gone != executorkeep.BoxEvicted {
 			t.Errorf("a disk short of a new box's room left %+v kept", r)
 		}
@@ -725,7 +762,7 @@ func TestANextTurnWhoseKeeperDidNotMoveItsBoxIsToldWhy(t *testing.T) {
 		read := frozenReadOf(logbook, logbook.endedTurn(t, "b1", "s-base", "b1's"))
 		read.Session.KeptOn = "node-b"
 		req := continuingBase("t2", read)
-		req.Session = runnerWrote(t, rig, read, nil)
+		req.Session = runnerWrote(t, rig, read, req.Turn.TurnID, nil)
 		req.Session.Unmoved = executorkeep.BoxArchiveSlow
 		var decided []LaunchDecision
 		req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
@@ -758,7 +795,7 @@ func TestANextTurnOnAnotherNodeIsToldItsBoxIsThere(t *testing.T) {
 		read := frozenReadOf(logbook, base)
 		read.Session.KeptOn = "node-b"
 		req := continuingBase("t2", read)
-		req.Session = runnerWrote(t, rig, read, nil)
+		req.Session = runnerWrote(t, rig, read, req.Turn.TurnID, nil)
 		var decided []LaunchDecision
 		req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
 		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
@@ -889,7 +926,7 @@ func TestAnEndNamesItsKeepingNodeOnlyOnceEveryReaderReadsIt(t *testing.T) {
 		keptOnRead(rig, false)
 		var decided []LaunchDecision
 		req := continuingBase("t2", frozenReadOf(logbook, logbook.endedTurn(t, "b1", "s-base", "b1's")))
-		req.Session = runnerWrote(t, rig, req.Base, nil)
+		req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
 		req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
 		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
 			t.Fatalf("Launch: %v", err)
@@ -968,7 +1005,7 @@ func TestANodeWithABudgetOfZeroKeepsNoBoxAndHandsNoneOut(t *testing.T) {
 			}
 			// A REVISION SETS THE BUDGET TO 0, as a node's configuration is applied.
 			zero, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
-				Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: 0})
+				Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: 0, KeptBoxes: store})
 			if err != nil {
 				t.Fatalf("NewManager: %v", err)
 			}

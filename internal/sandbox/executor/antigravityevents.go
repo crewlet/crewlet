@@ -136,6 +136,8 @@ type agyEvents struct {
 	spent      agyUsage
 	spentLines bool
 	skips      usageSkips
+	// lost is whether a reply was cut off and asked for again ([requestLoser]).
+	lost bool
 
 	transcript transcriptLines
 	following  bool
@@ -238,6 +240,13 @@ func (d *agyEvents) step(s *agyStep) {
 		if !d.following {
 			d.answer = text
 		}
+	case s.Type == agyResponse && s.State == agyFailed && s.Usage != (agyUsage{}):
+		// A REPLY CUT OFF: agy states the prompt it sent and no output, then asks
+		// again in a step of its own (measured on 1.5.30), so the prompt is
+		// charged and the run marked short by the reply ([requestLoser]), its
+		// request counted once, with the answer. A 500's step states no usage.
+		d.spend(s.Usage)
+		d.lost = true
 	case s.Type == agyCheckpoint && s.State == agyDone:
 		d.requests++
 		d.spend(s.Usage)
@@ -378,6 +387,9 @@ func (d *agyEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	}
 	return "", ""
 }
+
+// lostRequest implements [requestLoser] ([agyEvents.step]).
+func (d *agyEvents) lostRequest() bool { return d.lost }
 
 // limitReport is the run's spent quota line ([limitReporter]).
 func (d *agyEvents) limitReport() string { return d.limit }

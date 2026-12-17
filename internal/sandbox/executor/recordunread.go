@@ -75,8 +75,9 @@ func recordsDue() string { return "printf '%s\\n' '" + recordsDueMark + "'\n" }
 func recordsRead() string { return "printf '\\n%s\\n' '" + recordsReadMark + "'\n" }
 
 // recordMarks is what a stream's own lines say of its run's records: one the
-// script could not read, and any it still owes a reading.
-type recordMarks struct{ unread, due bool }
+// script could not read, any it still owes a reading, and a request those
+// records say was lost ([lostRequestMark]).
+type recordMarks struct{ unread, due, lost, lostUnread bool }
 
 // take reads line where it is one of the marks, which no decoder is handed.
 func (m *recordMarks) take(line []byte) bool {
@@ -87,6 +88,10 @@ func (m *recordMarks) take(line []byte) bool {
 		m.due = true
 	case recordsReadMark:
 		m.due = false
+	case lostRequestMark:
+		m.lost = true
+	case lostUnreadMark:
+		m.lostUnread = true
 	default:
 		return false
 	}
