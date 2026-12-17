@@ -689,7 +689,7 @@ func TestAMuseRunsArtifactsAreItsOwnFiles(t *testing.T) {
 	if !slices.Equal(files, []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
 		p.MuseHomeRulesOwn()}) ||
-		!slices.Equal(dirs, []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin()}) {
+		!slices.Equal(dirs, []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin(), p.MuseCronOffPlugin()}) {
 		t.Fatalf("artifacts = %v %v", files, dirs)
 	}
 	for _, kept := range []string{p.MuseSettings(), p.MuseConfig() + "/auth.json", p.MuseSessions(),

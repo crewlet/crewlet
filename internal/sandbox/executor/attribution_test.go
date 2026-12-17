@@ -376,7 +376,7 @@ var creditBoxes = map[string]func(t *testing.T) (*executor.Runner, sandbox.Sandb
 	// the script's other calls (the release, `muse mcp` and `muse plugins`
 	// wiring the run) only answer.
 	executor.MuseName: func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-		return standInBox(t, executor.NewMuse(), map[string]string{"muse": "#!/bin/sh\n" +
+		return standInBox(t, executor.NewMuse(), map[string]string{"muse": "#!/bin/sh\n" + museCronOffLive +
 			"case \"$1\" in --version) echo 'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;; exec) ;; *) exit 0;; esac\n" +
 			scenarioRun})
 	},

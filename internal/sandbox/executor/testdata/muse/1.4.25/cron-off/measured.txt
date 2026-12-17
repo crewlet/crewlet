@@ -1,0 +1,16 @@
+# muse-code 1.4.25, this change's run script: muse plugins inspect crewlet-cron-off reported it active, its hook trusted_enabled
+# run a: bash (its command naming cron_create), read_file, cron_create, cron_delete and cron_list called in turn; each call's output as Muse handed it to the model
+{"type": "function_call_output", "call_id": "call_90c11e798a46", "output": "{\n  \"chunk_id\": \"exec-1-1\",\n  \"exit_code\": 0,\n  \"terminal_status\": \"completed\",\n  \"output\": \"cron_create\\n\",\n  \"original_output_bytes\": 12,\n  \"original_output_tokens\": 3,\n  \"truncated\": false\n}"}
+{"type": "function_call_output", "call_id": "call_990a1f3fe641", "output": "Read text file `/etc/hostname`.\n1|47b545546435"}
+{"type": "function_call_output", "call_id": "call_512305efcf3d", "output": "tool blocked by hook: Crewlet switches Muse Code's scheduling off: a run schedules nothing for later."}
+{"type": "function_call_output", "call_id": "call_2a701e5ebb18", "output": "tool blocked by hook: Crewlet switches Muse Code's scheduling off: a run schedules nothing for later."}
+{"type": "function_call_output", "call_id": "call_b47e7c5e2243", "output": "tool blocked by hook: Crewlet switches Muse Code's scheduling off: a run schedules nothing for later."}
+# run a: the session's cron.db after it
+cron_jobs: []
+# run b: cron_create with the plugin switched off around muse exec alone, then a run continuing the session that waits 75 s; each request's newest item
+{"type": "message", "role": "user", "content": "MAINBRIEF schedule it as asked, then finish"}
+{"type": "function_call_output", "call_id": "call_3e95e7365c2f", "output": "Scheduled 6aa27361 (Every minute)"}
+{"type": "message", "role": "user", "content": "SECONDBRIEF finish"}
+{"type": "function_call_output", "call_id": "call_2f287a0138f3", "output": "{\n  \"chunk_id\": \"exec-1-1\",\n  \"exit_code\": 0,\n  \"terminal_status\": \"completed\",\n  \"output\": \"slept\\n\",\n  \"original_output_bytes\": 6,\n  \"original_output_tokens\": 2,\n  \"truncated\": false\n}"}
+# run b: the session's cron.db after the continuing run
+cron_jobs: []
