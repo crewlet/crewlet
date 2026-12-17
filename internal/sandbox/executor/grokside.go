@@ -248,12 +248,13 @@ grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | gre
 // itself where none runs; every sub-agent left in the background has ended;
 // and the main agent has answered the last one, by its session's record, read
 // by the run's helper on the node Grok unpacks as it first starts, or its latest
-// turn failed, by Grok's log: GROK WAITS ON A SHELL AFTER A FAILED TURN as after
-// any other, and opens a turn on a sub-agent's end at once (measured on 2.0.15).
+// turn failed or met the run's turn cap, by Grok's log: GROK WAITS ON A SHELL
+// AFTER EITHER as after any other, and opens a turn on a sub-agent's end at once
+// (measured on 2.0.15).
 func grokOver(paths Paths) string {
 	q := shellword.Quote
 	return fmt.Sprintf(`{ grep -qF '"type":"BackgroundTaskStarted"' %s && ! grokagents | grep -q ' working$' && {
-    grokturn | grep -qF '"outcome":"Failed"' || {
+    grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || {
     %s    [ -n "$gn" ] && "$gn" --no-warnings %s over %s/"$s"/session.sqlite %s %s 2> /dev/null; }; }; }`,
 		q(Grok{}.Output(paths).Stdout), grokNode(paths), q(paths.GrokHelper()), q(paths.GrokSessions()),
 		q(grokSummaryOpen), q(grokFeedbackOpen))

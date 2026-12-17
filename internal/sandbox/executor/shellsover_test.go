@@ -152,11 +152,12 @@ func TestACopilotRunIsNotOverWithWorkJustGiven(t *testing.T) {
 // runs left and the lines of its stream, its sub-agent's transcript and its log:
 // never with no shell, which Grok leaves on by itself, nor with a sub-agent at
 // work, nor with one ended that the main agent is yet to answer; and once its
-// latest turn failed, as no answer is to come of that one.
+// latest turn failed or met the run's turn cap, as no answer is to come of that
+// one.
 //
 // Mutations, each red: judge by the transcripts alone, or by the store alone;
-// take any failed turn for the latest; pass over a failed one; end one no shell
-// holds.
+// take any failed turn for the latest; pass over a failed one, or one at its cap;
+// end one no shell holds.
 func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 	t.Parallel()
 	const (
@@ -174,6 +175,7 @@ func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 			`","ctx":{"turn_id":"t"` + outcome + `}}` + "\n"
 	}
 	began, failed := turn(session, "started", ""), turn(session, "failed", `,"outcome":"Failed"`)
+	capped := turn(session, "settled", `,"outcome":"MaxStepsReached"`)
 	answered := turn(session, "settled", `,"outcome":"Completed"`)
 	for name, tc := range map[string]struct {
 		store, stream, transcript, log string
@@ -185,6 +187,8 @@ func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 		"one with no transcript yet":   {"heard", spawned + shell, "", began + answered, false},
 		"an end yet to be answered":    {"owed", spawned + shell, ended, began + answered, false},
 		"a failed turn":                {"owed", spawned + shell, ended, began + failed, true},
+		"a turn at its cap":            {"owed", shell, "", began + capped, true},
+		"one at its cap, one at work":  {"owed", spawned + shell, said, began + capped, false},
 		"a failed one, then another":   {"owed", spawned + shell, ended, began + failed + began, false},
 		"a failed one, one at work":    {"owed", spawned + shell, said, began + failed, false},
 		"another session's failed one": {"owed", spawned + shell, ended, began + turn(agent, "failed", `,"outcome":"Failed"`), false},
