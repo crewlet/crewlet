@@ -173,6 +173,12 @@ type WaiterOptions struct {
 	// engine. Nil offers nothing.
 	Save SaveFunc
 
+	// HoldCheck is how often the agent of a held run of the seat is asked about
+	// it, read at each judgement: a hold none of whose box's reports landed for
+	// as long is over (heldsilent.go). Nil is a waiter none of whose runs is
+	// held, a test's.
+	HoldCheck func(handle string) time.Duration
+
 	// Boxes is the node's box budget's part of each pass ([BoxPasser]): the
 	// coordinator in the engine. Nil keeps no budget.
 	Boxes BoxPasser
@@ -271,11 +277,13 @@ type Waiter struct {
 	mint      func() fleettime.Started
 	refresh   RefreshFunc
 
-	record   func(ctx context.Context, run PendingRun, value string, expires time.Time) error
-	save     SaveFunc
-	boxes    BoxPasser
-	readings RunReadings
-	kept     KeptHost
+	record func(ctx context.Context, run PendingRun, value string, expires time.Time) error
+	save   SaveFunc
+	boxes  BoxPasser
+	// holdCheck is [WaiterOptions.HoldCheck].
+	holdCheck func(handle string) time.Duration
+	readings  RunReadings
+	kept      KeptHost
 
 	// pollBound is [pollBound], held on the value so a test can watch a box
 	// at its bound without waiting a minute for it.
@@ -390,6 +398,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		record:    opts.Record,
 		save:      opts.Save,
 		readings:  opts.Readings,
+		holdCheck: opts.HoldCheck,
 		boxes:     opts.Boxes,
 		kept:      opts.Kept,
 		pollBound: pollBound,
@@ -1099,7 +1108,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		}
 		// A HELD RUN'S BOX THAT CANNOT BE POLLED is timed as one that can: its
 		// poll failing for good would otherwise hold its run for good.
-		if w.heldSilent(ctx, run, box, runner, manager.HostGrace()) {
+		if w.heldOver(ctx, run, box, runner, manager.HostGrace()) {
 			return pollDone
 		}
 		return pollRunning
@@ -1137,7 +1146,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		return w.closing(ctx, run, box, runner)
 	}
 	w.notClosing(run)
-	if w.heldSilent(ctx, run, box, runner, manager.HostGrace()) {
+	if w.heldOver(ctx, run, box, runner, manager.HostGrace()) {
 		return pollDone
 	}
 	if offerer := w.offerer(ctx); w.save != nil && offerer.Err() == nil {

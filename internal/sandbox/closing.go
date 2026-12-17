@@ -28,7 +28,7 @@ type closingSince struct {
 // beingEnded reports whether the launching node recorded that it is ending the
 // job, whose collection then ends it before it reads it.
 func (l LaunchRecord) beingEnded() bool {
-	return l.EndedAtTurnCap || l.EndedPastHarness || l.EndedHeldSilent || l.EndedHeldUnread
+	return l.EndedAtTurnCap || l.EndedPastHarness || l.EndedHeld != ""
 }
 
 // closing is the poll's answer for run's job in box, found closing: running
@@ -120,7 +120,7 @@ func (w *Waiter) notClosing(run PendingRun) {
 // cut it off. The wrapper's record, and not a job found over, since one an
 // earlier read killed and did not collect is over too.
 func (l LaunchRecord) finishedItself(result Result, working bool) bool {
-	return (l.EndedPastHarness || l.EndedHeldSilent || l.EndedHeldUnread) && !working && result.ScriptFinished && result.JobEnd == ""
+	return (l.EndedPastHarness || l.EndedHeld != "") && !working && result.ScriptFinished && result.JobEnd == ""
 }
 
 // endedPastHarness is what a run whose script outlived its harness reports

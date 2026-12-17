@@ -3003,14 +3003,10 @@ type PendingStore interface {
 	// ([LaunchRecord.EndedPastHarness]), on the terms of MarkEndedAtTurnCap.
 	MarkEndedPastHarness(ctx context.Context, turnID, launch string) (bool, error)
 
-	// MarkEndedHeldSilent records that the launching node's poll stopped hearing
-	// from the box of the job named while it was held open
-	// ([LaunchRecord.EndedHeldSilent]), on the terms of MarkEndedAtTurnCap.
-	MarkEndedHeldSilent(ctx context.Context, turnID, launch string) (bool, error)
-
-	// MarkEndedHeldUnread is MarkEndedHeldSilent of a box that could not be read
-	// either ([LaunchRecord.EndedHeldUnread]), on the same terms.
-	MarkEndedHeldUnread(ctx context.Context, turnID, launch string) (bool, error)
+	// MarkEndedHeld records that the launching node's poll ended the job named
+	// while it was held open, and why ([LaunchRecord.EndedHeld]), on the terms of
+	// MarkEndedAtTurnCap.
+	MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd) (bool, error)
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
@@ -3955,14 +3951,10 @@ type LaunchRecord struct {
 	// [LaunchRecord.Extra] and reads nothing of it.
 	EndedPastHarness bool `json:"ended_past_harness,omitempty"`
 
-	// EndedHeldSilent says the launching node's poll STOPPED HEARING FROM THIS
-	// JOB'S BOX while it held the run open (heldsilent.go) and is ending it, on
-	// the terms of EndedPastHarness: an older build carries it unread.
-	EndedHeldSilent bool `json:"ended_held_silent,omitempty"`
-
-	// EndedHeldUnread says the same of a box that COULD NOT BE READ to say when
-	// it last tried to report, on the same terms.
-	EndedHeldUnread bool `json:"ended_held_unread,omitempty"`
+	// EndedHeld says the launching node's poll ENDED THIS JOB WHILE IT WAS HELD
+	// OPEN (heldsilent.go), and why, on the terms of EndedPastHarness: an older
+	// build carries it unread.
+	EndedHeld HeldEnd `json:"ended_held,omitempty"`
 
 	// HostStoreSilentSince, where set, says the host of this job's box last answered a
 	// collection that its own store did not answer its read of the row

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -1249,14 +1250,17 @@ type Runner interface {
 // be dropped without a word.
 type CallIdentifier interface{ CallIDMeta() string }
 
+// NeverTried is [HoldAsker.HoldQuiet] of a box that made no report.
+const NeverTried time.Duration = math.MaxInt64
+
 // HoldAsker is the optional word of a runner whose box asks the engine what to
 // do once its main agent rests with work of its own still running ([RunHold]):
 // its run is offered the tool that chooses. A runner without it ends its run by
 // the default policy itself, so the choice would change nothing.
 type HoldAsker interface {
 	AsksHold() bool
-	// HoldQuiet is how long ago, on box's own clock, run's script last tried to
-	// report, whatever it was answered, and the longest duration where it never
+	// HoldQuiet is how long ago, on box's own MONOTONIC clock, run's script last
+	// tried to report, whatever it was answered, and [NeverTried] where it never
 	// did: a report the engine turned away is no silence of the box's
 	// (heldsilent.go).
 	HoldQuiet(ctx context.Context, box Sandbox, run RunHandle) (time.Duration, error)

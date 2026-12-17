@@ -3222,31 +3222,28 @@ func (s *CoordStore) MarkEndedAtDeadline(ctx context.Context, turnID, launch str
 // MarkEndedAtTurnCap records that the launching node's watch saw a running job's
 // stream past its turn cap. See the contract on [PendingStore].
 func (s *CoordStore) MarkEndedAtTurnCap(ctx context.Context, turnID, launch string) (bool, error) {
-	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) *bool { return &job.EndedAtTurnCap })
+	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) { job.EndedAtTurnCap = true })
 }
 
 // MarkEndedPastHarness records that the launching node's poll saw a running
 // job's script outlive its harness. See the contract on [PendingStore].
 func (s *CoordStore) MarkEndedPastHarness(ctx context.Context, turnID, launch string) (bool, error) {
-	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) *bool { return &job.EndedPastHarness })
+	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) { job.EndedPastHarness = true })
 }
 
-// MarkEndedHeldSilent records that the launching node's poll stopped hearing
-// from the box of a job held open. See the contract on [PendingStore].
-func (s *CoordStore) MarkEndedHeldSilent(ctx context.Context, turnID, launch string) (bool, error) {
-	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) *bool { return &job.EndedHeldSilent })
-}
-
-// MarkEndedHeldUnread records that a silent held box could not be read either.
+// MarkEndedHeld records that the launching node ended a job held open, and why.
 // See the contract on [PendingStore].
-func (s *CoordStore) MarkEndedHeldUnread(ctx context.Context, turnID, launch string) (bool, error) {
-	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) *bool { return &job.EndedHeldUnread })
+func (s *CoordStore) MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd) (bool, error) {
+	if !why.Valid() {
+		return false, fmt.Errorf("sandbox: %q is no reason a held run is ended for", why)
+	}
+	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) { job.EndedHeld = why })
 }
 
 // markBeingEnded sets mark on the record of the job named, once, on a running
 // row whose end nothing decided yet ([LaunchRecord.beingEnded]).
 func (s *CoordStore) markBeingEnded(ctx context.Context, turnID, launch string,
-	mark func(*LaunchRecord) *bool) (bool, error) {
+	mark func(*LaunchRecord)) (bool, error) {
 
 	if launch == "" {
 		return false, nil
@@ -3255,7 +3252,7 @@ func (s *CoordStore) markBeingEnded(ctx context.Context, turnID, launch string,
 		if run.LaunchID != launch || run.Status != StatusRunning || run.Ending != nil || run.Launch.beingEnded() {
 			return false
 		}
-		*mark(&run.Launch) = true
+		mark(&run.Launch)
 		return true
 	})
 	return marked, err

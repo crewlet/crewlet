@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -1251,7 +1250,7 @@ func (r *FakeRunner) AsksHold() bool { return r.HoldAsks }
 // unset ([HoldAsker]).
 func (r *FakeRunner) HoldQuiet(context.Context, Sandbox, RunHandle) (time.Duration, error) {
 	if r.Quiet == nil {
-		return math.MaxInt64, nil
+		return NeverTried, nil
 	}
 	return r.Quiet()
 }
