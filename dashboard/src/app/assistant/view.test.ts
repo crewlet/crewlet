@@ -164,8 +164,28 @@ describe("the screen's outline", () => {
       <div aria-hidden="true"><button>Aria hidden</button></div>
       <div style="display: none"><button>Not displayed</button></div>
       <div style="visibility: hidden"><button>Invisible</button></div>
-      <div inert><button>Inert</button></div>`);
+      <div inert><button>Inert</button></div>
+      <div role="dialog" aria-label="Hidden attribute" hidden><h2>Hidden</h2></div>
+      <div role="dialog" aria-label="Not displayed" style="display: none"><h2>Hidden</h2></div>`);
     expect(view.nodes).toEqual([{ role: "button", name: "Shown" }]);
+  });
+
+  // HIDDEN WITH WHAT HOLDS IT, as the rest of the page is, though a query finds
+  // both. Mutation: ask one only whether it is drawn itself.
+  test("skips a notice's control and a dialog that something hidden holds", () => {
+    const view = outline(`
+      <div role="alert">Not saved
+        <p aria-hidden="true"><button>Aria hidden</button></p><p inert><button>Inert</button></p>
+        <p><button>Save again</button></p>
+      </div>
+      <div aria-live="polite">Draft kept <p inert><a href="#draft">Inert</a></p></div>
+      <div aria-hidden="true"><div role="dialog" aria-label="Aria hidden"><h2>Hidden</h2></div></div>
+      <div inert><div role="dialog" aria-label="Inert"><h2>Hidden</h2></div></div>`);
+    expect(view.nodes).toEqual([
+      { role: "alert", name: "Not saved Save again" },
+      { role: "button", name: "Save again" },
+      { role: "notice", name: "Draft kept" },
+    ]);
   });
 
   test("puts an open dialog first, and leaves out the assistant's own panel", () => {
@@ -292,6 +312,141 @@ describe("the screen's outline", () => {
     read.mockRestore();
     expect(view.nodes).toEqual([{ role: "button", name: "Act" }]);
     expect(readOf).toEqual(["BUTTON"]);
+  });
+});
+
+// LEFT OUT WHOLE, however the outline comes to what is in it. A walk down the
+// page stops at the subtree's root, but a dialog, a label, a notice's control,
+// a step's mark and what an id names are found past that root, at any depth
+// below it.
+describe("a private subtree", () => {
+  const kept = (html: string) => `<div ${PRIVATE_ATTRIBUTE}><div>${html}</div></div>`;
+
+  // Mutation: ask what an id, a label or a query finds only for its own mark,
+  // or ask a legend, a step or what a field holds nothing.
+  test.each<[string, string, AssistantViewNode[]]>([
+    [
+      "holds no dialog of the page's",
+      `<button>Refresh</button>
+       ${kept(`<div role="alertdialog" aria-label="PRIVATE ask"><p>PRIVATE</p><button>PRIVATE act</button></div>`)}`,
+      [{ role: "button", name: "Refresh" }],
+    ],
+    [
+      "gives no name and no error to what points into it by id",
+      `${kept(`<p id="who">PRIVATE account</p><p id="why">PRIVATE reason</p>`)}
+       <section aria-labelledby="who" aria-label="Sign-in">
+         <input aria-labelledby="who" placeholder="Account" aria-invalid="true" aria-errormessage="why" />
+         <input aria-label="Region" aria-invalid="true" aria-describedby="why" />
+         <button aria-labelledby="who">Continue</button>
+       </section>`,
+      [
+        { role: "section", name: "Sign-in" },
+        field("Account", { error: "Invalid", depth: 1 }),
+        field("Region", { error: "Invalid", depth: 1 }),
+        { role: "button", name: "Continue", depth: 1 },
+      ],
+    ],
+    [
+      "labels no field outside it",
+      `${kept(`<label for="a">PRIVATE account</label><label for="b">PRIVATE region</label>`)}
+       <label for="a">Account</label><input id="a" />
+       <input id="b" placeholder="Region" />`,
+      [field("Account"), field("Region")],
+    ],
+    [
+      "keeps its controls out of the alert, live region or callout around it",
+      `<div role="alert">Sign-in failed ${kept(`<button>PRIVATE one</button>`)} <button>Try again</button></div>
+       <div aria-live="polite">Waiting ${kept(`<input aria-label="PRIVATE two" />`)} <a href="#help">Help</a></div>
+       <div class="crewlet-callout">Read only ${kept(`<a href="#three">PRIVATE three</a>`)}</div>`,
+      [
+        { role: "alert", name: "Sign-in failed Try again" },
+        { role: "button", name: "Try again" },
+        { role: "notice", name: "Waiting Help" },
+        { role: "link", name: "Help" },
+        { role: "notice", name: "Read only" },
+      ],
+    ],
+    [
+      "names no section where it is the legend",
+      `<fieldset><legend ${PRIVATE_ATTRIBUTE}>PRIVATE key</legend><button>Rotate</button></fieldset>`,
+      [{ role: "button", name: "Rotate" }],
+    ],
+    [
+      "makes a list no list of steps, and marks none of one's current",
+      `<ol><li><button>Connect</button></li><li>${kept(`<span aria-current="step">PRIVATE</span>`)}</li></ol>
+       <ol><li aria-current="step">Grant roles</li><li>Connect ${kept(`<b aria-current="step">PRIVATE</b>`)}</li>
+         <li ${PRIVATE_ATTRIBUTE}>PRIVATE step</li></ol>`,
+      [
+        { role: "button", name: "Connect" },
+        { role: "step", name: "Grant roles", current: true },
+        { role: "step", name: "Connect" },
+      ],
+    ],
+    [
+      "fills no field whose value only it shows",
+      `<button role="combobox" aria-label="Account">${kept("PRIVATE account")}</button>
+       <div role="radiogroup" aria-label="Plan">${kept(`<input type="radio" checked /> PRIVATE`)}</div>
+       <select aria-label="Region"><option value="eu" ${PRIVATE_ATTRIBUTE} selected>PRIVATE</option></select>`,
+      [
+        field("Account", { field: "choice" }),
+        field("Plan", { field: "choice" }),
+        field("Region", { field: "choice" }),
+      ],
+    ],
+  ])("%s", (_invariant, html, nodes) => {
+    expect(outline(html).nodes).toEqual(nodes);
+  });
+
+  // ONE QUESTION WHEREVER THE WALK STARTS: what holds the page is asked as what
+  // holds a dialog or a notice's control is. Mutation: outline the page without
+  // asking what holds it.
+  test.each([PRIVATE_ATTRIBUTE, "inert", `aria-hidden="true"`])(
+    "or a hidden one holds no page: %s on the page, or around it",
+    (mark) => {
+      for (const [around, own] of [
+        [mark, ""],
+        ["", mark],
+      ]) {
+        document.body.innerHTML = `<div ${around}><main id="main" ${own}>
+          <h1>Unseen</h1><div role="alert">Unseen <button>Unseen</button></div></main></div>`;
+        expect(buildPageView(document.getElementById("main"))).toEqual({ nodes: [] });
+      }
+    },
+  );
+
+  // EVERY ELEMENT OF A PAGE IN TURN, so a way in that no case above names is
+  // caught wherever this page has one, and so is a word lost beside a subtree.
+  // Mutation: ask what an id, a label or a query finds only for its own mark.
+  test("leaves the outline the page has without it, whichever element it is", () => {
+    const page = `
+      <h1>Integrations</h1>
+      <div><p id="about">Google Cloud</p><p><span id="wrong">No such project</span></p></div>
+      <form aria-labelledby="about">
+        <div><label for="project">Project ID</label></div>
+        <input id="project" placeholder="acme" aria-invalid="true" aria-errormessage="wrong" />
+        <label><b>Read only</b> <input type="checkbox" /></label>
+        <label for="region">Region</label>
+        <select id="region"><option value="">Any</option><option value="eu" selected>Europe</option></select>
+        <label for="seat">Seat</label><button id="seat" role="combobox"><b><i>Ada</i></b></button>
+        <div role="radiogroup" aria-label="Plan"><p><input type="radio" checked /></p><p><input type="radio" /></p></div>
+        <fieldset><legend><b>Key</b></legend><p><button title="New key">Rotate</button></p></fieldset>
+      </form>
+      <ol aria-label="Setup"><li><a href="#roles">Roles</a></li><li><b><i aria-current="step">Connect</i></b></li></ol>
+      <ul><li><a href="#ada">Ada</a><ol><li><button aria-current="step">Execute</button></li><li>Review</li></ol></li></ul>
+      <div role="alert"><b>Not saved</b><p><span><button>Save again</button></span></p></div>
+      <div class="crewlet-callout"><b>Paused</b><p><a href="#why"><b>See why</b></a></p></div>
+      <div><div role="dialog" aria-label="Disconnect"><h2>Sure?</h2><p><button>Yes</button></p></div></div>`;
+    expect(outline(page).nodes).toHaveLength(22);
+    const main = () => document.getElementById("main")!;
+    const elements = main().querySelectorAll("*").length;
+    for (let i = 0; i < elements; i++) {
+      outline(page);
+      const el = main().querySelectorAll("*")[i]!;
+      el.setAttribute(PRIVATE_ATTRIBUTE, "");
+      const marked = buildPageView(main());
+      el.remove();
+      expect(marked, el.outerHTML).toEqual(buildPageView(main()));
+    }
   });
 });
 

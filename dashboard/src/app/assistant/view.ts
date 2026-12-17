@@ -10,7 +10,8 @@
  *
  * NEVER A VALUE: a field says only filled or empty, the text inside a field is
  * never read, and a subtree marked `data-assistant-private` is left out
- * whole. The outline goes to the model provider with the rest of the context.
+ * whole: it names nothing, fills no field and marks no step outside it. The
+ * outline goes to the model provider with the rest of the context.
  */
 
 import {
@@ -32,6 +33,8 @@ import {
   isPrivate,
   labelOf,
   nameOf,
+  PRIVATE_ATTRIBUTE,
+  reachable,
   sectionName,
   shown,
   textOf,
@@ -49,16 +52,19 @@ function clip(text: string, max: number): string {
 /** What is chosen in a group or a list of options. */
 const CHOSEN = '[aria-checked="true"], [aria-selected="true"], input:checked';
 
-/** Whether `node` shows any words but a placeholder's. */
+/** Whether `node` shows any words but a private subtree's or a placeholder's. */
 function written(node: Node): boolean {
   if (node.nodeType === 3) return fold(node.textContent ?? "") !== "";
   if (node.nodeType !== 1) return false;
   const el = node as Element;
-  if (!shown(el) || el.matches(".is-placeholder")) return false;
+  if (!shown(el) || el.matches(`[${PRIVATE_ATTRIBUTE}], .is-placeholder`)) return false;
   return Array.from(el.childNodes).some(written);
 }
 
-/** Whether a field holds a value, read without ever keeping the value. */
+/**
+ * Whether a field holds a value, read without ever keeping the value. One
+ * that only a private subtree shows is not told: the field reads as empty.
+ */
 function filledOf(el: Element, kind: AssistantViewFieldKind): boolean {
   if (el.tagName === "INPUT") {
     const input = el as HTMLInputElement;
@@ -67,11 +73,16 @@ function filledOf(el: Element, kind: AssistantViewFieldKind): boolean {
     return input.value !== "";
   }
   if (el.tagName === "TEXTAREA") return (el as HTMLTextAreaElement).value !== "";
-  if (el.tagName === "SELECT") return (el as HTMLSelectElement).value !== "";
+  if (el.tagName === "SELECT") {
+    const chosen = Array.from((el as HTMLSelectElement).selectedOptions);
+    return chosen.some((option) => option.value !== "" && !isPrivate(option));
+  }
   const checked = el.getAttribute("aria-checked");
   if (checked !== null) return checked === "true";
   const role = el.getAttribute("role");
-  if (role === "radiogroup" || role === "listbox") return el.querySelector(CHOSEN) !== null;
+  if (role === "radiogroup" || role === "listbox") {
+    return Array.from(el.querySelectorAll(CHOSEN)).some((option) => !isPrivate(option));
+  }
   const value = el.getAttribute("aria-valuetext") ?? el.getAttribute("aria-valuenow");
   if (value !== null) return value !== "";
   return written(el);
@@ -130,14 +141,14 @@ function sits(depth: number): { depth?: number } {
  */
 function stepMarks(list: Element): Element[] {
   return Array.from(list.querySelectorAll('[aria-current="step"]')).filter(
-    (mark) => mark.closest(LIST) === list,
+    (mark) => mark.closest(LIST) === list && reachable(mark),
   );
 }
 
 /** The entries for `list`, whose items are steps: the one holding any of `marks` is current. */
 function steps(b: Builder, list: Element, marks: readonly Element[], depth: number): void {
   for (const item of Array.from(list.children)) {
-    if (!shown(item) || isPrivate(item)) continue;
+    if (!shown(item) || item.hasAttribute(PRIVATE_ATTRIBUTE)) continue;
     const current = marks.some((mark) => item.contains(mark));
     push(b, {
       role: "step",
@@ -148,9 +159,19 @@ function steps(b: Builder, list: Element, marks: readonly Element[], depth: numb
   }
 }
 
-/** Outline `el` and what it holds, at `depth` named sections deep. */
+/** The controls of a notice, whose words are said already. */
+function controlsIn(notice: Element): Element[] {
+  return Array.from(notice.querySelectorAll(INTERACTIVE)).filter(reachable);
+}
+
+/**
+ * Outline `el` and what it holds, at `depth` named sections deep. A walk only
+ * steps down, so it starts from what is [reachable] and asks each element for
+ * its own mark.
+ */
 function walk(b: Builder, el: Element, depth: number): void {
-  if (b.done.has(el) || !shown(el) || isPrivate(el) || el.tagName === "IFRAME") return;
+  if (b.done.has(el) || !shown(el) || el.hasAttribute(PRIVATE_ATTRIBUTE)) return;
+  if (el.tagName === "IFRAME") return;
   const role = el.getAttribute("role");
   const at = sits(depth);
   const heading = HEADING.exec(el.tagName);
@@ -202,7 +223,7 @@ function walk(b: Builder, el: Element, depth: number): void {
   }
   if (role === "alert" || role === "alertdialog") {
     push(b, { role: "alert", name: textOf(el), ...at });
-    for (const control of Array.from(el.querySelectorAll(INTERACTIVE))) walk(b, control, depth);
+    for (const control of controlsIn(el)) walk(b, control, depth);
     return;
   }
   // A NOTICE is a short status line or a callout; a long live region is a
@@ -215,7 +236,7 @@ function walk(b: Builder, el: Element, depth: number): void {
     const text = textOf(el);
     if (callout || [...text].length <= ASSISTANT_PAGE_VIEW_NAME_MAX_RUNES) {
       push(b, { role: "notice", name: text, ...at });
-      for (const control of Array.from(el.querySelectorAll(INTERACTIVE))) walk(b, control, depth);
+      for (const control of controlsIn(el)) walk(b, control, depth);
       return;
     }
   }
@@ -253,7 +274,7 @@ function walk(b: Builder, el: Element, depth: number): void {
 function openDialogs(doc: Document, skip: Element | null): Element[] {
   return Array.from(
     doc.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"]'),
-  ).filter((d) => shown(d) && !isPrivate(d) && !(skip && skip.contains(d)));
+  ).filter((d) => reachable(d) && !(skip && skip.contains(d)));
 }
 
 /**
@@ -274,7 +295,7 @@ export function buildPageView(
       for (const child of Array.from(dialog.children)) walk(b, child, 1);
     }
   }
-  if (main && !(skip && skip.contains(main))) {
+  if (main && reachable(main) && !(skip && skip.contains(main))) {
     for (const child of Array.from(main.children)) {
       if (skip && child.contains(skip)) continue;
       walk(b, child, 0);

@@ -14,7 +14,11 @@ import {
   type AssistantViewFieldKind,
 } from "~/contract/assistant.ts";
 
-/** The attribute that keeps a subtree out of the outline. */
+/**
+ * The attribute that keeps a subtree out of the outline: the page's subtree,
+ * not a component's. The kit draws a dialog or a menu opened from inside one
+ * outside it, unless a `LayerHost` inside the subtree takes it.
+ */
 export const PRIVATE_ATTRIBUTE = "data-assistant-private";
 
 const SECRET = new RegExp(ASSISTANT_PAGE_DRAFT_SECRET_PATH);
@@ -45,12 +49,20 @@ export function shown(el: Element): boolean {
   return !style || (style.display !== "none" && style.visibility !== "hidden");
 }
 
+/**
+ * Whether `el` is in a private subtree: its root, or anything below it. Asked
+ * of what an id, a label or a query finds. A walk down the page stops at the
+ * root, so it asks each element for its own mark alone.
+ */
 export function isPrivate(el: Element): boolean {
-  return el.hasAttribute(PRIVATE_ATTRIBUTE);
+  return el.closest(`[${PRIVATE_ATTRIBUTE}]`) !== null;
 }
 
-/** Whether `el` is drawn, and neither it nor what holds it is private, hidden or inert. */
-function reachable(el: Element): boolean {
+/**
+ * Whether a walk down the page would reach `el`, which a query found: it is
+ * drawn, and neither it nor what holds it is private, hidden or inert.
+ */
+export function reachable(el: Element): boolean {
   return el.closest(`[${PRIVATE_ATTRIBUTE}], [aria-hidden="true"], [inert]`) === null && shown(el);
 }
 
@@ -78,7 +90,7 @@ function drawnIn(el: Element): string {
     if (node.nodeType === 3) out += node.textContent ?? "";
     else if (node.nodeType === 1) {
       const child = node as Element;
-      if (isControl(child) || isPrivate(child) || !shown(child)) continue;
+      if (isControl(child) || child.hasAttribute(PRIVATE_ATTRIBUTE) || !shown(child)) continue;
       const drawing = child.tagName === "SVG" || child.tagName === "svg";
       out += ` ${says(child, "aria-label") || (drawing ? "" : drawnIn(child))} `;
     }
@@ -91,9 +103,13 @@ export function textOf(el: Element): string {
   return fold(drawnIn(el));
 }
 
-/** What `els` name another element, as its labels or its legend: each one's own label, else its text. */
+/**
+ * What `els` name another element, as its labels or its legend: each one's own
+ * label, else its text. One in a private subtree names nothing.
+ */
 function namesFrom(els: Iterable<Element>): string {
   return Array.from(els)
+    .filter((el) => !isPrivate(el))
     .map((el) => says(el, "aria-label") || textOf(el))
     .filter(Boolean)
     .join(" ");
@@ -103,9 +119,7 @@ function namesFrom(els: Iterable<Element>): string {
 export function byIds(el: Element, attribute: string): string {
   const ids = says(el, attribute).split(" ");
   return namesFrom(
-    ids
-      .map((id) => el.ownerDocument.getElementById(id))
-      .filter((found): found is HTMLElement => found !== null && !isPrivate(found)),
+    ids.map((id) => el.ownerDocument.getElementById(id)).filter((found) => found !== null),
   );
 }
 

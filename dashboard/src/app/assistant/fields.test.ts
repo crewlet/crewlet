@@ -61,3 +61,33 @@ test("what is not drawn is never rung", () => {
   expect(fieldsNamed(main, ["Seat name"])).toEqual([]);
   expect(sectionsNamed(main, ["Monthly ceiling"])).toEqual([]);
 });
+
+// A RING IS NAMED AS THE OUTLINE NAMES: nothing in a private subtree is rung,
+// and a label, an id or a heading in one names nothing around it, where what
+// else names that field or section still does. Mutation: take one unasked, and
+// it rings by PRIVATE.
+test("what a private subtree says names no field and no section", () => {
+  document.body.innerHTML = `
+    <main>
+      <section>
+        <div data-assistant-private>
+          <h3>PRIVATE ceiling</h3>
+          <div><label for="seat">PRIVATE seat</label><p id="who">PRIVATE account</p></div>
+          <section aria-label="PRIVATE box"><input aria-label="PRIVATE key"></section>
+        </div>
+        <h3>Daily ceiling <span data-assistant-private>PRIVATE</span></h3>
+        <label for="seat">Seat name</label><input id="seat">
+        <input id="account" aria-labelledby="who" aria-label="Account">
+      </section>
+    </main>`;
+  const main = document.querySelector("main")!;
+  const at = (selector: string) => main.querySelector(selector);
+  expect(fieldsNamed(main, ["PRIVATE seat Seat name", "PRIVATE account", "PRIVATE key"])).toEqual(
+    [],
+  );
+  expect(sectionsNamed(main, ["PRIVATE ceiling", "PRIVATE box", "Daily ceiling PRIVATE"])).toEqual(
+    [],
+  );
+  expect(fieldsNamed(main, ["Seat name", "Account"])).toEqual([at("#seat"), at("#account")]);
+  expect(sectionsNamed(main, ["Daily ceiling"])).toEqual([at("section")]);
+});
