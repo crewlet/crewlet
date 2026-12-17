@@ -70,6 +70,7 @@ func grokRetries(at time.Time, delay time.Duration) string {
 }
 
 var (
+	codexStarted   = codexLine(`"event_msg","payload":{"type":"task_started","turn_id":"t"}`)
 	codexContext   = codexLine(`"turn_context","payload":{"turn_id":"t"}`)
 	codexAsked     = codexLine(`"response_item","payload":{"type":"message","id":"m","role":"user","content":[]}`)
 	codexAborted   = codexLine(`"response_item","payload":{"type":"message","id":"m","role":"user","content":[{"type":"input_text","text":"<turn_aborted>"}]}`)
@@ -103,12 +104,15 @@ var endedRows = map[string]endedRow{
 	}, open: map[string]string{"asked": codexContext + codexAsked, "asked after a tool": codexContext + codexAsked + codexCalls + codexAnswered + codexOutput,
 		"asked after its last tool": codexContext + codexCalls + codexCalls + codexAnswered + codexOutput + codexOutput,
 		"asked for a message":       codexContext + codexAsked + codexAnswered + codexAsked,
-		"asked after a compaction":  codexContext + codexAsked + codexAnswered + codexCompacted + codexContext},
+		"asked after a compaction":  codexContext + codexAsked + codexAnswered + codexCompacted + codexContext,
+		// All Codex 0.171.0 recorded of a turn killed as it waited on that request.
+		"in a compaction before its turn": codexStarted + codexContext + codexAsked + codexAnswered + codexFinished + codexStarted},
 		over: map[string]string{"in a tool": codexContext + codexAsked + codexCalls + codexAnswered,
-			"in one of two tools":   codexContext + codexCalls + codexCalls + codexAnswered + codexOutput,
-			"stopped in a tool":     codexContext + codexCalls + codexAnswered + codexAborted,
-			"stopped once answered": codexContext + codexAsked + codexAnswered + codexAborted,
-			"refused":               codexContext + codexAsked + codexFinished, "answered": codexContext + codexAsked + codexAnswered}},
+			"in one of two tools":       codexContext + codexCalls + codexCalls + codexAnswered + codexOutput,
+			"stopped in a tool":         codexContext + codexCalls + codexAnswered + codexAborted,
+			"compacted, then in a tool": codexStarted + codexAnswered + codexCompacted + codexContext + codexAsked + codexCalls + codexAnswered,
+			"stopped once answered":     codexContext + codexAsked + codexAnswered + codexAborted,
+			"refused":                   codexContext + codexAsked + codexFinished, "answered": codexContext + codexAsked + codexAnswered}},
 	executor.KimiName: {in: func(p executor.Paths) []string {
 		agents := p.KimiSessions() + "/wd_1/session_1/agents"
 		return []string{agents + "/main/wire.jsonl", agents + "/agent-0/wire.jsonl"}
