@@ -100,14 +100,16 @@ func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 
 // A CLAUDE CODE RUN SCHEDULES NOTHING FOR LATER, AND A WEB-DENIED ENTRY'S RUN
 // HAS NO WEB TOOL: every run's --disallowedTools names ScheduleWakeup and the
-// three Cron tools, and a web-denied one both web tools after them; the list
-// takes values until the next flag, so a flag follows it. The harness runs
+// three Cron tools, and a web-denied one both web tools after them, in the one
+// such flag a run passes (a second list, in either spelling, is refused); the
+// list takes values until the next flag, so a flag follows it. The harness runs
 // with CLAUDE_CODE_DISABLE_CRON=1 over the seat's own value, which removes the
 // Cron tools and the scheduler that runs a project's `.claude/scheduled_tasks.json`
 // but not ScheduleWakeup (measured on 2.1.310).
 //
 // Mutation: leave a scheduling or web tool off the list, list the web tools on
-// a run that keeps the web, or drop the pin, and this fails.
+// a run that keeps the web or in a flag of their own, or drop the pin, and
+// this fails.
 func TestAClaudeRunSchedulesNothingAndAWebDeniedOneHasNoWebTool(t *testing.T) {
 	t.Parallel()
 	argv := func(cmd string) []string {
@@ -129,6 +131,15 @@ func TestAClaudeRunSchedulesNothingAndAWebDeniedOneHasNoWebTool(t *testing.T) {
 			t.Parallel()
 			args := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", WebDenied: c.webDenied},
 				executor.Paths{}, "")))
+			var flags int
+			for _, a := range args {
+				if name, _, _ := strings.Cut(a, "="); name == "--disallowedTools" || name == "--disallowed-tools" {
+					flags++
+				}
+			}
+			if flags != 1 {
+				t.Errorf("the run passes %d lists of refused tools, want one: %q", flags, args)
+			}
 			at := slices.Index(args, "--disallowedTools")
 			if at < 0 || at+len(c.want)+1 >= len(args) {
 				t.Fatalf("the run names no --disallowedTools list of %d: %q", len(c.want), args)
