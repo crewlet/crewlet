@@ -73,7 +73,7 @@ func (c *codexThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sand
 
 // name starts a count of each sub-agent's rollout the script newly named, held
 // to the place Codex keeps them ([recordPlace.holds]), as the run can write the
-// names too; and to [codexSpawnedMost] of them.
+// names too; and to [spawnedRecordsMost] of them.
 func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error {
 	paths := PathsFor(box)
 	raw, err := box.ReadFile(ctx, paths.CodexSpawnedRecords())
@@ -86,7 +86,7 @@ func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error
 		return nil
 	}
 	for _, path := range lines[1:] {
-		if len(c.spawned) >= codexSpawnedMost {
+		if len(c.spawned) >= spawnedRecordsMost {
 			return nil
 		}
 		if !codexRolloutPlace(paths).holds(path) || path == c.root.path || slices.ContainsFunc(c.spawned,
@@ -102,11 +102,11 @@ func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error
 // codexSessionID is a session's id as the script names one.
 var codexSessionID = regexp.MustCompile(`^[0-9A-Za-z-]+$`)
 
-// codexSpawnedMost is how many sub-agents' rollouts a live count reads, each
+// spawnedRecordsMost is how many sub-agents' records a live count reads, each
 // opened at every 2-second read of the watch. Each has made a request, so a run
 // of 256 is past any cap but one larger still, and the bound is what a run that
 // writes the names itself can cost its node. The collection counts every one.
-const codexSpawnedMost = 256
+const spawnedRecordsMost = 256
 
 // codexSpawnedRollout is a sub-agent's rollout as a record: its place is in the
 // names the script wrote, and it counts the session's records alone, as the
@@ -223,104 +223,6 @@ func (c *copilotJournalCount) Skipped(line LongLine) {
 func (c *copilotJournalCount) requests() int  { return c.n + c.compactions }
 func (c *copilotJournalCount) undecided() int { return c.unread }
 
-// countedRecords implements [recordsCounted]: the chat file, beside the
-// telemetry's counter ([GeminiCLI.keptCounters]), each a lower bound of the
-// run's requests and neither the whole. The chat file shows each main-model
-// response at once (at most 0.14 s behind it, measured on 0.70.0) and never a
-// side call on the flash model; the telemetry shows the side calls too (41 for
-// 41), but a batch at a time, and an exit that skips Gemini CLI's flush (its
-// own turn limit's, exit 53, or an end the engine asks) loses its last
-// unflushed batch (8 of 20 at a cap of 20). So the count is their larger. NOT
-// COUNTED: side calls in that last batch before such an exit.
-func (GeminiCLI) countedRecords() []recordCounted {
-	return []recordCounted{geminiChatRecord{}}
-}
-
-// geminiChatRecord is a Gemini CLI run's chat file as a record its requests
-// are counted off ([GeminiCLI.countedRecords]): read live, its collection's
-// count being the helper's of the same file, which the script appends to the
-// stream ([geminiEvents.Requests]).
-type geminiChatRecord struct{}
-
-// geminiChatName is a session's chat file name, `session-<time>-<id8>.jsonl`.
-var geminiChatName = regexp.MustCompile(`^session-[0-9A-Za-z.:_-]+\.jsonl$`)
-
-// liveRecord implements [recordCounted]: the chat file the script found for
-// the run's session ([geminiPointer]).
-func (geminiChatRecord) liveRecord(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, int, bool, error) {
-	return recordPlace{root: paths.GeminiChats(), depth: 0, name: geminiChatName}.named(ctx, box, paths)
-}
-
-// recordTally implements [recordCounted]: the helper's own rule
-// (gemini_helper.mjs, usage): the distinct responses with tokens, but those the
-// session held as the run began ([Paths.GeminiUsageBefore]). Where that list
-// was never written the helper counts none, and the script names no record
-// ([geminiPointer]).
-func (geminiChatRecord) recordTally(ctx context.Context, box sandbox.Sandbox, paths Paths) (recordTally, error) {
-	raw, err := box.ReadFile(ctx, paths.GeminiUsageBefore())
-	if err != nil {
-		return nil, fmt.Errorf("executor: reading the responses the session held as the run began: %w", err)
-	}
-	before := map[string]bool{}
-	for _, id := range strings.Split(string(raw), "\n") {
-		before[id] = true
-	}
-	return &geminiChatCount{before: before, ids: map[string]bool{}}, nil
-}
-
-// geminiChatCount is a chat file's count. ONE ID A RESPONSE: the file appends a
-// response's entry again as it completes (measured on 0.70.0: 91 entries for
-// 31 responses). The ids held are the responses', one a request.
-type geminiChatCount struct {
-	before, ids map[string]bool
-	unread      int
-}
-
-func (g *geminiChatCount) Line(line []byte) {
-	var entry struct {
-		Type   string          `json:"type"`
-		ID     string          `json:"id"`
-		Tokens json.RawMessage `json:"tokens"`
-	}
-	if json.Unmarshal(line, &entry) != nil || entry.Type != "gemini" || entry.ID == "" ||
-		!jsTruthy(entry.Tokens) {
-		return
-	}
-	g.add(entry.ID)
-}
-
-// Skipped reads the entry's kind and id at its head, where the file writes
-// them; a line whose head names no kind may be a response the count cannot read.
-func (g *geminiChatCount) Skipped(line LongLine) {
-	switch t := windowField(line.Head, "type", false); {
-	case t == "gemini" && windowField(line.Head, "id", false) != "":
-		g.add(windowField(line.Head, "id", false))
-	case t == "":
-		g.unread++
-	}
-}
-
-func (g *geminiChatCount) add(id string) {
-	if !g.before[id] {
-		g.ids[id] = true
-	}
-}
-
-func (g *geminiChatCount) requests() int  { return len(g.ids) }
-func (g *geminiChatCount) undecided() int { return g.unread }
-
-// jsTruthy reports whether a JSON value reads as true where the helper tests
-// it: present, and neither null, false, a zero nor an empty string.
-func jsTruthy(v json.RawMessage) bool {
-	switch s := strings.TrimSpace(string(v)); s {
-	case "", "null", "false", `""`:
-		return false
-	default:
-		var n float64
-		return json.Unmarshal([]byte(s), &n) != nil || n != 0
-	}
-}
-
 // liveRecord implements [recordCounted]: the main thread's session.jsonl the
 // script found for the run's session, and its lines as the run began
 // ([musePointer]).
@@ -331,6 +233,103 @@ func (Muse) liveRecord(ctx context.Context, box sandbox.Sandbox, paths Paths) (s
 
 // recordTally implements [recordCounted].
 func (Muse) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, error) {
+	return &museTraceCount{}, nil
+}
+
+// threadsCount implements [threadsCounted].
+func (Muse) threadsCount(root *recordCount) boxCount { return &museThreadsCount{root: root} }
+
+// museThreadsCount is a Muse Code run's live count: its main thread's record
+// and each subagent's the script named ([musePointer]), a workflow's agents
+// among them, each counted by the rule its collection counts the lines the
+// script appends of it by ([museChildUsage]): its traces past the lines it held
+// as the run began, and its compactions' summaries.
+type museThreadsCount struct {
+	root     *recordCount
+	children []*recordCount
+	most     sandbox.RequestCount
+}
+
+// Read implements [boxCount]: a record that could not be read fails the read,
+// the others' count still standing.
+func (c *museThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
+	_, err := c.root.Read(ctx, box)
+	errs := []error{err}
+	if c.root.path != "" {
+		errs = append(errs, c.name(ctx, box))
+	}
+	for _, child := range c.children {
+		_, err := child.Read(ctx, box)
+		errs = append(errs, err)
+	}
+	own, _ := c.root.rec.(*museTraceCount)
+	if own == nil {
+		return c.most, errors.Join(errs...)
+	}
+	requests, undecided := own.requests(), own.undecided()
+	for _, child := range c.children {
+		if t, _ := child.rec.(*museTraceCount); t != nil {
+			requests += t.requests()
+			undecided += t.undecided()
+		}
+	}
+	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.root.inFlight,
+		Undecided: max(c.most.Undecided, undecided)}
+	return c.most, errors.Join(errs...)
+}
+
+// name starts a count of each subagent's record the script newly named, held
+// to the main thread's session directory's `subagent/` tree, as the run can
+// write the names too; and to [spawnedRecordsMost] of them.
+func (c *museThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error {
+	raw, err := box.ReadFile(ctx, PathsFor(box).MuseChildRecords())
+	if err != nil {
+		return fmt.Errorf("executor: reading the names of the run's subagents' records: %w", err)
+	}
+	under := c.root.path[:strings.LastIndex(c.root.path, "/")] + "/subagent/"
+	for _, line := range strings.Split(string(raw), "\n") {
+		if len(c.children) >= spawnedRecordsMost {
+			return nil
+		}
+		before, named, ok := strings.Cut(line, " ")
+		skip := lineCount(before)
+		if !ok || skip < 0 || !museChildPlace(under, named) || slices.ContainsFunc(c.children,
+			func(r *recordCount) bool { return r.path == named }) {
+			continue
+		}
+		c.children = append(c.children, &recordCount{harness: museChildRecord{}, path: named, skip: skip,
+			bound: c.root.bound, readBytes: c.root.readBytes, inFlight: c.root.inFlight})
+	}
+	return nil
+}
+
+// museChildPlace reports whether p is a subagent's record under the tree
+// under: a session.jsonl below it with no part that climbs, stays or names
+// nothing, as `find` lists one, a subagent's own subagents' included.
+func museChildPlace(under, p string) bool {
+	rest, ok := strings.CutPrefix(p, under)
+	if !ok || !strings.HasSuffix(rest, "/session.jsonl") {
+		return false
+	}
+	for _, part := range strings.Split(rest, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// museChildRecord is a subagent's record as a record: its place is in the names
+// the script wrote, and it counts as the main thread's does.
+type museChildRecord struct{}
+
+// liveRecord implements [recordCounted]; a count of one starts at its path.
+func (museChildRecord) liveRecord(context.Context, sandbox.Sandbox, Paths) (string, int, bool, error) {
+	return "", 0, false, nil
+}
+
+// recordTally implements [recordCounted].
+func (museChildRecord) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, error) {
 	return &museTraceCount{}, nil
 }
 
@@ -403,11 +402,16 @@ func (qwenChatRecord) collectsFromRecord() {}
 // written whole by Qwen Code with its keys in this order (0.28.4).
 const qwenResponseHead = `"subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_response"`
 
+// qwenErrorHead opens the line of a request that failed, as qwenResponseHead
+// does an answered one's.
+const qwenErrorHead = `"subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_error"`
+
 // qwenChatCount is a chat file's count of its answered requests and what they
-// spent: uncharged is the requests it counted whose tokens it could not read.
+// spent: uncharged is the requests it counted whose tokens it could not read,
+// and failed its api_error lines, which n leaves out.
 type qwenChatCount struct {
-	n, unread, uncharged int
-	spend                runSpend
+	n, unread, uncharged, failed int
+	spend                        runSpend
 }
 
 // Line counts an answered request's line and charges its tokens, which hold
@@ -437,7 +441,13 @@ func (q *qwenChatCount) Line(line []byte) {
 		return
 	}
 	ev := entry.SystemPayload.UIEvent
-	if entry.Type != "system" || entry.Subtype != "ui_telemetry" || ev.Name != "qwen-code.api_response" {
+	if entry.Type != "system" || entry.Subtype != "ui_telemetry" {
+		return
+	}
+	if ev.Name == "qwen-code.api_error" {
+		q.failed++
+	}
+	if ev.Name != "qwen-code.api_response" {
 		return
 	}
 	q.n++
@@ -456,6 +466,8 @@ func (q *qwenChatCount) Skipped(line LongLine) {
 	case bytes.Contains(line.Head, []byte(`"type":"system"`)) && bytes.Contains(line.Head, []byte(qwenResponseHead)):
 		q.n++
 		q.uncharged++
+	case bytes.Contains(line.Head, []byte(`"type":"system"`)) && bytes.Contains(line.Head, []byte(qwenErrorHead)):
+		q.failed++
 	case windowField(line.Head, "type", false) == "":
 		q.unread++
 	}
@@ -463,7 +475,8 @@ func (q *qwenChatCount) Skipped(line LongLine) {
 
 // recordSpend implements [recordSpender].
 func (q *qwenChatCount) recordSpend() recordSpend {
-	return recordSpend{spend: q.spend, requests: q.n, uncharged: q.uncharged, unread: q.unread}
+	return recordSpend{spend: q.spend, requests: q.n, uncharged: q.uncharged, unread: q.unread,
+		failed: q.failed}
 }
 
 func (q *qwenChatCount) requests() int  { return q.n }

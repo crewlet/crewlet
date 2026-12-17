@@ -63,6 +63,8 @@ type claudeMessageWire struct {
 	ID      json.RawMessage `json:"id"`
 	Model   json.RawMessage `json:"model"`
 	Usage   json.RawMessage `json:"usage"`
+	// StopReason is null on an answer that streamed ([claudeEvents.unsaid]).
+	StopReason json.RawMessage `json:"stop_reason"`
 }
 
 // claudeMessageOf is the message raw holds, its keys raw's own bytes
@@ -268,6 +270,12 @@ type claudeEvents struct {
 	// them, unread whether one carried them unreadably ([claudeEvents.runSpend]).
 	own            runSpend
 	stated, unread bool
+	// began is whether the harness's opening line was read, since whether a
+	// request was answered with no result after it, and saved what its session's
+	// own totals say the run spent, nil where they say nothing
+	// ([claudeEvents.totals]): what a run stopped before its result is charged.
+	began, since bool
+	saved        *runSpend
 
 	// last is the input side of the main thread's newest request, 0 where
 	// none since the start or since a line cleared it ([claudeEvents.measure]);
@@ -290,6 +298,19 @@ type claudeEvents struct {
 	// limits is the stream's last `rate_limit_event` line, verbatim
 	// ([claudeEvents.limitReport]).
 	limits string
+
+	// retried is whether the main thread lost a request and sent it again
+	// ([requestLoser]); a sub-agent's is the debug log's alone ([claudeLostLine]).
+	retried bool
+	// unsaid is whether the main thread made a request whose loss no `api_retry`
+	// is known to say ([claudeEvents.statesLost]).
+	unsaid bool
+	// models is the models the assistant lines named, by version
+	// ([claudeVersionOf]), at most [claudeResultModelsMax]: one the result names
+	// and none did made a request the stream never showed ([claudeEvents.state]).
+	// BY VERSION, since a line names the dated id the answer did and the result
+	// the one asked for (measured on [lostReleases]).
+	models map[string]bool
 }
 
 // measure reads one assistant line for the session's newest request
@@ -351,7 +372,13 @@ func (d *claudeEvents) request() contextRead {
 // [claudeResultModelsMax], or no object: [claudeResult.sinceLastResult]): the
 // others' sum would charge some calls and not the rest. Stated by none, the run
 // is charged by its result's figures for its session ([Runner.ownSpend]).
+//
+// WHERE ITS LAST REQUESTS HAVE NO RESULT, stopped before one, its session's saved
+// totals state them all ([claudeTotalsEvent]).
 func (d *claudeEvents) runSpend() (runSpend, bool) {
+	if d.saved != nil && d.unresulted() {
+		return *d.saved, true
+	}
 	if d.unread {
 		return runSpend{}, false
 	}
@@ -361,12 +388,18 @@ func (d *claudeEvents) runSpend() (runSpend, bool) {
 // spendGap is how the run's spend falls short of what it spent
 // ([spendGapper]): cut where a result's per-model figures did not read, or a
 // release states none and the run's sub-agents made requests, so the run is
-// charged its result's main-thread `usage` alone; unknown where it made
-// requests and no result line was read, which states every figure.
+// charged its result's main-thread `usage` alone; and, where its session saved no
+// totals, as a harness killed outright leaves it: unknown where it started and no
+// result line was read, which states every figure, and cut where requests
+// followed its last one.
 func (d *claudeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	switch {
-	case !d.ended && d.requests.len() > 0:
+	case d.unresulted() && d.saved != nil:
+		return "", ""
+	case !d.ended && (d.began || d.requests.len() > 0):
 		return types.SpendUnknown, types.SpendWhyNoResult
+	case d.since && !d.unread:
+		return types.SpendCut, types.SpendWhyNoResult
 	case d.unread:
 		return types.SpendCut, types.SpendWhyModelUsageUnread
 	case !d.stated && d.subagent:
@@ -375,12 +408,39 @@ func (d *claudeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	return "", ""
 }
 
+// unresulted is whether a request of the run's may be in no result's figures.
+func (d *claudeEvents) unresulted() bool { return !d.ended || d.since }
+
+// lostRequest implements [requestLoser].
+func (d *claudeEvents) lostRequest() bool { return d.retried }
+
+// claudeAskingTools is the tools that make a model request of their own, which
+// the stream shows as the call alone.
+var claudeAskingTools = []string{"WebFetch", "WebSearch"}
+
+// statesLost implements [lostStater]: the main thread's by `api_retry`, but for
+// a reply gone quiet, a compaction's summary, a tool's own request and one of a
+// model no line named (a hook's, a side call's); and no sub-agent's
+// ([claudeLostLine]). A hook's request on the run's own model shows nowhere.
+func (d *claudeEvents) statesLost() bool { return !d.subagent && !d.unsaid }
+
+// named notes model as one an assistant line named.
+func (d *claudeEvents) named(model string) {
+	if d.models == nil {
+		d.models = map[string]bool{}
+	}
+	if id := claudeVersionOf(model); len(d.models) < claudeResultModelsMax {
+		d.models[id] = true
+	}
+}
+
 // state adds one result's per-run figures, model by model in name order, so
 // the price is summed in one order on every read.
 func (d *claudeEvents) state(models map[string]claudeModelUsage) {
 	d.stated = true
 	for _, name := range slices.Sorted(maps.Keys(models)) {
 		m := models[name]
+		d.unsaid = d.unsaid || !d.models[claudeVersionOf(name)]
 		if m.ContextWindow > 0 && (d.window == 0 || m.ContextWindow < d.window) {
 			d.window = m.ContextWindow
 		}
@@ -419,9 +479,16 @@ func (d *claudeEvents) Line(line []byte) {
 		// After the harness's result, whose spend is already read: the words alone.
 		d.transcript.add(activityline.Words(activityline.TagError, "the run ended: "+firstLine(
 			claudeUnbridgedFailure(looseString(ev.Source), looseString(ev.Agent)), transcriptDetailLimit)))
+	case claudeTotalsEvent:
+		d.totals(line)
 	case "system":
+		d.began = d.began || looseString(ev.Subtype) == "init"
 		if looseString(ev.Subtype) == subtypeCompactBoundary {
 			d.compactions++
+			d.unsaid = true
+		}
+		if looseString(ev.Subtype) == "api_retry" && string(ev.ErrorStatus) == "null" {
+			d.retried = true
 		}
 		if line, ok := claudeSteerLine(looseString(ev.Subtype), ev.Content); ok {
 			d.transcript.add(line)
@@ -433,6 +500,12 @@ func (d *claudeEvents) Line(line []byte) {
 		// request of the model's.
 		if looseString(message.Model) != claudeSyntheticModel {
 			d.requested(looseString(message.ID))
+			d.since = true
+			d.named(looseString(message.Model))
+			// A reply gone quiet is asked for again without streaming, and no
+			// `api_retry` says so: that answer states its `stop_reason`, which a
+			// streamed one leaves null (measured on 2.1.310).
+			d.unsaid = d.unsaid || looseString(message.StopReason) != ""
 		}
 		d.measure(ev.ParentToolUseID, message.Usage)
 		_ = eachClaudeBlock(message.Content, func(block claudeBlock) error {
@@ -443,6 +516,7 @@ func (d *claudeEvents) Line(line []byte) {
 				}
 			case "tool_use":
 				d.seq++
+				d.unsaid = d.unsaid || slices.Contains(claudeAskingTools, block.Name)
 				for _, l := range activityline.Call(d.seq, firstNonBlank(block.Name, "tool"),
 					claudeToolSubject(block)) {
 					d.transcript.add(l)
@@ -468,7 +542,7 @@ func (d *claudeEvents) Line(line []byte) {
 			return nil
 		})
 	case "result":
-		d.ended = true
+		d.ended, d.since = true, false
 		// A run that succeeded ends on its final text, already carried as the
 		// assistant's last message, so its text is decoded only where it did
 		// not, to say how, as [ClaudeCode.Parse] reads the same line.
@@ -520,6 +594,7 @@ func (d *claudeEvents) Skipped(line LongLine) {
 		if id := windowField(line.Head, "id", false); id != "" {
 			if windowField(line.Head, "model", false) != claudeSyntheticModel {
 				d.requested(id)
+				d.since = true
 			}
 		} else {
 			d.undecided++

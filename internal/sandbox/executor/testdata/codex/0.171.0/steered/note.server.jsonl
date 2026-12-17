@@ -1,0 +1,3 @@
+{"timestamp":"2026-12-17T05:26:49.063413Z","level":"TRACE","fields":{"message":"post sampling token estimate","turn_id":"t","estimated_token_count":"Some(6587)"},"target":"codex_core::post_sampling_token_estimate"}
+{"timestamp":"2026-12-17T05:26:53.890720Z","level":"TRACE","fields":{"message":"post sampling token estimate","turn_id":"t","estimated_token_count":"Some(6587)"},"target":"codex_core::post_sampling_token_estimate"}
+{"timestamp":"2026-12-17T05:26:53.949929Z","level":"TRACE","fields":{"message":"post sampling token estimate","turn_id":"t","estimated_token_count":"Some(6597)"},"target":"codex_core::post_sampling_token_estimate"}

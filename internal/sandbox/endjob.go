@@ -129,7 +129,7 @@ const jobEndPoll = time.Second
 // ([whyPastHarness]): a read cut short ([whyCutShort]) must not leave the job
 // running. One still running after that is taken as it stands, not final.
 //
-// working (a capped collection's verdict; nil for a stop or loss) is told
+// working (a capped collection's verdict, a stop's of its gap; nil for a loss) is told
 // once or more when the end sees the job working (its poll, or [EndAsked])
 // before any kill, which can take the script before it records the request.
 func (c *Coordinator) endJob(ctx context.Context, run PendingRun, box Sandbox, runner Runner,

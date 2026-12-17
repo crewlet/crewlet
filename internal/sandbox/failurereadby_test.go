@@ -126,6 +126,13 @@ type countedMeter struct {
 	mu   sync.Mutex
 	got  []Withholding
 	gaps []types.SpendGap
+	subs []types.SubagentGap
+}
+
+func (m *countedMeter) SubagentGap(gap types.SubagentGap, _ string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.subs = append(m.subs, gap)
 }
 
 func (m *countedMeter) SpendGap(gap types.SpendGap, _ string) {

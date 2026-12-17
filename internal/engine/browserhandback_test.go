@@ -51,9 +51,10 @@ func TestAPersonHandsABrowserBackThroughOneNodeWhileAnotherHoldsTheSeat(t *testi
 	run, launch := fleet.Run, uuid.MustParse(fleet.Run.LaunchID)
 	audit := &gestured{}
 	// THE ROUTES AS NODE A SERVES THEM, over its store, its asker and the
-	// reader executor_browser asks. The run's anchor and the chart are stood
-	// in for, each held by browserapi's own cases; the stream's options serve
-	// nothing, her stream taken from A's followers instead.
+	// reader executor_browser asks. The run's anchor, the chart and A's drain,
+	// which never begins, are stood in for, each held by browserapi's own
+	// cases; the stream's options serve nothing, her stream taken from A's
+	// followers instead.
 	clock := fleettime.New(nil, nil)
 	chart := leads{run.AgentHandle}
 	svc, err := browserapi.New(browserapi.Options{Watches: unwatched{},
@@ -64,7 +65,7 @@ func TestAPersonHandsABrowserBackThroughOneNodeWhileAnotherHoldsTheSeat(t *testi
 		Holds:   unwatched{}, Credentials: auth.New(nil, clock), Chart: chart, Clock: clock,
 		CrossSite: auth.NewCSRF(nil), Audit: audit, Controls: anchored{fleet.Leases}, Runs: fleet.Runs,
 		Views: fleet.A.BrowserReader(), Inputs: fleet.A.BrowserInputs(),
-		Company: func() *org.Organization { return nil }})
+		Company: func() *org.Organization { return nil }, Drain: undrained{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,6 +246,15 @@ func (leads) LeadsAnyone(_ context.Context, actor string) (bool, error)    { ret
 func (leads) MemberOf(context.Context, string, string) (bool, error)       { return false, nil }
 func (leads) SeatGranted(context.Context, string, authz.SeatGrant) (bool, error) {
 	return false, nil
+}
+
+// undrained is A's drain, which never begins.
+type undrained struct{}
+
+func (undrained) Draining() bool { return false }
+
+func (undrained) Refuse(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusServiceUnavailable)
 }
 
 // unwatched serves no stream of the browser, which this case does not watch.

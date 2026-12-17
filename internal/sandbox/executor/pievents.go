@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
@@ -181,6 +182,8 @@ func piAnswered(stop string) bool { return stop == "stop" || stop == "toolUse" |
 // own spend, every assistant message's usage and every compaction's (the stream
 // carries this process's messages alone, a resumed run's included).
 type piEvents struct {
+	// lost is whether pi sent again a request no status refused ([requestLoser]).
+	lost bool
 	// skips notes a usage line past the read bound ([spendGapper]).
 	skips usageSkips
 
@@ -208,6 +211,8 @@ type piEvents struct {
 	settled, aborted bool
 	overflowFailed   string
 	requests         int
+	// asking is whether a model request is out ([piEvents.unanswered]).
+	asking bool
 	// retrying is whether the last request ended in a failed attempt, which
 	// the next assistant message retries ([piEvents.counted]).
 	retrying bool
@@ -242,6 +247,7 @@ func (d *piEvents) Skipped(line LongLine) {
 	// AN ASSISTANT MESSAGE'S STOP FOLLOWS ITS CONTENT, so the tail reads it.
 	switch lineType(line) {
 	case "message_end":
+		d.asking = false
 		role := windowField(line.Head, "role", false)
 		stop := windowField(line.Tail, "stopReason", true)
 		switch {
@@ -255,6 +261,7 @@ func (d *piEvents) Skipped(line LongLine) {
 			}
 		}
 	case "compaction_end":
+		d.asking = false
 		d.skips.skip()
 	case "":
 		d.undecided++
@@ -277,8 +284,11 @@ func (d *piEvents) Line(line []byte) {
 		d.sessionID = firstNonBlank(ev.ID, d.sessionID)
 	case piExtensionMark:
 		d.marked = true
+	case "turn_start", "compaction_start":
+		d.asking = true
 	case "message_end":
 		if ev.Message != nil && ev.Message.Role == "assistant" {
+			d.asking = false
 			d.assistant(*ev.Message)
 		}
 	case "tool_execution_start":
@@ -290,9 +300,11 @@ func (d *piEvents) Line(line []byte) {
 			d.entry(*ev.Entry)
 		}
 	case "auto_retry_start":
+		d.lost = d.lost || !piRefused.MatchString(ev.ErrorMessage) && !piUnsent.MatchString(ev.ErrorMessage)
 		d.transcript.add(activityline.Words(activityline.TagError, fmt.Sprintf("retrying (attempt %d of %d): %s",
 			ev.Attempt, ev.MaxAttempts, firstLine(ev.ErrorMessage, transcriptDetailLimit))))
 	case "compaction_end":
+		d.asking = false
 		d.compacted(ev)
 	case "agent_settled":
 		d.settled, d.aborted = true, ev.Aborted
@@ -454,6 +466,28 @@ func (d *piEvents) Requests() int { return d.requests }
 // InFlight implements [Decoder]: none, as the extension aborts the turn
 // before its request (measured on 1.6.0: a cap of 3, 3 requests).
 func (d *piEvents) InFlight() int { return 0 }
+
+// piRefused matches the words of a failed attempt that state the status its
+// vendor refused it with, which bills nothing: measured on 1.6.0, a 500's open
+// with `500: ` where a connection dropped mid-reply says `terminated: …`. pi
+// states a retry's cause in words alone, and a client that gives no status has
+// the refusal's own: throttled, over a quota or a rate, or overloaded.
+var piRefused = regexp.MustCompile(`(?i)^[45][0-9][0-9]\b|\bstatus(?: code)?:? [45][0-9][0-9]\b` +
+	`|throttl|rate.?limit|too many requests|quota|overloaded|service.?unavailable|internal.?server.?error`)
+
+// piUnsent matches those of one whose connection was never made, so that no
+// vendor was sent it: Node's codes for a refused port (measured on 1.6.0) and an
+// unknown host.
+var piUnsent = regexp.MustCompile(`\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b`)
+
+// lostRequest implements [requestLoser]: pi runs no sub-agent of its own.
+func (d *piEvents) lostRequest() bool { return d.lost }
+
+// unanswered implements [unanswerer]: pi dies on its end's signal and says
+// nothing more, so a turn or a compaction begun with no message ended after it
+// is a request cut off. One refused ended in an error's message, and pi waits to
+// try again before it begins the next turn (measured on 1.6.0).
+func (d *piEvents) unanswered() bool { return d.asking }
 
 // counted counts the request one assistant message ended. PI WRITES EVERY
 // FAILED ATTEMPT AS A MESSAGE OF ITS OWN (`stopReason: "error"`), then retries

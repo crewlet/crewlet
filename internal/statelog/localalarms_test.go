@@ -98,7 +98,7 @@ func TestEvaluateLocalJudgesNoOtherRule(t *testing.T) {
 func TestSpendUnreadStandsOnACutFigure(t *testing.T) {
 	t.Parallel()
 	r := statelog.Reading{SpendUnread: 2, SpendUnreadUnknown: 0, SpendUnreadSeat: "swe",
-		SpendUnreadAgo: time.Hour}
+		SpendUnreadHarness: "codex 0.172.0", SpendUnreadWhy: "its reason", SpendUnreadAgo: time.Hour}
 	var found *statelog.Alarm
 	for _, a := range statelog.EvaluateLocal(r) {
 		if a.Kind == statelog.KindSpendUnread {
@@ -110,5 +110,7 @@ func TestSpendUnreadStandsOnACutFigure(t *testing.T) {
 		t.Fatal("two cut launches raise no spend_unread")
 	case !strings.Contains(found.Detail, "0 unknown, 2 cut"):
 		t.Errorf("spend_unread's detail %q does not name its kinds, 0 unknown and 2 cut", found.Detail)
+	case !strings.Contains(found.Detail, "swe's on codex 0.172.0, ") || !strings.HasSuffix(found.Detail, " ago: its reason)"):
+		t.Errorf("spend_unread's detail %q does not name the newest's release and reason", found.Detail)
 	}
 }

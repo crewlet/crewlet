@@ -206,7 +206,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	// THE BRIEF KEPT, so the relaunch after a discard hands the same words.
 	line(`cat > %s || { echo 'crewlet: the brief could not be kept for Hermes, so the run does not start' >&2; exit 1; }`,
 		q(paths.HermesBrief()))
-	line(`rm -f %s %s`, q(paths.HermesRecord()), q(paths.HermesStderr()))
+	line(`rm -f %s %s %s`, q(paths.HermesRecord()), q(paths.HermesOpenRequests()), q(paths.HermesStderr()))
 	line(`sp=; [ ! -s %s ] || sp=$(cat %s)`, q(paths.HermesSystem()), q(paths.HermesSystem()))
 	// WHERE THIS LAUNCH'S ROWS BEGIN in the store, for its notes' confirm
 	// ([Hermes.notesHeld]); none written where it cannot be read.
@@ -316,12 +316,15 @@ gwgone() { ! kill -0 "$gp" 2> /dev/null || if [ -r /proc/self/stat ]; then { rea
 }
 
 // hermesRecordLines is the part of a run's script that adds to its stream the
-// responses the run's plugin recorded ([hermesRequestEvent]), or that the
-// record is there and cannot be read ([unreadRecordShell]).
+// responses the run's plugin recorded ([hermesRequestEvent]) and its
+// [lostRequestMark] lines as they are, or that the
+// record is there and cannot be read ([unreadRecordShell]); and [unansweredMark]
+// where the plugin left one ([Paths.HermesOpenRequests]).
 func hermesRecordLines(paths Paths) string {
-	record := shellword.Quote(paths.HermesRecord())
-	return unreadRecordShell + `if crrecord ` + record + `; then sed 's/^/{"type":"` + hermesRequestEvent +
-		`","line":/; s/$/}/' ` + record + " || crunread; fi\n" + recordsRead()
+	record, open := shellword.Quote(paths.HermesRecord()), shellword.Quote(paths.HermesOpenRequests())
+	return unreadRecordShell + `if crrecord ` + record + `; then sed -e '/^` + lostRequestMark + `$/b' -e 's/^/{"type":"` + hermesRequestEvent +
+		`","line":/' -e 's/$/}/' ` + record + " || crunread; fi\n" +
+		`if crrecord ` + open + `; then grep -x -F -m 1 -e '` + unansweredMark + `' ` + open + "; fi\n" + recordsRead()
 }
 
 // hermesDiscard relaunches the client once where Hermes refused to run the
@@ -410,7 +413,7 @@ func (Hermes) Parse(stdout []byte) sandbox.Result { return decodeAll(&hermesEven
 // and the system prompt with the checkouts' sections.
 func (Hermes) artifactFiles(p Paths) []string {
 	return []string{p.HermesOverlay(), p.HermesManagedEnv(), p.HermesOverlayStaged(), p.HermesOverlayFresh(), p.HermesPluginConfig(),
-		p.HermesRecord(), p.HermesNotesURL(), p.HermesNotesURLFresh(), p.HermesSkillsURL(),
+		p.HermesRecord(), p.HermesOpenRequests(), p.HermesNotesURL(), p.HermesNotesURLFresh(), p.HermesSkillsURL(),
 		p.HermesSkillsURLFresh(), p.HermesBrief(), p.HermesStderr(), p.HermesCarry(), p.HermesCarryErrors(),
 		p.HermesRecordRead(), p.HermesRunStart(), p.HermesNoteHelper(), p.HermesCheckoutLaunch(),
 		p.HermesCheckoutSections(), p.HermesSystem()}

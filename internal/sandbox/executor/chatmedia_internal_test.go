@@ -10,46 +10,14 @@ import (
 )
 
 // inlineData is an `inlineData` object of mime whose data is n bytes of
-// base64, its data first where first says so, as Gemini CLI 0.70.0's read_file
-// writes one (an MCP tool's writes its mimeType first).
+// base64, its data first where first says so, as a read_file answer writes
+// one (an MCP tool's writes its mimeType first).
 func inlineData(mime string, n int, first bool) string {
 	data := `"data":"` + strings.Repeat("A", n) + `"`
 	if first {
 		return `{"inlineData":{` + data + `,"mimeType":"` + mime + `"}}`
 	}
 	return `{"inlineData":{"mimeType":"` + mime + `",` + data + `}}`
-}
-
-// geminiMediaLines are Gemini CLI session lines holding media of n bytes in
-// every place 0.70.0 writes it that a person's read, a collection's and the
-// count read alike: a person's part and a reply's, of an image and of another
-// medium, either member first; a call's result whose answer carries it, and
-// one beside it.
-func geminiMediaLines(n int) []string { return made(geminiMediaLineMakers(n)) }
-
-// geminiMediaLineMakers builds each of [geminiMediaLines] alone, so a case
-// holds only its own.
-func geminiMediaLineMakers(n int) []func() string {
-	answer := func(parts string) string {
-		return `{"functionResponse":{"id":"c1","name":"read_file","response":{"output":"Binary content provided ` +
-			`(1 item(s))."}` + parts + `}}`
-	}
-	return []func() string{
-		func() string {
-			return geminiSessionLine("user", "u5", `[{"text":"look"},`+inlineData("image/png", n, false)+`]`, "")
-		},
-		func() string {
-			return geminiSessionLine("gemini", "m5", `[`+inlineData("application/pdf", n, true)+`,{"text":"read"}]`, "")
-		},
-		func() string {
-			return geminiSessionLine("gemini", "m6", `"reading"`, `,"toolCalls":[{"id":"c1","name":"read_file","args":{},`+
-				`"result":[`+answer(`,"parts":[`+inlineData("image/png", n, true)+`]`)+`]}]`)
-		},
-		func() string {
-			return geminiSessionLine("gemini", "m7", `"reading"`, `,"toolCalls":[{"id":"c1","name":"read_file","args":{},`+
-				`"result":[`+answer("")+`,`+inlineData("video/mp4", n, false)+`]}]`)
-		},
-	}
 }
 
 // made is what each of makers builds, in order.
@@ -59,19 +27,6 @@ func made(makers []func() string) []string {
 		out[i] = m()
 	}
 	return out
-}
-
-// geminiCountMediaLines are the lines the count reads alike, and a person's
-// read shows otherwise (its place where the oracle shows its bytes): an answer
-// whose response carries media a model refuses (`__binary_injection__`), and a
-// text that is a data URL.
-func geminiCountMediaLines(n int) []string {
-	return []string{
-		geminiSessionLine("gemini", "m8", `"reading"`, `,"toolCalls":[{"id":"c1","name":"read_file","args":{},`+
-			`"result":[{"functionResponse":{"id":"c1","name":"read_file","response":{"output":"o",`+
-			`"__binary_injection__":[`+inlineData("audio/x-aiff", n, true)+`]}}}]}]`),
-		geminiSessionLine("user", "u6", `[{"text":"`+imageURL(n)+`"}]`, ""),
-	}
 }
 
 // qwenMediaLines are Qwen Code chat-file records holding media of n bytes in
@@ -118,13 +73,13 @@ func qwenCountMediaLineMakers(n int) []func() string {
 // chatMediaKB is the size of the media the differentials' lines hold.
 const chatMediaKB = 3 << 10
 
-// A CHAT LINE PAST THE BOUND ON ITS MEDIA IS READ, IT PASSED: Qwen Code's and
-// Gemini CLI's counts, the meter and a collection's read read a line whose
-// media run to 12 MiB, past the count's 8 MiB bound, in every place each
-// writes it, and a line of 100 MiB of media to the count, as does a Qwen Code
-// summary's read of a compaction's kept history; their figures are
-// those of the same line holding a kibibyte, but where a medium's size is the
-// count's (an answer's, which the walk measures as the oracle does).
+// A CHAT LINE PAST THE BOUND ON ITS MEDIA IS READ, IT PASSED: Qwen Code's
+// count, the meter and a collection's read read a line whose media run to 12
+// MiB, past the count's 8 MiB bound, in every place it writes it, and a line
+// of 100 MiB of media to the count, as does its summary's read of a
+// compaction's kept history; their figures are those of the same line
+// holding a kibibyte, but where a medium's size is the count's (an answer's,
+// which the walk measures as the oracle does).
 //
 // Mutation: count media against the bound, or drop the pass: a case fails.
 func TestAChatLinePastTheBoundOnItsMediaIsReadItPassed(t *testing.T) {
@@ -139,9 +94,6 @@ func TestAChatLinePastTheBoundOnItsMediaIsReadItPassed(t *testing.T) {
 func chatLinePastTheBoundOnItsMedia(t *testing.T) {
 	for _, h := range chatCountHarnesses(t) {
 		lines, sized := qwenMediaLines, qwenCountMediaLines
-		if h.name == "gemini" {
-			lines, sized = geminiMediaLines, geminiCountMediaLines
-		}
 		small := append(lines(1<<10), sized(1<<10)...)
 		for i, line := range append(lines(12<<20), sized(12<<20)...) {
 			record := h.base + "\n" + line + "\n" + h.base + "\n"
@@ -171,14 +123,6 @@ func chatLinePastTheBoundOnItsMedia(t *testing.T) {
 	}); err != nil {
 		t.Errorf("a 100 MiB medium fails the count: %v", err)
 	}
-	for _, line := range geminiMediaLines(12 << 20) {
-		takes := []geminiAskedTake{{digest: ItemDigest("one"), until: -1}}
-		note := geminiSessionLine("user", "n", `[{"text":"one"}]`, "")
-		got, err := geminiConfirmed(t.Context(), strings.NewReader(line+"\n"+note+"\n"), takes, maxLineBytes)
-		if err != nil || len(got) != 1 || !got[0] {
-			t.Errorf("a Gemini CLI collection confirms %v (%v) past %.60q, want the note", got, err, line)
-		}
-	}
 	var s summaryRead
 	if _, err := qwenNotesHeld(t.Context(), strings.NewReader(qwenMediaLines(12 << 20)[3]+"\n"), nil, 0, maxLineBytes,
 		&s); err != nil || s.reading().Unread != "" || s.reading().Text == "" {
@@ -196,7 +140,7 @@ func chatLinePastTheBoundOnItsMedia(t *testing.T) {
 }
 
 // A PERSON'S READ OF A CHAT LINE PAST THE BOUND ON ITS MEDIA IS READ: a line of
-// 40 MiB of media in every place each harness writes it, past the 32 MiB a
+// 40 MiB of media in every place Qwen Code writes it, past the 32 MiB a
 // read reads, makes the entries its text makes, the medium shown nowhere it
 // was shown before, and a response holding one shows it as its place.
 //
@@ -214,18 +158,13 @@ func TestAPersonsReadOfAChatLinePastTheBoundOnItsMediaIsRead(t *testing.T) {
 		want    string
 	}
 	var reads []read
-	gemini, qwen := geminiMediaLineMakers(n), qwenMediaLineMakers(n)
-	for i, line := range gemini {
-		reads = append(reads, read{fmt.Sprintf("gemini line %d", i), GeminiCLI{},
-			func() []boundedMember { return geminiMembers([]string{line()}) }, ""})
-	}
+	qwen := qwenMediaLineMakers(n)
 	for i, line := range qwen {
 		reads = append(reads, read{fmt.Sprintf("qwen line %d", i), QwenCode{},
 			func() []boundedMember { return qwenMembers([]string{line()}) }, ""})
 	}
 	// Each read is its own subtest, run beside the others.
 	for _, c := range append(reads, []read{
-		{"gemini", GeminiCLI{}, func() []boundedMember { return geminiMembers([]string{gemini[0]()}) }, "brief: look"},
 		{"qwen", QwenCode{}, func() []boundedMember { return qwenMembers([]string{qwen[0]()}) }, "brief: look"},
 		{"qwen answer", QwenCode{}, func() []boundedMember {
 			return qwenMembers([]string{qwenRecord("assistant",
@@ -289,9 +228,6 @@ func TestAChatLineWhoseTextOutsideItsMediaPassesTheBoundIsRefused(t *testing.T) 
 	words := strings.Repeat("w", codexRolloutLineMaxBytes)
 	for _, h := range chatCountHarnesses(t) {
 		line := qwenRecord("user", `{"text":"`+words+`"}`, inlineData("image/png", 1<<20, true))
-		if h.name == "gemini" {
-			line = geminiSessionLine("user", "u7", `[{"text":"`+words+`"},`+inlineData("image/png", 1<<20, true)+`]`, "")
-		}
 		_, err := countChat(h.release, h.release, func() error {
 			return chatFileLines(t.Context(), strings.NewReader(h.base+"\n"+line+"\n"), h.walk(), new(passBudget))
 		})
@@ -330,10 +266,10 @@ func TestAChatLineOfTheBoundBesideItsMediaIsCountedAndOnePastItNot(t *testing.T)
 	}
 }
 
-// READING A CHAT LINE'S MEDIA HOLDS NONE OF IT: the count's, a Gemini CLI
-// collection's and a Qwen Code person's read's own allocation over media of
-// 12 MiB and 48 MiB is within a mebibyte of its allocation over a kibibyte's,
-// at its least of five runs.
+// READING A CHAT LINE'S MEDIA HOLDS NONE OF IT: Qwen Code's count's, its
+// collection's and a person's read's own allocation over media of 12 MiB and
+// 48 MiB is within a mebibyte of its allocation over a kibibyte's, at its
+// least of five runs.
 //
 // Mutation: hold a medium's bytes: an allocation grows with it.
 func TestReadingAChatLinesMediaHoldsNoneOfIt(t *testing.T) {
@@ -348,11 +284,10 @@ func TestReadingAChatLinesMediaHoldsNoneOfIt(t *testing.T) {
 				return chatFileLines(ctx, bytes.NewReader(body), qwen.walk(), new(passBudget))
 			}
 		}},
-		{"Gemini CLI's collection", func(ctx context.Context, n int) func() error {
-			body := []byte(geminiMediaLines(n)[2] + "\n")
-			takes := []geminiAskedTake{{digest: ItemDigest("one"), until: -1}}
+		{"Qwen Code's collection", func(ctx context.Context, n int) func() error {
+			body := []byte(qwenMediaLines(n)[2] + "\n")
 			return func() error {
-				_, err := geminiConfirmed(ctx, bytes.NewReader(body), takes, maxLineBytes)
+				_, err := qwenNotesHeld(ctx, bytes.NewReader(body), noteOne, 0, maxLineBytes, nil)
 				return err
 			}
 		}},

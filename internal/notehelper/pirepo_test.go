@@ -133,7 +133,7 @@ func TestAPiFiringHandsItsClonesFilesWithinItsRoom(t *testing.T) {
 	if len(b) > cost("c", "CLAUDE.md", c) || cost("b", "AGENTS.md", b) <= cost("c", "CLAUDE.md", c) {
 		t.Fatal("b's text must fit the room c takes and its frame must not")
 	}
-	r.launchWith(t, piSpec(r.skills), false, "")
+	r.launchWith(t, piSpec(r.skills), false)
 	r.add(t, map[string]string{"a/.git/": "", "a/AGENTS.md": a, "b/.git/": "", "b/AGENTS.md": b, "c/.git/": "",
 		"c/CLAUDE.md": c})
 	line := piLeftOut(filepath.Join(work, "b", "AGENTS.md"))
@@ -170,7 +170,7 @@ func TestAPiFiringCountsCharactersAsPiDoes(t *testing.T) {
 		if piUnits(text) != 120 || len(text) <= piUnits(text) {
 			t.Fatalf("the text counts %d units in %d bytes, want 120 in more", piUnits(text), len(text))
 		}
-		r.launchWith(t, piSpec(r.skills), false, "")
+		r.launchWith(t, piSpec(r.skills), false)
 		r.add(t, map[string]string{"late/.git/": "", "late/AGENTS.md": text})
 		want := piFramed(work, "late", "AGENTS.md", text)
 		if short == 1 {
@@ -194,7 +194,7 @@ func TestAPiFiringInASmallRoomNamesItsFiles(t *testing.T) {
 	for _, room := range []int{4 << 10, 64} {
 		r := newRepoRun(t, nil)
 		work := r.workdir(t)
-		r.launchWith(t, piSpec(r.skills), false, "")
+		r.launchWith(t, piSpec(r.skills), false)
 		r.add(t, map[string]string{"late/.git/": "", "late/AGENTS.md": strings.Repeat("L", 1_000)})
 		want := ""
 		if room > 64 {
@@ -217,7 +217,7 @@ func TestAPiFiringInASmallRoomKeepsWhatItLeftOut(t *testing.T) {
 	const room = 6_000
 	r := newRepoRun(t, nil)
 	work := r.workdir(t)
-	r.launchWith(t, piSpec(r.skills), false, "")
+	r.launchWith(t, piSpec(r.skills), false)
 	files := map[string]string{"late/.git/": "", "late/AGENTS.md": strings.Repeat("L", 10_000)}
 	for i := range 30 {
 		files[fmt.Sprintf("late/.agents/skills/s%02d/SKILL.md", i)] = fmt.Sprintf("---\nname: s%02d\ndescription: %s\n---\n",
@@ -256,7 +256,7 @@ func TestAPiFiringClaimsOnlyTheCheckoutsItCanName(t *testing.T) {
 func piFiringNamesWhatItClaims(t *testing.T, room int) {
 	r := newRepoRun(t, nil)
 	work := r.workdir(t)
-	r.launchWith(t, piSpec(r.skills), false, "")
+	r.launchWith(t, piSpec(r.skills), false)
 	files := map[string]string{"a-skills/.git/": ""}
 	for i := range 40 {
 		for _, group := range []string{"web", "infra"} {
@@ -308,7 +308,7 @@ func piFiringNamesWhatItClaims(t *testing.T, room int) {
 func TestAPiFiringNeverReadsAFileItLeavesOut(t *testing.T) {
 	for _, room := range []int{6_000, piRoomed} {
 		r := newRepoRun(t, nil)
-		r.launchWith(t, piSpec(r.skills), false, "")
+		r.launchWith(t, piSpec(r.skills), false)
 		r.add(t, map[string]string{"huge/.git/": "", "huge/AGENTS.md": ""})
 		file := filepath.Join(r.workdir(t), "huge", "AGENTS.md")
 		if err := os.Truncate(file, 256<<20); err != nil {

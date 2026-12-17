@@ -4,15 +4,11 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -31,7 +27,7 @@ type chatCountHarness struct {
 	release          string
 }
 
-// chatCountHarnesses is Qwen Code's and Gemini CLI's.
+// chatCountHarnesses is Qwen Code's.
 func chatCountHarnesses(t *testing.T) []chatCountHarness {
 	t.Helper()
 	return []chatCountHarness{
@@ -40,11 +36,6 @@ func chatCountHarnesses(t *testing.T) []chatCountHarness {
 			fixtures: chatFixtures(t, "qwen/0.28.4", "chat-*.jsonl"), base: qwenCountBase,
 			variants: qwenCountVariants(), twices: qwenCountTwices(), member: qwenChatMember,
 			memberName: qwenMember.Name, release: qwenRelease()},
-		{name: "gemini", walk: func() chatCounter { return newGeminiCounting() },
-			whole:    func() countWhole { return newGeminiCountingWhole() },
-			fixtures: chatFixtures(t, "gemini/0.70.0", "session-*.jsonl"), base: geminiCountBase,
-			variants: geminiCountVariants(), twices: geminiCountTwices(), member: geminiChatMember,
-			memberName: geminiMember.Name, release: geminiRelease()},
 	}
 }
 
@@ -168,191 +159,12 @@ func qwenCountTwices() []string {
 	}
 }
 
-// geminiCountBase is a Gemini CLI header and a person's record.
-const geminiCountBase = `{"sessionId":"s","projectHash":"h","startTime":"t","kind":"main"}` + "\n" +
-	`{"id":"b0","type":"user","content":[{"text":"hello"}]}`
-
-// geminiCountVariants is a line of every shape Gemini CLI's count reads, each
-// member in every shape its whole-line decode took or refused.
-func geminiCountVariants() []string {
-	long, past := strings.Repeat("i", 300), strings.Repeat("r", sandbox.RestartIDMaxBytes+1)
-	at := strings.Repeat("r", sandbox.RestartIDMaxBytes)
-	big := strings.Repeat("words ", 20_000)
-	rec := func(id, kind, rest string) string { return `{"id":"` + id + `","type":"` + kind + `"` + rest + `}` }
-	var out []string
-	for _, content := range []string{`null`, `"a text é 😀"`, `"` + big + `"`, `"` + big + redact.Marker + `x]"`,
-		`5`, `true`, `{"text":"one part"}`, `[]`, `[null]`, `[1]`, `[{"text":"t"},{"text":5}]`,
-		`[{"text":"<state_snapshot>s</state_snapshot>"}]`, `[{"text":" \n\t<state_snapshot>s"}]`,
-		`[{"text":" <state_snapshot>s"}]`, `[{"text":"<state_snap"}]`, `[{"text":"x"},{"text":"<state_snapshot>"}]`,
-		`[{"text":"` + big + `"},{"text":"é` + big + `"},{"text":"` + big + redact.Marker + `"}]`,
-		`[{"text":"a\u0000b\"c\\d\b\f\n\r\t\u001f \ud800 \udc00😀 ☃"}]`,
-		`[{"functionResponse":{"id":"c1","name":"run","response":{"output":"o","n":[1,2.5,1e3,-0,true,null]}}}]`,
-		`[{"functionResponse":{"name":"run","response":{"output":"no id"}}},{"functionResponse":{"id":"","response":"x"}}]`,
-		`[{"functionResponse":{"id":5,"name":5}},{"functionResponse":{"id":"c2","response":null}},{"functionResponse":{"id":"c3"}}]`,
-		`[{"functionResponse":{"id":"c4","response":{},"parts":[{"inlineData":{}}]}},{"functionResponse":{"id":"c5","parts":null}}]`,
-		`[{"functionResponse":"x"}]`, `[{"functionResponse":null,"text":null,"inlineData":null,"fileData":null,"other":[1]}]`,
-		`[{"inlineData":{"data":"AA=="}}]`, `[{"fileData":{"uri":"f"}}]`, `[{"text":"t","functionResponse":{"id":"c6"}}]`,
-		`[{"functionCall":{"id":"c7","name":"n","args":{"a":[1,2.5e3,true,null,"s\n\u0001é😀"],"a":{"b":1.50}}}}]`,
-		`[{"functionCall":{"name":"no id","args":{}}},{"functionCall":{"id":"","name":"empty"}},{"functionCall":{"id":5}}]`,
-		`[{"functionCall":"x"}]`, `[{"functionCall":null,"thought":true}]`, `[{}]`, `[{"other":{"deep":[[[]]]}}]`,
-		`[{"functionCall":{"id":"` + long + `","name":"` + long + `"}}]`,
-		`[{"functionResponse":{"id":"` + long + `","name":"n","response":{}}}]`,
-		`[{"functionCall":{"id":"c8","name":"n"},"functionResponse":{"id":"c8"}}]`,
-	} {
-		out = append(out, rec("r1", "user", `,"content":`+content), rec("r2", "gemini", `,"content":`+content))
-	}
-	for _, thoughts := range []string{`null`, `[]`, `[null]`, `"x"`, `[5]`, `[{"subject":"S","description":"D"}]`,
-		`[{"subject":"","description":"only"}]`, `[{"description":"none"},{"subject":"s"}]`,
-		`[{"subject":5,"description":"d"}]`, `[{"subject":"s","description":null}]`,
-		`[{"subject":"` + big + `","description":"` + big + `"}]`, `[{"subject":"é","description":"` + big + `"}]`,
-		`[{"subject":"` + redact.Marker + `","description":"` + big + `"}]`} {
-		out = append(out, rec("r3", "gemini", `,"content":"","thoughts":`+thoughts))
-	}
-	for _, calls := range []string{`null`, `[]`, `[null]`, `"x"`, `[5]`,
-		`[{"id":"t1","name":"n","args":{"q":"v"},"result":[{"functionResponse":{"id":"t1","name":"n","response":{"output":"o"}}}]}]`,
-		`[{"id":"t2","args":{},"result":[{"functionResponse":{"name":"n","response":{}}}]}]`,
-		`[{"id":"t3","name":null}]`, `[{"id":5,"name":"n","args":[1]}]`, `[{"name":"n"}]`, `[{"id":"t4","name":5}]`,
-		`[{"id":"t5","name":"n","result":"x"}]`, `[{"id":"t6","name":"n","result":[1,null,{"functionResponse":null}]}]`,
-		`[{"id":"t7","name":"n","result":[{"functionResponse":"x"}]}]`,
-		`[{"id":"t8","name":"n","result":[{"functionResponse":{"parts":[1]}}]},{"id":"t9","name":"m"}]`,
-		`[{"id":"` + long + `","name":"n","args":{}}]`} {
-		out = append(out, rec("r4", "gemini", `,"content":"","toolCalls":`+calls))
-	}
-	for _, id := range []string{`"` + at + `"`, `"` + past + `"`, `"` + long + `"`, `""`, `5`, `null`} {
-		out = append(out, geminiCompressionOf(id), `{"id":`+id+`,"type":"user","content":"plain"}`)
-	}
-	// A COMPRESSION IS ITS THREE LINES' FORMS ([geminiCompressionLines]): each
-	// line but in its form, apart, or with white space about it.
-	set, ack := `{"$set":{"sessionId":"s"}}`, `{"id":"a","timestamp":"t","type":"gemini","content":[{"text":"`+geminiAck+`"}]}`
-	user := `{"id":"c","timestamp":"t","type":"user","content":[{"text":"<state_snapshot>s"}]}`
-	out = append(out, set+"\n"+user, user+"\n"+ack, set+"\n"+user+"\n"+set+"\n"+ack,
-		set+"\n"+`{"id":"c","type":"user","timestamp":"t","content":[{"text":"s"}]}`+"\n"+ack,
-		set+"\n"+`{"id":"c","timestamp":"t","type":"user","content":"s"}`+"\n"+ack,
-		`{"$set":{"sessionId":"s","x":1}}`+"\n"+user+"\n"+ack,
-		set+"\n"+user+"\n"+`{"id":"a","timestamp":"t","type":"gemini","content":[{"text":"Got it."}]}`,
-		set+"\n"+user+"\n"+strings.TrimSuffix(ack, "}")+`,"x":1}`,
-		" "+set+" \n "+user+"\n"+ack+" ",
-		set+"\n"+`{"id":"c","timestamp":"t","type":"user","content":[{"text":"`+strings.Repeat("w", 3*lineFormMaxBytes)+
-			`"}]}`+"\n"+ack,
-		set+"\n"+user+"\n"+ack+"\n"+set+"\n"+user+"\n"+ack)
-	out = append(out, `{"type":"user","content":"no id"}`, rec("r5", "info", `,"content":"x"`),
-		`{"id":"r6","content":"no type"}`, `{"id":"r7","type":null}`, `{"id":"r8","type":5}`,
-		`{"content":[{"text":"type last"}],"id":"r9","type":"gemini"}`,
-		`{"$set":{"lastUpdated":"t"}}`, `{"$set":null,"id":"r10","type":"user","content":"x"}`,
-		`{"$rewindTo":"b0"}`, `{"sessionId":"s","type":"user","id":"r11","content":"x"}`, `{"sessionId":null}`,
-		`{"$patch":{"updates":[{"id":"b0","content":[{"text":"rewritten"}]},{"id":"p1","type":"x",`+
-			`"content":[{"functionCall":{"id":"pc","name":"n"}}]}],"removeIds":["p0","b0"]}}`,
-		`{"$patch":{"removeIds":["b0",null]}}`, `{"$patch":{"removeIds":[5]}}`, `{"$patch":{"removeIds":"b0"}}`,
-		`{"$patch":{"orderIds":["b0"]}}`, `{"$patch":{"orderIds":null,"updates":null}}`,
-		`{"$patch":{"updates":[5]}}`, `{"$patch":{"updates":[null]}}`, `{"$patch":{"updates":"x"}}`, `{"$patch":5}`,
-		`{"$patch":[]}`, `{"$patch":null,"id":"r12","type":"user","content":"x"}`,
-		`{"$patch":{"updates":[{"content":"no id"}]}}`,
-		`{"$patch":{"updates":[{"id":"`+long+`","content":[{"text":"<state_snapshot>"}]}]}}`,
-		`{"id":"r13","type":"user","content":"a raw `+" "+` separator"}`,
-		`{"id":"r14","type":"user","content":"an escaped   separator"}`,
-		`{"id":"r15","type":"user","content":"an escaped \U2029 separator"}`,
-		`{"id":"r16","type":"user","content":"six characters \\u2028"}`,
-		`{"id":"r16","type":"user","content":"six characters \\U2029, the u upper case"}`,
-		`{"id":"r17","type":"user","content":"a   space"}`,
-		`{"id":"r18","type":"user","content":"`+"\xff"+` invalid"}`,
-		`{"ID":"r19","type":"user","content":"another key"}`)
-	out = append(out, geminiPieceEdgeLines()...)
-	out = append(out, append(geminiMediaLines(chatMediaKB), geminiCountMediaLines(chatMediaKB)...)...)
-	return append(out, geminiFormHeadEdgeLines()...)
-}
-
-// geminiPieceEdgeLines puts a separator or a marker across the edge of a
-// line's first piece, at each byte it may split at: a separator is judged on
-// the line's pieces, the first its first [lineChunkBytes], so `\u2028` and a
-// raw U+2029 start [lineSeparatorMaxBytes] before it to one byte before; a
-// marker on the text's, as long, so [redact.Marker] starts its length before
-// the text's edge to one byte before. A text past 100,000 units holding a
-// character not ASCII is charged otherwise for a marker.
-func geminiPieceEdgeLines() []string {
-	var out []string
-	head := len(`{"id":"r20","type":"user","content":"`)
-	for off := lineChunkBytes - head - lineSeparatorMaxBytes; off < lineChunkBytes-head; off++ {
-		out = append(out, `{"id":"r20","type":"user","content":"`+strings.Repeat("a", off)+`\u2028"}`,
-			`{"id":"r21","type":"user","content":"`+strings.Repeat("a", off)+"\u2029"+`"}`)
-	}
-	for off := lineChunkBytes - len(redact.Marker); off < lineChunkBytes; off++ {
-		out = append(out, `{"id":"r22","type":"user","content":"`+strings.Repeat("a", off)+redact.Marker+
-			strings.Repeat("b", 40_000)+`é"}`)
-	}
-	return out
-}
-
-// geminiFormHeadEdgeLines is a compression whose line meets the head a form
-// is read within ([lineFormMaxBytes]): the summary's opening form ending a
-// byte short of it, at it and a byte past it, and its reply, a whole form,
-// led or trailed by white space to each of them, the line judged trimmed
-// whole ([lineFormHead]); each torn as well (eachChatCountRecord).
-func geminiFormHeadEdgeLines() []string {
-	set := `{"$set":{"sessionId":"s"}}`
-	ack := `{"id":"a","timestamp":"t","type":"gemini","content":[{"text":"` + geminiAck + `"}]}`
-	user := `{"id":"c","timestamp":"t","type":"user","content":[{"text":"<state_snapshot>s"}]}`
-	opening := len(`{"id":"c","timestamp":"` + `","type":"user","content":[`)
-	var out []string
-	for _, n := range []int{lineFormMaxBytes - 1, lineFormMaxBytes, lineFormMaxBytes + 1} {
-		out = append(out, set+"\n"+`{"id":"c","timestamp":"`+strings.Repeat("t", n-opening)+
-			`","type":"user","content":[{"text":"<state_snapshot>s"}]}`+"\n"+ack,
-			set+"\n"+user+"\n"+strings.Repeat(" ", n-len(ack))+ack,
-			set+"\n"+user+"\n"+ack+strings.Repeat(" ", n-len(ack)))
-	}
-	return out
-}
-
-// geminiCompressionOf is a Gemini CLI compression's three lines, its summary's
-// record of the id, as JSON, given ([geminiCompressionLines]).
-func geminiCompressionOf(id string) string {
-	return `{"$set":{"sessionId":"s"}}` + "\n" + `{"id":` + id +
-		`,"timestamp":"t","type":"user","content":[{"text":"<state_snapshot>s"}]}` + "\n" +
-		`{"id":"a","timestamp":"t","type":"gemini","content":[{"text":"` + geminiAck + `"}]}`
-}
-
-// geminiCountTwices is a line of every member Gemini CLI's count reads written
-// twice ([twice]).
-func geminiCountTwices() []string {
-	rec := func(rest string) string { return `{"id":"t","type":"user"` + rest + `}` }
-	return []string{
-		`{"id":"a","id":"b","type":"user","content":"x"}`, `{"id":"a","type":"x","type":"user","content":"x"}`,
-		rec(`,"content":"x","content":"y"`), rec(`,"thoughts":[],"thoughts":[]`), rec(`,"toolCalls":[],"toolCalls":[]`),
-		rec(`,"$set":{},"$set":{}`), rec(`,"$rewindTo":"a","$rewindTo":"b"`), `{"sessionId":"a","sessionId":"b"}`,
-		`{"$patch":{},"$patch":{}}`, `{"$patch":{"updates":[],"updates":[]}}`, `{"$patch":{"removeIds":[],"removeIds":[]}}`,
-		`{"$patch":{"orderIds":null,"orderIds":null}}`, `{"$patch":{"updates":[{"id":"a","id":"b"}]}}`,
-		rec(`,"content":[{"text":"a","text":"b"}]`), rec(`,"content":[{"functionResponse":{},"functionResponse":{}}]`),
-		rec(`,"content":[{"functionCall":{},"functionCall":{}}]`), rec(`,"content":[{"inlineData":{},"inlineData":{}}]`),
-		rec(`,"content":[{"fileData":{},"fileData":{}}]`), rec(`,"content":[{"functionCall":{"id":"a","id":"b"}}]`),
-		rec(`,"content":[{"functionCall":{"name":"a","name":"b"}}]`),
-		rec(`,"content":[{"functionResponse":{"id":"a","id":"b"}}]`),
-		rec(`,"content":[{"functionResponse":{"name":"a","name":"b"}}]`),
-		rec(`,"content":[{"functionResponse":{"response":1,"response":2}}]`),
-		rec(`,"content":[{"functionResponse":{"parts":1,"parts":2}}]`),
-		rec(`,"thoughts":[{"subject":"a","subject":"b"}]`), rec(`,"thoughts":[{"description":"a","description":"b"}]`),
-		rec(`,"toolCalls":[{"id":"a","id":"b","name":"n"}]`), rec(`,"toolCalls":[{"name":"a","name":"b"}]`),
-		rec(`,"toolCalls":[{"name":"n","args":1,"args":2}]`), rec(`,"toolCalls":[{"name":"n","result":[],"result":[]}]`),
-		rec(`,"toolCalls":[{"name":"n","result":[{"functionResponse":{},"functionResponse":{}}]}]`),
-	}
-}
-
-// countReplayMaxBytes bounds the count recordings each variant is replayed
-// after, a record a variant. SAFE because a variant after a recording meets
-// only the state the count keeps of it, never its bytes: the ids it kept,
-// calls left open and patched or removed records, a compression open or a
-// restart named. The five Gemini CLI recordings past it (0.9 to 22.7 MB)
-// carry those same kinds, each also in a smaller one (g2hi's and m4a's
-// captures in g3as and c5hi; patches, removals and compressions in
-// compressed.run1 and run2), and every variant at once still follows each.
-// Replayed a variant at a time, they were nine tenths of the time.
-const countReplayMaxBytes = 512 << 10
-
 // eachChatCountRecord hands each every chat file the differential counts for
 // h, one at a time: each recording whole, each variant alone after the base,
-// torn, and after each count recording within [countReplayMaxBytes], every
-// variant at once after the base and after each larger count recording, and
-// lines at and past the bound. Each record is its own subtest of t, run beside
-// the others, and built only once its subtest runs: every subtest waits for t
-// to return, and records built before held thousands of them, most of a
+// torn, and after each count recording, every variant at once after the base,
+// and lines at and past the bound. Each record is its own subtest of t, run
+// beside the others, and built only once its subtest runs: every subtest waits
+// for t to return, and records built before held thousands of them, most of a
 // mebibyte each, at once (#2432).
 func eachChatCountRecord(t *testing.T, h chatCountHarness, check func(t *testing.T, name, record string)) {
 	each := func(name string, record func() string) {
@@ -361,15 +173,11 @@ func eachChatCountRecord(t *testing.T, h chatCountHarness, check func(t *testing
 			check(t, name, record())
 		})
 	}
-	var replayed, larger []chatFixture
+	var replayed []chatFixture
 	for _, f := range h.fixtures {
 		each(f.name, func() string { return strings.Join(f.lines, "\n") + "\n" })
-		switch {
-		case !strings.Contains(f.name, "/count/"):
-		case len(strings.Join(f.lines, "\n")) <= countReplayMaxBytes:
+		if strings.Contains(f.name, "/count/") {
 			replayed = append(replayed, f)
-		default:
-			larger = append(larger, f)
 		}
 	}
 	for i, v := range append(h.variants, boundedLines()...) {
@@ -383,9 +191,6 @@ func eachChatCountRecord(t *testing.T, h chatCountHarness, check func(t *testing
 	}
 	every := strings.Join(h.variants, "\n") + "\n"
 	each("every line", func() string { return h.base + "\n" + every })
-	for _, f := range larger {
-		each("every line after "+f.name, func() string { return strings.Join(f.lines, "\n") + "\n" + every })
-	}
 	pad := func(n int) string {
 		line := h.base[strings.LastIndexByte(h.base, '\n')+1:]
 		return line[:len(line)-1] + `,"pad":"` + strings.Repeat("x", n-len(line)-len(`,"pad":""`)) + `"}`
@@ -397,18 +202,17 @@ func eachChatCountRecord(t *testing.T, h chatCountHarness, check func(t *testing
 	each("a last line past the bound, torn", func() string { return h.base + "\n" + pad(codexRolloutLineMaxBytes+1) })
 }
 
-// A CHAT COUNT ON THE WALK IS ITS WHOLE-LINE READ: Qwen Code's and Gemini
-// CLI's counts, read on the walk holding no line, are their whole-line reads'
+// A CHAT COUNT ON THE WALK IS ITS WHOLE-LINE READ: Qwen Code's count, read on
+// the walk holding no line, is its whole-line read's
 // (chatcountwhole_internal_test.go) over every recorded chat file and a line
-// of every shape each reads, alone, torn, after each count recording within
-// [countReplayMaxBytes] and all at once, at and past the line bound; with what a take's scrub took out and
+// of every shape it reads, alone, torn, after each count recording and all at
+// once, at and past the line bound; with what a take's scrub took out and
 // without; and the meter reads the same in 17-byte pieces. A COUNT BELOW ITS
 // ORACLE'S would hand a call a held telling never owed: no case may differ.
 //
-// Mutation: a Qwen Code message a byte short, a Gemini CLI text a quarter
-// short; a part's answer, a call, a removal or a summary dropped; a line one
-// member refuses read; images counted in parts that do not read; a separator
-// escaped in upper case, or one or a marker across two pieces, missed.
+// Mutation: a Qwen Code message a byte short; a part's answer, a call or a
+// compression's summary dropped; a line one member refuses read; or images
+// counted in parts that do not read.
 func TestAChatCountOnTheWalkIsItsWholeLineRead(t *testing.T) {
 	t.Parallel()
 	for _, h := range chatCountHarnesses(t) {
@@ -466,11 +270,10 @@ func TestAChatCountsKeyWrittenTwiceLeavesItUnread(t *testing.T) {
 }
 
 // A CHAT COUNT PAST ITS CALLS' BOUND IS UNREAD: a Qwen Code message of more
-// than [qwenCountIDs] calls, or more left open, and a Gemini CLI record of
-// more than [geminiCountBaseIDs] answers and calls, are unread rather than
-// held; one at the bound is counted as its whole-line read counts it.
+// than [qwenCountIDs] calls, or more left open, is unread rather than held;
+// one at the bound is counted as its whole-line read counts it.
 //
-// Mutation: lift either bound, or count one more toward it: a case fails.
+// Mutation: lift the bound, or count one more toward it: a case fails.
 func TestAChatCountPastItsCallsBoundIsUnread(t *testing.T) {
 	t.Parallel()
 	calls := func(n int, part func(i int) string) string {
@@ -485,25 +288,16 @@ func TestAChatCountPastItsCallsBoundIsUnread(t *testing.T) {
 			return fmt.Sprintf(`{"functionCall":{"id":"c%d"}}`, from+i)
 		}) + `]}}`
 	}
-	// ONE ID FOR EVERY CALL, so the record's entries pass the bound while the
-	// count's ids stay far below its own ([geminiCountIDs]).
-	geminiCall := func(int) string { return `{"functionCall":{"id":"c","name":"n"}}` }
-	geminiRecord := func(n int) string {
-		return `{"id":"g","type":"gemini","content":[` + calls(n, geminiCall) + `]}`
-	}
 	for _, c := range []struct {
 		name   string
-		h      int
 		line   string
 		unread bool
 	}{
-		{"a qwen message at the bound", 0, qwenOpen(0, qwenCountIDs), false},
-		{"a qwen message past it", 0, qwenOpen(0, qwenCountIDs+1), true},
-		{"qwen calls open past it", 0, qwenOpen(0, qwenCountIDs) + "\n" + qwenOpen(qwenCountIDs, 1), true},
-		{"a gemini record at the bound", 1, geminiRecord(geminiCountBaseIDs), false},
-		{"a gemini record past it", 1, geminiRecord(geminiCountBaseIDs + 1), true},
+		{"a qwen message at the bound", qwenOpen(0, qwenCountIDs), false},
+		{"a qwen message past it", qwenOpen(0, qwenCountIDs+1), true},
+		{"qwen calls open past it", qwenOpen(0, qwenCountIDs) + "\n" + qwenOpen(qwenCountIDs, 1), true},
 	} {
-		h := chatCountHarnesses(t)[c.h]
+		h := chatCountHarnessOf(t, "qwen")
 		record := h.base + "\n" + c.line + "\n"
 		walk := h.walk()
 		if err := chatFileLines(t.Context(), strings.NewReader(record), walk, new(passBudget)); err != nil {
@@ -522,63 +316,30 @@ func TestAChatCountPastItsCallsBoundIsUnread(t *testing.T) {
 	}
 }
 
-// A GEMINI CLI COUNT PAST ITS IDS KEEPS NO MORE: once its ids pass
-// [geminiCountIDs] the count is unread, and no record, answer, call or
-// removal of a later line is held, so a session of any length holds the
-// bound and the one line that passed it.
-//
-// Mutation: keep taking records or removals once full: the count holds more.
-func TestAGeminiCountPastItsIDsKeepsNoMore(t *testing.T) {
-	t.Parallel()
-	var b strings.Builder
-	b.WriteString(geminiCountBase + "\n")
-	for i := range geminiCountIDs + 1000 {
-		fmt.Fprintf(&b, `{"id":"k%07d","type":"gemini","content":"x"}`+"\n", i)
-	}
-	b.WriteString(`{"$patch":{"removeIds":["k0000001","b0"]}}` + "\n")
-	c := newGeminiCounting()
-	if err := chatFileLines(t.Context(), strings.NewReader(b.String()), c, new(passBudget)); err != nil {
-		t.Fatal(err)
-	}
-	held := len(c.quarters) + len(c.answers) + len(c.calls) + len(c.removed)
-	if got := c.count(0, 0); got.Mark != sandbox.CountUnread || held > geminiCountIDs+1 {
-		t.Errorf("a count past its ids reads %s holding %d ids; want unread, holding at most %d", countString(got),
-			held, geminiCountIDs+1)
-	}
-}
-
 // A CHAT COUNT'S RESTART NO COUNT CARRIES LEAVES IT UNREAD: a Qwen Code
-// compression's uuid, or a Gemini CLI summary's record id, past
-// [sandbox.RestartIDMaxBytes] or past the walk's word bound names no restart
-// a record carries, so the count is unread as it is read; one at the bound
-// is its restart.
+// compression's uuid past [sandbox.RestartIDMaxBytes] or past the walk's word
+// bound names no restart a record carries, so the count is unread as it is
+// read; one at the bound is its restart.
 //
-// Mutation: drop the length check from either count: a case fails.
+// Mutation: drop the length check from the count: a case fails.
 func TestAChatCountsRestartNoCountCarriesLeavesItUnread(t *testing.T) {
 	t.Parallel()
-	hs := chatCountHarnesses(t)
+	h := chatCountHarnessOf(t, "qwen")
 	for _, n := range []int{sandbox.RestartIDMaxBytes, sandbox.RestartIDMaxBytes + 1, 300} {
 		id := strings.Repeat("r", n)
-		for _, c := range []struct {
-			h      chatCountHarness
-			record string
-		}{
-			{hs[0], `{"uuid":"` + id + `","type":"system","subtype":"chat_compression","systemPayload":` +
-				`{"info":{"newTokenCount":500},"compressedHistory":[]}}` + "\n"},
-			{hs[1], hs[1].base + "\n" + geminiCompressionOf(`"`+id+`"`) + "\n"},
-		} {
-			walk := c.h.walk()
-			if err := chatFileLines(t.Context(), strings.NewReader(c.record), walk, new(passBudget)); err != nil {
-				t.Fatal(err)
-			}
-			got := walk.count(0, 0)
-			restart, named := got.Restarted()
-			switch {
-			case n <= sandbox.RestartIDMaxBytes && (got.Mark != "" || restart != id):
-				t.Errorf("%s, an id of %d: counts %s, want a bound restarted at it", c.h.name, n, countString(got))
-			case n > sandbox.RestartIDMaxBytes && (got.Mark != sandbox.CountUnread || named):
-				t.Errorf("%s, an id of %d: counts %s, want unread", c.h.name, n, countString(got))
-			}
+		record := `{"uuid":"` + id + `","type":"system","subtype":"chat_compression","systemPayload":` +
+			`{"info":{"newTokenCount":500},"compressedHistory":[]}}` + "\n"
+		walk := h.walk()
+		if err := chatFileLines(t.Context(), strings.NewReader(record), walk, new(passBudget)); err != nil {
+			t.Fatal(err)
+		}
+		got := walk.count(0, 0)
+		restart, named := got.Restarted()
+		switch {
+		case n <= sandbox.RestartIDMaxBytes && (got.Mark != "" || restart != id):
+			t.Errorf("an id of %d: counts %s, want a bound restarted at it", n, countString(got))
+		case n > sandbox.RestartIDMaxBytes && (got.Mark != sandbox.CountUnread || named):
+			t.Errorf("an id of %d: counts %s, want unread", n, countString(got))
 		}
 	}
 }
@@ -618,88 +379,4 @@ func tarGzOf(t testing.TB, name string, body []byte) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
-}
-
-// chatSlotWait is a context that says when a walk first waits on it, as a
-// wait for the large slot does ([passBudget.hold]); the walk itself asks only
-// its Err.
-type chatSlotWait struct {
-	context.Context
-	once   sync.Once
-	waited chan struct{}
-}
-
-func (w *chatSlotWait) Done() <-chan struct{} {
-	w.once.Do(func() { close(w.waited) })
-	return w.Context.Done()
-}
-
-// A GEMINI CLI COUNT PAST ITS BASE HOLDS THE LARGE SLOT: a count keeping
-// [geminiCountBaseIDs] ids takes no slot, held elsewhere or not; one keeping
-// one more waits for it, reads on once it is freed and holds nothing once its
-// walk ends, and is unread ([errLargeWait]) where its caller leaves while it
-// waits.
-//
-// Mutation: take no slot past the base, or keep it past the walk: a case
-// goes red.
-func TestAGeminiCountPastItsBaseHoldsTheLargeSlot(t *testing.T) {
-	records := func(n int) string {
-		var b strings.Builder
-		b.WriteString(geminiCountBase + "\n")
-		for i := range n - 1 {
-			fmt.Fprintf(&b, `{"id":"r%d","type":"user","content":"x"}`+"\n", i)
-		}
-		return b.String()
-	}
-	free := holdLargeSlot(t)
-	c := newGeminiCounting()
-	ctx := &chatSlotWait{Context: t.Context(), waited: make(chan struct{})}
-	if err := chatFileLines(ctx, strings.NewReader(records(geminiCountBaseIDs)), c, new(passBudget)); err != nil {
-		t.Fatalf("a count at its base: %v", err)
-	}
-	select {
-	case <-ctx.waited:
-		t.Error("a count at its base waited for the large slot")
-	default:
-	}
-	free()
-	for _, leaves := range []bool{false, true} {
-		free := holdLargeSlot(t)
-		leaving, leave := context.WithCancel(t.Context())
-		ctx := &chatSlotWait{Context: leaving, waited: make(chan struct{})}
-		c := newGeminiCounting()
-		var marks countMarks
-		var err error
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			marks, err = countChat(geminiRelease(), geminiRelease(), func() error {
-				return chatFileLines(ctx, strings.NewReader(records(geminiCountBaseIDs+1)), c, new(passBudget))
-			})
-		}()
-		select {
-		case <-ctx.waited:
-		case <-done:
-			t.Fatalf("leaves %v: a count past its base read to its end (%v) with the slot held elsewhere", leaves, err)
-		}
-		if leaves {
-			leave()
-		} else {
-			free()
-		}
-		<-done
-		count := c.count(marks, 0)
-		switch {
-		case leaves && (!errors.Is(err, errLargeWait) || count.Mark != sandbox.CountUnread):
-			t.Errorf("a count whose caller left while it waited: %s (%v), want unread on the wait's error",
-				countString(count), err)
-		case !leaves && (err != nil || count.Mark != ""):
-			t.Errorf("a count freed to read on: %s (%v), want a bound", countString(count), err)
-		}
-		leave()
-		free()
-		if n := len(collectionLargeReads); n != 0 {
-			t.Errorf("leaves %v: once the count ended, %d large slots are held, want none", leaves, n)
-		}
-	}
 }

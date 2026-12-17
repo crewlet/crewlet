@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,6 +60,9 @@ func UnreadNote(unread int64) string { return unreadNote(unread, false) }
 
 // MaxLineBytes is the line bound every runner New builds reads to.
 const MaxLineBytes = maxLineBytes
+
+// NoteHelperUname is what a box is asked for its note helper's build.
+const NoteHelperUname = noteHelperUname
 
 // ClaudeResultModelsMax is the most models a Claude Code result's spend model
 // by model is read for.
@@ -167,7 +170,6 @@ const (
 	ClaudeProjectDir      = claudeProjectDir
 	ClaudeArchiveFormat   = claudeArchiveFormat
 	OpenCodeArchiveFormat = openCodeArchiveFormat
-	GeminiArchiveFormat   = geminiArchiveFormat
 	QwenArchiveFormat     = qwenArchiveFormat
 )
 
@@ -348,28 +350,11 @@ func ClaudeConfirmsATake(t *testing.T) {
 // RunnerNamed is a runner driving the harness this build names name.
 func RunnerNamed(name string) *Runner { return New(harnessNamed(name)) }
 
-// GeminiConfirmsATake is Gemini CLI's case of the note contract's confirm path
-// (TestANoteServedIsConfirmedOffItsJobsOwnRecord): the take script's record of
-// its takes, confirmed in order off the session's own user messages.
-func GeminiConfirmsATake(t *testing.T) {
-	t.Run("a run's receipts are read off its takes and its session", geminiReceiptsAreReadOffItsTakesAndItsSession)
-}
-
 // ReadQwenSession is the transcript a Qwen Code chat file reads as
 // ([transcriptBuilder.qwenSession]), held to bounds.
 func ReadQwenSession(ctx context.Context, raw []byte, bounds TranscriptBounds) (Transcript, error) {
 	b := newTranscriptBuilder(0, bounds, TranscriptFilter{})
 	if err := b.qwenSession(ctx, bytes.NewReader(raw)); err != nil && !errors.Is(err, errTranscriptPage) {
-		return Transcript{}, err
-	}
-	return Transcript{Entries: b.entries, Places: b.places, From: b.from, Next: b.next, Cut: b.cut}, nil
-}
-
-// ReadGeminiSession is the transcript a Gemini CLI main session file reads as
-// ([transcriptBuilder.geminiSession]), held to bounds.
-func ReadGeminiSession(ctx context.Context, raw []byte, bounds TranscriptBounds) (Transcript, error) {
-	b := newTranscriptBuilder(0, bounds, TranscriptFilter{})
-	if err := b.geminiSession(ctx, bytes.NewReader(raw)); err != nil && !errors.Is(err, errTranscriptPage) {
 		return Transcript{}, err
 	}
 	return Transcript{Entries: b.entries, Places: b.places, From: b.from, Next: b.next, Cut: b.cut}, nil
@@ -382,18 +367,11 @@ func MeterCount(h Harness, release string, archive io.Reader) *sandbox.ResumedCo
 	return read.count
 }
 
-// GeminiPoint and QwenPoint are where each harness compresses a run on model
-// ([geminiPoint], [qwenPoint]).
-func GeminiPoint(model string) int64 { return geminiPoint(model) }
-func QwenPoint(model string) int64   { return qwenPoint(model) }
+func QwenPoint(model string) int64 { return qwenPoint(model) }
 
-// The bytes each box point hands over beside the brief at least: Gemini CLI's
-// session context's fixed part ([geminiContextBase]) and Qwen Code's dated
-// reminder ([qwenReminderBytes]).
-const (
-	GeminiContextBase = geminiContextBase
-	QwenReminderBytes = qwenReminderBytes
-)
+// QwenReminderBytes is the bytes a Qwen Code box point hands over beside the
+// brief at least: its dated reminder ([qwenReminderBytes]).
+const QwenReminderBytes = qwenReminderBytes
 
 // QwenClearsAt is the tool answers' size past which Qwen Code clears the
 // oldest at its first request ([qwenClearsAt]), and QwenSyntheticFailureBytes
@@ -493,6 +471,12 @@ func CounterKept(h Harness) bool {
 
 // CodexRolloutKinds is the rollout lines a Codex run's script appends.
 const CodexRolloutKinds = codexRolloutKinds
+
+// CodexSubagentsFollowUp is the brief of the turn a Codex run takes once its
+// sub-agents' threads are idle.
+func CodexSubagentsFollowUp(threads ...string) string {
+	return codexFollowUpHead + strings.Join(threads, " ") + codexFollowUpTail
+}
 
 // MuseTraceNeedle is how a Muse Code run's script picks its traces out.
 const MuseTraceNeedle = museTraceNeedle
@@ -604,10 +588,28 @@ const (
 	RecordsReadMark = recordsReadMark
 )
 
+// LostReleases is each runner's releases its lost requests were measured on.
+var LostReleases = lostReleases
+
+// CodexLogUnformed is what a run says of a server's log that is not JSON.
+const CodexLogUnformed = codexLogUnformed
+
+// LostRequestMark is the line that says a run's harness lost a model request.
+const LostRequestMark = lostRequestMark
+
+// DroppedMark is the line that says a reply was dropped for a newer message.
+const DroppedMark = droppedMark
+
+// UnansweredMark is the line that says a request had no answer when its run ended.
+const UnansweredMark = unansweredMark
+
 // RecordParts is the parts of h's script that read what the run of session
 // spent off its own records: before its harness starts, and once it exits.
 func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
 	before, after = recordParts(t, h, p, session)
+	if h.Name() == ClaudeCodeName {
+		return before, after // its script owes its stream no reading of a record
+	}
 	return before + recordsDue(), after
 }
 
@@ -616,6 +618,9 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	q := shellword.Quote
 	s := "s=" + q(session) + "\n"
 	switch h.Name() {
+	case ClaudeCodeName:
+		return s + "printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead + claudeTotalsBefore(p),
+			"claudeended() {\n" + claudeEndedRead(p) + "\n}\nclaudeended\n"
 	case CodexName:
 		// The record, as the launch writes it before the run: a sub-agent's
 		// rollout older than it is an earlier run's ([codexSpawned]).
@@ -624,12 +629,6 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	case CopilotName:
 		return "ev=" + q(p.CopilotHome()+"/"+copilotSessionState+"/"+session+"/events.jsonl") + "\n" +
 			copilotJournalAtLaunch(), copilotUsage()
-	case GeminiCLIName:
-		helper, err := filepath.Abs("gemini_helper.mjs")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s + ": > " + q(p.GeminiUsageBefore()) + "\n", geminiUsage(helper, p) + "\n"
 	case GrokName:
 		return grokRunStart(p), grokDaemonUsage(p)
 	case HermesName:

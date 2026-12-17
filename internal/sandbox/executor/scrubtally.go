@@ -8,11 +8,10 @@ import (
 // its count ([meterReading.unscrubbed]): a box that resumes its own copy
 // resumes it unscrubbed, so a count read off the kept archive alone is low by
 // every value and redaction the scrub took out. Each text's share is the
-// charge of what no marker keeps of its own words, never a value's length
-// less its marker's: Gemini CLI charges a non-ASCII password above the ASCII
-// marker that replaced it, however much shorter. ADR-0073's amendment on
-// Gemini CLI and Qwen Code ("What the scrub took out is counted back") has
-// the argument.
+// charge of what no marker keeps of its own words, never a value's length less
+// its marker's: a harness may charge a non-ASCII password above the ASCII
+// marker that replaced it, however much shorter. ADR-0073's amendment ("What
+// the scrub took out is counted back") has the argument.
 
 // scrubTally is what a take's scrub took out of the members its meter
 // charges ([newScrubTally]), at their charge ([escCharge]), once the scrub
@@ -61,10 +60,8 @@ func (s scrubber) tallying(tally bool) scrubber {
 // escCharge is the bytes p comes to as JSON.stringify writes it in a string:
 // `"`, `\` and the five controls it names two each, any other control six,
 // every other byte one. AT LEAST every charge a harness the meter counts puts
-// on a text: none above a token a byte of the file it holds (a quarter of its
-// UTF-16 units for Gemini CLI's JSON, a token and a half a unit of its text,
-// at most a token a byte of a valid UTF-8 rune of two bytes or more), and a
-// file holds what its harness's JSON writer wrote.
+// on a text: none above a token a byte of the file it holds, and a file holds
+// what its harness's JSON writer wrote.
 func escCharge[T string | []byte](p T) int64 {
 	n := int64(len(p))
 	for i := range len(p) {

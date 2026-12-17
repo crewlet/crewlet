@@ -118,6 +118,24 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 	}
 }
 
+// A MINTING COMMAND NEEDS THE PREFIX ITS TOKEN IS FOUND BY. The capture takes the
+// one value the command prints that begins with token_prefix, since the vendor
+// prints instructions around it; a profile minting with no prefix is refused at
+// load rather than leave the capture to guess.
+//
+// Mutation: drop the rule, and the first load succeeds.
+func TestAMintingCommandNeedsItsTokenPrefix(t *testing.T) {
+	t.Parallel()
+	_, err := Load("codex", map[string]any{"capture_token_args": []any{"mint"}})
+	if err == nil || !strings.Contains(err.Error(), "capture_token_args is set with no token_prefix") {
+		t.Errorf("a minting command with no token_prefix: Load = %v, want it refused naming both", err)
+	}
+	if _, err := Load("codex", map[string]any{"capture_token_args": []any{"mint"},
+		"token_env": "CODEX_HEADLESS_TOKEN", "token_prefix": "tok-"}); err != nil {
+		t.Errorf("a minting command with its prefix and variable: Load = %v", err)
+	}
+}
+
 // THE SHIPPED PROFILE NAMES ITS WINDOWS IN THE ENGINE'S WORDS, and reads a
 // sentence's window the way the docs say.
 func TestASentencesWindowIsReadByItsWording(t *testing.T) {

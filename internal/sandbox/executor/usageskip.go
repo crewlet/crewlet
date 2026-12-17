@@ -55,12 +55,19 @@ func (d *copilotEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 
 // spendGap implements [spendGapper]: a skipped usage line's tokens are unread,
 // and so are those of a compaction's candidate whose metrics did not read
-// ([museCompactions]).
+// ([museCompactions]), and a request a subagent cut as the run ended made,
+// which no record answers ([museEvents.childCutMidRequest]).
 func (d *museEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
-	if gap, why := d.skips.gap(spentOf(d)); gap != "" || !d.compactions.unread {
+	if gap, why := d.skips.gap(spentOf(d)); gap != "" {
 		return gap, why
 	}
-	return shortBy(spentOf(d), types.SpendWhyCompactionUnread)
+	switch {
+	case d.compactions.unread:
+		return shortBy(spentOf(d), types.SpendWhyCompactionUnread)
+	case d.marked && d.childCutMidRequest():
+		return shortBy(spentOf(d), types.SpendWhySubagentCut)
+	}
+	return "", ""
 }
 
 // spendGap implements [spendGapper]: a run that wrote under ~/.grok/memory-v2

@@ -21,7 +21,7 @@ func TestAQwenFiringHandsAClonesInstructionsRulesAndSkills(t *testing.T) {
 	spec := checkoutSpec{Instructions: append(names([]string{"QWEN.md"}, []string{"AGENTS.md"}), qwenRules()),
 		SkillDirs: []skillDirSlot{{Dir: ".qwen/skills"}, {Dir: ".agents/skills"}}, Skills: r.skills,
 		Copied: filepath.Join(filepath.Dir(r.skills), "copied"), Reserved: []string{"crewlet"}, SkillSep: "-"}
-	r.launchWith(t, spec, false, "")
+	r.launchWith(t, spec, false)
 	r.add(t, map[string]string{"late/.git/": "", "late/QWEN.md": "LATE-QWEN", "late/AGENTS.md": "LATE-AGENTS",
 		"late/.qwen/rules/r.md": "LATE-RULE", "late/.qwen/rules/s.md": "---\npaths: [\"src/**\"]\n---\nSCOPED",
 		"late/.qwen/skills/fix/SKILL.md": "---\nname: fix\ndescription: Fixes.\n---\n"})
@@ -61,7 +61,7 @@ func TestAQwenFiringHandsItsFilesWithinItsBound(t *testing.T) {
 	if len(agents) > cost(".qwen/rules/r.md", rule) || cost("AGENTS.md", agents) <= cost(".qwen/rules/r.md", rule) {
 		t.Fatal("AGENTS.md's text must fit the room the rule takes and its frame must not")
 	}
-	r.launchWith(t, spec, false, "")
+	r.launchWith(t, spec, false)
 	r.add(t, map[string]string{"late/.git/": "", "late/QWEN.md": qwen, "late/AGENTS.md": agents,
 		"late/.qwen/rules/r.md": rule})
 	_, got := r.fireAs(t, runQwenNested)

@@ -28,11 +28,11 @@ func (p *selfRecordingProvider) KeptRecords() KeptBoxes { return p.own }
 func (p *selfRecordingProvider) Activated() time.Time { return p.activated }
 
 // A BOX WHOSE CELL RECORDS IT ITSELF IS KEPT, FOUND, TAKEN AND DROPPED IN ITS
-// CELL'S RECORDS, never the node's file: the turn's end names no node, since
+// CELL'S RECORDS, never the host's own: the turn's end names no node, since
 // every node reaches it, and the next turn's take wins it there.
 //
 // Mutation: have recordsOf, keptOf or keptOn ignore a cell's own records, and
-// the record lands in the node's file, the lead is unwritten, or the end names
+// the record lands in the host's own, the lead is unwritten, or the end names
 // this node.
 func TestABoxWhoseCellRecordsItIsKeptAndTakenInItsCellsRecords(t *testing.T) {
 	t.Parallel()
@@ -57,14 +57,14 @@ func TestABoxWhoseCellRecordsItIsKeptAndTakenInItsCellsRecords(t *testing.T) {
 			t.Fatalf("the cell's own record of the kept box = %+v (%v)", r, ok)
 		}
 		if records, _ := node.List(t.Context()); len(records) != 0 {
-			t.Fatalf("the node's file records %+v, want nothing of a box its cell records", records)
+			t.Fatalf("the host records %+v, want nothing of a box its cell records", records)
 		}
 		if on := rig.coordinator.keptOn(t.Context(), run); on != "" {
 			t.Errorf("the kept turn's end names node %q, want none: every node reaches the box", on)
 		}
 		provider.hosts(box, "t2")
-		if kept, err := rig.coordinator.KeepsBox(t.Context(),
-			HostBox{SandboxID: box, TurnID: "t2", Placement: Direct}); err != nil || !kept {
+		if kept, err := rig.coordinator.KeepsBox(t.Context(), m,
+			HostBox{SandboxID: box, TurnID: "t2", Placement: Direct}, PendingRun{}); err != nil || !kept {
 			t.Fatalf("KeepsBox = %v, %v; want the kept box held from the sweeps", kept, err)
 		}
 
@@ -76,7 +76,7 @@ func TestABoxWhoseCellRecordsItIsKeptAndTakenInItsCellsRecords(t *testing.T) {
 		if r.TakenBy != "t3" {
 			t.Fatalf("the cell's record names taker %q, want t3", r.TakenBy)
 		}
-		if !rig.coordinator.dropKept(t.Context(), r, "") {
+		if !rig.coordinator.dropKept(t.Context(), rig.coordinator.mgr(), r, "") {
 			t.Fatal("the kept box was not dropped")
 		}
 		if _, ok := own.record(box); ok {

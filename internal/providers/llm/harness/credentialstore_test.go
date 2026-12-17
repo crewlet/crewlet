@@ -160,7 +160,7 @@ func fakeStore() {
 		_ = os.WriteFile(file, []byte(`{"token":"`+os.Getenv("FAKE_LOGIN_KEY")+`"}`), 0o600)
 	case "store-two-file-login":
 		// ONE LOGIN IN TWO FILES, auth.json and config.toml, each naming
-		// FAKE_LOGIN_KEY: kimi-code's and gemini-cli's shape, a login that is a set.
+		// FAKE_LOGIN_KEY: kimi-code's shape, a login that is a set.
 		dir := filepath.Join(os.Getenv("HOME"), ".fake")
 		_ = os.MkdirAll(dir, 0o700)
 		_ = os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"token":"`+os.Getenv("FAKE_LOGIN_KEY")+`"}`), 0o600)
@@ -174,6 +174,9 @@ func fakeStore() {
 		if verb == "store-token-only-login" {
 			_ = os.Remove(filepath.Join(filepath.Dir(file), "config.toml"))
 		}
+	case "store-token":
+		// A minted headless token, under instructions as a vendor prints them.
+		fmt.Println("Your token:\n\nfake-oat-MINTED\n\nStore it securely.")
 	case "store-device-login":
 		fakeDeviceLogin()
 	case "store-status":

@@ -45,7 +45,6 @@ const VENDORS: Readonly<Record<string, Vendor>> = {
 const HARNESS_VENDOR: Readonly<Record<string, string>> = {
   "claude-code": "anthropic",
   codex: "openai",
-  "gemini-cli": "google",
   grok: "xai",
   copilot: "github",
 };

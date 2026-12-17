@@ -15,15 +15,15 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// BenchmarkAChatCountAtItsBounds measures Qwen Code's and Gemini CLI's count:
-// the take's meter (meter) and a collection's of the box's copy, alone (copy)
-// or with its summary read on the same walk (summary), against [meterBaseHeldBytes] and [baseTierReadBytes]. A line just within the
-// bound passed over (skipped), in words, an answer or a call's arguments, past
-// it (past, failing the read), or none (plain); the most ids a count keeps, as
-// uuids (ids) and at the word bound (ids_long), and Gemini CLI's at its base
-// beside a line of as many (ids_base). One case a process: held is the most
-// live heap at GOGC=10 under gctrace, held-MiB as each GC marks it. An unread
-// count fails but past the bound; an answer or Qwen Code's calls at it read masked.
+// BenchmarkAChatCountAtItsBounds measures Qwen Code's count: the take's meter
+// (meter) and a collection's of the box's copy, alone (copy) or with its
+// summary read on the same walk (summary), against [meterBaseHeldBytes] and
+// [baseTierReadBytes]. A line just within the bound passed over (skipped), in
+// words, an answer or a call's arguments, past it (past, failing the read), or
+// none (plain); the most ids a count keeps, as uuids (ids) and at the word
+// bound (ids_long). One case a process: held is the most live heap at GOGC=10
+// under gctrace, held-MiB as each GC marks it. An unread count fails but past
+// the bound; an answer or its calls at it read masked.
 //
 //	GOGC=10 GODEBUG=gctrace=1 go test -run '^$' -bench '^BenchmarkAChatCountAtItsBounds$/^<case>$' -benchtime 1x
 func BenchmarkAChatCountAtItsBounds(b *testing.B) {
@@ -42,7 +42,6 @@ func BenchmarkAChatCountAtItsBounds(b *testing.B) {
 			{"past", func() string { return h.skipped(q(2 * codexRolloutLineMaxBytes)) }},
 			{"ids", func() string { return h.ids(36) }},
 			{"ids_long", func() string { return h.ids(transcriptNameMaxBytes) }},
-			{"ids_base", h.idsBase},
 		} {
 			if c.big == nil && c.name != "plain" {
 				continue
@@ -67,7 +66,6 @@ type chatBenchHarness struct {
 	anchor                       string
 	skipped, words, answer, call func(quoted string) string
 	ids                          func(n int) string
-	idsBase                      func() string
 	summarize                    func(c chatCounter)
 }
 
@@ -77,7 +75,7 @@ func chatBenchID(i, n int) string {
 	return id + strings.Repeat("-", n-len(id))
 }
 
-// chatBenchHarnesses is Qwen Code's and Gemini CLI's.
+// chatBenchHarnesses is Qwen Code's.
 func chatBenchHarnesses() []chatBenchHarness {
 	return []chatBenchHarness{
 		{name: QwenCodeName, counter: func() chatCounter { return new(qwenCounting) }, member: qwenMember.Name,
@@ -107,46 +105,6 @@ func chatBenchHarnesses() []chatBenchHarness {
 					parts[i] = `{"functionCall":{"id":"` + chatBenchID(i, n) + `","name":"n","args":{}}}`
 				}
 				return `{"type":"assistant","message":{"role":"model","parts":[` + strings.Join(parts, ",") + `]}}`
-			}},
-		{name: GeminiCLIName, counter: func() chatCounter { return newGeminiCounting() }, member: geminiMember.Name,
-			isMember: geminiChatMember, release: geminiRelease(),
-			anchor:  `{"id":"a","type":"user","content":[{"text":"hello"}]}`,
-			skipped: func(q string) string { return `{"$set":{"lastUpdated":"t","pad":` + q + `}}` },
-			words: func(q string) string {
-				return `{"id":"w","type":"user","content":[{"text":` + q + `}]}`
-			},
-			answer: func(q string) string {
-				return `{"id":"m","type":"gemini","content":"","toolCalls":[{"id":"c1","name":"run_shell_command",` +
-					`"args":{},"result":[{"functionResponse":{"id":"c1","name":"run_shell_command","response":` +
-					`{"output":` + q + `}}}]}]}`
-			},
-			call: func(q string) string {
-				return `{"id":"m","type":"gemini","content":"","toolCalls":[{"id":"c1","name":"run_shell_command",` +
-					`"args":{"command":` + q + `}}]}`
-			},
-			ids: func(n int) string {
-				// One record a line, the count's ids to its bound, the anchor's among them.
-				lines := make([]string, geminiCountIDs-1)
-				for i := range lines {
-					lines[i] = `{"id":"` + chatBenchID(i, n) + `","type":"user","content":"x"}`
-				}
-				return strings.Join(lines, "\n")
-			},
-			summarize: func(c chatCounter) {
-				c.(*geminiCounting).summarize(newSummaryClaim(context.Background(), new(passBudget)))
-			},
-			idsBase: func() string {
-				lines := make([]string, geminiCountBaseIDs-1)
-				for i := range lines {
-					lines[i] = `{"id":"` + chatBenchID(i, transcriptNameMaxBytes) + `","type":"user","content":"x"}`
-				}
-				parts := make([]string, geminiCountBaseIDs-1)
-				for i := range parts {
-					parts[i] = `{"functionCall":{"id":"` + chatBenchID(geminiCountBaseIDs+i, transcriptNameMaxBytes) +
-						`","name":"n"}}`
-				}
-				return strings.Join(lines, "\n") + "\n" + `{"id":"` + chatBenchID(1<<20, transcriptNameMaxBytes) +
-					`","type":"gemini","content":[` + strings.Join(parts, ",") + `]}`
 			}},
 	}
 }

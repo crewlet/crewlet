@@ -1129,6 +1129,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		runner Runner
 		reused bool
 	)
+	defer c.launchTakes(req.Turn.TurnID)()
 	took := c.takeKept(ctx, m, req, opened)
 	req.inKept, req.keptOutcome, req.keptHomeOnly, req.keptLoss = took.box != nil, took.outcome, took.homeOnly, took.reason
 	if took.box != nil {

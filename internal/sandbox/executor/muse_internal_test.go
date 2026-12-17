@@ -209,8 +209,8 @@ func recordsAdded(t *testing.T, out []byte) []byte {
 }
 
 // THE SCRIPT ADDS ONLY THIS RUN'S SUBAGENT REQUESTS: lines a subagent's record
-// held before the harness started are an earlier run's, and only the
-// `model_completed` records after them follow the mark.
+// held before the harness started are an earlier run's, and only the records
+// after them follow the mark.
 //
 // Mutation: drop the count kept before the launch, and the earlier run's
 // request is charged again.
@@ -236,8 +236,8 @@ func TestTheMuseScriptAddsOnlyThisRunsSubagentRequests(t *testing.T) {
 	_ = f.Close()
 	out := runSh(t, "s="+session+"\n"+after)
 	got := bytes.Split(bytes.TrimSpace(out), []byte("\n"))
-	if len(got) != 4 || !bytes.Contains(got[0], []byte(museChildMark)) ||
-		!bytes.Contains(got[1], []byte(`"input_tokens":1017`)) || len(got[2]) != 0 || string(got[3]) != recordsReadMark {
+	if !bytes.Contains(got[0], []byte(museChildMark)) || !bytes.Contains(out, []byte(`"input_tokens":1017`)) ||
+		bytes.Contains(out, bytes.TrimSpace(lines[first])) || string(got[len(got)-1]) != recordsReadMark {
 		t.Fatalf("the script added %q, want the mark, the second request alone and that it read them", out)
 	}
 }
@@ -686,7 +686,7 @@ func TestAMuseArchiveReadsAsTheSessionsTranscript(t *testing.T) {
 func TestAMuseRunsArtifactsAreItsOwnFiles(t *testing.T) {
 	p := Paths{Home: "/h"}
 	files, dirs := (Muse{}).artifactFiles(p), (Muse{}).artifactDirs(p)
-	if !slices.Equal(files, []string{p.MuseChildLines(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
+	if !slices.Equal(files, []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
 		p.MuseHomeRulesOwn()}) ||
 		!slices.Equal(dirs, []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin()}) {
@@ -897,8 +897,8 @@ func TestAMuseRunHoldsTheNestedRejectWhereItReinstallsThePlugin(t *testing.T) {
 	for _, loads := range []bool{true, false} {
 		box := sandbox.NewFakeSandbox("b")
 		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-			if cmd == "uname -m" {
-				return sandbox.ExecResult{Stdout: "x86_64\n"}, nil
+			if cmd == noteHelperUname {
+				return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
 			}
 			return sandbox.ExecResult{}, nil
 		}
@@ -988,15 +988,15 @@ func TestEveryMuseCompactionSummaryIsChargedAndCountedOnce(t *testing.T) {
 	}
 	_, _ = f.Write(museFixture(t, "compacted.session.jsonl"))
 	_ = f.Close()
-	// The main loop's own usage, as `run.usage` states it: 1000 in (100
-	// cached), 10 out.
-	usage := `{"payload_type":"run.usage","payload":{"models":[{"input_tokens":1000,"cached_tokens":100,"output_tokens":10}]}}` + "\n"
+	// The main loop's own usage, as `run.usage` states it: what the fixture's
+	// four answered requests record, which is charged once beside it.
+	usage := `{"payload_type":"run.usage","payload":{"models":[{"input_tokens":154362,"cached_tokens":1600,"output_tokens":200}]}}` + "\n"
 	stream := append(append([]byte(usage), runSh(t, "s="+session+"\nmb="+mb+"\n"+after)...), museTraceLines(4)...)
 	dec := museDecoded(t, stream)
 	spent, stated := dec.runSpend()
 	charged := spent.on(sandbox.Result{})
-	if !stated || charged.InputTokens != 1000+11422+11731+11714 || charged.CacheReadTokens != 100+3*400 ||
-		charged.OutputTokens != 10+3*50 {
+	if !stated || charged.InputTokens != 154362+11422+11731+11714 || charged.CacheReadTokens != 1600+3*400 ||
+		charged.OutputTokens != 200+3*50 {
 		t.Errorf("charged %+v (stated %v), want the loop's usage and each summary's once", charged, stated)
 	}
 	if got := dec.Requests(); got != 4+3 {

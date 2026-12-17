@@ -523,6 +523,14 @@ func TestATokenPipedToBeStoredIsBounded(t *testing.T) {
 	if _, err := tokenFromReader(strings.NewReader(" \n")); err == nil {
 		t.Error("whitespace alone was taken as a token")
 	}
+	// A TOKEN PASTED ACROSS LINES, or one a terminal's bell ran into, is no
+	// token: stored, it signs nothing in. Mutation: trim only the ends again.
+	for _, broken := range []string{"sk-ant-oat01-AB\nCD\n", "sk-ant-oat01-AB CD", "sk-ant-oat01-ABCD\x07"} {
+		if got, err := tokenFromReader(strings.NewReader(broken)); err == nil ||
+			!strings.Contains(err.Error(), "pipe the token alone, on one line") || strings.Contains(err.Error(), "AB") {
+			t.Errorf("%q read as %q, %v; want it refused, naming no part of it", broken, got, err)
+		}
+	}
 	endless := &endlessReader{}
 	if _, err := tokenFromReader(endless); !errors.Is(err, secrets.ErrValueTooLarge) {
 		t.Fatalf("a stream that never ends answered %v, want ErrValueTooLarge", err)
@@ -535,16 +543,38 @@ func TestATokenPipedToBeStoredIsBounded(t *testing.T) {
 	}
 }
 
+// setupTokenPrints is what Claude Code 2.1.330's `setup-token` prints once it has
+// minted a token: the token, then instructions under it (the harness package's
+// testdata has every release's whole output).
+func setupTokenPrints(token string) string {
+	return "\n \u2714 Long-lived authentication token created\n\n Your OAuth token (valid for 1 year):\n\n" +
+		token + "\n\n Store this token securely. You won't be able to see it again.\n\n" +
+		" Use this token by setting: export CLAUDE_CODE_OAUTH_TOKEN=<token>\n\n" +
+		" You can revoke it later at https://claude.ai/settings/claude-code\n"
+}
+
 // tokenLoginProvider is a claude-code entry under mode whose token mint is `sh`
-// printing one, so a capture that ran would have a token to store.
+// printing what setup-token prints around a token, so a capture that ran would
+// have a token to store.
 func tokenLoginProvider(t *testing.T, mode harness.AuthMode) []harnessProvider {
 	t.Helper()
+	return printingTokenProvider(t, mode, setupTokenPrints(" sk-ant-oat01-MINTED"))
+}
+
+// printingTokenProvider is a claude-code entry under mode whose minting command
+// prints printed.
+func printingTokenProvider(t *testing.T, mode harness.AuthMode, printed string) []harnessProvider {
+	t.Helper()
+	output := filepath.Join(t.TempDir(), "printed")
+	if err := os.WriteFile(output, []byte(printed), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	p, err := harness.New(harness.Config{
 		Key: "claude", Harness: "claude-code", Model: "sonnet", StateDir: t.TempDir(),
 		Timeout: 30 * time.Second, MaxConcurrent: 1,
 		Overrides: map[string]any{
-			"binary":             "sh",
-			"capture_token_args": []any{"-c", "echo sk-ant-oat01-MINTED"},
+			"binary":             "cat",
+			"capture_token_args": []any{output},
 		},
 		Auth: harness.Auth{Mode: mode},
 	})
@@ -552,6 +582,131 @@ func tokenLoginProvider(t *testing.T, mode harness.AuthMode) []harnessProvider {
 		t.Fatalf("harness.New: %v", err)
 	}
 	return []harnessProvider{{key: "claude", provider: p}}
+}
+
+// A MINT THAT PRINTS NO TOKEN STORES NOTHING AND SAYS SO. The capture took the
+// last line Claude Code printed, which is an instruction under the token, and
+// stored it, or printed it under -print-token, reporting success. A mint whose
+// output holds no value beginning with the token prefix is now refused, naming
+// the command and -token-stdin, with nothing stored or written to stdout.
+//
+// Mutation: take the last line again, and both cases store or print the sentence.
+func TestAMintThatPrintsNoTokenStoresNothing(t *testing.T) {
+	t.Parallel()
+	const tokenVar = "CLAUDE_CODE_OAUTH_TOKEN"
+	for _, toStdout := range []bool{false, true} {
+		t.Run(fmt.Sprintf("-print-token %t", toStdout), func(t *testing.T) {
+			t.Parallel()
+			cfg := bootstrapWithKeyring(t, "k1")
+			req := loginRequest{captureToken: true, printToken: toStdout, key: "claude",
+				stdin:     strings.NewReader(""),
+				providers: printingTokenProvider(t, harness.AuthSubscription, setupTokenPrints(""))}
+			req.companySecrets = llmStoreAt(t, noEnviron, "login", "-config", cfg)
+			var out, errOut bytes.Buffer
+			err := loginLLM(t.Context(), req, &out, &errOut)
+			req.companySecrets.Close()
+			if err == nil {
+				t.Fatalf("a mint that printed no token succeeded:\nstdout %q", out.String())
+			}
+			for _, want := range []string{"harness: cat ", "begins with sk-ant-oat01-", "nothing was stored",
+				"`crewlet llm login claude -token-stdin`"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal does not say %q: %v", want, err)
+				}
+			}
+			if out.Len() > 0 {
+				t.Errorf("stdout = %q, want nothing", out.String())
+			}
+			if got, _, getErr := secretsCmd(t, cfg, "get", tokenVar, "-reveal"); !errors.Is(getErr, secrets.ErrNotFound) {
+				t.Errorf("%s read back as %q (%v), where nothing must be stored", tokenVar, got, getErr)
+			}
+		})
+	}
+}
+
+// A REFUSED MINT NEVER REPEATS THE TOKEN IT SAW. Output that holds a token the
+// capture will not take (drawn in a frame, beside a second, broken at the
+// screen's edge) is refused with nothing stored and nothing on stdout, and the
+// refusal names no value: an error is logged and pasted where a token must not
+// go. The vendor's own screen, mirrored to stderr, is the one place it shows.
+//
+// Mutation: take a value that shares its line, and the framed token is stored.
+func TestARefusedMintNeverRepeatsTheTokenItSaw(t *testing.T) {
+	t.Parallel()
+	const tokenVar, seen = "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-SEENonSCREEN"
+	for name, printed := range map[string]string{
+		"drawn in a frame":   setupTokenPrints(" │ " + seen + " │"),
+		"beside a second":    setupTokenPrints(" "+seen) + "\n sk-ant-oat01-OTHER\n",
+		"broken at the edge": setupTokenPrints(" " + seen[:15] + "\n" + seen[15:]),
+	} {
+		for _, toStdout := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, -print-token %t", name, toStdout), func(t *testing.T) {
+				t.Parallel()
+				cfg := bootstrapWithKeyring(t, "k1")
+				req := loginRequest{captureToken: true, printToken: toStdout, key: "claude",
+					stdin: strings.NewReader(""), providers: printingTokenProvider(t, harness.AuthSubscription, printed)}
+				req.companySecrets = llmStoreAt(t, noEnviron, "login", "-config", cfg)
+				var out, errOut bytes.Buffer
+				err := loginLLM(t.Context(), req, &out, &errOut)
+				req.companySecrets.Close()
+				if err == nil || !strings.Contains(err.Error(), "nothing was stored") {
+					t.Fatalf("the mint was not refused: %v\nstdout %q", err, out.String())
+				}
+				if strings.Contains(err.Error(), seen[:15]) || strings.Contains(err.Error(), seen[15:]) {
+					t.Errorf("the refusal repeats the token: %v", err)
+				}
+				if out.Len() > 0 {
+					t.Errorf("stdout = %q, want nothing", out.String())
+				}
+				if !strings.Contains(errOut.String(), seen[15:]) {
+					t.Errorf("the premise: the vendor's screen was not mirrored to stderr: %q", errOut.String())
+				}
+				if got, _, getErr := secretsCmd(t, cfg, "get", tokenVar, "-reveal"); !errors.Is(getErr, secrets.ErrNotFound) {
+					t.Errorf("%s read back as %q (%v), where nothing must be stored", tokenVar, got, getErr)
+				}
+			})
+		}
+	}
+}
+
+// -print-token ON A TERMINAL IS REFUSED BEFORE ANYTHING IS MINTED OR READ. Asked
+// only at the print, the vendor had already minted a token that was then
+// neither stored nor printed: one nobody holds.
+//
+// Mutation: ask at the print again, and the mint runs and stdin is read.
+func TestPrintingATokenToATerminalIsRefusedBeforeTheMint(t *testing.T) {
+	t.Parallel()
+	terminal, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0) // a character device, as a tty is
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = terminal.Close() })
+	minted := filepath.Join(t.TempDir(), "minted")
+	p, err := harness.New(harness.Config{
+		Key: "claude", Harness: "claude-code", Model: "sonnet", StateDir: t.TempDir(),
+		Timeout: 30 * time.Second, MaxConcurrent: 1,
+		Overrides: map[string]any{"binary": "sh",
+			"capture_token_args": []any{"-c", "touch '" + minted + "'; echo sk-ant-oat01-MINTED"}},
+		Auth: harness.Auth{Mode: harness.AuthSubscription},
+	})
+	if err != nil {
+		t.Fatalf("harness.New: %v", err)
+	}
+	for _, req := range []loginRequest{{captureToken: true}, {tokenStdin: true}} {
+		stdin := &endlessReader{}
+		req.printToken, req.key, req.stdin = true, "claude", stdin
+		req.providers = []harnessProvider{{key: "claude", provider: p}}
+		err := loginLLM(t.Context(), req, terminal, &bytes.Buffer{})
+		if !errors.Is(err, errPrintTokenOnTerminal) {
+			t.Errorf("capture %t: loginLLM = %v, want the terminal refused", req.captureToken, err)
+		}
+		if stdin.read > 0 {
+			t.Errorf("capture %t: read %d bytes of stdin before the refusal", req.captureToken, stdin.read)
+		}
+	}
+	if _, statErr := os.Stat(minted); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Errorf("the minting command ran before the refusal (%v)", statErr)
+	}
 }
 
 // NOTHING IS MINTED FOR A STORE THAT WOULD REFUSE ITS AUTHOR. Written with the
@@ -953,14 +1108,13 @@ roles:
 // A TOKEN FOR A HARNESS THAT TAKES NONE IS NEITHER MINTED NOR READ. A profile that
 // names no token_env — codex, like every built-in one but claude-code — hands
 // its harness no headless token, and `-token-stdin` read the token from stdin
-// before it found that out, while a minting command a custom profile declared
-// ran, and the vendor issued a token, before the refusal. Each is now refused
-// first, in every mode and with -print-token too; the minting command leaves a
-// marker and stdin records a read, so either is seen whatever became of the
-// token.
+// before it found that out. Each flag is now refused first, in every mode and with
+// -print-token too, and stdin records a read. Such a profile cannot declare a
+// minting command at all: the capture finds the token by its token_prefix, which
+// needs a token_env, so the profile itself is refused before anything runs.
 //
-// Mutation: drop the check, or move it after the read and the mint, and stdin
-// is read, the marker appears and the refusal names no token_env.
+// Mutation: drop the check, or move it after the read, and stdin is read and the
+// refusal names no token_env; drop the profile's rule, and the codex mint loads.
 func TestATokenForAHarnessThatTakesNoneIsNeitherMintedNorRead(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -974,15 +1128,18 @@ func TestATokenForAHarnessThatTakesNoneIsNeitherMintedNorRead(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			marker := filepath.Join(t.TempDir(), "minted")
+			_, err := harness.New(harness.Config{
+				Key: "codex", Harness: "codex", StateDir: t.TempDir(),
+				Timeout: 30 * time.Second, MaxConcurrent: 1,
+				Overrides: map[string]any{"binary": "/bin/sh",
+					"capture_token_args": []any{"-c", "echo sk-MINTED"}},
+			})
+			if err == nil || !strings.Contains(err.Error(), "no token_prefix") {
+				t.Fatalf("a minting command on a profile with no token variable loaded: %v", err)
+			}
 			p, err := harness.New(harness.Config{
 				Key: "codex", Harness: "codex", StateDir: t.TempDir(),
 				Timeout: 30 * time.Second, MaxConcurrent: 1,
-				Overrides: map[string]any{
-					"binary": "/bin/sh",
-					"capture_token_args": []any{"-c",
-						fmt.Sprintf("touch '%s' && echo sk-MINTED", marker)},
-				},
 			})
 			if err != nil {
 				t.Fatalf("harness.New: %v", err)
@@ -1008,9 +1165,6 @@ func TestATokenForAHarnessThatTakesNoneIsNeitherMintedNorRead(t *testing.T) {
 			}
 			if stdin.read {
 				t.Error("the token was read from stdin before the refusal")
-			}
-			if _, statErr := os.Stat(marker); !errors.Is(statErr, fs.ErrNotExist) {
-				t.Errorf("the token was minted before the refusal (marker: %v)", statErr)
 			}
 			if said := out.String() + errOut.String(); strings.Contains(said, "sk-") {
 				t.Errorf("a token was written:\n%s", said)
@@ -1071,10 +1225,12 @@ func TestAnAPIKeyEntryIsToldItsKeyBeforeItsTokenVariable(t *testing.T) {
 			t.Run(tc.name+" "+flag.name, func(t *testing.T) {
 				t.Parallel()
 				marker := filepath.Join(t.TempDir(), "minted")
-				overrides := map[string]any{
-					"binary": "/bin/sh",
-					"capture_token_args": []any{"-c",
-						fmt.Sprintf("touch '%s' && echo sk-MINTED", marker)},
+				// A minting command needs the profile's token_prefix and so its
+				// token_env: codex can declare none, and its refusal mints nothing.
+				overrides := map[string]any{"binary": "/bin/sh"}
+				if tc.agent == "claude-code" {
+					overrides["capture_token_args"] = []any{"-c",
+						fmt.Sprintf("touch '%s' && echo sk-MINTED", marker)}
 				}
 				for name, value := range tc.overrides {
 					overrides[name] = value

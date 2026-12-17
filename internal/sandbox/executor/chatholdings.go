@@ -12,12 +12,12 @@ import (
 	"slices"
 )
 
-// A CHAT FILE'S HOLDINGS READING (Qwen Code's, Gemini CLI's) reads the one
-// member its kept archive holds ([chatHoldingsMember], [chatHoldingsEnd]) a
-// line at a time ([chatLines]), holding no line, and the harness's walk keeps
-// what it needs of each; [onceEach] holds a file to each id once. A line the
-// harness's own reader would split, or a member it would not load, is no
-// reading: what the reading cannot see as the harness does, it tells.
+// A CHAT FILE'S HOLDINGS READING (Qwen Code's) reads the one member its kept
+// archive holds ([chatHoldingsMember], [chatHoldingsEnd]) a line at a time
+// ([chatLines]), holding no line, and the harness's walk keeps what it needs
+// of each; [onceEach] holds a file to each id once. A line the harness's own
+// reader would split, or a member it would not load, is no reading: what the
+// reading cannot see as the harness does, it tells.
 
 // chatHoldingsMember is the chat file plain, a kept session's tar as
 // unpacked, holds: its first entry, which must be a plain file member names,

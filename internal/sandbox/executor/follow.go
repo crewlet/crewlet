@@ -654,12 +654,13 @@ func (e *eventReading) transcript() *transcriptLines {
 func (e *eventReading) feed(br *bufio.Reader, end bool) error {
 	return e.lines.read(br, end,
 		func(line []byte) error {
+			// A mark is never the harness's last line, so never its result.
+			if e.records.take(line) {
+				return nil
+			}
 			if e.last != nil && len(bytes.TrimSpace(line)) > 0 {
 				// The line is what of held its break left, from held's start.
 				e.last.mark(e.lines.taken-int64(len(e.lines.held)), line)
-			}
-			if e.records.take(line) {
-				return nil
 			}
 			e.dec.Line(line)
 			return nil
@@ -714,7 +715,11 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 	}
 	if unread, why := e.records.short(); unread != "" {
 		out.unread = unread
-		out.gap, out.gapWhy = unreadGap(events, out.spent, out.gap, out.gapWhy, why)
+		out.gap, out.gapWhy = unreadGap(out.spent, why)
+	}
+	out.lost = lostSignsOf(events, e.records)
+	if none, ok := events.(noneAnswerer); ok {
+		out.noneAnswered = none.noneAnswered()
 	}
 	if reader, ok := events.(contextReader); ok {
 		out.request = reader.request()

@@ -65,6 +65,10 @@ func (p Paths) HermesPluginConfig() string { return p.WorkDir() + "/hermes-plugi
 // window.
 func (p Paths) HermesRecord() string { return p.WorkDir() + "/hermes-requests.jsonl" }
 
+// HermesOpenRequests is the file the run's plugin holds [unansweredMark] in while
+// a model request of the run's has no answer, and leaves empty otherwise.
+func (p Paths) HermesOpenRequests() string { return p.WorkDir() + "/hermes-open-requests" }
+
 // HermesNotesURL is the file holding the job's notes route for the plugin, read
 // at each poll: the route carries the job's token, so it never reaches argv
 // nor any environment.

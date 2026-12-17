@@ -3,6 +3,9 @@ package sandbox
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/events/types"
 )
 
 // A RUN THAT DID NOT SUCCEED SAYS WHY, even when it also wrote a report: the
@@ -55,5 +58,37 @@ func TestARunsReportInstructsNobody(t *testing.T) {
 		if strings.Contains(got, instruction) {
 			t.Errorf("the report instructs its reader (%q):\n%s", instruction, got)
 		}
+	}
+}
+
+// A RUN WHOSE SUB-AGENT WAS CUT SAYS ITS REPORT IS NOT ITS WHOLE WORK, success
+// or not, so the reviewer and the turn never read its answer as complete; one
+// whose sub-agents' ends are unknown says that; the launch's record carries the
+// mark; and a box nobody read leaves its sub-agents' ends unknown.
+//
+// Mutation: drop the report's line, the record's field or the unread box's
+// mark, and a check goes red.
+func TestARunWhoseSubAgentWasCutSaysItsReportIsNotItsWholeWork(t *testing.T) {
+	t.Parallel()
+	for gap, words := range map[types.SubagentGap]string{types.SubagentCut: subagentCutWords,
+		types.SubagentUnknown: subagentUnknownWords} {
+		got := runReport(PendingRun{}, Result{Success: true, Text: "Outcome: succeeded", SubagentGap: gap})
+		if !strings.HasPrefix(got, "The executor's run succeeded.\n"+words+"\n") {
+			t.Errorf("a %s run's report reads:\n%s", gap, got)
+		}
+		if rec := collectedRecord(PendingRun{}, LaunchRecord{}, Result{SubagentGap: gap}, 0, time.Time{}); rec.SubagentGap != gap {
+			t.Errorf("a %s run's record carries %q", gap, rec.SubagentGap)
+		}
+	}
+	whole := runReport(PendingRun{}, Result{Success: true, Text: "Outcome: succeeded"})
+	if strings.Contains(whole, subagentCutWords) || strings.Contains(whole, subagentUnknownWords) {
+		t.Errorf("a run whose sub-agents finished reads:\n%s", whole)
+	}
+	if got := unreadSpend(Result{}, types.SpendWhyBoxLost).SubagentGap; got != types.SubagentUnknown {
+		t.Errorf("a box nobody read leaves its sub-agents %q", got)
+	}
+	// Mutation: keep the verdict of a gap read before, and this goes red.
+	if got := unreadSpend(Result{SpendGapExpected: true}, types.SpendWhyStopUnread); got.SpendGapExpected {
+		t.Error("a box nobody read is expected to have spent what nobody read")
 	}
 }

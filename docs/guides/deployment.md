@@ -1147,9 +1147,11 @@ naming your key.
 `state_dir` its own volume the engine's user can write, not the
 one holding `store.path` and `stream.store_dir`: a run that fills its volume
 stops everything else writing there, and a store and broker with
-no room stop the node. Whether that volume should outlive the engine's
-container depends on what a run's working tree is worth across a deploy
-([below](#a-restart-and-the-executors-on-its-host)).
+no room stop the node. Let it outlive the engine's
+container to continue in a kept box after a deploy: the records of the kept
+boxes are files beside them (`<box root>/kept/`), so the next engine on that
+volume keeps them, on a node without `data` too. It also decides what becomes
+of a working tree mid-run ([below](#a-restart-and-the-executors-on-its-host)).
 
 **Give each engine process 481.17 MiB free in its temporary directory.** A
 node that runs seats spools each executor session it keeps or saves, sealed,
@@ -1387,11 +1389,11 @@ A node whose memory cannot hold the engine's lines, the readings' floor and
 the first set among them, and one run (or the set line) does not start; nor
 does one hosting boxes with no line of its own (`container` boxes with a
 memory of their own) whose memory cannot hold the engine's lines. On eight
-cores or fewer such a node needs 2 730 MiB with `data`, `ingress` and `seats`
-at the default `node.max_concurrent`, and 2 433 MiB running only seats at
+cores or fewer such a node needs 2 710 MiB with `data`, `ingress` and `seats`
+at the default `node.max_concurrent`, and 2 412 MiB running only seats at
 `node.max_concurrent` 8; where its objects are in a bucket
 (`store.objects.backend: s3`), so it seals and restores its kept boxes, these
-are 2 989 MiB and 2 692 MiB. Its error names its memory and what bound it (the
+are 2 969 MiB and 2 671 MiB. Its error names its memory and what bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
 the readings' floor among it, the runs and the harness, the shortfall, and
@@ -2226,7 +2228,7 @@ Every figure above is of the memory the executor's pools, the answers in flight,
 [page cache](#the-page-cache) and the read lane leave: a Gitlet node keeps them first and sizes
 Gitlet by what is left
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), 167 MiB for the
-transcript reads its API answers and its object store's buffers and 2 275 MiB where it runs seats too, and 38 MiB for each further set of stage buffers and 20 MiB for each further reading its memory backs past its floors, 284 MiB for the answers in flight, a
+transcript reads its API answers and its object store's buffers and 2 255 MiB where it runs seats too, and 38 MiB for each further set of stage buffers and 20 MiB for each further reading its memory backs past its floors, 284 MiB for the answers in flight, a
 sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
 running seats also holds its harness calls and boxes
 ([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools

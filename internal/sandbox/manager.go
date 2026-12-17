@@ -96,6 +96,11 @@ type ManagerOptions struct {
 	// config): the bytes its boxes kept for their conversation's next turn
 	// may hold (keptbox.go). Zero keeps none.
 	KeptBoxesMaxBytes int64
+
+	// KeptBoxes is the host's record of those boxes ([KeptFiles]), of the one
+	// box root the local cells' boxes are under. The manager's, so that an
+	// apply moving the root moves both. Nil keeps no box.
+	KeptBoxes NodeKeptBoxes
 }
 
 // Manager is the engine-held sandbox lifecycle.
@@ -125,10 +130,17 @@ type Manager struct {
 
 	// keptBytes is [ManagerOptions.KeptBoxesMaxBytes].
 	keptBytes int64
+
+	// kept is [ManagerOptions.KeptBoxes].
+	kept NodeKeptBoxes
 }
 
 // KeptBoxesMaxBytes is the node's kept-box budget ([ManagerOptions.KeptBoxesMaxBytes]).
 func (m *Manager) KeptBoxesMaxBytes() int64 { return m.keptBytes }
+
+// KeptBoxes is the host's record of its kept boxes ([ManagerOptions.KeptBoxes]),
+// nil where it keeps none.
+func (m *Manager) KeptBoxes() NodeKeptBoxes { return m.kept }
 
 // NewManager validates the options and returns the manager.
 func NewManager(opts ManagerOptions) (*Manager, error) {
@@ -159,6 +171,7 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 
 		attributes: opts.AttributeCommits,
 		keptBytes:  max(opts.KeptBoxesMaxBytes, 0),
+		kept:       opts.KeptBoxes,
 	}
 	if m.placement == "" && len(m.providers) == 1 {
 		// One backend is not a choice. More than one without a default is a

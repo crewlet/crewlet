@@ -64,7 +64,7 @@ const releaseReadEnv = "release-read.env"
 func TestEveryReleaseReadRunsUnderItsLaunchsSwitches(t *testing.T) {
 	t.Parallel()
 	for h, binary := range map[releaseTeller]string{executor.ClaudeCode{}: "claude", executor.Codex{}: "codex",
-		executor.GeminiCLI{}: "gemini", executor.QwenCode{}: "qwen", executor.OpenCode{}: "opencode",
+		executor.QwenCode{}: "qwen", executor.OpenCode{}: "opencode",
 		executor.Copilot{}: "copilot", executor.Grok{}: "grok", executor.Muse{}: "muse", executor.Kimi{}: "kimi",
 		executor.Hermes{}: "hermes", executor.Pi{}: "pi"} {
 		// Each read, and whether the runner says it asked the box's release:

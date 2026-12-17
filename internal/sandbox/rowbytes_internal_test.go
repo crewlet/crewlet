@@ -1057,7 +1057,7 @@ func worstRow(t *testing.T) PendingRun {
 			Loss: executorkeep.Loss(plain(executorkeep.WordMaxBytes))}}, executorkeep.SpentMaxSessions),
 		NotContinued: slices.Repeat([]executorkeep.NotContinued{*worstVerdict()}, executorkeep.NotContinuedMaxEntries),
 		Summary:      worstSummary(t),
-		OwedEnd:      end, EndRecorded: true,
+		OwedEnd:      end, EndRecorded: true, BoxDone: true,
 		Launch: launch, Owner: plain(maxIncarnationBytes), OwnerEpoch: math.MaxInt64,
 		TaskDescription: keptTitle(markup(1 << 20)), Label: keptTitle(markup(1 << 20)),
 		Reply: plain(64), PartitionKey: markup(512), ConversationKey: markup(512),
@@ -1341,9 +1341,6 @@ var zeroInTheWorstRow = func() map[string]string {
 			"worst capture names at its bound, the wider of the two (RunStart, keptRunStart)"
 		zero[capture+".RunAfterLines"] = "a run that began after a message names no line count (RunStart.Known), " +
 			"and its id at its bound writes wider than a count at MaxRunStartLines"
-		zero[capture+".RunUnshadowed"] = "only a Gemini CLI run's box says it (SessionArchive.Unshadowed), whose " +
-			"start is a line count, never a message, and the message at its bound writes wider than the count " +
-			"and the mark together"
 	}
 	// WHAT A SAVE NEVER IS ([PendingRun.Saving]): the store reserves none that
 	// says otherwise (reservable), and no read stands by for one.

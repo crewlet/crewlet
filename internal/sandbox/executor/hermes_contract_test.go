@@ -626,15 +626,18 @@ spec.loader.exec_module(m)
 hooks = {}
 class Ctx:
     def register_hook(self, name, fn, **kw):
-        hooks[name] = fn
+        hooks.setdefault(name, []).append(fn)
 m.register(Ctx())
-hooks["post_api_request"](session_id="run", api_request_id="r1", turn_id="t1", model="m", finish_reason="stop",
+def fire(name, **kw):
+    for fn in hooks[name]:
+        fn(**kw)
+fire("post_api_request", session_id="run", api_request_id="r1", turn_id="t1", model="m", finish_reason="stop",
                           context_length=100000, usage={"input_tokens": 600, "output_tokens": 7,
                           "cache_read_tokens": 400, "cache_write_tokens": 0}, response={})
-hooks["post_auxiliary_call"](session_id="run", api_request_id="r2", aux_task="compression", model="m",
+fire("post_auxiliary_call", session_id="run", api_request_id="r2", aux_task="compression", model="m",
                              usage={"input_tokens": 80004, "output_tokens": 11, "cache_read_tokens": 0,
                              "cache_write_tokens": 0, "prompt_tokens": 80004, "total_tokens": 80015})
-hooks["post_auxiliary_call"](session_id="run", api_request_id="r3", aux_task="compression", model="m",
+fire("post_auxiliary_call", session_id="run", api_request_id="r3", aux_task="compression", model="m",
                              usage=None, error="attempt ended without a response")
 `
 

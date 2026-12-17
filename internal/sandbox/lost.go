@@ -242,7 +242,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 	// collects that round from its calls rather than carrying it on, and
 	// files this as the run's account of itself ([ResumeRequest.Lost]) —
 	// cut off, as the result above was, whether or not its box was read.
-	return &lostCarry{run: run, report: runReport(run, result), outcome: outcome}, nil
+	return &lostCarry{run: run, report: runReport(run, withoutShells(result)), outcome: outcome}, nil
 }
 
 // lossSpans is what the line that carries a lost job's round on says of the
