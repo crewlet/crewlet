@@ -1912,17 +1912,16 @@ var table = []rule{
 		},
 		remedy: "Each such launch's record says why in spend_gap_why, and the node logged it as " +
 			"sandbox_spend_gap. Read the run's transcript and its harness's own usage to see " +
-			"what it spent, and raise the seat's cap or pause it if it ran past. Three causes are usual. " +
+			"what it spent, and raise the seat's cap or pause it if it ran past. Two causes are usual. " +
 			"\"" + string(types.SpendWhyRequestLost) + "\" is a model request whose connection dropped or timed out, " +
 			"which the vendor may have billed: on many runs, look at the box's network and the vendor's status. " +
-			"\"" + string(types.SpendWhyInterrupted) + "\" and \"" + string(types.SpendWhyReplyDropped) + "\" are a " +
-			"model request cut off by the run's own end, or by a message sent to it as the model answered, and need " +
-			"no repair. Otherwise it is a harness release this build does not read, its usage or its lost requests (\"" +
+			"Otherwise it is a harness release this build does not read, its usage or its lost requests (\"" +
 			string(types.SpendWhyLostUnread) + "\"): the alarm names the release the newest ran on. " +
 			"Run a release this build reads, or take the Crewlet build that measured that one. " +
 			"An unknown launch (spend_gap unknown) counted nothing against the cap; a " +
 			"cut one counted what was read, a lower bound, and draws as \"at least\" its figure. Both " +
-			"are counted on crewlet.executor.spend.gaps by kind. The alarm clears " + spoken(SpendUnreadWindow) +
+			"are counted on crewlet.executor.spend.gaps by kind. A launch short only because a person or a " +
+			"limit stopped it, or a message reached it as the model answered, raises nothing here. The alarm clears " + spoken(SpendUnreadWindow) +
 			" after the newest such launch. See docs/guides/budgets-and-spend.md, Spend Crewlet could " +
 			"not read.",
 	},

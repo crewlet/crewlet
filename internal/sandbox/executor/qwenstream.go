@@ -137,6 +137,8 @@ type qwenEvents struct {
 	// asked is the requests started and not ended by the model's own answer or
 	// refusal ([qwenEvents.unanswered]).
 	asked peakMap[string, struct{}]
+	// answered is whether any request of them ended in an answer.
+	answered bool
 
 	session  string
 	window   int64
@@ -301,12 +303,16 @@ func (d *qwenEvents) request(raw json.RawMessage) {
 		d.asked.put(id, struct{}{})
 	case looseString(l.Phase) == "ended" && looseString(l.Outcome) != "cancelled":
 		d.asked.take(id)
+		d.answered = d.answered || looseString(l.Outcome) == "success"
 	}
 }
 
 // unanswered implements [unanswerer]: the helper's stream says so itself, up to
 // a kill that cut it off (measured on 0.28.4).
 func (d *qwenEvents) unanswered() bool { return d.asked.len() > 0 }
+
+// noneAnswered implements [noneAnswerer].
+func (d *qwenEvents) noneAnswered() bool { return !d.answered }
 
 // opened writes call's line, once: Qwen Code opens a call before its input
 // is known (`rawInput` empty) and states it on the update that starts it, so

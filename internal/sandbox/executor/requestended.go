@@ -1,6 +1,10 @@
 package executor
 
-import "github.com/crewlet/crewlet/internal/shellword"
+import (
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
 
 // A REQUEST STILL UNANSWERED WHEN ITS RUN ENDED is spend nobody stated either:
 // its vendor had it, and may bill what it made of it, while no harness's figure
@@ -37,6 +41,23 @@ const droppedMark = `{"type":"crewlet.request_dropped"}`
 // unanswerer is a decoder whose stream says whether a request of its run had no
 // answer when the stream ended. Asked once the stream is over.
 type unanswerer interface{ unanswered() bool }
+
+// noneAnswerer is a decoder whose stream says that no request of its run had an
+// answer, of a harness whose missing figure would read as a record gone missing.
+// Such a run is interrupted, [neverAnswered], where one was still out.
+type noneAnswerer interface{ noneAnswered() bool }
+
+// neverAnswered is result, charged nothing, marked as interrupted, in place of a
+// figure gone missing, where no request of the run's was answered (none)
+// and one was still out as it ended: there was no figure to miss.
+func neverAnswered(result sandbox.Result, none bool, signs lostSigns) sandbox.Result {
+	missing := result.SpendGap == "" || result.SpendGapWhy == types.SpendWhyUsageLineMissing
+	if !none || !signs.unanswered || !missing || result.InputTokens+result.OutputTokens != 0 {
+		return result
+	}
+	result.SpendGap, result.SpendGapWhy = types.SpendUnknown, types.SpendWhyInterrupted
+	return result
+}
 
 // openRequestRead is a filter over ONE record's lines that writes
 // [unansweredMark] where the last of them to match either awk condition matches

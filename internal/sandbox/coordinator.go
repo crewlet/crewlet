@@ -2315,7 +2315,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	}
 	switch {
 	case read == BoxReadStop:
-		over = c.endJob(ctx, run, box, runner, nil)
+		over = c.endJob(ctx, run, box, runner, func() { working = true })
 	case capped:
 		state, pollErr := runner.Poll(ctx, box, run.Handle())
 		if pollErr == nil && !state.Over() {
@@ -2352,6 +2352,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	if run.Launch.finishedItself(result, working) {
 		ended = false
 	}
+	result = result.gapJudged(ended || working)
 	// WHAT THE RUN SAYS IT SPENT IS NEVER A REFUND — see [Result.usageFloored].
 	var floored bool
 	if result, floored = result.usageFloored(); floored {
@@ -2831,7 +2832,8 @@ func (c *Coordinator) meterSubagentGap(ctx context.Context, run PendingRun, resu
 
 // meterGap counts and says a published launch's spend gap ([Result.SpendGap]),
 // once, with its record: an unknown one at warning, as the `spend_unread` alarm
-// it raises names it, a cut one at info, since its figure still counts.
+// it raises names it, a cut one at info, since its figure still counts, and one
+// its run's own stop made ([Result.SpendGapExpected]), which raises none.
 func (c *Coordinator) meterGap(ctx context.Context, run PendingRun, result Result) {
 	gap := result.SpendGap
 	if !gap.Gapped() {
@@ -2841,7 +2843,7 @@ func (c *Coordinator) meterGap(ctx context.Context, run PendingRun, result Resul
 		c.collectMeter.SpendGap(gap, run.Harness)
 	}
 	level := slog.LevelInfo
-	if gap != types.SpendCut {
+	if gap != types.SpendCut && !result.SpendGapExpected {
 		level = slog.LevelWarn
 	}
 	log.Log(ctx, level, "sandbox_spend_gap", "turn_id", run.TurnID, "launch_id", run.LaunchID,
@@ -2891,15 +2893,17 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		CacheWriteTokens:              result.CacheWriteTokens,
 		// The launch's model turns as its harness reported them: the calls every
 		// spend figure counts this record as (tokens.LaunchCalls).
-		HarnessTurns:  result.Turns,
-		SpendGap:      result.SpendGap,
-		SpendGapWhy:   result.SpendGapWhy,
-		SubagentGap:   result.SubagentGap,
-		WorkItem:      run.WorkItem,
-		Harness:       run.Harness,
-		SandboxID:     run.SandboxID,
-		CostUSD:       result.CostUSD,
-		DeliveredRefs: result.DeliveredRefs,
+		HarnessTurns: result.Turns,
+		SpendGap:     result.SpendGap,
+		SpendGapWhy:  result.SpendGapWhy,
+		// Whether the gap is its own stop's, which the alarm leaves out.
+		SpendGapExpected: result.SpendGapExpected,
+		SubagentGap:      result.SubagentGap,
+		WorkItem:         run.WorkItem,
+		Harness:          run.Harness,
+		SandboxID:        run.SandboxID,
+		CostUSD:          result.CostUSD,
+		DeliveredRefs:    result.DeliveredRefs,
 		// How many more it reported than listed ([Result.DeliveredRefsElided]).
 		DeliveredRefsElided: result.DeliveredRefsElided,
 		// AND ITS PUSHES, on the launch's own record: an answer's resume collects

@@ -1287,6 +1287,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		gap       types.SpendGap
 		gapWhy    types.SpendGapWhy
 		lost      lostSigns
+		// noneAnswered is [decodedStream.noneAnswered].
+		noneAnswered bool
 	)
 	var last streamLast
 	if out.Events {
@@ -1302,6 +1304,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		window, limits, ended = streamed.window, streamed.limits, streamed.ended
 		requests, unheld, inFlight = streamed.requests, streamed.unheld, streamed.inFlight
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
+		noneAnswered = streamed.noneAnswered
 		if streamed.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: streamed.unread})
@@ -1481,6 +1484,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		}
 		result.SpendGap, result.SpendGapWhy = gap, gapWhy
 	}
+	result = neverAnswered(result, noneAnswered, lost)
 	result = silentZero(result, spent, requests)
 	// A REQUEST LOST AND SENT AGAIN, judged last and of what the run is charged:
 	// a record that replaced the stream's figure states none of it either.
@@ -2127,6 +2131,9 @@ type decodedStream struct {
 	unread sandbox.WithheldReason
 	// lost is what the run said of the requests its harness lost ([lostSignsOf]).
 	lost lostSigns
+	// noneAnswered is whether it said that none of its requests was answered
+	// ([noneAnswerer]).
+	noneAnswered bool
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

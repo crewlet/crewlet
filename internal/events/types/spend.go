@@ -117,6 +117,23 @@ var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, Spe
 // writes is a value this one shows as it stands, never a panic.
 func (w SpendGapWhy) Valid() bool { return slices.Contains(SpendGapWhys, w) }
 
+// Expected reports whether a gap for w is what its run's own end or a message to
+// it makes, so it asks nothing of anybody and raises no `spend_unread`: a reply
+// dropped for a message always; a request cut off where the run was stopped, by a
+// person or a limit, or finished by itself; and a sub-agent cut off where it was
+// stopped. The same cut by a crash or the kernel's kill is not, nor is any other.
+func (w SpendGapWhy) Expected(stopped, finished bool) bool {
+	switch w {
+	case SpendWhyReplyDropped:
+		return true
+	case SpendWhyInterrupted:
+		return stopped || finished
+	case SpendWhySubagentCut:
+		return stopped
+	}
+	return false
+}
+
 // SpendUnreadWords is the one sentence the budgets guide, the `spend_unread`
 // alarm and the dashboard say of spend a runner could not read, word for word
 // (TestTheUnreadSpendSentenceIsSaidAlike).

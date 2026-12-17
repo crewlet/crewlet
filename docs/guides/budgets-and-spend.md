@@ -185,6 +185,14 @@ Spend Crewlet could not read counts as zero against a seat's cap, so the seat ca
 
 Every figure that sums runs carries how many of them were not read whole (`gapped`): a seat's or a period's spend, a turn, a work item (`spend_gapped`), a ledger row and the live window. The dashboard shows such a figure as "at least" it, or "unknown" where it is zero. Each gap is logged (`sandbox_spend_gap`) and counted in `crewlet.executor.spend.gaps` by kind and harness, and a run of either kind raises [`spend_unread`](../reference/alarms.md#every-alarm) on the node that collected it, for a company day, the window of a seat's daily cap.
 
+**A gap the run's own end makes raises nothing**, since there is nothing to repair; its figure still shows short and is still logged and counted:
+
+- `run interrupted while it worked`, where a person, a cap or a deadline stopped the run, or it finished by itself;
+- `reply dropped for a newer message`;
+- `sub-agent cut while working`, where a person or a limit stopped the run.
+
+Every other gap raises it, a lost request of a stopped run included, and so does the same cut made by a crash or by the kernel ending the run for its memory.
+
 Other requests a harness's own record states nothing for are not marked: they are part of how that harness is read, not a read that failed, and its runner's section in [Code sandbox](../concepts/code-sandbox.md#harnesses) says what it leaves out.
 
 ### Requests a harness lost and sent again
@@ -217,7 +225,7 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 
 ### Requests still unanswered when a run ended
 
-A run stopped while a model request is out, its own or a subagent's, is charged every request answered before it and marked `run interrupted while it worked`: cut, or unknown where none was answered. The vendor may bill what it had made of the last one, which no harness states. A run stopped **inside a tool call**, no subagent asking, has every request's tokens and no mark, and nor has one whose last request was refused and not sent again yet. A finished run can be marked too: Grok Build drops a side request (a session's title) still out as its turn ends.
+A run stopped while a model request is out, its own or a subagent's, is charged every request answered before it and marked `run interrupted while it worked`: cut, or unknown where none was answered. A run the engine had to kill for a stop, a cap or a deadline, its closing record lost with it, is marked the same, unknown where that record is all that states its spend. The vendor may bill what it had made of the last one, which no harness states. A run stopped **inside a tool call**, no subagent asking, has every request's tokens and no mark, and nor has one whose last request was refused and not sent again yet. A finished run can be marked too: Grok Build drops a side request (a session's title) still out as its turn ends.
 
 | Harness | What says a request was out |
 |---|---|
@@ -248,7 +256,7 @@ Every other harness lets the reply end, and both are charged (measured on the re
 
 **A run is marked once, for one reason.** Where several hold, it names the first of these: a request still unanswered as the run ended, a request lost and sent again, a reply dropped. The loss that is the vendor's comes before the one Crewlet's own message caused. A subagent cut off as its run ended is named `sub-agent cut while working` before any of them on Codex, whatever that subagent was doing, and on Muse Code, where its request was out.
 
-**A run killed outright**, its script with it, leaves only what its stream and its harness had written, and is marked unknown, or cut where its stream states part of what it spent: by the same reading where the stream carries it, else `request record not read before its script ended`, `result line missing` (Claude Code) or `closing report missing` (OpenCode).
+**A run killed outright by something other than Crewlet**, its script with it, leaves only what its stream and its harness had written, and is marked unknown, or cut where its stream states part of what it spent: by the same reading where the stream carries it, else `request record not read before its script ended`, `result line missing` (Claude Code) or `closing report missing` (OpenCode).
 
 ## Tokens, never money
 

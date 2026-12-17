@@ -627,6 +627,12 @@ func (d *museEvents) childCutMidRequest() bool {
 	return false
 }
 
+// noneAnswered implements [noneAnswerer]: ONE request traced and no answer
+// recorded. With two, the first was answered, and its record is missing.
+func (d *museEvents) noneAnswered() bool {
+	return d.Requests() == 1 && d.completions == 0 && !d.stated && d.spent == museUsage{}
+}
+
 // limitReport is the run's rate limit or spent balance line ([limitReporter]):
 // its failed terminal, only where Muse's own failure names one.
 func (d *museEvents) limitReport() string { return d.limit }

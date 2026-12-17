@@ -284,6 +284,9 @@ func TestAReplyDroppedForANewerMessageIsMarked(t *testing.T) {
 			opens("t") + calls("t", "1") + codexAsked + codexCalls + codexTurn("t", "2", codexAnswered), "", true},
 		{"and a thread that holds its records again", executor.CodexName, codexStepped("t", "t", "t"),
 			opens("t") + calls("t", "1") + told("t"), opens("t") + calls("t", "1") + codexTurn("t", "1", codexAnswered), true},
+		{"its connection reset mid-reply, with no message", executor.CodexName,
+			codexStepped("t") + codexRetry("Connection reset by peer (os error 104)") + "\n" + codexStepped("t"),
+			opens("t") + calls("t", "1") + codexTurn("t", "2", codexAnswered) + codexFinished, "", false},
 		{"the message came during a tool", executor.CodexName, codexStepped("t", "t"), opens("t") + calls("t", "1") + told("t"), "", false},
 		{"a compaction a thread holds again", executor.CodexName, codexStepped("t", "t", "t"),
 			opens("t") + calls("t", "1") + codexTurn("t", "c", codexAnswered) + codexCompacted + told("t"),
@@ -312,6 +315,9 @@ func TestAReplyDroppedForANewerMessageIsMarked(t *testing.T) {
 			}
 			runner, b := reportedRun(t, h, statedStream(tc.runner)+"\n"+added)
 			res, _ := collectedFrom(t, runner, b, nil)
+			if strings.Contains(tc.log, "stream disconnected") && (res.SpendGap != types.SpendCut || res.SpendGapWhy != types.SpendWhyRequestLost) {
+				t.Errorf("the run is marked %q (%q), for a reply its connection lost; want it cut for that", res.SpendGap, res.SpendGapWhy)
+			}
 			if got := res.SpendGapWhy == types.SpendWhyReplyDropped; got != tc.dropped {
 				t.Errorf("the run is marked %q (%q), for a reply dropped: %v", res.SpendGap, res.SpendGapWhy, tc.dropped)
 			}
@@ -406,6 +412,62 @@ func TestAStreamEndedOnAnUnansweredRequestMarksItsRun(t *testing.T) {
 				if got := res.SpendGapWhy == types.SpendWhyInterrupted; got != open {
 					t.Errorf("%s, %s: marked %q (%q), for a request unanswered: %v", name, how, res.SpendGap, res.SpendGapWhy, open)
 				}
+			}
+		}
+	}
+}
+
+// A RUN STOPPED IN ITS FIRST REQUEST WAS INTERRUPTED, as Muse Code 1.4.25 and Qwen
+// Code 0.28.4 recorded one (their first-request.stream.jsonl): no figure is
+// missing where nothing was answered. One whose answered request's figure is
+// missing beside the one still out reads so.
+//
+// Mutation: say interrupted of either wherever a request is out, or of neither,
+// and a row goes red.
+func TestARunStoppedInItsFirstRequestWasInterrupted(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		runner, dir string
+		answered    func(line string) string
+		missing     types.SpendGapWhy
+	}{
+		{executor.MuseName, "muse/1.4.25", func(line string) string {
+			if strings.Contains(line, "crewlet.muse_trace") {
+				return line + "\n" + line
+			}
+			return line
+		}, types.SpendWhyNothingStated},
+		{executor.QwenCodeName, "qwen/0.28.4", func(line string) string {
+			if strings.Contains(line, `"phase":"started"`) {
+				return line + "\n" + qwenLifecycle("e0", "request", `"phase":"started"`) +
+					strings.TrimSpace(qwenLifecycle("e0", "request", `"phase":"ended","outcome":"success"`))
+			}
+			return line
+		}, types.SpendWhyUsageLineMissing},
+	} {
+		raw, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(c.dir), "first-request.stream.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		second := make([]string, len(first))
+		for i, line := range first {
+			second[i] = c.answered(line)
+		}
+		for _, run := range []struct {
+			lines []string
+			why   types.SpendGapWhy
+		}{{first, types.SpendWhyInterrupted}, {second, c.missing}} {
+			stream := strings.Join(run.lines, "\n") + "\n"
+			runner, b := reportedRun(t, harnessOf(t, c.runner), stream)
+			if c.runner == executor.QwenCodeName {
+				b = qwenChargeBox(t, runner, []byte(`{"type":"user","message":{"role":"user"}}`+"\n"), 0, stream, "143")
+				b.Put(executor.PathsFor(b).QwenUsageBefore(), "0\n")
+			}
+			res, _ := collectedFrom(t, runner, b, nil)
+			if res.InputTokens+res.OutputTokens != 0 || res.SpendGap != types.SpendUnknown || res.SpendGapWhy != run.why {
+				t.Errorf("%s: charged %d in, %d out, marked %q (%q); want none, unknown (%q)", c.runner, res.InputTokens,
+					res.OutputTokens, res.SpendGap, res.SpendGapWhy, run.why)
 			}
 		}
 	}
