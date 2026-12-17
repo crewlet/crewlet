@@ -174,8 +174,8 @@ type kimiEvents struct {
 	ended, asked bool
 	code         int
 
-	// capped is whether the driver held the run to its turn cap, its session
-	// cancelled there ([kimiTurnCapEvent]).
+	// capped is whether the driver ended the run at its turn cap
+	// ([kimiTurnCapEvent]).
 	capped bool
 
 	// refused is why the driver's guard ended the run (`crewlet.refused`),
@@ -622,9 +622,10 @@ func (d *kimiEvents) InFlight() int {
 	return 0
 }
 
-// kimiTurnCapEvent is the line the driver adds to the stream as it cancels the
-// session at the run's turn cap, which earlier turns, a goal's included, brought
-// on (kimi_driver.js, stepped): Kimi sends one request more after a cancel and
+// kimiTurnCapEvent is the line the driver adds to the stream as it ends the run
+// at its turn cap: a turn cancelled there, which earlier turns, a goal's
+// included, brought on (kimi_driver.js, stepped), or none, where the cap-th
+// request ended its turn with a sub-agent still at work (run). Kimi sends one request more after a cancel and
 // aborts it (measured on 2.7.2), so a run past its cap by that one is stopped at
 // its cap, where its last turn did not complete.
 const kimiTurnCapEvent = "crewlet.turn_cap"
@@ -665,10 +666,11 @@ func (d *kimiEvents) Result() sandbox.Result {
 	case d.turns == 0:
 		res.Error = "the harness ended its run before any turn of it ended"
 	case d.capped && (last.Outcome != "completed" || d.subagentGap() == types.SubagentCut):
-		// A TURN THAT ENDED BESIDE THE CANCEL is still the cap's end where the
-		// cancel cut a sub-agent, or its answer, off.
-		res.Error = "the run reached its turn cap: its session was cancelled as the capped request began, a goal's " +
-			"turns counted with the rest"
+		// A TURN THAT ENDED AT THE CAP BY ITSELF is still the cap's end where
+		// that cut a sub-agent, or its answer, off. NO CANCEL IS NAMED, since
+		// such a run had none to send.
+		res.Error = "the run reached its turn cap, every turn's requests counted together, a goal's included, and was " +
+			"ended there with any sub-agent still at work"
 		res.RoundCapped = true
 	case last.Outcome != "completed":
 		res.Error = fmt.Sprintf("the run's last turn ended %s", firstNonBlank(last.Outcome, "without an outcome"))

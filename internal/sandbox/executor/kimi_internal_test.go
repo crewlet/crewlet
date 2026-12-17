@@ -250,8 +250,9 @@ func TestAKimiRunWhoseCapCutASubAgentIsStoppedAtIt(t *testing.T) {
 	if err := eachLine(strings.NewReader(raw), dec, maxLineBytes); err != nil {
 		t.Fatal(err)
 	}
-	if res := dec.Result(); res.Success || !res.RoundCapped || !strings.Contains(res.Error, "turn cap") || res.Text == "" {
-		t.Errorf("result = %+v, want it stopped at its cap, its answer kept", res)
+	if res := dec.Result(); res.Success || !res.RoundCapped || !strings.Contains(res.Error, "turn cap") ||
+		!strings.Contains(res.Error, "sub-agent still at work") || strings.Contains(res.Error, "cancel") || res.Text == "" {
+		t.Errorf("result = %+v, want it ended at its cap, its answer kept, no cancel named", res)
 	}
 	if gap := dec.subagentGap(); gap != types.SubagentCut || !dec.subagentUnpaid() {
 		t.Errorf("its sub-agents are marked %q, charged whole %v, want cut and short", gap, !dec.subagentUnpaid())
