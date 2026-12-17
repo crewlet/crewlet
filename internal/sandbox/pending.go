@@ -3008,6 +3008,10 @@ type PendingStore interface {
 	// ([LaunchRecord.EndedHeldSilent]), on the terms of MarkEndedAtTurnCap.
 	MarkEndedHeldSilent(ctx context.Context, turnID, launch string) (bool, error)
 
+	// MarkEndedHeldUnread is MarkEndedHeldSilent of a box that could not be read
+	// either ([LaunchRecord.EndedHeldUnread]), on the same terms.
+	MarkEndedHeldUnread(ctx context.Context, turnID, launch string) (bool, error)
+
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
 	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefused],
@@ -3955,6 +3959,10 @@ type LaunchRecord struct {
 	// JOB'S BOX while it held the run open (heldsilent.go) and is ending it, on
 	// the terms of EndedPastHarness: an older build carries it unread.
 	EndedHeldSilent bool `json:"ended_held_silent,omitempty"`
+
+	// EndedHeldUnread says the same of a box that COULD NOT BE READ to say when
+	// it last tried to report, on the same terms.
+	EndedHeldUnread bool `json:"ended_held_unread,omitempty"`
 
 	// HostStoreSilentSince, where set, says the host of this job's box last answered a
 	// collection that its own store did not answer its read of the row

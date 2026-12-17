@@ -138,7 +138,7 @@ providers:
     default_pause_ttl_seconds: 1800     # omit for this default; 0 = never pause. how long a blocked run's paused box is
                                         #   held before the reaper takes it
     default_max_turns: 0          # agentic-round cap for one executor run; unset or 0 = uncapped
-    default_hold_check_seconds: 7200    # omit for this default; at least 60. how often an agent is asked again
+    default_hold_check_seconds: 7200    # omit for this default; 60 to 86400. how often an agent is asked again
                                         #   whether to keep its run open for work still running
     commit_attribution: true      # credit Crewlet as co-author on a run's own commits;
                                   #   unset = true, false = credit nothing (below)
@@ -179,7 +179,7 @@ roles:
     sandbox:
       # pause_ttl_seconds:              # leave out → provider default; 0 → never hold a paused box
       # max_turns:                      # leave out → provider default (uncapped unless set); 0 → uncapped
-      # hold_check_seconds:             # leave out → provider default (7200); at least 60
+      # hold_check_seconds:             # leave out → provider default (7200); 60 to 86400
       # max_concurrent_runs:            # leave out → 2; runs holding the seat at once, one per conversation
       # browser: true                   # a headless Chromium in this seat's box; refused unless
                                         #   every run of the seat lands in a container box
@@ -1629,16 +1629,16 @@ A run's main agent can end its turn with sub-agents or shells still running. On 
 | `then` | What happens |
 |---|---|
 | `end` | The run ends now, and everything still running in it is stopped. |
-| `keep_open` | The run waits for that work, or for the pieces named in `wait_for`. The agent gets another turn when one finishes. `ask_again_minutes` has it asked again sooner than the check below. |
+| `keep_open` | The run waits for that work, or for the pieces named in `wait_for`. The agent gets another turn when one finishes. An id the box does not list is said back to the agent, and the run waits for everything until it answers. `ask_again_minutes` has it asked again sooner than the check below. |
 
 An agent that wants to be woken later ends its run: a message, a colleague's answer, a watched item or a schedule starts its next turn.
 
 - **An agent that chose nothing is asked**, twice at most. Then its sub-agents are waited for and its shells end with the run. An agent with fewer than two requests left under its [round cap](#each-runners-cap) is not asked: each ask costs two.
-- **Nothing limits how long a run is held.** Every two hours (`role.sandbox.hold_check_seconds`, else `providers.sandbox.default_hold_check_seconds`) the agent is asked again whether the work is still getting somewhere. The run goes on only if it answers that it is; a check it does not answer ends the run.
-- **A held run whose box goes silent is ended.** The box reports every five minutes. One the engine has not heard from for `host_grace_seconds`, and for 15 minutes at least, can no longer ask its agent anything, so its run ends and is recorded as failed, saying so.
+- **Nothing limits how long a run is held.** Every two hours (`role.sandbox.hold_check_seconds`, else `providers.sandbox.default_hold_check_seconds`) the agent is asked again whether the work is still getting somewhere. The run goes on only if it answers that it is; a check it does not answer, or a question it could not be given for as long, ends the run.
+- **A held run whose box goes silent is ended.** The box reports every five minutes. One that has not tried to report for `host_grace_seconds`, and for 15 minutes at least, can no longer ask its agent anything, so its run ends and is recorded as failed, saying so. One that cannot be read to say when it last tried is given as long again first.
 - **The seat is busy while its run is held.** A message to the same conversation reaches the run as a note, or waits for it.
 
-The choice, what the run is held for, since when and when its agent is next asked are on the run's record, so any node answers its box. [ADR-0213](../../adr/0213-an-agent-decides-whether-its-run-stays-open-for-work-still-running.md) has the reasons. No runner asks yet: every run ends by the rule above, its sub-agents waited for and its shells stopped, and its agent is not given the tool.
+The choice, what the run is held for, since when and when its agent is next asked are on the run's record, so any node answers its box. [ADR-0213](../../adr/0213-an-agent-decides-whether-its-run-stays-open-for-work-still-running.md) has the reasons. No runner asks yet, so no agent is given the tool: each run ends when its runner ends it, its shells stopped and its sub-agents waited for only as far as that harness waits for them.
 
 ### Each runner's cap
 

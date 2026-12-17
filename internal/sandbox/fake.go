@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -927,6 +928,9 @@ type FakeRunner struct {
 	// HoldAsks is what [FakeRunner.AsksHold] answers.
 	HoldAsks bool
 
+	// Quiet is what [FakeRunner.HoldQuiet] answers.
+	Quiet func() (time.Duration, error)
+
 	// CallIDKey is what [FakeRunner.CallIDMeta] answers: the `_meta` key the
 	// harness this fake stands in for sends each call's id under, "" for
 	// none. Set it before the launch that should read it.
@@ -1243,8 +1247,18 @@ func (r *FakeRunner) CallIDMeta() string { return r.CallIDKey }
 // AsksHold answers [FakeRunner.HoldAsks] ([HoldAsker]).
 func (r *FakeRunner) AsksHold() bool { return r.HoldAsks }
 
+// HoldQuiet answers [FakeRunner.Quiet], and a box that never tried where it is
+// unset ([HoldAsker]).
+func (r *FakeRunner) HoldQuiet(context.Context, Sandbox, RunHandle) (time.Duration, error) {
+	if r.Quiet == nil {
+		return math.MaxInt64, nil
+	}
+	return r.Quiet()
+}
+
 var (
 	_ CallIdentifier = (*FakeRunner)(nil)
+	_ HoldAsker      = (*FakeRunner)(nil)
 	_ MCPDeferrer    = (*FakeRunner)(nil)
 )
 

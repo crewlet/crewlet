@@ -46,7 +46,8 @@ func TestAnAgentThatNeverAnswersIsLeftToTheDefaultPolicy(t *testing.T) {
 	if got.Wait != testCheck {
 		t.Errorf("held for %s, want the check's %s", got.Wait, testCheck)
 	}
-	wantHold(t, h, atRest(2, shellWork), 3*time.Minute, HoldStop, WhyDefault)
+	h, _ = wantHold(t, h, atRest(2, shellWork), 3*time.Minute, HoldSay, WhyFinished)
+	wantHold(t, h, atRest(3, shellWork), 4*time.Minute, HoldStop, WhyDefault)
 }
 
 // A HOLD GOES ON ONLY WHILE THE AGENT ANSWERS ITS CHECK.
@@ -95,11 +96,114 @@ func TestAFinishNobodyToldTheAgentOfIsSaid(t *testing.T) {
 	for range 2 {
 		var got HoldAnswer
 		h, got = wantHold(t, h, atRest(0, shellWork), time.Minute, HoldSay, WhyFinished)
-		if got.Said != 1 || !slices.Equal(got.Finished, []string{"a1"}) {
-			t.Fatalf("note %d says %v finished, want note 1 and a1", got.Said, got.Finished)
+		if got.Said != 1 || !slices.Equal(got.Named, []string{"a1"}) {
+			t.Fatalf("note %d says %v finished, want note 1 and a1", got.Said, got.Named)
 		}
 	}
 	wantHold(t, h, atRest(1, shellWork), 2*time.Minute, HoldStop, WhyFinished)
+}
+
+// THE LAST FINISH IS SAID TOO, whoever the run was held by: ended on it, the
+// run would stop with a result its agent was promised and never read. A harness
+// that tells its agent itself leaves nothing to say.
+func TestTheLastFinishIsSaidBeforeTheRunEnds(t *testing.T) {
+	for name, h := range map[string]RunHold{
+		"the agent's choice":   RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(0)),
+		"the default policy's": {Unanswered: holdAsks},
+	} {
+		t.Run(name, func(t *testing.T) {
+			held, _ := wantHold(t, h, atRest(0, subWork), 0, HoldWait, "")
+			told := atRest(0)
+			told.Tells = true
+			wantHold(t, held, told, time.Minute, HoldStop, WhyFinished)
+			said, got := wantHold(t, held, atRest(0), time.Minute, HoldSay, WhyFinished)
+			if !slices.Equal(got.Named, []string{"a1"}) {
+				t.Errorf("the note names %v, want a1", got.Named)
+			}
+			wantHold(t, said, atRest(got.Said), 2*time.Minute, HoldStop, WhyFinished)
+		})
+	}
+}
+
+// AN END IS TOLD AGAIN TO A BOX THAT LOST IT, whatever it reports, and no later
+// choice opens the hold anew: the agent it would ask is being stopped.
+func TestAnEndIsToldAgain(t *testing.T) {
+	for why, start := range map[HoldWhy]RunHold{
+		WhyCheck:    {Said: 1, Open: true, Why: WhyCheck},
+		WhyChosen:   RunHold{}.Choose(HoldEnd, nil, 0, holdAt(0)),
+		WhyDefault:  {Unanswered: holdAsks},
+		WhyFinished: {},
+	} {
+		report := atRest(1, shellWork)
+		if why == WhyFinished {
+			report = atRest(1)
+		}
+		h, _ := wantHold(t, start, report, 0, HoldStop, why)
+		h = h.Choose(HoldKeepOpen, nil, 0, holdAt(time.Minute))
+		h, _ = wantHold(t, h, atRest(1, subWork), 2*testCheck, HoldStop, why)
+		h, _ = wantHold(t, h, HoldReport{Working: true}, 2*testCheck, HoldStop, why)
+		if !h.HeldSince.IsZero() || !h.HeardAt.IsZero() {
+			t.Errorf("%s: an ended hold is watched or shown again: %+v", why, h)
+		}
+	}
+}
+
+// A NOTE THE AGENT IS NEVER GIVEN DOES NOT HOLD THE RUN FOR GOOD, whichever it
+// is: said again while its answer may have been lost, ended after a whole
+// interval of it; and at once, as a check, where the box has gone deaf with it.
+func TestANoteNobodyTakesIsBounded(t *testing.T) {
+	keep := RunHold{}.Choose(HoldKeepOpen, []string{"a1"}, 0, holdAt(0))
+	keep, _ = wantHold(t, keep, atRest(0, subWork, shellWork), 0, HoldWait, "")
+	for why, c := range map[HoldWhy]struct {
+		from   RunHold
+		report HoldReport
+		at     time.Duration
+	}{
+		WhyUnchosen: {RunHold{}, atRest(0, shellWork), 0},
+		WhyFinished: {keep, atRest(0, shellWork), time.Minute},
+		WhyCheck:    {keep, atRest(0, subWork, shellWork), testCheck},
+	} {
+		open, _ := wantHold(t, c.from, c.report, c.at, HoldSay, why)
+		again, _ := wantHold(t, open, c.report, c.at+testCheck-time.Second, HoldSay, why)
+		wantHold(t, again, c.report, c.at+testCheck, HoldStop, WhyCheck)
+	}
+	asked, _ := wantHold(t, keep, atRest(0, subWork, shellWork), testCheck, HoldSay, WhyCheck)
+	deaf := atRest(0, subWork, shellWork)
+	deaf.Deaf = true
+	wantHold(t, asked, deaf, testCheck+time.Minute, HoldStop, WhyCheck)
+}
+
+// AN ID THE BOX DOES NOT LIST ENDS NOTHING: the agent is told, and the run is
+// held for all that runs until it says which it meant, whether it answers or
+// cannot be asked.
+func TestAMistypedIDStopsNothing(t *testing.T) {
+	chosen := RunHold{}.Choose(HoldKeepOpen, []string{"a1", "s9"}, 0, holdAt(0))
+	h, got := wantHold(t, chosen, atRest(0, subWork, shellWork), 0, HoldSay, WhyUnlisted)
+	if !slices.Equal(got.Named, []string{"s9"}) {
+		t.Errorf("the note names %v, want s9", got.Named)
+	}
+	h, _ = wantHold(t, h, atRest(1, subWork, shellWork), time.Minute, HoldWait, "")
+	if len(h.HeldFor) != 2 {
+		t.Errorf("held for %v, want all that runs", h.HeldFor)
+	}
+	told := atRest(1, shellWork)
+	told.Tells = true
+	wantHold(t, h, told, 2*time.Minute, HoldWait, "")
+
+	deaf := atRest(0, shellWork)
+	deaf.Deaf = true
+	wantHold(t, chosen, deaf, 0, HoldWait, "")
+
+	// All of it over by the time the turn ended: told, unless its harness did.
+	wantHold(t, chosen, atRest(0), 0, HoldSay, WhyUnlisted)
+	over := atRest(0)
+	over.Tells = true
+	wantHold(t, chosen, over, 0, HoldStop, WhyFinished)
+}
+
+// WORK OF A KIND THIS BUILD DOES NOT KNOW IS WAITED FOR, as a sub-agent is.
+func TestUnknownWorkIsWaitedFor(t *testing.T) {
+	wantHold(t, RunHold{Unanswered: holdAsks}, atRest(0, HeldWork{ID: "w1", Kind: WorkUnknown}), 0, HoldWait, "")
 }
 
 // WORK STARTED AFTER THE CHOICE IS NOT ENDED BY IT.

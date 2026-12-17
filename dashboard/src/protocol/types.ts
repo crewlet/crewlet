@@ -984,7 +984,8 @@ export interface MemoryLeftOut {
  *  reader not shown the run's body. */
 export interface HeldWork {
   id: string;
-  kind: "subagent" | "shell";
+  /** `unknown` is a newer runner's kind this engine does not know. */
+  kind: "subagent" | "shell" | "unknown";
   name?: string;
 }
 

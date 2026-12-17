@@ -55,6 +55,8 @@ func (e *Engine) runHold(turnID, job, handle string, boundary provenance.Boundar
 			word.Said, word.Say = answer.Said, holdMessage(answer, report.Work, held, handle, boundary)
 		case sandbox.HoldWait:
 			word.WaitSeconds = max(int(min(answer.Wait, sandbox.HoldBeat)/time.Second), 1)
+		case sandbox.HoldStop:
+			word.Why = answer.Why
 		}
 		return word, nil
 	}
@@ -83,9 +85,12 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 	still := func() {
 		var list []string
 		for _, w := range sandbox.ShownWork(work, holdNamed) {
-			kind := "shell"
-			if w.Kind == sandbox.WorkSubagent {
+			kind := "kind unknown"
+			switch w.Kind {
+			case sandbox.WorkSubagent:
 				kind = "sub-agent"
+			case sandbox.WorkShell:
+				kind = "shell"
 			}
 			list = append(list, strings.TrimSuffix(fmt.Sprintf("- %s (%s): %s", w.ID, kind, w.Name), ": "))
 		}
@@ -105,13 +110,24 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 	}
 	switch a.Why {
 	case sandbox.WhyFinished:
-		b.WriteString("Finished since you ended your turn: " + strings.Join(a.Finished, ", ") + ". Read the result and go on with it.\n")
+		b.WriteString("Finished since you ended your turn: " + strings.Join(a.Named, ", ") + ". Read the result and go on with it.\n")
 		if len(work) > 0 {
 			b.WriteString("Still running:\n")
 			still()
 		}
 		b.WriteString("End your turn when you are done: the run stays open only for what you chose to wait for and is " +
 			"still running. Call " + tool + " first to choose again.\n")
+	case sandbox.WhyUnlisted:
+		b.WriteString("You chose to wait for " + strings.Join(a.Named, ", ") + ", which is not among what is still running: it " +
+			"has finished, or that is not its id. If it finished, read its result.\n")
+		if len(work) == 0 {
+			b.WriteString("Nothing is still running. End your turn when you are done.\n")
+			break
+		}
+		b.WriteString("Still running:\n")
+		still()
+		choose()
+		b.WriteString("If you do not choose, the run stays open for all of it.\n")
 	case sandbox.WhyCheck:
 		fmt.Fprintf(&b, "This run has been held open for %s by work that is still running:\n", config.DurationWords(max(held.Round(time.Minute), time.Minute)))
 		still()

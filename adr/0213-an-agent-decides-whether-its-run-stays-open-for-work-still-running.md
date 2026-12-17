@@ -30,7 +30,8 @@ than the two requests an ask costs left under its cap is not asked.
 
 **Nothing bounds a hold in all.** Every check interval (two hours unless the
 company or the seat says otherwise) the agent is asked again, and the hold goes
-on only while it answers that it should. A check nobody answers ends the run.
+on only while it answers that it should. A check nobody answers ends the run,
+and so does any other note its agent could not be given for a whole interval.
 A limit on the whole hold would cut a long build its agent is right to wait
 for, and one long enough not to would leave a hung command holding a seat for
 most of a day.
@@ -48,18 +49,27 @@ the box, and one answer per harness would be eleven copies of one rule. On the
 run's record, any node answers the same, and the dashboard shows what a run is
 held for from the same fields.
 
-**An unreachable engine is never the agent's silence.** A box turned away, by a
-store that did not answer or a seat on its way to another node, asks again. Only
-an answer, or a run that is over, ends it.
+**An unreachable engine is never the agent's silence, nor the box's.** A box
+turned away, by a store that did not answer or a seat on its way to another
+node, asks again. Only an answer, or a run that is over, ends it. An end is kept
+on the record, so a box that lost it is told it again.
 
 **A silent box is the engine's to end.** It can ask its agent nothing, so no
 check would end its run. The node that launched it times the silence in its own
-memory, so a node that was itself away does not read its absence as the box's,
-and ends the run past the bound on every other silence of a run's host.
+memory, so a node that was itself away does not read its absence as the box's.
+Past the bound on every other silence of a run's host it asks the box when it
+last tried to report, and ends the run only where that too is as long ago, or
+where the box could not be read to say for as long again, recorded as that.
+
+**An id nobody lists is asked about, not refused.** `finish_run` cannot tell a
+mistyped id from work started in the same turn, which no box has listed yet. The
+box's next list can, so the agent is told then, and until it answers the run is
+held for everything.
 
 ## Consequences
 
 - A runner asks only once it can list what runs, put a note in front of its
-  resting agent and end its harness cleanly. Until then its run ends by the
-  default policy in its own script, and `finish_run` is not listed to it.
+  resting agent and end its harness cleanly. Until then its run ends as its own
+  script and its harness have it, which wait for sub-agents to differing
+  degrees, and `finish_run` is not listed to it.
 - A held seat is busy: its next message waits or reaches the run as a note.

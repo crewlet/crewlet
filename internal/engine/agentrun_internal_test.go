@@ -1602,11 +1602,12 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	for name, tc := range map[string]struct {
 		members []chainMember
 		want    string
+		asks    bool
 	}{
-		"antigravity alone":             {members: []chainMember{agy}, want: agyNote},
-		"antigravity twice":             {members: []chainMember{agy, agyAgain}, want: agyNote},
+		"antigravity alone":             {members: []chainMember{agy}, want: agyNote, asks: true},
+		"antigravity twice":             {members: []chainMember{agy, agyAgain}, want: agyNote, asks: true},
 		"claude code alone":             {members: []chainMember{claude}, want: ""},
-		"claude code, then antigravity": {members: []chainMember{claude, agy}, want: agyNote},
+		"claude code, then antigravity": {members: []chainMember{claude, agy}, want: agyNote, asks: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1628,6 +1629,11 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 			l := &agentLauncher{company: c, seat: seat}
 			if got := l.MemoryNote(context.Background()); got != tc.want {
 				t.Errorf("the seat is told %q, want %q", got, tc.want)
+			}
+			// AND WHETHER IT IS TOLD OF THE CHOICE, which counts only where a
+			// harness of its chain asks.
+			if got := l.AsksHold(context.Background()); got != tc.asks {
+				t.Errorf("the seat is told it may keep its run open: %v, want %v", got, tc.asks)
 			}
 		})
 	}

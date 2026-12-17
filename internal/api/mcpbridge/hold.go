@@ -51,10 +51,14 @@ type HoldWord struct {
 	// Say is the message to put in front of the main agent, and Said its
 	// number, which the box reports once the turn it opened ends.
 	Say  string `json:"say,omitempty"`
-	Said int    `json:"said,omitempty"`
+	Said int    `json:"said"`
 	// WaitSeconds is how long a box told to hold waits before it reports
 	// again; it reports at once when what is running changes.
-	WaitSeconds int `json:"wait_seconds,omitempty"`
+	WaitSeconds int `json:"wait_seconds"`
+	// Why is why a box is told to end, so its run's record can say a check went
+	// unanswered rather than that its agent chose to end; empty for a run that
+	// was over already.
+	Why sandbox.HoldWhy `json:"why,omitempty"`
 }
 
 // HoldHandler serves the hold route ([HoldPattern]).
@@ -101,18 +105,20 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 }
 
 // readHold reads a report, refusing work it could not name to the agent. A key
-// this build does not know is a newer box's, and is left unread.
+// or a kind of work this build does not know is a newer box's: the key is left
+// unread and the work kept as [sandbox.WorkUnknown], never the report refused,
+// which would cost the box its hold.
 func readHold(body []byte) (sandbox.HoldReport, error) {
 	var in holdReport
 	if err := json.Unmarshal(body, &in); err != nil {
 		return sandbox.HoldReport{}, fmt.Errorf("a report is a JSON object of work, said, tells, requests_left, deaf and working: %w", err)
 	}
 	for i, work := range in.Work {
-		switch {
-		case !sandbox.ValidWorkID(work.ID):
+		if !sandbox.ValidWorkID(work.ID) {
 			return sandbox.HoldReport{}, fmt.Errorf("work[%d].id is empty, past %d bytes or no plain id", i, sandbox.MaxWorkIDBytes)
-		case !work.Kind.Valid():
-			return sandbox.HoldReport{}, fmt.Errorf("work[%d].kind is neither %s nor %s", i, sandbox.WorkSubagent, sandbox.WorkShell)
+		}
+		if !work.Kind.Valid() {
+			in.Work[i].Kind = sandbox.WorkUnknown
 		}
 	}
 	left := -1

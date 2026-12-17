@@ -1593,6 +1593,13 @@ func (s *refusingStore) MarkEndedHeldSilent(ctx context.Context, turnID, launch 
 	return s.inner.MarkEndedHeldSilent(ctx, turnID, launch)
 }
 
+func (s *refusingStore) MarkEndedHeldUnread(ctx context.Context, turnID, launch string) (bool, error) {
+	if s.called("MarkEndedHeldUnread") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkEndedHeldUnread(ctx, turnID, launch)
+}
+
 func (s *refusingStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, read EndRead) (bool, error) {
 	if s.called("MarkHarnessEnd") {
 		return false, errRefusedCall

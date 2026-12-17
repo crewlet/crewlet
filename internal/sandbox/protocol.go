@@ -1253,7 +1253,14 @@ type CallIdentifier interface{ CallIDMeta() string }
 // do once its main agent rests with work of its own still running ([RunHold]):
 // its run is offered the tool that chooses. A runner without it ends its run by
 // the default policy itself, so the choice would change nothing.
-type HoldAsker interface{ AsksHold() bool }
+type HoldAsker interface {
+	AsksHold() bool
+	// HoldQuiet is how long ago, on box's own clock, run's script last tried to
+	// report, whatever it was answered, and the longest duration where it never
+	// did: a report the engine turned away is no silence of the box's
+	// (heldsilent.go).
+	HoldQuiet(ctx context.Context, box Sandbox, run RunHandle) (time.Duration, error)
+}
 
 // CallCeilinged is a [Runner] that states how long its harness waits for one
 // call over the bridge whatever its box's settings say: MCPCallCeiling is that

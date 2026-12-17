@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -76,6 +77,31 @@ func TestAChoiceOfAnotherJobIsRefused(t *testing.T) {
 	}
 	if h := hold(); h.Choice != "" {
 		t.Errorf("a refused choice wrote %+v", h)
+	}
+}
+
+// A CHOICE MADE AFTER THE RUN WAS TOLD TO END IS NOT RECORDED: said to be, the
+// agent would count on work that is being stopped.
+func TestAChoiceAfterTheEndIsRefused(t *testing.T) {
+	t.Parallel()
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
+	run, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe",
+		Status: sandbox.StatusLaunching}, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	ended, ok, err := store.StepHold(t.Context(), "run-1", run.LaunchID,
+		func(h sandbox.RunHold, now coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+			h, _ = h.Next(sandbox.HoldReport{RequestsLeft: -1}, time.Hour, now)
+			return h
+		})
+	if err != nil || !ok || ended.Ended == "" {
+		t.Fatalf("StepHold = %+v, %v, %v; want the run told to end", ended, ok, err)
+	}
+	got, err := builtin.NewFinishRun(store).CallForTurn(turnctx.WithJob(t.Context(), run.LaunchID),
+		&turnctx.Turn{RunID: "run-1"}, map[string]any{"then": "keep_open"})
+	if err != nil || !got.Failed || tools.RefusalOf(got) != tools.RefusalNotRunning {
+		t.Errorf("finish_run answered %+v (%v), want it refused", got, err)
 	}
 }
 

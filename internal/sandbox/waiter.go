@@ -562,6 +562,7 @@ func (w *Waiter) pass(ctx context.Context) (*round, error) {
 		return nil, err
 	}
 	w.forget(runs)
+	w.forgetSilence(listed)
 	w.track(runs, listed, gen)
 	w.mu.Lock()
 	w.listed, w.listingAt = runs, listed
@@ -1096,6 +1097,11 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		if run.Launch.beingEnded() {
 			return pollDone
 		}
+		// A HELD RUN'S BOX THAT CANNOT BE POLLED is timed as one that can: its
+		// poll failing for good would otherwise hold its run for good.
+		if w.heldSilent(ctx, run, box, runner, manager.HostGrace()) {
+			return pollDone
+		}
 		return pollRunning
 	}
 	switch state {
@@ -1131,7 +1137,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		return w.closing(ctx, run, box, runner)
 	}
 	w.notClosing(run)
-	if w.heldSilent(ctx, run, manager.HostGrace()) {
+	if w.heldSilent(ctx, run, box, runner, manager.HostGrace()) {
 		return pollDone
 	}
 	if offerer := w.offerer(ctx); w.save != nil && offerer.Err() == nil {

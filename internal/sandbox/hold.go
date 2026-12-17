@@ -30,6 +30,9 @@ type WorkKind string
 const (
 	WorkSubagent WorkKind = "subagent"
 	WorkShell    WorkKind = "shell"
+	// WorkUnknown is what a kind this build does not know is kept as: a newer
+	// box's. It holds a run as a sub-agent does, which loses nothing.
+	WorkUnknown WorkKind = "unknown"
 )
 
 // Valid reports whether k is a kind this build knows.
@@ -132,6 +135,9 @@ const (
 	WhyChosen HoldWhy = "chosen"
 	// WhyDefault: the agent chose nothing, so the default policy ended it.
 	WhyDefault HoldWhy = "default"
+	// WhyUnlisted: the agent chose to wait for work that its box does not list,
+	// which finished before its turn ended or never had that id.
+	WhyUnlisted HoldWhy = "unlisted"
 )
 
 // holdAsks is how many times an agent is asked what to do with work it chose
@@ -163,9 +169,14 @@ type RunHold struct {
 	// (heldsilent.go): zero for one told to end.
 	HeardAt coord.Stored[coord.InRuns] `json:"heard_at,omitzero"`
 
+	// Ended is why the box was told to end, which it is told again however
+	// often it asks; empty for a job that was not.
+	Ended HoldWhy `json:"ended,omitempty"`
+
 	// Choice is what the agent chose, WaitFor the work it named (none is all
-	// of it), and Covers the work the choice was made for, which is what the
-	// box lists next after it: a choice is made while the turn still runs.
+	// of it) and then what the run is held for, and Covers the work the choice
+	// was made for, which is what the box lists next after it: a choice is made
+	// while the turn still runs.
 	Choice  HoldChoice `json:"choice,omitempty"`
 	WaitFor []string   `json:"wait_for,omitempty"`
 	Covers  []string   `json:"covers,omitempty"`
@@ -178,13 +189,15 @@ type RunHold struct {
 
 	// Said counts the notes given to the box, so one whose answer was lost is
 	// given again under the same number; Why is the last one's reason, Open
-	// whether it is yet to be answered, Finished the work it says finished, and
-	// Unanswered the asks in a row that got no choice.
-	Said       int      `json:"said,omitempty"`
-	Why        HoldWhy  `json:"why,omitempty"`
-	Open       bool     `json:"open,omitempty"`
-	Finished   []string `json:"finished,omitempty"`
-	Unanswered int      `json:"unanswered,omitempty"`
+	// whether it is yet to be answered, SaidAt when it was first given, Named
+	// the work it names ([WhyFinished], [WhyUnlisted]), and Unanswered the asks
+	// in a row that got no choice.
+	Said       int                        `json:"said,omitempty"`
+	Why        HoldWhy                    `json:"why,omitempty"`
+	Open       bool                       `json:"open,omitempty"`
+	SaidAt     coord.Stored[coord.InRuns] `json:"said_at,omitzero"`
+	Named      []string                   `json:"named,omitempty"`
+	Unanswered int                        `json:"unanswered,omitempty"`
 
 	// Extra is every key of the hold this build does not know (wirekeys.go).
 	Extra map[string]json.RawMessage `json:"-"`
@@ -242,27 +255,34 @@ type HoldReport struct {
 type HoldAnswer struct {
 	Do  HoldDo
 	Why HoldWhy
-	// Said numbers the note to say, and Finished is what it says finished.
-	Said     int
-	Finished []string
+	// Said numbers the note to say, and Named is the work it names.
+	Said  int
+	Named []string
 	// Wait is how long until the hold is next due, for a box told to hold.
 	Wait time.Duration
 }
 
-// Choose records what the agent chose, for everything the box lists next.
+// Choose records what the agent chose, for everything the box lists next. A
+// job told to end keeps its end.
 func (h RunHold) Choose(choice HoldChoice, waitFor []string, askAfter time.Duration,
 	now coord.StoreNow[coord.InRuns]) RunHold {
 
+	if h.Ended != "" {
+		return h
+	}
 	h.Choice, h.WaitFor = choice, slices.Clone(waitFor)
 	h.Covers, h.Covered = nil, false
 	h.Since, h.AskAfter = coord.StoredOn[coord.InRuns](now.Shown()), int(askAfter/time.Second)
-	h.Open, h.Finished, h.Unanswered = false, nil, 0
+	h.Open, h.Named, h.Unanswered = false, nil, 0
 	return h
 }
 
 // Next is the hold after report, and what the box is told. check is the seat's
 // check interval.
 func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow[coord.InRuns]) (RunHold, HoldAnswer) {
+	if h.Ended != "" {
+		return h, HoldAnswer{Do: HoldStop, Why: h.Ended}
+	}
 	h.HeardAt = coord.StoredOn[coord.InRuns](now.Shown())
 	if report.Working {
 		return h, HoldAnswer{Do: HoldWait, Wait: check}
@@ -273,6 +293,7 @@ func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow
 		none := coord.Stored[coord.InRuns]{}
 		next.HeldSince, next.NextCheckAt, next.HeardAt = none, none, none
 		next.HeldFor, next.HeldForMore, next.HoldBy = nil, 0, ""
+		next.Ended = answer.Why
 	}
 	return next, answer
 }
@@ -283,29 +304,40 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 	for i, w := range report.Work {
 		ids[i] = w.ID
 	}
-	if h.Open {
-		if report.Said < h.Said {
+	canAsk := !report.Deaf && (report.RequestsLeft < 0 || report.RequestsLeft >= holdAskRequests)
+	asks := h.Why == WhyUnchosen || h.Why == WhyCheck
+	if h.Open && (len(ids) > 0 || !asks) {
+		if report.Said < h.Said && canAsk {
+			if h.SaidAt.StoodFor(now, check) {
+				// A NOTE THE AGENT WAS NOT GIVEN IN A WHOLE INTERVAL is a check nobody
+				// answered, or a box that keeps losing it would be held for good.
+				return h, HoldAnswer{Do: HoldStop, Why: WhyCheck}
+			}
 			// THE NOTE'S ANSWER WAS LOST, or its turn has not ended: said again
 			// under its own number, which the box admits once.
-			return h, HoldAnswer{Do: HoldSay, Why: h.Why, Said: h.Said, Finished: h.Finished}
+			return h, HoldAnswer{Do: HoldSay, Why: h.Why, Said: h.Said, Named: h.Named}
 		}
-		h.Open = false
-		if h.Why != WhyFinished {
+		if asks {
 			h.Unanswered++
 		}
 		if h.Why == WhyCheck {
 			return h, HoldAnswer{Do: HoldStop, Why: WhyCheck}
 		}
 	}
-	if len(ids) == 0 {
-		return h, HoldAnswer{Do: HoldStop, Why: WhyFinished}
-	}
-	canAsk := !report.Deaf && (report.RequestsLeft < 0 || report.RequestsLeft >= holdAskRequests)
+	h.Open = false
 
 	if h.Choice != "" && !h.Covered {
 		h.Covers, h.Covered = ids, true
-		if len(h.WaitFor) == 0 {
+		unlisted := slices.DeleteFunc(slices.Clone(h.WaitFor), func(id string) bool { return slices.Contains(ids, id) })
+		if h.Choice == HoldKeepOpen && (len(h.WaitFor) == 0 || len(unlisted) > 0) {
+			// AN ID NOBODY LISTS HOLDS THE RUN FOR ALL OF IT until the agent says
+			// which it meant: read as finished, a mistyped one would end the run,
+			// and the tool cannot refuse it, since work started in the same turn
+			// is not listed yet either.
 			h.WaitFor = ids
+		}
+		if len(unlisted) > 0 && canAsk && (len(ids) > 0 || !report.Tells) {
+			return h.say(WhyUnlisted, unlisted, now)
 		}
 	}
 	// THE WORK NO CHOICE COVERS is asked about, then left to the default policy:
@@ -322,30 +354,36 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 		}
 	}
 	if asked && canAsk && h.Unanswered < holdAsks {
-		return h.say(WhyUnchosen, nil)
+		return h.say(WhyUnchosen, nil, now)
 	}
 
-	why := WhyDefault
-	var waiting []string
-	switch h.Choice {
-	case HoldEnd:
-		why = WhyChosen
-	case HoldKeepOpen:
-		why = WhyFinished
-		var finished []string
-		for _, id := range h.WaitFor {
-			if slices.Contains(ids, id) {
-				waiting = append(waiting, id)
-			} else {
-				finished = append(finished, id)
-			}
-		}
-		h.WaitFor = waiting
-		if len(finished) > 0 && !report.Tells && canAsk {
-			return h.say(WhyFinished, finished)
+	// WHAT FINISHED OF THE WORK THE RUN WAS HELD FOR, whoever chose it, is told
+	// before anything ends on it, or its result would reach nobody.
+	var waiting, finished []string
+	for _, id := range h.WaitFor {
+		if slices.Contains(ids, id) {
+			waiting = append(waiting, id)
+		} else {
+			finished = append(finished, id)
 		}
 	}
-	if len(waiting)+len(unchosen) == 0 {
+	for _, id := range unchosen {
+		if !slices.Contains(waiting, id) {
+			waiting = append(waiting, id)
+		}
+	}
+	h.WaitFor = waiting
+	if len(finished) > 0 && !report.Tells && canAsk {
+		return h.say(WhyFinished, finished, now)
+	}
+	if len(waiting) == 0 {
+		why := WhyDefault
+		switch {
+		case len(ids) == 0 || h.Choice == HoldKeepOpen:
+			why = WhyFinished
+		case h.Choice == HoldEnd:
+			why = WhyChosen
+		}
 		return h, HoldAnswer{Do: HoldStop, Why: why}
 	}
 
@@ -356,21 +394,22 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 	if own := time.Duration(h.AskAfter) * time.Second; own > 0 {
 		interval = min(own, check)
 	}
-	h.show(report.Work, slices.Concat(waiting, unchosen), interval, now)
+	h.show(report.Work, waiting, interval, now)
 	if h.Since.StoodFor(now, interval) {
 		if !canAsk {
 			return h, HoldAnswer{Do: HoldStop, Why: WhyCheck}
 		}
-		return h.say(WhyCheck, nil)
+		return h.say(WhyCheck, nil, now)
 	}
 	return h, HoldAnswer{Do: HoldWait, Wait: h.Since.Until(now, interval)}
 }
 
 // say is the hold with one more note given to the box.
-func (h RunHold) say(why HoldWhy, finished []string) (RunHold, HoldAnswer) {
+func (h RunHold) say(why HoldWhy, named []string, now coord.StoreNow[coord.InRuns]) (RunHold, HoldAnswer) {
 	h.Said++
-	h.Why, h.Open, h.Finished = why, true, finished
-	return h, HoldAnswer{Do: HoldSay, Why: why, Said: h.Said, Finished: finished}
+	h.Why, h.Open, h.Named = why, true, named
+	h.SaidAt = coord.StoredOn[coord.InRuns](now.Shown())
+	return h, HoldAnswer{Do: HoldSay, Why: why, Said: h.Said, Named: named}
 }
 
 // ShownWork is the first limit pieces of work, as a person or an agent is shown

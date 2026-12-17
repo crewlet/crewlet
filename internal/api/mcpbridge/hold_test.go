@@ -96,6 +96,29 @@ func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
 	}
 }
 
+// A NEWER BOX'S KIND OF WORK HOLDS ITS RUN TOO: the report is taken whole and
+// the kind kept as unknown, where a refusal would end the hold on a node still
+// to be upgraded.
+func TestWorkOfAKindThisBuildDoesNotKnowIsKept(t *testing.T) {
+	t.Parallel()
+	var got sandbox.HoldReport
+	endpoint := openHold(t, func(s *mcpbridge.Session) {
+		s.Hold = func(_ context.Context, r sandbox.HoldReport) (mcpbridge.HoldWord, error) {
+			got = r
+			return mcpbridge.HoldWord{Do: sandbox.HoldStop, Why: sandbox.WhyCheck}, nil
+		}
+	})
+	resp, body := postHold(t, endpoint, http.MethodPost,
+		`{"work":[{"id":"w1","kind":"workflow","name":"nightly"},{"id":"s1","kind":"shell"}]}`)
+	want := []sandbox.HeldWork{{ID: "w1", Kind: sandbox.WorkUnknown, Name: "nightly"}, {ID: "s1", Kind: sandbox.WorkShell}}
+	if resp.StatusCode != http.StatusOK || !reflect.DeepEqual(got.Work, want) {
+		t.Errorf("answered %d %s of %+v, want 200 of %+v", resp.StatusCode, body, got.Work, want)
+	}
+	if !strings.Contains(body, `"why":"check"`) {
+		t.Errorf("a box told to end is not told why: %s", body)
+	}
+}
+
 // WHAT A BOX ASKS AGAIN ON, AND WHAT ENDS ITS RUN, are told apart by status: a
 // store that did not answer and a seat leaving this node are a 503 with a
 // Retry-After, since an end would cut work the agent chose to wait for.
@@ -125,8 +148,6 @@ func TestAHoldThatCannotBeAnsweredIsAskedAgain(t *testing.T) {
 		{"a read", answer(nil, nil), http.MethodGet, ``, http.StatusMethodNotAllowed, 0, false},
 		{"no report", answer(nil, nil), http.MethodPost, `[`, http.StatusBadRequest, 0, false},
 		{"an id nobody can repeat", answer(nil, nil), http.MethodPost, `{"work":[{"id":"the build","kind":"shell"}]}`,
-			http.StatusBadRequest, 0, false},
-		{"work of no kind", answer(nil, nil), http.MethodPost, `{"work":[{"id":"a1","kind":"timer"}]}`,
 			http.StatusBadRequest, 0, false},
 		{"a body past its bound", answer(nil, nil), http.MethodPost, `{"later":"` + strings.Repeat("x", 256<<10) + `"}`,
 			http.StatusRequestEntityTooLarge, 0, false},

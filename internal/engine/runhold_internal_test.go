@@ -99,14 +99,61 @@ func TestANoteSaysWhyItIsGiven(t *testing.T) {
 		sandbox.WhyFinished: {"Finished since you ended your turn: c3", "held open for"},
 		sandbox.WhyCheck:    {"held open for 2 hours", "Finished since"},
 		sandbox.WhyUnchosen: {"You ended your turn while", "held open for"},
+		sandbox.WhyUnlisted: {"You chose to wait for c3, which is not among", "Finished since"},
 	} {
-		say := holdMessage(sandbox.HoldAnswer{Why: why, Finished: []string{"c3"}}, work, 2*time.Hour, "swe", provenance.NewBoundary())
+		say := holdMessage(sandbox.HoldAnswer{Why: why, Named: []string{"c3"}}, work, 2*time.Hour, "swe", provenance.NewBoundary())
 		if !strings.Contains(say, c.want) || strings.Contains(say, c.without) {
 			t.Errorf("%s: want %q and not %q:\n%s", why, c.want, c.without, say)
 		}
 	}
 	if say := holdMessage(sandbox.HoldAnswer{Why: sandbox.WhyCheck}, work, time.Hour, "swe", provenance.NewBoundary()); !strings.Contains(say, "the run ends with this turn") {
 		t.Errorf("a check does not say what silence does:\n%s", say)
+	}
+	if say := holdMessage(sandbox.HoldAnswer{Why: sandbox.WhyUnlisted, Named: []string{"c3"}}, nil, 0, "swe", provenance.NewBoundary()); !strings.Contains(say, "Nothing is still running") || strings.Contains(say, "keep_open") {
+		t.Errorf("with nothing running the agent is given a choice:\n%s", say)
+	}
+}
+
+// A SECRET ON A COMMAND LINE LEAVES NEITHER FOR THE AGENT'S NOTE NOR FOR THE
+// ROW a person reads.
+func TestASecretInANameIsNotRepeated(t *testing.T) {
+	t.Parallel()
+	const secret = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
+	store, _, report := heldRun(t)
+	work := working(0)
+	work.Deaf, work.Work[0].Name = true, "curl -H 'Authorization: Bearer "+secret+"'"
+	if word := report(work); word.Do != sandbox.HoldWait {
+		t.Fatalf("answered %+v, want the run held", word)
+	}
+	row, _, err := store.Get(t.Context(), "run-1")
+	if err != nil || len(row.JobHold().HeldFor) != 1 {
+		t.Fatalf("the row is held for %+v (%v), want the sub-agent", row.JobHold().HeldFor, err)
+	}
+	say := holdMessage(sandbox.HoldAnswer{Why: sandbox.WhyUnchosen}, work.Work, 0, "swe", provenance.NewBoundary())
+	if name := row.JobHold().HeldFor[0].Name; strings.Contains(name, secret) || !strings.Contains(name, "curl") || strings.Contains(say, secret) {
+		t.Errorf("the secret is repeated, on the row %q or to the agent:\n%s", name, say)
+	}
+}
+
+// AN END SAYS WHY, so a check nobody answered does not read as an agent's own
+// choice.
+func TestAnEndSaysWhy(t *testing.T) {
+	t.Parallel()
+	for why, choice := range map[sandbox.HoldWhy]sandbox.HoldChoice{sandbox.WhyChosen: sandbox.HoldEnd, sandbox.WhyCheck: ""} {
+		store, job, report := heldRun(t)
+		if _, ok, err := store.StepHold(t.Context(), "run-1", job,
+			func(h sandbox.RunHold, now coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+				if choice != "" {
+					return h.Choose(choice, nil, 0, now)
+				}
+				h.Said, h.Open, h.Why = 1, true, sandbox.WhyCheck
+				return h
+			}); !ok || err != nil {
+			t.Fatalf("StepHold = %v, %v", ok, err)
+		}
+		if word := report(working(1)); word.Do != sandbox.HoldStop || word.Why != why {
+			t.Errorf("answered %+v, want the end and %q", word, why)
+		}
 	}
 }
 

@@ -3237,6 +3237,12 @@ func (s *CoordStore) MarkEndedHeldSilent(ctx context.Context, turnID, launch str
 	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) *bool { return &job.EndedHeldSilent })
 }
 
+// MarkEndedHeldUnread records that a silent held box could not be read either.
+// See the contract on [PendingStore].
+func (s *CoordStore) MarkEndedHeldUnread(ctx context.Context, turnID, launch string) (bool, error) {
+	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) *bool { return &job.EndedHeldUnread })
+}
+
 // markBeingEnded sets mark on the record of the job named, once, on a running
 // row whose end nothing decided yet ([LaunchRecord.beingEnded]).
 func (s *CoordStore) markBeingEnded(ctx context.Context, turnID, launch string,

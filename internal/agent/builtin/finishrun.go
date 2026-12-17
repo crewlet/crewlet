@@ -166,7 +166,7 @@ func (t *FinishRun) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	if in.AskAgainMinutes != nil {
 		askAfter = time.Duration(*in.AskAgainMinutes) * time.Minute
 	}
-	_, recorded, err := t.desk.StepHold(ctx, runID, launch,
+	held, recorded, err := t.desk.StepHold(ctx, runID, launch,
 		func(h sandbox.RunHold, now coord.StoreNow[coord.InRuns]) sandbox.RunHold {
 			return h.Choose(in.Then, in.WaitFor, askAfter, now)
 		})
@@ -174,7 +174,7 @@ func (t *FinishRun) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	case err != nil:
 		return nodeFailure(ctx, FinishRunTool, err, FinishRunTool+" could not record your choice",
 			"Nothing was chosen: call it again."), nil
-	case !recorded:
+	case !recorded || held.Ended != "":
 		return refused(tools.RefusalNotRunning, "This run is no longer running, so there is nothing to keep open "+
 			"or end. End your turn."), nil
 	case in.Then == sandbox.HoldEnd:
