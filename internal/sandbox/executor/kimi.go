@@ -150,8 +150,11 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	line(`kserver() { p=$(cat %s 2> /dev/null) || p=; case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2> /dev/null && end "$p" ;; esac; }`,
 		q(paths.KimiServerPid()))
 	b.WriteString(home.gate())
+	watched, unwatched := threadsWatch()
+	b.WriteString(kimiThreads(paths) + watched)
 	b.WriteString(recordsDue())
 	b.WriteString(launchHarness("node "+q(paths.KimiDriver())+" "+q(settings)+` "$@"`, paths))
+	b.WriteString(unwatched)
 	line(`kserver; kput; trap - EXIT TERM INT HUP`)
 	line(`%s`, kimiRestoreMCP(paths))
 	b.WriteString(kimiSessionOf(paths))
@@ -178,15 +181,15 @@ at() { [ -z "$a" ] || [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "
 const kimiUsageMark = "crewlet.usage"
 
 // kimiUsage is the part of a run's script that adds to its stream the run's own
-// record of its spend and its turns' ends, once its driver has exited: the mark
-// ([kimiUsageMark]), then every `usage.record` and `turn.ended` line of every
-// agent's wire.jsonl in the run's session ([kimiSessionOf]) past the lines it
-// held before the run ([kimiLinesBefore]) — the main agent's requests
-// (`usageScope: turn`), its compactions' (`session`) and each subagent's,
-// which KAP's turns leave out (measured on 2.7.2). One that is there and
-// cannot be read is said ([unreadRecordShell]), and none is read where the
-// lines it held before cannot be: an earlier run's spend is never charged. A
-// box with no awk adds no mark, and says so.
+// record of its spend, its requests and its turns' ends, once its driver has
+// exited: the mark ([kimiUsageMark]), then every `usage.record`, `turn.ended`
+// and step's beginning ([kimiStepNeedle]) of every agent's wire.jsonl in the
+// run's session ([kimiSessionOf]) past the lines it held before the run
+// ([kimiLinesBefore]) — the main agent's, its compactions' and each subagent's,
+// which KAP's turns leave out (measured on 2.7.2). One that is there and cannot
+// be read is said ([unreadRecordShell]), and none is read where the lines it held
+// before cannot be: an earlier run's are never this one's. A box with no awk
+// adds no mark, and says so.
 func kimiUsage(paths Paths) string {
 	q := shellword.Quote
 	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
@@ -205,7 +208,7 @@ func kimiUsage(paths Paths) string {
         w=$w/wire.jsonl
         before=$(awk -v f="$w" '{ n = $1; sub(/^[0-9]+ /, ""); if ($0 == f) { print n; exit } }' ` +
 		q(paths.KimiLinesBefore()) + ` 2> /dev/null) || { crunread; continue; }
-        awk -v n="${before:-0}" 'NR > n && (index($0, "{\"type\":\"usage.record\"") == 1 || index($0, "{\"type\":\"turn.ended\"") == 1)' "$w" 2> /dev/null || crunread
+        awk -v n="${before:-0}" 'NR > n && (index($0, "{\"type\":\"usage.record\"") == 1 || index($0, "{\"type\":\"turn.ended\"") == 1 || index($0, "{\"type\":\"subagent.") == 1 || index($0, "{\"type\":\"task.terminated\"") == 1 || (index($0, "{\"type\":\"context.append_loop_event\"") == 1 && index($0, "\"event\":{\"type\":\"step.begin\"") > 0))' "$w" 2> /dev/null || crunread
       done
     done; fi
   fi
@@ -795,7 +798,7 @@ func kimiMCP(s sandbox.MCPServer) map[string]any {
 // session its driver reported goes with every run's ([Runner.ClearArtifacts]).
 func (Kimi) artifactFiles(p Paths) []string {
 	return []string{p.KimiDriver(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
-		p.KimiMCPConfigFresh(), p.KimiLinesBefore()}
+		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords() + ".next"}
 }
 
 // artifactDirs is the directory a Kimi run leaves in its box of its own: its

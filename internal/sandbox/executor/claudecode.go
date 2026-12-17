@@ -279,8 +279,13 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// ITS LOST REQUESTS LOGGED ([claudeLostLine]), on a release whose log was read.
 	line(`case "$n" in %s) set -- "$@" --debug-file %s; export CLAUDE_CODE_DEBUG_LOG_LEVEL=warn;; esac`,
 		strings.Join(lostReleases[ClaudeCodeName], "|"), shellword.Quote(paths.ClaudeDebugLog()))
+	// EVERY SUB-AGENT'S TRANSCRIPT NAMED for the count ([claudeThreads]) as
+	// the run goes, and once more when its harness is gone, for its collection.
+	watched, unwatched := threadsWatch()
+	b.WriteString(claudeThreads(paths) + watched)
 	b.WriteString(guardBefore)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
+	b.WriteString(unwatched + "crthreads .last\n")
 	b.WriteString(guardAfter)
 	line(`lost`)
 	b.WriteString(claudeCapture(paths))
@@ -1989,7 +1994,9 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 		p.ClaudeSettings() + ".np", p.ClaudeNotesSettings() + ".np",
 		p.ClaudeSettingsPinned() + ".np", p.ClaudeNotesSettingsPinned() + ".np",
 		p.ClaudeSettingsGuarded() + ".np", p.ClaudeNotesSettingsGuarded() + ".np",
-		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(), p.ClaudeRepoInstructions(), p.ClaudeDebugLog(), p.ClaudeMarks()}
+		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(), p.ClaudeRepoInstructions(),
+		p.ClaudeThreadLines(), p.ClaudeAgentRecords(), p.ClaudeAgentRecords() + ".next", p.ClaudeAgentRecords() + ".last",
+		p.ClaudeDebugLog(), p.ClaudeMarks()}
 }
 
 // artifactDirs is the directories a Claude Code run leaves in its box of its

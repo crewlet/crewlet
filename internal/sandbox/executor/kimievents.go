@@ -163,6 +163,10 @@ type kimiEvents struct {
 	marked bool
 	spent  kimiRecord
 
+	// made is the requests the records after the mark show the main agent
+	// made, and spawned its sub-agents' ([kimiRequest]).
+	made, spawned int
+
 	transcript transcriptLines
 	following  bool
 }
@@ -194,6 +198,17 @@ func (d *kimiEvents) Skipped(line LongLine) {
 	case "usage.record":
 		if d.marked {
 			d.skips.skip()
+			switch windowField(line.Head, "usageScope", false) {
+			case "session":
+				d.recorded(windowField(line.Head, "agentId", false))
+			case "":
+				d.undecided++
+			}
+		}
+	case "context.append_loop_event":
+		// THE SCRIPT ADDS ONLY A STEP'S BEGINNING, one request.
+		if d.marked {
+			d.recorded(windowField(line.Head, "agentId", false))
 		}
 	case "":
 		d.undecided++
@@ -211,6 +226,9 @@ func (d *kimiEvents) Line(line []byte) {
 		return
 	}
 	d.sawEvent = true
+	if d.marked && kimiRequest(line) {
+		d.recorded(f.AgentID)
+	}
 	switch f.Type {
 	case "turn.updated":
 		d.stepped(f.TurnID, f.Step)
@@ -263,7 +281,16 @@ func (d *kimiEvents) stepped(turn string, s kimiStep) {
 	d.steps[turn] = s.Index
 }
 
-// requests is how many model requests the run's turns made.
+// recorded notes one request agent's own record shows.
+func (d *kimiEvents) recorded(agent string) {
+	if agent == kimiMain {
+		d.made++
+	} else {
+		d.spawned++
+	}
+}
+
+// requests is how many model requests the main agent's turns made.
 func (d *kimiEvents) requests() int {
 	n := 0
 	for _, steps := range d.steps {
@@ -290,7 +317,7 @@ func (d *kimiEvents) turnEnded(t kimiTurn, line []byte) {
 // profile's limit and sign-in events read (the kimi-code profile's `in:
 // record`), as the text phases read it off the same file.
 func (d *kimiEvents) recordEnded(f kimiFrame, line []byte) {
-	if f.AgentID != "main" || f.Error == nil {
+	if f.AgentID != kimiMain || f.Error == nil {
 		return
 	}
 	d.failed = boundedEvent(line)
@@ -403,9 +430,11 @@ func (d *kimiEvents) reportedWindow() int64 { return d.window }
 // `crewlet.end`, printed once the session it drives went idle.
 func (d *kimiEvents) Ended() bool { return d.ended && d.turns > 0 }
 
-// Requests implements [Decoder]: the steps of every turn, one model request a
-// step ([kimiEvents.requests]).
-func (d *kimiEvents) Requests() int { return d.requests() }
+// Requests implements [Decoder]: the main agent's, the larger of its turns'
+// steps ([kimiEvents.requests]) and its record's, which holds its compactions'
+// too, and every sub-agent's, off the records the script adds ([kimiUsage]),
+// counted as the live count counts them ([Kimi.threadsCount]).
+func (d *kimiEvents) Requests() int { return max(d.requests(), d.made) + d.spawned }
 
 // InFlight implements [Decoder]: none, as Kimi Code's own step limit stops
 // before the next request (measured on 2.7.2: a cap of 3, 3 requests).
@@ -421,7 +450,7 @@ func (d *kimiEvents) Result() sandbox.Result {
 		return sandbox.Result{Error: "the harness's output is not its event stream, so it never reported how its run ended"}
 	}
 	text := strings.TrimSpace(d.answer)
-	res := sandbox.Result{Text: text, DeliveredRefs: deliveredRefs(text), Turns: d.requests()}
+	res := sandbox.Result{Text: text, DeliveredRefs: deliveredRefs(text), Turns: d.Requests()}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)

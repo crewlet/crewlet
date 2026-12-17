@@ -390,7 +390,7 @@ func EachLine(r io.Reader, dec Decoder, bound int) error { return eachLine(r, de
 func CollectedCount(r *Runner, stream []byte) (sandbox.RequestCount, error) {
 	events := r.newEventReading(false)
 	read, err := r.decodeLines(bytes.NewReader(stream), &events, func() bool { return true })
-	return sandbox.RequestCount{Requests: read.requests, InFlight: read.inFlight, Undecided: read.undecided}, err
+	return sandbox.RequestCount{Requests: read.requests, Main: read.main, InFlight: read.inFlight, Undecided: read.undecided}, err
 }
 
 // RecordReadBytes is the most one read of a record's live count takes.

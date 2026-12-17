@@ -192,7 +192,8 @@ func (f *follower) Demote() sandbox.KeptCount {
 
 // decoderCount is what dec has counted.
 func decoderCount(dec Decoder) sandbox.RequestCount {
-	return sandbox.RequestCount{Requests: dec.Requests(), InFlight: dec.InFlight(), Undecided: dec.Undecided()}
+	return sandbox.RequestCount{Requests: dec.Requests(), Main: mainRequests(dec), InFlight: dec.InFlight(),
+		Undecided: dec.Undecided()}
 }
 
 // hear makes the transcript the account shown once it has had an entry, and
@@ -704,7 +705,7 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 	}
 	events := e.dec
 	out := decodedStream{result: events.Result(), ended: events.Ended(),
-		requests: events.Requests(), inFlight: events.InFlight(), undecided: events.Undecided()}
+		requests: events.Requests(), main: mainRequests(events), inFlight: events.InFlight(), undecided: events.Undecided()}
 	if spender, ok := events.(runSpender); ok {
 		if spent, stated := spender.runSpend(); stated {
 			out.spent = &spent

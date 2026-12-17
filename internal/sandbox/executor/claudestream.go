@@ -263,6 +263,8 @@ type claudeEvents struct {
 	// one summary request no assistant message names.
 	requests    idSet
 	compactions int
+	// spawned is how many of requests a sub-agent made ([claudeEvents.mainRequests]).
+	spawned int
 	undecidedLines
 
 	// own is the run's own spend, its results' per-model figures summed
@@ -475,7 +477,7 @@ func (d *claudeEvents) Line(line []byte) {
 		// ended itself ("Autocompact is thrashing", measured on 2.1.330): no
 		// request of the model's.
 		if looseString(message.Model) != claudeSyntheticModel {
-			d.requested(looseString(message.ID))
+			d.requested(looseString(message.ID), !claudeMainLine(ev.ParentToolUseID))
 			d.named(looseString(message.Model))
 			// A reply gone quiet is asked for again without streaming, and no
 			// `api_retry` says so: that answer states its `stop_reason`, which a
@@ -568,7 +570,9 @@ func (d *claudeEvents) Skipped(line LongLine) {
 	case "assistant":
 		if id := windowField(line.Head, "id", false); id != "" {
 			if windowField(line.Head, "model", false) != claudeSyntheticModel {
-				d.requested(id)
+				// A SKIPPED LINE WHOSE END NAMES NO PARENT is taken for a
+				// sub-agent's, whose transcript counts it: never twice.
+				d.requested(id, !bytes.Contains(line.Tail, []byte(`"parent_tool_use_id":null`)))
 			}
 		} else {
 			d.undecided++
@@ -615,12 +619,25 @@ func (d *claudeEvents) Requests() int { return d.requests.len() + d.compactions 
 // stops before the next request (measured on 2.1.330: a cap of 3, 3 requests).
 func (d *claudeEvents) InFlight() int { return 0 }
 
-// requested records one assistant message's id.
-func (d *claudeEvents) requested(id string) {
-	if id == "" {
+// mainRequests implements [mainRequester]: the main agent's replies and its
+// compactions. A sub-agent's reply names the call that started it.
+func (d *claudeEvents) mainRequests() int { return d.Requests() - d.spawned }
+
+// claudeMainLine reports whether a line's parent_tool_use_id is the main
+// agent's: null, or absent on a release that writes none.
+func claudeMainLine(parent json.RawMessage) bool {
+	return parent == nil || bytes.Equal(parent, jsonNull)
+}
+
+// requested records one assistant message's id, spawned where a sub-agent's.
+func (d *claudeEvents) requested(id string, spawned bool) {
+	if id == "" || d.requests.has(id) {
 		return
 	}
 	d.requests.add(id)
+	if spawned {
+		d.spawned++
+	}
 }
 
 func (d *claudeEvents) Result() sandbox.Result {

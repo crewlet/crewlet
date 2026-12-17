@@ -395,11 +395,7 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 			if spends {
 				out.spent = &recordSpend{}
 			}
-			unread := refusedRecord(err)
-			if errors.Is(err, errRequestRecordChanged) {
-				unread = sandbox.WithheldChanged
-			}
-			if unread != "" {
+			if unread := uncollected(err); unread != "" {
 				out.unread = unread
 				if turnCap > 0 && out.unheld == "" {
 					out.unheld = uncountedCap(turnCap, unread)
@@ -420,8 +416,31 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 			}
 		}
 	}
+	// EVERY SUB-AGENT'S RECORD ([childrenBesideStream]): one that was not read
+	// whole leaves the others' count standing, a lower bound, and the cap unheld.
+	if cb, ok := r.harness.(childrenBesideStream); ok {
+		count, err := r.childCounter(cb, math.MaxInt64).read(ctx, box, streamed, true)
+		if unread := uncollected(err); unread != "" {
+			out.unread = unread
+			if turnCap > 0 && out.unheld == "" {
+				out.unheld = uncountedCap(turnCap, unread)
+			}
+		} else if err != nil {
+			return collectedCount{}, err
+		}
+		counts = append(counts, count)
+	}
 	out.count = reachOf(counts...)
 	return out, nil
+}
+
+// uncollected is why a record its collection read is not counted off, "" where
+// err is nil or the box's own failure, which the collection asks again for.
+func uncollected(err error) sandbox.WithheldReason {
+	if errors.Is(err, errRequestRecordChanged) {
+		return sandbox.WithheldChanged
+	}
+	return refusedRecord(err)
 }
 
 // uncountedCap is why a run's cap of turnCap was not held: the record its

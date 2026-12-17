@@ -1281,6 +1281,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		window    int64
 		limits    string
 		requests  int
+		main      int
 		unheld    string
 		inFlight  int
 		undecided int
@@ -1300,7 +1301,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result, spent, request = streamed.result, streamed.spent, streamed.request
 		gap, gapWhy = streamed.gap, streamed.gapWhy
 		window, limits, ended = streamed.window, streamed.limits, streamed.ended
-		requests, unheld, inFlight = streamed.requests, streamed.unheld, streamed.inFlight
+		requests, main = streamed.requests, streamed.main
+		unheld, inFlight = streamed.unheld, streamed.inFlight
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
 		if streamed.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
@@ -1318,7 +1320,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	doubted := 0
 	if countedBeside(r.harness) {
 		got, err := r.collectedRecords(ctx, box, sandbox.RequestCount{Requests: requests,
-			Undecided: undecided}, handle.TurnCap)
+			Main: main, Undecided: undecided}, handle.TurnCap)
 		if err != nil {
 			return sandbox.Result{}, err
 		}
@@ -2108,8 +2110,9 @@ type decodedStream struct {
 	limits string
 	// ended is whether the stream said how the run ended ([Decoder.Ended]).
 	ended bool
-	// requests is the model requests the stream shows ([Decoder.Requests]).
-	requests int
+	// requests is the model requests the stream shows ([Decoder.Requests]), and
+	// main its main agent's, where it tells them apart ([mainRequester]).
+	requests, main int
 	// unheld is why what holds the run to its cap never ran
 	// ([enforcerReporter]), "" where it ran.
 	unheld string
