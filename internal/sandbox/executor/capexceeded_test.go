@@ -398,8 +398,10 @@ type capStopSite struct {
 // capStopExempt is every runner whose decoder reads no stop of its own enforcer,
 // and why.
 var capStopExempt = map[string]string{
-	executor.OpenCodeName: "its stream says nothing of its own cap, the agent's `steps`, so its decoder has no " +
-		"stop to read; the engine's count alone holds a run past it",
+	executor.OpenCodeName: "its own cap, the agent's `steps`, shows only as a refused call's error words " +
+		"(\"Tools are disabled after the maximum agent steps\"), in the fields a tool's own failure fills " +
+		"alike (executed false, error type tool.execution, measured on 2.3.2), so no stop can be read " +
+		"that a tool's output could not forge; the engine's count alone holds a run past it",
 }
 
 // capStopSites is every [capStopSite]: each runner's, or its [capStopExempt].
