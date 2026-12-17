@@ -1383,7 +1383,7 @@ func museCapabilitiesBack(settings map[string]json.RawMessage, home []byte, file
 // login are kept.
 func (Muse) artifactFiles(p Paths) []string {
 	return []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
-		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
+		p.MuseNotesInstall(), p.MuseCronOffInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
 		p.MuseHomeRulesOwn()}
 }
 

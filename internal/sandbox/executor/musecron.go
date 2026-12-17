@@ -41,8 +41,13 @@ const museCronOffDeny = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","pe
 
 // museCronOffScript is the hook's script: the deny for a call whose tool_name
 // is one of [museSchedulingTools], in Muse's compact JSON or spaced, nothing
-// for any other. A tool_name inside a call's input is escaped there, so it
-// never matches.
+// for any other; a tool_name inside a call's input is escaped, so never
+// matches. FAILS OPEN WITHIN ITS RUN: Muse goes on without a hook it timed out
+// or killed ([museHookTimeout]; measured for PostToolUse), so a call then
+// schedules, the model is told so, and a recurrence could fire in that run.
+// The window is a short script's; the cron.db removal ([museCronJobsGone])
+// holds every later run, and alone covers a release that renames tool_name or
+// adds a tool until its bump re-measures the tools.
 func museCronOffScript() string {
 	var cases []string
 	for _, tool := range museSchedulingTools {
@@ -92,12 +97,16 @@ func writeMuseCronOff(ctx context.Context, box sandbox.Sandbox, paths Paths) err
 // plugin and refuses the run unless `muse plugins inspect` then reports it
 // active and its hook trusted and enabled: anything else, a managed policy or
 // an answer of another shape included, would leave the tools on, so it fails
-// closed. A person's switch-off (the plugin disabled, the hook rejected) is
-// read first and refuses the run, which never switches it back on. It comes
+// closed, and so does an active plugin whose package digest is not the one
+// Muse gave for the run's install (the digest the notes plugin's hooks are
+// counted by). A person's switch-off (the plugin disabled, the hook rejected)
+// is read first and refuses the run, which never switches it back on. It comes
 // before the MCP servers are added, since an approval rewrites the settings.
 func museCronOff(paths Paths) string {
 	q := shellword.Quote
 	errs := q(paths.WorkDir() + "/muse-cron-off-error")
+	installed := q(paths.MuseCronOffInstall())
+	digest := `sed -n 's/.*"package_sha256": *"\(sha256:[0-9a-f]*\)".*/\1/p' | head -n 1`
 	inspect := `muse plugins inspect ` + museCronOffPlugin + ` --json < /dev/null 2> /dev/null`
 	refuse := `printf 'crewlet: %s. The run was refused before Muse Code started.\n' "$cw" >&2; exit 1`
 	var b strings.Builder
@@ -106,11 +115,13 @@ func museCronOff(paths Paths) string {
 	line(`case "$ci" in *'"active": false'*|*'"status": "trusted_disabled"'*) cw="the box home switches off Muse Code's plugin %[1]s, which refuses its scheduling tools to the run, and the run never switches it back on (muse plugins enable %[1]s, or approve it)"; %[2]s;; esac`,
 		museCronOffPlugin, refuse)
 	line(`muse plugins remove %s --json < /dev/null > /dev/null 2>&1`, museCronOffPlugin)
-	line(`if ! { muse plugins install %s --scope user --json < /dev/null > /dev/null 2> %s && muse plugins approve %s --json < /dev/null > /dev/null 2>> %s; }; then cw="Muse Code would not install the run's plugin %s, which refuses its scheduling tools: $(head -c 400 %s 2> /dev/null)"; %s; fi`,
-		q(paths.MuseCronOffPlugin()), errs, museCronOffPlugin, errs, museCronOffPlugin, errs, refuse)
+	line(`if ! { muse plugins install %s --scope user --json < /dev/null > %s 2> %s && muse plugins approve %s --json < /dev/null > /dev/null 2>> %s; }; then cw="Muse Code would not install the run's plugin %s, which refuses its scheduling tools: $(head -c 400 %s 2> /dev/null)"; %s; fi`,
+		q(paths.MuseCronOffPlugin()), installed, errs, museCronOffPlugin, errs, museCronOffPlugin, errs, refuse)
 	line(`rm -f %s; ci=$(%s)`, errs, inspect)
 	line(`case "$ci" in *'"active": true'*) case "$ci" in *'"status": "trusted_enabled"'*) ;; *) cw="Muse Code reports the hook of the run's plugin %[1]s, which refuses its scheduling tools, as $(printf '%%s' "$ci" | sed -n 's/.*"status": "\([a-z_]*\)".*/\1/p' | head -n 1), not trusted and enabled"; %[2]s;; esac;; *) cw="Muse Code does not report the run's plugin %[1]s, which refuses its scheduling tools, as active"; %[2]s;; esac`,
 		museCronOffPlugin, refuse)
+	line(`gi=$(cat %[2]s 2> /dev/null | %[1]s); ga=$(printf '%%s\n' "$ci" | %[1]s); [ -n "$gi" ] && [ "$ga" = "$gi" ] || { cw="Muse Code's active plugin %[3]s, which refuses its scheduling tools, is not the package the run installed (it reports ${ga:-no digest}, the install ${gi:-none})"; %[4]s; }`,
+		digest, installed, museCronOffPlugin, refuse)
 	return b.String()
 }
 

@@ -224,31 +224,39 @@ func TestARecordedMuseRunScheduledNothingAndFiredNoJobItsSessionHeld(t *testing.
 // A MUSE RUN STARTS ONLY WHERE MUSE REPORTS THE PLUGIN THAT REFUSES ITS
 // SCHEDULING TOOLS LIVE: active, its hook trusted_enabled, as 1.4.25's `muse
 // plugins inspect --json` answers once installed and approved (measured;
-// review_needed before the approval, trusted_disabled after a rejection). A
+// review_needed before the approval, trusted_disabled after a rejection), and
+// the package digest the install's answer gave (both report one, measured). A
 // person's switch-off refuses the run untouched; an install Muse refuses, an
-// answer of another status or none refuse it too, since each leaves the tools
-// on. Mutations, each red: skip the first inspect; accept any status; accept
-// an answer without "active": true; drop the install's error.
+// answer of another status, digest or none refuse it too. Mutations, each
+// red: skip the first inspect; accept any status, any digest, or an answer
+// without "active": true; drop the install's error.
 func TestAMuseRunStartsOnlyWhereMuseReportsItsSchedulingOffLive(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	inspect := func(active bool, status string) string {
-		return fmt.Sprintf("{\n  \"active\": %v,\n  \"runtime_capabilities\": [\n    {\n      \"status\": %q\n    }\n  ]\n}\n",
-			active, status)
+	const ours = "sha256:c0ff"
+	inspect := func(active bool, status, digest string) string {
+		return fmt.Sprintf("{\n  \"active\": %v,\n  \"package_sha256\": %q,\n  \"runtime_capabilities\": [\n    {\n      \"status\": %q\n    }\n  ]\n}\n",
+			active, digest, status)
 	}
-	live := inspect(true, "trusted_enabled")
+	live := inspect(true, "trusted_enabled", ours)
+	installAnswer := "{\n  \"installed\": {\n    \"package_sha256\": \"" + ours + "\"\n  }\n}\n"
 	for name, tc := range map[string]struct {
 		before, after, installErr string
+		answer                    string   // the install's answer, ours where empty
 		fails                     []string // nil: the script passes
 		installs                  bool
 	}{
 		"installed and approved":      {after: live, installs: true},
 		"an earlier run's copy, live": {before: live, after: live, installs: true},
-		"a person disabled it":        {before: inspect(false, "trusted_enabled"), fails: []string{"switches off", "muse plugins enable crewlet-cron-off"}},
-		"a person rejected its hook":  {before: inspect(true, "trusted_disabled"), fails: []string{"switches off", "never switches it back on"}},
+		"a person disabled it":        {before: inspect(false, "trusted_enabled", ours), fails: []string{"switches off", "muse plugins enable crewlet-cron-off"}},
+		"a person rejected its hook":  {before: inspect(true, "trusted_disabled", ours), fails: []string{"switches off", "never switches it back on"}},
 		"Muse refused the install":    {installErr: "plugin file is not readable", installs: true, fails: []string{"would not install", "plugin file is not readable"}},
-		"its hook awaits review":      {after: inspect(true, "review_needed"), installs: true, fails: []string{"as review_needed, not trusted and enabled"}},
+		"its hook awaits review":      {after: inspect(true, "review_needed", ours), installs: true, fails: []string{"as review_needed, not trusted and enabled"}},
 		"inspect answers nothing":     {installs: true, fails: []string{"does not report the run's plugin crewlet-cron-off", "as active"}},
+		"another package is active": {after: inspect(true, "trusted_enabled", "sha256:beef"), installs: true,
+			fails: []string{"is not the package the run installed (it reports sha256:beef, the install " + ours + ")"}},
+		"the install names no digest": {answer: "{\n}\n", after: live, installs: true,
+			fails: []string{"is not the package the run installed (it reports " + ours + ", the install none)"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -257,12 +265,16 @@ func TestAMuseRunStartsOnlyWhereMuseReportsItsSchedulingOffLive(t *testing.T) {
 			if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
 				t.Fatal(err)
 			}
+			if tc.answer == "" {
+				tc.answer = installAnswer
+			}
 			for f, body := range map[string]string{"before": tc.before, "after": tc.after, "install-error": tc.installErr,
+				"answer": tc.answer,
 				"muse": `#!/bin/sh
 printf '%s\n' "$*" >> "$D/calls"
 case "$1 $2" in
 "plugins inspect") if [ -e "$D/installed" ]; then cat "$D/after"; else cat "$D/before"; fi;;
-"plugins install") if [ -s "$D/install-error" ]; then cat "$D/install-error" >&2; exit 1; fi; : > "$D/installed";;
+"plugins install") if [ -s "$D/install-error" ]; then cat "$D/install-error" >&2; exit 1; fi; : > "$D/installed"; cat "$D/answer";;
 esac
 `} {
 				if err := os.WriteFile(filepath.Join(dir, f), []byte(body), 0o700); err != nil {

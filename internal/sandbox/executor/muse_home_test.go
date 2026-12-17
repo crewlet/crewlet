@@ -222,9 +222,12 @@ func TestAKilledMuseRunsInstructionsLeaveTheHomeAtTheNextStart(t *testing.T) {
 	}
 }
 
-// museCronOffLive is the line a stand-in `muse` opens with to answer `plugins
-// inspect` of the run's plugin that refuses Muse's scheduling tools as 1.4.25
-// answers once the script installed and approved it (measured: the plugin
-// active, its hook trusted_enabled), its other calls left to the stand-in.
-const museCronOffLive = `[ "$1 $2 $3" != "plugins inspect crewlet-cron-off" ] || { printf '%s\n' '{' '  "active": true,' '  "runtime_capabilities": [{"status": "trusted_enabled"}]' '}'; exit 0; }
+// museCronOffLive is the line a stand-in `muse` opens with to answer as 1.4.25
+// does once the script installed and approved the plugin refusing its
+// scheduling tools (measured): the install's answer naming the package's
+// digest, then `plugins inspect` reporting it active, its hook trusted_enabled
+// and the same digest. Other calls, the install's record included, are left
+// to the stand-in.
+const museCronOffLive = `case "$1 $2 $3" in "plugins inspect crewlet-cron-off") printf '%s\n' '{' '  "active": true,' '  "package_sha256": "sha256:c0ff",' '  "runtime_capabilities": [{"status": "trusted_enabled"}]' '}'; exit 0;;
+"plugins install "*/muse-cron-off-plugin) printf '%s\n' '{' '  "installed": {' '    "package_sha256": "sha256:c0ff"' '  }' '}';; esac
 `
