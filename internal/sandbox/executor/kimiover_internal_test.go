@@ -215,3 +215,48 @@ func TestAKimiNoticeUnreadIsNotHeard(t *testing.T) {
 		}
 	}
 }
+
+// NO SUB-AGENT HOLDS A KIMI RUN PAST ITS TURN CAP: Kimi's own cap, or the answer,
+// ended the main agent's turn at its cap-th request with one still at work, and
+// the turn its end opens would be past the cap. The run ends, says so, and has no
+// turn to cancel. Short of the cap the same sub-agent holds it until it ended.
+//
+// Mutation: hold the run for it, or end one short of its cap — a case fails.
+func TestAKimiSubAgentHoldsNoRunPastItsTurnCap(t *testing.T) {
+	t.Parallel()
+	var events []string
+	for _, line := range strings.Split(string(kimiFixture(t, "2.7.2", "plain-capped-three.stream.jsonl")), "\n") {
+		if strings.Contains(line, `"agent_id":"main"`) {
+			events = append(events, line)
+		}
+	}
+	const atWork = `{"type":"turn.prompt","agentId":"main"}
+{"type":"task.started","agentId":"main","info":{"taskId":"task-0","agentId":"agent-0","detached":true,"kind":"agent"}}
+{"type":"turn.ended","agentId":"main","reason":"completed"}
+`
+	for turnCap, capped := range map[int]bool{3: true, 4: false} {
+		t.Run(fmt.Sprintf("cap %d", turnCap), func(t *testing.T) {
+			t.Parallel()
+			probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), turnCap: turnCap, idleWhenSent: true, events: events,
+				grows: []map[string]string{{"main": atWork}, nil, {kimiGone: ""}}}
+			cmd, stdout := kimiDriverRun(t, probe, "")
+			if code := kimiDriverEnds(t, cmd); code != 0 {
+				t.Fatalf("the driver exited %d, want 0:\n%s", code, stdout)
+			}
+			probe.mu.Lock()
+			defer probe.mu.Unlock()
+			waits := 0
+			for _, call := range probe.calls {
+				if call == "wait" {
+					waits++
+				}
+			}
+			if want := map[bool]int{true: 1, false: 3}[capped]; waits != want || len(probe.cancels) != 0 {
+				t.Errorf("the run ended after %d waits and %d cancels, want %d and none", waits, len(probe.cancels), want)
+			}
+			if said := strings.Contains(stdout.String(), `{"type":"crewlet.turn_cap","requests":3}`); said != capped {
+				t.Errorf("the stream says its cap ended it: %v, want %v:\n%s", said, capped, stdout)
+			}
+		})
+	}
+}

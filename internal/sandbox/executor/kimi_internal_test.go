@@ -243,7 +243,7 @@ func TestAKimiGoalRunHeldToItsCapIsStoppedAtIt(t *testing.T) {
 func TestAKimiRunWhoseCapCutASubAgentIsStoppedAtIt(t *testing.T) {
 	t.Parallel()
 	raw := string(kimiFixture(t, "2.7.2", "subagents/bgtwocapped.stream.jsonl"))
-	if strings.Count(raw, `{"type":"subagent.cancelled","subagentId":"agent-1"`) != 1 || !strings.Contains(raw, `"type":"crewlet.turn_cap"`) {
+	if strings.Contains(raw, `"type":"turn.ended","agentId":"agent-1"`) || !strings.Contains(raw, `"type":"crewlet.turn_cap"`) {
 		t.Fatal("the record's cap cut no sub-agent")
 	}
 	dec := &kimiEvents{}

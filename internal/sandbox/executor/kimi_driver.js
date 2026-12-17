@@ -154,11 +154,12 @@ function disabledTools() {
 // let a second through), so at most one past the cap is made, aborted, which
 // `crewlet.turn_cap` says on the stream (kimievents.go).
 function stepped(event) {
-  if (!(settings.turnCap > 0) || cancelled) return
+  if (!(settings.turnCap > 0)) return
   if (event?.type === "turn.started") {
     if (capped) cancelAtCap()
     return
   }
+  if (cancelled) return
   const index = event?.type === "turn.updated" ? event.step?.index : event?.item?.step_index
   const turn = event?.turn_id
   if (!Number.isInteger(index) || typeof turn !== "string" || steps.has(turn + "/" + index)) return
@@ -168,11 +169,21 @@ function stepped(event) {
   if (steps.size > settings.turnCap || index < settings.turnCap) cancelAtCap()
 }
 
-// cancelAtCap ends the session at the run's turn cap (stepped), once.
+// cancelAtCap cancels the main agent's turn at the run's turn cap (stepped), and
+// any started since. ITS TURN ALONE: Kimi opens one to tell the main agent of a
+// sub-agent that a cancel of the background kills, at once, and that turn's
+// requests are past the cap (measured on 2.7.2: a cap of 3, 6 answered). What
+// works in the background ends with the server, once the turn is over (run).
 function cancelAtCap() {
+  sayCapped()
+  call("POST", `/api/v1/sessions/${sid}:cancel`, { include_background: false }, endBoundMs, true)
+}
+
+// sayCapped says once that the driver ended the run at its turn cap.
+function sayCapped() {
+  if (cancelled) return
   cancelled = true
   say({ type: "crewlet.turn_cap", requests: steps.size })
-  call("POST", `/api/v1/sessions/${sid}:cancel`, { include_background: true }, endBoundMs, true)
 }
 
 // bindBoundMs bounds the wait for a fresh session's bound profile on disk, as a
@@ -325,7 +336,11 @@ async function run() {
     // sub-agent works, whose end opens a turn; a background shell, which may
     // never end, holds nothing (subagentsHold). Either way `:wait` returns at
     // once outside a turn, so the session is looked at again after a pause.
-    if ((session.activity === "background" && subagentsHold()) || !(await settled())) {
+    // NO SUB-AGENT HOLDS A RUN PAST ITS TURN CAP: the turn its end opens would
+    // make requests past it, so one at work is cut, which is said.
+    const held = !cancelled && session.activity === "background" && subagentsHold()
+    if (held && capped && !turning.get("main")) sayCapped()
+    if (!cancelled && (held || !(await settled()))) {
       await sleep(settleMs, life.signal)
       continue
     }
