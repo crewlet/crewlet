@@ -7479,8 +7479,8 @@ estate holds; `next_cursor`, absent on the last page, is the `cursor` of the
 next. A file's `kind` is `memory`, `skill` or `instructions`; its `format` is
 how its harness's entries are split. A skill's file names its directory
 (`skill`) and the files a delete of that skill takes its record out of
-(`skill_records`, absent for a skill its harness does not load, such as an
-archived one). Each entry names its `key` in that format
+(`skill_records`, unless another kept skill carries its name; absent for a
+skill its harness does not load, such as an archived one). Each entry names its `key` in that format
 (empty for a file kept whole), the turn that wrote it (`turn_id`, absent where
 a person or the engine wrote the file whole) and what that turn had read
 (`read`, `null` where the log names nothing): the authors of what it was served,
