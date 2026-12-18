@@ -15,13 +15,13 @@ import (
 // clone's history after a later commit deletes it. Only the build's own
 // outputs hold one, each ignored by .gitignore: `make notehelper`'s beside
 // ./crewlet at the module root, and goreleaser's build/ and dist/. Mutation,
-// red: put a notehelper-linux-* file anywhere else.
+// red: put a notehelper-* file anywhere else.
 func TestNoHelperBuildSitsInTheSourceTree(t *testing.T) {
 	t.Parallel()
 	root := sourcetree.Root(t)
 	made := map[string]bool{}
-	for _, arch := range helperbuild.Archs {
-		made[helperbuild.File(arch)] = true
+	for _, p := range helperbuild.Platforms {
+		made[helperbuild.File(p)] = true
 	}
 	err := sourcetree.Walk(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -34,7 +34,7 @@ func TestNoHelperBuildSitsInTheSourceTree(t *testing.T) {
 		switch {
 		case d.IsDir() && (rel == "build" || rel == "dist"):
 			return fs.SkipDir
-		case d.IsDir(), !strings.HasPrefix(d.Name(), "notehelper-linux-"), made[rel]:
+		case d.IsDir(), !strings.HasPrefix(d.Name(), "notehelper-"), made[rel]:
 			return nil
 		}
 		t.Errorf("%s is a note helper build in the source tree: delete it, and never commit one "+

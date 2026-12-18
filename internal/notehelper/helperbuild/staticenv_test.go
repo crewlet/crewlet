@@ -9,8 +9,8 @@ import (
 )
 
 // A BOX PROGRAM IS BUILT BY THE RECIPE WHATEVER ITS CALLER'S ENVIRONMENT SAYS:
-// static, for linux and the oldest CPU of its arch, with none of the caller's
-// flags. The caller here asks for cgo, another OS, newer CPUs and the race
+// static, for its platform's kernel and the oldest CPU of its arch, with none
+// of the caller's flags. The caller here asks for cgo, another OS, newer CPUs and the race
 // detector, as a developer's or a test run's environment may, and each build's
 // own record of its settings is read back. Not parallel: the caller's
 // environment is the process's.
@@ -23,19 +23,20 @@ func TestABoxProgramIsBuiltByTheRecipeWhateverItsCallersEnvironment(t *testing.T
 		t.Setenv(key, value)
 	}
 	dir := t.TempDir()
-	if err := helperbuild.Build(t.Context(), helperbuild.GoCommand(), dir); err != nil {
+	if err := helperbuild.Build(t.Context(), helperbuild.GoCommand(), dir, helperbuild.Platforms); err != nil {
 		t.Fatal(err)
 	}
-	for _, arch := range helperbuild.Archs {
-		info, err := buildinfo.ReadFile(filepath.Join(dir, helperbuild.File(arch)))
+	for _, p := range helperbuild.Platforms {
+		arch := p.Arch
+		info, err := buildinfo.ReadFile(filepath.Join(dir, helperbuild.File(p)))
 		if err != nil {
-			t.Fatalf("reading the %s build's record of how it was built: %v", arch, err)
+			t.Fatalf("reading the %s build's record of how it was built: %v", p, err)
 		}
 		got := map[string]string{}
 		for _, setting := range info.Settings {
 			got[setting.Key] = setting.Value
 		}
-		want := map[string]string{"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": arch, "-trimpath": "true"}
+		want := map[string]string{"CGO_ENABLED": "0", "GOOS": p.OS, "GOARCH": arch, "-trimpath": "true"}
 		switch arch {
 		case "amd64":
 			want["GOAMD64"] = "v1"
@@ -46,12 +47,12 @@ func TestABoxProgramIsBuiltByTheRecipeWhateverItsCallersEnvironment(t *testing.T
 		}
 		for key, value := range want {
 			if got[key] != value {
-				t.Errorf("the %s build has %s=%q, want %q: the caller's environment reached it", arch, key,
+				t.Errorf("the %s build has %s=%q, want %q: the caller's environment reached it", p, key,
 					got[key], value)
 			}
 		}
 		if got["-race"] != "" {
-			t.Errorf("the %s build was built with -race=%s, the caller's GOFLAGS", arch, got["-race"])
+			t.Errorf("the %s build was built with -race=%s, the caller's GOFLAGS", p, got["-race"])
 		}
 	}
 }

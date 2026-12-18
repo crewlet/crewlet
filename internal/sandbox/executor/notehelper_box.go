@@ -7,41 +7,65 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
-// noteHelperUname is what a box is asked for its note helper's build: its
-// kernel, then its machine, the order GNU's, busybox's and BSD's uname print
-// them in.
-const noteHelperUname = "uname -sm"
+// noteHelperUname is what a container's or a pod's box is asked for its note
+// helper's build: its kernel, then its machine, the order GNU's, busybox's and
+// BSD's uname print them in; where it has no uname (a distroless image, say),
+// Linux and the machine the kernel names (/proc/sys/kernel/arch, Linux 6.1 on),
+// read by the shell's builtins alone, as such a box may have no cat either.
+const noteHelperUname = `uname -sm 2> /dev/null || { read -r m < /proc/sys/kernel/arch && echo "Linux $m"; }`
 
-// noteHelperArch is the note helper build a box runs, off its answer to
-// [noteHelperUname] (none where it has no uname, a distroless image say), its
-// machine as Go names the architecture: the helper is built for Linux alone
-// (a `direct` box on a macOS host says Darwin), on x86_64 and aarch64.
-func noteHelperArch(uname string) (string, error) {
+// hostBox is a box on the engine's host, which runs the engine's own platform:
+// a direct box ([sandbox.Sandbox]'s directBox). Asked nothing, so the build is
+// the one this engine carries for its own host, whatever the host's tools say.
+type hostBox interface {
+	HostPlatform() (goos, goarch string)
+}
+
+// noteHelperPlatform is the note helper build a container's or a pod's box
+// runs, off its answer to [noteHelperUname]: Linux, on its machine as Go names
+// it. Such a box is Linux whatever the engine's host; a direct box is never
+// asked ([hostBox]).
+func noteHelperPlatform(uname string) (helperbuild.Platform, error) {
 	fields := strings.Fields(uname)
 	if len(fields) != 2 {
-		return "", fmt.Errorf("executor: this box answers `%s` with %s, not its kernel and machine (has it no "+
-			"uname?), and the note helper is built for Linux on x86_64 and aarch64 alone: %w",
-			noteHelperUname, strconv.Quote(strings.TrimSpace(uname)), errNoHelperBuild)
+		return helperbuild.Platform{}, fmt.Errorf("executor: this box answers `uname -sm`, and the kernel's "+
+			"/proc/sys/kernel/arch after it, with %s, not its kernel and machine, so no note helper build can "+
+			"be picked for it (one is built for %s): %w", strconv.Quote(strings.TrimSpace(uname)),
+			words.And(platformNames()), errNoHelperBuild)
 	}
-	if kernel := fields[0]; kernel != "Linux" {
-		return "", fmt.Errorf("executor: this box's kernel is %s, and the note helper is built for Linux "+
-			"alone: %w", strconv.Quote(kernel), errNoHelperBuild)
+	if fields[0] != "Linux" {
+		return helperbuild.Platform{}, fmt.Errorf("executor: this box's kernel is %s, and a container's or a "+
+			"pod's box runs the note helper's Linux build alone: %w", strconv.Quote(fields[0]), errNoHelperBuild)
 	}
+	p := helperbuild.Platform{OS: "linux"}
 	switch fields[1] {
 	case "x86_64", "amd64":
-		return "amd64", nil
+		p.Arch = "amd64"
 	case "aarch64", "arm64":
-		return "arm64", nil
+		p.Arch = "arm64"
+	default:
+		return helperbuild.Platform{}, fmt.Errorf("executor: this box's machine is %s, and the note helper is "+
+			"built for x86_64 and aarch64 alone: %w", strconv.Quote(fields[1]), errNoHelperBuild)
 	}
-	return "", fmt.Errorf("executor: this box's machine is %s, and the note helper is built "+
-		"for x86_64 and aarch64 alone: %w", strconv.Quote(fields[1]), errNoHelperBuild)
+	return p, nil
+}
+
+// platformNames is helperbuild.Platforms as Go writes each.
+func platformNames() []string {
+	out := make([]string, len(helperbuild.Platforms))
+	for i, p := range helperbuild.Platforms {
+		out[i] = p.String()
+	}
+	return out
 }
 
 // errNoHelperBuild is a box whose kernel or machine no note helper is built
-// for ([noteHelperArch]): a run that needs the helper is refused, and one that
+// for, or that cannot say which it is ([noteHelperPlatform]): a run that needs the helper is refused, and one that
 // does not starts without what the helper hands it. An install missing a
 // build that exists is never this ([noteHelperBinary]).
 var errNoHelperBuild = errors.New("no note helper build for this box")
@@ -61,15 +85,19 @@ func writeNoteHelper(ctx context.Context, box sandbox.Sandbox, path string) erro
 // noteHelperFor is the note helper's build for box's machine, read before
 // anything is written ([errNoHelperBuild] where none is built).
 func noteHelperFor(ctx context.Context, box sandbox.Sandbox) ([]byte, error) {
+	if host, ok := box.(hostBox); ok {
+		goos, goarch := host.HostPlatform()
+		return noteHelperBinary(helperbuild.Platform{OS: goos, Arch: goarch})
+	}
 	uname, err := box.Exec(ctx, noteHelperUname, sandbox.ExecOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("executor: reading the box's kernel and machine for the note helper: %w", err)
 	}
-	arch, err := noteHelperArch(uname.Stdout)
+	p, err := noteHelperPlatform(uname.Stdout)
 	if err != nil {
 		return nil, err
 	}
-	return noteHelperBinary(arch)
+	return noteHelperBinary(p)
 }
 
 // writeHelperBuild writes helper, a build [noteHelperFor] read, to path as a

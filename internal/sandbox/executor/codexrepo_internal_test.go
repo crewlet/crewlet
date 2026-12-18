@@ -79,7 +79,7 @@ func finishedClone(t *testing.T, dir string) {
 // a Codex run's launch writes it, as the box's WriteFile does: 0600.
 func withNoteHelper(t *testing.T, p Paths) {
 	t.Helper()
-	bin, err := noteHelperBinary(runtime.GOARCH)
+	bin, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
 	if err != nil {
 		t.Fatal(err)
 	}
