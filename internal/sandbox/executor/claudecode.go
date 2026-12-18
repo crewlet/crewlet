@@ -223,6 +223,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// WHAT IT LOST READ, AND THE LOG REMOVED, on a teardown's signal as at its
 	// own end, once the harness is gone.
 	b.WriteString(claudeTotalsRead)
+	b.WriteString(claudeMemorySelected(paths))
 	line("claudeended() {\n%s\n}", claudeEndedRead(paths))
 	line("lost() {\n{ %s\nclaudeended; } >> %s\nrm -f %s; }", lostRequestRead(paths.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt),
 		shellword.Quote(paths.ClaudeMarks()), shellword.Quote(paths.ClaudeDebugLog()))
@@ -910,7 +911,7 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	pin := claudeSettingsPin(claudeCodeWindow(req.Model))
 	maps.Copy(pin, bypass)
 	if err = writeClaudeSettingsPair(ctx, box, paths.ClaudeSettings(), paths.ClaudeSettingsPinned(),
-		newClaudeSettings(bypass), newClaudePinnedSettings(pin)); err != nil {
+		newClaudeSettings(bypass), newClaudeSettings(pin)); err != nil {
 		return "", err
 	}
 	if len(req.Skills) > 0 {
@@ -946,7 +947,7 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	if req.Steer.Set() {
 		if err = writeClaudeSettingsPair(ctx, box, paths.ClaudeNotesSettings(), paths.ClaudeNotesSettingsPinned(),
 			claudeSteerSettings(req.Steer, newClaudeSettings(bypass)),
-			claudeSteerSettings(req.Steer, newClaudePinnedSettings(pin))); err != nil {
+			claudeSteerSettings(req.Steer, newClaudeSettings(pin))); err != nil {
 			return "", err
 		}
 		told := withNoteInstruction(req.System, c.NoteInstruction())
@@ -1066,8 +1067,7 @@ func claudeCodeMCP(s sandbox.MCPServer) map[string]any {
 // [ClaudeCode.Pins] to pin the session's layout over.
 func (ClaudeCode) Output(paths Paths) Output {
 	return Output{Stdout: paths.Stream(), Events: true, Result: paths.Result(), Marks: paths.ClaudeMarks(),
-		BriefOnStdin: true, Unset: slices.Concat(claudeSwitchesOff, claudeHostedOff, claudeCompactionOff,
-			claudeMemoryPassOff)}
+		BriefOnStdin: true, Unset: slices.Concat(claudeSwitchesOff, claudeHostedOff, claudeCompactionOff)}
 }
 
 // claudeVertexRegions is the per-model Vertex region variables 2.1.330 reads
@@ -1121,11 +1121,12 @@ func (ClaudeCode) Pins(ctx context.Context, req sandbox.RunRequest, paths Paths)
 // CLAUDE_CODE_PROJECT_DIR_NAME ([claudeSessionLayout]). Unpinned, the harness names
 // that directory after the run's working directory, which in a `direct` box is
 // a path holding the box's own id: so a session restored into another box would
-// sit in a directory no run there looks in first, and its capture would have to
-// find it by search. One constant for every run, since every run in a box is
-// the engine's; it matches the `^[A-Za-z0-9_-]{1,64}$` the harness holds the name
-// to, and a release before 2.1.234, which reads no such variable, files the
-// session where it always did.
+// sit in a directory no run there looks in first. It names the seat's memory
+// directory too, one per seat: a run starts above its checkouts, and a fresh
+// launch holds no repository until `code_checkout` (ADR-0093), so a key per
+// repository would split one task's memory between its runs. It matches the
+// `^[A-Za-z0-9_-]{1,64}$` the harness holds the name to; a release before
+// 2.1.234, which reads no such variable, files the session where it always did.
 const claudeProjectDir = "crewlet"
 
 // claudeSessionLayout is what the wrapper pins for every Claude Code run in a
@@ -1136,19 +1137,13 @@ const claudeProjectDir = "crewlet"
 // home's own, [claudeStateLink]; the login stays at `.claude/.credentials.json`,
 // where a local box is seeded); CLAUDE_CODE_PROJECT_DIR_NAME, [claudeProjectDir],
 // so a transcript is `<config>/projects/crewlet/<session>.jsonl` whatever the
-// working directory (2.1.234+); auto memory off below the pinned settings; the
-// compaction window; no self-update (the package doc's "A box's release is
+// working directory (2.1.234+); the compaction window; no self-update (the package doc's "A box's release is
 // pinned"); no workflows ([claudeWorkflowTools]); and [claudeWaitCeiling]. The
 // transcript's trim is the script's ([claudeLocalGCFloor]).
 func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow) []Pinned {
 	return []Pinned{
 		{Name: "CLAUDE_CONFIG_DIR", Value: paths.ClaudeConfigDir()},
 		{Name: "CLAUDE_CODE_PROJECT_DIR_NAME", Value: claudeProjectDir},
-		// OFF FOR A RELEASE HANDED NO PINNED SETTINGS: the pinned copy turns the
-		// seat's memory on ([newClaudePinnedSettings], [claudeSettingsPin]), and
-		// a release before [claudeSettingsPinFloor] would run the consolidation
-		// pass on its server's default, which no run's stream counts.
-		{Name: "CLAUDE_CODE_DISABLE_AUTO_MEMORY", Value: "1"},
 		// The model's window ([claudeCodeWindow]), compacted at less the
 		// harness's headroom; a subagent's `autoCompactWindow` can only LOWER it
 		// (2.1.312+), so no request carries more. The switches that move it are
@@ -1192,10 +1187,6 @@ type claudeSettings struct {
 	// Env is the settings pin ([claudeSettingsPin]) in a file's pinned copy,
 	// and nil, so left out, in the file itself.
 	Env map[string]string `json:"env,omitempty"`
-
-	// AutoDreamEnabled is false in a pinned copy alone
-	// ([newClaudePinnedSettings]), left out of the file itself.
-	AutoDreamEnabled *bool `json:"autoDreamEnabled,omitempty"`
 }
 
 // newClaudeSettings is every Claude Code run's settings, with env as its `env`
@@ -1203,20 +1194,6 @@ type claudeSettings struct {
 // reads.
 func newClaudeSettings(env map[string]string) claudeSettings {
 	return claudeSettings{CleanupPeriodDays: claudeRetentionDays, Env: env}
-}
-
-// newClaudePinnedSettings is a pinned copy's settings ([claudeSettingsPinFloor]):
-// the pin as its `env` block, which turns the seat's memory on
-// ([claudeSettingsPin]), and that memory's background consolidation off
-// (`autoDreamEnabled` false, which no repository's settings outrank): the pass
-// is a model call on the server's default, whose spend no run's stream counts.
-// The key is in the settings schema from 2.1.310, the pin's floor, to 2.1.330
-// (read from each binary).
-func newClaudePinnedSettings(env map[string]string) claudeSettings {
-	off := false
-	s := newClaudeSettings(env)
-	s.AutoDreamEnabled = &off
-	return s
 }
 
 // claudeSettingsPin is the `env` block of every pinned settings file
@@ -1239,17 +1216,8 @@ func claudeSettingsPin(window sandbox.ExecutorWindow) map[string]string {
 		"DISABLE_AUTOUPDATER":                 "1",
 		"CLAUDE_CODE_DISABLE_WORKFLOWS":       "1",
 		claudeWaitCeiling:                     "0",
-		// THE SEAT'S MEMORY ON (ADR-0211), over the wrapper's "1"
-		// ([claudeSessionLayout]) and whatever a repository's settings say: a
-		// defined, false value is "forced_on", which no setting outranks
-		// (2.1.310 to 2.1.330, read from each binary). So autoMemoryEnabled
-		// is not set: the env outranks it (read from 2.1.330).
-		"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0",
 	}
 	for _, name := range claudeResumeSwitches {
-		pin[name] = ""
-	}
-	for _, name := range claudeMemoryPassOff {
 		pin[name] = ""
 	}
 	return pin
@@ -1260,13 +1228,6 @@ func claudeSettingsPin(window sandbox.ExecutorWindow) map[string]string {
 // stops them after ten minutes (2.1.310). A background shell it waits for too
 // is the script's to end ([claudeOver]).
 const claudeWaitCeiling = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
-
-// claudeMemoryPassOff is the post-turn memory pass's switches, unset by the
-// wrapper and blank in every pinned copy: set, the harness runs a model call
-// after a turn to write memory, whose spend no run's stream counts; unset, it
-// runs none (2.1.330, read: the pass is configured from these alone).
-var claudeMemoryPassOff = []string{"CLAUDE_CODE_POST_TURN_MEMORY", "CLAUDE_CODE_POST_TURN_MEMORY_CONFIG",
-	"CLAUDE_CODE_POST_TURN_MEMORY_SYNC"}
 
 // claudeArchiveFormat is the layout a Claude Code run packs its session in
 // ([claudeCapture]), and the one it restores ([claudeSessionGate]): one

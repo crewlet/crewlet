@@ -709,6 +709,79 @@ func TestAStoppedClaudeCodeRunIsChargedItsSessionsTotals(t *testing.T) {
 	}
 }
 
+// A CLAUDE CODE RUN WHOSE MEMORY SELECTOR RAN IS MARKED, off its session's own
+// records and the seat's index as the run began: where a file the selector
+// picked reached its model or a subagent's, or where the index held notes and
+// the session's instructions, folded to the run's end, left it out, as the
+// selector's gate does; never off an earlier run's lines, nor where the index
+// held nothing or the harness wrote no line (claudeMemorySelected).
+//
+// Mutation: read every line for a picked file, drop the removal from the fold,
+// the index's check, the written-line check, the AutoMem entry or the
+// subagents' read, and a row goes red.
+func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
+	t.Parallel()
+	h := harnessOf(t, executor.ClaudeCodeName)
+	picked := `{"parentUuid":"p","isSidechain":false,"attachment":{"type":"relevant_memories","memories":[]},"type":"attachment"}` + "\n"
+	in := func(p executor.Paths) string {
+		return `{"parentUuid":"p","attachment":{"type":"instructions","files":[{"path":"` + p.ClaudeMemoryIndex() +
+			`","type":"AutoMem","content":"- [A](a.md)"}]},"type":"attachment"}` + "\n"
+	}
+	out := func(p executor.Paths) string {
+		return `{"parentUuid":"p","attachment":{"type":"instructions","files":[],"removed":["` + p.ClaudeMemoryIndex() +
+			`"],"changed":true,"reason":"session_start"},"type":"attachment"}` + "\n"
+	}
+	for how, c := range map[string]struct {
+		index         bool
+		before, lines func(p executor.Paths) string
+		subagent      string
+		want          bool
+	}{
+		"a file picked": {false, nil, func(executor.Paths) string { return claudeAsks + picked + claudeAnswered }, "", true},
+		"a file picked by an earlier run": {false, func(executor.Paths) string { return picked },
+			func(executor.Paths) string { return claudeAsks + claudeAnswered }, "", false},
+		"a file picked for a subagent": {false, nil, func(executor.Paths) string { return claudeAsks + claudeAnswered },
+			picked, true},
+		"the index left out": {true, nil, func(executor.Paths) string { return claudeAsks + claudeAnswered }, "", true},
+		"the index loaded": {true, nil, func(p executor.Paths) string { return in(p) + claudeAsks + claudeAnswered },
+			"", false},
+		"the index loaded by an earlier run": {true, in, func(executor.Paths) string { return claudeAsks + claudeAnswered },
+			"", false},
+		"the index taken out as a continued run began": {true, in,
+			func(p executor.Paths) string { return out(p) + claudeAsks + claudeAnswered }, "", true},
+		"no index":        {false, nil, func(executor.Paths) string { return claudeAsks + claudeAnswered }, "", false},
+		"no line written": {true, nil, func(executor.Paths) string { return "" }, "", false},
+	} {
+		records := func(lines func(p executor.Paths) string, sub string) func(p executor.Paths) map[string]string {
+			return func(p executor.Paths) map[string]string {
+				at := endedRows[executor.ClaudeCodeName].in(p)
+				got := map[string]string{at[0]: lines(p)}
+				if sub != "" {
+					got[at[1]] = sub
+				}
+				return got
+			}
+		}
+		var before func(p executor.Paths) map[string]string
+		if c.before != nil || c.index {
+			before = func(p executor.Paths) map[string]string {
+				got := map[string]string{}
+				if c.before != nil {
+					got = records(c.before, "")(p)
+				}
+				if c.index {
+					got[p.ClaudeMemoryIndex()] = "- [A](a.md) — notes\n"
+				}
+				return got
+			}
+		}
+		added := recordsAdded(t, h, before, records(c.lines, c.subagent))
+		if marked := strings.Contains(added, `{"type":"`+executor.ClaudeMemoryEvent+`"}`); marked != c.want {
+			t.Errorf("%s: marked %v, want %v\nadded %s", how, marked, c.want, added)
+		}
+	}
+}
+
 // A STOPPED MUSE CODE RUN IS CHARGED ITS ANSWERED REQUESTS, which its session
 // states where no `run.usage` was printed, and never twice where one was.
 //

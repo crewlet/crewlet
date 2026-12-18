@@ -13,7 +13,8 @@ import (
 // writes an `api-request` as it sends each request and an `assistant` line once
 // it is answered (measured on 2.1.310, 2.1.322 and 2.1.330). So a run's script
 // hands the decoder the totals the run began and ended with ([claudeTotalsEvent]),
-// and marks a request left with no answer ([unansweredMark]).
+// marks a request left with no answer ([unansweredMark]), and marks a run whose
+// memory selector ran ([claudeMemorySelected]).
 
 // claudeTotalsEvent is the type of the line a run's script adds with the
 // `cost-state` its session held as the run began, null for none, and the one the
@@ -27,10 +28,46 @@ const claudeTotalsRead = unreadRecordShell + `cstate() { ! crplain "$1" || grep 
 `
 
 // claudeTotalsBefore is the part of a run's script that keeps, as cb, the last
-// totals of the session it runs in (s), just before its harness starts: until it
-// has (ct), nothing the record holds is the run's.
+// totals of the session it runs in (s), just before its harness starts, as cn
+// how many lines its record held, and as cm whether the seat's memory index
+// held anything, on a release its gate is measured for
+// ([claudeMemorySelected]): until it has (ct), nothing the record holds is the
+// run's.
 func claudeTotalsBefore(paths Paths) string {
-	return `cb=$(cstate ` + claudeSessionFile(paths) + "); ct=1\n"
+	main := claudeSessionFile(paths)
+	return `cb=$(cstate ` + main + `); cn=$(crlines ` + main + `); cm=; if at ` + floorArgs(claudeSelectorFloor) +
+		`; then [ ! -s ` + shellword.Quote(paths.claudeMemoryDir()+"/"+claudeMemoryIndex) + " ] || cm=1; fi; ct=1\n"
+}
+
+// claudeSelectorFloor is the oldest release whose instructions records are
+// measured to show the memory selector's gate ([claudeMemorySelected]); below
+// it only a picked file's attachment marks a run.
+const claudeSelectorFloor = "2.1.330"
+
+// claudeMemoryEvent is the type of the line a run's script adds where the
+// run's memory selector ran ([claudeMemorySelected]).
+const claudeMemoryEvent = "crewlet.claude_memory_selected"
+
+// claudeMemorySelected defines, for a run's script, cmemory: whether the
+// session record $1, which held $2 lines as the run began, says the run's
+// memory selector ran, $3 non-empty where the seat's index held anything then.
+// No record of the selector's own request is written, nor is its spend in the
+// result's figures or the session's totals (measured on 2.1.330). But a file it
+// picks reaches the model as a `relevant_memories` attachment, and its gate
+// (flag tengu_moth_copse or CLAUDE_MEMORY_STORES) keeps the index out of the
+// session's instructions: each run's start records the set where it changed, an
+// AutoMem entry putting the index in and `removed` naming it taking it out, so
+// the last such record holds the run's state. Needless where a person's
+// setting switches memory off with an index present (ADR-0211's amendment),
+// and never where the run's harness wrote no line.
+func claudeMemorySelected(paths Paths) string {
+	return `crlines() { { ! crplain "$1" || wc -l < "$1"; } 2> /dev/null; }
+cmemory() { crplain "$1" && awk -v n="$2" -v had="$3" -v ix=` + shellword.Quote(`"`+paths.claudeMemoryDir()+"/"+claudeMemoryIndex+`"`) + ` '
+NR > n + 0 { w = 1 }
+index($0, "\"attachment\":{\"type\":\"relevant_memories\"") && NR > n + 0 { r = 1 }
+index($0, "\"attachment\":{\"type\":\"instructions\"") { if (index($0, "\"type\":\"AutoMem\"")) m = 1; else if (index($0, ix)) m = 0 }
+END { exit !(r || (w && had != "" && !m)) }' "$1" 2> /dev/null; }
+`
 }
 
 // claudeSessionFile is the path of the run's session record (s), as shell.
@@ -46,6 +83,10 @@ func claudeEndedRead(paths Paths) string {
 	return `[ -n "${ct-}" ] || return 0
 ca=$(cstate ` + main + `); [ -z "$ca" ] || [ "$ca" = "$cb" ] || printf '\n{"type":"` + claudeTotalsEvent +
 		`","before":%s,"after":%s}\n' "${cb:-null}" "$ca"
+{ cmemory ` + main + ` "${cn:-0}" "${cm-}" || find ` + shellword.Quote(paths.ClaudeConfigDir()+"/projects/"+claudeProjectDir) +
+		`/"$s"/subagents -name '*.jsonl' -newer ` + shellword.Quote(paths.SessionRecord()) +
+		` -exec grep -l '"attachment":{"type":"relevant_memories"' {} + 2> /dev/null | grep -q .; } && printf '\n{"type":"` +
+		claudeMemoryEvent + `"}\n'
 find ` + main + ` ` + shellword.Quote(paths.ClaudeConfigDir()+"/projects/"+claudeProjectDir) + `/"$s"/subagents -name '*.jsonl' -newer ` +
 		shellword.Quote(paths.SessionRecord()) + ` 2> /dev/null | while IFS= read -r cf; do if crplain "$cf"; then ` +
 		claudeUnanswered + ` < "$cf"; else printf '\n%s\n' '` + lostUnreadMark + `'; fi; done`

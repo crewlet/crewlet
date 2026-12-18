@@ -624,6 +624,12 @@ func QwenRecallParts(p Paths) (start, read string) {
 	return qwenRecallStart(p), qwenLocate(p) + "\n" + qwenLost() + qwenRecallRead()
 }
 
+// ClaudeMemoryEvent is the type of the line that says a run's memory selector ran.
+const ClaudeMemoryEvent = claudeMemoryEvent
+
+// ClaudeMemoryIndex is where Claude Code keeps the seat's memory index.
+func (p Paths) ClaudeMemoryIndex() string { return p.claudeMemoryDir() + "/" + claudeMemoryIndex }
+
 // UnansweredMark is the line that says a request had no answer when its run ended.
 const UnansweredMark = unansweredMark
 
@@ -643,7 +649,8 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	s := "s=" + q(session) + "\n"
 	switch h.Name() {
 	case ClaudeCodeName:
-		return s + "printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead + claudeTotalsBefore(p),
+		return s + claudeRelease + "printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead +
+				claudeMemorySelected(p) + claudeTotalsBefore(p),
 			"claudeended() {\n" + claudeEndedRead(p) + "\n}\nclaudeended\n"
 	case CodexName:
 		// The record, as the launch writes it before the run: a sub-agent's

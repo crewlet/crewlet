@@ -1102,10 +1102,12 @@ and which the engine takes out of the box once the run is collected — so the
 runner pins where it is kept: Claude Code's `CLAUDE_CONFIG_DIR` is the **box
 home's** `.claude`, never a seat's home on this host (which `config_env` names
 here, and which never reaches a box), and its project directory is one name
-whatever the box's working directory. What a call here switches off stays off
-there: auto memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY`, here an `isolation_env`,
-in a box pinned by the run's wrapper), so no self-written notes ride a session
-into a later run unseen. A box also pins the context Claude Code compacts at
+whatever the box's working directory. Auto memory is off here
+(`CLAUDE_CODE_DISABLE_AUTO_MEMORY`, an `isolation_env`), since a call on this
+host keeps no seat's memory; in a box it is the seat's own, on as in a person's
+session and carried between its runs
+([Where a seat's harness files are kept](code-sandbox.md#where-a-seats-harness-files-are-kept)).
+A box also pins the context Claude Code compacts at
 (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), the window of the run's own model, which
 neither a seat's environment nor an image moves
 ([What a continued launch costs](code-sandbox.md#what-a-continued-launch-costs)).

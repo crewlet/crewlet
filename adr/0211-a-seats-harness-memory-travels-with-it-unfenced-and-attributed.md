@@ -11,7 +11,7 @@
   - `internal/sandbox/executor.TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged`
   - `internal/sandbox/executor.TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats`
   - `internal/sandbox/executor.TestARunsOwnWebToolMarksItsTake`
-  - `internal/sandbox/executor.TestTheSeatsClaudeMemoryIsOnAndItsBackgroundPassesOff`
+  - `internal/sandbox/executor.TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs`
   - `internal/sandbox/executor.TestEveryMemoryPinIsWhereItsLayerSays`
   - `internal/sandbox/executor.TestACheckoutsSettingsDoNotMoveWhatAClaudeLaunchPins`
   - `internal/sandbox/executor.TestABoxsHermesConfigDoesNotMoveWhatALaunchPins`
@@ -36,6 +36,7 @@
   - `internal/api/queries.TestADeliveredRefusalIsShownAfterItsRunIsGone`
   - `internal/executordomain.TestAnApplyOfNoFileRecordsWhatItLeftOut`
   - `internal/sandbox/executor.TestEveryMemoryBackgroundNamesItsReader`
+  - `internal/sandbox/executor.TestAClaudeRunWhoseMemorySelectorRanIsMarked`
 - **Tag-status:** unreleased
 
 ## The decision
