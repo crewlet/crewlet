@@ -99,15 +99,15 @@ const codexSubagentsEvent = "crewlet.subagents"
 
 // codexRun defines the script's `codexrun`, the run's harness under the end
 // protocol ([launchHarness]): `exec --remote` on the run's thread, its brief on
-// stdin; then, while its last turn completed with no cap fired and its responses
+// stdin; then, while its last turn completed, no cap fired, and its responses
 // and turns (nt) are under its cap (limit, 0 none), codex-settle until its
 // sub-agents are idle and, where a result reached no request (after a further
-// turn, ft, only where it delivered one, sd), `exec --remote resume` on its brief
+// turn, ft, only where it delivered one, sd), `exec --remote resume` on it
 // ([codexFollowUpHead], [codexFurtherEvent]). With hold, codex-hold asks first:
-// its `end` leaves the loop (stopping the server takes the rest with no further
-// request, measured), its `say` is the next turn's brief ([codexNoteEvent]),
-// heard (sn) once that turn is over, a beat (bp) meanwhile; [codexHoldLost], or
-// a turn failed with the server gone, fails the run ([codexHoldLostEvent]). An
+// `end` leaves the loop (a server stopped takes the rest, measured), `say` is
+// the next turn's brief ([codexNoteEvent]), heard (sn) once it is over, a beat
+// (bp) meanwhile; [codexHoldLost], or a note's turn said over running work (tk)
+// failing with the server gone, fails the run ([codexHoldLostEvent]). An
 // unwritable brief ends it; the last turn not failed gives the status.
 func codexRun(paths Paths, limit int, hold bool) string {
 	q := shellword.Quote
