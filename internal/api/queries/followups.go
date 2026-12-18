@@ -131,7 +131,10 @@ func (s Sources) seatFollowUps(ctx context.Context, p Params) (any, error) {
 func (s Sources) followUpsFor(ctx context.Context, asked string, p Params, refused *Refusal) (any,
 	error) {
 
-	principal, _ := iam.From(ctx)
+	principal, err := caller(ctx, "follow-ups")
+	if err != nil {
+		return nil, err
+	}
 	seat, ok := agentSeat(s.organization(), strings.TrimPrefix(asked, "@"))
 	if principal.Kind != iam.KindPerson || principal.Seat == "" || !ok {
 		return nil, refused
