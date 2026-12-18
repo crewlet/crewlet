@@ -30,7 +30,7 @@ const jobScriptProtocol = 1
 // It reads the process's stat as internal/procgroup does: over (X), or a
 // zombie with no thread left, is gone; a zombie whose main thread alone has
 // exited is not. With no /proc, ps's state: a zombie is gone.
-const goneFunction = `gone() { ! kill -0 "$1" 2> /dev/null || if [ -r /proc/self/stat ]; then { read -r gt < /proc/"$1"/stat; } 2> /dev/null || return 0; set -- ${gt##*) }; case "$1" in [Xx]) true;; Z) case "${18}" in 0|1) true;; *) false;; esac;; *) false;; esac; else case "$(ps -o stat= -p "$1" 2> /dev/null)" in Z*) true;; *) false;; esac; fi; }
+const goneFunction = `gone() { ! kill -0 "$1" 2> /dev/null || if [ -r /proc/self/stat ]; then { read -r _gone_st < /proc/"$1"/stat; } 2> /dev/null || return 0; set -- ${_gone_st##*) }; case "$1" in [Xx]) true;; Z) case "${18}" in 0|1) true;; *) false;; esac;; *) false;; esac; else case "$(ps -o stat= -p "$1" 2> /dev/null)" in Z*) true;; *) false;; esac; fi; }
 `
 
 // endFunction defines the script's `end PID [again]`: SIGTERM, up to stop for
