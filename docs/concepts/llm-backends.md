@@ -611,7 +611,7 @@ of the 16,521 input tokens answered, a Copilot one on 1.0.114 21,031 of
 | Harness | Its workflows | In this release |
 |---|---|---|
 | `claude-code` | `Workflow` | **on where the entry turns them on and the run has a turn cap**; otherwise off: refused by `--disallowedTools` and `CLAUDE_CODE_DISABLE_WORKFLOWS=1` |
-| `copilot` | `dynamic_workflows_manage`, `run_dynamic_workflow` | **on where the entry turns them on**; otherwise off: `--excluded-tools` |
+| `copilot` | `dynamic_workflows_manage`, `run_dynamic_workflow` | **on where the entry turns them on and the run has a turn cap**; otherwise off: `--excluded-tools` |
 | `antigravity-cli` | `run_workflow`, `swarm` | off: refused in every run |
 | `grok` | `Execute` | off: refused in every run |
 | `kimi-code` | `AgentSwarm` | off: left out of the run's agent profile and posted as the session's `disabled_tools`, so a continued session with swarm mode on has none either |
