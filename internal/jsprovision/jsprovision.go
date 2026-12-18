@@ -105,16 +105,22 @@
 // to a stream nobody leads is heard by nobody, since only the leader subscribes
 // its subjects (server/stream.go, setLeader); the same answer to a stream that
 // is not there is that absence, so a caller first finds the stream ([Unheard]).
-// Both say an election is under way, not what the caller asked about, so
-// [ThroughElection] asks again inside the caller's deadline with no count of
-// its own ([Leaderless] is the one classification). A caller with no deadline is held to one [Election], the
+// Both say an election is under way, not what the caller asked about, so the
+// package's two request loops, [hedge] under every read and [Timing.Ask] under
+// every write, ask again inside the caller's deadline with no count of their
+// own, as [ThroughElection] does for a request asked outside them ([Leaderless]
+// is the one classification). Asking a write again is safe: the server answers
+// 10008 before it proposes anything (every isLeaderless and isGroupLeaderless
+// arm of jetstream_api.go returns at once). A deadline that ends mid-election
+// reports the election, the last leaderless answer, so a caller classifies it.
+// A caller with no deadline is held to one [Election], the
 // longest the pinned server's raft defaults leave a group without a leader it
 // can be heard from. It ASKS AGAIN at [ReAsk] rather than waking on a signal:
 // a stream's LEADER_ELECTED advisory is published in its account, but the
 // metadata group's, which a consumer's create waits on, only in the system
 // account (server/jetstream_cluster.go, sendDomainLeaderElectAdvisory), where
 // no client of the engine listens; and the answer comes back in a round trip.
-// A wait that ends is [*NoLeader], naming the stream.
+// A [ThroughElection] wait that ends is [*NoLeader], naming the stream.
 package jsprovision
 
 import (
@@ -540,33 +546,52 @@ func Place(ctx context.Context, term time.Duration,
 }
 
 // Ask runs one idempotent metadata request, RE-ISSUING it while the broker
-// does not answer, for as long as ctx allows. The reply does not exist, not
-// late: nats-server drops a routed request when
-// a member that is not the metadata leader has no assignment for the object
-// (the `sa == nil` arm of jsStreamInfoRequest), and apiDispatch DRAINS its
-// queue at JSDefaultRequestQueueLimit. ASKING AGAIN helps, a longer deadline
-// does not; each attempt gets its own context (a spent one is dead on
-// arrival). Only [Unanswered] is re-asked: any answer returns at once, so a
-// configuration mistake never loops and [Place] sees its refusal. again, if
-// non-nil, gets the requests sent. A request waits t.AskTerm (a WRITE's term,
-// [AskTerm]) and is abandoned before the next, a second create being a second
-// write. None is sent once ctx's deadline has passed ([pause]).
+// does not answer or answers that the group has no leader, for as long as ctx
+// allows. A dropped reply does not exist, not late: nats-server drops a routed
+// request a member that is not the metadata leader has no assignment for (the
+// `sa == nil` arm of jsStreamInfoRequest), and apiDispatch DRAINS its queue at
+// JSDefaultRequestQueueLimit; so each attempt gets its own context. Any other
+// answer returns at once, so [Place] sees its refusal; an election is waited
+// out as the package doc's "A group with no leader is waited out" says, one
+// [Election] at most from its first answer where ctx has no deadline. again,
+// if non-nil, gets the requests sent. A request waits t.AskTerm ([AskTerm])
+// and is abandoned before the next; none is sent past the deadline ([pause]).
 func (t Timing) Ask(ctx context.Context, one func(context.Context) error, again func(asks int)) error {
 	if err := t.Unset(); err != nil {
 		return err
 	}
+	var leaderless error
 	for asks := 1; ; asks++ {
 		attempt, cancel := context.WithTimeout(ctx, t.AskTerm)
 		err := one(attempt)
 		cancel()
-		if !Unanswered(ctx, err) {
+		switch {
+		case Leaderless(err):
+			if leaderless == nil {
+				if _, set := ctx.Deadline(); !set {
+					var cancelWait context.CancelFunc
+					ctx, cancelWait = context.WithTimeout(ctx, Election)
+					defer cancelWait()
+				}
+			}
+			leaderless = err
+		case !Unanswered(ctx, err):
+			if leaderless != nil && errors.Is(err, context.DeadlineExceeded) {
+				return leaderless
+			}
 			return err
 		}
 		if again != nil {
 			again(asks)
 		}
 		if !pause(ctx, t.ReAsk) {
-			return err
+			switch {
+			case leaderless == nil:
+				return err
+			case errors.Is(ctx.Err(), context.DeadlineExceeded):
+				return leaderless
+			}
+			return ctx.Err()
 		}
 	}
 }
