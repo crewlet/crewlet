@@ -2990,9 +2990,10 @@ type PendingStore interface {
 	// MarkEndedAsked records that the launching node's poll ended the job named
 	// for the person it asked ([HeldAsked]), on the terms of MarkEndedAtTurnCap
 	// and only where the job asked a person, whom the engine does not answer
-	// for ([PendingRun.EngineAnswers]), and its box tried to report at rest after
-	// the question was recorded: rested before read, on this node's monotonic
-	// clock ([RunHold.AskedAt]).
+	// for ([PendingRun.EngineAnswers]), whose box was not told to end already
+	// ([RunHold.Ended]), and its box tried to report at rest after the question
+	// was recorded: rested before read, on this node's monotonic clock
+	// ([RunHold.AskedAt]).
 	MarkEndedAsked(ctx context.Context, turnID, launch string, rested time.Duration, read time.Time) (bool, error)
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the

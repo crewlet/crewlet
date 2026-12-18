@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -266,11 +267,12 @@ func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandb
 // A RUN THAT ASKED A PERSON IS ENDED FOR IT ONLY ONCE ITS BOX RESTED SINCE.
 // The question's recording dates it on the store's clock, and the launching node
 // may end the job for it ([sandbox.HeldAsked]) once its box tried to report at
-// rest after that: never for a job that asked nothing or a try from before the
-// question, once, and only through this write, which judges the order.
+// rest after that: never for a job that asked nothing, a try from before the
+// question or a box told to end already, whose own end decides; once; and only
+// through this write, which judges the order.
 //
-// Mutation: date no question, or end the job whenever the box rested, and a
-// check goes red.
+// Mutation: date no question, end the job whenever the box rested, or beside the
+// box's own end, and a check goes red.
 func testARunThatAskedAPersonIsEndedOnlyOnceItRestedSince(t *testing.T, s sandbox.PendingStore) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
@@ -304,6 +306,21 @@ func testARunThatAskedAPersonIsEndedOnlyOnceItRestedSince(t *testing.T, s sandbo
 		}
 		if _, err := s.MarkEndedHeld(ctx, "t-asked", launch, sandbox.HeldAsked, 0); err == nil {
 			t.Error("an end for a question was written without its order judged")
+		}
+		told := mustLaunched(t, s, run("t-told"))
+		if got, err := s.RecordAsk(ctx, "t-told", told, branchAsk()); err != nil || got != sandbox.AskRecorded {
+			t.Fatalf("RecordAsk = %q, %v", got, err)
+		}
+		if _, ok, err := s.StepHold(ctx, "t-told", told,
+			func(h sandbox.RunHold, _ coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+				h.Ended = sandbox.WhyAsked
+				return h
+			}); err != nil || !ok {
+			t.Fatalf("StepHold = %v, %v", ok, err)
+		}
+		time.Sleep(time.Minute)
+		if ok, err := s.MarkEndedAsked(ctx, "t-told", told, time.Second, time.Now()); err != nil || ok {
+			t.Errorf("a box told to end for its question was ended for it again = %v, %v", ok, err)
 		}
 	})
 }

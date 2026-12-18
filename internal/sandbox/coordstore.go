@@ -3265,7 +3265,8 @@ func (s *CoordStore) MarkEndedAsked(ctx context.Context, turnID, launch string, 
 	rested += time.Since(read)
 	return s.markBeingEnded(ctx, turnID, launch, func(run *PendingRun) bool {
 		hold := run.JobHold()
-		if !hold.Asked() || run.EngineAnswers() || hold.AskedAt.IsZero() || hold.AskedAt.Age(now) <= rested {
+		if !hold.Asked() || run.EngineAnswers() || hold.Ended != "" || hold.AskedAt.IsZero() ||
+			hold.AskedAt.Age(now) <= rested {
 			return false
 		}
 		run.Launch.EndedHeld = HeldAsked
