@@ -101,7 +101,7 @@
 //
 // Silence is not the only sign of an election. A member that KNOWS its stream's
 // group, or the metadata group, has no leader answers 503, err_code 10008
-// (server/jetstream_api.go, isGroupLeaderless and isLeaderless), and a publish
+// (v2.15.3 server/jetstream_api.go, isGroupLeaderless, isLeaderless), and a publish
 // to a stream nobody leads is heard by nobody, since only the leader subscribes
 // its subjects (server/stream.go, setLeader); the same answer to a stream that
 // is not there is that absence, so a caller first finds the stream ([Unheard]).
@@ -109,18 +109,30 @@
 // package's two request loops, [hedge] under every read and [Timing.Ask] under
 // every write, ask again inside the caller's deadline with no count of their
 // own, as [ThroughElection] does for a request asked outside them ([Leaderless]
-// is the one classification). Asking a write again is safe: the server answers
-// 10008 before it proposes anything (every isLeaderless and isGroupLeaderless
-// arm of jetstream_api.go returns at once). A deadline that ends mid-election
+// is the one classification). One member's 10008 proves nothing about the
+// leader: every member hears an API request, and one that has not yet seen
+// the new leader answers 10008 while that leader applies it (the server delays
+// that answer to an info for this reason, jetstream_api.go jsConsumerInfoRequest).
+// Asking again is safe because every request these loops carry may be applied
+// twice: a create or update resends the same configuration, a delete takes "not
+// found" as done, and a purge removes a subject nothing writes again (natsobj's
+// purge) or what is below a sequence. A deadline that ends mid-election
 // reports the election, the last leaderless answer, so a caller classifies it.
-// A caller with no deadline is held to one [Election], the
+// Each waiter asks again at [ReAsk], with no backoff: a member answers 10008
+// from its own view of the groups, proposing nothing, so a waiter costs one
+// such request a second for at most its deadline ([LookupBudget], thirty
+// seconds, for a read; the clustered [Timing.Budget], two minutes, for a
+// write), and a backoff would lengthen every election's wait by its longest
+// step. A caller with no deadline is held to one [Election], the
 // longest the pinned server's raft defaults leave a group without a leader it
 // can be heard from. It ASKS AGAIN at [ReAsk] rather than waking on a signal:
 // a stream's LEADER_ELECTED advisory is published in its account, but the
 // metadata group's, which a consumer's create waits on, only in the system
 // account (server/jetstream_cluster.go, sendDomainLeaderElectAdvisory), where
 // no client of the engine listens; and the answer comes back in a round trip.
-// A [ThroughElection] wait that ends is [*NoLeader], naming the stream.
+// A [ThroughElection] wait that ends is [*NoLeader], naming the stream. A bump
+// of the server fails TestABumpOfNATSServerFailsUntilItsReadingsAreMadeAgain,
+// naming every file that reads its source, until they are read again.
 package jsprovision
 
 import (
@@ -637,15 +649,16 @@ func (c Clustered) AskTerm() time.Duration { return AskTerm(bool(c)) }
 
 const clusterAskTerm = 15 * time.Second
 
-// ReAsk is how long [Ask] waits before re-issuing a request nobody answered.
+// ReAsk is how long [Ask] and the reads wait before asking again a request
+// nobody answered, or one a member answered that its group has no leader.
 //
 // ONE SECOND, the vendored server's hbInterval (server/raft.go): the shortest
-// interval over which the metadata group's leadership can have changed;
-// sooner asks the same group in the same state and spends requests on a queue
-// that may be draining. Deliberately NOT [PlacementRetry]: that re-asks a
-// refusal the server ANSWERED, which clears when a peer joins and is worth
-// polling four times a second; this re-sends a DESTROYED request, where what
-// must change is which member holds the group. Two conditions, two cadences.
+// interval over which a group's leadership can have changed; sooner asks the
+// same group in the same state. NO BACKOFF: a longer step is added to every
+// election's wait, and a waiter's cost is already bounded (package doc, "A
+// group with no leader is waited out"). NOT [PlacementRetry], which re-asks a
+// refusal the server ANSWERED that clears when a peer joins; this waits for
+// which member holds the group to change. Two conditions, two cadences.
 const ReAsk = time.Second
 
 // pause waits d before a request is asked again, and reports whether it may

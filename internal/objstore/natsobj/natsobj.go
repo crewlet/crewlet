@@ -1808,8 +1808,11 @@ func (b *Backend) Delete(ctx context.Context, name string) error {
 }
 
 // purge removes every message on subject, asked as a metadata write is
-// ([jsprovision.Timing.Write]): a purge of a subject asked twice removes what
-// it removed once.
+// ([jsprovision.Timing.Write]), which asks again after a request nobody
+// answered or one a member answered while it had not seen its leader, so the
+// leader may apply both. Safe only because nothing writes the subject again:
+// a name is never reused ([objstore.Key]) and a NUID is one put's. Purged by
+// subject alone, the second purge would remove anything written in between.
 func (b *Backend) purge(ctx context.Context, subject string) error {
 	return b.timing.Write(ctx, func(ctx context.Context) error {
 		return b.stream.Purge(ctx, jetstream.WithPurgeSubject(subject))
