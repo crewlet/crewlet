@@ -236,6 +236,9 @@ type recordCount struct {
 	// lost is the lines dropped for room ([streamLines.drop]) that there was
 	// no room to read again whole and whose ends showed nothing: each undecided.
 	lost int
+	// rewoundFrom is where the record's place stood when a re-read that failed
+	// rewound it ([streamLines.rewind]), 0 once a read has passed it.
+	rewoundFrom int64
 	// measured is what the count keeps besides its reader's buffers, as a
 	// live count last measured it ([heldBytes]), and rereadRoom the bytes its
 	// read may take to read a dropped line again ([spawnedHeldBytes]).
@@ -297,6 +300,7 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 					// A RE-READ THAT FAILED leaves the line to the next read,
 					// the record rewound to the line's start.
 					c.seen--
+					c.rewoundFrom = max(c.rewoundFrom, c.lines.taken)
 					c.lines.rewind(n)
 					return fmt.Errorf("executor: reading again a line of the run's record dropped for room: %w",
 						rerr)
@@ -340,6 +344,17 @@ func (c *recordCount) reread(ctx context.Context, box sandbox.Sandbox, off, n in
 		return nil, err
 	}
 	return line, nil
+}
+
+// readPast reports whether the record's place is past where a re-read that
+// failed rewound it ([recordCount.rewoundFrom]), forgetting that place once it
+// is: until then, the record's wait runs on ([spawnedWaitMost]).
+func (c *recordCount) readPast() bool {
+	if c.lines.taken < c.rewoundFrom {
+		return false
+	}
+	c.rewoundFrom = 0
+	return true
 }
 
 // steps is the most steps the record showed ([recordCount.mostSteps]), every
@@ -600,7 +615,7 @@ func (c *recordCount) restart(ctx context.Context, box sandbox.Sandbox, paths Pa
 			return err
 		}
 	}
-	c.rec, c.seen, c.lost = rec, 0, 0
+	c.rec, c.seen, c.lost, c.rewoundFrom = rec, 0, 0, 0
 	c.lines = streamLines{bound: c.bound, ends: true}
 	return nil
 }
