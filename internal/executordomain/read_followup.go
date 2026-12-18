@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -42,7 +44,7 @@ func (r *Reader) FollowUps(ctx context.Context, handle string, fresh statelog.Fr
 	var out []FollowUp
 	answer, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), true), func(tx *sql.Tx) error {
 		var readErr error
-		out, readErr = scanFollowUps(ctx, tx, seatFollowUpsStatement, handle)
+		out, readErr = scanFollowUps(ctx, tx, statelog.RowsOf(ctx), seatFollowUpsStatement, handle)
 		return readErr
 	})
 	switch {
@@ -68,7 +70,7 @@ func (r *Reader) DueFollowUps(ctx context.Context, at time.Time, after FollowUpC
 	}
 	_, err := r.log.Read(ctx, stale.Query(DomainScope(), true), func(tx *sql.Tx) error {
 		var readErr error
-		out, readErr = scanFollowUps(ctx, tx, dueFollowUpsStatement, from, encodedInstant(at), from,
+		out, readErr = scanFollowUps(ctx, tx, statelog.RowsOf(ctx), dueFollowUpsStatement, from, encodedInstant(at), from,
 			after.Handle, after.Handle, id, MaxDueFollowUps)
 		return readErr
 	})
@@ -78,13 +80,84 @@ func (r *Reader) DueFollowUps(ctx context.Context, at time.Time, after FollowUpC
 	return out, nil
 }
 
-// scanFollowUps is every row statement answers, as many as one answer holds.
-func scanFollowUps(ctx context.Context, tx *sql.Tx, statement string, args ...any) ([]FollowUp, error) {
+// MaxFollowUpsWorkingFor is the most follow-ups one page of those working for
+// one seat answers: more than six seats at their cap working for one person,
+// so a person's page is almost always the only one.
+const MaxFollowUpsWorkingFor = 64
+
+// FollowUpsPage is one page of the follow-ups working for one seat, and Next
+// the cursor of the page after it, "" on the last.
+type FollowUpsPage struct {
+	FollowUps []FollowUp
+	Next      string
+}
+
+// FollowUpsWorkingFor reads one page of every seat's pending follow-ups that
+// work for seat (a [types.WorkingForSeat] naming it), by seat then id, after
+// cursor ("" for the first), at the level fresh asks for: what a person reads
+// of the follow-ups agents keep for them, one read across every seat rather
+// than one a seat. At most [MaxFollowUpsWorkingFor] and as many as one answer
+// holds ([statelog.RowsOf]); a caller pages on Next. An answer that may be
+// missing one is [ErrIncomplete].
+func (r *Reader) FollowUpsWorkingFor(ctx context.Context, seat, cursor string,
+	fresh statelog.Freshness) (FollowUpsPage, error) {
+
+	if err := checkSeat(seat, ""); err != nil {
+		return FollowUpsPage{}, err
+	}
+	handle, id, err := parseFollowUpCursor(cursor)
+	if err != nil {
+		return FollowUpsPage{}, err
+	}
+	var out FollowUpsPage
+	answer, err := r.log.Read(ctx, fresh.Query(DomainScope(), true), func(tx *sql.Tx) error {
+		out = FollowUpsPage{}
+		held := statelog.RowsOf(ctx)
+		read, readErr := scanFollowUps(ctx, tx, held, workingForStatement, seat, handle, handle, id,
+			MaxFollowUpsWorkingFor+1)
+		if readErr != nil {
+			return readErr
+		}
+		// A PAGE CUT SHORT BY ITS BYTES goes on from its last kept row, as a
+		// full one does.
+		out.FollowUps = read
+		if len(read) > MaxFollowUpsWorkingFor || len(read) > 0 && held.Cut() {
+			out.FollowUps = read[:min(len(read), MaxFollowUpsWorkingFor)]
+			last := out.FollowUps[len(out.FollowUps)-1]
+			out.Next = last.Handle + "/" + last.ID.String()
+		}
+		return nil
+	})
+	switch {
+	case err != nil:
+		return FollowUpsPage{}, fmt.Errorf("executordomain: read the follow-ups working for %s: %w", seat, err)
+	case !answer.Complete:
+		return FollowUpsPage{}, fmt.Errorf("%w: read the follow-ups working for %s", ErrIncomplete, seat)
+	}
+	return out, nil
+}
+
+// parseFollowUpCursor reads a page cursor of [Reader.FollowUpsWorkingFor]: the
+// seat and the id of the previous page's last row, or neither for the first.
+func parseFollowUpCursor(cursor string) (handle, id string, err error) {
+	if cursor == "" {
+		return "", "", nil
+	}
+	handle, raw, found := strings.Cut(cursor, "/")
+	parsed, parseErr := uuid.Parse(raw)
+	if !found || !iam.ValidSeatHandle(handle) || parseErr != nil || parsed.String() != raw {
+		return "", "", invalid("the cursor %q is not one a page of follow-ups handed out", cursor)
+	}
+	return handle, raw, nil
+}
+
+// scanFollowUps is every row statement answers, as many as held keeps.
+func scanFollowUps(ctx context.Context, tx *sql.Tx, held *statelog.RowBytes, statement string,
+	args ...any) ([]FollowUp, error) {
 	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, err
 	}
-	held := statelog.RowsOf(ctx)
 	var out []FollowUp
 	for rows.Next() {
 		f, scanErr := scanFollowUp(rows)
