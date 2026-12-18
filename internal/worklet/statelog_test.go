@@ -155,6 +155,10 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 		// row's column to one value everywhere and on redelivery (ADR-0109).
 		record.Actor, record.ActorKind = "dev", worklet.AuthorAgent
 		record.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
+		if version >= worklet.CarrierGrantsVersion {
+			held := []iam.Grant{iam.GrantWorklet}
+			record.WorkingFor.Grants = &held
+		}
 	}
 	return json.Marshal(record)
 }
@@ -354,11 +358,16 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		// from, which only a reply reads and every build must carry.
 		record.Notify = &worklet.Notify{Kind: worklet.ChangeCreated,
 			Snapshot: worklet.Snapshot{ThreadOwing: []string{"ada"}}}
-	case "MutationRecord.WorkingFor":
+	case "MutationRecord.WorkingFor", "WorkingFor.Grants":
 		// AN AGENT'S WRITE THAT WAKES SOMEBODY, made in a turn a person
-		// woke: whom it was written for rides beside the agent.
+		// woke: whom it was written for rides beside the agent, pinned to
+		// the grants that turn held for them.
 		record.Actor, record.ActorKind = "dev", worklet.AuthorAgent
 		record.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
+		if field.Name == "WorkingFor.Grants" {
+			held := []iam.Grant{iam.GrantWorklet}
+			record.WorkingFor.Grants = &held
+		}
 		record.Notify = &worklet.Notify{Kind: worklet.ChangeCreated}
 	case "Project.StuckAfterHours":
 		// A PROJECT WHOSE LEAD SAID HOW LONG ITS WORK MAY GO UNCHANGED.

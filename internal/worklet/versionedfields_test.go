@@ -43,6 +43,7 @@ func TestAClosedRecordVersionGainsNoField(t *testing.T) {
 		23: {"Comment.Deferral", "Snapshot.AnswerDeferred"},
 		24: {"Subject.Kind watch", "TaskPatch.Verified"},
 		25: {"TurnSpend.Gapped"},
+		26: {"WorkingFor.Grants"},
 	}
 	got := map[int][]string{}
 	for _, field := range worklet.VersionedFields() {
