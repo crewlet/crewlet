@@ -88,8 +88,13 @@ func under(root Running, ask func(int32) int32) ([]Running, error) {
 //
 // THE ENVIRONMENT IT WAS STARTED WITH, as its memory holds it: a process that
 // cleared it for its children, or wrote over its own, is not found by it, save
-// a shell importing it ([hasEntry]).
+// a shell importing it. An entry whose value holds '=' is refused
+// ([ErrAmbiguousEntry]), as no reading tells it from two variables.
 func WithEnv(entry string) ([]Running, error) {
+	want, err := newEnvEntry(entry)
+	if err != nil {
+		return nil, err
+	}
 	procs, err := table()
 	if err != nil {
 		return nil, err
@@ -97,7 +102,7 @@ func WithEnv(entry string) ([]Running, error) {
 	roots := map[int]bool{}
 	until := time.Now().Add(execWait)
 	for pid, p := range procs {
-		if !p.Zombie && hasEntry(environment(pid, until), entry) {
+		if !p.Zombie && want.in(environment(pid, until)) {
 			roots[pid] = true
 		}
 	}

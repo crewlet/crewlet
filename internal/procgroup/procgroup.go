@@ -41,9 +41,10 @@
 // a lock and fills each record after it. A process can fork and exit between
 // the two, leaving a child no reading names. So the table is read again, until
 // a reading adds nothing: a process born after that had a parent it holds. What
-// any reading named is kept, as a reading on macOS can miss a process while it
-// replaces its program, so one that ended meanwhile is listed, with what its
-// group and descent tie to it, until its signal or its reading finds it gone.
+// any reading named is kept, as /proc's scan keeps what it read: a reading that
+// lacks a pid says nothing of it ([settle]). So one that ended meanwhile is
+// listed, with what its group and descent tie to it, until its signal or its
+// reading finds it gone.
 //
 // [End] ends what a listing names: SIGTERM, a grace, SIGKILL. SIGTERM goes to
 // the first listing alone, as one to a group goes to its members of that moment:
@@ -63,7 +64,8 @@
 // process is there, and only a reading that fails is asked whether it lives.
 // Both kernels read the environment from the process's memory, where bash,
 // importing it, writes a NUL over each variable's '=' for a moment: a name and
-// its value as two words in a row are the variable too ([hasEntry]).
+// its value as two words in a row are the variable too, so [WithEnv] refuses a
+// value holding '=' ([envEntry]).
 //
 // # What a group spent
 //

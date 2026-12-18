@@ -349,6 +349,10 @@ func (t procTable) under(root Running) ([]Running, error) {
 
 // withEnv is [WithEnv] on this table.
 func (t procTable) withEnv(entry string) ([]Running, error) {
+	want, err := newEnvEntry(entry)
+	if err != nil {
+		return nil, err
+	}
 	procs, err := t.scan()
 	if err != nil {
 		return nil, err
@@ -365,7 +369,7 @@ func (t procTable) withEnv(entry string) ([]Running, error) {
 			// just ended: never one this caller can tell is its own.
 			continue
 		}
-		if hasEntry(strings.Split(string(raw), "\x00"), entry) {
+		if want.in(strings.Split(string(raw), "\x00")) {
 			roots[pid] = true
 		}
 	}

@@ -196,9 +196,32 @@ func TestAnEnvironmentBashIsImportingStillNamesTheVariable(t *testing.T) {
 		{[]string{"7046", "CREWLET_PROCGROUP_SPLIT"}, false},
 		{[]string{"CREWLET_PROCGROUP_SPLIT=7047"}, false},
 	}
+	want, err := newEnvEntry(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range cases {
-		if got := hasEntry(c.env, entry); got != c.want {
-			t.Errorf("hasEntry(%q) = %v, want %v", c.env, got, c.want)
+		if got := want.in(c.env); got != c.want {
+			t.Errorf("in(%q) = %v, want %v", c.env, got, c.want)
+		}
+	}
+}
+
+// AN ENTRY NO READING CAN TELL FROM TWO VARIABLES IS REFUSED: Z=A then B=C,
+// read while bash imports Z, is A=B=C split at its '=', so a value holding '='
+// would be found where it is not.
+//
+// Mutation: accept a value holding '=', or an entry with no name.
+func TestAnEntryWhoseValueHoldsAnEqualsSignIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, entry := range []string{"A=B=C", "A", "=b", ""} {
+		if _, err := newEnvEntry(entry); !errors.Is(err, ErrAmbiguousEntry) {
+			t.Errorf("newEnvEntry(%q) = %v, want ErrAmbiguousEntry", entry, err)
+		}
+	}
+	for _, entry := range []string{"A=", "A=b", "CREWLET_BOX=1f0e"} {
+		if _, err := newEnvEntry(entry); err != nil {
+			t.Errorf("newEnvEntry(%q) = %v, want it taken", entry, err)
 		}
 	}
 }

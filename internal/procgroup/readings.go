@@ -5,13 +5,16 @@ package procgroup
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
 
-// What macOS's readings of its processes are decided by, kept apart from the
-// sysctls that make them so that what a torn or short reading decides is
-// tested on Linux too (tree_darwin.go reads them).
+// What the platforms' readings of their processes are decided by, kept apart
+// from the sysctls and files that make them, so that what a torn or short macOS
+// reading decides is tested on Linux too (tree_darwin.go reads them), and both
+// match a variable alike ([envEntry]).
 
 // settle reads the table again until a reading names no pid an earlier one did
 // not, [scanTries] readings at most, and answers every pid any reading named,
@@ -74,7 +77,8 @@ func readEnvironment(read func() ([]byte, error), inspect func() (Process, bool,
 // path and every argument with its terminator, as a living program's always
 // does: a word cut short has none, though splitting on NUL counts it.
 // Two limits: an empty argument right after the padding is taken for padding,
-// and a reading cut between two variables reads as whole without the rest.
+// so the first variable is read as an argument, and a reading cut between two
+// variables reads as whole without the rest.
 func procargsEnvironment(raw []byte) ([]string, bool) {
 	if len(raw) < 4 {
 		return nil, false
@@ -93,17 +97,35 @@ func procargsEnvironment(raw []byte) ([]string, bool) {
 	return strings.Split(string(rest), "\x00"), true
 }
 
-// hasEntry reports whether env, an environment as the process's memory holds
-// it, names entry, a whole NAME=value. bash writes a NUL over each variable's
-// '=' while it imports it and then puts the '=' back (initialize_shell_variables),
-// and the kernel reads that memory as it stands: one reading of a process
-// starting bash in about 10,000 on macOS 26 and in 1,200 on Linux with bash
-// 5.2 held NAME and value as two words (#2800). So those two in a row are the
-// entry too.
-func hasEntry(env []string, entry string) bool {
-	name, value, _ := strings.Cut(entry, "=")
+// ErrAmbiguousEntry is an entry [WithEnv] cannot find for certain: one that is
+// not NAME=value with a name, or whose value holds '=' ([envEntry]).
+var ErrAmbiguousEntry = errors.New("procgroup: WithEnv's entry must be NAME=value with a name and a value holding no '='")
+
+// envEntry is a whole NAME=value as [WithEnv] finds it. bash writes a NUL over
+// each variable's '=' while it imports it and then puts the '=' back
+// (initialize_shell_variables), and the kernel reads that memory as it stands:
+// one reading of a process starting bash in about 10,000 on macOS 26 and in
+// 1,200 on Linux with bash 5.2 held NAME and value as two words (#2800), so
+// those two in a row are the entry too. bash imports one variable at a time, so
+// a value holding no '=' is never the next variable whole; one holding it is
+// (Z=A then B=C, read while Z is imported, would be A=B=C), so newEnvEntry
+// refuses it.
+type envEntry struct{ whole, name, value string }
+
+// newEnvEntry is entry as an [envEntry], or [ErrAmbiguousEntry].
+func newEnvEntry(entry string) (envEntry, error) {
+	name, value, ok := strings.Cut(entry, "=")
+	if !ok || name == "" || strings.Contains(value, "=") {
+		return envEntry{}, fmt.Errorf("%w: %q", ErrAmbiguousEntry, entry)
+	}
+	return envEntry{whole: entry, name: name, value: value}, nil
+}
+
+// in reports whether env, an environment as the process's memory holds it,
+// names e.
+func (e envEntry) in(env []string) bool {
 	for i, word := range env {
-		if word == entry || word == name && i+1 < len(env) && env[i+1] == value {
+		if word == e.whole || word == e.name && i+1 < len(env) && env[i+1] == e.value {
 			return true
 		}
 	}

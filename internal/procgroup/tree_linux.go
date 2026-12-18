@@ -12,5 +12,6 @@ func Under(root Running) ([]Running, error) { return procfs.under(root) }
 //
 // THE ENVIRONMENT IT WAS STARTED WITH, as its memory holds it: a process that
 // cleared it for its children, or wrote over its own, is not found by it, save
-// a shell importing it ([hasEntry]).
+// a shell importing it. An entry whose value holds '=' is refused
+// ([ErrAmbiguousEntry]), as no reading tells it from two variables.
 func WithEnv(entry string) ([]Running, error) { return procfs.withEnv(entry) }
