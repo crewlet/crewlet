@@ -34,7 +34,7 @@ const hookHoldSeconds = config.MaxHoldCheckSeconds + int(2*sandbox.HoldBeat/time
 // over, heard once the next Stop fires.
 func (p Paths) HoldSaid() string { return p.WorkDir() + "/hold-said" }
 
-// HoldBeat names the process beating the turn a Stop hook's note opened.
+// HoldBeat names the process beating the agent's turn after a Stop hook's note.
 func (p Paths) HoldBeat() string { return p.WorkDir() + "/hold-beat" }
 
 // HoldEnded is marked by a Stop hook the engine told the run is over: the

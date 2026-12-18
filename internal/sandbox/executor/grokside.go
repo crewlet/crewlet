@@ -247,21 +247,21 @@ grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | gre
 
 // grokOver is [overWatch]'s condition for a Grok Build run, whose stream tags
 // no line with its agent: a background shell was started, since Grok leaves by
-// itself where none runs; neither its Stop hook asks nor a turn the hook's note
-// opened is beaten, each while the process its mark names runs ([markGone]):
-// Grok rests in the hook, and the turn reads as the last until it records its
-// own; every sub-agent left in the background has ended; and the main agent has
-// answered the last one, by its session's record, or its latest turn failed or
-// met the turn cap, by Grok's log, after either of which GROK WAITS ON A SHELL.
+// itself where none runs; its Stop hook does not ask, while the process its
+// mark names runs ([markGone]), Grok resting in the hook; every sub-agent left
+// in the background has ended; and the main agent's latest turn failed or met
+// the turn cap, by Grok's log, or, with no note's beat standing, it answered the
+// last message, by its session's record: GROK WAITS ON A SHELL after either. A
+// block opens no turn, which settles only after its last Stop, so one failed
+// under a beat is the note's own, with no Stop to come (measured on 2.0.15).
 // Unheld, the watch interrupted Grok 2.2 s after the main agent's answer, its
-// hook mid-ask and the engine having answered only `hold` (measured on 2.0.15).
-// Or the engine told the run it is over ([Paths.HoldEnded]), which Grok, waiting
-// on its work, would never be by itself.
+// hook mid-ask and the engine having answered only `hold` (measured). Or the
+// engine told the run it is over ([Paths.HoldEnded]), as Grok never is itself.
 func grokOver(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`[ -e %s ] || { grep -qF '"type":"BackgroundTaskStarted"' %s && %s && %s && ! grokagents | grep -q ' working$' && {
-    grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || {
-    %s    [ -n "$gn" ] && "$gn" --no-warnings %s over %s/"$s"/session.sqlite %s %s 2> /dev/null; }; }; }`,
+	return fmt.Sprintf(`[ -e %s ] || { grep -qF '"type":"BackgroundTaskStarted"' %s && %s && ! grokagents | grep -q ' working$' && {
+    grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || { %s && {
+    %s    [ -n "$gn" ] && "$gn" --no-warnings %s over %s/"$s"/session.sqlite %s %s 2> /dev/null; }; }; }; }`,
 		q(paths.HoldEnded()), q(Grok{}.Output(paths).Stdout), markGone(paths.HoldAsking()), markGone(paths.HoldBeat()),
 		grokNode(paths), q(paths.GrokHelper()), q(paths.GrokSessions()), q(grokSummaryOpen), q(grokFeedbackOpen))
 }
