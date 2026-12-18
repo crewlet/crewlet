@@ -843,8 +843,9 @@ func (l *LLMProvider) validateEffort(path Path) error {
 
 // workflowsHeld is the harnesses whose multi-agent workflows this build turns on
 // for an entry that asks: a run of each is shown to charge their agents, count
-// them toward its turn cap, end them with itself and wait for them (Claude Code,
-// measured on 2.1.330 through the runner's own launch).
+// them toward its turn cap, end them with itself and wait for them (Claude Code:
+// measured on 2.1.310, 2.1.322 and 2.1.330 through the runner's own launch, the
+// evidence at internal/sandbox/executor's claudeWorkflowTools).
 var workflowsHeld = []Harness{HarnessClaudeCode}
 
 // workflowsUnheld is the harnesses with multi-agent workflows of their own this
