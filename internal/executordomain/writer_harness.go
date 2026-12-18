@@ -764,12 +764,8 @@ func (p *harnessPlanner) removeFile(path string) error {
 // planner cannot read or key, or cannot tell no other skill shares, stays,
 // named in recordsKept, as Hermes keeps a record whose skill is gone.
 func (p *harnessPlanner) forgetSkill(dir string, skill *HarnessFile) {
-	isSkill := func(d string) bool { return p.storedSkill(d+"/"+executorkeep.SkillFile) != nil }
-	for _, f := range p.snap.set.Files {
-		records, ok := p.format(f.Format).(executorkeep.SkillRecords)
-		if !ok || strings.HasPrefix(f.Path, dir+"/") || !records.Loads(f.Path, dir, isSkill) {
-			continue
-		}
+	for _, f := range p.snap.set.SkillRecords(p.formats, dir) {
+		records := p.format(f.Format).(executorkeep.SkillRecords)
 		name, known := p.skillName(records, skill)
 		if !known {
 			p.recordsKept = append(p.recordsKept, f.Path)

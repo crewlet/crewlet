@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -149,6 +150,29 @@ func (s HarnessSet) Bytes() int64 {
 		n += f.KeptBytes
 	}
 	return n
+}
+
+// SkillRecords is each file of the set that keeps skills' records by name
+// ([executorkeep.SkillRecords], by formats) and whose harness loads the skill
+// at dir: the files a delete of dir takes its record out of, unless another
+// skill the set holds carries its name.
+func (s HarnessSet) SkillRecords(formats executorkeep.Formats, dir string) []HarnessFile {
+	isSkill := func(d string) bool {
+		for _, f := range s.Files {
+			if f.Kind == executorkeep.FileSkill && f.Path == d+"/"+executorkeep.SkillFile {
+				return true
+			}
+		}
+		return false
+	}
+	var out []HarnessFile
+	for _, f := range s.Files {
+		records, ok := formats[f.Format].(executorkeep.SkillRecords)
+		if ok && !strings.HasPrefix(f.Path, dir+"/") && records.Loads(f.Path, dir, isSkill) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // HarnessRead is one harness's set as [Reader.HarnessSet] answers it, where it
