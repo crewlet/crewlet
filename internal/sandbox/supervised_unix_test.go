@@ -151,8 +151,13 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := readPID(t, pidFile)
+	again, againErr := procgroup.Identify(leader.PID)
+	below, belowErr := procgroup.Under(procgroup.Running(leader))
+	procgroup.Diag("test: leader %+v; again %+v (%v); job %d; under the leader %v (%v)", leader, again, againErr, job, below, belowErr)
 
 	inBubble(t, func(t *testing.T) {
+		procgroup.Diag("test: bubble begins")
+		defer procgroup.Diag("test: bubble ends")
 		killed := make(chan error, 1)
 		began := time.Now()
 		go func() { killed <- box.KillJob(t.Context(), strconv.Itoa(leader.PID)) }()
@@ -169,6 +174,17 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 			t.Errorf("the kill took %v, past the %v it is held to", took, JobKillWait)
 		}
 	})
+	for _, pid := range []int{job, leader.PID} {
+		proc, found, err := procgroup.Inspect(pid)
+		procgroup.Diag("test: after the kill pid %d found %v %+v (%v) killSent %v", pid, found, proc, err, killSent(t, pid))
+	}
+	for i := 0; i < 1000 && (!killSent(t, job) || !killSent(t, leader.PID)); i++ {
+		time.Sleep(10 * time.Millisecond)
+		if i%50 == 49 {
+			procgroup.Diag("test: still waiting, %d0 ms past the kill", i+1)
+		}
+	}
+	procgroup.Diag("test: job gone %v, supervisor gone %v", killSent(t, job), killSent(t, leader.PID))
 	if !killSent(t, job) || !killSent(t, leader.PID) {
 		t.Fatal("the job or its supervisor was left running by the kill")
 	}

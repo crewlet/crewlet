@@ -72,7 +72,10 @@ func under(root Running, ask func(int32) int32) ([]Running, error) {
 		return nil, err
 	}
 	if p, found := procs[root.PID]; !found || p.Start != root.Start {
-		return nil, nil
+		Diag("under: root %d found=%v start=%q want=%q noident=%q", root.PID, found, p.Start, root.Start, os.Getenv("CREWLET_DIAG_NOIDENT"))
+		if os.Getenv("CREWLET_DIAG_NOIDENT") == "" {
+			return nil, nil
+		}
 	}
 	pid := root.PID
 	roots := map[int]bool{pid: true}
@@ -83,7 +86,9 @@ func under(root Running, ask func(int32) int32) ([]Running, error) {
 	}
 	all := procs.with(roots)
 	delete(all, pid)
-	return procs.living(all), nil
+	out := procs.living(all)
+	Diag("under: root %d lists %v", pid, out)
+	return out, nil
 }
 
 // WithEnv is every living process of this user that was started with entry, a

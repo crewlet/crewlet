@@ -79,6 +79,10 @@ func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
 // only approach; elsewhere the listings say the rest.
 func endLeft(ctx context.Context, list func() ([]procgroup.Running, error), none <-chan struct{},
 	grace time.Duration) error {
+	procgroup.Diag("supervisor: ending, END=%q", os.Getenv("CREWLET_DIAG_END"))
+	if os.Getenv("CREWLET_DIAG_END") != "" {
+		none = nil
+	}
 	return procgroup.EndUntil(ctx, func() ([]procgroup.Running, error) {
 		select {
 		case <-none:

@@ -121,7 +121,9 @@ func end(ctx context.Context, e ending, grace, wait time.Duration) error {
 	limit := time.NewTimer(wait)
 	defer limit.Stop()
 	clear(e.told)
-	for !e.pass(syscall.SIGKILL) || !e.over() {
+	Diag("end: kill stage begins (grace %v wait %v gone %v)", grace, wait, e.gone != nil)
+	for n := 0; !e.pass(syscall.SIGKILL) || !e.over(); n++ {
+		Diag("end: kill pass %d left %d err %v over %v", n, e.left, e.err, e.over())
 		select {
 		case <-limit.C:
 			if e.left == 0 && e.err == nil {
@@ -160,6 +162,7 @@ type ending struct {
 // ask sends SIGTERM to every process listed, and reports whether there was one.
 func (e *ending) ask() bool {
 	procs, err := e.list()
+	Diag("end: ask lists %v err %v", procs, err)
 	for _, p := range procs {
 		e.told[p], e.sent[p] = true, true
 		for _, sig := range []os.Signal{syscall.SIGTERM, syscall.SIGCONT} {

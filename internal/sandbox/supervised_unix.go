@@ -73,6 +73,7 @@ const supervisorSlack = 2 * time.Second
 // below it first. False where no supervisor is running.
 func endSupervised(ctx context.Context, l boxLayout) bool {
 	supervisor, running := jobSupervisor(l)
+	procgroup.Diag("endSupervised: supervisor %+v running %v", supervisor, running)
 	if !running {
 		return false
 	}
@@ -87,13 +88,19 @@ func endSupervised(ctx context.Context, l boxLayout) bool {
 	asked, cancel := context.WithTimeout(ctx, JobStopGrace+supervisorSlack)
 	defer cancel()
 	if awaitEnded(asked, supervisor) {
+		procgroup.Diag("endSupervised: supervisor ended when asked")
 		return true
 	}
+	procgroup.Diag("endSupervised: supervisor still up; killing below")
 	killBelow(ctx, l, supervisorSlack)
-	signalLogged(l, "kill", procgroup.Kill)
+	procgroup.Diag("endSupervised: killed below; killing the group")
+	sent := signalLogged(l, "kill", procgroup.Kill)
+	procgroup.Diag("endSupervised: group kill sent %v", sent)
 	rest, cancelRest := context.WithTimeout(ctx, JobKillWait-JobStopGrace-2*supervisorSlack)
 	defer cancelRest()
 	awaitJobExit(rest, l)
+	_, current, err := jobGroup(l)
+	procgroup.Diag("endSupervised: after the wait the group is current %v (%v)", current, err)
 	return true
 }
 
@@ -129,7 +136,9 @@ func awaitEnded(ctx context.Context, p procgroup.Running) bool {
 // killBelow kills every process below the box's supervisor, which is left:
 // SIGKILL alone, nothing of the job continued, and up to wait for them to go.
 func killBelow(ctx context.Context, l boxLayout, wait time.Duration) {
-	if supervisor, running := jobSupervisor(l); running {
+	supervisor, running := jobSupervisor(l)
+	procgroup.Diag("killBelow: supervisor %+v running %v", supervisor, running)
+	if running {
 		endBelow(ctx, l.id, supervisor, wait)
 	}
 }
