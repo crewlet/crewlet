@@ -285,8 +285,8 @@ const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 // plan windows) and record/spawn's `thread|line` lines (SESSION the run's,
 // `thread!|line` torn), waiting for record/wait-steer's steer or record/final's
 // refused interrupt; record/block works until interrupted (exit 1,
-// turn_aborted), its server stops or SIGTERM (record/order); own-group: a group
-// of its own. One on the follow-up brief: [codexSubAgentBox].
+// turn_aborted), its server stops or SIGTERM, recorded once (record/order),
+// or with stand-one the second SIGTERM. Follow-ups: [codexSubAgentBox].
 func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 	t.Helper()
 	bin, err := os.Executable()
@@ -315,7 +315,6 @@ app-server)
   for a; do case "$a" in unix://*) s=${a#unix://};; esac; done
   %[3]s="$s" %[4]s="$rec" exec %[5]s;;
 exec)
-  if [ -e "$rec/own-group" ] && [ -z "$CREWLET_TEST_OWN_GROUP" ]; then CREWLET_TEST_OWN_GROUP=1 exec setsid "$0" "$@"; fi
   printf '%%s\n' "$*" >> "$rec/execs"; cat > "$rec/stdin.in"
   if grep -q '^Your sub-agents have finished' "$rec/stdin.in"; then mv "$rec/stdin.in" "$rec/stdin-follow"; printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$6"
     if [ -e "$rec/follow-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
@@ -343,7 +342,7 @@ EOF
   [ ! -e "$rec/spawn" ] || mkdir -p "$CODEX_HOME/sessions/2026/11/22"
   [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do case "$name" in *!) printf '%%s' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-${name%%!}.jsonl";; *) printf '%%s\n' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-$name.jsonl";; esac; done
   if [ -e "$rec/first-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"refused"}}'; exit 1; fi
-  if [ -e "$rec/block" ]; then trap 'echo exec >> "$rec/order"; exit 143' TERM; : > "$rec/working"; until [ -s "$rec/interrupted" ] || grep -qx server "$rec/order" 2> /dev/null; do sleep 0.05; done; [ ! -s "$rec/interrupted" ] || printf '%%s\n' '{"timestamp":"2026-11-22T09:00:03.000Z","ordinal":93,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t9","reason":"interrupted"}}' >> "$f"; exit 1; fi
+  if [ -e "$rec/block" ]; then stood=; [ -e "$rec/stand-one" ] || stood=1; trap 'if [ -z "$stood" ]; then stood=1; else trap "" TERM; echo exec >> "$rec/order"; exit 143; fi' TERM; : > "$rec/working"; until [ -s "$rec/interrupted" ] || grep -qx server "$rec/order" 2> /dev/null; do sleep 0.05; done; [ ! -s "$rec/interrupted" ] || printf '%%s\n' '{"timestamp":"2026-11-22T09:00:03.000Z","ordinal":93,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t9","reason":"interrupted"}}' >> "$f"; exit 1; fi
   printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"done"}}' '{"type":"turn.completed","usage":{"input_tokens":9999,"cached_input_tokens":0,"output_tokens":9999}}'
   exit 0;;
 esac
