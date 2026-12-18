@@ -40,7 +40,9 @@
 // Linux reads /proc entry by entry, and macOS's kern.proc takes the pids under
 // a lock and fills each record after it. A process can fork and exit between
 // the two, leaving a child no reading names. So the table is read again, until
-// a reading adds nothing: a process born after that had a parent it holds.
+// a reading adds nothing: a process born after that had a parent it holds. What
+// any reading named is kept, as a reading on macOS can miss a process while it
+// replaces its program; whoever reads a process that ended meanwhile is told so.
 //
 // [End] ends what a listing names: SIGTERM, a grace, SIGKILL. SIGTERM goes to
 // the first listing alone, as one to a group goes to its members of that moment:
@@ -55,8 +57,9 @@
 //
 // An environment is empty while a process replaces its program, too, so
 // [WithEnv] reads it again until the execve is over: on Linux while the
-// process's record says one is under way, on macOS, which records none, while
-// the reading names no program and the process lives.
+// process's record says one is under way, on macOS, which records none, until
+// a reading names the program and holds every argument: a torn one says the
+// process is there, and only a reading that fails is asked whether it lives.
 //
 // # What a group spent
 //

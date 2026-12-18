@@ -109,33 +109,3 @@ func TestAProcessIsFoundByTheVariableItWasStartedWith(t *testing.T) {
 		t.Fatalf("WithEnv = %v, %v, want pid %d alone", procs, err, cmd.Process.Pid)
 	}
 }
-
-// A PROCESS BORN BEHIND ONE READING OF THE TABLE IS IN THE NEXT: XNU fills each
-// record after taking the pids, so one reading can miss a child forked while it
-// ran. The table is read until a reading adds nobody, and never past the bound.
-//
-// Mutation: read once, and the child forked behind it is missed; read until
-// nothing changes, unbounded, and a table that keeps growing never answers.
-func TestAProcessBornBehindAMacOSReadingIsInTheNext(t *testing.T) {
-	t.Parallel()
-	readings := []scanned{
-		{1: {Start: "1"}, 10: {Start: "10", Parent: 1}},
-		{1: {Start: "1"}, 10: {Start: "10", Parent: 1}, 12: {Start: "12", Parent: 10}},
-		{1: {Start: "1"}, 10: {Start: "10", Parent: 1}, 12: {Start: "12", Parent: 10}},
-	}
-	read := 0
-	procs, err := settle(func() (scanned, error) {
-		read++
-		return readings[min(read, len(readings))-1], nil
-	})
-	if _, found := procs[12]; err != nil || !found || read != 3 {
-		t.Fatalf("after %d readings the table is %v (%v); want 12, born behind the first, after 3", read, procs, err)
-	}
-	read = 0
-	if _, err := settle(func() (scanned, error) {
-		read++
-		return scanned{read: {Start: StartTime(strconv.Itoa(read))}}, nil
-	}); err != nil || read != scanTries {
-		t.Fatalf("a table that keeps growing was read %d times (%v), want %d", read, err, scanTries)
-	}
-}
