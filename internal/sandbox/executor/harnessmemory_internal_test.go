@@ -197,8 +197,9 @@ func memoryScopePaths(paths Paths) []string {
 // layer is thus the launch's, not a claim beside it.
 //
 // Mutations, each red: drop `features.memories=false` from codexPosture;
-// leave autoDreamEnabled out of Claude Code's pinned copy; pin a row's switch
-// at a layer its launch does not write.
+// leave autoDreamEnabled, the feature flags' switch or CLAUDE_MEMORY_STORES out
+// of Claude Code's pinned copy; pin a row's switch at a layer its launch does
+// not write.
 func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/crewlet"}
