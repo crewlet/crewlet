@@ -133,6 +133,9 @@ func TestADoomedReadRefusesBeforeItAppends(t *testing.T) {
 		// every caller, and an applier's error holds a driver's message
 		// or a database path.
 		absent string
+		// names is what the detail must say: a `wrong_stream` names the
+		// finding behind it, as the write path and the report do.
+		names string
 	}{
 		"an evicted node": {
 			health: func() statelog.Health {
@@ -176,6 +179,26 @@ func TestADoomedReadRefusesBeforeItAppends(t *testing.T) {
 			want:   statelog.RefuseStalled,
 			absent: "/var/lib",
 		},
+		"a recreated stream": {
+			health: func() statelog.Health {
+				h := healthy()
+				h.StreamRecreated = true
+				h.Identity = fmt.Errorf("%w: crewlet retention reanchor", statelog.ErrStreamRecreated)
+				return h
+			},
+			want:  statelog.RefuseWrongStream,
+			names: "crewlet retention reanchor",
+		},
+		"a checkpoint past the log's end": {
+			health: func() statelog.Health {
+				h := healthy()
+				end := uint64(40)
+				h.LastSeq = &end
+				return h
+			},
+			want:  statelog.RefuseWrongStream,
+			names: "ends at 40",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -213,6 +236,9 @@ func TestADoomedReadRefusesBeforeItAppends(t *testing.T) {
 			if tc.absent != "" && strings.Contains(err.Error(), tc.absent) {
 				t.Errorf("the refusal carries the applier's own error to the "+
 					"caller: %q", err)
+			}
+			if !strings.Contains(refusal.Detail, tc.names) {
+				t.Errorf("the refusal's detail %q does not name %q", refusal.Detail, tc.names)
 			}
 		})
 	}

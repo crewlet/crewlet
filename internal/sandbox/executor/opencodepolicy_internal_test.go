@@ -66,8 +66,8 @@ func TestEachOpenCodePluginIsKnownByTheIDItsSourceDeclares(t *testing.T) {
 	want := map[string]string{"opencode-steer": "crewlet.steer", "opencode-skill-loads": "crewlet.skills",
 		"opencode-tool-env": "crewlet.toolenv", "opencode-checkouts-plugin": "crewlet.checkouts",
 		"opencode-count": "crewlet.count", "opencode-over-plugin": "crewlet.over"}
-	if !maps.Equal(openCodePluginIDs, want) {
-		t.Errorf("the run's plugins are known as %v, want %v", openCodePluginIDs, want)
+	if !maps.Equal(openCodePluginIDs(), want) {
+		t.Errorf("the run's plugins are known as %v, want %v", openCodePluginIDs(), want)
 	}
 	for name, src := range map[string]string{
 		"none": "export default { async setup() {} }\n",

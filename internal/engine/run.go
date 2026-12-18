@@ -1167,7 +1167,7 @@ type Engine struct {
 	runWaits runWaits
 
 	// waitsTold is what each wake waiting behind a busy seat was told of why
-	// it waits, so a person is told each reason once (foldin.go).
+	// it waits, so a person is told each reason once (waittold.go).
 	waitsTold waitsTold
 	// receipts is where a running turn's take of a message is recorded on
 	// its receipt (wakereceipt.go); nil records through this node's chat

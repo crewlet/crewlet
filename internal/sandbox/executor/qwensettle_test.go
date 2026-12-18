@@ -102,9 +102,9 @@ func TestAQwenRunWaitsForItsBackgroundSubAgents(t *testing.T) {
 			t.Parallel()
 			run, stream, code := qwenLeft(t, map[string]any{"launched": tc.launched, "told": tc.told, "asks": tc.asks})
 			res := executor.QwenCode{}.Parse(stream)
-			if code != 0 || res.Text != tc.text || res.Success == tc.capped || res.RoundCapped != tc.capped {
+			if code != 0 || res.Text != tc.text || res.Success == tc.capped || res.StoppedAtCap != tc.capped {
 				t.Errorf("exit %d: text %q, success %v, capped %v (%s); want %q, %v, %v", code, res.Text, res.Success,
-					res.RoundCapped, res.Error, tc.text, !tc.capped, tc.capped)
+					res.StoppedAtCap, res.Error, tc.text, !tc.capped, tc.capped)
 			}
 			if got := executor.ShellsStopped(executor.QwenCode{}, stream); !slices.Equal(got, tc.shells) {
 				t.Errorf("the run's end stopped %q, want %q", got, tc.shells)

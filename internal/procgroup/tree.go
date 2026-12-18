@@ -217,28 +217,42 @@ func (e *ending) remaining() ([]Running, error) {
 // scanned is one reading of the whole process table: every process by pid.
 type scanned map[int]Process
 
-// scanTries is how often [procTable.scan] reads the table for one whose every
-// parent is in it. Two are enough for a process that exited mid-scan; the
-// bound is for a /proc that hides other users' entries, where none is whole.
-const scanTries = 3
+// scanTries bounds how often [procTable.scan] lists /proc. A listing after the
+// first reads only what is new to it, about a readdir of /proc, so a tree
+// forking every few milliseconds settles by the second or third; the bound is
+// for a /proc that hides other users' entries, where a parent is never read.
+const scanTries = 5
 
-// scan reads every process's record, and again where a parent is missing: a
-// process that exits between its child's reading and its own leaves the child
-// naming a parent this table does not hold, so the child would be reached from
-// nobody. An entry that cannot be read is left out: it is another user's.
+// scan reads every process's record, then lists /proc again and reads what
+// that names for the first time, and each process whose parent the table
+// lacks, until a listing adds nothing. A process born while the table is read
+// (forked, its parent gone before its record was read) appears in the next
+// listing, and a child read before its parent exited names a parent the table
+// does not hold, until it is read again under its new one. An entry that
+// cannot be read is left out: it is another user's.
 func (t procTable) scan() (scanned, error) {
-	var procs scanned
+	procs, read := scanned{}, map[int]bool{}
 	for range scanTries {
 		names, err := t.list()
 		if err != nil {
 			return nil, fmt.Errorf("listing /proc: %w", err)
 		}
-		procs = make(scanned, len(names))
+		var todo []int
 		for _, name := range names {
-			pid, err := strconv.Atoi(name)
-			if err != nil || pid <= 0 {
-				continue
+			if pid, err := strconv.Atoi(name); err == nil && pid > 0 && !read[pid] {
+				todo = append(todo, pid)
 			}
+		}
+		for pid, p := range procs {
+			if _, held := procs[p.Parent]; !held && p.Parent > 0 {
+				todo = append(todo, pid)
+			}
+		}
+		if len(todo) == 0 {
+			break
+		}
+		for _, pid := range todo {
+			read[pid] = true
 			proc, found, err := t.inspect(pid)
 			if errors.Is(err, fs.ErrPermission) {
 				continue
@@ -248,24 +262,12 @@ func (t procTable) scan() (scanned, error) {
 			}
 			if found {
 				procs[pid] = proc
+			} else {
+				delete(procs, pid)
 			}
-		}
-		if procs.whole() {
-			break
 		}
 	}
 	return procs, nil
-}
-
-// whole reports whether every process's parent was read too. Parent zero is
-// none: init's, a kernel thread's, or one outside this pid namespace.
-func (s scanned) whole() bool {
-	for _, p := range s {
-		if _, read := s[p.Parent]; !read && p.Parent > 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // with is every pid of roots and all that descend from them.
@@ -301,13 +303,16 @@ func (s scanned) living(pids map[int]bool) []Running {
 }
 
 // under is [Under] on this table.
-func (t procTable) under(pid int) ([]Running, error) {
+func (t procTable) under(root Running) ([]Running, error) {
 	procs, err := t.scan()
 	if err != nil {
 		return nil, err
 	}
-	all := procs.with(map[int]bool{pid: true})
-	delete(all, pid)
+	if p, found := procs[root.PID]; !found || p.Start != root.Start {
+		return nil, nil
+	}
+	all := procs.with(map[int]bool{root.PID: true})
+	delete(all, root.PID)
 	return procs.living(all), nil
 }
 

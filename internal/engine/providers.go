@@ -350,16 +350,14 @@
 // resumed turn's ([runSteers.turnReply]); an unread one runs on its own
 // (ADR-0167).
 //
-// A wake that rule leaves about the run's work, or a lead's ([candidate]), is
-// described once a job by one call on the role's `triage` chain
-// ([runTriage]) and the engine gates it ([gateOf]): input joins as
+// A wake that rule leaves about the run's work ([candidate]), from its
+// requester or a lead ([weighed]), is described once a job by one call on the
+// role's `triage` chain ([runTriage]) and the engine gates it ([gateOf]): input joins as
 // information, a lead's steer as a note ([Engine.fileSteer]), noise only
 // where [absorbable], the rest waits; takes are on receipts (ADR-0168).
-// Another writer's request is put to the run's requester and the seat's leads
-// as a fold-in on the run's row ([Engine.askFoldIn]); approved, it joins as
-// the approver's note ([Engine.fileFoldIn]), else it waits (ADR-0109). A
-// waiting person is told why once ([Engine.tellWaiting]). Runs see each
-// other (ADR-0176).
+// A wake from neither the run's requester nor a lead of the seat is a
+// turn of its own, decided before any triage (ADR-0109). A waiting person is
+// told why once ([Engine.tellWaiting]). Runs see each other (ADR-0176).
 package engine
 
 import (

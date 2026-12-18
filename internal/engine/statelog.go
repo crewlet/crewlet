@@ -1038,11 +1038,9 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	// names: a restored broker written past this node's rows ends at or past
 	// the checkpoint, so the end reading finds nothing. Through the runner,
 	// which also recalls a divergence recorded before a restart. An unreadable
-	// log or estate is left to the loop, which will not apply past the
-	// checkpoint before answering it.
-	if established, readErr := runner.VerifyCheckpoint(ctx); readErr == nil && established {
-		s.logDiverged(ctx, domain.Name(), runner)
-	}
+	// log or estate is warned of and left to the loop, which will not apply
+	// past the checkpoint before answering it.
+	s.verifyCheckpoint(ctx, domain.Name(), runner)
 
 	reserve, err := reserveFor(domain, spec, appendTo)
 	if err != nil {
@@ -1524,11 +1522,11 @@ func (s *stateLog) readmissionBound(ctx context.Context, running *runningLog,
 func (s *stateLog) observeStream(ctx context.Context, domain string,
 	runner *statelog.Runner, at statelog.Stance, stats jetstream.LogStats) {
 
-	if runner.ObserveStream(stats.CreatedAt) {
+	if recreated := runner.ObserveStream(stats.CreatedAt); recreated != nil {
 		log.ErrorContext(ctx, "statelog_stream_recreated",
 			"node", s.nodeID, "domain", domain,
 			"live", stats.CreatedAt.UTC(),
-			"error", runner.StreamIdentity().Error(),
+			"error", recreated.Error(),
 			"detail", "this domain's log was deleted and rebuilt under a running "+
 				"node, so its sequences name a history this node's rows are not "+
 				"keyed to; this node refuses every read and every write of it — "+
@@ -1577,13 +1575,41 @@ func (s *stateLog) observeEnd(ctx context.Context, domain string,
 	}
 }
 
+// checkpointVerifier is the runner's checkpoint verification, as boot and the
+// heartbeat ask it.
+type checkpointVerifier interface {
+	VerifyCheckpoint(ctx context.Context) (established, err error)
+}
+
+// verifyCheckpoint asks v once and names what it found: a divergence whenever
+// it established one, and apart from it a failure to read the log or to record
+// the verdict. A divergence whose record failed is held all the same, and no
+// later verification establishes it again, so a line skipped here is never
+// written. Boot and the heartbeat share it.
+func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkpointVerifier) {
+	established, err := v.VerifyCheckpoint(ctx)
+	if established != nil {
+		s.logDiverged(ctx, domain, established)
+	}
+	if err != nil && ctx.Err() == nil {
+		log.WarnContext(ctx, "statelog_checkpoint_unverified",
+			"node", s.nodeID, "domain", domain, "error", err.Error(),
+			"detail", "the record at this node's checkpoint could not be read, "+
+				"or a divergence found there could not be recorded in this "+
+				"node's database; the applier asks again before it applies "+
+				"past the checkpoint, and so does every heartbeat")
+	}
+}
+
 // logDiverged names the one transition a divergence has: established. Never
 // cleared by a later reading (a member behind the log holds no record, never
-// another one); a reanchor or an adoption ends it.
-func (s *stateLog) logDiverged(ctx context.Context, domain string, runner *statelog.Runner) {
+// another one); a reanchor or an adoption ends it. It names the verdict as
+// [statelog.Runner.VerifyCheckpoint] found it, never a second reading of the
+// runner, which a reanchor may already have cleared.
+func (s *stateLog) logDiverged(ctx context.Context, domain string, established error) {
 	log.ErrorContext(ctx, "statelog_log_diverged",
 		"node", s.nodeID, "domain", domain,
-		"error", runner.StreamIdentity().Error(),
+		"error", established.Error(),
 		"detail", "the log's record at this node's checkpoint is not the one it "+
 			"consumed there: the broker was restored from a copy older than these "+
 			"rows and another record has since been written at their checkpoint's "+
@@ -1809,16 +1835,17 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	// recreation half only: a checkpoint past the end is decided above from
 	// this health's own end, or a broker back from an older copy would be
 	// named a rebuild.
-	identity := running.runner.StreamIdentity()
-	health.StreamRecreated = errors.Is(identity, statelog.ErrStreamRecreated)
+	identity := running.runner.Identity()
+	health.Identity = identity.Err
+	health.StreamRecreated = errors.Is(identity.Err, statelog.ErrStreamRecreated)
 	// Its passed-generation half: a peer re-anchored this log past this
 	// node's rows, the one finding a restored broker below this node's
 	// checkpoint cannot show.
-	health.GenerationPassed = errors.Is(identity, statelog.ErrGenerationPassed)
+	health.GenerationPassed = errors.Is(identity.Err, statelog.ErrGenerationPassed)
 	// Its diverged half, from the runner's own verdict rather than the first
 	// finding the identity names, so a node both diverged and re-anchored
-	// past reports both.
-	health.LogDiverged = running.runner.Diverged()
+	// past reports both. Read with it: a reanchor clears both at once.
+	health.LogDiverged = identity.Diverged
 	lag := uint64(0)
 	if end > at.Seq {
 		lag = end - at.Seq
@@ -2791,7 +2818,7 @@ func (s *stateLog) Status(ctx context.Context) []ReplicationStatus {
 			// A rebuilt, passed or diverged log first, ahead of the stop it
 			// may have caused: this is the cause, with the remedy, and a node
 			// not yet faulted past its budget would read as ready.
-			row.Detail = running.runner.StreamIdentity().Error()
+			row.Detail = health.Identity.Error()
 		case health.Err != "":
 			// A stopped applier is not ready whatever its lag says: one
 			// halted on a recreated stream has a lag of zero.
@@ -3532,10 +3559,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			// covers a node with nothing to apply (a restored log written
 			// exactly to its checkpoint), a stopped one, and a broker
 			// restored between the loop's moments. One direct read a beat.
-			established, verifyErr := running.runner.VerifyCheckpoint(ctx)
-			if established {
-				s.logDiverged(ctx, name, running.runner)
-			}
+			s.verifyCheckpoint(ctx, name, running.runner)
 			// Whether a peer's rows hold records this log lost, which refuses
 			// this node's writes of it: against the same end, and only on the
 			// reading the passed verdict was judged from.
@@ -3551,14 +3575,6 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 							"could not be established this beat; the verdict stays "+
 							"where it was until one can")
 				}
-			}
-			if verifyErr != nil && ctx.Err() == nil {
-				log.WarnContext(ctx, "statelog_checkpoint_unverified",
-					"node", s.nodeID, "domain", name, "error", verifyErr.Error(),
-					"detail", "whether the log still holds the record at this "+
-						"node's checkpoint could not be read this beat; the "+
-						"applier asks again before it applies past it, and so "+
-						"does the next beat")
 			}
 			// A recreation verdict the live instant contradicts
 			// ([statelog.Runner.RecreationStale]): only a join re-keys it

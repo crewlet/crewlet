@@ -647,7 +647,7 @@ func (d *grokEvents) Result() sandbox.Result {
 	switch {
 	case d.capped || d.stop == grokCapped:
 		res.Error = "the run reached its turn cap before it answered"
-		res.RoundCapped = true
+		res.StoppedAtCap = true
 	case d.failure != "" && !d.recovered():
 		res.Error = d.failure
 		res.Event = d.failureLine

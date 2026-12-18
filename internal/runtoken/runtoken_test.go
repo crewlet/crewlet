@@ -1,6 +1,7 @@
 package runtoken_test
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -106,6 +107,35 @@ func TestARotationDoesNotInvalidateAnOutstandingToken(t *testing.T) {
 	}
 	if got := dropped.Validate(fresh); got != "run-def" {
 		t.Errorf("dropping k1 invalidated a token signed under k2: %q", got)
+	}
+}
+
+// A KEY DERIVED FOR A TOKEN OUTLIVES A ROTATION as the token does, and is no
+// signature: what it names for a box stays named so while the token works.
+func TestAKeyDerivedForATokenIsTheSameWhileItValidates(t *testing.T) {
+	t.Parallel()
+	const domain = "crewlet.test.v1"
+	before := signer(t, domain, ring("k1", k1))
+	token := mint(t, before, "run-abc", time.Hour)
+	key := before.DeriveFor(token, "ids|run-abc")
+	if len(key) != 32 {
+		t.Fatalf("derived %d bytes", len(key))
+	}
+	flipped := signer(t, domain, ring("k2", k1, k2))
+	if got := flipped.DeriveFor(token, "ids|run-abc"); !bytes.Equal(got, key) {
+		t.Error("flipping the active key changed the key derived for a token k1 signed")
+	}
+	if got := flipped.DeriveFor(mint(t, flipped, "run-abc", time.Hour), "ids|run-abc"); bytes.Equal(got, key) {
+		t.Error("a token k2 signed is given k1's")
+	}
+	if got := before.DeriveFor(token, "ids|run-def"); bytes.Equal(got, key) {
+		t.Error("two labels share a key")
+	}
+	if got := before.DeriveFor(token+"x", "ids|run-abc"); got != nil {
+		t.Error("a forged token is given a key")
+	}
+	if got := signer(t, domain, ring("k2", k2)).DeriveFor(token, "ids|run-abc"); got != nil {
+		t.Error("a token of a dropped key is given one")
 	}
 }
 

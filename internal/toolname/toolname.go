@@ -82,6 +82,11 @@ const (
 // read: a literal copy of it compiled and passed.
 const AskAndWait = "ask_and_wait"
 
+// FinishRun says how an executor's run ends while work it started still runs,
+// offered on the run's surface beside [AskAndWait] and named by no authority
+// row. The builtins implement it, and the engine's question to the run names it.
+const FinishRun = "finish_run"
+
 // The executor run's tools for the runs around it (ADR-0176): offered on the
 // run's surface of its own, beside [AskAndWait], while its seat holds other
 // runs, and named by no authority row. The engine hands them to the runner,

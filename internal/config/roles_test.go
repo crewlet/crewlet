@@ -133,6 +133,7 @@ roles:
       gitlab: {enabled: true}
     sandbox:
       max_turns: 40
+      hold_check_seconds: 900
       max_concurrent_runs: 3
       pause_ttl_seconds: 0
       env: {GITHUB_TOKEN: "${GH}"}
@@ -165,6 +166,9 @@ roles:
 		seat.Sandbox.PauseTTLSeconds == nil || *seat.Sandbox.PauseTTLSeconds != 0 ||
 		seat.Sandbox.Env["GITHUB_TOKEN"] != "${GH}" || !slices.Equal(seat.Sandbox.MCP.Servers, []string{"gitlab"}) {
 		t.Fatalf("sandbox = %+v", seat.Sandbox)
+	}
+	if n := seat.Sandbox.HoldCheckSeconds; n == nil || *n != 900 {
+		t.Fatalf("the runtime seat's hold check = %v, want the 900 the document names", n)
 	}
 	if got := seat.Sandbox.ConcurrentRuns(); got != 3 {
 		t.Fatalf("the seat's run cap = %d, want the 3 it names: the engine reads the runtime seat, "+

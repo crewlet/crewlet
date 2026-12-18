@@ -98,37 +98,42 @@ func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 	}
 }
 
-// A WEB-DENIED ENTRY'S CLAUDE CODE RUN HAS NO WEB TOOL: both of Claude Code's
-// own web tools on --disallowedTools, which on 2.1.330 refused them under
-// bypassPermissions, in subagents too, whatever the repository's settings
-// allowed. The list takes values until the next flag, so a flag follows it.
-// A run on an entry that keeps the web names no such list.
+// A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS, AND ITS WEB WHERE THE ENTRY DENIES
+// IT, all on one --disallowedTools, which on 2.1.330 refused them under
+// bypassPermissions, in subagents too. The list takes values until the next
+// flag, so nothing but those names stands before one. Read off the argv the
+// harness was started with, since a run's script adds flags of its own.
 //
-// Mutation: drop the list, or leave a web tool off it, and this fails.
-func TestAWebDeniedClaudeRunHasNoWebTool(t *testing.T) {
+// Mutation: drop the list, leave a tool off it, or add a second one, in either
+// spelling, where the launch is built or where the script adds its flags.
+func TestAClaudeRunIsRefusedItsWorkflowsAndADeniedWeb(t *testing.T) {
 	t.Parallel()
-	argv := func(cmd string) []string {
-		i := strings.Index(cmd, "claude -p ")
-		if i < 0 {
-			t.Fatalf("no claude invocation in:\n%s", cmd)
+	for denied, want := range map[bool][]string{false: {"Workflow"}, true: {"Workflow", "WebFetch", "WebSearch"}} {
+		runner, b := sessionBox(t, "2.1.330")
+		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied})
+		argv := argvOf(t, b)
+		var lists [][]string
+		for i, arg := range argv {
+			flag, value, joined := strings.Cut(arg, "=")
+			if flag != "--disallowedTools" && flag != "--disallowed-tools" {
+				continue
+			}
+			var list []string
+			if joined {
+				list = append(list, value)
+			}
+			for _, name := range argv[i+1:] {
+				if strings.HasPrefix(name, "-") {
+					break
+				}
+				list = append(list, name)
+			}
+			lists = append(lists, list)
 		}
-		return strings.Fields(cmd[i:])
-	}
-	denied := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", WebDenied: true},
-		executor.Paths{}, "")))
-	at := slices.Index(denied, "--disallowedTools")
-	if at < 0 || at+3 >= len(denied) {
-		t.Fatalf("the web-denied run names no --disallowedTools list: %q", denied)
-	}
-	if got := denied[at+1 : at+3]; !slices.Equal(got, []string{"WebFetch", "WebSearch"}) {
-		t.Errorf("--disallowedTools lists %q, want WebFetch and WebSearch", got)
-	}
-	if next := denied[at+3]; !strings.HasPrefix(next, "-") && next != `"$@"` {
-		t.Errorf("--disallowedTools is followed by %q, which its list would take", next)
-	}
-	allowed := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, "")))
-	if slices.Contains(allowed, "--disallowedTools") {
-		t.Errorf("a run that keeps the web denies tools: %q", allowed)
+		// ONE FLAG: nothing here says whether Claude Code joins a second list or drops the first.
+		if len(lists) != 1 || !slices.Equal(lists[0], want) {
+			t.Errorf("web denied %v: the run is refused %q, want one list of %q: %q", denied, lists, want, argv)
+		}
 	}
 }
 
@@ -203,21 +208,21 @@ func TestARunThatHitItsCapIsNotASuccess(t *testing.T) {
 	if res.Error != "error_max_turns" {
 		t.Fatalf("the failure says %q; want how the run ended", res.Error)
 	}
-	if !res.RoundCapped {
-		t.Fatal("a run that exhausted its turns is not marked as ended on its round cap")
+	if !res.StoppedAtCap {
+		t.Fatal("a run that exhausted its turns is not marked as stopped at its round cap")
 	}
 }
 
-// ONLY THE CAP'S OWN SUBTYPE marks a run round-capped: another failure, and a
-// success, are not.
-func TestOnlyTheCapsSubtypeMarksARunRoundCapped(t *testing.T) {
+// ONLY THE CAP'S OWN SUBTYPE marks a run stopped at its round cap: another
+// failure, and a success, are not.
+func TestOnlyTheCapsSubtypeMarksARunStoppedAtItsCap(t *testing.T) {
 	t.Parallel()
 	for _, line := range []string{
 		`{"type":"result","subtype":"error_during_execution","is_error":true}`,
 		`{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":30}`,
 	} {
-		if res := claude().Parse([]byte(line)); res.RoundCapped {
-			t.Errorf("%s read as ended on its round cap", line)
+		if res := claude().Parse([]byte(line)); res.StoppedAtCap {
+			t.Errorf("%s read as stopped at its round cap", line)
 		}
 	}
 }

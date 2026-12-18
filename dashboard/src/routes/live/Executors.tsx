@@ -79,7 +79,8 @@ import { RunQuestionLine } from "~/components/RunQuestion.tsx";
 import { deliveredLine, fromPhaseEvent, type PhaseRecord, type PushedRef } from "~/lib/phases.ts";
 import { changePath, parseChangeRef, refName } from "~/lib/code.ts";
 import { AnswerRunButton } from "~/components/answers.tsx";
-import { RunStatus, runTitle, taskTitle } from "./runStatus.tsx";
+import { RunStatus, heldOpen, runTitle, taskTitle } from "./runStatus.tsx";
+import { HeldRunSummary } from "./HeldRun.tsx";
 import { LiveOutput } from "./trace/Waterfall.tsx";
 import { BrowserPanel } from "./browser/BrowserPanel.tsx";
 import { BrowserState } from "./browser/BrowserState.tsx";
@@ -319,7 +320,13 @@ export function doingLine(run: ExecutorRow): string {
         ? `Waiting since ${fmtDateTime(run.memory_wait_since)} for the node's memory, which other runs hold.`
         : "Setting up the box.";
     case "running":
-      return "The harness is working.";
+      // HELD, NOT STUCK: the run waits on work its agent left running, which
+      // the hold names ([HeldRunSummary]). Not "its agent has answered": a
+      // check's ask or a note's turn has it working again, and the row cannot
+      // tell those apart.
+      return heldOpen(run)
+        ? "Held open for work its agent left running."
+        : "The harness is working.";
     case "answered":
       return run.answer_refused
         ? "A reply was too long to take. Resuming to tell the executor."
@@ -331,6 +338,19 @@ export function doingLine(run: ExecutorRow): string {
     default:
       return "Waiting on a person.";
   }
+}
+
+/** The board's counts: runs at work, runs held open for work their agent left
+ *  running ([heldOpen]), counted apart so a row and the header agree, and runs
+ *  waiting on a person. */
+export function boardCounts(rows: readonly ExecutorRow[]): {
+  running: number;
+  held: number;
+  waiting: number;
+} {
+  const live = rows.filter((r) => r.status === "running" && !r.ending);
+  const held = live.filter(heldOpen).length;
+  return { running: live.length - held, held, waiting: rows.filter(waitsOnAPerson).length };
 }
 
 /**
@@ -475,7 +495,7 @@ export function RunPeek({ turnId }: { turnId: string }) {
               icon="square-terminal"
               identifier={run.turn_id.slice(0, 8)}
               title={runTitle(run)}
-              status={<RunStatus status={run.status} ending={run.ending} />}
+              status={<RunStatus status={run.status} ending={run.ending} hold={run.hold} />}
               facts={runFacts(run, nameOf)}
             />
             <div className="col gap-3">
@@ -495,6 +515,7 @@ export function RunPeek({ turnId }: { turnId: string }) {
                   <p className="t-body">{doingLine(run)}</p>
                 )}
               </section>
+              <HeldRunSummary run={run} />
 
               <section className="col gap-2">
                 <div className="t-label">The box</div>
@@ -568,8 +589,7 @@ export function Executors() {
     [openPeek],
   );
 
-  const waiting = rows.filter(waitsOnAPerson).length;
-  const running = rows.filter((r) => r.status === "running" && !r.ending).length;
+  const { running, held, waiting } = boardCounts(rows);
 
   return (
     <>
@@ -581,6 +601,11 @@ export function Executors() {
                 {running} running
               </Tag>
             )}
+            {held > 0 && (
+              <Tag variant="info" dot>
+                {held} held open
+              </Tag>
+            )}
             {waiting > 0 && (
               <Tag variant="warning">{plural(waiting, "executor")} waiting on a person</Tag>
             )}
@@ -589,12 +614,18 @@ export function Executors() {
       </PageActions>
 
       {/* The flush Panel is gone: StatGroup draws that surface itself. */}
-      <StatGroup columns={3}>
+      <StatGroup columns={4}>
         <StatCard
           icon={<SquareTerminalGlyph size="xs" />}
           label="Running"
           value={running}
           sub="a box is up and working"
+        />
+        <StatCard
+          icon={<SquareTerminalGlyph size="xs" />}
+          label="Held open"
+          value={held}
+          sub="held for work its agent left running"
         />
         <StatCard
           icon={<CircleQuestionMarkGlyph size="xs" />}
@@ -658,7 +689,7 @@ export function Executors() {
                       with delegate
                     </Tag>
                   ) : (
-                    <RunStatus status={r.status} ending={r.ending} />
+                    <RunStatus status={r.status} ending={r.ending} hold={r.hold} />
                   );
                 },
               },
@@ -917,7 +948,7 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
         title={title}
         status={
           run ? (
-            <RunStatus status={run.status} ending={run.ending} />
+            <RunStatus status={run.status} ending={run.ending} hold={run.hold} />
           ) : settled ? (
             <Tag variant="neutral" dot>
               collected
@@ -1020,6 +1051,9 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
             ) : (
               <p className="t-body">{doingLine(run)}</p>
             )}
+            {/* WHAT IT IS HELD FOR, under its live output: a held run's
+                agent has answered, and this is what keeps the run open. */}
+            <HeldRunSummary run={run} />
           </Card>
         )}
         {/* ITS BROWSER, after what it is doing and outside it, so a park keeps

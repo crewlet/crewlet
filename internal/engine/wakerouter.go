@@ -95,32 +95,29 @@ const (
 	ruleTriageRequest routeRule = "triage_request"
 	ruleTriageNoise   routeRule = "triage_noise"
 	ruleTriageFailed  routeRule = "triage_failed"
-	// A request from another writer put to the people who may let it join
-	// (foldin.go): asked, approved, refused, or closed unanswered with its job.
-	ruleFoldInAsked    routeRule = "foldin_asked"
-	ruleFoldInApproved routeRule = "foldin_approved"
-	ruleFoldInRefused  routeRule = "foldin_refused"
-	ruleFoldInExpired  routeRule = "foldin_expired"
+	// ruleAnotherWriter: from neither the turn's requester nor a lead of the
+	// seat, left for a turn of its own before any triage ([weighed]).
+	ruleAnotherWriter routeRule = "another_writer"
 )
 
 // routeRules is the closed set.
 var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleWrote, ruleNone, ruleRun, ruleTriageInput,
-	ruleTriageSteer, ruleTriageRequest, ruleTriageNoise, ruleTriageFailed, ruleFoldInAsked, ruleFoldInApproved,
-	ruleFoldInRefused, ruleFoldInExpired}
+	ruleTriageSteer, ruleTriageRequest, ruleTriageNoise, ruleTriageFailed, ruleAnotherWriter}
 
 // Valid reports whether r is one of [routeRules].
 func (r routeRule) Valid() bool { return slices.Contains(routeRules, r) }
 
 // Why a wake stays on the inbox ([routeOf]), as seat_wake_left_queued says it.
 const (
-	stayKind        = "kind"          // not a ledgered type, or one answered on its own channel
-	stayScheduled   = "scheduled"     // a schedule's fire, its own instance
-	stayWorked      = "worked"        // the completion ledger records it worked
-	stayNoRequester = "no_requester"  // the run works for nobody it could be from
-	stayWriter      = "other_writer"  // from somebody other than the run's requester
-	stayOtherWork   = "other_work"    // not the run's conversation, its item or a record it wrote
-	stayNoWords     = "no_words"      // carries none of its writer's words to hand over
-	stayRefused     = "record_closed" // the run's record took no more
+	stayKind          = "kind"           // not a ledgered type, or one answered on its own channel
+	stayScheduled     = "scheduled"      // a schedule's fire, its own instance
+	stayWorked        = "worked"         // the completion ledger records it worked
+	stayNoRequester   = "no_requester"   // the run works for nobody it could be from
+	stayWriter        = "other_writer"   // from somebody other than the run's requester
+	stayOtherWork     = "other_work"     // not the run's conversation, its item or a record it wrote
+	stayAnotherWriter = "another_writer" // about its work, from neither its requester nor a lead ([weighed])
+	stayNoWords       = "no_words"       // carries none of its writer's words to hand over
+	stayRefused       = "record_closed"  // the run's record took no more
 )
 
 // wakeOrigin is who one wake is from and what it is about, composed with the
@@ -181,10 +178,9 @@ func routeOf(run sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked, wro
 		return ruleNone, stayScheduled
 	case worked:
 		return ruleNone, stayWorked
-	case run.Requester == "" && run.RequesterLogin == "":
+	case !runComposes(run):
 		return ruleNone, stayNoRequester
-	case o.requester != run.Requester || o.login != run.RequesterLogin ||
-		!sameWorkingFor(o.workingFor, run.WorkingFor):
+	case !isRequester(run, o):
 		return ruleNone, stayWriter
 	case run.ConversationKey != "" && o.conversation == run.ConversationKey:
 		return ruleConversation, ""
@@ -215,21 +211,36 @@ func wroteAbout(wrote []types.WrittenRecord, o wakeOrigin) bool {
 // ownChannel is the wake types answered on a channel of their own ([routeOf]).
 var ownChannel = []string{types.DelegatedReviewType, types.A2ARequestType, types.A2AMessageType}
 
-// sameWorkingFor reports whether a and b name the same requester to work for,
-// nil only equal to nil.
-func sameWorkingFor(a, b *types.WorkingFor) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.Kind == b.Kind && a.Seat == b.Seat && a.Login == b.Login && slices.Equal(a.Apps, b.Apps)
+// as is whom o writes as toward seat's runs ([types.ActingAs]), by identity
+// alone, with no directory read.
+func (o wakeOrigin) as(seat string) types.ActsAs {
+	return types.ActingAs(seat, o.requester, o.login, nil, o.workingFor)
 }
+
+// runAs is whom run works for ([types.ActingAs]), read as a wake is: a
+// credential by its login, its writes' apps left to the ceiling.
+func runAs(run sandbox.PendingRun) types.ActsAs {
+	return types.ActingAs(run.AgentHandle, run.Requester, run.RequesterLogin, nil, run.WorkingFor)
+}
+
+// somebody reports an identity a relation can name: a seat or a credential,
+// never nobody or a stranger.
+func somebody(as types.ActsAs) bool {
+	return as.Kind == types.ActsAsSeat || as.Kind == types.ActsAsCredential
+}
+
+// runComposes reports whether run works for somebody ([runAs]).
+func runComposes(run sandbox.PendingRun) bool { return somebody(runAs(run)) }
 
 // wakeFor is ev as the run's record holds it ([steer.Wake]): its id and keys
 // ([deliveryKeys]), its writer as o names them, where it was written (its
 // thread's stamped key and its record's position, which the claim reads its
 // conversation through), the obligation a turn of its own would carry
 // ([ReplyFor]), and its words and label as the turn's own ask would read them
-// ([turnAskFor]). False for a wake carrying none of its writer's words.
+// ([turnAskFor]). False for a wake carrying none of its writer's words. By
+// names who wrote the words, with whom they carried beside it: provenance,
+// which decides nothing; every authority fact reads whom it writes as
+// ([wakeOrigin.as]).
 func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.Wake, bool) {
 	ask := turnAskFor(e.notifyPrompts(), e.liveParties(), handle, []*events.Event{ev})
 	label := ask.Label()
@@ -435,11 +446,6 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 		}()
 	}
 	route := e.seatRoute(handle)
-	defer func() {
-		route.mu.Lock()
-		defer route.mu.Unlock()
-		e.routerEnded(ctx, handle, route.memo)
-	}()
 	backstop := time.NewTimer(routeBackstop)
 	defer backstop.Stop()
 	for {
@@ -475,7 +481,6 @@ func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, m
 		return
 	}
 	runs = routableRuns(runs)
-	e.expireFoldIns(ctx, handle, runs, memo)
 	memo.prune(runs)
 	if len(runs) == 0 {
 		return
@@ -561,7 +566,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	mark := func(job string) { memo.mark(job, id) }
 	o := e.originOf(handle, ev)
 	isWorked := slices.ContainsFunc(deliveryKeys(ev), func(key string) bool { return worked[key] })
-	why := ""
+	why, whyRule := "", ruleNone
 	for _, run := range runs {
 		if memo.done(run.LaunchID, id) {
 			continue
@@ -569,12 +574,19 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		wrote := wroteAbout(read.wrote[run.TurnID], o)
 		rule, stay := routeOf(run, ev, o, isWorked, wrote)
 		if rule == ruleNone {
-			if rel := e.relationsOf(ctx, handle, run, o, wrote); candidate(stay, rel) {
+			rel := e.relationsOf(ctx, handle, run, o, wrote)
+			switch {
+			case !candidate(stay, rel):
+				why, whyRule = stay, ruleNone
+			case !weighed(stay, rel):
+				// ANOTHER WRITER'S REQUEST IS A TURN OF ITS OWN (ADR-0109): it
+				// waits for the run it relates to, and no triage weighs it.
+				why, whyRule = stayAnotherWriter, ruleAnotherWriter
+			default:
 				e.triageRun(ctx, handle, run, ev, o, rel, memo, read)
 				return
 			}
 			mark(run.LaunchID)
-			why = stay
 			continue
 		}
 		wake, ok := e.wakeFor(handle, ev, o)
@@ -605,11 +617,11 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		}
 	}
 	if why != "" {
-		e.noteRouted(ctx, handle, sandbox.PendingRun{}, id, routeLeftQueued, ruleNone, why, nil)
+		e.noteRouted(ctx, handle, sandbox.PendingRun{}, id, routeLeftQueued, whyRule, why, nil)
 		// A MESSAGE THAT RUNS AFTER the running work is told so, once; one
 		// worked already runs nothing.
 		if why != stayWorked {
-			e.tellWaiting(ctx, handle, ev, id, o.login == "" && e.seatIsHuman(o.requester), runsAfterLine)
+			e.tellWaiting(ctx, handle, ev, id, e.writesAsPerson(o, handle))
 		}
 	}
 }
