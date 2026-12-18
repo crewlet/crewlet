@@ -31,6 +31,8 @@ type spawnedRecords struct {
 	// absent marks a record a whole listing did not name whose last read
 	// found no bytes: it is read after every other due record.
 	absent []bool
+	// heldBytes is [spawnedHeldBytes], or a test's own.
+	heldBytes int
 	// past is how many records the run named, at its latest naming, beyond
 	// the [spawnedRecordsMost] the count follows live.
 	past int
@@ -49,6 +51,14 @@ const spawnedRecordsMost = 4096
 // each one open of the box: a read past it leaves the rest, longest unread
 // first, to the next read, 2 seconds on ([sandbox.Counter]).
 const spawnedReadsMost = 256
+
+// spawnedHeldBytes bounds the memory a live count holds for its records'
+// unfinished lines: the line bound one record's line may be held to
+// ([maxLineBytes]) and one read past it ([recordReadBytes]). A record whose
+// read could take them past it waits, and stays due, unless it holds the most
+// of them, which reads on to its line's end, at most the line bound more: so a
+// count holds about what two records could, whatever their number.
+const spawnedHeldBytes = maxLineBytes + recordReadBytes
 
 // followed reports whether the count follows path.
 func (s *spawnedRecords) followed(path string) bool { return s.follows[path] }
@@ -102,10 +112,22 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		})
 		due = due[:min(len(due), spawnedReadsMost)]
 	}
+	held, top := 0, -1
+	for i, r := range s.records {
+		held += len(r.lines.held)
+		if top < 0 || len(r.lines.held) > len(s.records[top].lines.held) {
+			top = i
+		}
+	}
 	for _, i := range due {
 		r := s.records[i]
+		was := len(r.lines.held)
+		if !end && i != top && held+int(min(r.readBytes, int64(r.bound))) > cmp.Or(s.heldBytes, spawnedHeldBytes) {
+			continue
+		}
 		_, err := r.read(ctx, box, end)
 		s.readAt[i] = s.reads
+		held += len(r.lines.held) - was
 		s.absent[i] = !end && !listed[i] && r.lines.taken == 0
 		errs = append(errs, err)
 	}

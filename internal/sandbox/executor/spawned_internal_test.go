@@ -323,3 +323,53 @@ func TestARecordWhoseListedSizeCannotBeReadIsRead(t *testing.T) {
 		t.Errorf("its new request is counted %d, want 2", got.Requests)
 	}
 }
+
+// A LIVE COUNT HOLDS BOUNDED UNFINISHED LINES: its records' unfinished last
+// lines, but the longest one's, which reads on to its end, stay within its
+// bound together, the records that would pass it waiting their turn, and every
+// line is counted once it ends.
+//
+// Mutation: read every due record whatever its records hold, and it goes red.
+func TestALiveCountHoldsBoundedUnfinishedLines(t *testing.T) {
+	t.Parallel()
+	const readBytes, bound = 1 << 10, 4 << 10
+	r := newSpawnedRunReading(t, readBytes)
+	r.count.spawned.heldBytes = bound
+	head := func(i int) string {
+		return fmt.Sprintf(`{"isSidechain":true,"message":{"id":"msg_%d","type":"message","role":"assistant",`+
+			`"model":"m","content":[{"type":"text","text":"%s`, i, strings.Repeat("x", 3<<10))
+	}
+	for i := range 4 {
+		r.write(i, head(i))
+	}
+	r.name(4)
+	held := func() (n int) {
+		longest := 0
+		for _, rec := range r.count.spawned.records {
+			n += len(rec.lines.held)
+			longest = max(longest, len(rec.lines.held))
+		}
+		return n - longest
+	}
+	for range 8 {
+		r.read()
+		if got := held(); got > bound {
+			t.Fatalf("the records but the longest hold %d bytes of unfinished lines, want at most %d", got, bound)
+		}
+	}
+	for i := range 4 {
+		r.write(i, `"}]},"type":"assistant"}`+"\n")
+	}
+	var got sandbox.RequestCount
+	for range 32 {
+		if got, _, _ = r.read(); got.Requests == 4 {
+			break
+		}
+		if n := held(); n > bound {
+			t.Fatalf("the records but the longest hold %d bytes of unfinished lines, want at most %d", n, bound)
+		}
+	}
+	if got.Requests != 4 {
+		t.Errorf("once their lines end, 4 agents are counted %d", got.Requests)
+	}
+}
