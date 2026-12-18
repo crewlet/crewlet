@@ -34,7 +34,7 @@ type spawnedRecords struct {
 	readAt   []int
 	dueSince []int
 	reads    int
-	// rootSince is dueSince of the main record, which every read reads.
+	// rootSince is dueSince of the main record, which every read is due to read.
 	rootSince int
 	// absent marks a record a whole listing did not name whose last read
 	// found no bytes: it is read after every other due record.
