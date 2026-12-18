@@ -129,13 +129,18 @@ func unknownToThisBuild(at jsontext.Pointer, f types.WrittenFor) error {
 		return nil
 	case KindUnknownToThisBuild(carrier):
 		return &jsonv2.SemanticError{Err: jsonv2.ErrUnknownName, JSONPointer: at.AppendToken("kind")}
+	}
+	member, named := "apps", carrier.Apps
+	switch {
+	case carrier.Kind == types.WorkingForSeat && carrier.Grants != nil:
+		member, named = "grants", *carrier.Grants
 	case carrier.Kind != types.WorkingForCredential:
 		return nil
 	}
-	for i, app := range carrier.Apps {
-		if app != "" && !app.Valid() {
+	for i, grant := range named {
+		if grant != "" && !grant.Valid() {
 			return &jsonv2.SemanticError{Err: jsonv2.ErrUnknownName,
-				JSONPointer: at.AppendToken("apps").AppendToken(strconv.Itoa(i))}
+				JSONPointer: at.AppendToken(member).AppendToken(strconv.Itoa(i))}
 		}
 	}
 	return nil

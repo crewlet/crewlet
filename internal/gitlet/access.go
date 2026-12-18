@@ -645,6 +645,9 @@ func writtenForInvalid(asker Principal, f types.WrittenFor) error {
 			return fmt.Errorf("written_for.seat: %q is not a seat's handle", carrier.Seat)
 		case carrier.Login != "" || len(carrier.Apps) > 0:
 			return errors.New("written_for: a seat's carrier names the seat alone, with no login and no app")
+		case carrier.Grants != nil && !seatsExpandedGrants(*carrier.Grants):
+			return errors.New("written_for.grants: a carrier's grants must be a seat's expanded grants, each " +
+				"named once")
 		}
 		return nil
 	case types.WorkingForCredential:
@@ -654,6 +657,8 @@ func writtenForInvalid(asker Principal, f types.WrittenFor) error {
 				"is named by its coloned handle", carrier.Login)
 		case carrier.Seat != "":
 			return errors.New("written_for.seat: a credential's carrier names no seat")
+		case carrier.Grants != nil:
+			return errors.New("written_for.grants: a credential's carrier names its apps, never a seat's grants")
 		case len(carrier.Apps) == 0:
 			return errors.New("written_for.apps: a credential's carrier names the apps its turn was held to, " +
 				"and one naming none is a stranger's to every reader, for whom no code write is made")
@@ -674,6 +679,19 @@ func writtenForInvalid(asker Principal, f types.WrittenFor) error {
 	}
 	return errors.New("written_for.kind: a carrier names whom a write is made for by its kind, and this one " +
 		"names none: a code write is made for a seat or a credential")
+}
+
+// seatsExpandedGrants reports whether grants is as a seat's carrier pins
+// them (internal/agent/builtin's workingForOf): known, each once, and already
+// expanded (iam.Expand), so a carrier holds at most every grant there is,
+// within [MaxCarrierBytes].
+func seatsExpandedGrants(grants []iam.Grant) bool {
+	for i, g := range grants {
+		if !g.Valid() || slices.Contains(grants[:i], g) {
+			return false
+		}
+	}
+	return slices.Equal(iam.Expand(grants), grants)
 }
 
 // writtenForUnder is [writtenForInvalid] of a request a ceiling rides on (a

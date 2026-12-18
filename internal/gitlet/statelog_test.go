@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -83,6 +84,12 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	)
 	subject, scope := gitlet.RepoSubject(repo), gitlet.Scope{gitlet.RepoPath(repo)}
 	actor, actorKind, operatorID := "suite-node", gitlet.ActorSystem, ""
+	if name, pinned := strings.CutSuffix(field.Name, ".WorkingFor.Grants"); pinned {
+		// THE SAME WRITE, its carrier pinned to the grants its turn held.
+		held := []iam.Grant{iam.GrantGitlet}
+		founder.Grants = &held
+		field.Name = name + ".WorkingFor"
+	}
 	switch field.Name {
 	case "ChangeRouting.WorkingFor":
 		r := routing(founder)
