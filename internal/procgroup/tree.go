@@ -303,13 +303,16 @@ func (s scanned) living(pids map[int]bool) []Running {
 }
 
 // under is [Under] on this table.
-func (t procTable) under(pid int) ([]Running, error) {
+func (t procTable) under(root Running) ([]Running, error) {
 	procs, err := t.scan()
 	if err != nil {
 		return nil, err
 	}
-	all := procs.with(map[int]bool{pid: true})
-	delete(all, pid)
+	if p, found := procs[root.PID]; !found || p.Start != root.Start {
+		return nil, nil
+	}
+	all := procs.with(map[int]bool{root.PID: true})
+	delete(all, root.PID)
 	return procs.living(all), nil
 }
 

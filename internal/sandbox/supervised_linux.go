@@ -133,13 +133,25 @@ func awaitEnded(ctx context.Context, p procgroup.Running) bool {
 // SIGKILL alone, nothing of the job continued, and up to wait for them to go.
 func killBelow(ctx context.Context, l boxLayout, wait time.Duration) {
 	if supervisor, running := jobSupervisor(l); running {
-		killBelowPID(ctx, l.id, supervisor.PID, wait)
+		endBelow(ctx, l.id, supervisor, wait)
 	}
 }
 
-// killBelowPID is [killBelow] for a supervisor its caller knows is running.
+// killBelowPID is [killBelow] for a supervisor its caller holds unreaped, so
+// that pid is still its own as it is named.
 func killBelowPID(ctx context.Context, id string, pid int, wait time.Duration) {
-	logUnended(id, procgroup.End(ctx, func() ([]procgroup.Running, error) { return procgroup.Under(pid) }, 0, wait))
+	supervisor, err := procgroup.Identify(pid)
+	if err != nil {
+		logUnended(id, err)
+		return
+	}
+	endBelow(ctx, id, procgroup.Running(supervisor), wait)
+}
+
+// endBelow kills what is below supervisor, listed under its identity: one that
+// exits on the way lists nothing more, though its pid is reissued.
+func endBelow(ctx context.Context, id string, supervisor procgroup.Running, wait time.Duration) {
+	logUnended(id, procgroup.End(ctx, func() ([]procgroup.Running, error) { return procgroup.Under(supervisor) }, 0, wait))
 }
 
 // signalBelow sends sig to every process below the box's supervisor that left
@@ -152,7 +164,7 @@ func signalBelow(l boxLayout, what string, sig syscall.Signal) {
 	}
 	told := map[procgroup.Running]bool{}
 	for fresh := true; fresh; {
-		below, err := procgroup.Under(supervisor.PID)
+		below, err := procgroup.Under(supervisor)
 		if err != nil {
 			logUnended(l.id, err)
 			return
