@@ -223,6 +223,31 @@ func TestEverySendOfAFollowUpsFireCarriesOneEventID(t *testing.T) {
 	}
 }
 
+// EACH TICK OF A RECURRENCE IS ITS OWN UNIT OF WORK to the completion
+// ledger: its event id derives from the fire's label as well as the
+// follow-up, so the next day's tick is never dropped as the first one worked
+// again. Mutation: leave the label out of [FollowUpEventID], and both ticks
+// carry one id.
+func TestEachTickOfARecurrenceCarriesAnEventIDOfItsOwn(t *testing.T) {
+	t.Parallel()
+	book := &followUpBook{}
+	book.put(dailyOf("qa", tickAt(9, 0, 0), tickAt(9, 0, 0).Add(10*24*time.Hour)))
+	h := build(t, seatOnlyOrg(), withBook(book))
+	if got := h.tick(tickAt(9, 0, 10)); got != 1 {
+		t.Fatalf("the first day's tick sent %d, want 1", got)
+	}
+	if got := h.tick(tickAt(9, 0, 10).Add(24 * time.Hour)); got != 1 {
+		t.Fatalf("the next day's tick sent %d, want 1", got)
+	}
+	tasks := h.q.inboxTasks()
+	if len(tasks) != 2 {
+		t.Fatalf("%d wakes went out, want one per tick", len(tasks))
+	}
+	if tasks[0].ev.ID == tasks[1].ev.ID {
+		t.Errorf("both ticks went out as event %s, which the ledger runs once", tasks[0].ev.ID)
+	}
+}
+
 // assertOneFire holds every wake q carries to f's one fire: at least one,
 // each under the event id its key derives, so the completion ledger runs
 // one turn for all of them.
