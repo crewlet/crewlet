@@ -29,18 +29,22 @@ func hermesSkill(name string) string {
 	return "---\nname: " + name + "\ndescription: x\n---\n# " + name + "\n"
 }
 
-// A HERMES RUN'S MEMORY AND ITS OWN SKILLS ARE RESTORED WHERE HERMES READS
-// THEM AND TAKEN BACK, AND NOTHING ELSE IN ITS HOME IS: the stored MEMORY.md
-// lands in ~/.hermes/memories, a run's added entry and its new skill come
-// back, and what Hermes keeps beside them never does: its locks, its writes'
-// temporary files, its hidden state (the bundled manifest, the hub's lock, the
-// usage counts), a skill's dependency tree, the skills its start synced from
-// its own release (named in .bundled_manifest, a category's DESCRIPTION.md
-// among them) and one `hermes skills install` fetched. A skill written under
-// a delivered skill's name is left out as delivered (condition 4 of #2612).
+// A HERMES RUN'S MEMORY, ITS OWN SKILLS AND ITS CURATOR'S STATE ARE RESTORED
+// WHERE HERMES READS THEM AND TAKEN BACK, AND NOTHING ELSE IN ITS HOME IS: the
+// stored MEMORY.md lands in ~/.hermes/memories, a run's added entry, its new
+// skill and the curator's files (its schedule, the built-ins it pruned, the
+// skills it archived, the usage record by skill) come back, and what Hermes
+// keeps beside them never does: its locks, its writes' temporary files, its
+// other hidden state (the bundled manifest, the hub's lock, the edit ledger),
+// a skill's dependency tree or .git, an archived one's too, the skills its
+// start synced from its own release (named in .bundled_manifest, a category's
+// DESCRIPTION.md among them) and one `hermes skills install` fetched. A skill
+// written under a delivered skill's name is left out as delivered (condition
+// 4 of #2612).
 //
 // Mutations, each red: drop Others from the row (the bundled and hub skills
-// come back); take a Never path; leave the shadowing skill to be taken.
+// come back); take a Never path; leave the shadowing skill to be taken; drop
+// the curator's files from the row's Carried, or leave them to Others.
 func TestAHermesRunsMemoryAndOwnSkillsAreTheOnlyFilesCarried(t *testing.T) {
 	t.Parallel()
 	r, box, home := hermesMemoryBox(t)
@@ -72,7 +76,12 @@ func TestAHermesRunsMemoryAndOwnSkillsAreTheOnlyFilesCarried(t *testing.T) {
 		"skills/new-skill/node_modules/x.js": "x",
 		"skills/new-skill/.git/HEAD":         "ref: refs/heads/main\n",
 		"skills/.bundled_manifest":           "apple-notes:0123abcd\n",
-		"skills/.usage.json":                 "{}",
+		"skills/.usage.json":                 "{\n  \"new-skill\": {\n    \"created_by\": \"agent\"\n  }\n}",
+		"skills/.usage_tmp1234":              "{}",
+		"skills/.curator_state":              "{\n  \"run_count\": 1\n}",
+		"skills/.curator_suppressed":         "apple-notes\n",
+		"skills/.archive/old/SKILL.md":       hermesSkill("old"),
+		"skills/.archive/old/.git/HEAD":      "ref: refs/heads/main\n",
 		"skills/.curator_ledger.jsonl":       "{}\n",
 		"skills/apple/DESCRIPTION.md":        "Apple apps\n",
 		"skills/apple/apple-notes/SKILL.md":  hermesSkill("apple-notes"),
@@ -87,7 +96,9 @@ func TestAHermesRunsMemoryAndOwnSkillsAreTheOnlyFilesCarried(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := changesByPath(take)
-	for _, want := range []string{"memories/MEMORY.md", "skills/new-skill/SKILL.md", "skills/new-skill/scripts/run.sh"} {
+	carried := []string{"memories/MEMORY.md", "skills/new-skill/SKILL.md", "skills/new-skill/scripts/run.sh",
+		"skills/.usage.json", "skills/.curator_state", "skills/.curator_suppressed", "skills/.archive/old/SKILL.md"}
+	for _, want := range carried {
 		if _, ok := got[want]; !ok {
 			t.Errorf("the take left out the run's %s; it holds %v", want, keysOf(got))
 		}
@@ -99,8 +110,12 @@ func TestAHermesRunsMemoryAndOwnSkillsAreTheOnlyFilesCarried(t *testing.T) {
 	if c := got["skills/new-skill/SKILL.md"]; c.Kind != executorkeep.FileSkill {
 		t.Errorf("the run's skill came back as kind %q, want %q", c.Kind, executorkeep.FileSkill)
 	}
-	if len(got) != 3 {
-		t.Errorf("the take handed back %v; want the run's memory and its own skill alone", keysOf(got))
+	if c := got["skills/.usage.json"]; c.Format != executorkeep.HermesSkillUsage.Name() {
+		t.Errorf(".usage.json came back as format %q, want %q", c.Format, executorkeep.HermesSkillUsage.Name())
+	}
+	if len(got) != len(carried) {
+		t.Errorf("the take handed back %v; want the run's memory, its own skills and its curator's files alone",
+			keysOf(got))
 	}
 	if why := leftByPath(take)["skills/shadow/SKILL.md"]; why != executorkeep.LeftDelivered {
 		t.Errorf("a skill under a delivered skill's name is left out as %q, want %q", why,

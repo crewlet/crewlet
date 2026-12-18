@@ -23,12 +23,14 @@ import (
 // ([executorkeep.BuiltinFormats]), no other row any; an on row pins its
 // switches or says why it has none (Unswitched), and an off row pins. Every
 // row says whether its memory makes calls of its own (a counted one names its
-// spend reader); every pin names its layer and what is above it; an on row
-// names its stream's web marks, or why it has none (NoWebMarks).
+// spend reader); every pin names its layer and what is above it; a carried
+// path is one a Never glob names; an on row names its stream's web marks, or
+// why it has none (NoWebMarks).
 //
 // Mutations, each red: drop a row; empty a Why or an on row's Name; name an
 // unkept format; scope a none row; leave a background unsaid; give an on row
-// neither pins nor Unswitched, or both, or an off row one; drop WebMarks.
+// neither pins nor Unswitched, or both, or an off row one; drop WebMarks;
+// carry a path no glob names.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
@@ -89,6 +91,13 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 			if p.Setting == "" || !p.Layer.Valid() || p.Above == "" {
 				t.Errorf("%s pins %q at layer %q, saying %q of what is above it: a pin names its setting, its "+
 					"layer and why no layer above flips it", name, p.Setting, p.Layer, p.Above)
+			}
+		}
+		for _, c := range row.Carried {
+			if !slices.ContainsFunc(row.Never, func(n string) bool {
+				return globMatch(strings.Split(n, "/"), strings.Split(c, "/"))
+			}) {
+				t.Errorf("%s carries %s, which no Never glob names: Carried excepts only what a glob names", name, c)
 			}
 		}
 		for file, format := range row.Formats {
@@ -314,49 +323,38 @@ func hermesOverlayOf(t *testing.T) json.RawMessage {
 	return raw
 }
 
-// A BOX'S OWN HERMES CONFIGURATION DOES NOT MOVE WHAT A LAUNCH PINS: a home
-// config.yaml and a box's managed scope each setting every key the Hermes row
-// pins the other way (a review every ten turns, the review fork and the
-// curator on) leave each at the row's value in the run's managed scope, which
-// Hermes merges over the home's per leaf (harnessMemory's Hermes row).
+// A BOX'S OWN HERMES MEMORY SETTINGS STAND, as a person's own config.yaml's
+// would: the run's managed scope, the top layer, states none of Hermes's
+// memory, review or curator switches, so a box's managed scope setting each
+// away from Hermes's default leaves it there, and its home's config.yaml is
+// left to decide what the managed scope does not state.
 //
-// Mutation: drop a pin from the overlay, or merge the box's managed scope over
-// the run's keys, and this goes red.
-func TestABoxsHermesConfigDoesNotMoveWhatALaunchPins(t *testing.T) {
+// Mutation: put back any pin of a memory, review or curator switch in the
+// overlay, or merge the run's keys under the box's, and a case goes red.
+func TestABoxsHermesMemorySettingsStand(t *testing.T) {
 	t.Parallel()
-	other := map[string]any{"0": 10, "false": true}
-	asks := map[string]any{}
-	pins := harnessMemory[HermesName].Pins
-	for _, p := range pins {
-		keys := strings.Split(p.Setting, ".")
-		at := asks
-		for _, k := range keys[:len(keys)-1] {
-			next, ok := at[k].(map[string]any)
-			if !ok {
-				next = map[string]any{}
-				at[k] = next
-			}
-			at = next
-		}
-		v, ok := other[p.Value]
-		if !ok {
-			t.Fatalf("Hermes pins %s=%s, which this case has no other value for: add one", p.Setting, p.Value)
-		}
-		at[keys[len(keys)-1]] = v
+	box := map[string]any{
+		"memory":    map[string]any{"memory_enabled": false, "user_profile_enabled": false, "nudge_interval": 3},
+		"skills":    map[string]any{"creation_nudge_interval": 4},
+		"auxiliary": map[string]any{"background_review": map[string]any{"enabled": false}},
+		"curator":   map[string]any{"enabled": false, "consolidate": true},
 	}
-	raw, err := json.Marshal(asks)
+	raw, err := json.Marshal(box)
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := flatSettings(t, box)
+	run := flatSettings(t, hermesOverlayOf(t))
+	for k := range want {
+		if v, ok := run[k]; ok {
+			t.Errorf("the run's overlay pins %s=%s over a box's own setting", k, v)
+		}
+	}
 	overlay, _, _ := hermesInstalled(t, nil, map[string][]byte{"config.yaml": raw}, raw, false)
 	got := flatSettings(t, json.RawMessage(overlay))
-	if len(pins) < 4 {
-		t.Fatalf("the Hermes row pins %d keys; the sweep reads too little", len(pins))
-	}
-	for _, p := range pins {
-		if got[p.Setting] != p.Value {
-			t.Errorf("beside a box setting %s the other way the run's scope says %q, want %q", p.Setting,
-				got[p.Setting], p.Value)
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("beside a box's managed %s=%s the run's scope says %q", k, v, got[k])
 		}
 	}
 }
@@ -570,5 +568,37 @@ func TestANeverGlobsDoubleStarMatchesAnyRunOfNames(t *testing.T) {
 	}
 	if claude := harnessMemory[ClaudeCodeName]; len(claude.Never) != 0 {
 		t.Errorf("Claude Code's row names Never %v; its scope is carried whole", claude.Never)
+	}
+}
+
+// A CARRIED PATH IS EXEMPT ONLY ITSELF: Hermes's curator files, hidden names
+// its row's `.hermes/**/.*` names, are carried, while the glob still judges
+// every name under them (an archived skill's .git, a temporary write beside
+// them) and every hidden name the row does not carry.
+//
+// Mutation: exempt a carried path's whole tree, match the carried list by
+// prefix, or drop a curator file from it, and a case goes red.
+func TestACarriedPathIsExemptOnlyItself(t *testing.T) {
+	t.Parallel()
+	row := harnessMemory[HermesName]
+	for rel, never := range map[string]bool{
+		".hermes/skills/.usage.json":                 false,
+		".hermes/skills/.curator_state":              false,
+		".hermes/skills/.curator_suppressed":         false,
+		".hermes/skills/.archive/old/SKILL.md":       false,
+		".hermes/skills/.archive/old/scripts/run.sh": false,
+		".hermes/skills/.archive/old/.git/HEAD":      true,
+		".hermes/skills/.archive/old/.env":           true,
+		".hermes/skills/.usage_tmp1234":              true,
+		".hermes/skills/.usage.json.lock":            true,
+		".hermes/skills/.curator_ledger.jsonl":       true,
+		".hermes/skills/.curator_state.bak":          true,
+		".hermes/skills/.hub/lock.json":              true,
+		".hermes/skills/deploy/.usage.json":          true,
+		".hermes/.archive/x":                         true,
+	} {
+		if got := row.neverCarried(rel); got != never {
+			t.Errorf("%s is never carried: %v, want %v", rel, got, never)
+		}
 	}
 }

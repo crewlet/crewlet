@@ -23,10 +23,33 @@ import (
 // hermesSkillsDir is Hermes's skills directory under its home.
 const hermesSkillsDir = "skills"
 
+// HERMES'S CURATOR KEEPS ITS STATE BESIDE THE SEAT'S SKILLS, hidden, and it is
+// the seat's, carried as one set (tools/skill_usage.py and agent/curator.py at
+// v0.23.3, read): its schedule (.curator_state), the built-ins it pruned
+// (.curator_suppressed), the skills it archived (.archive/), and .usage.json,
+// each skill's use and whether the curator manages it. Its schedule without
+// the rest would judge, against a box's fresh .usage.json, every skill the
+// seat made unused; without its schedule a box seeds a new one and defers
+// the pass a whole interval, so it never runs.
+var hermesCuratorFiles = []string{hermesSkillsDir + "/.curator_state", hermesSkillsDir + "/.curator_suppressed",
+	hermesSkillsDir + "/.archive", hermesSkillsDir + "/.usage.json"}
+
+// hermesCuratorCarried is [hermesCuratorFiles] as the row's Carried names
+// them, under the box's home.
+func hermesCuratorCarried() []string {
+	out := make([]string, 0, len(hermesCuratorFiles))
+	for _, f := range hermesCuratorFiles {
+		out = append(out, ".hermes/"+f)
+	}
+	return out
+}
+
 // hermesOthers implements [memoryOthers] for Hermes's skills: a file in a
 // directory of a seeded or hub-installed name, or in no skill's directory (a
 // seeded category's DESCRIPTION.md), is the harness's. A skill under a
 // delivered skill's name is the take's to refuse ([memoryStore.shadowing]).
+// The curator's files are the seat's, an archived built-in too
+// ([hermesCuratorFiles]).
 func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (map[string]bool, error) {
 	theirs := map[string]bool{}
 	root := paths.HermesHome()
@@ -67,7 +90,8 @@ func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read me
 	}
 	seeded := map[string]bool{}
 	for p := range listed {
-		if !strings.HasPrefix(p, hermesSkillsDir+"/") {
+		if !strings.HasPrefix(p, hermesSkillsDir+"/") ||
+			slices.ContainsFunc(hermesCuratorFiles, func(f string) bool { return within(p, f) }) {
 			continue
 		}
 		if dir, ok := hermesSkillOf(p, names); !ok || theirs[names[dir]] {
