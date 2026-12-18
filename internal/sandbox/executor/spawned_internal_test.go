@@ -1206,33 +1206,80 @@ func TestTheCountsOwnBookkeepingIsCharged(t *testing.T) {
 	}
 }
 
-// A COUNT PAST ITS ROOM BY WHAT A TALLY GREW JUDGES NOTHING: a record read
-// within the room whose tally grows past it by the ids of a thousand replies
-// leaves the count over the room with no line to drop, so the read is
-// unjudged.
-//
-// Mutation: judge a read on its records alone however far past the room
-// their tallies took it, and the count keeps more than the room, judged.
-func TestACountPastItsRoomByWhatATallyGrewJudgesNothing(t *testing.T) {
-	t.Parallel()
-	r := newSpawnedRun(t)
-	r.write(0, "")
-	r.name(1)
-	r.read()
-	room := r.keptBytes() + lineEndsBytes + 4<<10
-	r.count.spawned.heldBytes = room
+// thousandReplies is a thousand replies, each with an id of its own.
+func thousandReplies() string {
 	var b strings.Builder
 	for i := range 1000 {
 		fmt.Fprintf(&b, `{"message":{"id":"msg_many_%04d","role":"assistant","model":"m"},"type":"assistant"}`+"\n", i)
 	}
-	r.write(0, b.String())
-	got, _ := r.watched()
-	if got.Requests != 1000 {
-		t.Fatalf("the premise: a thousand replies read, counted %+v", got)
+	return b.String()
+}
+
+// A COUNT PAST ITS ROOM BY WHAT A TALLY GREW JUDGES NOTHING: a record read
+// within the room whose tally grows past it by the ids of a thousand replies
+// leaves the count over the room. Another record's line is dropped to its ends
+// to bring it back within the room, and with no line to drop, or the room
+// still passed, the read is unjudged.
+//
+// Mutation: judge a read on its records alone however far past the room
+// their tallies took it, and the count keeps more than the room, judged; drop
+// no line past the room at a read's end, and a read the drop brings within it
+// is unjudged.
+func TestACountPastItsRoomByWhatATallyGrewJudgesNothing(t *testing.T) {
+	t.Parallel()
+	// grown is what a thousand replies add to a count of two records.
+	twin := newSpawnedRun(t)
+	twin.write(0, "")
+	twin.write(1, "")
+	twin.name(2)
+	twin.read()
+	was := twin.keptBytes()
+	twin.write(0, thousandReplies())
+	twin.read()
+	grown := twin.keptBytes() - was
+	const line = 60 << 10
+	if grown <= line-lineEndsBytes {
+		t.Fatalf("the premise: a thousand replies grow the count by %d bytes, no more than a line's drop frees",
+			grown)
 	}
-	if kept := r.keptBytes(); kept <= room || !got.Unjudgeable {
-		t.Errorf("a thousand ids grown past %d bytes of room: the count keeps %d, counted %+v; want it past "+
-			"the room and unjudged", room, kept, got)
+	for _, tc := range []struct {
+		name   string
+		held   int
+		room   func(kept int) int
+		judged bool
+	}{
+		{name: "with no line to drop", room: func(kept int) int { return kept + lineEndsBytes + 4<<10 }},
+		{name: "with another's line to drop", held: line, judged: true,
+			room: func(kept int) int { return kept + grown - (line-lineEndsBytes)/2 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newSpawnedRun(t)
+			r.write(0, "")
+			if tc.held > 0 {
+				r.write(1, unfinished(1, tc.held))
+			} else {
+				r.write(1, "")
+			}
+			r.name(2)
+			r.read()
+			room := tc.room(r.keptBytes())
+			r.count.spawned.heldBytes = room
+			r.write(0, thousandReplies())
+			got, _ := r.watched()
+			if got.Requests != 1000 {
+				t.Fatalf("the premise: a thousand replies read, counted %+v", got)
+			}
+			kept := r.keptBytes()
+			if tc.judged && (kept > room || got.Unjudgeable) {
+				t.Errorf("a thousand ids grown past %d bytes of room beside a %d-byte line: the count keeps %d, "+
+					"counted %+v; want the line dropped and the read judged within the room", room, tc.held, kept, got)
+			}
+			if !tc.judged && (kept <= room || !got.Unjudgeable) {
+				t.Errorf("a thousand ids grown past %d bytes of room: the count keeps %d, counted %+v; want it past "+
+					"the room and unjudged", room, kept, got)
+			}
+		})
 	}
 }
 
@@ -1243,9 +1290,16 @@ func TestACountPastItsRoomByWhatATallyGrewJudgesNothing(t *testing.T) {
 // Mutation: keep a line past the room, and the read drops every line.
 func TestALinePastTheRoomDropsOnlyItself(t *testing.T) {
 	t.Parallel()
+	// grown is what the growing record's tally takes as it reads its line.
+	twin := newSpawnedRun(t)
+	twin.holdLines(1, 30<<10)
+	was := twin.count.spawned.records[1].measured
+	twin.write(1, unfinished(1, 60<<10))
+	twin.read()
+	grown := twin.count.spawned.records[1].measured - was
 	r := newSpawnedRun(t)
 	r.holdLines(1, 30<<10)
-	room := r.keptBytes() + lineEndsBytes + 1<<10
+	room := r.keptBytes() + lineEndsBytes + grown
 	r.count.spawned.heldBytes = room
 	r.write(1, unfinished(1, 60<<10))
 	got, _ := r.watched()
@@ -1297,5 +1351,36 @@ func TestADroppedLineWhoseReReadFailsIsReadAgain(t *testing.T) {
 	}
 	if got, _, _ := r.read(); got.Requests != 3 || got.Undecided != 0 || got.Unjudgeable {
 		t.Errorf("the read after: counted %+v, want the compaction counted whole beside the two replies", got)
+	}
+}
+
+// A ROOM THE COUNT'S BOOKKEEPING KEEPS LEAVES THE READ UNJUDGED: with the
+// bookkeeping of a thousand records leaving no room for a grown record's
+// ends, and nothing else held that a read frees, the read that leaves the
+// record judges nothing.
+//
+// Mutation: leave the bookkeeping out of what no read frees, and the read is
+// judged with the record left unread.
+func TestARoomTheCountsBookkeepingKeepsLeavesTheReadUnjudged(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	for i := range 1024 {
+		r.write(i, "")
+	}
+	r.name(1024)
+	r.read()
+	if book := r.count.spawned.booked(); book <= lineEndsBytes/2 {
+		t.Fatalf("the premise: the bookkeeping of 1,024 records is %d bytes, no more than half a line's ends", book)
+	}
+	room := r.keptBytes() + lineEndsBytes/2
+	r.count.spawned.heldBytes = room
+	r.reply(0, "msg_a")
+	got, _ := r.watched()
+	if kept := r.keptBytes(); kept > room || got.Unread != 1 {
+		t.Fatalf("the premise: the count keeps %d bytes of %d room and left %d record unread, want the grown "+
+			"one left within the room", kept, room, got.Unread)
+	}
+	if !got.Unjudgeable {
+		t.Errorf("a record left for the room the bookkeeping keeps: counted %+v, want it unjudged", got)
 	}
 }
