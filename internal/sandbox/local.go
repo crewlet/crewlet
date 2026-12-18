@@ -242,13 +242,12 @@ func (l boxLayout) runFile() string { return filepath.Join(l.records(), runRecor
 // envFile is the container runtime's --env-file. See containerBox.envArgs.
 func (l boxLayout) envFile() string { return filepath.Join(l.records(), envRecord) }
 
-// startFile records when a container box's job started and its process group IN
-// ITS CONTAINER, as the exec that started it read them off the kernel
-// ([containerBox.StartBackground]): `<start> <group> <handle>`, so
-// [containerBox.KillJob] can end every process of the job it names and nothing
-// else. Only the exec knows them: the job's first process may be gone at once.
-// A record of the engine's, out of the job's reach, since what is signalled
-// through it is read back from it.
+// groupFile records a container box's job's process group IN ITS CONTAINER, as
+// the exec that started it read it off the kernel ([containerBox.StartBackground]):
+// `<group> <handle>`, so [containerBox.KillJob] can end every process of the
+// job it names and nothing else. Only the exec knows the group: the handle is
+// the job's first process, which leads none. A record of the engine's, out of
+// the job's reach, since what is signalled through it is read back from it.
 func (l boxLayout) startFile() string { return filepath.Join(l.records(), startRecord) }
 
 // witnessFile records the engine process that last saw the box's job running,
@@ -879,7 +878,7 @@ func removeRecord(l boxLayout, name string) error {
 // containerJobStart is what a container box recorded of the job pid names as it
 // started ([boxLayout.startFile]), the zero value where there is none: another
 // job's record, or an unreadable one, which is said. The sweep then reads the
-// job's start off its first process ([sweepKnown]).
+// same words off the job's first process ([sweepKnown]).
 func containerJobStart(l boxLayout, pid int) jobStart {
 	raw, err := readRecord(l, startRecord)
 	if absent(err) {

@@ -26,9 +26,9 @@ import (
 type boxAwk struct{ name, dir string }
 
 // boxAwkNames is every awk a box's image may carry, each a prerequisite of
-// the suite (ci.yml's "install every awk and shell a box may run"): mawk
-// (Debian, Ubuntu), gawk (Fedora, RHEL, Arch), busybox's (Alpine) and BWK's
-// (macOS, a `direct` box).
+// the suite (ci.yml's "install every awk a box's pack may run"): mawk (Debian,
+// Ubuntu), gawk (Fedora, RHEL, Arch), busybox's (Alpine) and BWK's (macOS, a
+// `direct` box).
 var boxAwkNames = []string{"mawk", "gawk", "busybox", "original-awk"}
 
 // boxAwkOn is the awk name found on PATH ([prereqtest.OnPath]), as `awk` in a

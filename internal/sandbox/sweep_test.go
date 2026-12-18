@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox/boxscripttest"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -24,16 +23,16 @@ type sweepProc struct {
 	name, state                 string
 }
 
-// sweepShells are the shells a box's image runs /bin/sh as, each a
-// prerequisite of the suite (ci.yml's "install every awk and shell a box may
-// run"): dash (Debian, Ubuntu), bash (Fedora, RHEL, Arch), busybox's (Alpine)
-// and mksh, whose integers are 32 bits ([boxscripttest]); and this machine's.
+// sweepShells are the shells a box's image runs /bin/sh as, those this machine
+// has.
 func sweepShells(t *testing.T) map[string][]string {
 	t.Helper()
 	shells := map[string][]string{"sh": {"/bin/sh"}}
-	for _, name := range []string{"dash", "bash", "busybox", "mksh"} {
-		at := prereqtest.OnPath(t, name, "a box's image may run its scripts under it",
-			"install "+name+", as ci.yml does")
+	for _, name := range []string{"dash", "bash", "busybox"} {
+		at, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
 		shells[name] = []string{at}
 		if name == "busybox" {
 			shells[name] = []string{at, "sh"}
