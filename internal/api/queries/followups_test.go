@@ -51,11 +51,11 @@ func followUpSources(t *testing.T, reads *stubFollowUps) queries.Sources {
 }
 
 // A SEAT'S FOLLOW-UPS ARE ITS TRAIL (ADR-0212): each task is its model's
-// words, so the seat, its lead and an admin read them and nobody else, and a
-// refused caller's ask never reaches the reader. A one-shot says its instant,
+// words, so the seat, its lead and an admin read them all, the person one
+// works for that one alone, and nobody else any. A one-shot says its instant,
 // a recurrence its cron, each who scheduled it and whom that turn worked for.
-// Mutation: register it for everybody, and the caller leading nobody reads
-// bo's.
+// Mutation: register it for everybody, or answer a refused person every row,
+// and the caller leading nobody reads bo's.
 func TestASeatsFollowUpsAreItsTrail(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
@@ -94,12 +94,17 @@ func TestASeatsFollowUpsAreItsTrail(t *testing.T) {
 		own.handle != "bo" {
 		t.Errorf("the seat's own: %v (read %q)", err, own.handle)
 	}
-	refused := &stubFollowUps{rows: rows}
-	_, err = askHolding(t, followUpSources(t, refused), "ana", "seat_followups",
+	got, err = askHolding(t, followUpSources(t, &stubFollowUps{rows: rows}), "ana", "seat_followups",
+		map[string]any{"handle": "bo"}, slices.Clone(iam.Apps)...)
+	if mine, ok := got.(queries.FollowUpsAnswer); err != nil || !ok || len(mine.FollowUps) != 1 ||
+		mine.FollowUps[0].ID != once.ID.String() {
+		t.Errorf("the person one follow-up works for read bo's as %+v (%v), want that one alone", got, err)
+	}
+	_, err = askHolding(t, followUpSources(t, &stubFollowUps{rows: rows}), "cy", "seat_followups",
 		map[string]any{"handle": "bo"}, slices.Clone(iam.Apps)...)
 	var refusal *queries.Refusal
-	if !errors.As(err, &refusal) || refused.asked {
-		t.Errorf("a caller leading nobody read bo's: %v (asked %v)", err, refused.asked)
+	if !errors.As(err, &refusal) {
+		t.Errorf("a caller leading nobody and worked for by none read bo's: %v", err)
 	}
 }
 

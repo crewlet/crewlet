@@ -2,11 +2,14 @@ package queries
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -54,10 +57,15 @@ type FollowUpsAnswer struct {
 }
 
 // seatFollowUps answers a seat's pending follow-ups: its trail, as its
-// sessions are, since each task is its model's words ([Sources.trailSeat]).
-// An absent handle is the caller's own seat.
+// sessions are, since each task is its model's words ([Sources.trailSeat]),
+// or to a person refused it, those that work for them
+// ([Sources.followUpsFor]). An absent handle is the caller's own seat.
 func (s Sources) seatFollowUps(ctx context.Context, p Params) (any, error) {
-	seat, err := s.trailSeat(ctx, strings.TrimSpace(p.String("handle")))
+	asked := strings.TrimSpace(p.String("handle"))
+	seat, err := s.trailSeat(ctx, asked)
+	if refusal := (*Refusal)(nil); errors.As(err, &refusal) {
+		return s.followUpsFor(ctx, asked, p, refusal)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -72,6 +80,45 @@ func (s Sources) seatFollowUps(ctx context.Context, p Params) (any, error) {
 	rows := make([]FollowUpRow, 0, len(pending))
 	for _, f := range pending {
 		rows = append(rows, followUpRowOf(f))
+	}
+	return FollowUpsAnswer{Handle: seat.Handle, FollowUps: rows}, nil
+}
+
+// followUpsFor is the pending follow-ups of the agent seat asked that work
+// for a person the trail refused (ADR-0212): each decided by the trail's verb
+// on the seat, naming the seat requester it works for ([authz.Object.Named]).
+// Where none admits them, the refusal itself, so a refused reader learns
+// nothing they could not ask.
+func (s Sources) followUpsFor(ctx context.Context, asked string, p Params, refused *Refusal) (any,
+	error) {
+
+	principal, _ := iam.From(ctx)
+	seat, ok := agentSeat(s.organization(), strings.TrimPrefix(asked, "@"))
+	if principal.Kind != iam.KindPerson || principal.Seat == "" || !ok {
+		return nil, refused
+	}
+	fresh, err := Freshness(p)
+	if err != nil {
+		return nil, err
+	}
+	pending, err := s.FollowUps.FollowUps(ctx, seat.Handle, fresh)
+	if err != nil {
+		return nil, executorRefusal(err)
+	}
+	var rows []FollowUpRow
+	for _, f := range pending {
+		w := f.WorkingFor
+		if w == nil || w.Kind != types.WorkingForSeat {
+			continue
+		}
+		d := authz.Decide(ctx, principal, authz.ActionSeatTrailRead, authz.Object{Kind: authz.KindPerson,
+			ID: seat.Handle, Owner: seat.Handle, Named: []string{w.Seat}}, s.Chart, s.FleetTime)
+		if d.Allowed {
+			rows = append(rows, followUpRowOf(f))
+		}
+	}
+	if len(rows) == 0 {
+		return nil, refused
 	}
 	return FollowUpsAnswer{Handle: seat.Handle, FollowUps: rows}, nil
 }

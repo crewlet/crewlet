@@ -618,7 +618,8 @@ outlives the node and the turn that set it
   `cancel_followup`
   ([Cancelling a seat's follow-up](../reference/api-endpoints.md#cancelling-a-seats-follow-up)),
   if they hold the seat, lead it or are an administrator; the person a
-  follow-up works for cancels that one. A seat's removal takes its follow-ups.
+  follow-up works for reads and cancels that one. A seat's removal takes its
+  follow-ups.
 
 ---
 
