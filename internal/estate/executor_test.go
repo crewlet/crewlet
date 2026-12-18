@@ -230,6 +230,14 @@ func (l *logbook) Head(_ context.Context, handle, conversationKey string,
 		Siblings: []executordomain.Session{ended}, SiblingsOmitted: 1, Position: atLog(9)}, nil
 }
 
+func (l *logbook) Searched(_ context.Context, handle, conversationKey, harness string,
+	fresh statelog.Freshness) ([]executordomain.Session, error) {
+	l.asked("searched", fresh)
+	s := sessionOf(handle, endedTurn, conversationKey+"/other")
+	s.Harness = harness
+	return []executordomain.Session{s}, nil
+}
+
 func (l *logbook) Session(_ context.Context, handle, turn string,
 	fresh statelog.Freshness) (executordomain.SessionRead, error) {
 	l.asked("session", fresh)
@@ -633,6 +641,15 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	hereHead, err := here.Head(ctx, "swe", conversation, linearizable)
 	sameHere(t, "head", head, hereHead, err)
 
+	searched, err := reads.Searched(ctx, "swe", conversation, "hermes", linearizable)
+	if err != nil || len(searched) != 1 || searched[0].Harness != "hermes" ||
+		searched[0].ConversationKey != conversation+"/other" {
+		t.Fatalf("searched = (%+v, %v)", searched, err)
+	}
+	whole(t, "a searched session", searched[0])
+	hereSearched, err := here.Searched(ctx, "swe", conversation, "hermes", linearizable)
+	sameHere(t, "searched", searched, hereSearched, err)
+
 	sessionLevel := statelog.Freshness{Level: statelog.ReadSession}
 	row, err := reads.Session(ctx, "swe", liveTurn, sessionLevel)
 	if err != nil || row.Session.Turn != liveTurn || row.Session.Handle != "swe" || row.Position != atLog(7) {
@@ -1008,8 +1025,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 			t.Errorf("harness turn %d ran as %+v, want the engine's %+v", i, got, turn)
 		}
 	}
-	for _, want := range []string{"head:linearizable", "session:session", "sessions:consistent_prefix",
-		"search:linearizable", "handles:linearizable", "handles:stale", "session_held:linearizable",
+	for _, want := range []string{"head:linearizable", "searched:linearizable", "session:session",
+		"sessions:consistent_prefix", "search:linearizable", "handles:linearizable", "handles:stale", "session_held:linearizable",
 		"box_archive:linearizable", "harness_set:linearizable", "harness_sets:linearizable",
 		"harness_file:linearizable", "followups_working_for:linearizable"} {
 		if !slices.Contains(book.heard, want) {

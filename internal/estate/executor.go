@@ -33,6 +33,8 @@ import (
 type ExecutorReader interface {
 	Head(ctx context.Context, handle, conversationKey string,
 		fresh statelog.Freshness) (executordomain.Head, error)
+	Searched(ctx context.Context, handle, conversationKey, harness string,
+		fresh statelog.Freshness) ([]executordomain.Session, error)
 	Session(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executordomain.SessionRead, error)
 	Sessions(ctx context.Context, handle, cursor string, limit int,
@@ -146,6 +148,26 @@ var opExecutorHead = define("executor.head", opRead, executorDomain, false,
 		}
 		return r.Head(ctx, a.Handle, a.ConversationKey, a.Fresh)
 	}).oneAnswer()
+
+type executorSearchedArgs struct {
+	Handle          string
+	ConversationKey string
+	Harness         string
+	Fresh           statelog.Freshness
+}
+
+// The seat's other sessions a harness searching its own store is handed beside
+// the one a launch of a conversation continues, read in one transaction at the
+// caller's level: a launch asks `linearizable`. An older
+// data node answers it unknown, unserved, and the router asks the next.
+var opExecutorSearched = define("executor.searched", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorSearchedArgs) ([]executordomain.Session, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return nil, err
+		}
+		return r.Searched(ctx, a.Handle, a.ConversationKey, a.Harness, a.Fresh)
+	}).rowsTo(statelog.AnswerBytes)
 
 type executorSessionArgs struct {
 	Handle string
@@ -692,6 +714,14 @@ func (x ExecutorReads) Head(ctx context.Context, handle, conversationKey string,
 	fresh statelog.Freshness) (executordomain.Head, error) {
 	return call(ctx, x.r, opExecutorHead, nil,
 		executorHeadArgs{Handle: handle, ConversationKey: conversationKey, Fresh: fresh})
+}
+
+// Searched answers the seat's other sessions a harness searching its own
+// store is handed beside conversationKey's, at the level fresh asks for.
+func (x ExecutorReads) Searched(ctx context.Context, handle, conversationKey, harness string,
+	fresh statelog.Freshness) ([]executordomain.Session, error) {
+	return call(ctx, x.r, opExecutorSearched, nil, executorSearchedArgs{Handle: handle,
+		ConversationKey: conversationKey, Harness: harness, Fresh: fresh})
 }
 
 // Session answers one turn's row, at the level fresh asks for, and where it

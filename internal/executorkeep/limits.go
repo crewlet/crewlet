@@ -202,6 +202,24 @@ const SpoolSegmentBytes = objstore.MiB
 // names, or fresh.
 var ErrSessionTooLarge = errors.New("executorkeep: the session is over its size bound")
 
+// THE SEAT'S OTHER SESSIONS a launch hands a harness that searches its own
+// store (internal/sandbox's RunRequest.Searched), newest first; a session past
+// either bound is left out, and the launch says which.
+const (
+	// SearchedMaxSessions bounds how many the log's read answers: SIXTEEN, as
+	// many ended rows as a conversation's head read already answers in one
+	// routed reply (executordomain.MaxEndings), so the read fits where that
+	// one does. Each is read whole twice from the object store before the run
+	// starts, so the bound is also what a launch waits on.
+	SearchedMaxSessions = 16
+
+	// SearchedPlainMaxBytes bounds the plaintext they expand to together: one
+	// session's ([SessionPlainMaxBytes]), the room a box already needs for the
+	// restore of the session it continues, so its store holds at most twice
+	// that. A session stating none is counted at it, never low.
+	SearchedPlainMaxBytes = SessionPlainMaxBytes
+)
+
 // SessionPlainMaxBytes bounds one captured session's archive as it expands:
 // 256 MiB of plaintext, what its take's scrub reads (internal/sandbox/executor's
 // scrubPlainMax, which is this and says why). Text gzips past the ratio of the
