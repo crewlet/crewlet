@@ -973,23 +973,30 @@ func nameOfMeta(subject string) (string, bool) {
 // ModTime is the instant the leader stored the message — the object became
 // whole then — rather than whatever the library wrote into it.
 func (b *Backend) meta(ctx context.Context, name string) (jetstream.ObjectInfo, error) {
+	info, _, err := b.metaAt(ctx, name)
+	return info, err
+}
+
+// metaAt is [Backend.meta] and the stream sequence of the message it read,
+// set with [objstore.ErrCorrupt] too, since that message is still there.
+func (b *Backend) metaAt(ctx context.Context, name string) (jetstream.ObjectInfo, uint64, error) {
 	msg, err := b.leaderFor(metaSubject(name)).Last(ctx, metaSubject(name))
 	switch {
 	case errors.Is(err, jsapi.ErrNoMessage):
-		return jetstream.ObjectInfo{}, objstore.ErrNotFound
+		return jetstream.ObjectInfo{}, 0, objstore.ErrNotFound
 	case err != nil:
-		return jetstream.ObjectInfo{}, err
+		return jetstream.ObjectInfo{}, 0, err
 	}
 	var info jetstream.ObjectInfo
 	if err := json.Unmarshal(msg.Data, &info); err != nil {
 		// [objstore.ErrCorrupt], A DEFINITE ANSWER: the leader holds this
 		// name's metadata and it names no object anything could read — and
 		// reading it again reads the same bytes. A delete still clears it.
-		return jetstream.ObjectInfo{}, fmt.Errorf("%w: %s's metadata does not decode: %w",
+		return jetstream.ObjectInfo{}, msg.Sequence, fmt.Errorf("%w: %s's metadata does not decode: %w",
 			objstore.ErrCorrupt, name, err)
 	}
 	info.ModTime = msg.Time.UTC()
-	return info, nil
+	return info, msg.Sequence, nil
 }
 
 // live is name's metadata when it names an object, [objstore.ErrNotFound]
@@ -1788,28 +1795,47 @@ func digestOf(digest string) objstore.Hash {
 // delete the collector makes of it; and so is metadata that cannot be read,
 // whose pieces — if it names any — nothing can find any more.
 func (b *Backend) Delete(ctx context.Context, name string) error {
-	info, err := b.meta(ctx, name)
+	info, seq, err := b.metaAt(ctx, name)
 	switch {
 	case errors.Is(err, objstore.ErrNotFound):
 		return nil
 	case err != nil && !errors.Is(err, objstore.ErrCorrupt):
 		return fmt.Errorf("natsobj: delete %s: %w", name, err)
 	}
-	if err := b.purge(ctx, metaSubject(name)); err != nil {
+	if err := b.purgeThrough(ctx, metaSubject(name), seq); err != nil {
 		return fmt.Errorf("natsobj: delete %s: purge its metadata: %w", name, err)
 	}
 	if info.NUID == "" {
 		return nil
 	}
-	if err := b.purge(ctx, pieceSubject(info.NUID)); err != nil {
+	// A put stores every piece before its metadata, so the bound read off
+	// the metadata holds every piece it names.
+	if err := b.purgeThrough(ctx, pieceSubject(info.NUID), seq); err != nil {
 		return fmt.Errorf("natsobj: delete %s: purge its pieces: %w", name, err)
 	}
 	return nil
 }
 
-// purge removes every message on subject, asked as a metadata write is
-// ([jsprovision.Timing.Write]): a purge of a subject asked twice removes what
-// it removed once.
+// purgeThrough removes subject's messages up to and including the stream
+// sequence seq, asked as a metadata write is ([jsprovision.Timing.Write]),
+// which asks again after a request nobody answered or one a member answered
+// while it had not seen its leader, so the leader may apply both.
+//
+// THE BOUND IS WHAT MAKES THAT SAFE: a second purge removes nothing written
+// after the message the delete read, where one by subject alone would remove
+// an object put under the name in between. That a name is never reused
+// ([objstore.Key]) is why it rarely matters, not what the delete rests on.
+func (b *Backend) purgeThrough(ctx context.Context, subject string, seq uint64) error {
+	return b.timing.Write(ctx, func(ctx context.Context) error {
+		// The server keeps from the sequence named: seq+1 keeps what follows.
+		return b.stream.Purge(ctx, jetstream.WithPurgeSubject(subject), jetstream.WithPurgeSequence(seq+1))
+	}, nil)
+}
+
+// purge removes every message on subject, asked again as [Backend.purgeThrough]
+// is. Abandon's alone: an abandoned upload's pieces have no message read
+// before to bound them, and nothing writes them again, since a NUID is one
+// put's.
 func (b *Backend) purge(ctx context.Context, subject string) error {
 	return b.timing.Write(ctx, func(ctx context.Context) error {
 		return b.stream.Purge(ctx, jetstream.WithPurgeSubject(subject))

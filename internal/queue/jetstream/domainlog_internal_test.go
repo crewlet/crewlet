@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -645,8 +646,10 @@ type failedRebuildJS struct {
 	// for nothing.
 	held *jetstream.ConsumerInfo
 
-	// deleteErr refuses the delete, so the consumer stays where it was.
-	deleteErr error
+	// deleteErr refuses the delete, so the consumer stays where it was:
+	// every delete, or the first deleteRefusals where that is above zero.
+	deleteErr      error
+	deleteRefusals int
 	// createErr refuses the create; with createLands the consumer is
 	// placed all the same, which is a create whose answer was not the
 	// outcome.
@@ -676,7 +679,7 @@ func (f *failedRebuildJS) Consumer(context.Context, string, string) (jetstream.C
 
 func (f *failedRebuildJS) DeleteConsumer(context.Context, string, string) error {
 	f.deletes++
-	if f.deleteErr != nil {
+	if f.deleteErr != nil && (f.deleteRefusals == 0 || f.deletes <= f.deleteRefusals) {
 		return f.deleteErr
 	}
 	f.held = nil
@@ -703,9 +706,26 @@ func (f *failedRebuildJS) Stream(context.Context, string) (jetstream.Stream, err
 	return firstSurvivorStream{first: 1}, nil
 }
 
+// failedRebuild is one case of [TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime].
+type failedRebuild struct {
+	name string
+	js   *failedRebuildJS
+	// cause is the refusal the failed open must carry; nil for an
+	// open that comes up.
+	cause error
+	// lookups is how many times the open asks for the consumer: its
+	// own lookup, and the read-back only where one can change the
+	// answer.
+	lookups int
+	// holds is the creation instant of the consumer a kept handle
+	// names, and logged the line it is kept under.
+	holds  time.Time
+	logged string
+}
+
 // A FAILED REBUILD LEAVES A NODE ON ITS OLD CONSUMER ONLY WHEN THAT COSTS TIME
-// RATHER THAN RECORDS — the boot whose metadata group answers JSClusterNotAvail,
-// an answer and so not re-asked:
+// RATHER THAN RECORDS, whichever way the delete failed: refused, or answered
+// that the metadata group has no leader until its budget ended:
 //
 //   - BEHIND and IN FLIGHT keep whichever consumer a lookup finds (a create
 //     can place it and still report failure), and the node comes up.
@@ -717,8 +737,12 @@ func (f *failedRebuildJS) Stream(context.Context, string) (jetstream.Stream, err
 // every fetch for the life of the process while the boot reports success.
 func TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime(t *testing.T) {
 	t.Parallel()
-	// The answer a leaderless metadata group sends, and an answer is not
-	// re-asked; the create's is an ordinary refusal of the same kind.
+	// The broker's refusal of a delete it could not make (the last arm of
+	// jsConsumerDeleteRequest), and of a lookup it could not answer.
+	refused := &jetstream.APIError{Code: 500,
+		ErrorCode: jetstream.ErrorCode(server.JSStreamGeneralErrorF), Description: "consumer delete failed"}
+	// The answer a leaderless metadata group sends, which is asked again
+	// until the delete's budget ends ([jsprovision.Timing.Ask]).
 	notAvailable := &jetstream.APIError{Code: 503, ErrorCode: 10008,
 		Description: "JetStream system temporarily unavailable"}
 	createRefused := &jetstream.APIError{Code: 500,
@@ -735,103 +759,146 @@ func TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime(t *testing.T) {
 	behind, inFlight := left(2, 2, 0), left(4, 2, 2)
 	acknowledged, delivered := left(6, 6, 0), left(6, 4, 2)
 
-	for _, tc := range []struct {
-		name string
-		js   *failedRebuildJS
-		// cause is the refusal the failed open must carry; nil for an
-		// open that comes up.
-		cause error
-		// lookups is how many times the open asks for the consumer: its
-		// own lookup, and the read-back only where one can change the
-		// answer.
-		lookups int
-		// holds is the creation instant of the consumer a kept handle
-		// names, and logged the line it is kept under.
-		holds  time.Time
-		logged string
-	}{
-		{name: "behind, delete refused",
-			js:      &failedRebuildJS{held: behind, deleteErr: notAvailable},
-			lookups: 2, holds: lastRun,
-			logged: "jetstream_domain_consumer_rebuild_failed"},
-		{name: "in flight, delete refused",
-			js:      &failedRebuildJS{held: inFlight, deleteErr: notAvailable},
-			lookups: 2, holds: lastRun,
-			logged: "jetstream_domain_consumer_rebuild_failed"},
-		{name: "in flight, create refused after placing it",
-			js: &failedRebuildJS{held: inFlight, createErr: createRefused,
-				createLands: true},
-			lookups: 2, holds: rebuiltAt,
-			logged: "jetstream_domain_consumer_rebuilt"},
-		{name: "acknowledged past, delete refused",
-			js:    &failedRebuildJS{held: acknowledged, deleteErr: notAvailable},
-			cause: notAvailable, lookups: 1},
-		{name: "delivered past, delete refused",
-			js:    &failedRebuildJS{held: delivered, deleteErr: notAvailable},
-			cause: notAvailable, lookups: 1},
-		{name: "acknowledged past, create refused after placing it",
-			js: &failedRebuildJS{held: acknowledged, createErr: createRefused,
-				createLands: true},
-			cause: createRefused, lookups: 1},
-		{name: "behind, deleted and not created again",
-			js:    &failedRebuildJS{held: behind, createErr: createRefused},
-			cause: createRefused, lookups: 2},
-		{name: "in flight, delete refused and the broker cannot say what it holds",
-			js: &failedRebuildJS{held: inFlight, deleteErr: notAvailable,
-				readBackErr: notAvailable},
-			cause: notAvailable, lookups: 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var logged bytes.Buffer
-			q := &Queue{js: tc.js, cfg: Config{ClusterName: "crewlet-test"},
-				log: slog.New(slog.NewTextHandler(&logged, nil))}
-
-			cons, err := q.DomainConsumer(t.Context(), "CREWLET_PAGES_LOG", "node-0", 4)
-			if tc.js.deletes != 1 {
-				t.Fatalf("the rebuild's delete was asked %d time(s), want once — "+
-					"this case stages a consumer that disagrees with the "+
-					"checkpoint and nothing else", tc.js.deletes)
-			}
-			if tc.js.lookups != tc.lookups {
-				t.Errorf("the open looked the consumer up %d time(s), want %d — "+
-					"what the broker holds after a failed rebuild is asked where "+
-					"it can keep the node up, and only there", tc.js.lookups,
-					tc.lookups)
-			}
-			if tc.cause != nil {
-				if err == nil {
-					t.Fatal("a consumer whose rebuild failed was kept where a node " +
-						"left reading it can wait for ever, or where the broker " +
-						"holds none or cannot say, and the boot reported success")
-				}
-				if !errors.Is(err, tc.cause) {
-					t.Errorf("the failed open does not carry the refusal it "+
-						"failed on (%v): %v", tc.cause, err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("a consumer whose drift costs only time failed the boot "+
-					"when its rebuild failed: %v", err)
-			}
-			held, err := cons.consumerFor(t.Context())
-			if err != nil {
-				t.Fatalf("the kept handle names no consumer: %v", err)
-			}
-			if got := held.CachedInfo().Created; !got.Equal(tc.holds) {
-				t.Fatalf("the kept handle names the consumer created %s, want the "+
-					"one the broker holds, created %s — a handle naming the "+
-					"wrong one fails every fetch for the life of the process",
-					got, tc.holds)
-			}
-			if line := logLine(t, &logged, tc.logged); !strings.Contains(line, "level=WARN") &&
-				tc.logged == "jetstream_domain_consumer_rebuild_failed" {
-				t.Errorf("a consumer kept after its rebuild failed was not "+
-					"reported as a warning: %s", line)
-			}
-		})
+	// cases fails each rebuild's delete with deleteErr.
+	cases := func(deleteErr error) []failedRebuild {
+		return []failedRebuild{
+			{name: "behind, delete refused",
+				js:      &failedRebuildJS{held: behind, deleteErr: deleteErr},
+				lookups: 2, holds: lastRun,
+				logged: "jetstream_domain_consumer_rebuild_failed"},
+			{name: "in flight, delete refused",
+				js:      &failedRebuildJS{held: inFlight, deleteErr: deleteErr},
+				lookups: 2, holds: lastRun,
+				logged: "jetstream_domain_consumer_rebuild_failed"},
+			{name: "in flight, create refused after placing it",
+				js: &failedRebuildJS{held: inFlight, createErr: createRefused,
+					createLands: true},
+				lookups: 2, holds: rebuiltAt,
+				logged: "jetstream_domain_consumer_rebuilt"},
+			{name: "acknowledged past, delete refused",
+				js:    &failedRebuildJS{held: acknowledged, deleteErr: deleteErr},
+				cause: deleteErr, lookups: 1},
+			{name: "delivered past, delete refused",
+				js:    &failedRebuildJS{held: delivered, deleteErr: deleteErr},
+				cause: deleteErr, lookups: 1},
+			{name: "acknowledged past, create refused after placing it",
+				js: &failedRebuildJS{held: acknowledged, createErr: createRefused,
+					createLands: true},
+				cause: createRefused, lookups: 1},
+			{name: "behind, deleted and not created again",
+				js:    &failedRebuildJS{held: behind, createErr: createRefused},
+				cause: createRefused, lookups: 2},
+			{name: "in flight, delete refused and the broker cannot say what it holds",
+				js: &failedRebuildJS{held: inFlight, deleteErr: deleteErr,
+					readBackErr: refused},
+				cause: deleteErr, lookups: 2},
+		}
 	}
+	for _, failed := range []struct {
+		name string
+		err  error
+		// once is whether the delete is asked exactly once, else again
+		// until its budget ends.
+		once bool
+	}{
+		{name: "refused", err: refused, once: true},
+		{name: "leaderless past its budget", err: notAvailable},
+	} {
+		for _, tc := range cases(failed.err) {
+			if !failed.once && tc.js.deleteErr == nil {
+				continue // the delete is answered; only the create fails
+			}
+			t.Run(failed.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				// In the bubble an election that outlasts the delete's
+				// budget passes at once.
+				inBubble(t, func(t *testing.T) {
+					failedRebuildCase(t, tc, failed.once)
+				})
+			})
+		}
+	}
+}
+
+// failedRebuildCase opens a domain consumer on js, whose rebuild fails, and
+// holds the open to what [TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime]
+// says of it.
+func failedRebuildCase(t *testing.T, tc failedRebuild, once bool) {
+	js, cause, lookups, holds, logged := tc.js, tc.cause, tc.lookups, tc.holds, tc.logged
+	var out bytes.Buffer
+	q := &Queue{js: js, cfg: Config{ClusterName: "crewlet-test"},
+		log: slog.New(slog.NewTextHandler(&out, nil))}
+
+	cons, err := q.DomainConsumer(t.Context(), "CREWLET_PAGES_LOG", "node-0", 4)
+	switch {
+	case once && js.deletes != 1:
+		t.Fatalf("the rebuild's delete was asked %d time(s), want once — "+
+			"this case stages a consumer that disagrees with the "+
+			"checkpoint and nothing else", js.deletes)
+	case !once && js.deletes < 2:
+		t.Fatalf("the rebuild's delete was asked %d time(s) while its "+
+			"group had no leader, want it asked again",
+			js.deletes)
+	}
+	if js.lookups != lookups {
+		t.Errorf("the open looked the consumer up %d time(s), want %d — "+
+			"what the broker holds after a failed rebuild is asked where "+
+			"it can keep the node up, and only there", js.lookups,
+			lookups)
+	}
+	if cause != nil {
+		if err == nil {
+			t.Fatal("a consumer whose rebuild failed was kept where a node " +
+				"left reading it can wait for ever, or where the broker " +
+				"holds none or cannot say, and the boot reported success")
+		}
+		if !errors.Is(err, cause) {
+			t.Errorf("the failed open does not carry the refusal it "+
+				"failed on (%v): %v", cause, err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("a consumer whose drift costs only time failed the boot "+
+			"when its rebuild failed: %v", err)
+	}
+	held, err := cons.consumerFor(t.Context())
+	if err != nil {
+		t.Fatalf("the kept handle names no consumer: %v", err)
+	}
+	if got := held.CachedInfo().Created; !got.Equal(holds) {
+		t.Fatalf("the kept handle names the consumer created %s, want the "+
+			"one the broker holds, created %s — a handle naming the "+
+			"wrong one fails every fetch for the life of the process",
+			got, holds)
+	}
+	if line := logLine(t, &out, logged); !strings.Contains(line, "level=WARN") &&
+		logged == "jetstream_domain_consumer_rebuild_failed" {
+		t.Errorf("a consumer kept after its rebuild failed was not "+
+			"reported as a warning: %s", line)
+	}
+}
+
+// A REBUILD WHOSE DELETE MEETS AN ELECTION COMPLETES ONCE IT ENDS: a member
+// answering that the metadata group has no leader says nothing of the
+// consumer, so the delete is asked again ([jsprovision.Timing.Ask]) and the
+// node comes up on the consumer rebuilt at its checkpoint.
+//
+// Mutation: take the leaderless answer as the delete's, and the consumer the
+// last run left is kept.
+func TestARebuildWhoseDeleteMeetsAnElectionCompletes(t *testing.T) {
+	t.Parallel()
+	notAvailable := &jetstream.APIError{Code: 503, ErrorCode: 10008,
+		Description: "JetStream system temporarily unavailable"}
+	behind := &jetstream.ConsumerInfo{Created: time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC),
+		Config:    domainConsumerConfig("statelog__failed", 0),
+		Delivered: jetstream.SequenceInfo{Stream: 2}, AckFloor: jetstream.SequenceInfo{Stream: 2}}
+	inBubble(t, func(t *testing.T) {
+		failedRebuildCase(t, failedRebuild{
+			js:      &failedRebuildJS{held: behind, deleteErr: notAvailable, deleteRefusals: 1},
+			lookups: 1, holds: rebuiltAt, logged: "jetstream_domain_consumer_rebuilt",
+		}, false)
+	})
 }
 
 // droppedDeleteJS is a metadata group that drops the first delete it is asked

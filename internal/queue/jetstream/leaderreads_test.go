@@ -849,3 +849,41 @@ func TestOnlyAMembersOwnConnectionCrossesNoLink(t *testing.T) {
 			"of its largest record and no crossing, %v", log.arrival, want)
 	}
 }
+
+// A DOMAIN CONSUMER'S OPEN WAITS OUT A LOOKUP ANSWERED THAT THE GROUP HAS NO
+// LEADER: a node restarting while a group or the metadata group elects is told
+// 503, err_code 10008, which says nothing about its consumer, and its boot
+// failed on that first answer rather than waiting inside its deadline (#2770).
+// Released, the next lookup finds no consumer and the open creates it.
+//
+// Mutation: take a leaderless answer as one in jsprovision's hedge, and the
+// open returns the election.
+func TestADomainConsumersOpenWaitsOutALeaderlessLookup(t *testing.T) {
+	t.Parallel()
+	ns, q := accountQueue(t, probeDomain())
+	stream := probeDomain().Name
+	held := jsapitest.Hold(t, ns, jsapitest.ConsumerInfo(stream, domainConsumerName(stream, "node-a")),
+		nats.Token(leaderReadsToken))
+	type opened struct {
+		cons *DomainConsumer
+		err  error
+	}
+	done := make(chan opened, 1)
+	go func() {
+		cons, err := q.DomainConsumer(t.Context(), stream, "node-a", 0)
+		done <- opened{cons, err}
+	}()
+	first, err := held.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.Release()
+	if err := first.Leaderless(); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("the open failed on a leaderless lookup: %v", got.err)
+	}
+	got.cons.Close()
+}
