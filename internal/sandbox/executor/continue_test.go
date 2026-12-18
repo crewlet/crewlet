@@ -651,16 +651,24 @@ func TestABoxsClaudeCodeReleaseCannotChangeUnderItsSession(t *testing.T) {
 // A CLAUDE CODE RUN STARTS WITH ITS WORKFLOWS AS ITS ENTRY SAYS, on a release
 // below the settings pin's floor too, whose environment alone says it: off over
 // the seat's own value, unless the entry turns them on, where the switch is not
-// set at all.
+// set at all; a run with no turn cap starts with them off whatever its entry
+// says.
 //
 // Mutation: drop CLAUDE_CODE_DISABLE_WORKFLOWS from claudeSessionLayout's pins,
-// or pin it whatever the entry says, and a case goes red.
+// pin it whatever the entry says, or leave it off an uncapped run, and a case
+// goes red.
 func TestAClaudeRunStartsWithItsWorkflowsOff(t *testing.T) {
 	t.Parallel()
 	for _, release := range []string{"2.1.309", "2.1.310"} {
+		runner, box := sessionBox(t, release)
+		runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin", Workflows: true})
+		if env := strings.Split(boxFile(t, box, box.Home()+"/env"), "\n"); !slices.Contains(env,
+			"CLAUDE_CODE_DISABLE_WORKFLOWS=1") {
+			t.Errorf("%s: an uncapped run on an entry with workflows on starts without the switch at 1", release)
+		}
 		for _, on := range []bool{false, true} {
 			runner, box := sessionBox(t, release)
-			req := sandbox.RunRequest{Brief: "begin", Workflows: on}
+			req := sandbox.RunRequest{Brief: "begin", Workflows: on, Limits: sandbox.Limits{MaxTurns: 5}}
 			if !on {
 				req.Env = map[string]string{"CLAUDE_CODE_DISABLE_WORKFLOWS": "0"}
 			}

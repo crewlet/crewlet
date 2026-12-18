@@ -396,3 +396,126 @@ func TestALiveCountHoldsBoundedUnfinishedLines(t *testing.T) {
 		t.Errorf("once their lines end, 4 agents are counted %d", got.Requests)
 	}
 }
+
+// nameThese has the script name exactly the run's sub-agents in agents.
+func (r *spawnedRun) nameThese(agents []int) {
+	r.t.Helper()
+	var b strings.Builder
+	for _, i := range agents {
+		fmt.Fprintf(&b, "0 %s\n", r.agent(i))
+	}
+	if err := os.WriteFile(PathsFor(r.box).ClaudeAgentRecords(), []byte(b.String()), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// unfinished is the start of the i-th sub-agent's reply, n bytes of its text
+// and no end; finished ends it.
+func unfinished(i, n int) string {
+	return fmt.Sprintf(`{"isSidechain":true,"message":{"id":"msg_long_%d","type":"message","role":"assistant",`+
+		`"model":"m","content":[{"type":"text","text":"%s`, i, strings.Repeat("x", n))
+}
+
+const finished = `"}]},"type":"assistant"}` + "\n"
+
+// A LIVE COUNT THAT CANNOT READ A RECORD SAYS SO: with one record's unfinished
+// line holding past the count's bound, two others that grew are left unread,
+// and the count names each as a request it may hide, so a capped run is not
+// judged within its cap on what was not read.
+//
+// Mutation: leave the unread records out of the count, and it goes red.
+func TestALiveCountThatCannotReadARecordSaysSo(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRunReading(t, 1<<10)
+	r.count.spawned.heldBytes = 4 << 10
+	r.write(0, unfinished(0, 6<<10))
+	r.reply(1, "msg_a")
+	r.reply(2, "msg_b")
+	r.name(3)
+	for range 8 {
+		r.read()
+	}
+	if got, _, _ := r.read(); got.Requests != 2 || got.Undecided != 0 {
+		t.Fatalf("before: counted %+v, want 2 decided", got)
+	}
+	r.reply(1, "msg_c")
+	r.reply(2, "msg_d")
+	if got, _, _ := r.read(); got.Requests != 2 || got.Undecided != 2 || !got.PastCap(3) {
+		t.Errorf("two records left unread: counted %+v, want 2 and 2 undecided, past a cap of 3", got)
+	}
+}
+
+// THE RECORD HOLDING THE MOST IS READ FIRST: with more records due than a read
+// reads, each waiting on its bound, the record whose unfinished line holds
+// them is read at every read, so its line ends and frees them.
+//
+// Mutation: order the due records by when they were read alone, and its line
+// is never read to its end.
+func TestTheRecordHoldingTheMostIsReadFirst(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRunReading(t, 1<<10)
+	r.count.spawned.heldBytes = 4 << 10
+	const others = spawnedReadsMost + 44
+	r.write(0, unfinished(0, 6<<10))
+	for i := 1; i <= others; i++ {
+		r.write(i, "")
+	}
+	r.name(others + 1)
+	for range 8 {
+		r.read()
+	}
+	for i := 1; i <= others; i++ {
+		r.reply(i, fmt.Sprintf("msg_%d", i))
+	}
+	r.read()
+	r.write(0, finished)
+	var got sandbox.RequestCount
+	for range 3 {
+		if got, _, _ = r.read(); got.Requests > 0 {
+			break
+		}
+	}
+	if got.Requests == 0 {
+		t.Errorf("the line holding the others ended, and the count is %+v: it was never read", got)
+	}
+}
+
+// A SMALL GROWTH IS READ BESIDE A HELD LINE: a record's read is weighed by what
+// the listing shows it grew, not by a whole read, so a reply beside one
+// record's unfinished line is read at once.
+//
+// Mutation: weigh every read as a whole one, and the reply waits.
+func TestASmallGrowthIsReadBesideAHeldLine(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRunReading(t, 4<<10)
+	r.count.spawned.heldBytes = 4 << 10
+	r.write(0, unfinished(0, 1<<10))
+	r.write(1, "")
+	r.name(2)
+	r.read()
+	r.reply(1, "msg_a")
+	if got, _, _ := r.read(); got.Requests != 1 || got.Undecided != 0 {
+		t.Errorf("a reply beside a 1 KiB unfinished line: counted %+v, want 1 decided", got)
+	}
+}
+
+// A RECORD THE LISTING NAMED GROWN IS READ BEFORE ONES IT DID NOT NAME: of 300
+// names given before it of records that are not there, none waits a record
+// that grew.
+//
+// Mutation: order due records by when they were read alone, and the record
+// waits behind the names.
+func TestARecordTheListingNamedGrownIsReadFirst(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	const junk = 300
+	agents := make([]int, 0, junk+1)
+	for i := range junk {
+		agents = append(agents, 1000+i)
+	}
+	r.reply(0, "msg_real")
+	r.nameThese(append(agents, 0))
+	if got, _, _ := r.read(); got.Requests != 1 {
+		t.Errorf("the grown record behind %d names of none is counted %d, want 1", junk, got.Requests)
+	}
+}

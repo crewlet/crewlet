@@ -318,13 +318,21 @@ const claudeWorkflowsOff = "CLAUDE_CODE_DISABLE_WORKFLOWS"
 // TestAWorkflowAgentIsRefusedTheWebWhenItsEntryDeniesIt).
 func claudeDisallowedTools(req sandbox.RunRequest) []string {
 	var tools []string
-	if !req.Workflows {
+	if !claudeWorkflowsOn(req) {
 		tools = slices.Clone(claudeWorkflowTools)
 	}
 	if req.WebDenied {
 		tools = append(tools, "WebFetch", "WebSearch")
 	}
 	return tools
+}
+
+// claudeWorkflowsOn reports whether req's run is offered Claude Code's
+// workflows: its entry turns them on and the run has a turn cap, the one bound
+// on a workflow's agents. Config refuses an uncapped seat on such an entry; a
+// revision applied past that rule (a newer peer's) still runs none uncapped.
+func claudeWorkflowsOn(req sandbox.RunRequest) bool {
+	return req.Workflows && req.Limits.MaxTurns > 0
 }
 
 // claudeRelease opens every Claude Code run's script: it reads the box's
@@ -923,7 +931,7 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	if err = box.WriteFile(ctx, paths.ClaudeNoProxy(), []byte(list)); err != nil {
 		return "", fmt.Errorf("executor: writing the Claude Code settings' NO_PROXY entries: %w", err)
 	}
-	pin := claudeSettingsPin(claudeCodeWindow(req.Model), req.Workflows)
+	pin := claudeSettingsPin(claudeCodeWindow(req.Model), claudeWorkflowsOn(req))
 	maps.Copy(pin, bypass)
 	if err = writeClaudeSettingsPair(ctx, box, paths.ClaudeSettings(), paths.ClaudeSettingsPinned(),
 		newClaudeSettings(bypass), newClaudePinnedSettings(pin)); err != nil {
@@ -1129,7 +1137,7 @@ func (ClaudeCode) Pins(ctx context.Context, req sandbox.RunRequest, paths Paths)
 				"window, so the run compacts at the fallback window; the harness lowers it to the "+
 				"model's own window where that is smaller")
 	}
-	return claudeSessionLayout(paths, window, req.Workflows)
+	return claudeSessionLayout(paths, window, claudeWorkflowsOn(req))
 }
 
 // claudeProjectDir is the name every Claude Code run in a box files its

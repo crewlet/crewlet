@@ -98,36 +98,39 @@ func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 	}
 }
 
-// A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS UNLESS ITS ENTRY TURNS THEM ON, AND
-// ITS WEB WHERE THE ENTRY DENIES IT, all on one --disallowedTools, which on
-// 2.1.322 and 2.1.330 refused them under bypassPermissions, in subagents and a
-// workflow's agents too (TestAWorkflowAgentIsRefusedTheWebWhenItsEntryDeniesIt).
-// The list takes values until the next flag, so nothing but those names stands
-// before one, and a run refused nothing has no list. Read off the argv the
-// harness was started with, since a run's script adds flags of its own.
+// A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS UNLESS ITS ENTRY TURNS THEM ON AND
+// IT HAS A TURN CAP, AND ITS WEB WHERE THE ENTRY DENIES IT, all on one
+// --disallowedTools, which on 2.1.322 and 2.1.330 refused them in subagents and
+// a workflow's agents too (TestAWorkflowAgentIsRefusedTheWebWhenItsEntryDeniesIt).
+// The list takes values until the next flag, so only those names stand before
+// one; a run refused nothing has none. Read off the argv the harness started
+// with, since a run's script adds flags of its own.
 //
-// Mutation: drop the list, leave a tool off it, refuse the workflows of a run
-// that turns them on, or add a second list, in either spelling, where the
-// launch is built or where the script adds its flags.
+// Mutation: drop the list, leave a tool off it, refuse the workflows of a capped
+// run that turns them on, offer them to an uncapped one, or add a second list,
+// in either spelling, and a case goes red.
 func TestAClaudeRunIsRefusedItsWorkflowsAndADeniedWeb(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		denied, workflows bool
+		turns             int
 		want              []string
-	}{{false, false, []string{"Workflow"}}, {true, false, []string{"Workflow", "WebFetch", "WebSearch"}},
-		{true, true, []string{"WebFetch", "WebSearch"}}, {false, true, nil}} {
+	}{{false, false, 5, []string{"Workflow"}}, {true, false, 5, []string{"Workflow", "WebFetch", "WebSearch"}},
+		{true, true, 5, []string{"WebFetch", "WebSearch"}}, {false, true, 5, nil},
+		{false, true, 0, []string{"Workflow"}}, {true, true, 0, []string{"Workflow", "WebFetch", "WebSearch"}}} {
 		for _, release := range []string{"2.1.322", "2.1.330"} {
-			claudeRefusal(t, release, c.denied, c.workflows, c.want)
+			claudeRefusal(t, release, c.denied, c.workflows, c.turns, c.want)
 		}
 	}
 }
 
-// claudeRefusal checks the --disallowedTools a run on release, its web denied
-// and its workflows on or not, is started with against want.
-func claudeRefusal(t *testing.T, release string, denied, workflows bool, want []string) {
+// claudeRefusal checks the --disallowedTools a run on release, its web denied,
+// its workflows on or not and its turn cap turns, is started with against want.
+func claudeRefusal(t *testing.T, release string, denied, workflows bool, turns int, want []string) {
 	t.Helper()
 	runner, b := sessionBox(t, release)
-	runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied, Workflows: workflows})
+	runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied, Workflows: workflows,
+		Limits: sandbox.Limits{MaxTurns: turns}})
 	argv := argvOf(t, b)
 	var lists [][]string
 	for i, arg := range argv {
@@ -150,11 +153,11 @@ func claudeRefusal(t *testing.T, release string, denied, workflows bool, want []
 	// ONE FLAG: nothing here says whether Claude Code joins a second list or drops the first.
 	switch {
 	case want == nil && len(lists) != 0:
-		t.Errorf("%s, web denied %v, workflows %v: the run is refused %q, want no list: %q", release, denied,
-			workflows, lists, argv)
+		t.Errorf("%s, web denied %v, workflows %v, cap %d: the run is refused %q, want no list: %q", release,
+			denied, workflows, turns, lists, argv)
 	case want != nil && (len(lists) != 1 || !slices.Equal(lists[0], want)):
-		t.Errorf("%s, web denied %v, workflows %v: the run is refused %q, want one list of %q: %q", release,
-			denied, workflows, lists, want, argv)
+		t.Errorf("%s, web denied %v, workflows %v, cap %d: the run is refused %q, want one list of %q: %q",
+			release, denied, workflows, turns, lists, want, argv)
 	}
 }
 

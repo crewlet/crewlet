@@ -913,7 +913,7 @@ func TestAClaudeRunsPinnedSettingsHoldItsWorkflowsSwitch(t *testing.T) {
 		b := sandbox.NewFakeSandbox("box-1")
 		p := executor.PathsFor(b)
 		if _, err := claude().WriteConfig(t.Context(), b, sandbox.RunRequest{Brief: "x", Workflows: on,
-			Steer: steerWiring, MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
+			Limits: sandbox.Limits{MaxTurns: 5}, Steer: steerWiring, MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
 				URL: "http://127.0.0.1:7/mcp/tok", AlwaysLoaded: true}}}, executor.Session{}, p); err != nil {
 			t.Fatalf("WriteConfig: %v", err)
 		}

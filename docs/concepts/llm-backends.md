@@ -583,7 +583,9 @@ too while any seat whose executor can launch on the entry, its chain's
 fallbacks included, has no turn cap (its `sandbox.max_turns`, else
 `providers.sandbox.default_max_turns`), naming the seat's `sandbox.max_turns`:
 the cap is all that holds a workflow's agents, and a run is charged only once it
-ends, so an uncapped run's agents would spend without bound until then.
+ends, so an uncapped run's agents would spend without bound until then. A run
+with no turn cap is offered no workflow whatever its entry says, so a revision
+that reached a node past that rule still runs none uncapped.
 
 **A run with workflows on** is offered its harness's workflow tools: Claude
 Code's `Workflow`, Copilot's `dynamic_workflows_manage` and

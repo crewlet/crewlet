@@ -608,7 +608,7 @@ Runs headless:
 - A run not wired to notes: `--settings <home>/.crewlet/claude-settings.json` (the settings every run has, nothing else) and `--append-system-prompt-file <home>/.crewlet/system.md`, a run that starts [its own skills](#a-runs-own-skills)' hook or [its checkouts'](#a-claude-code-run-is-handed-its-repositories-instructions-and-skills) among them.
 - From 2.1.310 each settings file is handed as its pinned copy, its name ending `-pinned.json`, which adds [the pin of its compaction point and of what a resume loads](#a-claude-code-runs-session); a run with the bridge is handed its guarded copy instead, ending `-guarded.json`, which adds the bridge's guard ([below](#claude-code)).
 - `--model` from the entry; `--max-turns` from the run's turn cap.
-- `--disallowedTools` refuses the `Workflow` tool unless the entry turns [workflows](llm-backends.md#workflows) on, and the web tools where the entry denies them; a run refused neither has no such flag.
+- `--disallowedTools` refuses the `Workflow` tool unless the entry turns [workflows](llm-backends.md#workflows) on and the run has a turn cap, and the web tools where the entry denies them; a run refused neither has no such flag.
 - `--mcp-config <file>` names the bridge (the engine's own tools and each of the seat's MCP servers), the seat's in-box servers, and every server its own configuration declares ([MCP inside the sandbox](#mcp-inside-the-sandbox)).
 - `--plugin-dir <home>/.crewlet/claude-skills` carries the seat's [own skills](#a-runs-own-skills) on Claude Code 2.1.118 or later, and `--plugin-dir <home>/.crewlet/claude-checkouts` the hook that hands [a checkout cloned during the run](#a-claude-code-run-is-handed-its-repositories-instructions-and-skills) its skills, on 2.1.310 or later.
 - The session: `--session-id <id>` for one it starts, `--resume <id>` for one it continues ([below](#a-claude-code-runs-session)).
@@ -676,7 +676,7 @@ A read under a checkout later loads its `CLAUDE.md` files and rules again, as Cl
 - `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, so no notes the harness wrote for itself ride a session into a later run unseen (the rule a call on the engine host keeps too, [LLM Backends](llm-backends.md#the-executors-run-in-a-box)).
 - `CLAUDE_CODE_AUTO_COMPACT_WINDOW` as the context window of the model the run works under ([What a continued launch costs](#what-a-continued-launch-costs)), whatever the seat or image set.
 - `DISABLE_AUTOUPDATER=1`, so the release in a box never changes under a session it holds ([A relaunch continues the turn's session](#a-relaunch-continues-the-turns-session)).
-- `CLAUDE_CODE_DISABLE_WORKFLOWS=1`, so a run starts no [workflow](llm-backends.md#workflows), whose agents `--max-turns` does not stop; `--disallowedTools` refuses the `Workflow` tool beside it. A run whose entry turns workflows on has the switch left unset and the tool offered, and the engine's count holds its agents to the cap.
+- `CLAUDE_CODE_DISABLE_WORKFLOWS=1`, so a run starts no [workflow](llm-backends.md#workflows), whose agents `--max-turns` does not stop; `--disallowedTools` refuses the `Workflow` tool beside it. A run whose entry turns workflows on, and that has a turn cap, has the switch left unset and the tool offered, and the engine's count holds its agents to the cap.
 
 It unsets `DISABLE_AUTO_COMPACT` and `DISABLE_COMPACT` (either switches compaction off) and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` and `CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE` (either moves the point it compacts at).
 
