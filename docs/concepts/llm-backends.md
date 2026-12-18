@@ -582,10 +582,16 @@ every other harness, an admission rule like `effort`'s.
 **A Claude Code run with workflows on** is offered the `Workflow` tool. Its agents
 are the run's: their requests are in its spend and its live count, the run waits
 for them before it ends, and a stop ends them with it. `--max-turns` stops none
-of them, so the engine's [count](code-sandbox.md#each-runners-cap) holds the run
-to its cap and ends it there, agents and all; a run stopped or ended at its cap
-with an agent still at work is marked `sub-agent cut while working`, as for any
-sub-agent.
+of them, so only the engine's [count](code-sandbox.md#each-runners-cap) holds
+the run to its cap: it reads the count every 2 seconds and ends the run, agents
+and all, at the first read past the cap. Until that read each agent at work goes
+on, so the run can pass its cap by about one request for each of them, a
+model's request taking seconds. A run stopped or ended at its cap with an agent
+still at work is marked `sub-agent cut while working`, as for any sub-agent, and
+its charge is a lower bound: an agent's request out as the run ends is in no
+record, though the vendor may have answered and billed it (a run measured on
+2.1.330, ended at a cap of 3 with two agents at work, recorded 15,510 of the
+16,521 input tokens answered).
 
 | Harness | Its workflows | In this release |
 |---|---|---|
