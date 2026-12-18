@@ -183,9 +183,7 @@ func spawnedSizes(ctx context.Context, box sandbox.Sandbox, paths []string) (siz
 			words[i] = shellword.Quote(strings.TrimPrefix(p, dir))
 		}
 		paths = paths[n:]
-		res, err := box.Exec(ctx, "unset QUOTING_STYLE BLOCK_SIZE LS_BLOCK_SIZE TIME_STYLE; cd "+shellword.Quote(dir)+
-			" && { LC_ALL=C ls -lnd -- "+strings.Join(words, " ")+" 2> /dev/null; [ $? -lt 126 ] && echo "+
-			spawnedListed+"; }", sandbox.ExecOptions{})
+		res, err := box.Exec(ctx, spawnedListCommand(dir, words), sandbox.ExecOptions{})
 		if err != nil {
 			return sizes, false, fmt.Errorf("executor: listing the sizes of the run's sub-agents' records: %w", err)
 		}
@@ -203,6 +201,16 @@ func spawnedSizes(ctx context.Context, box sandbox.Sandbox, paths []string) (siz
 		}
 	}
 	return sizes, whole, nil
+}
+
+// spawnedListCommand lists the files words name, quoted, in dir: ls's own
+// settings of the box unset, and [spawnedListed] after it where it ran. Its
+// status is matched as a word, not compared as a number, and no size is
+// computed in the shell: [spawnedSizes] parses them.
+func spawnedListCommand(dir string, words []string) string {
+	return "unset QUOTING_STYLE BLOCK_SIZE LS_BLOCK_SIZE TIME_STYLE; cd " + shellword.Quote(dir) +
+		" && { LC_ALL=C ls -lnd -- " + strings.Join(words, " ") + " 2> /dev/null; case $? in " +
+		"12[6-9]|1[3-9][0-9]|2[0-9][0-9]) ;; *) echo " + spawnedListed + " ;; esac; }"
 }
 
 // spawnedListed ends a listing's answer where ls ran (its status under 126): one
