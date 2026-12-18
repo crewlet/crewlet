@@ -112,6 +112,8 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// AND THE SEAT'S OWN SESSIONS, which its executor lists and reads back,
 	// where this epoch keeps them — see [Engine.sessionDeps].
 	deps.Sessions = e.sessionDeps(c)
+	// AND ITS OWN FOLLOW-UPS, on the company's clock (ADR-0212).
+	deps.FollowUps = FollowUpToolDeps(e)
 	if _, err := builtin.Register(c.Tools, deps); err != nil {
 		return err
 	}

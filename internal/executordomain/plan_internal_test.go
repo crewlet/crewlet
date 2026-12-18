@@ -250,7 +250,8 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a conversation's row held":           seek(conversationIdx, conversationRowStatement, seat, key),
 
 		// A SEAT'S FOLLOW-UPS, by their key: one, a seat's in id order, each
-		// fire's move and drop; every seat's due by their next fire.
+		// fire's move and drop; every seat's due by their next fire, and every
+		// seat's working for one seat.
 		"a follow-up":         seek(followUpKey, followUpStatement, seat, "f-1"),
 		"a seat's follow-ups": inOrder(followUpKey, seatFollowUpsStatement, seat),
 		"a follow-up dropped": seek(followUpKey, dropFollowUpStatement, seat, "f-1"),
@@ -258,6 +259,8 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a follow-up done":    seek(followUpKey, doneFollowUpStatement, seat, "f-1", 1),
 		"the follow-ups due": inOrder(followUpDueIdx, dueFollowUpsStatement, 1, 2, 1, seat, seat,
 			"f-1", MaxDueFollowUps),
+		"the follow-ups working for a seat": inOrder(followUpWorkingForIdx, workingForStatement, seat, seat,
+			seat, "f-1", MaxFollowUpsWorkingFor+1),
 
 		// WHETHER A MINTED SESSION IS FRESH: any row naming its id.
 		"whether a session is held": seek(sessionIdx, sessionHeldStatement, "s-1"),
