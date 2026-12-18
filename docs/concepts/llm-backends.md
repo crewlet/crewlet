@@ -577,7 +577,12 @@ They are **off unless turned on**, since one call can spend what many runs do, a
 a harness's workflows can be turned on only once a run is shown to charge their
 agents, hold them to its [turn cap](code-sandbox.md#each-runners-cap) and wait
 for them. **This release turns on Claude Code's alone** and refuses the field on
-every other harness, an admission rule like `effort`'s.
+every other harness, an admission rule like `effort`'s. It refuses it too while
+any seat whose executor can launch on the entry, its chain's fallbacks
+included, has no turn cap (its `sandbox.max_turns`, else
+`providers.sandbox.default_max_turns`), naming the seat's `sandbox.max_turns`:
+the cap is all that holds a workflow's agents, and a run is charged only once it
+ends, so an uncapped run's agents would spend without bound until then.
 
 **A Claude Code run with workflows on** is offered the `Workflow` tool. Its agents
 are the run's: their requests are in its spend and its live count, the run waits
