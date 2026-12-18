@@ -297,8 +297,9 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 // starts many agents at once, off in a run its entry does not turn it on for
 // ([sandbox.RunRequest.Workflows], docs/concepts/llm-backends.md), where
 // [claudeWorkflowsOff] is pinned beside it. ON, ITS AGENTS ARE THE RUN'S
-// (measured on 2.1.310, 2.1.322 and 2.1.330 through the runner's own launch):
-// the first result's spend sums them, the live count reads their transcripts, a
+// (measured on 2.1.310, 2.1.322 and 2.1.330 through the runner's own launch;
+// 2.1.330's runs are TestAClaudeWorkflowRunIsChargedItsAgents's fixtures): the
+// first result's spend sums them, the live count reads their transcripts, a
 // stop or kill ends them, and the engine's watch holds them to the turn cap,
 // which `--max-turns` does not.
 var claudeWorkflowTools = []string{"Workflow"}
@@ -312,7 +313,9 @@ const claudeWorkflowsOff = "CLAUDE_CODE_DISABLE_WORKFLOWS"
 // workflows unless its entry turns them on, the web where the entry denies it.
 // On 2.1.330, under bypassPermissions, each is refused as "disabled for this
 // session, in subagents as well as here"; a repository's settings allowing a
-// web tool, or an agent of its own listing it, did not bring it back.
+// web tool, or an agent of its own listing it, did not bring it back. A
+// workflow's agents are refused the web too (2.1.310, 2.1.322 and 2.1.330;
+// TestAWorkflowAgentIsRefusedTheWebWhenItsEntryDeniesIt).
 func claudeDisallowedTools(req sandbox.RunRequest) []string {
 	var tools []string
 	if !req.Workflows {
