@@ -34,7 +34,10 @@ func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
 		gap = err.Error()
 		fmt.Fprintf(stderr, "crewlet %s: a process this job detaches may outlive it: %s\n", Command, gap)
 	}
-	report := reporter()
+	report, err := reporter()
+	if err != nil {
+		return err
+	}
 	// CAUGHT BEFORE THE COMMAND STARTS, so an end asked for in between is
 	// acted on. Caught, never ignored: an ignored signal stays ignored in the
 	// command this starts, a caught one does not. Every other signal that would
@@ -110,17 +113,27 @@ func reap(job int, over, none chan<- struct{}) {
 // reporter is the supervisor's side: it says one thing, once. Started by hand,
 // a supervisor is told of no pipe ([reportVar]), and says nothing: XNU's fstat
 // of a kqueue answers S_IFIFO, so a pipe found at [reportFD] may be the Go
-// runtime's poller, and closing it there ends this process.
-func reporter() func(word, what string) {
+// runtime's poller, and closing it there ends this process. Told of one, it
+// refuses a descriptor plainly no pipe: what a later open put at an empty one
+// (on macOS a kqueue reads as a pipe, so that is caught on Linux alone).
+func reporter() (func(word, what string), error) {
 	told := os.Getenv(reportVar) == strconv.Itoa(reportFD)
 	// The job is no part of this: not the word, and not the pipe, which one
 	// holding it would keep open.
-	if err := os.Unsetenv(reportVar); err != nil || !told {
-		return func(string, string) {}
+	if err := os.Unsetenv(reportVar); err != nil {
+		return nil, fmt.Errorf("job-supervisor: keeping %s from its job: %w", reportVar, err)
+	}
+	if !told {
+		return func(string, string) {}, nil
+	}
+	var at syscall.Stat_t
+	if err := syscall.Fstat(reportFD, &at); err != nil || at.Mode&syscall.S_IFMT != syscall.S_IFIFO {
+		return nil, fmt.Errorf("job-supervisor: %s=%d, but descriptor %d is no pipe: start it with "+
+			"jobsupervisor.Listen, or without %s", reportVar, reportFD, reportFD, reportVar)
 	}
 	syscall.CloseOnExec(reportFD)
 	return func(word, what string) {
 		_, _ = syscall.Write(reportFD, []byte(word+" "+strings.ReplaceAll(what, "\n", " ")+"\n"))
 		_ = syscall.Close(reportFD)
-	}
+	}, nil
 }

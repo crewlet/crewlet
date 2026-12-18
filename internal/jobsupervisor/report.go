@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +48,13 @@ func Listen(cmd *exec.Cmd) (*Report, error) {
 	}
 	// The first of these is descriptor 3 in the child, where it looks, told so.
 	cmd.ExtraFiles = []*os.File{write}
-	cmd.Env = append(cmd.Environ(), reportVar+"="+strconv.Itoa(reportFD))
+	env := cmd.Env
+	if env == nil {
+		env = cmd.Environ()
+	}
+	// Appended to a set environment, not rebuilt: Environ drops an entry
+	// holding a NUL byte, which Start refuses.
+	cmd.Env = append(slices.Clip(env), reportVar+"="+strconv.Itoa(reportFD))
 	return &Report{read: read, write: write}, nil
 }
 

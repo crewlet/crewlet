@@ -95,6 +95,42 @@ func TestASupervisorToldOfNoPipeSaysNothing(t *testing.T) {
 	}
 }
 
+// A SUPERVISOR TOLD OF A PIPE THAT IS NOT THERE STARTS NOTHING, and says which
+// variable told it: its line would go to whatever is at the descriptor, and
+// close it. Here that is a file; a kqueue reads as a pipe on macOS, so one at
+// an empty descriptor is caught on Linux alone.
+//
+// Mutation: trust the variable without looking at the descriptor, and the job
+// runs, its line in the file.
+func TestASupervisorToldOfAMissingPipeStartsNothing(t *testing.T) {
+	t.Parallel()
+	ran := filepath.Join(t.TempDir(), "ran")
+	held, err := os.Create(filepath.Join(t.TempDir(), "held"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	full := jobsupervisor.Argv(os.Args[0], shortGrace, []string{"/bin/sh", "-c", "echo ran > " + ran})
+	cmd := exec.CommandContext(t.Context(), full[0], full[1:]...)
+	cmd.Env = append(os.Environ(), "CREWLET_JOB_SUPERVISOR_REPORT=3")
+	cmd.ExtraFiles = []*os.File{held}
+	var said strings.Builder
+	cmd.Stderr = &said
+	procgroup.Detach(cmd)
+	if err := cmd.Run(); err == nil {
+		t.Error("the supervisor ended well")
+	}
+	if !strings.Contains(said.String(), "CREWLET_JOB_SUPERVISOR_REPORT") {
+		t.Errorf("the supervisor said %q, naming no variable", said.String())
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("its job ran")
+	}
+	if wrote, err := os.ReadFile(held.Name()); err != nil || len(wrote) > 0 {
+		t.Errorf("the file at its descriptor holds %q (%v)", wrote, err)
+	}
+}
+
 // A JOB THAT DOES NOT RUN IS AN ERROR THAT SAYS WHY: a command that cannot be
 // started, and a binary that runs something else as the supervisor, whether it
 // is over or goes on.
