@@ -86,8 +86,8 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	actor, actorKind, operatorID := "suite-node", gitlet.ActorSystem, ""
 	if name, pinned := strings.CutSuffix(field.Name, ".WorkingFor.Grants"); pinned {
 		// THE SAME WRITE, its carrier pinned to the grants its turn held.
-		held := []iam.Grant{iam.GrantGitlet}
-		founder.Grants = &held
+		none := []iam.Grant{} // an empty pin, which must still be carried
+		founder.Grants = &none
 		field.Name = name + ".WorkingFor"
 	}
 	switch field.Name {
