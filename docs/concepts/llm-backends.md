@@ -600,9 +600,10 @@ cap. So the run can pass its cap by about one request for each of them, a
 model's request taking seconds. A run stopped or ended at its cap with an agent
 still at work is marked `sub-agent cut while working`, as for any sub-agent, and
 its charge is a lower bound: an agent's request out as the run ends is in no
-record, though the vendor may have answered and billed it (a Claude Code run
-measured on 2.1.330, ended at a cap of 3 with two agents at work, recorded
-15,510 of the 16,521 input tokens answered).
+record, though the vendor may have answered and billed it (ended at a cap of 3
+with two agents at work, a Claude Code run measured on 2.1.330 recorded 15,510
+of the 16,521 input tokens answered, a Copilot one on 1.0.114 21,031 of
+22,038).
 
 | Harness | Its workflows | In this release |
 |---|---|---|
