@@ -182,6 +182,14 @@ func TestAJobsStartHandsItNothingOfItsOwn(t *testing.T) {
 // copy of the shell.
 func TestAJobsHandleIsItsOwnProcess(t *testing.T) {
 	t.Parallel()
+	// A program by its path, which every shell execs: busybox runs an applet it
+	// finds by name, sleep among them, in the child it forked, so that child is
+	// the job yet reads as the shell.
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := shellword.Quote(sleep) + " 30 > /dev/null 2>&1"
 	for shell, argv := range sweepShells(t) {
 		for box, start := range startBoxes(filepath.Join(t.TempDir(), "job")) {
 			t.Run(shell+"/"+box, func(t *testing.T) {
@@ -192,7 +200,7 @@ func TestAJobsHandleIsItsOwnProcess(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer func() { _ = out.Close() }()
-				run := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", start("sleep 30 > /dev/null 2>&1"))...) //nolint:gosec // the case's own script
+				run := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", start(job))...) //nolint:gosec // the case's own script
 				run.Stdout = out
 				if err := run.Run(); err != nil {
 					t.Fatalf("the start: %v", err)
@@ -217,7 +225,7 @@ func TestAJobsHandleIsItsOwnProcess(t *testing.T) {
 					t.Fatal(err)
 				}
 				// A copy of the starting shell runs the start's script, and so names its report.
-				if words := strings.ReplaceAll(string(line), "\x00", " "); !strings.Contains(words, "sleep 30") ||
+				if words := strings.ReplaceAll(string(line), "\x00", " "); !strings.Contains(words, sleep) ||
 					strings.Contains(words, startLine) {
 					t.Errorf("the start answered %s, running %q, not the job", pid, words)
 				}
