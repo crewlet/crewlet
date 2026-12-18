@@ -124,9 +124,9 @@ type openCodeNestedHand struct {
 }
 
 // writeOpenCodeCheckouts writes what an OpenCode run hands its checkouts with:
-// the note helper's build for the box (a box with none starts without them,
-// [checkoutHome.gate] says so, unless the run asks how it ends, held, which it
-// asks through the helper: then it is refused) and its launch config, and, unless off names
+// the note helper's build for the box (a box with none starts without them, as
+// [checkoutHome.gate] says, unless the run is held: it asks how it ends through
+// the helper, so it is refused) and its launch config, and, unless off names
 // what keeps it from loading ([openCodePluginStopped]), the checkouts plugin,
 // returned as the configuration's entry for it; nil for none. Where off does,
 // the plugin is not loaded and the run is not refused for it (it carries no
