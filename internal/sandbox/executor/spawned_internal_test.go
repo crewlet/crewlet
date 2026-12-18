@@ -1053,12 +1053,7 @@ func TestTheMainRecordIsKeptWithinTheCountsBudget(t *testing.T) {
 	const room = 64 << 10
 	r := newSpawnedRun(t)
 	r.count.spawned.heldBytes = room
-	main := filepath.Dir(r.dir) + "/main.jsonl"
-	if err := os.WriteFile(main, []byte(unfinished(9, 30<<10)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r.count.root = &recordCount{harness: claudeAgentRecord{}, path: main, bound: r.count.as.bound,
-		readBytes: r.count.as.readBytes}
+	r.withMain(unfinished(9, 30<<10))
 	r.write(0, unfinished(0, 30<<10))
 	r.write(1, "")
 	r.name(2)
@@ -1075,5 +1070,73 @@ func TestTheMainRecordIsKeptWithinTheCountsBudget(t *testing.T) {
 	}
 	if kept := r.keptBytes(); kept > room {
 		t.Errorf("the records keep %d bytes, want at most %d", kept, room)
+	}
+}
+
+// withMain gives the run's count a main record whose transcript holds body.
+func (r *spawnedRun) withMain(body string) string {
+	r.t.Helper()
+	main := filepath.Dir(r.dir) + "/main.jsonl"
+	if err := os.WriteFile(main, []byte(body), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	r.count.root = &recordCount{harness: claudeAgentRecord{}, path: main, bound: r.count.as.bound,
+		readBytes: r.count.as.readBytes}
+	return main
+}
+
+// A MAIN RECORD LEFT FOR ROOM LEAVES THE READ UNJUDGED: with two sub-agents'
+// unfinished lines that grow no more keeping the room a main record's read
+// needs, the read that leaves the main record judges nothing, however many
+// replies it holds.
+//
+// Mutation: count the main record left as one request it may hide alone, and
+// the run is within a cap far above its count.
+func TestAMainRecordLeftForRoomLeavesTheReadUnjudged(t *testing.T) {
+	t.Parallel()
+	const room = 40 << 10
+	r := newSpawnedRun(t)
+	r.count.spawned.heldBytes = room
+	main := r.withMain("")
+	r.holdLines(2, 10<<10)
+	f, err := os.OpenFile(main, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		fmt.Fprintf(f, `{"message":{"id":"msg_main_%d","role":"assistant","model":"m"},"type":"assistant"}`+"\n", i)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := r.watched()
+	if !got.Unjudgeable || !got.PastCap(got.Requests+1000) {
+		t.Errorf("five replies in a main record with no room to read it: counted %+v, want it unjudged, past a "+
+			"cap 1000 above its count", got)
+	}
+}
+
+// A MAIN RECORD WHOSE READS FAIL WAITS AS A SUB-AGENT'S DOES: judged on what
+// could be read until it has gone spawnedWaitMost reads unread, and then the
+// read judges nothing.
+//
+// Mutation: end the main record's wait at a read that failed, or leave it out
+// of the wait bound, and the run stays judged.
+func TestAMainRecordWhoseReadsFailWaitsAsASubAgentsDoes(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.box.fail = r.withMain("")
+	r.name(0)
+	for read := range spawnedWaitMost + 1 {
+		got, err := r.counter.Read(t.Context(), r.box, sandbox.RequestCount{})
+		if err == nil {
+			t.Fatalf("read %d: the premise: the main record's read did not fail", read)
+		}
+		if read < spawnedWaitMost && got.Unjudgeable {
+			t.Fatalf("read %d: counted %+v, want it judged on what could be read", read, got)
+		}
+		if read == spawnedWaitMost && !got.Unjudgeable {
+			t.Errorf("read %d: counted %+v, want it unjudged", read, got)
+		}
 	}
 }

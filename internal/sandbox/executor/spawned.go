@@ -33,6 +33,8 @@ type spawnedRecords struct {
 	readAt   []int
 	dueSince []int
 	reads    int
+	// rootSince is dueSince of the main record, which every read reads.
+	rootSince int
 	// absent marks a record a whole listing did not name whose last read
 	// found no bytes: it is read after every other due record.
 	absent []bool
@@ -156,12 +158,18 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		}
 		return held-r.lines.kept()+lineEndsBytes <= room
 	}
+	leftForRoom := false
 	if root != nil {
+		s.rootSince = cmp.Or(s.rootSince, s.reads)
 		if fits(root) {
 			err := s.readOne(ctx, box, root, end, &held, room)
 			errs, freed, refused = append(errs, err), false, refused || refusedRecord(err) != ""
+			if err == nil {
+				s.rootSince = 0
+			}
 		} else {
 			s.left++
+			leftForRoom = true
 		}
 	}
 	errs = append(errs, name())
@@ -202,7 +210,6 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		s.left += max(len(due)-spawnedReadsMost, 0)
 		due = due[:min(len(due), spawnedReadsMost)]
 	}
-	leftForRoom := false
 	for _, i := range due {
 		r := s.records[i]
 		if !fits(r) {
@@ -278,15 +285,12 @@ func (s *spawnedRecords) unfreed(root *recordCount, due []bool) int {
 	return n
 }
 
-// waitedPast reports whether a due record has waited [spawnedWaitMost] reads
-// unread: what it grew by is past what any read of the count judged.
+// waitedPast reports whether a due record, the main one among them, has
+// waited [spawnedWaitMost] reads unread: what it grew by is past what any read
+// of the count judged.
 func (s *spawnedRecords) waitedPast() bool {
-	for _, since := range s.dueSince {
-		if since != 0 && s.reads-since >= spawnedWaitMost {
-			return true
-		}
-	}
-	return false
+	past := func(since int) bool { return since != 0 && s.reads-since >= spawnedWaitMost }
+	return past(s.rootSince) || slices.ContainsFunc(s.dueSince, past)
 }
 
 // overdueFirst is due with the overdue among it (due for [spawnedOverdueReads]
