@@ -23,6 +23,9 @@ func (p Paths) Over() string { return p.WorkDir() + "/run-over" }
 // by itself, and keeps its own status.
 func overWatch(paths Paths, over, stop string) (watch, after string) {
 	mark := shellword.Quote(paths.Over())
+	// Its `kill -0 "$harness"` holds only while the harness's parent waits on
+	// it ([launchWatched]'s `wait "$harness"`), reaping it: `kill -0` takes an
+	// unreaped harness for running ([goneFunction]).
 	watch = fmt.Sprintf(`( oc= os=; trap 'kill "$oc" 2> /dev/null; exit' TERM
 while kill -0 "$harness" 2> /dev/null; do
   sleep 1 & oc=$!; wait "$oc"
