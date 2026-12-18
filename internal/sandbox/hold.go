@@ -476,12 +476,18 @@ func (h RunHold) say(why HoldWhy, named []string, now coord.StoreNow[coord.InRun
 	return h, HoldAnswer{Do: HoldSay, Why: why, Said: h.Said, Named: named}
 }
 
+// HeldName is a piece of held work's name as the engine keeps it: bounded and
+// redacted as a stopped shell's is ([BoundShells]). The route takes every name
+// through it as a report is read, whatever the box sent.
+func HeldName(name string) string { return shellLine(redact.Secrets(name)) }
+
 // ShownWork is the first limit pieces of work, as a person or an agent is shown
-// them, each name bounded and redacted as a stopped shell's is ([BoundShells]).
+// them, each name a [HeldName]: again, for work that did not come in through
+// the route.
 func ShownWork(work []HeldWork, limit int) []HeldWork {
 	shown := slices.Clone(work[:min(len(work), limit)])
 	for i := range shown {
-		shown[i].Name = shellLine(redact.Secrets(shown[i].Name))
+		shown[i].Name = HeldName(shown[i].Name)
 	}
 	return shown
 }

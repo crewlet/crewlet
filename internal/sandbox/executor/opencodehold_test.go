@@ -25,6 +25,7 @@ type holdPlay struct {
 	started  []map[string]any
 	reported []map[string]any
 	given    []bool
+	givenTo  []int
 	prompted []map[string]any
 	word     string
 }
@@ -53,7 +54,8 @@ func playHold(t *testing.T, more map[string]any, steps ...string) holdPlay {
 				Report *map[string]any `json:"report"`
 				Given  *bool           `json:"given"`
 			}
-			Word *string
+			Helper int
+			Word   *string
 		}
 	}
 	if err = json.Unmarshal(out, &got); err != nil {
@@ -66,6 +68,7 @@ func playHold(t *testing.T, more map[string]any, steps ...string) holdPlay {
 			play.started = append(play.started, did.Started)
 		case did.Line != nil && did.Line.Given != nil:
 			play.given = append(play.given, *did.Line.Given)
+			play.givenTo = append(play.givenTo, did.Helper)
 		case did.Line != nil && did.Line.Report != nil:
 			play.reported = append(play.reported, *did.Line.Report)
 		case did.Line != nil:
@@ -278,6 +281,27 @@ func TestAnOpenCodeRunsHoldClientIsStartedAgainUntilTheRunEnds(t *testing.T) {
 	if play = playHold(t, nil, resting, endWord, `{"exit":0}`, `{"tick":600000}`); len(play.started) != 1 ||
 		play.word != "msg_1 ended\n" {
 		t.Errorf("after the end it started %d helpers and left %q", len(play.started), play.word)
+	}
+}
+
+// AN ANSWER GOES TO THE HELPER THAT ASKED, AND AN END SAID BEFORE AN EXIT IS
+// HEARD: a note's `given` is written to the helper whose note it was, never its
+// replacement, which asked nothing; a helper is started again only once its
+// output has closed, so an end it wrote last stops the run.
+//
+// Mutations: answer whichever helper is current; start again on `exit`.
+func TestAnOpenCodeRunAnswersTheHelperThatAsked(t *testing.T) {
+	t.Parallel()
+	var h holdEvents
+	resting := h.emit(h.shell("sh_1"), h.turn("ses_main", "msg_1"))
+	play := playHold(t, nil, `{"prompt":"hangs"}`, resting, sayWord, `{"exit":1}`, `{"tick":1000}`, `{"tick":30000}`)
+	if len(play.started) != 2 || !reflect.DeepEqual(play.givenTo, []int{0}) {
+		t.Errorf("it started %d helpers and answered helper %v, want two, the first answered", len(play.started),
+			play.givenTo)
+	}
+	play = playHold(t, nil, resting, `{"exit":0,"open":true}`, endWord, `{"close":0}`, `{"tick":600000}`)
+	if len(play.started) != 1 || play.word != "msg_1 ended\n" {
+		t.Errorf("with its end read after its exit it started %d helpers and left %q", len(play.started), play.word)
 	}
 }
 

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // THE HOLD CLIENT: every runner's adapter reports its run to the hold route
@@ -162,11 +164,13 @@ type holder struct {
 }
 
 // hold reports what src says until the engine's word ends it, and is that word:
-// `end` (also for a token it no longer knows, 401 or 404), or the context's end.
-// A process that decides once (once) is given `say` above the last note heard,
-// and `none` where nothing runs and nothing holds the run; one that lives as
-// long as its run hands a note to give, false where it could not be given, and
-// goes on. Nothing else ends it: what cannot be reached is asked again.
+// `end` (also for a token it no longer knows: the engine's own 401 or 404, never
+// a proxy's), or the context's end. A process that decides once (once) is given
+// `say` above the last note heard, and `none` where nothing runs and nothing
+// holds the run; one that lives as long as its run hands a note to give, false
+// where it could not be given, and goes on. Nothing else ends it but a source
+// gone ([errHoldSourceGone]): what cannot be reached is asked again, and a
+// cap's requests that cannot be read are a try that failed.
 func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func(holdWord) bool) (holdWord, error) {
 	var failed time.Duration
 	for {
@@ -187,11 +191,21 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 			continue
 		}
 		if !r.Working && h.requests != nil {
-			if r.RequestsLeft, err = h.requests(ctx); err != nil {
+			left, err := h.requests(ctx)
+			switch {
+			case errors.Is(err, errHoldSourceGone):
 				return holdWord{}, err
+			case err != nil:
+				h.keep(0, false, false)
+				failed = next(failed, h.pace.backoffFirst, h.pace.backoffMost)
+				if !h.pause(ctx, src, failed, true) {
+					return holdWord{}, ctx.Err()
+				}
+				continue
 			}
+			r.RequestsLeft = left
 		}
-		status, word, after := h.try(ctx, *r)
+		word, after, unknown := h.try(ctx, *r)
 		switch {
 		case ctx.Err() != nil:
 			return holdWord{}, ctx.Err()
@@ -199,7 +213,7 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 			// NOTHING RUNS, so there is nothing to stop: the run ends as one that
 			// asks nothing does, its results handed over.
 			return holdWord{Do: "none"}, nil
-		case word.Do == "end", status == http.StatusUnauthorized, status == http.StatusNotFound:
+		case word.Do == "end", unknown:
 			return holdWord{Do: "end", Why: word.Why}, nil
 		case word.Do == "say" && once && word.Said > r.Said:
 			return word, nil
@@ -248,32 +262,36 @@ func (h *holder) wait(word holdWord) time.Duration {
 	return min(time.Duration(word.WaitSeconds)*time.Second, h.beat)
 }
 
-// try makes one report, and keeps it: its status (0 for no answer), what was
-// answered (the zero word for nothing readable), and how long it asks to be left.
-func (h *holder) try(ctx context.Context, r holdReport) (status int, word holdWord, after time.Duration) {
+// try makes one report, and keeps it with its status (0 for no answer): what
+// was answered (the zero word for nothing readable), how long it asks to be
+// left, and whether the engine no longer knows the run's token (its own 401 or
+// 404).
+func (h *holder) try(ctx context.Context, r holdReport) (word holdWord, after time.Duration, unknown bool) {
 	r.Tells, r.Deaf = h.c.tells, h.c.deaf
 	body, err := json.Marshal(r)
 	if err != nil {
-		return 0, holdWord{}, 0 // of strings and numbers: never
+		return holdWord{}, 0, false // of strings and numbers: never
 	}
-	turnedAway := false
+	status, turnedAway := 0, false
 	defer func() { h.keep(status, turnedAway, r.Working) }()
 	call, cancel := context.WithTimeout(ctx, h.pace.callBound)
 	defer cancel()
 	req, err := http.NewRequestWithContext(call, http.MethodPost, h.to.url, bytes.NewReader(body))
 	if err != nil {
-		return 0, holdWord{}, 0
+		return holdWord{}, 0, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := h.to.client.Do(req)
 	if err != nil {
-		return 0, holdWord{}, 0
+		return holdWord{}, 0, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 	status = resp.StatusCode
-	// THE ENGINE'S OWN 502 OR 503 NAMES ITSELF: a proxy's says nothing of it.
-	turnedAway = (status == http.StatusBadGateway || status == http.StatusServiceUnavailable) &&
-		resp.Header.Get("X-Crewlet-Engine") == "1"
+	// THE ENGINE'S OWN ANSWER NAMES ITSELF: a proxy's 502 or 503 says nothing
+	// of the engine, and a gateway's 404 nothing of the run.
+	engine := resp.Header.Get("X-Crewlet-Engine") == "1"
+	turnedAway = engine && (status == http.StatusBadGateway || status == http.StatusServiceUnavailable)
+	unknown = engine && (status == http.StatusUnauthorized || status == http.StatusNotFound)
 	if s, serr := strconv.Atoi(resp.Header.Get("Retry-After")); serr == nil && s > 0 {
 		after = min(time.Duration(min(s, int(h.beat/time.Second)))*time.Second, h.beat)
 	}
@@ -281,7 +299,7 @@ func (h *holder) try(ctx context.Context, r holdReport) (status int, word holdWo
 	if err != nil || status != http.StatusOK || json.Unmarshal(raw, &word) != nil {
 		word = holdWord{}
 	}
-	return status, word, after
+	return word, after, unknown
 }
 
 // keep writes the record the engine reads when no report reaches it
@@ -326,8 +344,11 @@ func holdClock() string {
 	return strconv.FormatInt(time.Now().Unix(), 10)
 }
 
-// holdName is s cut to [holdNameBytes], no character split.
+// holdName is s redacted ([redact.Secrets]), then cut to [holdNameBytes], no
+// character split: no adapter's command line leaves the box as written. Cut
+// first, a credential split at the bound would no longer be recognised.
 func holdName(s string) string {
+	s = redact.Secrets(s)
 	if len(s) > holdNameBytes {
 		s = s[:holdNameBytes]
 	}

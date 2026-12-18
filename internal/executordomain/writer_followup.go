@@ -115,14 +115,8 @@ func (n NewFollowUp) plan(now time.Time) (FollowUpSet, []error) {
 	if n.ID == uuid.Nil {
 		fault("a follow-up names its id")
 	}
-	switch task := strings.TrimSpace(n.Task); {
-	case task == "":
-		fault("task is blank: say what the later turn should do")
-	case !utf8.ValidString(n.Task):
-		fault("task is not valid UTF-8")
-	case len(n.Task) > FollowUpTaskMaxBytes:
-		fault("task is %d bytes and the most is %d: a follow-up is a note to your later turn, "+
-			"not a document", len(n.Task), FollowUpTaskMaxBytes)
+	if err := FollowUpTaskFault(n.Task); err != nil {
+		faults = append(faults, err)
 	}
 	if err := FollowUpCarrierFault(n.WorkingFor); err != nil {
 		faults = append(faults, err)
@@ -169,6 +163,23 @@ func (n NewFollowUp) plan(now time.Time) (FollowUpSet, []error) {
 	return p, faults
 }
 
+// FollowUpFires is when a follow-up fires first and when it ends.
+type FollowUpFires struct {
+	Next, Until time.Time
+}
+
+// Check is n's fires at now, or every fault of it: the writer's own check but
+// for the seat's cap, which only its snapshot decides. A tool asks it first,
+// so a refused request names every fault at once and writes nothing
+// (ADR-0059).
+func (n NewFollowUp) Check(now time.Time) (FollowUpFires, error) {
+	p, faults := n.plan(now)
+	if len(faults) > 0 {
+		return FollowUpFires{}, errors.Join(faults...)
+	}
+	return FollowUpFires{Next: p.Next, Until: p.Until}, nil
+}
+
 // firstCronFire is a recurrence's first fire after now, refused where its cron
 // or zone does not parse, it fires nowhere before until, or two of its fires
 // up to until are closer than [MinFollowUpInterval]. The gap is checked over
@@ -212,6 +223,22 @@ func firstCronFire(spec, zone string, now, until time.Time) (time.Time, error) {
 		}
 		at = next
 	}
+}
+
+// FollowUpTaskFault is what is wrong with a follow-up's task, nil where it may
+// be kept: the writer's check, which a tool asks beside its arguments' own so
+// every fault of a request comes back at once (ADR-0059).
+func FollowUpTaskFault(task string) error {
+	switch {
+	case strings.TrimSpace(task) == "":
+		return invalid("task is blank: say what the later turn should do")
+	case !utf8.ValidString(task):
+		return invalid("task is not valid UTF-8")
+	case len(task) > FollowUpTaskMaxBytes:
+		return invalid("task is %d bytes and the most is %d: a follow-up is a note to your later turn, "+
+			"not a document", len(task), FollowUpTaskMaxBytes)
+	}
+	return nil
 }
 
 // FollowUpCarrierFault is what is wrong with a follow-up's carrier, nil where

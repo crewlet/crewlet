@@ -95,12 +95,14 @@ import { useNow } from "~/lib/clock.ts";
 import type { LogRefusal, QueryRefusal, ScheduleRow, ScheduleRunRow } from "~/protocol/index.ts";
 import { PageActions } from "~/app/frame/PageActions.tsx";
 import { usePageLabels } from "~/app/Shell.tsx";
-import { href } from "~/app/router.tsx";
+import { href, useNavigator } from "~/app/router.tsx";
 import { closedBy } from "~/app/nav.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { zone as readerZone } from "~/lib/prefs.ts";
 import { NotFound } from "../NotFound.tsx";
 import { NewScheduleButton, ScheduleActions } from "./ScheduleControls.tsx";
+import { CompanyFollowUps, followUpPlace } from "./FollowUps.tsx";
+import { FOLLOWUP_SCOPE } from "~/contract/followups.ts";
 import { scopeLabel, type Who } from "./scheduleWords.ts";
 import {
   clocksDiffer,
@@ -236,6 +238,38 @@ function identity(scopeType: string, scopeID: string, name: string): string {
 
 const rowID = (s: ScheduleRow) => identity(s.scope_type, s.scope_id, s.name);
 const runID = (r: ScheduleRunRow) => identity(r.scope_type, r.scope_id, r.schedule_name);
+
+/**
+ * A grid row's click, for a row that is also a link: a plain press or `enter`
+ * runs `go`, and a press the browser owns (a modifier, the middle button)
+ * follows the row's real link, as `peekClickHandler` decides.
+ */
+function activate(go: () => void, e: DataGridActivationEvent): void {
+  if (!("button" in e)) {
+    go();
+    return;
+  }
+  peekClickHandler(go)?.(e);
+}
+
+/** Where a fire's row leads: its schedule's peek, or a follow-up's seat ([followUpPlace]). */
+function fireHref(r: ScheduleRunRow): string {
+  if (r.scope_type !== FOLLOWUP_SCOPE) {
+    return peekHref(scheduleRef(r.scope_type, r.scope_id, r.schedule_name));
+  }
+  const place = followUpPlace(r.target_handle);
+  return href(place.path, place.query);
+}
+
+/** What a fire is of: its schedule's name, or "Follow-up", whose name is its id. */
+function fireName(r: ScheduleRunRow): string {
+  return r.scope_type === FOLLOWUP_SCOPE ? "Follow-up" : r.schedule_name;
+}
+
+/** A fire's scope as its cell names it: a follow-up's is the seat that scheduled it. */
+function fireScope(r: ScheduleRunRow): string {
+  return r.scope_type === FOLLOWUP_SCOPE ? r.target_handle : scopeName(r);
+}
 
 /**
  * A schedule's address, as the FRAME spells it.
@@ -380,7 +414,8 @@ export function CronReading({
 }
 
 /**
- * Where a schedule is declared, in a cell: a role's SEAT, or a unit.
+ * Where a schedule is declared, in a cell: a role's SEAT, or a unit; and a
+ * follow-up's fire, its seat.
  *
  * A ROLE SCOPE IS A SEAT and a unit scope is not, which is why only half of
  * this is a person: `linkedSeat` is the one rendering of a seat in a grid, and a
@@ -399,7 +434,7 @@ export function ScopeCell({
   name: string;
   who: Who;
 }) {
-  return scopeType === "role" ? (
+  return scopeType === "role" || scopeType === FOLLOWUP_SCOPE ? (
     <TableEntityCell {...linkedSeat({ handle: name, ...who(name) })} />
   ) : (
     <Tag appearance="outline">{name}</Tag>
@@ -778,6 +813,7 @@ export function Schedules({ scope = [] }: { scope?: string[] }) {
   const index = useMemo(() => indexOrg(org), [org]);
   const who = useMemo(() => seatLookup(index), [index]);
   const { open: openPeek } = usePeekControls();
+  const nav = useNavigator();
   // `#/company/schedules/{scope_type}/{scope_id}/{name}` names ONE schedule.
   // Three segments because a schedule's identity is all three: two units may
   // each declare a "standup", and a role and a unit may both.
@@ -851,12 +887,20 @@ export function Schedules({ scope = [] }: { scope?: string[] }) {
    * carries no button at all and is never "open elsewhere".
    */
   function openSchedule(ref: ObjectRef, e: DataGridActivationEvent): void {
-    const go = () => openPeek(ref);
-    if (!("button" in e)) {
-      go();
+    activate(() => openPeek(ref), e);
+  }
+
+  /**
+   * A FOLLOW-UP'S FIRE HAS NO SCHEDULE PAGE: its row opens its seat's
+   * Schedules, which lists the follow-up while it is pending.
+   */
+  function openFire(r: ScheduleRunRow, e: DataGridActivationEvent): void {
+    if (r.scope_type !== FOLLOWUP_SCOPE) {
+      openSchedule(scheduleRef(r.scope_type, r.scope_id, r.schedule_name), e);
       return;
     }
-    peekClickHandler(go)?.(e);
+    const place = followUpPlace(r.target_handle);
+    activate(() => nav.to(place.path, place.query), e);
   }
 
   // THE THREE SEGMENTS SPELLED OUT rather than `detail` reused, because this
@@ -999,10 +1043,8 @@ export function Schedules({ scope = [] }: { scope?: string[] }) {
             // here opens the SCHEDULE it is a fire of. That is the
             // question this table raises: a reader scanning the company's
             // fires stops at one and asks what it was.
-            rowHref={(r) => peekHref(scheduleRef(r.scope_type, r.scope_id, r.schedule_name))}
-            onRowActivate={(r, e) =>
-              openSchedule(scheduleRef(r.scope_type, r.scope_id, r.schedule_name), e)
-            }
+            rowHref={fireHref}
+            onRowActivate={openFire}
             defaultSort="-fired"
             empty={{
               title: "No runs recorded",
@@ -1020,8 +1062,14 @@ export function Schedules({ scope = [] }: { scope?: string[] }) {
                 key: "name",
                 header: "Schedule",
                 floor: NAME_FLOOR,
-                sortValue: (r) => r.schedule_name,
-                cell: (r) => <TableTextCell>{r.schedule_name}</TableTextCell>,
+                sortValue: (r) => fireName(r),
+                cell: (r) => (
+                  <TableTextCell>
+                    <span title={r.scope_type === FOLLOWUP_SCOPE ? r.scope_id : undefined}>
+                      {fireName(r)}
+                    </span>
+                  </TableTextCell>
+                ),
               },
               {
                 // GOES FIRST: a role schedule's scope IS the seat it wakes, so
@@ -1031,8 +1079,8 @@ export function Schedules({ scope = [] }: { scope?: string[] }) {
                 header: "Scope",
                 shrink: true,
                 drop: 1,
-                sortValue: (r) => `${r.scope_type}:${scopeName(r)}`,
-                cell: (r) => <ScopeCell scopeType={r.scope_type} name={scopeName(r)} who={who} />,
+                sortValue: (r) => `${r.scope_type}:${fireScope(r)}`,
+                cell: (r) => <ScopeCell scopeType={r.scope_type} name={fireScope(r)} who={who} />,
               },
               {
                 // WHICH SEAT this fire woke. A unit schedule targeting `each`
@@ -1052,6 +1100,10 @@ export function Schedules({ scope = [] }: { scope?: string[] }) {
           />
         </Card>
       </QueryState>
+      {/* THE FOLLOW-UPS AGENTS SCHEDULED FOR THEMSELVES, outside the
+          schedules' empty state: a company that declares no schedule can
+          still have agents coming back to their work. */}
+      <CompanyFollowUps index={index} who={who} now={now} />
     </>
   );
 }

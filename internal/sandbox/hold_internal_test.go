@@ -127,13 +127,15 @@ func TestTheLastFinishIsSaidBeforeTheRunEnds(t *testing.T) {
 }
 
 // AN END IS TOLD AGAIN TO A BOX THAT LOST IT, whatever it reports, and no later
-// choice opens the hold anew: the agent it would ask is being stopped.
+// choice opens the hold anew: the agent it would ask is being stopped. A run's
+// `finished` is recorded once something held it; with nothing held it is never
+// recorded ([TestARestWithNothingRunningIsAnsweredFromTheHold]).
 func TestAnEndIsToldAgain(t *testing.T) {
 	for why, start := range map[HoldWhy]RunHold{
 		WhyCheck:    {Said: 1, Open: true, Why: WhyCheck},
 		WhyChosen:   RunHold{}.Choose(HoldEnd, nil, 0, holdAt(0)),
 		WhyDefault:  {Unanswered: holdAsks},
-		WhyFinished: {},
+		WhyFinished: RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(0)),
 	} {
 		report := atRest(1, shellWork)
 		if why == WhyFinished {

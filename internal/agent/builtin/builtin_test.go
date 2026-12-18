@@ -414,6 +414,11 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		// THE SEAT'S OWN SESSIONS: reads of its own record.
 		builtin.ListSessionsTool: false,
 		builtin.ReadSessionTool:  false,
+		// AND ITS OWN FOLLOW-UPS: a note to its own later turn, which a fire
+		// reads back to the seat alone.
+		builtin.ScheduleFollowUpTool: false,
+		builtin.ListFollowUpsTool:    false,
+		builtin.CancelFollowUpTool:   false,
 		// A GROWTH PRODUCT'S: its reads are reads; every other class changes
 		// or asks to change the company's vendor account.
 		growthReadTool:    false,
@@ -865,6 +870,8 @@ func fullDeps(t *testing.T) builtin.Deps {
 		// AND THE SEAT'S OWN SESSIONS, all three parts, which the two
 		// session tools register only with.
 		Sessions: newKeptSessions(t).deps(),
+		// AND ITS OWN FOLLOW-UPS, the three tools over one book.
+		FollowUps: (&followUpLedger{}).deps(),
 	}
 }
 

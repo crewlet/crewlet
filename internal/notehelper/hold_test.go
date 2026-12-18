@@ -2,9 +2,11 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -17,6 +19,9 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/redact/redacttest"
 )
 
 // bubbleEngine is a hold route for a case in a synctest bubble: each try is
@@ -118,6 +123,27 @@ func holding(ctx context.Context, h *holder, src *holdSource, once bool,
 	return done, cancel
 }
 
+// cameWithin is what ch gives within the bubble's hour, failing the case where it
+// gives nothing: a client that never stops goes on trying on the bubble's
+// clock, and the case would hang to the suite's timeout rather than fail.
+//
+//fixedwait:bubble
+func cameWithin[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(time.Hour):
+		t.Fatal("nothing came within the bubble's hour")
+		panic("unreached")
+	}
+}
+
+// nopWriteCloser is w, closed for nothing.
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
+
 // at is n seconds.
 func at(n ...int) (out []time.Duration) {
 	for _, s := range n {
@@ -161,12 +187,13 @@ func TestAReportGoesOutAsTheWorkChangesAndWhenDue(t *testing.T) {
 
 // A TRY NOTHING ANSWERED IS ASKED AGAIN, NO SOONER THAN IT SAYS, and kept: its
 // status (0 for none), and whether the engine itself turned it away, which only
-// the engine's own 502 or 503 says. A wait past the beat is held to the beat,
-// and failures one after another double the pause.
+// the engine's own 502 or 503 says. A proxy's 401 or 404 is a failed try too:
+// only the engine's own says it no longer knows the run. A wait past the beat
+// is held to the beat, and failures one after another double the pause.
 //
-// Mutations: end on a failed try; ask again at once; count a proxy's 503 as the
-// engine's; keep no record of a try nothing answered; wait out a Retry-After
-// past the beat.
+// Mutations: end on a failed try; end on a proxy's 401 or 404; ask again at
+// once; count a proxy's 503 as the engine's; keep no record of a try nothing
+// answered; wait out a Retry-After past the beat.
 func TestATryNothingAnsweredIsAskedAgainNoSoonerThanItSays(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -179,6 +206,9 @@ func TestATryNothingAnsweredIsAskedAgainNoSoonerThanItSays(t *testing.T) {
 		"the engine's 503":       {engineAnswer{status: 503, engine: true, after: 5}, 5, "503", true},
 		"the engine's 502":       {engineAnswer{status: 502, engine: true, after: 7}, 7, "502", true},
 		"a proxy's 503":          {engineAnswer{status: 503}, 1, "503", false},
+		"a proxy's 502":          {engineAnswer{status: 502}, 1, "502", false},
+		"a proxy's 401":          {engineAnswer{status: 401}, 1, "401", false},
+		"a gateway's 404":        {engineAnswer{status: 404}, 1, "404", false},
 		"a report not recorded":  {engineAnswer{status: 500, engine: true, after: 300}, 300, "500", false},
 		"a wait past the beat":   {engineAnswer{status: 503, engine: true, after: 900}, 300, "503", true},
 		"an answer that is none": {told(`{"do":"dance"}`), 1, "200", false},
@@ -199,7 +229,7 @@ func TestATryNothingAnsweredIsAskedAgainNoSoonerThanItSays(t *testing.T) {
 				if len(fields) != 4 || fields[2] != c.answered || (fields[1] != "-") != c.away || fields[3] != fields[0] {
 					t.Errorf("it kept %q, want status %s, turned away: %v, made at rest", kept, c.answered, c.away)
 				}
-				if word := <-done; word.Do != "end" {
+				if word := cameWithin(t, done); word.Do != "end" {
 					t.Errorf("it ended on %+v", word)
 				}
 				if got, want := e.since(start), at(0, c.next); !reflect.DeepEqual(got, want) {
@@ -216,7 +246,7 @@ func TestATryNothingAnsweredIsAskedAgainNoSoonerThanItSays(t *testing.T) {
 		start := time.Now()
 		done, stop := holding(t.Context(), bubbleHolder(t, e, holdConfig{}), src, true, nil)
 		defer stop()
-		<-done
+		cameWithin(t, done)
 		if got, want := e.since(start), at(0, 1, 3, 7); !reflect.DeepEqual(got, want) {
 			t.Errorf("failing again and again it tried at %v, want %v", got, want)
 		}
@@ -229,8 +259,8 @@ func TestATryNothingAnsweredIsAskedAgainNoSoonerThanItSays(t *testing.T) {
 // (`none`), as one with nothing to ask does.
 //
 // Mutations: take a note already heard; end on a note; take `finished` with work
-// running for `none`; go on after a 401 or 404; ask with nothing to ask; go on
-// once the source is gone.
+// running for `none`; go on after the engine's 401 or 404; ask with nothing to
+// ask; go on once the source is gone.
 func TestWhatEndsARunIsTheEnginesWord(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -242,7 +272,7 @@ func TestWhatEndsARunIsTheEnginesWord(t *testing.T) {
 	}{
 		"a note":                    {[]engineAnswer{told(`{"do":"say","say":"CLOSING","said":3}`)}, []heldWork{sub}, 2, holdWord{Do: "say", Say: "CLOSING", Said: 3}, 1},
 		"a note heard, then an end": {[]engineAnswer{told(`{"do":"say","say":"again","said":2}`), told(`{"do":"end","why":"chosen"}`)}, []heldWork{sub}, 2, holdWord{Do: "end", Why: "chosen"}, 2},
-		"a token it knows not":      {[]engineAnswer{{status: 401}}, []heldWork{sub}, 0, holdWord{Do: "end"}, 1},
+		"a token it knows not":      {[]engineAnswer{{status: 401, engine: true}}, []heldWork{sub}, 0, holdWord{Do: "end"}, 1},
 		"a run no longer known":     {[]engineAnswer{{status: 404, engine: true}}, []heldWork{sub}, 0, holdWord{Do: "end"}, 1},
 		"finished, nothing running": {[]engineAnswer{told(`{"do":"end","why":"finished"}`)}, []heldWork{}, 1, holdWord{Do: "none"}, 1},
 		"finished, work running":    {[]engineAnswer{told(`{"do":"end","why":"finished"}`)}, []heldWork{sub}, 1, holdWord{Do: "end", Why: "finished"}, 1},
@@ -256,7 +286,7 @@ func TestWhatEndsARunIsTheEnginesWord(t *testing.T) {
 				src.set(&holdReport{Work: c.work, Said: c.said})
 				done, stop := holding(t.Context(), bubbleHolder(t, e, holdConfig{}), src, true, nil)
 				defer stop()
-				if word := <-done; word != c.want || len(e.all()) != c.tries {
+				if word := cameWithin(t, done); word != c.want || len(e.all()) != c.tries {
 					t.Errorf("answered %+v after %d tries, want %+v after %d", word, len(e.all()), c.want, c.tries)
 				}
 			})
@@ -268,14 +298,14 @@ func TestWhatEndsARunIsTheEnginesWord(t *testing.T) {
 		src.set(nil)
 		done, stop := holding(t.Context(), bubbleHolder(t, e, holdConfig{}), src, true, nil)
 		defer stop()
-		if word := <-done; word.Do != "none" || len(e.all()) != 0 {
+		if word := cameWithin(t, done); word.Do != "none" || len(e.all()) != 0 {
 			t.Errorf("with nothing to ask it answered %+v after %d tries", word, len(e.all()))
 		}
 		src = newHoldSource()
 		done, stop = holding(t.Context(), bubbleHolder(t, e, holdConfig{}), src, true, nil)
 		defer stop()
 		src.fail(errHoldSourceGone)
-		if word := <-done; !strings.Contains(word.Do, errHoldSourceGone.Error()) {
+		if word := cameWithin(t, done); !strings.Contains(word.Do, errHoldSourceGone.Error()) {
 			t.Errorf("with its source gone it answered %+v", word)
 		}
 	})
@@ -300,7 +330,7 @@ func TestEveryTryIsKeptAcrossTheRunsProcesses(t *testing.T) {
 		src.set(&holdReport{Work: []heldWork{}, Working: true})
 		done, stop := holding(t.Context(), h, src, false, nil)
 		defer stop()
-		<-done
+		cameWithin(t, done)
 		if got, _ := os.ReadFile(tries); string(got) != "60 30 200 40\n" {
 			t.Errorf("after a beat the record holds %q, want the earlier away and rest kept", got)
 		}
@@ -312,7 +342,7 @@ func TestEveryTryIsKeptAcrossTheRunsProcesses(t *testing.T) {
 		src.set(&holdReport{Work: []heldWork{sub}})
 		done, stop = holding(t.Context(), h, src, true, nil)
 		defer stop()
-		<-done
+		cameWithin(t, done)
 		if got, _ := os.ReadFile(tries); string(got) != "70 30 200 70\n" {
 			t.Errorf("after a rest the record holds %q, want the rest taken", got)
 		}
@@ -356,6 +386,46 @@ func TestACappedRunsRequestsAreReadAsAReportAtRestGoesOut(t *testing.T) {
 	})
 }
 
+// A CAP'S REQUESTS THAT CANNOT BE READ ARE A FAILED TRY, asked again as one
+// nothing answered is, never the run's end; a source gone in the read is.
+//
+// Mutations: end on a read that failed; report without the cap; go on once
+// the read finds the source gone.
+func TestARequestsReadThatFailsIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end","why":"chosen"}`)}}
+		h := bubbleHolder(t, e, holdConfig{})
+		reads := 0
+		h.requests = func(context.Context) (*int, error) {
+			if reads++; reads < 3 {
+				return nil, errors.New("thread/loaded/list: timed out")
+			}
+			return new(4), nil
+		}
+		src := newHoldSource()
+		src.set(&holdReport{Work: []heldWork{sub}})
+		start := time.Now()
+		done, stop := holding(t.Context(), h, src, true, nil)
+		defer stop()
+		if word := cameWithin(t, done); word.Do != "end" || word.Why != "chosen" {
+			t.Errorf("it ended on %+v, want the engine's end", word)
+		}
+		tries := e.all()
+		if got, want := e.since(start), at(3); !reflect.DeepEqual(got, want) || *tries[0].report.RequestsLeft != 4 {
+			t.Errorf("it reported at %v (%+v), want once, at 3s, with 4 left", got, tries)
+		}
+		h.requests = func(context.Context) (*int, error) {
+			return nil, fmt.Errorf("%w: %w", errHoldSourceGone, errors.New("the app-server is gone"))
+		}
+		done, stop = holding(t.Context(), h, src, true, nil)
+		defer stop()
+		if word := cameWithin(t, done); !strings.Contains(word.Do, errHoldSourceGone.Error()) {
+			t.Errorf("with its source gone in the read it answered %+v", word)
+		}
+	})
+}
+
 // A TURN'S BEAT SAYS ONLY THAT THE AGENT HAS ONE, within every beat whatever
 // the engine's wait, and stops with the script that started it.
 //
@@ -378,7 +448,7 @@ func TestATurnsBeatStopsWithItsScript(t *testing.T) {
 		mu.Lock()
 		parent = 1
 		mu.Unlock()
-		<-done
+		cameWithin(t, done)
 		if got, want := e.since(start), at(0, 300, 600); !reflect.DeepEqual(got, want) {
 			t.Errorf("it beat at %v, want %v", got, want)
 		}
@@ -406,7 +476,7 @@ func TestANoteNotGivenIsAskedAgain(t *testing.T) {
 			return gave[len(gave)-1]
 		})
 		defer stop()
-		if word := <-done; word.Do != "end" || !reflect.DeepEqual(gave, []bool{false, true}) {
+		if word := cameWithin(t, done); word.Do != "end" || !reflect.DeepEqual(gave, []bool{false, true}) {
 			t.Errorf("it ended on %+v, giving %v", word, gave)
 		}
 		if got, want := e.since(start), at(0, 1, 101); !reflect.DeepEqual(got, want) {
@@ -417,10 +487,13 @@ func TestANoteNotGivenIsAskedAgain(t *testing.T) {
 
 // HOLD-STDIO SPEAKS ITS LINES: each report the plugin writes goes to the engine,
 // a note comes back as a `say` line answered by a `given`, and the end as an
-// `end` line after which it exits; so does an input that ends.
+// `end` line after which it exits; so does an input that ends. A `given` no
+// note awaits (a dead helper's, answered late) is dropped, never taken for the
+// next note's.
 //
 // Mutations: report the flags off the plugin's line; say no `say`; wait for no
-// `given`; exit without the end's line; outlive the input.
+// `given`; exit without the end's line; outlive the input; take a `given` no
+// note awaited.
 func TestHoldStdioSpeaksItsLines(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -430,7 +503,12 @@ func TestHoldStdioSpeaksItsLines(t *testing.T) {
 		inR, inW := io.Pipe()
 		outR, outW := io.Pipe()
 		status := make(chan int, 1)
-		go func() { status <- holdStdio(t.Context(), h, inR, outW, io.Discard); _ = outW.Close() }()
+		// run starts hold-stdio on what it is handed, never on the case's
+		// variables, which a later part sets anew while this one closes out.
+		run := func(h *holder, in io.Reader, out io.WriteCloser) {
+			go func() { status <- holdStdio(t.Context(), h, in, out, io.Discard); _ = out.Close() }()
+		}
+		run(h, inR, outW)
 		lines := bufio.NewScanner(outR)
 		write := func(s string) {
 			if _, err := io.WriteString(inW, s+"\n"); err != nil {
@@ -446,7 +524,7 @@ func TestHoldStdioSpeaksItsLines(t *testing.T) {
 		if !lines.Scan() || lines.Text() != `{"do":"end","why":"chosen"}` {
 			t.Fatalf("it said %q, want the end", lines.Text())
 		}
-		if s := <-status; s != exitDone {
+		if s := cameWithin(t, status); s != exitDone {
 			t.Errorf("it exited %d", s)
 		}
 		_ = inW.Close()
@@ -456,11 +534,38 @@ func TestHoldStdioSpeaksItsLines(t *testing.T) {
 
 		h = bubbleHolder(t, &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold"}`)}}, holdConfig{})
 		inR, inW = io.Pipe()
-		go func() { status <- holdStdio(t.Context(), h, inR, io.Discard, io.Discard) }()
+		run(h, inR, nopWriteCloser{io.Discard})
 		write(`{"report":null}`)
 		_ = inW.Close()
-		if s := <-status; s != exitDone {
+		if s := cameWithin(t, status); s != exitDone {
 			t.Errorf("with its input ended it exited %d", s)
+		}
+
+		note := `{"do":"say","say":"hi","said":1,"wait_seconds":100}`
+		e = &bubbleEngine{answers: []engineAnswer{told(note), told(note), told(`{"do":"end","why":"chosen"}`)}}
+		h = bubbleHolder(t, e, holdConfig{})
+		inR, inW = io.Pipe()
+		outR, outW = io.Pipe()
+		start := time.Now()
+		run(h, inR, outW)
+		lines = bufio.NewScanner(outR)
+		write(`{"given":true}`)
+		write(`{"report":{"work":[{"id":"call_1","kind":"shell","name":"make watch"}],"said":0}}`)
+		for _, given := range []string{`{"given":false}`, `{"given":true}`} {
+			if !lines.Scan() || lines.Text() != note {
+				t.Fatalf("it said %q, want the note", lines.Text())
+			}
+			write(given)
+		}
+		if !lines.Scan() || lines.Text() != `{"do":"end","why":"chosen"}` {
+			t.Fatalf("it said %q, want the end", lines.Text())
+		}
+		cameWithin(t, status)
+		_ = inW.Close()
+		// Taken for the note's, the stray `given` would wait the note out (100 s)
+		// where the note not given is asked again after the first pause (1 s).
+		if got, want := e.since(start), at(0, 1, 101); !reflect.DeepEqual(got, want) {
+			t.Errorf("after a stray `given` it tried at %v, want %v", got, want)
 		}
 	})
 }
@@ -489,5 +594,32 @@ func TestTheHoldClockIsTheShells(t *testing.T) {
 	after := shell()
 	if err != nil || got < before || got > after {
 		t.Errorf("the helper's clock read %s between the shell's %v and %v", holdClock(), before, after)
+	}
+}
+
+// A HELD NAME LEAVES THE BOX REDACTED, whichever adapter read it: no
+// credential shape is left in a name codex-hold builds or in a line hold-stdio
+// reads, and one that straddles the bound is redacted before the cut.
+//
+// Mutations: send a name as written; redact after the cut; leave hold-stdio's
+// names as the plugin wrote them.
+func TestAHeldNameLeavesTheBoxRedacted(t *testing.T) {
+	t.Parallel()
+	for _, s := range redacttest.Shapes() {
+		name := `deploy --credential "` + s.Sample + `" &`
+		if got := holdName(name); strings.Contains(got, s.Sample) || !strings.Contains(got, redact.Marker) {
+			t.Errorf("%s: the name went out as %q", s.Name, got)
+		}
+		src := newHoldSource()
+		line, _ := json.Marshal(map[string]any{"report": holdReport{Work: []heldWork{{ID: "sh_1", Kind: "shell", Name: name}}}})
+		readHoldLines(t.Context(), bytes.NewReader(append(line, '\n')), src, make(chan bool, 1), io.Discard)
+		if r, _, err := src.now(); err != nil || r == nil || len(r.Work) != 1 || strings.Contains(r.Work[0].Name, s.Sample) {
+			t.Errorf("%s: hold-stdio took the plugin's report as %+v (%v)", s.Name, r, err)
+		}
+	}
+	const key = "sk-ant-api03-"
+	straddling := strings.Repeat("a ", (holdNameBytes-20)/2) + key + strings.Repeat("Q", 40)
+	if got := holdName(straddling); strings.Contains(got, key) || len(got) > holdNameBytes {
+		t.Errorf("a key across the bound went out as %q", got[max(len(got)-40, 0):])
 	}
 }

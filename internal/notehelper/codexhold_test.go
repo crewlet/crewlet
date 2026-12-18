@@ -4,8 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 // A RUN'S WORK IS ITS SUB-AGENTS AT WORK AND WHAT THE OTHERS LEFT RUNNING: a
@@ -71,7 +77,7 @@ func TestALookRefusedIsMadeAgainAndAServerGoneIsLost(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go watchCodex(ctx, a, "run", 3, src, quickPacing)
-	<-src.changed
+	changedWithin(t, src)
 	r, _, err := src.now()
 	if want := (&holdReport{Work: []heldWork{{ID: "call_1", Kind: "shell", Name: "make watch"}}, Said: 3}); err != nil ||
 		!reflect.DeepEqual(r, want) {
@@ -81,7 +87,7 @@ func TestALookRefusedIsMadeAgainAndAServerGoneIsLost(t *testing.T) {
 		_ = c.Close()
 	}
 	for {
-		<-src.changed
+		changedWithin(t, src)
 		if _, _, err = src.now(); err != nil {
 			break
 		}
@@ -89,4 +95,70 @@ func TestALookRefusedIsMadeAgainAndAServerGoneIsLost(t *testing.T) {
 	if !errors.Is(err, errHoldSourceGone) {
 		t.Errorf("with the server gone its source ends with %v, want errHoldSourceGone", err)
 	}
+}
+
+// changedWithin waits for src to change, failing the case where a minute
+// passes without: the watch runs over a real socket, outside any bubble, and a
+// watch that never says the server went would hang to the suite's timeout.
+func changedWithin(t *testing.T, src *holdSource) {
+	t.Helper()
+	select {
+	case <-src.changed:
+	case <-time.After(time.Minute): //fixedwait:liveness
+		t.Fatal("the watch said nothing within a minute")
+	}
+}
+
+// A CAPPED CODEX RUN HAS LEFT ITS CAP LESS THE MORE OF ITS RESPONSES AND ITS
+// TURNS, never below none: the count the script stops its turns by, each turn
+// at least one request however many responses its rollout states.
+//
+// Mutations: drop the turns; drop the responses; go below none.
+func TestACappedCodexRunHasLeftItsCapLessTheMoreOfItsResponsesAndTurns(t *testing.T) {
+	t.Parallel()
+	app := newFakeAppServer(t, "", 0)
+	app.held = map[string]heldThread{"run": {}}
+	conn, err := dialSocket(t.Context(), app.path, quickPacing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := openHoldSession(t.Context(), conn, quickPacing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	response := `{"timestamp":"t","ordinal":1,"type":"token_usage_record","payload":{"usage":{"input_tokens":1}}}`
+	rollout := filepath.Join(t.TempDir(), "rollout.jsonl")
+	if err := os.WriteFile(rollout, []byte(strings.Repeat(response+"\n", 3)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ limit, turns, want int }{{5, 1, 2}, {5, 4, 1}, {2, 1, 0}} {
+		left, err := codexRequestsLeft(t.Context(), a, "run", flags{limit: c.limit, turns: c.turns, rollout: rollout})
+		if err != nil || left == nil || *left != c.want {
+			t.Errorf("a cap of %d after %d turns and three responses left %v (%v), want %d",
+				c.limit, c.turns, left, err, c.want)
+		}
+	}
+}
+
+// A SERVER CODEX-HOLD CANNOT DIAL TOOK THE RUN'S WORK WITH IT: it exits lost
+// once its dial's budget is spent, never as an error the script reads as the
+// run's end with nothing held.
+//
+// Mutation: exit as an error on a dial that fails.
+func TestAServerCodexHoldCannotDialIsLost(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		thread := filepath.Join(dir, "thread")
+		writeThread(t, thread, "run")
+		f := flags{holdEnv: "CREWLET_HOLD_URL", tries: filepath.Join(dir, "tries"), say: filepath.Join(dir, "say")}
+		f.socket, f.threadFile = filepath.Join(dir, "gone.sock"), thread
+		var stderr bytes.Buffer
+		status := runCodexHold(t.Context(), f, nil, io.Discard, &stderr,
+			func(string) string { return "https://engine.example.com/mcp/tok/hold" })
+		if status != exitLost {
+			t.Errorf("with no server to dial it exited %d (%s), want %d", status, stderr.String(), exitLost)
+		}
+	})
 }

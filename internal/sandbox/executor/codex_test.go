@@ -761,26 +761,31 @@ func homeHoldsNo(t *testing.T, box sandbox.Sandbox, token string) {
 func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 	t.Parallel()
 	const token = "run-token-placeholder"
-	req := sandbox.RunRequest{Brief: "go", MCPServers: map[string]sandbox.MCPServer{
-		"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}},
+	// The hold route names the run's token in its path, as the engine's does.
+	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 1: anything?","said":1}`, `{"do":"end","why":"finished"}`)
+	req := sandbox.RunRequest{Brief: "go", Hold: strings.Replace(route.url, "/mcp/tok/", "/mcp/"+token+"/", 1),
+		MCPServers: map[string]sandbox.MCPServer{
+			"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}},
 		Steer:      sandbox.SteerWiring{Server: "crewlet", Tool: mcpbridge.SteerTool, URL: codexBridgeURL + "/steer"},
 		Skills:     []sandbox.Skill{{Name: "deploy", Description: "How we deploy.", Body: "Run make deploy.", Required: true}},
 		SkillLoads: sandbox.SkillWiring{Server: "crewlet", Tool: mcpbridge.SkillTool, URL: codexBridgeURL + "/skills"}}
 	if script := (executor.Codex{}).Command(req, executor.Session{}, executor.Paths{Home: "/home/box"}, ""); strings.Contains(script, token) {
 		t.Errorf("the run's script carries the token:\n%s", script)
 	}
-	runner, box, record := codexBox(t, "0.171.0")
-	req.Hold = newHoldRoute(t, `{"do":"end","why":"finished"}`).url
+	runner, box, record := codexSubAgentBox(t, nil)
 	runToEnd(t, runner, box, req)
+	if execs := recorded(t, record, "execs"); len(execs) != 2 {
+		t.Fatalf("execs %q; want the run's turn and the engine's note's, whose environment is read too", execs)
+	}
 	// A VALUE, NEVER A NAME: the shell policy on the server's argv names the
 	// routes' variables to exclude them, and carries neither route.
-	for _, file := range []string{"server-argv", "exec-argv", "env"} {
+	for _, file := range []string{"server-argv", "exec-argv", "env", "env-every"} {
 		if got := strings.Join(recorded(t, record, file), "\n"); strings.Contains(got, token) ||
 			strings.Contains(got, codexBridgeURL) {
 			t.Errorf("%s carries the bridge's token or a route:\n%s", file, got)
 		}
 	}
-	for _, kv := range recorded(t, record, "env") {
+	for _, kv := range recorded(t, record, "env-every") {
 		if strings.HasPrefix(kv, "CREWLET_NOTES_URL=") || strings.HasPrefix(kv, "CREWLET_SKILLS_URL=") ||
 			strings.HasPrefix(kv, "CREWLET_HOLD_URL=") {
 			t.Errorf("Codex's environment carries a route meant for the helper alone: %s", kv)

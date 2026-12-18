@@ -21,14 +21,17 @@ import (
 // as one that asks nothing. What runs is each sub-agent thread still active and
 // the commands a thread not at work left running: a working sub-agent's are its
 // own. Codex opens no turn at a sub-agent's end (0.171.0, measured), so `tells`
-// is false. A look the app-server refuses or does not answer is made again; a
-// server gone took the run's work with it, and it exits [exitLost]. With
-// -working it only says, within every beat, that the agent has a turn, until it
-// ends or its script is gone.
+// is false. A look the app-server refuses or does not answer is made again, a
+// cap's read too; a server gone, or one it cannot dial or join, took the run's
+// work with it, and it exits [exitLost]. With -working it only says, within
+// every beat, that the agent has a turn, until it ends or its script is gone.
 func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer,
 	getenv func(string) string) int {
 	fail := func(status int, err error) int {
 		fmt.Fprintf(stderr, "notehelper: codex-hold: %v\n", err)
+		if errors.Is(err, errGone) || errors.Is(err, errHoldSourceGone) {
+			return exitLost // the server went, and the run's work with it
+		}
 		return status
 	}
 	if f.holdEnv == "" || f.tries == "" || (!f.working && (f.socket == "" || f.threadFile == "" || f.say == "")) ||
@@ -54,27 +57,32 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 	if err != nil {
 		return fail(exitError, err)
 	}
+	// A SERVER THAT CANNOT BE DIALLED OR JOINED holds the run's work out of
+	// sight, as one gone does: either is lost, never an end that hands over.
 	conn, err := dialSocket(ctx, f.socket, h.pace)
 	if err != nil {
-		return fail(exitError, err)
+		return fail(exitLost, err)
 	}
 	a, err := openHoldSession(ctx, conn, h.pace)
 	if err != nil {
 		_ = conn.Close()
-		return fail(exitError, err)
+		return fail(exitLost, err)
 	}
 	defer a.close()
 	if f.limit > 0 {
-		h.requests = func(context.Context) (*int, error) { return codexRequestsLeft(ctx, a, thread, f) }
+		h.requests = func(ctx context.Context) (*int, error) {
+			left, err := codexRequestsLeft(ctx, a, thread, f)
+			if errors.Is(err, errGone) {
+				return nil, fmt.Errorf("%w: %w", errHoldSourceGone, err)
+			}
+			return left, err
+		}
 	}
 	looks, stop := context.WithCancel(ctx)
 	defer stop()
 	go watchCodex(looks, a, thread, f.said, src, h.pace)
 	word, err := h.hold(ctx, src, true, nil)
-	switch {
-	case errors.Is(err, errHoldSourceGone):
-		return fail(exitLost, err)
-	case err != nil:
+	if err != nil {
 		return fail(exitError, err)
 	}
 	if err := handOver(word, f.say, stdout); err != nil {

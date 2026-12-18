@@ -424,3 +424,72 @@ func TestAFollowUpsTaskIsKeptRedacted(t *testing.T) {
 		t.Errorf("the follow-up keeps its task as %q", f.Task)
 	}
 }
+
+// A PERSON'S FOLLOW-UPS ARE THOSE WORKING FOR THEIR SEAT, every seat's, read a
+// page at a time: never one working for another seat, for nobody or for a
+// credential, never one twice, and a page ends where its rows run past the
+// page's bound. A cursor no page handed out is refused.
+// Mutation: drop the seat from the read's WHERE, write no seat to its column,
+// resume a page at its cursor's seat alone, or include the row the cursor
+// names.
+func TestAPersonsFollowUpsAreThoseWorkingForTheirSeat(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	forSeat := func(handle, seat string) executordomain.NewFollowUp {
+		f := oneShot(handle)
+		f.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: seat, Grants: &[]iam.Grant{}}
+		return f
+	}
+	want := map[uuid.UUID]bool{}
+	perSeat := executordomain.MaxPendingFollowUps - 3
+	seats := executordomain.MaxFollowUpsWorkingFor/perSeat + 1
+	for i := range seats {
+		handle := fmt.Sprintf("seat-%02d", i)
+		for range perSeat {
+			want[n.scheduled(forSeat(handle, "ana")).ID] = true
+		}
+		n.scheduled(forSeat(handle, "bo"))
+		n.scheduled(oneShot(handle))
+		credential := oneShot(handle)
+		credential.WorkingFor = &types.WorkingFor{Kind: types.WorkingForCredential, Login: "ana"}
+		n.scheduled(credential)
+	}
+	if len(want) <= executordomain.MaxFollowUpsWorkingFor {
+		t.Fatalf("the case holds %d follow-ups for ana, which one page answers", len(want))
+	}
+	got := map[uuid.UUID]bool{}
+	cursor, pages := "", 0
+	for {
+		page, err := n.reader().FollowUpsWorkingFor(t.Context(), "ana", cursor,
+			statelog.Freshness{Level: statelog.ReadStale})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages++
+		if len(page.FollowUps) > executordomain.MaxFollowUpsWorkingFor || pages > len(want) {
+			t.Fatalf("page %d holds %d rows", pages, len(page.FollowUps))
+		}
+		for _, f := range page.FollowUps {
+			if w := f.WorkingFor; w == nil || w.Kind != types.WorkingForSeat || w.Seat != "ana" {
+				t.Errorf("%s's follow-up %s works for %+v, not ana", f.Handle, f.ID, w)
+			}
+			if got[f.ID] {
+				t.Errorf("%s's follow-up %s was read on two pages", f.Handle, f.ID)
+			}
+			got[f.ID] = true
+		}
+		if cursor = page.Next; cursor == "" {
+			break
+		}
+	}
+	if len(got) != len(want) || pages != 2 {
+		t.Errorf("%d pages read %d of ana's %d follow-ups", pages, len(got), len(want))
+	}
+	for _, bad := range []string{"seat-00", "seat-00/not-an-id", "Seat 00/" + uuid.NewString()} {
+		_, err := n.reader().FollowUpsWorkingFor(t.Context(), "ana", bad,
+			statelog.Freshness{Level: statelog.ReadStale})
+		if !errors.Is(err, executordomain.ErrInvalid) {
+			t.Errorf("the cursor %q read %v; want %v", bad, err, executordomain.ErrInvalid)
+		}
+	}
+}
