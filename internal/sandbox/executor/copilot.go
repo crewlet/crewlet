@@ -125,9 +125,10 @@ func (Copilot) Command(req sandbox.RunRequest, session Session, paths Paths, con
 // run its entry does not turn them on for ([sandbox.RunRequest.Workflows]).
 // Excluded, neither is offered and a call is answered "does not exist". ON,
 // THEIR AGENTS ARE THE RUN'S (measured on 1.0.114 through the runner's own
-// launch): the run's records charge and count them, a stop ends them, and the
-// engine's watch holds them to the turn cap, which Crewlet's extension, stopping
-// the main session at it, does not.
+// launch; TestACopilotWorkflowRunIsChargedItsAgentsAndHeldByTheEnginesCap): the
+// run's records charge and count them, a stop ends them, and the engine's watch
+// holds them to the turn cap, which Crewlet's extension, stopping the main
+// session at it, does not.
 var copilotWorkflowTools = []string{"dynamic_workflows_manage", "run_dynamic_workflow"}
 
 // copilotScript is a Copilot run's script, giving its harness stop to go once
@@ -181,9 +182,10 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// and GitHub's code search, the one other tool that reached the network:
 	// excluded, they are offered to no agent of the run. Measured on 1.0.114
 	// under --yolo: a call was answered "does not exist" in the run, in its
-	// general-purpose and research subagents and in a repository's own agent
-	// listing them. --deny-tool would not do: --yolo allows every URL, and a
-	// denied web_fetch still fetched. Each value after a flag of its own.
+	// general-purpose and research subagents, in a repository's own agent
+	// listing them and in a workflow's agents. --deny-tool would not do: --yolo
+	// allows every URL, and a denied web_fetch still fetched. Each value after a
+	// flag of its own.
 	var excluded []string
 	if !req.Workflows {
 		excluded = slices.Clone(copilotWorkflowTools)
