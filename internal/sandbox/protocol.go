@@ -1356,6 +1356,15 @@ type RunRequest struct {
 	// format the runner's, or the run is refused.
 	Carried *CarriedSession
 
+	// Searched is the seat's other sessions, for a runner whose harness
+	// searches the sessions of its own store ([SessionSearcher]): written into
+	// the box beside Carried, and taken into the store by the run's script
+	// beside the session it runs in, a run starting one of its own included. At most
+	// [executorkeep.SearchedMaxSessions], each of the runner's harness and
+	// format; none for every other runner, or the run is refused
+	// ([Coordinator.searchedSessions]).
+	Searched []CarriedSession
+
 	// PlansReset says a person reset the plans of the session Resume names
 	// since its turn read the conversation ([executorkeep.TurnRow.PlansReset]):
 	// a runner keeping them apart from the transcript removes the session's

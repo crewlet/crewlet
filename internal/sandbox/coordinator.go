@@ -715,6 +715,10 @@ type CoordinatorOptions struct {
 	// fresh id, so a minting harness's job binds only the session it continued.
 	Holders SessionHolders
 
+	// Searches is the seat's other sessions a harness searching its own store
+	// is handed (searched.go). Nil hands none.
+	Searches SessionSearches
+
 	// Saves is the fleet's ledger of each seat's saves, which a save of a running
 	// job is charged against before its stamp (saveledger.go): the engine's
 	// coordination store. Nil takes no save.
@@ -882,7 +886,8 @@ type Coordinator struct {
 	// bound, still being kept ([captureRestFor]); holdingsWait bounds reading what a cut-off session
 	// holds ([holdingsReadWait]).
 	restore      SessionRestore
-	holders      SessionHolders // [CoordinatorOptions.Holders]
+	holders      SessionHolders  // [CoordinatorOptions.Holders]
+	searches     SessionSearches // [CoordinatorOptions.Searches]
 	relaunchWait time.Duration
 	captureRest  func(archive int64, media int, bound captureBound) time.Duration
 	holdingsWait time.Duration
@@ -1205,6 +1210,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		keep:               opts.Keep,
 		restore:            opts.Restore,
 		holders:            opts.Holders,
+		searches:           opts.Searches,
 		saves: saveState{ledger: opts.Saves, slots: make(chan struct{}, maxConcurrentSaves),
 			memos: map[string]*saveMemo{}},
 		sharedPack:    make(chan struct{}, 1),

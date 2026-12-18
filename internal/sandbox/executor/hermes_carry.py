@@ -10,6 +10,9 @@
 #                                                   titled TITLE, in place of the ones Hermes froze with it
 #   hermes_carry.py restore MEMBER DB POLICY TITLE  a new session store at DB from MEMBER, the launch kept at
 #                                                   POLICY
+#   hermes_carry.py search DB TITLE MEMBERS         the store at DB made to hold the session titled TITLE
+#                                                   (none where empty) and the sessions of the archive
+#                                                   members in the directory MEMBERS, no other
 #   hermes_carry.py overlay STAGED MANAGED HOSTS    the run's managed scope at MANAGED: the box's own with
 #                                                   STAGED's keys over it, and HOSTS (comma-separated) direct
 #   hermes_carry.py top DB                          the store's newest message id (0 for none), where a
@@ -133,10 +136,15 @@ def dump(db_path, title, policy_path, out_path):
     admitted = [r[0] for r in db.execute('select admission_id from session_admissions where target_session_id in (%s)'
                                          % ",".join(marks), ids)]
     own = {POLICY_KEY % sid for sid in ids} | {ADMISSION_KEY % a for a in admitted}
+    # NOR A KEY NAMING ANOTHER SESSION of the store, whatever wrote it: a store holds sessions searched
+    # beside the run's own ([search]), and nothing of theirs leaves in its pack.
+    others = [r[0] for r in db.execute("select id from sessions") if r[0] not in ids]
     for table in WHOLE:
         for r in rows('select * from "%s"' % table):
-            if table != "state_meta" or not r["key"].startswith(PER_SESSION) or r["key"] in own:
-                put({"t": table, "r": {k: enc(v) for k, v in r.items()}})
+            if table == "state_meta" and ((r["key"].startswith(PER_SESSION) and r["key"] not in own) or
+                                          any(o in str(r["key"]) or o in str(r["value"]) for o in others)):
+                continue
+            put({"t": table, "r": {k: enc(v) for k, v in r.items()}})
     for sid in ids:
         for r in rows("select * from sessions where id = ?", (sid,)):
             put({"t": "sessions", "r": {k: enc(v) for k, v in r.items()}})
@@ -183,6 +191,109 @@ def restore(member, db_path, policy_path, title):
     if not stored:
         return "none"
     return "ok " + stored
+
+
+# What another session's archive brings a store for Hermes's session_search to find: its sessions, their
+# messages and the system prompts they name. Never its usage, admissions or bookkeeping: the gateway acts on
+# a pending admission, and the run's own pack carries none of it ([dump]).
+SEARCHED_ROWS = ("sessions", "messages", "system_prompts")
+
+
+def search(db_path, title, members):
+    """The store at db_path made to hold the session titled title's tree ([tree]; none where title is empty, a
+    run starting a session of its own) and the sessions of each archive member in the directory members, in
+    name order, and no other session: a store holding another is built again from the tree's dump, as a
+    restore builds one, or removed where there is no tree. A member is skipped whole where a session of it is
+    in the store already, by id or title, or it cannot be read. Answers `ok N`, N the members taken in."""
+    if title and there(db_path):
+        with sqlite3.connect(db_path) as db:
+            kept = set(tree(db, title))
+            foreign = [r[0] for r in db.execute("select id from sessions") if r[0] not in kept]
+        db.close()
+        if not kept:
+            return "none"
+        if foreign:
+            rebuilt, staged = db_path + ".searched", db_path + ".searched.jsonl"
+            policy = db_path + ".searched.policy"
+            for path in (rebuilt, staged, policy):
+                if os.path.exists(path):
+                    os.remove(path)
+            if dump(db_path, title, policy, staged) != "ok" or not restore(staged, rebuilt, policy, title).startswith("ok"):
+                raise RuntimeError("the session %s could not be kept alone in its store" % title)
+            for path in (staged, policy, db_path + "-wal", db_path + "-shm"):
+                if os.path.exists(path):
+                    os.remove(path)
+            os.replace(rebuilt, db_path)
+    elif not title:
+        for path in (db_path, db_path + "-wal", db_path + "-shm", db_path + "-journal"):
+            if os.path.lexists(path):
+                os.remove(path)
+    taken = 0
+    for name in sorted(os.listdir(members)):
+        member = os.path.join(members, name)
+        if there(member) and adopt(member, db_path):
+            taken += 1
+    return "ok %d" % taken
+
+
+def adopt(member, db_path):
+    """The sessions of the archive member taken into the store at db_path beside those it holds, which a new
+    store is built for as a restore builds one; False, the store untouched, where one is there already or the
+    member cannot be read. Its messages are numbered on past every id the store has used, their display order
+    with them (an id of the session's own), so the full-text index's triggers file each under its new id."""
+    try:
+        with open(member, encoding="utf-8") as f:
+            lines = [json.loads(line) for line in f if line.strip()]
+    except (OSError, ValueError):
+        return False
+    sessions = [line["r"] for line in lines if line.get("t") == "sessions"]
+    if not sessions:
+        return False
+    db = sqlite3.connect(db_path)
+    fresh = False
+    try:
+        fresh = db.execute("select 1 from sqlite_master where name = 'sessions'").fetchone() is None
+        if fresh:
+            for line in lines:
+                if "ddl" in line and line.get("kind") != "trigger":
+                    db.execute(line["ddl"])
+            for line in lines:
+                if line.get("kind") == "trigger":
+                    db.execute(line["ddl"])
+        for s in sessions:
+            if db.execute("select 1 from sessions where id = ? or title = ?", (s.get("id"), s.get("title"))).fetchone():
+                db.rollback()
+                return False
+        shift = 0
+        if not fresh:
+            seq = db.execute("select seq from sqlite_sequence where name = 'messages'").fetchone()
+            shift = max(seq[0] if seq else 0, db.execute("select coalesce(max(id), 0) from messages").fetchone()[0])
+        for line in lines:
+            table, row = line.get("t"), line.get("r")
+            whole = fresh and table in WHOLE and (table != "state_meta" or not row["key"].startswith(PER_SESSION))
+            if table not in SEARCHED_ROWS and not whole:
+                continue
+            row = {k: dec(v) for k, v in row.items()}
+            if table == "messages":
+                row["id"] += shift
+                if row.get("display_order") is not None:
+                    row["display_order"] += shift
+            cols = list(row)
+            db.execute('insert or %s into "%s" (%s) values (%s)' % (
+                "ignore" if table == "system_prompts" else "abort", table, ",".join('"%s"' % c for c in cols),
+                ",".join("?" * len(cols))), [row[c] for c in cols])
+        db.commit()
+        return True
+    except (sqlite3.Error, KeyError, TypeError):
+        db.rollback()
+        db.close()
+        # A store this member was to make leaves nothing half built: its schema is not rolled back.
+        for path in (db_path, db_path + "-wal", db_path + "-shm", db_path + "-journal") if fresh else ():
+            if os.path.lexists(path):
+                os.remove(path)
+        return False
+    finally:
+        db.close()
 
 
 # What 0.23.3's own retirement drops of a settled admission's stored result, its copies of the turn's
@@ -1185,7 +1296,7 @@ def guard(plugin, servers, skills):
     return "ok" if not found else "refused " + " | ".join(found).replace("\n", " ")
 
 
-COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "overlay": (overlay, 3),
+COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "search": (search, 3), "overlay": (overlay, 3),
             "top": (top, 1), "requests": (requests, 4), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
             "guard": (guard, 3), "plugoff": (plugoff, 1), "gate": (gate, 4)}
 
@@ -1193,7 +1304,7 @@ if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command is None or len(sys.argv) != command[1] + 2:
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
-                         "restore MEMBER DB POLICY TITLE | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER RECORD | "
+                         "restore MEMBER DB POLICY TITLE | search DB TITLE MEMBERS | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER RECORD | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
                          "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | "
                          "gate PEEK OUT MODEL BOUND\n")

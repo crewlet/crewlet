@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -23,11 +24,12 @@ import (
 
 // The capabilities the carry gives [Hermes], held at compile time.
 var (
-	_ carrier       = Hermes{}
-	_ saver         = Hermes{}
-	_ resumer       = Hermes{}
-	_ inPlaceGate   = Hermes{}
-	_ recordTrimmer = Hermes{}
+	_ carrier         = Hermes{}
+	_ saver           = Hermes{}
+	_ resumer         = Hermes{}
+	_ inPlaceGate     = Hermes{}
+	_ recordTrimmer   = Hermes{}
+	_ sessionSearcher = Hermes{}
 )
 
 //go:embed hermes_carry.py
@@ -370,6 +372,47 @@ func hermesRestore(paths Paths) string {
 			"-\"$sid\" ] || rm -f \"$f\"; done",
 		"mv -f " + q(paths.HermesSessions()+".next") + " " + q(paths.HermesSessions()),
 	}, " && ")
+}
+
+// searchesSessions is true: Hermes's session_search reads every session of
+// its store, so a run's store holds the seat's other sessions beside its own
+// ([hermesSearched]).
+func (Hermes) searchesSessions() bool { return true }
+
+// hermesSearched is the part of a run's script, once the session gate has
+// settled sid and k, that leaves the store holding sid's tree where k is yes
+// (none where no: a session of its own starts in a store built from nothing)
+// and the sessions of each archive handed ([Paths.SessionSearched]), each
+// unpacked as a carried one is, AND NO OTHER, the carry script's `search`, so
+// an earlier run's copy the log has moved past is not searched; the session
+// index and kept launches then name sid alone. A store it cannot make so is
+// said and left as the gate made it: the run's own session is still whole.
+// Why: code-sandbox.md, "Hermes searches the seat's other sessions".
+func hermesSearched(paths Paths) string {
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	q := shellword.Quote
+	in := paths.SessionStaging() + "/searched"
+	all := in + "/all"
+	line(`rm -rf %s; mkdir -p %s`, q(in), q(all))
+	for i := range executorkeep.SearchedMaxSessions {
+		at := fmt.Sprintf("%s/%d", in, i)
+		member := q(at + "/" + hermesArchiveMember)
+		line(`if [ -s %[1]s ] && mkdir -p %[2]s && tar -xzf %[1]s -C %[2]s < /dev/null > /dev/null 2>&1 && [ -f %[3]s ] && [ ! -L %[3]s ]; then mv -f %[3]s %[4]s; fi; rm -f %[1]s`,
+			q(paths.SessionSearched(i)), q(at), member, q(fmt.Sprintf("%s/%d.jsonl", all, i)))
+	}
+	line(`t=; [ "$k" != yes ] || t=$sid`)
+	// Nothing handed and no store: nothing to add or drop, so no interpreter starts.
+	line(`if [ -e %s ] || [ -n "$(ls -A %s)" ]; then`, q(paths.HermesStateDB()), q(all))
+	line(`case "$(hcarry search %s "$t" %s)" in 'crewlet-carry ok '[0-9]*) ;; *) echo "crewlet: the seat's other sessions could not be added to the Hermes store, so this run's session_search finds only what the store already holds: $(tail -n 1 %s 2> /dev/null)" >&2;; esac`,
+		q(paths.HermesStateDB()), q(all), q(paths.HermesCarryErrors()))
+	line(`fi`)
+	line(`rm -rf %s`, q(in))
+	index := q(paths.HermesSessions())
+	line(`{ [ "$k" != yes ] || grep "^$sid " %[1]s 2> /dev/null; } > %[1]s.next; mv -f %[1]s.next %[1]s`, index)
+	policy := q(paths.WorkDir() + "/hermes-policy")
+	line(`for f in %[1]s-*; do [ "$f" = %[1]s-"$sid" ] || rm -f "$f"; done`, policy)
+	return b.String()
 }
 
 // hermesCarryRun defines the script's `hcarry`: the carry script run under

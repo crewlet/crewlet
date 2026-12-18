@@ -1369,6 +1369,15 @@ What a hand leaves out is named after its skills and kept in the run's checkout 
 
 **Its newest compaction summary is read** at each read of its box off the session's store, dumped as a carry dumps it: the last `_compressed_summary` row still `active` (0.23.3).
 
+#### Hermes searches the seat's other sessions
+
+Hermes's `session_search` tool searches every session in its store. **A run's store holds the session it continues and the seat's other Hermes sessions**, whoever each turn worked for, as the seat's own `list_sessions` and `read_session` read them ([A seat reads its own](#a-seat-reads-its-own), and [the security model](#security-model)). The seat's prompt tells it that its sessions and memory span every person it has worked for, and that it judges what of one person's material it passes to another.
+
+- **Which sessions.** The head of each of the seat's other conversations Hermes kept, newest end first.
+- **How many.** At most sixteen, the most ended turns a conversation's read already answers in one reply, within 256 MiB of session text in all, the room a box already needs to restore the session it continues; a session that states no size counts as 256 MiB. Each is read from the object store twice, as a continued session is, and its second read must match the first. A session left out (past the text budget, of a release this runner does not restore, or unreadable) is named with why on the launch's `executor_sessions_searched` line.
+- **Fresh or continued.** A run that starts a session of its own gets a store holding only those sessions. A continued one gets them beside its own. A session already in the store is not added again. A session the store holds that this launch did not hand, an earlier run's copy, is dropped first. If the sessions cannot be added, the run starts with its own session and says so.
+- **What is kept.** The pack after the run dumps the run's own session alone, so nothing of a searched session is kept with it.
+
 ### Pi
 
 Drives the **Pi Coding Agent 1.6.0** (`@earendil-works/pi-coding-agent`; `pi --version` prints `1.6.0`), the one release this build supports. A box with an older release, or one whose `pi --version` names no release (a pre-release included), is refused before anything runs, saying what it printed and naming 1.6.0; a newer one runs, starting a new session every time. Pi is a Node program, so the box needs Node 22 or later beside it; an image of your own installs it with `npm install -g @earendil-works/pi-coding-agent@1.6.0` ([Bring your own image](#bring-your-own-image)). A `pi` entry signs in with its provider's key in its `env`, under the provider's own variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...); a login pi keeps (Claude Pro/Max, ChatGPT or GitHub Copilot, in `.pi/agent/auth.json`, refreshed in place) is seeded into the box, which writes a refreshed one back ([Local sandboxes](#local-sandboxes)). `crewlet llm doctor` holds a `direct` cell's `pi`, the engine host's own, to 1.6.0, the release its profile's executor floor names.
@@ -3396,7 +3405,7 @@ wake waits with no call.
 ### Another writer's request is a turn of its own
 
 A request runs with its own writer's authority
-([ADR-0109](https://github.com/crewlet/crewlet/blob/main/adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)'s
+([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)'s
 amendment "another writer's request is a turn of its own"). A message joins a
 running turn only from its requester, the same person, seat or credential the
 turn works for, or from a lead of the seat, a person or a seat, weighed as

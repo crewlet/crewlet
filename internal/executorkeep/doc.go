@@ -112,4 +112,19 @@
 // THE HARNESS READS THEM UNFENCED, as it loaded them, so the memory is an
 // exception to ADR-0040 that this provenance, the executor prompt's rule and
 // a person's delete stand in for (ADR-0211).
+//
+// # A harness searches the seat's other sessions
+//
+// A harness that searches its own store (Hermes Agent's `session_search`)
+// finds there whatever the box holds. So a launch puts there, beside the
+// session the run continues, the heads of the seat's other conversations of
+// that harness, newest end first, within [SearchedMaxSessions] and
+// [SearchedPlainMaxBytes], each read twice as a continued session is; one past
+// a bound is left out, and the launch says which. They are the seat's own
+// sessions whoever each turn worked for, as the seat's list_sessions and
+// read_session read them (ADR-0073's amendment): the seat's prompt tells it it
+// judges what of one person's material it passes to another. A searched
+// session is read, never resumed, so it binds to no entry. The box's store
+// keeps nothing else, a session it holds that the run was not handed dropped
+// before the harness starts, and the pack dumps the run's lineage alone.
 package executorkeep

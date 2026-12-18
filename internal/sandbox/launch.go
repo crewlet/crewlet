@@ -1259,6 +1259,10 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// its restore's outcome chose.
 	continued := c.continueSession(ctx, req, opened, box, runner, reused, begun)
 	defer continued.release()
+	// AND, FOR A HARNESS THAT SEARCHES ITS OWN STORE, THE SEAT'S OTHER
+	// SESSIONS, whichever session the run continues or starts (searched.go).
+	searched := c.searchedSessions(ctx, req, runner, continued.session)
+	defer searched.close()
 	if req.Decided != nil {
 		decided := continued.decision()
 		if continued.refused != "" {
@@ -1297,6 +1301,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		FreshWiring:  freshWiring,
 		Resume:       continued.session,
 		Carried:      continued.carried,
+		Searched:     searched.sessions,
 		PlansReset:   continued.plansReset,
 		Env:          jobEnv,
 		// FROM THE SPEC, which is where the provider default and the
