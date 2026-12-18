@@ -306,6 +306,7 @@ func TestAHeldCodexRunsLostServerIsWhatItFailedOf(t *testing.T) {
 		"the turn's failure, then the loss": started + note + failed + lost,
 		"the loss, then the turn's failure": started + note + lost + failed,
 		"the helper left with no server":    started + note + failed + lost + helper,
+		"the loss and the helper, no turn":  started + note + lost + helper,
 	} {
 		res := Codex{}.Parse([]byte(stream))
 		if res.Success || res.Error != codexHoldLostWords {
