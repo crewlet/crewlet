@@ -72,6 +72,7 @@ package notify
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/events"
@@ -339,34 +340,53 @@ func forOf(w *types.NotificationWriter) string {
 }
 
 // WorkingForKey is whom a write was made for as the partition keys it: empty
-// for nobody, and otherwise [ForSeparator] and the WHOLE carrier, its kind, the
-// seat or the login, and a credential's apps.
+// for nobody, else [ForSeparator] and the WHOLE carrier: its kind, the seat or
+// login, a credential's apps, and a seat's pin (ADR-0109) after a colon, so two
+// writes for one seat under two pins wake two turns, each held to its own.
 //
 // THE ONE SPELLING: readers that compare carriers (an edit's worked-through
-// mark, the drop of an edit's wake) must agree with the partition. A pickup's
-// carrier keeps apps in grant order, so they are held to the writer's order
-// ([knownApps]: known apps once each, in iam.Apps order), never arrival order.
+// mark, the drop of an edit's wake) must agree with the partition, so apps and
+// grants are held to known ones once each in [iam.Apps] or [iam.AllGrants]
+// order, never arrival order (a pickup's carrier keeps apps in grant order).
 //
-// ONLY NIL IS "": an empty-kind carrier is read as a stranger's, and keying it
-// as nobody would match a turn that works for nobody. An unknown kind keys by
-// the kind alone, since strangers hold the same nothing.
+// ONLY NIL IS "": an empty-kind carrier is a stranger's, and keying it as nobody
+// would match a turn for nobody. An unknown kind keys by the kind alone.
 func WorkingForKey(c *types.WorkingFor) string {
 	if c == nil {
 		return ""
 	}
 	switch c.Kind {
 	case types.WorkingForSeat:
-		return ForSeparator + "seat:" + url.PathEscape(strings.TrimSpace(c.Seat))
-	case types.WorkingForCredential:
-		known := knownApps(c.Apps)
-		apps := make([]string, 0, len(known))
-		for _, app := range known {
-			apps = append(apps, url.PathEscape(string(app)))
+		seat := ForSeparator + "seat:" + url.PathEscape(strings.TrimSpace(c.Seat))
+		if c.Grants == nil {
+			return seat
 		}
+		return seat + ":" + joined(known(iam.AllGrants, *c.Grants))
+	case types.WorkingForCredential:
 		return ForSeparator + "login:" + url.PathEscape(strings.TrimSpace(c.Login)) + ":" +
-			strings.Join(apps, "+")
+			joined(knownApps(c.Apps))
 	}
 	return ForSeparator + url.PathEscape(string(c.Kind))
+}
+
+// known is the grants of order that held names, once each, in order's order.
+func known(order, held []iam.Grant) []iam.Grant {
+	var out []iam.Grant
+	for _, g := range order {
+		if slices.Contains(held, g) {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// joined spells grants as a key does: escaped, joined by "+".
+func joined(grants []iam.Grant) string {
+	out := make([]string, 0, len(grants))
+	for _, g := range grants {
+		out = append(out, url.PathEscape(string(g)))
+	}
+	return strings.Join(out, "+")
 }
 
 // KeyOfAll is the partition key for a whole partition: the key its events
