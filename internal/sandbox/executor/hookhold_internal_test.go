@@ -2,6 +2,8 @@ package executor
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -208,5 +210,41 @@ func TestAGrokRunThatOnlyAsksNamesItsSessionToItsStopHook(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Errorf("a run that only asks lacks %q", want)
 		}
+	}
+}
+
+// AN ANTIGRAVITY RUN NAMES ITS CONTINUED TRANSCRIPT'S START to its Stop hook:
+// the transcript of the conversation the run continues, with its lines as the
+// run began; and nothing for a new conversation, an earlier job's start gone.
+//
+// Mutations: no start named, or not to the Stop; an earlier job's left.
+func TestAnAntigravityRunNamesItsContinuedTranscriptsStart(t *testing.T) {
+	t.Parallel()
+	paths := PathsFor(sandbox.NewFakeSandbox("b"))
+	script := agyScript(sandbox.RunRequest{Brief: "Do it.", Hold: "https://engine.example.com/hold"}, Session{ID: "s"},
+		paths, sandbox.JobStopGrace)
+	if !strings.Contains(script, agyTranscriptStart(paths)) {
+		t.Error("an Antigravity run that asks never names its transcript's start")
+	}
+	raw, err := agyHooks(paths, "crewlet_ab12", 0, false, true, true)
+	if err != nil || !strings.Contains(strings.ReplaceAll(string(raw), "'", ""), "-pointer "+paths.AgyTranscriptStart()) {
+		t.Errorf("the Stop hook %s (%v) is not handed the transcript's start", raw, err)
+	}
+	p := museScriptHome(t, nil)
+	transcript := p.AgyBrain() + "/c1/.system_generated/logs/transcript.jsonl"
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(transcript, []byte("{}\n{}\n{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runSh(t, "s=c1\n"+agyTranscriptStart(p))
+	if raw, err := os.ReadFile(p.AgyTranscriptStart()); err != nil || strings.Fields(string(raw))[0] != transcript ||
+		strings.Fields(string(raw))[1] != "3" {
+		t.Errorf("the start reads %q (%v), want %s and its 3 lines", raw, err, transcript)
+	}
+	runSh(t, "s=\n"+agyTranscriptStart(p))
+	if _, err := os.Stat(p.AgyTranscriptStart()); !os.IsNotExist(err) {
+		t.Errorf("a new conversation's run names a start: %v", err)
 	}
 }

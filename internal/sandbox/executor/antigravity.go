@@ -156,6 +156,9 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 	line(`st=%s`, q(paths.AgyStage()))
 	b.WriteString(agySessionGate(session, paths, req.FreshWiring != nil))
 	b.WriteString(hookHoldGate(req, session, paths))
+	if req.Hold != "" {
+		b.WriteString(agyTranscriptStart(paths))
+	}
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$rv" > %s`, q(paths.SessionRecord()))
 	line(`exec < "$p" || { echo 'crewlet: the brief could not be read' >&2; exit 1; }`)
 	b.WriteString(agyRunDir())
@@ -512,7 +515,8 @@ func (a AntigravityCLI) system(req sandbox.RunRequest, servers []string, paths P
 // PreInvocation its agy-nested ([agyCheckouts]). Where hold says so, Stop's
 // agy-hook also asks at the hold route, under [hookHoldSeconds], its route set
 // in its own command ([hookHoldRoute]); its `end` needs no mark, since the rest
-// it keeps is what ends the run's commands ([agyOver]).
+// it keeps is what ends the run's commands ([agyOver]). Its transcript is read
+// past an earlier job's lines ([Paths.AgyTranscriptStart]).
 func agyHooks(paths Paths, name string, cap int, notes, helper, hold bool) ([]byte, error) {
 	q := shellword.Quote
 	type command struct {
@@ -551,7 +555,7 @@ func agyHooks(paths Paths, name string, cap int, notes, helper, hold bool) ([]by
 	events["PreInvocation"] = append(once(agyAsks(paths, before)), once(run("agy-nested", paths.AgyCheckouts()+"/nested.json"))...)
 	events["Stop"] = once(agyRests(paths, rests))
 	if hold {
-		asks := hookHoldArgs(paths, false)
+		asks := append(hookHoldArgs(paths, false), "-pointer", paths.AgyTranscriptStart())
 		for i, a := range asks {
 			asks[i] = q(a)
 		}

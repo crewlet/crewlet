@@ -42,7 +42,7 @@ func (p Paths) HoldTries() string { return p.WorkDir() + "/hold-tries" }
 // earlier job's tries would be read as this one's.
 func (p Paths) holdFiles() []string {
 	return []string{p.HoldURL(), p.HoldURLFresh(), p.HoldTries(), p.HoldTries() + ".next", p.HoldSaid(),
-		p.HoldBeat(), p.HoldEnded()}
+		p.HoldBeat(), p.HoldEnded(), p.AgyTranscriptStart()}
 }
 
 // holdClock prints the seconds [Paths.HoldTries] is timed by: since the box's
