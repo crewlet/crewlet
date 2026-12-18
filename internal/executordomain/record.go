@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = boxArchiveMemoryVersion
+const RecordVersion = followUpVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -162,6 +162,18 @@ const harnessExecutableVersion = 20
 // as [BoxArchiveVersion] is.
 const boxArchiveMemoryVersion = 21
 
+// followUpVersion stamps every record of a follow-up a seat schedules of its
+// own seat ([OpFollowUpSet], [OpFollowUpCancel], [OpFollowUpFired]). An older
+// build retains each: it has no rows to apply one to, and the seat's later
+// records wait behind it (the seat is every such record's scope). Written only
+// once every node applying the log reads it (statelog.Readers, internal/engine's
+// follow-up port), so a rolling upgrade defers none of a seat's records.
+const followUpVersion = 22
+
+// FollowUpRecordVersion is what every follow-up record is stamped at, exported
+// for the gate that writes one only once every reader reads it.
+const FollowUpRecordVersion = followUpVersion
+
 // PlanResetRecordVersion is what a plan reset is stamped at, exported for the
 // gate that writes one only once every reader reads it.
 const PlanResetRecordVersion = planResetVersion
@@ -255,6 +267,12 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "put", "executable"}},
 	{Name: "BoxArchive.MemoryLaunch", Since: boxArchiveMemoryVersion, Op: string(OpBoxArchive),
 		Path: []string{"mutation", "memory_launch"}},
+	{Name: "RecordEnvelope.Op followup_set", Since: followUpVersion, Path: []string{"op"},
+		Equals: string(OpFollowUpSet)},
+	{Name: "RecordEnvelope.Op followup_cancel", Since: followUpVersion, Path: []string{"op"},
+		Equals: string(OpFollowUpCancel)},
+	{Name: "RecordEnvelope.Op followup_fired", Since: followUpVersion, Path: []string{"op"},
+		Equals: string(OpFollowUpFired)},
 }
 
 // VersionedFields is the table, for the conformance suite.
@@ -323,13 +341,27 @@ const (
 	// ([PlansReset]), on its conversation's subject: every session its turns
 	// read before it restores without its plans.
 	OpPlansReset OpKind = "plans_reset"
+
+	// OpFollowUpSet records a follow-up a seat scheduled of its own seat
+	// ([FollowUpSet]), on the seat's subject, so a seat's follow-ups are
+	// decided from one snapshot and its pending cap holds under a race.
+	OpFollowUpSet OpKind = "followup_set"
+
+	// OpFollowUpCancel takes one pending follow-up off, at the seat's or a
+	// person's ask ([FollowUpCancel]), on the seat's subject.
+	OpFollowUpCancel OpKind = "followup_cancel"
+
+	// OpFollowUpFired records the engine's fire of a follow-up
+	// ([FollowUpFired]), on the seat's subject: a one-shot is done, a
+	// recurrence moves to its next fire.
+	OpFollowUpFired OpKind = "followup_fired"
 )
 
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
 	OpBegin, OpCapture, OpEnd, OpDelete, OpSeatDelete, OpEviction, OpGeneration, OpBarrier,
 	OpTrimmed, OpHarnessApply, OpHarnessRemove, OpHarnessRemoveEntry,
-	OpBoxArchive, OpPlansReset,
+	OpBoxArchive, OpPlansReset, OpFollowUpSet, OpFollowUpCancel, OpFollowUpFired,
 }
 
 // Valid reports whether an op off the wire is one this build knows.

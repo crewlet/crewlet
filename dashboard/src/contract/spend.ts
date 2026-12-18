@@ -91,7 +91,8 @@ export type WakeKind =
   | "colleague_ask"
   | "code_change"
   | "alarm"
-  | "delegated_request";
+  | "delegated_request"
+  | "followup";
 
 /**
  * The most bands one series answer names (`tokens.MaxSeriesGroups`): past it

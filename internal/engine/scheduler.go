@@ -19,10 +19,10 @@ import (
 //
 // It does when scheduling is on, this node publishes, it reaches the FLEET's
 // claim store (the duty moves, so a node-local ledger would hand its successor
-// an empty one; the node's own store holds only the dashboard's audit rows and
-// is no condition), the company declares a schedule (else it claims a duty
-// every tick forever) and configures a model. Re-evaluated on every apply, so
-// a first schedule or first provider arms the loop without a restart.
+// an empty one; the node's own store is no condition), the company declares a
+// schedule or holds an agent seat ([Engine.firesFollowUps]; else it claims a
+// duty every tick forever) and configures a model. Re-evaluated on every
+// apply, so a first schedule, seat or provider arms the loop, no restart.
 //
 // The publish check is here, not at the apply's call: a maintenance-mode node
 // never reaches [Engine.startScheduler], but it does run applies, and this
@@ -42,7 +42,7 @@ func (e *Engine) schedulerRuns(c *Company) bool {
 	if c.Models == nil {
 		return false
 	}
-	return schedule.HasSchedules(c.Org)
+	return schedule.HasSchedules(c.Org) || e.firesFollowUps(c)
 }
 
 // noteSchedulesWaiting says so when a company's schedules are idle for want of
@@ -90,7 +90,7 @@ func (e *Engine) armSchedulerLocked(ctx context.Context, c *Company) {
 	claimer, err := e.scheduleClaimer()
 	if err != nil {
 		log.ErrorContext(ctx, "scheduler_not_started", "error", err,
-			"detail", "role and unit schedules will not fire on this node")
+			"detail", "role and unit schedules and the seats' follow-ups will not fire on this node")
 		return
 	}
 	s, err := schedule.New(schedule.Options{
@@ -120,6 +120,9 @@ func (e *Engine) armSchedulerLocked(ctx context.Context, c *Company) {
 		// duty moves.
 		Paused: e.seatPaused,
 		Held:   e.scheduleHeld,
+		// The seats' follow-ups, read due off the executor log each tick and
+		// fired through the same checks (ADR-0212).
+		FollowUps: e.followUpSource(),
 		// Read per tick, as the org is: the loop outlives the apply that
 		// armed it, and a captured zone would go stale.
 		Zone:       e.Zone,
@@ -132,7 +135,7 @@ func (e *Engine) armSchedulerLocked(ctx context.Context, c *Company) {
 		// Loud but not fatal: a New error is a wiring mistake, not
 		// worth taking the company down over work it can run without.
 		log.ErrorContext(ctx, "scheduler_not_started", "error", err,
-			"detail", "role and unit schedules will not fire on this node")
+			"detail", "role and unit schedules and the seats' follow-ups will not fire on this node")
 		return
 	}
 	// Detached from the signal context: stopScheduler ends it, so it
@@ -146,7 +149,7 @@ func (e *Engine) armSchedulerLocked(ctx context.Context, c *Company) {
 		s.Run(loopCtx)
 	}()
 	log.InfoContext(ctx, "scheduler_armed",
-		"schedules", schedule.CountSchedules(c.Org),
+		"schedules", schedule.CountSchedules(c.Org), "followups", e.firesFollowUps(c),
 		"tick_seconds", tick.Seconds())
 }
 

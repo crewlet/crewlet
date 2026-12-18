@@ -516,7 +516,7 @@ stateDiagram-v2
   - A resumed turn whose call was out as the stop landed, and comes back refused for a limit or the budget, has no next round for the fence to close it at: it is settled as stopped there and then, rather than held, and its seat is not parked on the limit.
   - The stop is a decision about the work, not where it runs: a seat that merely moves to another node leaves its executor running.
 - **Answers wait too.** An answer to a parked executor, by chat or by turn, is held behind the pause like the seat's other mail: resuming it is work. A chat reply already recorded as an executor's answer before the pause waits the same way: the coordinator does not retry its resume while the seat is paused, and charges the wait to none of the answer's attempts.
-- **Scheduled runs are skipped, not queued.** A fire that comes due on a paused seat is recorded `skipped_paused` in the dispatch ledger and not sent: a standup held behind a week's pause would otherwise run once for every day of it. See [Scheduling](scheduling.md).
+- **Scheduled runs are skipped, not queued.** A fire that comes due on a paused seat is recorded `skipped_paused` in the dispatch ledger and not sent: a standup held behind a week's pause would otherwise run once for every day of it. The seat's own [follow-ups](scheduling.md#a-seats-follow-ups) wait instead, each firing its latest due tick once after the resume. See [Scheduling](scheduling.md).
 
 ### Steering a running turn
 

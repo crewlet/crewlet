@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -52,6 +54,9 @@ type ExecutorReader interface {
 	BoxArchive(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error)
 	AgedBoxArchives(ctx context.Context, cutoff time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
+	FollowUps(ctx context.Context, handle string, fresh statelog.Freshness) ([]executordomain.FollowUp, error)
+	DueFollowUps(ctx context.Context, at time.Time,
+		after executordomain.FollowUpCursor) ([]executordomain.FollowUp, error)
 }
 
 // ExecutorWriter is the executor log's write side: exactly the domain writer's
@@ -83,6 +88,11 @@ type ExecutorWriter interface {
 		object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error)
 	ResetPlans(ctx context.Context, c executordomain.Call, handle, conversationKey,
 		turn string) (executordomain.PlanResetResult, error)
+	SetFollowUp(ctx context.Context, c executordomain.Call,
+		n executordomain.NewFollowUp) (executordomain.FollowUpResult, error)
+	CancelFollowUp(ctx context.Context, c executordomain.Call, handle string, id uuid.UUID) (statelog.Result, error)
+	FollowUpFired(ctx context.Context, c executordomain.Call, handle string, id uuid.UUID, fire time.Time,
+		label string) (statelog.Result, error)
 }
 
 // The domain's own sides are what a data node serves the log with.
@@ -503,6 +513,81 @@ var opExecutorNameBoxArchive = define("executor.name_box_archive", opIdempotentW
 		return w.NameBoxArchive(ctx, a.Call, a.Box)
 	}).byEngine()
 
+type executorFollowUpsArgs struct {
+	Handle string
+	Fresh  statelog.Freshness
+}
+
+// A seat's pending follow-ups, at most executordomain.MaxPendingFollowUps:
+// what a seat's list and a person's view show.
+var opExecutorFollowUps = define("executor.followups", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorFollowUpsArgs) ([]executordomain.FollowUp, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return nil, err
+		}
+		return r.FollowUps(ctx, a.Handle, a.Fresh)
+	}).rowsTo(statelog.AnswerBytes)
+
+type executorDueFollowUpsArgs struct {
+	At    time.Time
+	After executordomain.FollowUpCursor
+}
+
+// One page of every seat's follow-ups due by an instant, the oldest fire
+// first: what the scheduler's duty fires, from whichever node holds it.
+var opExecutorDueFollowUps = define("executor.due_followups", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorDueFollowUpsArgs) ([]executordomain.FollowUp, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return nil, err
+		}
+		return r.DueFollowUps(ctx, a.At, a.After)
+	}).rowsTo(statelog.AnswerBytes)
+
+type executorSetFollowUpArgs struct {
+	Call     executordomain.Call
+	FollowUp executordomain.NewFollowUp
+}
+
+// A seat's follow-up of its own seat is the ENGINE'S write: its port publishes
+// it for the seat, which rides as the Call's actor (package doc, "Who
+// originates a write"); so is a person's cancel, and the duty's fire.
+var opExecutorSetFollowUp = define("executor.set_followup", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorSetFollowUpArgs) (executordomain.FollowUpResult, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return executordomain.FollowUpResult{}, err
+		}
+		return w.SetFollowUp(ctx, a.Call, a.FollowUp)
+	}).byEngine()
+
+type executorFollowUpArgs struct {
+	Call   executordomain.Call
+	Handle string
+	ID     uuid.UUID
+	Fire   time.Time
+	Label  string
+}
+
+var opExecutorCancelFollowUp = define("executor.followup_cancelled", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorFollowUpArgs) (statelog.Result, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return statelog.Result{}, err
+		}
+		return w.CancelFollowUp(ctx, a.Call, a.Handle, a.ID)
+	}).byEngine()
+
+var opExecutorFollowUpFired = define("executor.followup_fired", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorFollowUpArgs) (statelog.Result, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return statelog.Result{}, err
+		}
+		return w.FollowUpFired(ctx, a.Call, a.Handle, a.ID, a.Fire, a.Label)
+	}).byEngine()
+
 type executorResetPlansArgs struct {
 	Call            executordomain.Call
 	Handle          string
@@ -700,6 +785,19 @@ func (x ExecutorReads) AgedBoxArchives(ctx context.Context, cutoff time.Time,
 	return call(ctx, x.r, opExecutorAgedBoxArchives, nil, executorListingArgs{At: cutoff, Limit: limit})
 }
 
+// FollowUps answers a seat's pending follow-ups, at the level fresh asks for.
+func (x ExecutorReads) FollowUps(ctx context.Context, handle string,
+	fresh statelog.Freshness) ([]executordomain.FollowUp, error) {
+	return call(ctx, x.r, opExecutorFollowUps, nil, executorFollowUpsArgs{Handle: handle, Fresh: fresh})
+}
+
+// DueFollowUps answers one page of every seat's follow-ups due by at, past
+// after.
+func (x ExecutorReads) DueFollowUps(ctx context.Context, at time.Time,
+	after executordomain.FollowUpCursor) ([]executordomain.FollowUp, error) {
+	return call(ctx, x.r, opExecutorDueFollowUps, nil, executorDueFollowUpsArgs{At: at, After: after})
+}
+
 // ExecutorWrites is the executor log's writes, answered by a data node whose
 // copy serves (this one where it does): exactly the domain writer's method
 // set, so a consumer cannot tell local from routed.
@@ -821,6 +919,28 @@ func (x ExecutorWrites) ResetPlans(ctx context.Context, c executordomain.Call, h
 		ConversationKey: conversationKey, Turn: turn})
 	x.r.Observe(out.Position)
 	return out, err
+}
+
+// SetFollowUp records a follow-up a seat scheduled of its own seat.
+func (x ExecutorWrites) SetFollowUp(ctx context.Context, c executordomain.Call,
+	n executordomain.NewFollowUp) (executordomain.FollowUpResult, error) {
+	out, err := call(ctx, x.r, opExecutorSetFollowUp, nil, executorSetFollowUpArgs{Call: c, FollowUp: n})
+	x.r.Observe(out.Position)
+	return out, err
+}
+
+// CancelFollowUp takes one of a seat's pending follow-ups off.
+func (x ExecutorWrites) CancelFollowUp(ctx context.Context, c executordomain.Call, handle string,
+	id uuid.UUID) (statelog.Result, error) {
+	return x.written(call(ctx, x.r, opExecutorCancelFollowUp, nil,
+		executorFollowUpArgs{Call: c, Handle: handle, ID: id}))
+}
+
+// FollowUpFired records the engine's fire of a follow-up.
+func (x ExecutorWrites) FollowUpFired(ctx context.Context, c executordomain.Call, handle string, id uuid.UUID,
+	fire time.Time, label string) (statelog.Result, error) {
+	return x.written(call(ctx, x.r, opExecutorFollowUpFired, nil,
+		executorFollowUpArgs{Call: c, Handle: handle, ID: id, Fire: fire, Label: label}))
 }
 
 // written observes a write's position as the next read's floor.

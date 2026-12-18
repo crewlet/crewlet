@@ -51,13 +51,42 @@ func TestACompanyWithASchedulePlansToFireIt(t *testing.T) {
 	}
 }
 
-// AND A COMPANY WITH NONE DOES NOT: an idle tick would claim a fleet duty
-// every ten seconds for work that does not exist.
-func TestACompanyWithNoSchedulesArmsNothing(t *testing.T) {
+// humansOnly is a company whose one seat is a person's: no agent seat to
+// schedule a follow-up, and no schedule.
+const humansOnly = `
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    alpha:
+      model: claude-haiku-4-5
+roles:
+  - name: Founder
+    kind: human
+    contact:
+      slack_user_id: U0FOUNDER
+`
+
+// A COMPANY WITH AN AGENT SEAT ARMS THE LOOP THOUGH IT DECLARES NO SCHEDULE:
+// the seat may schedule a follow-up of itself, which the tick fires
+// (ADR-0212). Mutation: arm only for declared schedules, and a seat's
+// follow-up never fires.
+func TestACompanyWithAnAgentSeatArmsTheLoopForItsFollowUps(t *testing.T) {
 	t.Parallel()
 	e := scheduledEngine(t, parsedCompany(t, companyDoc))
+	if !e.SchedulerRunning() {
+		t.Fatal("a company of agent seats with no schedule armed no scheduler, so no " +
+			"follow-up a seat schedules will fire")
+	}
+}
+
+// AND A COMPANY WITH NEITHER DOES NOT: an idle tick would claim a fleet duty
+// every ten seconds for work that cannot exist.
+func TestACompanyWithNoScheduleAndNoAgentSeatArmsNothing(t *testing.T) {
+	t.Parallel()
+	e := scheduledEngine(t, parsedCompany(t, humansOnly))
 	if e.SchedulerRunning() {
-		t.Fatal("a company with no schedules armed a scheduler")
+		t.Fatal("a company with no schedule and no agent seat armed a scheduler")
 	}
 }
 
@@ -72,13 +101,13 @@ func TestTheSchedulerRespectsItsOffSwitch(t *testing.T) {
 	}
 }
 
-// THE FIRST SCHEDULE ADDED TO A LIVE COMPANY STARTS THE LOOP, and the last
-// one removed stops it, with no restart.
+// THE FIRST SCHEDULE OR AGENT SEAT ADDED TO A LIVE COMPANY STARTS THE LOOP,
+// and the last one removed stops it, with no restart.
 func TestAddingTheFirstScheduleLiveArmsTheLoop(t *testing.T) {
 	t.Parallel()
-	e := scheduledEngine(t, parsedCompany(t, companyDoc))
+	e := scheduledEngine(t, parsedCompany(t, humansOnly))
 	if e.SchedulerRunning() {
-		t.Fatal("armed before any schedule existed")
+		t.Fatal("armed before any schedule or agent seat existed")
 	}
 
 	withSchedule := scheduledCompany(t)
@@ -91,11 +120,11 @@ func TestAddingTheFirstScheduleLiveArmsTheLoop(t *testing.T) {
 	}
 
 	// ...and back again.
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, companyDoc), time.Now()); err != nil {
+	if _, _, err := e.Apply(t.Context(), parsedCompany(t, humansOnly), time.Now()); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	if e.SchedulerRunning() {
-		t.Fatal("removing the last schedule left the loop running and its " +
+		t.Fatal("removing the last schedule and agent seat left the loop running and its " +
 			"fleet duty claimed")
 	}
 }
