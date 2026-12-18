@@ -1157,9 +1157,8 @@ const claudeProjectDir = "crewlet"
 // so a transcript is `<config>/projects/crewlet/<session>.jsonl` whatever the
 // working directory (2.1.234+); auto memory off below the pinned settings; the
 // compaction window; no self-update (the package doc's "A box's release is
-// pinned"); [claudeWorkflowsOff] as [sandbox.RunRequest.WorkflowsOn] says;
-// [claudeWaitCeiling]; no feature flags ([claudeFlagsOff]). The trim is
-// [claudeLocalGCFloor]'s.
+// pinned"); [claudeWorkflowsOff] unless [sandbox.RunRequest.WorkflowsOn];
+// [claudeWaitCeiling]; no feature flags ([claudeFlagsOff]). The trim: [claudeLocalGCFloor].
 func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow, workflows bool) []Pinned {
 	pins := []Pinned{
 		{Name: "CLAUDE_CONFIG_DIR", Value: paths.ClaudeConfigDir()},
@@ -1246,9 +1245,8 @@ func newClaudePinnedSettings(env map[string]string) claudeSettings {
 // claudeSettingsPin is the `env` block of every pinned settings file
 // ([claudeSettingsPinFloor]): CLAUDE_CODE_AUTO_COMPACT_WINDOW at the window
 // [claudeSessionLayout] pins, its other pins again ([claudeWorkflowsOff] as it
-// pins it), the two compaction overrides and every resume switch
-// ([claudeResumeSwitches]) blank, and the seat's memory on with its background
-// passes' switches blank.
+// pins it), the seat's memory on, and blank the two compaction overrides,
+// every resume switch ([claudeResumeSwitches]) and each memory pass's switch.
 //
 // THE WRAPPER'S AND SCRIPT'S PINS AGAIN: the harness assigns every settings
 // source's `env` after it starts, a later source winning (2.1.310, 2.1.322), so a
