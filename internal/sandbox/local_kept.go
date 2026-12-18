@@ -83,7 +83,7 @@ func (l *Local) recordSetup(ctx context.Context, layout boxLayout, spec Spec, st
 }
 
 // KeepBox keeps box id where it ran, for its conversation's next turn: its job
-// ended (a container stopped, a direct box's job group killed), every login it
+// ended (a container stopped, a direct box's job and all it was set up with killed), every login it
 // was seeded with written back ([collectCredentials]) and removed, the run's
 // Gitlet credential removed, and every file of its home holding one of secrets
 // (what its launches handed it, at least eight bytes each) removed by the home
@@ -122,6 +122,7 @@ func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptF
 		}
 	} else {
 		killJobGroup(ctx, layout)
+		endMarked(ctx, layout, JobStopGrace)
 	}
 	collectCredentials(ctx, layout, readCredentialMap(layout))
 	if err = dropLogins(layout); err != nil {

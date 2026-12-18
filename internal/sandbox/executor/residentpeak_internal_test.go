@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -306,5 +307,34 @@ func TestTheLargestSessionWithinABudgetIsTheCurveSolvedForIt(t *testing.T) {
 					budget, s)
 			}
 		}
+	}
+}
+
+// A RUN'S PEAK IN A CELL IS ITS HARNESS'S WITH WHAT THE CELL HOLDS FOR A JOB,
+// at every session it may resume, and the declared curve is left as measured.
+//
+// Mutation: add it to the one-turn base alone, or to the declared points.
+func TestAPeakInACellCountsWhatTheCellHoldsForAJob(t *testing.T) {
+	t.Parallel()
+	bare, _ := ResidentPeakOf(ClaudeCodeName)
+	for _, cell := range []sandbox.Placement{sandbox.Direct, sandbox.Container} {
+		on, ok := ResidentPeakOn(ClaudeCodeName, cell)
+		if !ok {
+			t.Fatal("claude-code declares no peak")
+		}
+		for _, session := range []int64{0, 10 << 20, 64 << 20, 200 << 20, bare.ResumeBound()} {
+			if got, want := on.At(session), bare.At(session)+sandbox.JobMemory(cell); got != want {
+				t.Errorf("%s, resuming %d bytes: %d, want %d", cell, session, got, want)
+			}
+		}
+	}
+	if sandbox.JobMemory(sandbox.Container) != 0 || sandbox.JobMemory(sandbox.Kubernetes) != 0 {
+		t.Error("a cell that runs no supervisor is charged for one")
+	}
+	if again, _ := ResidentPeakOf(ClaudeCodeName); again.Base() != bare.Base() {
+		t.Errorf("the declared base moved from %d to %d", bare.Base(), again.Base())
+	}
+	if _, ok := ResidentPeakOn("no such harness", sandbox.Direct); ok {
+		t.Error("a harness nobody runs has a peak")
 	}
 }

@@ -115,10 +115,10 @@ func TestTheRequestersWakeAboutWhatTheRunWroteJoinsAndAnyoneElsesIsTriaged(t *te
 // WAITING. Before the run opens the change, the requester's review of it waits
 // as every wake about other work did; once the run's bridged call that opened
 // it is recorded (the ledger handing its log the record), a fresh read files
-// the review on the run's record for its job. Another writer's review of the
-// change is triaged, told to the model as about something the running task
-// wrote, outside its fence, and its input joins; a review of a change the run
-// never wrote costs no triage.
+// the review on the run's record for its job. A lead's review of the change is
+// triaged, told to the model as about something the running task wrote,
+// outside its fence, and its input joins; a review of a change the run never
+// wrote costs no triage.
 //
 // Mutation: hand the store no Wrote from the ledger, read no written set in
 // routeSeat, or drop the relation from the triage's prompt, and this goes red.
@@ -149,19 +149,19 @@ func TestAWakeAboutARecordTheRunWroteReachesTheRunningRun(t *testing.T) {
 		t.Fatalf("record the call that opened the change: %v", err)
 	}
 
-	other := r.reviewOf(t, "ceo", "c-1", "the migration also needs a down step", 8)
+	other := r.reviewOf(t, "boss", "c-1", "the migration also needs a down step", 8)
 	unrelated := r.reviewOf(t, "ceo", "c-2", "looks good", 9)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
 	if got, want := r.filed(t), []string{review.ID.String(), other.ID.String()}; !slices.Equal(got, want) {
 		t.Fatalf("after the run opened the change, the record holds wakes %v, want the requester's review and "+
-			"the other writer's input %v", got, want)
+			"the lead's input %v", got, want)
 	}
 	if slices.Contains(r.filed(t), unrelated.ID.String()) {
 		t.Error("a review of a change the run never wrote was filed")
 	}
 	seen := script.Seen()
 	if len(seen) != 1 {
-		t.Fatalf("the triage was asked %d times, want once, for the other writer's review alone", len(seen))
+		t.Fatalf("the triage was asked %d times, want once, for the lead's review alone", len(seen))
 	}
 	var said strings.Builder
 	for _, m := range seen[0].Messages {

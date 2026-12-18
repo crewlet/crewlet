@@ -1,0 +1,115 @@
+package jobsupervisor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/crewlet/crewlet/internal/procgroup"
+)
+
+// Memory is what a supervisor holds of its node's memory for as long as its job
+// runs. Measured on linux/amd64 with the release build: 9.2 to 9.5 MiB of
+// anonymous memory over three runs, which grows with neither the job nor its
+// length. Its program's pages are the engine's own, held once for both.
+const Memory = 10 << 20
+
+// reportFD is the descriptor a supervisor says how its job started on, once,
+// where whoever started it left a pipe there ([Listen]).
+const reportFD = 3
+
+// supervise is [Run] for a parsed command.
+func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
+	// CAUGHT BEFORE THE COMMAND STARTS, so an end asked for in between is
+	// acted on. Caught, never ignored: an ignored signal stays ignored in the
+	// command this starts, a caught one does not. Every other signal that would
+	// end a process is dropped: one sent to the job's group is for the job.
+	asked := make(chan os.Signal, 1)
+	signal.Notify(asked, syscall.SIGTERM)
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT,
+		syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE, syscall.SIGALRM)
+
+	// Refused (a seccomp filter over the engine, since every kernel from 3.4 has
+	// it), the command still runs and ends with its group, and whoever started
+	// this hears of it ([Report.Await]).
+	var gap string
+	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
+		gap = fmt.Sprintf("the kernel refused PR_SET_CHILD_SUBREAPER: %v", err)
+		fmt.Fprintf(stderr, "crewlet %s: a process this job detaches outlives it: %s\n", Command, gap)
+	}
+	report := reporter()
+	// NOT os/exec: its Wait and the reaping below would race for the command's
+	// exit, and this process must reap children it never started.
+	job, err := syscall.ForkExec(argv[0], argv, &syscall.ProcAttr{
+		Env: os.Environ(), Files: []uintptr{0, 1, 2}})
+	if err != nil {
+		err = fmt.Errorf("job-supervisor: starting %s: %w", argv[0], err)
+		report(reportFailed, err.Error())
+		return err
+	}
+	report(reportStarted, gap)
+
+	over, none := make(chan struct{}), make(chan struct{})
+	go reap(job, over, none)
+	select {
+	case <-none:
+		// The command ended and left nothing: every ordinary job.
+		return nil
+	case <-over:
+	case <-asked:
+	}
+	self, err := procgroup.Identify(os.Getpid())
+	if err != nil {
+		return fmt.Errorf("job-supervisor: reading its own identity to end the job's processes: %w", err)
+	}
+	return procgroup.End(context.Background(), func() ([]procgroup.Running, error) {
+		select {
+		case <-none:
+			// No child is left, so nothing is below this process to list.
+			return nil, nil
+		default:
+			return procgroup.Under(procgroup.Running(self))
+		}
+	}, grace, grace)
+}
+
+// reap waits on every child, the command and each orphan handed to this
+// process, so none lingers as a zombie: over closes once job has ended, none
+// once no child is left. An orphan is handed over before its parent can be
+// waited on, so no child left is nothing left.
+func reap(job int, over, none chan<- struct{}) {
+	for {
+		pid, err := syscall.Wait4(-1, nil, 0, nil)
+		switch {
+		case errors.Is(err, syscall.EINTR):
+		case err != nil:
+			close(none)
+			return
+		case pid == job:
+			close(over)
+		}
+	}
+}
+
+// reporter is the supervisor's side: it says one thing, once. Started by hand,
+// a supervisor has no pipe at [reportFD], and says nothing.
+func reporter() func(word, what string) {
+	var at syscall.Stat_t
+	if err := syscall.Fstat(reportFD, &at); err != nil || at.Mode&syscall.S_IFMT != syscall.S_IFIFO {
+		return func(string, string) {}
+	}
+	// The job is no part of this, and one holding the pipe would keep it open.
+	syscall.CloseOnExec(reportFD)
+	return func(word, what string) {
+		_, _ = syscall.Write(reportFD, []byte(word+" "+strings.ReplaceAll(what, "\n", " ")+"\n"))
+		_ = syscall.Close(reportFD)
+	}
+}

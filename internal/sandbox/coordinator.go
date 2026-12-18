@@ -559,12 +559,6 @@ type CoordinatorOptions struct {
 	// value. Nil tells nobody.
 	Busy func(handle string)
 
-	// FoldInAnswered is told a seat a person answered a fold-in of one of its
-	// runs (foldin.go): the answer is on the run's row already, and the
-	// engine's router of the seat reads it at once rather than at its
-	// backstop. Nil tells nobody.
-	FoldInAnswered func(handle string)
-
 	// Hold holds a seat's inbox while one of its runs holds the seat or an
 	// answer it owes awaits its resume ([SeatHold]). Nil holds nothing (a test's
 	// coordinator).
@@ -856,8 +850,6 @@ type Coordinator struct {
 	readings ReadingTaker
 	// busy is [CoordinatorOptions.Busy].
 	busy func(handle string)
-	// foldInAnswered is [CoordinatorOptions.FoldInAnswered].
-	foldInAnswered func(handle string)
 	// node, boxes and nudge are [CoordinatorOptions.Node], Boxes and Nudge.
 	node  string
 	boxes BoxReader
@@ -1203,7 +1195,6 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		seatCap:            opts.SeatCap,
 		readings:           opts.Readings,
 		busy:               opts.Busy,
-		foldInAnswered:     opts.FoldInAnswered,
 		node:               opts.Node,
 		incarnation:        cmp.Or(opts.Incarnation, opts.Node+":"+uuid.NewString()),
 		boxes:              opts.Boxes,
@@ -1600,17 +1591,6 @@ func (c *Coordinator) OnEvent(ctx context.Context, ev *events.Event) error {
 		answer := c.renewing(ctx, *payload, ev, c.OnCompleted(ctx, *payload, ev))
 		return c.lost(payload.AgentHandle, c.oweRefused(ctx, *payload, answer))
 	case *types.ExecutorAnswerGiven:
-		if payload.FoldIn != "" {
-			// A FOLD-IN'S ANSWER IS RECORDED ALREADY (AnswerDesk.AnswerFoldIn):
-			// this delivery only hands back the wake it decides, should it wait
-			// aside ([Coordinator.readmitFoldIn]), and tells the seat's router
-			// to read it.
-			c.readmitFoldIn(ctx, *payload)
-			if c.foldInAnswered != nil {
-				c.foldInAnswered(payload.AgentHandle)
-			}
-			return nil
-		}
 		return c.lost(payload.AgentHandle, c.OnAnswerGiven(ctx, *payload, ev))
 	case *types.ExecutorWaitOver:
 		return c.lost(payload.AgentHandle, c.OnWaitOver(ctx, *payload, ev))

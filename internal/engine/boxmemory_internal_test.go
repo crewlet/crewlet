@@ -116,8 +116,17 @@ func TestAGitletNodePastTheProcessesItsMemoryHoldsIsRefusedNamingThem(t *testing
 // keeps it.
 func boxShape(runs int, harnesses ...string) nodebudget.Node {
 	return nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: node.TurnsAtOnce(0), PeerReads: 64,
-		PersonReads: true}, Conns: 32, Harnesses: harnesses, BoxRuns: runs, LiveAdvancesAtMost: 2,
+		PersonReads: true}, Conns: 32, Runs: directRuns(harnesses...), BoxRuns: runs, LiveAdvancesAtMost: 2,
 		LiveAdvancesAtMostBy: "cores"}
+}
+
+// directRuns is a run of each of harnesses in a direct box.
+func directRuns(harnesses ...string) []config.HostRun {
+	var runs []config.HostRun
+	for _, name := range harnesses {
+		runs = append(runs, config.HostRun{Harness: name, Cell: config.PlacementDirect})
+	}
+	return runs
 }
 
 // A NODE ONE BYTE SHORT OF ITS FLOORS IS REFUSED, NAMING WHAT TO CHANGE; ONE
@@ -219,7 +228,7 @@ func TestALiveReadingsSetPastTheFloorsIsKeptOnlyWhereTheMemoryBacksIt(t *testing
 	t.Parallel()
 	const mib = int64(1) << 20
 	n := nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true},
-		Conns: 32, PageCacheSized: true, Harnesses: []string{"claude-code", "opencode"},
+		Conns: 32, PageCacheSized: true, Runs: directRuns("claude-code", "opencode"),
 		LiveAdvancesAtMost: 2, LiveAdvancesAtMostBy: "cores"}
 	lo, memory := int64(0), int64(256)<<30
 	for memory-lo > mib {

@@ -13,7 +13,8 @@ import (
 )
 
 // boxCurve is what a run on member in cell is weighed by against this node's
-// box line: its harness's measured peak ([executor.ResidentPeak]) and the line;
+// box line: its harness's measured peak with what the cell holds for a job
+// beside it ([executor.ResidentPeakOn]), and the line;
 // ok false where the cell holds none of the node's memory, or the node keeps
 // no line, and the run is weighed at nothing.
 func (l *agentLauncher) boxCurve(company *config.Company, member *harness.Provider,
@@ -23,7 +24,7 @@ func (l *agentLauncher) boxCurve(company *config.Company, member *harness.Provid
 	if kept == nil || kept.line == 0 || member == nil || !company.OnHost(config.Placement(cell)) {
 		return executor.ResidentPeak{}, 0, false
 	}
-	peak, ok = executor.ResidentPeakOf(member.Harness())
+	peak, ok = executor.ResidentPeakOn(member.Harness(), cell)
 	return peak, kept.line, ok
 }
 

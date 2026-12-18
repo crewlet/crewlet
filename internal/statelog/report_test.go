@@ -1436,7 +1436,7 @@ func TestANotReadyDomainNamesTheFindingBehindIt(t *testing.T) {
 		Position: statelog.Position{Stream: "S", Generation: 1, Seq: 90},
 		LastSeq:  &last, Floor: fresh,
 	}
-	got := ahead.NotReady(now, "S", nil)
+	got := ahead.NotReady(now, "S")
 	if got == nil || got.Code != string(statelog.RefuseWrongStream) ||
 		len(got.Causes) != 1 || got.Causes[0] != statelog.CauseAheadOfLog {
 		t.Fatalf("a checkpoint past the end reads %+v, want wrong_stream from ahead_of_log", got)
@@ -1445,17 +1445,17 @@ func TestANotReadyDomainNamesTheFindingBehindIt(t *testing.T) {
 		t.Errorf("the sentence does not name both numbers: %s", got.Detail)
 	}
 
-	both := statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
-		Floor: fresh, StreamRecreated: true, LogDiverged: true}
 	identity := errors.New("the stream was created at a later instant")
-	got = both.NotReady(now, "S", identity)
+	both := statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
+		Floor: fresh, StreamRecreated: true, LogDiverged: true, Identity: identity}
+	got = both.NotReady(now, "S")
 	if got == nil || len(got.Causes) != 2 || got.Causes[0] != statelog.CauseRecreated ||
 		got.Causes[1] != statelog.CauseLogDiverged || got.Detail != identity.Error() {
 		t.Errorf("two findings read %+v, want both causes and the applier's own sentence", got)
 	}
 
 	if ready := (statelog.Health{Position: statelog.Position{Seq: 30}, LastSeq: &last,
-		Floor: fresh}).NotReady(now, "S", nil); ready != nil {
+		Floor: fresh}).NotReady(now, "S"); ready != nil {
 		t.Errorf("a healthy domain reads not ready: %+v", ready)
 	}
 	for _, c := range statelog.IdentityCauses() {

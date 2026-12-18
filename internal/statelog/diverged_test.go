@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -272,24 +273,88 @@ func TestALogWrittenExactlyToTheCheckpointIsFoundByTheHeartbeat(t *testing.T) {
 	h.fetch.rewrite(3, otherHistory)
 
 	established, err := h.runner.VerifyCheckpoint(t.Context())
-	if err != nil || !established {
+	if err != nil || !errors.Is(established, statelog.ErrLogDiverged) {
 		t.Fatalf("VerifyCheckpoint = (%v, %v), want the divergence established", established, err)
 	}
-	if !errors.Is(h.runner.StreamIdentity(), statelog.ErrLogDiverged) {
-		t.Fatalf("the identity is %v, want the divergence", h.runner.StreamIdentity())
+	read := h.runner.Identity()
+	if !read.Diverged || !errors.Is(read.Err, statelog.ErrLogDiverged) {
+		t.Fatalf("the identity reads %+v, want the divergence", read)
 	}
-	if established, _ := h.runner.VerifyCheckpoint(t.Context()); established {
+	if established.Error() != read.Err.Error() {
+		t.Errorf("the verdict handed over reads %q and the identity %q: the line "+
+			"logging it must name what refusals name", established, read.Err)
+	}
+	if established, _ := h.runner.VerifyCheckpoint(t.Context()); established != nil {
 		t.Fatal("the divergence was established twice, so its line would repeat on every beat")
 	}
 
 	// AND THE SAME RECORD IS NOTHING: a node whose log is its own history
 	// is never told otherwise.
 	clean := appliedThrough(t, 3)
-	if established, err := clean.runner.VerifyCheckpoint(t.Context()); established || err != nil {
+	if established, err := clean.runner.VerifyCheckpoint(t.Context()); established != nil || err != nil {
 		t.Fatalf("VerifyCheckpoint on the node's own history = (%v, %v)", established, err)
 	}
 	if err := clean.runner.StreamIdentity(); err != nil {
 		t.Fatalf("the identity of a node on its own history is %v", err)
+	}
+}
+
+// A DIVERGENCE IS HANDED OVER WITH THE FINDING IT WAS JUDGED BY.
+//
+// A reanchor clears every identity verdict at once, and one can land while the
+// verification records the verdict it just reached, before it returns. The
+// line naming the finding reads it from the answer: a second reading of the
+// runner finds nothing by then, and the heartbeat that read it ended the
+// process on a nil error.
+func TestADivergenceIsHandedOverWithTheFindingItWasJudgedBy(t *testing.T) {
+	t.Parallel()
+	// The verification asks the clock while it records its verdict, with
+	// the runner's lock released: the reanchor runs there, once.
+	var reanchor atomic.Pointer[func()]
+	h := newApplyHarnessWith(t, probeDomain{}, func(d *statelog.RunnerDeps) {
+		d.Now = func() time.Time {
+			if f := reanchor.Swap(nil); f != nil {
+				(*f)()
+			}
+			return time.Now()
+		}
+	})
+	for seq := uint64(1); seq <= 3; seq++ {
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+	}
+	if err := h.run(3); err != nil {
+		t.Fatalf("run through 3: %v", err)
+	}
+	at := h.runner.Committed()
+	h.fetch.rewrite(3, otherHistory)
+	moved := statelog.Position{Stream: at.Stream, Generation: at.Generation + 1, Seq: at.Seq}
+	inside := func() {
+		if err := h.runner.Reanchored(moved, otherHistory, otherHistory); err != nil {
+			t.Errorf("reanchor inside the verification: %v", err)
+		}
+	}
+	reanchor.Store(&inside)
+
+	established, err := h.runner.VerifyCheckpoint(t.Context())
+	if reanchor.Load() != nil {
+		t.Fatal("the verification never asked the clock, so the reanchor never " +
+			"landed inside it")
+	}
+	if err != nil {
+		t.Fatalf("VerifyCheckpoint: %v", err)
+	}
+	if read := h.runner.Identity(); read.Err != nil || read.Diverged {
+		t.Fatalf("after the reanchor the runner reads %+v, want every verdict "+
+			"cleared — the window this case is about", read)
+	}
+	if !errors.Is(established, statelog.ErrLogDiverged) {
+		t.Fatalf("VerifyCheckpoint handed over %v, want the divergence it found "+
+			"before the reanchor cleared it", established)
+	}
+	for _, want := range []string{"at sequence 3", "reanchor", "restored"} {
+		if !strings.Contains(established.Error(), want) {
+			t.Errorf("the verdict %q does not name %q", established, want)
+		}
 	}
 }
 
@@ -355,7 +420,8 @@ func TestAReanchorEndsTheDivergenceAndAJoinThatReplacedNothingDoesNot(t *testing
 			t.Fatalf("run: %v", err)
 		}
 		h.fetch.rewrite(3, otherHistory)
-		if established, err := h.runner.VerifyCheckpoint(t.Context()); !established || err != nil {
+		if established, err := h.runner.VerifyCheckpoint(t.Context()); err != nil ||
+			!errors.Is(established, statelog.ErrLogDiverged) {
 			t.Fatalf("VerifyCheckpoint = (%v, %v)", established, err)
 		}
 		return h
@@ -397,7 +463,7 @@ func TestAReanchorEndsTheDivergenceAndAJoinThatReplacedNothingDoesNot(t *testing
 		}
 		// THE NEW CHECKPOINT NAMES THE LOG'S RECORD, so verifying it is
 		// the log's own history.
-		if established, err := h.runner.VerifyCheckpoint(t.Context()); established || err != nil {
+		if established, err := h.runner.VerifyCheckpoint(t.Context()); established != nil || err != nil {
 			t.Fatalf("VerifyCheckpoint after the reanchor = (%v, %v)", established, err)
 		}
 	})
@@ -494,7 +560,7 @@ func TestACheckpointThatNamesNoRecordIsComparedWithNothing(t *testing.T) {
 		t.Parallel()
 		h := reanchored(t)
 		next(h)
-		if established, err := h.runner.VerifyCheckpoint(t.Context()); established || err != nil {
+		if established, err := h.runner.VerifyCheckpoint(t.Context()); established != nil || err != nil {
 			t.Fatalf("VerifyCheckpoint at a sequence the log holds nothing at = (%v, %v), "+
 				"want nothing established", established, err)
 		}
@@ -639,7 +705,7 @@ func TestARunnerStandsAtItsCheckpointBeforeItsLoopRuns(t *testing.T) {
 	}
 	h.fetch.rewrite(3, otherHistory)
 	established, err := h.runner.VerifyCheckpoint(t.Context())
-	if err != nil || !established {
+	if err != nil || !errors.Is(established, statelog.ErrLogDiverged) {
 		t.Fatalf("VerifyCheckpoint before the loop ran = (%v, %v), want the "+
 			"divergence at 3 found — the runner must name the record its "+
 			"checkpoint stands on from construction", established, err)
@@ -671,7 +737,8 @@ func TestADivergenceSurvivesARestartAfterTheLogLosesItsRecord(t *testing.T) {
 	h := appliedThrough(t, 3)
 	at := h.runner.Committed()
 	h.fetch.rewrite(3, otherHistory)
-	if established, err := h.runner.VerifyCheckpoint(t.Context()); err != nil || !established {
+	if established, err := h.runner.VerifyCheckpoint(t.Context()); err != nil ||
+		!errors.Is(established, statelog.ErrLogDiverged) {
 		t.Fatalf("VerifyCheckpoint over another record at 3 = (%v, %v), want the "+
 			"divergence", established, err)
 	}
@@ -699,7 +766,8 @@ func TestADivergenceSurvivesARestartAfterTheLogLosesItsRecord(t *testing.T) {
 	// AND THE BOOT'S OWN VERIFICATION refuses on it: it stands between a
 	// write and these rows until the loop runs.
 	restart()
-	if established, err := h.runner.VerifyCheckpoint(t.Context()); err != nil || !established {
+	if established, err := h.runner.VerifyCheckpoint(t.Context()); err != nil ||
+		!errors.Is(established, statelog.ErrLogDiverged) {
 		t.Fatalf("a fresh runner's VerifyCheckpoint = (%v, %v), want the recalled "+
 			"divergence", established, err)
 	}
@@ -733,7 +801,8 @@ func TestAMovedCheckpointEndsARecordedDivergence(t *testing.T) {
 			t.Parallel()
 			h := appliedThrough(t, 3)
 			h.fetch.rewrite(3, otherHistory)
-			if established, err := h.runner.VerifyCheckpoint(t.Context()); err != nil || !established {
+			if established, err := h.runner.VerifyCheckpoint(t.Context()); err != nil ||
+				!errors.Is(established, statelog.ErrLogDiverged) {
 				t.Fatalf("VerifyCheckpoint = (%v, %v), want the divergence", established, err)
 			}
 			if c.move != "" {
@@ -753,7 +822,7 @@ func TestAMovedCheckpointEndsARecordedDivergence(t *testing.T) {
 			if err != nil {
 				t.Fatalf("VerifyCheckpoint: %v", err)
 			}
-			if recalled == c.ends || h.runner.Diverged() == c.ends {
+			if (recalled != nil) == c.ends || h.runner.Diverged() == c.ends {
 				t.Fatalf("after %s the runner's divergence is %v (recalled %v), want %v",
 					c.name, h.runner.Diverged(), recalled, !c.ends)
 			}

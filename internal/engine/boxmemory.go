@@ -71,7 +71,7 @@ func turnsThatFit(n nodebudget.Node, memory int64, readSlots int64, configured i
 	return 0
 }
 
-// boxesWanted judges a later revision's harnesses against the line the node
+// boxesWanted judges a later revision's runs against the line the node
 // sized: refused where its floor no longer fits beside the engine's lines,
 // logged where it is past the line kept. Nothing on a node not yet sized.
 func (e *Engine) boxesWanted(ctx context.Context, cfg *config.Company) error {
@@ -80,7 +80,7 @@ func (e *Engine) boxesWanted(ctx context.Context, cfg *config.Company) error {
 		return nil
 	}
 	n := e.budgetNode(e.boot)
-	n.Harnesses = cfg.HostHarnesses()
+	n.Runs = cfg.HostRuns()
 	floor, by := n.BoxFloor()
 	f := floors{memory: nodememory.Memory{Bytes: kept.memory, From: kept.from}, engine: kept.engine,
 		boxes: floor, harness: by}
@@ -247,7 +247,7 @@ func (e *Engine) boxReading(now time.Time, out *statelog.Reading) {
 		return
 	}
 	if c := e.Company(); c != nil && c.Config != nil {
-		boxLineShort(c.Config.HostHarnesses(), kept.line, out)
+		boxLineShort(c.Config.HostRuns(), kept.line, out)
 	}
 	if rt := e.sandbox.Load(); rt != nil && rt.coordinator != nil {
 		boxMemoryHeld(rt.coordinator.MemoryWaits(), now, out)
@@ -274,12 +274,12 @@ func boxMemoryHeld(w sandbox.MemoryWaits, now time.Time, out *statelog.Reading) 
 	out.BoxMemoryHeldFor = max(now.Sub(w.Since), 0)
 }
 
-// boxLineShort fills out with the harness of harnesses whose run resuming the
+// boxLineShort fills out with the harness of runs whose run resuming the
 // largest session it resumes passes line furthest, ties to the first named;
 // nothing where every one fits.
-func boxLineShort(harnesses []string, line int64, out *statelog.Reading) {
-	for _, name := range harnesses {
-		peak, ok := executor.ResidentPeakOf(name)
+func boxLineShort(runs []config.HostRun, line int64, out *statelog.Reading) {
+	for _, run := range runs {
+		peak, ok := executor.ResidentPeakOn(run.Harness, sandbox.Placement(run.Cell))
 		if !ok {
 			continue
 		}
@@ -287,7 +287,7 @@ func boxLineShort(harnesses []string, line int64, out *statelog.Reading) {
 		if most <= line || (out.BoxLineHarness != "" && most-line <= out.BoxLineMost-out.BoxLine) {
 			continue
 		}
-		out.BoxLineHarness, out.BoxLine, out.BoxLineMost = name, line, most
+		out.BoxLineHarness, out.BoxLine, out.BoxLineMost = run.Harness, line, most
 		out.BoxLineResumes = peak.LargestWithin(line)
 	}
 }
