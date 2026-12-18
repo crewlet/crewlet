@@ -34,7 +34,8 @@ func claudeWorkflowRun(t *testing.T, name string) (stream, result string) {
 // engine ended at its cap with the agents at work is charged what was recorded,
 // 15,510 input of the 16,521 the stand-in answered (two of the agents' requests
 // answered as the kill came are in no record), and its spend is marked cut,
-// never exact.
+// never exact (collected under its cap:
+// TestAClaudeWorkflowRunEndedAtItsCapIsCollectedPastIt).
 //
 // Mutation: charge the result line alone, add the notice's result to the
 // first's, or call the cut run's spend exact, and a case goes red.
