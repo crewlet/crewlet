@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
 // heldReportBody is a report as a box posts it to the hold route.
@@ -249,8 +250,11 @@ func TestAHeldCodexRunWhoseServerDiesInItsNoteTurnFailsSayingItsWorkWasLost(t *t
 // helper that ended with its server is no helper lost, however fast the guard
 // looked. The stand-in fails the turn once the guard has marked the helper.
 //
+// The guard's ask of the dead server says nothing on the job's error stream:
+// its exit status is the answer.
+//
 // Mutations: probe the delivery's turn as a note's; mark a helper that ended
-// with its server lost.
+// with its server lost; let codex-alive's refusal reach the error stream.
 func TestACodexRunWhoseServerDiesInItsDeliveryKeepsItsAnswer(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ held, helped bool }{
@@ -285,6 +289,9 @@ func TestACodexRunWhoseServerDiesInItsDeliveryKeepsItsAnswer(t *testing.T) {
 			}
 			if ended := strings.Contains(res.Transcript, "app-server was gone when the guard found it"); ended != c.helped {
 				t.Errorf("its record says the helper ended with its server: %v, want %v", ended, c.helped)
+			}
+			if said := boxFile(t, box, executor.PathsFor(box).Err()); strings.Contains(said, "codex-alive") {
+				t.Errorf("the job's error stream holds codex-alive's own words:\n%s", said)
 			}
 			if execs := recorded(t, record, "execs"); len(execs) != 2 {
 				t.Errorf("execs %q; want the run's turn and the delivery's", execs)
