@@ -219,9 +219,13 @@ func TestAKillEndsWhatItsGoneSupervisorLeft(t *testing.T) {
 	if err := box.KillJob(t.Context(), strconv.Itoa(leader.PID)); err != nil {
 		t.Fatalf("KillJob: %v", err)
 	}
-	t.Logf("the recorded leader ended: %v", <-waited)
 	if !killSent(t, member.PID) {
-		t.Fatal("the member its recorded leader left was left running")
+		t.Error("the member its recorded leader left was left running")
+	}
+	if !killSent(t, leader.PID) {
+		t.Error("the recorded leader was left running")
+	} else {
+		t.Logf("the recorded leader ended: %v", <-waited)
 	}
 }
 
