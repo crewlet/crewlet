@@ -767,11 +767,14 @@ func ohAllocated(t *testing.T, doc func() io.Reader, calls ...sandbox.LoggedCall
 // its 4 MiB answer is never held: the read allocates no more than a part of
 // another server's alike in size, within a capture's bound.
 //
-// Not parallel: it reads the process's allocation count.
+// Counted in a child of its own ([measuredApart]).
 //
 // Mutation: hold the answer to digest it, or decide the part where its
 // content is read, and a case goes red.
 func TestAStateIsReadOnceWhateverItsKeyOrder(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	text := strings.Repeat("z", 4<<20)
 	c := ohCut(ohCall(1, "echo", `{"t":1}`, text))
 	part := ohDone("echo", `{"t":1}`, text)
@@ -1089,6 +1092,9 @@ func (f ohFault) Read([]byte) (int, error) { return 0, f.err }
 // Mutation: hold a digested text whole, or capture an item's text, and a case
 // goes red.
 func TestAReadingHoldsNoMessage(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	const message = 64 << 20
 	text := strings.Repeat("v", message-512)
 	cut := ohCut(ohCall(1, "echo", `{"t":1}`, text))

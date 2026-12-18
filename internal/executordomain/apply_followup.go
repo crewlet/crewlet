@@ -190,19 +190,23 @@ func pendingFollowUps(ctx context.Context, tx *sql.Tx, handle string) (int, erro
 	return n, nil
 }
 
+// carriesItsRequester reports whether a follow-up record's carrier may be
+// kept: one that names nobody, or a seat without its grants or with a faulty
+// pin, writes nothing ([FollowUpCarrierFault]). A kind this build does not
+// know is kept, a newer peer's, and read as a stranger's where it fires.
+func carriesItsRequester(w *types.WorkingFor) bool {
+	return w != nil && w.PinFault() == nil && (w.Kind != types.WorkingForSeat || w.Grants != nil)
+}
+
 // applyFollowUpSet writes a new follow-up AS the record's actor, once. The
 // pending cap is the decide's alone: every record of a seat's follow-ups is
 // arbitrated on its subject, so no two sets decide from one count.
 func applyFollowUpSet(ctx context.Context, tx *sql.Tx, c applyContext, p FollowUpSet) (int, error) {
 	// AN ID IN ITS ONE SPELLING, as a turn's is ([canonicalTurn]), so one
-	// follow-up is never two rows.
-	// AND WHOM IT WORKS FOR, always: a record that names nobody, or a seat
-	// without its grants, writes nothing ([FollowUpCarrierFault]). A kind
-	// this build does not know is kept, a newer peer's, and read as a
-	// stranger's where it fires.
+	// follow-up is never two rows; AND WHOM IT WORKS FOR, always
+	// ([carriesItsRequester]).
 	if !present(p.Handle) || !present(p.Turn) || p.Task == "" || p.Next.IsZero() || p.Until.IsZero() ||
-		!canonicalTurn(p.ID) || p.WorkingFor == nil ||
-		p.WorkingFor.Kind == types.WorkingForSeat && p.WorkingFor.Grants == nil {
+		!canonicalTurn(p.ID) || !carriesItsRequester(p.WorkingFor) {
 		return 0, nil
 	}
 	encoded, err := json.Marshal(p.WorkingFor)

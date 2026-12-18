@@ -269,13 +269,14 @@ func reachOf(author AuthorKind, n *Notify) *Reach {
 }
 
 // workingForOf is whom a post was written for as its message keeps it: the
-// carrier of a record at [WorkingForVersion] or above, as a copy of its own,
-// and nil for every other, so every node writes the same document.
+// carrier of a record at [WorkingForVersion] or above, as a copy of its own
+// and a stranger's where its pin is faulty ([types.WorkingFor.Kept]), and nil
+// for every other, so every node writes the same document.
 func workingForOf(record MutationRecord) *types.WorkingFor {
 	if record.V < WorkingForVersion {
 		return nil
 	}
-	return record.WorkingFor.Clone()
+	return record.WorkingFor.Kept().Clone()
 }
 
 // forReaders is m as a read or a write's answer hands it to whoever asked:

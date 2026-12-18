@@ -254,6 +254,8 @@ func FollowUpCarrierFault(w *types.WorkingFor) error {
 	case w.Kind == types.WorkingForSeat && w.Grants == nil:
 		return invalid("working_for names the seat %q and not the grants the scheduling turn held for it",
 			w.Seat)
+	case w.PinFault() != nil:
+		return invalid("working_for: %v", w.PinFault())
 	}
 	return nil
 }

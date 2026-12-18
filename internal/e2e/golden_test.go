@@ -97,7 +97,8 @@ type frame struct {
 	kind      string
 	enveloped bool
 	decoded   bool
-	// event is an `event` frame's type and payload.
+	// event is an `event` frame's id, type and payload.
+	eventID   string
 	eventType string
 	payload   map[string]any
 	// rows is an `agents` frame's seat rows.
@@ -128,11 +129,12 @@ func decodeFrame(raw []byte) frame {
 	switch env.Kind {
 	case "event":
 		var ev struct {
+			ID      string         `json:"id"`
 			Type    string         `json:"type"`
 			Payload map[string]any `json:"payload"`
 		}
 		if json.Unmarshal(env.Data, &ev) == nil {
-			f.eventType, f.payload, f.decoded = ev.Type, ev.Payload, true
+			f.eventID, f.eventType, f.payload, f.decoded = ev.ID, ev.Type, ev.Payload, true
 		}
 	case "agents":
 		f.decoded = json.Unmarshal(env.Data, &f.rows) == nil
@@ -357,17 +359,18 @@ func (c *capture) eventTypes(t *testing.T) []string {
 	return out
 }
 
-// settledTurns counts the `agent_turn_completed` frames of the seat agentID
-// that ended a turn rather than parked one.
+// settledTurns counts the completion frames of eventType (`agent_turn_completed`
+// or `turn_completed`) of the seat agentID that ended a turn rather than parked
+// one.
 //
-// A turn whose executor launched its run publishes a completion as it PARKS,
-// marked suspended, and another when the collected run's review ends it — so a
-// count of completions reaches two on one turn that has not finished.
-func (c *capture) settledTurns(t *testing.T, agentID string) int {
+// A turn whose executor launched its run publishes both completions as it
+// PARKS, marked suspended, and again when the collected run's review ends it —
+// so a count of completions reaches two on one turn that has not finished.
+func (c *capture) settledTurns(t *testing.T, eventType, agentID string) int {
 	t.Helper()
 	n := 0
 	for _, f := range c.snapshot() {
-		if f.kind == "event" && f.decoded && f.eventType == "agent_turn_completed" &&
+		if f.kind == "event" && f.decoded && f.eventType == eventType &&
 			f.payload["agent_id"] == agentID && f.payload["suspended"] != true {
 			n++
 		}
@@ -412,6 +415,18 @@ func recordName(rec map[string]any) string {
 		return phase + " phase"
 	}
 	return "launch"
+}
+
+// eventIDsOf returns the id of every event frame of the given types.
+func (c *capture) eventIDsOf(t *testing.T, eventTypes ...string) []string {
+	t.Helper()
+	var out []string
+	for _, f := range c.snapshot() {
+		if f.kind == "event" && f.decoded && slices.Contains(eventTypes, f.eventType) {
+			out = append(out, f.eventID)
+		}
+	}
+	return out
 }
 
 // payloadsOf returns the payload of every event frame of one type.
@@ -573,13 +588,16 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 
 	n.wake(t, "ceo", "How did the week go?")
 
-	// THE LAST of the turn's events, not the first. agent_turn_completed
-	// and turn_completed are two publishes on one path, in that order, so
-	// waiting for the earlier one leaves the assertion below racing the
-	// later — which passes on an idle machine and fails under load, the
-	// worst way for a gate to be wrong.
-	waitFor(t, "the turn to complete", func() bool {
-		return slices.Contains(frames.eventTypes(t), "turn_completed")
+	// THE LAST of the turn's events, not the first: agent_turn_completed and
+	// turn_completed are two publishes on one path, in that order. And the
+	// END's, not the park's: the turn publishes both as it parks on its
+	// executor's run, before the run is collected and reviewed. The end
+	// follows every record of the turn (internal/engine's endSegment), and
+	// the store's writer runs inside each record's publish, so this is also
+	// the signal that the event store holds them all (read below).
+	ceo := seatAgentID(t, n, "ceo")
+	waitFor(t, "the turn to end", func() bool {
+		return frames.settledTurns(t, "turn_completed", ceo) >= 1
 	})
 	// And the spend rollup for the FINISHED turn. It rides the shared tick
 	// rather than the publish path, so a tick that fires mid-turn produces
@@ -645,7 +663,6 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 	// The point of the gate. Not "an event arrived" but "the seat's row
 	// moved": the projection put CEO into `working` and hung an in-flight
 	// call off it naming the phase and the model.
-	ceo := seatAgentID(t, n, "ceo")
 	states := frames.seatStates(t)
 	if !slices.Contains(states[ceo], "working") {
 		t.Errorf("the seat never showed as working; states = %v", states)
@@ -992,11 +1009,20 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 		t.Errorf("the live rollup counts %v cache-written tokens over the phases, "+
 			"want the records' %v", got, cacheWrite)
 	}
-	now := time.Now()
+	// EVERY SPEND RECORD THE SOCKET CARRIED, by id, before any sum: a record
+	// missing from the store reads below as tokens the cache never served.
+	// Held since the turn's end (waited for above), and read as the dashboard
+	// reads, pinned on one reading of the fleet's time.
+	floorAt, at := n.engine.FleetTime().AskedAt()
 	stored, err := n.engine.Backends().Store.Events().PhaseTokens(t.Context(),
-		store.PhaseTokenQuery{FloorAt: now, SinceDays: 1, At: now})
+		store.PhaseTokenQuery{FloorAt: floorAt, SinceDays: 1, At: at})
 	if err != nil {
 		t.Fatalf("phase tokens: %v", err)
+	}
+	spendIDs := frames.eventIDsOf(t, "agent_phase_completed", "executor_collected")
+	if !heldAll(stored, spendIDs) {
+		t.Errorf("the turn has ended and the store's spend read holds %v of the records "+
+			"the socket carried, %v", storedIDs(stored), spendIDs)
 	}
 	var storedRead, storedWrite int
 	for _, r := range stored {
@@ -1015,6 +1041,26 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 		t.Errorf("the store holds %d cached / %d written tokens, want the "+
 			"records' %v / %v", storedRead, storedWrite, cacheRead, cacheWrite)
 	}
+}
+
+// heldAll reports whether records hold a record under every id in ids.
+func heldAll(records []tokens.Record, ids []string) bool {
+	held := storedIDs(records)
+	for _, id := range ids {
+		if !slices.Contains(held, id) {
+			return false
+		}
+	}
+	return true
+}
+
+// storedIDs is the event id of every record, in order.
+func storedIDs(records []tokens.Record) []string {
+	out := make([]string, 0, len(records))
+	for _, r := range records {
+		out = append(out, r.EventID)
+	}
+	return out
 }
 
 // --- the client's half ----------------------------------------------------- //
@@ -1580,7 +1626,8 @@ func TestTheDashboardClientCanReadWhatThisServerSends(t *testing.T) {
 	// as suspended, its run held for the window (internal/engine's resume).
 	ceoID := seatAgentID(t, n, "ceo")
 	waitFor(t, "the company's turn to settle and the refused seat's to be held", func() bool {
-		return frames.settledTurns(t, ceoID) >= 1 && frames.refused(t, cfoID)
+		return frames.settledTurns(t, "agent_turn_completed", ceoID) >= 1 &&
+			frames.refused(t, cfoID)
 	}, func() string {
 		var items []any
 		for _, call := range frames.liveCalls(t) {

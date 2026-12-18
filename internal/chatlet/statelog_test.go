@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
@@ -88,10 +89,15 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		n.Asked = []string{"colleague"}
 	case "Notify.Answering":
 		n.Answering = []string{"message-asked"}
-	case "MutationRecord.WorkingFor":
+	case "MutationRecord.WorkingFor", "WorkingFor.Grants":
 		// THE AGENT'S POST WAKES THE ROOM, made in a turn a person woke:
-		// whom it was written for rides beside the agent.
+		// whom it was written for rides beside the agent, pinned to the
+		// grants that turn held for them.
 		carrier = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
+		if field.Name == "WorkingFor.Grants" {
+			none := []iam.Grant{} // AN EMPTY PIN, which must still be carried
+			carrier.Grants = &none
+		}
 	case "RecordEnvelope.Op take":
 		// THE ENGINE'S TAKE OF THE MESSAGE, on a seat's receipt for it.
 		take, err := json.Marshal(chatlet.ReceiptTake{V: chatlet.DocumentVersion, MessageID: post.MessageID,
@@ -239,6 +245,10 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 		payload = post
 		rec.Actor, rec.ActorKind = "dev", chatlet.AuthorAgent
 		rec.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
+		if version >= chatlet.CarrierGrantsVersion {
+			held := []iam.Grant{iam.GrantChatlet}
+			rec.WorkingFor.Grants = &held
+		}
 	}
 	rec.Op = op
 	rec.Scope = scope

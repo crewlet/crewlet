@@ -125,14 +125,24 @@ func (q *Queue) failureStream(ctx context.Context) (jetstream.Stream, error) {
 		return nil, err
 	}
 	q.marks.mu.Lock()
+	st := q.marks.stream
+	q.marks.mu.Unlock()
+	if st != nil {
+		return st, nil
+	}
+	// READ OUTSIDE THE LOCK, which [Queue.failureLeader] takes too: the read
+	// waits out an election up to its deadline, and a caller holding the lock
+	// meanwhile would hold every other to its own. Two first reads both
+	// answer the one stream, and the first stored is kept.
+	st, err = jsprovision.ReadWith(ctx, q.provisioning(), func(ctx context.Context) (jetstream.Stream, error) {
+		return q.js.Stream(ctx, stream)
+	}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", stream, q.brokerFailed(ctx, err))
+	}
+	q.marks.mu.Lock()
 	defer q.marks.mu.Unlock()
 	if q.marks.stream == nil {
-		st, err := jsprovision.ReadWith(ctx, q.provisioning(), func(ctx context.Context) (jetstream.Stream, error) {
-			return q.js.Stream(ctx, stream)
-		}, nil)
-		if err != nil {
-			return nil, fmt.Errorf("open %s: %w", stream, q.brokerFailed(ctx, err))
-		}
 		q.marks.stream = st
 	}
 	return q.marks.stream, nil

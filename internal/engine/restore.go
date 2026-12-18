@@ -263,6 +263,11 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if err = restoreAll(ctx, b, v, &report, objects, broker, replace, opts.Progress); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
+	// THE STREAMS ARE DURABLE BEFORE THE MARKER GOES: the broker stored them
+	// with no fsync per write ([jetstream.OpenRestore]).
+	if err = broker.Seal(); err != nil {
+		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
+	}
 	if err = v.PlaceStores(ctx, nodePath, replicatedPath, opts.Progress); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
@@ -586,15 +591,15 @@ func brokerMayHold(b *config.Bootstrap) bool {
 }
 
 // openRestoreBroker reaches the node's broker as [OpenFleetStore] does: its
-// own embedded one on its store directory, with no leaf listener, or the
-// external one it dials.
+// own embedded one on its store directory, with no leaf listener and no fsync
+// per write until [jetstream.Coordination.Seal], or the external one it dials.
 func openRestoreBroker(ctx context.Context, b *config.Bootstrap) (*jetstream.Coordination, error) {
 	cfg, err := streamConfig(b)
 	if err != nil {
 		return nil, err
 	}
 	cfg.LeafPort, cfg.LeafHost, cfg.LeafAdvertise = 0, "", ""
-	broker, err := jetstream.OpenCoordination(ctx, cfg)
+	broker, err := jetstream.OpenRestore(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("engine: reach the broker to restore into: %w", err)
 	}

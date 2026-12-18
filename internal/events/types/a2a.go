@@ -109,8 +109,9 @@ type WorkingFor struct {
 	// requester, expanded (iam.Expand), and nil where nothing pinned them:
 	// the woken turn keeps only the requester's grants found here, so it
 	// never holds more than the handing turn did, and an empty set keeps
-	// none. A follow-up always pins them.
-	Grants *[]iam.Grant `json:"grants,omitempty"`
+	// none. A follow-up always pins them. Omitted only when nil (omitzero):
+	// an empty pin encodes as [], never as unpinned.
+	Grants *[]iam.Grant `json:"grants,omitzero"`
 }
 
 // said is whom w names, as a follow-up's brief tells the woken turn.

@@ -669,6 +669,21 @@ func (c *cluster) via(t testing.TB, not ...string) *member {
 	return m
 }
 
+// current is via, once that member's applier has reached the code log's end:
+// a call that reads the member's own copy linearizable (a collection's or an
+// audit's barrier, a removal's resolve) waits at most the read's bound, and a
+// member whose pull a broker member's restart refused may still sleep out its
+// applier's back-off, whose ceiling is past that bound, after the broker
+// answers again (#1528).
+func (c *cluster) current(t testing.TB) *member {
+	t.Helper()
+	m := c.via(t)
+	if err := m.data.Level(t.Context()); err != nil {
+		t.Fatalf("gitletcluster: %s is not level with the code log: %v", m.id, err)
+	}
+	return m
+}
+
 // level waits until every running member whose applier runs has applied
 // everything the code log held when asked.
 func (c *cluster) level(ctx context.Context) error {
@@ -966,7 +981,7 @@ func (c *cluster) Declare(t testing.TB, repos ...gitlet.Declared) {
 
 func (c *cluster) Remove(t testing.TB, name string) {
 	t.Helper()
-	c.via(t).data.Remove(t, c.next(), name)
+	c.current(t).data.Remove(t, c.next(), name)
 	c.mustLevel(t)
 }
 
@@ -978,19 +993,19 @@ func (c *cluster) Purge(t testing.TB) {
 
 func (c *cluster) Collect(t testing.TB) collect.CollectionReport {
 	t.Helper()
-	m := c.via(t)
+	m := c.current(t)
 	return m.data.Collect(t, m.backend())
 }
 
 func (c *cluster) CollectAt(t testing.TB, at time.Time) collect.CollectionReport {
 	t.Helper()
-	m := c.via(t)
+	m := c.current(t)
 	return m.data.CollectAt(t, m.backend(), at)
 }
 
 func (c *cluster) Audit(t testing.TB) collect.AuditReport {
 	t.Helper()
-	m := c.via(t)
+	m := c.current(t)
 	return m.data.Audit(t, m.backend())
 }
 

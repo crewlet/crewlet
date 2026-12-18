@@ -57,8 +57,9 @@ const (
 	RunRefusedSelf RunRefusal = "self"
 	// RunRefusedUnknown is a turn no run in flight around the caller has.
 	RunRefusedUnknown RunRefusal = "unknown_run"
-	// RunRefusedRequester is a run working for another requester, or for one
-	// nobody can tell, so no words pass between the two (ADR-0109).
+	// RunRefusedRequester is a run working for another requester, for one
+	// nobody can tell, or for the caller's under another pin, so no words pass
+	// between the two (ADR-0109).
 	RunRefusedRequester RunRefusal = "requester"
 	// RunRefusedNotWorking is a run not working now: a message reaches only
 	// a run launching or running, a wait only a run holding its seat.

@@ -231,6 +231,10 @@ func TestAHeldCodexRunWhoseServerDiesInItsNoteTurnFailsSayingItsWorkWasLost(t *t
 	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1,"wait_seconds":300}`,
 		`{"do":"end","why":"chosen"}`)
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+	if _, err := os.Stat(filepath.Join(record, "server-outlived-kill")); err == nil {
+		t.Fatal("the stand-in's server outlived its kill -9, so its turn failed with the server still there: " +
+			"the case says nothing of a server gone")
+	}
 	if res.Success || !strings.Contains(res.Error, "app-server ended while the run held work") {
 		t.Errorf("the run collects success %v, %q; want it failed, its work lost", res.Success, res.Error)
 	}

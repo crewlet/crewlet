@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -150,6 +151,42 @@ func TestTwoRunsShareARequesterOnlyWhereTheirCeilingsNameOne(t *testing.T) {
 	} {
 		if got := sandbox.SameRequester(tc.a, tc.b); got != tc.same {
 			t.Errorf("%s: SameRequester = %v, want %v", name, got, tc.same)
+		}
+	}
+}
+
+// TWO RUNS SHARE A REQUESTER ONLY UNDER ONE PIN (ADR-0109): runs for one
+// person under two pins, a pin and none, or a pin and their own request are
+// apart ([sandbox.PinApart]), so no words pass between them, while one pin
+// named in two orders is one. Two people are apart by requester, not by pin.
+//
+// Mutation: leave the pin out of SameRequester, read a pin of none as no pin,
+// or compare a pin in its order, and a case goes red.
+func TestTwoRunsShareARequesterOnlyUnderOnePin(t *testing.T) {
+	t.Parallel()
+	a, b := iam.GrantWorklet, iam.GrantDoclet
+	forAna := func(grants ...iam.Grant) sandbox.PendingRun {
+		return sandbox.PendingRun{AgentHandle: "swe", Requester: "cto",
+			WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ana", Grants: &grants}}
+	}
+	own := sandbox.PendingRun{AgentHandle: "swe", Requester: "ana"}
+	bob := sandbox.PendingRun{AgentHandle: "swe", Requester: "cto",
+		WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "bob", Grants: &[]iam.Grant{b}}}
+	for name, tc := range map[string]struct {
+		x, y        sandbox.PendingRun
+		same, apart bool
+	}{
+		"one pin":                            {forAna(a), forAna(a), true, false},
+		"one pin in two orders":              {forAna(a, b), forAna(b, a), true, false},
+		"two pins":                           {forAna(a), forAna(b), false, true},
+		"a pin and a pin of none":            {forAna(a), forAna(), false, true},
+		"a pin and the person's own request": {forAna(a), own, false, true},
+		"a pin of none and no pin":           {forAna(), own, false, true},
+		"two people":                         {forAna(b), bob, false, false},
+	} {
+		if same, apart := sandbox.SameRequester(tc.x, tc.y), sandbox.PinApart(tc.x, tc.y); same != tc.same ||
+			apart != tc.apart {
+			t.Errorf("%s: SameRequester %v, PinApart %v; want %v, %v", name, same, apart, tc.same, tc.apart)
 		}
 	}
 }
@@ -375,5 +412,45 @@ func TestWhatEitherRunWroteFindsItInOneListingOfTheRows(t *testing.T) {
 	if listings, reads := runs.listings.Load(), runs.reads.Load(); listings != 2 || reads != 0 {
 		t.Errorf("two lookups made %d listings and %d reads of a run, want one listing each and no read",
 			listings, reads)
+	}
+}
+
+// A RUN IS CARRIED AS WHATEVER HANDED IT ON, ITS PIN INCLUDED (ADR-0109): a
+// run a pinned hand-on woke is carried pinned, never by the fallbacks that
+// name its requester's seat as the directory holds them, which only a run
+// nothing handed on reaches; and the carrier is a copy of its own, so whatever
+// holds it cannot change the run's.
+//
+// Mutation: carry a handed-on run by its requester's seat, or copy its carrier
+// sharing the grants, and the pinned run is carried unpinned, or the carrier's
+// holder edits the run's pin.
+func TestARunIsCarriedAsWhateverHandedItOnPinIncluded(t *testing.T) {
+	t.Parallel()
+	held := []iam.Grant{iam.GrantWorklet}
+	pinned := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &held}
+	for name, tc := range map[string]struct {
+		run  sandbox.PendingRun
+		want *types.WorkingFor
+	}{
+		"a run a pinned hand-on woke": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ada",
+			WorkingFor: pinned}, pinned},
+		"a run its requester woke": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ada"},
+			&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}},
+		"a run a credential woke": {sandbox.PendingRun{AgentHandle: "swe", RequesterLogin: "token:ci",
+			RequesterApps: []iam.Grant{iam.GrantDoclet}}, &types.WorkingFor{Kind: types.WorkingForCredential,
+			Login: "token:ci", Apps: []iam.Grant{iam.GrantDoclet}}},
+		"a run nobody woke": {sandbox.PendingRun{AgentHandle: "swe"},
+			&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "swe"}},
+	} {
+		got := sandbox.CarrierOf(tc.run)
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: the run is carried as %+v, want %+v", name, got, tc.want)
+		}
+		if got != nil && got.Grants != nil {
+			(*got.Grants)[0] = iam.GrantAdmin
+			if held[0] != iam.GrantWorklet {
+				t.Errorf("%s: editing the carrier's pin edited the run's, now %v", name, held)
+			}
+		}
 	}
 }

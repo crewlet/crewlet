@@ -333,3 +333,43 @@ func TestACarryingReadWhoseCallerSetNoDeadlineIsGivenItsCrossing(t *testing.T) {
 			"want the piece", msg.Data, err)
 	}
 }
+
+// A LEADER READ ANSWERED THAT THE GROUP HAS NO LEADER IS ASKED AGAIN, inside
+// its caller's deadline: a member that knows its group is electing answers 503,
+// err_code 10008 at once, which says nothing about the message (#2770). The
+// first request is answered so; released, the next reaches the leader.
+//
+// Mutation: hand the hedge every reply as an answer (no [jsapi] leaderless
+// check), and the read returns the election.
+func TestALeaderReadAnsweredThatItsGroupHasNoLeaderIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	srv, leader := leaderServer(t)
+	held := jsapitest.Hold(t, srv, jsapitest.MsgGet("LOG"))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*(jsprovision.ReadTerm+jsprovision.ReAsk))
+	defer cancel()
+	type read struct {
+		msg jsapi.Message
+		err error
+	}
+	done := make(chan read, 1)
+	go func() {
+		msg, err := leader.Last(ctx, "log.a")
+		done <- read{msg, err}
+	}()
+	first, err := held.Next(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.Release()
+	if err := first.Leaderless(); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("a read answered leaderless was not asked again: %v", got.err)
+	}
+	if string(got.msg.Data) != "held" || got.msg.Subject != "log.a" {
+		t.Errorf("read %q on %s, want \"held\" on log.a", got.msg.Data, got.msg.Subject)
+	}
+}
