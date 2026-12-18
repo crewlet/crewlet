@@ -1017,8 +1017,7 @@ func TestADroppedLineCountsAsAWholeLineDoes(t *testing.T) {
 // dropped as it grew past the room is too long to read again within it at its
 // end, so its ends, which show no request, count it as one it may hide.
 //
-// Mutation: read a dropped line again whatever the room, and it is decided;
-// keep a line past the room, and the count keeps more than the room.
+// Mutation: read a dropped line again whatever the room, and it is decided.
 func TestADroppedLineIsReadAgainOnlyWithinTheRoom(t *testing.T) {
 	t.Parallel()
 	const room = 72 << 10
@@ -1189,5 +1188,57 @@ func TestTheCountsOwnBookkeepingIsCharged(t *testing.T) {
 	if kept, room := r.keptBytes(), r.count.spawned.heldBytes; kept > room && !got.Unjudgeable {
 		t.Errorf("a 60 KiB line beside %d records: the count keeps %d bytes of %d room, counted %+v; want it "+
 			"within the room or unjudged", spawnedRecordsMost, kept, room, got)
+	}
+}
+
+// A COUNT PAST ITS ROOM BY WHAT A TALLY GREW JUDGES NOTHING: a record read
+// within the room whose tally grows past it by the ids of a thousand replies
+// leaves the count over the room with no line to drop, so the read is
+// unjudged.
+//
+// Mutation: judge a read on its records alone however far past the room
+// their tallies took it, and the count keeps more than the room, judged.
+func TestACountPastItsRoomByWhatATallyGrewJudgesNothing(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.write(0, "")
+	r.name(1)
+	r.read()
+	room := r.keptBytes() + lineEndsBytes + 4<<10
+	r.count.spawned.heldBytes = room
+	var b strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&b, `{"message":{"id":"msg_many_%04d","role":"assistant","model":"m"},"type":"assistant"}`+"\n", i)
+	}
+	r.write(0, b.String())
+	got, _ := r.watched()
+	if got.Requests != 1000 {
+		t.Fatalf("the premise: a thousand replies read, counted %+v", got)
+	}
+	if kept := r.keptBytes(); kept <= room || !got.Unjudgeable {
+		t.Errorf("a thousand ids grown past %d bytes of room: the count keeps %d, counted %+v; want it past "+
+			"the room and unjudged", room, kept, got)
+	}
+}
+
+// A LINE PAST THE ROOM DROPS ONLY ITSELF: a record whose line grows past the
+// room as it is read has that line dropped to its ends, and another's line
+// that fits keeps its place.
+//
+// Mutation: keep a line past the room, and the read drops every line.
+func TestALinePastTheRoomDropsOnlyItself(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.holdLines(1, 30<<10)
+	room := r.keptBytes() + lineEndsBytes + 1<<10
+	r.count.spawned.heldBytes = room
+	r.write(1, unfinished(1, 60<<10))
+	got, _ := r.watched()
+	if kept := r.keptBytes(); kept > room || got.Unjudgeable {
+		t.Fatalf("a 60 KiB line past %d bytes of room: the count keeps %d, counted %+v; want it within the room",
+			room, kept, got)
+	}
+	if held := len(r.count.spawned.records[0].lines.held); held < 30<<10 {
+		t.Errorf("another record's 30 KiB line that fits: kept %d bytes of it, want it whole", held)
 	}
 }
