@@ -35,8 +35,6 @@ func (lineFormat) Join(entries []executorkeep.Entry) string {
 	return b.String()
 }
 
-func (lineFormat) Refers(string, executorkeep.Entry) (string, bool) { return "", false }
-
 // failingFormat cannot split anything, and says why quoting the file.
 type failingFormat struct{ lineFormat }
 

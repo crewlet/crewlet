@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 
-import { DeleteMemoryButton, deleteMemoryWords } from "./HarnessMemoryDelete.tsx";
+import { DeleteMemoryButton, deleteMemoryWords, recordsKeptWords } from "./HarnessMemoryDelete.tsx";
 import { useConnection, useOrg } from "~/lib/store-hooks.ts";
 import { useViewer, type ViewerState } from "~/lib/viewer.ts";
 import { withDerived } from "~/test/org.ts";
@@ -49,9 +49,11 @@ const JANE: ViewerState = {
 };
 
 let sent: { tool: string; body: { args: Record<string, unknown> } }[];
+let answer: Record<string, unknown>;
 
 beforeEach(() => {
   sent = [];
+  answer = { outcome: "applied", position: "CREWLET_EXECUTOR_LOG@1:9" };
   vi.mocked(useViewer).mockReturnValue(JANE);
   vi.mocked(useConnection).mockReturnValue({ connected: true, accessRefused: null } as never);
   vi.mocked(useOrg).mockReturnValue(
@@ -70,10 +72,10 @@ beforeEach(() => {
         tool: new URL(url).pathname.split("/").pop()!,
         body: JSON.parse(init.body as string) as never,
       });
-      return new Response(
-        JSON.stringify({ outcome: "applied", position: "CREWLET_EXECUTOR_LOG@1:9" }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
+      return new Response(JSON.stringify(answer), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
     }),
   );
 });
@@ -138,6 +140,7 @@ test("deleting a skill sends its directory as the path and says every file in it
   fireEvent.click(screen.getByRole("button", { name: "Delete the skill skills/deploy" }));
   const dialog = await screen.findByRole("dialog", { name: /Delete the skill skills\/deploy\?/ });
   expect(dialog.textContent).toContain("its directory and every file in it are deleted");
+  expect(dialog.textContent).not.toContain("its record in");
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]!.body.args).toEqual({
@@ -145,4 +148,42 @@ test("deleting a skill sends its directory as the path and says every file in it
     harness: "claude-code",
     path: "skills/deploy",
   });
+});
+
+// A SKILL'S RECORD IS SAID WHERE IT GOES AND WHERE IT STAYS: the dialog names
+// the record files the listing gives for a skill its harness loads (none for
+// an archived one, below and above); the done toast names each file the answer
+// says still holds the record, with the engine's why, and an answer naming none
+// adds nothing.
+test("a skill's delete names a record file the engine could not take its record out of", async () => {
+  expect(recordsKeptWords({ outcome: "applied" })).toBeUndefined();
+  expect(recordsKeptWords({ records_kept: [] })).toBeUndefined();
+  const why = "The skill is deleted; these files still hold its record.";
+  answer = { ...answer, receipt: { records_kept: ["skills/.usage.json"], records_kept_why: why } };
+  const records = ["skills/.usage.json"];
+  mount(
+    <DeleteMemoryButton
+      target={{ handle: "ana", harness: "hermes", path: "skills/deploy", skill: true, records }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Delete the skill skills/deploy" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("and its record in skills/.usage.json, unless another");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  expect(
+    (await screen.findAllByText(/still in skills\/\.usage\.json\. The skill is deleted/)).length,
+  ).toBeGreaterThan(0);
+});
+
+// AN ARCHIVED SKILL'S DELETE PROMISES NO RECORD: its harness does not load it,
+// so the listing names no record file for it, and the dialog says none goes.
+test("an archived skill's delete says no record goes with it", () => {
+  const words = deleteMemoryWords({
+    handle: "ana",
+    harness: "hermes",
+    path: "skills/.archive/old",
+    skill: true,
+  });
+  expect(words).toContain("its directory and every file in it are deleted");
+  expect(words).not.toContain("record");
 });

@@ -135,6 +135,16 @@ type memoryStore struct {
 	// .hermes, never .hermes itself.
 	Never []string
 
+	// Carried are paths under the box's home that a Never glob names and that
+	// are carried nonetheless: each path itself, the globs still judging every
+	// name under it ([memoryStore.neverCarried]).
+	Carried []string
+
+	// Unloaded are paths under the box's home holding files the harness keeps
+	// and never loads: a take marks each file under one so, and the writer
+	// gives the set's room to every loaded file first ([executorkeep.FileChange]).
+	Unloaded []string
+
 	// Others, where set, names the files a take lists that are not the
 	// seat's though a scope holds them ([memoryOthers]).
 	Others memoryOthers
@@ -155,9 +165,10 @@ type memoryStore struct {
 	// or its background calls off.
 	Pins []memoryPin
 
-	// Unswitched is why an on store has no switch to pin, and how that was
-	// measured: an on or vendor row names its Pins or this, never both; no
-	// other row says it, an off row being off by its pins.
+	// Unswitched is why an on row pins no switch, and how that was measured
+	// or read: the harness has none, or its own default is on and a box's
+	// setting wins as a person's own would. An on or vendor row names its Pins
+	// or this, never both; no other row says it, an off row being off by its pins.
 	Unswitched string
 
 	// Background is whether the harness's memory makes calls of its own, and
@@ -292,12 +303,6 @@ const claudeFlagAbove = "the run's --settings (flagSettings), after the user's, 
 // are Qwen Code's system tier (QWEN_CODE_SYSTEM_SETTINGS_PATH, [Paths.QwenSettings]).
 const qwenSystemAbove = "the run's settings are the system tier, read after the home's and the workspace's and " +
 	"overriding them key by key; no tier is above it (0.28.4, read)"
-
-// hermesManagedAbove is why nothing flips a switch a Hermes run's overlay pins.
-const hermesManagedAbove = "the run's managed scope (HERMES_MANAGED_DIR, hermesOverlay), the top layer: Hermes " +
-	"merges it over the home's config.yaml per leaf (measured on 0.23.3; read, hermes_cli/config.py:2072-2081 at " +
-	"v0.23.3, which agent/agent_init.py and agent/curator.py read each pinned key from), the box's own managed scope goes under the " +
-	"run's keys (hermesInstallOverlay), and a checkout names no configuration"
 
 // copilotMemoryTold is who reads and deletes what a Copilot run stores and
 // who wrote what it recalls, so the seat can judge exposure: only "user", since
@@ -434,26 +439,32 @@ var harnessMemory = map[string]memoryStore{
 		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
 			{Dir: hermesSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
 		Formats: map[string]string{"memories/MEMORY.md": executorkeep.HermesMemoryEntries.Name(),
-			"memories/USER.md": executorkeep.HermesMemoryEntries.Name()},
+			"memories/USER.md":               executorkeep.HermesMemoryEntries.Name(),
+			hermesSkillsDir + "/.usage.json": executorkeep.HermesSkillUsage.Name()},
 		// Its own state beside the memory and skills is hidden (.bundled_manifest,
-		// .hub/, .archive/, .curator_*, .usage.json, the .mem_ writes' temporary
-		// files); the rest is what its skill scanner skips (agent/skill_utils.py:28
-		// at v0.23.3), its locks and its drift backups (memory_tool_store.py:735).
+		// .hub/, .locks/, the ledger, the .mem_ writes' temporary files); the rest
+		// is what its skill scanner skips (agent/skill_utils.py:28 at v0.23.3), its
+		// locks and its drift backups (memory_tool_store.py:735).
 		Never: []string{".hermes/**/.*", ".hermes/**/*.lock", ".hermes/**/*.bak.*", ".hermes/**/node_modules",
 			".hermes/**/venv", ".hermes/**/site-packages", ".hermes/**/__pycache__"},
-		Others: hermesOthers, SkillName: hermesSkillName, Installs: hermesInstalls,
-		Pins: []memoryPin{
-			{Setting: "memory.nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
-			{Setting: "skills.creation_nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
-			{Setting: "auxiliary.background_review.enabled", Value: "false", Layer: layerManaged,
-				Above: hermesManagedAbove},
-			{Setting: "curator.enabled", Value: "false", Layer: layerManaged, Above: hermesManagedAbove},
-		},
-		// The memory and skill reviews, each a fork of its own every tenth turn,
-		// and the curator's idle pass over the skills.
-		// The memory and skill reviews, each a fork of its own every tenth turn,
-		// and the curator's idle pass over the skills.
-		Background: backgroundOff,
+		Carried: hermesCuratorCarried(),
+		// Hermes lists no skill under .archive/ (agent/skill_utils.py:28-29 at v0.23.3).
+		Unloaded: []string{".hermes/" + hermesSkillsDir + "/.archive"},
+		Others:   hermesOthers, SkillName: executorkeep.HermesSkillName, Installs: hermesInstalls,
+		Unswitched: "0.23.3's two stores and its curator are on by its own default (memory_tool.py:306-309, " +
+			"curator.py:105-106, read), and a box's config.yaml may turn one off as a person's own would; its " +
+			"memory and skill reviews are off on every finite turn, the run's `chat --query-file` (" +
+			"background_review.py:310-314, read; measured: no review request at either interval set to 1), " +
+			"and its curator's pass only in a gateway an hour old, which every run's end stops (gateway/run.py:" +
+			"4419,4450), so a run shorter than that never curates; both run once the run's background work " +
+			"outlives its turn (#2806, \"Background work outlives the turn\")",
+		// The curator's consolidation forks an agent in the gateway, whose every
+		// request the plugin records, and one the run's end cuts off is marked
+		// unanswered ([hermesRecordLines]; inferred, not measured); its pass with
+		// consolidation off makes none.
+		Background: backgroundCounted,
+		CountedBy: "the run's plugin record, a line for every request the gateway makes, the curator's " +
+			"included (hermesRecordLines; measured on 0.23.3: a forced pass's one request in the run's figure)",
 		Loader: "MEMORY.md and USER.md whole, frozen into its own prompt at the session's start and shown " +
 			"against 2,200 and 1,375 characters, the caps its writes are held to (an over-cap file loads " +
 			"whole); its own skills as every skill in its home",
@@ -463,11 +474,11 @@ var harnessMemory = map[string]memoryStore{
 			"memory tool's writes landing under the box's launch, the frozen snapshot's two caps, its " +
 			"skill_manage writing skills/<name>/SKILL.md beside the bundled ones its start syncs " +
 			"(.bundled_manifest), and its web tools' names (testdata/hermes/0.23.3/plans/measured.txt); read " +
-			"at v0.23.3: the reader (tools/memory_tool_store.py:26,248,702-704), memory_enabled and " +
-			"user_profile_enabled defaulting on (memory_tool.py:306-309), its memory and skill " +
-			"reviews (agent/turn_context.py, agent_init.py:1177 and 1221, background_review.py), each off at " +
-			"its interval 0 or at auxiliary.background_review.enabled false (measured), and its curator " +
-			"(agent/curator.py:105-115)"},
+			"at v0.23.3: the reader (tools/memory_tool_store.py:26,248,702-704), its curator's state " +
+			"(skills/.curator_state, .curator_suppressed, .archive/, and .usage.json, whose created_by: agent " +
+			"opts a skill into curation, no proof of who wrote it: tools/skill_usage.py:290) and its pass, from the gateway's housekeeping every " +
+			"60th tick of 60 s (gateway/run.py:4419,4450), deterministic unless curator.consolidate forks a " +
+			"model (agent/curator.py:920-928)"},
 	KimiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why: "2.7.2 offers no memory tool (measured, testdata/kimi/2.7.2/plans) and its bundle holds no " +
@@ -541,15 +552,21 @@ var harnessMemory = map[string]memoryStore{
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of
-// row's Never or lies under one, or under the executor's own directory.
+// row's Never or lies under one, a path of row's Carried excepted, or lies
+// under the executor's own directory.
 func (row memoryStore) neverCarried(rel string) bool {
 	names := strings.Split(rel, "/")
 	if names[0] == workDirName {
 		return true
 	}
-	for _, never := range row.Never {
-		if globPrefix(strings.Split(never, "/"), names) {
-			return true
+	for k := 1; k <= len(names); k++ {
+		if slices.Contains(row.Carried, strings.Join(names[:k], "/")) {
+			continue
+		}
+		for _, never := range row.Never {
+			if globMatch(strings.Split(never, "/"), names[:k]) {
+				return true
+			}
 		}
 	}
 	return false
@@ -632,16 +649,15 @@ func memoryKeepers(rows map[string]memoryStore, runners []string) (keepers []str
 	return keepers, unkept
 }
 
-// globPrefix reports whether glob, name by name, matches names or a run of
-// them from the first: `**` any run of names, none included, every other
-// name as [path.Match] has it.
-func globPrefix(glob, names []string) bool {
+// globMatch reports whether glob, name by name, matches names whole: `**`
+// any run of names, none included, every other name as [path.Match] has it.
+func globMatch(glob, names []string) bool {
 	switch {
 	case len(glob) == 0:
-		return true
+		return len(names) == 0
 	case glob[0] == "**":
 		for i := range len(names) + 1 {
-			if globPrefix(glob[1:], names[i:]) {
+			if globMatch(glob[1:], names[i:]) {
 				return true
 			}
 		}
@@ -650,7 +666,7 @@ func globPrefix(glob, names []string) bool {
 		return false
 	}
 	ok, _ := path.Match(glob[0], names[0])
-	return ok && globPrefix(glob[1:], names[1:])
+	return ok && globMatch(glob[1:], names[1:])
 }
 
 // memoryOf is runner's row, and whether its memory is on and carried.

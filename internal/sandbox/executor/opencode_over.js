@@ -11,12 +11,14 @@
 //
 // WHERE THE RUN ASKS THE ENGINE (the `hold` option, its hold route) the word is
 // the engine's `end` and nothing else: asked each time the main agent rests with
-// a subagent or a shell still running (hold_ask.js). It then stands for good,
-// its first line `STEP ended`, since what is left running is to be stopped.
+// a subagent or a shell still running, through the note helper's hold client
+// (`helper`, its hold-stdio adapter, whose lines internal/notehelper's
+// holdstdio.go gives). It then stands for good, its first line `STEP ended`,
+// since what is left running is to be stopped.
 
+import { spawn } from "node:child_process"
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-
-import { askHold } from "./hold_ask.js"
+import { createInterface } from "node:readline"
 
 // SEEN_IDS is opencode_count.js's window, for its reason: each instance's
 // subscription hears an event, and a copy heard late would undo a later one.
@@ -29,10 +31,98 @@ const UNHEARD_MS = 60_000
 // PROMPT_MS bounds the call that gives one.
 const PROMPT_MS = 30_000
 
-// NAME_CHARS bounds what a piece of work is named by in a report.
+// NAME_CHARS bounds what a piece of work is named by in a report, which keeps
+// a report within the line the helper reads (holdLineBytes) whatever command a
+// shell runs. A name is cut at a word: one the cut runs through is left out
+// whole, since the helper redacts what it is sent and a credential cut short
+// is no longer recognised.
 const NAME_CHARS = 400
+const boundedName = (name) => {
+  if (name.length <= NAME_CHARS) return name
+  const cut = name.slice(0, NAME_CHARS + 1)
+  return cut.slice(0, Math.max(cut.search(/\s\S*$/), 0)).trimEnd()
+}
+
+// HOLD_ENV is the variable the helper reads the hold route from, set in its
+// environment alone: the route names the run's token.
+const HOLD_ENV = "CREWLET_HOLD_URL"
+
+// AGAIN_MS is the pause before a helper that exited with the run going on is
+// started again, doubled to AGAIN_MOST_MS: a box that never starts one reports
+// nothing, and the engine ends it as silent.
+const AGAIN_MS = 1_000
+const AGAIN_MOST_MS = 30_000
 
 const states = (globalThis[Symbol.for("crewlet.over")] ??= new Map())
+
+// holdThrough runs the helper's hold client for as long as the run goes on, and
+// returns what to call when what is reported changes. report is what to send,
+// or null with nothing to ask; say puts a note in front of the main agent, false
+// where it could not; end is told why once, and nothing is asked after.
+const holdThrough = ({ helper, url, tries, report, say, end }) => {
+  let child
+  let sent
+  let over = false
+  let again = AGAIN_MS
+  // write sends to one helper: an answer goes to the helper that asked, never its
+  // replacement, which asked nothing.
+  const write = (to, line) => {
+    try {
+      to.stdin.write(JSON.stringify(line) + "\n")
+    } catch {
+      // The helper is gone: started again once it closes, which sends the report anew.
+    }
+  }
+  const changed = () => {
+    if (over || child === undefined) return
+    const now = JSON.stringify(report())
+    if (now === sent) return
+    sent = now
+    write(child, { report: JSON.parse(now) })
+  }
+  const start = () => {
+    if (over) return
+    // A helper just started has nothing to ask, as a null report says, so it is
+    // sent the report only once there is one.
+    sent = "null"
+    const mine = spawn(helper, ["-adapter", "hold-stdio", "-hold-env", HOLD_ENV, "-tries", tries, "-tells"], {
+      env: { ...process.env, [HOLD_ENV]: url },
+      stdio: ["pipe", "pipe", "inherit"],
+    })
+    child = mine
+    let gone = false
+    const lost = (why) => {
+      if (gone || over) return
+      gone = true
+      process.stderr.write(`crewlet: the note helper asking the engine how this run ends ${why}; started again\n`)
+      setTimeout(start, again)
+      again = Math.min(again * 2, AGAIN_MOST_MS)
+    }
+    mine.on("error", (err) => lost(`could not run: ${err.message}`))
+    // On 'close', not 'exit': its output read to the end, so an `end` it said
+    // before exiting is heard rather than raced by a replacement.
+    mine.on("close", (code, signal) => lost(`exited (${signal ?? code})`))
+    mine.stdin.on("error", () => {})
+    createInterface({ input: mine.stdout }).on("line", async (line) => {
+      let word
+      try {
+        word = JSON.parse(line)
+      } catch {
+        return
+      }
+      again = AGAIN_MS
+      if (word?.do === "end") {
+        over = true
+        end(typeof word.why === "string" ? word.why : "")
+      } else if (word?.do === "say") {
+        write(mine, { given: (await say(word.say, word.said)) === true })
+      }
+    })
+    changed()
+  }
+  start()
+  return changed
+}
 
 const stateFor = (file, main, hold, prompt) => {
   let state = states.get(file)
@@ -112,7 +202,7 @@ const stateFor = (file, main, hold, prompt) => {
     "shell.deleted": (d) => shells.delete(d.id),
   }
   if (hold) {
-    const named = (id, kind, name) => ({ id: String(id), kind, name: String(name ?? "").slice(0, NAME_CHARS) })
+    const named = (id, kind, name) => ({ id: String(id), kind, name: boundedName(String(name ?? "")) })
     // A SHELL OF A SUBAGENT STILL AT WORK IS THAT SUBAGENT'S: each command it runs
     // is one (2.3.2), and listed they would have the main agent asked about each.
     const work = () => [
@@ -125,20 +215,21 @@ const stateFor = (file, main, hold, prompt) => {
     const report = () => {
       const left = work()
       const resting = !busy() && note === undefined
-      if (!resting) return asked ? { work: left, said: heard, tells: true, working: true } : null
+      if (!resting) return asked ? { work: left, said: heard, working: true } : null
       if (left.length === 0) return null
       asked = true
       const requests = hold.requests()
-      return { work: left, said: heard, tells: true, ...(requests === undefined ? {} : { requests_left: requests }) }
+      return { work: left, said: heard, ...(requests === undefined ? {} : { requests_left: requests }) }
     }
-    const changed = askHold({
+    const changed = holdThrough({
+      helper: hold.helper,
       url: hold.url,
       tries: hold.tries,
       report,
       // A REPEAT IS ADMITTED ONCE: OpenCode answers one under an id it holds with
       // the first (2.3.2), so a note said again is never put to the agent twice.
       async say(text, number) {
-        if (number === heard) {
+        if (number <= heard) {
           changed()
           return true
         }
@@ -200,7 +291,7 @@ export default {
     const file = ctx?.options?.file
     const main = globalThis.process?.env?.CREWLET_RUN_SESSION ?? ""
     if (typeof file !== "string" || file === "" || main === "") return undefined
-    const { hold: url, tries, notes, count, cap } = ctx.options
+    const { hold: url, helper, tries, notes, count, cap } = ctx.options
     // requests is what is left under the run's cap, undefined with none, off the
     // count opencode_count.js keeps; none left where that cannot be read.
     const requests = () => {
@@ -211,7 +302,7 @@ export default {
         return 0
       }
     }
-    const asks = typeof url === "string" && url !== "" ? { url, tries, notes, requests } : undefined
+    const asks = typeof url === "string" && url !== "" ? { url, helper, tries, notes, requests } : undefined
     const state = stateFor(file, main, asks, (note) => ctx.session.prompt(note))
     // For the server's whole life, as opencode_count.js listens.
     const listen = async () => {

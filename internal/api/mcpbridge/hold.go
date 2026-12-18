@@ -137,7 +137,8 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 // would cost the box its hold: an id no agent could repeat is given a stand-in
 // under key ([sandbox.WorkID]), work with none is left out and counted, and a
 // kind this build does not know, a newer box's, is kept as [sandbox.WorkUnknown],
-// as a key it does not know is left unread.
+// as a key it does not know is left unread. Every name is a [sandbox.HeldName]
+// from here on: the box's word that it redacted one is never taken.
 func readHold(body []byte, key func() []byte) (sandbox.HoldReport, int, error) {
 	var in holdReport
 	if err := json.Unmarshal(body, &in); err != nil {
@@ -145,6 +146,7 @@ func readHold(body []byte, key func() []byte) (sandbox.HoldReport, int, error) {
 	}
 	named := slices.DeleteFunc(slices.Clone(in.Work), func(w sandbox.HeldWork) bool { return w.ID == "" })
 	for i, work := range named {
+		named[i].Name = sandbox.HeldName(work.Name)
 		if !sandbox.ValidWorkID(work.ID) {
 			named[i].ID = sandbox.WorkID(work.ID, key())
 		}

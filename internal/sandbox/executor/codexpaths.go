@@ -70,6 +70,10 @@ func (p Paths) CodexCapFired() string { return p.WorkDir() + "/codex-cap-fired" 
 // ended while Codex still worked ([codexStartHelper]).
 func (p Paths) CodexHelperLost() string { return p.WorkDir() + "/codex-helper-lost" }
 
+// CodexHelperEnded is the mark the run's guard leaves where it found the note
+// helper ended and Codex's app-server gone ([codexStartHelper]).
+func (p Paths) CodexHelperEnded() string { return p.WorkDir() + "/codex-helper-ended" }
+
 // CodexSkillsURL is the file holding the job's skill-load route for the note
 // helper, read into its environment alone, as [Paths.CodexNotesURL] is.
 func (p Paths) CodexSkillsURL() string { return p.WorkDir() + "/codex-skills-url" }

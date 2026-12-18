@@ -65,17 +65,17 @@ func x86Box(name string) *sandbox.FakeSandbox {
 	return box
 }
 
-// A BOX THE HELPER HAS NO BUILD FOR REFUSES CODEX, CLEARLY, AND NO OTHER RUNNER:
-// a container's or a pod's box is asked its kernel and machine, and runs a
-// Linux build on x86_64 or aarch64 alone, so one that says another kernel,
-// one that can say neither (no uname, and a kernel before 6.1 naming no arch)
-// and one of another machine each refuse a Codex run, which needs the helper,
-// naming what the box answered, while every other runner starts there without
-// it.
+// A BOX THE HELPER HAS NO BUILD FOR REFUSES CODEX AND A HELD OPENCODE RUN,
+// CLEARLY, AND NOTHING ELSE: a container's or a pod's box is asked its kernel
+// and machine, and runs a Linux build on x86_64 or aarch64 alone, so one that
+// says another kernel, one that can say neither (no uname, and a kernel before
+// 6.1 naming no arch) and one of another machine each refuse a Codex run and
+// an OpenCode run that asks how it ends, which need the helper, naming what
+// the box answered, while every other run starts there without it.
 //
-// Mutation: drop the kernel's check, and the other kernel's box takes the
-// Linux build.
-func TestABoxTheHelperHasNoBuildForRefusesCodexAlone(t *testing.T) {
+// Mutations: drop the kernel's check, and the other kernel's box takes the
+// Linux build; start a held OpenCode run without the helper.
+func TestABoxTheHelperHasNoBuildForRefusesCodexAndAHeldOpenCodeRun(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name   string
@@ -105,6 +105,15 @@ func TestABoxTheHelperHasNoBuildForRefusesCodexAlone(t *testing.T) {
 					t.Errorf("codex in %s box: WriteConfig answered %v, want a refusal saying %s", tc.name, err, tc.said)
 				case h.Name() != executor.CodexName && err != nil:
 					t.Errorf("%s in %s box: WriteConfig answered %v, want it started without the helper", h.Name(), tc.name, err)
+				}
+				if h.Name() != executor.OpenCodeName {
+					continue
+				}
+				req.Hold = "http://127.0.0.1:9/mcp/tok/hold"
+				_, err = h.WriteConfig(t.Context(), box, req, h.Session(req), executor.PathsFor(box))
+				if err == nil || !strings.Contains(err.Error(), tc.said) || !strings.Contains(err.Error(), "note helper") {
+					t.Errorf("a held OpenCode run in %s box: WriteConfig answered %v, want a refusal naming the helper, saying %s",
+						tc.name, err, tc.said)
 				}
 			}
 		})
