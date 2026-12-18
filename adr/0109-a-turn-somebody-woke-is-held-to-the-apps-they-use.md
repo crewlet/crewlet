@@ -50,6 +50,7 @@
   - `internal/events/types.TestAnEmptyPinArrivesAPinOfNone`
   - `internal/events/types.TestAPinIsASeatsExpandedGrantsOrAStrangers`
   - `internal/a2a.TestAnAskAndItsAnswerCarryAPinOfTheirOwn`
+  - `internal/engine.TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork`
   - `internal/engine.TestAHandOnWakesATurnWorkingForWhoeverItCarried`
   - `internal/engine.TestAnAnswerIsWorkedForWhoeverItsAskWasWorkedFor`
   - `internal/events/types.TestAnAgentsWriteStatesWhomItWasMadeFor`
@@ -601,8 +602,16 @@ when nil (`omitzero`), so no encoder reads `[]` as unpinned.
 those this build knows their own expansion (`types.WorkingFor.PinFault`); a grant a later build adds
 passes, matching nothing this build gives. Every writer refuses another (`types.WrittenFor.For`, the
 artifacts' `checkNotify`, a follow-up's `FollowUpCarrierFault`), every reader takes one as a
-stranger's (`types.ActingAs`), and every apply keeps one as a stranger's (`types.WorkingFor.Kept`),
-so a faulty node's carrier widens nothing. The widest carrier, a seat at `iam.MaxLogin` pinned to
+stranger's (`types.ActingAs`), and every apply that keeps a carrier on a row (Worklet's history,
+Chatlet's messages, Gitlet's code rows) keeps one as a stranger's (`types.WorkingFor.Kept`); Doclet
+and the artifacts' comments keep none, handing the carrier on to the turn they wake, where `ActingAs`
+reads it. A follow-up's
+apply writes no row for one. So a faulty node's carrier widens nothing.
+
+**A run joins only its own pin.** A wake for a busy seat's run joins it only from the run's
+requester under the run's pin (`engine.isRequester`, `notify.SamePin`); a write under another pin
+starts its own turn. A person's own message carries no carrier, and at most what they hold now, so
+it joins as before. The widest carrier, a seat at `iam.MaxLogin` pinned to
 every grant, is 166 bytes, within Gitlet's `MaxCarrierBytes`. Every domain whose records keep a
 carrier stamps one carrying grants at a version of its own (`CarrierGrantsVersion`), so an older
 node retains it rather than keep the carrier without them.
