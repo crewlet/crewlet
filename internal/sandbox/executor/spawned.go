@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -65,14 +66,14 @@ const spawnedReadsMost = 256
 // spawnedHeldBytes bounds what a live count keeps between reads, its main
 // record's ([spawnedRecords.read]) and every sub-agent's: each record's
 // count, its tally's ids among it ([recordCount.measured]), and its reader's
-// buffers ([streamLines.kept]). It is the line bound one record's line may be
-// held to ([maxLineBytes]) and one read past it ([recordReadBytes]), whatever
-// the number of records. A record whose read leaves the count past it drops
-// its unfinished line ([streamLines.drop]); one whose read could not keep
-// even its ends ([lineEndsBytes]) is left unread, counted as one the read
-// left, once every other record's line is dropped; and where what no read
-// frees leaves no room for those ends, the read is unjudged
-// ([sandbox.RequestCount.Unjudgeable]).
+// buffers ([streamLines.kept]); and a line read whole again within a read.
+// It is the line bound one record's line may be held to ([maxLineBytes]) and
+// one read past it ([recordReadBytes]), whatever the number of records. A
+// record whose read leaves the count past it drops its unfinished line
+// ([streamLines.drop]); one whose read could not keep even its ends
+// ([lineEndsBytes]) is left unread, counted as one the read left, once every
+// other record's line is dropped; and where what no read frees leaves no room
+// for those ends, the read is unjudged ([sandbox.RequestCount.Unjudgeable]).
 const spawnedHeldBytes = maxLineBytes + recordReadBytes
 
 // followed reports whether the count follows path.
@@ -194,6 +195,10 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 func (s *spawnedRecords) readOne(ctx context.Context, box sandbox.Sandbox, r *recordCount, end bool, held *int,
 	room int) error {
 	was := r.lines.kept() + r.measured
+	r.rereadRoom = math.MaxInt
+	if !end {
+		r.rereadRoom = room - (*held - was) - r.measured
+	}
 	_, err := r.read(ctx, box, end)
 	r.measured = int(heldBytes(r)) - r.lines.kept()
 	*held += r.lines.kept() + r.measured - was

@@ -55,11 +55,11 @@ func (c *codexThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sand
 	if own == nil {
 		return c.spawned.unread(c.most), err
 	}
-	requests, undecided := own.requests(), own.undecided()+c.spawned.past
+	requests, undecided := own.requests(), own.undecided()+c.root.lost+c.spawned.past
 	for _, s := range c.spawned.records {
 		if sub, _ := s.rec.(*codexRolloutCount); sub != nil {
 			requests += sub.responses.spawnedUnder(own.responses.turns) + sub.skipped
-			undecided += sub.undecided()
+			undecided += sub.undecided() + s.lost
 		}
 	}
 	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.root.inFlight,

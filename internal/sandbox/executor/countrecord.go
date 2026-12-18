@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -232,9 +233,13 @@ type recordCount struct {
 	// the session's earlier runs recorded, which the collection alone reads.
 	earlier bool
 	before  recordTally
+	// lost is the lines dropped for room ([streamLines.drop]) that could not
+	// be read again whole and whose ends showed nothing: each undecided.
+	lost int
 	// measured is what the count keeps besides its reader's buffers, as a
-	// live count last measured it ([heldBytes]).
-	measured int
+	// live count last measured it ([heldBytes]), and rereadRoom the bytes its
+	// read may take to read a dropped line again ([spawnedHeldBytes]).
+	measured, rereadRoom int
 }
 
 // Read implements [boxCount].
@@ -278,15 +283,31 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 			return nil
 		},
 		func(n int64, head, tail []byte) error {
-			if t := c.next(); t != nil {
-				t.Skipped(LongLine{Size: n, Bound: c.bound, Head: head, Tail: tail})
+			t := c.next()
+			if t == nil {
+				return nil
+			}
+			// A LINE WITHIN THE BOUND reached here only dropped for room: read
+			// again whole, it counts as every line does; with no room for
+			// that, one its ends show nothing of may hide a request.
+			dropped := n <= int64(c.bound)
+			if dropped && n <= int64(c.rereadRoom-c.lines.kept()) {
+				if line, err := c.reread(ctx, box, c.lines.taken-n, n); err == nil {
+					t.Line(bytes.TrimRight(line, "\r\n"))
+					return nil
+				}
+			}
+			shown := t.requests() + t.undecided()
+			t.Skipped(LongLine{Size: n, Bound: c.bound, Head: head, Tail: tail})
+			if dropped && t.requests()+t.undecided() == shown {
+				c.lost++
 			}
 			return nil
 		})
 	c.most = sandbox.RequestCount{
 		Requests:  max(c.most.Requests, c.rec.requests()),
 		InFlight:  c.inFlight,
-		Undecided: max(c.most.Undecided, c.rec.undecided()),
+		Undecided: max(c.most.Undecided, c.rec.undecided()+c.lost),
 	}
 	if t, ok := c.rec.(stepTally); ok {
 		c.mostSteps = max(c.mostSteps, t.steps())
@@ -298,6 +319,20 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 		return c.most, c.oneVersion(body, size)
 	}
 	return c.most, nil
+}
+
+// reread is the n bytes of the record from off, read again.
+func (c *recordCount) reread(ctx context.Context, box sandbox.Sandbox, off, n int64) ([]byte, error) {
+	body, _, err := box.OpenRange(ctx, c.path, off, n)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = body.Close() }()
+	line := make([]byte, n)
+	if _, err := io.ReadFull(body, line); err != nil {
+		return nil, err
+	}
+	return line, nil
 }
 
 // steps is the most steps the record showed ([recordCount.mostSteps]), every
@@ -558,7 +593,7 @@ func (c *recordCount) restart(ctx context.Context, box sandbox.Sandbox, paths Pa
 			return err
 		}
 	}
-	c.rec, c.seen = rec, 0
+	c.rec, c.seen, c.lost = rec, 0, 0
 	c.lines = streamLines{bound: c.bound, ends: true}
 	return nil
 }

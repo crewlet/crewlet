@@ -816,6 +816,75 @@ func TestARoomTheRecordsItWillNotReadKeepLeavesTheReadUnjudged(t *testing.T) {
 	}
 }
 
+// A DROPPED LINE COUNTS AS A WHOLE LINE DOES: a compaction's boundary, or the
+// line a fork's transcript opens with, dropped to its ends for room, is read
+// again whole at its end and counted as it would have been: the compaction as
+// a request, the fork's parent's reply as none of its own.
+//
+// Mutation: judge a dropped line by its ends, as a line past the bound, and
+// the compaction is missed, the parent's reply counted.
+func TestADroppedLineCountsAsAWholeLineDoes(t *testing.T) {
+	t.Parallel()
+	const room = 72 << 10
+	pad := strings.Repeat("x", 24<<10)
+	for _, tc := range []struct {
+		name, opening, rest string
+		want                int
+	}{
+		{name: "compaction", opening: `{"type":"system","subtype":"` + subtypeCompactBoundary + `","content":"` + pad,
+			rest: `"}` + "\n", want: 3},
+		{name: "fork", opening: `{"type":"` + claudeForkRef + `","pad":"` + pad,
+			rest: `"}` + "\n" + `{"message":{"id":"msg_parent","role":"assistant","model":"m"},"type":"assistant"}` + "\n" +
+				`{"message":{"role":"user","content":"go"},"type":"user"}` + "\n" +
+				`{"message":{"id":"msg_own","role":"assistant","model":"m"},"type":"assistant"}` + "\n", want: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newSpawnedRun(t)
+			r.count.spawned.heldBytes = room
+			r.write(0, tc.opening)
+			r.write(1, unfinished(1, 24<<10))
+			r.write(2, "")
+			r.name(3)
+			r.read()
+			r.reply(2, "msg_a")
+			r.readWithin(room)
+			if r.count.spawned.records[0].lines.over == 0 {
+				t.Fatalf("the premise: the first record's line dropped for room")
+			}
+			r.write(0, tc.rest)
+			r.write(1, finished)
+			if got := r.readWithin(room); got.Requests != tc.want || got.Undecided != 0 {
+				t.Errorf("counted %+v, want %d decided", got, tc.want)
+			}
+		})
+	}
+}
+
+// A DROPPED LINE IS READ AGAIN ONLY WITHIN THE ROOM: a compaction's boundary
+// dropped as it grew past the room is too long to read again within it at its
+// end, so its ends, which show no request, count it as one it may hide.
+//
+// Mutation: read a dropped line again whatever the room, and it is decided.
+func TestADroppedLineIsReadAgainOnlyWithinTheRoom(t *testing.T) {
+	t.Parallel()
+	const room = 72 << 10
+	r := newSpawnedRun(t)
+	r.count.spawned.heldBytes = room
+	r.write(0, `{"type":"system","subtype":"`+subtypeCompactBoundary+`","content":"`+strings.Repeat("x", 24<<10))
+	r.name(1)
+	r.read()
+	r.write(0, strings.Repeat("x", 60<<10))
+	r.readWithin(room)
+	if r.count.spawned.records[0].lines.over == 0 {
+		t.Fatalf("the premise: the line dropped as it grew past the room")
+	}
+	r.write(0, `"}`+"\n")
+	if got := r.readWithin(room); got.Requests != 0 || got.Undecided != 1 {
+		t.Errorf("a dropped compaction too long to read again: counted %+v, want one undecided", got)
+	}
+}
+
 // THE MAIN RECORD IS KEPT WITHIN THE COUNT'S BUDGET: its unfinished line is
 // charged beside the sub-agents', so a sub-agent's line past what is left is
 // dropped, and dropped to its ends itself before a sub-agent's reply is left
