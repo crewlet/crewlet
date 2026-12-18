@@ -97,7 +97,7 @@ func (AntigravityCLI) Session(req sandbox.RunRequest) Session {
 
 // Command is the run as ONE SCRIPT ([agyScript]).
 func (AntigravityCLI) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(agyScript(req, session, paths, sandbox.JobStopGrace))
+	return "sh -c " + shellword.Quote(agyScript(req, session, paths))
 }
 
 // agyDenied is every tool of Antigravity CLI 1.5.30 a run is refused, by the
@@ -132,9 +132,10 @@ const agyCapWords = "crewlet: the run reached its turn cap"
 var agyRelease = `v=$(agy --version < /dev/null 2> /dev/null | head -n 1)
 ` + bareReleaseShell("rv")
 
-// agyScript is a run's script, giving its harness stop to go once asked to
-// end: the end protocol (end.go); the release read and held to
-// [agySupported]; the session settled, restored where it was carried, and
+// agyScript is a run's script, giving its harness the job's grace
+// ([sandbox.JobStopGrace]) to go once asked to end: the end protocol
+// (end.go); the release read and held to [agySupported]; the session
+// settled, restored where it was carried, and
 // recorded ([agySessionGate], [Paths.SessionRecord]); a fresh run directory
 // staged ([agyRunDir]); the guard ([agyGuard]); the harness run under the end
 // protocol ([launchHarness]) with each checkout an `--add-dir`, its id
@@ -143,11 +144,11 @@ var agyRelease = `v=$(agy --version < /dev/null 2> /dev/null | head -n 1)
 // with the harness's status.
 //
 // THE BRIEF IS ONE `stream-json` LINE ON STDIN ([Paths.AgyBrief]).
-func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.Duration) string {
+func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	q := shellword.Quote
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	b.WriteString(endPrologue(paths, stop))
+	b.WriteString(endPrologue(paths, sandbox.JobStopGrace))
 	b.WriteString(endHarness(""))
 	b.WriteString(agyRelease)
 	line(`if [ "$rv" != %s ]; then printf 'crewlet: this box runs Antigravity CLI %%s, and this runner runs Antigravity CLI %s alone: install Antigravity CLI %s\n' "${rv:-that prints no release}" >&2; exit 1; fi`,

@@ -150,7 +150,7 @@ func TestAnEndTheEngineGaveEndsAHarnessThatWouldWait(t *testing.T) {
 	for name, script := range map[string]string{
 		"grok": grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace),
 		"muse": museScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace),
-		"agy":  agyScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace),
+		"agy":  agyScript(req, Session{ID: "s"}, paths),
 	} {
 		if !strings.Contains(script, holdBeatStop(paths)) {
 			t.Errorf("the %s script never ends a turn's beat once its harness is over", name)
@@ -222,7 +222,7 @@ func TestAnAntigravityRunNamesItsContinuedTranscriptsStart(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
 	script := agyScript(sandbox.RunRequest{Brief: "Do it.", Hold: "https://engine.example.com/hold"}, Session{ID: "s"},
-		paths, sandbox.JobStopGrace)
+		paths)
 	if !strings.Contains(script, agyTranscriptStart(paths)) {
 		t.Error("an Antigravity run that asks never names its transcript's start")
 	}
