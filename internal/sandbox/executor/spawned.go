@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -89,15 +90,16 @@ const spawnedWaitMost = spawnedOverdueReads + spawnedRecordsMost/spawnedOverdueS
 
 // spawnedHeldBytes bounds what a live count keeps between reads, its main
 // record's ([spawnedRecords.read]) and every sub-agent's: each record's
-// count, its tally's ids among it ([recordCount.measured]), and its reader's
-// buffers ([streamLines.kept]); and a line read whole again within a read.
-// It is the line bound one record's line may be held to ([maxLineBytes]) and
-// one read past it ([recordReadBytes]), whatever the number of records. A
-// record whose read leaves the count past it drops its unfinished line
-// ([streamLines.drop]); one whose read could not keep even its ends
-// ([lineEndsBytes]) is left unread, counted as one the read left, once every
-// other record's line is dropped; and where what no read frees leaves no room
-// for those ends, the read is unjudged ([sandbox.RequestCount.Unjudgeable]).
+// count, its tally's ids among it ([recordCount.measured]), its reader's
+// buffers ([streamLines.kept]) and the count's bookkeeping of it
+// ([spawnedRecords.booked]), a record named in a read charged from that read.
+// Within a read a line read whole again is held in what is left of it, and
+// the count may pass it by what one record's tally grows in that read, past
+// which a count still over it is unjudged. It is the line bound one record's
+// line may be held to ([maxLineBytes]) and one read past it
+// ([recordReadBytes]). A line it leaves no room for is dropped
+// ([streamLines.drop]), and a read leaving a record for room what no read
+// frees holds is unjudged ([sandbox.RequestCount.Unjudgeable]).
 const spawnedHeldBytes = maxLineBytes + recordReadBytes
 
 // followed reports whether the count follows path.
@@ -139,7 +141,8 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		}
 		all = append([]*recordCount{root}, all...)
 	}
-	held := 0
+	book := s.booked()
+	held := book
 	for _, r := range all {
 		held += r.lines.kept() + r.measured
 	}
@@ -172,7 +175,14 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 			leftForRoom = true
 		}
 	}
+	// A RECORD NAMED NOW is charged from this read, with what following it books.
+	named := len(s.records)
 	errs = append(errs, name())
+	for _, r := range s.records[named:] {
+		held += r.lines.kept() + r.measured
+	}
+	nowBooked := s.booked()
+	held, book = held+nowBooked-book, nowBooked
 	top := -1
 	for i, r := range s.records {
 		if top < 0 || r.lines.kept() > s.records[top].lines.kept() {
@@ -226,7 +236,13 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		s.absent[i] = !end && !listed[i] && r.lines.taken == 0
 	}
 	if !end {
-		s.unjudged = refused || leftForRoom && s.unfreed(root, isDue) > room-lineEndsBytes || s.waitedPast()
+		// PAST THE ROOM AFTER ITS READS, by what a tally grew in them: dropped
+		// to the ends, and a count still past it judges nothing.
+		if held > room {
+			held = s.dropLines(root, held)
+		}
+		s.unjudged = refused || held > room || s.waitedPast() ||
+			leftForRoom && s.unfreed(root, isDue)+book > room-lineEndsBytes
 	}
 	return errors.Join(errs...)
 }
@@ -251,6 +267,15 @@ func (s *spawnedRecords) readOne(ctx context.Context, box sandbox.Sandbox, r *re
 	return err
 }
 
+// booked is what the count keeps of its own to follow its records, measured
+// as [heldBytes] measures: itself, their order, waits and places, and the
+// index of their paths.
+func (s *spawnedRecords) booked() int {
+	own := *s
+	own.records = nil
+	return int(heldBytes(&own) + allocBytes(uintptr(cap(s.records))*reflect.TypeFor[*recordCount]().Size(), true))
+}
+
 // dropLines drops the line of every record, root's among them, that keeps
 // more than its ends would, and is held less by as much.
 func (s *spawnedRecords) dropLines(root *recordCount, held int) int {
@@ -268,9 +293,9 @@ func (s *spawnedRecords) dropLines(root *recordCount, held int) int {
 	return held
 }
 
-// unfreed is the bytes the count keeps that no later read frees unless
-// another record grows: every record's tally ([recordCount.measured]) and
-// the lines of the records not due.
+// unfreed is the bytes the count keeps of its records that no later read
+// frees unless another record grows: every record's tally
+// ([recordCount.measured]) and the lines of the records not due.
 func (s *spawnedRecords) unfreed(root *recordCount, due []bool) int {
 	n := 0
 	if root != nil {

@@ -428,15 +428,12 @@ func TestALiveCountHoldsBoundedUnfinishedLines(t *testing.T) {
 	}
 }
 
-// keptBytes is the bytes the count's records keep between reads, its main
-// record's among them, measured off what each holds.
+// keptBytes is the bytes the count keeps between reads, its main record's
+// and its own bookkeeping among them, measured off what it holds.
 func (r *spawnedRun) keptBytes() int {
-	n := 0
+	n := int(heldBytes(&r.count.spawned))
 	if r.count.root != nil {
 		n += int(heldBytes(r.count.root))
-	}
-	for _, rec := range r.count.spawned.records {
-		n += int(heldBytes(rec))
 	}
 	return n
 }
@@ -1138,5 +1135,59 @@ func TestAMainRecordWhoseReadsFailWaitsAsASubAgentsDoes(t *testing.T) {
 		if read == spawnedWaitMost && !got.Unjudgeable {
 			t.Errorf("read %d: counted %+v, want it unjudged", read, got)
 		}
+	}
+}
+
+// A RECORD NAMED DURING A READ IS CHARGED FROM THAT READ: with 512 records
+// named in the read that finds another's unfinished line, what following them
+// keeps leaves the line no room, so the count keeps no more than the room or
+// the read judges nothing.
+//
+// Mutation: charge the records a read names from the next read, and the line
+// is kept past the room by a read judged.
+func TestARecordNamedDuringAReadIsChargedFromThatRead(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.write(0, "")
+	r.name(1)
+	r.read()
+	room := r.keptBytes() + 32<<10 + 200<<10
+	r.count.spawned.heldBytes = room
+	r.write(0, unfinished(0, 30<<10))
+	for i := 1; i <= 512; i++ {
+		r.write(i, "")
+	}
+	r.name(513)
+	got, _ := r.watched()
+	if kept := r.keptBytes(); kept > room && !got.Unjudgeable {
+		t.Errorf("512 records named beside a 30 KiB line: the count keeps %d bytes of %d room, counted %+v; "+
+			"want it within the room or unjudged", kept, room, got)
+	}
+}
+
+// THE COUNT'S OWN BOOKKEEPING IS CHARGED: with as many records as it follows,
+// what it keeps to follow them (their order, waits and paths' index) is held
+// within the room with their lines and tallies.
+//
+// Mutation: charge the bookkeeping nothing, and the count keeps more than the
+// room.
+func TestTheCountsOwnBookkeepingIsCharged(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	for i := range spawnedRecordsMost {
+		r.write(i, "")
+	}
+	r.name(spawnedRecordsMost)
+	r.read()
+	booked := r.keptBytes()
+	for _, rec := range r.count.spawned.records {
+		booked -= int(heldBytes(rec))
+	}
+	r.count.spawned.heldBytes = r.keptBytes() + 64<<10 - booked/2
+	r.write(0, unfinished(0, 60<<10))
+	got, _ := r.watched()
+	if kept, room := r.keptBytes(), r.count.spawned.heldBytes; kept > room && !got.Unjudgeable {
+		t.Errorf("a 60 KiB line beside %d records: the count keeps %d bytes of %d room, counted %+v; want it "+
+			"within the room or unjudged", spawnedRecordsMost, kept, room, got)
 	}
 }
