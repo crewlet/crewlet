@@ -44,7 +44,7 @@ type threadRecordsCount struct {
 	root    *recordCount
 	as      recordCount
 	of      threadRecords
-	spawned []*recordCount
+	spawned spawnedRecords
 	most    sandbox.RequestCount
 }
 
@@ -74,12 +74,9 @@ func (c *threadRecordsCount) read(ctx context.Context, box sandbox.Sandbox, end 
 	if c.root == nil || under != "" {
 		errs = append(errs, c.name(ctx, box, under, end))
 	}
-	for _, s := range c.spawned {
-		_, err := s.read(ctx, box, end)
-		errs = append(errs, err)
-	}
-	requests, undecided := 0, 0
-	for _, r := range append(records, c.spawned...) {
+	errs = append(errs, c.spawned.read(ctx, box, end))
+	requests, undecided := 0, c.spawned.past
+	for _, r := range append(records, c.spawned.records...) {
 		requests += r.most.Requests
 		undecided += r.most.Undecided
 	}
@@ -96,18 +93,17 @@ func (c *threadRecordsCount) name(ctx context.Context, box sandbox.Sandbox, root
 	if err != nil {
 		return fmt.Errorf("executor: reading the names of the run's sub-agents' records: %w", err)
 	}
+	c.spawned.past = 0
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		if !end && len(c.spawned) >= spawnedRecordsMost {
-			return nil
-		}
 		before, named, ok := strings.Cut(line, " ")
 		skip := lineCount(before)
-		if !ok || skip < 0 || !c.of.holds(paths, root, named) || slices.ContainsFunc(c.spawned,
-			func(r *recordCount) bool { return r.path == named }) {
+		if !ok || skip < 0 || !c.of.holds(paths, root, named) || c.spawned.followed(named) {
 			continue
 		}
-		c.spawned = append(c.spawned, &recordCount{harness: c.of.record, path: named, skip: skip,
-			bound: c.as.bound, readBytes: c.as.readBytes, inFlight: c.as.inFlight})
+		if !c.spawned.follow(&recordCount{harness: c.of.record, path: named, skip: skip, bound: c.as.bound,
+			readBytes: c.as.readBytes, inFlight: c.as.inFlight}, end) {
+			c.spawned.past++
+		}
 	}
 	return nil
 }

@@ -12,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -310,6 +312,29 @@ var claudeThreadsRuns = []struct {
 // started.
 func claudeThreadsCounted(t *testing.T, release, name string, agents int, workflow bool, earlier func(map[string][]byte) map[string]int) (stream, live, collected sandbox.RequestCount) {
 	t.Helper()
+	box := claudeThreadsBox(t, release, name, agents, workflow, earlier)
+	dec := ClaudeCode{}.Events()
+	if err := eachLine(bytes.NewReader(threadsFixture(t, "subagents/claude-code-"+release+"/threads", name+".stream.jsonl")), dec, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	stream = decoderCount(dec)
+	r := NewClaudeCode()
+	var err error
+	if live, err = r.Count(sandbox.RunHandle{}).Read(t.Context(), box, stream); err != nil {
+		t.Fatalf("the live count: %v", err)
+	}
+	got, err := r.collectedRecords(t.Context(), box, stream, 1)
+	if err != nil || got.unread != "" || got.unheld != "" {
+		t.Fatalf("the collection's count: %+v (%v)", got, err)
+	}
+	return stream, live, got.count
+}
+
+// claudeThreadsBox is a real box holding a measured run's sub-agents'
+// transcripts, named as its script names them, holding earlier's lines as its
+// harness started.
+func claudeThreadsBox(t *testing.T, release, name string, agents int, workflow bool, earlier func(map[string][]byte) map[string]int) sandbox.Sandbox {
+	t.Helper()
 	box, p := threadsBox(t)
 	dir := p.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/" + claudeThreadsSession + "/subagents"
 	if workflow {
@@ -333,21 +358,7 @@ func claudeThreadsCounted(t *testing.T, release, name string, agents int, workfl
 	}
 	// THE LAUNCH'S COUNT STANDS: naming them again counts no lines anew.
 	runSh(t, head+claudeThreads(p)+"cat > "+p.ClaudeThreadLines()+" <<'LINES'\n"+string(raw)+"LINES\ncrthreads\n")
-
-	dec := ClaudeCode{}.Events()
-	if err := eachLine(bytes.NewReader(threadsFixture(t, "subagents/claude-code-"+release+"/threads", name+".stream.jsonl")), dec, maxLineBytes); err != nil {
-		t.Fatal(err)
-	}
-	stream = decoderCount(dec)
-	r := NewClaudeCode()
-	if live, err = r.Count(sandbox.RunHandle{}).Read(t.Context(), box, stream); err != nil {
-		t.Fatalf("the live count: %v", err)
-	}
-	got, err := r.collectedRecords(t.Context(), box, stream, 1)
-	if err != nil || got.unread != "" || got.unheld != "" {
-		t.Fatalf("the collection's count: %+v (%v)", got, err)
-	}
-	return stream, live, got.count
+	return box
 }
 
 // A CLAUDE CODE RUN IS COUNTED WITH EVERY SUB-AGENT'S REQUESTS, live and at its
@@ -386,6 +397,39 @@ func TestAClaudeWorkflowRunPastItsCapIsPastItToTheWatch(t *testing.T) {
 	_, live, collected := claudeThreadsCounted(t, "2.1.330", "wfcut", 2, true, nil)
 	if live.Requests != 4 || collected.Requests != 4 || !live.PastCap(3) || live.PastCap(4) {
 		t.Errorf("live %+v, collected %+v; want 4 each, past a cap of 3 and within 4", live, collected)
+	}
+}
+
+// A CLAUDE CODE WORKFLOW RUN THE WATCH ENDED AT ITS CAP IS COLLECTED AS PAST
+// IT: the run measured ended at a cap of 3 is collected under that cap, its
+// agents' transcripts beside its stream, as failed past its turn cap, never
+// stopped there by Claude Code, its spend cut by its agents at work.
+//
+// Mutation: leave the agents' requests out of the collection's count, or call
+// the run's spend exact, and it goes red.
+func TestAClaudeWorkflowRunEndedAtItsCapIsCollectedPastIt(t *testing.T) {
+	t.Parallel()
+	box := claudeThreadsBox(t, "2.1.330", "wfcut", 2, true, nil)
+	p := PathsFor(box)
+	out := ClaudeCode{}.Output(p)
+	for path, body := range map[string][]byte{
+		out.Stdout:   threadsFixture(t, "subagents/claude-code-2.1.330/threads", "wfcut.stream.jsonl"),
+		out.Result:   threadsFixture(t, "subagents/claude-code-2.1.330", "wfcut.result.json"),
+		p.Findings(): []byte("Outcome: succeeded"),
+		p.ExitCode(): []byte("0"),
+	} {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := NewClaudeCode().Collect(t.Context(), box, sandbox.RunHandle{TurnCap: 3}, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if res.Success || !res.TurnCapExceeded || res.StoppedAtCap || res.SpendGap != types.SpendCut ||
+		res.SpendGapWhy != types.SpendWhySubagentCut {
+		t.Errorf("success %v, past its cap %v, stopped %v, gap %q (%q); want failed past its cap, not stopped, "+
+			"cut by its agents", res.Success, res.TurnCapExceeded, res.StoppedAtCap, res.SpendGap, res.SpendGapWhy)
 	}
 }
 

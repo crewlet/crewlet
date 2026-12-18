@@ -20,15 +20,13 @@ import (
 // docs/concepts/code-sandbox.md, "What ends a run".
 
 // capWatchTick is how often the watch reads each capped running run's count:
-// livefeed's cadence and callsDrainTick's. MEASURED against an instant stand-in
-// model, the fastest pinned harness made about 31 requests in 2 s, and no
-// runner's in-flight allowance is above 1, so a run whose cap nothing in its
-// box held runs past cap+InFlight by about one tick's requests and its count's
-// read: its new bytes take the stage buffers' first line, waiting one batch
-// per set ahead, never one per read queued ([LiveFeeds.Count]). A TIMER,
-// because no box (direct, container, e2b) offers a signal that its stream
-// grew, and a read of a stream that did not grow costs one open that hands
-// over nothing ([Counter]).
+// livefeed's cadence and callsDrainTick's. A run whose cap nothing in its box
+// holds (a Claude Code workflow's agents) passes cap+InFlight by what each of
+// its agents at work finishes in a tick, the count's read ([LiveFeeds.Count]
+// queues none per read) and the end's own time: about one request each, as a
+// model's request of an agent's turn takes seconds (an instant stand-in made 31
+// in 2 s). A shorter tick saves at most that one request an agent, and costs
+// every capped run a box read a tick. A TIMER: no box signals that a record grew.
 const capWatchTick = 2 * time.Second
 
 // capWatchReads is how many runs' counts are read at once, [MaxConcurrentPolls]

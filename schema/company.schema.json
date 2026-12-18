@@ -3493,7 +3493,7 @@
           ]
         },
         "workflows": {
-          "description": "Turn on the harness's own multi-agent workflows in executor runs on this entry (default off). claude-code and copilot only: refused on every other harness.",
+          "description": "Turn on the harness's own multi-agent workflows in executor runs on this entry (default off). claude-code and copilot only: refused on every other harness, and on a seat that can launch on it with no turn cap.",
           "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
           "type": [
             "boolean",

@@ -900,22 +900,25 @@ func TestNoSettingsFileHoldsAKeyNewerThanTheOldestReleaseItIsHanded(t *testing.T
 }
 
 // A CLAUDE CODE RUN'S PINNED SETTINGS HOLD ITS WORKFLOWS AS ITS ENTRY SAYS:
-// every pinned settings copy pins CLAUDE_CODE_DISABLE_WORKFLOWS to 1 over a
+// every pinned settings copy, and every guarded copy a run handed the bridge
+// gets in their place, pins CLAUDE_CODE_DISABLE_WORKFLOWS to 1 over a
 // repository's own where the entry does not turn them on, and names it not at
 // all where it does.
 //
-// Mutation: pin the settings copy's switch whatever the entry says, and the run
-// that turns them on goes red.
+// Mutation: pin either copy's switch whatever the entry says, or leave it off
+// the guarded copies, and a case goes red.
 func TestAClaudeRunsPinnedSettingsHoldItsWorkflowsSwitch(t *testing.T) {
 	t.Parallel()
 	for on, want := range map[bool]string{false: "1", true: ""} {
 		b := sandbox.NewFakeSandbox("box-1")
 		p := executor.PathsFor(b)
 		if _, err := claude().WriteConfig(t.Context(), b, sandbox.RunRequest{Brief: "x", Workflows: on,
-			Steer: steerWiring}, executor.Session{}, p); err != nil {
+			Steer: steerWiring, MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
+				URL: "http://127.0.0.1:7/mcp/tok", AlwaysLoaded: true}}}, executor.Session{}, p); err != nil {
 			t.Fatalf("WriteConfig: %v", err)
 		}
-		for _, file := range []string{p.ClaudeSettingsPinned(), p.ClaudeNotesSettingsPinned()} {
+		for _, file := range []string{p.ClaudeSettingsPinned(), p.ClaudeNotesSettingsPinned(),
+			p.ClaudeSettingsGuarded(), p.ClaudeNotesSettingsGuarded()} {
 			raw, err := b.ReadFile(t.Context(), file)
 			if err != nil {
 				t.Fatalf("read %s: %v", file, err)

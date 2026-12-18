@@ -578,7 +578,12 @@ They are **off unless turned on**, since one call can spend what many runs do, a
 a harness's workflows can be turned on only once a run is shown to charge their
 agents, hold them to its [turn cap](code-sandbox.md#each-runners-cap) and wait
 for them. **This release turns on Claude Code's and Copilot's** and refuses the
-field on every other harness, an admission rule like `effort`'s.
+field on every other harness, an admission rule like `effort`'s. It refuses it
+too while any seat whose executor can launch on the entry, its chain's
+fallbacks included, has no turn cap (its `sandbox.max_turns`, else
+`providers.sandbox.default_max_turns`), naming the seat's `sandbox.max_turns`:
+the cap is all that holds a workflow's agents, and a run is charged only once it
+ends, so an uncapped run's agents would spend without bound until then.
 
 **A run with workflows on** is offered its harness's workflow tools: Claude
 Code's `Workflow`, Copilot's `dynamic_workflows_manage` and
@@ -586,10 +591,18 @@ Code's `Workflow`, Copilot's `dynamic_workflows_manage` and
 spend and its live count, the run waits for them before it ends, and a stop ends
 them with it. The harness's own cap holds none of them (Claude Code's
 `--max-turns`, and Crewlet's extension, which stops Copilot's main session at
-the cap while its agents go on), so the engine's
-[count](code-sandbox.md#each-runners-cap) holds the run to its cap and ends it
-there, agents and all; a run stopped or ended at its cap with an agent still at
-work is marked `sub-agent cut while working`, as for any sub-agent.
+the cap while its agents go on), so only the engine's
+[count](code-sandbox.md#each-runners-cap) holds the run to its cap: it reads the
+count every 2 seconds and ends the run, agents and all, at the first read past
+the cap. Each agent at work goes on until the run has ended: up to a tick, the
+read's own lag and the time the end takes after the request that passed the
+cap. So the run can pass its cap by about one request for each of them, a
+model's request taking seconds. A run stopped or ended at its cap with an agent
+still at work is marked `sub-agent cut while working`, as for any sub-agent, and
+its charge is a lower bound: an agent's request out as the run ends is in no
+record, though the vendor may have answered and billed it (a Claude Code run
+measured on 2.1.330, ended at a cap of 3 with two agents at work, recorded
+15,510 of the 16,521 input tokens answered).
 
 | Harness | Its workflows | In this release |
 |---|---|---|
