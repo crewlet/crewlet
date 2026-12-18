@@ -18,13 +18,13 @@ import (
 // hold client ([holder.hold]), even where nothing runs, so a run whose agent
 // asked a person takes no further turn, and prints `say <n> <k>` (the note in
 // -say, heard once its turn is over: -said; k the work running as it was said),
-// `end 0 0`, or `none 0 0` where the run ends as one that asks nothing. What runs is each sub-agent thread still active and
-// the commands a thread not at work left running: a working sub-agent's are its
-// own. Codex opens no turn at a sub-agent's end (0.171.0, measured), so `tells`
-// is false. A look the app-server refuses or does not answer is made again, a
-// cap's read too; a server gone, or one it cannot dial or join, took the run's
-// work with it, and it exits [exitLost]. With -working it only says, within
-// every beat, that the agent has a turn, until it ends or its script is gone.
+// `end 0 0`, or `none 0 0` where the run ends as one that asks nothing. What
+// runs is each sub-agent thread still active and the commands a thread not at
+// work left running: a working sub-agent's are its own. Codex opens no turn at
+// a sub-agent's end (0.171.0, measured), so `tells` is false. A look or a cap's
+// read the server refuses or leaves unanswered is made again; a server gone,
+// or one it cannot dial or join, is the run's work lost ([exitLost]). -working
+// says each beat that the agent has a turn, till it ends or its script is gone.
 func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer,
 	getenv func(string) string) int {
 	fail := func(status int, err error) int {
