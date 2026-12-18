@@ -49,6 +49,8 @@
 // read: one listing can miss a child born behind it, and one signal reaches no
 // child born after it. A process it signalled is left until it has EXITED,
 // whatever the listing says: one being taken down loses its environment first.
+// [EndUntil] is for a caller the kernel tells when nothing is left (a child
+// subreaper's ECHILD): empty listings do not end it before then.
 //
 // An environment is empty while a process replaces its program, too, so
 // [WithEnv] reads an empty one again until the execve is over.

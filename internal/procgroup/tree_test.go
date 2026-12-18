@@ -293,6 +293,63 @@ func TestEndAsksOnceAndKillsOnlyOnceTheGraceIsOver(t *testing.T) {
 	})
 }
 
+// WHAT NO LISTING SEES IS ENDED WHERE THE KERNEL SAYS IT IS THERE. The first
+// three listings miss a process of the job, as a chain forking and exiting
+// faster than /proc is read is missed: two of them in a row are empty, which
+// [End] takes for nothing left. With gone open until the kernel says so, the
+// listing goes on, finds it, asks it, and ends once gone closes.
+//
+// Mutation: take two empty listings as the end, and it is never signalled.
+func TestEndUntilListsOnUntilTheKernelSaysNothingIsLeft(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		began, gone := time.Now(), make(chan struct{})
+		hidden, alive, listings := Running{PID: 1001, Start: "boot:1"}, true, 0
+		var sent []sentAt
+		err := end(t.Context(), ending{
+			told: map[Running]bool{}, sent: map[Running]bool{}, gone: gone,
+			alive: func(Running) (bool, error) { return alive, nil },
+			list: func() ([]Running, error) {
+				if listings++; listings <= 3 || !alive {
+					return nil, nil
+				}
+				return []Running{hidden}, nil
+			},
+			send: func(r Running, sig os.Signal) error {
+				sent = append(sent, sentAt{r.PID, sig, time.Since(began)})
+				if sig == syscall.SIGTERM && alive {
+					alive = false
+					close(gone)
+				}
+				return nil
+			},
+		}, 5*time.Second, time.Second)
+		want := []sentAt{{1001, syscall.SIGTERM, endScan}, {1001, syscall.SIGCONT, endScan}}
+		if err != nil || !slices.Equal(sent, want) {
+			t.Fatalf("signals sent %v (%v), want it asked once it was listed:\n%v", sent, err, want)
+		}
+	})
+}
+
+// WHAT THE KERNEL STILL HAS IS SAID, after the bound, though no listing names
+// it: a supervisor whose wait has not answered ECHILD does not read as done.
+//
+// Mutation: go by the listings in the kill, and it reads as ended at once.
+func TestEndUntilSaysWhatNoListingNamesIsStillThere(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const wait = 3 * time.Second
+		began := time.Now()
+		err := EndUntil(t.Context(), func() ([]Running, error) { return nil, nil }, make(chan struct{}), 0, wait)
+		if err == nil || !strings.Contains(err.Error(), "no listing names it") {
+			t.Fatalf("EndUntil = %v, want the process no listing named said", err)
+		}
+		if took := time.Since(began); took != wait {
+			t.Errorf("it gave up after %v, want %v", took, wait)
+		}
+	})
+}
+
 // ONE SIGNALLED IS LEFT UNTIL IT HAS EXITED, whatever the listing says: its
 // caller deletes the files under it.
 //

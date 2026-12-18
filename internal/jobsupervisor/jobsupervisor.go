@@ -25,14 +25,17 @@
 // It leads the job's session and process group, so the pid and start time a box
 // records are its own, and the job is over when it exits. It starts the command
 // in that same group with the streams and environment it was given, reaps
-// whatever dies below it, and ends what is left ([procgroup.End]: SIGTERM, the
-// grace, SIGKILL, and the grace again for the kernel) when either happens:
+// whatever dies below it, and ends what is left ([procgroup.EndUntil]: SIGTERM,
+// the grace, SIGKILL, and the grace again for the kernel) when either happens:
 //
 //   - the command ends, however it ends, the engine running or not;
 //   - it is sent SIGTERM, which is how the engine ends a job before its time.
 //
-// Then it exits. No other signal ends it but SIGKILL, which the engine sends
-// only once nothing is left below it.
+// Then it exits. What is left is the kernel's word, never a listing's: as a
+// subreaper, whatever descends from it is its child or below one, so its wait
+// answering ECHILD is nothing left, where a chain forking and exiting faster
+// than /proc is read can slip past every listing. No other signal ends it but
+// SIGKILL, which the engine sends only once nothing is left below it.
 //
 // # It says how its job started
 //
