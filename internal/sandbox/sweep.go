@@ -58,28 +58,27 @@ const sweepBefore = `before() {
 `
 
 // jobGap is what a start runs before it starts the job: forks, until one starts
-// a clock tick later than the exec's shell did, and sets since to that tick,
-// the job's start. A sweep takes what started no earlier, so a setup command's
-// server started a moment before the job would go with it were the start the
-// exec's own tick; this way every process already there started earlier, read
-// on the clock the sweep compares. The job's first process is no witness: one
-// that is over at once is reaped by this shell before its words are read. A
-// /proc it cannot read leaves since empty, and 5,000 forks (a tick is 10 ms, a
-// fork far less) bound one whose clock never moves, also leaving it empty.
-const jobGap = `since=$( { ` + procWords + sweepBefore + `words "$$"; set -- $s; z=${20:-}; i=0
+// a clock tick later than the exec's shell did, and sets $1 to that tick, the
+// job's start, so as to set no variable the job inherits (one the exec's
+// environment named would reach it so). A sweep takes what started no earlier:
+// every process already there started earlier, on the clock the sweep
+// compares. The job's first process is no witness: this shell reaps one over
+// at once before its words are read. A /proc it cannot read leaves $1 empty,
+// as do 5,000 forks (a tick is 10 ms, a fork far less) of a stopped clock.
+const jobGap = `set -- "$( { ` + procWords + sweepBefore + `words "$$"; set -- $s; z=${20:-}; i=0
 case $z in *[!0-9]*) z=;; esac
 while [ -n "$z" ] && [ "$i" -lt 5000 ]; do
   i=$((i+1)); : & words "$!"; wait "$!"; set -- $s; before "$z" "${20:-0}" && { echo "${20}"; break; }
-done; } 2> /dev/null)
+done; } 2> /dev/null)"
 `
 
 // startReport is what a start prints after backgrounding the job in its exec,
 // after [jobGap]: `crewlet-job <start> <group>` ([jobStart]) where the gap set
-// a start, and the job's pid on a line of its own, last. The group is the one
-// the job was born in, this shell's, 0 where the shell does not lead it, so
-// that it may hold more than the job.
-const startReport = `p=$!; ` + procWords + `words "$$"; set -- $s; g=$3; [ "$g" = "$$" ] || g=0; ` +
-	`[ -z "$since" ] || echo "` + startLine + ` $since $g"; echo "$p"`
+// a start, and the job's pid on a line of its own, last, leaving start, g and
+// p set. The group is the one the job was born in, this shell's, 0 where the
+// shell does not lead it, so that it may hold more than the job.
+const startReport = `p=$!; start=$1; ` + procWords + `words "$$"; set -- $s; g=$3; [ "$g" = "$$" ] || g=0; ` +
+	`[ -z "$start" ] || echo "` + startLine + ` $start $g"; echo "$p"`
 
 // jobStart is what the box's sweep knows a job by: the tick its start reached
 // ([jobGap]), and the process group its exec's shell led, 0 where none.

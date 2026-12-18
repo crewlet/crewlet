@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,6 +124,98 @@ func TestAJobsStartIsRecordedWhetherOrNotItsFirstProcessOutlivesIt(t *testing.T)
 					if is := startTick(t, pid); got.start > is {
 						t.Errorf("the start named tick %d, and the job started in %d", got.start, is)
 					}
+				}
+			})
+		}
+	}
+}
+
+// A JOB'S START SETS NOTHING THE JOB INHERITS, in every shell a box runs: a
+// variable the run's environment names (lowercase names are a run's to
+// choose) reaches the job as the run set it, never as what its start learned.
+//
+// Mutation: set the start in a variable named since, and a job whose run names
+// since reads the tick, or nothing.
+func TestAJobsStartSetsNothingTheJobInherits(t *testing.T) {
+	t.Parallel()
+	for shell, argv := range sweepShells(t) {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			said := filepath.Join(t.TempDir(), "since")
+			script := jobGap + `printf %s "${since-unset}" > ` + shellword.Quote(said) + " & " + startReport + "; wait"
+			start := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...) //nolint:gosec // the case's own script
+			start.Env = append(os.Environ(), "since=the run's")
+			if out, err := start.CombinedOutput(); err != nil {
+				t.Fatalf("the start: %v: %s", err, out)
+			}
+			got, err := os.ReadFile(said) //nolint:gosec // the case's own file
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != "the run's" {
+				t.Errorf("the job read since as %q, want the run's own", got)
+			}
+		})
+	}
+}
+
+// A POD RECORDS ITS JOB ONLY BY A START ITS EXEC NAMED, in every shell a box
+// runs: "start group pid", or no record where the start named none, since a
+// record missing its start would hand the sweep the group as one.
+//
+// Mutation: write the record whatever the start named, and a start with no
+// /proc to read leaves one.
+func TestAPodRecordsItsJobOnlyByAStartItsExecNamed(t *testing.T) {
+	t.Parallel()
+	for shell, argv := range sweepShells(t) {
+		for name, readable := range map[string]bool{"a start named": true, "none named": false} {
+			t.Run(shell+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				record := filepath.Join(dir, "job")
+				script := kubeStart("true")
+				replace := map[string]string{shellword.Quote(kubeJobFile): shellword.Quote(record)}
+				if !readable {
+					replace["/proc/"] = filepath.Join(dir, "no-proc") + "/"
+				}
+				for from, to := range replace {
+					if !strings.Contains(script, from) {
+						t.Fatalf("the premise: a pod's start no longer names %s", from)
+					}
+					script = strings.ReplaceAll(script, from, to)
+				}
+				// Output to a file, no pipe, as [TestAJobStartsAClockTickAfterWhatWasThere].
+				out, err := os.Create(filepath.Join(dir, "out"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = out.Close() }()
+				start := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...) //nolint:gosec // the case's own script
+				start.Stdout, start.SysProcAttr = out, &syscall.SysProcAttr{Setpgid: true}
+				if err := start.Run(); err != nil {
+					t.Fatalf("the start: %v", err)
+				}
+				said, err := os.ReadFile(out.Name())
+				if err != nil {
+					t.Fatal(err)
+				}
+				reported, named := reportedStart(string(said))
+				if named != readable {
+					t.Fatalf("the premise: the start said %q", said)
+				}
+				kept, err := os.ReadFile(record) //nolint:gosec // the case's own file
+				if !readable {
+					if !os.IsNotExist(err) {
+						t.Fatalf("a start that named none recorded %q (%v)", kept, err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := fmt.Sprintf("%d %d %s", reported.start, start.Process.Pid, trailingPID(string(said)))
+				if got := strings.TrimSpace(string(kept)); got != want {
+					t.Errorf("the pod recorded %q, want %q", got, want)
 				}
 			})
 		}
