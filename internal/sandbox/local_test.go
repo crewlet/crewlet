@@ -2218,6 +2218,23 @@ func TestABoxIdThatIsAPathIsRefused(t *testing.T) {
 	}
 }
 
+// A BOX ID HOLDING '=' IS REFUSED: its processes are found by
+// CREWLET_BOX_ID=<id>, which procgroup.WithEnv refuses for such a value, so a
+// teardown would list nothing and leave them running.
+//
+// Mutation: take an id holding '=', and it goes red.
+func TestABoxIdHoldingAnEqualsSignIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"a=b", "=", "b="} {
+		if err := checkBoxID(id); err == nil {
+			t.Errorf("checkBoxID(%q) took it", id)
+		}
+	}
+	if err := checkBoxID("0d2c6f1e-5f0a-4d4b-9a2e-3b1c2d3e4f50"); err != nil {
+		t.Errorf("a minted id was refused: %v", err)
+	}
+}
+
 // A box that survives its own teardown keeps the seeded login and the run's
 // files until the orphan reaper runs on some later create.
 func TestKillWaitsForTheGroupBeforeRemovingTheBox(t *testing.T) {
