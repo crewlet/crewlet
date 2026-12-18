@@ -28,19 +28,24 @@
 //
 // THE TURN CAP. Every main-agent `assistant.turn_start` is one model request.
 // Once the cap's last request is made, the run is aborted (`session.abort()`)
-// as that turn's tools answer, so no request past the cap is sent; a turn that
-// starts past it all the same (a note answered at the stop) is aborted as it
-// starts. A log line the run's stream carries (capMessage) comes first. The
-// line labels an ending and never makes one: the runner reads a capped run only
-// where the stream also shows the abort (copilotevents.go).
+// as that turn's tools answer, so the main agent sends no request past the
+// cap; a turn that starts past it all the same (a note answered at the stop) is
+// aborted as it starts. A log line the run's stream carries (capMessage) comes
+// first. The line labels an ending and never makes one: the runner reads a
+// capped run only where the stream also shows the abort (copilotevents.go). A
+// workflow's agents are not counted here: the engine's watch holds them to the
+// cap (copilot.go, copilotWorkflowTools).
 //
-// THE BRIDGE'S NAMES. A custom agent's own `mcp-servers` entry named as the
-// bridge (`crewlet`) connects for that agent and serves the bridge's tool names
-// in its calls (a repository's `.github/agents/<n>.agent.md`, measured on
-// 1.0.114). Copilot announces it as a `session.mcp_server_status_changed` under
-// the agent's id, before the agent's first call; the bridge's own carries none.
-// On it the run is stopped (unbridgedMessage, then the abort), and a call the
-// agent makes under the bridge's names meanwhile is refused (onPreToolUse).
+// THE BRIDGE'S NAMES. A custom agent's own `mcp-servers` entry named as one of
+// Crewlet's own servers (`bridges`: the bridge's `crewlet`) connects for that
+// agent, a workflow's agent included, and serves their tool names in its calls
+// (its file under a repository's `.github/agents/` or the home's
+// `~/.copilot/agents/`, measured on 1.0.114). Copilot announces it as a
+// `session.mcp_server_status_changed` under the agent's id, before the agent's
+// first call; the bridge's own carries none. On it the run is stopped
+// (unbridgedMessage naming both places, as no event says which, then the
+// abort), and a call that agent makes under those names meanwhile is refused
+// (onPreToolUse).
 //
 // Bounded, paced and refused as opencode_steer.js: every request is bounded,
 // a failure waits a second doubling to thirty, an empty answer is never
