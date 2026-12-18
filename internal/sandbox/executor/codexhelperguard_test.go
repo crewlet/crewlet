@@ -111,10 +111,11 @@ exit 0
 						return
 					}
 					// No reader at this instant, between its tries: the shell is
-					// stopped instead, and the server it would have stopped with it.
+					// stopped instead, and a running server it would have stopped
+					// with it; one over, at the start or by the fake, has a pid free.
 					_ = cmd.Process.Kill()
 					_ = cmd.Wait()
-					if b, err := os.ReadFile(rec("apid")); err == nil {
+					if b, err := os.ReadFile(rec("apid")); err == nil && c.running && !c.overLater {
 						if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
 							_ = syscall.Kill(pid, syscall.SIGKILL)
 						}
