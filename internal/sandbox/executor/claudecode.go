@@ -294,9 +294,9 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 }
 
 // claudeWorkflowTools is Claude Code's own multi-agent workflow, a script that
-// starts many agents at once, off in a run its entry does not turn it on for
-// ([sandbox.RunRequest.Workflows], docs/concepts/llm-backends.md), where
-// [claudeWorkflowsOff] is pinned beside it. ON, ITS AGENTS ARE THE RUN'S
+// starts many agents at once, off in a run not offered it ([claudeWorkflowsOn],
+// docs/concepts/llm-backends.md), where [claudeWorkflowsOff] is pinned beside
+// it. ON, ITS AGENTS ARE THE RUN'S
 // (measured on 2.1.310, 2.1.322 and 2.1.330 through the runner's own launch;
 // 2.1.330's runs are TestAClaudeWorkflowRunIsChargedItsAgents's fixtures): the
 // first result's spend sums them, the live count reads their transcripts, a
@@ -305,12 +305,13 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 var claudeWorkflowTools = []string{"Workflow"}
 
 // claudeWorkflowsOff is the switch that takes Claude Code's workflows away with
-// their tool, pinned to 1 in a run its entry does not turn them on for and
-// ABSENT in one it does: the harness offers them by default (each release).
+// their tool, pinned to 1 in a run not offered them ([claudeWorkflowsOn]) and
+// ABSENT in one that is: the harness offers them by default (each release).
 const claudeWorkflowsOff = "CLAUDE_CODE_DISABLE_WORKFLOWS"
 
 // claudeDisallowedTools is every tool of Claude Code's own a run is refused: its
-// workflows unless its entry turns them on, the web where the entry denies it.
+// workflows unless it is offered them ([claudeWorkflowsOn]), the web where the
+// entry denies it.
 // On 2.1.330, under bypassPermissions, each is refused as "disabled for this
 // session, in subagents as well as here"; a repository's settings allowing a
 // web tool, or an agent of its own listing it, did not bring it back. A
@@ -1162,8 +1163,9 @@ const claudeProjectDir = "crewlet"
 // so a transcript is `<config>/projects/crewlet/<session>.jsonl` whatever the
 // working directory (2.1.234+); auto memory off below the pinned settings; the
 // compaction window; no self-update (the package doc's "A box's release is
-// pinned"); workflows as its entry says ([claudeWorkflowsOff]); [claudeWaitCeiling].
-// The transcript's trim is the script's ([claudeLocalGCFloor]).
+// pinned"); workflows as [claudeWorkflowsOn] says ([claudeWorkflowsOff]);
+// [claudeWaitCeiling]. The transcript's trim is the script's
+// ([claudeLocalGCFloor]).
 func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow, workflows bool) []Pinned {
 	pins := []Pinned{
 		{Name: "CLAUDE_CONFIG_DIR", Value: paths.ClaudeConfigDir()},

@@ -25,7 +25,8 @@ type spawnedRecords struct {
 	records []*recordCount
 	follows map[string]bool
 	// readAt is the read each record was last read at, reads how many reads
-	// there have been: the records longest unread are read first.
+	// there have been: of the due records of one rank ([spawnedRecords.rank]),
+	// the longest unread are read first.
 	readAt []int
 	reads  int
 	// absent marks a record a whole listing did not name whose last read
