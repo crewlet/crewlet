@@ -292,7 +292,7 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 			// that, one its ends show nothing of may hide a request.
 			dropped := n <= int64(c.bound)
 			if dropped && n <= int64(c.rereadRoom-c.lines.kept()) {
-				if line, err := c.reread(ctx, box, c.lines.taken-n, n); err == nil {
+				if line, rerr := c.reread(ctx, box, c.lines.taken-n, n); rerr == nil {
 					t.Line(bytes.TrimRight(line, "\r\n"))
 					return nil
 				}
