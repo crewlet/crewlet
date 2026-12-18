@@ -16,7 +16,8 @@ import (
 // $HOME/answer.settings (its stdout and stderr, as the guard reads them
 // together) and keeps the settings it was asked about, and with --repo or
 // --local $HOME/answer.repo or answer.local; `mcp list` prints
-// $HOME/answer.mcp on stderr. As the run it records its start and finishes.
+// $HOME/answer.mcp on stderr. As the run it records its start and its
+// arguments ($HOME/started) and finishes.
 const copilotGuardStandIn = `#!/bin/sh
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.114.'; exit 0;; esac
 case "$1 $2" in
@@ -25,7 +26,7 @@ case "$1 $2" in
 "mcp list") printf '%s\n' "$COPILOT_HOME" > "$HOME/asked.home"; cat "$HOME/answer.mcp" >&2 2> /dev/null; exit 0;;
 esac
 s= p=; for a; do [ "$p" = --session-id ] && s=$a; p=$a; done
-cat > /dev/null; : > "$HOME/started"
+cat > /dev/null; printf '%s\n' "$@" > "$HOME/started"
 printf '{"type":"session.start","data":{"sessionId":"%s"}}\n' "$s"
 [ ! -f "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" ] ||
   echo '{"type":"session.info","data":{"message":"crewlet: the run'"'"'s extension is running"}}'
@@ -35,16 +36,16 @@ printf '{"type":"result","sessionId":"%s","exitCode":0}\n' "$s"
 
 // A HOME OR A MACHINE'S POLICY CANNOT SWITCH COPILOT'S BRIDGE OR NOTES
 // EXTENSION OFF UNSEEN (1.0.114 ranks nothing of the run's above them). Before
-// anything is written, a run is refused naming the file, the key and the entry
-// where its user or repository settings as Copilot lists them disable the
-// bridge, switch the extension or --yolo off or are ignored whole, Copilot
-// rejects the home's mcp-config.json, or the
-// managed policy blocks the bridge or the extension or is rejected whole; an
-// entry naming another, a case or path Copilot does not match, a check the run
-// has no use for and allowManagedHooksOnly start it. Mutations, each red: drop
-// the guard; ask without the run's key; check what the run lacks; drop any
-// check; fold a name's case or a URL's path; read an allow list's names beside
-// its URLs; name no entry.
+// anything is written, a run is refused naming file, key and entry where its
+// user or repository settings disable the bridge, switch the extension or
+// --yolo off or are ignored whole, Copilot rejects mcp-config.json, or the
+// policy blocks either or is rejected whole; what does not match starts it.
+// Settings turning Copilot Memory off start it without --enable-memory, which
+// would outrank them, a run with neither bridge nor notes too. Mutations, each
+// red: drop the guard; ask without the run's key; check what the run lacks;
+// drop any check; fold a name's case or a URL's path; read an allow list's
+// names beside its URLs; name no entry; pass the flag over memory=false or
+// drop it where unset.
 func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 	t.Parallel()
 	const (
@@ -58,6 +59,8 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		repo, local                 string // `config --list --repo` and `--local`
 		linked, notOwned            bool
 		bridgeOnly, notesOnly       bool
+		plain                       bool // neither bridge nor notes
+		memoryOff                   bool // the run starts without --enable-memory
 		switchOffCase
 	}{
 		"nothing switches either off": {settings: "experimental=true\n"},
@@ -79,6 +82,14 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			mcp:      "Error: Invalid MCP config at HOME/.copilot/mcp-config.json: mcpServers: Required\n",
 			settings: "disabledMcpServers=crewlet\n",
 			policy:   `{"deniedMcpServers":[{"serverName":"crewlet"}],"allowedMcpServers":[],"permissions":{"deny":["Mcp(crewlet)"]}}`},
+		// A PERSON'S "memory": false WINS: the flag would outrank it.
+		"the home turns memory off":                    {settings: "experimental=true\nmemory=false\n", memoryOff: true},
+		"the repository turns memory off":              {repo: "memory=false\n", memoryOff: true},
+		"the repository's local file turns memory off": {local: "memory=off\n", memoryOff: true},
+		"memory off on a run with neither bridge nor notes": {plain: true, settings: "memory=false\n",
+			memoryOff: true},
+		"memory on, and unset, keep the flag":          {settings: "memory=true\n", repo: "memorySomething=false\n"},
+		"unset on a run with neither bridge nor notes": {plain: true},
 		"the home disables the bridge": {settings: "experimental=true\ndisabledMcpServers=other\ndisabledMcpServers=crewlet\n",
 			switchOffCase: switchOffCase{fails: []string{settings + " lists crewlet, Crewlet's own MCP server, in disabledMcpServers"}}},
 		"the repository disables the bridge": {repo: "disabledMcpServers=crewlet\n",
@@ -172,14 +183,25 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			if tc.bridgeOnly {
 				req.Steer = sandbox.SteerWiring{}
 			}
-			if tc.notesOnly {
+			if tc.notesOnly || tc.plain {
 				req.MCPServers = nil
+			}
+			if tc.plain {
+				req.Steer = sandbox.SteerWiring{}
 			}
 			if len(tc.fails) == 0 {
 				_, res := runToEnd(t, runner, box, req)
 				checkSwitchOff(t, box, res, tc.switchOffCase)
-				if _, err = os.Stat(filepath.Join(home, "started")); err != nil {
-					t.Errorf("copilot never started for a run nothing switched off: %v", err)
+				args, readErr := os.ReadFile(filepath.Join(home, "started"))
+				if readErr != nil {
+					t.Errorf("copilot never started for a run nothing switched off: %v", readErr)
+				}
+				if on := strings.Contains(string(args), "--enable-memory\n"); on == tc.memoryOff {
+					t.Errorf("copilot was started with --enable-memory %v where the settings turn memory "+
+						"off %v:\n%s", on, tc.memoryOff, args)
+				}
+				if tc.plain {
+					return
 				}
 			} else {
 				before, _ := os.ReadFile(home + settings)

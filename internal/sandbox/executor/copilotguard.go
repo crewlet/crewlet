@@ -68,28 +68,31 @@ var copilotRuleFamilies = []string{"Bash", "Shell", "PowerShell", "Read", "Edit"
 // value the run's own key replaces is not held against it. A box with no
 // copilot is the script's to refuse; its policy file is still read. off is
 // what switches the extension off for a run that needs it for its checkouts
-// alone, which never refuses the run (copilotExtensionOff); nil where the guard
-// asked nothing, as for a run with neither servers nor notes.
+// alone, which never refuses the run (copilotExtensionOff); nil for a run with
+// neither servers nor notes. memoryOff is the settings file that turns Copilot
+// Memory off for the run, which then starts without --enable-memory
+// ([copilotMemoryOff]), asked of every run.
 func copilotGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
-	policy copilotPolicy, settings []byte) (off []string, err error) {
+	policy copilotPolicy, settings []byte) (off []string, memoryOff string, err error) {
 	servers := crewletServers(req.MCPServers)
 	notes := req.Steer.Set() || req.Limits.MaxTurns > 0
-	if len(servers) == 0 && !notes {
-		return nil, nil
-	}
 	if err = box.WriteFile(ctx, paths.CopilotGuardSettings(), settings); err != nil {
-		return nil, fmt.Errorf("executor: writing the settings the launch asks Copilot about: %w", err)
+		return nil, "", fmt.Errorf("executor: writing the settings the launch asks Copilot about: %w", err)
 	}
 	// A LOGIN SHELL WITH THE BOX'S BIN DIRECTORY FIRST, as the run's wrapper
 	// finds its copilot.
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(copilotGuardCommand(paths, policy.path(), len(servers) > 0)),
 		sandbox.ExecOptions{TimeoutSec: copilotGuardWait.Seconds()})
 	if err != nil {
-		return nil, fmt.Errorf("executor: asking the box's Copilot what it loads for the run: %w", err)
+		return nil, "", fmt.Errorf("executor: asking the box's Copilot what it loads for the run: %w", err)
 	}
 	if res.ExitCode != 0 {
-		return nil, fmt.Errorf("executor: asking the box's Copilot what it loads for the run: exit %d: %s",
+		return nil, "", fmt.Errorf("executor: asking the box's Copilot what it loads for the run: exit %d: %s",
 			res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	memoryOff = copilotMemoryOff(res.Stdout, paths)
+	if len(servers) == 0 && !notes {
+		return nil, memoryOff, nil
 	}
 	said := copilotGuardVerdict(res.Stdout, req, paths, policy, servers, notes)
 	if !notes {
@@ -98,18 +101,18 @@ func copilotGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunReque
 			func(l string) bool { return slices.Contains(said, l) })
 	}
 	if len(said) == 0 {
-		return off, nil
+		return off, memoryOff, nil
 	}
-	return nil, fmt.Errorf("executor: Copilot would start without what the run's tools or notes rest on, and no "+
+	return nil, "", fmt.Errorf("executor: Copilot would start without what the run's tools or notes rest on, and no "+
 		"setting of the run's undoes it: %s. Change those entries, or run on a box without them",
 		strings.Join(said, "; "))
 }
 
 // copilotGuardCommand is the shell printing, each after its mark, what the
 // box's Copilot says of the user settings ([Paths.CopilotGuardSettings], moved
-// into a home of its own) with `config --list`; where mcp, the errors of `mcp
-// list` in the run's home and the repository's settings (`--repo`, `--local`);
-// and the policy file's kind, owner and content.
+// into a home of its own) and the repository's (`--repo`, `--local`) with
+// `config --list`; where mcp, the errors of `mcp list` in the run's home; and
+// the policy file's kind, owner and content.
 func copilotGuardCommand(paths Paths, policy string, mcp bool) string {
 	q := shellword.Quote
 	var b strings.Builder
@@ -125,11 +128,11 @@ func copilotGuardCommand(paths Paths, policy string, mcp bool) string {
 	if mcp {
 		line(`  echo %s`, q(copilotGuardMark+"mcp"))
 		line(`  COPILOT_HOME=%s copilot mcp list < /dev/null 2>&1 > /dev/null`, q(paths.CopilotHome()))
-		line(`  echo %s`, q(copilotGuardMark+"repo"))
-		line(`  COPILOT_HOME="$gt" copilot config --list --repo < /dev/null 2>&1`)
-		line(`  echo %s`, q(copilotGuardMark+"local"))
-		line(`  COPILOT_HOME="$gt" copilot config --list --local < /dev/null 2>&1`)
 	}
+	line(`  echo %s`, q(copilotGuardMark+"repo"))
+	line(`  COPILOT_HOME="$gt" copilot config --list --repo < /dev/null 2>&1`)
+	line(`  echo %s`, q(copilotGuardMark+"local"))
+	line(`  COPILOT_HOME="$gt" copilot config --list --local < /dev/null 2>&1`)
 	line(`fi`)
 	line(`echo %s`, q(copilotGuardMark+"policy"))
 	line(`gp=%s`, q(policy))
@@ -220,6 +223,24 @@ func copilotGuardVerdict(out string, req sandbox.RunRequest, paths Paths, policy
 		said = append(said, copilotPolicyVerdict(answer, req, policy, servers, notes)...)
 	}
 	return said
+}
+
+// copilotMemoryOff is the first settings file, of the user's and the
+// repository's (`config --list`, `--repo`, `--local`, in the run's start
+// directory), that turns Copilot Memory off, "" where none does. A person's
+// `"memory": false` wins over the run's --enable-memory, which outranks it
+// (measured on 1.0.114, testdata/copilot/1.0.114/memory/measured.txt).
+func copilotMemoryOff(out string, paths Paths) string {
+	sections := copilotGuardSections(out)
+	for _, tier := range []struct{ section, file string }{{"settings", paths.CopilotSettings()},
+		{"repo", ".github/copilot/settings.json"}, {"local", ".github/copilot/settings.local.json"}} {
+		for l := range strings.Lines(sections[tier.section]) {
+			if v, ok := strings.CutPrefix(strings.TrimSuffix(l, "\n"), "memory="); ok && (v == "false" || v == "off") {
+				return tier.file
+			}
+		}
+	}
+	return ""
 }
 
 // copilotMatcher is one entry of a managed `allowedMcpServers` or

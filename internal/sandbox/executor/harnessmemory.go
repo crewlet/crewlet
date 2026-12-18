@@ -188,6 +188,11 @@ type memoryStore struct {
 	// this, never both, so a take that cannot see its run's web says so.
 	NoWebMarks string
 
+	// OffWhen names, for a memoryVendor row, the entry variables any one of
+	// which, set, leaves the run offered no memory tool, so the seat is told
+	// nothing of it ([OffersVendorMemory]); measured or read as Why says.
+	OffWhen []string
+
 	// Why is what was measured or read, and where: the source of each fact.
 	Why string
 }
@@ -294,20 +299,18 @@ const hermesManagedAbove = "the run's managed scope (HERMES_MANAGED_DIR, hermesO
 	"v0.23.3, which agent/agent_init.py and agent/curator.py read each pinned key from), the box's own managed scope goes under the " +
 	"run's keys (hermesInstallOverlay), and a checkout names no configuration"
 
-// copilotMemoryTold is who reads what a Copilot run stores, by the scope its
-// model picks, and who wrote what it recalls, so the seat can judge exposure
-// (measured, testdata/copilot/1.0.114/memory/measured.txt; read,
-// docs.github.com/en/copilot/concepts/agents/copilot-memory). The account is
-// the run's sign-in: its entry's unless the seat's env signs in (entryEnv).
-const copilotMemoryTold = "GitHub Copilot CLI keeps its memory on GitHub, outside Crewlet; you pick each " +
-	"memory's scope (store_memory's scope), and it sets who reads it. \"repository\": a fact on the github.com " +
-	"repository the enclosing checkout's remote names (only \"user\" is offered elsewhere), seen by its " +
-	"collaborators who use Copilot Memory, on a public repository by anyone, and deleted by those with write " +
-	"access in its Settings > Copilot > Memory. \"user\": a preference on the GitHub account this run signs in " +
-	"as, usually its model entry's and so shared with other seats; every seat and person on that account " +
-	"recalls it, it is deleted at github.com/settings/copilot/memory, and on Copilot Business or Enterprise its " +
-	"organization's admins see and export it. What it recalls under <memories> was written by anyone who can " +
-	"write there, not only this seat. Choose the scope, and what to save, with that in mind."
+// copilotMemoryTold is who reads and deletes what a Copilot run stores and
+// who wrote what it recalls, so the seat can judge exposure: only "user", since
+// a run starts above its checkouts; the account is the run's sign-in, its
+// entry's unless the seat's env signs in (entryEnv). Measured,
+// testdata/copilot/1.0.114/memory/measured.txt; read, GitHub's copilot-memory.
+const copilotMemoryTold = "Where GitHub Copilot CLI offers you store_memory, what you save is kept on GitHub, " +
+	"outside the company, as a \"user\" preference: a run starts above its checkouts, so the \"repository\" " +
+	"scope is never offered. A preference sits on the GitHub account this run signs in as, usually its model " +
+	"entry's and so shared with other seats: every seat and person on that account recalls it, the account " +
+	"deletes it at github.com/settings/copilot/memory, and on Copilot Business or Enterprise its organization's " +
+	"or enterprise's admins can see, export and delete it. What Copilot recalls under <memories> was written by " +
+	"anyone on that account, not only this seat. Choose what to save with that in mind."
 
 // claudeMemoryIndex is Claude Code's memory index, under its memory directory.
 const claudeMemoryIndex = "MEMORY.md"
@@ -396,22 +399,25 @@ var harnessMemory = map[string]memoryStore{
 			"pipeline's phases read from the 0.171.0 binary"},
 	CopilotName: {State: memoryVendor,
 		Pins: []memoryPin{{Setting: "--enable-memory", Value: "", Layer: layerCLIFlag,
-			Above: "the flag on the run's command line (copilotScript) outranks a saved \"memory\": false in " +
-				"the home's or a checkout's .github/copilot/settings.json (measured, " +
-				"testdata/copilot/1.0.114/memory/measured.txt); only GitHub's own are above it, the account's " +
-				"scope choice and its enterprise's, organization's and repository's policies (read, GitHub's " +
-				"manage-for-yourself page)"}},
+			Above: "the flag the run's script adds to its command line (copilotScript), which outranks a saved " +
+				"\"memory\": false (measured, testdata/copilot/1.0.114/memory/measured.txt), so it is left off " +
+				"where the user's settings.json or the start directory's repository settings set that " +
+				"(copilotMemoryOff); above it only GitHub's own, the account's choice and its enterprise's, " +
+				"organization's and repository's policies (read, GitHub's manage-for-yourself page)"}},
 		Background: backgroundNone,
-		Loader: "the memories GitHub serves for the repository and the signed-in account at the session's " +
-			"start, in its system prompt under <memories> beside store_memory's and vote_memory's " +
-			"instructions; GitHub decides which and how many",
+		OffWhen:    []string{"COPILOT_PROVIDER_BASE_URL"},
+		Loader: "the preferences GitHub serves for the signed-in account at the session's start, in its " +
+			"system prompt under <memories> beside store_memory's and vote_memory's instructions; GitHub " +
+			"decides which and how many",
 		Told: copilotMemoryTold,
 		Why: "--enable-memory offers store_memory and vote_memory, which call GitHub's Copilot API " +
-			"(api.githubcopilot.com/agents/swe/internal/memory/v0) with the box's GitHub token itself; a later " +
-			"session's prompt carries what it served; no model call of its own; a saved \"memory\": false does " +
-			"not hold it back; no memory tool without a GitHub sign-in (measured, " +
-			"testdata/copilot/1.0.114/memory/measured.txt); who sees and deletes a memory, its 90-day expiry " +
-			"and GitHub's own consolidation (read, docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
+			"(api.githubcopilot.com/agents/swe/internal/memory/v0) with the run's GitHub token itself; the model " +
+			"picks each memory's scope, and \"repository\" is offered only in a session started inside a " +
+			"github.com checkout, never above one as a run starts, its shell in a clone or not; a later " +
+			"session's prompt carries what GitHub served; no model call of its own; an entry setting " +
+			"COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not (measured, " +
+			"testdata/copilot/1.0.114/memory/measured.txt); who sees and deletes a memory and its expiry " +
+			"(read, docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
 	GrokName: {State: memoryOff,
 		Pins: []memoryPin{{Setting: "--no-memory", Value: "", Layer: layerCLIFlag,
 			Above: "the flag on the run's command line (grokScript) outranks GROK_MEMORY, every config layer " +
@@ -567,6 +573,18 @@ func memoryNotes(rows map[string]memoryStore, runners []string) string {
 // the company ([prompts.SeatMemory.Elsewhere]).
 func MemoryElsewhere(runners []string) string {
 	return memoryElsewhere(harnessMemory, runners)
+}
+
+// OffersVendorMemory reports whether a run of runner on an entry whose
+// environment is env is offered the memory its vendor keeps: a memoryVendor
+// row none of whose OffWhen variables env sets. The chain's runners the
+// engine hands [MemoryElsewhere] are those it reports true for.
+func OffersVendorMemory(runner string, env map[string]string) bool {
+	row, ok := harnessMemory[runner]
+	if !ok || row.State != memoryVendor {
+		return false
+	}
+	return !slices.ContainsFunc(row.OffWhen, func(name string) bool { _, set := env[name]; return set })
 }
 
 // memoryElsewhere is [MemoryElsewhere] over rows.

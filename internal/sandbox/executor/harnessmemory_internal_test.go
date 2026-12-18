@@ -23,7 +23,7 @@ import (
 // its pins or why it has none (Unswitched), an off row its pins; a vendor row
 // a Told, which only an on row may also give; every row its model calls (a
 // counted one its spend reader); every pin its layer and what is above it; an
-// on row its stream's web marks, or why it has none (NoWebMarks).
+// on row its stream's web marks, or why it has none; only a vendor row OffWhen.
 //
 // Mutations, each red: drop a row; empty a Why or an on row's Name; name an
 // unkept format; scope a none or vendor row; leave a background unsaid; give an
@@ -65,6 +65,10 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 		if (vendor && row.Told == "") || (!on && !vendor && row.Told != "") {
 			t.Errorf("%s's %s row tells the seat %q: a vendor row says where its vendor keeps the memory "+
 				"and who can see and delete it, and only an on or vendor row tells", name, row.State, row.Told)
+		}
+		if !vendor && len(row.OffWhen) > 0 {
+			t.Errorf("%s's %s row names %v as leaving its vendor's memory off: only a vendor row may", name,
+				row.State, row.OffWhen)
 		}
 		marked, unmarked := len(row.WebMarks) > 0, row.NoWebMarks != ""
 		if (on && marked == unmarked) || (!on && (marked || unmarked)) {
@@ -312,13 +316,13 @@ func grokFlags(t *testing.T, script string) map[string]string {
 }
 
 // copilotFlags is each `--` flag of the copilot command line in a Copilot
-// run's script, valued "": a pin at Copilot's command line is a flag the
-// launch passes.
+// run's script, and of the line adding --enable-memory to it, valued "": a pin
+// at Copilot's command line is a flag the launch passes.
 func copilotFlags(t *testing.T, script string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	for line := range strings.Lines(script) {
-		if !strings.Contains(line, "copilot --output-format") {
+		if !strings.Contains(line, "copilot --output-format") && !strings.Contains(line, `set -- "$@" --enable-`) {
 			continue
 		}
 		for _, f := range strings.Fields(line) {
@@ -510,14 +514,14 @@ func TestAChainsElsewhereNoteNamesEachVendorHarnessOnceInOrder(t *testing.T) {
 }
 
 // COPILOT'S MEMORY IS GITHUB'S, AND ITS NOTE LETS THE SEAT JUDGE EXPOSURE: a
-// run passes --enable-memory (TestEveryMemoryPinIsWhereItsLayerSays), and its
-// model picks store_memory's scope, so the note names each scope's readers and
-// deleters, that a repository fact needs a github.com remote, that a
-// preference is the sign-in's account, which other seats share, and that
-// Copilot's recall was written by others too (measured, measured.txt; read).
+// run started above its checkouts is offered store_memory's "user" scope only
+// (measured, measured.txt), so the note says what is offered and why, that a
+// preference is the sign-in's account, which other seats share, who recalls,
+// deletes and administers it, and that its recall was written by others too.
 //
-// Mutation, each red: drop either scope, its audience or deleter, the remote,
-// the shared account, the recall's writers or the choice; make the row on.
+// Mutation, each red: drop the condition, the scope or why it is the only one,
+// the shared account, an audience, the deleter, the recall's writers or the
+// choice; offer the repository scope; make the row on.
 func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T) {
 	t.Parallel()
 	row := harnessMemory[CopilotName]
@@ -526,27 +530,27 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 			row.State, CarriesMemory(CopilotName))
 	}
 	for _, c := range []struct{ want, why string }{
-		{"GitHub Copilot CLI", "which harness the note is about"},
-		{"you pick each memory's scope", "that the model chooses the scope, memory by memory"},
-		{"store_memory's scope", "the argument the choice is made in"},
-		{`"repository"`, "the repository scope by its name in the tool"},
-		{"collaborators who use Copilot Memory", "who reads a repository fact"},
-		{"public repository by anyone", "that a public repository's fact is public"},
-		{"write access in its Settings > Copilot > Memory", "who deletes a repository fact, and where"},
-		{"enclosing checkout's remote", "where a repository fact's repository comes from"},
-		{`only "user" is offered elsewhere`, "that a run outside such a checkout keeps no repository fact"},
-		{`"user"`, "the user scope by its name in the tool"},
+		{"Where GitHub Copilot CLI offers you store_memory", "that the note holds only where the tool is offered"},
+		{"outside the company", "that the memory leaves the company"},
+		{`as a "user" preference`, "the one scope a run is offered, by its name in the tool"},
+		{"a run starts above its checkouts", "why that scope is the only one"},
+		{`"repository" scope is never offered`, "that no repository fact is written from a run"},
 		{"GitHub account this run signs in as", "whose a preference is"},
 		{"shared with other seats", "that seats signed in as one account share it"},
-		{"every seat and person on that account", "who recalls a preference"},
-		{"admins see and export", "who else reads a preference"},
+		{"every seat and person on that account recalls it", "who recalls a preference"},
 		{"github.com/settings/copilot/memory", "where a preference is deleted"},
+		{"organization's or enterprise's admins can see, export and delete it", "who else reads a preference"},
 		{"<memories>", "what the recall is called in the prompt"},
 		{"not only this seat", "that others wrote what it recalls"},
-		{"Choose the scope, and what to save", "that the seat decides with this in mind"},
+		{"Choose what to save with that in mind", "that the seat decides with this in mind"},
 	} {
 		if !strings.Contains(row.Told, c.want) {
 			t.Errorf("Copilot's memory note lacks %q (%s): %q", c.want, c.why, row.Told)
+		}
+	}
+	for _, never := range []string{"collaborators", "write access", "public repository"} {
+		if strings.Contains(row.Told, never) {
+			t.Errorf("Copilot's memory note speaks of a repository fact (%q), which no run can write: %q", never, row.Told)
 		}
 	}
 	if got := MemoryElsewhere([]string{ClaudeCodeName, CopilotName}); got != row.Told {
@@ -554,14 +558,39 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 	}
 }
 
+// A COPILOT ENTRY ON A PROVIDER OF ITS OWN IS OFFERED NO MEMORY, so its seat is
+// told none: a run with COPILOT_PROVIDER_BASE_URL had no memory tool, signed in
+// to GitHub or not (measured, measured.txt), and a GitHub-signed entry keeps
+// the note.
+//
+// Mutation, each red: drop OffWhen; offer a row that is not the vendor's.
+func TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		runner string
+		env    map[string]string
+		want   bool
+	}{
+		{CopilotName, map[string]string{"COPILOT_GITHUB_TOKEN": "x"}, true},
+		{CopilotName, nil, true},
+		{CopilotName, map[string]string{"COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:1/v1", "GH_TOKEN": "x"}, false},
+		{ClaudeCodeName, nil, false},
+		{"no such runner", nil, false},
+	} {
+		if got := OffersVendorMemory(tc.runner, tc.env); got != tc.want {
+			t.Errorf("%s on %v: offered vendor memory %v, want %v", tc.runner, tc.env, got, tc.want)
+		}
+	}
+}
+
 // EVERY RUNNER'S NOTE, TOGETHER, FITS THE ROOM THE PROMPT'S BUDGET CHARGES
-// ([prompts.MemoryNoteTokens], 330): a chain may name every harness with a
+// ([prompts.MemoryNoteTokens], 285): a chain may name every harness with a
 // note, a keeper's or a vendor's, and a longer note added later fails here
 // rather than past the executor prompt's budget, which is measured with that
 // room and no more. Antigravity CLI's is ~101: its two places, their
 // frontmatter and the 20,000-token rules budget it measured
-// (testdata/agy/1.5.30/memory); GitHub Copilot CLI's ~221: who reads and
-// deletes each scope's memory, whose account it is and who wrote its recall.
+// (testdata/agy/1.5.30/memory); GitHub Copilot CLI's ~171: the one scope it
+// is offered and why, whose account that is, who reads it and wrote its recall.
 func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 	t.Parallel()
 	all := memoryNotes(harnessMemory, Names()) + "\n" + memoryElsewhere(harnessMemory, Names())
@@ -570,6 +599,7 @@ func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 			"executor prompt's budget charges for them (prompts.MemoryNoteTokens): shorten a note, "+
 			"or raise the room with its reason", len([]rune(all)), prompts.MemoryNoteTokens)
 	}
+	t.Logf("the runners' memory notes together: ~%d tokens (room %d)", len([]rune(all))/4, prompts.MemoryNoteTokens)
 }
 
 // AGY CARRIES THE RULES AND SKILLS IT WRITES FOR ITSELF, AND NOTHING ELSE IT

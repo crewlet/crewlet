@@ -15,6 +15,9 @@ memory service answer unparsable at start: the session runs without the memory t
 {"memory": false} in $COPILOT_HOME/settings.json and .github/copilot/settings.json, with --enable-memory: 21 offered, store succeeds
 same settings, no --enable-memory: 19 offered
 COPILOT_PROVIDER_* provider, no GitHub sign-in, --enable-memory: 21 offered, none of them memory tools
+  (the workflow tools run_dynamic_workflow and dynamic_workflows_manage, which the rig did not exclude, make the two)
+COPILOT_PROVIDER_* provider with COPILOT_GITHUB_TOKEN set, in a github.com checkout, --enable-memory: 19 offered
+  (workflow tools excluded), no memory tool, no memory request
 # the scope: store_memory's required "scope" argument, chosen by the model; enum per workspace
 checkout, origin https://github.com/O/R: enum repository,user; repository -> PUT .../memory/v0/O/R; user -> PUT .../memory/v0/user
 checkout, origin git@github.com:O/R: the same, O/R from the ssh remote
@@ -30,3 +33,14 @@ vote_memory: {fact, direction upvote|downvote, reason, scope (default repository
 store_memory's scope description: user "apply to this user across all repositories"; repository "relevant to all repository contributors"
 no CLI flag, config key or request field keeps a repository fact to its writer: --help (--enable-memory only),
   `copilot help config` (memory on/off), `copilot memories` (import only), the binary's strings
+# the box's layout: the run starts in the workspace, its checkouts below it
+workspace $HOME/ws, not a git repository, holding ./app (origin https://gitlet.example.com/git/acme/app.git)
+  and ./gh (origin https://github.com/standin-org/standin-repo.git):
+  start there, store repository: refused ("Memory scope 'repository' is not available in the current context.
+    Supported values are 'user'."); enabled/memories GETs carry no repo=
+  start there, the shell `cd gh` (it printed $HOME/ws/gh and the github.com origin), then store repository: refused the same
+  start there, store user: PUT .../memory/v0/user, "Memory stored successfully."
+# a person's switch: `copilot config --list` prints memory=false for it
+"memory": false in the home's settings.json: --list prints memory=false (COPILOT_HOME's or ~/.copilot's alike)
+"memory": false in ./app/.github/copilot/settings.json and settings.local.json: --repo and --local print memory=false
+  inside the checkout and nothing in the workspace above it; unset anywhere: `config memory` exits 1

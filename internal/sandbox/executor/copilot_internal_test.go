@@ -1065,17 +1065,18 @@ func TestACopilotTranscriptFilesTheNoteUnderItsHeading(t *testing.T) {
 // servers added, never enabled over a person's `disabledMcpServers` (the guard
 // refuses that for the bridge), the session by `--session-id`, never
 // `--trust-folder` (refused beside it) nor `-p`, and Copilot Memory on, which
-// prompt mode starts off.
+// prompt mode starts off, unless the launch found it turned off.
 //
 // Mutation: add `--enable-mcp-server` or `--trust-folder`, or drop
-// `--enable-memory`: the case fails.
+// `--enable-memory` or its condition: the case fails.
 func TestACopilotRunIsStartedOnItsPosture(t *testing.T) {
 	paths := Paths{Home: "/box"}
 	req := sandbox.RunRequest{Model: "gpt-5.2", Effort: "high", Limits: sandbox.Limits{MaxTurns: 3},
 		MCPServers: map[string]sandbox.MCPServer{"crewlet": {}, "linear": {}}}
 	script := copilotScript(req, Session{ID: "s-1"}, paths, paths.MCPConfig(), time.Second)
 	for _, want := range []string{"copilot --output-format json --yolo --no-ask-user --no-auto-update",
-		"--disable-client-telemetry", "--disable-builtin-mcps", "--sync-session=off", "--enable-memory",
+		"--disable-client-telemetry", "--disable-builtin-mcps", "--sync-session=off",
+		"[ -e '" + paths.CopilotMemoryOff() + `' ] || set -- "$@" --enable-memory`,
 		"--additional-mcp-config '@/box/.crewlet/mcp.json'",
 		"--model 'gpt-5.2'",
 		"--reasoning-effort 'high'", `set -- "$@" --session-id 's-1'`,
@@ -1375,8 +1376,8 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 
 // A run with neither notes nor a cap is written no extension, and what an
 // earlier run wrote is the clear's to remove: the instructions, a fresh
-// session's copy, the guard's copy of the settings and the run's own notes
-// extension, and nothing else of the home's.
+// session's copy, the guard's copy of the settings, the file saying memory is
+// off and the run's own notes extension, and nothing else of the home's.
 //
 // Mutation: clear the whole extensions directory, or write the extension for
 // every run, and the case fails.
@@ -1394,7 +1395,7 @@ func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 		paths.CopilotNotesState() + ".tmp", paths.CopilotGuardSettings(), paths.CopilotRunInstructions(),
 		paths.CopilotNoteHelper(), paths.CopilotCheckoutLaunch(), paths.CopilotRepoInstructions(),
 		paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),
-		paths.CopilotArmed()}) ||
+		paths.CopilotArmed(), paths.CopilotMemoryOff()}) ||
 		!slices.Equal(dirs, []string{paths.CopilotExtension()}) {
 		t.Fatalf("artifacts = %v, %v", files, dirs)
 	}
