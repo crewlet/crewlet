@@ -83,8 +83,8 @@ func TestABoxTheHelperHasNoBuildForRefusesCodexAlone(t *testing.T) {
 		said   string
 	}{
 		{"another kernel's", sandbox.ExecResult{Stdout: "FreeBSD amd64\n"}, `kernel is "FreeBSD"`},
-		{"one that can say neither", sandbox.ExecResult{ExitCode: 1, Stdout: "Linux ",
-			Stderr: "cat: /proc/sys/kernel/arch: No such file or directory\n"}, "not its kernel and machine"},
+		{"one that can say neither", sandbox.ExecResult{ExitCode: 2,
+			Stderr: "sh: 1: cannot open /proc/sys/kernel/arch: No such file\n"}, `runs one built for "linux/amd64" and "linux/arm64")`},
 		{"another machine's", sandbox.ExecResult{Stdout: "Linux riscv64\n"}, `machine is "riscv64"`},
 		{"one whose uname says its kernel alone", sandbox.ExecResult{Stdout: "Linux\n"}, "not its kernel and machine"},
 	} {

@@ -146,8 +146,9 @@ archives:
       # Beside the binary, where the engine looks first. Exact paths, so a
       # build missing from build/notehelper fails the release. The last is the
       # archive's own platform's, for a direct box, which is the engine's host:
-      # a darwin archive's macOS build; a linux archive's names one above,
-      # which goreleaser keeps once (it drops a second file at one path).
+      # a darwin archive's macOS build; a linux archive's names one above, and
+      # goreleaser keeps the first file listed at a path (v2.20.4 on), logging
+      # one warning per linux archive.
       - src: build/notehelper/notehelper-linux-amd64
         strip_parent: true
       - src: build/notehelper/notehelper-linux-arm64

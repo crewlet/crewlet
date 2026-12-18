@@ -15,9 +15,12 @@ import (
 // noteHelperUname is what a container's or a pod's box is asked for its note
 // helper's build: its kernel, then its machine, the order GNU's, busybox's and
 // BSD's uname print them in; where it has no uname (a distroless image, say),
-// Linux and the machine the kernel names (/proc/sys/kernel/arch, Linux 6.1 on),
-// read by the shell's builtins alone, as such a box may have no cat either.
-const noteHelperUname = `uname -sm 2> /dev/null || { read -r m < /proc/sys/kernel/arch && echo "Linux $m"; }`
+// Linux and the machine the kernel names ([kernelArchFile]), read by the
+// shell's builtins alone, as such a box may have no cat either.
+const noteHelperUname = `uname -sm 2> /dev/null || { read -r m < ` + kernelArchFile + ` && echo "Linux $m"; }`
+
+// kernelArchFile is where a Linux kernel names its machine (Linux 6.1 on).
+const kernelArchFile = "/proc/sys/kernel/arch"
 
 // hostBox is a box on the engine's host, which runs the engine's own platform:
 // a direct box ([sandbox.Sandbox]'s directBox). Asked nothing, so the build is
@@ -35,8 +38,8 @@ func noteHelperPlatform(uname string) (helperbuild.Platform, error) {
 	if len(fields) != 2 {
 		return helperbuild.Platform{}, fmt.Errorf("executor: this box answers `uname -sm`, and the kernel's "+
 			"/proc/sys/kernel/arch after it, with %s, not its kernel and machine, so no note helper build can "+
-			"be picked for it (one is built for %s): %w", strconv.Quote(strings.TrimSpace(uname)),
-			words.And(platformNames()), errNoHelperBuild)
+			"be picked for it (a container's or a pod's box runs one built for %s): %w",
+			strconv.Quote(strings.TrimSpace(uname)), words.And(linuxBuilds()), errNoHelperBuild)
 	}
 	if fields[0] != "Linux" {
 		return helperbuild.Platform{}, fmt.Errorf("executor: this box's kernel is %s, and a container's or a "+
@@ -60,6 +63,18 @@ func platformNames() []string {
 	out := make([]string, len(helperbuild.Platforms))
 	for i, p := range helperbuild.Platforms {
 		out[i] = p.String()
+	}
+	return out
+}
+
+// linuxBuilds is helperbuild.Platforms' Linux builds, the ones a container's
+// or a pod's box can run, as Go writes each.
+func linuxBuilds() []string {
+	var out []string
+	for _, p := range helperbuild.Platforms {
+		if p.OS == "linux" {
+			out = append(out, p.String())
+		}
 	}
 	return out
 }

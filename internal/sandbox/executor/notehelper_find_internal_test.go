@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -46,18 +45,28 @@ func TestEachBoxArchGetsAStaticLinuxNoteHelperOfItsOwnArch(t *testing.T) {
 
 // A BOX WITH NO UNAME IS ASKED ITS KERNEL'S ARCH WITH THE SHELL'S BUILTINS: a
 // distroless image may have no uname and no cat, so the question runs here with
-// no PATH at all, and names this machine's Linux build. Mutation, red: read the
-// arch with cat, or drop the fallback.
+// no PATH at all, its kernel's file a fixture in [kernelArchFile]'s place, so
+// every host and kernel answers alike. Mutation, red: read the arch with cat,
+// or drop the fallback.
 func TestABoxWithNoUnameIsAskedItsKernelsArchByTheShellAlone(t *testing.T) {
 	t.Parallel()
-	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", noteHelperUname)
-	cmd.Env = []string{"PATH=/nonexistent"}
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("the question with no PATH: %v (%q)", err, out)
+	if n := strings.Count(noteHelperUname, kernelArchFile); n != 1 {
+		t.Fatalf("the question names the kernel's file %d times, want once", n)
 	}
-	if p, err := noteHelperPlatform(string(out)); err != nil || p != linuxBuild(runtime.GOARCH) {
-		t.Errorf("answered %q, read as %v (%v), want %v", out, p, err, linuxBuild(runtime.GOARCH))
+	for machine, arch := range map[string]string{"x86_64": "amd64", "aarch64": "arm64"} {
+		fixture := filepath.Join(t.TempDir(), "arch")
+		if err := os.WriteFile(fixture, []byte(machine+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", strings.Replace(noteHelperUname, kernelArchFile, fixture, 1))
+		cmd.Env = []string{"PATH=/nonexistent"}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("the question with no PATH: %v (%q)", err, out)
+		}
+		if p, err := noteHelperPlatform(string(out)); err != nil || p != linuxBuild(arch) {
+			t.Errorf("a kernel naming %s answered %q, read as %v (%v), want %v", machine, out, p, err, linuxBuild(arch))
+		}
 	}
 }
 
