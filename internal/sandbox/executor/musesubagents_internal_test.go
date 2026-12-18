@@ -539,15 +539,17 @@ func TestAMuseChildOfAnEarlierRunHoldsNoRunOpen(t *testing.T) {
 }
 
 // A MUSE RUN THE ENGINE ENDED IS ENDED ONCE IT REPORTED, NEVER BEFORE: the
-// hook marks the end before Muse ends its turn, so museshells ends Muse at the
-// first poll after its stdout's newest run record is the run's terminal,
-// completed or failed, never on a model's words quoting one nor on an earlier
-// run's terminal (one exec may hold several runs); and one that never reports,
-// as Muse waiting on a sub-agent, [museEndGrace] polls on.
+// hook marks the end before Muse ends its turn, with Muse's stdout size then,
+// so museshells ends Muse at the first poll after a terminal, completed or
+// failed, stands past that size, whatever run Muse started after it, never on
+// a model's words quoting one nor on an earlier run's terminal (one exec may
+// hold several runs); and one that never reports, as Muse waiting on a
+// sub-agent, or a mark that holds no size, [museEndGrace] polls on.
 //
 // Mutations: an end at once on the mark (the report cut, the answer lost); no
 // grace (a Muse that never reports never ended); any terminal in the file
-// read as the report (the later run ended at once).
+// read as the report (the later run ended at once); the newest run record
+// read as the report (a run started after it waits out the grace).
 func TestAMuseRunTheEngineEndedIsEndedOnceItReported(t *testing.T) {
 	t.Parallel()
 	grace, err := strconv.Atoi(museEndGrace)
@@ -559,10 +561,14 @@ func TestAMuseRunTheEngineEndedIsEndedOnceItReported(t *testing.T) {
 	// AN EARLIER RUN, reported, before the one the engine ended started.
 	earlier := `{"payload_type":"run.usage","payload":{}}` + "\n" + completed + "\n" +
 		`{"payload_type":"run.lifecycle.started","payload":{}}`
+	// A RUN MUSE STARTED OF ITS OWN once the ended run reported.
+	woken := completed + "\n" + `{"payload_type":"run.model.configured","payload":{}}` + "\n" +
+		`{"payload_type":"run.lifecycle.started","payload":{}}`
 	for name, c := range map[string]struct {
 		earlier string
 		at      int
 		record  string
+		unsized bool
 		want    string
 	}{
 		"completed at the second poll":           {at: 2, record: completed, want: "ended at 2"},
@@ -570,15 +576,23 @@ func TestAMuseRunTheEngineEndedIsEndedOnceItReported(t *testing.T) {
 		"never reported":                         {want: fmt.Sprintf("ended at %d", grace)},
 		"never reported after an earlier run's":  {earlier: earlier, want: fmt.Sprintf("ended at %d", grace)},
 		"reported at the third after an earlier": {earlier: earlier, at: 3, record: completed, want: "ended at 3"},
+		"reported, then a run of Muse's own":     {at: 1, record: woken, want: "ended at 1"},
+		"reported past a mark with no size":      {at: 1, record: completed, unsized: true, want: fmt.Sprintf("ended at %d", grace)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := museScriptHome(t, nil)
 			quoted := `{"payload_type":"run.output.delta","payload":{"text":"\"payload_type\":\"run.terminal.completed\""}}`
-			if err := os.WriteFile(p.Result(), []byte(strings.TrimPrefix(c.earlier+"\n", "\n")+quoted+"\n"), 0o600); err != nil {
+			// THE MARK BEFORE THE QUOTE, which no report is wherever it stands.
+			before := strings.TrimPrefix(c.earlier+"\n", "\n")
+			if err := os.WriteFile(p.Result(), []byte(before+quoted+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(p.HoldEnded(), []byte("ended\n"), 0o600); err != nil {
+			size := strconv.Itoa(len(before))
+			if c.unsized {
+				size = "-"
+			}
+			if err := os.WriteFile(p.HoldEnded(), []byte(size+"\nchosen\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			// THE POLLS COUNTED BY sleep ITSELF: no poll waits on the clock.

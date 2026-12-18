@@ -211,6 +211,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(unwatched)
 	b.WriteString(holdBeatStop(paths))
 	b.WriteString(traced)
+	b.WriteString(museEndedReport())
 	line(`%s; trap - TERM INT HUP`, put)
 	b.WriteString(after)
 	b.WriteString(museUnwire(paths))
@@ -1106,12 +1107,14 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 // museAsks is the Stop hook's flags that ask at the hold route, nil for a run
 // with none: its main records named by the run's count ([Paths.CountRecord]),
 // and, under the run's cap, its sub-agents' too ([Paths.MuseChildRecords]),
-// whose requests count to it.
+// whose requests count to it; and Muse's stdout, whose size the end's mark
+// records ([museEndedReport]).
 func museAsks(req sandbox.RunRequest, paths Paths) []string {
 	if req.Hold == "" {
 		return nil
 	}
-	return append(append(hookHoldArgs(paths, true), "-pointer", paths.CountRecord()),
+	return append(append(hookHoldArgs(paths, true), "-pointer", paths.CountRecord(),
+		"-report", Muse{}.Output(paths).Stdout),
 		hookCapArgs(req.Limits.MaxTurns, "-children", paths.MuseChildRecords())...)
 }
 

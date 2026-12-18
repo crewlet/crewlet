@@ -171,6 +171,68 @@ func TestAMuseRunStartedAfterAnEarlierOneEndsOnItsOwnReport(t *testing.T) {
 	}
 }
 
+// AN EXEC THE ENGINE ENDED ENDS ON THE ENDED RUN'S REPORT: the Stop hook is
+// handed Muse's stdout, whose size its end's mark records, and the script adds
+// the first report past that size to the stream, so a run Muse started of its
+// own after the ended run reported, reported or not, never replaces the ended
+// run's answer, while an earlier run's report, before the size, is never read
+// as the ended run's.
+//
+// Mutations: the report read from the stream's start (the earlier run's answer
+// read as the ended run's); the last report past the size (the later run's
+// answer); the script's line ignored (the ended run's answer dropped).
+func TestAMuseExecTheEngineEndedEndsOnTheEndedRunsReport(t *testing.T) {
+	t.Parallel()
+	asks := museAsks(sandbox.RunRequest{Hold: "https://engine.example.com/hold"}, Paths{Home: "/box"})
+	if i := slices.Index(asks, "-report"); i < 0 || i+1 == len(asks) || asks[i+1] != (Paths{Home: "/box"}).Result() {
+		t.Fatalf("the Stop hook's flags %q hand it no -report of Muse's stdout", asks)
+	}
+	first := museFixture(t, "plain.stream.jsonl")
+	ended := (Muse{}).Parse(first)
+	woken := museFixture(t, "capped-then-woken.result.jsonl")
+	later := woken[bytes.Index(woken, []byte(`"payload_type":"run.terminal.failed"`)):]
+	later = later[bytes.IndexByte(later, '\n')+1 : bytes.Index(later, []byte(`{"payload_type":"`+museChildMark))]
+	own := (Muse{}).Parse(append(slices.Clone(first), later...))
+	if ended.Text == "" || own.Text == "" || ended.Text == own.Text {
+		t.Fatalf("the two runs answer %q and %q, want two answers apart", ended.Text, own.Text)
+	}
+	cut := bytes.Index(later, []byte(`"payload_type":"run.output.delta"`))
+	unreported := later[:bytes.LastIndexByte(later[:cut], '\n')+1]
+	// THE MARK AS THE HOOK WRITES IT, its agent resting: past the run's start,
+	// before its usage and report.
+	before := func(stream []byte, from int) int {
+		at := from + bytes.Index(stream[from:], []byte(`"payload_type":"run.usage"`))
+		return bytes.LastIndexByte(stream[:at], '\n') + 1
+	}
+	for name, c := range map[string]struct {
+		stream []byte
+		mark   int
+		want   string
+	}{
+		"a later run that never reported": {stream: append(slices.Clone(first), unreported...), mark: before(first, 0),
+			want: ended.Text},
+		"a later run that reported": {stream: append(slices.Clone(first), later...), mark: before(first, 0),
+			want: ended.Text},
+		"the ended run after an earlier one": {stream: append(slices.Clone(first), later...),
+			mark: before(append(slices.Clone(first), later...), len(first)), want: own.Text},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := museScriptHome(t, nil)
+			if err := os.WriteFile(p.Result(), c.stream, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p.HoldEnded(), []byte(fmt.Sprintf("%d\nchosen\n", c.mark)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			added := runSh(t, museHeldOpen(p)+museEndedReport())
+			if res := (Muse{}).Parse(append(slices.Clone(c.stream), added...)); !res.Success || res.Text != c.want {
+				t.Errorf("the exec reads as %+v, want a success with the ended run's answer %q", res, c.want)
+			}
+		})
+	}
+}
+
 // AN EXEC'S REQUESTS ARE ITS SESSION'S TRACES, every one of its runs':
 // `--max-model-steps` caps each run apart, so the collection holds the exec's
 // whole count to the cap ([Decoder.Requests]), read off the main thread's
