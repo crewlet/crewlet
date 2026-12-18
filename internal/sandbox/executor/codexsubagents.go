@@ -208,10 +208,11 @@ func codexSettle(paths Paths) string {
 // codexSettledLine is the part of a run's script, once its harness is over and
 // before its app-server stops, that reads the run's sub-agent threads once as
 // they stand, an end's, a failed or capped turn's included, and adds the count
-// to the stream ([codexSubagentsEvent]).
+// to the stream ([codexSubagentsEvent]). A server already gone has none to
+// read, so none is asked: its dials would be refused for their whole budget.
 func codexSettledLine(paths Paths) string {
 	q := shellword.Quote
 	settled, pointer := q(paths.CodexSettled()), q(paths.CountRecord())
-	return fmt.Sprintf(`if [ -s %[1]s ] && [ -s %[2]s ] && [ -x %[3]s ]; then %[4]s -once -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)" > %[5]s; sed -n 's/^spawned \([0-9][0-9]*\) active \([0-9][0-9]*\) undelivered \([0-9][0-9]*\) responses [0-9][0-9]*$/{"type":"%[6]s","spawned":\1,"active":\2,"undelivered":\3}/p' %[5]s 2> /dev/null; fi
+	return fmt.Sprintf(`if [ -s %[1]s ] && [ -s %[2]s ] && [ -x %[3]s ] && ! gone "$apid"; then %[4]s -once -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)" > %[5]s; sed -n 's/^spawned \([0-9][0-9]*\) active \([0-9][0-9]*\) undelivered \([0-9][0-9]*\) responses [0-9][0-9]*$/{"type":"%[6]s","spawned":\1,"active":\2,"undelivered":\3}/p' %[5]s 2> /dev/null; fi
 `, q(paths.CodexThread()), pointer, q(paths.CodexNoteHelper()), codexSettle(paths), settled, codexSubagentsEvent)
 }

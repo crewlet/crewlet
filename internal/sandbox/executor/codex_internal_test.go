@@ -387,6 +387,54 @@ func TestAHeldCodexRunsFailedTurnIsReadByWhatCodexAliveSays(t *testing.T) {
 	}
 }
 
+// A RUN WHOSE APP-SERVER IS GONE ASKS IT NOTHING AS IT SETTLES, under every
+// shell a box runs: its dials would be refused for their whole budget, so the
+// run would end that much later for nothing; a server still running is asked.
+//
+// Mutation: settle whatever became of the server.
+func TestARunWhoseServerIsGoneAsksItNothingAsItSettles(t *testing.T) {
+	t.Parallel()
+	for _, shell := range []string{"sh", "dash", "bash", "busybox", "mksh"} {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			argv := []string{"/bin/sh"}
+			if shell != "sh" {
+				argv = []string{prereqtest.OnPath(t, shell, "a box's image may run its scripts under it",
+					"install "+shell+", as ci.yml does")}
+			}
+			if shell == "busybox" {
+				argv = append(argv, "sh")
+			}
+			for name, server := range map[string]string{
+				"gone":    `sh -c : & apid=$!; wait "$apid"`,
+				"running": `sleep 600 & apid=$!`,
+			} {
+				paths := Paths{Home: t.TempDir()}
+				if err := os.MkdirAll(paths.WorkDir(), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				asked := filepath.Join(paths.Home, "asked")
+				helper := "#!/bin/sh\n: > " + shellword.Quote(asked) + "\n"
+				if err := os.WriteFile(paths.CodexNoteHelper(), []byte(helper), 0o700); err != nil { //nolint:gosec // the case's own helper
+					t.Fatal(err)
+				}
+				for _, f := range []string{paths.CodexThread(), paths.CountRecord()} {
+					if err := os.WriteFile(f, []byte("x\n0\n"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				script := server + "\n" + goneFunction + codexSettledLine(paths) + `kill "$apid" 2> /dev/null; :` + "\n"
+				if out, err := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...).CombinedOutput(); err != nil { //nolint:gosec // the case's own script
+					t.Fatalf("%s: the script failed: %v\n%s", name, err, out)
+				}
+				if _, err := os.Stat(asked); (err == nil) != (name == "running") {
+					t.Errorf("with its server %s, the helper was asked %v", name, err == nil)
+				}
+			}
+		})
+	}
+}
+
 // saidAs is s as a run's record keeps it: control characters dropped, runs of
 // space one.
 func saidAs(s string) string {
