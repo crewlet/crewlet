@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -175,6 +176,11 @@ func (b *directBox) argv(cmd string) []string {
 
 func (b *directBox) ID() string   { return b.layout.id }
 func (b *directBox) Home() string { return b.layout.home() }
+
+// HostPlatform is the box's kernel and arch, by Go's names: the engine's own,
+// as a direct box runs on its host, so a program built for it is picked with no
+// question of the box (internal/sandbox/executor's note helper).
+func (b *directBox) HostPlatform() (goos, goarch string) { return runtime.GOOS, runtime.GOARCH }
 
 // TempRootEnv is every variable a process in a host box takes its temporary
 // directory from, each pointed at the box's own .tmp.

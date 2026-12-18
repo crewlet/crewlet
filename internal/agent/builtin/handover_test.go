@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/advisor"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -29,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/codesearch"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -77,6 +80,7 @@ var handsOverWords = map[string]string{
 	builtin.ListChannelsTool:         "TestEveryUntrustedReadIsFenced/list_channels",
 	builtin.ListPagesTool:            "TestEveryUntrustedReadIsFenced/list_pages",
 	builtin.ListSessionsTool:         "TestEveryUntrustedReadIsFenced/list_sessions",
+	builtin.ListFollowUpsTool:        "TestEveryUntrustedReadIsFenced/list_followups",
 	worklet.ListProjectFilesTool:     "TestEveryUntrustedReadIsFenced/list_project_files",
 	worklet.ListProjectsTool:         "TestEveryUntrustedReadIsFenced/list_projects",
 	builtin.ListWorkItemsTool:        "TestEveryUntrustedReadIsFenced/list_work_items",
@@ -266,6 +270,11 @@ func sweepCalls(t *testing.T) []sweepCall {
 			if human, _ := authz.HumanOnlyOf(authz.Action(name)); human && surface == "seat" {
 				c.refused = tools.RefusalForbidden
 			}
+			// AND AN OWN-SEAT VERB NAMING ANOTHER SEAT, as the sweep's call
+			// does for the person who takes it on the operator's surface.
+			if own, _ := authz.SeatOwnOf(authz.Action(name)); own && surface == "seat" {
+				c.refused = tools.RefusalForbidden
+			}
 			// A CALL HELD FOR APPROVAL is refused bare before it reads
 			// anything; once approved it answers as code_merge_change does.
 			if name == builtin.AskToMergeTool || name == builtin.AskToDeployTool {
@@ -429,8 +438,16 @@ func newSweepRig(t *testing.T) *sweepRig {
 	poison(t, reflect.ValueOf(&session).Elem(), words)
 	kept.replace("agent-cto", session.Turn, &session)
 
+	// A FOLLOW-UP THE SEAT SCHEDULED, its row's every declared field the
+	// sweep's words.
+	pending := executordomain.FollowUp{ID: uuid.New(), Handle: "agent-cto", Turn: sweepSessionTurn,
+		Cron: "0 9 * * 1", Until: fakeAt.Add(24 * time.Hour), Next: fakeAt.Add(time.Hour)}
+	poison(t, reflect.ValueOf(&pending).Elem(), words)
+	followUps := &followUpLedger{pending: map[string][]executordomain.FollowUp{"agent-cto": {pending}}}
+
 	deps := builtin.Deps{A2A: &asker{},
 		Sessions:   kept.deps(),
+		FollowUps:  followUps.deps(),
 		ToolSkills: sweepToolSkills{}, Knowledge: sweepSearcher{words: words},
 		Work: builtin.WorkDeps{
 			Fleet:  fleettime.New(nil, nil),
@@ -610,6 +627,7 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		builtin.ResetSessionPlansTool:   {"handle": "agent-ceo", "turn_id": "turn-1"},
 		builtin.DeleteSeatMemoryTool:    {"handle": "agent-ceo", "harness": "claude-code", "path": "notes.md"},
 		builtin.CancelFollowUpTool:      {"handle": "agent-ceo", "followup_id": "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c70"},
+		builtin.ScheduleFollowUpTool:    {"task": "plain", "after": "2h"},
 		builtin.SearchKnowledgeTool:     {"query": "deploy"},
 		builtin.SearchMessagesTool:      {"text": "backoff"},
 		builtin.SearchWorkItemsTool:     {"text": "checkout"},
