@@ -106,6 +106,11 @@ func (b memoryBackground) Valid() bool {
 type memoryStore struct {
 	State memoryState
 
+	// Name is a memoryOn harness as its model knows itself: the seat's prompt
+	// names it among the harnesses that keep the seat's memory
+	// ([MemoryKeepers]).
+	Name string
+
 	// Root is the directory a memoryOn runner's files are kept relative to,
 	// which every path of its set names ([executorkeep.ValidHarnessPath]).
 	Root func(Paths) string
@@ -290,7 +295,7 @@ const claudeMemoryIndex = "MEMORY.md"
 // harnessMemory is every registered runner's memory store, keyed by its name
 // (TestEveryRegisteredRunnerDeclaresItsMemoryStore).
 var harnessMemory = map[string]memoryStore{
-	AntigravityCLIName: {State: memoryOn, Root: Paths.AgyCustomizations,
+	AntigravityCLIName: {State: memoryOn, Name: "Antigravity CLI", Root: Paths.AgyCustomizations,
 		// Shared: a box's setup may leave rules and skills here, which agy
 		// loads beside the seat's and a launch keeps by the setup's listing.
 		Scopes: []memoryScope{{Dir: "rules", Kind: executorkeep.FileInstructions, Shared: true},
@@ -324,7 +329,7 @@ var harnessMemory = map[string]memoryStore{
 			"~/.gemini/skills, which it loads but never writes its own skills to; ~/.gemini/AGENTS.md, " +
 			"GEMINI.md and the home's own, which the runner neither holds nor restores around a run; and the " +
 			"home's agent-definition places"},
-	ClaudeCodeName: {State: memoryOn, Root: Paths.claudeMemoryDir,
+	ClaudeCodeName: {State: memoryOn, Name: "Claude Code", Root: Paths.claudeMemoryDir,
 		Scopes:  []memoryScope{{Dir: "", Kind: executorkeep.FileMemory}},
 		Formats: map[string]string{claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name()},
 		// CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 is forced on, outranking every
@@ -383,7 +388,7 @@ var harnessMemory = map[string]memoryStore{
 		Why: "not carried: memory-v2 (~/.grok/memory-v2) is written only by its capture, a model request " +
 			"after every turn, and its Dream, which the session's count leaves out (measured on 2.0.15: 0 " +
 			"capture calls under --no-memory), so its store would cost spend no run is charged"},
-	HermesName: {State: memoryOn, Root: Paths.HermesHome,
+	HermesName: {State: memoryOn, Name: "Hermes Agent", Root: Paths.HermesHome,
 		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
 			{Dir: hermesSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
 		Formats: map[string]string{"memories/MEMORY.md": executorkeep.HermesMemoryEntries.Name(),
@@ -425,7 +430,7 @@ var harnessMemory = map[string]memoryStore{
 		Background: backgroundNone,
 		Why: "2.7.2 offers no memory tool (measured, testdata/kimi/2.7.2/plans) and its bundle holds no " +
 			"MEMORY.md (read)"},
-	MuseName: {State: memoryOn, Root: func(p Paths) string { return p.Home },
+	MuseName: {State: memoryOn, Name: "Muse Code", Root: func(p Paths) string { return p.Home },
 		Scopes: []memoryScope{{Dir: museMemoryDir + "/personal", Kind: executorkeep.FileMemory},
 			{Dir: museMemoryDir + "/projects", Kind: executorkeep.FileMemory, Key: museProjectKey},
 			{Dir: sandbox.WorkspaceSubdir + "/.agents/memory", Kind: executorkeep.FileMemory}},
@@ -455,7 +460,7 @@ var harnessMemory = map[string]memoryStore{
 	PiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
-	QwenCodeName: {State: memoryOn, Root: Paths.QwenMemoryDir,
+	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: Paths.QwenMemoryDir,
 		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
 			{Dir: "projects", Kind: executorkeep.FileMemory, Key: qwenProjectKey}},
 		Formats: map[string]string{"memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
@@ -510,7 +515,7 @@ func (row memoryStore) neverCarried(rel string) bool {
 
 // MemoryNotes is the note the seat's prompt carries for its executor chain's
 // runners, in chain order: each carrying runner's Told, once, however often
-// the chain names it ([prompts.ExecutorInput.MemoryNote]).
+// the chain names it ([prompts.SeatMemory.Note]).
 func MemoryNotes(runners []string) string {
 	return memoryNotes(harnessMemory, runners)
 }
@@ -528,6 +533,30 @@ func memoryNotes(rows map[string]memoryStore, runners []string) string {
 		notes = append(notes, row.Told)
 	}
 	return strings.Join(notes, "\n")
+}
+
+// MemoryKeepers is how the seat's executor chain keeps its memory: the Name
+// of each runner whose memory travels with the seat, in chain order and once
+// each, and whether another runner of the chain keeps none
+// ([prompts.SeatMemory]).
+func MemoryKeepers(runners []string) (keepers []string, unkept bool) {
+	return memoryKeepers(harnessMemory, runners)
+}
+
+// memoryKeepers is [MemoryKeepers] over rows.
+func memoryKeepers(rows map[string]memoryStore, runners []string) (keepers []string, unkept bool) {
+	seen := map[string]bool{}
+	for _, r := range runners {
+		row, ok := rows[r]
+		switch {
+		case !ok || row.State != memoryOn:
+			unkept = true
+		case !seen[r]:
+			seen[r] = true
+			keepers = append(keepers, row.Name)
+		}
+	}
+	return keepers, unkept
 }
 
 // globPrefix reports whether glob, name by name, matches names or a run of
