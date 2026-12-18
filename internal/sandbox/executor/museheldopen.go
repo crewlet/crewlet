@@ -43,12 +43,13 @@ const museReported = `"payload_type":"run.terminal.`
 // THE RUN THE ENGINE ENDED IS THE FIRST REPORT PAST THE END'S MARK, never the
 // newest run: a sub-agent's result that arrives once the ended run reported
 // starts another run of Muse's own, one the end never chose (measured on
-// 1.4.25: 2 of 4 runs, 0.25 and 0.65 s after the mark). The mark's first line
-// is Muse's stdout size as the hook marked it (internal/notehelper's
-// markEnded), its agent resting there, so an earlier run's report lies before
-// it and the ended run's past it. `musepast` prints the stdout past it,
-// nothing where the mark holds no size: `tail -c +SIZE` reads from the mark's
-// last byte, the break ending the record before, so no sum is taken.
+// 1.4.25: 6 of 8 runs whose sub-agent's result came 0.1-0.8 s after the end).
+// The mark's first line is Muse's stdout size as the hook marked it
+// (internal/notehelper's markEnded), its agent resting there, so an earlier
+// run's report lies before it and the ended run's past it. `musepast` prints
+// the stdout past it, nothing where the mark holds no size: `tail -c +SIZE`
+// reads from the mark's last byte, the break ending the record before, so no
+// sum is taken.
 
 // museEndedEvent is the type of the line a run's script adds to its stream
 // once Muse has exited, where the engine ended the run: the ended run's
