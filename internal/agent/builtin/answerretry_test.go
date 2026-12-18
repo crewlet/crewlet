@@ -25,44 +25,6 @@ func receiptOutcome(t *testing.T, result tools.Result) statelog.Outcome {
 	return receipt.Outcome
 }
 
-// A FOLD-IN'S ANSWER IS `applied`, AND ITS OWN RETRY RECORDS NOTHING TWICE: a
-// sentence as its `outcome` read as `unknown` on the act route. Another choice,
-// or another person's, is still refused naming the first.
-func TestAFoldInAnswerIsAppliedAndItsRetryNeverRecordsTwice(t *testing.T) {
-	t.Parallel()
-	approve := map[string]any{"turn_id": "t1", "launch_id": "launch-t1", "fold_in": "f-1", "choice": "approve"}
-	desk := &deskFake{runs: map[string]sandbox.PendingRun{"t1": running(t, "t1")}}
-	founder := newAnswerExecutorRig(t, desk, boundTo("founder"), seatLeads)
-
-	first, err := founder.Call(t.Context(), approve)
-	if err != nil || first.Failed {
-		t.Fatalf("the answer came to %+v, %v", first, err)
-	}
-	if got := receiptOutcome(t, first); got != statelog.OutcomeApplied {
-		t.Fatalf("the answer's outcome is %q, want %q: %s", got, statelog.OutcomeApplied, first.Output)
-	}
-	retry, err := founder.Call(t.Context(), approve)
-	if err != nil || retry.Failed || receiptOutcome(t, retry) != statelog.OutcomeApplied {
-		t.Fatalf("the same answer sent again came to %+v, %v; want it applied", retry, err)
-	}
-	if desk.foldInWrites != 1 {
-		t.Fatalf("the answer and its retry recorded %d answers, want 1", desk.foldInWrites)
-	}
-
-	changed, err := founder.Call(t.Context(), map[string]any{"turn_id": "t1", "launch_id": "launch-t1",
-		"fold_in": "f-1", "choice": "refuse"})
-	if err != nil || tools.RefusalOf(changed) != tools.RefusalAlreadyAnswered {
-		t.Errorf("another choice after the first came to %+v, %v; want already_answered", changed, err)
-	}
-	other, err := newAnswerExecutorRig(t, desk, boundTo("jane"), seatLeads).Call(t.Context(), approve)
-	if err != nil || tools.RefusalOf(other) != tools.RefusalAlreadyAnswered {
-		t.Errorf("a lead's same choice after the founder's came to %+v, %v; want already_answered", other, err)
-	}
-	if desk.foldInWrites != 1 || desk.runs["t1"].FoldIns[0].Answer != sandbox.FoldInApprove {
-		t.Errorf("the refused answers recorded: %d writes, %+v", desk.foldInWrites, desk.runs["t1"].FoldIns[0])
-	}
-}
-
 // A PERSON'S OWN ANSWER, SENT AGAIN AFTER IT WAS RECORDED, IS `applied` and
 // delivered once; other words are still refused naming whose came first.
 // Mutation: deliver the retry, or match on the answerer alone, and this fails.

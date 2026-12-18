@@ -13,6 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/changefeed"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -119,6 +121,17 @@ func busyInThread(t *testing.T, runs ...decided) (*routerRig, *takenReceipts) {
 	return r, takes
 }
 
+// withDirector adds Director to r's chart, a person who manages boss and so
+// leads swe without being its run's requester.
+func withDirector(r *routerRig) {
+	company := *r.e.Company()
+	chart := &org.Organization{Name: "Acme", Roles: append(slices.Clone(company.Org.Roles),
+		&org.Role{Name: "Director", Kind: org.KindHuman, Manages: []string{"boss"}})}
+	company.Org = chart
+	r.e.epoch.current.Store(&company)
+	r.e.notify.registry = notify.NewRegistry(chart, nil)
+}
+
 // decided is one triage's decision and reason, as the scripted model gives it.
 type decided struct{ decision, reason string }
 
@@ -187,14 +200,17 @@ func TestTheSameWordsFromAnotherConversationAreNeverAbsorbed(t *testing.T) {
 }
 
 // A PERSON'S MESSAGE TO THE SEAT A RUNNING TURN TAKES SAYS SO ON ITS RECEIPT,
-// AND ONE IT CANNOT SAY SO ON IS NEVER ABSORBED. A lead's mention triaged as a
-// steer is filed as their note and its receipt says joined; another person's
-// mention triaged as input says joined once the run reads it; a person's reply
-// in the run's own thread, triaged noise, is absorbed only after its receipt
-// says so, and stays for a turn of its own where the receipt cannot.
+// AND ONE IT CANNOT SAY SO ON IS NEVER ABSORBED. The requester's own mention
+// says joined once the run reads it; a lead's mention triaged as a steer is
+// filed as their note and says joined; director's, a lead who is not the
+// requester, triaged as input says joined once read; director's reply in the
+// run's own thread, triaged noise, is absorbed only after its receipt says so,
+// and stays for a turn of its own where the receipt cannot. Ceo's, who leads
+// nothing, is another writer's: never weighed, filed or absorbed.
 //
 // Mutation: drop the take from the hand-over, absorb before the receipt says
-// so, or absorb a person's reply whose receipt refused, and a case goes red.
+// so, absorb a reply whose receipt refused, or weigh another writer's, and a
+// case goes red.
 func TestAPersonsMessageTakenByARunningTurnSaysSoOnItsReceipt(t *testing.T) {
 	t.Parallel()
 	t.Run("a lead's steer from another thread", func(t *testing.T) {
@@ -209,25 +225,33 @@ func TestAPersonsMessageTakenByARunningTurnSaysSoOnItsReceipt(t *testing.T) {
 			t.Errorf("the steered message's receipt says %v, want joined", got)
 		}
 	})
-	t.Run("another person's input, once read", func(t *testing.T) {
+	t.Run("the requester's own message, once read", func(t *testing.T) {
+		t.Parallel()
+		r, takes := busyInThread(t)
+		own := r.chatReply(t, "boss", "room-1", "root-a", "@swe use staging", chatlet.ReasonMention)
+		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+		if got := takes.all(); len(got) != 0 || len(r.model.Seen()) != 0 {
+			t.Fatalf("the receipt says %v before the run read the wake, or it was triaged", got)
+		}
+		readTheWake(t, r)
+		if runsAlone(t, r, own) {
+			t.Error("the requester's read message still runs as a turn of its own")
+		}
+		if got := takes.await(t, 1); !slices.Equal(got, []string{"swe joined room-1/root-a-mention"}) {
+			t.Errorf("the requester's read message's receipt says %v, want joined", got)
+		}
+	})
+	t.Run("a lead's input, once read", func(t *testing.T) {
 		t.Parallel()
 		r, takes := busyInThread(t, decided{"input", "a fact the work needs"})
-		fact := r.chatReply(t, "ceo", "room-1", "root-a", "@swe the customer is on the EU region",
+		withDirector(r)
+		fact := r.chatReply(t, "director", "room-1", "root-a", "@swe the customer is on the EU region",
 			chatlet.ReasonMention)
 		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
 		if got := takes.all(); len(got) != 0 {
 			t.Fatalf("the receipt says %v before the run read the wake", got)
 		}
-		box := boundInbox(t, r.runs, r.store, "run-1", r.job)
-		viewHolds(t, box, 1)
-		read := box.Take(t.Context(), mcpbridge.SteerEventToolBatch, hookCall())
-		settled, err := r.store.SettleHook(t.Context(), "run-1", sandbox.HookSettle{Launch: r.job,
-			Held: []string{takeOf(t, read)}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.runs.confirmed(t.Context(), mustRow(t, r.store, "run-1"), settled)
-		<-r.handed
+		readTheWake(t, r)
 		if runsAlone(t, r, fact) {
 			t.Error("the read input still runs as a turn of its own")
 		}
@@ -235,10 +259,11 @@ func TestAPersonsMessageTakenByARunningTurnSaysSoOnItsReceipt(t *testing.T) {
 			t.Errorf("the read input's receipt says %v, want joined", got)
 		}
 	})
-	t.Run("a person's thanks in the run's own thread", func(t *testing.T) {
+	t.Run("a lead's thanks in the run's own thread", func(t *testing.T) {
 		t.Parallel()
 		r, takes := busyInThread(t, decided{"noise", "thanks"})
-		thanks := r.chatReply(t, "ceo", "room-1", "root-a", "thanks!", chatlet.ReasonReply)
+		withDirector(r)
+		thanks := r.chatReply(t, "director", "room-1", "root-a", "thanks!", chatlet.ReasonReply)
 		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
 		if runsAlone(t, r, thanks) {
 			t.Error("noise in the run's own thread was not absorbed")
@@ -247,28 +272,60 @@ func TestAPersonsMessageTakenByARunningTurnSaysSoOnItsReceipt(t *testing.T) {
 			t.Errorf("the absorbed message's receipt says %v, want absorbed", got)
 		}
 	})
-	t.Run("a person's thanks whose receipt could not be reached", func(t *testing.T) {
+	t.Run("another writer's thanks in the run's own thread", func(t *testing.T) {
 		t.Parallel()
 		r, takes := busyInThread(t, decided{"noise", "thanks"})
-		takes.refuse = errors.New("the chat log could not be reached")
 		thanks := r.chatReply(t, "ceo", "room-1", "root-a", "thanks!", chatlet.ReasonReply)
+		memo := newRouteMemo()
+		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+		if !stayedApart(t, r, memo, thanks) {
+			t.Errorf("ceo's thanks: decided %v, filed %v, %d model requests; want it waiting, unweighed",
+				memo.done(r.job, thanks.ID.String()), r.filed(t), len(r.model.Seen()))
+		}
+		if got := takes.all(); len(got) != 0 {
+			t.Errorf("another writer's message's receipt says %v, want nothing", got)
+		}
+	})
+	t.Run("a lead's thanks whose receipt could not be reached", func(t *testing.T) {
+		t.Parallel()
+		r, takes := busyInThread(t, decided{"noise", "thanks"})
+		withDirector(r)
+		takes.refuse = errors.New("the chat log could not be reached")
+		thanks := r.chatReply(t, "director", "room-1", "root-a", "thanks!", chatlet.ReasonReply)
 		memo := newRouteMemo()
 		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
 		if !runsAlone(t, r, thanks) || memo.done(r.job, thanks.ID.String()) {
 			t.Error("a message whose receipt could not say so was absorbed, or decided so no read asks again")
 		}
 	})
-	t.Run("a person's thanks whose message keeps no receipt", func(t *testing.T) {
+	t.Run("a lead's thanks whose message keeps no receipt", func(t *testing.T) {
 		t.Parallel()
 		r, takes := busyInThread(t, decided{"noise", "thanks"})
+		withDirector(r)
 		takes.refuse = chatlet.ErrNotFound
-		thanks := r.chatReply(t, "ceo", "room-1", "root-a", "thanks!", chatlet.ReasonReply)
+		thanks := r.chatReply(t, "director", "room-1", "root-a", "thanks!", chatlet.ReasonReply)
 		memo := newRouteMemo()
 		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
-		if !runsAlone(t, r, thanks) || !memo.done(r.job, thanks.ID.String()) {
+		if !runsAlone(t, r, thanks) || !memo.done(r.job, thanks.ID.String()) || len(r.model.Seen()) != 1 {
 			t.Error("a message with no receipt to say so was absorbed, or left undecided so every read asks again")
 		}
 	})
+}
+
+// readTheWake has run-1's job read and settle the one wake on its record, as
+// its harness's hook does, and waits for the engine's hand-over.
+func readTheWake(t *testing.T, r *routerRig) {
+	t.Helper()
+	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
+	viewHolds(t, box, 1)
+	read := box.Take(t.Context(), mcpbridge.SteerEventToolBatch, hookCall())
+	settled, err := r.store.SettleHook(t.Context(), "run-1", sandbox.HookSettle{Launch: r.job,
+		Held: []string{takeOf(t, read)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.runs.confirmed(t.Context(), mustRow(t, r.store, "run-1"), settled)
+	<-r.handed
 }
 
 // A PERSON'S MESSAGE TO THE SEAT WHOSE MESSAGE KEEPS NO RECEIPT IS NEVER

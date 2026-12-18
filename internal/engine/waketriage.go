@@ -287,8 +287,9 @@ func (r wakeRelations) place() prompts.WakePlace {
 
 // relationsOf is o's relations to run on seat handle, wrote whether it is about
 // a record the run wrote ([wroteAbout]). The lead is the chart's answer
-// ([ChartAuthority.Leads]), as `steer_turn` decides it, for a writer writing as
-// a seat; a chart that cannot tell is no.
+// ([ChartAuthority.Leads]), as `steer_turn` decides it, for whom o writes as
+// ([wakeOrigin.as]) where that is a seat and o carries no login; a chart that
+// cannot tell, and a writer that is nobody or a stranger, is no.
 func (e *Engine) relationsOf(ctx context.Context, handle string, run sandbox.PendingRun, o wakeOrigin,
 	wrote bool) wakeRelations {
 
@@ -299,8 +300,8 @@ func (e *Engine) relationsOf(ctx context.Context, handle string, run sandbox.Pen
 		room: o.room != "" && (run.ConversationKey == o.room ||
 			strings.HasPrefix(run.ConversationKey, o.room+":")),
 	}
-	if o.login == "" && o.requester != "" && o.requester != handle {
-		leads, err := ChartAuthorityOf(e).Leads(ctx, o.requester, handle)
+	if writes := o.as(handle); o.login == "" && writes.Kind == types.ActsAsSeat {
+		leads, err := ChartAuthorityOf(e).Leads(ctx, writes.Seat, handle)
 		rel.lead = err == nil && leads
 	}
 	return rel
@@ -322,6 +323,12 @@ func candidate(why string, rel wakeRelations) bool {
 	}
 	return false
 }
+
+// weighed reports whether the triage weighs a [candidate]: the requester's own
+// wake about other work, or a lead's (ADR-0168), a turn nobody woke's
+// included. A REQUEST RUNS WITH ITS OWN WRITER'S AUTHORITY (ADR-0109), so any
+// other writer's is a turn of its own, decided before any model call.
+func weighed(why string, rel wakeRelations) bool { return why == stayOtherWork || rel.lead }
 
 // gateAction is what the engine does with a triaged wake.
 type gateAction int
@@ -345,13 +352,14 @@ const (
 // ([receiptOf]).
 type wakeFacts struct{ requester, lead, person, owes, here, addresses, marked bool }
 
-// gateOf is the engine's decision on v for a wake of facts (ADR-0168). Input
-// joins from anybody; a steer joins as a note only from a person who leads the
-// seat, and anybody else's is a request; a request waits; noise is absorbed
-// only where [absorbable]; a failure waits.
+// gateOf is the engine's decision on v for a wake of facts (ADR-0168). Only
+// the requester's and a lead's are triaged ([weighed]), and any other writer's
+// waits whatever v says. Input joins; a steer joins as a note only from a
+// person who leads the seat, and is a request otherwise; a request waits;
+// noise is absorbed only where [absorbable]; a failure waits.
 func gateOf(v triageVerdict, f wakeFacts) gateAction {
 	switch {
-	case v.failed():
+	case v.failed(), !f.requester && !f.lead:
 		return gateStay
 	case v.decision == triageInput:
 		return gateJoin
@@ -390,40 +398,36 @@ func owesAnything(ev *events.Event) bool {
 	return obliges(ev) || ReplyFor([]*events.Event{ev}).Awaited()
 }
 
-// isRequester reports whether o is run's requester, which names one.
+// writesAsPerson reports whether o writes as a person toward seat's runs,
+// read from whom it writes as ([wakeOrigin.as]): a human seat writing for
+// nobody else, carrying no login.
+func (e *Engine) writesAsPerson(o wakeOrigin, seat string) bool {
+	writes := o.as(seat)
+	return o.login == "" && o.workingFor == nil && writes.Kind == types.ActsAsSeat && e.seatIsHuman(writes.Seat)
+}
+
+// isRequester reports whether o writes as run's requester, both read in one
+// order ([types.ActingAs]); never where either is nobody or a stranger.
 func isRequester(run sandbox.PendingRun, o wakeOrigin) bool {
-	return (run.Requester != "" || run.RequesterLogin != "") && o.requester == run.Requester &&
-		o.login == run.RequesterLogin && sameWorkingFor(o.workingFor, run.WorkingFor)
+	writes := o.as(run.AgentHandle)
+	return somebody(writes) && writes.Same(runAs(run))
 }
 
 // routeMemo is what a router remembers across reads, by job: the wakes
-// decided, each wake's triage verdict and how many triages each job made, and
-// the wakes whose fold-in it saw asked and no answer settle (foldin.go); and,
+// decided, each wake's triage verdict and how many triages each job made; and,
 // by turn and lead, a steer note's wakes whose filing the store did not
 // answer, filed as exactly that note again.
 type routeMemo struct {
 	decided    map[string]map[string]bool
 	verdicts   map[string]map[string]triageVerdict
 	triaged    map[string]int
-	foldIns    map[string]map[string]string
 	unanswered map[string][]string
 }
 
 func newRouteMemo() *routeMemo {
 	return &routeMemo{decided: map[string]map[string]bool{}, verdicts: map[string]map[string]triageVerdict{},
-		triaged: map[string]int{}, foldIns: map[string]map[string]string{}, unanswered: map[string][]string{}}
+		triaged: map[string]int{}, unanswered: map[string][]string{}}
 }
-
-// ask remembers that run's job's fold-in for wake is asked and unsettled.
-func (m *routeMemo) ask(run sandbox.PendingRun, wake string) {
-	if m.foldIns[run.LaunchID] == nil {
-		m.foldIns[run.LaunchID] = map[string]string{}
-	}
-	m.foldIns[run.LaunchID][wake] = run.TurnID
-}
-
-// settle forgets job's fold-in for wake: an answer settled it.
-func (m *routeMemo) settle(job, wake string) { delete(m.foldIns[job], wake) }
 
 func (m *routeMemo) done(job, id string) bool { return m.decided[job][id] }
 
@@ -512,9 +516,9 @@ const (
 )
 
 // triageRun weighs ev, which [routeOf] left on the inbox for run and which is a
-// [candidate] for rel, and acts on the gate's decision: a verdict asked once
-// per wake and job, within the job's and the read's bounds, kept for every
-// later read. A steer is gathered into read, filed after it ([Engine.fileSteers]).
+// [candidate] for rel it [weighed], and acts on the gate's decision: a verdict
+// asked once per wake and job, within the job's and the read's bounds, kept for
+// every later read. A steer is gathered into read, filed after it ([Engine.fileSteers]).
 func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.PendingRun, ev *events.Event,
 	o wakeOrigin, rel wakeRelations, memo *routeMemo, read *routeRead) {
 
@@ -525,12 +529,8 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		e.noteRouted(ctx, handle, run, id, routeLeftQueued, ruleNone, stayNoWords, nil)
 		return
 	}
-	// A FOLD-IN THE JOB ASKED FOR IT DECIDES IT, whatever this router
-	// remembers: the row is the question's one copy (foldin.go).
-	if f, asked := run.FoldInFor(id); asked {
-		e.followFoldIn(ctx, handle, run, w, f, ev, memo)
-		return
-	}
+	writes, person := o.as(handle), e.writesAsPerson(o, handle)
+	requester := isRequester(run, o)
 	v, known := memo.verdict(job, id)
 	if !known {
 		switch {
@@ -546,16 +546,15 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		memo.keep(job, id, v)
 		e.noteTriaged(ctx, handle, run, id, v)
 	}
-	person := o.login == "" && e.seatIsHuman(o.requester)
 	_, marked := receiptOf(ev)
-	facts := wakeFacts{requester: isRequester(run, o), lead: rel.lead, person: person, owes: owesAnything(ev),
+	facts := wakeFacts{requester: requester, lead: rel.lead, person: person, owes: owesAnything(ev),
 		here: rel.conversation, addresses: addressesSeat(ev, person), marked: marked}
 	switch gateOf(v, facts) {
 	case gateJoin:
 		w.Informs = !facts.requester
 		e.fileJoin(ctx, handle, run, w, memo)
 	case gateSteer:
-		read.addSteer(run, o.requester, w)
+		read.addSteer(run, writes.Seat, w)
 	case gateAbsorb:
 		e.absorbWake(ctx, handle, run, w, ev, facts.addresses, memo)
 	default:
@@ -572,18 +571,9 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		case v.decision == triageNoise:
 			why = stayUnmarked
 		}
-		// ANOTHER WRITER'S REQUEST IS PUT TO WHO MAY LET IT JOIN (foldin.go),
-		// and waits on their answer undecided.
-		if (why == stayRequest || why == stayNotLead) && foldable(o, facts) {
-			asked, refused := e.askFoldIn(ctx, handle, run, w, ev, memo)
-			if asked {
-				return
-			}
-			why = refused
-		}
 		memo.mark(job, id)
 		e.noteRouted(ctx, handle, run, id, routeLeftQueued, v.rule(), why, nil)
-		e.tellWaiting(ctx, handle, ev, id, facts.person, runsAfterLine)
+		e.tellWaiting(ctx, handle, ev, id, facts.person)
 	}
 }
 
@@ -634,7 +624,7 @@ func (e *Engine) absorbWake(ctx context.Context, handle string, run sandbox.Pend
 		case errors.Is(err, chatlet.ErrNotFound):
 			memo.mark(run.LaunchID, w.ID)
 			e.noteRouted(ctx, handle, run, w.ID, routeLeftQueued, ruleTriageNoise, stayUnmarked, nil)
-			e.tellWaiting(ctx, handle, ev, w.ID, true, runsAfterLine)
+			e.tellWaiting(ctx, handle, ev, w.ID, true)
 			return
 		case err != nil:
 			log.WarnContext(ctx, "seat_wake_not_absorbed", "seat", handle, "turn_id", run.TurnID,

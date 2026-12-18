@@ -70,30 +70,22 @@ const ORG = {
 const WORDS =
   "GP-748 comment: Build: swap FlashcardIcon for the spec's line icon in the Library and Learning decks headers, then delete it, and keep the old icon until the release notes go out (frontend)";
 
-const FOLD_IN = {
-  kind: "fold_in",
+/** A run parked on a question put to the reader, quoting [WORDS] as its question. */
+const RUN = {
+  kind: "run",
   at: new Date().toISOString(),
-  foldIn: {
-    id: "f-1",
+  run: {
     turn_id: "run-1",
     launch_id: "l-1",
-    seat: "qa",
-    requester: "app",
-    asker: "pm",
-    asker_kind: "agent",
-    conversation: "",
-    words: WORDS,
-    cut: 0,
-    put_to: ["jane"],
-    asked_at: new Date().toISOString(),
-    decision: {
-      question: "Add this to the running work?",
-      options: [
-        { id: "approve", label: "Add it to the running work" },
-        { id: "separate", label: "Run it on its own" },
-      ],
-      recommended: "approve",
-    },
+    agent_handle: "qa",
+    status: "awaiting_clarification",
+    question: WORDS,
+    question_context: "",
+    paused_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    pause_ttl_seconds: 3_600,
+    needs_you: true,
+    may_answer: true,
     work_item: { backend: "native", id: "t-708", key: "ENG-708", project: "ENG" },
   },
 } as unknown as DecisionSubject;
@@ -122,7 +114,7 @@ async function mount(width: number) {
   flushSync(() =>
     root!.render(
       <LayoutClient answers={{}} org={ORG}>
-        <DecisionList subjects={[FOLD_IN]} decider={{ handle: "jane" }} now={Date.now()} />
+        <DecisionList subjects={[RUN]} decider={{ handle: "jane" }} now={Date.now()} />
       </LayoutClient>,
     ),
   );
@@ -137,10 +129,10 @@ async function mount(width: number) {
   return { row, words, sub, buttons, box, inner };
 }
 
-// Just past the width a fixed breakpoint once stacked at: the reported case.
+// A phone-narrow row: the words' reading width and the answer do not both fit.
 test("in a row too narrow for words and answers, the answers go under the words, which take the row", async () => {
-  const { words, buttons, box, inner } = await mount(500);
-  expect(buttons).toHaveLength(2);
+  const { words, buttons, box, inner } = await mount(360);
+  expect(buttons).toHaveLength(1);
   expect(box(words).width).toBeGreaterThan(inner - 1);
   for (const b of buttons) expect(box(b).top).toBeGreaterThanOrEqual(box(words).bottom);
 });
