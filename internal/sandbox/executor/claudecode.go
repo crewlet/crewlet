@@ -307,7 +307,8 @@ var claudeWorkflowTools = []string{"Workflow"}
 // claudeWorkflowsOff is the switch that takes Claude Code's workflows away with
 // their tool, pinned to 1 in a run not offered them
 // ([sandbox.RunRequest.WorkflowsOn]) and ABSENT in one that is: the harness
-// offers them by default (each release).
+// offers them by default, its feature flags off too ([claudeFlagsOff];
+// measured on 2.1.310, 2.1.322 and 2.1.330).
 const claudeWorkflowsOff = "CLAUDE_CODE_DISABLE_WORKFLOWS"
 
 // claudeDisallowedTools is every tool of Claude Code's own a run is refused: its

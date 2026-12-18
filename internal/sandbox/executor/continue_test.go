@@ -654,11 +654,11 @@ func TestABoxsClaudeCodeReleaseCannotChangeUnderItsSession(t *testing.T) {
 // below the settings pin's floor too, whose environment alone says it: off over
 // the seat's own value, unless the entry turns them on, where the switch is not
 // set at all; a run with no turn cap starts with them off whatever its entry
-// says.
+// says. Its feature flags are off either way.
 //
 // Mutation: drop CLAUDE_CODE_DISABLE_WORKFLOWS from claudeSessionLayout's pins,
-// pin it whatever the entry says, or leave it off an uncapped run, and a case
-// goes red.
+// pin it whatever the entry says, leave it off an uncapped run, or pin the
+// flags off only where workflows are, and a case goes red.
 func TestAClaudeRunStartsWithItsWorkflowsOff(t *testing.T) {
 	t.Parallel()
 	for _, release := range []string{"2.1.309", "2.1.310"} {
@@ -680,6 +680,10 @@ func TestAClaudeRunStartsWithItsWorkflowsOff(t *testing.T) {
 			if off := slices.Contains(env, "CLAUDE_CODE_DISABLE_WORKFLOWS=1"); off == on || set == on {
 				t.Errorf("%s, workflows %v: the harness's environment sets the switch %v, to 1 %v; want it 1 "+
 					"over the seat's own off, unset on", release, on, set, off)
+			}
+			if !slices.Contains(env, "CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1") {
+				t.Errorf("%s, workflows %v: the harness's environment lacks CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1",
+					release, on)
 			}
 		}
 	}

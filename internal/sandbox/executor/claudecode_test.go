@@ -903,10 +903,12 @@ func TestNoSettingsFileHoldsAKeyNewerThanTheOldestReleaseItIsHanded(t *testing.T
 // every pinned settings copy, and every guarded copy a run handed the bridge
 // gets in their place, pins CLAUDE_CODE_DISABLE_WORKFLOWS to 1 over a
 // repository's own where the run is not offered them (its entry does not turn
-// them on, or it has no turn cap), and names it not at all where it is.
+// them on, or it has no turn cap), and names it not at all where it is; the
+// feature flags stay off ([claudeFlagsOff]) either way.
 //
 // Mutation: pin either copy's switch whatever the entry says, pin it off the
-// entry alone, or leave it off the guarded copies, and a case goes red.
+// entry alone, leave it off the guarded copies, or pin the flags off only
+// where workflows are, and a case goes red.
 func TestAClaudeRunsPinnedSettingsHoldItsWorkflowsSwitch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -942,6 +944,10 @@ func TestAClaudeRunsPinnedSettingsHoldItsWorkflowsSwitch(t *testing.T) {
 			if named == on || !on && (got == nil || *got != "1") {
 				t.Errorf("workflows %v at a turn cap of %d: %s names CLAUDE_CODE_DISABLE_WORKFLOWS %v (%v), "+
 					"want it 1 off, unnamed on", tc.workflows, tc.maxTurns, file, named, got)
+			}
+			if flags := doc.Env["CLAUDE_CODE_DISABLE_FEATURE_FLAGS"]; flags == nil || *flags != "1" {
+				t.Errorf("workflows %v at a turn cap of %d: %s holds CLAUDE_CODE_DISABLE_FEATURE_FLAGS %v, want 1",
+					tc.workflows, tc.maxTurns, file, flags)
 			}
 		}
 	}
