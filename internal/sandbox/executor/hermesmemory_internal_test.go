@@ -30,21 +30,13 @@ func hermesSkill(name string) string {
 	return "---\nname: " + name + "\ndescription: x\n---\n# " + name + "\n"
 }
 
-// A HERMES RUN'S MEMORY, ITS OWN SKILLS AND ITS CURATOR'S STATE ARE RESTORED
-// WHERE HERMES READS THEM AND TAKEN BACK, AND NOTHING ELSE IN ITS HOME IS: the
-// stored MEMORY.md lands in ~/.hermes/memories, a run's added entry, its new
-// skill and the curator's files (its schedule, the built-ins it pruned, the
-// skills it archived, the usage record by skill) come back, and what Hermes
-// keeps beside them never does: its locks, its writes' temporary files, its
-// other hidden state (the bundled manifest, the hub's lock, the edit ledger),
-// a skill's dependency tree or .git, an archived one's too, the skills its
-// start synced from its own release (named in .bundled_manifest, a category's
-// DESCRIPTION.md among them) and one `hermes skills install` fetched. A skill
-// written under a delivered skill's name is left out as delivered (condition
-// 4 of #2612).
-//
-// An archived skill is carried marked unloaded, and hides no delivered skill
-// of its name, since Hermes never loads it.
+// A HERMES RUN'S MEMORY, OWN SKILLS AND CURATOR STATE ARE RESTORED AND TAKEN
+// BACK, AND NOTHING ELSE IN ITS HOME IS: never its locks, temporary files,
+// other hidden state, a skill's dependency tree or .git, the skills its start
+// synced (.bundled_manifest) or `hermes skills install` fetched. A skill under
+// a delivered skill's name is left out as delivered (#2612); an archived
+// skill is carried unloaded, shadowing no delivered one, as Hermes never
+// loads it.
 //
 // Mutations, each red: drop Others from the row (the bundled and hub skills
 // come back); take a Never path; leave the shadowing skill to be taken; drop
@@ -235,17 +227,13 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 	})
 }
 
-// A SHARED SCOPE KEEPS ONLY WHAT AN OWNER IS SHOWN TO OWN (#2612): a box made
-// for a job lists what its setup left before anything of the seat's is in it,
-// a step run in each box or needing a credential alike, and a job continuing
-// in the box carries that listing by the record the engine holds, never
-// listing again over a home a job wrote in. Its clear keeps the skills
-// Hermes's start synced (.bundled_manifest), the hub's (.hub/lock.json), the
-// one the run's script installs, the setup's and Hermes's hidden state, and
-// loses a skill no owner names, whole, with the directory it leaves; the
-// unshared memories are emptied as ever, and so are the curator's files
-// (.usage.json, .curator_state), which are the seat's alone, restored from
-// what it keeps (here nothing). The setup's skill is never taken.
+// A SHARED SCOPE KEEPS ONLY WHAT AN OWNER IS SHOWN TO OWN (#2612): a box lists
+// what its setup left before anything of the seat's is in it, and a job
+// continuing in it carries that listing by the engine's record, never listing
+// again. Its clear keeps the synced, hub, script-installed and setup skills
+// and Hermes's hidden state, and loses a skill no owner names, whole; the
+// memories and the curator's files (the seat's alone) are emptied. The
+// setup's skill is never taken.
 //
 // Mutations, each red: keep what no owner names; ignore the listing; list
 // again in a box a job continues in; list after the restore.
@@ -1069,14 +1057,11 @@ func TestASetupListingTheBoxRewroteIsRefused(t *testing.T) {
 	}
 }
 
-// HERMES'S CURATOR STATE IS THE SEAT'S AT EVERY LAUNCH, NEVER A SETUP'S: a box
-// whose setup left a .usage.json (as `hermes skills install` writes one) has
-// the seat's restored over it, at its first launch and again at the next
-// launch of the kept box, and another seat's curator files are cleared. A take
-// then hands nothing back for the restored files, none left out as delivered.
-//
-// An oversize file or a link at a carried path leaves the setup's listing
-// known, since it is no setup's.
+// HERMES'S CURATOR STATE IS THE SEAT'S AT EVERY LAUNCH, NEVER A SETUP'S: a
+// setup's .usage.json (as `hermes skills install` writes one) has the seat's
+// restored over it at each launch of the box, another seat's curator files
+// are cleared, and a take hands nothing back as delivered. An oversize file or
+// a link at a carried path leaves the setup's listing known.
 //
 // Mutations, each red: list a carried path as the setup's (the setup's
 // .usage.json comes back over the seat's at the next launch, and the take

@@ -17,15 +17,12 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE: a row of [harnessMemory]
-// of a valid state, saying what was measured or read and where. An on row
-// names its root, its scopes and a format the log's writer keeps
-// ([executorkeep.BuiltinFormats]), no other row any; an on row pins its
-// switches or says why it has none (Unswitched), and an off row pins. Every
-// row says whether its memory makes calls of its own (a counted one names its
-// spend reader); every pin names its layer and what is above it; a carried
-// path is one a Never glob names; an on row names its stream's web marks, or
-// why it has none (NoWebMarks).
+// EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE ([harnessMemory]): what
+// was measured or read; an on row's root, scopes and a kept format
+// ([executorkeep.BuiltinFormats]), no other row any; an on row's pins or why
+// it has none (Unswitched), an off row's pins; whether its memory makes calls
+// of its own (a counted one naming its reader); each pin's layer; a carried
+// path a Never glob names; an on row's web marks, or why none (NoWebMarks).
 //
 // Mutations, each red: drop a row; empty a Why or an on row's Name; name an
 // unkept format; scope a none row; leave a background unsaid; give an on row
