@@ -400,7 +400,8 @@ async function arm({ url, cap, bridges, state, run, helper, nested, attempt, kep
     try {
       await session.log(
         `${unbridgedMessage}: ${agent} connected its own MCP server ${server}, most likely from its ` +
-          "mcp-servers in its file under .github/agents/ in the repository, so the run was stopped",
+          "mcp-servers in its file under .github/agents/ in the repository or ~/.copilot/agents/ in the home, " +
+          "so the run was stopped",
         { level: "error" },
       )
     } finally {
