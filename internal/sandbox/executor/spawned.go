@@ -92,17 +92,15 @@ const spawnedWaitMost = spawnedOverdueReads + spawnedRecordsMost/spawnedOverdueS
 
 // spawnedHeldBytes bounds what a live count keeps between reads, its main
 // record's ([spawnedRecords.read]) and every sub-agent's: each record's
-// count, its tally's ids among it ([recordCount.measured]), its reader's
-// buffers ([streamLines.kept]) and the count's bookkeeping of it
+// count, its tally's ids ([recordCount.measured]), its reader's buffers
+// ([streamLines.kept]) and the count's bookkeeping of it
 // ([spawnedRecords.booked]), a record named in a read charged from that read.
 // Within a read a line read whole again is held in what is left of it, and
-// the count may pass it by what one record's tally grows in that read and
-// what the records named in it add, past which a count still over it is
-// unjudged. It is the line bound one record's line may be held to
-// ([maxLineBytes]) and one read past it ([recordReadBytes]). A line it leaves
-// no room for is dropped ([streamLines.drop]), and a read leaving a record for
-// room that what no read frees holds is unjudged
-// ([sandbox.RequestCount.Unjudgeable]).
+// the count may pass it by one record's tally growth and what the records
+// named add; a count still past it once its lines are dropped is unjudged
+// ([sandbox.RequestCount.Unjudgeable]), as is a read leaving a record for
+// room only what no read frees holds. It is the line bound one record's line
+// may be held to ([maxLineBytes]) and one read past it ([recordReadBytes]).
 const spawnedHeldBytes = maxLineBytes + recordReadBytes
 
 // followed reports whether the count follows path.
