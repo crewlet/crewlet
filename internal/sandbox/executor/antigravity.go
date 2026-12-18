@@ -514,9 +514,9 @@ func (a AntigravityCLI) system(req sandbox.RunRequest, servers []string, paths P
 // ([agyAsks], [agyRests]); and, where the box holds the note helper, the two
 // running its agy-hook, where the run is capped or wired to its notes, and
 // PreInvocation its agy-nested ([agyCheckouts]). Where hold says so, Stop's
-// agy-hook also asks at the hold route, under [hookHoldSeconds], its route set
-// in its own command ([hookHoldRoute]); its `end` needs no mark, since the rest
-// it keeps ends the run's commands ([agyOver]). It reads the transcript past an
+// agy-hook also asks at the hold route, under [hookHoldSeconds]
+// ([hookHoldArgs]); its `end` needs no mark, since the rest it keeps ends the
+// run's commands ([agyOver]). It reads the transcript past an
 // earlier job's lines ([Paths.AgyTranscriptStart]); a capped run's records each
 // request sent ([Paths.AgyFired]) and counts what is left as the run's live
 // count does ([agyFiredCount]).
@@ -568,7 +568,7 @@ func agyHooks(paths Paths, name string, cap int, notes, helper, hold bool) ([]by
 		for i, a := range asks {
 			asks[i] = q(a)
 		}
-		rests = hookHoldRoute(paths) + take + " " + strings.Join(asks, " ")
+		rests = take + " " + strings.Join(asks, " ")
 		events["Stop"] = []command{{Type: "command", Command: agyRests(paths, rests), Timeout: hookHoldSeconds}}
 	}
 	return json.Marshal(map[string]any{name: events})

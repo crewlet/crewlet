@@ -138,8 +138,7 @@ func grokHooked(notes, loads, hold bool) []string {
 // one of skills, read whole as written (its -skill-digest), where loads says
 // so, and PostToolUse alone, taking nothing, where the run reports loads and
 // takes no notes. Where hold says so, Stop also asks at the hold route, under
-// [hookHoldSeconds], its route set in its own command ([hookHoldRoute]); its
-// `end` marked for the script, since Grok waits on a sub-agent at work, its ask
+// [hookHoldSeconds] ([hookHoldArgs]); its `end` marked for the script, since Grok waits on a sub-agent at work, its ask
 // marked while in flight ([grokOver]), and, under turnCap, the requests left
 // counted off the daemon logs, as the run's count reads them ([Grok.storeRequests]).
 func grokHooks(paths Paths, notes, loads, hold bool, turnCap int, skills []sandbox.Skill) string {
@@ -159,18 +158,18 @@ func grokHooks(paths Paths, notes, loads, hold bool, turnCap int, skills []sandb
 		if !takes && !asks {
 			command = append(command, "-loads-only")
 		}
-		timeout, route := grokHookTimeout, ""
+		timeout := grokHookTimeout
 		if asks {
 			command = append(append(append(command, hookHoldArgs(paths, true)...), "-asking", paths.HoldAsking()),
 				hookCapArgs(turnCap, "-daemon-start", paths.GrokDaemonStart(), "-daemon-logs", paths.GrokDaemonLogs())...)
-			timeout, route = hookHoldSeconds, hookHoldRoute(paths)
+			timeout = hookHoldSeconds
 		}
 		quoted := make([]string, len(command))
 		for i, c := range command {
 			quoted[i] = shellword.Quote(c)
 		}
 		fmt.Fprintf(&b, "[[hooks.%s]]\nhooks = [{ type = \"command\", command = %s, timeout = %d }]\n\n", event,
-			grokTOMLString(route+strings.Join(quoted, " ")), timeout)
+			grokTOMLString(strings.Join(quoted, " ")), timeout)
 	}
 	return b.String()
 }

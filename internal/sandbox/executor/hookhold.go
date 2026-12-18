@@ -18,9 +18,8 @@ import (
 // helper (grok-hook, muse-hook, agy-hook) reports what still runs to the hold
 // route until the engine's word, and hands a note back as the hook's block
 // (internal/notehelper's stopAsk). The hook's limit is [hookHoldSeconds], the
-// note helper reads the route from [holdEnv], set in the hook's own command
-// from [Paths.HoldURL], and the run's script ends a turn's beat once the
-// harness is over ([holdBeatStop]).
+// note helper reads the route from [Paths.HoldURL] itself ([hookHoldArgs]), and
+// the run's script ends a turn's beat once the harness is over ([holdBeatStop]).
 
 // hookHoldSeconds is the limit a run that asks sets on its Stop hook, in
 // seconds: the engine answers within one check interval of a hold's start, at
@@ -47,9 +46,12 @@ func (p Paths) HoldEnded() string { return p.WorkDir() + "/hold-ended" }
 func (p Paths) HoldAsking() string { return p.WorkDir() + "/hold-asking" }
 
 // hookHoldArgs is the note helper's flags that ask at a Stop, and -ended where
-// ended, for a harness whose script must end it.
+// ended, for a harness whose script must end it. The helper reads the route
+// from its file (-hold-file): no word of the hook's command holds it, and no
+// shell sets it, as Muse Code 1.4.25 refuses a plugin whose hook command has a
+// word with a `/` past its start, a shell's script among them (measured).
 func hookHoldArgs(paths Paths, ended bool) []string {
-	args := []string{"-hold-env", holdEnv, "-tries", paths.HoldTries(), "-say", paths.HoldSaid(),
+	args := []string{"-hold-file", paths.HoldURL(), "-tries", paths.HoldTries(), "-say", paths.HoldSaid(),
 		"-beat", paths.HoldBeat(), "-hook-seconds", strconv.Itoa(hookHoldSeconds)}
 	if ended {
 		args = append(args, "-ended", paths.HoldEnded())
@@ -65,14 +67,6 @@ func hookCapArgs(turnCap int, count ...string) []string {
 		return nil
 	}
 	return append([]string{"-limit", strconv.Itoa(turnCap)}, count...)
-}
-
-// hookHoldRoute is the shell words before a Stop hook's note helper that set
-// [holdEnv] for it alone from [Paths.HoldURL]: the route is never on a command
-// line, and a hook's environment is the harness's choice. An unread file leaves
-// it empty, and the helper then asks nothing.
-func hookHoldRoute(paths Paths) string {
-	return holdEnv + "=$(cat " + shellword.Quote(paths.HoldURL()) + " 2> /dev/null) "
 }
 
 // writeHookHold writes the job's hold route, and under the job's other bridge

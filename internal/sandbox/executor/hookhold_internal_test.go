@@ -20,11 +20,14 @@ import (
 // and the engine answers a held run within one check interval of the hold, its
 // last beat and the ask's own tries on top. So the hook that asks is given
 // [hookHoldSeconds], in each harness's own unit, and asks through the note
-// helper with the hold route set in its own command, never on its command line;
-// every other hook keeps its ten seconds.
+// helper reading the hold route from its file, never from its command; every
+// other hook keeps its ten seconds. Muse Code 1.4.25 installs no plugin with a
+// hook command's word holding a `/` past its start (measured), so each of
+// Muse's words is a path from the root, a flag or a value with no `/`.
 //
 // Mutations: the Stop hook kept at ten seconds; the limit at the check alone;
-// Muse's limit in seconds; the route left out of the hook's command.
+// Muse's limit in seconds; the route's file left out of the hook's command;
+// Muse's Stop through a shell.
 func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 	t.Parallel()
 	if want := config.MaxHoldCheckSeconds + int(2*sandbox.HoldBeat/time.Second); hookHoldSeconds < want {
@@ -34,11 +37,11 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
 	asks := func(t *testing.T, harness, command string) {
 		t.Helper()
-		if !strings.Contains(command, holdEnv+"=$(cat '"+paths.HoldURL()+"' 2> /dev/null) ") {
-			t.Errorf("%s's asking Stop hook %q does not set its route", harness, command)
+		if strings.Contains(command, holdEnv) || strings.Contains(command, "cat '"+paths.HoldURL()) {
+			t.Errorf("%s's asking Stop hook %q sets its route in its command", harness, command)
 		}
 		words := strings.ReplaceAll(command, "'", "")
-		for _, part := range []string{"-hold-env " + holdEnv, "-tries " + paths.HoldTries(), "-say " + paths.HoldSaid(),
+		for _, part := range []string{"-hold-file " + paths.HoldURL(), "-tries " + paths.HoldTries(), "-say " + paths.HoldSaid(),
 			"-beat " + paths.HoldBeat(), "-hook-seconds " + strconv.Itoa(hookHoldSeconds)} {
 			if !strings.Contains(words, part) {
 				t.Errorf("%s's asking Stop hook %q lacks %q", harness, command, part)
@@ -69,8 +72,8 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 	t.Run("muse", func(t *testing.T) {
 		t.Parallel()
 		ask := museAsks(sandbox.RunRequest{Hold: "https://engine.example.com/hold"}, paths)
-		raw, err := musePluginManifest(paths.MuseNoteHelper(), paths.MuseTakeConfig(), true, false, nil, ask,
-			hookHoldRoute(paths))
+		raw, err := musePluginManifest(paths.MuseNoteHelper(), paths.MuseTakeConfig(), true, true,
+			museNestedCommand(paths), ask)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,17 +90,23 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, h := range manifest.Capabilities.Hooks {
+			for _, word := range h.Command {
+				if strings.Contains(word, "/") && !strings.HasPrefix(word, "/") {
+					t.Errorf("a %s hook's word %q holds a `/` past its start, which Muse reads as the plugin's "+
+						"own file", h.Event, word)
+				}
+			}
 			if h.Event != "Stop" {
 				if h.Timeout != museHookTimeout.Milliseconds() {
 					t.Errorf("a %s hook's limit is %d ms, want %d", h.Event, h.Timeout, museHookTimeout.Milliseconds())
 				}
 				continue
 			}
-			if h.Timeout != int64(hookHoldSeconds)*1000 || len(h.Command) != 3 || h.Command[0] != "sh" {
-				t.Fatalf("the Stop hook is %q at %d ms, want a shell under %d ms", h.Command, h.Timeout,
+			if h.Timeout != int64(hookHoldSeconds)*1000 || h.Command[0] != paths.MuseNoteHelper() {
+				t.Fatalf("the Stop hook is %q at %d ms, want the note helper under %d ms", h.Command, h.Timeout,
 					int64(hookHoldSeconds)*1000)
 			}
-			asks(t, "Muse", h.Command[2])
+			asks(t, "Muse", strings.Join(h.Command, " "))
 		}
 	})
 

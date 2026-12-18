@@ -1156,7 +1156,7 @@ func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 		return nil
 	}
 	manifest, err := musePluginManifest(paths.MuseNoteHelper(), paths.MuseTakeConfig(), notes, loads, nested,
-		museAsks(req, paths), hookHoldRoute(paths))
+		museAsks(req, paths))
 	if err != nil {
 		return err
 	}

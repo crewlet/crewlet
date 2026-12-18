@@ -38,9 +38,11 @@ func TestTheScriptsEndStopsATurnsBeatLeftRunning(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	p := museScriptHome(t, nil)
-	beat := exec.Command(helper, "-adapter", "hook-beat", "-hold-env", holdEnv, "-tries", p.HoldTries(), //nolint:gosec // the build above
+	if err := os.WriteFile(p.HoldURL(), []byte(srv.URL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	beat := exec.Command(helper, "-adapter", "hook-beat", "-hold-file", p.HoldURL(), "-tries", p.HoldTries(), //nolint:gosec // the build above
 		"-said", "2", "-beat", p.HoldBeat())
-	beat.Env = append(os.Environ(), holdEnv+"="+srv.URL)
 	if err := beat.Start(); err != nil {
 		t.Fatal(err)
 	}
