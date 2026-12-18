@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -33,6 +34,10 @@ var ErrFollowUpsNotYet = errors.New("builtin: a node of the fleet does not read 
 // yet, [ErrFollowUpsNotYet].
 type FollowUpCanceller interface {
 	CancelFollowUp(ctx context.Context, by iam.Actor, handle string, id uuid.UUID) (statelog.Result, error)
+
+	// FollowUps is handle's pending follow-ups, soonest first: whom one
+	// works for joins the decision to cancel it.
+	FollowUps(ctx context.Context, handle string, fresh statelog.Freshness) ([]executordomain.FollowUp, error)
 }
 
 // FollowUpCancelDeps are cancel_followup's dependencies.
@@ -68,8 +73,9 @@ func (d FollowUpCancelDeps) company(turn *turnctx.Turn) *org.Organization {
 
 // cancelFollowUp takes one of a seat's pending follow-ups off: it fires no
 // more, on any node. Decided on the seat's CURRENT handle, as a pause is
-// ([authz.ActionFollowUpCancel]): by the seat's lead or an admin, or by the
-// seat itself on its own. A turn it already started runs on.
+// ([authz.ActionFollowUpCancel]): by the seat's lead or an admin, the person
+// it works for, or the seat itself on its own. A turn it already started runs
+// on.
 type cancelFollowUp struct {
 	deps      FollowUpCancelDeps
 	authorize Authorizer
@@ -143,12 +149,25 @@ func (t *cancelFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if company := t.deps.company(turn); company != nil {
 		seat = company.AgentSeatByHandle(handle)
 	}
-	owner := handle
+	object := authz.Object{Kind: authz.KindPerson, Owner: handle}
 	if seat != nil {
-		owner = seat.Handle()
+		object.Owner = seat.Handle()
 	}
-	if refusal := askAuthority(ctx, t.authorize, authz.ActionFollowUpCancel,
-		authz.Object{Kind: authz.KindPerson, Owner: owner}); refusal != nil {
+	refusal := askAuthority(ctx, t.authorize, authz.ActionFollowUpCancel, object)
+	if refusal != nil && seat != nil && actor.Kind != worklet.AuthorAgent {
+		// WHOM IT WORKS FOR, read only for a person the seat's own arms
+		// refused: they may take off a follow-up that works for them.
+		named, readErr := t.worksFor(ctx, seat.Handle(), id)
+		if readErr != nil {
+			return nodeFailure(ctx, CancelFollowUpTool, readErr, "Could not read "+seat.Handle()+
+				"'s follow-ups", "Nothing was cancelled."), nil
+		}
+		if named != nil {
+			object.Named = named
+			refusal = askAuthority(ctx, t.authorize, authz.ActionFollowUpCancel, object)
+		}
+	}
+	if refusal != nil {
 		return *refusal, nil
 	}
 	if seat == nil {
@@ -173,4 +192,22 @@ func (t *cancelFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	return jsonResult(map[string]any{
 		"handle": seat.Handle(), "followup_id": id.String(), "outcome": string(done.Outcome),
 	})
+}
+
+// worksFor is the seat a person's call to cancel handle's follow-up id may be
+// admitted as, named on the decision's object ([authz.Object.Named]): the
+// seat requester the follow-up works for, none for one not pending or working
+// for no seat. An agent's call is decided on its own seat alone
+// ([authz.ActionFollowUpCancel]'s seatOwn), so it never reads this.
+func (t *cancelFollowUp) worksFor(ctx context.Context, handle string, id uuid.UUID) ([]string, error) {
+	pending, err := t.deps.Canceller.FollowUps(ctx, handle, seatRead)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range pending {
+		if w := f.WorkingFor; f.ID == id && w != nil && w.Kind == types.WorkingForSeat && w.Seat != "" {
+			return []string{w.Seat}, nil
+		}
+	}
+	return nil, nil
 }

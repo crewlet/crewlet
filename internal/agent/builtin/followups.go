@@ -46,9 +46,6 @@ type FollowUpBook interface {
 	// executordomain's writer refuses, or with [ErrFollowUpsNotYet].
 	SetFollowUp(ctx context.Context, asked time.Time, n executordomain.NewFollowUp) (
 		executordomain.FollowUpResult, error)
-
-	// FollowUps is handle's pending follow-ups, soonest first.
-	FollowUps(ctx context.Context, handle string, fresh statelog.Freshness) ([]executordomain.FollowUp, error)
 }
 
 // FollowUpDeps are a seat's follow-up tools' dependencies.

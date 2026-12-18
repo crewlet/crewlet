@@ -33,7 +33,8 @@
   - `internal/engine.TestACompanyWithAnAgentSeatArmsTheLoopForItsFollowUps`
   - `internal/events/types.TestAFollowUpsTaskIsFencedAsTheSeatsOwnEarlierWords`
   - `internal/notify.TestAFollowUpContinuesItsTurnsConversationOrKeysOneOfItsOwn`
-  - `internal/agent/builtin.TestAPersonCancelsAFollowUpAsTheSeatsLeadOrAnAdmin`
+  - `internal/agent/builtin.TestAPersonCancelsAFollowUpAsTheSeatsLeadAnAdminOrWhomItWorksFor`
+  - `internal/agent/builtin.TestAPersonsCancelReadsWhomItWorksForOnlyWhereRefused`
   - `internal/agent/builtin.TestAPinnedRequesterNeverHoldsMoreThanTheTurnThatPinnedIt`
   - `internal/api/queries.TestASeatsFollowUpsAreItsTrail`
   - `internal/authz.TestASeatCancelsItsOwnFollowUpAndNoOtherSeats`
@@ -97,9 +98,10 @@ its own, which ADR-0113, ADR-0120 and ADR-0169 treat as a schedule's.
 The seat schedules, lists and cancels its own through its tools
 (`schedule_followup`, `list_followups`, `cancel_followup`), the seat always the
 turn's (ADR-0113). A person cancels one with the same `cancel_followup` (the
-seat's lead or an admin, ADR-0024); the seat cancels its own and no other
-seat's, even one it leads (`authz`'s own-seat arm). A seat's removal takes its
-follow-ups.
+seat's lead or an admin, ADR-0024), and the person a follow-up works for
+cancels that one, named on the decision beside the leads. The seat cancels its
+own and no other seat's, even one it leads or one that works for it (`authz`'s
+own-seat arm). A seat's removal takes its follow-ups.
 
 **Its limits.** A fire runs more than once only where the ledger cannot say:
 a coordination-store read that fails (the ledger fails open), or a fire whose

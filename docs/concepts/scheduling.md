@@ -612,13 +612,13 @@ outlives the node and the turn that set it
   turn of no conversation keys one of its own, `followup/<seat>/<id>`
   ([Conversation Sessions](conversation-sessions.md#schedules)).
 - **Cancelled by the seat or a person.** The seat cancels its own, and no other
-  seat's, even one it leads. A person reads a seat's pending ones on its
+  seat's, even one it leads or one that works for it. A person reads a seat's pending ones on its
   **Schedules** tab, or every seat's on the company's **Schedules** page (the
   `seat_followups` question, the seat's trail), and cancels one there with
   `cancel_followup`
   ([Cancelling a seat's follow-up](../reference/api-endpoints.md#cancelling-a-seats-follow-up)),
-  if they hold the seat, lead it or are an administrator. A seat's removal takes
-  its follow-ups.
+  if they hold the seat, lead it or are an administrator; the person a
+  follow-up works for cancels that one. A seat's removal takes its follow-ups.
 
 ---
 

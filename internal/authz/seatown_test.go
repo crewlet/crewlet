@@ -8,19 +8,26 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// A SEAT CANCELS ITS OWN FOLLOW-UP AND NO OTHER SEAT'S, AND A PERSON'S RULE IS
-// UNCHANGED (ADR-0212).
+// A SEAT CANCELS ITS OWN FOLLOW-UP AND NO OTHER SEAT'S, AND A PERSON ONE THAT
+// WORKS FOR THEM (ADR-0212).
 //
 // The cto seat leads sre in [nimbus], so the class alone would admit it on
 // sre's follow-up as its lead: the seat's own arm ([authz.SeatOwnOf]) is what
-// refuses it. The person who leads sre and an admin keep their arms; a person
-// who leads nobody is still refused, as not the seat's.
+// refuses it, even on one that works for it. The person who leads sre, an
+// admin and the person a follow-up works for ([authz.Object.Named]) keep
+// their arms; a person who leads nobody is still refused, as not the seat's.
 //
 // Mutation: drop the seatOwn bar from Decide, refuse an unread owner in it,
-// or mark the row human-only again, and this goes red.
+// drop the named arm, or mark the row human-only again, and this goes red.
 func TestASeatCancelsItsOwnFollowUpAndNoOtherSeats(t *testing.T) {
 	t.Parallel()
 	of := func(handle string) authz.Object { return authz.Object{Kind: authz.KindPerson, Owner: handle} }
+	// forOf is handle's follow-up working for the seat requester named.
+	forOf := func(handle, named string) authz.Object {
+		return authz.Object{Kind: authz.KindPerson, Owner: handle, Named: []string{named}}
+	}
+	jane := person("jane.doe")
+	jane.Seat = "jane"
 	for _, c := range []struct {
 		name    string
 		p       iam.Principal
@@ -35,6 +42,9 @@ func TestASeatCancelsItsOwnFollowUpAndNoOtherSeats(t *testing.T) {
 		{"the person leading the seat", personLeading("cto"), of("sre"), true, authz.ReasonLead},
 		{"an admin person", person("jane.doe", iam.GrantAdmin), of("sre"), true, authz.ReasonGrant},
 		{"a person leading nobody", person("jane.doe"), of("sre"), false, authz.ReasonNotSelf},
+		{"the person it works for", jane, forOf("sre", "jane"), true, authz.ReasonAsked},
+		{"a person another works for", jane, forOf("sre", "sam"), false, authz.ReasonNotSelf},
+		{"a seat it works for", seat("cto"), forOf("sre", "cto"), false, authz.ReasonNotSelf},
 	} {
 		d := authz.Decide(t.Context(), c.p, authz.ActionFollowUpCancel, c.object, nimbus(), decidedOn)
 		if d.Unknown() || d.Allowed != c.allowed || d.Reason != c.reason {

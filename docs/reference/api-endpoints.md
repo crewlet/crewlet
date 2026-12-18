@@ -5105,7 +5105,7 @@ It refuses `conflict` for a schedule switched off (`enabled: false`), a company 
 |---|---|
 | `cancel_followup` | `handle` — the agent seat; `followup_id` — the follow-up's id, as [`seat_followups`](#queries) lists it |
 
-**Who may**: the seat's holder, whoever leads it, or `admin`. An agent seat holds the same tool and takes off its own follow-ups alone, never a seat's it leads; its call may leave `handle` out.
+**Who may**: the seat's holder, whoever leads it, `admin`, or the person the follow-up works for. An agent seat holds the same tool and takes off its own follow-ups alone, never a seat's it leads or one that works for it; its call may leave `handle` out.
 
 The dashboard offers it as **Cancel** on a follow-up's row, through `/operator/act`, where the viewer may cancel it.
 

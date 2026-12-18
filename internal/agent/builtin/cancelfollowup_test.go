@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -24,6 +25,14 @@ import (
 type canceller struct {
 	err   error
 	asked []string
+	// pending is what the seat holds, which a person's cancel reads for
+	// whom each works for; readErr fails that read.
+	pending []executordomain.FollowUp
+	readErr error
+}
+
+func (c *canceller) FollowUps(context.Context, string, statelog.Freshness) ([]executordomain.FollowUp, error) {
+	return c.pending, c.readErr
 }
 
 func (c *canceller) CancelFollowUp(_ context.Context, by iam.Actor, handle string,
@@ -55,30 +64,44 @@ func cancelTool(t *testing.T, c *canceller, caller iam.Principal) (tools.Callabl
 
 const followUpID = "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c70"
 
-// A PERSON CANCELS A SEAT'S FOLLOW-UP AS ITS LEAD OR AN ADMIN (ADR-0212): when
-// a seat's later turns start is a person's decision about it, decided on the
-// seat the handle resolves to, so a colleague, and another seat however
-// granted, are refused before anything is asked of the engine, and the person
-// is what the engine is handed to record.
+// A PERSON CANCELS A SEAT'S FOLLOW-UP AS ITS LEAD, AN ADMIN OR WHOM IT WORKS
+// FOR (ADR-0212): when a seat's later turns start is a person's decision
+// about it, decided on the seat the handle resolves to, so a colleague, a
+// person another follow-up works for, and another seat however granted or
+// worked for, are refused before anything is asked of the engine, and the
+// person is what the engine is handed to record.
 //
-// Mutation: decide on another action, admit another seat, or hand the engine
-// the system as its actor, and a case goes red.
-func TestAPersonCancelsAFollowUpAsTheSeatsLeadOrAnAdmin(t *testing.T) {
+// Mutation: decide on another action, admit another seat, name whom another
+// follow-up works for, or hand the engine the system as its actor, and a case
+// goes red.
+func TestAPersonCancelsAFollowUpAsTheSeatsLeadAnAdminOrWhomItWorksFor(t *testing.T) {
 	t.Parallel()
+	forSeat := func(id, seat string) executordomain.FollowUp {
+		return executordomain.FollowUp{ID: uuid.MustParse(id), Handle: "agent-cto",
+			WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: seat, Grants: &[]iam.Grant{}}}
+	}
+	other := uuid.NewString()
 	for _, tc := range []struct {
 		name    string
 		caller  iam.Principal
+		pending []executordomain.FollowUp
 		allowed bool
 	}{
-		{"the seat's lead", boundTo("jane"), true},
-		{"an admin", boundTo("ops", iam.GrantAdmin), true},
-		{"a colleague who leads nobody", boundTo("sam", iam.Apps...), false},
+		{"the seat's lead", boundTo("jane"), nil, true},
+		{"an admin", boundTo("ops", iam.GrantAdmin), nil, true},
+		{"the person it works for", boundTo("sam"), []executordomain.FollowUp{forSeat(followUpID, "sam")}, true},
+		{"a colleague who leads nobody", boundTo("sam", iam.Apps...), nil, false},
+		{"a person another follow-up works for", boundTo("sam"),
+			[]executordomain.FollowUp{forSeat(other, "sam"), forSeat(followUpID, "jane")}, false},
 		{"a seat holding admin", iam.Principal{ID: uuid.New(), Kind: iam.KindSeat, Login: "agent-ceo",
-			Seat: "agent-ceo", Stage: iam.StageActive, Grants: iam.AllGrants}, false},
+			Seat: "agent-ceo", Stage: iam.StageActive, Grants: iam.AllGrants}, nil, false},
+		{"a seat it works for", iam.Principal{ID: uuid.New(), Kind: iam.KindSeat, Login: "agent-ceo",
+			Seat: "agent-ceo", Stage: iam.StageActive}, []executordomain.FollowUp{forSeat(followUpID, "agent-ceo")},
+			false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			c := &canceller{}
+			c := &canceller{pending: tc.pending}
 			tool, ctx := cancelTool(t, c, tc.caller)
 			res, err := tool.Call(ctx, map[string]any{"handle": "@agent-cto", "followup_id": followUpID})
 			if err != nil {
@@ -137,6 +160,38 @@ func TestACancelTheEngineRefusesSaysWhy(t *testing.T) {
 		}
 		if tc.err == nil && len(c.asked) != 0 {
 			t.Errorf("a cancel of %q asked the engine %v", tc.id, c.asked)
+		}
+	}
+}
+
+// A PERSON'S CANCEL READS WHOM THE FOLLOW-UP WORKS FOR ONLY WHERE THE SEAT'S
+// ARMS REFUSED THEM: the seat's lead cancels with the read failing, and a
+// colleague whose read failed cancels nothing and is told it failed, never
+// refused. Mutation: read before deciding, or read the failure as a refusal,
+// and a case goes red.
+func TestAPersonsCancelReadsWhomItWorksForOnlyWhereRefused(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		caller  iam.Principal
+		cancels bool
+	}{
+		{boundTo("jane"), true},
+		{boundTo("sam"), false},
+	} {
+		c := &canceller{readErr: errors.New("the estate is unreachable")}
+		tool, ctx := cancelTool(t, c, tc.caller)
+		res, err := tool.Call(ctx, map[string]any{"handle": "agent-cto", "followup_id": followUpID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case tc.cancels && (res.Failed || len(c.asked) != 1):
+			t.Errorf("%s with the read failing was answered %+v and asked %v, want it cancelled",
+				tc.caller.Seat, res, c.asked)
+		case !tc.cancels && (!res.Failed || errors.Is(res.Cause, builtin.ErrRefused) ||
+			!strings.Contains(res.Output, "Nothing was cancelled") || len(c.asked) != 0):
+			t.Errorf("%s with the read failing was answered %+v and asked %v, want a failure "+
+				"cancelling nothing", tc.caller.Seat, res, c.asked)
 		}
 	}
 }

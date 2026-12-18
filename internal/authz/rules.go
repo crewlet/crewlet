@@ -1550,7 +1550,8 @@ var rules = map[Action]rule{
 		assist: AssistApprove},
 	// A SEAT'S FOLLOW-UP starts its later turns: taking one off is a decision
 	// about when the seat works, as running a schedule is, so its lead's too;
-	// and the seat's own, on its own follow-ups alone ([rule.seatOwn]).
+	// the person it works for, whom the tool names ([Object.Named]); and the
+	// seat's own, on its own follow-ups alone ([rule.seatOwn]).
 	ActionFollowUpCancel: {class: ClassOwnOrLead, seatOwn: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 	// A RUN'S QUESTION IS ITS REQUESTER'S TO ANSWER, or the run's seat's lead's:
