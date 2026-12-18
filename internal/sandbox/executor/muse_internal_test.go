@@ -140,6 +140,37 @@ func TestAMuseRunItsCapStoppedReadsAsCapped(t *testing.T) {
 	}
 }
 
+// A MUSE RUN STARTED AFTER AN EARLIER ONE REPORTED ENDS ON ITS OWN REPORT:
+// one exec may hold several runs, so a later run that never reports reads as
+// a run that stopped before it said how it ended, never as the earlier run's
+// answer; and one that reports reads as its own.
+//
+// Mutation: keep the earlier run's ending past a run's start, and the later
+// run reads as a success with the earlier run's answer.
+func TestAMuseRunStartedAfterAnEarlierOneEndsOnItsOwnReport(t *testing.T) {
+	first := museFixture(t, "plain.stream.jsonl")
+	earlier := (Muse{}).Parse(first)
+	if !earlier.Success || earlier.Text == "" {
+		t.Fatalf("the earlier run reads as %+v, want its answer", earlier)
+	}
+	// THE WOKEN RUN ALONE: every line past the capped run's terminal.
+	woken := museFixture(t, "capped-then-woken.result.jsonl")
+	later := woken[bytes.Index(woken, []byte(`"payload_type":"run.terminal.failed"`)):]
+	later = later[bytes.IndexByte(later, '\n')+1:]
+	if !bytes.Contains(later, []byte(`"payload_type":"run.lifecycle.started"`)) {
+		t.Fatal("capped-then-woken.result.jsonl holds no second run's start")
+	}
+	cut := bytes.Index(later, []byte(`"payload_type":"run.output.delta"`))
+	unreported := bytes.Join([][]byte{first, later[:bytes.LastIndexByte(later[:cut], '\n')+1]}, nil)
+	dec := museDecoded(t, unreported)
+	if res := dec.Result(); dec.Ended() || res.Success || res.Text != "" {
+		t.Errorf("a later run that never reported reads as ended %v, %+v; want unended, no answer", dec.Ended(), res)
+	}
+	if res := (Muse{}).Parse(append(slices.Clone(first), later...)); !res.Success || res.Text == earlier.Text {
+		t.Errorf("a later run that reported reads as %+v, want its own answer, not %q", res, earlier.Text)
+	}
+}
+
 // AN EXEC'S REQUESTS ARE ITS SESSION'S TRACES, every one of its runs':
 // `--max-model-steps` caps each run apart, so the collection holds the exec's
 // whole count to the cap ([Decoder.Requests]), read off the main thread's

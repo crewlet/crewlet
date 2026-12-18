@@ -261,11 +261,12 @@ const museTerminalNeedle = `"kind":"terminal"`
 const museChildMark = "crewlet.child_usage"
 
 // museEvents decodes a Muse Code run's stream ([Decoder]): its answer, off the
-// last `run.terminal.completed` line; how it ended, off the last terminal and
-// any run its cap stopped; the calls for its transcript; its usage, off every
-// `run.usage` and, after the script's mark, its subagents' records. ONE EXEC
-// MAY HOLD SEVERAL RUNS: Muse starts another once a subagent's result arrives
-// after its run ended (measured on 1.4.25).
+// last `run.terminal.completed` line; how it ended, off the last terminal,
+// none where a run started after it, and any run its cap stopped; the calls
+// for its transcript; its usage, off every `run.usage` and, after the script's
+// mark, its subagents' records. ONE EXEC MAY HOLD SEVERAL RUNS: Muse starts
+// another once a subagent's result arrives after its run ended (measured on
+// 1.4.25).
 type museEvents struct {
 	// skips notes a usage line past the read bound ([spendGapper]).
 	skips usageSkips
@@ -445,6 +446,11 @@ func (d *museEvents) Line(line []byte) {
 		case p.Event.Kind == museCandidateKind:
 			d.compactions.line(line)
 		}
+	case "run.lifecycle.started":
+		// A RUN STARTED SINCE THE LAST TERMINAL ENDS ON ITS OWN: an earlier
+		// run's answer or failure is none of its, and one it never reports
+		// reads as such. Capped stays: the exec's cap stopped a run of it.
+		d.answer, d.completed, d.failure, d.failureLine, d.limit = "", false, "", "", ""
 	case "run.terminal.completed":
 		d.flush()
 		d.completed, d.failure, d.failureLine, d.limit = true, "", "", ""
