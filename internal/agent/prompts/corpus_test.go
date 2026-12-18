@@ -110,7 +110,7 @@ func richSkills() *fakeCatalogue {
 func richExecutorInput() ExecutorInput {
 	return ExecutorInput{
 		AvailableTools: []string{
-			"read_file", "comment_on_work_item",
+			"read_file", "comment_on_work_item", "schedule_followup",
 			// The code tools, so the read and write guidance they gate renders.
 			"code_resolve", "code_read", "code_diff", "code_compare", "code_landed_in", "code_log", "code_blame",
 			"code_get_change", "code_search", "code_commit_files", "code_create_repo", "code_merge_change",

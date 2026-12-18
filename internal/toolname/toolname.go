@@ -109,6 +109,12 @@ const (
 // it.
 const WaitForBrowser = "wait_for_browser"
 
+// ScheduleFollowUp schedules a later turn of the calling seat's own
+// (ADR-0212). The builtins implement it and the authority table names its row;
+// here because the executor prompt, which cannot import that table, tells a
+// run holding it that this is how it comes back to work later.
+const ScheduleFollowUp = "schedule_followup"
+
 // A2AAsk asks a colleague agent one question. The builtins implement it, the
 // authority table names its row,
 // and the review prompt tells a reviewer the next round can reach a colleague

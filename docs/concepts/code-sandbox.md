@@ -45,6 +45,8 @@ A run must bound and account for the agent work it starts, and a prompt schedule
 | Pi | none | | 1.6.0: no scheduling tool offered |
 | Antigravity CLI | `schedule` | refused by the run's `PreToolUse` hook with its other denied tools ([Antigravity CLI](#antigravity-cli)) | |
 
+A seat comes back to work later with `schedule_followup` instead, which the engine keeps and fires as a later turn ([A seat's follow-ups](scheduling.md#a-seats-follow-ups)); the executor's system prompt says so, and that the harness's own tools are off, wherever the run holds it.
+
 ---
 ## How a coding task runs
 

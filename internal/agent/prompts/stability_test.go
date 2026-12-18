@@ -60,9 +60,10 @@ func TestExecutorPromptIsByteStableAcrossRounds(t *testing.T) {
 	t.Parallel()
 	seat := lead()
 	frozen := ExecutorInput{
-		// comment_on_work_item and the code tools, so the escalation and
-		// code guidance they gate are inside the bytes held stable.
-		AvailableTools: append([]string{"post_message", "search_knowledge", "comment_on_work_item"},
+		// comment_on_work_item, schedule_followup and the code tools, so the
+		// escalation, follow-up and code guidance they gate are inside the
+		// bytes held stable.
+		AvailableTools: append([]string{"post_message", "search_knowledge", "comment_on_work_item", "schedule_followup"},
 			slices.Concat(CodeHistoryTools(), CodeSearchTools(), CodeWriteTools(), CodeMergeTools())...),
 		ThreadContext: "- **Ana Ruiz (ana)**: staging redirects in a loop",
 	}

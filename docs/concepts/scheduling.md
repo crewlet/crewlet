@@ -581,7 +581,8 @@ outlives the node and the turn that set it
   off ([Tools & MCP](../guides/tools-and-mcp.md#built-in-tools)). The seat, the
   turn and whom it works for come from the turn, never an argument. A harness's
   own scheduling, cron and loop tools are off in a seat's run, which ends with
-  its turn: these are how an agent comes back to work later.
+  its turn: these are how an agent comes back to work later, as the executor's
+  system prompt tells every run that holds `schedule_followup`.
 - **Fired by the same tick, sent until it is confirmed.** Each tick reads the
   follow-ups due across every seat and sends each through the dispatcher a
   schedule's fire takes: claimed in the `fires` slot (scope `followup`, the
