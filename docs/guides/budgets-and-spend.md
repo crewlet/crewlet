@@ -191,6 +191,8 @@ Every figure that sums runs carries how many of them were not read whole (`gappe
 - `reply dropped for a newer message`;
 - `sub-agent cut while working`, where a person or a limit stopped the run.
 
+A run its harness's own cap, or its runner's, stopped there was stopped, even where its collection then counts it past that cap ([What ends a run](../concepts/code-sandbox.md#what-ends-a-run-each-launch-is-published-as-its-own-record)).
+
 Every other gap raises it, a lost request of a stopped run included, and so does the same cut made by a crash or by the kernel ending the run for its memory. So does any gap of a run Crewlet had to kill with its script, stopped or not: even the requests it finished may be uncounted.
 
 Other requests a harness's own record states nothing for are not marked: they are part of how that harness is read, not a read that failed, and its runner's section in [Code sandbox](../concepts/code-sandbox.md#harnesses) says what it leaves out.

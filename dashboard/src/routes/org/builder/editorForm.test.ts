@@ -25,6 +25,7 @@ import {
   seatForm,
   placementLabelsError,
   wholeNumberError,
+  holdCheckError,
   seatParts,
   tokenBudgetErrors,
   unitForm,
@@ -554,6 +555,7 @@ describe("a seat's advanced settings", () => {
       placementLabels: ["region=eu", "tier = gpu"],
       pauseTTL: "0",
       maxTurns: "30",
+      holdCheck: "3600",
       maxRuns: "2",
     };
     const [part] = seatParts("seat:dev", data, initial, form, { editableHandle: false });
@@ -566,6 +568,7 @@ describe("a seat's advanced settings", () => {
         { path: ["placement", "labels"], value: { region: "eu", tier: "gpu" } },
         { path: ["sandbox", "pause_ttl_seconds"], value: 0 },
         { path: ["sandbox", "max_turns"], value: 30 },
+        { path: ["sandbox", "hold_check_seconds"], value: 3600 },
         { path: ["sandbox", "max_concurrent_runs"], value: 2 },
       ],
     });
@@ -585,5 +588,11 @@ describe("a seat's advanced settings", () => {
     expect(wholeNumberError("")).toBeUndefined();
     expect(wholeNumberError("0")).toBeUndefined();
     expect(wholeNumberError("1.5")).toMatch(/whole number/);
+    expect(holdCheckError("")).toBeUndefined();
+    expect(holdCheckError("60")).toBeUndefined();
+    expect(holdCheckError("86400")).toBeUndefined();
+    expect(holdCheckError("59")).toMatch(/from 60 to 86400/);
+    expect(holdCheckError("0")).toMatch(/from 60 to 86400/);
+    expect(holdCheckError("86401")).toMatch(/from 60 to 86400/);
   });
 });

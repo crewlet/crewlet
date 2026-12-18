@@ -36,6 +36,12 @@
 // ties to it). Each listed process is a [Running], its pid AND its start time,
 // checked as it is signalled, since a listing is old the moment it is read.
 //
+// A LISTING SETTLES. macOS copies its process table in one call; Linux reads
+// /proc entry by entry, so a process can fork and exit between the readdir and
+// its own record, leaving a child no reading names. So /proc is listed again
+// after the reading, and what is new read, until a listing adds nothing: a
+// process born after that had a parent the reading holds.
+//
 // [End] ends what a listing names: SIGTERM, a grace, SIGKILL. SIGTERM goes to
 // the first listing alone, as one to a group goes to its members of that moment:
 // what starts after it is the ending's own work, and has the grace. It lists
@@ -43,6 +49,8 @@
 // read: one listing can miss a child born behind it, and one signal reaches no
 // child born after it. A process it signalled is left until it has EXITED,
 // whatever the listing says: one being taken down loses its environment first.
+// [EndUntil] is for a caller the kernel tells when nothing is left (a child
+// subreaper's ECHILD): empty listings do not end it before then.
 //
 // An environment is empty while a process replaces its program, too, so
 // [WithEnv] reads it again until the execve is over: on Linux while the

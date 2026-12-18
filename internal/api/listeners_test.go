@@ -167,6 +167,7 @@ var publishedRoutes = []string{
 	mcpbridge.SteerPattern,
 	mcpbridge.SkillPattern,
 	mcpbridge.BrowserPattern,
+	mcpbridge.HoldPattern,
 	host.PatternBoxInfoRefs,
 	host.PatternBoxUploadPack,
 	host.PatternBoxReceivePack,

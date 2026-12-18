@@ -851,6 +851,20 @@ func worstRow(t *testing.T) PendingRun {
 			Seat: plain(iam.MaxLogin), From: worstAt, To: worstAt, EndedBy: coord.ControlHandedBack,
 			Result: browser.HandBackCouldnt}
 	}
+	// AND THE WORK ITS AGENT LEFT RUNNING, as much as a hold keeps, each id at its
+	// bound and each shown name at a bounded line's widest.
+	workIDs := make([]string, MaxHeldWork)
+	for i := range workIDs {
+		workIDs[i] = fmt.Sprintf("%0*d", MaxWorkIDBytes, i)
+	}
+	hold := &RunHold{Launch: uuid.NewString(), HeldSince: coord.StoredOn[coord.InRuns](worstAt), HeardAt: coord.StoredOn[coord.InRuns](worstAt), HeldForMore: math.MaxInt,
+		NextCheckAt: coord.StoredOn[coord.InRuns](worstAt), HoldBy: HeldByDefault, Choice: HoldKeepOpen, WaitFor: workIDs,
+		Covers: workIDs, Covered: true, Since: coord.StoredOn[coord.InRuns](worstAt), AskAfter: math.MaxInt, Said: math.MaxInt,
+		Why: WhyUnchosen, Open: true, Named: workIDs, Unanswered: math.MaxInt,
+		SaidAt: coord.StoredOn[coord.InRuns](worstAt), Ended: WhyUnchosen}
+	for _, id := range workIDs[:MaxShellsNamed] {
+		hold.HeldFor = append(hold.HeldFor, HeldWork{ID: id, Kind: WorkSubagent, Name: markup(MaxShellNameRunes)})
+	}
 	handBack := paddedTo(t, MaxAnswerBytes, []HandedBack{{ID: uuid.NewString(), Original: uuid.NewString()}},
 		func(h *[]HandedBack, pad string) {
 			(*h)[0].Event = json.RawMessage(`"` + pad + `"`)
@@ -878,7 +892,7 @@ func worstRow(t *testing.T) PendingRun {
 		// release writes none that is no window (BudgetWindow.Valid), and of
 		// the three periods a day spells the widest pair, written as itself.
 		RelaunchRefusedIn: BudgetWindow{Period: period.Day, Label: period.At(period.Day, worstAt, nil).Label},
-		EndedAtDeadline:   true, EndedAtTurnCap: true, EndedPastHarness: true, HostStoreSilentSince: worstAt, HarnessEnd: HarnessEnd(plain(32)),
+		EndedAtDeadline:   true, EndedAtTurnCap: true, EndedPastHarness: true, EndedHeld: HeldUnchecked, HostStoreSilentSince: worstAt, HarnessEnd: HarnessEnd(plain(32)),
 		// A REFUSAL THE SEAT'S HOLDER OWES, its condition at the longest
 		// the record takes, in the bytes that escape the most: nothing but
 		// that bound holds a condition's spelling ([MaxOwedConditionBytes]).
@@ -1015,25 +1029,6 @@ func worstRow(t *testing.T) PendingRun {
 		parked[i] = CallWait{Tool: markup(coord.MaxMCPToolNameBytes), Seq: math.MaxInt, Ask: true,
 			Job: launchID}
 	}
-	// THE JOB'S FOLD-INS, as many as it asks ([MaxJobFoldIns]), each answered,
-	// every name at its widest and its words filling [MaxFoldInBytes]: the
-	// store refuses one past it.
-	foldInJob := uuid.NewString()
-	foldIns := make([]FoldIn, MaxJobFoldIns)
-	for i := range foldIns {
-		f := FoldIn{ID: uuid.NewString(), Launch: foldInJob, Wake: plain(MaxWakeIDBytes), Asker: plain(64),
-			AskerKind: iam.ActorOperator, Conversation: plain(256), Cut: math.MaxInt,
-			Label: provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustExternal,
-				Authors: []provenance.Author{{Kind: iam.ActorOperator, Seat: plain(64)}}},
-			PutTo: handles(MaxFoldInPutTo), AskedAt: worstAt, Answer: FoldInRefuse, AnsweredBy: plain(64),
-			AnsweredByKind: iam.ActorOperator, AnsweredAt: worstAt}
-		size, err := foldInBytes(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.Words = plain(MaxFoldInBytes - size)
-		foldIns[i] = f
-	}
 	// WHAT THE TURN'S CALLS WROTE, as many keys as the row keeps, each at the
 	// one width a key has ([writtenKey]).
 	wroteKeys := make([]string, types.MaxWrittenRecords)
@@ -1073,7 +1068,7 @@ func worstRow(t *testing.T) PendingRun {
 		ParkedInputTokens: math.MaxInt, ParkedOutputTokens: math.MaxInt,
 		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt, ParkedSpendGap: types.SpendUnknown,
 		AskedAt: worstAt, Answer: &answer, AnswerRefusal: refusal, DeclinedAnswers: handles(maxDeclinedAnswers),
-		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds,
+		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds, Hold: hold,
 		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Reason: plain(64), Detail: markup(1 << 10),
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
@@ -1109,7 +1104,6 @@ func worstRow(t *testing.T) PendingRun {
 		HeldFor: Condition(plain(32)), HeldUntil: deadlineAt(worstAt), Holds: math.MaxUint64,
 		Steer: RunSteer{Seat: []byte(plain(512)), Seq: math.MaxInt, Notes: notes, Pulled: uuid.NewString(),
 			Reads: math.MaxInt, Tellings: tellings},
-		FoldIns:     foldIns,
 		ParkedCalls: parked,
 		CreatedAt:   worstAt, UpdatedAt: worstAt,
 	}
@@ -1273,6 +1267,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutHolds.BrowserHolds = nil
 	if holds := whole - encoded(t, withoutHolds); holds > browserHoldRowBytes {
 		t.Errorf("the round's browser holds weigh %d, past their figure %d", holds, browserHoldRowBytes)
+	}
+	withoutHold := run
+	withoutHold.Hold = nil
+	if held := whole - encoded(t, withoutHold); held > holdRowBytes {
+		t.Errorf("the job's hold weighs %d, past its figure %d", held, holdRowBytes)
 	}
 	withoutMedia := run
 	for _, section := range []**SessionCapture{&withoutMedia.Capture, &withoutMedia.Kept, &withoutMedia.Saving} {

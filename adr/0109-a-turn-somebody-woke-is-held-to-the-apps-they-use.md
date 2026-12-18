@@ -3,12 +3,14 @@
 - **Status:** accepted
 - **Authority:** `internal/authz`
 - **Enforced-by:**
-  - `internal/engine.TestAnotherWritersRequestAsksOneFoldInOfTheRequesterAndTheLeads`
-  - `internal/engine.TestOnlyAnotherPersonsOrSeatsRequestIsAFoldInAndOnlyWithAnApprover`
-  - `internal/engine.TestAnApprovedFoldInJoinsAsASteerNamingBothClaimedAndBindingTheTurn`
-  - `internal/engine.TestARefusedOrExpiredFoldInLeavesTheWakeForATurnOfItsOwn`
-  - `internal/engine.TestAJobsFoldInsStopAtTheirBound`
-  - `internal/agent/builtin.TestAFoldInIsAnsweredByTheRequesterOrALeadNeverItsAskerAndOnce`
+  - `internal/engine.TestAnotherWritersRequestIsATurnOfItsOwn`
+  - `internal/engine.TestTheRequestersOwnWakeJoins`
+  - `internal/engine.TestATurnNobodyWokeIsJoinedOnlyByALead`
+  - `internal/engine.TestAnotherWritersWordsNeverReachTheRunningTurn`
+  - `internal/engine.TestASeatWritingForSomebodyIsWeighedAsThem`
+  - `internal/engine.TestASeatWritingForTheRequesterIsTheRequester`
+  - `internal/engine.TestTheFixedRuleAndTheTriageAgreeOnTheRequester`
+  - `internal/engine.TestAWriterWhoseCarrierComposesToNobodyIsNeitherLeadNorRequester`
   - `internal/sandbox.TestPendingStoreContract`
   - `internal/authz.TestARequesterWithoutTheAppRefusesItsVerbs`
   - `internal/authz.TestTheAskedArmAdmitsTheRequesterTheAskNames`
@@ -122,7 +124,7 @@
   - `internal/estate.TestAHomesQueueReadIsReadWholeOrRefused`
   - `internal/gitlet/host.TestABoxPushCarriesWhomItsRunWorksFor`
   - `internal/gitlet/host.TestABoxACredentialsTurnLaunchedPushesOnlyItsSeatsOwnWork`
-  - `internal/engine.TestAnInputWakeFromAnotherWriterJoinsAsInformationAndBindsTheTurn`
+  - `internal/engine.TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn`
   - `internal/agent/prompts.TestAnotherWritersWakeIsToldAsInformation`
 - **Measured:** `iamdomain.BenchmarkRequester`: one seat's requester, its holder and the holder's grants, is about 75 µs a question at people=100 and at people=10000 alike (beside as many removal tombstones), against about 64 µs for the seat's holder alone before. The document's decode adds about a fifth to the seeks, which still dominate. So the grants are read from the document the row already carries, and no column holds them apart.
 - **Cost-when-tried:** the ceiling before this gave every person every app (`internal/engine/requesters.go`: "holding every app and never admin … and never the grants"). A person the company kept off Worklet, Doclet, Chatlet or authoring artifacts could message any agent and have it use the app for them. ADR-0034's "writes for them only what they could write" was false for the authoring app. Worklet, Doclet and Chatlet tools were never decided for the requester at all.
@@ -213,29 +215,30 @@ amendment.
 ## Amendment: a turn may read another writer's input
 
 A turn still works for one requester: its apps, the `WorkingFor` its writes carry and the requester its
-asks hand on are that one's. But a running run may READ another writer's message about its work that the
-busy seat's triage found to be input ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)):
+asks hand on are that one's. But a running run may READ a message about its work from a lead of the seat
+(a person or a seat the chart places above it) that the busy seat's triage found to be input ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)):
 handed as a wake item told as somebody else's information and never a request, claimed once a step reads
 it, its delivery dropped `joined`, and the answer it was owed binding the turn, which answers it in that
-writer's conversation. The turn never acts on another writer's request on its own word: a request waits for
-a turn of its own, held to its own writer.
+writer's conversation. Any other writer's message is a turn of its own (the amendment below).
 
-## Amendment: another writer's request joins only on approval
+## Amendment: another writer's request is a turn of its own
 
-A request from somebody the running turn does not work for joins that turn only on the approval of a person
-who may decide for its work: the turn's requester, or a lead of the seat (the precedent of a held call,
-[ADR-0077](0077-a-tool-call-that-needs-approval-parks-its-run-in-the-shape-a-runs-ask-does.md)). The engine
-puts it once per job and wake as a fold-in on the run's record, to the requester where a person holds that
-seat and to the people among the seat's leads, never the asker; it is answered with `answer_executor` under
-a run's question's authority (`runanswer.FoldIn`: the requester by the self arm, a lead of the seat, or an
-administrator), and never by its asker or a model. Approved, it joins as a steer note under the approver's
-name saying who asked and who approved, the asker's words in their fence, read from the delivery waiting on
-the inbox and never from the record's copy; the turn then works on it with its requester's apps, and the
-answer it was owed binds the turn. Refused, or unanswered when its job ends (the next job's opening clears
-it, so no later approval reaches later work), it waits for a turn of its own. A credential acting as no seat
-has nobody to be asked for, so its request is never one; with nobody to put it to, none is asked. The turn
-still works for one requester: the approval decides that their apps serve this request, and nothing the
-model wrote takes part in deciding it.
+A request runs with its own writer's authority. A wake joins a running turn where its writer is that
+turn's requester, the same principal its carrier composes
+([ADR-0167](0167-a-busy-seats-wake-from-its-requester-joins-the-running-run.md)), or a lead of the seat,
+weighed as [ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md) says.
+**A lead's message to a busy seat joins the running work and runs with the reach of whoever that work is
+for: leads are trusted with their seat's work by design.** The chart that makes a person or a seat a
+lead already lets it steer the seat's turns, so its input and a person lead's steer join the running
+turn as they find it, a turn nobody woke included. A lead counts as a lead when it writes as itself; a
+seat writing for someone else writes as that person, composed as a turn's requester is (its carrier
+first), so it is a lead only where that person leads the seat and the requester only where that person
+is the turn's requester, and a carrier that composes to nobody makes it neither. A wake from any other writer is decided before the
+triage: it is never triaged, filed or absorbed, and no person is asked about it. It waits for a turn of
+its own, worked for its own writer, which takes the seat's other run where it relates to no run and
+otherwise starts once the run it relates to ends
+([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)). A turn nobody woke has no
+requester, so only a lead's wake joins it.
 
 ## Amendment: a requester crosses every ask
 

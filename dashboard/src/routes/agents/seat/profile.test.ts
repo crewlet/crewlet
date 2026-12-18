@@ -319,12 +319,13 @@ describe("the setup card's words", () => {
             mcp: { servers: ["github"] },
             browser: true,
             max_turns: 40,
+            hold_check_seconds: 3600,
             max_concurrent_runs: 2,
           },
         }),
       ),
     ).toBe(
-      "2 setup steps · 2 variables · 1 tool server · a browser · up to 40 turns · 2 runs at once",
+      "2 setup steps · 2 variables · 1 tool server · a browser · up to 40 turns · held runs checked every 1 hour · 2 runs at once",
     );
     // Zero is an explicit "uncapped", said as itself rather than as a cap of 0.
     expect(sandboxWords(role({ sandbox: { max_turns: 0 } }))).toBe("No turn cap");

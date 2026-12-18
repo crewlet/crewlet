@@ -64,8 +64,22 @@ func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
 	case <-over:
 	case <-asked:
 	}
-	self := os.Getpid()
-	return procgroup.End(context.Background(), func() ([]procgroup.Running, error) {
+	self, err := procgroup.Identify(os.Getpid())
+	if err != nil {
+		return fmt.Errorf("job-supervisor: reading its own identity to end the job's processes: %w", err)
+	}
+	return endLeft(context.Background(), func() ([]procgroup.Running, error) {
+		return procgroup.Under(procgroup.Running(self))
+	}, none, grace)
+}
+
+// endLeft ends what list names below this process, given grace, until none
+// closes ([procgroup.EndUntil]): no child is left. Where orphans come back
+// ([orphansComeBack]) that is the kernel's word that nothing is, which listings
+// only approach; elsewhere the listings say the rest.
+func endLeft(ctx context.Context, list func() ([]procgroup.Running, error), none <-chan struct{},
+	grace time.Duration) error {
+	return procgroup.EndUntil(ctx, func() ([]procgroup.Running, error) {
 		select {
 		case <-none:
 			if orphansComeBack {
@@ -74,8 +88,8 @@ func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
 			}
 		default:
 		}
-		return procgroup.Under(self)
-	}, grace, grace)
+		return list()
+	}, none, grace, grace)
 }
 
 // reap waits on every child, the command and each orphan handed to this

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -335,7 +336,7 @@ func codexFreshRoutes(req sandbox.RunRequest, paths Paths) string {
 // AND the rollout lines the run appended record its turn aborted as
 // interrupted (the script's `aborted`): the cap is the run's model responses,
 // and a turn whose last counted response was its final answer completed.
-// Read as [sandbox.Result.RoundCapped] only beside that turn_aborted line
+// Read as [sandbox.Result.StoppedAtCap] only beside that turn_aborted line
 // too, so no other interrupt is taken for the cap.
 const codexCappedEvent = "crewlet.round_cap"
 
@@ -592,7 +593,9 @@ func codexSpawnedRollouts(paths Paths) string {
 const codexSpawnedRecord = `[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"token_usage_record",`
 
 // codexKept matches a rollout line the script appends ([codexRolloutKinds]).
-var codexKept = regexp.MustCompile(codexRolloutKinds)
+var codexKept = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(codexRolloutKinds)
+})
 
 // codexPointer defines the script's `rollout`: the rollout of the thread the
 // run reported, named in [Paths.CountRecord] with the lines it held as the run

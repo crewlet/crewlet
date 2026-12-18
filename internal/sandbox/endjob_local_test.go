@@ -170,9 +170,12 @@ func TestADirectBoxKillsEveryProcessOfItsJobAndKeepsTheBox(t *testing.T) {
 }
 
 // killSent reports whether pid has been sent SIGKILL: it has exited (zombie
-// or gone) or a SIGKILL is pending. On Linux the pending sets in
-// /proc/<pid>/status hold a group SIGKILL from kill(2)'s return until reaping,
-// so a kill not yet acted on still reads as sent; elsewhere only exit counts.
+// or gone), is exiting, or a SIGKILL is pending. On Linux the pending sets in
+// /proc/<pid>/status hold a group SIGKILL from kill(2)'s return until the
+// exit begins, and the stat record's flags say PF_EXITING from then until it
+// is a zombie: a kill in a bubble returns in no real time, and a large process
+// takes a while to exit, in which the kernel drops a signal sent to it.
+// Elsewhere only exit counts.
 func killSent(t *testing.T, pid int) bool {
 	t.Helper()
 	proc, found, err := procgroup.Inspect(pid)
@@ -184,6 +187,9 @@ func killSent(t *testing.T, pid int) bool {
 	}
 	if runtime.GOOS != "linux" {
 		return false
+	}
+	if exiting(t, pid) {
+		return true
 	}
 	status, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
 	if errors.Is(err, fs.ErrNotExist) {
@@ -206,6 +212,32 @@ func killSent(t *testing.T, pid int) bool {
 		}
 	}
 	return false
+}
+
+// pfExiting is the kernel's PF_EXITING, set in a process's flags as its exit
+// begins (include/linux/sched.h).
+const pfExiting = 0x4
+
+// exiting reports whether pid's exit has begun, read off the flags of its
+// stat record, the ninth field; a pid gone is past it.
+func exiting(t *testing.T, pid int) bool {
+	t.Helper()
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		t.Fatalf("reading pid %d's flags: %v", pid, err)
+	}
+	words := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
+	if len(words) < 7 {
+		t.Fatalf("pid %d's stat record %q has no flags", pid, stat)
+	}
+	flags, err := strconv.ParseUint(words[6], 10, 64)
+	if err != nil {
+		t.Fatalf("pid %d's flags %q: %v", pid, words[6], err)
+	}
+	return flags&pfExiting != 0
 }
 
 // containerRig is a container box that SHARES THE HOST'S PROCESSES, as an

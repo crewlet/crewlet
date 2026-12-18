@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -42,7 +43,9 @@ const codexRetryNotice = "Reconnecting..."
 // compaction's of its own making, which nothing else says ([codexRetryLog]). A
 // refused request's notice has the status's words in their place, and a
 // connection never made says it waits for the network (measured on 0.171.0).
-var codexResentNotice = regexp.MustCompile(`^Reconnecting\.\.\. \d+/\d+ \(stream disconnected before completion: `)
+var codexResentNotice = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^Reconnecting\.\.\. \d+/\d+ \(stream disconnected before completion: `)
+})
 
 // lostRequest reports whether the stream says a request was lost ([requestLoser]).
 func (d *codexEvents) lostRequest() bool { return d.resent }
@@ -212,7 +215,7 @@ func (d *codexEvents) Line(line []byte) {
 		if !strings.HasPrefix(ev.Message, codexRetryNotice) {
 			d.lastError = ev.Message
 		}
-		d.resent = d.resent || codexResentNotice.MatchString(ev.Message)
+		d.resent = d.resent || codexResentNotice().MatchString(ev.Message)
 		d.transcript.add(activityline.Words(activityline.TagNote, ev.Message))
 	case codexRolloutEvent:
 		d.keepRollout(ev.Line)
@@ -422,12 +425,14 @@ func codexTornUsage(line []byte) bool {
 	if !ok {
 		return false
 	}
-	kind := codexLineKind.FindSubmatch(inner)
+	kind := codexLineKind().FindSubmatch(inner)
 	return kind == nil || string(kind[1]) == "token_usage_record"
 }
 
 // codexLineKind reads the kind a rollout line opens with ([codexRolloutKinds]).
-var codexLineKind = regexp.MustCompile(`^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"([a-z_]+)"`)
+var codexLineKind = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"([a-z_]+)"`)
+})
 
 // figures is what the run's appended rollout lines say, and false where the
 // script appended none or they do not read.
@@ -718,7 +723,7 @@ func (d *codexEvents) Result() sandbox.Result {
 		res.Error = firstNonBlank(d.failure, d.lastError, "the harness produced no answer")
 		switch {
 		case d.roundCapped():
-			res.Error, res.RoundCapped = d.cappedWords(), true
+			res.Error, res.StoppedAtCap = d.cappedWords(), true
 		case d.helperLost && d.failure == "":
 			res.Error = codexHelperLostWords
 		}

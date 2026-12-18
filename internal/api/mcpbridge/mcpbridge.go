@@ -470,6 +470,11 @@ type Session struct {
 	// the call is then answered still running alone.
 	Park func(ctx context.Context, call sandbox.CallWait) (sandbox.AskOutcome, error)
 
+	// Hold answers a box whose main agent rests with work of its own still
+	// running (hold.go). Nil where its box never asks (sandbox.HoldAsker): the
+	// route answers 404 and finish_run is not listed.
+	Hold func(ctx context.Context, report sandbox.HoldReport) (HoldWord, error)
+
 	// Started is told which session the job's box started, the first time a
 	// request of the job reaches an opening of its session, BEFORE that
 	// request is served: fellBack where it came on the job's other token
@@ -1507,6 +1512,10 @@ type binding struct {
 	// its own when the opening opened ([Bridge.Open]) and set before it is
 	// filed, so read-only after.
 	other string
+
+	// nameless is whether the job's box was said to list work with no id
+	// ([Bridge.serveHold]).
+	nameless atomic.Bool
 
 	// ctx is the launch context without its cancellation, what every call runs
 	// under. Held, against the rule, because a call arrives on a request whose

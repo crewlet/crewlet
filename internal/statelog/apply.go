@@ -1,6 +1,7 @@
 package statelog
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -695,22 +696,24 @@ func (r *Runner) Stopped() error {
 }
 
 // ObserveStream takes one LIVE reading of the creation instant of this
-// applier's stream ([StreamCreatedAt]), and answers true the one time it
-// establishes that the stream is not the one this applier started against.
+// applier's stream ([StreamCreatedAt]), and answers the recreation
+// ([ErrStreamRecreated]) the one time it establishes that the stream is not the
+// one this applier started against, nil otherwise. The verdict comes with its
+// sentence: a reanchor can clear it before a second read.
 //
 // TOLD RATHER THAN ASKING: a stream remade under a running node counts from 1
 // at the same generation, so nothing the loop reads sees it. The heartbeat
 // ([PositionHeartbeat]) and the fence on an expectation of zero hand the
 // instant here, so reads and writes consult one verdict. A zero instant
 // ([StreamUnknown]), or a runner with no identity declared, establishes nothing.
-func (r *Runner) ObserveStream(live time.Time) bool {
+func (r *Runner) ObserveStream(live time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.foreign != nil || IdentityOf(r.created, live, true) != StreamRecreated {
-		return false
+		return nil
 	}
 	r.foreign = &foreignStream{keyed: r.created, live: live}
-	return true
+	return r.foreign.err(r.domain.Name(), r.spec.Name)
 }
 
 // RecreationStale reports whether this applier holds a recreation verdict that
@@ -783,21 +786,47 @@ func (r *Runner) ObserveEnd(s Stance, last uint64) (established, reached bool) {
 //     reanchor or adoption.
 //   - [ErrAheadOfLog]: the log's end was last read below the checkpoint; while
 //     it stays below.
-func (r *Runner) StreamIdentity() error {
+func (r *Runner) StreamIdentity() error { return r.Identity().Err }
+
+// IdentityReading is one reading of an applier's identity verdicts, taken
+// under one lock: a reanchor clears them all at once, so two separate reads can
+// find a flag set and its sentence gone.
+type IdentityReading struct {
+	// Err is [Runner.StreamIdentity]'s answer: the first finding, nil while
+	// the log is the one these rows were derived from.
+	Err error
+
+	// Diverged is [Runner.Diverged], held even where Err names another
+	// finding first. When it is true, Err is never nil.
+	Diverged bool
+}
+
+// Identity reads [Runner.StreamIdentity] and [Runner.Diverged] together.
+func (r *Runner) Identity() IdentityReading {
 	r.mu.Lock()
 	foreign, passed, diverged, ahead := r.foreign, r.passed, r.diverged, r.ahead
 	r.mu.Unlock()
+	return IdentityReading{
+		Err:      identityOf(r.domain.Name(), r.spec.Name, foreign, passed, diverged, ahead),
+		Diverged: diverged != nil,
+	}
+}
+
+// identityOf is [Runner.StreamIdentity]'s order over one reading.
+func identityOf(domain, stream string, foreign *foreignStream, passed *passedGeneration,
+	diverged *divergedLog, ahead *aheadOfLog) error {
+
 	switch {
 	case foreign != nil:
-		return foreign.err(r.domain.Name(), r.spec.Name)
+		return foreign.err(domain, stream)
 	case passed != nil:
-		return passed.err(r.domain.Name(), r.spec.Name)
+		return passed.err(domain, stream)
 	case diverged != nil:
 		// Before the end: a divergence is definitive, a checkpoint past the end
 		// may be one member's stale answer, and both can hold at once.
-		return diverged.err(r.spec.Name)
+		return diverged.err(stream)
 	case ahead != nil:
-		return ahead.err(r.spec.Name)
+		return ahead.err(stream)
 	}
 	return nil
 }
@@ -872,77 +901,80 @@ const (
 	checkpointDiverged
 )
 
-// VerifyCheckpoint compares the record the log holds at this applier's
-// checkpoint with the one the checkpoint names, and answers true the one time
-// that establishes that the log diverged from these rows ([ErrLogDiverged]).
+// VerifyCheckpoint compares the log's record at this applier's checkpoint with
+// the one the checkpoint names, and answers the divergence ([ErrLogDiverged])
+// as it was found, the one time it establishes it; nil otherwise. A reanchor
+// clearing the verdict later changes nothing the caller holds.
 //
-// On one stream a sequence names one record for ever (a lagging member holds
-// none, never another), so a different record means a broker restored from an
-// older copy and written past these rows. Two broker instants are compared for
-// EQUALITY, so no clocks are ordered. Asked by the loop after a doubt
-// ([Runner.verifyBeforeApplying]) and by the heartbeat every [PositionHeartbeat]
-// (a restore between doubts or on a stopped loop). A verdict recorded before a
-// restart is recalled first ([Runner.recallDiverged]), so a log that lost the
-// record cannot lift it.
-func (r *Runner) VerifyCheckpoint(ctx context.Context) (bool, error) {
+// On one stream a sequence names one record for ever, so a different record
+// means a broker restored from an older copy and written past these rows. Two
+// broker instants are compared for EQUALITY, so no clocks are ordered. Asked by
+// the loop after a doubt ([Runner.verifyBeforeApplying]) and by the heartbeat
+// every [PositionHeartbeat]. A verdict recorded before a restart is recalled
+// first ([Runner.recallDiverged]), so a log that lost the record cannot lift it.
+func (r *Runner) VerifyCheckpoint(ctx context.Context) (established, err error) {
 	recalled, err := r.recallDiverged(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	_, established, err := r.checkCheckpoint(ctx)
-	return recalled || established, err
+	_, found, err := r.checkCheckpoint(ctx)
+	// At most one is set: an adopted verdict leaves none to establish.
+	if verdict := cmp.Or(recalled, found); verdict != nil {
+		established = verdict.err(r.spec.Name)
+	}
+	return established, err
 }
 
 // recallDiverged makes this runner's divergence verdict durable, or adopts one
-// this node recorded before a restart, and answers true the one time it adopts
-// one.
+// this node recorded before a restart, and answers the verdict the one time it
+// adopts one.
 //
 // A HELD VERDICT NOT YET RECORDED is recorded. With none held, a recorded one is
 // adopted only while it is about the checkpoint this runner stands at (same
 // position, same record): those are the rows it was found against. Any other is
 // about a file a reanchor or adoption replaced, and is removed: those alone end
 // a divergence, never a reading of the log.
-func (r *Runner) recallDiverged(ctx context.Context) (bool, error) {
+func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 	r.mu.Lock()
 	at, consumed, held, stored, rows := r.cursor, r.checkpointAt, r.diverged,
 		r.divergedStored, r.rows
 	r.mu.Unlock()
 	if held != nil {
 		if stored {
-			return false, nil
+			return nil, nil
 		}
 		if err := writeDiverged(ctx, r.node, r.spec.Name, *held, r.now()); err != nil {
-			return false, err
+			return nil, err
 		}
 		r.mu.Lock()
 		if r.diverged == held {
 			r.divergedStored = true
 		}
 		r.mu.Unlock()
-		return false, nil
+		return nil, nil
 	}
 	recorded, found, err := readDiverged(ctx, r.node, r.spec.Name)
 	if err != nil || !found {
-		return false, err
+		return nil, err
 	}
 	// A verdict is only reached against a checkpoint naming a record, so a row
 	// naming another, or none, is another file's.
 	if recorded.at != at || consumed.IsZero() || !sameRecord(recorded.consumed, consumed) {
-		return false, clearDiverged(ctx, r.node, r.spec.Name, recorded)
+		return nil, clearDiverged(ctx, r.node, r.spec.Name, recorded)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.rows != rows || r.diverged != nil {
 		// Re-keyed under the read: the next call judges it afresh.
-		return false, nil
+		return nil, nil
 	}
 	r.diverged, r.divergedStored = &recorded, true
-	return true, nil
+	return &recorded, nil
 }
 
 // checkCheckpoint is [Runner.VerifyCheckpoint], reporting which of the three
-// outcomes it reached.
-func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, bool, error) {
+// outcomes it reached and the verdict it established, if it did.
+func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *divergedLog, error) {
 	// The pair under one lock, read together or not at all.
 	r.mu.Lock()
 	at, consumed, rows := r.cursor, r.checkpointAt, r.rows
@@ -952,29 +984,29 @@ func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, bool, er
 		// none) is compared with nothing; past the end it is unreached.
 		_, last, err := r.log.Bounds(ctx)
 		if err != nil {
-			return 0, false, fmt.Errorf("statelog: read %s's ends to verify the "+
+			return 0, nil, fmt.Errorf("statelog: read %s's ends to verify the "+
 				"checkpoint %s: %w", r.spec.Name, at, err)
 		}
 		if pastEnd(at.Seq, last) {
-			return checkpointUnreached, false, nil
+			return checkpointUnreached, nil, nil
 		}
-		return checkpointSettled, false, nil
+		return checkpointSettled, nil, nil
 	}
 	check, held, err := compareCheckpoint(ctx, r.log, at, consumed)
 	if err != nil || check != checkpointDiverged {
-		return check, false, err
+		return check, nil, err
 	}
 	r.mu.Lock()
 	if r.rows != rows || at.Generation < r.cursor.Generation {
 		r.mu.Unlock()
 		// Rows replaced between the reads: a finding about a copy no longer
 		// held; the next verification reads the current pair.
-		return checkpointSettled, false, nil
+		return checkpointSettled, nil, nil
 	}
-	established := r.diverged == nil
-	if established {
-		r.diverged = &divergedLog{at: at, consumed: consumed, held: held}
-		r.divergedStored = false
+	var established *divergedLog
+	if r.diverged == nil {
+		established = &divergedLog{at: at, consumed: consumed, held: held}
+		r.diverged, r.divergedStored = established, false
 	}
 	r.mu.Unlock()
 	// Recorded at once in the node estate, so a restart after the log lost the

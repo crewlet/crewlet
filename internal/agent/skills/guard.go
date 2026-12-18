@@ -27,8 +27,9 @@ import (
 // ExemptTools are never blocked, whatever a trigger says.
 //
 // Two kinds, each for a reason that is about DEADLOCK rather than policy: the
-// unlock itself (gating it would make the session unrecoverable) and the phase
-// submitters (blocking one bricks the phase — the rescue paths force them).
+// unlock itself (gating it would make the session unrecoverable) and the tools
+// a phase ends with (blocking a submitter bricks the phase — the rescue paths
+// force them — and blocking `finish_run` ends work its agent meant to wait for).
 //
 // A misauthored trigger can then cost a phase some tools; it can never cost
 // the phase.
@@ -36,6 +37,7 @@ var ExemptTools = []string{
 	toolname.LoadToolSkill,
 	toolname.SubmitWork,
 	toolname.SubmitReview,
+	toolname.FinishRun,
 }
 
 // Blocked is a refused call, and what the model must do to proceed.

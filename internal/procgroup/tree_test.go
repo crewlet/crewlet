@@ -22,6 +22,11 @@ func treeLine(pid, parent int, state string) string {
 		pid, state, parent, pid, pid, 1000+pid)
 }
 
+// rootOf is pid's identity in a table [treeLine] wrote.
+func rootOf(pid int) Running {
+	return Running{PID: pid, Start: StartTime(fmt.Sprintf("boot:%d", 1000+pid))}
+}
+
 // pids is who a listing named.
 func pids(running []Running) []int {
 	out := []int{}
@@ -46,12 +51,30 @@ func TestUnderNamesEveryLivingDescendantAlone(t *testing.T) {
 		"21":   {line: treeLine(21, 20, "S")},
 		"self": {line: "not a process"},
 	}, nil)
-	got, err := table.under(10)
+	got, err := table.under(rootOf(10))
 	if err != nil || !slices.Equal(pids(got), []int{11, 13}) {
 		t.Fatalf("under(10) = %v, %v; want 11 and 13", pids(got), err)
 	}
 	if got[0].Start != "boot:1011" {
 		t.Errorf("pid 11 is named with start %q, want its own", got[0].Start)
+	}
+}
+
+// NOTHING IS UNDER A ROOT THAT HAS ENDED. Its pid reissued to another process
+// with children of its own, a listing by the pid alone would hand a stranger's
+// children to whoever ends what the root left.
+//
+// Mutation: list by the pid alone, and 11 is named.
+func TestNothingIsUnderARootWhosePidWasReissued(t *testing.T) {
+	t.Parallel()
+	table := fakeTable(map[string]fakeProc{
+		"1":  {line: treeLine(1, 0, "S")},
+		"10": {line: treeLine(10, 1, "S")},
+		"11": {line: treeLine(11, 10, "S")},
+	}, nil)
+	ended := Running{PID: 10, Start: "boot:999"}
+	if got, err := table.under(ended); err != nil || len(got) != 0 {
+		t.Fatalf("under(%+v) = %v, %v; want nobody", ended, pids(got), err)
 	}
 }
 
@@ -82,9 +105,45 @@ func TestAnOrphanMadeMidScanIsStillUnderItsSubreaper(t *testing.T) {
 		}
 		return []byte(treeLine(12, 10, "S")), nil
 	}
-	got, err := table.under(10)
+	got, err := table.under(rootOf(10))
 	if err != nil || !slices.Equal(pids(got), []int{12}) {
 		t.Fatalf("under(10) = %v, %v; want the orphan 12", pids(got), err)
+	}
+}
+
+// A PROCESS BORN WHILE THE TABLE IS READ IS LISTED. Pid 11 forks 12 and exits
+// after /proc was listed and before 11's record is read, so the first listing
+// holds nobody below 10 and never names 12; the next listing does, and 12,
+// handed to 10, is read. A supervisor that took the first reading for nothing
+// left would end its job while 12 forks on.
+//
+// Mutation: read the names of one listing alone, and 10 has nobody below it.
+func TestAProcessBornWhileTheTableIsReadIsListed(t *testing.T) {
+	t.Parallel()
+	table := fakeTable(map[string]fakeProc{
+		"1":  {line: treeLine(1, 0, "S")},
+		"10": {line: treeLine(10, 1, "S")},
+	}, nil)
+	listings, stat := 0, table.stat
+	table.list = func() ([]string, error) {
+		listings++
+		if listings == 1 {
+			return []string{"1", "10", "11"}, nil
+		}
+		return []string{"1", "10", "12"}, nil
+	}
+	table.stat = func(pid int) ([]byte, error) {
+		switch pid {
+		case 11:
+			return nil, fs.ErrNotExist
+		case 12:
+			return []byte(treeLine(12, 10, "S")), nil
+		}
+		return stat(pid)
+	}
+	got, err := table.under(rootOf(10))
+	if err != nil || !slices.Equal(pids(got), []int{12}) {
+		t.Fatalf("under(10) = %v, %v; want 12, born while the table was read", pids(got), err)
 	}
 }
 
@@ -100,7 +159,7 @@ func TestAHiddenParentEndsTheReadingsAndHidesNobodyElse(t *testing.T) {
 	scans := 0
 	names := table.list
 	table.list = func() ([]string, error) { scans++; return names() }
-	got, err := table.under(10)
+	got, err := table.under(rootOf(10))
 	if err != nil || !slices.Equal(pids(got), []int{11}) {
 		t.Fatalf("under(10) = %v, %v; want 11", pids(got), err)
 	}
@@ -139,38 +198,48 @@ func TestWithEnvMatchesWholeEntriesAndTakesWhatTheyStarted(t *testing.T) {
 }
 
 // AN EMPTY ENVIRONMENT IS READ AGAIN WHILE ITS PROCESS STARTS A PROGRAM, and
-// taken as it is where the process started with none or holds no memory.
+// taken as it is once the execve is over (start_code set), or where the process
+// is a kernel thread or exiting. Mid-execve env_start equals env_end while the
+// kernel counts the strings out, and vsize can read zero: neither says it is
+// over (both measured).
 //
-// Mutation: take the first reading, and the marked process is nobody's.
+// Mutation: take the first reading; judge by env_start and env_end alone; or
+// take a zero vsize as empty for good, and a marked process is nobody's.
 func TestWithEnvReadsAgainWhileAProcessStartsAProgram(t *testing.T) {
 	t.Parallel()
-	// The fields from 23, vsize, to 51, env_end.
-	line := func(pid int, size, start, end string) string {
+	const kthread, exiting, plain = "2097152", "4", "4194560"
+	// Field 9, the flags, and 23, vsize, to 51, env_end, with 26, start_code.
+	line := func(pid int, flags, size, code, start, end string) string {
 		head := strings.Fields(treeLine(pid, 1, "R"))[:22]
+		head[8] = flags
 		rest := slices.Repeat([]string{"1"}, 29)
-		rest[0], rest[27], rest[28] = size, start, end
+		rest[0], rest[3], rest[27], rest[28] = size, code, start, end
 		return strings.Join(append(head, rest...), " ") + "\n"
 	}
 	table := fakeTable(map[string]fakeProc{
 		"1":  {line: treeLine(1, 0, "S")},
-		"10": {line: line(10, "4096", "0", "0")},
-		"11": {line: line(11, "4096", "700", "700")},
-		"12": {line: line(12, "0", "0", "0")},
+		"10": {line: line(10, plain, "4096", "0", "0", "0")},
+		"11": {line: line(11, plain, "4096", "4096", "700", "700")},
+		"12": {line: line(12, kthread, "0", "0", "0", "0")},
+		"13": {line: line(13, plain, "0", "0", "700", "700")},
+		"14": {line: line(14, exiting, "4096", "0", "0", "0")},
 	}, nil)
 	reads := map[int]int{}
 	table.environ = func(pid int) ([]byte, error) {
 		reads[pid]++
-		if pid == 10 && reads[pid] == 3 {
+		if pid == 10 && reads[pid] == 3 || pid == 13 && reads[pid] == 2 {
 			return []byte("MARK=b1\x00"), nil
 		}
 		return nil, nil
 	}
 	got, err := table.withEnv("MARK=b1")
-	if err != nil || !slices.Equal(pids(got), []int{10}) {
-		t.Fatalf("withEnv = %v, %v; want 10", pids(got), err)
+	if err != nil || !slices.Equal(pids(got), []int{10, 13}) {
+		t.Fatalf("withEnv = %v, %v; want 10 and 13", pids(got), err)
 	}
-	if reads[11] != 1 || reads[12] != 1 {
-		t.Errorf("the settled ones were read %d and %d times, want once each", reads[11], reads[12])
+	for _, pid := range []int{11, 12, 14} {
+		if reads[pid] != 1 {
+			t.Errorf("settled %d was read %d times, want once", pid, reads[pid])
+		}
 	}
 }
 
@@ -220,6 +289,63 @@ func TestEndAsksOnceAndKillsOnlyOnceTheGraceIsOver(t *testing.T) {
 		}
 		if !slices.Equal(sent, want) {
 			t.Fatalf("signals sent:\n%v\nwant:\n%v", sent, want)
+		}
+	})
+}
+
+// WHAT NO LISTING SEES IS ENDED WHERE THE KERNEL SAYS IT IS THERE. The first
+// three listings miss a process of the job, as a chain forking and exiting
+// faster than /proc is read is missed: two of them in a row are empty, which
+// [End] takes for nothing left. With gone open until the kernel says so, the
+// listing goes on, finds it, asks it, and ends once gone closes.
+//
+// Mutation: take two empty listings as the end, and it is never signalled.
+func TestEndUntilListsOnUntilTheKernelSaysNothingIsLeft(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		began, gone := time.Now(), make(chan struct{})
+		hidden, alive, listings := Running{PID: 1001, Start: "boot:1"}, true, 0
+		var sent []sentAt
+		err := end(t.Context(), ending{
+			told: map[Running]bool{}, sent: map[Running]bool{}, gone: gone,
+			alive: func(Running) (bool, error) { return alive, nil },
+			list: func() ([]Running, error) {
+				if listings++; listings <= 3 || !alive {
+					return nil, nil
+				}
+				return []Running{hidden}, nil
+			},
+			send: func(r Running, sig os.Signal) error {
+				sent = append(sent, sentAt{r.PID, sig, time.Since(began)})
+				if sig == syscall.SIGTERM && alive {
+					alive = false
+					close(gone)
+				}
+				return nil
+			},
+		}, 5*time.Second, time.Second)
+		want := []sentAt{{1001, syscall.SIGTERM, endScan}, {1001, syscall.SIGCONT, endScan}}
+		if err != nil || !slices.Equal(sent, want) {
+			t.Fatalf("signals sent %v (%v), want it asked once it was listed:\n%v", sent, err, want)
+		}
+	})
+}
+
+// WHAT THE KERNEL STILL HAS IS SAID, after the bound, though no listing names
+// it: a supervisor whose wait has not answered ECHILD does not read as done.
+//
+// Mutation: go by the listings in the kill, and it reads as ended at once.
+func TestEndUntilSaysWhatNoListingNamesIsStillThere(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const wait = 3 * time.Second
+		began := time.Now()
+		err := EndUntil(t.Context(), func() ([]Running, error) { return nil, nil }, make(chan struct{}), 0, wait)
+		if err == nil || !strings.Contains(err.Error(), "no listing names it") {
+			t.Fatalf("EndUntil = %v, want the process no listing named said", err)
+		}
+		if took := time.Since(began); took != wait {
+			t.Errorf("it gave up after %v, want %v", took, wait)
 		}
 	})
 }

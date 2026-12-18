@@ -1656,9 +1656,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	}
 	// A RUN PAST ITS CAP fails next, whatever it reported: decided here, after
 	// the report's success above and nowhere else, so no runner can let a
-	// defeated cap collect as a success ([capVerdict]).
+	// defeated cap collect as a success ([capVerdict]). A RUN ITS OWN ENFORCER
+	// STOPPED ends on its round cap unless the count says it went past it; the
+	// stop itself is kept either way ([sandbox.Result.StoppedAtCap]).
 	count := sandbox.RequestCount{Requests: requests, InFlight: inFlight, Undecided: undecided}
-	if verdict, past := capVerdict(handle.TurnCap, count, result.RoundCapped); past {
+	result.RoundCapped = result.StoppedAtCap
+	if verdict, past := capVerdict(handle.TurnCap, count, result.StoppedAtCap); past {
 		result.Success, result.TurnCapExceeded = false, verdict.exceeded
 		result.RoundCapped = !verdict.exceeded
 		sentences = append(sentences, verdict.sentence)

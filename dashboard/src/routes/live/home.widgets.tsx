@@ -66,7 +66,7 @@ function Executors() {
             <ListItem
               key={run.turn_id}
               href={href(["live", "executors", run.turn_id])}
-              trailing={<RunStatus status={run.status} ending={run.ending} />}
+              trailing={<RunStatus status={run.status} ending={run.ending} hold={run.hold} />}
             >
               <span className="home-widget-line">
                 <span className="truncate">{runTitle(run)}</span>

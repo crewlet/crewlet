@@ -12,7 +12,7 @@
 import { Tag } from "@crewlethq/ui";
 import { WITHHELD_WORDS } from "~/lib/access.ts";
 import { firstBlockText } from "~/lib/markdownText.ts";
-import type { ExecutorEnding, ExecutorRow, ExecutorStatus } from "~/protocol/index.ts";
+import type { ExecutorEnding, ExecutorRow, ExecutorStatus, RunHold } from "~/protocol/index.ts";
 
 /**
  * THE ENGINE'S OWN SIX WORDS, and only those: `sandbox.Active`, in
@@ -64,6 +64,16 @@ export function taskTitle(task: string | undefined): string {
 }
 
 /**
+ * Whether a run is held open for work its agent left running: a running run
+ * whose row carries a hold. ONLY WHILE RUNNING: a held agent asked at a check,
+ * or woken by a note, can put a question to a person and park, and the hold
+ * stays on its row through the park, which is what the run then waits on.
+ */
+export function heldOpen(run: Pick<ExecutorRow, "status" | "ending" | "hold">): boolean {
+  return run.status === "running" && !run.ending && Boolean(run.hold);
+}
+
+/**
  * The engine's own status word, toned.
  *
  * Shared for the same reason `lib/runs.ts`' [useRuns] is: Live now and Home
@@ -73,6 +83,7 @@ export function taskTitle(task: string | undefined): string {
 export function RunStatus({
   status,
   ending,
+  hold,
 }: {
   status: ExecutorStatus;
   /**
@@ -80,6 +91,11 @@ export function RunStatus({
    * draws an ended run as the status it was ended in by forgetting to say.
    */
   ending: ExecutorEnding | null | undefined;
+  /**
+   * What the run is held open for. REQUIRED for the same reason: a held run
+   * drawn as plain `running` reads as its agent still at work ([heldOpen]).
+   */
+  hold: RunHold | null | undefined;
 }) {
   if (ending) {
     // OVER, whatever status it was ended in: the engine's own word for it
@@ -87,6 +103,14 @@ export function RunStatus({
     return (
       <Tag variant="neutral" dot>
         ending
+      </Tag>
+    );
+  }
+  if (heldOpen({ status, ending, hold })) {
+    // WAITING ON ITS OWN WORK, never a person's: the tone a run at work has.
+    return (
+      <Tag variant="info" dot>
+        held open
       </Tag>
     );
   }

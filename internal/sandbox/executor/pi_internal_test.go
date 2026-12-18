@@ -321,9 +321,9 @@ func TestAPiRunsStreamSaysHowItEnded(t *testing.T) {
 			t.Parallel()
 			dec := &piEvents{}
 			got := decodeAll(dec, tc.stream)
-			if got.Success != tc.success || got.RoundCapped != tc.capped || !strings.Contains(got.Error, tc.says) ||
+			if got.Success != tc.success || got.StoppedAtCap != tc.capped || !strings.Contains(got.Error, tc.says) ||
 				got.Text != tc.text {
-				t.Fatalf("result = success %v, capped %v, error %q, text %q", got.Success, got.RoundCapped,
+				t.Fatalf("result = success %v, capped %v, error %q, text %q", got.Success, got.StoppedAtCap,
 					got.Error, got.Text)
 			}
 			if got.InputTokens != tc.input || got.OutputTokens != tc.output || got.Turns != tc.turn {
