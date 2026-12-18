@@ -51,6 +51,10 @@
   - `internal/events/types.TestAPinIsASeatsExpandedGrantsOrAStrangers`
   - `internal/a2a.TestAnAskAndItsAnswerCarryAPinOfTheirOwn`
   - `internal/engine.TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork`
+  - `internal/engine.TestAWriteForTheRequesterUnderAnotherPinIsNeverALeads`
+  - `internal/sandbox.TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor`
+  - `internal/sandbox.TestTwoRunsShareARequesterOnlyUnderOnePin`
+  - `internal/engine.TestNoWordsPassBetweenRunsForOnePersonUnderTwoPins`
   - `internal/engine.TestAHandOnWakesATurnWorkingForWhoeverItCarried`
   - `internal/engine.TestAnAnswerIsWorkedForWhoeverItsAskWasWorkedFor`
   - `internal/events/types.TestAnAgentsWriteStatesWhomItWasMadeFor`
@@ -608,11 +612,16 @@ and the artifacts' comments keep none, handing the carrier on to the turn they w
 reads it. A follow-up's
 apply writes no row for one. So a faulty node's carrier widens nothing.
 
-**A run joins only its own pin.** A wake for a busy seat's run joins it only from the run's
-requester under the run's pin (`engine.isRequester`, `notify.SamePin`); a write under another pin
-starts its own turn. A person's own message carries no carrier, and at most what they hold now, so
-it joins as before. The widest carrier, a seat at `iam.MaxLogin` pinned to
-every grant, is 166 bytes, within Gitlet's `MaxCarrierBytes`. Every domain whose records keep a
+**A run takes in only its own pin.** Every path that hands one turn's words or answer to another
+holds both to one pin (`types.SamePin`, spelled as the partition key spells it): a wake joins a busy
+seat's run only from the run's requester under the run's pin, and a write for the requester under
+another is another writer's, never weighed as a lead's either (`engine.pinApart`); a reply answers a
+parked run only written under its pin (`sandbox.Reply`); and two runs share a requester, to pass
+each other words or wait on each other, only under one pin (`sandbox.SameRequester`). A person's
+own message carries no carrier, and at most what they hold now, so it joins as before.
+
+The widest carrier, a seat at `iam.MaxLogin` pinned to every grant, is 166 bytes, within Gitlet's
+`MaxCarrierBytes`. Every domain whose records keep a
 carrier stamps one carrying grants at a version of its own (`CarrierGrantsVersion`), so an older
 node retains it rather than keep the carrier without them.
 
