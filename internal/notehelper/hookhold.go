@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,9 +25,9 @@ import (
 // engine's word, for at most -hook-seconds, the hook's limit, and hands it back
 // as the harness's block (`say`) or as nothing (`end`, `none`). -say keeps the
 // last note's number, heard at the next Stop; -ended is marked on `end`, for a
-// script whose harness would wait on its work. A turn a block opens is beaten
-// by hook-beat, a process named in -beat, which the next Stop ends, so the two
-// never write the tries record at once.
+// script whose harness would wait on its work. The agent's turn after a block
+// is beaten by hook-beat, a process named in -beat, which the next Stop ends,
+// so the two never write the tries record at once.
 
 // hookHoldMargin is how long before the harness's limit on the hook the ask
 // gives up: a try in flight ends with its context at once, so this covers the
@@ -46,9 +48,13 @@ const hookBeatGone = 5 * time.Second
 // and no line the looks need (a start, an end, a shell's state) comes close.
 const hookLineBytes = 16 << 20
 
-// hookHeadBytes is how much of a line past [hookLineBytes] a count reads, as
-// internal/sandbox/executor's skipHeadBytes is of a line its count skips.
-const hookHeadBytes = 4 << 10
+// hookHeadBytes and hookTailBytes are how much of each end of a line past its
+// bound a count reads, as internal/sandbox/executor's skipHeadBytes and
+// skipTailBytes are of a line its count skips.
+const (
+	hookHeadBytes = 4 << 10
+	hookTailBytes = 16 << 10
+)
 
 // errHookUnread is a run whose source of what runs could not be read at all.
 var errHookUnread = errors.New("what the run leaves running could not be read")
@@ -139,7 +145,7 @@ func (a stopAsk) ask(ctx context.Context, f flags, getenv func(string) string, s
 }
 
 // handed is a `say` whose block was written whole: its number kept in -say,
-// heard at the next Stop, and the turn it opens beaten. A block that was not
+// heard at the next Stop, and the agent's turn after it beaten. A block that was not
 // written leaves both, so the note is said again.
 func (a stopAsk) handed(ctx context.Context, f flags, word holdWord, said int, stderr io.Writer) {
 	if err := writeAtomic(f.say, []byte(strconv.Itoa(word.Said)+"\n")); err != nil {
@@ -148,7 +154,7 @@ func (a stopAsk) handed(ctx context.Context, f flags, word holdWord, said int, s
 	a.given(ctx, f, said, stderr)
 }
 
-// given starts the turn a block opened its beat, said its last note heard.
+// given starts the beat of the agent's turn after a block, said its last note heard.
 func (a stopAsk) given(ctx context.Context, f flags, said int, stderr io.Writer) {
 	if !hookHoldWired(f) || f.beat == "" {
 		return
@@ -228,16 +234,18 @@ func readSaid(path string) int {
 
 // recordTail reads a record a harness appends to, a line at a time, from where
 // it last stopped: a line not yet ended is read whole next time, and one past
-// [hookLineBytes] is passed over. Its first skip lines, an earlier run's, are
-// passed over too, a line past the bound counted among them as the run's
-// count counts it (internal/sandbox/executor's CountRecord). Where long is
-// set, a line past the bound hands it its first [hookHeadBytes].
+// its bound, [hookLineBytes] where bound is 0, is passed over. Its first skip
+// lines, an earlier run's, are passed over too, a line past the bound counted
+// among them as the run's count counts it (internal/sandbox/executor's
+// CountRecord). Where long is set, a line past the bound hands it its first
+// [hookHeadBytes] and its last [hookTailBytes], its line break left out.
 type recordTail struct {
 	path  string
 	skip  int
+	bound int
 	off   int64
 	lines int
-	long  func(head []byte)
+	long  func(head, tail []byte)
 }
 
 // read hands each whole line past the last read to each.
@@ -251,16 +259,21 @@ func (t *recordTail) read(each func(line []byte)) error {
 		return err
 	}
 	r := bufio.NewReaderSize(f, 64<<10)
-	var line, head []byte
+	bound := cmp.Or(t.bound, hookLineBytes)
+	var line, head, tail []byte
 	n, long := 0, false
 	for {
 		part, err := r.ReadSlice('\n')
 		n += len(part)
-		if !long && len(line)+len(part) > hookLineBytes {
+		switch {
+		case long:
+			tail = lastBytes(append(tail, part...), hookTailBytes+1)
+		case len(line)+len(part) > bound:
 			head = append(append(head[:0], line[:min(len(line), hookHeadBytes)]...),
 				part[:min(len(part), max(hookHeadBytes-len(line), 0))]...)
+			tail = lastBytes(append(append(tail[:0], lastBytes(line, hookTailBytes+1)...), part...), hookTailBytes+1)
 			long, line = true, nil
-		} else if !long {
+		default:
 			line = append(line, part...)
 		}
 		switch {
@@ -277,10 +290,18 @@ func (t *recordTail) read(each func(line []byte)) error {
 		case !long:
 			each(line)
 		case t.long != nil:
-			t.long(head)
+			t.long(head, lastBytes(bytes.TrimSuffix(tail, []byte("\n")), hookTailBytes))
 		}
 		line, n, long = line[:0], 0, false
 	}
+}
+
+// lastBytes is b's last n bytes, moved to its start.
+func lastBytes(b []byte, n int) []byte {
+	if len(b) <= n {
+		return b
+	}
+	return append(b[:0], b[len(b)-n:]...)
 }
 
 // lastLine is the last whole line of the file at path, "" for none.

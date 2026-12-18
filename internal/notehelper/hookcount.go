@@ -37,8 +37,8 @@ func hookLeft(limit int, made func() (int, error)) func(context.Context) (*int, 
 // agyStreamCount is an Antigravity CLI run's requests off its job's stream, by
 // internal/sandbox/executor's agyEvents.Requests: one for each agent_response
 // step done and one for each checkpoint done, whose summary requests fire no
-// PreInvocation; a line past [hookLineBytes] is counted by the type its head
-// names, as that count counts a line it skips.
+// PreInvocation; a line past [agyStreamLineBytes] is counted by the type its
+// head or tail names, as that count counts a line it skips.
 type agyStreamCount struct {
 	tail *recordTail
 	n    int
@@ -46,7 +46,7 @@ type agyStreamCount struct {
 
 func newAgyStreamCount(stream string) *agyStreamCount {
 	a := &agyStreamCount{}
-	a.tail = &recordTail{path: stream, long: a.long}
+	a.tail = &recordTail{path: stream, bound: agyStreamLineBytes, long: a.long}
 	return a
 }
 
@@ -73,11 +73,18 @@ func (a *agyStreamCount) line(raw []byte) {
 	}
 }
 
-// long counts the request of a line past the bound, off its head.
-func (a *agyStreamCount) long(head []byte) {
-	if bytes.Contains(head, []byte(`"step_type":"agent_response"`)) ||
-		bytes.Contains(head, []byte(`"step_type":"checkpoint"`)) {
-		a.n++
+// agyStreamLineBytes is the longest stream line the count reads whole: the
+// engine's count's bound (internal/sandbox's MaxFileBytes), so the two judge
+// every line alike and the hook reports what the cap will be held to.
+const agyStreamLineBytes = 32 << 20
+
+// long counts the request of a line past the bound, off its ends.
+func (a *agyStreamCount) long(head, tail []byte) {
+	for _, step := range []string{`"step_type":"agent_response"`, `"step_type":"checkpoint"`} {
+		if bytes.Contains(head, []byte(step)) || bytes.Contains(tail, []byte(step)) {
+			a.n++
+			return
+		}
 	}
 }
 

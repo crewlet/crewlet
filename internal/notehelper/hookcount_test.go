@@ -14,18 +14,21 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, counted off the record
 // the run is counted by: agy's stream's responses and checkpoints done, a line
-// past the bound among them; Grok's daemon log lines past their size at the
+// past the engine's bound among them by either end; Grok's daemon log lines past their size at the
 // launch, each invocation once, a log the launch did not list read whole, one
 // gone since the logs were listed passed over; Muse's traces and compactions'
 // summaries past each record's lines at the launch, its sub-agents' among
 // them. A run with no cap reports none.
 //
 // Mutations: agy's checkpoints, or its line past the bound, not counted, or a
-// step not done counted; a Grok invocation counted twice, a log read from its
+// step not done counted, a line within the engine's bound included, or a
+// long line read off its head alone; a Grok invocation counted twice, a log read from its
 // start, or one gone failing the count; Muse's earlier lines counted, or its
 // sub-agent not.
 func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
@@ -41,14 +44,21 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 		fire func(t *testing.T, ask stopAsk) // its Stop, after what the run made
 		want *int
 	}{
-		{name: "agy", want: new(5), fire: func(t *testing.T, ask stopAsk) {
+		{name: "agy", want: new(4), fire: func(t *testing.T, ask stopAsk) {
+			if agyStreamLineBytes != sandbox.MaxFileBytes {
+				t.Errorf("agy's count reads a line whole within %d bytes, the engine's within %d",
+					agyStreamLineBytes, sandbox.MaxFileBytes)
+			}
 			f, stop, _ := agyStopBox(t, 7)
 			f.stepCap, f.stream = 10, filepath.Join(t.TempDir(), "result.json")
 			write(t, f.stream, strings.Join([]string{agyStreamLine("user_input", "DONE", ""),
 				agyStreamLine("agent_response", "DONE", ""), agyStreamLine("tool", "ACTIVE", ""),
 				agyStreamLine("tool", "DONE", ""), agyStreamLine("agent_response", "ERROR", ""),
 				agyStreamLine("agent_response", "DONE", ""), agyStreamLine("checkpoint", "DONE", ""),
-				agyStreamLine("checkpoint", "DONE", strings.Repeat("x", hookLineBytes)),
+				agyStreamLine("checkpoint", "DONE", strings.Repeat("x", agyStreamLineBytes)),
+				agyStreamLine("agent_response", "ACTIVE", strings.Repeat("x", agyStreamLineBytes*2/3)),
+				`{"event":"step_update","step_update":{"text_delta":"` + strings.Repeat("x", agyStreamLineBytes) +
+					`","step_type":"agent_response"}}` + "\n",
 				agyStreamLine("agent_response", "DONE", ""), `{"event":"result","result":{"status":"SUCCESS"}}` + "\n"},
 				""))
 			fireOn(t.Context(), agyHook, f, ask, stop, hookEnv)
