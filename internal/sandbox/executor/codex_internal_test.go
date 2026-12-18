@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -315,53 +317,72 @@ func TestAHeldCodexRunsLostServerIsWhatItFailedOf(t *testing.T) {
 	}
 }
 
-// A HELD RUN'S FAILED TURN IS READ BY WHAT CODEX-ALIVE SAYS OF ITS SERVER: a
-// dial refused is the work lost, a dial taken the turn's own failure, and one
-// it cannot tell of the turn's own failure too, its error kept in the run's
-// record whatever bytes it holds, so a person can tell that run from the plain
-// one.
+// A HELD RUN'S FAILED NOTE TURN IS READ BY WHAT CODEX-ALIVE SAYS OF ITS
+// SERVER, under every shell a box's image runs: a dial refused is the work the
+// note was said over lost, a dial taken the turn's own failure, and one it
+// cannot tell of the turn's own failure too, its error kept in the run's record
+// whatever bytes it holds. A turn over no work, a delivery's, asks nothing.
 //
-// Mutation: read a status the helper cannot tell by as lost, or as nothing.
+// Mutation: read a status the helper cannot tell by as lost, or as nothing; or
+// probe a turn over no work.
 func TestAHeldCodexRunsFailedTurnIsReadByWhatCodexAliveSays(t *testing.T) {
 	t.Parallel()
+	shells := map[string][]string{"sh": {"/bin/sh"}}
+	for _, name := range []string{"dash", "bash", "busybox", "mksh"} {
+		at := prereqtest.OnPath(t, name, "a box's image may run its scripts under it", "install "+name+", as ci.yml does")
+		shells[name] = []string{at}
+		if name == "busybox" {
+			shells[name] = []string{at, "sh"}
+		}
+	}
 	errText := "dial unix /h/codex.sock: \"odd\" \\ path\n\tsecond line\x01"
-	for name, c := range map[string]struct {
-		status int
-		lost   bool
-		said   string
-	}{
-		"a dial taken":        {0, false, ""},
-		"a dial refused":      {codexHoldLost, true, ""},
-		"no telling":          {1, false, errText},
-		"a refused flag line": {2, false, errText},
-	} {
-		paths := Paths{Home: t.TempDir()}
-		if err := os.MkdirAll(paths.WorkDir(), 0o750); err != nil {
-			t.Fatal(err)
-		}
-		helper := fmt.Sprintf("#!/bin/sh\nprintf '%%s' %s >&2\nexit %d\n", shellword.Quote(errText), c.status)
-		if err := os.WriteFile(paths.CodexNoteHelper(), []byte(helper), 0o700); err != nil { //nolint:gosec // the case's own helper
-			t.Fatal(err)
-		}
-		script := `tf=` + codexNoteFailedEvent + `; ` + codexTurnLost(paths) + `printf '{"type":"%s"}\n' "$tf"`
-		out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output() //nolint:gosec // the case's own script
-		if err != nil {
-			t.Fatalf("%s: the script failed: %v", name, err)
-		}
-		stream := `{"type":"thread.started","thread_id":"x"}` + "\n" +
-			`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"done"}}` + "\n" +
-			`{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}` + "\n" +
-			`{"type":"` + codexNoteEvent + `"}` + "\n" +
-			`{"type":"turn.failed","error":{"message":"stream disconnected"}}` + "\n" + string(out)
-		res := Codex{}.Parse([]byte(stream))
-		if c.lost != (res.Error == codexHoldLostWords) || c.lost == res.Success {
-			t.Errorf("%s: success %v, %q (script said %q); want lost %v", name, res.Success, res.Error, out, c.lost)
-		}
-		record := strings.Join(strings.Fields(res.Transcript), " ")
-		said := strings.Contains(record, strings.TrimSpace(codexServerUnknownWords))
-		if said != (c.said != "") || said && !strings.Contains(record, saidAs(c.said)) {
-			t.Errorf("%s: the record holds %q; want what could not be told %v, with %q", name, res.Transcript,
-				c.said != "", saidAs(c.said))
+	for shell, argv := range shells {
+		for name, c := range map[string]struct {
+			held, status int
+			lost         bool
+			said         string
+		}{
+			"a dial taken":        {2, 0, false, ""},
+			"a dial refused":      {2, codexHoldLost, true, ""},
+			"no telling":          {2, 1, false, errText},
+			"a refused flag line": {2, 2, false, errText},
+			"a turn over no work": {0, codexHoldLost, false, ""},
+		} {
+			name = shell + ": " + name
+			paths := Paths{Home: t.TempDir()}
+			if err := os.MkdirAll(paths.WorkDir(), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			asked := filepath.Join(paths.Home, "asked")
+			helper := fmt.Sprintf("#!/bin/sh\n: > %s\nprintf '%%s' %s >&2\nexit %d\n", shellword.Quote(asked),
+				shellword.Quote(errText), c.status)
+			if err := os.WriteFile(paths.CodexNoteHelper(), []byte(helper), 0o700); err != nil { //nolint:gosec // the case's own helper
+				t.Fatal(err)
+			}
+			script := fmt.Sprintf(`tf=%s; tk=%d; `, codexNoteFailedEvent, c.held) + codexTurnLost(paths) +
+				`printf '{"type":"%s"}\n' "$tf"`
+			out, err := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...).Output() //nolint:gosec // the case's own script
+			if err != nil {
+				t.Fatalf("%s: the script failed: %v", name, err)
+			}
+			if _, err := os.Stat(asked); (err == nil) != (c.held > 0) {
+				t.Errorf("%s: the helper was asked %v; want it asked only over work", name, err == nil)
+			}
+			stream := `{"type":"thread.started","thread_id":"x"}` + "\n" +
+				`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"done"}}` + "\n" +
+				`{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}` + "\n" +
+				`{"type":"` + codexNoteEvent + `"}` + "\n" +
+				`{"type":"turn.failed","error":{"message":"stream disconnected"}}` + "\n" + string(out)
+			res := Codex{}.Parse([]byte(stream))
+			if c.lost != (res.Error == codexHoldLostWords) || c.lost == res.Success {
+				t.Errorf("%s: success %v, %q (script said %q); want lost %v", name, res.Success, res.Error, out, c.lost)
+			}
+			record := strings.Join(strings.Fields(res.Transcript), " ")
+			said := strings.Contains(record, strings.TrimSpace(codexServerUnknownWords))
+			if said != (c.said != "") || said && !strings.Contains(record, saidAs(c.said)) {
+				t.Errorf("%s: the record holds %q; want what could not be told %v, with %q", name, res.Transcript,
+					c.said != "", saidAs(c.said))
+			}
 		}
 	}
 }

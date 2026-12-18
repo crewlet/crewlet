@@ -243,6 +243,31 @@ func TestAHeldCodexRunWhoseServerDiesInItsNoteTurnFailsSayingItsWorkWasLost(t *t
 	}
 }
 
+// A HELD CODEX RUN WHOSE SERVER DIES IN ITS DELIVERY KEEPS ITS ANSWER, MARKED
+// AS A DELIVERY THAT FAILED: the engine said nothing ran, so the turn handing
+// the agent its sub-agents' results held no work to lose, and the run reads as
+// it would unheld.
+//
+// Mutation: probe the delivery's turn as a note's.
+func TestAHeldCodexRunWhoseServerDiesInItsDeliveryKeepsItsAnswer(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+	plantFile(t, filepath.Join(record, "follow-server-dies"), "")
+	route := newHoldRoute(t, `{"do":"end","why":"finished"}`)
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+	if _, err := os.Stat(filepath.Join(record, "server-outlived-kill")); err == nil {
+		t.Fatal("the stand-in's server outlived its kill -9, so its turn failed with the server still there: " +
+			"the case says nothing of a server gone")
+	}
+	if !res.Success || !strings.HasPrefix(res.Text, "done") || !strings.Contains(res.Text, "sub-agents' results failed") {
+		t.Errorf("the run collects success %v, %q (%q); want its answer, the delivery said failed", res.Success,
+			res.Text, res.Error)
+	}
+	if execs := recorded(t, record, "execs"); len(execs) != 2 {
+		t.Errorf("execs %q; want the run's turn and the delivery's", execs)
+	}
+}
+
 // A CAPPED HELD CODEX RUN REPORTS WHAT ITS CAP LEAVES AT REST: the cap less the
 // more of the responses its rollout states and the turns it took, each turn at
 // least one request, as the script stops its turns by.

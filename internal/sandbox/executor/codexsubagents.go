@@ -145,8 +145,8 @@ func codexRun(paths Paths, limit int, hold bool) string {
 			codexAsks(paths), q(paths.CodexSocket()), q(paths.CodexThread()), q(paths.CodexNote()), capped, held)
 		line(`wait "$cp"; hc=$?; if [ "$hc" = %d ]; then printf '{"type":"%s"}\n'; break; fi`,
 			codexHoldLost, codexHoldLostEvent)
-		line(`[ "$hc" = 0 ] && mv -f %[1]s.next %[1]s && read -r hw hn < %[1]s && [ "$hw" != end ] || break`, held)
-		line(`bf=%s; te=%s; tf=%s`, q(paths.CodexNote()), codexNoteEvent, codexNoteFailedEvent)
+		line(`[ "$hc" = 0 ] && mv -f %[1]s.next %[1]s && read -r hw hn hk < %[1]s && [ "$hw" != end ] || break`, held)
+		line(`bf=%s; te=%s; tf=%s; tk=${hk:-0}`, q(paths.CodexNote()), codexNoteEvent, codexNoteFailedEvent)
 		line(`if [ "$hw" != say ]; then`)
 	}
 	line(`%s -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)" -undelivered %[3]s > %[4]s.next & cp=$!`,
@@ -158,7 +158,7 @@ func codexRun(paths Paths, limit int, hold bool) string {
 	line(`{ printf '%%s' %s; tr '\n' ' ' < %s | sed 's/ *$//'; printf '%%s\n' %s; } > %s || break`,
 		q(codexFollowUpHead), owed, q(codexFollowUpTail), follow)
 	if hold {
-		line(`bf=%s; te=%s; tf=%s; fi`, follow, codexFurtherEvent, codexFurtherFailedEvent)
+		line(`bf=%s; te=%s; tf=%s; tk=0; fi`, follow, codexFurtherEvent, codexFurtherFailedEvent)
 	}
 	line(`printf '{"type":"%%s"}\n' %s; %scodex exec --json --remote %s resume "$tid" - < %s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))%s`,
 		turn, beat, sock, brief, beaten)
@@ -177,15 +177,16 @@ func codexAsks(paths Paths) string {
 }
 
 // codexTurnLost is what a held run's script does on a turn that failed, before
-// it says so as tf: A TURN THAT FAILED AS THE SERVER WENT took the run's held
-// work with it, as codex-hold's lost status says. codex-alive dials the server,
-// and a dial refused, or a socket gone, is the server gone. One it cannot tell
-// of is read as the turn's own failure, said in the run's record with its error:
-// a server that went refuses at once, so what is left is a live server's full
+// it says so as tf: A NOTE'S TURN THAT FAILED AS THE SERVER WENT took the work
+// the note was said over (tk) with it, as codex-hold's lost status says; a turn
+// over none, a delivery's, keeps its own failure. codex-alive dials the server:
+// a dial refused, or a socket gone, is the server gone. One it cannot tell of
+// reads as the turn's own failure, said in the run's record with its error: a
+// server that went refuses at once, so what is left is a live server's full
 // backlog or the box's own trouble, never a server gone.
 func codexTurnLost(paths Paths) string {
-	return fmt.Sprintf(`ae=$(%s 2>&1 > /dev/null); case $? in 0) ;; %d) tf=%s ;; *) `+
-		`printf '{"type":"%s","message":"%%s"}\n' "$(printf '%%s' "$ae" | tr '\n' ' ' | tr -d '\000-\037' | sed 's/[\\"]/\\&/g')" ;; esac; `,
+	return fmt.Sprintf(`[ "$tk" = 0 ] || { ae=$(%s 2>&1 > /dev/null); case $? in 0) ;; %d) tf=%s ;; *) `+
+		`printf '{"type":"%s","message":"%%s"}\n' "$(printf '%%s' "$ae" | tr '\n' ' ' | tr -d '\000-\037' | sed 's/[\\"]/\\&/g')" ;; esac; }; `,
 		codexAlive(paths), codexHoldLost, codexHoldLostEvent, codexServerUnknownEvent)
 }
 
