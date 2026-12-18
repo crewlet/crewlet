@@ -135,6 +135,46 @@ func TestADroppedLineIsReadOnAsOnePastTheBound(t *testing.T) {
 	}
 }
 
+// A KEPT READER KEEPS ONLY WHAT IT HOLDS between reads: no buffer once every
+// line it read has ended, its buffer while it holds an unfinished line, and
+// exactly its line's ends (lineEndsBytes) while a line past the bound goes on,
+// however the line's pieces fell.
+//
+// Mutation: empty a buffer rather than release it, or let the ends' buffers
+// grow as they fill, and a case goes red.
+func TestAKeptReaderKeepsOnlyWhatItHolds(t *testing.T) {
+	t.Parallel()
+	r := streamLines{bound: 8 << 10, ends: true}
+	kept := func() int { return cap(r.held) + cap(r.head) + cap(r.tail) }
+	feed := func(src string) {
+		t.Helper()
+		if err := r.read(bufio.NewReaderSize(strings.NewReader(src), lineChunkBytes), false,
+			func([]byte) error { return nil }, func(int64, []byte, []byte) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	feed(strings.Repeat("a", 6<<10) + "\n")
+	if n := kept(); n != 0 {
+		t.Errorf("every line ended, the reader keeps %d bytes; want none", n)
+	}
+	feed(strings.Repeat("b", 3<<10))
+	if n := kept(); n != cap(r.held) || len(r.held) != 3<<10 {
+		t.Errorf("holding a 3 KiB line, the reader keeps %d bytes, %d of them the line; want only its buffer",
+			n, len(r.held))
+	}
+	for _, piece := range []int{6 << 10, 9 << 10, 1 << 10, 12 << 10} {
+		feed(strings.Repeat("c", piece))
+		if n := kept(); n != lineEndsBytes || r.held != nil {
+			t.Fatalf("a line past the bound, %d bytes more of it read: the reader keeps %d bytes, holding %d; "+
+				"want exactly its ends' %d", piece, n, len(r.held), lineEndsBytes)
+		}
+	}
+	feed("\n")
+	if n := kept(); n != 0 {
+		t.Errorf("the line past the bound ended, the reader keeps %d bytes; want none", n)
+	}
+}
+
 // A LINE READER KEEPS ITS PLACE ACROSS READS: a line split between reads is
 // handed on whole once its break arrives, a line past the bound is counted as
 // one across reads, a read that fails hands on nothing and keeps what it had,

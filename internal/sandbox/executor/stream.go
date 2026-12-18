@@ -135,6 +135,10 @@ const (
 	skipTailBytes = 16 << 10
 )
 
+// lineEndsBytes is what a [streamLines] keeps of a line past its bound: its
+// ends, each held in a buffer of exactly its size.
+const lineEndsBytes = skipHeadBytes + skipTailBytes
+
 // undecidedLines is a decoder's count of skipped lines that may hold a model
 // request it could not read ([Decoder.Undecided]).
 type undecidedLines struct{ undecided int }
@@ -185,8 +189,24 @@ type streamLines struct {
 // read hands line and skipped every line br completes, as [readLines] says.
 // At br's end with end set (the stream is whole), an unfinished last line is
 // handed on; without it, the line waits for the next read. br's own failure
-// returns with the place kept, and hands on nothing it cut short.
+// returns with the place kept, and hands on nothing it cut short. Without end
+// the reader is kept for the next read, and keeps no buffer it holds no line
+// in ([streamLines.kept]).
 func (l *streamLines) read(br *bufio.Reader, end bool, line func([]byte) error,
+	skipped func(n int64, head, tail []byte) error) error {
+	err := l.readOn(br, end, line, skipped)
+	if !end && len(l.held) == 0 {
+		l.held = nil
+	}
+	return err
+}
+
+// kept is the bytes the reader keeps between reads: the capacity of its held
+// line's buffer and of its line ends' ([lineEndsBytes]).
+func (l *streamLines) kept() int { return cap(l.held) + cap(l.head) + cap(l.tail) }
+
+// readOn is [streamLines.read] but for what it releases on returning.
+func (l *streamLines) readOn(br *bufio.Reader, end bool, line func([]byte) error,
 	skipped func(n int64, head, tail []byte) error) error {
 	for {
 		chunk, err := br.ReadSlice('\n')
@@ -200,6 +220,7 @@ func (l *streamLines) read(br *bufio.Reader, end bool, line func([]byte) error,
 		case len(l.held)+len(chunk) > l.bound:
 			l.over = int64(len(l.held) + len(chunk))
 			if l.ends {
+				l.makeEnds()
 				l.head = append(l.head[:0], l.held[:min(len(l.held), skipHeadBytes)]...)
 				l.head = append(l.head, chunk[:min(len(chunk), skipHeadBytes-len(l.head))]...)
 				l.tail = l.tail[:0]
@@ -264,11 +285,21 @@ func (l *streamLines) drop() {
 	}
 	l.over = int64(len(l.held))
 	if l.ends {
+		l.makeEnds()
 		l.head = append(l.head[:0], l.held[:min(len(l.held), skipHeadBytes)]...)
 		l.tail = l.tail[:0]
 		l.keepTail(l.held)
 	}
 	l.held = nil
+}
+
+// makeEnds gives a line past the bound buffers of exactly its ends' sizes,
+// which [streamLines.keepTail] and the head's fill never grow: what the reader
+// keeps of the line is [lineEndsBytes], whatever the line.
+func (l *streamLines) makeEnds() {
+	if l.head == nil {
+		l.head, l.tail = make([]byte, 0, skipHeadBytes), make([]byte, 0, skipTailBytes)
+	}
 }
 
 // keepTail keeps the last [skipTailBytes] of the line past bound, b appended.
