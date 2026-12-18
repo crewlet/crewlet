@@ -27,14 +27,25 @@
   - `internal/engine.TestAFollowUpsRecordsWaitForEveryReader`
   - `internal/engine.TestAFollowUpsTurnWorksForItsCarrierWhateverItsWordsSay`
   - `internal/engine.TestOnlyAFollowUpsFireReadsNobodyAsTheSeatsOwnWork`
+  - `internal/engine.TestAFollowUpsFireWorksWithinItsSchedulingTurnsCeiling`
   - `internal/engine.TestAFollowUpsFireSentAgainIsDroppedOnceItsFirstWasWorked`
   - `internal/engine.TestFiresOfOneFollowUpMergeAndOfTwoDoNot`
   - `internal/engine.TestACompanyWithAnAgentSeatArmsTheLoopForItsFollowUps`
   - `internal/events/types.TestAFollowUpsTaskIsFencedAsTheSeatsOwnEarlierWords`
   - `internal/notify.TestAFollowUpContinuesItsTurnsConversationOrKeysOneOfItsOwn`
-  - `internal/agent/builtin.TestAFollowUpsCancelIsTheSeatLeadsAlone`
+  - `internal/agent/builtin.TestAPersonCancelsAFollowUpAsTheSeatsLeadAnAdminOrWhomItWorksFor`
+  - `internal/agent/builtin.TestAPersonsCancelReadsWhomItWorksForOnlyWhereRefused`
   - `internal/agent/builtin.TestAPinnedRequesterNeverHoldsMoreThanTheTurnThatPinnedIt`
   - `internal/api/queries.TestASeatsFollowUpsAreItsTrail`
+  - `internal/authz.TestASeatCancelsItsOwnFollowUpAndNoOtherSeats`
+  - `internal/authz.TestAnOwnSeatRowIsARelationOnAnOwner`
+  - `internal/agent/builtin.TestASeatSchedulesAFollowUpOfItsOwnSeatAlone`
+  - `internal/agent/builtin.TestAFollowUpWorksForTheSchedulingTurnsCeiling`
+  - `internal/agent/builtin.TestEveryFaultOfAFollowUpComesBackAtOnce`
+  - `internal/agent/builtin.TestASeatCancelsItsOwnFollowUpAndNoOtherSeats`
+  - `internal/agent/builtin.TestEveryUntrustedReadIsFenced`
+  - `internal/executordomain.TestAPersonsFollowUpsAreThoseWorkingForTheirSeat`
+  - `internal/api/queries.TestAPersonReadsTheFollowUpsWorkingForThemInOneRead`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -86,8 +97,15 @@ the fire each refuse a follow-up that names nobody, or a seat without its
 grants. The fire continues the scheduling turn's conversation, or keys one of
 its own, which ADR-0113, ADR-0120 and ADR-0169 treat as a schedule's.
 
-A person cancels one with `cancel_followup` (their seat's lead or an admin,
-ADR-0024); the seat cancels its own; a seat's removal takes its follow-ups.
+The seat schedules, lists and cancels its own through its tools
+(`schedule_followup`, `list_followups`, `cancel_followup`), the seat always the
+turn's (ADR-0113). A person reads a seat's as its trail and cancels one with
+the same `cancel_followup` (the seat's lead or an admin, ADR-0024); the person
+a follow-up works for reads and cancels that one, named on the decision beside
+the leads, and reads every seat's working for them in one read, found by the
+seat its row names. The seat cancels its own and no other seat's, even one it leads or
+one that works for it (`authz`'s own-seat arm). A seat's removal takes its
+follow-ups.
 
 **Its limits.** A fire runs more than once only where the ledger cannot say:
 a coordination-store read that fails (the ledger fails open), or a fire whose
@@ -110,8 +128,8 @@ the record-version gate on the log's readers does not cover.
 
 ## What this does not decide
 
-- How a seat schedules one: its tools and their arguments, and the dashboard's
-  view of them.
+- The tools' arguments and the dashboard's view, which
+  `docs/guides/tools-and-mcp.md` and `docs/concepts/scheduling.md` describe.
 - Spend: a fired turn is charged as any turn is (ADR-0019); the cap bounds how
   many there can be, not what each costs.
 - A follow-up across a seat's handle change: a handle is the seat's identity,

@@ -34,7 +34,8 @@ func noteHelperSearch() helperSearch {
 		return helperSearch{dirs: []string{named},
 			looked: fmt.Sprintf("in %s, which %s names, and while it is set the engine looks nowhere else",
 				named, helperbuild.DirEnv),
-			fix: fmt.Sprintf("Put both notehelper-linux-* files there, or unset %s for the engine to look "+
+			fix: fmt.Sprintf("Put the notehelper-* files of this engine's release archive there, or unset %s "+
+				"for the engine to look "+
 				"beside itself, then in %s", helperbuild.DirEnv, sharedHelperDir)}
 	}
 	beside, besideSays := "", "beside the engine (whose path could not be read)"
@@ -46,29 +47,29 @@ func noteHelperSearch() helperSearch {
 	}
 	return helperSearch{dirs: []string{beside, sharedHelperDir},
 		looked: fmt.Sprintf("%s, nor then in %s (%s is unset)", besideSays, sharedHelperDir, helperbuild.DirEnv),
-		fix: fmt.Sprintf("Put both notehelper-linux-* files from the release archive of this engine's version "+
+		fix: fmt.Sprintf("Put the notehelper-* files from the release archive of this engine's version "+
 			"beside it, run `make crewlet` in a checkout of its source, which builds them beside the engine, "+
 			"or name a directory holding them in %s", helperbuild.DirEnv)}
 }
 
-// noteHelperBinary is the note helper's executable for a linux box of arch,
-// by GOARCH's names, read from the first of [noteHelperSearch]'s directories
-// holding it, at each launch. An arch with no build is [errNoHelperBuild]; a
+// noteHelperBinary is the note helper's executable for a box of p, read from
+// the first of [noteHelperSearch]'s directories holding it, at each launch. A
+// platform with no build is [errNoHelperBuild]; a
 // build missing from this install is a refusal that is NOT, so no harness that
 // starts without the helper on an arch it has no build for starts without it
 // here.
-func noteHelperBinary(arch string) ([]byte, error) {
-	if !slices.Contains(helperbuild.Archs, arch) {
-		return nil, fmt.Errorf("executor: no note helper is built for a box of arch %q; the builds are %s: %w",
-			arch, words.And(helperbuild.Archs), errNoHelperBuild)
+func noteHelperBinary(p helperbuild.Platform) ([]byte, error) {
+	if !slices.Contains(helperbuild.Platforms, p) {
+		return nil, fmt.Errorf("executor: no note helper is built for a %s box; the builds are %s: %w",
+			p, words.And(platformNames()), errNoHelperBuild)
 	}
-	return findNoteHelper(arch, noteHelperSearch())
+	return findNoteHelper(p, noteHelperSearch())
 }
 
-// findNoteHelper reads arch's build from the first of search's directories
+// findNoteHelper reads p's build from the first of search's directories
 // holding it.
-func findNoteHelper(arch string, search helperSearch) ([]byte, error) {
-	name := helperbuild.File(arch)
+func findNoteHelper(p helperbuild.Platform, search helperSearch) ([]byte, error) {
+	name := helperbuild.File(p)
 	for _, dir := range search.dirs {
 		if dir == "" {
 			continue
@@ -85,8 +86,8 @@ func findNoteHelper(arch string, search helperSearch) ([]byte, error) {
 			return nil, fmt.Errorf("executor: reading the note helper %s: %w", path, err)
 		}
 	}
-	return nil, fmt.Errorf("executor: no note helper for a linux/%s box: %s is not %s. %s",
-		arch, name, search.looked, search.fix)
+	return nil, fmt.Errorf("executor: no note helper for a %s box: %s is not %s. %s",
+		p, name, search.looked, search.fix)
 }
 
 // sameSource refuses a helper built from other source than this engine's: the

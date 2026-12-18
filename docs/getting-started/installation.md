@@ -114,7 +114,7 @@ go install github.com/crewlet/crewlet/cmd/crewlet@latest
 
 A binary from `go install` carries no note helper, the small program a seat's
 executor writes into its box, so every executor launch is refused until it finds
-one: put the two `notehelper-linux-*` files from the release archive of the same
+one: put the `notehelper-*` files from the release archive of the same
 version beside it, or in a directory `CREWLET_NOTE_HELPER_DIR` names (while that
 is set, the engine looks nowhere else).
 
@@ -152,7 +152,8 @@ gh attestation verify crewlet_<version>_<os>_<arch>.tar.gz --repo crewlet/crewle
 
 Each archive holds the `crewlet` binary, beside it the note helper's builds for
 a linux/amd64 and a linux/arm64 box (`notehelper-linux-amd64`,
-`notehelper-linux-arm64`; keep them beside the binary), `LICENSE`, `NOTICE`, `README.md` and
+`notehelper-linux-arm64`) and, in a macOS archive, for a `direct` box on that
+Mac (`notehelper-darwin-<arch>`; keep them all beside the binary), `LICENSE`, `NOTICE`, `README.md` and
 the third-party notices it redistributes: `THIRD_PARTY_NOTICES.txt` for the Go
 toolchain and every Go module the binary links, and
 `dashboard/THIRD_PARTY_NOTICES.txt` for the embedded dashboard: its npm

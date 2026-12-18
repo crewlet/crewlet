@@ -390,6 +390,14 @@ func (l *logbook) FollowUps(_ context.Context, handle string,
 	return []executordomain.FollowUp{followUpOf(handle)}, nil
 }
 
+func (l *logbook) FollowUpsWorkingFor(_ context.Context, seat, cursor string,
+	fresh statelog.Freshness) (executordomain.FollowUpsPage, error) {
+	l.asked("followups_working_for", fresh)
+	f := followUpOf(cursor)
+	f.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: seat, Grants: &[]iam.Grant{"github"}}
+	return executordomain.FollowUpsPage{FollowUps: []executordomain.FollowUp{f}, Next: "next/" + seat}, nil
+}
+
 func (l *logbook) DueFollowUps(_ context.Context, at time.Time,
 	after executordomain.FollowUpCursor) ([]executordomain.FollowUp, error) {
 	f := followUpOf(after.Handle)
@@ -790,6 +798,15 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	hereDue, err := here.DueFollowUps(ctx, crossedAt, cursor)
 	sameHere(t, "due followups", due, hereDue, err)
 
+	mine, err := reads.FollowUpsWorkingFor(ctx, "ada", "swe", linearizable)
+	if err != nil || len(mine.FollowUps) != 1 || mine.FollowUps[0].Handle != "swe" ||
+		mine.FollowUps[0].WorkingFor.Seat != "ada" || mine.Next != "next/ada" {
+		t.Errorf("followups working for ada = (%+v, %v)", mine, err)
+	}
+	whole(t, "a page of follow-ups", mine)
+	hereMine, err := here.FollowUpsWorkingFor(ctx, "ada", "swe", linearizable)
+	sameHere(t, "followups working for", mine, hereMine, err)
+
 	writes, hereWrites := f.client.ExecutorWrites(), local.ExecutorWrites()
 	begin := beginOf(liveTurn)
 	whole(t, "the case's begin", begin)
@@ -994,7 +1011,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	for _, want := range []string{"head:linearizable", "session:session", "sessions:consistent_prefix",
 		"search:linearizable", "handles:linearizable", "handles:stale", "session_held:linearizable",
 		"box_archive:linearizable", "harness_set:linearizable", "harness_sets:linearizable",
-		"harness_file:linearizable"} {
+		"harness_file:linearizable", "followups_working_for:linearizable"} {
 		if !slices.Contains(book.heard, want) {
 			t.Errorf("the serving node never read %s, as the caller asked: heard %v", want, book.heard)
 		}

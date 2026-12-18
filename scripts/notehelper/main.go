@@ -1,4 +1,4 @@
-// Command notehelper builds the note helper for every box arch into a
+// Command notehelper builds the note helper for every box platform into a
 // directory, by internal/notehelper/helperbuild's recipe:
 //
 //	go run ./scripts/notehelper -out build/notehelper
@@ -41,7 +41,7 @@ func main() {
 
 func run(ctx context.Context, out string, digest bool) error {
 	if !digest {
-		return helperbuild.Build(ctx, helperbuild.GoCommand(), out)
+		return helperbuild.Build(ctx, helperbuild.GoCommand(), out, helperbuild.Platforms)
 	}
 	d, err := helperbuild.SourceDigest(ctx, helperbuild.GoCommand())
 	if err != nil {

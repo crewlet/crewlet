@@ -57,6 +57,8 @@ type ExecutorReader interface {
 	FollowUps(ctx context.Context, handle string, fresh statelog.Freshness) ([]executordomain.FollowUp, error)
 	DueFollowUps(ctx context.Context, at time.Time,
 		after executordomain.FollowUpCursor) ([]executordomain.FollowUp, error)
+	FollowUpsWorkingFor(ctx context.Context, seat, cursor string,
+		fresh statelog.Freshness) (executordomain.FollowUpsPage, error)
 }
 
 // ExecutorWriter is the executor log's write side: exactly the domain writer's
@@ -545,6 +547,24 @@ var opExecutorDueFollowUps = define("executor.due_followups", opRead, executorDo
 		return r.DueFollowUps(ctx, a.At, a.After)
 	}).rowsTo(statelog.AnswerBytes)
 
+type executorFollowUpsWorkingForArgs struct {
+	Seat   string
+	Cursor string
+	Fresh  statelog.Freshness
+}
+
+// One page of every seat's follow-ups working for one seat: what a person's
+// view of their own reads, in one read across the seats.
+var opExecutorFollowUpsWorkingFor = define("executor.followups_working_for", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorFollowUpsWorkingForArgs) (
+		executordomain.FollowUpsPage, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executordomain.FollowUpsPage{}, err
+		}
+		return r.FollowUpsWorkingFor(ctx, a.Seat, a.Cursor, a.Fresh)
+	}).rowsTo(statelog.AnswerBytes)
+
 type executorSetFollowUpArgs struct {
 	Call     executordomain.Call
 	FollowUp executordomain.NewFollowUp
@@ -796,6 +816,14 @@ func (x ExecutorReads) FollowUps(ctx context.Context, handle string,
 func (x ExecutorReads) DueFollowUps(ctx context.Context, at time.Time,
 	after executordomain.FollowUpCursor) ([]executordomain.FollowUp, error) {
 	return call(ctx, x.r, opExecutorDueFollowUps, nil, executorDueFollowUpsArgs{At: at, After: after})
+}
+
+// FollowUpsWorkingFor answers one page of every seat's follow-ups working for
+// seat, after cursor, at the level fresh asks for.
+func (x ExecutorReads) FollowUpsWorkingFor(ctx context.Context, seat, cursor string,
+	fresh statelog.Freshness) (executordomain.FollowUpsPage, error) {
+	return call(ctx, x.r, opExecutorFollowUpsWorkingFor, nil,
+		executorFollowUpsWorkingForArgs{Seat: seat, Cursor: cursor, Fresh: fresh})
 }
 
 // ExecutorWrites is the executor log's writes, answered by a data node whose

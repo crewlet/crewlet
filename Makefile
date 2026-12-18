@@ -431,15 +431,15 @@ dashboard-check: $(UI)/node_modules ## fail if static/dashboard, static/artifact
 
 ##@ The note helper
 
-# internal/notehelper runs IN a box, so it is built per box arch beside the
+# internal/notehelper runs IN a box, so it is built per box platform beside the
 # engine, never committed: the release archives carry the builds beside the
 # binary, the image under /usr/local/share/crewlet, and a checkout beside
 # ./crewlet, where the engine looks, so a make-built engine always has the
 # helper built from its own source. One recipe for all of them
 # (`go doc ./internal/notehelper/helperbuild`).
-NOTEHELPER_FILES := notehelper-linux-amd64 notehelper-linux-arm64
+NOTEHELPER_FILES := notehelper-linux-amd64 notehelper-linux-arm64 notehelper-darwin-amd64 notehelper-darwin-arm64
 
-notehelper: ## build the note helper for every box arch beside ./crewlet
+notehelper: ## build the note helper for every box platform beside ./crewlet
 	$(GO) run ./scripts/notehelper -out $(dir $(BIN))
 
 ##@ The pinned gits

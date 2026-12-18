@@ -3719,10 +3719,15 @@ the tool output of the step in flight. No Codex hook is used, so a note has one
 route and one confirmation.
 
 **The note helper** is a small static program (`internal/notehelper`, built
-for linux amd64 and arm64 wherever the engine is built) that the engine writes
-into the box at each launch, so a box image needs nothing for it. The engine
-reads the build for the box's arch from the directory `CREWLET_NOTE_HELPER_DIR`
-names, and only there while it is set; else beside its own executable (a
+for linux amd64 and arm64 wherever the engine is built, and for macOS on the
+engine's own arch where the engine runs on macOS) that the engine writes into
+the box at each launch, so a box image needs nothing for it. A `direct` box runs
+on the engine's host, so it takes the build of the engine's own platform, asked
+nothing. A `container` or `kubernetes` box is Linux and is asked its machine
+(`uname -sm`, or, with no `uname`, the kernel's `/proc/sys/kernel/arch`, Linux
+6.1 on); one that can say neither, or names another, gets no build, and a run
+that needs the helper is refused there, naming what the box answered. The
+engine reads the build from the directory `CREWLET_NOTE_HELPER_DIR` names, and only there while it is set; else beside its own executable (a
 release archive, `make crewlet`), then under `/usr/local/share/crewlet` (the
 image). An engine that finds none refuses the run, naming where it looked, and
 so does one that finds a helper built from other source than its own (each

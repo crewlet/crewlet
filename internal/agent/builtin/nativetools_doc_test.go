@@ -114,10 +114,12 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 	work.Placer = func(builtin.Actor) builtin.WorkPlacer { return nil }
 	work.Inbox = newFakeTracker()
 	// A SEAT READS THE ATLAS too, so its three tools are a seat's and no
-	// person's alone.
+	// person's alone; and it cancels its own follow-ups with the tool a
+	// person cancels one with.
 	seat, err := builtin.Register(tools.NewRegistry(), builtin.Deps{Work: work,
 		Pages: full.Pages, Knowledge: full.Knowledge, Chat: full.Chat, Code: full.Code,
-		Atlas: builtin.AtlasDeps{Settings: runsAcme}, AtlasRecord: full.AtlasRecord})
+		Atlas: builtin.AtlasDeps{Settings: runsAcme}, AtlasRecord: full.AtlasRecord,
+		FollowUps: full.FollowUps})
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -183,7 +185,7 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 		}
 	}
 	for _, name := range append([]string{builtin.AnswerExecutorTool, builtin.PauseSeatTool,
-		builtin.ResumeSeatTool, builtin.SteerTurnTool, builtin.AtlasRefreshTool, builtin.SaveHomeBoardTool, builtin.RunScheduleTool, builtin.ResetSessionPlansTool, builtin.DeleteSeatMemoryTool, builtin.CancelFollowUpTool, builtin.CodeRepoReadersTool,
+		builtin.ResumeSeatTool, builtin.SteerTurnTool, builtin.AtlasRefreshTool, builtin.SaveHomeBoardTool, builtin.RunScheduleTool, builtin.ResetSessionPlansTool, builtin.DeleteSeatMemoryTool, builtin.CodeRepoReadersTool,
 		builtin.CodeMarkInboxTool, builtin.CodeMarkViewedTool}, append(chatlet.OperatorOnlyTools(),
 		builtin.AtlasWriteTools...)...) {
 		if !slices.Contains(only, name) {

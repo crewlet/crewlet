@@ -55,7 +55,7 @@ const (
 	GroupServers Group = "servers"
 	// GroupColleagues is finding a colleague and asking another agent.
 	GroupColleagues Group = "colleagues"
-	// GroupMemory is the agent's own sessions, and skills.
+	// GroupMemory is the agent's own sessions and follow-ups, and skills.
 	GroupMemory Group = "memory"
 	// GroupGrowth is every growth product's tools (internal/growth), filed
 	// from its catalog.
@@ -97,7 +97,7 @@ var groupWords = map[Group]struct{ label, description string }{
 	GroupColleagues: {"Colleagues",
 		"Finding a colleague, and asking another agent a question."},
 	GroupMemory: {"Memory and skills",
-		"The agent's own sessions, and skills."},
+		"The agent's own sessions and follow-ups, and skills."},
 }
 
 // Label is the group's name as a reader sees it, or the group itself for one
@@ -360,6 +360,9 @@ var filed = []struct {
 
 	{ListSessionsTool, GroupMemory, GateSelf, reachesNoVendor},
 	{ReadSessionTool, GroupMemory, GateSelf, reachesNoVendor},
+	{ListFollowUpsTool, GroupMemory, GateSelf, reachesNoVendor},
+	{ScheduleFollowUpTool, GroupMemory, GateSelf, reachesNoVendor},
+	{CancelFollowUpTool, GroupMemory, GateSelf, reachesNoVendor},
 	{LoadToolSkillTool, GroupMemory, GateSelf, reachesNoVendor},
 }
 

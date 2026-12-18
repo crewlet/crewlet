@@ -74,6 +74,11 @@ func shapeOf(tool string) (rowShape, bool) {
 	role, _ := authz.MinRoleOf(action)
 	grant, _ := authz.SeatGrantOf(action)
 	shape := rowShape{class: class, app: app, role: role, seatGrant: grant}
+	// AN OWN-SEAT ROW IS AN AGENT'S ON ITS OWN ALONE, whatever it admits a
+	// person ([authz.SeatOwnOf]): to an agent it is the caller's own.
+	if own, _ := authz.SeatOwnOf(action); own {
+		shape.class = authz.ClassSelf
+	}
 	if class == authz.ClassOwnRecord || class == authz.ClassOwnOrLead {
 		if s, governed := subjectOf[tool]; governed && aboutTheCaller(s) {
 			shape.class = authz.ClassApp

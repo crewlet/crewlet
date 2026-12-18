@@ -102,7 +102,7 @@ func candidateHome(t *testing.T, names []string) (h checkoutHome, agent, work st
 	for _, name := range names {
 		h.agents = append(h.agents, filepath.Join(agent, name))
 	}
-	bin, err := noteHelperBinary(runtime.GOARCH)
+	bin, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
 	if err != nil {
 		t.Fatal(err)
 	}
