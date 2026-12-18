@@ -74,7 +74,7 @@ func beatPID(t *testing.T, path string) int {
 }
 
 // A TURN'S BEAT IS A PROCESS OF ITS OWN UNTIL THE NEXT STOP OR THE RUN'S END:
-// started for the turn a note opened, it reports the agent working within
+// started for the agent's turn after a note, it reports the agent working within
 // every wait the engine gives and never moves the record's rest; the next
 // Stop ends it, which removes its file after its last try and exits by
 // itself; and one left once the engine forgot the run (404) ends itself.
