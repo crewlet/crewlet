@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
+	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 )
@@ -48,6 +49,9 @@ func TestMain(m *testing.M) {
 	if status, ok := gitlettest.RunHookIfAsked(); ok {
 		os.Exit(status)
 	}
+	// A DIRECT BOX'S JOB runs under this binary as its supervisor, and a node's
+	// readiness starts one to see that it can.
+	jobsupervisor.DispatchIfSupervisor()
 	// THE CASES THAT RE-EXECUTE THIS BINARY: as the node they stop, by a
 	// signal and by taking its broker connection away, as the process a
 	// second interrupt kills, as the engine holding a store's lock

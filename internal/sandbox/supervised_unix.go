@@ -1,0 +1,219 @@
+//go:build linux || darwin
+
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/jobsupervisor"
+	"github.com/crewlet/crewlet/internal/procgroup"
+)
+
+// supervised is argv started under a job's supervisor (go doc
+// ./internal/jobsupervisor), which takes argv's place as the job's recorded
+// process. It stays at the engine's OOM priority, argv raising its own
+// ([oomFirst]): the kernel takes the job before what ends the job.
+func supervised(argv []string) []string {
+	return jobsupervisor.Argv(selfExe(), JobStopGrace, argv)
+}
+
+// supervisorStartWait is how long a supervisor has to say its job runs. One
+// starts in about 40 ms; a start given up on is a run that fails, so this is for
+// a host with hundreds of times less to spare, or a binary that never answers.
+const supervisorStartWait = 30 * time.Second
+
+// listen has proc, started as [supervised] says, report how its job starts.
+func listen(proc *exec.Cmd) (*jobsupervisor.Report, error) { return jobsupervisor.Listen(proc) }
+
+// detachedGap says what a kernel's refusal of a supervisor means for a run.
+const detachedGap = "a process a run detaches is ended only when its box is kept or released: "
+
+// supervisionGap is what a direct cell on this host cannot do for its jobs, ""
+// for a host where it can do it all ([ProbeDirect]); an error is a host where no
+// job starts.
+func supervisionGap() (string, error) {
+	gap, err := jobsupervisor.Probe(selfExe(), supervisorStartWait)
+	if gap != "" {
+		gap = detachedGap + gap
+	}
+	return gap, err
+}
+
+// unsupervised is said once: what the kernel refuses one supervisor of this
+// engine it refuses them all, for as long as the engine runs.
+var unsupervised sync.Once
+
+// logUnsupervised says that box id's job runs with gap, what its supervisor
+// cannot do for it.
+func logUnsupervised(id, gap string) {
+	if gap == "" {
+		return
+	}
+	unsupervised.Do(func() {
+		localLog.Warn("local_sandbox_job_unsupervised", "sandbox_id", id, "detail", detachedGap+gap+
+			"; so it is for every direct job of this engine, and it is said once")
+	})
+}
+
+// supervisorSlack is what a supervisor is given past the grace it gives its
+// job, to send SIGKILL and see the last of it gone: the kernel takes most
+// processes within milliseconds. Past it the engine kills them itself and
+// waits as long again for what is below the supervisor, then for the
+// supervisor, the whole held to [JobKillWait].
+const supervisorSlack = 2 * time.Second
+
+// endSupervised ends the box's job through its supervisor: asked by SIGTERM, it
+// gives every process below it [JobStopGrace], kills what is left, and exits.
+// One that did not within [supervisorSlack] more is killed from here, what is
+// below it first. False where no supervisor is running.
+//
+// ITS EXIT IS NOT THE JOB'S END: one that died, or misjudged what was left,
+// exits beside a job still running. The engine reads the job's group itself,
+// and ends what is left of it from here, in what is left of the grace.
+func endSupervised(ctx context.Context, l boxLayout) bool {
+	supervisor, running := jobSupervisor(l)
+	if !running {
+		return false
+	}
+	asked := time.Now()
+	// THE ONE PROCESS, NEVER ITS GROUP: the supervisor gives the job its
+	// grace, and a signal to the group would reach the job beside it. Asked
+	// before it is continued, so a paused one runs only to end its job.
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGCONT} {
+		if err := supervisor.Signal(sig); err != nil && !errors.Is(err, procgroup.ErrEnded) {
+			logSignal(sig.String(), supervisor.PID, err)
+		}
+	}
+	waited, cancel := context.WithTimeout(ctx, JobStopGrace+supervisorSlack)
+	defer cancel()
+	if awaitEnded(waited, supervisor) {
+		endWhatItLeft(ctx, l, asked)
+		return true
+	}
+	killBelow(ctx, l, supervisorSlack)
+	signalLogged(l, "kill", procgroup.Kill)
+	rest, cancelRest := context.WithTimeout(ctx, JobKillWait-JobStopGrace-2*supervisorSlack)
+	defer cancelRest()
+	awaitJobExit(rest, l)
+	return true
+}
+
+// jobSupervisor is the box's recorded job process while it is running.
+func jobSupervisor(l boxLayout) (procgroup.Running, bool) {
+	leader, found, err := readJobRecord(l)
+	if err != nil || !found {
+		// An unreadable record is said by the group's own signal, which is
+		// withheld for it ([signalJob]).
+		return procgroup.Running{}, false
+	}
+	supervisor := procgroup.Running(leader)
+	running, err := supervisor.Alive()
+	return supervisor, err == nil && running
+}
+
+// endWhatItLeft ends the job's group where the supervisor asked at asked has
+// ended and the group has not, in what is left of the job's grace ([endGroup]).
+//
+// NO STRANGER'S GROUP: with its leader gone, the group's id is read and every
+// signal sent as an unsupervised job's are ([signalJob]), current only while a
+// living member still carries the id, which no kernel hands out meanwhile, and
+// read again before each signal ([procgroup.Leader.Current] names the residual).
+func endWhatItLeft(ctx context.Context, l boxLayout, asked time.Time) {
+	if _, left, err := jobGroup(l); err != nil || left {
+		endGroup(ctx, l, asked)
+	}
+}
+
+// awaitEnded waits for p to end, at most until ctx does: whether it has.
+func awaitEnded(ctx context.Context, p procgroup.Running) bool {
+	tick := time.NewTicker(exitPollInterval)
+	defer tick.Stop()
+	for {
+		if running, err := p.Alive(); err == nil && !running {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+		}
+	}
+}
+
+// killBelow kills every process below the box's supervisor, which is left:
+// SIGKILL alone, nothing of the job continued, and up to wait for them to go.
+func killBelow(ctx context.Context, l boxLayout, wait time.Duration) {
+	if supervisor, running := jobSupervisor(l); running {
+		endBelow(ctx, l.id, supervisor, wait)
+	}
+}
+
+// killBelowPID is [killBelow] for a supervisor its caller holds unreaped, so
+// that pid is still its own as it is named.
+func killBelowPID(ctx context.Context, id string, pid int, wait time.Duration) {
+	supervisor, err := procgroup.Identify(pid)
+	if err != nil {
+		logUnended(id, err)
+		return
+	}
+	endBelow(ctx, id, procgroup.Running(supervisor), wait)
+}
+
+// endBelow kills what is below supervisor, listed under its identity: one that
+// exits on the way lists nothing more, though its pid is reissued.
+func endBelow(ctx context.Context, id string, supervisor procgroup.Running, wait time.Duration) {
+	logUnended(id, procgroup.End(ctx, func() ([]procgroup.Running, error) { return procgroup.Under(supervisor) }, 0, wait))
+}
+
+// signalBelow sends sig to every process below the box's supervisor that left
+// its group, which a signal to the group does not reach. Listed until a listing
+// names nobody new, since a running process forks.
+func signalBelow(l boxLayout, what string, sig syscall.Signal) {
+	supervisor, running := jobSupervisor(l)
+	if !running {
+		return
+	}
+	told := map[procgroup.Running]bool{}
+	for fresh := true; fresh; {
+		below, err := procgroup.Under(supervisor)
+		if err != nil {
+			logUnended(l.id, err)
+			return
+		}
+		fresh = false
+		for _, p := range below {
+			if told[p] {
+				continue
+			}
+			fresh, told[p] = true, true
+			if err := p.Signal(sig); err != nil && !errors.Is(err, procgroup.ErrEnded) {
+				logSignal(what, p.PID, err)
+			}
+		}
+	}
+}
+
+// endMarked ends every process still running that was started in the box
+// ([BoxMarkVar]), given grace between SIGTERM and SIGKILL, or no SIGTERM at
+// zero: what a setup step left behind, and what a job did that killed its own
+// supervisor. Called where the box's work is over, at its keep and its release:
+// a setup step may start a server on purpose, for the run that follows.
+func endMarked(ctx context.Context, l boxLayout, grace time.Duration) {
+	logUnended(l.id, procgroup.End(ctx, func() ([]procgroup.Running, error) {
+		return procgroup.WithEnv(BoxMarkVar + "=" + l.id)
+	}, grace, JobStopGrace))
+}
+
+// logUnended says that a box's processes could not all be ended, nil nothing.
+func logUnended(id string, err error) {
+	if err == nil {
+		return
+	}
+	localLog.Warn("local_sandbox_processes_left", "sandbox_id", id, "error", err.Error(),
+		"detail", "processes started in this box may still be running on the engine host")
+}

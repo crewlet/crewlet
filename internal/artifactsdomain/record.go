@@ -24,7 +24,18 @@ import (
 //     `move`, a create's `folder`, a create of the `brand` artifact kind, and
 //     a version's `brand` stylesheet.
 //   - 3: the `comment` subject kind and its ops (ADR-0154), and `inbox_marks`.
-const RecordVersion = 3
+//   - 4: a comment's carrier pinning the grants its turn held.
+const RecordVersion = CarrierGrantsVersion
+
+// CommentVersion is the version from which a record may be a comment's or an
+// inbox's marks (ADR-0154): what a comment carrying no pinned carrier is
+// stamped at.
+const CommentVersion = 3
+
+// CarrierGrantsVersion is the version from which a record's carrier pins the
+// grants its turn held for a seat ([types.WorkingFor.Grants], ADR-0109): an
+// older build would wake its seat without them, working wider.
+const CarrierGrantsVersion = 4
 
 // baseRecordVersion is the base format, at which the barrier, the trimmed
 // record, a reanchor's generation and every gate are pinned for ever: an older
@@ -56,8 +67,10 @@ var versionedFields = statelog.RecordFields{
 	{Name: "CreatePayload.Kind brand", Since: 2, Op: string(OpCreate), Path: []string{"mutation", "kind"},
 		Equals: string(artifacts.KindBrand)},
 	{Name: "VersionPayload.Brand", Since: 2, Path: []string{"mutation", "version", "brand"}},
-	{Name: "Subject.Kind comment", Since: 3, Path: []string{"subject", "k"}, Equals: string(KindComment)},
-	{Name: "RecordEnvelope.Op inbox_marks", Since: 3, Path: []string{"op"}, Equals: string(OpInboxMarks)},
+	{Name: "Subject.Kind comment", Since: CommentVersion, Path: []string{"subject", "k"}, Equals: string(KindComment)},
+	{Name: "RecordEnvelope.Op inbox_marks", Since: CommentVersion, Path: []string{"op"}, Equals: string(OpInboxMarks)},
+	{Name: "CommentNotify.WorkingFor.Grants", Since: CarrierGrantsVersion,
+		Path: []string{"mutation", "notify", "working_for", "grants"}},
 }
 
 // VersionedFields is the table, for the conformance suite.

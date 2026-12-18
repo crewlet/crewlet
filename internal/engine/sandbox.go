@@ -3021,9 +3021,6 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// wake from the run's requester about its work handed to it. See
 		// wakerouter.go.
 		Busy: e.seatRunsMoved,
-		// AND A FOLD-IN A PERSON ANSWERED is read by the seat's router at
-		// once. See foldin.go.
-		FoldInAnswered: e.nudgeRouter,
 		// A run that stops with a turn still suspended into it takes the
 		// working indicator down with it, whichever way it stopped: the
 		// agent is waiting on a person, or is never coming back at all,
@@ -3247,6 +3244,9 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// session as it works: decided from the coordinator's memory and taken
 		// on its lifetime, never the poll's ([sandbox.WaiterOptions.Save]).
 		Save: rt.coordinator.SaveRunning,
+		// AND A HELD RUN NONE OF WHOSE REPORTS LANDS is over after its seat's
+		// check interval, read at each judgement as its answers' is (runhold.go).
+		HoldCheck: func(handle string) time.Duration { return holdCheckOf(e.Company(), handle) },
 		// AND EVERY PASS RECOUNTS THE NODE'S BOX BUDGET from the runs it lists,
 		// and reclaims paused boxes for a launch that waits on it.
 		Boxes: rt.coordinator,
@@ -3970,11 +3970,14 @@ func (e *Engine) prepareSeatSandbox(ctx context.Context, rt *sandboxRuntime,
 	// resumed while the pass reads the runs, which on a seat already held
 	// (an apply bringing the runtime up) this node's admission alone did not
 	// keep from happening (internal/sandbox's recoverygate.go).
+	handler := queue.Handler(func(ctx context.Context, ev *events.Event) queue.Result {
+		return controlOutcome(ctx, rt.coordinator.OnEvent(ctx, ev))
+	})
+	if e.controlHandler != nil {
+		handler = e.controlHandler(handler)
+	}
 	attach := func(ctx context.Context) error {
-		if err := e.backends.Queue.Subscribe(ctx, control, group,
-			func(ctx context.Context, ev *events.Event) queue.Result {
-				return controlOutcome(ctx, rt.coordinator.OnEvent(ctx, ev))
-			}); err != nil {
+		if err := e.backends.Queue.Subscribe(ctx, control, group, handler); err != nil {
 			return fmt.Errorf("attaching the sandbox control topic: %w", err)
 		}
 		// ATTACHED FROM HERE, whatever recovery says: a release has to

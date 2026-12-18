@@ -50,7 +50,8 @@ const (
 //
 // A REQUEST REFUSED AND WAITING TO BE SENT AGAIN ENDS ON THE SAME LINE, so one after
 // a retry's, nothing answered or asked since, counts only once that retry's delay
-// had passed; where no time says so, it counts.
+// had passed; where no time says so, it counts. Grok writes the line before it exits
+// where it ended by itself too, over a sub-agent's own sub-agent (4 runs of 4).
 const grokUnanswered = `function s(t, a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] } ` +
 	`/^` + grokUsagePrefix + `/ || /^@anysphere\/agent: Running step / { w = 0 } ` +
 	`/^[0-9:.]* *INFO *Retrying a model call meta=[{]/ { w = match($0, /delayMs: [0-9]+/) ? substr($0, RSTART + 9, RLENGTH - 9) / 1000 : 0; from = s($1) } ` +

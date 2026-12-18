@@ -137,6 +137,9 @@ func (b summaryBox) asking(ctx context.Context, counts, summary bool) sandbox.Ma
 // Mutation: drop the share's term from the base tier, or never take the slot
 // past the share: a case fails.
 func TestABoxReadsSummaryIsBudgeted(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	for _, h := range summaryHeldBoxes() {
 		got := h.box(t, summaryWords(64), 0).read(t)
 		if !strings.Contains(got.Text, summaryWords(64)) {
@@ -276,6 +279,9 @@ func TestASummaryWhoseWaitEndedUnmetIsUnreadForIt(t *testing.T) {
 // Mutation: drop the summary's term from the chain pass's figure: this goes
 // red.
 func TestAChainsPassHoldsItsSummaryWithinItsTerm(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	words := summaryWords(summaryReadMaxBytes)
 	b := claudeSummaryBox(t, func(l [][]byte) [][]byte {
 		i, line := lineWith(t, l, `"isCompactSummary":true`)

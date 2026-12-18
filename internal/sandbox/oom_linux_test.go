@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/procgroup"
 )
 
 // thisEngineOOMScoreAdj is the test process's own oom_score_adj: it is the
@@ -43,8 +45,8 @@ func requireAheadOfTheEngine(t *testing.T, what, reported string) {
 }
 
 // Every process a direct box runs goes before its engine when memory runs
-// out: an exec or setup command and what it starts, and the detached job —
-// the process the box records, and what it starts.
+// out: an exec or setup command and what it starts, and the detached job and
+// what it starts. Its supervisor does not ([TestAJobGoesBeforeItsSupervisor]).
 func TestEveryProcessADirectBoxRunsGoesBeforeItsEngine(t *testing.T) {
 	t.Parallel()
 	box := mustCreate(t, newDirect(t), Spec{})
@@ -55,7 +57,7 @@ func TestEveryProcessADirectBoxRunsGoesBeforeItsEngine(t *testing.T) {
 	}
 	requireAheadOfTheEngine(t, "a command an exec started", res.Stdout)
 
-	pid, err := box.StartBackground(t.Context(),
+	_, err = box.StartBackground(t.Context(),
 		"cat /proc/self/oom_score_adj > adj.tmp && mv adj.tmp adj && exec sleep 60", ExecOptions{})
 	if err != nil {
 		t.Fatalf("StartBackground: %v", err)
@@ -67,14 +69,6 @@ func TestEveryProcessADirectBoxRunsGoesBeforeItsEngine(t *testing.T) {
 		return err == nil
 	}, "the job never reported its oom_score_adj")
 	requireAheadOfTheEngine(t, "a command the detached job started", string(child))
-
-	// The job's own process — its leader, by the pid its record names — read
-	// from the kernel while it sleeps.
-	leader, err := os.ReadFile(filepath.Join("/proc", pid, "oom_score_adj"))
-	if err != nil {
-		t.Fatalf("reading the job's oom_score_adj: %v", err)
-	}
-	requireAheadOfTheEngine(t, "the detached job", string(leader))
 }
 
 // A container box is started ahead of its engine — the runtime gives every
@@ -105,4 +99,37 @@ func TestAContainerBoxGoesBeforeItsEngineUnlessItsOperatorSaysOtherwise(t *testi
 		t.Fatalf("argv = %v; the operator's --oom-score-adj must come after the backend's, "+
 			"where the runtime takes the last, or it cannot override", argv)
 	}
+}
+
+// THE JOB GOES BEFORE ITS SUPERVISOR when memory runs out: a supervisor the
+// kernel took first would leave what it was holding to nobody.
+func TestAJobGoesBeforeItsSupervisor(t *testing.T) {
+	t.Parallel()
+	box := mustCreate(t, newDirect(t), Spec{})
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	if _, err := box.StartBackground(t.Context(), "echo $$ > "+pidFile+"; "+staying, ExecOptions{}); err != nil {
+		t.Fatalf("StartBackground: %v", err)
+	}
+	job, supervisor := readPID(t, pidFile), recordedLeader(t, box).PID
+	proc, found, err := procgroup.Inspect(job)
+	if err != nil || !found || proc.Parent != supervisor || proc.Group != supervisor {
+		t.Fatalf("the job's shell is %+v (%v, %v), want it a child of %d in its group", proc, found, err, supervisor)
+	}
+	if of := oomScoreAdj(t, job); of <= oomScoreAdj(t, supervisor) {
+		t.Fatalf("the job's oom_score_adj %d is not above its supervisor's %d", of, oomScoreAdj(t, supervisor))
+	}
+}
+
+// oomScoreAdj is pid's OOM priority as the kernel has it.
+func oomScoreAdj(t *testing.T, pid int) int {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "oom_score_adj"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	score, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return score
 }

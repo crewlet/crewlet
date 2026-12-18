@@ -103,7 +103,8 @@ func (d seatMemoryDelete) remove(ctx context.Context, by iam.Actor,
 	} else {
 		res, err = d.writes.RemoveHarnessEntry(ctx, call, t.Handle, t.Harness, t.Path, t.Entry)
 	}
-	out := builtin.SeatMemoryRemoved{Outcome: res.Outcome, Position: res.Position, Recorded: res.Recorded}
+	out := builtin.SeatMemoryRemoved{Outcome: res.Outcome, Position: res.Position, Recorded: res.Recorded,
+		RecordsKept: res.RecordsKept}
 	if errors.Is(err, executordomain.ErrNotFound) {
 		return out, d.notHeld(ctx, t, err)
 	}
@@ -113,7 +114,7 @@ func (d seatMemoryDelete) remove(ctx context.Context, by iam.Actor,
 	if res.Outcome == statelog.OutcomeApplied {
 		d.announce(ctx, types.SeatMemoryDeleted{AgentHandle: t.Handle, Harness: t.Harness, Path: t.Path,
 			Entry: t.Entry, By: by.Name, ByKind: string(by.Kind), OperatorID: by.OperatorID,
-			Position: res.Position.String()})
+			Position: res.Position.String(), RecordsKept: res.RecordsKept})
 	}
 	return out, nil
 }

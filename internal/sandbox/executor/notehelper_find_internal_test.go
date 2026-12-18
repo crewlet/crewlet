@@ -5,6 +5,7 @@ import (
 	"debug/elf"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ import (
 func TestEachBoxArchGetsAStaticLinuxNoteHelperOfItsOwnArch(t *testing.T) {
 	t.Parallel()
 	for arch, machine := range map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64} {
-		bin, err := noteHelperBinary(arch)
+		bin, err := noteHelperBinary(linuxBuild(arch))
 		if err != nil {
 			t.Fatalf("%s: %v", arch, err)
 		}
@@ -37,9 +38,41 @@ func TestEachBoxArchGetsAStaticLinuxNoteHelperOfItsOwnArch(t *testing.T) {
 			}
 		}
 	}
-	if _, err := noteHelperBinary("riscv64"); !errors.Is(err, errNoHelperBuild) {
+	if _, err := noteHelperBinary(linuxBuild("riscv64")); !errors.Is(err, errNoHelperBuild) {
 		t.Errorf("an arch with no build answered %v, want errNoHelperBuild", err)
 	}
+}
+
+// A BOX WITH NO UNAME IS ASKED ITS KERNEL'S ARCH WITH THE SHELL'S BUILTINS: a
+// distroless image may have no uname and no cat, so the question runs here with
+// no PATH at all, its kernel's file a fixture in [kernelArchFile]'s place, so
+// every host and kernel answers alike. Mutation, red: read the arch with cat,
+// or drop the fallback.
+func TestABoxWithNoUnameIsAskedItsKernelsArchByTheShellAlone(t *testing.T) {
+	t.Parallel()
+	if n := strings.Count(noteHelperUname, kernelArchFile); n != 1 {
+		t.Fatalf("the question names the kernel's file %d times, want once", n)
+	}
+	for machine, arch := range map[string]string{"x86_64": "amd64", "aarch64": "arm64"} {
+		fixture := filepath.Join(t.TempDir(), "arch")
+		if err := os.WriteFile(fixture, []byte(machine+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", strings.Replace(noteHelperUname, kernelArchFile, fixture, 1))
+		cmd.Env = []string{"PATH=/nonexistent"}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("the question with no PATH: %v (%q)", err, out)
+		}
+		if p, err := noteHelperPlatform(string(out)); err != nil || p != linuxBuild(arch) {
+			t.Errorf("a kernel naming %s answered %q, read as %v (%v), want %v", machine, out, p, err, linuxBuild(arch))
+		}
+	}
+}
+
+// linuxBuild is the note helper's Linux platform of arch.
+func linuxBuild(arch string) helperbuild.Platform {
+	return helperbuild.Platform{OS: "linux", Arch: arch}
 }
 
 // THE FIRST DIRECTORY HOLDING THE BUILD WINS, in the order they are looked
@@ -49,16 +82,16 @@ func TestTheNoteHelperIsReadFromTheFirstDirectoryHoldingIt(t *testing.T) {
 	t.Parallel()
 	search := helperSearch{dirs: []string{t.TempDir(), t.TempDir(), t.TempDir()}}
 	for i, dir := range search.dirs {
-		if err := os.WriteFile(filepath.Join(dir, helperbuild.File("amd64")), stamped(i), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, helperbuild.File(linuxBuild("amd64"))), stamped(i), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for i, dir := range search.dirs {
-		got, err := findNoteHelper("amd64", search)
+		got, err := findNoteHelper(linuxBuild("amd64"), search)
 		if err != nil || string(got) != string(stamped(i)) {
 			t.Fatalf("with directories %d on holding the build, read %q, %v; want directory %d's", i, got, err, i)
 		}
-		if err = os.Remove(filepath.Join(dir, helperbuild.File("amd64"))); err != nil {
+		if err = os.Remove(filepath.Join(dir, helperbuild.File(linuxBuild("amd64")))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -78,11 +111,11 @@ func TestAHelperBuiltFromOtherSourceIsRefusedNamingBoth(t *testing.T) {
 	other := helpersource.Prefix + strings.Repeat("ab", 32)
 	for build, names := range map[string]string{"\x7fELF " + other + " x": other, "\x7fELF x": "no source it names"} {
 		search := helperSearch{dirs: []string{t.TempDir()}}
-		path := filepath.Join(search.dirs[0], helperbuild.File("amd64"))
+		path := filepath.Join(search.dirs[0], helperbuild.File(linuxBuild("amd64")))
 		if err := os.WriteFile(path, []byte(build), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := findNoteHelper("amd64", search)
+		_, err := findNoteHelper(linuxBuild("amd64"), search)
 		if err == nil || errors.Is(err, errNoHelperBuild) {
 			t.Fatalf("a helper built from %s answered %v, want a refusal", names, err)
 		}
@@ -139,7 +172,7 @@ func TestAMissingNoteHelperRefusesNamingWhereItLookedAndHowToGetIt(t *testing.T)
 			"CREWLET_NOTE_HELPER_DIR names, and while it is set the engine looks nowhere else", "unset " +
 			"CREWLET_NOTE_HELPER_DIR for the engine to look beside itself, then in /usr/local/share/crewlet"}},
 	} {
-		_, err := findNoteHelper("arm64", tc.search)
+		_, err := findNoteHelper(linuxBuild("arm64"), tc.search)
 		if err == nil {
 			t.Fatal("no build anywhere answered a note helper")
 		}

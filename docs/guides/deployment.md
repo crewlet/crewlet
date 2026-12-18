@@ -827,7 +827,7 @@ connection, rather than that step's bare `nats: connection closed`. Run it under
 
 A pass alone cannot tell that it is complete: a key rewritten under it can land behind the marker that ends it, and every renew is such a rewrite. So a key the index names that the pass missed, or delivered only as a delete marker (on a replicated bucket a replica may have applied a key's delete and not yet its re-creation), is read by itself from the **stream leader** (`$JS.API.STREAM.MSG.GET`), never through the bucket's direct get, which any replica, a lagging one included, may answer: a member that had not yet applied an acknowledged write answered from before it (see [Coordination § Every read is the leader's](../concepts/coordination.md#every-read-is-the-leaders)). A single key is read with that same leader request. A quiet bucket's certification costs the index read plus one leader read per recent removal the pass meets, and under writes one more per key the pass lost. The maintenance duty keeps "recent" recent: it sweeps removal markers older than three hours out of every shared bucket with no age, each with a leader-side `$JS.API.STREAM.PURGE` bounded at the marker's own revision so a key written again since is untouched (see [Coordination](../concepts/coordination.md#removal-markers-are-swept)).
 
-While a bucket's stream is **electing a leader**, a listing answers unavailable rather than a short list, since every member answers the index from its own store until one leads: callers treat it as a store that did not answer, never as "no records". A read only a leader answers (a stream's info, one of its messages, a consumer's info, a page of a listing) is asked again while nobody answers: one more request every two seconds, for as long as its caller waits (the caller's own deadline, or the client's five seconds where it set none) and never past thirty seconds, fifteen requests at most (see [Coordination](../concepts/coordination.md#the-three-valued-answer)). An election on a fleet of three cost a read about two seconds and one more request. Past the broker's page size for the key index, **100,000 keys under one filter**, the index is read a page at a time, each page its own read and the pages overlapping, so a key removed while it is read cannot hide another; see [Coordination](../concepts/coordination.md#the-three-valued-answer).
+While a bucket's stream is **electing a leader**, a listing answers unavailable rather than a short list, since every member answers the index from its own store until one leads: callers treat it as a store that did not answer, never as "no records". A read only a leader answers (a stream's info, one of its messages, a consumer's info, a page of a listing) is asked again while nobody answers, one more request every two seconds, or while a member answers that the stream has no leader, one every second, for as long as its caller waits (the caller's own deadline, or the client's five seconds where it set none) and never past thirty seconds (see [Coordination](../concepts/coordination.md#the-three-valued-answer)). An election on a fleet of three cost a read about two seconds and one more request. Past the broker's page size for the key index, **100,000 keys under one filter**, the index is read a page at a time, each page its own read and the pages overlapping, so a key removed while it is read cannot hide another; see [Coordination](../concepts/coordination.md#the-three-valued-answer).
 
 The engine deliberately does **not** use the batched direct get that would avoid the consumer: any replica serves it, and this estate has reads whose answer is acted on with nothing to arbitrate them. So the account needs the consumer API, `$JS.API.STREAM.INFO`, `$JS.API.STREAM.MSG.GET` and `$JS.API.STREAM.PURGE` alongside the rest of `$JS.API`. If the broker's debug logging is on, that consumer churn produces a steady stream of `JetStream connection closed: Client Closed` lines; see `stream.debug`, off by default for exactly this reason.
 
@@ -1254,7 +1254,7 @@ held outside the runtime and the boxes' line.
 A node running seats keeps two more floors in its runtime's line beside the
 others: one **set of stage buffers** (38 MiB) for the reads of its
 [live readings](../concepts/code-sandbox.md#watching-a-run-live), and the
-**readings' floor** (126 MiB): one reading of a run at its bound and one
+**readings' floor** (157 MiB): one reading of a run at its bound and one
 typical ([The boxes' line](#the-boxes-line)). A node whose boxes run on its
 own host and whose memory cannot hold them beside its boxes' floor, or one
 whose boxes have memory of their own and whose memory cannot hold the engine's
@@ -1317,8 +1317,10 @@ anything
 
 A node whose company runs seats' harnesses in `direct` boxes, or in `container`
 boxes `run_args` give no memory of their own, keeps a line of its memory for
-those runs, each weighed at least at the largest one-turn peak among those
-harnesses ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory)).
+those runs, each weighed at least at the largest one-turn peak among them: its
+harness's ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory))
+and, in a `direct` box on Linux or macOS, 10 MiB for the supervisor its job runs
+under.
 With `node.max_box_runs` set, the line is that many such runs. Unset, it is what
 the memory leaves, in this order of keeping:
 
@@ -1344,21 +1346,21 @@ from rather than reading the run's event stream from its first byte
 ([Watching a run live](../concepts/code-sandbox.md#watching-a-run-live)). Its readings share a **budget of bytes**: after each read a reading is
 charged what it then holds (its decoding, its redaction's stages and the text
 its views keep), measured, not a bound. The budget's floor is one reading at
-its bound, 64.1 MiB (its redaction parked at its stated ceiling with its live
+its bound, 82.3 MiB (its redaction parked at its stated ceiling with its live
 text past the settled point, beside the text its views and its line buffers
 keep; measured, the most is 16.6 MiB, a last message near the 32 MiB a stream
 line may hold that redaction turns into markers end to end), and a typical
 one, 11.75 MiB (measured 10.1 MiB, a Codex run of fifty thousand requests, the
-heaviest runner's): 75.8 MiB, 126 MiB of the runtime's line with the heap's
+heaviest runner's): 94.1 MiB, 157 MiB of the runtime's line with the heap's
 room and the limit's tenth. Past the floor it keeps a typical reading for each
 further run it holds at once, of what is past its floors: with
 `node.max_box_runs` set, that many runs; unset, as many as its boxes' line
 holds at the lightest one-turn peak among its harnesses; with no such line
 (`container` boxes with a memory of their own), a reading for each turn it runs
-at once (`node.max_concurrent`), at most 440 MiB at the defaults, 734 MiB of
-the runtime's line, which such a node reaches from about 8 GiB (370 MiB at
-4 GiB). A node with a line of Claude Code runs keeps 88 MiB at 4 GiB, 276 MiB
-at 8 GiB and 652 MiB at 16 GiB. After
+at once (`node.max_concurrent`), at most 458 MiB at the defaults, 764 MiB of
+the runtime's line, which such a node reaches from about 8 GiB (341 MiB at
+4 GiB). A node of two cores with a line of Claude Code's `direct` runs keeps
+94 MiB at 4 GiB, 282 MiB at 8 GiB and 646 MiB at 16 GiB. After
 each charge the readings least recently advanced are let go until the rest fit,
 and one that alone holds past the budget is let go itself, so the readings
 never hold more; each is counted on `crewlet.executor.readings.dropped` and

@@ -258,7 +258,7 @@ func (c *Coordinator) awaitEnd(ctx context.Context, box Sandbox, runner Runner, 
 // [detached] context ([Coordinator.endJob]); why is the end's reason, "" for
 // the sweep after a clean end. The error is for the read's poll to weigh.
 //
-// [ErrNoJobGroup] is logged at info: such a box always answers it, after a
+// [ErrJobUnidentified] is logged at info: such a box always answers it, after a
 // clean end too, and what is left runs until the box's reclaim.
 func (c *Coordinator) killJob(ctx context.Context, run PendingRun, box Sandbox, why string) error {
 	killCtx, cancel := detached(ctx)
@@ -266,8 +266,8 @@ func (c *Coordinator) killJob(ctx context.Context, run PendingRun, box Sandbox, 
 	err := box.KillJob(killCtx, run.CommandID)
 	switch {
 	case err == nil:
-	case errors.Is(err, ErrNoJobGroup):
-		log.InfoContext(ctx, "sandbox_job_ungrouped", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
+	case errors.Is(err, ErrJobUnidentified):
+		log.InfoContext(ctx, "sandbox_job_unidentified", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
 			"why", why, "detail", err.Error()+"; what is left of the job runs until its box is reclaimed")
 	default:
 		log.WarnContext(ctx, "sandbox_job_kill_failed", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,

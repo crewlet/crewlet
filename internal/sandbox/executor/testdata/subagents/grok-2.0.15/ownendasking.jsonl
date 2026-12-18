@@ -1,0 +1,41 @@
+{"type":"crewlet.records_due"}
+{"type":"usage","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"tool_call","toolCallId":"call_8fb3ed5ceed7","title":"spawn_subagent","kind":"task","status":"pending","toolName":"spawn_subagent","rawInput":{"prompt":"SUBTASKMARK-1 run the steps, then answer","description":"sub 1"},"content":[],"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_8fb3ed5ceed7","status":null,"content":[],"rawOutput":null,"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_8fb3ed5ceed7","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Subagent started in background.\nsubagent_id: 81fbafd6-8774-4be4-93a1-8bc541dd9b2d"}}],"rawOutput":{"type":"Text","text":"Subagent started in background.\nsubagent_id: 81fbafd6-8774-4be4-93a1-8bc541dd9b2d"},"locations":[]}
+{"type":"usage","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"tool_call","toolCallId":"call_13190c4d6664","title":"run_terminal_command","kind":"execute","status":"pending","toolName":"run_terminal_command","rawInput":{"command":"sleep 4","description":"run it"},"content":[],"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_13190c4d6664","status":null,"content":[{"type":"content","content":{"type":"text","text":"run it"}}],"rawOutput":null,"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_13190c4d6664","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":""}}],"rawOutput":{"type":"Bash","output":[],"output_for_prompt":"","exit_code":0,"command":"sleep 4","truncated":false,"signal":null,"timed_out":false,"description":null,"current_dir":"/home/box","output_file":"","total_bytes":0},"locations":[]}
+{"type":"usage","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"tool_call","toolCallId":"call_9a599f7e1dab","title":"spawn_subagent","kind":"task","status":"pending","toolName":"spawn_subagent","rawInput":{"prompt":"SUBTASKMARK-9 grandchild, answer","description":"sub 9"},"content":[],"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_9a599f7e1dab","status":null,"content":[],"rawOutput":null,"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_9a599f7e1dab","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Subagent started in background.\nsubagent_id: cb58dd1e-1821-4508-89b2-da48e2b6a2a8"}}],"rawOutput":{"type":"Text","text":"Subagent started in background.\nsubagent_id: cb58dd1e-1821-4508-89b2-da48e2b6a2a8"},"locations":[]}
+{"type":"text","data":"SUB-RESULT-1-OK"}
+{"type":"usage","usage":{"input_tokens":1010,"output_tokens":14,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"tool_call_update","toolCallId":"call_13190c4d6664","status":"completed","content":[{"type":"content","content":{"type":"text","text":""}}],"rawOutput":{"type":"Bash","output":[],"output_for_prompt":"","exit_code":0,"command":"sleep 4","truncated":false,"signal":null,"timed_out":false,"description":"run it","current_dir":"/home/box","output_file":"","total_bytes":0},"locations":[]}
+{"type":"text","data":"MAIN-DONE"}
+{"type":"usage","usage":{"input_tokens":15012,"output_tokens":300,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"text","data":"MAIN-DONE"}
+{"type":"usage","usage":{"input_tokens":5008,"output_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"end","stopReason":"end_turn","sessionId":"ce3e110c-cf59-4f20-9953-c47fff779bcc","requestId":"eeaffa1c-2dba-4fe1-bedc-794443420e43","cwd":"/home/box","usage":{"input_tokens":20020,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":400,"reasoning_tokens":0,"total_tokens":20420},"num_turns":4,"modelUsage":{"stub-model":{"inputTokens":20020,"outputTokens":400,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"modelCalls":4}}}
+{"type":"crewlet.subagent","agent":"81fbafd6-8774-4be4-93a1-8bc541dd9b2d","status":"success"}
+{"type":"crewlet.subagent","agent":"cb58dd1e-1821-4508-89b2-da48e2b6a2a8","status":"aborted"}
+{"type":"crewlet.turn_done"}
+{"type":"crewlet.grok_usage"}
+xai-grok-agent-host usage {"conversationId":"ce3e110c-cf59-4f20-9953-c47fff779bcc","usage":{"invocationId":"7124e54f-0943-4ed5-bfc2-90aa34ef354a","modelId":"stub-model","observedAt":"2026-12-17T16:45:03.409Z","status":1,"usage":{"inputTokens":5001,"outputTokens":100,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"ce3e110c-cf59-4f20-9953-c47fff779bcc","usage":{"invocationId":"41eb3255-d1c1-43a8-836f-3bde063bf799","modelId":"stub-model","observedAt":"2026-12-17T16:45:03.595Z","status":1,"usage":{"inputTokens":5002,"outputTokens":100,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"ce3e110c-cf59-4f20-9953-c47fff779bcc","usage":{"invocationId":"f11ff8b9-61ac-416c-ba58-d110f419725b","modelId":"stub-model","observedAt":"2026-12-17T16:45:04.136Z","status":1,"usage":{"inputTokens":5003,"outputTokens":100,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"81fbafd6-8774-4be4-93a1-8bc541dd9b2d","usage":{"invocationId":"fb9cfbd4-9103-4767-918a-bed1674a2a33","modelId":"stub-model","observedAt":"2026-12-17T16:45:04.459Z","status":1,"usage":{"inputTokens":504,"outputTokens":7,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"81fbafd6-8774-4be4-93a1-8bc541dd9b2d","usage":{"invocationId":"a3ec247e-54df-4674-a58c-be0ed3211ec0","modelId":"stub-model","observedAt":"2026-12-17T16:45:05.022Z","status":1,"usage":{"inputTokens":506,"outputTokens":7,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"ce3e110c-cf59-4f20-9953-c47fff779bcc","usage":{"invocationId":"29fd9e5b-1df8-4d77-9670-19795b756ec2","modelId":"stub-model","observedAt":"2026-12-17T16:45:08.573Z","status":1,"usage":{"inputTokens":5007,"outputTokens":100,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"ce3e110c-cf59-4f20-9953-c47fff779bcc","usage":{"invocationId":"4e77b43f-1f2e-4b91-a6ef-772fafb8bde8","modelId":"stub-model","observedAt":"2026-12-17T16:45:08.915Z","status":1,"usage":{"inputTokens":5008,"outputTokens":100,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+{"type":"crewlet.request_unanswered"}
+{"type":"crewlet.records_read"}
+{"type":"crewlet.main_record"}
+{"user":{"content":[{"text":{"text":"MAINBRIEF run the steps as asked, then finish"}}]}}
+{"assistant":{"content":[{"toolCall":{"toolCallId":"call_8fb3ed5ceed7","toolName":"Task","argsJson":"{\"description\":\"sub 1\",\"prompt\":\"SUBTASKMARK-1 run the steps, then answer\",\"subagent_type\":\"generalPurpose\",\"run_in_background\":true}"}}]}}
+{"assistant":{"content":[{"toolCall":{"toolCallId":"call_13190c4d6664","toolName":"Shell","argsJson":"{\"command\":\"sleep 4\",\"description\":\"run it\",\"block_until_ms\":30000}"}}]}}
+{"assistant":{"content":[{"text":{"text":"MAIN-DONE"}}]}}
+{"user":{"content":[{"text":{"text":"<system_notification>\nThe following task has finished. If you were already aware, ignore this notification and do not restate prior responses.\n\n<task>\nkind: subagent\nstatus: success\ntask_id: 81fbafd6-8774-4be4-93a1-8bc541dd9b2d"}}]}}
+{"assistant":{"content":[{"text":{"text":"MAIN-DONE"}}]}}

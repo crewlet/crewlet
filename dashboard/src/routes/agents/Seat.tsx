@@ -191,6 +191,7 @@ import {
   type SeatTab,
 } from "./seat/profile.ts";
 import { Schedules } from "./seat/Schedules.tsx";
+import { SeatFollowUps } from "./FollowUps.tsx";
 import { Sessions } from "./seat/Sessions.tsx";
 import { SeatCode } from "./seat/Code.tsx";
 import { Settings } from "./seat/Settings.tsx";
@@ -627,7 +628,10 @@ export function SeatScreen({ handle }: { handle: string }) {
               <Settings seat={seat} agent={agent} setup={setup} />
               {!human && (
                 <SeatSectionBlock section="schedules" title="Schedules">
-                  <Schedules seat={seat} index={index} now={now} />
+                  <div className="col gap-4">
+                    <Schedules seat={seat} index={index} now={now} />
+                    <SeatFollowUps seat={seat} index={index} trail={trail} now={now} />
+                  </div>
                 </SeatSectionBlock>
               )}
               {!human && (

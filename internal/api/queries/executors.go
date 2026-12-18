@@ -530,6 +530,7 @@ var runKeys = map[string]runShown{
 	"paused_at":           runStatus,
 	"pause_ttl_seconds":   runStatus,
 	"memory_wait_since":   runStatus, // that its launch waits for the node's memory, and since when
+	"hold":                runStatus, // that it is held open, for what kinds; what each is, [shownHold]
 	"memory_left_out":     runBody,   // the seat's memory file names: read where its memory is
 	"started_at":          runStatus,
 	"updated_at":          runStatus,
@@ -592,12 +593,46 @@ func serialiseRun(run sandbox.PendingRun, calls sandbox.BridgeLog, r livestate.R
 			delete(row, key)
 		}
 	}
+	if !r.Body {
+		row["hold"] = shownHold(run, false)
+	}
 	row["body_withheld"] = !r.Body
 	row["put_to"] = nonNil(waiting.PutTo)
 	row["put_to_you"] = waiting.PutToYou
 	row["may_answer"] = waiting.MayAnswer
 	row["needs_you"] = waiting.NeedsYou()
 	return row
+}
+
+// runHold is a held run's hold as its row carries it: the part of
+// [sandbox.RunHold] a person is shown.
+type runHold struct {
+	HeldSince   string             `json:"held_since"`
+	HeldFor     []sandbox.HeldWork `json:"held_for"`
+	HeldForMore int                `json:"held_for_more"`
+	NextCheckAt string             `json:"next_check_at"`
+	HoldBy      sandbox.HoldBy     `json:"hold_by"`
+}
+
+// shownHold is what run is held open for, nil for a run that is not. A command
+// line and a sub-agent's name are the seat's trail, so a reader not shown its
+// body is told the kind of each piece and nothing it is called.
+func shownHold(run sandbox.PendingRun, body bool) *runHold {
+	hold := run.JobHold()
+	if hold.HeldSince.IsZero() || run.Ending != nil {
+		return nil
+	}
+	shown := &runHold{
+		HeldSince: isoOrEmpty(hold.HeldSince.Shown()), NextCheckAt: isoOrEmpty(hold.NextCheckAt.Shown()),
+		HeldFor: make([]sandbox.HeldWork, len(hold.HeldFor)), HeldForMore: hold.HeldForMore, HoldBy: hold.HoldBy,
+	}
+	for i, work := range hold.HeldFor {
+		if !body {
+			work = sandbox.HeldWork{Kind: work.Kind}
+		}
+		shown.HeldFor[i] = work
+	}
+	return shown
 }
 
 // runOpened is what a row reads out of a run's seals ([Sources.opened]): who
@@ -711,6 +746,10 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		// AND A LAUNCH WAITING FOR ITS NODE'S MEMORY for its box's harness
 		// run, since when: empty on every other row.
 		"memory_wait_since": isoOrEmpty(run.MemoryWaitSince),
+		// AND A RUN HELD OPEN for work its agent left running: for what, since
+		// when, when its agent is next asked and whose choice it is. Null on
+		// every other row.
+		"hold": shownHold(run, true),
 		// WHAT THE NEWEST TAKE OF ITS HARNESS'S OWN MEMORY LEFT OUT, each file
 		// by why (executorkeep.LeftOutReason): an apply no data node took, a
 		// box whose restore record changed, a bound. Null where it left

@@ -807,23 +807,38 @@ type SessionProber interface {
 	ProbeSession(ctx context.Context) SessionBasis
 }
 
-// MemoryNoter is an [AgentLauncher] that names where the harnesses of the
-// seat's executor chain keep their own memory, the note "## Your memory"
-// carries ([prompts.ExecutorInput.MemoryNote]): asked before the prompt is
-// rendered, so the prompt recorded is the prompt sent. From the chain, not the
-// member a launch picks, so a fallback's harness finds its own note there.
-// OPTIONAL: a launcher without it is asked nothing, and the section carries
-// its rule alone.
-type MemoryNoter interface {
-	MemoryNote(ctx context.Context) string
+// MemoryTeller is an [AgentLauncher] that says how the harnesses of the
+// seat's executor chain keep the seat's memory, which "## Your memory" says
+// ([prompts.ExecutorInput.Memory]): asked before the prompt is rendered, so
+// the prompt recorded is the prompt sent. From the chain, not the member a
+// launch picks, so a fallback's run is told the truth of its own harness.
+// OPTIONAL: a launcher without it is asked nothing, and the seat is told its
+// harness keeps no memory, the zero answer.
+type MemoryTeller interface {
+	SeatMemory(ctx context.Context) prompts.SeatMemory
 }
 
-// memoryNote is the launcher's [MemoryNoter] answer, "" where it has none.
-func (r *Runner) memoryNote(ctx context.Context) string {
-	if n, ok := r.cfg.Launcher.(MemoryNoter); ok {
-		return n.MemoryNote(ctx)
+// seatMemory is the launcher's [MemoryTeller] answer, the zero one where it
+// has none.
+func (r *Runner) seatMemory(ctx context.Context) prompts.SeatMemory {
+	if n, ok := r.cfg.Launcher.(MemoryTeller); ok {
+		return n.SeatMemory(ctx)
 	}
-	return ""
+	return prompts.SeatMemory{}
+}
+
+// HoldAsker is an [AgentLauncher] that says whether a harness of the seat's
+// executor chain asks what becomes of the work its agent leaves running
+// ([prompts.ExecutorInput.AsksHold]), asked as [MemoryTeller] is. OPTIONAL: a
+// launcher without it has none that does.
+type HoldAsker interface {
+	AsksHold(ctx context.Context) bool
+}
+
+// asksHold is the launcher's [HoldAsker] answer, false where it has none.
+func (r *Runner) asksHold(ctx context.Context) bool {
+	a, ok := r.cfg.Launcher.(HoldAsker)
+	return ok && a.AsksHold(ctx)
 }
 
 // HoldingsAsker is an [AgentLauncher] that reads which of a round's calls the

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -1106,6 +1107,10 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	s.Launch, s.LastSeq, s.CallIDMeta, s.CallCeiling = job.LaunchID, job.LastSeq, job.CallIDMeta, job.CallCeiling
 	s.ParkedCalls = job.ParkedCalls
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)
+	s.Hold = nil
+	if job.AsksHold {
+		s.Hold = e.runHold(s.RunID, job.LaunchID, s.Handle, sessionFence(s.Surface))
+	}
 	inbox.Bind(ctx, job.LaunchID, sessionFence(s.Surface))
 	jobBrowser, err := e.browserHub(s, job) //nolint:contextcheck // its control reads on the node's own lifetime, past this call
 	if err != nil {
@@ -1176,7 +1181,8 @@ func (e *Engine) callRunner() string {
 // bridgeOpening is what a job's box is given at endpoint, one of its bridge
 // tokens: the bridge's servers ([bridgeServers]), each waited on for a call
 // as long as wait, where its harness asks for its turn's notes where steered,
-// where it reports loading one of its skills where it is handed any, and
+// where its box asks what to do with work still running where it does, where it
+// reports loading one of its skills where it is handed any, and
 // where its browser's relay posts where it has a screen — under THE SAME
 // NAMES THE BRIDGE SERVES, so the box and the bridge cannot disagree.
 func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait time.Duration) sandbox.Opening {
@@ -1184,6 +1190,9 @@ func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait tim
 	if steered {
 		opening.Steer = sandbox.SteerWiring{Server: config.ToolServerName,
 			Tool: mcpbridge.SteerTool, URL: mcpbridge.SteerURL(endpoint)}
+	}
+	if s.Hold != nil {
+		opening.Hold = mcpbridge.HoldURL(endpoint)
 	}
 	if len(s.Skills) > 0 {
 		opening.SkillLoads = sandbox.SkillWiring{Server: config.ToolServerName,
@@ -1305,20 +1314,40 @@ func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,
 	return picked, picked.Provider.(*harness.Provider), pick, nil
 }
 
-var _ runner.MemoryNoter = (*agentLauncher)(nil)
+var _ runner.MemoryTeller = (*agentLauncher)(nil)
 
-// MemoryNote is [runner.MemoryNoter]: the notes of the harnesses the seat's
-// executor chain runs ([executor.MemoryNotes]), whichever a launch picks.
-// None where the chain cannot be walked, which the launch then refuses with
-// its own reason.
-func (l *agentLauncher) MemoryNote(context.Context) string {
+// SeatMemory is [runner.MemoryTeller]: which harnesses of the seat's executor
+// chain keep its memory ([executor.MemoryKeepers]) and their notes
+// ([executor.MemoryNotes]), whichever a launch picks. None where the chain
+// cannot be walked, which the launch then refuses with its own reason.
+func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
+	runners := l.chainHarnesses()
+	keepers, unkept := executor.MemoryKeepers(runners)
+	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners)}
+}
+
+var _ runner.HoldAsker = (*agentLauncher)(nil)
+
+// AsksHold is [runner.HoldAsker]: whether any harness of the seat's executor
+// chain does ([sandbox.HoldAsker]), whichever a launch picks.
+func (l *agentLauncher) AsksHold(context.Context) bool {
+	return slices.ContainsFunc(l.chainHarnesses(), func(name string) bool {
+		r, err := l.company.catalogue.RunnerFor(name)
+		asker, ok := r.(sandbox.HoldAsker)
+		return err == nil && ok && asker.AsksHold()
+	})
+}
+
+// chainHarnesses is the harness of each member of the seat's executor chain, in
+// order; none where the chain cannot be walked.
+func (l *agentLauncher) chainHarnesses() []string {
 	manager := l.company.catalogue
 	if manager == nil {
-		return ""
+		return nil
 	}
 	members, err := executorRunners(l.company, l.seat, manager)
 	if err != nil {
-		return ""
+		return nil
 	}
 	runners := make([]string, 0, len(members))
 	for _, m := range members {
@@ -1326,7 +1355,7 @@ func (l *agentLauncher) MemoryNote(context.Context) string {
 			runners = append(runners, agent.Harness())
 		}
 	}
-	return executor.MemoryNotes(runners)
+	return runners
 }
 
 // executorRunners is seat's executor chain as a launch can take it: every

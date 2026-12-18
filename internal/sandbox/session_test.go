@@ -1573,7 +1573,7 @@ func TestEveryCollectionTakesWhatItsJobLeft(t *testing.T) {
 							return EndAsked, nil
 						}
 						rig.provider.Box(launched.SandboxID).KillJobFunc = func(context.Context, string) error {
-							return ErrNoJobGroup
+							return ErrJobUnidentified
 						}
 					}
 					// PAST ITS TURN'S CAP a resume that fails after the collection

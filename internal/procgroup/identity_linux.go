@@ -29,6 +29,9 @@ var procfs = procTable{
 	stat: func(pid int) ([]byte, error) {
 		return os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	},
+	environ: func(pid int) ([]byte, error) {
+		return os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+	},
 	boot: bootID,
 	hz:   clockTicks,
 }

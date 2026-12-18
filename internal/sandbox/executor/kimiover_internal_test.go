@@ -210,7 +210,7 @@ func TestAKimiNoticeUnreadIsNotHeard(t *testing.T) {
 		"its turn over, nothing read":       {slices.Delete(slices.Clone(lines), read, read+2), ""},
 		"a reply, nothing read":             {slices.Delete(slices.Clone(lines[:last]), read, read+2), types.SubagentCut},
 	} {
-		if gap, _, _ := subagentsOf(Kimi{}, tc.lines); gap != tc.want {
+		if gap, _ := subagentsOf(Kimi{}, tc.lines); gap != tc.want {
 			t.Errorf("%s: sub-agents %q, want %q", name, gap, tc.want)
 		}
 	}
@@ -220,6 +220,9 @@ func TestAKimiNoticeUnreadIsNotHeard(t *testing.T) {
 // ended the main agent's turn at its cap-th request with one still at work, and
 // the turn its end opens would be past the cap. The run ends, says so, and has no
 // turn to cancel. Short of the cap the same sub-agent holds it until it ended.
+// The session goes idle only once the driver has read every step: a frame naming
+// a sub-agent comes last, and the socket sends that agent's frame, then the
+// idle, only once the driver subscribed to it ([kimiProbe.subscribed]).
 //
 // Mutation: hold the run for it, or end one short of its cap — a case fails.
 func TestAKimiSubAgentHoldsNoRunPastItsTurnCap(t *testing.T) {
@@ -230,6 +233,9 @@ func TestAKimiSubAgentHoldsNoRunPastItsTurnCap(t *testing.T) {
 			events = append(events, line)
 		}
 	}
+	events = append(events, `{"type":"item.started","turn_id":"t_gate","item":{"type":"tool_call","item_id":"call_gate",`+
+		`"agent_refs":[{"agent_id":"agent-gate","role":"child"}]},"agent_id":"main"}`,
+		`{"type":"context","agent_id":"agent-gate"}`)
 	const atWork = `{"type":"turn.prompt","agentId":"main"}
 {"type":"task.started","agentId":"main","info":{"taskId":"task-0","agentId":"agent-0","detached":true,"kind":"agent"}}
 {"type":"turn.ended","agentId":"main","reason":"completed"}
@@ -275,7 +281,7 @@ func TestAKimiSubAgentsOwnIsNotTheMainAgentsToHear(t *testing.T) {
 		if !strings.Contains(given, `"callerAgentId":"`+caller+`"`) {
 			t.Fatal("the record names no caller")
 		}
-		if got, _, _ := subagentsOf(Kimi{}, strings.Split(given, "\n")); got != want {
+		if got, _ := subagentsOf(Kimi{}, strings.Split(given, "\n")); got != want {
 			t.Errorf("a sub-agent %s started is marked %q, want %q", caller, got, want)
 		}
 	}

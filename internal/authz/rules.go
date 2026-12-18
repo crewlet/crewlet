@@ -45,6 +45,15 @@ const (
 	// agent's alone — see [rule.seatOnly].
 	ActionSessionsList Action = "list_sessions"
 	ActionSessionRead  Action = toolname.ReadSession
+	// AN AGENT SEAT'S OWN FOLLOW-UPS (ADR-0212): what it schedules for its own
+	// later turns, and the list of them, an agent's alone — see
+	// [rule.seatOnly].
+	ActionFollowUpSchedule Action = "schedule_followup"
+	ActionFollowUpsList    Action = "list_followups"
+	// A PERSON'S OWN FOLLOW-UPS: those agent seats keep working for them, every
+	// seat's in one read (the query registry's `followups_for_me`). DOTTED, as
+	// a read no tool takes is.
+	ActionFollowUpsForMe Action = "followups.for_me.read"
 
 	// --- a colleague's ordinary work -------------------------------- //
 	//
@@ -337,6 +346,9 @@ const (
 	// ActionSeatMemoryDelete is the tool `delete_seat_memory`: a person
 	// deleting a file, or one entry of it, a seat's harness keeps.
 	ActionSeatMemoryDelete Action = "delete_seat_memory"
+	// ActionFollowUpCancel is the tool `cancel_followup`: a person, or the
+	// seat itself, taking off a follow-up the seat scheduled (ADR-0212).
+	ActionFollowUpCancel Action = "cancel_followup"
 
 	// --- using the chat ---------------------------------------------- //
 	//
@@ -900,6 +912,16 @@ type rule struct {
 	// ([ReasonSeatOnly]) rather than sent to ask for a permission that changes
 	// nothing. A walk refuses a row that is both.
 	seatOnly bool
+
+	// seatOwn is the one arm an AGENT SEAT takes on this verb: its OWN object
+	// ([Object.Owner] its handle), whatever the class admits a person. A seat
+	// takes off its own follow-up and nothing of a seat it leads: a lead's arm
+	// is a person's decision about when that seat works.
+	//
+	// CHECKED BEFORE THE CLASS, as [rule.humanOnly] is, which it replaces on
+	// its row: a walk refuses one beside humanOnly, seatOnly or a seat grant,
+	// and on a class that names no owner.
+	seatOwn bool
 
 	// seatGrant is the ROLE GRANT that decides an AGENT SEAT on this verb in
 	// place of the class ([SeatGrant]), admitted where the chart says its role
@@ -1486,6 +1508,16 @@ var rules = map[Action]rule{
 	// reads them as the trail ([ActionSeatTrailRead]) — see [rule.seatOnly].
 	ActionSessionsList: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
 	ActionSessionRead:  {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
+	// A SEAT'S OWN FOLLOW-UPS: scheduled and listed by the seat for its own
+	// later turns, an agent's alone; a person reads them as the trail
+	// ([ActionSeatTrailRead]) and cancels one ([ActionFollowUpCancel]).
+	ActionFollowUpSchedule: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny,
+		assist: AssistApprove},
+	ActionFollowUpsList: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
+	// THE FOLLOW-UPS WORKING FOR A PERSON, answered for their own seat alone: a
+	// person's, as the agents' work they started is theirs to see and cancel.
+	ActionFollowUpsForMe: {class: ClassSelf, humanOnly: true, seated: true, recency: iam.RecencyAny,
+		assist: AssistRead},
 	// A SEAT'S OWN QUESTION WITHDRAWN: the tracker's writer holds it to its
 	// author and a run to its seat.
 	ActionWithdrawAsk: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
@@ -1523,6 +1555,12 @@ var rules = map[Action]rule{
 	// WHAT A SEAT'S HARNESS REMEMBERS is what its next run starts knowing:
 	// deleting it changes that run as a note to its turn does, so its lead's.
 	ActionSeatMemoryDelete: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
+		assist: AssistApprove},
+	// A SEAT'S FOLLOW-UP starts its later turns: taking one off is a decision
+	// about when the seat works, as running a schedule is, so its lead's too;
+	// the person it works for, whom the tool names ([Object.Named]); and the
+	// seat's own, on its own follow-ups alone ([rule.seatOwn]).
+	ActionFollowUpCancel: {class: ClassOwnOrLead, seatOwn: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 	// A RUN'S QUESTION IS ITS REQUESTER'S TO ANSWER, or the run's seat's lead's:
 	// the tool asks this row about the REQUESTER's seat when the caller is that
@@ -1998,6 +2036,15 @@ func HumanOnlyOf(a Action) (bool, bool) {
 	return r.humanOnly, ok
 }
 
+// SeatOwnOf reports whether an agent seat takes a verb on its own object
+// alone — see [rule.seatOwn] — and whether the table knows the verb at all.
+//
+// EXPORTED FOR THE WALKS, on [RecencyOf]'s terms. Use [Decide].
+func SeatOwnOf(a Action) (bool, bool) {
+	r, ok := ruleOf(a)
+	return r.seatOwn, ok
+}
+
 // SeatOnlyOf reports whether ONLY AN AGENT SEAT may take a verb — see
 // [rule.seatOnly] — and whether the table knows the verb at all.
 //
@@ -2161,6 +2208,10 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"person reads a seat's as its trail", tellSeat},
 		ActionSessionRead: {"an agent seat's own verb: only an agent seat keeps executor sessions, and a " +
 			"person reads a seat's as its trail", tellSeat},
+		ActionFollowUpSchedule: {"an agent seat's own verb: a follow-up is a seat's note to its own " +
+			"later turn, and a person schedules work as a schedule or a work item", tellSeat},
+		ActionFollowUpsList: {"an agent seat's own verb: a person reads a seat's follow-ups as its " +
+			"trail", tellSeat},
 		ActionCodeReportCheck: {"a check's result is reported by the CI that ran it, and an assistant runs " +
 			"no CI, so its report would be a result nobody ran", tellCheck},
 		ActionToolsApprove: {"a tool at Needs approval holds each call for a person's decision, " +

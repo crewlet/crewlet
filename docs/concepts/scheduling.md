@@ -29,6 +29,8 @@ any other. A schedule is a **conversation of each seat that runs it**: each fire
 continues the session the schedule's last fire left on that seat, and is told
 how the earlier fires ended
 ([Each fire continues the last fire's session](#each-fire-continues-the-last-fires-session)).
+The same tick fires the turns an agent seat scheduled for itself
+([A seat's follow-ups](#a-seats-follow-ups)).
 
 ```mermaid
 flowchart TD
@@ -441,7 +443,9 @@ included), so a peer's tick of the same minute, or this node's after the resume,
 does not send it; a resumed seat picks up at its next fire. A fire due while whatever
 runs the engine has the company [on hold](../guides/operate.md#holding-the-company)
 is recorded **`skipped_held`** the same way, never `skipped_paused`: no seat was
-paused, and nobody in the company can act on it.
+paused, and nobody in the company can act on it. A seat's
+[follow-up](#a-seats-follow-ups) is neither: it is the seat's own promise, so it
+waits, unclaimed, and fires its latest tick once after.
 
 Each node reads the pauses from its own watched copy of the coordination record,
 so the answer follows the duty. A node that has not read the pauses yet (the
@@ -560,6 +564,65 @@ own times. The next scheduled fire is unchanged.
 
 ---
 
+## A seat's follow-ups
+
+An agent seat can schedule a later turn of its own from a turn: a **follow-up**,
+once at an instant or on a cron until a date. It is no line of the company
+document but a row on the seats' executor log, so every data node holds it and it
+outlives the node and the turn that set it
+([ADR-0212](../../adr/0212-an-agents-follow-up-is-a-schedule-the-engine-keeps.md)).
+
+- **Set by the agent, on its own seat.** `schedule_followup` takes the task and
+  `at` (an instant, a date or a relative word on the company's clock) or `after`
+  (`45m`, `2h`, `3d`) for one later turn, or a five-field `cron` (on the
+  company's clock unless `timezone` names one) until `until`, and answers the
+  follow-up's id, its first fire and the conversation it continues.
+  `list_followups` lists the seat's pending ones and `cancel_followup` takes one
+  off ([Tools & MCP](../guides/tools-and-mcp.md#built-in-tools)). The seat, the
+  turn and whom it works for come from the turn, never an argument. A harness's
+  own scheduling, cron and loop tools are off in a seat's run, which ends with
+  its turn: these are how an agent comes back to work later.
+- **Fired by the same tick, sent until it is confirmed.** Each tick reads the
+  follow-ups due across every seat and sends each through the dispatcher a
+  schedule's fire takes: claimed in the `fires` slot (scope `followup`, the
+  follow-up's id as its scope id and name, the fire's local minute as its label,
+  `once` for a one-shot), held while the seat's
+  [mailbox](#fires-that-wait-for-a-seats-mailbox) is unconfirmed, and run under
+  the default [wall-clock cap](#hard-wall-clock-timeout). Only a confirmed publish
+  ends a fire, recorded on the log: a one-shot is done, a recurrence moves to its
+  next fire. Until then it stays due: while its seat is
+  [paused](#a-paused-seats-fires-are-skipped) or the company is on hold (no claim
+  is spent), after a failed publish, or when the node that claimed it was lost
+  before sending, and the next tick sends it again. Every send of one fire carries
+  one event id, derived from its fire's key, so the seat runs its turn once
+  however often it was sent. A recurrence missed for days, by a pause or a loop
+  that was down, fires its latest tick once. A seat's fires show in the history
+  like a schedule's, scope `followup`.
+- **Bounded.** At most ten pending per seat; nothing more than 90 days out (later
+  work belongs on a work item); a recurrence's fires never closer than the default
+  cap, 30 minutes, over its whole life. Every fault is said at once.
+- **Its own words, and no more authority than they came with.** The woken turn is
+  told it scheduled this itself, when, in which turn and for whom, and is handed
+  the task as its own earlier words, fenced. A follow-up always names whom it
+  works for: whom the scheduling turn worked for, as the company holds them now
+  and never with more apps than that turn held for them, or nobody but the seat
+  where that turn worked for nobody. Nothing the task says widens it.
+- **It continues its turn's conversation.** A fire continues the conversation of
+  the turn that set it, so it picks up where that turn left off; one set from a
+  turn of no conversation keys one of its own, `followup/<seat>/<id>`
+  ([Conversation Sessions](conversation-sessions.md#schedules)).
+- **Cancelled by the seat or a person.** The seat cancels its own, and no other
+  seat's, even one it leads or one that works for it. A person reads a seat's pending ones on its
+  **Schedules** tab, or every seat's on the company's **Schedules** page (the
+  `seat_followups` question, the seat's trail), and cancels one there with
+  `cancel_followup`
+  ([Cancelling a seat's follow-up](../reference/api-endpoints.md#cancelling-a-seats-follow-up)),
+  if they hold the seat, lead it or are an administrator; the person a
+  follow-up works for reads and cancels that one, every seat's in one read
+  (the `followups_for_me` question). A seat's removal takes its follow-ups.
+
+---
+
 ## Configuration
 
 System-level knobs live under a top-level `scheduling:` block:
@@ -652,7 +715,7 @@ The engine arms the tick loop when four things hold, re-checked on **every confi
 
 1. `scheduling.enabled` is not `false`,
 2. this node reaches the fleet's coordination store and the stream: the at-most-once claim lives there, because a process-local claim looks correct until there are two nodes, and then every company gets two standups. The node's own store is **not** a condition; without one the node only loses the history of its own fires,
-3. the company declares at least one role or unit schedule,
+3. the company declares at least one role or unit schedule, or holds an agent seat, whose [follow-ups](#a-seats-follow-ups) the tick fires,
 4. the company configures at least one model provider under `providers.llm`. With none its seats hold every delivery until a provider exists
    ([A Company With No Model Provider](configuration.md#a-company-with-no-model-provider)), so a firing loop would stack every missed standup and run the backlog when the provider arrived. Each node logs `schedules_waiting_for_a_model` instead.
 
@@ -664,10 +727,10 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 
 ## Observability
 
-- **Dashboard.** **Company › Schedules** (`#/company/schedules`) lists every configured schedule (name, scope (a role's seat by handle, or a unit by key, each labelled with its name), cron in words, task, whom it wakes, next fire, how it last went) and the company's recent fires below it, both sortable. A schedule's page (`#/company/schedules/{scope_type}/{scope_id}/{name}`) adds its whole definition, the fires after the next in the schedule's own zone, and its own fires (the `schedule_runs` query, fifty to a page), since the company-wide list is only the newest fifty. The list is backed by `GET /schedules`, which serves `schedules` (resolved list with next-run times, projected from the current organization per request) and `recent_runs` (the company's 50 most recent fires). Times are drawn on the clock the schedule fires on, zone named, with the reader's own time beside where it differs; relative times tick on one shared clock. **New schedule**, and on a schedule's page **Edit**, **Pause** or **Resume** and **Delete**, rewrite the seat or team declaring it through the configuration routes (Admin, or a lead inside their own team); **Run now** is [running it now](#running-a-schedule-now). A schedule's Cap says when it is the engine's default rather than its own `timeout_seconds`, and the form's empty time limit names that default, both read from the answer (`timeout_default`, `default_timeout_seconds`).
+- **Dashboard.** **Company › Schedules** (`#/company/schedules`) lists every configured schedule (name, scope (a role's seat by handle, or a unit by key, each labelled with its name), cron in words, task, whom it wakes, next fire, how it last went) and the company's recent fires below it, both sortable. A schedule's page (`#/company/schedules/{scope_type}/{scope_id}/{name}`) adds its whole definition, the fires after the next in the schedule's own zone, and its own fires (the `schedule_runs` query, fifty to a page), since the company-wide list is only the newest fifty. The list is backed by `GET /schedules`, which serves `schedules` (resolved list with next-run times, projected from the current organization per request) and `recent_runs` (the company's 50 most recent fires). Times are drawn on the clock the schedule fires on, zone named, with the reader's own time beside where it differs; relative times tick on one shared clock. **New schedule**, and on a schedule's page **Edit**, **Pause** or **Resume** and **Delete**, rewrite the seat or team declaring it through the configuration routes (Admin, or a lead inside their own team); **Run now** is [running it now](#running-a-schedule-now). A schedule's Cap says when it is the engine's default rather than its own `timeout_seconds`, and the form's empty time limit names that default, both read from the answer (`timeout_default`, `default_timeout_seconds`). Below them, **Follow-ups** lists the pending [follow-ups](#a-seats-follow-ups) of every agent seat whose trail the reader reads (its holder, a lead in its line, an administrator), and of every other seat those that work for the reader, by seat: the task, as text, the next fire, a recurrence's cron and end, the turn that scheduled it and its conversation, and whom it works for, each with **Cancel** (`cancel_followup`, asked first). A seat's own are on its **Schedules** section under the same rule, read from the one read of the reader's own where its trail is not theirs. A follow-up's fire is a row of the recent fires, named **Follow-up** under its seat, and opens that seat's Schedules, since a follow-up has no page of its own.
 - **The history is the replicated usage domain's**
   ([ADR-0020](../../adr/0020-a-nodes-own-day-is-a-compacted-domain.md)), not the answering node's ledger. Each data node derives the fires its scheduler recorded, and those its seats did not run, into its own usage day, and every data node applies every node's days: the history is the whole fleet's, outlives a node that leaves, and is kept 181 days. Each fire carries its tick (`scheduled_at`, `fire_label`) and its outcome: `fired`, `fired_manually` for a run a person asked for now ([Running a schedule now](#running-a-schedule-now)), `skipped_catchup`, `skipped_paused`, `skipped_held`, or `skipped_superseded` for a fire its seat did not run because a later fire ran in its place (see *Fires that wait in a seat's inbox*). A node publishes its day every 15 seconds while it moves, so a fire reaches the history within about that long; the screen asks again every 30 seconds.
-- **A seat's sessions.** Each fire's turn is a row of its runner seat's [Sessions](conversation-sessions.md#reading-it) (the Memory section of the seat's Activity tab, and `GET /agents/{id}/sessions`) under the schedule's conversation key, which the dashboard prints decoded (`schedule/unit/eng/weekly report`); an ended fire's row says whether the next fire would continue it (`continued_by: next_fire`). The fire's turn telemetry carries the same key (`conversation_key`), so a schedule's turns on a seat can be queried by it. A fire that starts fresh where a session could continue logs `executor_session_not_continued`; one whose dispatch could not read the schedule's last session logs `executor_conversation_unread`.
+- **A seat's sessions.** Each fire's turn is a row of its runner seat's [Sessions](conversation-sessions.md#reading-it) (the Memory section of the seat's Activity tab, and `GET /agents/{id}/sessions`) under the schedule's conversation key, which the dashboard prints decoded (`schedule/unit/eng/weekly report`), as it does a follow-up's own (`followup/<seat>/<id>`); an ended fire's row says whether the next fire would continue it (`continued_by: next_fire`). The fire's turn telemetry carries the same key (`conversation_key`), so a schedule's turns on a seat can be queried by it. A fire that starts fresh where a session could continue logs `executor_session_not_continued`; one whose dispatch could not read the schedule's last session logs `executor_conversation_unread`.
 - **`ScheduledTaskFired`** event (`crewlet.events.scheduled_task_fired`) is emitted per dispatch with `scope_type`, `scope_id`, `scope_name`, `schedule_name`, `target_handle`, `scheduled_at`, and `requested_by` for a run a person asked for now; it surfaces in the dashboard and event store.
 - The coordination store's `fires` slot is the at-most-once claim; the node's `scheduled_runs` table records what it dispatched, kept a week, and its usage day derives from it.
 - Structured logs: `scheduler_armed`, `scheduler_disarmed`, `schedules_waiting_for_a_model`, `schedule_fired`, `schedule_catchup_skipped`, `schedule_no_runners`, `schedule_parse_failed`, `schedule_claim_failed` and `schedule_publish_failed` (a claimed fire whose publish failed is not retried, because the broker may already hold it).
@@ -685,3 +748,4 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 
 - **Multi-platform delivery.** The runner owns its outbound surfaces (Slack channel, Jira project), so delivery routing is the agent's job.
 - **Script-only monitors.** A cheap monitor runs as a low-budget role; the scheduler always dispatches to an agent turn.
+- **An agent editing the company's schedules.** A seat schedules turns of its own only, as [follow-ups](#a-seats-follow-ups); the schedules in the company document are its people's.

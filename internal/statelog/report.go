@@ -317,12 +317,26 @@ type DomainRefusal struct {
 	Detail string `json:"detail"`
 }
 
+// wrongStream is the sentence a `wrong_stream` refusal carries, a read's and a
+// report's alike: the applier's identity finding ([Health.Identity]), or a
+// checkpoint past the end this health read and the applier has not observed.
+func (h Health) wrongStream(stream string) string {
+	switch {
+	case h.Identity != nil:
+		return h.Identity.Error()
+	case h.AheadOfLog():
+		return aheadOfLog{at: h.Position, last: *h.LastSeq}.err(stream).Error()
+	}
+	return "the log under this domain's name is not the one this node's rows " +
+		"were derived from"
+}
+
 // NotReady is this domain's read refusal as a report renders it, or nil while
-// it serves reads. identity is the applier's answer about the log's identity
-// ([Runner.StreamIdentity]), so a `wrong_stream` reads here as it did where a
-// read or write met it; a checkpoint past an end the applier has not observed
-// yet is decided from this health's own end, as [Health.Refusal] does.
-func (h Health) NotReady(now time.Time, stream string, identity error) *DomainRefusal {
+// it serves reads. A `wrong_stream` names [Health.Identity], so it reads here
+// as it did where a read or write met it; a checkpoint past an end the applier
+// has not observed yet is decided from this health's own end, as
+// [Health.Refusal] does.
+func (h Health) NotReady(now time.Time, stream string) *DomainRefusal {
 	code := h.Refusal(now)
 	if code == "" {
 		return nil
@@ -353,15 +367,7 @@ func (h Health) NotReady(now time.Time, stream string, identity error) *DomainRe
 		if h.GenerationPassed {
 			out.Causes = append(out.Causes, CauseGenerationPassed)
 		}
-		switch {
-		case identity != nil:
-			out.Detail = identity.Error()
-		case h.AheadOfLog():
-			out.Detail = aheadOfLog{at: h.Position, last: *h.LastSeq}.err(stream).Error()
-		default:
-			out.Detail = "the log under this domain's name is not the one this " +
-				"node's rows were derived from"
-		}
+		out.Detail = h.wrongStream(stream)
 	case RefuseStalled:
 		out.Detail = h.Err
 		if out.Detail == "" {

@@ -92,9 +92,9 @@ func TestAQwenRecallGivenUpIsSaid(t *testing.T) {
 		// The main agent's reply broke four times, the last for good, and its recall's connection once.
 		"lost beside the main agent's failure": {release: measured, log: recallLog(t, "lost-beside-a-failure"),
 			chat: recallFile(t, "lost-beside-a-failure.chat.jsonl"), want: []string{executor.LostRequestMark, executor.LostRequestMark}},
-		// The run was stopped inside the main agent's reply: that request is in neither file.
+		// The run was stopped inside the main agent's reply: that request failed in neither file.
 		"lost beside a stopped request": {release: measured, log: recallLog(t, "lost-beside-a-stop"),
-			chat: recallFile(t, "lost-beside-a-stop.chat.jsonl"), want: []string{executor.LostRequestMark}},
+			chat: recallFile(t, "lost-beside-a-stop.chat.jsonl"), want: []string{executor.UnansweredMark, executor.LostRequestMark}},
 		"lost beside an expired sign-in": {release: measured, log: failed("ECONNRESET"),
 			chat: qwenFailed("s###1", `"error_message":"Your login credentials are no longer valid. Run /auth to sign in again."`) + "\n", want: []string{executor.LostRequestMark}},
 		"the main agent's failed for good, and a lost recall": {release: measured, log: failed("ECONNRESET") + broke("ECONNRESET"),

@@ -1080,8 +1080,7 @@ func kubeKeepScan(secrets []string) (string, error) {
 	q := shellword.Quote
 	pat := KubeBoxStateDir + "/keep-scan"
 	var b strings.Builder
-	b.WriteString("if read -r g p < " + q(kubeJobFile) + " 2> /dev/null && [ \"$g\" -ge 2 ] 2> /dev/null; then\n" +
-		"kill -CONT \"-$g\" 2> /dev/null\n(\n" + killScript(`"-$g"`) + ")\nfi\n")
+	b.WriteString(kubeSweep(sweepEnd))
 	b.WriteString("H=" + q(DefaultHome) + "; P=" + q(pat) + "\n")
 	if len(patterns) > 0 {
 		b.WriteString("trap 'rm -f \"$P\"' EXIT\ncat > \"$P\" << '" + end + "'\n" +

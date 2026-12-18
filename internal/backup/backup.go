@@ -157,7 +157,10 @@
 // changed, every node refuses the log as recreated. The server rebuilds the
 // stream's duplicate window from its records' operation ids before it answers
 // the restore (nats-server 2.15.3); TestARestoredStreamHoldsWhatWasSnapshotted
-// pins it.
+// pins it. The server also ends a restore whose next chunk it has not taken in
+// five seconds, counting the time it spends storing the chunks before, so the
+// broker a restore writes into must not fsync each message: internal/engine
+// opens the node's own with jetstream.OpenRestore.
 package backup
 
 import (

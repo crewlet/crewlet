@@ -976,10 +976,11 @@ func (p *dataIncarnation) health(ctx context.Context) (statelog.Health, error) {
 		lag = end - at.Seq
 	}
 	h.FirstSeq, h.LastSeq, h.Lag, h.TrimFloor = &first, &end, &lag, &trim
-	identity := p.runner.StreamIdentity()
-	h.StreamRecreated = errors.Is(identity, statelog.ErrStreamRecreated)
-	h.GenerationPassed = errors.Is(identity, statelog.ErrGenerationPassed)
-	h.LogDiverged = p.runner.Diverged()
+	identity := p.runner.Identity()
+	h.Identity = identity.Err
+	h.StreamRecreated = errors.Is(identity.Err, statelog.ErrStreamRecreated)
+	h.GenerationPassed = errors.Is(identity.Err, statelog.ErrGenerationPassed)
+	h.LogDiverged = identity.Diverged
 	return h, nil
 }
 

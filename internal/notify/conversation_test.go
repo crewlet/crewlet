@@ -165,6 +165,31 @@ func TestAScheduleConversationIsKnownByItsPrefixAlone(t *testing.T) {
 	}
 }
 
+// A FOLLOW-UP CONTINUES THE CONVERSATION ITS SCHEDULING TURN WAS ON, and
+// one scheduled from no conversation keys one of its own, which nobody can
+// reply into, as a schedule's (ADR-0212). Its partition is its own either
+// way, so a fire is never merged with that conversation's messages.
+//
+// Mutation: key a follow-up of no conversation without the prefix, or let
+// [notify.Derived] take it for a conversation, and a check goes red.
+func TestAFollowUpContinuesItsTurnsConversationOrKeysOneOfItsOwn(t *testing.T) {
+	const id = "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c70"
+	if got := notify.FollowUpConversation("swe", id, "chat:C1/1700000000.000100"); got != "chat:C1/1700000000.000100" {
+		t.Errorf("a follow-up from a chat thread continues %q", got)
+	}
+	own := notify.FollowUpConversation("swe", id, "")
+	if want := "followup/swe/" + id; own != want {
+		t.Fatalf("a follow-up of no conversation keys %q, want %q", own, want)
+	}
+	if !notify.Scheduled(own) || notify.Derived(own) {
+		t.Errorf("a follow-up's own conversation %q reads as one a person could reply into", own)
+	}
+	partition := notify.FollowUpPartition(id)
+	if partition == own || partition == notify.FollowUpConversation("swe", id, "chat:C1") {
+		t.Errorf("a follow-up's partition %q is a conversation's", partition)
+	}
+}
+
 // Every event in a partition shares a key by construction, so a later one
 // naming a different key is a routing bug — and taking the first keeps the
 // answer stable rather than depending on which event sorted last.
@@ -405,19 +430,22 @@ func TestEveryWhomAnAgentWroteForIsAPartitionOfItsOwn(t *testing.T) {
 // WHOM A WRITE WAS MADE FOR HAS ONE KEY, THE PARTITION'S (WorkingForKey).
 // The worked-through mark of a chat message's edit compares the marking turn's
 // carrier with the one the edit's wake stated, and a turn's carrier does not
-// always come through FirstPartyWriter: a pickup's is read off a history row,
-// in the order its apps were granted. So the key holds a credential's apps to
-// the order a writer carries them in, drops an app this build does not know as
-// the writer does, and keys nobody, and only nobody, as "". And the partition
-// keys on exactly this key.
+// always come through FirstPartyWriter (a pickup's is read off a history row).
+// So the key holds apps and grants to the order a writer carries them in, drops
+// one this build does not know, keys a seat's pin (ADR-0109) so two writes under
+// two pins wake two turns, and keys nobody, and only nobody, as "". And the
+// partition keys on exactly this key.
 //
-// Mutation: key a credential's apps in the order they arrive, keep an app this
-// build does not know, or key a carrier of an empty kind as "", and a row goes
-// red.
+// Mutation: key apps or grants in arrival order, keep one this build does not
+// know, key a seat without its pin or an empty pin as none, or key a carrier of
+// an empty kind as "", and a row goes red.
 func TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt(t *testing.T) {
 	t.Parallel()
 	seat := func(handle string) *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: handle}
+	}
+	pinned := func(handle string, grants ...iam.Grant) *types.WorkingFor {
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: handle, Grants: &grants}
 	}
 	token := func(apps ...iam.Grant) *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci", Apps: apps}
@@ -433,6 +461,11 @@ func TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt(t *testing.T) {
 			token(iam.GrantWorklet, iam.Grant("telepathy")), token(iam.GrantWorklet)},
 		{"a credential naming an app twice, and once",
 			token(iam.GrantWorklet, iam.GrantWorklet), token(iam.GrantWorklet)},
+		{"a seat pinned to its grants in two orders, once each and twice",
+			pinned("ada", iam.GrantDoclet, iam.GrantWorklet),
+			pinned("ada", iam.GrantWorklet, iam.GrantDoclet, iam.GrantWorklet)},
+		{"a seat pinned to a grant this build does not know, and pinned without it",
+			pinned("ada", iam.GrantWorklet, iam.Grant("telepathy")), pinned("ada", iam.GrantWorklet)},
 		{"two carriers of one kind this build does not know, naming different seats",
 			&types.WorkingFor{Kind: "robot", Seat: "ada"}, &types.WorkingFor{Kind: "robot", Seat: "omar"}},
 	}
@@ -443,6 +476,12 @@ func TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt(t *testing.T) {
 		{"nobody, and a carrier of an empty kind", nil, &types.WorkingFor{}},
 		{"nobody, and a stranger", nil, &types.WorkingFor{Kind: types.WorkingForStranger}},
 		{"two seats", seat("ada"), seat("omar")},
+		{"a seat unpinned, and pinned to none", seat("ada"), pinned("ada")},
+		{"a seat unpinned, and pinned to a grant", seat("ada"), pinned("ada", iam.GrantWorklet)},
+		{"one seat under two pins", pinned("ada", iam.GrantWorklet),
+			pinned("ada", iam.GrantWorklet, iam.GrantDoclet)},
+		{"one seat pinned with admin, and to every app without it", pinned("ada", iam.AllGrants...),
+			pinned("ada", iam.Apps...)},
 		{"one login with two sets of apps", token(iam.GrantWorklet),
 			token(iam.GrantWorklet, iam.GrantDoclet)},
 		{"a seat, and a credential whose login is its handle", seat("ada"),

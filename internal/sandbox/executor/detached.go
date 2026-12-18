@@ -531,6 +531,9 @@ var _ sandbox.CallIdentifier = (*Runner)(nil)
 // And states how long its harness waits for one call ([Runner.MCPCallCeiling]).
 var _ sandbox.CallCeilinged = (*Runner)(nil)
 
+// Runner says whether its script asks what to do with work still running.
+var _ sandbox.HoldAsker = (*Runner)(nil)
+
 // New wraps a harness in the shared plumbing.
 func New(harness Harness) *Runner {
 	return &Runner{harness: harness, failureBound: sandbox.MaxFailureBytes, lineBound: maxLineBytes, now: time.Now,
@@ -626,6 +629,7 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 		// bytes ([sandbox.ChangeOf]).
 		p.Err()}
 	files = append(files, packFiles(p.SessionCapture())...)
+	files = append(files, p.holdFiles()...)
 	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging()}
 	// EVERY HARNESS'S, not this run's alone: the box may last have run another.
 	// A home file a killed run left holding its settings, the bridge's token
@@ -1656,9 +1660,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	}
 	// A RUN PAST ITS CAP fails next, whatever it reported: decided here, after
 	// the report's success above and nowhere else, so no runner can let a
-	// defeated cap collect as a success ([capVerdict]).
+	// defeated cap collect as a success ([capVerdict]). A RUN ITS OWN ENFORCER
+	// STOPPED ends on its round cap unless the count says it went past it; the
+	// stop itself is kept either way ([sandbox.Result.StoppedAtCap]).
 	count := sandbox.RequestCount{Requests: requests, InFlight: inFlight, Undecided: undecided}
-	if verdict, past := capVerdict(handle.TurnCap, count, result.RoundCapped); past {
+	result.RoundCapped = result.StoppedAtCap
+	if verdict, past := capVerdict(handle.TurnCap, count, result.StoppedAtCap); past {
 		result.Success, result.TurnCapExceeded = false, verdict.exceeded
 		result.RoundCapped = !verdict.exceeded
 		sentences = append(sentences, verdict.sentence)

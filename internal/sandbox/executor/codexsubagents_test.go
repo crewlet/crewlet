@@ -19,11 +19,16 @@ const codexStandInSub = "019a1f62-0000-7000-8000-0000000000a1"
 
 // codexSubAgentBox is codexBox with the stand-in app-server holding the run's
 // thread and threads, each `<id> <parent>`, those named in active working. Its
-// `exec` on the follow-up brief keeps it in record/stdin-follow; with
-// record/follow-fails fails its turn (exit 1); else appends a response to the
-// run's rollout, adds the thread record/again names, working, beside the
-// run's, and answers `after-subagents`. record/notify-first and notify-after
-// are appended to the rollout before and after a first exec's turn.
+// `exec` on the follow-up brief keeps it in record/stdin-follow; follow-fails
+// fails its turn; else it appends a response to the rollout, adds the thread
+// record/again names, working, and answers `after-subagents`. notify-first and
+// notify-after go to the rollout around a first turn. On a brief opening
+// HOLDNOTE it keeps it in record/stdin-note and, with await-beat, waits up to
+// 10 s for record/beat; note-fails fails its turn; else it appends
+// note-notifies and a response, answering `after-note`. <turn>-server-dies
+// fails either turn once the server it kills is gone (server-outlived-kill
+// where not), and with await-guard once the run's guard marked its helper
+// (else guard-unseen).
 func codexSubAgentBox(t *testing.T, threads []string, active ...string) (*executor.Runner, sandbox.Sandbox, string) {
 	t.Helper()
 	runner, box, record := codexBox(t, "0.171.0")
@@ -379,8 +384,8 @@ func TestACodexFurtherTurnThatDeliversNothingEndsTheRunMarked(t *testing.T) {
 }
 
 // AN OPEN CODEX RUN STILL ENDS ON REQUEST: asked to end while its sub-agent
-// works, the run ends at once, takes no further turn, and its stream says the
-// sub-agent was still working, which marks its answer and its charge cut.
+// waits on its model, the run ends at once, takes no further turn, and its stream
+// says the sub-agent was still working, which marks its answer and its charge cut.
 //
 // Mutation: leave the wait out of the end protocol, or read the count only
 // where the wait finished, and the run never ends or says nothing.
@@ -394,6 +399,7 @@ func TestAnOpenCodexRunStillEndsOnRequest(t *testing.T) {
 	// LISTED TWICE: the first read found the sub-agent working, so the end,
 	// mid-read or between reads, says how many were.
 	waitForLines(t, filepath.Join(record, "listed"), 2, "the run to read its sub-agents' threads twice")
+	plantFile(t, endedRows[executor.CodexName].in(executor.PathsFor(box))[1], codexContext+codexAsked)
 	askEnd(t, runner, box, handle)
 	res := collected(t, runner, box, handle, "it was asked to end")
 	if res.Success || res.JobEnd == "" {

@@ -330,11 +330,11 @@ func runLeaves(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator) {
 
 // A WAKE SET ASIDE IS TOLD WHY ONCE, AND A REASON ITS ROUTING TOLD FIRST STANDS.
 // A delivery is set aside again each time a readmit finds its run still there,
-// and its person is told on the fold-in's own memory ([waitsTold]), so the
-// aside's line is told once, and never over the approvers a fold-in named.
+// and its person is told on the routing's own memory ([waitsTold]), so the
+// aside's line is told once, and never over a reason the routing told first.
 //
-// Mutation: tell the aside's line by [waitsTold.tell], and a fold-in's line is
-// replaced by it.
+// Mutation: tell the aside's line by [waitsTold.tell], and the routing's line
+// is replaced by it.
 func TestAWakeSetAsideIsToldWhyOnce(t *testing.T) {
 	t.Parallel()
 	var told waitsTold
@@ -344,9 +344,8 @@ func TestAWakeSetAsideIsToldWhyOnce(t *testing.T) {
 	if told.first("swe", "w1", asideLine) || told.first("swe", "w1", runsAfterLine) {
 		t.Fatal("a wake set aside again was told again")
 	}
-	approval := approvalLine([]string{"lead"})
-	if !told.tell("swe", "w2", approval) || told.first("swe", "w2", asideLine) {
-		t.Fatal("setting aside a wake waiting on its fold-in told over the approvers it waits for")
+	if !told.tell("swe", "w2", runsAfterLine) || told.first("swe", "w2", asideLine) {
+		t.Fatal("setting aside a wake the routing told why it waits told over that reason")
 	}
 	told.forget("swe", []string{"w1"})
 	if !told.first("swe", "w1", asideLine) {

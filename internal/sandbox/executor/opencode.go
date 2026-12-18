@@ -715,7 +715,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	}
 	// NOTHING THE PLUGIN ADMITTED IS LEFT IN THE SESSION once the run has
 	// ended: see [openCodeLeftoverSteers].
-	if req.Steer.Set() {
+	if req.Steer.Set() || req.Hold != "" {
 		line(`%s`, openCodeLeftoverSteers(ans, times))
 	}
 	// THE USAGE from the sessions, not the stream: `run --format json` drops
@@ -1450,7 +1450,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 		return "", err
 	}
 	values := &openCodeValueFiles{dir: paths.OpenCodeValues()}
-	wired := openCodeWiring(sandbox.Wiring{MCPServers: req.MCPServers, Steer: req.Steer,
+	wired := openCodeWiring(sandbox.Wiring{MCPServers: req.MCPServers, Steer: req.Steer, Hold: req.Hold,
 		SkillLoads: req.SkillLoads}, req.Steer.Set(), len(req.Skills) > 0, values)
 	// AND THE SAME VALUES UNDER THE JOB'S OTHER BRIDGE TOKEN, for a session
 	// the script starts in place of the continued one
@@ -1463,7 +1463,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 		fresh = &openCodeValueFiles{dir: paths.OpenCodeValues()}
 		rewired := openCodeWiring(*f, req.Steer.Set(), len(req.Skills) > 0, fresh)
 		if !reflect.DeepEqual(rewired, wired) || len(fresh.files) != len(values.files) ||
-			f.Steer.Set() != req.Steer.Set() || f.SkillLoads.Set() != req.SkillLoads.Set() {
+			f.Steer.Set() != req.Steer.Set() || (f.Hold != "") != (req.Hold != "") || f.SkillLoads.Set() != req.SkillLoads.Set() {
 			return "", errors.New("executor: the run's two wirings, for the session it continues and for " +
 				"one of its own, are not the same configuration, so the run cannot be wired to whichever " +
 				"session its box starts")
@@ -1511,7 +1511,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// THE CHECKOUTS PLUGIN, where the box holds the helper and no document
 	// keeps it from loading, which then refuses nothing ([writeOpenCodeCheckouts]).
 	checkouts, checkoutsErr := writeOpenCodeCheckouts(ctx, box, req, paths,
-		openCodePluginStopped(docs, paths.OpenCodeCheckoutsPlugin()))
+		openCodePluginStopped(docs, paths.OpenCodeCheckoutsPlugin()), wired.hold != "")
 	if checkoutsErr != nil {
 		return "", checkoutsErr
 	}
@@ -1538,12 +1538,13 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 			"capped": req.Limits.MaxTurns > 0},
 	})
 	// THE PLUGIN THAT SAYS THE RUN IS OVER though a background shell still
-	// runs, on every run ([openCodeOver]).
+	// runs, on every run ([openCodeOver]), asking the engine through the note
+	// helper where the run does.
 	if err := box.WriteFile(ctx, paths.OpenCodeOverPlugin()+"/"+openCodeSteerEntry, openCodeOverPlugin); err != nil {
 		return "", fmt.Errorf("executor: writing the plugin that says an OpenCode run is over: %w", err)
 	}
 	plugins = append(plugins, map[string]any{"package": paths.OpenCodeOverPlugin(),
-		"options": map[string]string{"file": paths.OpenCodeOver()}})
+		"options": openCodeOverOptions(paths, wired.hold, req.Limits.MaxTurns)})
 	// AND ON EVERY RUN THE PLUGIN THAT KEEPS [openCodeHarnessEnv] OUT OF THE
 	// COMMANDS ITS MODEL RUNS (opencode_toolenv.js), last.
 	if err := box.WriteFile(ctx, paths.OpenCodeToolEnvPlugin()+"/"+openCodeSteerEntry, openCodeToolEnvPlugin); err != nil {
@@ -1647,16 +1648,17 @@ func (v *openCodeValueFiles) ref(value string) string {
 
 // openCodeWired is the part of a run's configuration that names the job's bridge
 // endpoint, every value a reference into its value files: its MCP servers
-// ([openCodeMCP]), nil for none, and the references to the notes route and the
-// skill-load route its two plugins post to, "" for a plugin it has not.
+// ([openCodeMCP]), nil for none, and the references to the notes, skill-load and
+// hold routes its plugins post to, "" for a route it has not.
 type openCodeWired struct {
-	servers       map[string]any
-	steer, skills string
+	servers             map[string]any
+	steer, skills, hold string
 }
 
 // openCodeWiring is w as a run's configuration names it ([openCodeWired]), its
 // values recorded in values in the configuration's one order: servers by name,
-// then the notes route where steer, then the skill-load route where skills.
+// then the notes route where steer, the skill-load route where skills, and the
+// hold route where w has one.
 // The same order for the run's own wiring and the one under the job's other
 // bridge token ([sandbox.RunRequest.FreshWiring]), so a reference of either
 // names the same file and the script can hand either set to one configuration.
@@ -1670,6 +1672,9 @@ func openCodeWiring(w sandbox.Wiring, steer, skills bool, values *openCodeValueF
 	}
 	if skills {
 		out.skills = values.ref(w.SkillLoads.URL)
+	}
+	if w.Hold != "" {
+		out.hold = values.ref(w.Hold)
 	}
 	return out
 }
@@ -1854,6 +1859,7 @@ type openCodeEvent struct {
 	Answer struct {
 		Data []struct {
 			ID      string `json:"id"`
+			Kind    string `json:"kind"`
 			Command string `json:"command"`
 		} `json:"data"`
 	} `json:"answer"`
@@ -2191,8 +2197,12 @@ func (d *openCodeEvents) Line(line []byte) {
 		d.overflowed = openCodeContextOverflow(ev.Error)
 		d.transcript.add(activityline.Words(activityline.TagError, d.errText))
 	case openCodeJobsEvent:
+		// A SUBAGENT AMONG THEM is said by its session's outcome
+		// ([openCodeEvents.settled]).
 		for _, job := range ev.Answer.Data {
-			d.shellStopped(job.ID, job.Command)
+			if job.Kind == "shell" {
+				d.shellStopped(job.ID, job.Command)
+			}
 		}
 	case openCodeUsageEvent:
 		if ev.Sessions != nil {
@@ -2438,11 +2448,9 @@ func (d *openCodeEvents) Requests() int { return d.steps.len() }
 // spendGap is how the run's spend falls short of what it spent
 // ([sandbox.Result.SpendGap]): unknown where a run that made a request, or
 // started and said nothing, has no usage report after it, or one that does not list its session, or continued a
-// session whose report before it did not read; cut where its sessions may run
-// past the list; and short by a request stopped in flight, whose tokens no
-// total holds ([openCodeEvents.cutShort]). Either report the script could not
-// read, past its bound or not JSON, is the gap; OpenCode's own lines state no
-// usage the decoder could sum.
+// session whose report before it did not read; and cut where its sessions may
+// run past the list. Either report the script could not read, past its bound or
+// not JSON, is the gap; OpenCode's own lines state no usage the decoder could sum.
 func (d *openCodeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	switch {
 	case d.beforeUnread && d.usage != nil:
@@ -2455,11 +2463,13 @@ func (d *openCodeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendUnknown, types.SpendWhyReportAfter
 	case d.usage != nil && d.usageShort != "":
 		return types.SpendCut, d.usageShort
-	case d.usage != nil && d.cutShort():
-		return shortBy(d.ownSpend(), types.SpendWhyInterrupted)
 	}
 	return "", ""
 }
+
+// unanswered implements [unanswerer]: a request stopped in flight, whose tokens no
+// total holds ([openCodeEvents.cutShort]).
+func (d *openCodeEvents) unanswered() bool { return d.usage != nil && d.cutShort() }
 
 // openCodeWaits makes agents the sub-agents still at work: every other is heard.
 func (d *openCodeEvents) openCodeWaits(agents []string) {

@@ -234,6 +234,10 @@ var alarmMeaning = map[Kind]string{
 		"of the memory the node keeps for its boxes' harness runs, which other runs' boxes " +
 		"hold. It names how many wait and the seat waiting longest, and clears when no launch " +
 		"has waited that long.",
+	KindRunHoldTurnedAway: "A run this node launched is held open for work its agent left running, and the engine " +
+		"has turned away every report its box made for a whole check interval (two hours unless set otherwise), so " +
+		"its agent has not been asked whether to go on. It names how many and the seat longest without a report " +
+		"taken, and clears when a report is taken and when the run ends, which it does after three intervals.",
 	KindSpendUnread: "A launch this node's event log keeps from the last " + spoken(SpendUnreadWindow) +
 		" spent tokens Crewlet could not read whole: none of them (`unknown`, counted as zero) or only " +
 		"part (`cut`, counted as a lower bound). " + types.SpendUnreadWords +

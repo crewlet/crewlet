@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -123,6 +122,7 @@ api)
     if [ -s "$HOME/.crewlet/result.json" ]; then echo printed; else echo early; fi >> "$d/jobs-asked"
     printf '{"data":[{"id":"sh_1","kind":"shell","title":"sleep"}'
     [ "$(wc -l < "$d/jobs-asked")" -gt "${FAKE_JOBS_BUSY:-0}" ] || printf ',{"id":"cm_1","kind":"codemode"}'
+    [ -z "${FAKE_JOBS_SUB:-}" ] || printf ',{"kind":"subagent","id":"%s","status":"running","title":"a \"childSessionID\":\"ses_none\"","childSessionID":"%s"}' "$FAKE_JOBS_SUB" "$FAKE_JOBS_SUB"
     echo ']}' ;;
   session.get)
     held "${3#sessionID=}" || { echo "Error: Session not found: ${3#sessionID=}" >&2; exit 1; }
@@ -1495,10 +1495,10 @@ func TestTheScriptAsksWhatAStoppedSessionsNewestRequestStated(t *testing.T) {
 	forEachShell(t, func(t *testing.T, sh boxShell) {
 		for _, c := range []struct {
 			message string
-			want    types.SpendGap
+			want    bool
 		}{
-			{`{"id":"msg_1","time":{"created":7},"finish":"error","error":{"type":"aborted"}}`, types.SpendCut},
-			{`{"id":"msg_1","time":{"created":7},"finish":"tool-calls","tokens":{"input":100}}`, ""},
+			{`{"id":"msg_1","time":{"created":7},"finish":"error","error":{"type":"aborted"}}`, true},
+			{`{"id":"msg_1","time":{"created":7},"finish":"tool-calls","tokens":{"input":100}}`, false},
 		} {
 			session := executor.OpenCode{}.Session(sandbox.RunRequest{})
 			run := runScript(t, scriptOpts{shell: sh, session: &session,
@@ -1509,8 +1509,8 @@ func TestTheScriptAsksWhatAStoppedSessionsNewestRequestStated(t *testing.T) {
 				strings.Contains(listed, "ses_whole") {
 				t.Errorf("the pages asked for were %q, want the stopped session's newest alone", listed)
 			}
-			if res := (executor.OpenCode{}).Parse([]byte(run.stdout)); res.SpendGap != c.want {
-				t.Errorf("a stopped request of %s is marked %q, want %q", c.message, res.SpendGap, c.want)
+			if got := executor.OpenCodeUnanswered([]byte(run.stdout)); got != c.want {
+				t.Errorf("a stopped request of %s is unanswered: %v, want %v", c.message, got, c.want)
 			}
 		}
 	})

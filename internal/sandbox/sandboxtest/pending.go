@@ -89,6 +89,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"AMintedSessionIsOneLiveRuns", testAMintedSessionIsOneLiveRuns},
 		{"AJobItsCapEndedIsRecordedOnceForItsOwnJob", testAJobItsCapEndedIsRecordedOnceForItsOwnJob},
 		{"ARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob", testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob},
+		{"ARunThatAskedAPersonIsEndedOnlyOnceItRestedSince", testARunThatAskedAPersonIsEndedOnlyOnceItRestedSince},
 		{"AJobsHarnessEndIsRecordedForItsOwnJobAndCutOffStands", testAJobsHarnessEndIsRecordedForItsOwnJobAndCutOffStands},
 		{"AJobsHarnessEndRidesEveryWriteOfItsRecord", testAJobsHarnessEndRidesEveryWriteOfItsRecord},
 		{"AReleaseRecordsTheHarnessEndByTheRecordsRule", testAReleaseRecordsTheHarnessEndByTheRecordsRule},
@@ -213,6 +214,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 	}
 	cases = append(cases, noteCases...)
 	cases = append(cases, askCases...)
+	cases = append(cases, runHoldCases...)
 	cases = append(cases, heldCases...)
 	cases = append(cases, delegatedCases...)
 	cases = append(cases, bytesCases...)
@@ -221,7 +223,6 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 	cases = append(cases, lateCases...)
 	cases = append(cases, lateItemCases...)
 	cases = append(cases, wakeItemCases...)
-	cases = append(cases, foldInCases...)
 	cases = append(cases, tellingCases...)
 	cases = append(cases, briefReadCases...)
 	cases = append(cases, inFlightCases...)

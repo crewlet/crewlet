@@ -24,8 +24,13 @@ import (
 // declaration case refuses a build reading a version no field introduced.
 // Versions: 1 base shapes; 2 [MutationRecord.ActorApps]; 3 asks ([Notify.Asks],
 // [CommentPatch.Asks], [CommentPatch.Closes], [Notify.Awaiting]); 4
-// [MutationRecord.WorkingFor] (ADR-0109).
-const RecordVersion = 4
+// [MutationRecord.WorkingFor] (ADR-0109); 5 a carrier's pinned grants.
+const RecordVersion = CarrierGrantsVersion
+
+// CarrierGrantsVersion is the version from which a record's carrier pins the
+// grants its turn held for a seat ([types.WorkingFor.Grants], ADR-0109): an
+// older build would keep the carrier without them, and its wake would work wider.
+const CarrierGrantsVersion = 5
 
 // baseRecordVersion is version 1, the base format: what every build there has
 // ever been reads, and what a record carrying no versioned field is stamped at.
@@ -57,6 +62,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "CommentPatch.Asks", Since: 3, Path: []string{"mutation", "comment", "asks"}},
 	{Name: "CommentPatch.Closes", Since: 3, Path: []string{"mutation", "comment", "closes"}},
 	{Name: "MutationRecord.WorkingFor", Since: 4, Path: []string{"working_for"}},
+	{Name: "WorkingFor.Grants", Since: CarrierGrantsVersion, Path: []string{"working_for", "grants"}},
 }
 
 // VersionedFields is the table, for the conformance suite.

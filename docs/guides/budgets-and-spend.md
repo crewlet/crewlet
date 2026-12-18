@@ -168,7 +168,7 @@ An executor run's spend is read off what its harness left in its box: its stream
 - **unknown**: nothing read states what the run spent. Its box was lost or stopped before it was read, its stream ended with no usage while it made requests, its Claude Code or OpenCode harness was killed outright, its stream is not a file the engine may read, its rollout lines did not read or the only usage line among them came torn, an Antigravity CLI stream holds no event, an OpenCode run's session is not among those its server listed, or an OpenCode run continuing a session has no report of the session before it (charged nothing rather than the session's whole spend). The run is charged zero.
 - **cut**: part of it was read. A line past what the read keeps (a usage line's tokens unread), a stream still being written, a Codex rollout line torn mid-write (a sub-agent's thread's included), a Claude Code result whose per-model figures did not read or an older release that states none while the run's sub-agents made requests, a run that ended with a model request [still unanswered](#requests-still-unanswered-when-a-run-ended), an OpenCode run whose sessions may run past the thousand its server lists, a Hermes run whose main agent or a delegate met its step limit (the summary Hermes then asks for states no usage), a Qwen Code run whose chat file is missing, not a file the engine may read, changed while read, behind its stream or holds a line or tokens it could not read, a Qwen Code run whose own usage file does not read, or holds no line of the run's, as a kill leaves it, an Antigravity CLI run whose stream ended with no result, a Copilot or Muse Code compaction whose usage did not read, or a Grok Build run that wrote memory (`~/.grok/memory-v2`) its count leaves out, or was charged its stream in place of daemon logs it could not read whole. The run is charged what was read, a lower bound.
 
-A run is also marked cut where one of its harness's own sub-agents was still working as it ended (at its deadline, its turn cap or on request, or where the harness itself does not wait for one): that sub-agent's request in flight states no usage anywhere. The run's record and its report say apart (`subagent_gap`) where a sub-agent's answer never reached its main agent, working or not, since its answer is not the whole of its work ([how each runner tells](../concepts/code-sandbox.md#each-runners-cap)).
+A sub-agent still working as its run ended (at its deadline, its turn cap or on request, or where the harness itself does not wait for one) leaves the spend cut only where a model request was [still unanswered](#requests-still-unanswered-when-a-run-ended) then: one ended inside a tool had every request answered and charged. The run's record and its report say apart (`subagent_gap`) where a sub-agent's answer never reached its main agent, working or not, since its answer is not the whole of its work ([how each runner tells](../concepts/code-sandbox.md#each-runners-cap)).
 
 A run is marked so, cut or unknown by whether the rest stated any spend, where a record its runner's script reads for its spend or its count is there and cannot be read: a pipe, a directory or a link in its place, one closed to the box's user, or one whose read fails or runs out of time. So is one a link leads to, anywhere from the harness's own directory of records down, and one whose length as the run began could not be counted, since an earlier run's spend would be charged with it. So is a run whose script ended, however it did, after its harness started and before it had read every record. A capped run marked so is never a success, its requests not all counted. The records, by harness:
 
@@ -190,6 +190,8 @@ Every figure that sums runs carries how many of them were not read whole (`gappe
 - `run interrupted while it worked` and `side request left unanswered`, where a person, a cap or a deadline stopped the run, or it finished by itself;
 - `reply dropped for a newer message`;
 - `sub-agent cut while working`, where a person or a limit stopped the run.
+
+A run its harness's own cap, or its runner's, stopped there was stopped, even where its collection then counts it past that cap ([What ends a run](../concepts/code-sandbox.md#what-ends-a-run-each-launch-is-published-as-its-own-record)).
 
 Every other gap raises it, a lost request of a stopped run included, and so does the same cut made by a crash or by the kernel ending the run for its memory. So does any gap of a run Crewlet had to kill with its script, stopped or not: even the requests it finished may be uncounted.
 
@@ -225,7 +227,7 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 
 ### Requests still unanswered when a run ended
 
-A run stopped while a model request is out, its own or a subagent's, is charged every request answered before it and marked `run interrupted while it worked`: cut, or unknown where none was answered. The vendor may bill what it had made of the last one, which no harness states. A run stopped **inside a tool call**, no subagent asking, has every request's tokens and no mark, and nor has one whose last request was refused and not sent again yet. A finished run can be marked too, where its main agent stopped a subagent whose request was out.
+A run stopped while a model request is out, its own or a subagent's, is charged every request answered before it and marked `run interrupted while it worked`, or `sub-agent cut while working` where a subagent was at work then: cut, or unknown where none was answered. The vendor may bill what it had made of the last one, which no harness states. A run stopped **inside a tool call**, its own or a subagent's, with no other request out, has every request's tokens and no mark, and nor has one whose last request was refused and not sent again yet. A finished run can be marked too, where its main agent stopped a subagent whose request was out.
 
 | Harness | What says a request was out |
 |---|---|
@@ -239,7 +241,7 @@ A run stopped while a model request is out, its own or a subagent's, is charged 
 | Muse Code | its session's `session.jsonl` and each subagent's: a trace or an attempt with no `model_completed` |
 | OpenCode | its server's message list: a stopped session's newest request states no tokens |
 | Pi | its stream: a turn or a compaction begun with no message after it |
-| Qwen Code | its stream: a request's `executionLifecycle` never ended, or ended `cancelled` |
+| Qwen Code | its stream, and its chat file for a background subagent's, which the stream leaves out: a request's lifecycle never ended, or ended `cancelled` |
 
 ### Side requests given up
 
@@ -265,7 +267,7 @@ Every other harness lets the reply end, and both are charged (measured on the re
 
 **Known limit:** a message that reaches Codex while it waits to retry a request the vendor kept refusing (a 500, past its HTTP client's own retries) marks the run as well, though nothing was billed: its figure then reads "at least" where it was exact. This is read in Codex's source, not measured.
 
-**A run is marked once, for one reason, and a reason that raises nothing never hides one that raises `spend_unread`.** Where several hold, it names one that always raises first: a request lost and sent again, lost requests not read on this release, a recall log missing, or a record refused. Then, in this order: `sub-agent cut while working`, whatever that subagent was doing (on Muse Code only where its request was out); a request still unanswered as the run ended; a side request given up; and a reply dropped.
+**A run is marked once, for one reason, and a reason that raises nothing never hides one that raises `spend_unread`.** Where several hold, it names one that always raises first: a request lost and sent again, lost requests not read on this release, a recall log missing, or a record refused. Then, in this order: `sub-agent cut while working`, where a request was still unanswered as the run ended with a subagent at work; a request still unanswered with none at work; a side request given up; and a reply dropped.
 
 **A run killed outright**, its script with it, leaves only what its stream and its harness had written, and is marked unknown, or cut where its stream states part of what it spent: by the same reading where the stream carries it, else `request record not read before its script ended`, `result line missing` (Claude Code) or `closing report missing` (OpenCode). Where Crewlet killed it, because its script outlived a stop, a cap or a deadline, those read `closing record lost when its job was killed`, and the node logs the kill (`sandbox_job_killed`).
 

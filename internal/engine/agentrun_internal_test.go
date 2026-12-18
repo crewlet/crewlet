@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
@@ -1582,14 +1584,14 @@ func bridgeFor(t *testing.T, opts mcpbridge.Options) *mcpbridge.Bridge {
 // or where what it reads is not the hold.
 const noSeatInbox queue.Attachment = 0
 
-// A SEAT IS TOLD WHERE ITS CHAIN'S HARNESSES KEEP THEIR MEMORY, from the chain
-// rather than the member a launch picks: an Antigravity CLI chain is told
-// Antigravity's note, a chain naming it twice once, a Claude Code chain
-// nothing (its prompt as before), and a chain with both the one note, so
-// either member's run finds its own.
+// A SEAT IS TOLD HOW ITS CHAIN'S HARNESSES KEEP ITS MEMORY, from the chain
+// rather than the member a launch picks: which harnesses keep it, once each
+// in chain order; whether another keeps none; and the notes of those that need
+// one, so either member's run is told the truth of its own.
 //
-// Mutation: answer from the first member alone, and the mixed chain led by
-// Claude Code is told nothing.
+// Mutation, each red: answer from the first member alone (the mixed chains
+// lose a keeper or their note); drop Unkept (the OpenCode chain is told its
+// memory stays).
 func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	t.Parallel()
 	agyNote := executor.MemoryNotes([]string{executor.AntigravityCLIName})
@@ -1599,24 +1601,36 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	agy := chainMember{key: "agy", agent: executor.AntigravityCLIName, model: "gemini-3-pro"}
 	agyAgain := chainMember{key: "agy2", agent: executor.AntigravityCLIName, model: "gemini-3-flash"}
 	claude := chainMember{key: "cc", agent: "claude-code", model: "opus"}
+	oc := chainMember{key: "oc", agent: executor.OpenCodeName, model: "open-model"}
 	for name, tc := range map[string]struct {
 		members []chainMember
-		want    string
+		want    prompts.SeatMemory
+		asks    bool
 	}{
-		"antigravity alone":             {members: []chainMember{agy}, want: agyNote},
-		"antigravity twice":             {members: []chainMember{agy, agyAgain}, want: agyNote},
-		"claude code alone":             {members: []chainMember{claude}, want: ""},
-		"claude code, then antigravity": {members: []chainMember{claude, agy}, want: agyNote},
+		"antigravity alone": {members: []chainMember{agy},
+			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}, asks: true},
+		"antigravity twice": {members: []chainMember{agy, agyAgain},
+			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}, asks: true},
+		"claude code alone": {members: []chainMember{claude},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}}},
+		"claude code, then antigravity": {members: []chainMember{claude, agy},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code", "Antigravity CLI"}, Note: agyNote}, asks: true},
+		"claude code, then opencode": {members: []chainMember{claude, oc},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+		"opencode alone": {members: []chainMember{oc}, want: prompts.SeatMemory{Unkept: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
+			asks := sandbox.NewFakeRunner(executor.AntigravityCLIName)
+			asks.HoldAsks = true
 			manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 				Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
 				DefaultPlacement: sandbox.Direct,
 				Runners: map[string]sandbox.Runner{
-					executor.AntigravityCLIName: sandbox.NewFakeRunner(executor.AntigravityCLIName),
+					executor.AntigravityCLIName: asks,
 					"claude-code":               sandbox.NewFakeRunner("claude-code"),
+					executor.OpenCodeName:       sandbox.NewFakeRunner(executor.OpenCodeName),
 				},
 			})
 			if err != nil {
@@ -1624,8 +1638,13 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 			}
 			c.catalogue = manager
 			l := &agentLauncher{company: c, seat: seat}
-			if got := l.MemoryNote(context.Background()); got != tc.want {
-				t.Errorf("the seat is told %q, want %q", got, tc.want)
+			if got := l.SeatMemory(context.Background()); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("the seat is told %+v, want %+v", got, tc.want)
+			}
+			// AND WHETHER IT IS TOLD OF THE CHOICE, which counts only where a
+			// harness of its chain asks.
+			if got := l.AsksHold(context.Background()); got != tc.asks {
+				t.Errorf("the seat is told it may keep its run open: %v, want %v", got, tc.asks)
 			}
 		})
 	}

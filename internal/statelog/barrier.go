@@ -393,6 +393,13 @@ func (r *ReadIndex) appendThroughElection(ctx context.Context, run *barrierRun,
 		if errors.Is(err, jetstream.ErrNoStreamResponse) {
 			err = r.unheard(ctx, err)
 		}
+		if jsprovision.Leaderless(err) {
+			// NOTED AS IT IS HEARD, for a reader that leaves meanwhile:
+			// on a log several members store the hedge asks again past
+			// it ([jsprovision.ReadBounded]) and returns only when
+			// something answers or its budget ends.
+			run.leaderless.Store(&err)
+		}
 		return barrierAck{seq: seq, duplicate: duplicate}, err
 	}
 	replicated := r.members() > 1

@@ -61,8 +61,8 @@ func TestAnAntigravityStreamCollectsAsItEnded(t *testing.T) {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
 			res := AntigravityCLI{}.Parse(agyFixture(t, tc.fixture))
-			if res.Success != tc.success || res.RoundCapped != tc.capped || res.Turns != tc.turns {
-				t.Errorf("success %v, capped %v, turns %d; want %v, %v, %d (%s)", res.Success, res.RoundCapped,
+			if res.Success != tc.success || res.StoppedAtCap != tc.capped || res.Turns != tc.turns {
+				t.Errorf("success %v, capped %v, turns %d; want %v, %v, %d (%s)", res.Success, res.StoppedAtCap,
 					res.Turns, tc.success, tc.capped, tc.turns, res.Error)
 			}
 			if res.InputTokens != tc.in || res.CacheReadTokens != tc.cached {
@@ -261,12 +261,11 @@ func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
 	for name, tc := range map[string]struct {
 		req           sandbox.RunRequest
 		notes, helper bool
-		pre, stop     bool
 	}{
-		"bare":       {helper: true, pre: true},
-		"capped":     {req: sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 7}}, helper: true, pre: true},
-		"notes":      {notes: true, helper: true, pre: true, stop: true},
-		"web denied": {req: sandbox.RunRequest{WebDenied: true}, helper: true, pre: true},
+		"bare":       {helper: true},
+		"capped":     {req: sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 7}}, helper: true},
+		"notes":      {notes: true, helper: true},
+		"web denied": {req: sandbox.RunRequest{WebDenied: true}, helper: true},
 		"no helper":  {},
 	} {
 		raw, err := agyHooks(paths, "crewlet_ab12", tc.req.Limits.MaxTurns, tc.notes, tc.helper)
@@ -301,7 +300,7 @@ func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
 				capHook++
 			}
 		}
-		if (len(h.PreInvocation) > 0) != tc.pre || (len(h.Stop) > 0) != tc.stop ||
+		if len(h.PreInvocation) == 0 || len(h.Stop) != 1 || strings.Contains(h.Stop[0].Command, "agy-hook") != tc.notes ||
 			(capHook > 0) != (tc.notes || tc.req.Limits.MaxTurns > 0) {
 			t.Errorf("%s: PreInvocation %v, Stop %v", name, h.PreInvocation, h.Stop)
 		}
@@ -605,7 +604,7 @@ func TestAnAntigravityRunsStageHoldsNoEarlierRunsHooks(t *testing.T) {
 			first = hooks
 			continue
 		}
-		if strings.Contains(hooks, "Stop") || hooks == first {
+		if strings.Contains(hooks, "agy-hook") || hooks == first {
 			t.Errorf("the second run's hooks hold the first's:\n%s\n%s", first, hooks)
 		}
 		mcp := readBox(t, box, paths.AgyStage()+"/.agents/mcp_config.json")

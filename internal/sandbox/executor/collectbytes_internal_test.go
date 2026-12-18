@@ -18,14 +18,17 @@ import (
 // on the stream decodes none of it, unparseable output is redacted alone
 // ([unparsedFailure]). Each allocates what its decode or redaction does,
 // measured beside it; a copy of the line or of a raw value is more, which
-// BoxReadHeldBytes in internal/sandbox counts on. Bytes allocated, so a copy
-// shows however soon it is let go; not parallel, the counts being the process's.
+// BoxReadHeldBytes in internal/sandbox counts on. Bytes allocated, in a child
+// of its own ([measuredApart]), so a copy shows however soon it is let go.
 //
 // Mutations, each red: decode the result, the event, its message or a block
 // with wireDecode; convert the result to a string and back before decoding it;
 // keep a failed result's whole line as its event; decode a succeeded result's
 // text on the stream; quote unparseable output whole.
 func TestACollectionDecodesALongTextOnce(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	const size = 8 << 20
 	text := strings.Repeat("the harness wrote down what it found\n", size/37)
 	quoted, err := json.Marshal(text)

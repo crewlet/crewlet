@@ -246,7 +246,7 @@ func (d *hermesEvents) replied(delegated []string) {
 // tool after a delegation's end and no record says whether in a new response.
 func (d *hermesEvents) subagentGap() types.SubagentGap {
 	gap := d.subagentLedger.subagentGap()
-	if gap != "" && d.calledSince && !d.recorded && !d.subagentUnpaid() {
+	if gap != "" && d.calledSince && !d.recorded && !d.subagentWorked() {
 		return types.SubagentUnknown
 	}
 	return gap
@@ -368,7 +368,7 @@ func (d *hermesEvents) Result() sandbox.Result {
 	if !res.Success {
 		switch {
 		case d.roundCapped():
-			res.Error, res.RoundCapped = fmt.Sprintf("the run reached its round cap of %d tool rounds before "+
+			res.Error, res.StoppedAtCap = fmt.Sprintf("the run reached its round cap of %d tool rounds before "+
 				"it finished", d.capped), true
 		case !d.done:
 			res.Error = "the harness ended before it gave a result"

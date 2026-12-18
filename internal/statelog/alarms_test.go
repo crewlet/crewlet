@@ -196,6 +196,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{BoxMemoryHeld: 2, BoxMemoryHeldSeat: "swe", BoxMemoryHeldFor: 25 * time.Minute},
 			"2 launch(es) wait for this node's box line, swe's for 25m",
 		},
+		"a held run's reports turned away for a check interval": {
+			statelog.KindRunHoldTurnedAway,
+			statelog.Reading{HoldsTurnedAway: 2, HoldsTurnedAwaySeat: "swe", HoldsTurnedAwayFor: 150 * time.Minute},
+			"2 run(s) held open have had every report turned away for a whole check interval, swe's none taken for",
+		},
 		"capped runs' counts past the readings' budget": {
 			statelog.KindReadingCountsOver,
 			statelog.Reading{ReadingCounts: 3, ReadingCountsHeld: 180 << 20, ReadingBudget: 100 << 20},

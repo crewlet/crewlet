@@ -14,11 +14,15 @@ import (
 // node milliseconds and an allocation a request on each read (at fifty
 // thousand, 4 ms and fifty thousand allocations).
 //
-// Not parallel: AllocsPerRun counts the whole process's allocations.
+// Counted in a child of its own: AllocsPerRun counts the whole process's
+// allocations (executor.MeasuredApart).
 //
 // Mutations, each red: keep Claude Code's or OpenCode's message ids in a plain
 // map, which the measure walks id by id; keep each of Hermes's records.
 func TestAReadingsChargeCostsTheSameHoweverManyRequests(t *testing.T) {
+	if !executor.MeasuredApart(t) {
+		return
+	}
 	for _, h := range executor.Registered() {
 		stream, ok := requestStreams[h.Name()]
 		if !ok {
@@ -32,6 +36,7 @@ func TestAReadingsChargeCostsTheSameHoweverManyRequests(t *testing.T) {
 					t.Fatalf("%s: Advance: %v", h.Name(), err)
 				}
 			}
+			executor.RequireApart(t)
 			return testing.AllocsPerRun(4, func() { _ = reading.Held() })
 		}
 		if few, many := allocs(500), allocs(4000); many > few+64 {

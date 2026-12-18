@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -120,5 +121,49 @@ func TestARelaunchsBoxWaitsAsLongAsItsBridgeCanTakeToAnswerWhicheverSessionItSta
 			t.Errorf("the box's wiring for %s waits %s for a call, want its bridge's %s",
 				wiring, server.CallTimeout, want)
 		}
+	}
+}
+
+// A BOX THAT ASKS WHAT TO DO WITH WORK STILL RUNNING IS HANDED WHERE, under
+// whichever of its tokens names the session it starts: a route under the other
+// would ask for a session it did not start. One that asks nothing is handed none,
+// its bridge serving none.
+//
+// Mutations: hand the route to every box, or leave it off either wiring.
+func TestOnlyABoxThatAsksIsHandedItsHoldRouteWhicheverSessionItStarts(t *testing.T) {
+	t.Parallel()
+	for _, asks := range []bool{true, false} {
+		t.Run(fmt.Sprintf("asks=%v", asks), func(t *testing.T) {
+			t.Parallel()
+			k := newKeptLaunch(t, 40000, 0, 0)
+			k.jobs.HoldAsks = asks
+			req := launchRequest(k.l, nil)
+			req.Brief = "the fresh brief"
+			req.Session = &runner.SessionContinuation{Basis: k.l.ProbeSession(k.ctx),
+				Brief: "carry on in the box you left", Replaced: "carry on in a box that replaced yours"}
+			if _, err := k.l.LaunchExecutor(k.ctx, req); err != nil {
+				t.Fatalf("relaunch: %v", err)
+			}
+			started := k.jobs.Started()
+			last := started[len(started)-1]
+			if last.FreshWiring == nil {
+				t.Fatal("the relaunch is wired for no session of its own")
+			}
+			want := func(servers map[string]sandbox.MCPServer) string {
+				if !asks {
+					return ""
+				}
+				return mcpbridge.HoldURL(servers[config.ToolServerName].URL)
+			}
+			if w := want(last.MCPServers); last.Hold != w {
+				t.Errorf("the box asks at %q for the session it continues, want %q", last.Hold, w)
+			}
+			if w := want(last.FreshWiring.MCPServers); last.FreshWiring.Hold != w {
+				t.Errorf("the box asks at %q for a session of its own, want %q", last.FreshWiring.Hold, w)
+			}
+			if asks && last.Hold == last.FreshWiring.Hold {
+				t.Errorf("both sessions ask at %q", last.Hold)
+			}
+		})
 	}
 }

@@ -1,0 +1,20 @@
+{"type":"crewlet.records_due"}
+{"type":"usage","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"tool_call","toolCallId":"call_73cc49531cea","title":"spawn_subagent","kind":"task","status":"pending","toolName":"spawn_subagent","rawInput":{"prompt":"SUBTASKMARK-1 run the steps, then answer","description":"sub 1"},"content":[],"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_73cc49531cea","status":null,"content":[],"rawOutput":null,"locations":[]}
+{"type":"usage","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"tool_call","toolCallId":"call_ecf73533c97d","title":"run_terminal_command","kind":"execute","status":"pending","toolName":"run_terminal_command","rawInput":{"command":"echo s1-1","description":"run it"},"content":[],"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_ecf73533c97d","status":null,"content":[{"type":"content","content":{"type":"text","text":"run it"}}],"rawOutput":null,"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_ecf73533c97d","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":""}}],"rawOutput":{"type":"Bash","output":[],"output_for_prompt":"","exit_code":0,"command":"echo s1-1","truncated":false,"signal":null,"timed_out":false,"description":null,"current_dir":"/home/box","output_file":"","total_bytes":0},"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_ecf73533c97d","status":"in_progress","content":[],"rawOutput":{"type":"Bash","output":[115,49,45,49,10],"output_for_prompt":"s1-1\n","exit_code":0,"command":"","truncated":false,"signal":null,"timed_out":false,"description":null,"current_dir":"","output_file":"","total_bytes":0},"locations":[]}
+{"type":"tool_call_update","toolCallId":"call_ecf73533c97d","status":"completed","content":[{"type":"content","content":{"type":"text","text":"s1-1\n"}}],"rawOutput":{"type":"Bash","output":[115,49,45,49,10],"output_for_prompt":"s1-1\n","exit_code":0,"command":"echo s1-1","truncated":false,"signal":null,"timed_out":false,"description":"run it","current_dir":"/home/box","output_file":"","total_bytes":5,"was_bare_echo":true},"locations":[]}
+{"type":"end","stopReason":"cancelled","sessionId":"2e4345db-a1af-4568-a0ab-733474f666e9","requestId":"","cwd":"/home/box","usage_is_incomplete":true}
+{"type":"crewlet.grok_usage"}
+xai-grok-agent-host usage {"conversationId":"2e4345db-a1af-4568-a0ab-733474f666e9","usage":{"invocationId":"5832ce1f-b2b1-4b1f-b919-dc38a38dd53f","modelId":"stub-model","observedAt":"2026-12-17T14:46:37.869Z","status":1,"usage":{"inputTokens":5001,"outputTokens":100,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"2e4345db-a1af-4568-a0ab-733474f666e9","usage":{"invocationId":"915c881c-1056-4784-9d4a-4acb779a248d","modelId":"stub-model","observedAt":"2026-12-17T14:46:37.993Z","status":1,"usage":{"inputTokens":5002,"outputTokens":100,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+xai-grok-agent-host usage {"conversationId":"f6e39fea-cef7-4820-be9e-3268cc399cf7","usage":{"invocationId":"32580be4-dbcf-47b8-81cf-d6ef3b382d20","modelId":"stub-model","observedAt":"2026-12-17T14:46:38.564Z","status":1,"usage":{"inputTokens":503,"outputTokens":7,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+{"type":"crewlet.request_unanswered"}
+{"type":"crewlet.records_read"}
+{"type":"crewlet.main_record"}
+{"user":{"content":[{"text":{"text":"MAINBRIEF run the steps as asked, then finish"}}]}}
+{"assistant":{"content":[{"toolCall":{"toolCallId":"call_73cc49531cea","toolName":"Task","argsJson":"{\"description\":\"sub 1\",\"prompt\":\"SUBTASKMARK-1 run the steps"}}]}}

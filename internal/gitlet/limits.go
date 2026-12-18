@@ -441,10 +441,11 @@ const (
 
 	// MaxCarrierBytes is the most whom one code write was made for takes,
 	// encoded, wherever kept (a record's routing and payload; a revision's,
-	// push's or queue entry's working_for, ADR-0109): a seat's handle, or a
-	// credential's login with its turn's apps (writtenForInvalid). The widest,
-	// iam.MaxLogin with every iam.Apps app, is 163 bytes; 200 leaves room for
-	// apps a later build adds (TestAPushMeasuredForItsRecordCountsWhomItWasMadeFor).
+	// push's or queue entry's working_for, ADR-0109): a seat's handle with the
+	// grants its turn held, or a credential's login with its turn's apps
+	// (writtenForInvalid). The widest, an iam.MaxLogin seat pinned to admin and
+	// every iam.Apps app, is 166 bytes (the credential's, 163); 200 leaves room
+	// for an app a later build adds (TestAPushMeasuredForItsRecordCountsWhomItWasMadeFor).
 	// Nothing refuses at it: it counts a landing's push rows' bytes
 	// (HorizonBytesPerRecord).
 	MaxCarrierBytes = 200

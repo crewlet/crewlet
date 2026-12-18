@@ -4514,7 +4514,6 @@ var ACTIONS = {
 		args: [
 			"turn_id",
 			"launch_id",
-			"fold_in",
 			"choice",
 			"answer"
 		],
@@ -4560,6 +4559,13 @@ var ACTIONS = {
 		domain: null,
 		apps: [],
 		refreshes: ["seat_harness_memory", "seat_harness_file"],
+		scope: "person"
+	},
+	cancel_followup: {
+		args: ["handle", "followup_id"],
+		domain: null,
+		apps: [],
+		refreshes: ["seat_followups", "followups_for_me"],
 		scope: "person"
 	},
 	run_schedule: {

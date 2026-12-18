@@ -173,6 +173,12 @@ type Config struct {
 	// Nil offers none, as for every seat without a browser.
 	Browser tools.Callable
 
+	// Finish is the tool the executor's run says through how it ends while work
+	// it started still runs (`finish_run`), offered beside the ask. Its bridge
+	// lists it only to a run whose box asks (internal/api/mcpbridge). Nil offers
+	// none.
+	Finish tools.Callable
+
 	// Hold records a call the executor's run makes to a tool at Needs approval as
 	// the question it parks on (internal/agent/builtin's CallHold, ADR-0077),
 	// installed on that run's surface alone. Nil holds none and the surface
@@ -851,7 +857,8 @@ func (r *Runner) executorPrompt(ctx context.Context, notes string,
 func (r *Runner) executorSystem(ctx context.Context, built *tools.Surface) prompts.Prompt {
 	return prompts.BuildExecutor(r.cfg.Seat, prompts.ExecutorInput{
 		AvailableTools: built.Universe().Names(),
-		MemoryNote:     r.memoryNote(ctx),
+		Memory:         r.seatMemory(ctx),
+		AsksHold:       r.asksHold(ctx),
 
 		ThreadContext: r.cfg.Context.ThreadContext,
 		OpenAsks:      r.cfg.Context.OpenAsks,
@@ -1382,6 +1389,15 @@ func (r *Runner) surfaceWith(ph phase.Phase, round int,
 			return nil, fmt.Errorf("runner: %s: %w", ph, err)
 		}
 		active = append(active, r.cfg.Browser.Name())
+	}
+	// AND HOW ITS RUN ENDS, for the same reason.
+	if ph == phase.Execute && r.cfg.Finish != nil {
+		var err error
+		snapshot, err = snapshot.With(tools.Entry{Tool: r.cfg.Finish, Origin: tools.OriginBuiltin})
+		if err != nil {
+			return nil, fmt.Errorf("runner: %s: %w", ph, err)
+		}
+		active = append(active, r.cfg.Finish.Name())
 	}
 
 	var surface *tools.Surface

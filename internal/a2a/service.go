@@ -233,7 +233,7 @@ func (s *Service) Open(ctx context.Context, ask Ask) (string, error) {
 
 	request := types.A2ARequest{
 		ChannelID: id, Requester: ask.Requester,
-		SenderRole: ask.SenderRole, Content: ask.Brief, WorkingFor: workingForCopy(ask.WorkingFor),
+		SenderRole: ask.SenderRole, Content: ask.Brief, WorkingFor: ask.WorkingFor.Clone(),
 	}
 	if ask.WorkItem != nil && ask.WorkItem.ID != "" {
 		// A COPY, never the asker's pointer: the wake is published and
@@ -354,7 +354,7 @@ func (s *Service) Reply(ctx context.Context, ans Answer) error {
 		ChannelID: ans.ChannelID, Sender: ans.Sender,
 		SenderRole: ans.SenderRole, Question: ans.Question, Content: ans.Content,
 		SessionNotContinued: ans.NotContinued,
-		WorkingFor:          workingForCopy(ans.WorkingFor),
+		WorkingFor:          ans.WorkingFor.Clone(),
 	}, ans.AskTrace)
 	wake.Timestamp = now
 	wake.Source = ans.Sender
@@ -451,16 +451,4 @@ func appendChain(chain []string, handle string) []string {
 		return slices.Clone(chain)
 	}
 	return append(slices.Clone(chain), handle)
-}
-
-// workingForCopy is w copied, its apps included, so a wake the broker holds
-// never shares the caller's value, which the caller's frame goes on holding
-// after the publish.
-func workingForCopy(w *types.WorkingFor) *types.WorkingFor {
-	if w == nil {
-		return nil
-	}
-	c := *w
-	c.Apps = slices.Clone(w.Apps)
-	return &c
 }
