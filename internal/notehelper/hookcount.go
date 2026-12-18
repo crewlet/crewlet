@@ -119,10 +119,11 @@ func (a *agyStreamCount) long(head, tail []byte) {
 // command's start until it ends, so a Stop, which asks only then, finds every
 // response since missing from it (measured on 1.5.30); a firing is recorded
 // as its request is made, and the count runs over the run's turns. A cut-off
-// reply's re-ask fires none, so the firings and the stream's count agree; a
-// 500, never retried, ends the turn fired with no step written, which the
-// firings count as agy's own invocationNum and the engine's count do
-// (measured on 1.5.30).
+// reply's re-ask fires none, nor does agy's own retry of a 429 or a 503, so
+// the firings and the stream's count agree; a 500, never retried, ends the
+// turn fired with no step written, each of several in a row its own firing,
+// which the firings count as agy's own invocationNum and the engine's count
+// do (measured on 1.5.30: one firing per invocationNum in 6 of 6 runs).
 func agyFired(path string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // the run's own record
 	if err != nil {
