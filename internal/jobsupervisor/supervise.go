@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -110,26 +109,39 @@ func reap(job int, over, none chan<- struct{}) {
 	}
 }
 
+// reportWord names the pipe at fd as [reportVar] says it: [reportFD], where a
+// supervisor finds it, then the pipe's device and inode, which a descriptor
+// passed on or a program started over in place keeps.
+func reportWord(fd int) (string, error) {
+	var at syscall.Stat_t
+	if err := syscall.Fstat(fd, &at); err != nil {
+		return "", err
+	}
+	if at.Mode&syscall.S_IFMT != syscall.S_IFIFO {
+		return "", errors.New("not a pipe")
+	}
+	return fmt.Sprintf("%d:%d:%d", reportFD, at.Dev, at.Ino), nil
+}
+
 // reporter is the supervisor's side: it says one thing, once. Started by hand,
 // a supervisor is told of no pipe ([reportVar]), and says nothing: XNU's fstat
 // of a kqueue answers S_IFIFO, so a pipe found at [reportFD] may be the Go
 // runtime's poller, and closing it there ends this process. Told of one, it
-// refuses a descriptor plainly no pipe: what a later open put at an empty one
-// (on macOS a kqueue reads as a pipe, so that is caught on Linux alone).
+// refuses any other at [reportFD], the runtime's included: a kqueue's inode is
+// 0 (kqueue_stat), a pipe's its own.
 func reporter() (func(word, what string), error) {
-	told := os.Getenv(reportVar) == strconv.Itoa(reportFD)
+	told := os.Getenv(reportVar)
 	// The job is no part of this: not the word, and not the pipe, which one
 	// holding it would keep open.
 	if err := os.Unsetenv(reportVar); err != nil {
 		return nil, fmt.Errorf("job-supervisor: keeping %s from its job: %w", reportVar, err)
 	}
-	if !told {
+	if told == "" {
 		return func(string, string) {}, nil
 	}
-	var at syscall.Stat_t
-	if err := syscall.Fstat(reportFD, &at); err != nil || at.Mode&syscall.S_IFMT != syscall.S_IFIFO {
-		return nil, fmt.Errorf("job-supervisor: %s=%d, but descriptor %d is no pipe: start it with "+
-			"jobsupervisor.Listen, or without %s", reportVar, reportFD, reportFD, reportVar)
+	if here, err := reportWord(reportFD); err != nil || here != told {
+		return nil, fmt.Errorf("job-supervisor: %s=%s names no pipe at descriptor %d (%s, %v): start it "+
+			"with jobsupervisor.Listen, or without %s", reportVar, told, reportFD, here, err, reportVar)
 	}
 	syscall.CloseOnExec(reportFD)
 	return func(word, what string) {

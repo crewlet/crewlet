@@ -3339,9 +3339,10 @@ command's own teardown at work. Then it exits. See
 - **Do not kill it with `SIGKILL`.** It is what ties a process the run detached
   to the run. Send `SIGTERM`, which ends the whole job.
 - **It says how the command started**, one line on descriptor 3 where
-  `CREWLET_JOB_SUPERVISOR_REPORT=3` says the engine listens there: a job whose
-  supervisor says it did not start, or nothing for 30 s, fails at its start
-  with the reason. Told so, with no pipe there, it exits saying so.
+  `CREWLET_JOB_SUPERVISOR_REPORT` names the pipe the engine listens on there
+  (`3:<device>:<inode>`): a job whose supervisor says it did not start, or
+  nothing for 30 s, fails at its start with the reason. Told of a pipe that is
+  not the one there, it exits saying so.
 - It does not report the command's exit status: a job writes its result to its
   box's files.
 
