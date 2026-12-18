@@ -519,37 +519,36 @@ func TestARecordALiveReadLeftUnreadMayHideARequest(t *testing.T) {
 }
 
 // THE RECORD HOLDING THE MOST IS READ FIRST: with more records due than a read
-// reads, each waiting on its bound, the record whose unfinished line holds
-// them is read at every read, so its line ends and frees them.
+// reads, the record whose unfinished line holds the most is read at every
+// read, wherever it stands among them, so the read its line ends in counts it
+// and frees the room it held.
 //
-// Mutation: order the due records by when they were read alone, and its line
-// is never read to its end.
+// Mutation: order the due records by when they were read alone, or cut them to
+// a read's reads before ordering them, and it is left to a later read.
 func TestTheRecordHoldingTheMostIsReadFirst(t *testing.T) {
 	t.Parallel()
 	r := newSpawnedRunReading(t, 1<<10)
 	r.count.spawned.heldBytes = 4 << 10
 	const others = spawnedReadsMost + 44
-	r.write(0, unfinished(0, 6<<10))
-	for i := 1; i <= others; i++ {
+	for i := range others {
 		r.write(i, "")
 	}
+	r.write(others, unfinished(others, 6<<10))
 	r.name(others + 1)
 	for range 8 {
 		r.read()
 	}
-	for i := 1; i <= others; i++ {
+	held := r.count.spawned.records[others]
+	if len(held.lines.held) < 6<<10 {
+		t.Fatalf("the premise: the last record holds %d bytes of its unfinished line", len(held.lines.held))
+	}
+	for i := range others {
 		r.reply(i, fmt.Sprintf("msg_%d", i))
 	}
-	r.read()
-	r.write(0, finished)
-	var got sandbox.RequestCount
-	for range 3 {
-		if got, _, _ = r.read(); got.Requests > 0 {
-			break
-		}
-	}
-	if got.Requests == 0 {
-		t.Errorf("the line holding the others ended, and the count is %+v: it was never read", got)
+	r.write(others, finished)
+	if r.read(); held.most.Requests != 1 {
+		t.Errorf("the line holding the most ended beside %d records grown, and its record counts %d requests "+
+			"after the read: it was left to a later one", others, held.most.Requests)
 	}
 }
 
