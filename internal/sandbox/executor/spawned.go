@@ -34,8 +34,7 @@ type spawnedRecords struct {
 	// heldBytes is [spawnedHeldBytes], or a test's own.
 	heldBytes int
 	// left is how many due records the latest read left unread, past its
-	// [spawnedReadsMost] or for [spawnedHeldBytes]: each may hide requests the
-	// count does not show.
+	// [spawnedReadsMost]: each may hide requests the count does not show.
 	left int
 	// past is how many records the run named, at its latest naming, beyond
 	// the [spawnedRecordsMost] the count follows live.
@@ -61,10 +60,14 @@ const spawnedReadsMost = 256
 
 // spawnedHeldBytes bounds the memory a live count holds for its records'
 // unfinished lines: the line bound one record's line may be held to
-// ([maxLineBytes]) and one read past it ([recordReadBytes]). A record whose
-// read could take them past it waits, and stays due, unless it holds the most
-// of them, which reads on to its line's end, at most the line bound more: so a
-// count holds about what two records could, whatever their number.
+// ([maxLineBytes]) and one read past it ([recordReadBytes]). Every due record
+// is read whatever they hold; one whose read leaves them past it drops its
+// unfinished line ([streamLines.drop]), read on to its end and judged as a
+// line past the bound is, by its ends, unless it holds the most of them, which
+// reads on to its line's end, at most the line bound more: so a count holds
+// about what two records could, whatever their number, and each record whose
+// line it dropped that line's ends ([skipHeadBytes], [skipTailBytes]) until
+// it ends.
 const spawnedHeldBytes = maxLineBytes + recordReadBytes
 
 // followed reports whether the count follows path.
@@ -100,9 +103,6 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 			top = i
 		}
 	}
-	// grows is what a record's read may add to the lines it holds: what the
-	// listing shows past what was read, else a whole read.
-	grows := map[int]int64{}
 	listed := map[int]bool{}
 	if end {
 		due = make([]int, len(s.records))
@@ -118,10 +118,7 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		errs = append(errs, err)
 		for i, r := range s.records {
 			size, named := sizes[r.path]
-			listed[i], grows[i] = named, min(r.readBytes, int64(r.bound))
-			if named && size >= r.lines.taken {
-				grows[i] = min(grows[i], size-r.lines.taken)
-			}
+			listed[i] = named
 			if !named || size != r.lines.taken {
 				due = append(due, i)
 			}
@@ -134,16 +131,18 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		s.left = max(len(due)-spawnedReadsMost, 0)
 		due = due[:min(len(due), spawnedReadsMost)]
 	}
+	room := cmp.Or(s.heldBytes, spawnedHeldBytes)
 	for _, i := range due {
 		r := s.records[i]
 		was := len(r.lines.held)
-		if !end && i != top && held+int(grows[i]) > cmp.Or(s.heldBytes, spawnedHeldBytes) {
-			s.left++
-			continue
-		}
 		_, err := r.read(ctx, box, end)
 		s.readAt[i] = s.reads
 		held += len(r.lines.held) - was
+		// NO ROOM FOR ITS LINE: dropped, the record read all the same.
+		if !end && i != top && held > room {
+			held -= len(r.lines.held)
+			r.lines.drop()
+		}
 		s.absent[i] = !end && !listed[i] && r.lines.taken == 0
 		errs = append(errs, err)
 	}

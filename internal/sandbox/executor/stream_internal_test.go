@@ -97,6 +97,44 @@ func TestARunnerReadsToTheEnginesOwnBounds(t *testing.T) {
 	}
 }
 
+// A DROPPED LINE IS READ ON AS ONE PAST THE BOUND: the unfinished line a reader
+// drops is held no further, the rest of it is taken as it comes, and once it
+// ends it is handed on as skipped, its whole size and its ends kept, and the
+// line after it read as any other. A reader kept between reads holds those
+// ends only while the line is past the bound.
+//
+// Mutation: drop the line's bytes from its size or its head, hand it on as a
+// line, or keep its ends once it is handed on, and it goes red.
+func TestADroppedLineIsReadOnAsOnePastTheBound(t *testing.T) {
+	t.Parallel()
+	r := streamLines{bound: 1 << 10, ends: true}
+	var got []string
+	feed := func(src string) {
+		t.Helper()
+		if err := r.read(bufio.NewReaderSize(strings.NewReader(src), 16), false,
+			func(l []byte) error { got = append(got, fmt.Sprintf("line %q", l)); return nil },
+			func(n int64, head, tail []byte) error {
+				got = append(got, fmt.Sprintf("skipped %d %q %q", n, head, tail))
+				return nil
+			}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	feed(`{"id":"a",`)
+	r.drop()
+	if r.held != nil || r.over != 10 {
+		t.Fatalf("a dropped line held %q, %d bytes over, want none held and 10 over", r.held, r.over)
+	}
+	feed(`"x":1}` + "\n" + `{"id":"b"}` + "\n")
+	want := []string{`skipped 17 "{\"id\":\"a\"," "{\"id\":\"a\",\"x\":1}"`, `line "{\"id\":\"b\"}"`}
+	if strings.Join(got, "|") != strings.Join(want, "|") || r.taken != 28 {
+		t.Errorf("read %q, %d bytes taken; want %q, all 28", got, r.taken, want)
+	}
+	if r.head != nil || r.tail != nil {
+		t.Errorf("once handed on, the dropped line's ends are still held: %q, %q", r.head, r.tail)
+	}
+}
+
 // A LINE READER KEEPS ITS PLACE ACROSS READS: a line split between reads is
 // handed on whole once its break arrives, a line past the bound is counted as
 // one across reads, a read that fails hands on nothing and keeps what it had,

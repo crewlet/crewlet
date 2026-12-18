@@ -350,10 +350,10 @@ func TestARecordInALaterListingCommandIsListedThere(t *testing.T) {
 
 // A LIVE COUNT HOLDS BOUNDED UNFINISHED LINES: its records' unfinished last
 // lines, but the longest one's, which reads on to its end, stay within its
-// bound together, the records that would pass it waiting their turn, and every
+// bound together, a record that would pass it dropping its line, and every
 // line is counted once it ends.
 //
-// Mutation: read every due record whatever its records hold, and it goes red.
+// Mutation: hold every record's line whatever the room, and it goes red.
 func TestALiveCountHoldsBoundedUnfinishedLines(t *testing.T) {
 	t.Parallel()
 	const readBytes, bound = 1 << 10, 4 << 10
@@ -367,14 +367,7 @@ func TestALiveCountHoldsBoundedUnfinishedLines(t *testing.T) {
 		r.write(i, head(i))
 	}
 	r.name(4)
-	held := func() (n int) {
-		longest := 0
-		for _, rec := range r.count.spawned.records {
-			n += len(rec.lines.held)
-			longest = max(longest, len(rec.lines.held))
-		}
-		return n - longest
-	}
+	held := r.heldButTheLongest
 	for range 8 {
 		r.read()
 		if got := held(); got > bound {
@@ -398,6 +391,17 @@ func TestALiveCountHoldsBoundedUnfinishedLines(t *testing.T) {
 	}
 }
 
+// heldButTheLongest is the bytes of unfinished lines the count's records hold,
+// but the longest one's.
+func (r *spawnedRun) heldButTheLongest() int {
+	n, longest := 0, 0
+	for _, rec := range r.count.spawned.records {
+		n += len(rec.lines.held)
+		longest = max(longest, len(rec.lines.held))
+	}
+	return n - longest
+}
+
 // nameThese has the script name exactly the run's sub-agents in agents.
 func (r *spawnedRun) nameThese(agents []int) {
 	r.t.Helper()
@@ -419,30 +423,54 @@ func unfinished(i, n int) string {
 
 const finished = `"}]},"type":"assistant"}` + "\n"
 
-// A LIVE COUNT THAT CANNOT READ A RECORD SAYS SO: with one record's unfinished
-// line holding past the count's bound, two others that grew are left unread,
-// and the count names each as a request it may hide, so a capped run is not
-// judged within its cap on what was not read.
+// A LIVE COUNT READS EVERY RECORD HOWEVER LITTLE ROOM IS LEFT: with one
+// record's unfinished line holding past the count's bound and growing no more,
+// three others whose unfinished lines grow are read all the same at every read,
+// each line past the room left judged as a line too long is, by its opening;
+// the records but the longest hold no more than the bound at any read, and
+// once the lines end each record is read to its end and every reply counted.
 //
-// Mutation: leave the unread records out of the count, and it goes red.
-func TestALiveCountThatCannotReadARecordSaysSo(t *testing.T) {
+// Mutation: read a record only where its line fits, or hold its line whatever
+// the room, and it goes red.
+func TestALiveCountReadsEveryRecordHoweverLittleRoomIsLeft(t *testing.T) {
 	t.Parallel()
+	const bound = 4 << 10
 	r := newSpawnedRunReading(t, 1<<10)
-	r.count.spawned.heldBytes = 4 << 10
+	r.count.spawned.heldBytes = bound
 	r.write(0, unfinished(0, 6<<10))
-	r.reply(1, "msg_a")
-	r.reply(2, "msg_b")
-	r.name(3)
+	for i := 1; i <= 3; i++ {
+		r.write(i, "")
+	}
+	r.name(4)
 	for range 8 {
 		r.read()
 	}
-	if got, _, _ := r.read(); got.Requests != 2 || got.Undecided != 0 {
-		t.Fatalf("before: counted %+v, want 2 decided", got)
+	for i := 1; i <= 3; i++ {
+		r.write(i, unfinished(i, 2<<10))
 	}
-	r.reply(1, "msg_c")
-	r.reply(2, "msg_d")
-	if got, _, _ := r.read(); got.Requests != 2 || got.Unread != 2 || !got.PastCap(3) {
-		t.Errorf("two records left unread: counted %+v, want 2 and 2 unread, past a cap of 3", got)
+	for range 4 {
+		r.read()
+		if n := r.heldButTheLongest(); n > bound {
+			t.Fatalf("the records but the longest hold %d bytes of unfinished lines, want at most %d", n, bound)
+		}
+	}
+	for i := 1; i <= 3; i++ {
+		r.write(i, finished)
+		r.reply(i, fmt.Sprintf("msg_after_%d", i))
+	}
+	got, _, _ := r.read()
+	for i := 1; i <= 3; i++ {
+		info, err := os.Stat(r.agent(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if taken := r.count.spawned.records[i].lines.taken; taken != info.Size() {
+			t.Errorf("record %d was read to %d of its %d bytes", i, taken, info.Size())
+		}
+	}
+	if got.Requests != 6 || got.Undecided != 0 {
+		t.Errorf("three records' two replies each, one of them a line past the room left: counted %+v, "+
+			"want 6 decided", got)
 	}
 }
 
@@ -525,11 +553,12 @@ func TestTheRecordHoldingTheMostIsReadFirst(t *testing.T) {
 	}
 }
 
-// A SMALL GROWTH IS READ BESIDE A HELD LINE: a record's read is weighed by what
-// the listing shows it grew, not by a whole read, so a reply beside one
-// record's unfinished line is read at once.
+// A SMALL GROWTH IS READ BESIDE A HELD LINE: a reply beside one record's
+// unfinished line is read at once, however much a whole read of its record
+// could add.
 //
-// Mutation: weigh every read as a whole one, and the reply waits.
+// Mutation: leave a record unread where a whole read of it could pass the
+// room left, and the reply waits.
 func TestASmallGrowthIsReadBesideAHeldLine(t *testing.T) {
 	t.Parallel()
 	r := newSpawnedRunReading(t, 4<<10)
