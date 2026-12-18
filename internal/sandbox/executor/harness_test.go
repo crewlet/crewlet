@@ -365,7 +365,12 @@ func writeOpenCodeConfig(t *testing.T, req sandbox.RunRequest) (openCodeConfig, 
 // writeOpenCodeConfigIn is [writeOpenCodeConfig], with the box it wrote to.
 func writeOpenCodeConfigIn(t *testing.T, req sandbox.RunRequest) (openCodeConfig, string, *sandbox.FakeSandbox) {
 	t.Helper()
-	b := sandbox.NewFakeSandbox("box-1")
+	return writeOpenCodeConfigOn(t, sandbox.NewFakeSandbox("box-1"), req)
+}
+
+// writeOpenCodeConfigOn is writeOpenCodeConfigIn in box b.
+func writeOpenCodeConfigOn(t *testing.T, b *sandbox.FakeSandbox, req sandbox.RunRequest) (openCodeConfig, string, *sandbox.FakeSandbox) {
+	t.Helper()
 	path, err := opencode().WriteConfig(t.Context(), b, req, executor.Session{}, executor.PathsFor(b))
 	if err != nil || path == "" {
 		t.Fatalf("WriteConfig = %q, %v", path, err)

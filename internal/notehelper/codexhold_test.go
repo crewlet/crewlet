@@ -1,0 +1,198 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// A RUN'S WORK IS ITS SUB-AGENTS AT WORK AND WHAT THE OTHERS LEFT RUNNING: a
+// sub-agent still working owns its commands, which are its own, and another
+// run's threads are none of it, every page read.
+//
+// Mutation: list a working sub-agent's commands, an idle sub-agent, or the first
+// page alone; or join without the experimental API that lists commands.
+func TestARunsWorkIsItsSubAgentsAtWorkAndWhatTheOthersLeftRunning(t *testing.T) {
+	t.Parallel()
+	app := newFakeAppServer(t, "", 0)
+	app.held = map[string]heldThread{
+		"run": {}, "busy": {parent: "run", active: true, preview: "survey the code"},
+		"done": {parent: "run"}, "other": {}, "stranger": {parent: "other", active: true},
+	}
+	app.terminals = map[string][][]string{"run": {{"call_1 make watch"}, {"call_2 tail -f log"}},
+		"busy": {{"call_3 go test ./..."}}, "done": {{"call_4 sleep 600"}}, "other": {{"call_5 top"}}}
+	conn, err := dialSocket(t.Context(), app.path, quickPacing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := openHoldSession(t.Context(), conn, quickPacing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	work, err := codexWork(t.Context(), a, "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []heldWork{{ID: "busy", Kind: "subagent", Name: "survey the code"}, {ID: "call_1", Kind: "shell", Name: "make watch"},
+		{ID: "call_2", Kind: "shell", Name: "tail -f log"}, {ID: "call_4", Kind: "shell", Name: "sleep 600"}}
+	if !reflect.DeepEqual(work, want) {
+		t.Errorf("the run's work is %+v, want %+v", work, want)
+	}
+	if hello := app.hello.all(); len(hello) != 1 || !bytes.Contains(hello[0], []byte(`"experimentalApi":true`)) {
+		t.Errorf("it joined with %s", hello)
+	}
+}
+
+// A LOOK THE SERVER REFUSES IS MADE AGAIN, AND A SERVER GONE ENDS THE HOLD AS
+// LOST: a refusal is a thread between its list and its read, or a busy server,
+// and says nothing of the run; a connection ended took the run's work with it,
+// which codex-hold says by its status (exitLost).
+//
+// Mutations: end on a refused look; take a server gone for a look to make again.
+func TestALookRefusedIsMadeAgainAndAServerGoneIsLost(t *testing.T) {
+	t.Parallel()
+	app := newFakeAppServer(t, "", 0)
+	app.held = map[string]heldThread{"run": {}}
+	app.terminals = map[string][][]string{"run": {{"call_1 make watch"}}}
+	app.terminalRefusals = 2
+	conn, err := dialSocket(t.Context(), app.path, quickPacing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := openHoldSession(t.Context(), conn, quickPacing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	src := newHoldSource()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go watchCodex(ctx, a, "run", 3, src, quickPacing)
+	changedWithin(t, src)
+	r, _, err := src.now()
+	if want := (&holdReport{Work: []heldWork{{ID: "call_1", Kind: "shell", Name: "make watch"}}, Said: 3}); err != nil ||
+		!reflect.DeepEqual(r, want) {
+		t.Fatalf("after two refused looks it says %+v (%v), want %+v", r, err, want)
+	}
+	for _, c := range app.conns.all() {
+		_ = c.Close()
+	}
+	for {
+		changedWithin(t, src)
+		if _, _, err = src.now(); err != nil {
+			break
+		}
+	}
+	if !errors.Is(err, errHoldSourceGone) {
+		t.Errorf("with the server gone its source ends with %v, want errHoldSourceGone", err)
+	}
+}
+
+// changedWithin waits for src to change, failing the case where a minute
+// passes without: the watch runs over a real socket, outside any bubble, and a
+// watch that never says the server went would hang to the suite's timeout.
+func changedWithin(t *testing.T, src *holdSource) {
+	t.Helper()
+	select {
+	case <-src.changed:
+	case <-time.After(time.Minute): //fixedwait:liveness
+		t.Fatal("the watch said nothing within a minute")
+	}
+}
+
+// A CAPPED CODEX RUN HAS LEFT ITS CAP LESS THE MORE OF ITS RESPONSES AND ITS
+// TURNS, never below none: the count the script stops its turns by, each turn
+// at least one request however many responses its rollout states.
+//
+// Mutations: drop the turns; drop the responses; go below none.
+func TestACappedCodexRunHasLeftItsCapLessTheMoreOfItsResponsesAndTurns(t *testing.T) {
+	t.Parallel()
+	app := newFakeAppServer(t, "", 0)
+	app.held = map[string]heldThread{"run": {}}
+	conn, err := dialSocket(t.Context(), app.path, quickPacing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := openHoldSession(t.Context(), conn, quickPacing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	response := `{"timestamp":"t","ordinal":1,"type":"token_usage_record","payload":{"usage":{"input_tokens":1}}}`
+	rollout := filepath.Join(t.TempDir(), "rollout.jsonl")
+	if err := os.WriteFile(rollout, []byte(strings.Repeat(response+"\n", 3)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ limit, turns, want int }{{5, 1, 2}, {5, 4, 1}, {2, 1, 0}} {
+		left, err := codexRequestsLeft(t.Context(), a, "run", flags{limit: c.limit, turns: c.turns, rollout: rollout})
+		if err != nil || left == nil || *left != c.want {
+			t.Errorf("a cap of %d after %d turns and three responses left %v (%v), want %d",
+				c.limit, c.turns, left, err, c.want)
+		}
+	}
+}
+
+// A SERVER CODEX-HOLD CANNOT DIAL TOOK THE RUN'S WORK WITH IT: it exits lost
+// once its dial's budget is spent, never as an error the script reads as the
+// run's end with nothing held.
+//
+// Mutation: exit as an error on a dial that fails.
+func TestAServerCodexHoldCannotDialIsLost(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		thread := filepath.Join(dir, "thread")
+		writeThread(t, thread, "run")
+		f := flags{holdEnv: "CREWLET_HOLD_URL", tries: filepath.Join(dir, "tries"), say: filepath.Join(dir, "say")}
+		f.socket, f.threadFile = filepath.Join(dir, "gone.sock"), thread
+		var stderr bytes.Buffer
+		status := runCodexHold(t.Context(), f, nil, io.Discard, &stderr,
+			func(string) string { return "https://engine.example.com/mcp/tok/hold" })
+		if status != exitLost {
+			t.Errorf("with no server to dial it exited %d (%s), want %d", status, stderr.String(), exitLost)
+		}
+	})
+}
+
+// A SERVER CODEX-HOLD CANNOT JOIN TOOK THE RUN'S WORK WITH IT as well: one that
+// takes the connection and hangs up before the session opens is lost too.
+//
+// Mutation: exit as an error on a join that fails.
+func TestAServerCodexHoldCannotJoinIsLost(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	thread, sock := filepath.Join(dir, "thread"), filepath.Join(dir, "s.sock")
+	writeThread(t, thread, "run")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	f := flags{holdEnv: "CREWLET_HOLD_URL", tries: filepath.Join(dir, "tries"), say: filepath.Join(dir, "say")}
+	f.socket, f.threadFile = sock, thread
+	var stderr bytes.Buffer
+	status := runCodexHold(t.Context(), f, nil, io.Discard, &stderr,
+		func(string) string { return "https://engine.example.com/mcp/tok/hold" })
+	if status != exitLost || !strings.Contains(stderr.String(), "WebSocket") {
+		t.Errorf("with a server that hangs up it exited %d (%s), want %d on the join", status, stderr.String(), exitLost)
+	}
+}

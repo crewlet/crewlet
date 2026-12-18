@@ -1511,7 +1511,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// THE CHECKOUTS PLUGIN, where the box holds the helper and no document
 	// keeps it from loading, which then refuses nothing ([writeOpenCodeCheckouts]).
 	checkouts, checkoutsErr := writeOpenCodeCheckouts(ctx, box, req, paths,
-		openCodePluginStopped(docs, paths.OpenCodeCheckoutsPlugin()))
+		openCodePluginStopped(docs, paths.OpenCodeCheckoutsPlugin()), wired.hold != "")
 	if checkoutsErr != nil {
 		return "", checkoutsErr
 	}
@@ -1538,13 +1538,10 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 			"capped": req.Limits.MaxTurns > 0},
 	})
 	// THE PLUGIN THAT SAYS THE RUN IS OVER though a background shell still
-	// runs, on every run ([openCodeOver]), and what it asks the engine with
-	// where the run does.
+	// runs, on every run ([openCodeOver]), asking the engine through the note
+	// helper where the run does.
 	if err := box.WriteFile(ctx, paths.OpenCodeOverPlugin()+"/"+openCodeSteerEntry, openCodeOverPlugin); err != nil {
 		return "", fmt.Errorf("executor: writing the plugin that says an OpenCode run is over: %w", err)
-	}
-	if err := box.WriteFile(ctx, paths.OpenCodeOverPlugin()+"/"+holdAskEntry, holdAskScript); err != nil {
-		return "", fmt.Errorf("executor: writing what asks the engine how an OpenCode run ends: %w", err)
 	}
 	plugins = append(plugins, map[string]any{"package": paths.OpenCodeOverPlugin(),
 		"options": openCodeOverOptions(paths, wired.hold, req.Limits.MaxTurns)})

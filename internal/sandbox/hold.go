@@ -60,11 +60,12 @@ const (
 )
 
 // ValidWorkID reports whether id can name a piece of work: plain characters
-// within [MaxWorkIDBytes], so it is written as it is and an agent can repeat it.
+// within [MaxWorkIDBytes], so it is written as it is and an agent can repeat it,
+// and nothing [redact.Secrets] would change, as a [HeldName] is kept.
 func ValidWorkID(id string) bool {
 	return id != "" && len(id) <= MaxWorkIDBytes && !strings.ContainsFunc(id, func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-_.:/", r)
-	})
+	}) && redact.Secrets(id) == id
 }
 
 // WorkID is the id a hold knows a piece of work by: its box's own where that is
@@ -312,11 +313,23 @@ func (h RunHold) Choose(choice HoldChoice, waitFor []string, askAfter time.Durat
 	return h
 }
 
+// unheld reports whether nothing ever held the run open: no choice, no note, no
+// work waited for.
+func (h RunHold) unheld() bool {
+	return h.HeldSince.IsZero() && h.Choice == "" && !h.Open && h.Said == 0 && len(h.WaitFor) == 0
+}
+
 // Next is the hold after report, and what the box is told. check is the seat's
 // check interval.
 func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow[coord.InRuns]) (RunHold, HoldAnswer) {
 	if h.Ended != "" {
 		return h, HoldAnswer{Do: HoldStop, Why: h.Ended}
+	}
+	if len(report.Work) == 0 && !report.Working && h.unheld() && (!h.asked || h.nobody) {
+		// NOTHING RUNS AND NOTHING WAS HELD: a box at rest asks only whether its
+		// agent asked a person. Answered and left as it was, since recorded, the
+		// end would stop the work a later turn of the same job starts.
+		return h, HoldAnswer{Do: HoldStop, Why: WhyFinished}
 	}
 	h.HeardAt = coord.StoredOn[coord.InRuns](now.Shown())
 	if report.Working {
@@ -464,12 +477,18 @@ func (h RunHold) say(why HoldWhy, named []string, now coord.StoreNow[coord.InRun
 	return h, HoldAnswer{Do: HoldSay, Why: why, Said: h.Said, Named: named}
 }
 
+// HeldName is a piece of held work's name as the engine keeps it: bounded and
+// redacted as a stopped shell's is ([BoundShells]). The route takes every name
+// through it as a report is read, whatever the box sent.
+func HeldName(name string) string { return shellLine(redact.Secrets(name)) }
+
 // ShownWork is the first limit pieces of work, as a person or an agent is shown
-// them, each name bounded and redacted as a stopped shell's is ([BoundShells]).
+// them, each name a [HeldName]: again, for work that did not come in through
+// the route.
 func ShownWork(work []HeldWork, limit int) []HeldWork {
 	shown := slices.Clone(work[:min(len(work), limit)])
 	for i := range shown {
-		shown[i].Name = shellLine(redact.Secrets(shown[i].Name))
+		shown[i].Name = HeldName(shown[i].Name)
 	}
 	return shown
 }
