@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -18,13 +19,15 @@ import (
 // EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, counted off the record
 // the run is counted by: agy's stream's responses and checkpoints done, a line
 // past the bound among them; Grok's daemon log lines past their size at the
-// launch, each invocation once, a log the launch did not list read whole;
-// Muse's traces and compactions' summaries past each record's lines at the
-// launch, its sub-agents' among them. A run with no cap reports none.
+// launch, each invocation once, a log the launch did not list read whole, one
+// gone since the logs were listed passed over; Muse's traces and compactions'
+// summaries past each record's lines at the launch, its sub-agents' among
+// them. A run with no cap reports none.
 //
 // Mutations: agy's checkpoints, or its line past the bound, not counted, or a
-// step not done counted; a Grok invocation counted twice, or a log read from
-// its start; Muse's earlier lines counted, or its sub-agent not.
+// step not done counted; a Grok invocation counted twice, a log read from its
+// start, or one gone failing the count; Muse's earlier lines counted, or its
+// sub-agent not.
 func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 	t.Parallel()
 	trace := `{"payload_type":"runtime.session","payload":{"event":{"kind":"model_input_trace_recorded"}}}` + "\n"
@@ -59,6 +62,17 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 			write(t, filepath.Join(logs, "daemon-2.log"), usage("d"))
 			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
 			write(t, b.f.daemonStart, strconv.Itoa(len(earlier))+" daemon-1.log\n")
+			b.fire(t.Context(), ask, b.stop)
+		}},
+		{name: "grok, a log gone since its glob", want: new(9), fire: func(t *testing.T, ask stopAsk) {
+			b := newGrokBox(t)
+			logs := t.TempDir()
+			write(t, filepath.Join(logs, "daemon-1.log"), usage("a"))
+			if err := os.Symlink(filepath.Join(logs, "gone"), filepath.Join(logs, "daemon-2.log")); err != nil {
+				t.Fatal(err)
+			}
+			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
+			write(t, b.f.daemonStart, "")
 			b.fire(t.Context(), ask, b.stop)
 		}},
 		{name: "grok uncapped", fire: func(t *testing.T, ask stopAsk) {

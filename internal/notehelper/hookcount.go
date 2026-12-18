@@ -123,13 +123,15 @@ func (g *grokDaemonCount) made() (int, error) {
 			t = &recordTail{path: log, off: g.from[filepath.Base(log)]}
 			g.tails[log] = t
 		}
+		// A LOG GONE since the glob is passed over, as the run's count passes over
+		// one it cannot read.
 		if err = t.read(func(line []byte) {
 			if strings.HasPrefix(string(line), grokUsagePrefix) {
 				if id := grokInvocation.Find(line); id != nil {
 					g.seen[string(id)] = true
 				}
 			}
-		}); err != nil {
+		}); err != nil && !os.IsNotExist(err) {
 			return 0, err
 		}
 	}
