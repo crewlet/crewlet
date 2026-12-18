@@ -357,27 +357,13 @@ func WorkingForKey(c *types.WorkingFor) string {
 	}
 	switch c.Kind {
 	case types.WorkingForSeat:
-		return ForSeparator + "seat:" + url.PathEscape(strings.TrimSpace(c.Seat)) + pinKey(c.Grants)
+		return ForSeparator + "seat:" + url.PathEscape(strings.TrimSpace(c.Seat)) + types.PinKey(c.Grants)
 	case types.WorkingForCredential:
 		return ForSeparator + "login:" + url.PathEscape(strings.TrimSpace(c.Login)) + ":" +
 			joined(knownApps(c.Apps))
 	}
 	return ForSeparator + url.PathEscape(string(c.Kind))
 }
-
-// pinKey is a seat carrier's pin as its key spells it: "" unpinned, else its
-// known grants in canonical order, so a pin of none keys apart from no pin.
-func pinKey(grants *[]iam.Grant) string {
-	if grants == nil {
-		return ""
-	}
-	return ":" + joined(known(iam.AllGrants, *grants))
-}
-
-// SamePin reports whether pins a and b are one pin as [WorkingForKey] keys a
-// seat's carrier by it: what a busy seat's run weighs a wake's carrier by, so
-// a write under one pin never joins a run held to another (ADR-0109).
-func SamePin(a, b *[]iam.Grant) bool { return pinKey(a) == pinKey(b) }
 
 // known is the grants of order that held names, once each, in order's order.
 func known(order, held []iam.Grant) []iam.Grant {

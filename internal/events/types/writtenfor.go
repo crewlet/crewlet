@@ -5,7 +5,9 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/words"
@@ -196,6 +198,37 @@ func (w *WorkingFor) PinFault() error {
 	}
 	return nil
 }
+
+// Pin is w's pin: a seat carrier's grants, nil for nobody or an unpinned one.
+// PinFault refuses grants on any other kind, so no other pin reaches a reader.
+func (w *WorkingFor) Pin() *[]iam.Grant {
+	if w == nil {
+		return nil
+	}
+	return w.Grants
+}
+
+// PinKey is a pin as a partition key spells it: "" unpinned, else ":" and its
+// known grants in [iam.AllGrants]'s order, each once, escaped and joined by
+// "+", so a pin of none keys apart from no pin and order never counts.
+func PinKey(grants *[]iam.Grant) string {
+	if grants == nil {
+		return ""
+	}
+	spelled := make([]string, 0, len(*grants))
+	for _, g := range iam.AllGrants {
+		if slices.Contains(*grants, g) {
+			spelled = append(spelled, url.PathEscape(string(g)))
+		}
+	}
+	return ":" + strings.Join(spelled, "+")
+}
+
+// SamePin reports whether a and b are one pin as [PinKey] spells them. ONE
+// PIN, ONE TURN (ADR-0109): every path that hands one turn's words or answer
+// to another holds both to it, the partition key, a busy seat's run, a parked
+// run's reply and a run's message to another.
+func SamePin(a, b *[]iam.Grant) bool { return PinKey(a) == PinKey(b) }
 
 // Kept is w as a row keeps it: w, or a stranger's carrier where its pin is
 // faulty ([WorkingFor.PinFault]), so what an apply writes widens nothing
