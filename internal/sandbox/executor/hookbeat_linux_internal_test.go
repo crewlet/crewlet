@@ -22,7 +22,7 @@ import (
 // Mutation: a script that leaves the beat running.
 func TestTheScriptsEndStopsATurnsBeatLeftRunning(t *testing.T) {
 	t.Parallel()
-	build, err := noteHelperBinary(runtime.GOARCH)
+	build, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
 	if err != nil {
 		t.Fatal(err)
 	}
