@@ -150,16 +150,18 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 		if err != nil || len(read.unlisted) > 0 {
 			return nil, err
 		}
-		if len(read.tooLarge)+len(read.unread) > 0 {
+		// A CARRIED PATH IS THE SEAT'S ALONE, a setup's write to it included
+		// (`hermes skills install` writes Hermes's .usage.json): as the setup's,
+		// it would be put back over the seat's at every launch of a kept box, and
+		// one no digest holds makes no listing unknown.
+		setups := func(p string) bool { return !row.under(row.Carried, row.homeRel(paths, p)) }
+		if slices.ContainsFunc(read.tooLarge, setups) || slices.ContainsFunc(read.unread, setups) {
 			return nil, nil // A FILE NO DIGEST HOLDS cannot be put back as the setup's
 		}
 		out := make(map[string]setupFile, len(read.files))
 		for p := range read.files {
-			// A CARRIED PATH IS THE SEAT'S ALONE, a setup's write to it included
-			// (`hermes skills install` writes Hermes's .usage.json): as the setup's,
-			// it would be put back over the seat's at every launch of a kept box.
-			if home := row.homeRel(paths, p); !row.under(row.Carried, home) {
-				out[home] = read.asLeft(p)
+			if setups(p) {
+				out[row.homeRel(paths, p)] = read.asLeft(p)
 			}
 		}
 		return out, copySetup(ctx, box, paths, slices.Sorted(maps.Keys(out)))

@@ -243,7 +243,9 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 // Hermes's start synced (.bundled_manifest), the hub's (.hub/lock.json), the
 // one the run's script installs, the setup's and Hermes's hidden state, and
 // loses a skill no owner names, whole, with the directory it leaves; the
-// unshared memories are emptied as ever. The setup's skill is never taken.
+// unshared memories are emptied as ever, and so are the curator's files
+// (.usage.json, .curator_state), which are the seat's alone, restored from
+// what it keeps (here nothing). The setup's skill is never taken.
 //
 // Mutations, each red: keep what no owner names; ignore the listing; list
 // again in a box a job continues in; list after the restore.
@@ -286,7 +288,6 @@ func TestASharedScopeKeepsOnlyWhatAnOwnerIsShownToOwn(t *testing.T) {
 		"skills/from-setup/SKILL.md":        hermesSkill("from-setup"),
 		"skills/from-setup/ref.md":          "reference\n",
 		installDir + "/SKILL.md":            "an earlier launch's copy\n",
-		"skills/.usage.json":                "{}",
 	}
 	gone := map[string]string{
 		"skills/stranger/SKILL.md":    hermesSkill("stranger"),
@@ -295,6 +296,8 @@ func TestASharedScopeKeepsOnlyWhatAnOwnerIsShownToOwn(t *testing.T) {
 		"skills/tools/older/SKILL.md": hermesSkill("older"),
 		"skills/tools/older/run.sh":   "echo older\n",
 		"memories/MEMORY.md":          "another seat's memory",
+		"skills/.usage.json":          "{}",
+		"skills/.curator_state":       "{}",
 	}
 	for rel, content := range kept {
 		put(t, home, rel, content)
@@ -1072,10 +1075,13 @@ func TestASetupListingTheBoxRewroteIsRefused(t *testing.T) {
 // launch of the kept box, and another seat's curator files are cleared. A take
 // then hands nothing back for the restored files, none left out as delivered.
 //
+// An oversize file or a link at a carried path leaves the setup's listing
+// known, since it is no setup's.
+//
 // Mutations, each red: list a carried path as the setup's (the setup's
 // .usage.json comes back over the seat's at the next launch, and the take
 // leaves the seat's out as delivered); keep the curator's files out of the
-// clear.
+// clear; judge the unreadable before leaving the carried out.
 func TestHermessCuratorStateIsTheSeatsAtEveryLaunch(t *testing.T) {
 	t.Parallel()
 	r, box, home := hermesMemoryBox(t)
@@ -1093,6 +1099,11 @@ func TestHermessCuratorStateIsTheSeatsAtEveryLaunch(t *testing.T) {
 	put(t, home, "skills/.usage.json", "{\n  \"hub-skill\": {}\n}") // the setup's install
 	put(t, home, "skills/.curator_suppressed", "another seat's\n")
 	put(t, home, "skills/.archive/theirs/SKILL.md", hermesSkill("theirs"))
+	// what no digest holds at a carried path: a file past the bound, and a link
+	put(t, home, "skills/.archive/huge/SKILL.md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+	if err := os.Symlink("nowhere", filepath.Join(home, "skills", ".curator_state")); err != nil {
+		t.Fatal(err)
+	}
 	first := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
 	listed, err := r.clearMemory(ctx, box, paths, first)
 	if err != nil {
@@ -1109,7 +1120,8 @@ func TestHermessCuratorStateIsTheSeatsAtEveryLaunch(t *testing.T) {
 				t.Errorf("%s: the seat's %s is %q (%v), want %q", when, rel, got, err, content)
 			}
 		}
-		for _, rel := range []string{"skills/.curator_suppressed", "skills/.archive/theirs/SKILL.md"} {
+		for _, rel := range []string{"skills/.curator_suppressed", "skills/.archive/theirs/SKILL.md",
+			"skills/.archive/huge/SKILL.md"} {
 			if _, err := os.Lstat(filepath.Join(home, rel)); err == nil {
 				t.Errorf("%s: another seat's %s is still in the box", when, rel)
 			}
@@ -1127,6 +1139,11 @@ func TestHermessCuratorStateIsTheSeatsAtEveryLaunch(t *testing.T) {
 	for rel := range seats {
 		if why, ok := left[rel]; ok {
 			t.Errorf("the take left out the seat's %s as %q; it is the seat's own", rel, why)
+		}
+	}
+	for p, why := range left {
+		if why == executorkeep.LeftSetupUnknown {
+			t.Errorf("the take named %s %q; what no digest holds at a carried path is no setup's", p, why)
 		}
 	}
 	put(t, home, "skills/.curator_suppressed", "another seat's\n")
