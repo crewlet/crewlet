@@ -42,7 +42,8 @@ func hookLeft(limit int, made func() (int, error)) func(context.Context) (*int, 
 // PreInvocation; a line past [agyStreamLineBytes] is counted by the type its
 // head or tail names, as that count counts a line it skips. Where fired names
 // the run's firings ([agyFired]) it is the larger of that and the firings with
-// the checkpoints, as the engine's live count of a capped run is.
+// the checkpoints, as the engine's count of a capped run is, live and at its
+// collection.
 type agyStreamCount struct {
 	tail                   *recordTail
 	fired                  string
@@ -119,8 +120,9 @@ func (a *agyStreamCount) long(head, tail []byte) {
 // response since missing from it (measured on 1.5.30); a firing is recorded
 // as its request is made, and the count runs over the run's turns. A cut-off
 // reply's re-ask fires none, so the firings and the stream's count agree; a
-// 500, never retried, ends the turn fired with no step written, one firing
-// past that count (measured on 1.5.30).
+// 500, never retried, ends the turn fired with no step written, which the
+// firings count as agy's own invocationNum and the engine's count do
+// (measured on 1.5.30).
 func agyFired(path string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // the run's own record
 	if err != nil {
