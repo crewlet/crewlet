@@ -173,8 +173,8 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		rec.Actor, rec.ActorKind = "dev", doclet.AuthorAgent
 		rec.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
 		if field.Name == "WorkingFor.Grants" {
-			held := []iam.Grant{iam.GrantWorklet}
-			rec.WorkingFor.Grants = &held
+			none := []iam.Grant{} // AN EMPTY PIN, which must still be carried
+			rec.WorkingFor.Grants = &none
 		}
 	case "Notify.Asks":
 		// AN AGENT'S COMMENT STATING IT ASKS NOTHING, which every build must
