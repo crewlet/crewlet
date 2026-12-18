@@ -386,7 +386,8 @@ func TestAHarnessMemoryNoteSitsInsideYourMemoryAfterItsRule(t *testing.T) {
 // NO NOTE, NO CHANGE: a chain whose keepers need no note (Claude Code finds its
 // own memory), or that holds no harness whose vendor keeps its memory, gets
 // the prompt it would with one, less that note's line, byte for byte, so its
-// prompt cache is untouched.
+// prompt cache is untouched; a vendor's note also changes only what the
+// reference's mixed sentence says that run saves.
 //
 // Mutation, each red: render an empty Note or Elsewhere as a blank line.
 func TestNoMemoryNoteLeavesThePromptAsItWas(t *testing.T) {
@@ -406,8 +407,11 @@ func TestNoMemoryNoteLeavesThePromptAsItWas(t *testing.T) {
 	in.Memory.Elsewhere = elsewhere
 	with = BuildExecutor(lead(), in).Text
 	in.Memory.Elsewhere = ""
-	if bare := BuildExecutor(lead(), in).Text; strings.Replace(with, "\n"+elsewhere, "", 1) != bare {
-		t.Error("the vendor's note changed the prompt beyond its own line")
+	saves := strings.NewReplacer("\n"+elsewhere, "",
+		"starts without it, and what it saves outlasts it only as the last note below says. ",
+		"starts without it and saves nothing to it. ")
+	if bare := BuildExecutor(lead(), in).Text; saves.Replace(with) != bare {
+		t.Error("the vendor's note changed the prompt beyond its own line and what that run saves")
 	}
 }
 
@@ -416,12 +420,13 @@ func TestNoMemoryNoteLeavesThePromptAsItWas(t *testing.T) {
 // keeps none is told which harnesses keep it and that a run on another starts
 // without it; a chain that keeps none is told nothing it saves outlasts the run,
 // and nothing of who reads a memory it does not have; a member whose vendor
-// keeps its memory is told where, keepers or none, and never that nothing
-// outlasts the run.
+// keeps its memory is told where, keepers or none, what may be saved there,
+// and never that nothing outlasts the run nor that its run saves nothing.
 //
 // Mutation, each red: tell a mixed chain the all-keepers sentence; leave a
 // keeper out of the mixed sentence; tell a keeperless chain what memory is for;
-// drop the vendor's note, or tell its keeperless chain memoryNone.
+// drop the vendor's note or the save rule, tell its keeperless chain
+// memoryNone, or its mixed chain that the other run saves nothing.
 func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -440,11 +445,13 @@ func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 		{"none keeps it", SeatMemory{Unkept: true, Note: "unreachable"},
 			[]string{memoryNone}, []string{memoryKept, "unreachable", "stays with the seat"}},
 		{"none keeps it, a vendor keeps its own", SeatMemory{Unkept: true, Elsewhere: "VENDOR-MARK"},
-			[]string{memoryNoneOwn, "VENDOR-MARK"}, []string{memoryNone, memoryKept, "stays with the seat"}},
+			[]string{memoryNoneOwn + " " + memorySave + "\nVENDOR-MARK"},
+			[]string{memoryNone, memoryUse, "stays with the seat"}},
 		{"one keeps it, a vendor keeps its own",
 			SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true, Note: "NOTE-MARK", Elsewhere: "VENDOR-MARK"},
-			[]string{"only Claude Code keeps it between runs", memoryKept, "NOTE-MARK\nVENDOR-MARK"},
-			[]string{memoryNone, memoryNoneOwn}},
+			[]string{"only Claude Code keeps it between runs", "outlasts it only as the last note below says",
+				memoryKept, "NOTE-MARK\nVENDOR-MARK"},
+			[]string{memoryNone, memoryNoneOwn, "saves nothing"}},
 		{"the zero answer", SeatMemory{}, []string{memoryNone}, []string{memoryKept}},
 	} {
 		section, ok := slice(BuildExecutor(lead(), ExecutorInput{Memory: tc.memory}), KeyYourMemory)
