@@ -1,6 +1,7 @@
 package jsapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -113,9 +114,32 @@ func askWith(ctx context.Context, conn requester, subject string, req []byte,
 	a, err := jsprovision.ReadBoundedWith(ctx, timing, bound, func(ctx context.Context) (answer, error) {
 		start := time.Now()
 		reply, err := conn.RequestWithContext(ctx, subject, req)
+		if err == nil {
+			err = leaderless(reply)
+		}
 		return answer{reply: reply, took: time.Since(start)}, err
 	}, nil)
 	return a.reply, a.took, err
+}
+
+// noLeaderCode is how an API answer spells [server.JSClusterNotAvailErr].
+var noLeaderCode = fmt.Appendf(nil, `"err_code":%d`, server.JSClusterNotAvailErr)
+
+// leaderless is reply's answer that the group it asked, or the metadata group,
+// has no leader (503, err_code 10008), as the error [jsprovision.Leaderless]
+// reads, so the hedge waits the election out inside its caller's deadline
+// rather than hand the caller an answer about nobody; nil for any other reply,
+// which its caller decodes. Decoded here only when the reply spells the code.
+func leaderless(reply *nats.Msg) error {
+	if reply == nil || !bytes.Contains(reply.Data, noLeaderCode) {
+		return nil
+	}
+	var resp server.ApiResponse
+	if json.Unmarshal(reply.Data, &resp) != nil || resp.Error == nil ||
+		!server.IsNatsErr(resp.Error, server.JSClusterNotAvailErr) {
+		return nil
+	}
+	return ClientError(resp.Error)
 }
 
 // page asks one page of a paged listing and decodes its answer into resp,
