@@ -902,18 +902,27 @@ func TestNoSettingsFileHoldsAKeyNewerThanTheOldestReleaseItIsHanded(t *testing.T
 // A CLAUDE CODE RUN'S PINNED SETTINGS HOLD ITS WORKFLOWS AS ITS ENTRY SAYS:
 // every pinned settings copy, and every guarded copy a run handed the bridge
 // gets in their place, pins CLAUDE_CODE_DISABLE_WORKFLOWS to 1 over a
-// repository's own where the entry does not turn them on, and names it not at
-// all where it does.
+// repository's own where the run is not offered them (its entry does not turn
+// them on, or it has no turn cap), and names it not at all where it is.
 //
-// Mutation: pin either copy's switch whatever the entry says, or leave it off
-// the guarded copies, and a case goes red.
+// Mutation: pin either copy's switch whatever the entry says, pin it off the
+// entry alone, or leave it off the guarded copies, and a case goes red.
 func TestAClaudeRunsPinnedSettingsHoldItsWorkflowsSwitch(t *testing.T) {
 	t.Parallel()
-	for on, want := range map[bool]string{false: "1", true: ""} {
+	for _, tc := range []struct {
+		workflows bool
+		maxTurns  int
+		on        bool
+	}{
+		{workflows: false, maxTurns: 5},
+		{workflows: true, maxTurns: 5, on: true},
+		{workflows: true, maxTurns: 0},
+	} {
+		on := tc.on
 		b := sandbox.NewFakeSandbox("box-1")
 		p := executor.PathsFor(b)
-		if _, err := claude().WriteConfig(t.Context(), b, sandbox.RunRequest{Brief: "x", Workflows: on,
-			Limits: sandbox.Limits{MaxTurns: 5}, Steer: steerWiring, MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
+		if _, err := claude().WriteConfig(t.Context(), b, sandbox.RunRequest{Brief: "x", Workflows: tc.workflows,
+			Limits: sandbox.Limits{MaxTurns: tc.maxTurns}, Steer: steerWiring, MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
 				URL: "http://127.0.0.1:7/mcp/tok", AlwaysLoaded: true}}}, executor.Session{}, p); err != nil {
 			t.Fatalf("WriteConfig: %v", err)
 		}
@@ -930,9 +939,9 @@ func TestAClaudeRunsPinnedSettingsHoldItsWorkflowsSwitch(t *testing.T) {
 				t.Fatalf("%s is not JSON: %v", file, err)
 			}
 			got, named := doc.Env["CLAUDE_CODE_DISABLE_WORKFLOWS"]
-			if named == on || !on && (got == nil || *got != want) {
-				t.Errorf("workflows %v: %s names CLAUDE_CODE_DISABLE_WORKFLOWS %v (%v), want it 1 off, unnamed on",
-					on, file, named, got)
+			if named == on || !on && (got == nil || *got != "1") {
+				t.Errorf("workflows %v at a turn cap of %d: %s names CLAUDE_CODE_DISABLE_WORKFLOWS %v (%v), "+
+					"want it 1 off, unnamed on", tc.workflows, tc.maxTurns, file, named, got)
 			}
 		}
 	}
