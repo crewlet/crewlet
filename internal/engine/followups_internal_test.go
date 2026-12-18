@@ -177,6 +177,36 @@ func TestAFollowUpsFireSentAgainIsDroppedOnceItsFirstWasWorked(t *testing.T) {
 	}
 }
 
+// THE NEXT TICK OF A RECURRENCE RUNS after its first tick was worked: the
+// ledger drops a send of a fire already worked, never another fire of the
+// same follow-up. Mutation: derive the event id without the fire's label, and
+// every later tick is dropped as the first one worked again.
+func TestARecurrencesNextTickRunsAfterItsFirstWasWorked(t *testing.T) {
+	t.Parallel()
+	id := uuid.NewString()
+	tick := func(label string) *events.Event {
+		key := schedule.FireKey{FireMinute: schedule.FireMinute{Scope: types.ScheduleScopeFollowUp,
+			ScopeID: id, ScheduleName: id, FireLabel: label}, TargetHandle: "swe"}
+		ev := events.New(types.TaskAssigned{Agent: "a1", FollowUp: &types.FollowUpFire{ID: id, Seat: "swe",
+			Task: "Read the alerts.", Cron: "0 9 * * *", WorkingFor: &types.WorkingFor{Kind: types.WorkingForStranger}}},
+			events.TraceContext{})
+		ev.ID = schedule.FollowUpEventID(key)
+		return ev
+	}
+	day := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
+	ledger := ledgerstore.NewMemoryCompletions()
+	d := &Dispatcher{Completions: ledger, Ledgered: inbox.Ledgered}
+	first := tick(schedule.FireLabel(day, time.UTC))
+	if err := ledger.Record(t.Context(), "swe", inbox.WorkKeyFor([]*events.Event{first}, inbox.Ledgered),
+		"turn-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	next := tick(schedule.FireLabel(day.Add(24*time.Hour), time.UTC))
+	if surviving, _ := d.dropWorked(t.Context(), "swe", []*events.Event{next}); len(surviving) != 1 {
+		t.Error("a recurrence's next tick was dropped as its first tick worked again")
+	}
+}
+
 // FIRES OF ONE FOLLOW-UP THAT WAITED TOGETHER RUN ONCE, as a schedule's do,
 // the latest standing for the rest; fires of two follow-ups, or of a
 // follow-up and a schedule, never merge. Mutation: key the merge on the

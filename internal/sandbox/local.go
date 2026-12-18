@@ -900,32 +900,43 @@ func containerJobStart(l boxLayout, pid int) jobStart {
 
 // killJobGroup ends a direct box's job and leaves the box and its files
 // ([Sandbox.KillJob]): through its supervisor where one runs ([endSupervised]),
-// which ends every process the job started. Where none does (no Linux, or the
-// job killed it), by the group alone: SIGCONT first — a stopped process never
-// runs again to handle SIGTERM — then SIGTERM, up to [JobStopGrace] for the
-// group to go, SIGKILL, and up to [JobStopGrace] more for the kernel to take it
-// ([JobKillWait]). What left that group is found by the box's mark, at its keep
-// and its release ([endMarked]).
-//
-// Each signal re-reads the job's identity ([signalJob]) rather than reusing one
-// reading: the group may end between two of them, and its pid is then free to
-// be reissued to a stranger before the next.
+// which ends every process the job started. Where none does (no supervisor on
+// this platform, or the job killed it), by the group alone ([endGroup]). What
+// left that group is found by the box's mark, at its keep and its release
+// ([endMarked]).
 func killJobGroup(ctx context.Context, l boxLayout) {
 	if endSupervised(ctx, l) {
 		return
 	}
-	if signalLogged(l, "continue", procgroup.Continue) {
-		signalLogged(l, "terminate", procgroup.Terminate)
-		awaitJobExit(ctx, l)
-		// Whether or not it went: SIGKILL reaches nothing on a group that
-		// is already gone, and the alternative is a tree left running
-		// because the grace expired.
-		if signalLogged(l, "kill", procgroup.Kill) {
-			// Waited for again: a teardown's removal of the box races the
-			// dying wrapper's last writes exactly as Kill's does, and a read
-			// after a kill reads what the wrapper last wrote.
-			awaitJobExit(ctx, l)
-		}
+	endGroup(ctx, l, time.Now())
+}
+
+// endGroup ends the box's job group from here, timed from asked, when the job
+// was first asked to end: SIGCONT first — a stopped process never runs again to
+// handle SIGTERM — then SIGTERM, until [JobStopGrace] past asked for the group
+// to go, SIGKILL, and until [JobKillWait] past it for the kernel to take it.
+//
+// Each signal re-reads the job's identity ([signalJob]) rather than reusing one
+// reading: the group may end between two of them, and its pid is then free to
+// be reissued to a stranger before the next.
+func endGroup(ctx context.Context, l boxLayout, asked time.Time) {
+	if !signalLogged(l, "continue", procgroup.Continue) {
+		return
+	}
+	signalLogged(l, "terminate", procgroup.Terminate)
+	graced, cancelGrace := context.WithDeadline(ctx, asked.Add(JobStopGrace))
+	defer cancelGrace()
+	awaitJobExit(graced, l)
+	// Whether or not it went: SIGKILL reaches nothing on a group that is
+	// already gone, and the alternative is a tree left running because the
+	// grace expired.
+	if signalLogged(l, "kill", procgroup.Kill) {
+		// Waited for again: a teardown's removal of the box races the dying
+		// wrapper's last writes exactly as Kill's does, and a read after a
+		// kill reads what the wrapper last wrote.
+		taken, cancelTaken := context.WithDeadline(ctx, asked.Add(JobKillWait))
+		defer cancelTaken()
+		awaitJobExit(taken, l)
 	}
 }
 

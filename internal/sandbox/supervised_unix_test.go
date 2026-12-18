@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package sandbox
 
 import (
@@ -21,7 +23,7 @@ import (
 // detachedIn is a command that starts body in a session of its own, writing its
 // pid to pidFile, and goes on once it has.
 func detachedIn(pidFile, body string) string {
-	return "setsid /bin/sh -c " + shellword.Quote("echo $$ > "+pidFile+"; "+body) +
+	return procgrouptest.Setsid() + " /bin/sh -c " + shellword.Quote("echo $$ > "+pidFile+"; "+body) +
 		" > /dev/null 2>&1 &\nwhile ! [ -s " + pidFile + " ]; do sleep 0.02; done\n"
 }
 
@@ -133,14 +135,17 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 	t.Parallel()
 	box := mustCreate(t, newDirect(t), Spec{})
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	argv := jobsupervisor.Argv(selfExe, time.Hour, []string{"/bin/sh", "-c",
+	argv := jobsupervisor.Argv(selfExe(), time.Hour, []string{"/bin/sh", "-c",
 		"trap '' TERM; echo $$ > " + pidFile + "; " + staying})
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
+	// Its own words, a crash's included, are the case's.
+	cmd.Stderr = os.Stderr
 	procgroup.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = cmd.Wait() }()
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
 	leader, err := procgroup.Identify(cmd.Process.Pid)
 	if err == nil {
 		err = recordLeader(layoutOf(t, box), leader)
@@ -167,8 +172,110 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 			t.Errorf("the kill took %v, past the %v it is held to", took, JobKillWait)
 		}
 	})
-	if !killSent(t, job) || !killSent(t, leader.PID) {
-		t.Fatal("the job or its supervisor was left running by the kill")
+	if !killSent(t, job) {
+		t.Error("the job was left running by the kill")
+	}
+	if !killSent(t, leader.PID) {
+		t.Error("its supervisor was left running by the kill")
+	} else {
+		t.Logf("its supervisor ended: %v", <-waited)
+	}
+}
+
+// A KILL ENDS WHAT A SUPERVISOR THAT WENT AT ONCE LEFT: the box's recorded
+// leader is no supervisor, so SIGTERM ends it alone and its member runs on, as
+// a job runs on below a supervisor that died or misjudged what was left. The
+// member honours SIGTERM, so the case is over as soon as the engine sends one;
+// the grace is [TestTheEngineEndsAGroupItsSupervisorLeftRunning]'s.
+//
+// Mutation: drop endSupervised's read of what its supervisor left, and the
+// member is left running.
+func TestAKillEndsWhatItsGoneSupervisorLeft(t *testing.T) {
+	t.Parallel()
+	box := mustCreate(t, newDirect(t), Spec{})
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c",
+		"/bin/sh -c 'echo $$ > "+pidFile+"; exec sleep 600' & wait")
+	cmd.Stderr = os.Stderr
+	procgroup.Detach(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	leader, err := procgroup.Identify(cmd.Process.Pid)
+	if err == nil {
+		err = recordLeader(layoutOf(t, box), leader)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := procgroup.Identify(readPID(t, pidFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = procgroup.Running(member).Signal(syscall.SIGKILL) })
+
+	if err := box.KillJob(t.Context(), strconv.Itoa(leader.PID)); err != nil {
+		t.Fatalf("KillJob: %v", err)
+	}
+	if !killSent(t, member.PID) {
+		t.Error("the member its recorded leader left was left running")
+	}
+	if !killSent(t, leader.PID) {
+		t.Error("the recorded leader was left running")
+	} else {
+		t.Logf("the recorded leader ended: %v", <-waited)
+	}
+}
+
+// A SUPERVISOR'S EXIT IS NOT ITS JOB'S END: one that died, or misjudged what
+// was left, leaves its group running, and the engine ends that group itself,
+// not before the job's grace is over. The group's leader here has exited and
+// been reaped, as a supervisor that died has, and its job ignores SIGTERM.
+//
+// Mutation: take the supervisor's exit for the job's end, and the job is left
+// running; kill at once, and it reads killed inside its grace.
+func TestTheEngineEndsAGroupItsSupervisorLeftRunning(t *testing.T) {
+	t.Parallel()
+	box := mustCreate(t, newDirect(t), Spec{})
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c",
+		"/bin/sh -c 'trap \"\" TERM; echo $$ > "+pidFile+"; exec sleep 600' &")
+	procgroup.Detach(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Read before it is reaped, while its pid is still its own.
+	leader, err := procgroup.Identify(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := readPID(t, pidFile)
+	// Killed by its identity: once the case is over it may be long reaped.
+	if running, err := procgroup.Identify(job); err == nil {
+		t.Cleanup(func() { _ = procgroup.Running(running).Signal(syscall.SIGKILL) })
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	layout := layoutOf(t, box)
+	if err := recordLeader(layout, leader); err != nil {
+		t.Fatal(err)
+	}
+
+	inBubble(t, func(t *testing.T) {
+		done := make(chan struct{})
+		go func() { endWhatItLeft(t.Context(), layout, time.Now()); close(done) }()
+		time.Sleep(JobStopGrace - time.Nanosecond)
+		synctest.Wait()
+		if killSent(t, job) {
+			t.Fatalf("the job was killed inside its %v grace", JobStopGrace)
+		}
+		<-done
+	})
+	if !killSent(t, job) {
+		t.Fatal("the group its supervisor left was left running")
 	}
 }
 
@@ -293,40 +400,7 @@ func TestARunCannotNameAnotherBoxsMark(t *testing.T) {
 	}
 }
 
-// THE JOB GOES BEFORE ITS SUPERVISOR when memory runs out: a supervisor the
-// kernel took first would leave what it was holding to nobody.
-func TestAJobGoesBeforeItsSupervisor(t *testing.T) {
-	t.Parallel()
-	box := mustCreate(t, newDirect(t), Spec{})
-	pidFile := filepath.Join(t.TempDir(), "pid")
-	if _, err := box.StartBackground(t.Context(), "echo $$ > "+pidFile+"; "+staying, ExecOptions{}); err != nil {
-		t.Fatalf("StartBackground: %v", err)
-	}
-	job, supervisor := readPID(t, pidFile), recordedLeader(t, box).PID
-	proc, found, err := procgroup.Inspect(job)
-	if err != nil || !found || proc.Parent != supervisor || proc.Group != supervisor {
-		t.Fatalf("the job's shell is %+v (%v, %v), want it a child of %d in its group", proc, found, err, supervisor)
-	}
-	if of := oomScoreAdj(t, job); of <= oomScoreAdj(t, supervisor) {
-		t.Fatalf("the job's oom_score_adj %d is not above its supervisor's %d", of, oomScoreAdj(t, supervisor))
-	}
-}
-
-// oomScoreAdj is pid's OOM priority as the kernel has it.
-func oomScoreAdj(t *testing.T, pid int) int {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "oom_score_adj"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	score, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return score
-}
-
-// A host whose kernel gives a subreaper says nothing more of its direct cell.
+// A host whose kernel can do it all says nothing more of its direct cell.
 func TestADirectCellThatCanEndEverythingSaysNoMore(t *testing.T) {
 	t.Parallel()
 	state := t.TempDir()

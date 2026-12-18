@@ -83,12 +83,13 @@ func End(ctx context.Context, list func() ([]Running, error), grace, wait time.D
 	return EndUntil(ctx, list, nil, grace, wait)
 }
 
-// EndUntil is [End] for a caller the kernel tells when nothing is left, which
-// closes gone then: a child subreaper, whose wait answers ECHILD once nothing
-// descends from it. Until then empty listings do not end it, since a process
-// can fork and exit faster than a listing reads the table: it lists on, asking
-// and killing what it finds as [End] does, and says so wait after its SIGKILL.
-// A nil gone leaves it to the listings.
+// EndUntil is [End] for a caller the kernel tells when what it waits on is
+// gone, which closes gone then: a child subreaper's wait answers ECHILD once
+// nothing descends from it, and any process's once its own children are gone.
+// Until then empty listings do not end it, since a process can fork and exit
+// faster than a listing reads the table: it lists on, asking and killing what
+// it finds as [End] does, and says so wait after its SIGKILL. A nil gone leaves
+// it to the listings.
 func EndUntil(ctx context.Context, list func() ([]Running, error), gone <-chan struct{},
 	grace, wait time.Duration) error {
 	return end(ctx, ending{list: list, send: Running.Signal, alive: Running.Alive, gone: gone,
@@ -143,7 +144,7 @@ type ending struct {
 	list  func() ([]Running, error)
 	send  func(Running, os.Signal) error
 	alive func(Running) (bool, error)
-	// gone closes once nothing is left, nil where the listings say ([EndUntil]).
+	// gone closes on the caller's word ([EndUntil]), nil where the listings say.
 	gone <-chan struct{}
 	// told is who the signals of this stage have been sent to.
 	told map[Running]bool
@@ -207,8 +208,7 @@ func (e *ending) pass(signals ...os.Signal) bool {
 	return true
 }
 
-// over reports whether the caller's word, where it has one, is that nothing is
-// left.
+// over reports whether the caller's word, where it has one, has come.
 func (e *ending) over() bool {
 	if e.gone == nil {
 		return true
@@ -247,7 +247,8 @@ func (e *ending) remaining() ([]Running, error) {
 // scanned is one reading of the whole process table: every process by pid.
 type scanned map[int]Process
 
-// scanTries bounds how often [procTable.scan] lists /proc. A listing after the
+// scanTries bounds how often [procTable.scan] lists /proc, and how often macOS
+// reads its table (tree_darwin.go's settle). A listing after the
 // first reads only what is new to it, about a readdir of /proc, so a tree
 // forking every few milliseconds settles by the second or third; the bound is
 // for a /proc that hides other users' entries, where a parent is never read.

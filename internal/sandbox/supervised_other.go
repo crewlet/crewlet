@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package sandbox
 
@@ -11,7 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 )
 
-// No other platform has what a supervisor rests on, a child subreaper (go doc
+// No other platform has what a supervisor rests on (go doc
 // ./internal/jobsupervisor): a direct box's job there is its process group, and
 // a process that left it is reached by nothing here.
 

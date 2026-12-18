@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package jobsupervisor
 
 import (
@@ -10,8 +12,8 @@ import (
 
 // THE JOB IS OVER ON THE KERNEL'S WORD, NEVER A LISTING'S. Its listings come up
 // empty while its reaper has not heard ECHILD, as they do when a chain forks and
-// exits faster than /proc is read: the supervisor lists on, past any two of
-// them, and is done only once none closes.
+// exits faster than the process table is read: the supervisor lists on, past
+// any two of them, and is done only once none closes.
 //
 // Mutation: hand procgroup no word of the kernel's (nil for none), and the
 // supervisor is done on the first two empty listings.

@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package jobsupervisor_test
 
 import (
@@ -27,7 +29,7 @@ const within = 20 * time.Second
 // starts it, and closes over once the supervisor has exited.
 func start(t *testing.T, grace time.Duration, script string) (pid int, over <-chan struct{}) {
 	t.Helper()
-	argv := jobsupervisor.Argv("/proc/self/exe", grace, []string{"/bin/sh", "-c", script})
+	argv := jobsupervisor.Argv(os.Args[0], grace, []string{"/bin/sh", "-c", script})
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
 	cmd.Stderr = os.Stderr
 	procgroup.Detach(cmd)
@@ -77,6 +79,9 @@ type escape struct {
 	script func(pidFile string) string
 }
 
+// setsid starts what follows it in a session of its own.
+var setsid = procgrouptest.Setsid() + " "
+
 // escapes is every way out the supervisor is held to. Each ends by waiting for
 // the escaped process's pid, so the job is never over before it is out.
 func escapes() []escape {
@@ -88,28 +93,19 @@ func escapes() []escape {
 	}
 	inner := func(body string) string { return "/bin/sh -c " + shellword.Quote("echo $$ > PIDFILE; "+body) }
 	return []escape{
-		{"a session of its own", out("setsid " + inner(stay) + " &")},
-		{"a double fork", out("(setsid /bin/sh -c " + shellword.Quote(inner(stay)+" &") + " &)")},
-		{"an empty environment", out("env -i " + setsid() + " " + inner("PATH=/usr/bin:/bin; "+stay) + " &")},
-		{"one that ignores SIGTERM", out("setsid " + inner("trap '' TERM HUP INT; "+stay) + " &")},
-		{"one that stopped itself", out("setsid " + inner("kill -STOP $$; "+stay) + " &")},
+		{"a session of its own", out(setsid + inner(stay) + " &")},
+		{"a double fork", out("(" + setsid + "/bin/sh -c " + shellword.Quote(inner(stay)+" &") + " &)")},
+		{"an empty environment", out("env -i " + setsid + inner("PATH=/usr/bin:/bin; "+stay) + " &")},
+		{"one that ignores SIGTERM", out(setsid + inner("trap '' TERM HUP INT; "+stay) + " &")},
+		{"one that stopped itself", out(setsid + inner("kill -STOP $$; "+stay) + " &")},
 	}
-}
-
-// setsid is setsid(1) by its path, for a command whose environment is empty.
-func setsid() string {
-	path, err := exec.LookPath("setsid")
-	if err != nil {
-		return "setsid"
-	}
-	return path
 }
 
 // NOTHING A JOB STARTED OUTLIVES IT, however it left the job's process group:
-// the supervisor is every orphan's nearest subreaper, so each is below it when
-// the job ends, and the supervisor exits only once none is.
+// the kernel still ties each to the supervisor when the job ends, and the
+// supervisor exits only once none is left.
 //
-// Mutation: drop the subreaper call, and every case's process runs on.
+// Mutation: drop what ties them ([gather]), and every case's process runs on.
 func TestNothingAJobDetachedOutlivesIt(t *testing.T) {
 	t.Parallel()
 	for _, e := range escapes() {
@@ -138,12 +134,12 @@ func TestAJobThatKeepsForkingAwayIsEnded(t *testing.T) {
 	dir := t.TempDir()
 	script, pidFile := filepath.Join(dir, "next"), filepath.Join(dir, "pid")
 	// SIGTERM ignored, which its children inherit: only the kill ends it.
-	if err := os.WriteFile(script, []byte("trap '' TERM HUP\necho $$ > "+pidFile+"\nsleep 0.01\nsetsid /bin/sh "+script+" &\n"),
+	if err := os.WriteFile(script, []byte("trap '' TERM HUP\necho $$ > "+pidFile+"\nsleep 0.01\n"+setsid+"/bin/sh "+script+" &\n"),
 		0o600); err != nil {
 		t.Fatal(err)
 	}
 	mark := "JOBSUPERVISOR_CASE=" + dir
-	_, over := start(t, shortGrace, "export "+mark+"; setsid /bin/sh "+script+" & while ! [ -s "+pidFile+" ]; do sleep 0.02; done")
+	_, over := start(t, shortGrace, "export "+mark+"; "+setsid+"/bin/sh "+script+" & while ! [ -s "+pidFile+" ]; do sleep 0.02; done")
 	await(t, over, "the supervisor never ended a job that keeps forking")
 	left, err := procgroup.WithEnv(mark)
 	if err != nil {
@@ -190,7 +186,7 @@ func TestWhatAJobLeftIsAskedOnceToEnd(t *testing.T) {
 	// Its trap outlasts several listings before it exits.
 	body := "n=0; trap 'echo term >> " + heard + "; n=1' TERM; echo $$ > " + pidFile +
 		"; while [ $n -eq 0 ]; do sleep 0.02; done; i=0; while [ $i -lt 20 ]; do sleep 0.02; i=$((i+1)); done"
-	_, over := start(t, within, "setsid /bin/sh -c "+shellword.Quote(body)+" &\nwhile ! [ -s "+pidFile+" ]; do sleep 0.02; done")
+	_, over := start(t, within, setsid+"/bin/sh -c "+shellword.Quote(body)+" &\nwhile ! [ -s "+pidFile+" ]; do sleep 0.02; done")
 	await(t, over, "the supervisor never exited")
 	if got, err := os.ReadFile(heard); err != nil || string(got) != "term\n" { //nolint:gosec // the case's own file
 		t.Fatalf("the process a job left heard %q (%v), want SIGTERM once", got, err)
