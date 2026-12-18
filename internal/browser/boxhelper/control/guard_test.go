@@ -125,12 +125,12 @@ func (g *guarding) focused(t *testing.T, what string) finding {
 }
 
 // clickUntilUnknown clicks at x, y on the newest frame until the guard finds
-// an unknown field focused, which the focus a click moves into another
-// process's frame crosses after the click's call has returned. It clicks
-// again only once the page beacons it took the last click itself (pdfPage's
-// pressed-): a load beacon does not say the browser routes input to the
-// viewer's frame yet, and a press before it does lands on the page, whose
-// focus stays put (#2715). Within focusWithin.
+// an unknown field focused, the viewer having taken a click. A load beacon
+// does not say the viewer takes focus yet: a press before then lands on the
+// page (pdfPage's pressed-) or, while the viewer loads, on neither, the
+// focus left on the page either way (#2715). So it clicks again at every
+// finding off the viewer: one more click there, while the focus crosses into
+// it, leaves it there. Within focusWithin.
 func (g *guarding) clickUntilUnknown(t *testing.T, c *panel, what string, x, y float64) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), focusWithin)
@@ -148,11 +148,9 @@ func (g *guarding) clickUntilUnknown(t *testing.T, c *panel, what string, x, y f
 			t.Fatalf("%s: the guard finds %+v focused %s on, want an unknown field; the page took %d of %d clicks",
 				what, got, focusWithin, taken()-before, clicks)
 		}
-		if clicks == 0 || taken()-before == clicks {
-			at := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
-			ok(t, what, c.apply(t, at, clickAt(x, y)), 1)
-			clicks++
-		}
+		at := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+		ok(t, what, c.apply(t, at, clickAt(x, y)), 1)
+		clicks++
 	}
 }
 
