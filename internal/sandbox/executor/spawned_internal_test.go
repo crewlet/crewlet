@@ -397,6 +397,18 @@ func TestALiveCountHoldsBoundedUnfinishedLines(t *testing.T) {
 	}
 }
 
+// nameThese has the script name exactly the run's sub-agents in agents.
+func (r *spawnedRun) nameThese(agents []int) {
+	r.t.Helper()
+	var b strings.Builder
+	for _, i := range agents {
+		fmt.Fprintf(&b, "0 %s\n", r.agent(i))
+	}
+	if err := os.WriteFile(PathsFor(r.box).ClaudeAgentRecords(), []byte(b.String()), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 // unfinished is the start of the i-th sub-agent's reply, n bytes of its text
 // and no end; finished ends it.
 func unfinished(i, n int) string {
@@ -484,5 +496,26 @@ func TestASmallGrowthIsReadBesideAHeldLine(t *testing.T) {
 	r.reply(1, "msg_a")
 	if got, _, _ := r.read(); got.Requests != 1 || got.Undecided != 0 {
 		t.Errorf("a reply beside a 1 KiB unfinished line: counted %+v, want 1 decided", got)
+	}
+}
+
+// A RECORD THE LISTING NAMED GROWN IS READ BEFORE ONES IT DID NOT NAME: of 300
+// names given before it of records that are not there, none waits a record
+// that grew.
+//
+// Mutation: order due records by when they were read alone, and the record
+// waits behind the names.
+func TestARecordTheListingNamedGrownIsReadFirst(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	const junk = 300
+	agents := make([]int, 0, junk+1)
+	for i := range junk {
+		agents = append(agents, 1000+i)
+	}
+	r.reply(0, "msg_real")
+	r.nameThese(append(agents, 0))
+	if got, _, _ := r.read(); got.Requests != 1 {
+		t.Errorf("the grown record behind %d names of none is counted %d, want 1", junk, got.Requests)
 	}
 }

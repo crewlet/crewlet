@@ -124,7 +124,7 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 			s.absent[i] = !named && whole && s.absent[i]
 		}
 		slices.SortStableFunc(due, func(a, b int) int {
-			return cmp.Or(cmp.Compare(s.rank(a, top), s.rank(b, top)),
+			return cmp.Or(cmp.Compare(s.rank(a, top, listed), s.rank(b, top, listed)),
 				cmp.Compare(s.readAt[a], s.readAt[b]))
 		})
 		due = due[:min(len(due), spawnedReadsMost)]
@@ -155,16 +155,19 @@ func (s *spawnedRecords) unread(count sandbox.RequestCount) sandbox.RequestCount
 }
 
 // rank orders a due record in a live read: the record holding the most of the
-// unfinished lines first, as its read is what frees them; then the others;
-// then those the listing did not name whose last read found no bytes.
-func (s *spawnedRecords) rank(i, top int) int {
+// unfinished lines first, as its read is what frees them; then those the
+// listing named grown; then those it did not name; then those it did not name
+// whose last read found no bytes.
+func (s *spawnedRecords) rank(i, top int, listed map[int]bool) int {
 	switch {
 	case i == top:
 		return 0
-	case !s.absent[i]:
+	case listed[i]:
 		return 1
+	case !s.absent[i]:
+		return 2
 	}
-	return 2
+	return 3
 }
 
 // spawnedListBytes is how much one listing command of [spawnedSizes] may cost:
