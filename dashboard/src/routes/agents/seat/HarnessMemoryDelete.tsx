@@ -5,9 +5,10 @@
  * "Deleting a seat's harness memory").
  *
  * ASKED FIRST, NEVER OPTIMISTIC: the dialog says what goes with the delete
- * (every index line pointing at a file, and a file whose last entry it was)
- * and that a job running now keeps what its harness already loaded until its
- * next launch. Nothing on screen moves until the engine has the delete; its
+ * (every index line pointing at a file, a file whose last entry it was, and a
+ * skill's curation record) and that a job running now keeps what its harness
+ * already loaded until its next launch; the done toast names a record file the
+ * engine could not take the skill's record out of (`records_kept`). Nothing on screen moves until the engine has the delete; its
  * refusal stays in the dialog, in the engine's words.
  */
 
@@ -42,7 +43,9 @@ export function deleteMemoryWords(t: MemoryTarget): string {
   if (t.skill) {
     return (
       `${t.handle}'s next launch starts without this skill: its directory and every file in it ` +
-      `are deleted, with every line of its other ${t.harness} files that points to one. ${loaded}`
+      `are deleted, with every line of its other ${t.harness} files that points to one, and its ` +
+      `curation record where the harness keeps one by the skill's name (Hermes Agent's), unless ` +
+      `another skill it keeps carries that name. ${loaded}`
     );
   }
   if (t.entry) {
@@ -55,6 +58,15 @@ export function deleteMemoryWords(t: MemoryTarget): string {
     `${t.handle}'s next launch starts without it, and every line of its other ${t.harness} ` +
     `files that points to it, as an index does, goes with it. ${loaded}`
   );
+}
+
+/** What a delete's answer adds to its toast: each record file that still holds a
+ *  deleted skill's record, which the engine could not take out of it (`records_kept`). */
+export function recordsKeptWords(receipt: unknown): string | undefined {
+  const kept = (receipt as { records_kept?: unknown } | null)?.records_kept;
+  if (!Array.isArray(kept) || kept.length === 0) return undefined;
+  const files = kept.filter((k): k is string => typeof k === "string").join(", ");
+  return `Its curation record is still in ${files}: the engine could not read it to take it out.`;
 }
 
 /** A file's, an entry's or a skill's delete control, drawn for every reader. */
@@ -103,6 +115,7 @@ function DeleteMemoryDialog({
     const args = { handle: target.handle, harness: target.harness, path: target.path };
     const result = await write.run(target.entry ? { ...args, entry: target.entry } : args, {
       done: `Deleted ${label} from ${target.handle}'s memory`,
+      landed: recordsKeptWords,
     });
     if (result && (result.kind === "applied" || result.kind === "pending")) onClose();
   };

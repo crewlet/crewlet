@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 
-import { DeleteMemoryButton, deleteMemoryWords } from "./HarnessMemoryDelete.tsx";
+import { DeleteMemoryButton, deleteMemoryWords, recordsKeptWords } from "./HarnessMemoryDelete.tsx";
 import { useConnection, useOrg } from "~/lib/store-hooks.ts";
 import { useViewer, type ViewerState } from "~/lib/viewer.ts";
 import { withDerived } from "~/test/org.ts";
@@ -49,9 +49,11 @@ const JANE: ViewerState = {
 };
 
 let sent: { tool: string; body: { args: Record<string, unknown> } }[];
+let answer: Record<string, unknown>;
 
 beforeEach(() => {
   sent = [];
+  answer = { outcome: "applied", position: "CREWLET_EXECUTOR_LOG@1:9" };
   vi.mocked(useViewer).mockReturnValue(JANE);
   vi.mocked(useConnection).mockReturnValue({ connected: true, accessRefused: null } as never);
   vi.mocked(useOrg).mockReturnValue(
@@ -70,10 +72,10 @@ beforeEach(() => {
         tool: new URL(url).pathname.split("/").pop()!,
         body: JSON.parse(init.body as string) as never,
       });
-      return new Response(
-        JSON.stringify({ outcome: "applied", position: "CREWLET_EXECUTOR_LOG@1:9" }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
+      return new Response(JSON.stringify(answer), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
     }),
   );
 });
@@ -138,6 +140,7 @@ test("deleting a skill sends its directory as the path and says every file in it
   fireEvent.click(screen.getByRole("button", { name: "Delete the skill skills/deploy" }));
   const dialog = await screen.findByRole("dialog", { name: /Delete the skill skills\/deploy\?/ });
   expect(dialog.textContent).toContain("its directory and every file in it are deleted");
+  expect(dialog.textContent).toContain("its curation record where the harness keeps one");
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]!.body.args).toEqual({
@@ -145,4 +148,22 @@ test("deleting a skill sends its directory as the path and says every file in it
     harness: "claude-code",
     path: "skills/deploy",
   });
+});
+
+// A SKILL'S RECORD THE ENGINE COULD NOT TAKE IS SAID: the answer's
+// `records_kept` names each file still holding the deleted skill's record, in
+// the done toast, and an answer naming none adds nothing.
+test("a skill's delete names a record file the engine could not take its record out of", async () => {
+  expect(recordsKeptWords({ outcome: "applied" })).toBeUndefined();
+  expect(recordsKeptWords({ records_kept: [] })).toBeUndefined();
+  answer = { ...answer, receipt: { records_kept: ["skills/.usage.json"] } };
+  mount(
+    <DeleteMemoryButton
+      target={{ handle: "ana", harness: "hermes", path: "skills/deploy", skill: true }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Delete the skill skills/deploy" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  expect((await screen.findAllByText(/still in skills\/\.usage\.json/)).length).toBeGreaterThan(0);
 });
