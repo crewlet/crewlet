@@ -46,6 +46,10 @@ const hookBeatGone = 5 * time.Second
 // and no line the looks need (a start, an end, a shell's state) comes close.
 const hookLineBytes = 16 << 20
 
+// hookHeadBytes is how much of a line past [hookLineBytes] a count reads, as
+// internal/sandbox/executor's skipHeadBytes is of a line its count skips.
+const hookHeadBytes = 4 << 10
+
 // errHookUnread is a run whose source of what runs could not be read at all.
 var errHookUnread = errors.New("what the run leaves running could not be read")
 
@@ -226,12 +230,14 @@ func readSaid(path string) int {
 // it last stopped: a line not yet ended is read whole next time, and one past
 // [hookLineBytes] is passed over. Its first skip lines, an earlier run's, are
 // passed over too, a line past the bound counted among them as the run's
-// count counts it (internal/sandbox/executor's CountRecord).
+// count counts it (internal/sandbox/executor's CountRecord). Where long is
+// set, a line past the bound hands it its first [hookHeadBytes].
 type recordTail struct {
 	path  string
 	skip  int
 	off   int64
 	lines int
+	long  func(head []byte)
 }
 
 // read hands each whole line past the last read to each.
@@ -245,12 +251,14 @@ func (t *recordTail) read(each func(line []byte)) error {
 		return err
 	}
 	r := bufio.NewReaderSize(f, 64<<10)
-	var line []byte
+	var line, head []byte
 	n, long := 0, false
 	for {
 		part, err := r.ReadSlice('\n')
 		n += len(part)
 		if !long && len(line)+len(part) > hookLineBytes {
+			head = append(append(head[:0], line[:min(len(line), hookHeadBytes)]...),
+				part[:min(len(part), max(hookHeadBytes-len(line), 0))]...)
 			long, line = true, nil
 		} else if !long {
 			line = append(line, part...)
@@ -264,8 +272,12 @@ func (t *recordTail) read(each func(line []byte)) error {
 			return err
 		}
 		t.off += int64(n)
-		if t.lines++; !long && t.lines > t.skip {
+		switch t.lines++; {
+		case t.lines <= t.skip:
+		case !long:
 			each(line)
+		case t.long != nil:
+			t.long(head)
 		}
 		line, n, long = line[:0], 0, false
 	}

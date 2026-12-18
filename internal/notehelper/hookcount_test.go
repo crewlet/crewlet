@@ -16,14 +16,15 @@ import (
 )
 
 // EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, counted off the record
-// the run is counted by: agy's main-loop requests its PreInvocation let
-// through; Grok's daemon log lines past their size at the launch, each
-// invocation once, a log the launch did not list read whole; Muse's traces
-// and compactions' summaries past each record's lines at the launch, its
-// sub-agents' among them. A run with no cap reports none.
+// the run is counted by: agy's stream's responses and checkpoints done, a line
+// past the bound among them; Grok's daemon log lines past their size at the
+// launch, each invocation once, a log the launch did not list read whole;
+// Muse's traces and compactions' summaries past each record's lines at the
+// launch, its sub-agents' among them. A run with no cap reports none.
 //
-// Mutations: agy's count one short; a Grok invocation counted twice, or a log
-// read from its start; Muse's earlier lines counted, or its sub-agent not.
+// Mutations: agy's checkpoints, or its line past the bound, not counted, or a
+// step not done counted; a Grok invocation counted twice, or a log read from
+// its start; Muse's earlier lines counted, or its sub-agent not.
 func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 	t.Parallel()
 	trace := `{"payload_type":"runtime.session","payload":{"event":{"kind":"model_input_trace_recorded"}}}` + "\n"
@@ -37,13 +38,16 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 		fire func(t *testing.T, ask stopAsk) // its Stop, after what the run made
 		want *int
 	}{
-		{name: "agy", want: new(6), fire: func(t *testing.T, ask stopAsk) {
+		{name: "agy", want: new(5), fire: func(t *testing.T, ask stopAsk) {
 			f, stop, _ := agyStopBox(t, 7)
-			f.stepCap, f.invocations = 10, filepath.Join(t.TempDir(), "invocations")
-			for n := range 4 {
-				pre, _ := json.Marshal(map[string]any{"hookEventName": "PreInvocation", "invocationNum": n})
-				fireOn(t.Context(), agyHook, f, ask, string(pre), hookEnv)
-			}
+			f.stepCap, f.stream = 10, filepath.Join(t.TempDir(), "result.json")
+			write(t, f.stream, strings.Join([]string{agyStreamLine("user_input", "DONE", ""),
+				agyStreamLine("agent_response", "DONE", ""), agyStreamLine("tool", "ACTIVE", ""),
+				agyStreamLine("tool", "DONE", ""), agyStreamLine("agent_response", "ERROR", ""),
+				agyStreamLine("agent_response", "DONE", ""), agyStreamLine("checkpoint", "DONE", ""),
+				agyStreamLine("checkpoint", "DONE", strings.Repeat("x", hookLineBytes)),
+				agyStreamLine("agent_response", "DONE", ""), `{"event":"result","result":{"status":"SUCCESS"}}` + "\n"},
+				""))
 			fireOn(t.Context(), agyHook, f, ask, stop, hookEnv)
 		}},
 		{name: "grok", want: new(7), fire: func(t *testing.T, ask stopAsk) {
@@ -147,4 +151,12 @@ func TestACountThatNeverReadsGivesTheAskUp(t *testing.T) {
 			})
 		})
 	}
+}
+
+// agyStreamLine is one line of an agy job's stream: a step of type and state, its
+// text delta text.
+func agyStreamLine(typ, state, text string) string {
+	line, _ := json.Marshal(map[string]any{"event": "step_update", "step_update": map[string]any{
+		"conversation_id": "c0ffee00", "state": state, "step_type": typ, "text_delta": text}})
+	return string(line) + "\n"
 }

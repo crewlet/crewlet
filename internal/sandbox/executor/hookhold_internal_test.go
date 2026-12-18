@@ -289,11 +289,11 @@ if `+grokOver(p)+`; then echo over; else echo held; fi`)))
 
 // A CAPPED RUN THAT ASKS REPORTS ITS REQUESTS LEFT, off what its count reads:
 // Grok's daemon logs past their size at the launch, Muse's main and sub-agents'
-// records, and the main-loop requests agy's PreInvocation lets through; an
-// uncapped run reports none.
+// records, and agy's job's stream, the record its run's requests are counted
+// off; an uncapped run reports none.
 //
-// Mutations: the cap left out of any harness's hook; agy's PreInvocation
-// counting nothing.
+// Mutations: the cap left out of any harness's hook; agy's Stop counting off
+// no stream, or off another file than the one the run is counted by.
 func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
@@ -330,7 +330,12 @@ func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := hooks["crewlet_ab12"]
-	has(t, "Antigravity's PreInvocation", events["PreInvocation"][0].Command, "-step-cap 30",
-		"-invocations "+paths.AgyInvocations())
-	has(t, "Antigravity's Stop", events["Stop"][0].Command, "-step-cap 30", "-invocations "+paths.AgyInvocations())
+	has(t, "Antigravity's Stop", events["Stop"][0].Command, "-step-cap 30",
+		"-stream "+AntigravityCLI{}.Output(paths).Stdout)
+	if raw, err = agyHooks(paths, "crewlet_ab12", 0, false, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "-stream") {
+		t.Error("an uncapped Antigravity run's hook counts its requests")
+	}
 }

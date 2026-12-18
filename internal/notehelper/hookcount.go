@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -14,10 +15,9 @@ import (
 // THE REQUESTS A RESTING RUN HAS LEFT: a Stop hook that asks reports them
 // under the run's cap (-limit, or agy's -step-cap), so the engine never says a
 // note to an agent too short of requests to act on it. Each harness's are
-// counted off the record its run is counted by, by the same rule: agy's
-// main-loop requests by the invocation its PreInvocation last let through,
-// Grok's off its daemon logs and Muse's off its sessions' records, as
-// internal/sandbox/executor's live count reads each.
+// counted off the record its run is counted by, by the same rule: agy's off
+// its job's stream (-stream), Grok's off its daemon logs and Muse's off its
+// sessions' records, as internal/sandbox/executor's live count reads each.
 
 // hookLeft is the requests a run capped at limit has left once made says what
 // it made; nil for a run with no cap, which reports none.
@@ -34,24 +34,50 @@ func hookLeft(limit int, made func() (int, error)) func(context.Context) (*int, 
 	}
 }
 
-// agyKeepInvocation keeps in path the main-loop requests begun once the
-// PreInvocation of the invocation-th (from 0) lets it through.
-func agyKeepInvocation(path string, invocation int) error {
-	return writeAtomic(path, []byte(strconv.Itoa(invocation+1)+"\n"))
+// agyStreamCount is an Antigravity CLI run's requests off its job's stream, by
+// internal/sandbox/executor's agyEvents.Requests: one for each agent_response
+// step done and one for each checkpoint done, whose summary requests fire no
+// PreInvocation; a line past [hookLineBytes] is counted by the type its head
+// names, as that count counts a line it skips.
+type agyStreamCount struct {
+	tail *recordTail
+	n    int
 }
 
-// agyMade is the main-loop requests path keeps ([agyKeepInvocation]): none
-// where no PreInvocation let one through.
-func agyMade(path string) func() (int, error) {
-	return func() (int, error) {
-		raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
-		if os.IsNotExist(err) {
-			return 0, nil
-		}
-		if err != nil {
-			return 0, err
-		}
-		return strconv.Atoi(strings.TrimSpace(string(raw)))
+func newAgyStreamCount(stream string) *agyStreamCount {
+	a := &agyStreamCount{}
+	a.tail = &recordTail{path: stream, long: a.long}
+	return a
+}
+
+// made is [hookLeft]'s count.
+func (a *agyStreamCount) made() (int, error) {
+	if err := a.tail.read(a.line); err != nil {
+		return 0, err
+	}
+	return a.n, nil
+}
+
+// line counts one stream line's request.
+func (a *agyStreamCount) line(raw []byte) {
+	var e struct {
+		Event string `json:"event"`
+		Step  *struct {
+			State string `json:"state"`
+			Type  string `json:"step_type"`
+		} `json:"step_update"`
+	}
+	if json.Unmarshal(raw, &e) == nil && e.Event == "step_update" && e.Step != nil && e.Step.State == "DONE" &&
+		(e.Step.Type == "agent_response" || e.Step.Type == "checkpoint") {
+		a.n++
+	}
+}
+
+// long counts the request of a line past the bound, off its head.
+func (a *agyStreamCount) long(head []byte) {
+	if bytes.Contains(head, []byte(`"step_type":"agent_response"`)) ||
+		bytes.Contains(head, []byte(`"step_type":"checkpoint"`)) {
+		a.n++
 	}
 }
 

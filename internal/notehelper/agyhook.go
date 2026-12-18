@@ -67,17 +67,11 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 		logger.Print("the hook's input is not the JSON object Antigravity CLI hands a hook")
 		return exitDone
 	}
-	var boundary string
-	switch {
-	case in.Event == "PreInvocation" && f.stepCap > 0 && in.Invocation >= f.stepCap:
+	if in.Event == "PreInvocation" && f.stepCap > 0 && in.Invocation >= f.stepCap {
 		_, _ = io.WriteString(stdout, agyCapAnswer)
 		return exitDone
-	case in.Event == "PreInvocation" && f.invocations != "":
-		// THE REQUEST LET THROUGH, counted for what a Stop reports left ([hookLeft]).
-		if err = agyKeepInvocation(f.invocations, in.Invocation); err != nil {
-			logger.Printf("the request let through could not be counted: %v", err)
-		}
 	}
+	var boundary string
 	switch {
 	case in.Event == "PreInvocation" && in.Invocation > 0:
 		boundary = boundaryBatch
@@ -121,8 +115,8 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 	// `end` needs no mark: the hook answers nothing, the run's script keeps the
 	// rest's record and ends the commands (internal/sandbox/executor's agyOver).
 	var left func(context.Context) (*int, error)
-	if f.invocations != "" {
-		left = hookLeft(f.stepCap, agyMade(f.invocations))
+	if f.stream != "" {
+		left = hookLeft(f.stepCap, newAgyStreamCount(f.stream).made)
 	}
 	word, said := ask.ask(ctx, f, getenv, stderr, "agy-hook", newAgyWatch(in.Transcript, in.FullyIdle, f.pointer).look,
 		left)

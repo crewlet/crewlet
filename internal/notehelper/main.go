@@ -419,7 +419,7 @@ type flags struct {
 	// run's requests are counted ([hookLeft]).
 	hookSeconds                  int
 	beat, ended, pointer, asking string
-	invocations, children        string
+	stream, children             string
 	daemonStart, daemonLogs      string
 }
 
