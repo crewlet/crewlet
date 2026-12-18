@@ -1,6 +1,7 @@
 package executordomain
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -28,26 +29,10 @@ import (
 // MediaMaxCount to 512 and the worst capture no longer fits.
 func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 	t.Parallel()
-	worst := func(n int) string { return strings.Repeat("<", n) }
 	handle := strings.Repeat("a", iam.MaxLogin)
 	turn := statelog.NewOpID(monday, "")
 	conversation := worst(ConversationKeyMaxBytes)
-	ending := executorkeep.Ending{
-		Outcome: executorkeep.OutcomeStopped, Decision: worst(executorkeep.WordMaxBytes),
-		Delivered: true, DeliveredTo: worst(executorkeep.WordMaxBytes), Answer: worst(executorkeep.WordMaxBytes),
-		CompletedWork: worst(executorkeep.CompletedWorkMaxBytes), BlockedOn: worst(executorkeep.BlockedOnMaxBytes),
-		StoppedBy: worst(executorkeep.ActorMaxBytes), StopReason: worst(executorkeep.StopReasonMaxBytes),
-		Failure: worst(executorkeep.FailureMaxBytes), KeptOn: worst(executorkeep.NodeIDMaxBytes),
-		Unkept:   &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 1 << 62, CaptureSeq: 1 << 62, Reason: worst(executorkeep.UnkeptReasonMaxBytes)},
-		WentOn:   true,
-		LastWord: &executorkeep.CapturePlace{LaunchSeq: 1 << 62, CaptureSeq: 1 << 62},
-		SpentSessions: slices.Repeat([]executorkeep.SpentSession{{Session: worst(executorkeep.SessionIDMaxBytes),
-			Loss: executorkeep.Loss(worst(executorkeep.WordMaxBytes))}}, executorkeep.SpentMaxSessions),
-		NotContinued: slices.Repeat([]executorkeep.NotContinued{{Loss: executorkeep.LossContextExhausted,
-			Instead: executorkeep.InsteadOlder, LostTurn: worst(executorkeep.TurnIDMaxBytes),
-			OlderTurn: worst(executorkeep.TurnIDMaxBytes), Detail: worst(executorkeep.UnkeptReasonMaxBytes)}},
-			executorkeep.NotContinuedMaxEntries),
-	}.Fit()
+	ending := worstEnding()
 	if !ending.Within() {
 		t.Fatal("the premise: an ending fitted to its caps is outside them")
 	}
@@ -127,5 +112,79 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 	if MaxRecordBytes > statelog.MaxTransportRecordBytes {
 		t.Errorf("the declaration %d is past what the transport carries (%d)",
 			MaxRecordBytes, statelog.MaxTransportRecordBytes)
+	}
+}
+
+// worst is n bytes of `<`, six bytes each JSON-escaped: a text field at its
+// cap at its heaviest.
+func worst(n int) string { return strings.Repeat("<", n) }
+
+// worstEnding is an ending with every field at its cap, at its heaviest.
+func worstEnding() executorkeep.Ending {
+	return executorkeep.Ending{
+		Outcome: executorkeep.OutcomeStopped, Decision: worst(executorkeep.WordMaxBytes),
+		Delivered: true, DeliveredTo: worst(executorkeep.WordMaxBytes), Answer: worst(executorkeep.WordMaxBytes),
+		CompletedWork: worst(executorkeep.CompletedWorkMaxBytes), BlockedOn: worst(executorkeep.BlockedOnMaxBytes),
+		StoppedBy: worst(executorkeep.ActorMaxBytes), StopReason: worst(executorkeep.StopReasonMaxBytes),
+		Failure: worst(executorkeep.FailureMaxBytes), KeptOn: worst(executorkeep.NodeIDMaxBytes),
+		Unkept:   &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 1 << 62, CaptureSeq: 1 << 62, Reason: worst(executorkeep.UnkeptReasonMaxBytes)},
+		WentOn:   true,
+		LastWord: &executorkeep.CapturePlace{LaunchSeq: 1 << 62, CaptureSeq: 1 << 62},
+		SpentSessions: slices.Repeat([]executorkeep.SpentSession{{Session: worst(executorkeep.SessionIDMaxBytes),
+			Loss: executorkeep.Loss(worst(executorkeep.WordMaxBytes))}}, executorkeep.SpentMaxSessions),
+		NotContinued: slices.Repeat([]executorkeep.NotContinued{{Loss: executorkeep.LossContextExhausted,
+			Instead: executorkeep.InsteadOlder, LostTurn: worst(executorkeep.TurnIDMaxBytes),
+			OlderTurn: worst(executorkeep.TurnIDMaxBytes), Detail: worst(executorkeep.UnkeptReasonMaxBytes)}},
+			executorkeep.NotContinuedMaxEntries),
+	}.Fit()
+}
+
+// A SESSION ROW AT EVERY CAP FITS ITS BOUND: one [Session] as a read answers
+// it, JSON encoded, every text field at its cap and at its heaviest, its
+// ending the worst one, beside one cut head's turn, within
+// [SessionRowMaxBytes], the row bound the searched read's answer is declared
+// at (internal/estate's executor.searched).
+//
+// Mutation: raise MediaMaxCount to 512, or halve SessionRowMaxBytes, and the
+// row no longer fits.
+func TestASessionRowAtEveryCapFitsItsBound(t *testing.T) {
+	t.Parallel()
+	handle := strings.Repeat("a", iam.MaxLogin)
+	at := objstore.Object{Key: objstore.KeyAt(monday), Hash: objstore.Hash(strings.Repeat("f", 64)), Size: 1 << 62}
+	position := statelog.Position{Stream: worst(128), Generation: 1 << 31, Seq: 1 << 62}
+	absorbs := make([]string, MaxAbsorbs)
+	for i := range absorbs {
+		absorbs[i] = statelog.NewOpID(monday, "")
+	}
+	media := make([]executorkeep.MediaObject, executorkeep.MediaMaxCount)
+	for i := range media {
+		media[i] = executorkeep.MediaObject{Digest: fmt.Sprintf("%064x", i), Object: at,
+			ContentKey: worst(secrets.MaxStreamKeyIDBytes)}
+	}
+	shed := make([]executorkeep.ShedPlan, executorkeep.ShedPlansMaxNamed)
+	for i := range shed {
+		shed[i] = executorkeep.ShedPlan{Path: worst(executorkeep.PathMaxBytes), Bytes: 1 << 62}
+	}
+	ending := worstEnding()
+	turn := statelog.NewOpID(monday, "")
+	row := Session{Handle: handle, Turn: turn, ConversationKey: worst(ConversationKeyMaxBytes),
+		WorkKey: worst(WorkKeyMaxBytes), Harness: worst(executorkeep.HarnessMaxBytes),
+		HarnessVersion: worst(executorkeep.HarnessVersionMaxBytes), SessionID: worst(executorkeep.SessionIDMaxBytes),
+		Entry: worst(executorkeep.EntryMaxBytes), Object: at, ContentKey: worst(secrets.MaxStreamKeyIDBytes),
+		ArchiveFormat: 1 << 30, Media: media, ArchiveBytes: 1 << 62, PlainBytes: 1 << 62,
+		LaunchSeq: 1 << 62, CaptureSeq: 1 << 62, Home: worst(executorkeep.PathMaxBytes),
+		Workspace: worst(executorkeep.PathMaxBytes), ContextTokens: 1 << 62, Interrupted: true, Trimmed: true,
+		ShedPlans:  &executorkeep.ShedPlans{Files: shed, More: 1 << 62, MoreBytes: 1 << 62},
+		PlansReset: PlanReset{Position: position, ByKind: worst(16), By: worst(iam.MaxLogin), At: monday},
+		CapturedAt: monday, ReadThrough: position, Absorbs: absorbs, BaseTurn: turn, RetiredBy: turn,
+		RetiredLoss: executorkeep.Loss(worst(executorkeep.WordMaxBytes)), EndedAt: monday,
+		EndedAtPosition: position, Ending: &ending, AskExcerpt: worst(AskExcerptMaxBytes)}
+	raw, err := json.Marshal(SearchedHeads{Sessions: []Session{row}, Cut: []string{turn}, CutUnread: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("a session row at its caps encodes to %d bytes (%.1f KiB)", len(raw), float64(len(raw))/1024)
+	if len(raw) > SessionRowMaxBytes {
+		t.Errorf("a session row at its caps is %d bytes, past the row bound %d", len(raw), SessionRowMaxBytes)
 	}
 }

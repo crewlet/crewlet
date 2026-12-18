@@ -231,11 +231,12 @@ func (l *logbook) Head(_ context.Context, handle, conversationKey string,
 }
 
 func (l *logbook) Searched(_ context.Context, handle, conversationKey, harness string,
-	fresh statelog.Freshness) ([]executordomain.Session, error) {
+	fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
 	l.asked("searched", fresh)
 	s := sessionOf(handle, endedTurn, conversationKey+"/other")
 	s.Harness = harness
-	return []executordomain.Session{s}, nil
+	return executordomain.SearchedHeads{Sessions: []executordomain.Session{s}, Cut: []string{liveTurn},
+		CutUnread: 3}, nil
 }
 
 func (l *logbook) Session(_ context.Context, handle, turn string,
@@ -641,13 +642,14 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	hereHead, err := here.Head(ctx, "swe", conversation, linearizable)
 	sameHere(t, "head", head, hereHead, err)
 
-	searched, err := reads.Searched(ctx, "swe", conversation, "hermes", linearizable)
-	if err != nil || len(searched) != 1 || searched[0].Harness != "hermes" ||
-		searched[0].ConversationKey != conversation+"/other" {
+	searched, err := reads.Searched(ctx, "swe", conversation, "hermes", executordomain.SearchedRead())
+	if err != nil || len(searched.Sessions) != 1 || searched.Sessions[0].Harness != "hermes" ||
+		searched.Sessions[0].ConversationKey != conversation+"/other" ||
+		!slices.Equal(searched.Cut, []string{liveTurn}) || searched.CutUnread != 3 {
 		t.Fatalf("searched = (%+v, %v)", searched, err)
 	}
-	whole(t, "a searched session", searched[0])
-	hereSearched, err := here.Searched(ctx, "swe", conversation, "hermes", linearizable)
+	whole(t, "a searched session", searched.Sessions[0])
+	hereSearched, err := here.Searched(ctx, "swe", conversation, "hermes", executordomain.SearchedRead())
 	sameHere(t, "searched", searched, hereSearched, err)
 
 	sessionLevel := statelog.Freshness{Level: statelog.ReadSession}
@@ -1025,7 +1027,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 			t.Errorf("harness turn %d ran as %+v, want the engine's %+v", i, got, turn)
 		}
 	}
-	for _, want := range []string{"head:linearizable", "searched:linearizable", "session:session",
+	for _, want := range []string{"head:linearizable", "searched:consistent_prefix", "session:session",
 		"sessions:consistent_prefix", "search:linearizable", "handles:linearizable", "handles:stale", "session_held:linearizable",
 		"box_archive:linearizable", "harness_set:linearizable", "harness_sets:linearizable",
 		"harness_file:linearizable", "followups_working_for:linearizable"} {

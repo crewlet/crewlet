@@ -61,20 +61,20 @@ func (r executorRestore) Session(ctx context.Context, handle, turn string) (exec
 var _ sandbox.SessionSearches = executorRestore{}
 
 // Searched reads the seat's other sessions a harness searching its own store
-// is handed through the estate router's reads, at the level a relaunch reads a
-// row ([executordomain.RelaunchRead]), each the sandbox's view of its row.
+// is handed through the estate router's reads, at
+// [executordomain.SearchedRead]'s level, each the sandbox's view of its row.
 func (r executorRestore) Searched(ctx context.Context, handle, conversationKey,
 	harness string) ([]executorkeep.TurnRow, error) {
 	if r.engine.router == nil {
 		return nil, errors.New("this node has no estate router to read the executor log through")
 	}
 	read, err := r.engine.router.ExecutorReads().Searched(ctx, handle, conversationKey, harness,
-		executordomain.RelaunchRead())
+		executordomain.SearchedRead())
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]executorkeep.TurnRow, 0, len(read))
-	for _, s := range read {
+	rows := make([]executorkeep.TurnRow, 0, len(read.Sessions))
+	for _, s := range read.Sessions {
 		rows = append(rows, s.Kept())
 	}
 	return rows, nil
