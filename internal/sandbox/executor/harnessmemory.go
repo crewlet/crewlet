@@ -137,6 +137,11 @@ type memoryStore struct {
 	// name under it ([memoryStore.neverCarried]).
 	Carried []string
 
+	// Unloaded are paths under the box's home holding files the harness keeps
+	// and never loads: a take marks each file under one so, and the writer
+	// gives the set's room to every loaded file first ([executorkeep.FileChange]).
+	Unloaded []string
+
 	// Others, where set, names the files a take lists that are not the
 	// seat's though a scope holds them ([memoryOthers]).
 	Others memoryOthers
@@ -408,15 +413,20 @@ var harnessMemory = map[string]memoryStore{
 		Never: []string{".hermes/**/.*", ".hermes/**/*.lock", ".hermes/**/*.bak.*", ".hermes/**/node_modules",
 			".hermes/**/venv", ".hermes/**/site-packages", ".hermes/**/__pycache__"},
 		Carried: hermesCuratorCarried(),
-		Others:  hermesOthers, SkillName: hermesSkillName, Installs: hermesInstalls,
+		// Hermes lists no skill under .archive/ (agent/skill_utils.py:28-29 at v0.23.3).
+		Unloaded: []string{".hermes/" + hermesSkillsDir + "/.archive"},
+		Others:   hermesOthers, SkillName: executorkeep.HermesSkillName, Installs: hermesInstalls,
 		Unswitched: "0.23.3's two stores and its curator are on by its own default (memory_tool.py:306-309, " +
 			"curator.py:105-106, read), and a box's config.yaml may turn one off as a person's own would; its " +
 			"memory and skill reviews are off on every finite turn, the run's `chat --query-file` (" +
 			"background_review.py:310-314, read; measured: no review request at either interval set to 1), " +
-			"which run once the run drives non-finite turns (#2806, \"Background work outlives the turn\")",
-		// The curator's consolidation forks a model in the gateway, whose every
+			"and its curator's pass only in a gateway an hour old, which every run's end stops (gateway/run.py:" +
+			"4419,4450), so a run shorter than that never curates; both run once the run's background work " +
+			"outlives its turn (#2806, \"Background work outlives the turn\")",
+		// The curator's consolidation forks an agent in the gateway, whose every
 		// request the plugin records, and one the run's end cuts off is marked
-		// unanswered ([hermesRecordLines]); its pass with consolidation off makes none.
+		// unanswered ([hermesRecordLines]; inferred, not measured); its pass with
+		// consolidation off makes none.
 		Background: backgroundCounted,
 		CountedBy: "the run's plugin record, a line for every request the gateway makes, the curator's " +
 			"included (hermesRecordLines; measured on 0.23.3: a forced pass's one request in the run's figure)",
@@ -430,8 +440,8 @@ var harnessMemory = map[string]memoryStore{
 			"skill_manage writing skills/<name>/SKILL.md beside the bundled ones its start syncs " +
 			"(.bundled_manifest), and its web tools' names (testdata/hermes/0.23.3/plans/measured.txt); read " +
 			"at v0.23.3: the reader (tools/memory_tool_store.py:26,248,702-704), its curator's state " +
-			"(skills/.curator_state, .curator_suppressed, .archive/, and .usage.json, which names the skills " +
-			"it manages: tools/skill_usage.py:1-5,197-210) and its pass, from the gateway's housekeeping every " +
+			"(skills/.curator_state, .curator_suppressed, .archive/, and .usage.json, whose created_by: agent " +
+			"opts a skill into curation, no proof of who wrote it: tools/skill_usage.py:290) and its pass, from the gateway's housekeeping every " +
 			"60th tick of 60 s (gateway/run.py:4419,4450), deterministic unless curator.consolidate forks a " +
 			"model (agent/curator.py:920-928)"},
 	KimiName: {State: memoryNone,

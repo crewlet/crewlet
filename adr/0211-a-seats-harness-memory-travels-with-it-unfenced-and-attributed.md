@@ -14,7 +14,7 @@
   - `internal/sandbox/executor.TestTheSeatsClaudeMemoryIsOnAndItsBackgroundPassesOff`
   - `internal/sandbox/executor.TestEveryMemoryPinIsWhereItsLayerSays`
   - `internal/sandbox/executor.TestACheckoutsSettingsDoNotMoveWhatAClaudeLaunchPins`
-  - `internal/sandbox/executor.TestABoxsHermesConfigDoesNotMoveWhatALaunchPins`
+  - `internal/sandbox/executor.TestABoxsHermesMemorySettingsStand`
   - `internal/sandbox/executor.TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins`
   - `internal/sandbox/executor.TestNothingAgyLoadsAgentsOrPluginsFromIsCarried`
   - `internal/sandbox.TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch`
