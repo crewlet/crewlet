@@ -16,6 +16,10 @@ var errNoSubreaper = errors.New("kubetest: a pod's processes need a child subrea
 
 func reap() error { return errNoSubreaper }
 
+func serveExecs() error { return errNoSubreaper }
+
+func askExec() error { return errNoSubreaper }
+
 func socketPair() (ours, theirs *os.File, err error) { return nil, nil, errNoSubreaper }
 
 func sendSpawn(*net.UnixConn, []byte, []int) error { return errNoSubreaper }

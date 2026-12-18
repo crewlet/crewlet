@@ -1008,18 +1008,18 @@ func worstRow(t *testing.T) PendingRun {
 	// WHO THE TURN WORKS FOR ([types.WorkingFor], ADR-0109), on the row, on
 	// its code writes as its checkout composed it ([PendingRun.CodeWorkingFor])
 	// and on the colleague's ask it answers: every field set, a seat's handle
-	// and a credential's login each at [iam.MaxLogin] beside every app, though
-	// one names a seat or a credential and never both. Beside it on the row, the
-	// credential that woke the turn ([PendingRun.RequesterLogin]), kept beside
-	// a requester seat here though the row keeps it only where it names none,
-	// and the answers whose deliveries woke the turn ([PendingRun.Answered]):
-	// one comment's id for each delivery one drain hands a partition
-	// (internal/config's `notification_coalesce_max_batch`, at most 100, which
-	// bounds a digest's constituents too), each at the sixty-four bytes this
-	// model gives an identifier.
+	// and a credential's login each at [iam.MaxLogin] beside every app and a
+	// pin of every grant, though one names a seat or a credential and never
+	// both. Beside it on the row, the credential that woke the turn
+	// ([PendingRun.RequesterLogin]), kept beside a requester seat here though
+	// the row keeps it only where it names none, and the answers whose
+	// deliveries woke the turn ([PendingRun.Answered]): one comment's id for
+	// each delivery one drain hands a partition (internal/config's
+	// `notification_coalesce_max_batch`, at most 100, which bounds a digest's
+	// constituents too), each at the sixty-four bytes this model gives an id.
 	workingFor := func() *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForKind(plain(32)), Seat: plain(iam.MaxLogin),
-			Login: plain(iam.MaxLogin), Apps: slices.Clone(iam.Apps)}
+			Login: plain(iam.MaxLogin), Apps: slices.Clone(iam.Apps), Grants: new(slices.Clone(iam.AllGrants))}
 	}
 	// THE CALLS THE JOB PARKED ON, as many as it may ([MaxParkedCalls]), each
 	// tool name at its bound in its most-escaping bytes, each marked the ask and

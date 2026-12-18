@@ -158,7 +158,7 @@ func toolsWithArguments() []tools.Callable {
 		&getPerson{}, &workInbox{}, &setPriorities{}, &myWork{},
 		&markInbox{}, &codeMarkInbox{}, &codeMarkViewed{}, &artifactMarkInbox{}, &setPins{}, &saveWorkView{}, &deleteWorkView{},
 		&removeWorkItem{}, &restoreWorkItem{}, &moveWorkItem{},
-		&pauseSeat{}, &resumeSeat{}, &steerTurn{}, &runSchedule{}, &resetSessionPlans{}, &deleteSeatMemory{},
+		&pauseSeat{}, &resumeSeat{}, &steerTurn{}, &runSchedule{}, &resetSessionPlans{}, &deleteSeatMemory{}, &cancelFollowUp{},
 		&answerExecutor{}, &removeProjectFile{},
 		&getArtifact{}, &renderArtifact{}, &publishArtifact{}, &updateArtifact{},
 		&shareArtifact{}, &unshareArtifact{}, &uploadArtifactAsset{}, &moveArtifact{},

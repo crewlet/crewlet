@@ -170,9 +170,12 @@ func TestADirectBoxKillsEveryProcessOfItsJobAndKeepsTheBox(t *testing.T) {
 }
 
 // killSent reports whether pid has been sent SIGKILL: it has exited (zombie
-// or gone) or a SIGKILL is pending. On Linux the pending sets in
-// /proc/<pid>/status hold a group SIGKILL from kill(2)'s return until reaping,
-// so a kill not yet acted on still reads as sent; elsewhere only exit counts.
+// or gone), is exiting, or a SIGKILL is pending. On Linux the pending sets in
+// /proc/<pid>/status hold a group SIGKILL from kill(2)'s return until the
+// exit begins, and the stat record's flags say PF_EXITING from then until it
+// is a zombie: a kill in a bubble returns in no real time, and a large process
+// takes a while to exit, in which the kernel drops a signal sent to it.
+// Elsewhere only exit counts.
 func killSent(t *testing.T, pid int) bool {
 	t.Helper()
 	proc, found, err := procgroup.Inspect(pid)
@@ -184,6 +187,9 @@ func killSent(t *testing.T, pid int) bool {
 	}
 	if runtime.GOOS != "linux" {
 		return false
+	}
+	if exiting(t, pid) {
+		return true
 	}
 	status, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
 	if errors.Is(err, fs.ErrNotExist) {
@@ -208,10 +214,38 @@ func killSent(t *testing.T, pid int) bool {
 	return false
 }
 
-// containerRig is a container box driven through a stand-in runtime that runs
-// each `exec` on the engine host as its own session leader, as runc does
-// (nsexec.c's setsid), and lists the container as running. calls logs every
-// call the runtime is handed.
+// pfExiting is the kernel's PF_EXITING, set in a process's flags as its exit
+// begins (include/linux/sched.h).
+const pfExiting = 0x4
+
+// exiting reports whether pid's exit has begun, read off the flags of its
+// stat record, the ninth field; a pid gone is past it.
+func exiting(t *testing.T, pid int) bool {
+	t.Helper()
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		t.Fatalf("reading pid %d's flags: %v", pid, err)
+	}
+	words := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
+	if len(words) < 7 {
+		t.Fatalf("pid %d's stat record %q has no flags", pid, stat)
+	}
+	flags, err := strconv.ParseUint(words[6], 10, 64)
+	if err != nil {
+		t.Fatalf("pid %d's flags %q: %v", pid, words[6], err)
+	}
+	return flags&pfExiting != 0
+}
+
+// containerRig is a container box that SHARES THE HOST'S PROCESSES, as an
+// operator's `--pid host` has it: a stand-in runtime runs each `exec` on the
+// engine host as its own session leader, as runc does (nsexec.c's setsid), and
+// lists the container as running. A kill there goes by the job's process group
+// alone; a box with processes of its own is sweep_linux_test.go's. calls logs
+// every call the runtime is handed.
 type containerRig struct {
 	box   *containerBox
 	dir   string
@@ -220,16 +254,23 @@ type containerRig struct {
 
 func newContainerRig(t *testing.T) containerRig {
 	t.Helper()
+	// The exec becomes its command, so the shell leads the session runHost
+	// started the runtime in, as runc's first process of a `docker exec` does.
+	return containerRigOn(t, `exec "$@"`)
+}
+
+// containerRigOn is a container box whose stand-in runtime runs each `exec`'s
+// command, "$@", as the shell text run does.
+func containerRigOn(t *testing.T, run string) containerRig {
+	t.Helper()
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
 	runtime := filepath.Join(dir, "runtime")
 	name := ContainerPrefix + "box1"
-	// The exec becomes its command, so the shell leads the session runHost
-	// started the runtime in, as runc's first process of a `docker exec` does.
 	writeExecutable(t, runtime, "#!/bin/sh\necho \"$*\" >> "+shellword.Quote(calls)+"\n"+
 		"case \"$1\" in\n"+
 		"exec) shift; while [ $# -gt 0 ]; do case \"$1\" in -w|--env-file) shift 2;; *) break;; esac; done; "+
-		"shift; exec \"$@\";;\n"+
+		"shift; "+run+";;\n"+
 		"ps) printf '%s\\trunning\\n' "+shellword.Quote(name)+";;\n"+
 		"esac\n")
 	layout := boxLayout{id: "box1", root: filepath.Join(dir, "box")}
@@ -242,19 +283,32 @@ func newContainerRig(t *testing.T) containerRig {
 		dir: dir, calls: calls}
 }
 
+// recordedGroup is the process group the start of job pid recorded, killed with
+// the test.
+func recordedGroup(t *testing.T, rig containerRig, pid int) int {
+	t.Helper()
+	group := int(containerJobStart(rig.box.layout, pid).group)
+	if group < 2 {
+		raw, _ := os.ReadFile(rig.box.layout.startFile())
+		t.Fatalf("the job's start recorded no process group (%q)", raw)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(-group, syscall.SIGKILL) })
+	return group
+}
+
 func (r containerRig) logged() string {
 	raw, _ := os.ReadFile(r.calls)
 	return string(raw)
 }
 
-// startMain starts the stand-in for the container's main process (`sleep
-// infinity` under its init), in a group of its own, and returns its pid.
+// startMain starts a process that is none of the job's, in a group of its own,
+// and returns its pid.
 func startMain(t *testing.T) int {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "sleep", "300")
 	procgroup.Set(cmd)
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("starting the container's main process: %v", err)
+		t.Fatalf("starting a process that is none of the job's: %v", err)
 	}
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
@@ -284,18 +338,18 @@ func livingIn(pgid int) ([]int, bool) {
 	return living, true
 }
 
-// A CONTAINER BOX ENDS AND KILLS ITS JOB INSIDE THE CONTAINER. The start
-// records the process group its exec leads: the whole job, nothing else. An
+// A CONTAINER BOX THAT SHARES THE HOST'S PROCESSES KILLS ITS JOB'S GROUP AND
+// NOTHING ELSE. The start records the process group its exec leads. An
 // end request reaches the script by its pid in the container, a pid not there
 // is [ErrNotJobProcess], and the kill ends the job's group and spares the
 // container's main process, which the read after it still execs beside.
 //
 // Mutation: kill the job's first process alone, past its recorded group, and a
-// member of the job is left running.
-func TestAContainerBoxEndsAndKillsItsJobInsideTheContainer(t *testing.T) {
+// member of the job is left running; sweep by the start time where the box
+// shares its processes, and the main process goes too.
+func TestABoxSharingTheHostsProcessesKillsItsJobsGroupAlone(t *testing.T) {
 	t.Parallel()
 	rig := newContainerRig(t)
-	main := startMain(t)
 	heard, scriptFile := filepath.Join(rig.dir, "heard"), filepath.Join(rig.dir, "script.pid")
 	handle, err := rig.box.StartBackground(t.Context(),
 		"sh -c "+shellword.Quote("sleep 300 & "+trapsUSR1(heard, scriptFile))+" > /dev/null 2>&1", ExecOptions{})
@@ -304,13 +358,10 @@ func TestAContainerBoxEndsAndKillsItsJobInsideTheContainer(t *testing.T) {
 	}
 	pid, _ := strconv.Atoi(handle)
 	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
-	group, recorded := containerJobGroup(rig.box.layout, pid)
-	if !recorded {
-		raw, _ := os.ReadFile(rig.box.layout.groupFile())
-		t.Fatalf("the job's start recorded no process group (%q)", raw)
-	}
-	t.Cleanup(func() { _ = syscall.Kill(-group, syscall.SIGKILL) })
+	group := recordedGroup(t, rig, pid)
 	script := readPID(t, scriptFile)
+	// A stranger's process, started after the job, on the host both share.
+	main := startMain(t)
 
 	gone := exec.CommandContext(t.Context(), "true")
 	if err := gone.Run(); err != nil {
@@ -341,7 +392,7 @@ func TestAContainerBoxEndsAndKillsItsJobInsideTheContainer(t *testing.T) {
 		return readable && len(living) == 0
 	}, "a process of the job's group outlived the kill")
 	if proc, found, err := procgroup.Inspect(main); err != nil || !found || proc.Zombie {
-		t.Fatalf("the container's main process went with the job (%+v, %v, %v)", proc, found, err)
+		t.Fatalf("a process that was none of the job's went with it (%+v, %v, %v)", proc, found, err)
 	}
 }
 
@@ -370,8 +421,8 @@ func init() {
 }
 
 // startJobInOwnGroup starts script as a job in rig's container, its first
-// process in a group no exec's session leads, with no group recorded, as an
-// older build's start left one on such a runtime. It answers the job's handle
+// process in a group no exec's session leads, with nothing recorded, as a
+// start whose record failed leaves one on such a runtime. It answers the job's handle
 // and its group, the first process's pid.
 func startJobInOwnGroup(t *testing.T, rig containerRig, script string) (string, int) {
 	t.Helper()
@@ -390,10 +441,8 @@ func startJobInOwnGroup(t *testing.T, rig containerRig, script string) (string, 
 		proc, found, err := procgroup.Inspect(pid)
 		return err == nil && found && proc.Group == pid
 	}, "the job's first process never left its exec's group")
-	if group, recorded := containerJobGroup(rig.box.layout, pid); recorded {
-		t.Cleanup(func() { _ = syscall.Kill(-group, syscall.SIGKILL) })
-	}
-	if err := removeRecord(rig.box.layout, groupRecord); err != nil {
+	recordedGroup(t, rig, pid)
+	if err := removeRecord(rig.box.layout, startRecord); err != nil {
 		t.Fatal(err)
 	}
 	return handle, pid
@@ -401,7 +450,7 @@ func startJobInOwnGroup(t *testing.T, rig containerRig, script string) (string, 
 
 // startJobWithNoGroupRecorded starts script as a job in rig's container, its
 // first process in the group its exec's own session leads as runc makes it,
-// and leaves it with no group recorded, as an older build's start left one. It
+// and leaves it with nothing recorded, as a start whose record failed does. It
 // answers the job's handle and that group.
 func startJobWithNoGroupRecorded(t *testing.T, rig containerRig, script string) (string, int) {
 	t.Helper()
@@ -410,13 +459,8 @@ func startJobWithNoGroupRecorded(t *testing.T, rig containerRig, script string) 
 		t.Fatalf("StartBackground: %v", err)
 	}
 	pid, _ := strconv.Atoi(handle)
-	group, recorded := containerJobGroup(rig.box.layout, pid)
-	if !recorded {
-		raw, _ := os.ReadFile(rig.box.layout.groupFile())
-		t.Fatalf("the premise: the job's start recorded no process group to take away (%q)", raw)
-	}
-	t.Cleanup(func() { _ = syscall.Kill(-group, syscall.SIGKILL) })
-	if err := removeRecord(rig.box.layout, groupRecord); err != nil {
+	group := recordedGroup(t, rig, pid)
+	if err := removeRecord(rig.box.layout, startRecord); err != nil {
 		t.Fatal(err)
 	}
 	return handle, group
@@ -454,14 +498,14 @@ func TestAContainerJobThatRecordedNoGroupIsKilledByTheGroupItsExecLeads(t *testi
 		return readable && len(living) == 0
 	}, "a process of the job outlived the kill of a job that recorded no group")
 	if proc, found, err := procgroup.Inspect(main); err != nil || !found || proc.Zombie {
-		t.Fatalf("the container's main process went with the job (%+v, %v, %v)", proc, found, err)
+		t.Fatalf("a process that was none of the job's went with it (%+v, %v, %v)", proc, found, err)
 	}
 }
 
 // A CONTAINER JOB WHOSE GROUP NO EXEC LEADS IS SIGNALLED NOTHING. With no
 // group recorded and none an exec's session leads, the box can name no group
 // as the job's alone, and its first process alone is no kill of it: the kill
-// signals nothing, says so ([ErrNoJobGroup]), and the job still reads as
+// signals nothing, says so ([ErrJobUnidentified]), and the job still reads as
 // running.
 //
 // Mutation: signal the first process alone where no group is named, and the
@@ -475,8 +519,8 @@ func TestAContainerJobWhoseGroupNoExecLeadsIsSignalledNothing(t *testing.T) {
 	awaitMembers(t, pid, 2)
 	members, _ := livingIn(pid)
 
-	if err := rig.box.KillJob(t.Context(), handle); !errors.Is(err, ErrNoJobGroup) {
-		t.Fatalf("the kill of a job whose group no exec leads answered %v, want ErrNoJobGroup", err)
+	if err := rig.box.KillJob(t.Context(), handle); !errors.Is(err, ErrJobUnidentified) {
+		t.Fatalf("the kill of a job whose group no exec leads answered %v, want ErrJobUnidentified", err)
 	}
 	for _, member := range members {
 		if running, err := procgrouptest.Running(member); err != nil || !running {
@@ -563,7 +607,7 @@ func TestAContainerJobWithNoGroupRecordedIsReadOverOnlyOnceItIs(t *testing.T) {
 						"now %v; want it still running, taken as it stands", over, at.final, at.pack)
 				}
 				awaitBeat(t, beat, "the premise: the job's script stopped working though nothing of it was signalled")
-				for _, line := range []string{"sandbox_job_ungrouped", "sandbox_job_unended"} {
+				for _, line := range []string{"sandbox_job_unidentified", "sandbox_job_unended"} {
 					if !strings.Contains(logs.String(), line) {
 						t.Errorf("the read did not say %s:\n%s", line, logs.String())
 					}

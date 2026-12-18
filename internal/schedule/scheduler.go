@@ -60,6 +60,15 @@
 // dispatch (claim before publish, conversation, record) and is recorded
 // fired_manually. A schedule switched off is refused, not overruled.
 //
+// # A seat's follow-ups fire on the same tick
+//
+// A follow-up a seat scheduled of itself (ADR-0212) is a row on the executor
+// log, read due on every tick ([FollowUps]) and sent through the same checks
+// and dispatch as a schedule's fire, claimed under scope `followup`. It keeps
+// no window: its row stays due until its fire is recorded, which moves it on
+// every node, so a restart reads the record, never memory. A recurrence
+// missed for a while fires its latest tick once.
+//
 // # What it is NOT
 //
 // Not a job runner: the scheduler always dispatches to an agent turn, and a
@@ -265,6 +274,11 @@ type Options struct {
 	// next one tries it again ([Scheduler.Tick]).
 	Mailboxes Mailboxes
 
+	// FollowUps is the seats' follow-ups, fired on the tick beside the
+	// company's schedules through the same checks and dispatch (ADR-0212).
+	// Nil fires none.
+	FollowUps FollowUps
+
 	// Trace mints the trace context each fire runs under; nil uses a
 	// built-in W3C-shaped random minter.
 	//
@@ -274,7 +288,8 @@ type Options struct {
 	Trace func(ctx context.Context) events.TraceContext
 }
 
-// Scheduler dispatches role- and unit-scoped recurring work.
+// Scheduler dispatches role- and unit-scoped recurring work, and the seats'
+// follow-ups.
 type Scheduler struct {
 	pub    Publisher
 	fleet  fleettime.Clock
@@ -298,6 +313,7 @@ type Scheduler struct {
 	trace  func(context.Context) events.TraceContext
 
 	mailboxes Mailboxes
+	followUps FollowUps
 
 	// mu serialises ticks and guards lastTick.
 	//
@@ -366,6 +382,7 @@ func New(opts Options) (*Scheduler, error) {
 		held:       opts.Held,
 		trace:      cmpOrFunc(opts.Trace, newTrace),
 		mailboxes:  opts.Mailboxes,
+		followUps:  opts.FollowUps,
 
 		claimRetention: opts.ClaimRetention,
 	}
@@ -414,8 +431,9 @@ func (s *Scheduler) Run(ctx context.Context) {
 // history, it lets that fire run a second time.
 func (s *Scheduler) RetentionFloor() time.Duration { return s.catchupMax }
 
-// Tick evaluates every schedule once and dispatches what is due, returning how
-// many fires were published.
+// Tick evaluates every schedule once, and every follow-up a seat scheduled of
+// itself, and dispatches what is due, returning how many fires were
+// published.
 //
 // A zero `now` reads the clock. Exposed so a caller can drive a tick without
 // waiting on the interval, and so tests do not have to sleep through one.
@@ -467,6 +485,9 @@ func (s *Scheduler) Tick(ctx context.Context, at time.Time) int {
 		fired += n
 		deferred = append(deferred, waiting...)
 	}
+	// A FOLLOW-UP KEEPS NO WINDOW: its row stays due until its fire is
+	// recorded, so one this tick could not send is read again by the next.
+	fired += s.fireFollowUps(ctx, company, at)
 
 	// A FIRE WHOSE SEAT'S MAILBOX COULD NOT BE CONFIRMED WAS NOT CLAIMED,
 	// and the window stays open for it, as a shed tick leaves it: the next
@@ -682,13 +703,14 @@ func (s *Scheduler) fire(ctx context.Context, company *org.Organization, e Entry
 	}
 
 	label := FireLabel(fireUTC, loc)
+	key := e.fireKey(label, handle)
 	if companyHeld(ctx, s.held, e.Schedule.Name, handle) {
-		s.recordSkipped(ctx, e, handle, fireUTC, label, OutcomeSkippedHeld, "schedule_skipped_held",
+		s.recordSkipped(ctx, key, fireUTC, OutcomeSkippedHeld, "schedule_skipped_held",
 			"whatever runs this company holds it, so the fire was recorded and not sent")
 		return fireNotSent
 	}
-	if s.pausedSeat(ctx, agentID, handle, e) {
-		s.recordSkipped(ctx, e, handle, fireUTC, label, OutcomeSkippedPaused, "schedule_skipped_paused",
+	if s.pausedSeat(ctx, agentID, handle, e.Schedule.Name) {
+		s.recordSkipped(ctx, key, fireUTC, OutcomeSkippedPaused, "schedule_skipped_paused",
 			"a person has this seat paused, so the fire was recorded and not sent")
 		return fireNotSent
 	}
@@ -702,10 +724,7 @@ func (s *Scheduler) fire(ctx context.Context, company *org.Organization, e Entry
 			return fireDeferred
 		}
 	}
-	switch s.dispatcher().dispatch(ctx, dispatch{
-		entry: e, seat: seat, agentID: agentID, handle: handle, at: fireUTC, label: label,
-		outcome: OutcomeFired,
-	}).status {
+	switch s.dispatcher().dispatch(ctx, e.dispatch(seat, agentID, key, fireUTC, OutcomeFired, "")).status {
 	case dispatchSent:
 		return fireSent
 	default:
@@ -732,24 +751,59 @@ type dispatcher struct {
 	trace  func(context.Context) events.TraceContext
 }
 
-// dispatch is one fire to send: the schedule, the runner seat as the caller
-// resolved it from the org, and the fire's identity.
+// dispatch is one fire to send: its identity, the runner seat as the caller
+// resolved it from the org, and the wake it hands the seat. A schedule's
+// ([Entry.dispatch]) and a follow-up's ([followUpDispatch]) are built apart
+// and sent alike.
 type dispatch struct {
-	entry   Entry
-	seat    *org.Role
-	agentID uuid.UUID
-	handle  string
+	// key is the fire's identity in the ledger, runner included: its label
+	// is [FireLabel] for a tick, [ManualFireLabel] for an ask, and a
+	// follow-up's ([FollowUpLabel]).
+	key FireKey
+	// scopeName is the scope as a person reads it: the seat's handle or the
+	// unit's key.
+	scopeName string
+	seat      *org.Role
+	agentID   uuid.UUID
 	// at is the instant the fire stands for: the tick it was due at, or the
 	// moment a person asked.
 	at time.Time
-	// label is the fire's identity within its schedule: [FireLabel] for a
-	// tick, [ManualFireLabel] for an ask.
-	label string
 	// outcome is what the ledger records the fire as: [OutcomeFired] for a
 	// tick, [OutcomeFiredManually] for an ask.
 	outcome Outcome
 	// requestedBy is the person who asked for the run, empty for a tick.
 	requestedBy string
+	// task is the wake's own ask; the dispatcher stamps the fire's run id,
+	// seat and instant on it.
+	task types.TaskAssigned
+	// partition and conversation are the keys the wake is stamped with.
+	partition, conversation string
+	// eventID is the wake's event id where every send of the fire must
+	// carry the same one (a follow-up's, [FollowUpEventID]), so the
+	// completion ledger runs one turn for all of them; nil for a fresh one.
+	eventID uuid.UUID
+}
+
+// fireKey is one fire of e under label, addressed to handle.
+func (e Entry) fireKey(label, handle string) FireKey {
+	return FireKey{FireMinute: FireMinute{Scope: e.Scope, ScopeID: e.ScopeID, ScheduleName: e.Schedule.Name,
+		FireLabel: label}, TargetHandle: handle}
+}
+
+// dispatch is e's fire under key to seat, standing for at.
+func (e Entry) dispatch(seat *org.Role, agentID uuid.UUID, key FireKey, at time.Time, outcome Outcome,
+	requestedBy string) dispatch {
+	// ONE CONVERSATION PER SCHEDULE, stamped as both keys: the partition, so
+	// fires that wait in the seat's inbox together reach it together and run
+	// once, and the identity, so each fire's turn continues the session the
+	// schedule's last fire left on this seat. See [FirePartition].
+	conversation := FirePartition(e)
+	return dispatch{key: key, scopeName: e.ScopeName, seat: seat, agentID: agentID, at: at,
+		outcome: outcome, requestedBy: requestedBy, partition: conversation, conversation: conversation,
+		task: types.TaskAssigned{
+			Description: e.Schedule.Task, Schedule: e.Schedule.Name, ScopeType: e.Scope, ScopeID: e.ScopeID,
+			RequestedBy: requestedBy, TimeoutSeconds: int(e.Schedule.Timeout() / time.Second),
+		}}
 }
 
 // dispatchStatus is what became of one dispatch.
@@ -778,21 +832,15 @@ type dispatched struct {
 }
 
 func (d dispatcher) dispatch(ctx context.Context, f dispatch) dispatched {
-	e, handle, label, fireUTC := f.entry, f.handle, f.label, f.at
+	k := f.key
 	// Each dispatched run gets its OWN trace, detached from the tick, so the
 	// ledger row and exactly this turn's calls are linked. The TaskAssigned
 	// carries it and the agent's turn restores it.
 	trace := d.trace(ctx)
 
 	claimed, err := d.ledger.Claim(ctx, Run{
-		FireKey: FireKey{
-			Scope:        e.Scope,
-			ScopeID:      e.ScopeID,
-			ScheduleName: e.Schedule.Name,
-			FireLabel:    label,
-			TargetHandle: handle,
-		},
-		ScheduledAt: fireUTC,
+		FireKey:     k,
+		ScheduledAt: f.at,
 		FiredAt:     d.fleet.Started(),
 		Outcome:     f.outcome,
 		TraceID:     trace.TraceID,
@@ -800,75 +848,74 @@ func (d dispatcher) dispatch(ctx context.Context, f dispatch) dispatched {
 	if err != nil {
 		// Unknown, and the fail-closed direction is to skip: firing on an
 		// unreadable ledger is how one fire becomes N.
-		log.ErrorContext(ctx, "schedule_claim_failed", "schedule", e.Schedule.Name,
-			"handle", handle, "fire_label", label, "error", err)
+		log.ErrorContext(ctx, "schedule_claim_failed", "schedule", k.ScheduleName, "scope_type", k.Scope,
+			"handle", k.TargetHandle, "fire_label", k.FireLabel, "error", err)
 		return dispatched{status: dispatchClaimUnknown}
 	}
 	if !claimed {
 		return dispatched{status: dispatchHeld}
 	}
+	return d.send(ctx, f, trace)
+}
 
-	runID := runID(e, label, handle)
+// send publishes f's wake, claimed already: by [dispatcher.dispatch] just
+// now, or, for a follow-up's fire claimed with no fire recorded, earlier
+// ([Scheduler.fireFollowUp]), which sends it again under the same event id.
+func (d dispatcher) send(ctx context.Context, f dispatch, trace events.TraceContext) dispatched {
+	k := f.key
+	runID := runID(k, f.scopeName)
 	out := dispatched{status: dispatchSent, traceID: trace.TraceID, runID: runID}
-	// TYPED, not a Payload bag. The schedule's `task:` text is the whole ask
-	// this fire exists to deliver, and the bag it used to travel in had no
-	// reader anywhere in the engine — so the seat was woken with the event's
-	// type name and the founder's task text was dropped before any model saw
-	// it. Description and Schedule are read back by [types.TaskAssigned.Brief].
-	task := events.New(types.TaskAssigned{
-		TaskID:      runID,
-		Agent:       f.agentID.String(),
-		RoleName:    f.seat.Name,
-		Description: e.Schedule.Task,
-		Schedule:    e.Schedule.Name,
-		ScopeType:   e.Scope,
-		ScopeID:     e.ScopeID,
-		ScheduledAt: fireUTC.UTC(),
-		RequestedBy: f.requestedBy,
-
-		TimeoutSeconds: int(e.Schedule.Timeout() / time.Second),
-	}, trace)
+	// TYPED, not a Payload bag. The task text is the whole ask this fire
+	// exists to deliver, and the bag it used to travel in had no reader
+	// anywhere in the engine — so the seat was woken with the event's type
+	// name and the founder's task text was dropped before any model saw it.
+	// It is read back by [types.TaskAssigned.Brief].
+	wake := f.task
+	wake.TaskID, wake.Agent, wake.RoleName, wake.ScheduledAt = runID, f.agentID.String(), f.seat.Name, f.at.UTC()
+	task := events.New(wake, trace)
 	task.Source = "scheduler"
-	// ONE CONVERSATION PER SCHEDULE, stamped as both keys: the partition, so
-	// fires that wait in the seat's inbox together reach it together and run
-	// once, and the identity, so each fire's turn continues the session the
-	// schedule's last fire left on this seat. See [FirePartition].
-	key := FirePartition(e)
-	notify.Stamp(task, key, key)
+	if f.eventID != uuid.Nil {
+		task.ID = f.eventID
+	}
+	notify.Stamp(task, f.partition, f.conversation)
 
 	if err := d.pub.Publish(ctx, topics.AgentInbox(f.agentID), task); err != nil {
 		// The claim is already spent, and that is the at-most-once side of
 		// the trade rather than an oversight: a publish failure is
 		// AMBIGUOUS — the broker may have persisted the event and lost the
 		// acknowledgement — so releasing the claim to retry would risk
-		// waking the seat twice. The fire is dropped, loudly.
-		log.ErrorContext(ctx, "schedule_publish_failed", "schedule", e.Schedule.Name, "handle", handle,
-			"fire_label", label, "error", err,
-			"hint", "the fire is CLAIMED and will not be retried; the ledger row records a "+
-				"dispatch that never reached the seat")
+		// waking the seat twice. A schedule's fire is dropped, loudly; a
+		// follow-up's is sent again under its event id (f.eventID).
+		hint := "the fire is CLAIMED and will not be retried; the ledger row records a " +
+			"dispatch that never reached the seat"
+		if f.eventID != uuid.Nil {
+			hint = "the fire stays due and the next tick sends it again under the same event id"
+		}
+		log.ErrorContext(ctx, "schedule_publish_failed", "schedule", k.ScheduleName, "scope_type", k.Scope,
+			"handle", k.TargetHandle, "fire_label", k.FireLabel, "error", err, "hint", hint)
 		out.status = dispatchPublishFailed
 		return out
 	}
 
-	log.InfoContext(ctx, "schedule_fired", "schedule", e.Schedule.Name, "scope_type", e.Scope,
-		"scope", e.ScopeName, "scope_id", e.ScopeID, "handle", handle,
-		"scheduled_at", fireUTC.Format(time.RFC3339), "trace_id", trace.TraceID,
+	log.InfoContext(ctx, "schedule_fired", "schedule", k.ScheduleName, "scope_type", k.Scope,
+		"scope", f.scopeName, "scope_id", k.ScopeID, "handle", k.TargetHandle,
+		"scheduled_at", f.at.Format(time.RFC3339), "trace_id", trace.TraceID,
 		"requested_by", f.requestedBy)
 
 	// Observability only, and best-effort: the seat has already been woken,
 	// so a failure here costs a dashboard row rather than a run.
 	fired := events.New(types.ScheduledTaskFired{
-		ScopeType:    e.Scope,
-		ScopeID:      e.ScopeID,
-		ScopeName:    e.ScopeName,
-		ScheduleName: e.Schedule.Name,
-		TargetHandle: handle,
-		ScheduledAt:  fireUTC.Format(time.RFC3339),
+		ScopeType:    k.Scope,
+		ScopeID:      k.ScopeID,
+		ScopeName:    f.scopeName,
+		ScheduleName: k.ScheduleName,
+		TargetHandle: k.TargetHandle,
+		ScheduledAt:  f.at.Format(time.RFC3339),
 		RequestedBy:  f.requestedBy,
 	}, trace)
 	fired.Source = "scheduler"
 	if err := d.pub.Publish(ctx, topics.Event(fired.Type), fired); err != nil {
-		log.ErrorContext(ctx, "scheduled_task_fired_publish_failed", "schedule", e.Schedule.Name, "error", err)
+		log.ErrorContext(ctx, "scheduled_task_fired_publish_failed", "schedule", k.ScheduleName, "error", err)
 	}
 	return out
 }
@@ -959,14 +1006,15 @@ func (s *Scheduler) recordSkip(ctx context.Context, e Entry, handle string, fire
 
 // pausedSeat reports whether a person has the runner seat paused, asked by its
 // agent id and dispatching on an unknown — see [Options.Paused] for why that
-// is the safe direction here. The handle is for the log line only.
-func (s *Scheduler) pausedSeat(ctx context.Context, seat uuid.UUID, handle string, e Entry) bool {
+// is the safe direction here. The handle and the schedule are for the log line
+// only.
+func (s *Scheduler) pausedSeat(ctx context.Context, seat uuid.UUID, handle, schedule string) bool {
 	if s.paused == nil {
 		return false
 	}
 	paused, err := s.paused(seat)
 	if err != nil {
-		log.WarnContext(ctx, "schedule_pause_unknown", "schedule", e.Schedule.Name,
+		log.WarnContext(ctx, "schedule_pause_unknown", "schedule", schedule,
 			"handle", handle, "agent_id", seat.String(), "error", err,
 			"detail", "whether the seat is paused could not be read, so the fire is "+
 				"dispatched; a paused seat's inbox holds it rather than running it")
@@ -999,28 +1047,22 @@ func companyHeld(ctx context.Context, held func() (bool, error), schedule, handl
 // it at-most-once on both sides: a peer's tick that reaches the same minute
 // finds the claim and does not fire it either, and the ledger answers "why did
 // this not run" for exactly that seat.
-func (s *Scheduler) recordSkipped(ctx context.Context, e Entry, handle string, fireUTC time.Time,
-	label string, outcome Outcome, event, detail string) {
+func (s *Scheduler) recordSkipped(ctx context.Context, key FireKey, fireUTC time.Time, outcome Outcome,
+	event, detail string) {
 	claimed, err := s.ledger.Claim(ctx, Run{
-		FireKey: FireKey{
-			Scope:        e.Scope,
-			ScopeID:      e.ScopeID,
-			ScheduleName: e.Schedule.Name,
-			FireLabel:    label,
-			TargetHandle: handle,
-		},
+		FireKey:     key,
 		ScheduledAt: fireUTC,
 		FiredAt:     s.fleet.Started(),
 		Outcome:     outcome,
 	})
 	if err != nil {
-		log.ErrorContext(ctx, "schedule_skip_record_failed", "schedule", e.Schedule.Name,
-			"handle", handle, "fire_label", label, "error", err)
+		log.ErrorContext(ctx, "schedule_skip_record_failed", "schedule", key.ScheduleName,
+			"handle", key.TargetHandle, "fire_label", key.FireLabel, "error", err)
 		return
 	}
 	if claimed {
-		log.InfoContext(ctx, event, "schedule", e.Schedule.Name,
-			"scope_type", e.Scope, "scope_id", e.ScopeID, "handle", handle,
+		log.InfoContext(ctx, event, "schedule", key.ScheduleName,
+			"scope_type", key.Scope, "scope_id", key.ScopeID, "handle", key.TargetHandle,
 			"scheduled_at", fireUTC.Format(time.RFC3339), "detail", detail)
 	}
 }
@@ -1043,12 +1085,10 @@ func (s *Scheduler) holdsDuty(ctx context.Context) bool {
 // The durable at-most-once guarantee is the ledger's composite identity, so a
 // collision in this joined string (a ':' inside a unit name) is harmless: it
 // never gates a dispatch. That is exactly why the ledger does NOT key on a
-// string like this one.
-func runID(e Entry, label, runner string) string {
-	// THE READABLE NAME, because this is what a person reads off a task
-	// card. The ledger's own identity is the struct, and the id is beside
-	// it in every log line this run writes.
-	return fmt.Sprintf("%s:%s:%s:%s:%s", e.Scope, e.ScopeName, e.Schedule.Name, label, runner)
+// string like this one. THE SCOPE'S READABLE NAME, because this is what a
+// person reads off a task card.
+func runID(k FireKey, scopeName string) string {
+	return fmt.Sprintf("%s:%s:%s:%s:%s", k.Scope, scopeName, k.ScheduleName, k.FireLabel, k.TargetHandle)
 }
 
 // newTrace opens the span one fire belongs to and returns its ids.

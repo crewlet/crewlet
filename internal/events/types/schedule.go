@@ -15,29 +15,32 @@ func init() {
 // ScheduleScope is what a recurring schedule is attached to.
 type ScheduleScope string
 
-// The two things a schedule can hang off. A role schedule has exactly one runner
-// — the seat itself. A unit schedule resolves its runners from the unit and its
-// target, so one tick can dispatch several times.
+// The things a fire can hang off. A role schedule has exactly one runner — the
+// seat itself. A unit schedule resolves its runners from the unit and its
+// target, so one tick can dispatch several times. A follow-up is one a seat
+// scheduled of itself (ADR-0212): its scope id and its name are both the
+// follow-up's id, and its one runner is that seat.
 const (
-	ScheduleScopeRole ScheduleScope = "role"
-	ScheduleScopeUnit ScheduleScope = "unit"
+	ScheduleScopeRole     ScheduleScope = "role"
+	ScheduleScopeUnit     ScheduleScope = "unit"
+	ScheduleScopeFollowUp ScheduleScope = "followup"
 )
 
 // ScheduleScopes is the closed set, which is what makes a refusal able to say
 // what would have worked.
 func ScheduleScopes() []ScheduleScope {
-	return []ScheduleScope{ScheduleScopeRole, ScheduleScopeUnit}
+	return []ScheduleScope{ScheduleScopeRole, ScheduleScopeUnit, ScheduleScopeFollowUp}
 }
 
 // Valid reports whether s is a scope this build knows.
 //
 // EVERY ENUM IN THIS TREE HAS ONE, and this one did not: a value off the wire
 // has to be a value rather than a panic, and a surface taking a scope as a
-// parameter has to be able to refuse an unknown one naming the two. It is on
+// parameter has to be able to refuse an unknown one naming the rest. It is on
 // the type rather than at each caller so two callers cannot disagree about
 // what a scope is.
 func (s ScheduleScope) Valid() bool {
-	return s == ScheduleScopeRole || s == ScheduleScopeUnit
+	return s == ScheduleScopeRole || s == ScheduleScopeUnit || s == ScheduleScopeFollowUp
 }
 
 // ScheduledTaskFired records the scheduler dispatching a recurring run.
@@ -85,6 +88,9 @@ func (e ScheduledTaskFired) PhraseFor(string) named.Line {
 	who := named.SeatRef(e.TargetHandle, e.TargetHandle)
 	if e.TargetHandle == "" {
 		who = named.Ref{Text: cmp.Or(e.ScopeName, e.ScopeID)}
+	}
+	if e.ScopeType == ScheduleScopeFollowUp {
+		return named.Words("A follow-up it scheduled fired for ").Name(who)
 	}
 	line := named.Words("Scheduled '").Name(e.schedule()).Words("' ")
 	if e.RequestedBy != "" {
@@ -143,8 +149,13 @@ const ScheduleOutcomeSuperseded = "skipped_superseded"
 func (ScheduledFireSuperseded) EventType() string { return "scheduled_fire_superseded" }
 
 // PhraseFor names the schedule and the seat, which is what tells two skipped
-// fires of a unit schedule apart.
+// fires of a unit schedule apart; a follow-up, which no person named, by its
+// seat alone.
 func (e ScheduledFireSuperseded) PhraseFor(string) named.Line {
+	if e.ScopeType == ScheduleScopeFollowUp {
+		return named.Words("A follow-up skipped a missed fire for ").
+			Name(named.SeatRef(e.TargetHandle, e.TargetHandle)).Words(": a later fire ran in its place")
+	}
 	schedule := named.ScheduleRef(string(e.ScopeType), e.ScopeID, e.ScheduleName, e.ScheduleName)
 	return named.Words("Scheduled '").Name(schedule).Words("' skipped a missed fire for ").
 		Name(named.SeatRef(e.TargetHandle, e.TargetHandle)).Words(": a later fire ran in its place")

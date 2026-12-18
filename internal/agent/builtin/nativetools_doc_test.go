@@ -140,6 +140,8 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 			Org: func() *org.Organization { return company }, Actor: actor},
 		SeatMemory: builtin.SeatMemoryDeleteDeps{Remover: &remover{},
 			Org: func() *org.Organization { return company }, Actor: actor},
+		FollowUps: builtin.FollowUpCancelDeps{Canceller: &canceller{},
+			Org: func() *org.Organization { return company }, Actor: actor},
 		// THE CODE READS AS EVERY SURFACE WIRES THEM (Gitlet and the
 		// requester ceiling's halves) AND ITS WRITES, or the catalogue serves
 		// none of them, nor the readers audit or a person's own code mark.
@@ -181,7 +183,7 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 		}
 	}
 	for _, name := range append([]string{builtin.AnswerExecutorTool, builtin.PauseSeatTool,
-		builtin.ResumeSeatTool, builtin.SteerTurnTool, builtin.AtlasRefreshTool, builtin.SaveHomeBoardTool, builtin.RunScheduleTool, builtin.ResetSessionPlansTool, builtin.DeleteSeatMemoryTool, builtin.CodeRepoReadersTool,
+		builtin.ResumeSeatTool, builtin.SteerTurnTool, builtin.AtlasRefreshTool, builtin.SaveHomeBoardTool, builtin.RunScheduleTool, builtin.ResetSessionPlansTool, builtin.DeleteSeatMemoryTool, builtin.CancelFollowUpTool, builtin.CodeRepoReadersTool,
 		builtin.CodeMarkInboxTool, builtin.CodeMarkViewedTool}, append(chatlet.OperatorOnlyTools(),
 		builtin.AtlasWriteTools...)...) {
 		if !slices.Contains(only, name) {
@@ -275,7 +277,7 @@ var numberWords = []string{"zero", "one", "two", "three", "four", "five", "six",
 	"fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
 	"twenty-one", "twenty-two", "twenty-three", "twenty-four", "twenty-five",
 	"twenty-six", "twenty-seven", "twenty-eight", "twenty-nine", "thirty",
-	"thirty-one", "thirty-two", "thirty-three"}
+	"thirty-one", "thirty-two", "thirty-three", "thirty-four"}
 
 func spelled(t *testing.T, n int) string {
 	t.Helper()

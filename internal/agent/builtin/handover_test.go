@@ -495,6 +495,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	op.Pauses.Org = op.Org
 	op.PlanResets.Org = op.Org
 	op.SeatMemory.Org = op.Org
+	op.FollowUps.Org = op.Org
 	// A SCHEDULE TO RUN NOW, on the seat the sweep names, and a runner that
 	// sends it: what the answer carries is the seats it reached.
 	company.Role("agent-ceo").Schedules = append(company.Role("agent-ceo").Schedules,
@@ -608,6 +609,7 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		builtin.RunScheduleTool:         {"scope_type": "role", "scope": "agent-ceo", "name": "standup"},
 		builtin.ResetSessionPlansTool:   {"handle": "agent-ceo", "turn_id": "turn-1"},
 		builtin.DeleteSeatMemoryTool:    {"handle": "agent-ceo", "harness": "claude-code", "path": "notes.md"},
+		builtin.CancelFollowUpTool:      {"handle": "agent-ceo", "followup_id": "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c70"},
 		builtin.SearchKnowledgeTool:     {"query": "deploy"},
 		builtin.SearchMessagesTool:      {"text": "backoff"},
 		builtin.SearchWorkItemsTool:     {"text": "checkout"},

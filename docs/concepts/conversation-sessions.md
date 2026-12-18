@@ -27,6 +27,7 @@ fired it).
 | A turn's **first** launch | The conversation's **head**: the ended turn whose row still names a kept session and whose read of the conversation was the latest ([Read once, frozen, held](#read-once-frozen-held)), restored into a box of the launch's own. This includes a session the turn **went on past**: an earlier capture its row keeps where its last word was not kept (final capture refused, stop or loss with the box gone, a relaunch that kept nothing); the run is told the session ends where it was kept |
 | A relaunch of a turn that has kept no session of its own (its first job lost with its box, its capture refused or unanswered), in a box of its own | The head its first launch was handed (the turn's **base**), never a second read of the conversation, handed after its lead the relaunch's reseed whole: what became of the run before it, and every call the round's runs made so far ([A relaunch continues the turn's session](code-sandbox.md#a-relaunch-continues-the-turns-session)) |
 | A schedule's **next fire** | The session the schedule's last fire left on the seat: a schedule is a conversation of each seat that runs it ([Schedules](#schedules)) |
+| A seat's **follow-up** | The conversation of the turn that scheduled it, as that conversation's next turn ([Schedules](#schedules)) |
 | Any launch, of a session a run [ran out of context](#a-session-that-ran-out-of-context-is-retired) in | Never that session: a session of its own |
 | Anything else | A session of its own, and where a session was lost, it says why ([When a run does not continue its session](#when-a-run-does-not-continue-its-session)) |
 
@@ -473,6 +474,12 @@ in a seat's inbox together run once, on that one key.
 
 [Scheduling](scheduling.md#each-fire-continues-the-last-fires-session) has the
 whole of it.
+
+A seat's **follow-up** fire continues the conversation of the turn that scheduled
+it, under that conversation's own key, so it picks up where that turn left off;
+one scheduled from a turn of no conversation is a conversation of its own,
+`followup/<seat>/<id>`, which, like a schedule's, nobody replies into
+([A seat's follow-ups](scheduling.md#a-seats-follow-ups)).
 
 ---
 

@@ -2140,7 +2140,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// node without `data` answers as one with it), sealed bytes
 			// through the fleet's object store under this node's keyring.
 			ExecutorSessions: executorSessionReads(e),
-			SessionObjects:   sessionObjects(e, log),
+			// A seat's pending follow-ups, through the estate router.
+			FollowUps:      followUpReads(e),
+			SessionObjects: sessionObjects(e, log),
 			// A seat's harness files: rows through the estate router, a
 			// file kept in an object opened under this node's keyring.
 			HarnessMemory: harnessMemoryReads(e),
@@ -3081,6 +3083,15 @@ func feedDeadLetters(e *engine.Engine) api.FeedDeadLetters {
 // router, or nil on an engine with no router, leaving the sessions questions
 // unregistered rather than registered over a reader that cannot answer.
 func executorSessionReads(e *engine.Engine) queries.ExecutorSessions {
+	if reads, ok := engine.ExecutorSessionReads(e); ok {
+		return reads
+	}
+	return nil
+}
+
+// followUpReads is the seats' follow-ups through this node's estate router, or
+// nil (for [executorSessionReads]' reason) on an engine with no router.
+func followUpReads(e *engine.Engine) queries.FollowUps {
 	if reads, ok := engine.ExecutorSessionReads(e); ok {
 		return reads
 	}

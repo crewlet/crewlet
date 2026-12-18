@@ -91,7 +91,7 @@
   - `internal/procgroup.TestASignalReachesOnlyALivingMemberOfTheGroup`
   - `internal/sandbox.TestADirectBoxEndsOnlyAProcessOfItsJob`
   - `internal/sandbox.TestADirectBoxKillsEveryProcessOfItsJobAndKeepsTheBox`
-  - `internal/sandbox.TestAContainerBoxEndsAndKillsItsJobInsideTheContainer`
+  - `internal/sandbox.TestEveryProcessAJobStartedEndsWithItAndNoOther`
   - `internal/sandbox.TestAContainerJobThatRecordedNoGroupIsKilledByTheGroupItsExecLeads`
   - `internal/sandbox.TestAContainerJobWhoseGroupNoExecLeadsIsSignalledNothing`
   - `internal/sandbox.TestAContainerJobWithNoGroupRecordedIsReadOverOnlyOnceItIs`
@@ -1443,8 +1443,8 @@ pack and three graces, 135 seconds), then kills what is left of it (`KillJob`:
 escalation past the wait, and at once for a script that answers no request (an
 older build's, one not yet at its first line). Only then is the session taken:
 the script's archive where it left one, packed now where it did not, final.
-Only a job the kill could not reach — a container job whose box can name no
-process group of the job's own, which it signals nothing of — is taken as it
+Only a job the kill could not reach — one whose box can tell none of its
+processes as the job's, which it signals nothing of — is taken as it
 stands, not final, and a job its turn's cap ended is, as before, packed as it
 stands and paused.
 
@@ -1459,16 +1459,16 @@ a harness never receives: an exec resets the trap.
 `Sandbox.KillJob`). A `direct` job's pid is a host pid the job itself wrote
 down, and the job runs as the engine's user, so the request is held to the job's
 recorded process group, through a pidfd on Linux
-(`procgroup.Leader.SignalMember`). A `container` job's group is known only to
-the exec that started it, which reads it off `/proc` and records it on the
-engine's side; its kill never sends `kill -1`, which would take the container's
-main process from under the read. A job an older build started recorded none,
-and its kill reads the group off the job's first process, where an exec's own
-session leads it, as runc's does; a job whose group neither names is signalled
-nothing at all. Its first process alone is no kill of it — that is the runner's
-wrapper, whose children the run's script and its harness are — and is the
-process the box reads the job's state by, so a kill of it alone had a job still
-working read as ended, and its session taken final.
+(`procgroup.Leader.SignalMember`). A job in a `container` box or a
+pod is ended by a sweep of the box's processes (`internal/sandbox`'s
+`sweep.go`), by when its start recorded that it began, or else by what its
+first process says: a process group misses what started a session of its own,
+and `kill -1` would take the container's main process from under the read. A
+job neither names is signalled nothing at all. Its first process alone is no
+kill of it — that is the runner's wrapper, whose children the run's script and
+its harness are — and is the process the box reads the job's state by, so a
+kill of it alone had a job still working read as ended, and its session taken
+final.
 
 **Off every frame, and with the session closed first.** Every stop of a job that
 started in a box is read in the ending's own retry, whatever

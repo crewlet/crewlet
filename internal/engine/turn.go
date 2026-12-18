@@ -1802,7 +1802,7 @@ func (d *Dispatcher) noteSuperseded(ctx context.Context, handle string, evs, tri
 		rec := events.New(types.ScheduledFireSuperseded{
 			ScopeType:    fire.ScopeType,
 			ScopeID:      fire.ScopeID,
-			ScheduleName: fire.Schedule,
+			ScheduleName: fire.ScheduleName(),
 			TargetHandle: handle,
 			TaskID:       fire.TaskID,
 			ScheduledAt:  dueAt(ev, fire).Format(time.RFC3339),

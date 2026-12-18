@@ -36,11 +36,11 @@
 // ties to it). Each listed process is a [Running], its pid AND its start time,
 // checked as it is signalled, since a listing is old the moment it is read.
 //
-// A LISTING SETTLES. macOS copies its process table in one call; Linux reads
-// /proc entry by entry, so a process can fork and exit between the readdir and
-// its own record, leaving a child no reading names. So /proc is listed again
-// after the reading, and what is new read, until a listing adds nothing: a
-// process born after that had a parent the reading holds.
+// A LISTING SETTLES. No platform copies its process table at one instant:
+// Linux reads /proc entry by entry, and macOS's kern.proc takes the pids under
+// a lock and fills each record after it. A process can fork and exit between
+// the two, leaving a child no reading names. So the table is read again, until
+// a reading adds nothing: a process born after that had a parent it holds.
 //
 // [End] ends what a listing names: SIGTERM, a grace, SIGKILL. SIGTERM goes to
 // the first listing alone, as one to a group goes to its members of that moment:
@@ -49,9 +49,14 @@
 // read: one listing can miss a child born behind it, and one signal reaches no
 // child born after it. A process it signalled is left until it has EXITED,
 // whatever the listing says: one being taken down loses its environment first.
+// [EndUntil] is for a caller the kernel tells when what it waits on is gone (a
+// wait's ECHILD: for a child subreaper nothing descends from it, for any other
+// process its own children are gone): empty listings do not end it before then.
 //
 // An environment is empty while a process replaces its program, too, so
-// [WithEnv] reads an empty one again until the execve is over.
+// [WithEnv] reads it again until the execve is over: on Linux while the
+// process's record says one is under way, on macOS, which records none, while
+// the reading names no program and the process lives.
 //
 // # What a group spent
 //

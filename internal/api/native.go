@@ -711,6 +711,8 @@ func NativeOperatorHalves(e *engine.Engine) func() (operator.Halves, bool) {
 		halves.PlanResets = engine.SessionPlanResetToolDeps(e)
 		// AND A DELETE OF A SEAT'S HARNESS MEMORY, the engine's write too.
 		halves.SeatMemory = engine.SeatMemoryDeleteToolDeps(e)
+		// AND A CANCEL OF A SEAT'S FOLLOW-UP, the engine's write too.
+		halves.FollowUps = engine.FollowUpCancelToolDeps(e)
 		if c := e.Company(); c != nil && c.Config != nil {
 			halves.Company = c.Config.Name
 		}

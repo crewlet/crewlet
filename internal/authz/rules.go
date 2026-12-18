@@ -337,6 +337,9 @@ const (
 	// ActionSeatMemoryDelete is the tool `delete_seat_memory`: a person
 	// deleting a file, or one entry of it, a seat's harness keeps.
 	ActionSeatMemoryDelete Action = "delete_seat_memory"
+	// ActionFollowUpCancel is the tool `cancel_followup`: a person taking off
+	// a follow-up a seat scheduled for itself (ADR-0212).
+	ActionFollowUpCancel Action = "cancel_followup"
 
 	// --- using the chat ---------------------------------------------- //
 	//
@@ -1523,6 +1526,10 @@ var rules = map[Action]rule{
 	// WHAT A SEAT'S HARNESS REMEMBERS is what its next run starts knowing:
 	// deleting it changes that run as a note to its turn does, so its lead's.
 	ActionSeatMemoryDelete: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
+		assist: AssistApprove},
+	// A SEAT'S FOLLOW-UP starts its later turns: taking one off is a decision
+	// about when the seat works, as running a schedule is, so its lead's too.
+	ActionFollowUpCancel: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 	// A RUN'S QUESTION IS ITS REQUESTER'S TO ANSWER, or the run's seat's lead's:
 	// the tool asks this row about the REQUESTER's seat when the caller is that
