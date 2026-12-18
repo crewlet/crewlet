@@ -64,7 +64,8 @@ func TestASeatsFollowUpsAreItsTrail(t *testing.T) {
 		ByKind:     string(iam.ActorAgent), By: "bo", ScheduledAt: at.Add(-time.Hour)}
 	daily := executordomain.FollowUp{ID: uuid.New(), Handle: "bo", Turn: uuid.NewString(),
 		Task: "Read the alerts.", Cron: "0 9 * * *", Until: at.Add(240 * time.Hour), Next: at,
-		LastFire: at.Add(-24 * time.Hour), ByKind: string(iam.ActorAgent), By: "bo"}
+		LastFire: at.Add(-24 * time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody},
+		ByKind: string(iam.ActorAgent), By: "bo"}
 	rows := []executordomain.FollowUp{once, daily}
 
 	admin := &stubFollowUps{rows: rows}
@@ -82,7 +83,8 @@ func TestASeatsFollowUpsAreItsTrail(t *testing.T) {
 		first.WorkingFor.Seat != "ana" || first.ScheduledBy != "bo" || first.Task != once.Task {
 		t.Errorf("the one-shot reads %+v", first)
 	}
-	if second.At != nil || second.Cron != daily.Cron || second.LastFire == nil || second.WorkingFor != nil {
+	if second.At != nil || second.Cron != daily.Cron || second.LastFire == nil || second.WorkingFor == nil ||
+		second.WorkingFor.Kind != types.WorkingForNobody {
 		t.Errorf("the recurrence reads %+v", second)
 	}
 

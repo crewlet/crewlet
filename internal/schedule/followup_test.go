@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -104,7 +105,7 @@ func (b *followUpBook) FollowUpFired(_ context.Context, f executordomain.FollowU
 func followUpOf(handle string, at time.Time, conversation string) executordomain.FollowUp {
 	return executordomain.FollowUp{ID: uuid.New(), Handle: handle, Turn: "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c6d",
 		ConversationKey: conversation, Task: "Check whether the deploy finished.", At: at,
-		WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"},
+		WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &[]iam.Grant{iam.GrantWorklet}},
 		ByKind:     "agent", By: handle, ScheduledAt: at.Add(-time.Hour), Next: at}
 }
 
@@ -415,6 +416,27 @@ func TestAFollowUpClaimedByALostNodeIsSentOnce(t *testing.T) {
 	assertOneFire(t, h.q, f)
 	if got := len(h.q.inboxTasks()); got != 1 {
 		t.Errorf("%d wakes went out, want 1", got)
+	}
+}
+
+// A FOLLOW-UP THAT NAMES NOBODY IT WORKS FOR IS NEVER SENT, nor one naming a
+// seat without the grants its scheduling turn held: neither is claimed, and
+// it stays for a person to cancel. Mutation: drop the check, and it fires.
+func TestAFollowUpThatNamesNobodyItWorksForIsNeverSent(t *testing.T) {
+	t.Parallel()
+	for name, w := range map[string]*types.WorkingFor{
+		"nobody named":          nil,
+		"a seat without grants": {Kind: types.WorkingForSeat, Seat: "ada"},
+	} {
+		book := &followUpBook{}
+		f := followUpOf("qa", tickAt(9, 0, 0), "chat:C1")
+		f.WorkingFor = w
+		book.put(f)
+		h := build(t, seatOnlyOrg(), withBook(book))
+		if got := h.tick(tickAt(9, 0, 10)); got != 0 || len(h.q.inboxTasks()) != 0 || h.ledger.count() != 0 {
+			t.Errorf("%s: Tick = %d with %d wakes and %d claims, want none", name, got,
+				len(h.q.inboxTasks()), h.ledger.count())
+		}
 	}
 }
 

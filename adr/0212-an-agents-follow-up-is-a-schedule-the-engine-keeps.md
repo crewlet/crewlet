@@ -12,6 +12,9 @@
   - `internal/executordomain.TestASeatCancelsItsOwnFollowUpsAndAPersonCancelsAny`
   - `internal/executordomain.TestARemovedSeatsFollowUpsGoWithIt`
   - `internal/executordomain.TestAFollowUpsTaskIsKeptRedacted`
+  - `internal/executordomain.TestTheRequesterRidesOnTheFollowUpsRow`
+  - `internal/executordomain.TestAFollowUpAlwaysNamesWhomItWorksFor`
+  - `internal/executordomain.TestAFollowUpRecordThatNamesNobodyItWorksForWritesNothing`
   - `internal/schedule.TestAOneShotFollowUpFiresOnceIntoItsSeatsInbox`
   - `internal/schedule.TestEverySendOfAFollowUpsFireCarriesOneEventID`
   - `internal/schedule.TestARecurrenceMissedForDaysFiresItsLatestTickOnce`
@@ -19,15 +22,18 @@
   - `internal/schedule.TestARecurrenceDueDuringAPauseFiresOnlyItsLatestTickAfter`
   - `internal/schedule.TestAFollowUpWhosePublishFailedIsSentOnceOnTheNextTick`
   - `internal/schedule.TestAFollowUpClaimedByALostNodeIsSentOnce`
+  - `internal/schedule.TestAFollowUpThatNamesNobodyItWorksForIsNeverSent`
   - `internal/schedule.TestAFollowUpWhoseMailboxIsNotConfirmedStaysDue`
   - `internal/engine.TestAFollowUpsRecordsWaitForEveryReader`
   - `internal/engine.TestAFollowUpsTurnWorksForItsCarrierWhateverItsWordsSay`
+  - `internal/engine.TestOnlyAFollowUpsFireReadsNobodyAsTheSeatsOwnWork`
   - `internal/engine.TestAFollowUpsFireSentAgainIsDroppedOnceItsFirstWasWorked`
   - `internal/engine.TestFiresOfOneFollowUpMergeAndOfTwoDoNot`
   - `internal/engine.TestACompanyWithAnAgentSeatArmsTheLoopForItsFollowUps`
   - `internal/events/types.TestAFollowUpsTaskIsFencedAsTheSeatsOwnEarlierWords`
   - `internal/notify.TestAFollowUpContinuesItsTurnsConversationOrKeysOneOfItsOwn`
   - `internal/agent/builtin.TestAFollowUpsCancelIsTheSeatLeadsAlone`
+  - `internal/agent/builtin.TestAPinnedRequesterNeverHoldsMoreThanTheTurnThatPinnedIt`
   - `internal/api/queries.TestASeatsFollowUpsAreItsTrail`
 - **Tag-status:** unreleased
 
@@ -69,9 +75,16 @@ The set port composes `WorkingFor` from that turn's bound ceiling (ADR-0109),
 never from the seat's arguments; the fire carries it, and the woken turn's
 ceiling is recomposed from it alone. The task is the seat's own earlier words,
 redacted where kept and fenced where handed back, with when, in which turn and
-for whom (ADR-0040), so a task naming apps or an override widens nothing. The
-fire continues the scheduling turn's conversation, or keys one of its own,
-which ADR-0113, ADR-0120 and ADR-0169 treat as a schedule's.
+for whom (ADR-0040), so a task naming apps or an override widens nothing.
+A follow-up always names whom it works for: a seat requester, a credential, a
+stranger, or `nobody` where that turn worked for nobody but its seat, a kind
+read so only off a follow-up's fire. A seat requester carries every grant that
+turn held for them, expanded, and the woken turn keeps only those of the
+requester's grants now: the person stays current, their apps never exceed the
+scheduling turn's, and an empty set keeps none. The writer, the applier and
+the fire each refuse a follow-up that names nobody, or a seat without its
+grants. The fire continues the scheduling turn's conversation, or keys one of
+its own, which ADR-0113, ADR-0120 and ADR-0169 treat as a schedule's.
 
 A person cancels one with `cancel_followup` (their seat's lead or an admin,
 ADR-0024); the seat cancels its own; a seat's removal takes its follow-ups.

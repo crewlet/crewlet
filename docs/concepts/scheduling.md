@@ -593,8 +593,10 @@ outlives the node and the turn that set it
   cap, 30 minutes, over its whole life. Every fault is said at once.
 - **Its own words, and no more authority than they came with.** The woken turn is
   told it scheduled this itself, when, in which turn and for whom, and is handed
-  the task as its own earlier words, fenced. It works for whom the scheduling turn
-  worked for, as the company holds them now, and nothing the task says widens it.
+  the task as its own earlier words, fenced. A follow-up always names whom it
+  works for: whom the scheduling turn worked for, as the company holds them now
+  and never with more apps than that turn held for them, or nobody but the seat
+  where that turn worked for nobody. Nothing the task says widens it.
 - **It continues its turn's conversation.** A fire continues the conversation of
   the turn that set it, so it picks up where that turn left off; one set from a
   turn of no conversation keys one of its own, `followup/<seat>/<id>`

@@ -12,6 +12,8 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
@@ -88,19 +90,51 @@ func TestAFollowUpsTurnWorksForItsCarrierWhateverItsWordsSay(t *testing.T) {
 			FollowUp: &types.FollowUpFire{ID: uuid.NewString(), Seat: "swe", Task: widening, WorkingFor: w}},
 			events.TraceContext{})}
 	}
-	person := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
+	person := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &[]iam.Grant{iam.GrantWorklet}}
 	token := &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci",
 		Apps: []iam.Grant{iam.GrantWorklet}}
+	stranger := &types.WorkingFor{Kind: types.WorkingForStranger}
 	for name, tc := range map[string]struct {
 		evs  []*events.Event
 		want *types.WorkingFor
 	}{
 		"scheduled working for a person":     {fire(person), person},
 		"scheduled working for a credential": {fire(token), token},
-		"scheduled working for nobody":       {fire(nil), nil},
+		"scheduled working for nobody":       {fire(&types.WorkingFor{Kind: types.WorkingForNobody}), nil},
+		"naming nobody it works for":         {fire(nil), stranger},
+		"a person without the grants held":   {fire(&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}), stranger},
 	} {
 		if got := workingForIn(tc.evs); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: the turn works for %+v, want exactly %+v", name, got, tc.want)
+		}
+	}
+}
+
+// NOBODY IS A FOLLOW-UP'S CARRIER ALONE: on a colleague's ask, its answer, a
+// pickup or an agent's write, the nobody kind is a stranger's, and only a
+// follow-up's fire reads it as the seat's own work. Mutation: honour it in
+// builtin.WorkingForCeiling, or pass a follow-up's on as it is, and a case
+// is red.
+func TestOnlyAFollowUpsFireReadsNobodyAsTheSeatsOwnWork(t *testing.T) {
+	t.Parallel()
+	nobody := &types.WorkingFor{Kind: types.WorkingForNobody}
+	writer := &types.NotificationWriter{Kind: iam.ActorAgent, Seat: "ops", WorkingFor: nobody}
+	var tc events.TraceContext
+	for name, c := range map[string]struct {
+		ev   *events.Event
+		want authz.CeilingKind
+	}{
+		"a colleague's ask": {events.New(types.A2ARequest{WorkingFor: nobody}, tc), authz.CeilingStranger},
+		"an answer":         {events.New(types.A2AMessage{WorkingFor: nobody}, tc), authz.CeilingStranger},
+		"a pickup":          {events.New(types.WorkPickup{WorkingFor: nobody}, tc), authz.CeilingStranger},
+		"an agent's write":  {events.New(types.ExternalNotification{Writer: writer}, tc), authz.CeilingStranger},
+		"a follow-up's fire": {events.New(types.TaskAssigned{FollowUp: &types.FollowUpFire{ID: uuid.NewString(),
+			Seat: "swe", Task: "Read the alerts.", WorkingFor: nobody}}, tc), authz.CeilingNone},
+	} {
+		turn := &turnctx.Turn{WorkingFor: workingForIn([]*events.Event{c.ev})}
+		got, err := builtin.CeilingOfTurn(t.Context(), turn, nil)
+		if err != nil || got.Kind != c.want {
+			t.Errorf("%s: the turn's ceiling is %v (%v), want %v", name, got.Kind, err, c.want)
 		}
 	}
 }

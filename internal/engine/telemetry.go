@@ -1092,7 +1092,7 @@ func workingForIn(evs []*events.Event) *types.WorkingFor {
 		// A FOLLOW-UP IS WORKED FOR WHOM ITS SCHEDULING TURN WORKED FOR
 		// (ADR-0212), off the engine's carrier alone, never its task's words.
 		if fire, ok := events.DataAs[*types.TaskAssigned](ev); ok && fire != nil && fire.FollowUp != nil {
-			return fire.FollowUp.WorkingFor
+			return followUpCarrier(fire.FollowUp.WorkingFor)
 		}
 		// A WRITE IS WORKED FOR WHOM IT WAS WRITTEN FOR (ADR-0109).
 		if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && n != nil {
@@ -1101,6 +1101,21 @@ func workingForIn(evs []*events.Event) *types.WorkingFor {
 		return nil
 	}
 	return nil
+}
+
+// followUpCarrier is whom a follow-up's fire works for: the turn's own seat
+// for the nobody kind, honoured here and on no other carrier; a seat
+// requester within the grants its scheduling turn held, pinned on every
+// follow-up; whom else it names. A follow-up always names whom it works for
+// and pins a seat's grants, so a fire that does neither is a stranger's.
+func followUpCarrier(w *types.WorkingFor) *types.WorkingFor {
+	switch {
+	case w == nil, w.Kind == types.WorkingForSeat && w.Grants == nil:
+		return &types.WorkingFor{Kind: types.WorkingForStranger}
+	case w.Kind == types.WorkingForNobody:
+		return nil
+	}
+	return w
 }
 
 // writtenForIn is whom the agent's write a notification announces was made

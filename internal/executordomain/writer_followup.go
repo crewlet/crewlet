@@ -88,7 +88,8 @@ func FollowUpFiredOpID(minted time.Time, handle string, id uuid.UUID, label stri
 // at At, or a recurrence on Cron in Timezone ("" is UTC) until Until (zero:
 // [MaxFollowUpHorizon] on). WorkingFor is composed by the caller from the
 // scheduling turn's bound ceiling, never from the seat's arguments
-// (ADR-0109).
+// (ADR-0109): always set, the nobody kind where that turn worked for nobody
+// but its seat, and a seat requester with the grants that turn held for them.
 type NewFollowUp struct {
 	ID              uuid.UUID
 	Handle          string
@@ -123,8 +124,8 @@ func (n NewFollowUp) plan(now time.Time) (FollowUpSet, []error) {
 		fault("task is %d bytes and the most is %d: a follow-up is a note to your later turn, "+
 			"not a document", len(n.Task), FollowUpTaskMaxBytes)
 	}
-	if n.WorkingFor != nil && !n.WorkingFor.Kind.Valid() {
-		fault("working_for kind %q is not one this build knows", n.WorkingFor.Kind)
+	if err := FollowUpCarrierFault(n.WorkingFor); err != nil {
+		faults = append(faults, err)
 	}
 	p := FollowUpSet{V: baseRecordVersion, Handle: n.Handle, ID: n.ID.String(), Turn: n.Turn,
 		ConversationKey: n.ConversationKey, Task: redact.Secrets(n.Task), Cron: n.Cron, Timezone: n.Timezone,
@@ -211,6 +212,23 @@ func firstCronFire(spec, zone string, now, until time.Time) (time.Time, error) {
 		}
 		at = next
 	}
+}
+
+// FollowUpCarrierFault is what is wrong with a follow-up's carrier, nil where
+// it may be kept: a follow-up always names whom it works for, by a kind this
+// build knows, and a seat requester with the grants its scheduling turn held
+// for them ([types.WorkingFor.Grants]).
+func FollowUpCarrierFault(w *types.WorkingFor) error {
+	switch {
+	case w == nil:
+		return invalid("working_for is not set: a follow-up always names whom it works for")
+	case !w.Kind.Valid():
+		return invalid("working_for kind %q is not one this build knows", w.Kind)
+	case w.Kind == types.WorkingForSeat && w.Grants == nil:
+		return invalid("working_for names the seat %q and not the grants the scheduling turn held for it",
+			w.Seat)
+	}
+	return nil
 }
 
 // FollowUpZone is the clock a recurrence fires on: its zone by name, or UTC

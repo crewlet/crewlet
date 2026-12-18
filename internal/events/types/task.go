@@ -111,9 +111,10 @@ type FollowUpFire struct {
 	// Cron is its recurrence, empty for a one-shot.
 	Cron string `json:"cron,omitempty"`
 	// WorkingFor is whom the scheduling turn worked for, as the engine
-	// composed it from that turn's ceiling, nil where it worked for nobody.
-	// The woken turn recomposes it from the directory as it holds it now and
-	// is held to no more than it (ADR-0109); nothing in Task widens it.
+	// composed it from that turn's ceiling: always set, [WorkingForNobody]
+	// where it worked for nobody but the seat. The woken turn recomposes it
+	// from the directory as it holds it now and is held to no more than it
+	// (ADR-0109, [WorkingFor.Grants]); nothing in Task widens it.
 	WorkingFor *WorkingFor `json:"working_for,omitempty"`
 }
 

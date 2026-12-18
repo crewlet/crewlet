@@ -138,12 +138,20 @@ func (f WrittenFor) Received() WrittenFor {
 	return f
 }
 
-// Clone is w with apps of its own, and nil for nil.
+// Clone is w with apps and grants of its own, an empty set kept empty, and
+// nil for nil.
 func (w *WorkingFor) Clone() *WorkingFor {
 	if w == nil {
 		return nil
 	}
 	c := *w
 	c.Apps = slices.Clone(w.Apps)
+	if w.Grants != nil {
+		grants := slices.Clone(*w.Grants)
+		if grants == nil {
+			grants = []iam.Grant{}
+		}
+		c.Grants = &grants
+	}
 	return &c
 }

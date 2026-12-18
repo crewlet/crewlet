@@ -156,6 +156,13 @@ func (s *Scheduler) fireFollowUp(ctx context.Context, company *org.Organization,
 			"cron", f.Cron, "timezone", f.Timezone, "error", err)
 		return fireNotSent
 	}
+	// A FOLLOW-UP ALWAYS NAMES WHOM IT WORKS FOR, and a seat's grants: one
+	// that does not is never sent, and stays for a person to cancel.
+	if w := f.WorkingFor; w == nil || w.Kind == types.WorkingForSeat && w.Grants == nil {
+		log.ErrorContext(ctx, "followup_carrier_missing", "handle", f.Handle, "followup", f.ID.String(),
+			"detail", "the follow-up does not say whom it works for, so it is not sent")
+		return fireNotSent
+	}
 	// FROM THE ORG, as a schedule's runner: a follow-up of a seat this chart
 	// does not hold is not claimed, and goes with the seat's retirement.
 	seat := company.AgentSeatByHandle(f.Handle)
