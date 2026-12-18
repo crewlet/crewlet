@@ -39,16 +39,24 @@ type grokHookInput struct {
 			RawOutput *string `json:"raw_output"`
 		} `json:"FileContent"`
 	} `json:"tool_response"`
-	Cwd     string `json:"cwd"`
-	Session string `json:"session_id"`
-	Reason  string `json:"reason"`
+	Cwd        string     `json:"cwd"`
+	Session    string     `json:"session_id"`
+	Reason     string     `json:"reason"`
+	Tasks      []grokTask `json:"backgroundTasks"`
+	Transcript string     `json:"transcriptPath"`
 }
 
 // runGrokHook is one firing: the exit status, the answer on stdout and the take's
 // token on stderr. Every failure exits 0 with nothing on stdout, so the harness
 // goes on with nothing handed over and the note is told again.
 func runGrokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
-	_ func(string) string) int {
+	getenv func(string) string) int {
+	return grokHook(ctx, f, stdin, stdout, stderr, getenv, hookAsk)
+}
+
+// grokHook is [runGrokHook] asking through ask.
+func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
+	getenv func(string) string, ask stopAsk) int {
 
 	logger := log.New(stderr, "notehelper: ", 0)
 	raw, err := io.ReadAll(io.LimitReader(stdin, grokInputBytes))
@@ -80,11 +88,11 @@ func runGrokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr i
 	case in.Session != main:
 		return exitDone
 	}
-	ctx, cancel := context.WithTimeout(ctx, onceBudget)
+	took, cancel := context.WithTimeout(ctx, onceBudget)
 	defer cancel()
 	if f.skillLoads && in.Event == "PostToolUse" && in.ToolName == "read_file" {
 		if skill := grokSkillLoaded(cfg.SkillsDir, f.digests, in); skill != "" {
-			if err = reportLoad(ctx, cfg, skill); err != nil {
+			if err = reportLoad(took, cfg, skill); err != nil {
 				logger.Printf("the skill load was not reported: %v", err)
 			}
 		}
@@ -92,34 +100,52 @@ func runGrokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr i
 	if f.loadsOnly {
 		return exitDone
 	}
+	// THE FINISH IS THE STOP THAT ENDED A TURN: the one 2.0.15 fires as it exits
+	// ([grokShutdown]) is followed by no request, so it takes and asks nothing.
+	finish := in.Event == "Stop" && in.Reason != grokShutdown
 	var boundary string
 	switch {
 	case in.Event == "PostToolUse" || in.Event == "PostToolUseFailure":
 		boundary = boundaryBatch
-	case in.Event == "Stop" && in.Reason != grokShutdown:
+	case finish:
 		boundary = boundaryFinish
+		ask.rest(f)
 	default:
 		return exitDone
 	}
-	answer, token, err := take(ctx, cfg, boundary)
-	switch {
-	case err != nil:
-		logger.Printf("no note was taken: %v", err)
-		return exitDone
-	case answer == "":
+	answer, token := "", ""
+	if cfg.Endpoint != "" {
+		if answer, token, err = take(took, cfg, boundary); err != nil {
+			logger.Printf("no note was taken: %v", err)
+		}
+	}
+	cancel()
+	if answer != "" {
+		// THE FIRING'S OWN EVENT: Grok hands a PostToolUseFailure answer on under
+		// its own name, and the bridge names one boundary for both.
+		if in.Event == "PostToolUseFailure" {
+			answer = strings.Replace(answer, `"hookEventName":"PostToolUse"`, `"hookEventName":"PostToolUseFailure"`, 1)
+		}
+		// THE ANSWER FIRST, then its token: a token on the record stands for an
+		// answer written whole.
+		if _, err := io.WriteString(stdout, answer); err != nil {
+			return exitDone
+		}
+		_, _ = io.WriteString(stderr, token+"\n")
+		if finish {
+			ask.given(f, readSaid(f.say), stderr)
+		}
 		return exitDone
 	}
-	// THE FIRING'S OWN EVENT: Grok hands a PostToolUseFailure answer on under
-	// its own name, and the bridge names one boundary for both.
-	if in.Event == "PostToolUseFailure" {
-		answer = strings.Replace(answer, `"hookEventName":"PostToolUse"`, `"hookEventName":"PostToolUseFailure"`, 1)
-	}
-	// THE ANSWER FIRST, then its token: a token on the record stands for an
-	// answer written whole.
-	if _, err := io.WriteString(stdout, answer); err != nil {
+	if !finish || !hookHoldWired(f) {
 		return exitDone
 	}
-	_, _ = io.WriteString(stderr, token+"\n")
+	// TELLS IS FALSE: Grok opens a turn of its own as a sub-agent ends (measured),
+	// but not while its agent rests in this hook, so the engine says it.
+	word, said := ask.ask(ctx, f, getenv, stderr, "grok-hook", grokLook(in.Tasks, in.Transcript))
+	if word.Do == "say" && writeBlock(stdout, "block", word.Say, 0) {
+		ask.given(f, said, stderr)
+	}
 	return exitDone
 }
 

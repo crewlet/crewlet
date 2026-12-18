@@ -1,0 +1,380 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/redact"
+)
+
+// THE STOP HOOK'S ASK: grok-hook, muse-hook and agy-hook, given -hold-env,
+// ask the hold client ([holder.hold]) at the main agent's finish. Their harness
+// waits on its Stop hook as its agent rests, so the hook IS the rest: it
+// reports what still runs, read from the harness's own record, until the
+// engine's word, handed back as the harness's block (`say`) or as nothing
+// (`end`, `none`). A turn a block opens is beaten by a process of its own
+// (hook-beat), ended as the next Stop fires, so the two never write the tries
+// record at once. The package doc's "Holding a run open" has the files.
+
+// hookHoldMargin is how long before the harness's limit on the hook the ask
+// gives up: a try in flight ends with its context at once, so this covers the
+// answer written, the beat started, and the hook started before this process.
+const hookHoldMargin = time.Minute
+
+// hookFirstLook bounds the looks before one reads the run's work: a source that
+// cannot be read reports nothing, which would rest the agent until the hook's
+// limit, so the ask is given up and the run goes on as one that asks nothing.
+const hookFirstLook = 10 * time.Second
+
+// hookBeatGone bounds the wait for a turn's beat to end once told: its last try
+// ends with its context at once; one that has not is killed.
+const hookBeatGone = 5 * time.Second
+
+// hookLineBytes bounds one record line read: a tool's result whole is past it,
+// and no line the looks need (a start, an end, a shell's state) comes close.
+const hookLineBytes = 16 << 20
+
+// hookNameRunes is the most of a piece of work's name reported: its first line,
+// the way a stopped shell's is (internal/sandbox's MaxShellNameRunes).
+const hookNameRunes = 200
+
+// errHookUnread is a run whose source of what runs could not be read at all.
+var errHookUnread = errors.New("what the run leaves running could not be read")
+
+// hookLook is what the run's main agent left running now, from its harness's
+// own record.
+type hookLook func(ctx context.Context) ([]heldWork, error)
+
+// stopAsk is what a Stop hook's ask runs on, a value so its suite can run it on
+// a stand-in engine and process table.
+type stopAsk struct {
+	holder   func(holdConfig, io.Writer) (*holder, error)
+	beat     func(f flags, said int) error
+	stopBeat func(path string)
+}
+
+// hookAsk is a Stop hook's ask in a box.
+var hookAsk = stopAsk{holder: newHolder, beat: startBeat, stopBeat: stopBeat}
+
+// hookHoldWired reports whether f asks at the finish.
+func hookHoldWired(f flags) bool { return f.holdEnv != "" }
+
+// rest is a Stop firing's start: the turn is over, so its beat is ended before
+// anything is taken or asked.
+func (a stopAsk) rest(f flags) {
+	if hookHoldWired(f) && f.beat != "" {
+		a.stopBeat(f.beat)
+	}
+}
+
+// ask reports the run's work, read by look, until the engine's word, and is
+// that word with the note last heard: `say` (its number kept in -say), `end`
+// (marked in -ended) or `none`, the last also for every failure, so the finish
+// goes on as one that asks nothing.
+func (a stopAsk) ask(ctx context.Context, f flags, getenv func(string) string, stderr io.Writer, name string,
+	look hookLook) (holdWord, int) {
+	logger := log.New(stderr, "notehelper: ", 0)
+	none := holdWord{Do: "none"}
+	budget := time.Duration(f.hookSeconds)*time.Second - hookHoldMargin
+	if f.tries == "" || f.say == "" || f.beat == "" || budget <= 0 {
+		logger.Printf("%s: nothing was asked: -hold-env takes -tries, -say, -beat and -hook-seconds past %v", name,
+			hookHoldMargin)
+		return none, 0
+	}
+	said := readSaid(f.say)
+	h, err := a.holder(holdConfig{route: getenv(f.holdEnv), tries: f.tries, said: said, name: name}, stderr)
+	if err != nil {
+		logger.Printf("%s: nothing was asked: %v", name, err)
+		return none, said
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	src := newHoldSource()
+	go watchHook(ctx, look, said, src, h.pace)
+	word, err := h.hold(ctx, src, true, nil)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return none, said
+	case err != nil:
+		logger.Printf("%s: the finish goes on unasked: %v", name, err)
+		return none, said
+	case word.Do == "say":
+		if err = writeAtomic(f.say, []byte(strconv.Itoa(word.Said)+"\n")); err != nil {
+			logger.Printf("%s: the note's number could not be kept: %v", name, err)
+		}
+	case word.Do == "end" && f.ended != "":
+		if err = writeAtomic(f.ended, []byte(word.Why+"\n")); err != nil {
+			logger.Printf("%s: the run's end could not be marked: %v", name, err)
+		}
+	}
+	return word, said
+}
+
+// given starts the turn a block opened its beat, said its last note heard.
+func (a stopAsk) given(f flags, said int, stderr io.Writer) {
+	if !hookHoldWired(f) || f.beat == "" {
+		return
+	}
+	if err := a.beat(f, said); err != nil {
+		fmt.Fprintf(stderr, "notehelper: the turn's beat did not start: %v\n", err)
+	}
+}
+
+// watchHook says what look reads to src, looking every waitFirst rising to
+// waitMost while it reads, and backing off while it cannot: the last report
+// stands meanwhile. One that never read in [hookFirstLook] ends src.
+func watchHook(ctx context.Context, look hookLook, said int, src *holdSource, pace pacing) {
+	var wait, failed time.Duration
+	start, read := time.Now(), false
+	for {
+		work, err := look(ctx)
+		var pause time.Duration
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil && !read && time.Since(start) >= hookFirstLook:
+			src.fail(fmt.Errorf("%w: %w", errHookUnread, err))
+			return
+		case err != nil:
+			failed = next(failed, pace.backoffFirst, pace.backoffMost)
+			pause = failed
+		default:
+			read, failed = true, 0
+			wait = next(wait, pace.waitFirst, pace.waitMost)
+			pause = wait
+			src.set(&holdReport{Work: work, Said: said})
+		}
+		if !sleep(ctx, pause) {
+			return
+		}
+	}
+}
+
+// readSaid is the last note's number path keeps, 0 for none.
+func readSaid(path string) int {
+	raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// hookWorkName is s as a piece of work is named in a report: redacted whole,
+// then its first non-empty line cut to [hookNameRunes], an ellipsis ending one
+// cut, as a stopped shell's is (internal/sandbox's BoundShells): a command can
+// hold a credential, and half of one cut first no longer reads as one.
+func hookWorkName(s string) string {
+	s = strings.ToValidUTF8(strings.TrimSpace(redact.Secrets(s)), "\uFFFD")
+	line, rest, _ := strings.Cut(s, "\n")
+	line = strings.TrimSpace(line)
+	if utf8.RuneCountInString(line) <= hookNameRunes && rest == "" {
+		return holdName(line)
+	}
+	if runes := []rune(line); len(runes) >= hookNameRunes {
+		line = string(runes[:hookNameRunes-1])
+	}
+	return holdName(line + "…")
+}
+
+// recordTail reads a record a harness appends to, a line at a time, from where
+// it last stopped: a line not yet ended is read whole next time, and one past
+// [hookLineBytes] is passed over.
+type recordTail struct {
+	path string
+	off  int64
+}
+
+// read hands each whole line past the last read to each.
+func (t *recordTail) read(each func(line []byte)) error {
+	f, err := os.Open(t.path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if _, err = f.Seek(t.off, io.SeekStart); err != nil {
+		return err
+	}
+	r := bufio.NewReaderSize(f, 64<<10)
+	var line []byte
+	n, long := 0, false
+	for {
+		part, err := r.ReadSlice('\n')
+		n += len(part)
+		if !long && len(line)+len(part) > hookLineBytes {
+			long, line = true, nil
+		} else if !long {
+			line = append(line, part...)
+		}
+		switch {
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case errors.Is(err, io.EOF):
+			return nil
+		case err != nil:
+			return err
+		}
+		t.off += int64(n)
+		if !long {
+			each(line)
+		}
+		line, n, long = line[:0], 0, false
+	}
+}
+
+// lastLine is the last whole line of the file at path, "" for none.
+func lastLine(path string) string {
+	f, err := os.Open(path) //nolint:gosec // a harness's record in the box
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	const tail = 64 << 10
+	end, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return ""
+	}
+	buf := make([]byte, min(end, tail))
+	if _, err = f.ReadAt(buf, end-int64(len(buf))); err != nil {
+		return ""
+	}
+	text := strings.TrimRight(string(buf), "\n")
+	return text[strings.LastIndexByte(text, '\n')+1:]
+}
+
+// processGone reports whether no process pid runs, where the box keeps /proc:
+// a box without one is taken to run it.
+func processGone(pid int) bool {
+	if _, err := os.Stat("/proc/self"); err != nil {
+		return false
+	}
+	_, err := os.Stat("/proc/" + strconv.Itoa(pid))
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// startBeat starts the turn's beat (hook-beat), apart from the hook so it
+// outlives it, and keeps its process's id in -beat, where the next Stop finds it.
+func startBeat(f flags, said int) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, "-adapter", "hook-beat", "-hold-env", f.holdEnv, "-tries", f.tries, //nolint:gosec // itself
+		"-said", strconv.Itoa(said), "-beat", f.beat)
+	cmd.SysProcAttr = detached()
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	pid := cmd.Process.Pid
+	_ = cmd.Process.Release()
+	return writeAtomic(f.beat, []byte(strconv.Itoa(pid)+"\n"))
+}
+
+// stopBeat ends the beat path names, waiting [hookBeatGone] for it to say so by
+// removing path after its last try, then killing it. A process of that id that
+// is no beat, an earlier one's id taken again, is left alone.
+func stopBeat(path string) {
+	raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
+	if err != nil {
+		return
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 0 || !isBeat(pid) {
+		_ = os.Remove(path)
+		return
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		_ = os.Remove(path)
+		return
+	}
+	_ = p.Signal(syscall.SIGTERM)
+	for waited := time.Duration(0); waited < hookBeatGone; waited += 50 * time.Millisecond {
+		if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) || processGone(pid) {
+			_ = os.Remove(path)
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_ = p.Kill()
+	_ = os.Remove(path)
+}
+
+// isBeat reports whether process pid runs hook-beat, by its command line where
+// the box keeps /proc.
+func isBeat(pid int) bool {
+	if _, err := os.Stat("/proc/self"); err != nil {
+		return true
+	}
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	return err == nil && strings.Contains(string(raw), "\x00hook-beat\x00")
+}
+
+// runHookBeat is -adapter hook-beat: a turn's beat for a run whose agent rests
+// in its Stop hook ([stopAsk]), saying within every beat that the agent has a
+// turn, until it is told to stop (SIGTERM) or the engine ends the run; then it
+// removes -beat, which names it, after its last try.
+func runHookBeat(ctx context.Context, f flags, _ io.Reader, _, stderr io.Writer, getenv func(string) string) int {
+	if f.holdEnv == "" || f.tries == "" || f.beat == "" {
+		fmt.Fprintln(stderr, "notehelper: hook-beat takes -hold-env, the variable holding the hold route, -tries, "+
+			"the file keeping its tries, and -beat, the file naming it")
+		return exitUsage
+	}
+	h, err := newHolder(holdConfig{route: getenv(f.holdEnv), tries: f.tries, said: f.said, name: "hook-beat"}, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "notehelper: hook-beat: %v\n", err)
+		return exitUsage
+	}
+	beatTurn(ctx, h, f.said, f.beat, os.Getpid())
+	return exitDone
+}
+
+// beatTurn beats on h until ctx ends or the engine ends the run, then removes
+// beat where it still names pid.
+func beatTurn(ctx context.Context, h *holder, said int, beat string, pid int) {
+	src := newHoldSource()
+	src.set(&holdReport{Work: []heldWork{}, Said: said, Working: true})
+	_, _ = h.hold(ctx, src, false, nil)
+	if raw, err := os.ReadFile(beat); err == nil && strings.TrimSpace(string(raw)) == strconv.Itoa(pid) { //nolint:gosec // its own record
+		_ = os.Remove(beat)
+	}
+}
+
+// writeBlock writes the harness's answer that makes its agent go on with text,
+// `{"decision":decision,"reason":text}`, within most bytes where most is not
+// 0, text cut short to fit; false where nothing was written.
+func writeBlock(stdout io.Writer, decision, text string, most int) bool {
+	for {
+		var b strings.Builder
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		if enc.Encode(map[string]string{"decision": decision, "reason": text}) != nil {
+			return false
+		}
+		answer := strings.TrimSuffix(b.String(), "\n")
+		if most == 0 || len(answer) <= most {
+			_, err := io.WriteString(stdout, answer)
+			return err == nil
+		}
+		runes := []rune(text)
+		if len(runes) == 0 {
+			return false
+		}
+		text = string(runes[:len(runes)*most/len(answer)])
+	}
+}

@@ -27,6 +27,8 @@ const agyInputBytes = 16 << 20
 type agyHookInput struct {
 	Event      string `json:"hookEventName"`
 	Invocation int    `json:"invocationNum"`
+	FullyIdle  bool   `json:"fullyIdle"`
+	Transcript string `json:"transcriptPath"`
 }
 
 // agyCapWords is the error the cap's stop writes, which 1.5.30 hands on as its
@@ -46,7 +48,13 @@ var agyCapAnswer = func() string {
 // take's token on stderr. Every failure exits 0 with nothing on stdout, so the
 // harness goes on with nothing handed over and the note is told again.
 func runAgyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
-	_ func(string) string) int {
+	getenv func(string) string) int {
+	return agyHook(ctx, f, stdin, stdout, stderr, getenv, hookAsk)
+}
+
+// agyHook is [runAgyHook] asking through ask.
+func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
+	getenv func(string) string, ask stopAsk) int {
 
 	logger := log.New(stderr, "notehelper: ", 0)
 	raw, err := io.ReadAll(io.LimitReader(stdin, agyInputBytes))
@@ -68,6 +76,7 @@ func runAgyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io
 		boundary = boundaryBatch
 	case in.Event == "Stop":
 		boundary = boundaryFinish
+		ask.rest(f)
 	default:
 		return exitDone
 	}
@@ -76,24 +85,37 @@ func runAgyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io
 		logger.Print(err)
 		return exitDone
 	}
-	if cfg.Endpoint == "" {
+	answer, token := "", ""
+	if cfg.Endpoint != "" {
+		took, cancel := context.WithTimeout(ctx, onceBudget)
+		answer, token, err = take(took, cfg, boundary)
+		cancel()
+		if err != nil {
+			logger.Printf("no note was taken: %v", err)
+		}
+	}
+	if answer != "" {
+		// THE ANSWER FIRST, then its token: a token on the record stands for an
+		// answer written whole.
+		if _, err := io.WriteString(stdout, answer); err != nil {
+			return exitDone
+		}
+		_, _ = io.WriteString(stderr, token+"\n")
+		if in.Event == "Stop" {
+			ask.given(f, readSaid(f.say), stderr)
+		}
 		return exitDone
 	}
-	ctx, cancel := context.WithTimeout(ctx, onceBudget)
-	defer cancel()
-	answer, token, err := take(ctx, cfg, boundary)
-	switch {
-	case err != nil:
-		logger.Printf("no note was taken: %v", err)
-		return exitDone
-	case answer == "":
+	if in.Event != "Stop" || !hookHoldWired(f) {
 		return exitDone
 	}
-	// THE ANSWER FIRST, then its token: a token on the record stands for an
-	// answer written whole.
-	if _, err := io.WriteString(stdout, answer); err != nil {
-		return exitDone
+	// TELLS IS FALSE: agy opens a turn as a background command ends (measured),
+	// but not while its agent rests in this hook, so the engine says it. Its
+	// `end` needs no mark: the hook answers nothing, the run's script keeps the
+	// rest's record and ends the commands (internal/sandbox/executor's agyOver).
+	word, said := ask.ask(ctx, f, getenv, stderr, "agy-hook", newAgyWatch(in.Transcript, in.FullyIdle).look)
+	if word.Do == "say" && writeBlock(stdout, "continue", word.Say, 0) {
+		ask.given(f, said, stderr)
 	}
-	_, _ = io.WriteString(stderr, token+"\n")
 	return exitDone
 }
