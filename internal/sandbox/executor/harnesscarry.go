@@ -925,8 +925,9 @@ func readIfAny(ctx context.Context, box sandbox.Sandbox, paths Paths, p string) 
 }
 
 // memoryKeys is each keyed scope of row's directory in box, by its Dir,
-// from the realpath of the box's workspace, the harness's working directory;
-// a scope whose rule is not measured for that path is named by none.
+// from the realpath of the harness's working directory, the box's workspace
+// unless the row starts it elsewhere ([memoryStore.StartsIn]); a scope whose
+// rule is not measured for that path is named by none.
 func memoryKeys(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (map[string]string, error) {
 	keys := map[string]string{}
 	realpath, resolved := "", false
@@ -935,8 +936,12 @@ func memoryKeys(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 			continue
 		}
 		if !resolved {
+			dir := path.Join(paths.Home, sandbox.WorkspaceSubdir)
+			if row.StartsIn != nil {
+				dir = row.StartsIn(paths)
+			}
 			var err error
-			if realpath, err = boxWorkspace(ctx, box, paths); err != nil {
+			if realpath, err = boxRealpath(ctx, box, dir, "the harness's working directory"); err != nil {
 				return nil, err
 			}
 			resolved = true
@@ -951,13 +956,19 @@ func memoryKeys(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 // boxWorkspace is the realpath of the box's workspace, made if missing: the
 // working directory a harness that keys by its path keys by.
 func boxWorkspace(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
-	ws := shellword.Quote(path.Join(paths.Home, sandbox.WorkspaceSubdir))
-	res, err := box.Exec(ctx, "mkdir -p -- "+ws+" && cd -- "+ws+" && pwd -P", sandbox.ExecOptions{})
+	return boxRealpath(ctx, box, path.Join(paths.Home, sandbox.WorkspaceSubdir), "the box's workspace")
+}
+
+// boxRealpath is the realpath of dir in box, made if missing; what names dir
+// in an error.
+func boxRealpath(ctx context.Context, box sandbox.Sandbox, dir, what string) (string, error) {
+	q := shellword.Quote(dir)
+	res, err := box.Exec(ctx, "mkdir -p -- "+q+" && cd -- "+q+" && pwd -P", sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
-		return "", fmt.Errorf("executor: resolving the box's workspace: %w", err)
+		return "", fmt.Errorf("executor: resolving %s: %w", what, err)
 	}
 	return strings.TrimSuffix(res.Stdout, "\n"), nil
 }

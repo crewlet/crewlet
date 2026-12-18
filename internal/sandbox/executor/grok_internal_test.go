@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // A GROK RUN'S STREAM READS AS THE RUN ENDED, off real 2.0.15 captures: the
@@ -798,13 +799,15 @@ func TestEveryGrokLaunchIsEndedByItsScriptAlone(t *testing.T) {
 	}
 }
 
-// NO MEMORY-V2 STORE AND NO CAPTURE CALL IN A SEAT'S BOX: every launch, new
-// or resumed, web denied or not, capped or not, passes --no-memory, which
-// outranks GROK_MEMORY and every config layer (measured on 2.0.15), and the
-// runner never sets GROK_MEMORY itself.
+// EVERY GROK LAUNCH KEEPS MEMORY-V2 ON AND WAITS FOR ITS CAPTURE: every launch,
+// new or resumed, web denied or not, capped or not, pins GROK_MEMORY=1, which
+// outranks every config layer and the remote setting, and passes
+// --memory-flush, without which 2.0.15 cancels a capture still out as it exits
+// (measured), and never --no-memory.
 //
-// Mutation, red: drop --no-memory from the launch.
-func TestEveryGrokLaunchKeepsMemoryOff(t *testing.T) {
+// Mutation, red: drop --memory-flush from the launch, the pin, or put
+// --no-memory back.
+func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
 	const session = "11111111-2222-4333-8444-00000000a001"
@@ -828,15 +831,64 @@ func TestEveryGrokLaunchKeepsMemoryOff(t *testing.T) {
 			t.Fatalf("the %s launch's script runs no grok", name)
 		}
 		for _, line := range lines {
-			if !slices.Contains(strings.Fields(line), "--no-memory") {
-				t.Errorf("the %s launch runs grok without --no-memory: %s", name, line)
+			fields := strings.Fields(line)
+			if !slices.Contains(fields, "--memory-flush") || slices.Contains(fields, "--no-memory") {
+				t.Errorf("the %s launch runs grok without --memory-flush, or with --no-memory: %s", name, line)
 			}
 		}
+		pinned := false
 		for _, pin := range (Grok{}).Pins(t.Context(), launch.req, paths) {
-			if pin.Name == "GROK_MEMORY" {
-				t.Errorf("the runner pins GROK_MEMORY=%s, which --no-memory alone decides", pin.Value)
-			}
+			pinned = pinned || pin == Pinned{Name: "GROK_MEMORY", Value: "1"}
 		}
+		if !pinned {
+			t.Errorf("the %s launch does not pin GROK_MEMORY=1, so memory-v2 is on only where a setting says", name)
+		}
+	}
+}
+
+// A TURN GROK COMPLETED IS A CLEAN EXIT THOUGH ITS MEMORY FLUSH GAVE UP: 2.0.15
+// exits 1 then, its error stream ending on the flush's line (measured), and the
+// script records 0 and says no observation was saved; an exit 1 of any other
+// kind, a turn not completed, or another status stays as it was.
+//
+// Mutation: drop the turn's outcome, the status or the line from the test, or
+// read the line anywhere in the error stream, and a case goes red.
+func TestAGrokTurnWhoseFlushGaveUpExitsClean(t *testing.T) {
+	t.Parallel()
+	skipped := grokFlushSkippedLine + "Memory flush did not finish; capture will retry in the background.\n"
+	completed, failed := `{"msg":"agent-host live turn settled","outcome":"Completed"}`, `{"outcome":"Failed"}`
+	for _, c := range []struct {
+		name, code, turn, errs, want string
+	}{
+		{"flush gave up", "1", completed, "warn\n" + skipped, "0"},
+		{"another failure", "1", completed, "Error: something else\n", "1"},
+		{"the line not last", "1", completed, skipped + "Error: then this\n", "1"},
+		{"the turn failed", "1", failed, skipped, "1"},
+		{"a signal", "143", completed, skipped, "143"},
+		{"a clean exit", "0", completed, "", "0"},
+	} {
+		paths := Paths{Home: t.TempDir()}
+		if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(paths.Err(), []byte(c.errs), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		script := "exec 2>&1; code=" + c.code + "; grokturn() { printf '%s\\n' " + shellword.Quote(c.turn) + "; }\n" +
+			grokFlushSkipped(paths) + `echo "code=$code"`
+		out := string(runSh(t, script))
+		if !strings.Contains(out, "code="+c.want+"\n") {
+			t.Errorf("%s: the script left %q, want code=%s", c.name, out, c.want)
+		}
+		if said := strings.Contains(out, "no observation of it was saved"); said != (c.name == "flush gave up") {
+			t.Errorf("%s: the script said the capture gave up: %v", c.name, said)
+		}
+	}
+	paths := Paths{Home: "/home/crewlet"}
+	script := grokScript(sandbox.RunRequest{}, Session{ID: "11111111-2222-4333-8444-00000000a001"}, paths, time.Minute)
+	if at, exit := strings.Index(script, grokFlushSkipped(paths)), strings.LastIndex(script, `exit "$code"`); at < 0 ||
+		at < strings.Index(script, "wait \"$harness\"; code=$?") || at > exit {
+		t.Errorf("the run's script reads a skipped flush at %d: want it after the harness exits, before the script does", at)
 	}
 }
 
@@ -887,29 +939,36 @@ func readBox(t *testing.T, b sandbox.Sandbox, path string) string {
 	return string(raw)
 }
 
-// A RUN THAT WRITES UNDER ~/.grok/memory-v2 MARKS ITS STREAM, and only one that
-// does: a file newer than where the run began is the run's, an older one a
-// former run's; where the start was not recorded any file counts, a short
-// figure said rather than unsaid. The decoder then marks the run's spend cut,
-// or unknown where nothing stated spend.
+// A RUN WHOSE GROK DREAM RAN MARKS ITS STREAM, and only one that did: a note
+// archived after the run began is its Dream's, an older one a former run's,
+// and a topic or an observation is no Dream's, its requests the daemon lines'
+// (measured); where the start was not recorded any archived note counts, a
+// short figure said rather than unsaid. The decoder then marks the run's spend
+// cut, or unknown where nothing stated spend.
 //
-// Mutation: compare against nothing, drop the fallback, print the mark after
-// the daemon lines' or let a whole daemon figure clear it, and a case goes red.
-func TestARunThatWritesGrokMemoryMarksItsSpendShort(t *testing.T) {
+// Mutation: compare against nothing, drop the fallback, mark any memory file,
+// print the mark after the daemon lines' or let a whole daemon figure clear
+// it, and a case goes red.
+func TestARunWhoseGrokDreamRanMarksItsSpendShort(t *testing.T) {
 	t.Parallel()
 	mark := `{"type":"` + grokMemoryMark + `"}`
 	for _, c := range []struct {
 		name               string
+		dir                string
 		started, old, file bool
 		want               bool
 	}{
-		{name: "a file the run wrote", started: true, file: true, want: true},
-		{name: "a former run's file", started: true, old: true},
-		{name: "no file", started: true},
-		{name: "a file, the start unrecorded", file: true, want: true},
+		{name: "a note the run's Dream archived", dir: "global/archive", started: true, file: true, want: true},
+		{name: "in a workspace", dir: "workspaces/home-32e2a881/archive/x", started: true, file: true, want: true},
+		{name: "a former run's archived note", dir: "global/archive", started: true, old: true},
+		{name: "no file", dir: "global/archive", started: true},
+		{name: "an archived note, the start unrecorded", dir: "global/archive", file: true, want: true},
+		{name: "a topic the run wrote", dir: "global/topics", started: true, file: true},
+		{name: "an observation captured", dir: "workspaces/home-32e2a881/observations/_inbox", started: true,
+			file: true},
 	} {
 		paths := Paths{Home: t.TempDir()}
-		memory := paths.GrokHome() + "/memory-v2/topics"
+		memory := paths.GrokHome() + "/memory-v2/" + c.dir
 		if err := os.MkdirAll(memory, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -962,12 +1021,12 @@ func TestARunThatWritesGrokMemoryMarksItsSpendShort(t *testing.T) {
 	} {
 		gap, why := gapOf(&grokEvents{}, c.stream)
 		if gap != c.gap || why != types.SpendWhyMemoryUncounted {
-			t.Errorf("%s: a run that wrote memory marks (%q, %q), want (%q, %q)", name, gap, why, c.gap,
+			t.Errorf("%s: a run whose Dream ran marks (%q, %q), want (%q, %q)", name, gap, why, c.gap,
 				types.SpendWhyMemoryUncounted)
 		}
 	}
 	if gap, _ := gapOf(&grokEvents{}, whole); gap != "" {
-		t.Errorf("a run that wrote no memory marks %q, want no gap", gap)
+		t.Errorf("a run whose Dream did not run marks %q, want no gap", gap)
 	}
 }
 

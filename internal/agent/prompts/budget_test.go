@@ -109,7 +109,7 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 		// memory named, a member that keeps none, and the notes at the most
 		// they may take together.
 		Memory: SeatMemory{
-			Keepers: []string{"Antigravity CLI", "Claude Code", "Hermes Agent", "Muse Code", "Qwen Code"},
+			Keepers: []string{"Antigravity CLI", "Claude Code", "Grok Build", "Hermes Agent", "Muse Code", "Qwen Code"},
 			Unkept:  true,
 			Note:    strings.Repeat("note", MemoryNoteTokens),
 		},

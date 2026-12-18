@@ -79,12 +79,13 @@ func (d *museEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	return "", ""
 }
 
-// spendGap implements [spendGapper]: a run that wrote under ~/.grok/memory-v2
-// made capture requests no count holds ([grokMemoryWritten]), not measured in
-// the daemon logs, so it is short whatever it was charged by. Otherwise one
-// charged its daemon logs whole misses nothing, and one charged its stream's
-// `usage` lines in their place misses the title's and each compaction's
-// requests ([grokEvents.runSpend]), and a skipped usage line's tokens besides.
+// spendGap implements [spendGapper]: a run whose memory-v2 Dream ran made
+// requests not measured in the daemon logs ([grokMemoryWritten]), so it is
+// short whatever it was charged by. Otherwise one charged its daemon logs
+// whole misses nothing, its memory's capture requests among them (measured),
+// and one charged its stream's `usage` lines in their place misses the
+// title's, each compaction's and each capture's requests
+// ([grokEvents.runSpend]), and a skipped usage line's tokens besides.
 func (d *grokEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	if d.memory {
 		return shortBy(spentOf(d), types.SpendWhyMemoryUncounted)

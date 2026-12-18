@@ -142,6 +142,11 @@ type memoryStore struct {
 	// ([memoryStore.shadowing]).
 	SkillName func(content, dir string) string
 
+	// StartsIn, where set, is the directory the harness starts in, whose
+	// realpath a keyed scope's key is named from; the box's workspace where
+	// nil ([memoryKeys]).
+	StartsIn func(Paths) string
+
 	// Installs, where set, is what the run's script writes into a scope
 	// after the restore, from its request: each file by stored path, with
 	// its content, in a directory the script replaces whole. A restore
@@ -383,18 +388,45 @@ var harnessMemory = map[string]memoryStore{
 			"through the root agent's store_memory tool, and a programmatic session keeps it off unless " +
 			"--enable-memory is passed, which the box never passes (read, " +
 			"docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
-	GrokName: {State: memoryOff,
-		Pins: []memoryPin{{Setting: "--no-memory", Value: "", Layer: layerCLIFlag,
-			Above: "the flag on the run's command line (grokScript) outranks GROK_MEMORY, every config layer " +
-				"and the remote managed setting below them (measured on 2.0.15); only a requirements.toml " +
-				"is above it, an organization's signed one or /etc/grok's, the box image's, never a " +
-				"checkout's, and an unsigned ~/.grok/requirements.toml for the one launch Grok then deletes " +
-				"it at, whose writes the run's stream marks (grokMemoryWritten)"}},
-		// Memory-v2's capture after every turn and its Dream.
-		Background: backgroundOff,
-		Why: "not carried: memory-v2 (~/.grok/memory-v2) is written only by its capture, a model request " +
-			"after every turn, and its Dream, which the session's count leaves out (measured on 2.0.15: 0 " +
-			"capture calls under --no-memory), so its store would cost spend no run is charged"},
+	GrokName: {State: memoryOn, Name: "Grok Build", Root: Paths.grokMemoryDir,
+		Scopes: []memoryScope{{Dir: "global", Kind: executorkeep.FileMemory},
+			{Dir: "workspaces", Kind: executorkeep.FileMemory, Key: grokWorkspaceKey}},
+		// The box home: Grok runs there (grokScript), outside any repository.
+		StartsIn: func(p Paths) string { return p.Home },
+		// What Grok keeps beside each scope's topics/ and observations/_inbox/:
+		// the index it rebuilds from topics/ at every start, its database of
+		// capture jobs and sessions, its search index and the notes Dream archived.
+		Never: []string{".grok/memory-v2/*/MEMORY.md", ".grok/memory-v2/workspaces/*/MEMORY.md",
+			".grok/memory-v2/**/*.sqlite*", ".grok/memory-v2/*/archive", ".grok/memory-v2/workspaces/*/archive"},
+		Pins: []memoryPin{
+			{Setting: "GROK_MEMORY", Value: "1", Layer: layerEnv, Above: "only a requirements.toml's [memory_v2] or " +
+				"[memory] enabled (an organization's signed one, /etc/grok's, the box image's, or an unsigned " +
+				"~/.grok/requirements.toml for the one launch Grok deletes it at) and --no-memory, which no run " +
+				"passes, are above the variable; every config layer and the remote managed setting are below it " +
+				"(read, the 2.0.15 user guide's priority order; measured on 2.0.15, s0-grok5)"},
+			// Capture waits for the turn's end, so without the flag a capture
+			// slower than the exit is cancelled and saves nothing (measured).
+			{Setting: "--memory-flush", Value: "", Layer: layerCLIFlag, Above: "the run's own command line " +
+				"(grokScript); no setting turns the wait off (read, the 2.0.15 user guide)"},
+		},
+		// Capture after every turn, through the daemon: each attempt's request
+		// is a usage line of its logs. Dream archives the notes it folds.
+		Background: backgroundCounted,
+		CountedBy: "the run's daemon log lines (grokDaemonUsage), every capture attempt's among them; a run " +
+			"whose Dream archived notes is marked cut, its requests not measured (grokMemoryWritten)",
+		Loader: "each scope's MEMORY.md, the index of its topics' titles and paths Grok rebuilds at the " +
+			"session's start, up to 8 KiB a scope, once per session; a topic when the model reads it; no " +
+			"observation",
+		WebMarks: []string{`"toolName":"web_search"`},
+		Why: "measured on 2.0.15 in a home outside any repository against a stand-in " +
+			"(testdata/grok/2.0.15/memory/measured.txt): with GROK_MEMORY=1 memory-v2 under ~/.grok, scopes " +
+			"global/ and workspaces/<key>/ (testdata/grok/2.0.15/key/measured.txt), each topics/*.md written " +
+			"by the model's own file tools and observations/_inbox/*.md by capture, a record_observations " +
+			"request after the turn whose every attempt the daemon logs as a usage line, cancelled where the " +
+			"run exits before it answers unless --memory-flush waits; MEMORY.md rebuilt from topics/ at the " +
+			"start; no Dream in a session over 120 notes 40 days old; memory off in a home under /tmp or " +
+			"TMPDIR; its web tool's name; read, Auto-Dream's switch a remote key alone (the binary) and the " +
+			"index's 8 KiB (the user guide)"},
 	HermesName: {State: memoryOn, Name: "Hermes Agent", Root: Paths.HermesHome,
 		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
 			{Dir: hermesSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},

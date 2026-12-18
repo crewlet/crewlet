@@ -199,13 +199,14 @@ func memoryScopePaths(paths Paths) []string {
 // [harnessMemory] pins is in what its runner's launch writes at that layer,
 // at the row's value: Claude Code's pinned `--settings` copy, Qwen Code's
 // system-tier settings, Codex's `-c` command line, Grok's command line and
-// Hermes's managed overlay. A row's word for its layer is thus the launch's,
-// not a claim beside it.
+// environment and Hermes's managed overlay. A row's word for its layer is thus
+// the launch's, not a claim beside it.
 //
 // Mutations, each red: drop `features.memories=false` from codexPosture; drop
-// `--no-memory` from grokScript; leave autoDreamEnabled, the feature flags'
-// switch or CLAUDE_MEMORY_STORES out of Claude Code's pinned copy; pin a row's
-// switch at a layer its launch does not write.
+// `--memory-flush` from grokScript or GROK_MEMORY from Grok's pins; leave
+// autoDreamEnabled, the feature flags' switch or CLAUDE_MEMORY_STORES out of
+// Claude Code's pinned copy; pin a row's switch at a layer its launch does not
+// write.
 func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/crewlet"}
@@ -216,7 +217,8 @@ func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true))},
 		CodexName:    {layerCLIFlag: codexOverrides(codexPosture(req))},
 		HermesName:   {layerManaged: flatSettings(t, hermesOverlayOf(t))},
-		GrokName:     {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace))},
+		GrokName: {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace)),
+			layerEnv: pinnedEnv(Grok{}.Pins(t.Context(), req, paths))},
 	}
 	pins := 0
 	for name, row := range harnessMemory {
@@ -300,6 +302,16 @@ func grokFlags(t *testing.T, script string) map[string]string {
 	}
 	if len(out) == 0 {
 		t.Fatal("a Grok run's script runs no grok command line")
+	}
+	return out
+}
+
+// pinnedEnv is each variable a runner pins over the box's, by its name: a pin
+// at the environment layer is one of these.
+func pinnedEnv(pins []Pinned) map[string]string {
+	out := map[string]string{}
+	for _, p := range pins {
+		out[p.Name] = p.Value
 	}
 	return out
 }

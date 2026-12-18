@@ -84,7 +84,7 @@ var grokLimitWords = []string{"status 402 Payment Required", "Some resource has 
 const grokRecordMark = "crewlet.main_record"
 
 // grokMemoryMark is the type of the line a run's script adds to its stream
-// where the run wrote under ~/.grok/memory-v2 ([grokMemoryWritten]).
+// where the run's memory-v2 Dream ran ([grokMemoryWritten]).
 const grokMemoryMark = "crewlet.grok_memory"
 
 // grokEvents decodes a Grok Build run's stream ([Decoder]): its answer, the
@@ -97,8 +97,8 @@ type grokEvents struct {
 	// skips notes a usage line past the read bound ([spendGapper]).
 	skips usageSkips
 
-	// memory says the run wrote under ~/.grok/memory-v2, whose requests no
-	// count holds ([grokMemoryWritten]).
+	// memory says the run's memory-v2 Dream ran, whose requests no count was
+	// measured to hold ([grokMemoryWritten]).
 	memory bool
 
 	undecidedLines
@@ -574,8 +574,8 @@ func (d *grokEvents) daemonFigure() bool {
 // runSpend is the run's own spend ([runSpender]): its daemon lines'
 // ([grokDaemon]), else, a lower bound, every `usage` line's, its subagents'
 // included, the prompt not served from the cache as Grok states it, stated
-// wherever a line was read; the session-title request and a compaction's state
-// no `usage` (measured on 2.0.15). Grok's `end` total omits a background
+// wherever a line was read; the session-title request, a compaction's and a
+// memory capture's state no `usage` (measured on 2.0.15). Grok's `end` total omits a background
 // subagent's and says `usage_is_incomplete`, so it is not read.
 func (d *grokEvents) runSpend() (runSpend, bool) {
 	if d.daemonFigure() {
