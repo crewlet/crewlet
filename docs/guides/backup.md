@@ -333,7 +333,14 @@ It restores, a line of progress for each step:
    then every snapshot goes into the node's broker (its own on
    `stream.store_dir`, or the external cluster `stream.url` dials), each with
    the configuration it recorded, so every log keeps its identity, and each
-   checked to end where its snapshot ended.
+   checked to end where its snapshot ended. The node's own broker stores them
+   without an fsync per write, whatever `stream.sync` says, and the whole
+   `stream.store_dir` is synced once they are in, before the marker goes.
+   nats-server ends a stream restore whose next chunk it has not taken within
+   five seconds, and it takes none while it stores the chunks before, so one
+   fsync per message would end any stream of more than a few megabytes. An
+   external cluster whose servers set `sync_always` can end a restore the
+   same way.
 4. **The object store's record**: a backup restored into another bucket than
    it was taken from carries the old one's record in `KV_crewlet_objects`, and
    every node would refuse to boot against the new one. The restore points the
