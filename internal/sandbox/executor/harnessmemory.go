@@ -343,18 +343,25 @@ var harnessMemory = map[string]memoryStore{
 			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY_SYNC", Value: "", Layer: layerSettingsFile,
 				Above: claudeFlagAbove},
 			{Setting: "autoDreamEnabled", Value: "false", Layer: layerSettingsFile, Above: claudeFlagAbove},
+			// The selector's two doors (claudeFlagsOff): its flag, held at its
+			// default with every other, and CLAUDE_MEMORY_STORES.
+			{Setting: "env." + claudeFlagsOff, Value: "1", Layer: layerSettingsFile, Above: claudeFlagAbove},
+			{Setting: "env.CLAUDE_MEMORY_STORES", Value: "", Layer: layerSettingsFile, Above: claudeFlagAbove},
 		},
-		// The consolidation pass (autoDream) and the post-turn pass are model
-		// calls on the server's default, whose spend no run's stream counts.
+		// The consolidation pass (autoDream), the post-turn pass and the
+		// selector that picks up to five topic files for a turn are model calls
+		// of the harness's own, whose spend no run's stream counts.
 		Background: backgroundOff,
 		Loader:     "MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand",
 		WebMarks:   []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
-		Why: "read, not measured (a run needs a login), from the 2.1.330 linux-x64 binary: the directory " +
+		Why: "read from the 2.1.330 linux-x64 binary (its passes need a login to run): the directory " +
 			"(<config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME), the " +
 			"index's `- [Title](file.md)` lines, the loader's 200 lines and 25,000 characters, the env switch's " +
 			"forced_on and the dream setting (both also read in 2.1.310 and 2.1.322), the post-turn pass " +
 			"running only when CLAUDE_CODE_POST_TURN_MEMORY is set, no variable switching the dream pass, and " +
-			"the settings' precedence (claudeFlagAbove)"},
+			"the settings' precedence (claudeFlagAbove); measured on 2.1.330 against a stand-in, the selector " +
+			"(selectRelevantMemories), run only where the flag tengu_moth_copse or CLAUDE_MEMORY_STORES is " +
+			"set, and left out of the result's usage; and both kept shut by the two pins"},
 	CodexName: {State: memoryOff,
 		Pins: []memoryPin{{Setting: "features.memories", Value: "false", Layer: layerCLIFlag,
 			Above: "a `-c` on the app-server's command line (codexPosture), the session-flags layer " +
