@@ -229,9 +229,9 @@ type LLMProvider struct {
 
 	// Workflows turns on the harness's own multi-agent workflows, a script that
 	// starts many agents at once, for the runs launched on this entry. OFF UNLESS
-	// SET: one call can spend what many runs do. Refused on every harness
-	// ([LLMProvider.validateWorkflows]).
-	Workflows bool `yaml:"workflows,omitempty" json:"workflows,omitempty" desc:"Turn on the harness's own multi-agent workflows in executor runs on this entry (default off). Refused on every harness: this release supports turning on none's."`
+	// SET: one call can spend what many runs do. Refused on every harness but
+	// claude-code ([LLMProvider.validateWorkflows]).
+	Workflows bool `yaml:"workflows,omitempty" json:"workflows,omitempty" desc:"Turn on the harness's own multi-agent workflows in executor runs on this entry (default off). claude-code only: refused on every other harness."`
 
 	// RunIn is WHERE a run launched on this entry happens, naming a cell of
 	// providers.sandbox. Empty takes the catalogue's default.
@@ -841,18 +841,25 @@ func (l *LLMProvider) validateEffort(path Path) error {
 	return p.err()
 }
 
+// workflowsHeld is the harnesses whose multi-agent workflows this build turns on
+// for an entry that asks: a run of each is shown to charge their agents, count
+// them toward its turn cap, end them with itself and wait for them (Claude Code,
+// measured on 2.1.330 through the runner's own launch).
+var workflowsHeld = []Harness{HarnessClaudeCode}
+
 // workflowsUnheld is the harnesses with multi-agent workflows of their own this
 // build turns on for no run: one is admitted once a run is shown to charge its
 // agents, hold them to its turn cap and wait for them.
-var workflowsUnheld = []Harness{HarnessClaudeCode, HarnessAntigravityCLI, HarnessCopilot, HarnessGrok,
-	HarnessMuseCode, HarnessKimiCode}
+var workflowsUnheld = []Harness{HarnessAntigravityCLI, HarnessCopilot, HarnessGrok, HarnessMuseCode,
+	HarnessKimiCode}
 
 // validateWorkflows refuses an entry that turns on workflows its harness has not,
-// or ones this build does not turn on ([workflowsUnheld]). ADMISSION, like
-// validateEffort: a newer peer may turn them on, and this build runs the entry
-// as if the field were not set.
+// or ones this build does not turn on ([workflowsUnheld]), and admits those it
+// does ([workflowsHeld]). ADMISSION, like validateEffort: a newer peer may turn
+// them on, and this build runs the entry as if the field were not set.
 func (l *LLMProvider) validateWorkflows(path Path) error {
-	if !l.Workflows || (l.Harness != "" && !l.Harness.Valid()) {
+	if !l.Workflows || (l.Harness != "" && !l.Harness.Valid()) ||
+		slices.Contains(workflowsHeld, Harness(l.HarnessName())) {
 		return nil
 	}
 	why := "has no multi-agent workflows of its own"

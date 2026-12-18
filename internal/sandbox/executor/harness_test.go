@@ -98,19 +98,26 @@ func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 	}
 }
 
-// A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS, AND ITS WEB WHERE THE ENTRY DENIES
-// IT, all on one --disallowedTools, which on 2.1.330 refused them under
-// bypassPermissions, in subagents too. The list takes values until the next
-// flag, so nothing but those names stands before one. Read off the argv the
-// harness was started with, since a run's script adds flags of its own.
+// A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS UNLESS ITS ENTRY TURNS THEM ON, AND
+// ITS WEB WHERE THE ENTRY DENIES IT, all on one --disallowedTools, which on
+// 2.1.330 refused them under bypassPermissions, in subagents too. The list takes
+// values until the next flag, so nothing but those names stands before one, and
+// a run refused nothing has no list. Read off the argv the harness was started
+// with, since a run's script adds flags of its own.
 //
-// Mutation: drop the list, leave a tool off it, or add a second one, in either
-// spelling, where the launch is built or where the script adds its flags.
+// Mutation: drop the list, leave a tool off it, refuse the workflows of a run
+// that turns them on, or add a second list, in either spelling, where the
+// launch is built or where the script adds its flags.
 func TestAClaudeRunIsRefusedItsWorkflowsAndADeniedWeb(t *testing.T) {
 	t.Parallel()
-	for denied, want := range map[bool][]string{false: {"Workflow"}, true: {"Workflow", "WebFetch", "WebSearch"}} {
+	for _, c := range []struct {
+		denied, workflows bool
+		want              []string
+	}{{false, false, []string{"Workflow"}}, {true, false, []string{"Workflow", "WebFetch", "WebSearch"}},
+		{true, true, []string{"WebFetch", "WebSearch"}}, {false, true, nil}} {
+		denied, want := c.denied, c.want
 		runner, b := sessionBox(t, "2.1.330")
-		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied})
+		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied, Workflows: c.workflows})
 		argv := argvOf(t, b)
 		var lists [][]string
 		for i, arg := range argv {
@@ -131,8 +138,13 @@ func TestAClaudeRunIsRefusedItsWorkflowsAndADeniedWeb(t *testing.T) {
 			lists = append(lists, list)
 		}
 		// ONE FLAG: nothing here says whether Claude Code joins a second list or drops the first.
-		if len(lists) != 1 || !slices.Equal(lists[0], want) {
-			t.Errorf("web denied %v: the run is refused %q, want one list of %q: %q", denied, lists, want, argv)
+		switch {
+		case want == nil && len(lists) != 0:
+			t.Errorf("web denied %v, workflows %v: the run is refused %q, want no list: %q", denied, c.workflows,
+				lists, argv)
+		case want != nil && (len(lists) != 1 || !slices.Equal(lists[0], want)):
+			t.Errorf("web denied %v, workflows %v: the run is refused %q, want one list of %q: %q", denied,
+				c.workflows, lists, want, argv)
 		}
 	}
 }

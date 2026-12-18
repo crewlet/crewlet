@@ -899,6 +899,42 @@ func TestNoSettingsFileHoldsAKeyNewerThanTheOldestReleaseItIsHanded(t *testing.T
 	}
 }
 
+// A CLAUDE CODE RUN'S PINNED SETTINGS HOLD ITS WORKFLOWS AS ITS ENTRY SAYS:
+// every pinned settings copy pins CLAUDE_CODE_DISABLE_WORKFLOWS to 1 over a
+// repository's own where the entry does not turn them on, and names it not at
+// all where it does.
+//
+// Mutation: pin the settings copy's switch whatever the entry says, and the run
+// that turns them on goes red.
+func TestAClaudeRunsPinnedSettingsHoldItsWorkflowsSwitch(t *testing.T) {
+	t.Parallel()
+	for on, want := range map[bool]string{false: "1", true: ""} {
+		b := sandbox.NewFakeSandbox("box-1")
+		p := executor.PathsFor(b)
+		if _, err := claude().WriteConfig(t.Context(), b, sandbox.RunRequest{Brief: "x", Workflows: on,
+			Steer: steerWiring}, executor.Session{}, p); err != nil {
+			t.Fatalf("WriteConfig: %v", err)
+		}
+		for _, file := range []string{p.ClaudeSettingsPinned(), p.ClaudeNotesSettingsPinned()} {
+			raw, err := b.ReadFile(t.Context(), file)
+			if err != nil {
+				t.Fatalf("read %s: %v", file, err)
+			}
+			var doc struct {
+				Env map[string]*string `json:"env"`
+			}
+			if err = json.Unmarshal(raw, &doc); err != nil {
+				t.Fatalf("%s is not JSON: %v", file, err)
+			}
+			got, named := doc.Env["CLAUDE_CODE_DISABLE_WORKFLOWS"]
+			if named == on || !on && (got == nil || *got != want) {
+				t.Errorf("workflows %v: %s names CLAUDE_CODE_DISABLE_WORKFLOWS %v (%v), want it 1 off, unnamed on",
+					on, file, named, got)
+			}
+		}
+	}
+}
+
 // pinnedOf is the pinned copy of one of a run's settings files: the file a
 // release that takes the pin is handed in its place ([claudePinGate]).
 func pinnedOf(p executor.Paths, file string) string {

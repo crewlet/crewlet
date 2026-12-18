@@ -63,6 +63,8 @@ type chainMember struct {
 	env map[string]string
 	// webDenied is the entry's `overrides: {web_tools: denied}`.
 	webDenied bool
+	// workflows is the entry's `workflows`.
+	workflows bool
 	// fleet builds the entry under a fleet's sign-in key, as an engine does,
 	// so it has an entry id ([harness.Provider.EntryID]); unset, a drawn one.
 	fleet bool
@@ -122,7 +124,7 @@ func harnessProvider(t *testing.T, m chainMember) *harness.Provider {
 	}
 	provider, err := harness.New(harness.Config{
 		Key: m.key, Harness: m.agent, Model: m.model, StateDir: t.TempDir(),
-		Overrides: overrides, Timeout: time.Minute, Auth: auth, Env: m.env, Plans: plans,
+		Overrides: overrides, Timeout: time.Minute, Auth: auth, Env: m.env, Plans: plans, Workflows: m.workflows,
 	})
 	if err != nil {
 		t.Fatalf("harness.New(%s): %v", m.key, err)
@@ -416,6 +418,35 @@ func TestAnEntrysWebDenialReachesItsExecutor(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// AN ENTRY'S WORKFLOWS REACH ITS EXECUTOR: a run launched on an entry with
+// `workflows: true` is handed to its runner as one that may start its harness's
+// own workflows, and a run on an entry without it is not.
+//
+// Mutation: leave workflows unset in newExecutorRun, or off the launch request,
+// and the entry's run goes out without its workflows.
+func TestAnEntrysWorkflowsReachItsExecutor(t *testing.T) {
+	t.Parallel()
+	for _, on := range []bool{true, false} {
+		t.Run(fmt.Sprintf("workflows %v", on), func(t *testing.T) {
+			t.Parallel()
+			c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code",
+				model: "anthropic/claude-golden", workflows: on})
+			e, runners := launchRigRunners(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
+				Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
+			}))
+			l := launcherOn(e, c, seat, "t1")
+			if _, err := l.LaunchExecutor(t.Context(), launchRequest(l, nil)); err != nil {
+				t.Fatalf("LaunchExecutor: %v", err)
+			}
+			started := runners["claude-code"].Started()
+			if len(started) != 1 || started[0].Workflows != on {
+				t.Fatalf("started %d runs, the first with workflows %v; want one, with workflows %v",
+					len(started), len(started) > 0 && started[0].Workflows, on)
+			}
+		})
 	}
 }
 

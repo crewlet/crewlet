@@ -1412,6 +1412,12 @@ type RunRequest struct {
 	// entry and it never reaches Muse Code's runner.
 	WebDenied bool
 
+	// Workflows is the entry's `workflows`: the run may start its harness's own
+	// multi-agent workflows. Only a harness whose workflows this build holds to
+	// the run's charge and cap is handed it; config refuses it on any other
+	// (docs/concepts/llm-backends.md, "Workflows").
+	Workflows bool
+
 	// MCPServers are the MCP servers the engine hands the run, keyed by
 	// server name: its tool bridge, and the seat's servers that run in its
 	// box. SERVER-LEVEL ONLY — there is no per-tool allowlist, because the
