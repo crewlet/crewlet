@@ -3,6 +3,7 @@ package executor
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -249,12 +250,16 @@ func TestAnAntigravityRunNamesItsContinuedTranscriptsStart(t *testing.T) {
 	}
 }
 
-// GROK IS NEVER ENDED UNDER ITS STOP HOOK'S ASK: the over-watch, which ends a
-// run left holding shells alone, holds while the hook asks, since Grok then
-// rests in it waiting on the engine's word (measured: ended 2.2 s after its
-// answer, the ask cut off); the engine's end still ends it.
+// GROK IS NEVER ENDED UNDER ITS STOP HOOK'S ASK, NOR IN THE TURN ITS NOTE
+// OPENED: the over-watch, which ends a run left holding shells alone, holds
+// while the hook asks and while the turn's beat stands, each only while the
+// process its mark names runs, so a mark a killed hook left holds nothing.
+// Unheld, the watch interrupted Grok 2.2 s after the main agent's answer, its
+// hook mid-ask and the engine having answered only `hold` (measured on 2.0.15).
+// The engine's end still ends it.
 //
-// Mutation: an over-watch blind to the ask.
+// Mutations: an over-watch blind to the ask, or to the beat; a mark held
+// whatever its process.
 func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 	t.Parallel()
 	p := museScriptHome(t, nil)
@@ -265,25 +270,42 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 	if err := os.WriteFile(stdout, []byte(`{"type":"BackgroundTaskStarted"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	over := func() string {
-		return strings.TrimSpace(string(runSh(t, `grokagents() { :; }; grokturn() { echo '"outcome":"Failed"'; }
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	live, dead := strconv.Itoa(os.Getpid()), strconv.Itoa(gone.Process.Pid)
+	for _, tc := range []struct {
+		name  string
+		marks map[string]string // path: the pid it names
+		want  string
+	}{
+		{name: "nothing asks", want: "over"},
+		{name: "its Stop hook asks", marks: map[string]string{p.HoldAsking(): live}, want: "held"},
+		{name: "a killed hook's ask", marks: map[string]string{p.HoldAsking(): dead}, want: "over"},
+		{name: "its note's turn is beaten", marks: map[string]string{p.HoldBeat(): live}, want: "held"},
+		{name: "a killed beat's turn", marks: map[string]string{p.HoldBeat(): dead}, want: "over"},
+		{name: "the engine ended it", marks: map[string]string{p.HoldAsking(): live, p.HoldBeat(): live,
+			p.HoldEnded(): ""}, want: "over"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, path := range []string{p.HoldAsking(), p.HoldBeat(), p.HoldEnded()} {
+				if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+			}
+			for path, pid := range tc.marks {
+				if err := os.WriteFile(path, []byte(pid+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// THE LAST TURN FAILED, which alone ends a run left holding a shell.
+			got := strings.TrimSpace(string(runSh(t, `grokagents() { :; }; grokturn() { echo '"outcome":"Failed"'; }
 if `+grokOver(p)+`; then echo over; else echo held; fi`)))
-	}
-	if got := over(); got != "over" {
-		t.Fatalf("a run left holding a shell is %s, want over", got)
-	}
-	mark := func(path string) {
-		if err := os.WriteFile(path, []byte("1\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mark(p.HoldAsking())
-	if got := over(); got != "held" {
-		t.Errorf("under its Stop hook's ask the run is %s, want held", got)
-	}
-	mark(p.HoldEnded())
-	if got := over(); got != "over" {
-		t.Errorf("told by the engine to end, the run is %s, want over", got)
+			if got != tc.want {
+				t.Errorf("the run is %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 
