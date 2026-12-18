@@ -52,10 +52,16 @@ const (
 	// HeldUnchecked: its box tried, and for a whole check interval no report
 	// landed and the engine turned none away, so its agent was not asked again.
 	HeldUnchecked HeldEnd = "unchecked"
+	// HeldAsked: its agent asked a person, who is asked only once the run ends,
+	// and its box tried to report at rest since: the run parks on its question
+	// though no report landed ([PendingStore.MarkEndedAsked]).
+	HeldAsked HeldEnd = "asked"
 )
 
 // Valid reports whether e is a reason this build records.
-func (e HeldEnd) Valid() bool { return e == HeldSilent || e == HeldUnread || e == HeldUnchecked }
+func (e HeldEnd) Valid() bool {
+	return e == HeldSilent || e == HeldUnread || e == HeldUnchecked || e == HeldAsked
+}
 
 // heardFrom is what the poll has timed of a held job's box.
 type heardFrom struct {
@@ -93,6 +99,9 @@ func (w *Waiter) heldOver(ctx context.Context, run PendingRun, box Sandbox, runn
 	if asker != nil && !asker.AsksHold() {
 		asker = nil
 	}
+	if w.endedForQuestion(ctx, run, box, asker) {
+		return true
+	}
 	seen, timed := w.timeHold(run)
 	if !timed {
 		return false
@@ -121,6 +130,38 @@ func (w *Waiter) heldOver(ctx context.Context, run PendingRun, box Sandbox, runn
 			"agent", run.AgentHandle, "sandbox_id", run.SandboxID, "harness", run.Harness,
 			"reason", string(why), "answered", answered, "unheard_seconds", now.Sub(seen.landed).Seconds(),
 			"detail", why.said()+"; the run is ended and its turn resumed with what it did")
+	}
+	return marked
+}
+
+// endedForQuestion ends run's job once its box has tried to report at rest since
+// its agent asked a person, whether or not the report landed: only the run's end
+// puts the question to them, and a report the engine turned away would hold it.
+// The store judges the order on its own clock ([PendingStore.MarkEndedAsked]).
+func (w *Waiter) endedForQuestion(ctx context.Context, run PendingRun, box Sandbox, asker HoldAsker) bool {
+	hold := run.JobHold()
+	if asker == nil || !hold.Asked() || run.EngineAnswers() || hold.AskedAt.IsZero() || hold.Ended != "" {
+		return false
+	}
+	read := time.Now()
+	tries, err := asker.HoldTries(ctx, box, run.Handle())
+	if err != nil || tries.Rested == nil {
+		return false
+	}
+	row, cancel := w.rowContext(ctx)
+	defer cancel()
+	marked, err := w.pending.MarkEndedAsked(row, run.TurnID, run.LaunchID, max(*tries.Rested, 0), read)
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_held_run_end_unrecorded", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+			"reason", string(HeldAsked), "error", err.Error(),
+			"detail", "a run held open asked a person and its box has rested since, and its record could not say "+
+				"it is over; the next poll asks again")
+		return false
+	}
+	if marked {
+		log.InfoContext(ctx, "sandbox_held_run_ended", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+			"agent", run.AgentHandle, "sandbox_id", run.SandboxID, "harness", run.Harness, "reason", string(HeldAsked),
+			"detail", HeldAsked.said()+"; the run is ended and parks on its question")
 	}
 	return marked
 }
@@ -264,6 +305,8 @@ func (e HeldEnd) said() string {
 	case HeldUnchecked:
 		return "the run was held open for work still running, and no report of its box had reached the engine for a whole " +
 			"check interval, so its agent could not be asked again"
+	case HeldAsked:
+		return "the run was held open for work still running, and its agent asked a person, who is asked once it ends"
 	}
 	// A later build's reason, which this one cannot say.
 	return "the run was held open for work still running, and the node that launched it could not go on holding it"

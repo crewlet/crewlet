@@ -187,7 +187,8 @@ func TestAnOpenCodeRunThatAsksEndsOnTheEnginesWordAlone(t *testing.T) {
 // the session under its first id, which OpenCode admits once.
 //
 // Mutations: report the note heard as it is given; give a repeat another id; go
-// silent while the agent works; hold the run on a note that was never delivered.
+// silent while the agent works; hold the run on a note that was never delivered;
+// keep a beat as a rest.
 func TestAnEnginesNoteOpensOneTurnOfAnOpenCodeRun(t *testing.T) {
 	t.Parallel()
 	const say, id = `{"answer":{"do":"say","say":"What now?","said":1,"wait_seconds":100}}`, "msg_0123456789abcdef0123456700000001"
@@ -211,6 +212,13 @@ func TestAnEnginesNoteOpensOneTurnOfAnOpenCodeRun(t *testing.T) {
 	if !reflect.DeepEqual(play.prompted, []map[string]any{note}) {
 		t.Errorf("it said %v, want %v once", play.prompted, note)
 	}
+	// A BEAT IS NO REST: the record keeps when the agent last rested, which a run
+	// that asked a person ends on (sandbox.HeldAsked).
+	play = playHold(t, nil, rests, say, holdAnswer,
+		h.emit(h.of("session.execution.started", "ses_main"), delivered), `{"tick":100000}`, holdAnswer)
+	if want := []string{"1100.00", "-", "200", "1000.00"}; !reflect.DeepEqual(play.tries, want) {
+		t.Errorf("in a turn it kept %v, want %v", play.tries, want)
+	}
 
 	for name, steps := range map[string][]string{
 		"never delivered": {rests, say, holdAnswer, `{"tick":60000}`, say},
@@ -233,7 +241,7 @@ func TestAnEnginesNoteOpensOneTurnOfAnOpenCodeRun(t *testing.T) {
 // engine's own 502 or 503 is a turn away.
 //
 // Mutations: end on a failed try; ask again at once; count a proxy's 503 as the
-// engine's; keep no record of a try nothing answered.
+// engine's; keep no record of a try nothing answered, or of its rest.
 func TestAnOpenCodeRunAsksUntilTheEngineAnswers(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -263,7 +271,7 @@ func TestAnOpenCodeRunAsksUntilTheEngineAnswers(t *testing.T) {
 			if len(play.asked) != 1 || (play.word != "") != c.ends {
 				t.Errorf("it asked %d times and left %q before its wait was out", len(play.asked), play.word)
 			}
-			if len(play.tries) != 3 || play.tries[2] != c.answered || (play.tries[1] != "-") != c.away {
+			if len(play.tries) != 4 || play.tries[2] != c.answered || (play.tries[1] != "-") != c.away || play.tries[3] != play.tries[0] {
 				t.Errorf("it kept %v, want %s, turned away: %v", play.tries, c.answered, c.away)
 			}
 			if c.ends {

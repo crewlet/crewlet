@@ -335,6 +335,8 @@ func TestEveryQuestionDeclaresAPosture(t *testing.T) {
 		// half of what it remembers.
 		"seat_harness_memory": "decided_by:" + string(authz.ActionSeatTrailRead),
 		"seat_harness_file":   "decided_by:" + string(authz.ActionSeatTrailRead),
+		// A SEAT'S PENDING FOLLOW-UPS, its model's words (ADR-0212).
+		"seat_followups": "decided_by:" + string(authz.ActionSeatTrailRead),
 		// A SEAT'S BROWSER'S STATE, decided as a watch of it is.
 		"executor_browser": "decided_by:" + string(authz.ActionBrowserWatch),
 

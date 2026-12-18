@@ -2987,6 +2987,14 @@ type PendingStore interface {
 	// MarkEndedAtTurnCap.
 	MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd, answered int) (bool, error)
 
+	// MarkEndedAsked records that the launching node's poll ended the job named
+	// for the person it asked ([HeldAsked]), on the terms of MarkEndedAtTurnCap
+	// and only where the job asked a person, whom the engine does not answer
+	// for ([PendingRun.EngineAnswers]), and its box tried to report at rest after
+	// the question was recorded: rested before read, on this node's monotonic
+	// clock ([RunHold.AskedAt]).
+	MarkEndedAsked(ctx context.Context, turnID, launch string, rested time.Duration, read time.Time) (bool, error)
+
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
 	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefused],
@@ -3931,8 +3939,9 @@ type LaunchRecord struct {
 	EndedPastHarness bool `json:"ended_past_harness,omitempty"`
 
 	// EndedHeld says the launching node's poll ENDED THIS JOB WHILE IT WAS HELD
-	// OPEN (heldsilent.go), and why, on the terms of EndedPastHarness: an older
-	// build carries it unread.
+	// OPEN (heldsilent.go), and why, on the terms of EndedPastHarness, except
+	// [HeldAsked]: that job keeps its question and parks on it. An older build
+	// carries it unread.
 	EndedHeld HeldEnd `json:"ended_held,omitempty"`
 	// EndedHeldAnswer is the HTTP status the engine last answered a report of a
 	// job ended as [HeldUnchecked]; zero where its box got no answer.

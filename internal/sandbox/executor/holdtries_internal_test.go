@@ -13,8 +13,8 @@ import (
 // and one that cannot be read is an error, never "no try", which would end the
 // run of a box that is there.
 //
-// Mutations: read a record that is no record as none; leave the turned-away try
-// out; subtract the other way.
+// Mutations: read a record that is no record as none; leave the turned-away or
+// the resting try out; subtract the other way.
 func TestABoxesTriesAreReadAsAges(t *testing.T) {
 	t.Parallel()
 	s := func(n float64) *time.Duration { return new(time.Duration(n * float64(time.Second))) }
@@ -24,17 +24,19 @@ func TestABoxesTriesAreReadAsAges(t *testing.T) {
 		bad  bool
 	}{
 		"no try":                         {out: "\n500.5\n"},
-		"answered":                       {out: "480.5 - 200\n\n500.5\n", want: sandbox.HoldTries{Last: s(20), Answered: 200}},
-		"turned away before":             {out: "480.5 400.5 500\n\n500.5\n", want: sandbox.HoldTries{Last: s(20), TurnedAway: s(100), Answered: 500}},
-		"no answer":                      {out: "480 - 0\n\n500\n", want: sandbox.HoldTries{Last: s(20)}},
-		"without its line's end":         {out: "480 - 200\n500\n", want: sandbox.HoldTries{Last: s(20), Answered: 200}},
-		"a clock that was set back":      {out: "900 - 200\n\n500\n", want: sandbox.HoldTries{Last: s(-400), Answered: 200}},
-		"no clock":                       {out: "480 - 200\n\n", bad: true},
-		"cut short":                      {out: "480 -\n\n500\n", bad: true},
-		"a time that is none":            {out: "NaN - 200\n\n500\n", bad: true},
-		"a turn away that is no time":    {out: "480 soon 200\n\n500\n", bad: true},
-		"a status that is none":          {out: "480 - fine\n\n500\n", bad: true},
-		"a time past any a box can keep": {out: "1e300 - 200\n\n500\n", bad: true},
+		"answered":                       {out: "480.5 - 200 -\n\n500.5\n", want: sandbox.HoldTries{Last: s(20), Answered: 200}},
+		"turned away before":             {out: "480.5 400.5 500 -\n\n500.5\n", want: sandbox.HoldTries{Last: s(20), TurnedAway: s(100), Answered: 500}},
+		"at rest before":                 {out: "480.5 - 503 300.5\n\n500.5\n", want: sandbox.HoldTries{Last: s(20), Answered: 503, Rested: s(200)}},
+		"no answer":                      {out: "480 - 0 -\n\n500\n", want: sandbox.HoldTries{Last: s(20)}},
+		"without its line's end":         {out: "480 - 200 -\n500\n", want: sandbox.HoldTries{Last: s(20), Answered: 200}},
+		"a clock that was set back":      {out: "900 - 200 -\n\n500\n", want: sandbox.HoldTries{Last: s(-400), Answered: 200}},
+		"no clock":                       {out: "480 - 200 -\n\n", bad: true},
+		"cut short":                      {out: "480 - 200\n\n500\n", bad: true},
+		"a time that is none":            {out: "NaN - 200 -\n\n500\n", bad: true},
+		"a turn away that is no time":    {out: "480 soon 200 -\n\n500\n", bad: true},
+		"a status that is none":          {out: "480 - fine -\n\n500\n", bad: true},
+		"a rest that is no time":         {out: "480 - 200 idle\n\n500\n", bad: true},
+		"a time past any a box can keep": {out: "1e300 - 200 -\n\n500\n", bad: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -43,7 +45,8 @@ func TestABoxesTriesAreReadAsAges(t *testing.T) {
 				t.Fatalf("read with error %v, want one: %v", err, c.bad)
 			}
 			same := func(a, b *time.Duration) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
-			if !same(got.Last, c.want.Last) || !same(got.TurnedAway, c.want.TurnedAway) || got.Answered != c.want.Answered {
+			if !same(got.Last, c.want.Last) || !same(got.TurnedAway, c.want.TurnedAway) || got.Answered != c.want.Answered ||
+				!same(got.Rested, c.want.Rested) {
 				t.Errorf("read as %+v, want %+v", got, c.want)
 			}
 		})
@@ -73,12 +76,15 @@ func TestTheBoxIsAskedWhenItLastReported(t *testing.T) {
 	if tries, err := r.HoldTries(t.Context(), box, sandbox.RunHandle{}); err != nil || tries != (sandbox.HoldTries{}) {
 		t.Fatalf("a job that made no report reads %+v, %v", tries, err)
 	}
-	if err := execOK(t.Context(), box, `printf '%s - 503\n' "$(`+holdClock+`)" > `+paths.HoldTries(), "writing a try"); err != nil {
+	if err := execOK(t.Context(), box, `printf '%s - 503 -\n' "$(`+holdClock+`)" > `+paths.HoldTries(), "writing a try"); err != nil {
 		t.Fatal(err)
 	}
 	tries, err := r.HoldTries(t.Context(), box, sandbox.RunHandle{})
 	if err != nil || tries.Last == nil || *tries.Last < 0 || *tries.Last > sandbox.HoldBeat || tries.TurnedAway != nil || tries.Answered != 503 {
 		t.Fatalf("a report just made reads %+v, %v", tries, err)
+	}
+	if err := os.WriteFile(paths.HoldTries()+".next", []byte("480 - 200 -\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	for _, file := range []string{paths.HoldURL(), paths.HoldURLFresh()} {
 		if err := os.WriteFile(file, []byte("https://engine.example.com/hold"), 0o600); err != nil {
@@ -88,7 +94,7 @@ func TestTheBoxIsAskedWhenItLastReported(t *testing.T) {
 	if err := r.ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
-	for _, file := range []string{paths.HoldURL(), paths.HoldURLFresh(), paths.HoldTries()} {
+	for _, file := range []string{paths.HoldURL(), paths.HoldURLFresh(), paths.HoldTries(), paths.HoldTries() + ".next"} {
 		if _, err := os.Stat(file); !os.IsNotExist(err) {
 			t.Errorf("%s outlived its job: %v", file, err)
 		}

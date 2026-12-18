@@ -451,3 +451,51 @@ func TestAnEndForSilenceIsRecordedAndSaysWhy(t *testing.T) {
 		}
 	}
 }
+
+// A HELD RUN WHOSE AGENT ASKED A PERSON ENDS ONCE ITS BOX RESTS SINCE, whether
+// or not a report lands, since only its end puts the question to them: it parks
+// on its question, recorded as stopped to ask, not failed. A box in a turn, or
+// at rest only before the question, holds on.
+//
+// Mutations: end on any rest; take a turn's try for a rest; collect it without
+// its question.
+func TestAHeldRunThatAskedAPersonEndsOnceItsBoxRestsSince(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	rig.launch("t1")
+	rig.coordinator.countRun("swe", StatusRunning)
+	state := JobRunning
+	rig.polls(&state)
+	rig.reports("t1", atRest(0, subWork))
+	var rested *time.Duration
+	rig.runner.HoldAsks = true
+	rig.runner.Tries = func() (HoldTries, error) {
+		return HoldTries{Last: new(time.Second), TurnedAway: new(time.Second), Answered: 503, Rested: rested}, nil
+	}
+	rig.ask("t1", whichBranch())
+	for _, held := range []struct {
+		name   string
+		rested *time.Duration
+	}{{"in a turn", nil}, {"at rest before it asked", new(time.Hour)}} {
+		rested = held.rested
+		rig.now = rig.now.Add(time.Minute)
+		if fired := rig.tick(); fired != 0 {
+			t.Fatalf("%s: fired %d, recorded %q", held.name, fired, rig.get("t1").Launch.EndedHeld)
+		}
+	}
+	rested = new(30 * time.Second)
+	if fired := rig.tick(); fired != 1 || rig.get("t1").Launch.EndedHeld != HeldAsked {
+		t.Fatalf("at rest since it asked: fired %d, recorded %q", fired, rig.get("t1").Launch.EndedHeld)
+	}
+	rig.runner.Finish(Result{Text: "asked which branch"})
+	payload, ev := rig.completion("t1")
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+		t.Fatalf("OnCompleted: %v", err)
+	}
+	if got := rig.get("t1"); got.Status != StatusAwaiting || got.Question != whichBranch().Question {
+		t.Fatalf("collected as %q with question %q, want it parked on its question", got.Status, got.Question)
+	}
+	if recs, asked := rig.collected(), rig.questions(); len(recs) != 1 || recs[0].Failed || len(asked) != 1 {
+		t.Errorf("recorded %+v and asked %+v, want its own end and its question put", recs, asked)
+	}
+}

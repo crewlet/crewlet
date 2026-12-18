@@ -82,6 +82,9 @@ const stateFor = (file, main, hold, prompt) => {
       failed = JSON.stringify({ type: "error", timestamp: Date.now(), sessionID: main, error }) + "\n"
     }
   }
+  // MEASURED on OpenCode 2.3.2, not inferred: a sub-agent runs in a session of
+  // its own, created with its parent's id, and a shell's info.metadata.sessionID
+  // is the session that ran it, the sub-agent's for its own commands.
   const on = {
     "session.created": (d) => {
       parent.set(d.sessionID, d.parentID)

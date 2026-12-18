@@ -198,38 +198,48 @@ func TestWithEnvMatchesWholeEntriesAndTakesWhatTheyStarted(t *testing.T) {
 }
 
 // AN EMPTY ENVIRONMENT IS READ AGAIN WHILE ITS PROCESS STARTS A PROGRAM, and
-// taken as it is where the process started with none or holds no memory.
+// taken as it is once the execve is over (start_code set), or where the process
+// is a kernel thread or exiting. Mid-execve env_start equals env_end while the
+// kernel counts the strings out, and vsize can read zero: neither says it is
+// over (both measured).
 //
-// Mutation: take the first reading, and the marked process is nobody's.
+// Mutation: take the first reading; judge by env_start and env_end alone; or
+// take a zero vsize as empty for good, and a marked process is nobody's.
 func TestWithEnvReadsAgainWhileAProcessStartsAProgram(t *testing.T) {
 	t.Parallel()
-	// The fields from 23, vsize, to 51, env_end.
-	line := func(pid int, size, start, end string) string {
+	const kthread, exiting, plain = "2097152", "4", "4194560"
+	// Field 9, the flags, and 23, vsize, to 51, env_end, with 26, start_code.
+	line := func(pid int, flags, size, code, start, end string) string {
 		head := strings.Fields(treeLine(pid, 1, "R"))[:22]
+		head[8] = flags
 		rest := slices.Repeat([]string{"1"}, 29)
-		rest[0], rest[27], rest[28] = size, start, end
+		rest[0], rest[3], rest[27], rest[28] = size, code, start, end
 		return strings.Join(append(head, rest...), " ") + "\n"
 	}
 	table := fakeTable(map[string]fakeProc{
 		"1":  {line: treeLine(1, 0, "S")},
-		"10": {line: line(10, "4096", "0", "0")},
-		"11": {line: line(11, "4096", "700", "700")},
-		"12": {line: line(12, "0", "0", "0")},
+		"10": {line: line(10, plain, "4096", "0", "0", "0")},
+		"11": {line: line(11, plain, "4096", "4096", "700", "700")},
+		"12": {line: line(12, kthread, "0", "0", "0", "0")},
+		"13": {line: line(13, plain, "0", "0", "700", "700")},
+		"14": {line: line(14, exiting, "4096", "0", "0", "0")},
 	}, nil)
 	reads := map[int]int{}
 	table.environ = func(pid int) ([]byte, error) {
 		reads[pid]++
-		if pid == 10 && reads[pid] == 3 {
+		if pid == 10 && reads[pid] == 3 || pid == 13 && reads[pid] == 2 {
 			return []byte("MARK=b1\x00"), nil
 		}
 		return nil, nil
 	}
 	got, err := table.withEnv("MARK=b1")
-	if err != nil || !slices.Equal(pids(got), []int{10}) {
-		t.Fatalf("withEnv = %v, %v; want 10", pids(got), err)
+	if err != nil || !slices.Equal(pids(got), []int{10, 13}) {
+		t.Fatalf("withEnv = %v, %v; want 10 and 13", pids(got), err)
 	}
-	if reads[11] != 1 || reads[12] != 1 {
-		t.Errorf("the settled ones were read %d and %d times, want once each", reads[11], reads[12])
+	for _, pid := range []int{11, 12, 14} {
+		if reads[pid] != 1 {
+			t.Errorf("settled %d was read %d times, want once", pid, reads[pid])
+		}
 	}
 }
 
@@ -279,6 +289,63 @@ func TestEndAsksOnceAndKillsOnlyOnceTheGraceIsOver(t *testing.T) {
 		}
 		if !slices.Equal(sent, want) {
 			t.Fatalf("signals sent:\n%v\nwant:\n%v", sent, want)
+		}
+	})
+}
+
+// WHAT NO LISTING SEES IS ENDED WHERE THE KERNEL SAYS IT IS THERE. The first
+// three listings miss a process of the job, as a chain forking and exiting
+// faster than /proc is read is missed: two of them in a row are empty, which
+// [End] takes for nothing left. With gone open until the kernel says so, the
+// listing goes on, finds it, asks it, and ends once gone closes.
+//
+// Mutation: take two empty listings as the end, and it is never signalled.
+func TestEndUntilListsOnUntilTheKernelSaysNothingIsLeft(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		began, gone := time.Now(), make(chan struct{})
+		hidden, alive, listings := Running{PID: 1001, Start: "boot:1"}, true, 0
+		var sent []sentAt
+		err := end(t.Context(), ending{
+			told: map[Running]bool{}, sent: map[Running]bool{}, gone: gone,
+			alive: func(Running) (bool, error) { return alive, nil },
+			list: func() ([]Running, error) {
+				if listings++; listings <= 3 || !alive {
+					return nil, nil
+				}
+				return []Running{hidden}, nil
+			},
+			send: func(r Running, sig os.Signal) error {
+				sent = append(sent, sentAt{r.PID, sig, time.Since(began)})
+				if sig == syscall.SIGTERM && alive {
+					alive = false
+					close(gone)
+				}
+				return nil
+			},
+		}, 5*time.Second, time.Second)
+		want := []sentAt{{1001, syscall.SIGTERM, endScan}, {1001, syscall.SIGCONT, endScan}}
+		if err != nil || !slices.Equal(sent, want) {
+			t.Fatalf("signals sent %v (%v), want it asked once it was listed:\n%v", sent, err, want)
+		}
+	})
+}
+
+// WHAT THE KERNEL STILL HAS IS SAID, after the bound, though no listing names
+// it: a supervisor whose wait has not answered ECHILD does not read as done.
+//
+// Mutation: go by the listings in the kill, and it reads as ended at once.
+func TestEndUntilSaysWhatNoListingNamesIsStillThere(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const wait = 3 * time.Second
+		began := time.Now()
+		err := EndUntil(t.Context(), func() ([]Running, error) { return nil, nil }, make(chan struct{}), 0, wait)
+		if err == nil || !strings.Contains(err.Error(), "no listing names it") {
+			t.Fatalf("EndUntil = %v, want the process no listing named said", err)
+		}
+		if took := time.Since(began); took != wait {
+			t.Errorf("it gave up after %v, want %v", took, wait)
 		}
 	})
 }

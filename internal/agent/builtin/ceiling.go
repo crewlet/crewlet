@@ -183,8 +183,9 @@ func composeCeiling(ctx context.Context, turn *turnctx.Turn, seat string, r Requ
 }
 
 // ceilingActingAs composes the ceiling of whom a turn acts as on this node: a
-// seat as the directory holds it now, a credential narrowed here
-// ([credentialCeiling]), nobody as none and a stranger as one.
+// seat as the directory holds it now, within any grants its carrier pinned
+// ([heldThen]), a credential narrowed here ([credentialCeiling]), nobody as
+// none and a stranger as one.
 func ceilingActingAs(ctx context.Context, as types.ActsAs, r Requesters) (authz.Ceiling, error) {
 	switch as.Kind {
 	case types.ActsAsSeat:
@@ -194,6 +195,9 @@ func ceilingActingAs(ctx context.Context, as types.ActsAs, r Requesters) (authz.
 		requester, err := r.Requester(ctx, as.Seat)
 		if err != nil {
 			return authz.Ceiling{}, fmt.Errorf("builtin: compose requester %s: %w", as.Seat, err)
+		}
+		if as.Within != nil {
+			requester.Grants = heldThen(requester.Grants, *as.Within)
 		}
 		return authz.Ceiling{Kind: authz.CeilingRequester, Principal: requester}, nil
 	case types.ActsAsCredential:
@@ -217,10 +221,10 @@ func unknownSender(turn *turnctx.Turn, seat string) bool {
 
 // WorkingForCeiling is the ceiling of a turn a hand-on woke, composed again on
 // this node from whoever it carried ([types.WorkingFor]): a seat requester as
-// the directory holds them now, so a revocation since applies (the seat
-// itself, carried back, is its own work); a credential narrowed again, never
-// widened ([credentialCeiling]); a stranger, or a kind this build does not
-// know, as a stranger.
+// the directory holds them now, so a revocation since applies, within any
+// grants the carrier pinned (the seat itself, carried back, is its own work);
+// a credential narrowed again, never widened ([credentialCeiling]); a
+// stranger, nobody, or a kind this build does not know, as a stranger.
 //
 // Exported for internal/engine's merge-queue close of a landed change's work
 // item, a write made after the enqueuing turn ended, so it reads this same
@@ -231,6 +235,15 @@ func WorkingForCeiling(ctx context.Context, w types.WorkingFor, seat string, r R
 	error) {
 
 	return ceilingActingAs(ctx, types.ActingAs(seat, "", "", nil, &w), r)
+}
+
+// heldThen is the grants now holds that then held too, each set expanded
+// (iam.Expand) so an admin grant gained since does not bring back every app:
+// a pinned requester never holds more than the handing turn did, and an
+// empty then holds nothing.
+func heldThen(now, then []iam.Grant) []iam.Grant {
+	held := iam.Expand(then)
+	return slices.DeleteFunc(iam.Expand(now), func(g iam.Grant) bool { return !slices.Contains(held, g) })
 }
 
 // workingForOf is whom a turn's hand-on works for ([types.WorkingFor]), on an

@@ -163,9 +163,11 @@ func everySeam(t *testing.T) queries.Sources {
 		SessionObjects:   failingObjects{},
 		// A SEAT'S HARNESS MEMORY, holding none.
 		HarnessMemory: emptyHarness{},
-		Config:        surface,
-		Work:          emptyWork{},
-		Pages:         emptyPages{},
+		// A SEAT'S FOLLOW-UPS, holding none.
+		FollowUps: &stubFollowUps{},
+		Config:    surface,
+		Work:      emptyWork{},
+		Pages:     emptyPages{},
 		// THE SEARCH INDEX IS ITS OWN SEAM, so a node with a board and
 		// no index is a real shape this sweep can describe.
 		WorkSearch: emptyWork{},
@@ -551,6 +553,7 @@ var readOutsideTheDashboard = map[string]string{
 	"research_search":   "Ask Crewlet's search_web, over GET /research/search (ADR-0151)",
 	"code_repo_readers": "an admin's script: GET /gitlet/repos/{name}/readers, as docs/guides/gitlet.md prints it",
 	"advisor_capacity":  "the Advisor's deep run and an admin's script: GET /advisor/capacity (docs/guides/advisor.md)",
+	"seat_followups":    "a person's assistant or script finding the id cancel_followup names (docs/reference/api-endpoints.md)",
 }
 
 // AND THE SWEEP ITSELF CANNOT GO QUIET.

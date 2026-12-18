@@ -15,8 +15,8 @@ import (
 // THE EXECUTOR LOG'S SUBJECTS (package doc, "Subjects, scopes and the five
 // records"): a CONVERSATION's subject orders every record about it, so the rules
 // over a whole conversation are decided from one snapshot and ordered by the
-// broker; a SEAT's carries the one record that removes all the seat holds here
-// once the company removed the seat.
+// broker; a SEAT's carries the record that removes all the seat holds here once
+// the company removed the seat, and every record of the seat's follow-ups.
 //
 // A conversation's id is the seat's handle, a dot and [ConversationID] of its
 // key. The key, a surface's opaque identity for a thread, issue or channel, may
@@ -34,7 +34,7 @@ const (
 	// a turn of it.
 	KindConversation ObjectKind = "conversation"
 
-	// KindSeat is one seat: the subject of its removal.
+	// KindSeat is one seat: the subject of its removal and its follow-ups.
 	KindSeat ObjectKind = "seat"
 
 	// KindEviction is a node's eviction from THIS log, or its readmission.

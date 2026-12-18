@@ -1390,19 +1390,23 @@ func (r *Reader) SessionHeld(ctx context.Context, sessionID string, fresh statel
 	return held, nil
 }
 
-// handlesStatement is every seat holding a session, in order, and
-// harnessHandlesStatement every seat holding a harness file; each with its
-// page after a handle.
+// handlesStatement is every seat holding a session, in order,
+// harnessHandlesStatement every seat holding a harness file, and
+// followUpHandlesStatement every seat holding a follow-up; each with its page
+// after a handle.
 const (
 	handlesStatement = `
 	SELECT DISTINCT agent_handle FROM executor_sessions WHERE agent_handle > ? ORDER BY agent_handle`
 	harnessHandlesStatement = `
 	SELECT DISTINCT agent_handle FROM executor_harness_files WHERE agent_handle > ? ORDER BY agent_handle`
+	followUpHandlesStatement = `
+	SELECT DISTINCT agent_handle FROM executor_followups WHERE agent_handle > ? ORDER BY agent_handle`
 )
 
-// Handles is every seat that holds a row here, a session or a harness file,
-// in order, at the level fresh asks for: what a seat's retirement matches the
-// departed seat against when its record has lost the seat's handle.
+// Handles is every seat that holds a row here, a session, a harness file or a
+// follow-up, in order, at the level fresh asks for: what a seat's retirement
+// matches the departed seat against when its record has lost the seat's
+// handle.
 //
 // An answer that may be missing a seat is [ErrIncomplete], never a shorter
 // list: an undecodable record may hold exactly the departed seat's rows, and a
@@ -1458,58 +1462,62 @@ func (r *Reader) HandlesPage(ctx context.Context, after string, fresh statelog.F
 	return out, nil
 }
 
-// seatHandles is every seat after `after` holding a session or a harness
-// file, in order, while take keeps them: the two tables' handles merged here
-// rather than by a UNION, which sorts the two lists whole to merge them.
+// handleCursor is one table's ordered handles, read one ahead.
+type handleCursor struct {
+	rows   *sql.Rows
+	handle string
+	ok     bool
+}
+
+// advance reads the cursor's next handle.
+func (c *handleCursor) advance() error {
+	if c.ok = c.rows.Next(); !c.ok {
+		return c.rows.Err()
+	}
+	return c.rows.Scan(&c.handle)
+}
+
+// seatHandles is every seat after `after` holding a session, a harness file
+// or a follow-up, in order, while take keeps them: the tables' handles merged
+// here rather than by a UNION, which sorts the lists whole to merge them.
 func seatHandles(ctx context.Context, tx *sql.Tx, after string, take func(string) bool) ([]string, error) {
-	sessions, err := tx.QueryContext(ctx, handlesStatement, after)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = sessions.Close() }()
-	harness, err := tx.QueryContext(ctx, harnessHandlesStatement, after)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = harness.Close() }()
-	next := func(rows *sql.Rows) (string, bool, error) {
-		if !rows.Next() {
-			return "", false, rows.Err()
+	var cursors []*handleCursor
+	defer func() {
+		for _, c := range cursors {
+			_ = c.rows.Close()
 		}
-		var handle string
-		scanErr := rows.Scan(&handle)
-		return handle, scanErr == nil, scanErr
-	}
-	a, aOK, err := next(sessions)
-	if err != nil {
-		return nil, err
-	}
-	b, bOK, err := next(harness)
-	if err != nil {
-		return nil, err
+	}()
+	for _, statement := range []string{handlesStatement, harnessHandlesStatement, followUpHandlesStatement} {
+		rows, err := tx.QueryContext(ctx, statement, after)
+		if err != nil {
+			return nil, err
+		}
+		c := &handleCursor{rows: rows}
+		cursors = append(cursors, c)
+		if err = c.advance(); err != nil {
+			return nil, err
+		}
 	}
 	var out []string
-	for aOK || bOK {
-		handle := a
-		if !aOK || (bOK && b < a) {
-			handle = b
+	for {
+		handle, found := "", false
+		for _, c := range cursors {
+			if c.ok && (!found || c.handle < handle) {
+				handle, found = c.handle, true
+			}
 		}
-		if !take(handle) {
+		if !found || !take(handle) {
 			return out, nil
 		}
 		out = append(out, handle)
-		if aOK && a == handle {
-			if a, aOK, err = next(sessions); err != nil {
-				return nil, err
-			}
-		}
-		if bOK && b == handle {
-			if b, bOK, err = next(harness); err != nil {
-				return nil, err
+		for _, c := range cursors {
+			if c.ok && c.handle == handle {
+				if err := c.advance(); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
-	return out, nil
 }
 
 // SealedCount is how many session, media, summary and harness file objects sit

@@ -23,7 +23,8 @@ func newHolder(f flags, getenv func(string) string, warn io.Writer) (*holder, er
 	if err != nil {
 		return nil, err
 	}
-	return &holder{to: to, tries: f.tries, away: lastAway(f.tries), said: f.said, pace: defaultPacing,
+	away, rested := lastTries(f.tries)
+	return &holder{to: to, tries: f.tries, away: away, rested: rested, said: f.said, pace: defaultPacing,
 		clock: holdClock, beat: holdBeat, warn: warn}, nil
 }
 
@@ -75,8 +76,9 @@ type holdWord struct {
 type holder struct {
 	to    *route
 	tries string
-	// away is the last try the engine turned away, as tries keeps it.
-	away string
+	// away is the last try the engine turned away, and rested the last made with
+	// the agent at rest, as tries keeps them.
+	away, rested string
 	// said is the last message the run's agent was given, its turn over.
 	said  int
 	pace  pacing
@@ -189,7 +191,7 @@ func (h *holder) try(ctx context.Context, r holdReport) (status int, word holdWo
 		return 0, holdWord{}, 0 // of strings and numbers: never
 	}
 	turnedAway := false
-	defer func() { h.keep(status, turnedAway) }()
+	defer func() { h.keep(status, turnedAway, r.Working) }()
 	call, cancel := context.WithTimeout(ctx, h.pace.callBound)
 	defer cancel()
 	req, err := http.NewRequestWithContext(call, http.MethodPost, h.to.url, bytes.NewReader(body))
@@ -217,13 +219,17 @@ func (h *holder) try(ctx context.Context, r holdReport) (status int, word holdWo
 }
 
 // keep writes the record the engine reads when no report reaches it, as
-// hold_ask.js does and internal/sandbox/executor's Paths.HoldTries says.
-func (h *holder) keep(status int, turnedAway bool) {
+// hold_ask.js does and internal/sandbox/executor's Paths.HoldTries says: a
+// turn's beat (working) is never a try at rest.
+func (h *holder) keep(status int, turnedAway, working bool) {
 	now := h.clock()
 	if turnedAway {
 		h.away = now
 	}
-	err := os.WriteFile(h.tries+".next", []byte(fmt.Sprintf("%s %s %d\n", now, h.away, status)), 0o600)
+	if !working {
+		h.rested = now
+	}
+	err := os.WriteFile(h.tries+".next", []byte(fmt.Sprintf("%s %s %d %s\n", now, h.away, status, h.rested)), 0o600)
 	if err == nil {
 		err = os.Rename(h.tries+".next", h.tries)
 	}
@@ -233,14 +239,15 @@ func (h *holder) keep(status int, turnedAway bool) {
 	}
 }
 
-// lastAway is the last try turned away that the record at path names, `-` for
-// none: a run's reports are several processes' ([runCodexHold]).
-func lastAway(path string) string {
+// lastTries is the last try turned away and the last made at rest that the
+// record at path names, `-` for none: a run's reports are several processes'
+// ([runCodexHold]).
+func lastTries(path string) (away, rested string) {
 	raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
-	if fields := strings.Fields(string(raw)); err == nil && len(fields) == 3 {
-		return fields[1]
+	if fields := strings.Fields(string(raw)); err == nil && len(fields) == 4 {
+		return fields[1], fields[3]
 	}
-	return "-"
+	return "-", "-"
 }
 
 // holdClock is internal/sandbox/executor's holdClock, by its rule: the seconds

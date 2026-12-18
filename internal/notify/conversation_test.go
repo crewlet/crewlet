@@ -165,6 +165,31 @@ func TestAScheduleConversationIsKnownByItsPrefixAlone(t *testing.T) {
 	}
 }
 
+// A FOLLOW-UP CONTINUES THE CONVERSATION ITS SCHEDULING TURN WAS ON, and
+// one scheduled from no conversation keys one of its own, which nobody can
+// reply into, as a schedule's (ADR-0212). Its partition is its own either
+// way, so a fire is never merged with that conversation's messages.
+//
+// Mutation: key a follow-up of no conversation without the prefix, or let
+// [notify.Derived] take it for a conversation, and a check goes red.
+func TestAFollowUpContinuesItsTurnsConversationOrKeysOneOfItsOwn(t *testing.T) {
+	const id = "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c70"
+	if got := notify.FollowUpConversation("swe", id, "chat:C1/1700000000.000100"); got != "chat:C1/1700000000.000100" {
+		t.Errorf("a follow-up from a chat thread continues %q", got)
+	}
+	own := notify.FollowUpConversation("swe", id, "")
+	if want := "followup/swe/" + id; own != want {
+		t.Fatalf("a follow-up of no conversation keys %q, want %q", own, want)
+	}
+	if !notify.Scheduled(own) || notify.Derived(own) {
+		t.Errorf("a follow-up's own conversation %q reads as one a person could reply into", own)
+	}
+	partition := notify.FollowUpPartition(id)
+	if partition == own || partition == notify.FollowUpConversation("swe", id, "chat:C1") {
+		t.Errorf("a follow-up's partition %q is a conversation's", partition)
+	}
+}
+
 // Every event in a partition shares a key by construction, so a later one
 // naming a different key is a routing bug — and taking the first keeps the
 // answer stable rather than depending on which event sorted last.

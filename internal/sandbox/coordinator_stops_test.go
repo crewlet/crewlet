@@ -1579,6 +1579,15 @@ func (s *refusingStore) MarkEndedHeld(ctx context.Context, turnID, launch string
 	return s.inner.MarkEndedHeld(ctx, turnID, launch, why, answered)
 }
 
+func (s *refusingStore) MarkEndedAsked(ctx context.Context, turnID, launch string, rested time.Duration,
+	read time.Time) (bool, error) {
+
+	if s.called("MarkEndedAsked") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkEndedAsked(ctx, turnID, launch, rested, read)
+}
+
 func (s *refusingStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, read EndRead) (bool, error) {
 	if s.called("MarkHarnessEnd") {
 		return false, errRefusedCall

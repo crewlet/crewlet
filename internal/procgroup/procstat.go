@@ -92,19 +92,31 @@ func statFields(stat string, last int) ([]string, error) {
 }
 
 // startedWithNothing reports whether a /proc/<pid>/stat line is of a process
-// whose environment is empty for good: one that holds no memory (field 23,
-// vsize), which is a kernel thread or one on its way out, or one whose
-// environment is set out and holds nothing (fields 50 and 51, env_start and
-// env_end, zero until an execve has). A line without them is taken as one too.
+// whose environment is empty for good: a kernel thread or one on its way out
+// (field 9's flags), or one whose execve is over and set out an empty one
+// (fields 50 and 51, env_start and env_end, equal). The execve is over once
+// start_code (field 26) is set: the kernel sets it after the environment, and
+// until then env_start equals env_end while the strings are counted out, which
+// says nothing yet. A line without them is taken as one too.
+//
+// What a process holds (vsize) is no answer: a reading can find it zero while
+// the process starts a program.
 func startedWithNothing(stat string) bool {
-	const sizeField, startField, endField = 23, 50, 51
+	const flagsField, codeField, startField, endField = 9, 26, 50, 51
 	fields, err := statFields(stat, endField)
 	if err != nil {
 		return true
 	}
-	start, end := fields[startField-stateField], fields[endField-stateField]
-	return fields[sizeField-stateField] == "0" || end != "0" && start == end
+	flags, err := strconv.ParseUint(fields[flagsField-stateField], 10, 32)
+	if err != nil || flags&(pfKthread|pfExiting) != 0 {
+		return true
+	}
+	return fields[codeField-stateField] != "0" && fields[startField-stateField] == fields[endField-stateField]
 }
+
+// The kernel's flags for a kernel thread and a process whose exit has begun
+// (include/linux/sched.h).
+const pfKthread, pfExiting = 0x00200000, 0x00000004
 
 // parseProcCPU reads the CPU a /proc/<pid>/stat line records, in clock ticks,
 // and the process group it belongs to (field 5, as [parseProcStat] reads it).

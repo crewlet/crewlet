@@ -269,10 +269,8 @@ func (m *Manual) fire(ctx context.Context, ask ManualAsk, handle string, at time
 			return run
 		}
 	}
-	sent := m.dispatch(ctx, dispatch{
-		entry: e, seat: seat, agentID: agentID, handle: handle, at: at, label: label,
-		outcome: OutcomeFiredManually, requestedBy: ask.RequestedBy,
-	})
+	sent := m.dispatch(ctx, e.dispatch(seat, agentID, e.fireKey(label, handle), at, OutcomeFiredManually,
+		ask.RequestedBy))
 	run.TraceID, run.RunID = sent.traceID, sent.runID
 	switch sent.status {
 	case dispatchSent:

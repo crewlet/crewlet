@@ -194,14 +194,14 @@ func TestEveryTryIsKept(t *testing.T) {
 	if _, err := h.ask(t.Context(), (&working{now: []heldWork{sub}}).list); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(tries); string(got) != "11 1 200\n" {
-		t.Errorf("the record holds %q, want the last try's clock, the one turned away and its status", got)
+	if got, _ := os.ReadFile(tries); string(got) != "11 1 200 11\n" {
+		t.Errorf("the record holds %q, want the last try's clock, the one turned away, its status and the last at rest", got)
 	}
-	if away := lastAway(tries); away != "1" {
-		t.Errorf("the next ask reads the last turned away as %q", away)
+	if away, rested := lastTries(tries); away != "1" || rested != "11" {
+		t.Errorf("the next ask reads the last turned away as %q and the last at rest as %q", away, rested)
 	}
-	if away := lastAway(tries + "-none"); away != "-" {
-		t.Errorf("with no record the last turned away is %q", away)
+	if away, rested := lastTries(tries + "-none"); away != "-" || rested != "-" {
+		t.Errorf("with no record the last turned away is %q and the last at rest %q", away, rested)
 	}
 }
 

@@ -37,9 +37,11 @@ func (p Paths) HoldURLFresh() string { return p.WorkDir() + "/hold-url-fresh" }
 
 // HoldTries is the box's record of its reports to the hold route: one line,
 // written whole beside it and moved over it after each try, whatever that was
-// answered — `LAST AWAY ANSWERED`, the last try's [holdClock] reading, that of
-// the last try the engine turned away (`-` for none), and the HTTP status the
-// last was answered (0 for no answer). No file is no try.
+// answered — `LAST AWAY ANSWERED RESTED`, the last try's [holdClock] reading,
+// that of the last try the engine turned away (`-` for none), the HTTP status
+// the last was answered (0 for no answer), and the reading of the last made
+// with the main agent at rest, a turn's beat never (`-` for none). No file is
+// no try.
 func (p Paths) HoldTries() string { return p.WorkDir() + "/hold-tries" }
 
 // holdFiles is what a job's hold leaves in its box, cleared before the next: an
@@ -86,8 +88,8 @@ func parseHoldTries(out string) (sandbox.HoldTries, error) {
 	if len(fields) == 0 {
 		return sandbox.HoldTries{}, nil
 	}
-	if len(fields) != 3 {
-		return sandbox.HoldTries{}, fmt.Errorf("executor: the box's record of its reports is %q, not three fields", record)
+	if len(fields) != 4 {
+		return sandbox.HoldTries{}, fmt.Errorf("executor: the box's record of its reports is %q, not four fields", record)
 	}
 	ago := func(field string) (*time.Duration, error) {
 		at, ferr := holdSeconds(field)
@@ -107,6 +109,11 @@ func parseHoldTries(out string) (sandbox.HoldTries, error) {
 	}
 	if tries.Answered, err = strconv.Atoi(fields[2]); err != nil {
 		return sandbox.HoldTries{}, fmt.Errorf("executor: the box's record of its reports is %q: %w", record, err)
+	}
+	if fields[3] != "-" {
+		if tries.Rested, err = ago(fields[3]); err != nil {
+			return sandbox.HoldTries{}, err
+		}
 	}
 	return tries, nil
 }

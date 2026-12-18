@@ -1962,7 +1962,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	if err = c.drainCalls(ctx, run); err != nil {
 		return run, Result{}, false, c.collectFailed(ctx, run, err)
 	}
-	if ended {
+	if ended && !run.Launch.endedToAsk() {
 		// NO QUESTION, whatever it asked on its way: a run being stopped is not
 		// one a person's answer could continue ([endedAtDeadline]), so it is
 		// collected and resumed like any ending, nothing parked.
@@ -2276,8 +2276,8 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// WHETHER THE JOB IS OVER: a stop's is ended first, and a collection's that
 	// still works or whose poll is silent once its cap passed (by this node's clock
 	// or an earlier recorded end, [LaunchRecord.EndedAtDeadline]). Asked first, so a
-	// job that finished by itself is collected normally, not swept or called cut
-	// off; only one still working after its end is packed non-final ([readCapture]).
+	// job that finished by itself is collected normally, not called cut off; only
+	// one still working after its end is packed non-final ([readCapture]).
 	// ENDED marks the result cut off at the cap: a job SEEN working past it (poll
 	// said running, or its script heard the end request, [Coordinator.endJob]) and
 	// RECORDED when seen, before it is asked or killed, since the kill can take the
@@ -2305,6 +2305,15 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		}
 		if pollErr != nil || !state.Over() {
 			over = c.endJob(ctx, run, box, runner, sawWorking)
+			break
+		}
+		fallthrough
+	default:
+		// WHAT A FINISHED JOB LEFT RUNNING ENDS before anything of the box is read:
+		// it can still write what the read takes, and the box's pause would only
+		// hold it for the next launch.
+		if run.CommandID != "" {
+			_ = c.killJob(ctx, run, box, "")
 		}
 	}
 	handle := run.Handle()

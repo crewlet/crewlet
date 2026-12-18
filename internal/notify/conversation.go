@@ -198,15 +198,39 @@ func ScheduleConversation(scope types.ScheduleScope, scopeID, name string) strin
 		url.PathEscape(name)
 }
 
+// FollowUpPrefix namespaces a follow-up's partition ([FollowUpPartition]) and
+// the conversation of one its scheduling turn held none
+// ([FollowUpConversation]): a slash, for [SchedulePrefix]'s reason.
+const FollowUpPrefix = "followup/"
+
+// FollowUpPartition is the inbox partition every fire of one follow-up a seat
+// scheduled of itself shares (ADR-0212), so a recurrence's fires waiting
+// together run once, as a schedule's do; never the conversation it continues,
+// so a fire waits for no message of that conversation to be merged with it.
+func FollowUpPartition(id string) string { return FollowUpPrefix + url.PathEscape(id) }
+
+// FollowUpConversation is the conversation a follow-up's fires continue: the
+// one its scheduling turn was on, or, where that turn was on none, one of the
+// follow-up's own on its seat, which nobody can reply into ([Scheduled]).
+func FollowUpConversation(handle, id, scheduledOn string) string {
+	if scheduledOn != "" {
+		return scheduledOn
+	}
+	return FollowUpPrefix + url.PathEscape(handle) + "/" + url.PathEscape(id)
+}
+
 // Scheduled reports whether a conversation key is a schedule's
-// ([ScheduleConversation]): every turn of it is a fire, told in the schedule's
-// words — the fire that begins, the schedule's earlier fires and how they ended
-// — and nobody can reply into it ([Derived]).
+// ([ScheduleConversation]) or a follow-up's own ([FollowUpConversation]):
+// every turn of it is a fire, told in the schedule's words — the fire that
+// begins, the earlier fires and how they ended — and nobody can reply into it
+// ([Derived]).
 //
-// THE ONE PLACE A SCHEDULE'S KEY IS RECOGNISED, by its prefix. A package that
-// cannot import this one — internal/sandbox, which this package reaches through
+// THE ONE PLACE SUCH A KEY IS RECOGNISED, by its prefix. A package that cannot
+// import this one — internal/sandbox, which this package reaches through
 // internal/tracing — is told the answer by its caller.
-func Scheduled(key string) bool { return strings.HasPrefix(key, SchedulePrefix) }
+func Scheduled(key string) bool {
+	return strings.HasPrefix(key, SchedulePrefix) || strings.HasPrefix(key, FollowUpPrefix)
+}
 
 // Namespaced turns a third-party app's SOURCE-LOCAL key into a global one.
 //
