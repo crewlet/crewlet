@@ -96,12 +96,13 @@ const spawnedWaitMost = spawnedOverdueReads + spawnedRecordsMost/spawnedOverdueS
 // buffers ([streamLines.kept]) and the count's bookkeeping of it
 // ([spawnedRecords.booked]), a record named in a read charged from that read.
 // Within a read a line read whole again is held in what is left of it, and
-// the count may pass it by what one record's tally grows in that read, past
-// which a count still over it is unjudged. It is the line bound one record's
-// line may be held to ([maxLineBytes]) and one read past it
-// ([recordReadBytes]). A line it leaves no room for is dropped
-// ([streamLines.drop]), and a read leaving a record for room what no read
-// frees holds is unjudged ([sandbox.RequestCount.Unjudgeable]).
+// the count may pass it by what one record's tally grows in that read and
+// what the records named in it add, past which a count still over it is
+// unjudged. It is the line bound one record's line may be held to
+// ([maxLineBytes]) and one read past it ([recordReadBytes]). A line it leaves
+// no room for is dropped ([streamLines.drop]), and a read leaving a record for
+// room that what no read frees holds is unjudged
+// ([sandbox.RequestCount.Unjudgeable]).
 const spawnedHeldBytes = maxLineBytes + recordReadBytes
 
 // followed reports whether the count follows path.
@@ -238,8 +239,9 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		s.absent[i] = !end && !listed[i] && r.lines.taken == 0
 	}
 	if !end {
-		// PAST THE ROOM AFTER ITS READS, by what a tally grew in them: dropped
-		// to the ends, and a count still past it judges nothing.
+		// PAST THE ROOM AFTER ITS READS, by what a tally grew in them or the
+		// records named add: dropped to the ends, and a count still past it
+		// judges nothing.
 		if held > room {
 			held = s.dropLines(root, held)
 		}
