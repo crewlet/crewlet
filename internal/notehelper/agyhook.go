@@ -76,7 +76,7 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 		boundary = boundaryBatch
 	case in.Event == "Stop":
 		boundary = boundaryFinish
-		ask.rest(f)
+		defer ask.rest(f)()
 	default:
 		return exitDone
 	}

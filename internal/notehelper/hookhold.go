@@ -74,10 +74,23 @@ var hookAsk = stopAsk{holder: newHolder, beat: startBeat, stopBeat: stopBeat}
 func hookHoldWired(f flags) bool { return f.holdEnv != "" }
 
 // rest is a Stop firing's start: the turn is over, so its beat is ended before
-// anything is taken or asked.
-func (a stopAsk) rest(f flags) {
-	if hookHoldWired(f) && f.beat != "" {
+// anything is taken or asked, and -asking is marked until the firing returns
+// (done), so a script's watch never ends the harness under an ask in flight
+// (internal/sandbox/executor's grokOver).
+func (a stopAsk) rest(f flags) (done func()) {
+	if !hookHoldWired(f) {
+		return func() {}
+	}
+	if f.asking != "" {
+		_ = writeAtomic(f.asking, []byte(strconv.Itoa(os.Getpid())+"\n"))
+	}
+	if f.beat != "" {
 		a.stopBeat(f.beat)
+	}
+	return func() {
+		if f.asking != "" {
+			_ = os.Remove(f.asking)
+		}
 	}
 }
 

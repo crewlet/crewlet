@@ -100,7 +100,7 @@ func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 		boundary = boundaryBatch
 	case "Stop":
 		boundary = boundaryFinish
-		ask.rest(f)
+		defer ask.rest(f)()
 	default:
 		return exitDone
 	}

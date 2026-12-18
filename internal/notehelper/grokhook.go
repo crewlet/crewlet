@@ -109,7 +109,7 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 		boundary = boundaryBatch
 	case finish:
 		boundary = boundaryFinish
-		ask.rest(f)
+		defer ask.rest(f)()
 	default:
 		return exitDone
 	}
