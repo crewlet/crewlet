@@ -516,9 +516,11 @@ func leastAllocation(t *testing.T, read func() error) uint64 {
 }
 
 // allocated is the bytes read allocates, read off the process's counts with
-// no goroutine but the test binary's own beside it ([requireNoStrays]).
+// no goroutine but the test binary's own beside it ([requireNoStrays]), on
+// one P as [heapOf] reads.
 func allocated(t testing.TB, read func() error) (uint64, error) {
 	t.Helper()
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	requireNoStrays(t)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -306,6 +308,7 @@ func TestAHeldCodexRunsLostServerIsWhatItFailedOf(t *testing.T) {
 		"the turn's failure, then the loss": started + note + failed + lost,
 		"the loss, then the turn's failure": started + note + lost + failed,
 		"the helper left with no server":    started + note + failed + lost + helper,
+		"the loss and the helper, no turn":  started + note + lost + helper,
 	} {
 		res := Codex{}.Parse([]byte(stream))
 		if res.Success || res.Error != codexHoldLostWords {
@@ -314,38 +317,66 @@ func TestAHeldCodexRunsLostServerIsWhatItFailedOf(t *testing.T) {
 	}
 }
 
-// A HELD RUN'S FAILED TURN IS READ BY WHAT CODEX-ALIVE SAYS OF ITS SERVER: a
-// dial refused is the work lost, a dial taken the turn's own failure, and one
-// it cannot tell of the turn's own failure too, its error kept in the run's
-// record whatever bytes it holds, so a person can tell that run from the plain
-// one.
+// A HELD RUN'S FAILED NOTE TURN IS READ BY WHAT CODEX-ALIVE SAYS OF ITS
+// SERVER, under every shell a box's image runs: a dial refused is the work the
+// note was said over lost, a dial taken the turn's own failure, and one it
+// cannot tell of the turn's own failure too, its error kept in the run's record
+// whatever bytes it holds. A turn over no work, a delivery's, asks nothing.
 //
-// Mutation: read a status the helper cannot tell by as lost, or as nothing.
+// Mutation: read a status the helper cannot tell by as lost, or as nothing; or
+// probe a turn over no work.
 func TestAHeldCodexRunsFailedTurnIsReadByWhatCodexAliveSays(t *testing.T) {
 	t.Parallel()
 	errText := "dial unix /h/codex.sock: \"odd\" \\ path\n\tsecond line\x01"
+	for _, shell := range []string{"sh", "dash", "bash", "busybox", "mksh"} {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			argv := []string{"/bin/sh"}
+			if shell != "sh" {
+				argv = []string{prereqtest.OnPath(t, shell, "a box's image may run its scripts under it",
+					"install "+shell+", as ci.yml does")}
+			}
+			if shell == "busybox" {
+				argv = append(argv, "sh")
+			}
+			testFailedTurnUnder(t, argv, errText)
+		})
+	}
+}
+
+// testFailedTurnUnder is [TestAHeldCodexRunsFailedTurnIsReadByWhatCodexAliveSays]
+// under the shell argv runs.
+func testFailedTurnUnder(t *testing.T, argv []string, errText string) {
+	t.Helper()
 	for name, c := range map[string]struct {
-		status int
-		lost   bool
-		said   string
+		held, status int
+		lost         bool
+		said         string
 	}{
-		"a dial taken":        {0, false, ""},
-		"a dial refused":      {codexHoldLost, true, ""},
-		"no telling":          {1, false, errText},
-		"a refused flag line": {2, false, errText},
+		"a dial taken":        {2, 0, false, ""},
+		"a dial refused":      {2, codexHoldLost, true, ""},
+		"no telling":          {2, 1, false, errText},
+		"a refused flag line": {2, 2, false, errText},
+		"a turn over no work": {0, codexHoldLost, false, ""},
 	} {
 		paths := Paths{Home: t.TempDir()}
 		if err := os.MkdirAll(paths.WorkDir(), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		helper := fmt.Sprintf("#!/bin/sh\nprintf '%%s' %s >&2\nexit %d\n", shellword.Quote(errText), c.status)
+		asked := filepath.Join(paths.Home, "asked")
+		helper := fmt.Sprintf("#!/bin/sh\n: > %s\nprintf '%%s' %s >&2\nexit %d\n", shellword.Quote(asked),
+			shellword.Quote(errText), c.status)
 		if err := os.WriteFile(paths.CodexNoteHelper(), []byte(helper), 0o700); err != nil { //nolint:gosec // the case's own helper
 			t.Fatal(err)
 		}
-		script := `tf=` + codexNoteFailedEvent + `; ` + codexTurnLost(paths) + `printf '{"type":"%s"}\n' "$tf"`
-		out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output() //nolint:gosec // the case's own script
+		script := fmt.Sprintf(`tf=%s; tk=%d; `, codexNoteFailedEvent, c.held) + codexTurnLost(paths) +
+			`printf '{"type":"%s"}\n' "$tf"`
+		out, err := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...).Output() //nolint:gosec // the case's own script
 		if err != nil {
 			t.Fatalf("%s: the script failed: %v", name, err)
+		}
+		if _, err := os.Stat(asked); (err == nil) != (c.held > 0) {
+			t.Errorf("%s: the helper was asked %v; want it asked only over work", name, err == nil)
 		}
 		stream := `{"type":"thread.started","thread_id":"x"}` + "\n" +
 			`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"done"}}` + "\n" +
@@ -362,6 +393,54 @@ func TestAHeldCodexRunsFailedTurnIsReadByWhatCodexAliveSays(t *testing.T) {
 			t.Errorf("%s: the record holds %q; want what could not be told %v, with %q", name, res.Transcript,
 				c.said != "", saidAs(c.said))
 		}
+	}
+}
+
+// A RUN WHOSE APP-SERVER IS GONE ASKS IT NOTHING AS IT SETTLES, under every
+// shell a box runs: its dials would be refused for their whole budget, so the
+// run would end that much later for nothing; a server still running is asked.
+//
+// Mutation: settle whatever became of the server.
+func TestARunWhoseServerIsGoneAsksItNothingAsItSettles(t *testing.T) {
+	t.Parallel()
+	for _, shell := range []string{"sh", "dash", "bash", "busybox", "mksh"} {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			argv := []string{"/bin/sh"}
+			if shell != "sh" {
+				argv = []string{prereqtest.OnPath(t, shell, "a box's image may run its scripts under it",
+					"install "+shell+", as ci.yml does")}
+			}
+			if shell == "busybox" {
+				argv = append(argv, "sh")
+			}
+			for name, server := range map[string]string{
+				"gone":    `sh -c : & apid=$!; wait "$apid"`,
+				"running": `sleep 600 & apid=$!`,
+			} {
+				paths := Paths{Home: t.TempDir()}
+				if err := os.MkdirAll(paths.WorkDir(), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				asked := filepath.Join(paths.Home, "asked")
+				helper := "#!/bin/sh\n: > " + shellword.Quote(asked) + "\n"
+				if err := os.WriteFile(paths.CodexNoteHelper(), []byte(helper), 0o700); err != nil { //nolint:gosec // the case's own helper
+					t.Fatal(err)
+				}
+				for _, f := range []string{paths.CodexThread(), paths.CountRecord()} {
+					if err := os.WriteFile(f, []byte("x\n0\n"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				script := server + "\n" + goneFunction + codexSettledLine(paths) + `kill "$apid" 2> /dev/null; :` + "\n"
+				if out, err := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...).CombinedOutput(); err != nil { //nolint:gosec // the case's own script
+					t.Fatalf("%s: the script failed: %v\n%s", name, err, out)
+				}
+				if _, err := os.Stat(asked); (err == nil) != (name == "running") {
+					t.Errorf("with its server %s, the helper was asked %v", name, err == nil)
+				}
+			}
+		})
 	}
 }
 

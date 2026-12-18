@@ -133,6 +133,12 @@ type HarnessMemoryFile struct {
 	// ([executorkeep.SkillDir]).
 	Skill string `json:"skill,omitempty" untrusted:"name"`
 
+	// SkillRecords are the files a delete of Skill takes its record out of,
+	// unless another kept skill carries its name
+	// ([executordomain.HarnessSet.SkillRecords]): none for a skill its
+	// harness does not load, such as an archived one.
+	SkillRecords []string `json:"skill_records,omitempty" untrusted:"name"`
+
 	Entries []HarnessMemoryEntry `json:"entries"`
 }
 
@@ -228,6 +234,7 @@ func (s Sources) seatHarnessMemory(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, harnessRefusal(err)
 	}
+	formats := s.harnessFormats()
 	sets := make([]HarnessMemorySet, 0, len(page.Sets))
 	for _, set := range page.Sets {
 		files := make([]HarnessMemoryFile, 0, len(set.Files))
@@ -237,10 +244,17 @@ func (s Sources) seatHarnessMemory(ctx context.Context, p Params) (any, error) {
 				skills[f.Path] = true
 			}
 		}
+		records := make(map[string][]string)
 		for _, f := range set.Files {
 			row := harnessFileRow(f)
 			if f.Kind == executorkeep.FileSkill {
 				row.Skill, _ = executorkeep.SkillDir(f.Path, func(p string) bool { return skills[p] })
+			}
+			if row.Skill != "" {
+				if _, ok := records[row.Skill]; !ok {
+					records[row.Skill] = recordPaths(set.SkillRecords(formats, row.Skill))
+				}
+				row.SkillRecords = records[row.Skill]
 			}
 			files = append(files, row)
 		}
@@ -248,6 +262,24 @@ func (s Sources) seatHarnessMemory(ctx context.Context, p Params) (any, error) {
 	}
 	return HarnessMemoryAnswer{Handle: seat.Handle, Harnesses: sets, Next: page.Next,
 		ReadLevel: fresh.Level}, nil
+}
+
+// harnessFormats are the formats a harness file is split and judged by, the
+// built-in ones where none were given.
+func (s Sources) harnessFormats() executorkeep.Formats {
+	if s.HarnessFormats == nil {
+		return executorkeep.BuiltinFormats()
+	}
+	return s.HarnessFormats
+}
+
+// recordPaths is each file's path, nil for none.
+func recordPaths(files []executordomain.HarnessFile) []string {
+	var out []string
+	for _, f := range files {
+		out = append(out, f.Path)
+	}
+	return out
 }
 
 // seatHarnessFile answers one of a seat's harness files, `harness` and
@@ -288,11 +320,7 @@ func (s Sources) seatHarnessFile(ctx context.Context, p Params) (any, error) {
 		return nil, fmt.Errorf("%w: open %s's %s file: %w", ErrUnavailable, seat.Handle, harness, err)
 	}
 	var parts []executorkeep.Entry
-	formats := s.HarnessFormats
-	if formats == nil {
-		formats = executorkeep.BuiltinFormats()
-	}
-	parts, out.Whole = splitHarnessFile(formats, f.Format, content)
+	parts, out.Whole = splitHarnessFile(s.harnessFormats(), f.Format, content)
 	bound := Clamp(p.Int("parts_bytes", 0), SeatHarnessFileViewMaxBytes, SeatHarnessFileViewMaxBytes)
 	if out.Parts, out.PartsOmitted, out.Cut, err = harnessParts(parts, f.Entries, bound); err != nil {
 		return nil, err

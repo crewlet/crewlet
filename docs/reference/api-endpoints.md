@@ -5074,7 +5074,7 @@ It answers `{"handle", "turn_id", "conversation", "harness", "outcome", "recorde
 
 ### Deleting a seat's harness memory
 
-`delete_seat_memory` deletes a file a seat's harness keeps between launches, or one entry of it: the seat's next launch, on any node, starts without it, and a job running now keeps what its harness loaded until it ends. Deleting a file also deletes every index line of the harness's other files that points to it; deleting a file's last entry deletes the file. A skill is one entry: its directory's `path` deletes it with every file in it, and a file inside it is refused alone, naming the directory. See [Code Sandbox § Deleting a seat's harness memory](../concepts/code-sandbox.md#deleting-a-seats-harness-memory).
+`delete_seat_memory` deletes a file a seat's harness keeps between launches, or one entry of it: the seat's next launch, on any node, starts without it, and a job running now keeps what its harness loaded until it ends. Deleting a file also deletes every index line of the harness's other files that points to it; deleting a file's last entry deletes the file. A skill is one entry: its directory's `path` deletes it with every file in it, and a file inside it is refused alone, naming the directory. Deleting a skill its harness loads also deletes its curation record (Hermes Agent's `.usage.json` member) unless another kept skill carries its name; an archived skill's delete keeps it, as does a delete under a skill's support directory (`references/`, `templates/`, `assets/`, `scripts/`). See [Code Sandbox § Deleting a seat's harness memory](../concepts/code-sandbox.md#deleting-a-seats-harness-memory).
 
 | Tool | Arguments |
 |---|---|
@@ -5082,7 +5082,7 @@ It answers `{"handle", "turn_id", "conversation", "harness", "outcome", "recorde
 
 **Who may**: the seat's holder, whoever leads it, or `admin`; never a seat. Ask Crewlet proposes it (`delete_agent_memory`) for the person to approve.
 
-It answers `{"handle", "harness", "path", "entry", "outcome", "position", "recorded", "applies"}` (`entry` only where one was named): `applied` means the delete is on the executor log, written by the engine for the caller, who is recorded on it, and announced as `seat_memory_deleted`; `recorded` is false where a later write brought the file back. The request's `Idempotency-Key` names the delete, so the request sent again is the same record. It refuses `not_found` for a handle naming no agent seat, a harness keeping no files, a path its harness does not hold and an entry its file lacks, each naming what to check, and a delete of what is already gone the same way; `invalid` for a harness or path no seat's memory can name; and `unavailable` while a node applying the executor log does not read a seat's harness files yet, during a rolling upgrade.
+It answers `{"handle", "harness", "path", "entry", "outcome", "position", "recorded", "applies", "records_kept", "records_kept_why"}` (`entry` only where one was named, `records_kept` only where a deleted skill's record file still holds its record because the delete could not read or key it, or could not read a kept skill's `SKILL.md` to tell the name, with why): `applied` means the delete is on the executor log, written by the engine for the caller, who is recorded on it, and announced as `seat_memory_deleted`; `recorded` is false where a later write brought the file back. The request's `Idempotency-Key` names the delete, so the request sent again is the same record. It refuses `not_found` for a handle naming no agent seat, a harness keeping no files, a path its harness does not hold and an entry its file lacks, each naming what to check, and a delete of what is already gone the same way; `invalid` for a harness or path no seat's memory can name; and `unavailable` while a node applying the executor log does not read a seat's harness files yet, during a rolling upgrade.
 
 ### Running a schedule now
 
@@ -7477,7 +7477,10 @@ estate router, so any node answers, at the caller's freshness (`read_level`).
 A page holds whole harnesses, in name order, as many as one answer of the
 estate holds; `next_cursor`, absent on the last page, is the `cursor` of the
 next. A file's `kind` is `memory`, `skill` or `instructions`; its `format` is
-how its harness's entries are split. Each entry names its `key` in that format
+how its harness's entries are split. A skill's file names its directory
+(`skill`) and the files a delete of that skill takes its record out of
+(`skill_records`, unless another kept skill carries its name; absent for a
+skill its harness does not load, such as an archived one). Each entry names its `key` in that format
 (empty for a file kept whole), the turn that wrote it (`turn_id`, absent where
 a person or the engine wrote the file whole) and what that turn had read
 (`read`, `null` where the log names nothing): the authors of what it was served,

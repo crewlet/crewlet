@@ -365,40 +365,83 @@ func TestPhaseContractHeadersNameNoSpecificPlatforms(t *testing.T) {
 	}
 }
 
-// A HARNESS'S MEMORY NOTE IS PART OF "## Your memory", after its rule: a note
-// anywhere else reads as a section of its own, or as the prefetched context
-// after it, and the rule it qualifies is no longer beside it.
+// A HARNESS'S MEMORY NOTE IS PART OF "## Your memory", after what the memory
+// is: a note anywhere else reads as a section of its own, or as the prefetched
+// context after it, and the rule it qualifies is no longer beside it.
 func TestAHarnessMemoryNoteSitsInsideYourMemoryAfterItsRule(t *testing.T) {
 	t.Parallel()
 	const note = "Antigravity CLI keeps NOTE-MARK."
-	p := BuildExecutor(lead(), ExecutorInput{MemoryNote: note, ThreadContext: "the thread"})
+	p := BuildExecutor(lead(), ExecutorInput{ThreadContext: "the thread",
+		Memory: SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: note}})
 	section, ok := slice(p, KeyYourMemory)
 	if !ok {
 		t.Fatal("no your_memory section")
 	}
-	rule := yourMemorySection[len(yourMemorySection)-1]
-	order(t, section, rule, note)
+	order(t, section, memoryKept, note)
 	if n := strings.Count(p.Text, note); n != 1 {
 		t.Errorf("the note is in the prompt %d times, want once, inside your_memory", n)
 	}
 }
 
-// NO NOTE, NO CHANGE: a seat whose harness has no note (every runner but the
-// ones that carry memory and name where) gets the prompt it got before notes
-// existed, byte for byte, so its prompt cache is untouched.
+// NO NOTE, NO CHANGE: a chain whose keepers need no note (Claude Code finds its
+// own memory) gets the prompt it would with one, less the note's line, byte
+// for byte, so its prompt cache is untouched.
 func TestNoMemoryNoteLeavesThePromptAsItWas(t *testing.T) {
 	t.Parallel()
 	const note = "a harness's note"
 	in := referenceExecutor(t)
-	in.MemoryNote = note
+	in.Memory.Note = note
 	with := BuildExecutor(lead(), in).Text
-	in.MemoryNote = ""
+	in.Memory.Note = ""
 	if bare := BuildExecutor(lead(), in).Text; strings.Replace(with, "\n"+note, "", 1) != bare {
 		t.Error("the note changed the prompt beyond its own line")
 	}
 	section, _ := slice(BuildExecutor(lead(), in), KeyYourMemory)
-	rule := yourMemorySection[len(yourMemorySection)-1]
-	if at := strings.Index(section, rule); at < 0 || strings.Trim(section[at+len(rule):], "\n") != "" {
-		t.Errorf("with no note, your_memory is %q, want its rule last", section)
+	if at := strings.Index(section, memoryKept); at < 0 || strings.Trim(section[at+len(memoryKept):], "\n") != "" {
+		t.Errorf("with no note, your_memory is %q, want what the memory is last", section)
+	}
+}
+
+// "## YOUR MEMORY" IS TRUE OF EVERY RUN THE CHAIN CAN LAUNCH: a chain of
+// keepers is told its memory stays with the seat; a chain with a member that
+// keeps none is told which harnesses keep it and that a run on another starts
+// without it; a chain that keeps none is told nothing it saves outlasts the run,
+// and nothing of who reads a memory it does not have.
+//
+// Mutation, each red: tell a mixed chain the all-keepers sentence; leave a
+// keeper out of the mixed sentence; tell a keeperless chain what memory is for.
+func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		memory    SeatMemory
+		want, not []string
+	}{
+		{"every harness keeps it", SeatMemory{Keepers: []string{"Claude Code"}},
+			[]string{"stays with the seat", memoryKept}, []string{"only Claude Code", memoryNone}},
+		{"one of two keeps it", SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true},
+			[]string{"only Claude Code keeps it between runs", "starts without it", memoryKept},
+			[]string{"stays with the seat", memoryNone}},
+		{"two of three keep it", SeatMemory{Keepers: []string{"Claude Code", "Hermes Agent"}, Unkept: true},
+			[]string{"only Claude Code and Hermes Agent keep it between runs", memoryKept},
+			[]string{"stays with the seat"}},
+		{"none keeps it", SeatMemory{Unkept: true, Note: "unreachable"},
+			[]string{memoryNone}, []string{memoryKept, "unreachable", "stays with the seat"}},
+		{"the zero answer", SeatMemory{}, []string{memoryNone}, []string{memoryKept}},
+	} {
+		section, ok := slice(BuildExecutor(lead(), ExecutorInput{Memory: tc.memory}), KeyYourMemory)
+		if !ok {
+			t.Fatalf("%s: no your_memory section", tc.name)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(section, w) {
+				t.Errorf("%s: your_memory lacks %q:\n%s", tc.name, w, section)
+			}
+		}
+		for _, n := range tc.not {
+			if strings.Contains(section, n) {
+				t.Errorf("%s: your_memory says %q:\n%s", tc.name, n, section)
+			}
+		}
 	}
 }

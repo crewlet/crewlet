@@ -85,6 +85,9 @@ type holdWord struct {
 	Said        int    `json:"said,omitempty"`
 	WaitSeconds int    `json:"wait_seconds,omitempty"`
 	Why         string `json:"why,omitempty"`
+	// held is how much work ran in the report the engine said it over: never
+	// the engine's, and no field of the wire.
+	held int
 }
 
 // errHoldSourceGone is a run whose own source of what it runs is gone, its
@@ -216,6 +219,7 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 		case word.Do == "end", unknown:
 			return holdWord{Do: "end", Why: word.Why}, nil
 		case word.Do == "say" && once && word.Said > r.Said:
+			word.held = len(r.Work)
 			return word, nil
 		case word.Do == "say" && !once && give != nil && give(word), word.Do == "hold":
 			failed = 0
@@ -356,13 +360,14 @@ func holdName(s string) string {
 }
 
 // handOver gives a run's script the engine's word: a note in the file say, then
-// the word and the note's number on stdout (`say 3`, `end 0`, `none 0`).
+// the word, the note's number and how much work ran as it was said on stdout
+// (`say 3 2`, `end 0 0`, `none 0 0`).
 func handOver(word holdWord, say string, stdout io.Writer) error {
 	if word.Do == "say" {
 		if err := os.WriteFile(say, []byte(word.Say), 0o600); err != nil {
 			return fmt.Errorf("keeping what the engine says: %w", err)
 		}
 	}
-	_, err := fmt.Fprintf(stdout, "%s %d\n", word.Do, word.Said)
+	_, err := fmt.Fprintf(stdout, "%s %d %d\n", word.Do, word.Said, word.held)
 	return err
 }

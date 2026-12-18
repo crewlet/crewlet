@@ -21,6 +21,15 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
+// GoneFunction is the script text defining `gone` ([goneFunction]).
+const GoneFunction = goneFunction
+
+// CodexStartHelper is the script text starting a Codex run's note helper and
+// the guard beside it ([codexStartHelper]).
+func CodexStartHelper(req sandbox.RunRequest, paths Paths) string {
+	return codexStartHelper(req, paths)
+}
+
 // WriteHostProgram is [writeHostProgram] at 0700, for the stand-ins the
 // external cases write.
 func WriteHostProgram(t *testing.T, path, script string) {

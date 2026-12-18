@@ -14,7 +14,7 @@ import (
 // as [ClaudeMemoryIndex] does, a line keyed by the note it names below the
 // root, under a name of its own so a reader tells the two apart; it splits by
 // Qwen's own grammar ([qwenMemoryTarget]).
-var QwenMemoryIndex Format = qwenMemoryIndex{}
+var QwenMemoryIndex Index = qwenMemoryIndex{}
 
 type qwenMemoryIndex struct{ claudeMemoryIndex }
 

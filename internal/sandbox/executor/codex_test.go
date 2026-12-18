@@ -1078,6 +1078,42 @@ func TestACodexRunWhoseHelperEndsBeforeItsTurnStartsFailsAtOnce(t *testing.T) {
 	}
 }
 
+// A CODEX RUN WHOSE HELPER ENDS BESIDE A LIVE SERVER WITH NO SOCKET FAILS
+// CLOSED: a dial refused is no server gone while its process still runs, so
+// the guard marks the helper lost and stops the server, as for any helper lost.
+//
+// Mutation: take a refused dial alone for the server gone, and the run's turn
+// runs on unhelped.
+func TestACodexRunWhoseHelperEndsBesideALiveServerWithNoSocketFailsClosed(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexBox(t, "0.171.0")
+	if err := os.WriteFile(filepath.Join(record, "block"), nil, 0o600); err != nil {
+		t.Fatalf("arm the stand-in: %v", err)
+	}
+	p := executor.PathsFor(box)
+	handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", Limits: sandbox.Limits{MaxTurns: 50}})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitForFile(t, filepath.Join(record, "working"), "the stand-in to work")
+	if err := os.Remove(p.CodexSocket()); err != nil {
+		t.Fatalf("remove the server's socket: %v", err)
+	}
+	killProcess(t, p.CodexNoteHelper()+" -adapter")
+	awaitOver(t, runner, box, handle, 15*time.Second, "the helper was killed beside a server with no socket")
+	res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if res.Success || !strings.Contains(res.Error, "note helper ended") ||
+		strings.Contains(res.Transcript, "app-server was gone") {
+		t.Errorf("the run collects success %v, %q; want it failed as one whose helper ended", res.Success, res.Error)
+	}
+	if !slices.Contains(recorded(t, record, "order"), "server") {
+		t.Error("the guard left the app-server running")
+	}
+}
+
 // A CODEX RUN WHOSE HELPER ENDS UNDER IT FAILS CLOSED: its guard interrupts the
 // turn in flight and the run fails, never going on past a cap no helper holds,
 // and never reads as capped.

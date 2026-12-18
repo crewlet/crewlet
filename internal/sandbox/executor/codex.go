@@ -164,6 +164,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`mkdir -p %s %s && chmod 700 %s || exit 1`, q(paths.CodexHome()), q(paths.CodexSessions()),
 		q(paths.CodexHome()))
 	line(`apid= hpid= tpid= gpid= tid= before=0 r=`)
+	b.WriteString(goneFunction)
 	// stop: the watcher, the helper, then the app-server, TERM again on each
 	// probe: on TERM it finishes the running turn first, and a second TERM
 	// ends it at once (measured on 0.171.0), all within the job's grace.
@@ -272,7 +273,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	if helped {
 		// The guard first, so a helper stopped below is never taken for lost.
 		line(`end "$gpid"; gpid=`)
-		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; fi`, q(paths.CodexHelperLost()), codexHelperLostEvent)
+		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; elif [ -e %s ]; then printf '{"type":"%s"}\n'; fi`,
+			q(paths.CodexHelperLost()), codexHelperLostEvent, q(paths.CodexHelperEnded()), codexHelperEndedEvent)
 	}
 	// The watcher stopped before the last read, so no two writers race on the
 	// report's staging file; the rollout read too, for the count of a run
@@ -344,6 +346,11 @@ const codexCappedEvent = "crewlet.round_cap"
 // fails, never goes on past a cap or a skill guard no helper holds.
 const codexHelperLostEvent = "crewlet.helper_lost"
 
+// codexHelperEndedEvent is the line a run's script adds where the guard found
+// the note helper ended and Codex's app-server gone ([codexStartHelper]): the
+// run reads as its turns do, the helper's end in its record.
+const codexHelperEndedEvent = "crewlet.helper_ended"
+
 // codexHelped reports whether req's run needs the note helper beside Codex:
 // wired to its notes, held to a round cap (Codex has none of its own,
 // CODEX-MEASURE §17.1), or handed skills whose loads only it reports.
@@ -352,13 +359,17 @@ func codexHelped(req sandbox.RunRequest) bool {
 }
 
 // codexStartHelper starts the note helper (internal/notehelper) for req's
-// run, and the guard that fails the run closed where the helper ends while
-// Codex still works: the guard marks it lost ([Paths.CodexHelperLost]) and
-// interrupts the turn in flight with the helper's -interrupt-once, or, where
-// that interrupted none (exit 3: the next turn would run uncapped) or cannot
-// tell (exit 1), stops the app-server. Every route reaches the helper's
-// environment alone, never argv nor Codex's, since each carries the job's
-// token; the helper's errors are the run's.
+// run, and a guard that fails the run closed where the helper ends while Codex
+// works: it marks the helper lost ([Paths.CodexHelperLost]) and interrupts the
+// turn in flight (-interrupt-once), or stops the app-server where that found
+// none (3), cannot tell (1) or has no socket to ask. A helper found ended with
+// its server gone is marked ended instead, so how fast the guard looked decides
+// nothing: a dial refused at the socket, whose listener is gone (a killed
+// server leaves it, a stopped one removes it: 0.171.0, measured), or no socket
+// and the server over ([goneFunction]: an unreaped process is over too);
+// no socket beside a live server is looked at once more. Its routes reach the
+// helper's environment alone, never argv nor Codex's, since each carries the
+// job's token; the helper's errors are the run's.
 func codexStartHelper(req sandbox.RunRequest, paths Paths) string {
 	q := shellword.Quote
 	helper, sock, thread := q(paths.CodexNoteHelper()), q(paths.CodexSocket()), q(paths.CodexThread())
@@ -381,9 +392,9 @@ func codexStartHelper(req sandbox.RunRequest, paths Paths) string {
 	// The helper is executable: the repository gate made it so ([checkoutHome.gate]).
 	return fmt.Sprintf(`%[1]s%[2]s%[3]s < /dev/null > /dev/null &
 hpid=$!
-( while kill -0 $$ 2> /dev/null && kill -0 "$hpid" 2> /dev/null; do sleep %[4]s; done; kill -0 $$ 2> /dev/null || exit 0; : > %[5]s; %[2]s -interrupt-once < /dev/null > /dev/null || end "$apid" again ) &
+( while kill -0 $$ 2> /dev/null && ! gone "$hpid"; do sleep %[4]s; done; kill -0 $$ 2> /dev/null || exit 0; look=; while %[6]s < /dev/null > /dev/null 2>&1; [ $? = %[7]d ]; do if [ -S %[9]s ] || gone "$apid"; then : > %[8]s; exit 0; fi; [ -z "$look" ] || break; look=1; sleep %[4]s; done; : > %[5]s; [ -S %[9]s ] && %[2]s -interrupt-once < /dev/null > /dev/null || end "$apid" again ) &
 gpid=$!
-`, env, base, flags, codexGuardPoll, q(paths.CodexHelperLost()))
+`, env, base, flags, codexGuardPoll, q(paths.CodexHelperLost()), codexAlive(paths), codexHoldLost, q(paths.CodexHelperEnded()), sock)
 }
 
 // codexBridgeCheck is the part of a Codex run's script that starts nothing
@@ -659,7 +670,7 @@ func (Codex) Parse(stdout []byte) sandbox.Result { return decodeAll(&codexEvents
 // removes the run's ([writeCodexSkills]).
 func (Codex) artifactFiles(p Paths) []string {
 	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
-		p.CodexCapFired(), p.CodexHelperLost(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
+		p.CodexCapFired(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
 		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexUndelivered(), p.CodexUndelivered() + ".next", p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld() + ".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(),
 		p.CodexServerLog()}

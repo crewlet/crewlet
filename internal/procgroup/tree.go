@@ -248,10 +248,10 @@ func (e *ending) remaining() ([]Running, error) {
 type scanned map[int]Process
 
 // scanTries bounds how often [procTable.scan] lists /proc, and how often macOS
-// reads its table (tree_darwin.go's settle). A listing after the
-// first reads only what is new to it, about a readdir of /proc, so a tree
-// forking every few milliseconds settles by the second or third; the bound is
-// for a /proc that hides other users' entries, where a parent is never read.
+// reads its table ([settle]). A listing after the first reads only what is new
+// to it, about a readdir of /proc, so a tree forking every few milliseconds
+// settles by the second or third; the bound is for a /proc that hides other
+// users' entries, where a parent is never read.
 const scanTries = 5
 
 // scan reads every process's record, then lists /proc again and reads what
@@ -349,6 +349,10 @@ func (t procTable) under(root Running) ([]Running, error) {
 
 // withEnv is [WithEnv] on this table.
 func (t procTable) withEnv(entry string) ([]Running, error) {
+	want, err := newEnvEntry(entry)
+	if err != nil {
+		return nil, err
+	}
 	procs, err := t.scan()
 	if err != nil {
 		return nil, err
@@ -365,7 +369,7 @@ func (t procTable) withEnv(entry string) ([]Running, error) {
 			// just ended: never one this caller can tell is its own.
 			continue
 		}
-		if slices.Contains(strings.Split(string(raw), "\x00"), entry) {
+		if want.in(strings.Split(string(raw), "\x00")) {
 			roots[pid] = true
 		}
 	}
