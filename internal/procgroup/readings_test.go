@@ -208,20 +208,26 @@ func TestAnEnvironmentBashIsImportingStillNamesTheVariable(t *testing.T) {
 }
 
 // AN ENTRY NO READING CAN TELL FROM TWO VARIABLES IS REFUSED: Z=A then B=C,
-// read while bash imports Z, is A=B=C split at its '=', so a value holding '='
-// would be found where it is not.
+// read while bash imports Z, is A=B=C split at its '=', and Z=A last, split on
+// NUL, ends in the "" an empty value would match, so either would be found
+// where it is not. The zero entry, which every split's trailing "" would
+// match, names nothing.
 //
-// Mutation: accept a value holding '=', or an entry with no name.
+// Mutation: accept a value holding '=', an empty value or an entry with no
+// name, or let the zero entry match.
 func TestAnEntryWhoseValueHoldsAnEqualsSignIsRefused(t *testing.T) {
 	t.Parallel()
-	for _, entry := range []string{"A=B=C", "A", "=b", ""} {
+	for _, entry := range []string{"A=B=C", "A=", "A", "=b", ""} {
 		if _, err := newEnvEntry(entry); !errors.Is(err, ErrAmbiguousEntry) {
 			t.Errorf("newEnvEntry(%q) = %v, want ErrAmbiguousEntry", entry, err)
 		}
 	}
-	for _, entry := range []string{"A=", "A=b", "CREWLET_BOX=1f0e"} {
+	for _, entry := range []string{"A=b", "CREWLET_BOX=1f0e"} {
 		if _, err := newEnvEntry(entry); err != nil {
 			t.Errorf("newEnvEntry(%q) = %v, want it taken", entry, err)
 		}
+	}
+	if (envEntry{}).in([]string{"Z", "A", ""}) {
+		t.Error("the zero entry matched an environment")
 	}
 }

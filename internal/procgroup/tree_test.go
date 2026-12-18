@@ -171,7 +171,7 @@ func TestAHiddenParentEndsTheReadingsAndHidesNobodyElse(t *testing.T) {
 // A MARK IS A WHOLE ENTRY, never a part of one, and whoever descends from a
 // marked process is the box's too, its own environment cleared or not. One
 // whose environment cannot be read is nobody's. One read while bash imports it,
-// its '=' a NUL, is the mark's; a value holding '=' is refused.
+// its '=' a NUL, is the mark's; a value empty or holding '=' is refused.
 //
 // Mutation: match whole words alone, and 16 is missed.
 func TestWithEnvMatchesWholeEntriesAndTakesWhatTheyStarted(t *testing.T) {

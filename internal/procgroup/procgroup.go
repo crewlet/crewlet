@@ -64,8 +64,8 @@
 // process is there, and only a reading that fails is asked whether it lives.
 // Both kernels read the environment from the process's memory, where bash,
 // importing it, writes a NUL over each variable's '=' for a moment: a name and
-// its value as two words in a row are the variable too, so [WithEnv] refuses a
-// value holding '=' ([envEntry]).
+// its value as two words in a row are the variable too, so [WithEnv] takes
+// only a non-empty value holding no '=' ([envEntry]).
 //
 // # What a group spent
 //

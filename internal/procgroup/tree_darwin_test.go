@@ -1,6 +1,7 @@
 package procgroup
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"slices"
@@ -77,7 +78,10 @@ func TestAMacOSWithoutTheCallStillListsTheGroupAndTheDescendants(t *testing.T) {
 // A PROCESS IS FOUND BY A VARIABLE IT WAS STARTED WITH, read from the kernel
 // (readings_test.go holds what a reading's shape decides).
 //
-// Mutation: read the environment of another process, and this one is missed.
+// An entry no reading tells from two variables is refused.
+//
+// Mutation: read the environment of another process, and this one is missed;
+// take a value holding '=', and the refusal goes unsaid.
 func TestAProcessIsFoundByTheVariableItWasStartedWith(t *testing.T) {
 	t.Parallel()
 	entry := "CREWLET_PROCGROUP_CASE=" + strconv.Itoa(os.Getpid())
@@ -90,5 +94,8 @@ func TestAProcessIsFoundByTheVariableItWasStartedWith(t *testing.T) {
 	procs, err := WithEnv(entry)
 	if err != nil || len(procs) != 1 || procs[0].PID != cmd.Process.Pid {
 		t.Fatalf("WithEnv = %v, %v, want pid %d alone", procs, err, cmd.Process.Pid)
+	}
+	if procs, err := WithEnv(entry + "=1"); !errors.Is(err, ErrAmbiguousEntry) {
+		t.Errorf("WithEnv(%q) = %v, %v; want ErrAmbiguousEntry", entry+"=1", procs, err)
 	}
 }

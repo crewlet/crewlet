@@ -88,7 +88,7 @@ func under(root Running, ask func(int32) int32) ([]Running, error) {
 //
 // THE ENVIRONMENT IT WAS STARTED WITH, as its memory holds it: a process that
 // cleared it for its children, or wrote over its own, is not found by it, save
-// a shell importing it. An entry whose value holds '=' is refused
+// a shell importing it. An entry whose value is empty or holds '=' is refused
 // ([ErrAmbiguousEntry]), as no reading tells it from two variables.
 func WithEnv(entry string) ([]Running, error) {
 	want, err := newEnvEntry(entry)

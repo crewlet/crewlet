@@ -98,8 +98,8 @@ func procargsEnvironment(raw []byte) ([]string, bool) {
 }
 
 // ErrAmbiguousEntry is an entry [WithEnv] cannot find for certain: one that is
-// not NAME=value with a name, or whose value holds '=' ([envEntry]).
-var ErrAmbiguousEntry = errors.New("procgroup: WithEnv's entry must be NAME=value with a name and a value holding no '='")
+// not NAME=value with a name, or whose value is empty or holds '=' ([envEntry]).
+var ErrAmbiguousEntry = errors.New("procgroup: WithEnv's entry must be NAME=value with a name and a non-empty value holding no '='")
 
 // envEntry is a whole NAME=value as [WithEnv] finds it. bash writes a NUL over
 // each variable's '=' while it imports it and then puts the '=' back
@@ -107,23 +107,27 @@ var ErrAmbiguousEntry = errors.New("procgroup: WithEnv's entry must be NAME=valu
 // one reading of a process starting bash in about 10,000 on macOS 26 and in
 // 1,200 on Linux with bash 5.2 held NAME and value as two words (#2800), so
 // those two in a row are the entry too. bash imports one variable at a time, so
-// a value holding no '=' is never the next variable whole; one holding it is
-// (Z=A then B=C, read while Z is imported, would be A=B=C), so newEnvEntry
-// refuses it.
+// a non-empty value holding no '=' is never the next variable whole. One
+// holding '=' is (Z=A then B=C, read while Z is imported, would be A=B=C), and
+// an empty one is the "" that ends every environment split on NUL (Z=A last
+// would be A=), so newEnvEntry refuses both. The zero envEntry names nothing.
 type envEntry struct{ whole, name, value string }
 
 // newEnvEntry is entry as an [envEntry], or [ErrAmbiguousEntry].
 func newEnvEntry(entry string) (envEntry, error) {
 	name, value, ok := strings.Cut(entry, "=")
-	if !ok || name == "" || strings.Contains(value, "=") {
+	if !ok || name == "" || value == "" || strings.Contains(value, "=") {
 		return envEntry{}, fmt.Errorf("%w: %q", ErrAmbiguousEntry, entry)
 	}
 	return envEntry{whole: entry, name: name, value: value}, nil
 }
 
 // in reports whether env, an environment as the process's memory holds it,
-// names e.
+// names e, and false for the zero envEntry, whose "" every split holds.
 func (e envEntry) in(env []string) bool {
+	if e.name == "" {
+		return false
+	}
 	for i, word := range env {
 		if word == e.whole || word == e.name && i+1 < len(env) && env[i+1] == e.value {
 			return true
