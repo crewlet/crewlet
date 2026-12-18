@@ -1317,13 +1317,15 @@ func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,
 var _ runner.MemoryTeller = (*agentLauncher)(nil)
 
 // SeatMemory is [runner.MemoryTeller]: which harnesses of the seat's executor
-// chain keep its memory ([executor.MemoryKeepers]) and their notes
-// ([executor.MemoryNotes]), whichever a launch picks. None where the chain
+// chain keep its memory ([executor.MemoryKeepers]), their notes
+// ([executor.MemoryNotes]) and the notes of those whose vendor keeps theirs
+// ([executor.MemoryElsewhere]), whichever a launch picks. None where the chain
 // cannot be walked, which the launch then refuses with its own reason.
 func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
 	runners := l.chainHarnesses()
 	keepers, unkept := executor.MemoryKeepers(runners)
-	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners)}
+	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners),
+		Elsewhere: executor.MemoryElsewhere(runners)}
 }
 
 var _ runner.HoldAsker = (*agentLauncher)(nil)

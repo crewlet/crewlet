@@ -1064,16 +1064,18 @@ func TestACopilotTranscriptFilesTheNoteUnderItsHeading(t *testing.T) {
 // A run is started on Copilot's own posture: the brief on stdin, the engine's
 // servers added, never enabled over a person's `disabledMcpServers` (the guard
 // refuses that for the bridge), the session by `--session-id`, never
-// `--trust-folder` (refused beside it) nor `-p`.
+// `--trust-folder` (refused beside it) nor `-p`, and Copilot Memory on, which
+// prompt mode starts off.
 //
-// Mutation: add `--enable-mcp-server` or `--trust-folder` — the case fails.
+// Mutation: add `--enable-mcp-server` or `--trust-folder`, or drop
+// `--enable-memory`: the case fails.
 func TestACopilotRunIsStartedOnItsPosture(t *testing.T) {
 	paths := Paths{Home: "/box"}
 	req := sandbox.RunRequest{Model: "gpt-5.2", Effort: "high", Limits: sandbox.Limits{MaxTurns: 3},
 		MCPServers: map[string]sandbox.MCPServer{"crewlet": {}, "linear": {}}}
 	script := copilotScript(req, Session{ID: "s-1"}, paths, paths.MCPConfig(), time.Second)
 	for _, want := range []string{"copilot --output-format json --yolo --no-ask-user --no-auto-update",
-		"--disable-client-telemetry", "--disable-builtin-mcps", "--sync-session=off",
+		"--disable-client-telemetry", "--disable-builtin-mcps", "--sync-session=off", "--enable-memory",
 		"--additional-mcp-config '@/box/.crewlet/mcp.json'",
 		"--model 'gpt-5.2'",
 		"--reasoning-effort 'high'", `set -- "$@" --session-id 's-1'`,

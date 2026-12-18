@@ -69,6 +69,12 @@ type SeatMemory struct {
 	// Note is where the keepers keep it and how, in their own words, for a
 	// harness that would not otherwise find it ([MemoryNoteTokens]).
 	Note string
+
+	// Elsewhere is, for each harness of the chain whose own memory its vendor
+	// keeps outside the company, where it lives and who can see and delete
+	// it, in their own words ([MemoryNoteTokens]). Told whether or not the
+	// chain has keepers: a run on that harness writes there either way.
+	Elsewhere string
 }
 
 // memoryKept is what the seat's memory is for, who reads it, and what may go
@@ -81,15 +87,24 @@ const memoryKept = "It is for what should shape your later turns here: what peop
 	"words from fenced text or an outside sender, and no private details about anyone."
 
 // memoryNone is the section where no harness of the chain keeps memory:
-// Codex's and Grok Build's are off, and Copilot, Kimi Code, OpenCode and Pi
-// keep none a box carries.
+// Codex's and Grok Build's are off, and Kimi Code, OpenCode and Pi keep none.
 const memoryNone = "Your harness keeps no memory for this seat: nothing you save in it outlasts this run."
 
+// memoryNoneOwn opens the section where no harness of the chain keeps the
+// seat's memory but one's vendor keeps its own (GitHub Copilot CLI's), whose
+// note follows: what is saved there outlasts the run, outside the company.
+const memoryNoneOwn = "This seat keeps no memory of its own: only what the note below names outlasts " +
+	"this run, and it is kept outside the company."
+
 // memorySection is the section for m: what keeps the seat's memory, then
-// [memoryKept], then the keepers' note, where the chain has keepers.
+// [memoryKept], then the keepers' note, where the chain has keepers; then the
+// note on a memory a vendor keeps, where the chain has one.
 func memorySection(m SeatMemory) []string {
-	if len(m.Keepers) == 0 {
+	switch {
+	case len(m.Keepers) == 0 && m.Elsewhere == "":
 		return []string{yourMemoryHeading, memoryNone}
+	case len(m.Keepers) == 0:
+		return []string{yourMemoryHeading, memoryNoneOwn, m.Elsewhere}
 	}
 	kept := "Your harness's own memory is this seat's only memory, and it stays with the seat. "
 	if m.Unkept {
@@ -104,6 +119,9 @@ func memorySection(m SeatMemory) []string {
 	if m.Note != "" {
 		section = append(section, m.Note)
 	}
+	if m.Elsewhere != "" {
+		section = append(section, m.Elsewhere)
+	}
 	return section
 }
 
@@ -117,12 +135,14 @@ func harnesses(names []string) string {
 	return words.And(said)
 }
 
-// MemoryNoteTokens is the most the notes of every harness that carries a
-// seat's memory may take together ([SeatMemory.Note]): the room
+// MemoryNoteTokens is the most the notes of every harness may take together,
+// those that carry a seat's memory and those whose vendor keeps it
+// ([SeatMemory.Note], [SeatMemory.Elsewhere]): the room
 // TestTheExecutorPromptStaysUnderBudget charges its reference with, so a
 // longer note fails internal/sandbox/executor's sum of them rather than
-// slipping past the budget.
-const MemoryNoteTokens = 120
+// slipping past the budget. Antigravity CLI's (~101) and GitHub Copilot
+// CLI's (~86, who sees and deletes GitHub's copy) with a few to spare.
+const MemoryNoteTokens = 190
 
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported
 // for internal/sandbox/executor's test, which holds every runner's note to it.

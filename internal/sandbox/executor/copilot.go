@@ -158,6 +158,9 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 		// The session stays in the box: synced, it would sit on the
 		// account's history too.
 		"--sync-session=off",
+		// Copilot Memory on, as in a person's session: prompt mode starts
+		// it off. GitHub keeps it, so nothing is carried ([harnessMemory]).
+		"--enable-memory",
 	}
 	if configPath != "" {
 		// No `--enable-mcp-server`: a server is on unless a person's

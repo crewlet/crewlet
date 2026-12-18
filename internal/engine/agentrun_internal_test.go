@@ -1586,12 +1586,13 @@ const noSeatInbox queue.Attachment = 0
 
 // A SEAT IS TOLD HOW ITS CHAIN'S HARNESSES KEEP ITS MEMORY, from the chain
 // rather than the member a launch picks: which harnesses keep it, once each
-// in chain order; whether another keeps none; and the notes of those that need
-// one, so either member's run is told the truth of its own.
+// in chain order; whether another keeps none; the notes of those that need
+// one; and where a harness's vendor keeps its own (Copilot's, GitHub's), so
+// either member's run is told the truth of its own.
 //
 // Mutation, each red: answer from the first member alone (the mixed chains
 // lose a keeper or their note); drop Unkept (the OpenCode chain is told its
-// memory stays).
+// memory stays); drop Elsewhere (the Copilot chains are told nothing of it).
 func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	t.Parallel()
 	agyNote := executor.MemoryNotes([]string{executor.AntigravityCLIName})
@@ -1602,6 +1603,11 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	agyAgain := chainMember{key: "agy2", agent: executor.AntigravityCLIName, model: "gemini-3-flash"}
 	claude := chainMember{key: "cc", agent: "claude-code", model: "opus"}
 	oc := chainMember{key: "oc", agent: executor.OpenCodeName, model: "open-model"}
+	copilotNote := executor.MemoryElsewhere([]string{executor.CopilotName})
+	if copilotNote == "" {
+		t.Fatal("GitHub Copilot CLI's memory row carries no note on who sees and deletes GitHub's copy")
+	}
+	cop := chainMember{key: "cop", agent: executor.CopilotName, model: "gpt-5.2"}
 	for name, tc := range map[string]struct {
 		members []chainMember
 		want    prompts.SeatMemory
@@ -1618,6 +1624,10 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		"claude code, then opencode": {members: []chainMember{claude, oc},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
 		"opencode alone": {members: []chainMember{oc}, want: prompts.SeatMemory{Unkept: true}},
+		"copilot alone": {members: []chainMember{cop},
+			want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
+		"claude code, then copilot": {members: []chainMember{claude, cop},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true, Elsewhere: copilotNote}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1631,6 +1641,7 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 					executor.AntigravityCLIName: asks,
 					"claude-code":               sandbox.NewFakeRunner("claude-code"),
 					executor.OpenCodeName:       sandbox.NewFakeRunner(executor.OpenCodeName),
+					executor.CopilotName:        sandbox.NewFakeRunner(executor.CopilotName),
 				},
 			})
 			if err != nil {

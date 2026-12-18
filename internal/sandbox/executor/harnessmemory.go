@@ -19,21 +19,24 @@ import (
 //   - memoryOn: on in the box, restored at launch and captured at the take's
 //     final points (harnesscarry.go);
 //   - memoryOff: a store the box keeps off, the row saying why;
+//   - memoryVendor: on, kept by its vendor under the box's sign-in, so nothing
+//     to carry; the prompt says where and who sees it ([MemoryElsewhere]);
 //   - memoryNone: no store a box could carry, or none measured at the release.
 
 // memoryState is how a runner's own memory stands in a box.
 type memoryState string
 
 const (
-	memoryOn   memoryState = "on"
-	memoryOff  memoryState = "off"
-	memoryNone memoryState = "none"
+	memoryOn     memoryState = "on"
+	memoryOff    memoryState = "off"
+	memoryVendor memoryState = "vendor"
+	memoryNone   memoryState = "none"
 )
 
 // Valid reports whether s is one of the states.
 func (s memoryState) Valid() bool {
 	switch s {
-	case memoryOn, memoryOff, memoryNone:
+	case memoryOn, memoryOff, memoryVendor, memoryNone:
 		return true
 	}
 	return false
@@ -153,8 +156,8 @@ type memoryStore struct {
 	Pins []memoryPin
 
 	// Unswitched is why an on store has no switch to pin, and how that was
-	// measured: an on row names its Pins or this, never both; no other row
-	// says it, an off row being off by its pins.
+	// measured: an on or vendor row names its Pins or this, never both; no
+	// other row says it, an off row being off by its pins.
 	Unswitched string
 
 	// Background is whether the harness's memory makes calls of its own, and
@@ -166,9 +169,11 @@ type memoryStore struct {
 	Loader string
 
 	// Told is where and how the harness keeps what the seat saves, in words
-	// naming the harness, for a memoryOn harness that would not otherwise find
-	// it: the seat's prompt carries it ([MemoryNotes]). Constant: nothing a
-	// company configures or a person writes goes into it.
+	// naming the harness: for a memoryOn harness that would not otherwise find
+	// it ([MemoryNotes]), and for every memoryVendor one, where its vendor
+	// keeps it and who can see and delete it ([MemoryElsewhere]); the seat's
+	// prompt carries it. Constant: nothing a company configures or a person
+	// writes goes into it.
 	Told string
 
 	// WebMarks are what the run's stream holds where its harness called its
@@ -289,6 +294,15 @@ const hermesManagedAbove = "the run's managed scope (HERMES_MANAGED_DIR, hermesO
 	"v0.23.3, which agent/agent_init.py and agent/curator.py read each pinned key from), the box's own managed scope goes under the " +
 	"run's keys (hermesInstallOverlay), and a checkout names no configuration"
 
+// copilotMemoryTold is where GitHub keeps what a Copilot run stores and who
+// sees and deletes it (read, docs.github.com/en/copilot/concepts/agents/
+// copilot-memory): a repository fact is shown to readers using Copilot Memory
+// there and deleted by writers in its settings; a preference is the account's.
+const copilotMemoryTold = "GitHub Copilot CLI's store_memory saves to GitHub, not to this seat: a fact about " +
+	"a repository is shown to everyone with read access using Copilot Memory there, and anyone with write " +
+	"access deletes it (its Settings > Copilot > Memory); a preference is the signed-in account's " +
+	"(github.com/settings/copilot/memory). Save nothing confidential there."
+
 // claudeMemoryIndex is Claude Code's memory index, under its memory directory.
 const claudeMemoryIndex = "MEMORY.md"
 
@@ -374,13 +388,24 @@ var harnessMemory = map[string]memoryStore{
 			"from a SQLite database of rollouts and a .git baseline, so the files alone would be overwritten " +
 			"or orphaned (read, codex-rs memories/README.md at rust-v0.171.0); features.memories and the " +
 			"pipeline's phases read from the 0.171.0 binary"},
-	CopilotName: {State: memoryNone,
+	CopilotName: {State: memoryVendor,
+		Pins: []memoryPin{{Setting: "--enable-memory", Value: "", Layer: layerCLIFlag,
+			Above: "the flag on the run's command line (copilotScript) outranks a saved \"memory\": false in " +
+				"the home's or a checkout's .github/copilot/settings.json (measured, " +
+				"testdata/copilot/1.0.114/memory/measured.txt); only GitHub's own are above it, the account's " +
+				"scope choice and its enterprise's, organization's and repository's policies (read, GitHub's " +
+				"manage-for-yourself page)"}},
 		Background: backgroundNone,
-		Why: "none in the box; no memory tool offered in prompt mode (measured, " +
-			"testdata/copilot/1.0.114/plans/measured.txt); Copilot Memory is server-side, written only " +
-			"through the root agent's store_memory tool, and a programmatic session keeps it off unless " +
-			"--enable-memory is passed, which the box never passes (read, " +
-			"docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
+		Loader: "the memories GitHub serves for the repository and the signed-in account at the session's " +
+			"start, in its system prompt under <memories> beside store_memory's and vote_memory's " +
+			"instructions; GitHub decides which and how many",
+		Told: copilotMemoryTold,
+		Why: "--enable-memory offers store_memory and vote_memory, which call GitHub's Copilot API " +
+			"(api.githubcopilot.com/agents/swe/internal/memory/v0) with the box's GitHub token itself; a later " +
+			"session's prompt carries what it served; no model call of its own; a saved \"memory\": false does " +
+			"not hold it back; no memory tool without a GitHub sign-in (measured, " +
+			"testdata/copilot/1.0.114/memory/measured.txt); who sees and deletes a memory, its 90-day expiry " +
+			"and GitHub's own consolidation (read, docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
 	GrokName: {State: memoryOff,
 		Pins: []memoryPin{{Setting: "--no-memory", Value: "", Layer: layerCLIFlag,
 			Above: "the flag on the run's command line (grokScript) outranks GROK_MEMORY, every config layer " +
@@ -527,11 +552,30 @@ func MemoryNotes(runners []string) string {
 
 // memoryNotes is [MemoryNotes] over rows.
 func memoryNotes(rows map[string]memoryStore, runners []string) string {
+	return toldOf(rows, runners, memoryOn)
+}
+
+// MemoryElsewhere is the note the seat's prompt carries for its executor
+// chain's runners whose memory their vendor keeps, in chain order and once
+// each: where it lives and who can see and delete it, which is nobody through
+// the company ([prompts.SeatMemory.Elsewhere]).
+func MemoryElsewhere(runners []string) string {
+	return memoryElsewhere(harnessMemory, runners)
+}
+
+// memoryElsewhere is [MemoryElsewhere] over rows.
+func memoryElsewhere(rows map[string]memoryStore, runners []string) string {
+	return toldOf(rows, runners, memoryVendor)
+}
+
+// toldOf is the Told of each of runners whose row is of state, in order and
+// once each, one a line.
+func toldOf(rows map[string]memoryStore, runners []string, state memoryState) string {
 	var notes []string
 	seen := map[string]bool{}
 	for _, r := range runners {
 		row, ok := rows[r]
-		if !ok || seen[r] || row.State != memoryOn || row.Told == "" {
+		if !ok || seen[r] || row.State != state || row.Told == "" {
 			continue
 		}
 		seen[r] = true
