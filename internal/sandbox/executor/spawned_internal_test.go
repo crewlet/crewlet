@@ -440,8 +440,8 @@ func TestALiveCountThatCannotReadARecordSaysSo(t *testing.T) {
 	}
 	r.reply(1, "msg_c")
 	r.reply(2, "msg_d")
-	if got, _, _ := r.read(); got.Requests != 2 || got.Undecided != 2 || !got.PastCap(3) {
-		t.Errorf("two records left unread: counted %+v, want 2 and 2 undecided, past a cap of 3", got)
+	if got, _, _ := r.read(); got.Requests != 2 || got.Unread != 2 || !got.PastCap(3) {
+		t.Errorf("two records left unread: counted %+v, want 2 and 2 unread, past a cap of 3", got)
 	}
 }
 

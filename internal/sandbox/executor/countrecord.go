@@ -101,17 +101,19 @@ func (m *maxCount) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox
 	return out, errors.Join(errs...)
 }
 
-// reachOf is counts read as one: the most requests any shows, and undecided
-// lines enough that requests and undecided together are the most any shows.
+// reachOf is counts read as one: the most requests any shows, undecided lines
+// enough that requests and undecided together are the most any shows, and
+// unread enough that the three together are ([sandbox.RequestCount.Unread]).
 func reachOf(counts ...sandbox.RequestCount) sandbox.RequestCount {
 	var out sandbox.RequestCount
-	reach := 0
+	reach, unread := 0, 0
 	for _, c := range counts {
 		out.Requests = max(out.Requests, c.Requests)
 		out.InFlight = max(out.InFlight, c.InFlight)
 		reach = max(reach, c.Requests+c.Undecided)
+		unread = max(unread, c.Requests+c.Undecided+c.Unread)
 	}
-	out.Undecided = reach - out.Requests
+	out.Undecided, out.Unread = reach-out.Requests, unread-reach
 	return out
 }
 

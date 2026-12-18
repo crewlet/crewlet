@@ -145,12 +145,12 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 	return errors.Join(errs...)
 }
 
-// unread is count with the records the latest read left unread among its
-// undecided: a live count that could not read a record says so, so a cap the
-// count and they pass together fails the run as one it could not judge. Kept
-// out of the count held, as the next read may read them.
+// unread is count with the records the latest read left unread as its unread
+// ([sandbox.RequestCount.Unread]): a live count that could not read a record
+// says so, so a cap the count and they pass together fails the run as one it
+// could not judge. Kept out of the count held, as the next read may read them.
 func (s *spawnedRecords) unread(count sandbox.RequestCount) sandbox.RequestCount {
-	count.Undecided += s.skipped
+	count.Unread = s.skipped
 	return count
 }
 
