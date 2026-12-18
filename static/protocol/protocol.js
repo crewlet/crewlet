@@ -4562,7 +4562,7 @@ var ACTIONS = {
 		args: ["handle", "followup_id"],
 		domain: null,
 		apps: [],
-		refreshes: ["seat_followups"],
+		refreshes: ["seat_followups", "followups_for_me"],
 		scope: "person"
 	},
 	run_schedule: {

@@ -1,12 +1,17 @@
 /**
  * The follow-ups agents scheduled for themselves (ADR-0212): a seat's own
- * later turns, read as its trail (`seat_followups`), on the seat's Schedules
- * and, every seat's in one grid, on the company's.
+ * later turns, on the seat's Schedules and, every seat's in one grid, on the
+ * company's.
  *
- * ASKED ONLY WHERE THE READER MAY READ THE SEAT'S TRAIL ([mayReadTrail]): its
- * holder, a lead in its line, or an admin. That is the set `cancel_followup`
- * admits a person in, so every row drawn carries its Cancel, held with why
- * where the engine would not make the change for this browser at all.
+ * TWO READS, NEVER ONE A SEAT THE READER CANNOT READ. A seat's list is its
+ * trail (`seat_followups`), asked only where the reader may read it
+ * ([mayReadTrail]): its holder, a lead in its line, or an admin. Every other
+ * seat's follow-ups that work for the reader come from ONE read across the
+ * seats (`followups_for_me`), so a person sees what agents keep doing for them
+ * at the cost of one question, not one a seat. Each is a follow-up
+ * `cancel_followup` admits the reader on, so every row drawn carries its
+ * Cancel, held with why where the engine would not make the change for this
+ * browser at all.
  *
  * A TASK IS THE AGENT'S MODEL'S WORDS: drawn as plain text in quotes, never
  * markup or a link, as a session's ask is.
@@ -35,10 +40,16 @@ import { conversationLabel } from "~/lib/conversationKey.ts";
 import { inTime, tsKey } from "~/lib/format.ts";
 import { plainText } from "~/lib/markdownText.ts";
 import { useAct, type Act } from "~/lib/useAct.ts";
+import { usePaged, type Paged } from "~/lib/usePaged.ts";
 import { useQuery } from "~/lib/useQuery.ts";
-import { useViewer } from "~/lib/viewer.ts";
+import { useClient } from "~/lib/store-hooks.ts";
+import { useViewer, type ViewerState } from "~/lib/viewer.ts";
 import { seatLookup, seatPath, type OrgIndex, type Seat } from "~/lib/seats.ts";
-import type { FollowUpRow, FollowUpWorkingFor } from "~/contract/followups.ts";
+import type {
+  FollowUpRow,
+  FollowUpsForMeAnswer,
+  FollowUpWorkingFor,
+} from "~/contract/followups.ts";
 import { CronReading } from "./Schedules.tsx";
 import { scheduleTimeHint } from "./scheduleClock.ts";
 import type { Who } from "./scheduleWords.ts";
@@ -48,18 +59,13 @@ import { mayReadTrail } from "./seat/profile.ts";
  * How often a list of follow-ups is asked again while it is on screen. A
  * follow-up fires at most every half hour (`MinFollowUpInterval`) and its
  * agent adds one only in a turn, so a minute keeps Next honest at a cost of
- * one small read per seat.
+ * one small read per question.
  */
 const FOLLOWUPS_POLL_MS = 60_000;
 
 /** What a cancel does, said before the press. */
 export const FOLLOWUP_CANCEL_WORDS =
   "It fires no more. A turn one of its fires already started runs on.";
-
-/** One follow-up and the seat that scheduled it. */
-export interface SeatFollowUp extends FollowUpRow {
-  handle: string;
-}
 
 /** Whom a follow-up's turns work for, as a cell names somebody who is not a seat. */
 export function workingForWords(w: FollowUpWorkingFor): string {
@@ -95,8 +101,8 @@ export function followUpColumns({
   who: Who;
   withSeat: boolean;
   write: Act<"cancel_followup">;
-}): DataGridColumn<SeatFollowUp>[] {
-  const columns: DataGridColumn<SeatFollowUp>[] = [
+}): DataGridColumn<FollowUpRow>[] {
+  const columns: DataGridColumn<FollowUpRow>[] = [
     {
       key: "task",
       header: "Task",
@@ -216,7 +222,7 @@ export function CancelFollowUp({
   row,
   write,
 }: {
-  row: SeatFollowUp;
+  row: FollowUpRow;
   write: Act<"cancel_followup">;
 }) {
   const [open, setOpen] = useState(false);
@@ -282,16 +288,47 @@ export function CancelFollowUp({
 /** One seat's pending follow-ups, as its trail answers them. */
 function useSeatFollowUps(handle: string, enabled: boolean) {
   const asked = useQuery("seat_followups", { handle }, { enabled, pollMs: FOLLOWUPS_POLL_MS });
-  const rows = useMemo<SeatFollowUp[]>(
-    () => (asked.data?.followups ?? []).map((f) => ({ ...f, handle })),
-    [asked.data, handle],
-  );
+  const rows = useMemo<FollowUpRow[]>(() => asked.data?.followups ?? [], [asked.data]);
   return { asked, rows };
 }
 
+/** The asking, the same object each render: the read names no handle, only the reader. */
+const FOR_ME = {};
+
 /**
- * A seat's follow-ups, on its Schedules, where `trail` says the reader may
- * read them; nothing at all, and nothing asked, where it does not.
+ * Whether the reader holds a seat follow-ups can work for: a signed-in
+ * person's own, which `followups_for_me` answers and refuses anybody else.
+ */
+function holdsOwnSeat(viewer: ViewerState): boolean {
+  return !viewer.loading && viewer.kind === "human" && viewer.handle !== "";
+}
+
+/**
+ * Every seat's follow-ups working for the reader: ONE read across the seats,
+ * every page of it followed, so no seat is asked on its own.
+ */
+function useFollowUpsForMe(enabled: boolean): Paged<FollowUpRow, FollowUpsForMeAnswer> {
+  const { socket } = useClient();
+  const first = useQuery("followups_for_me", FOR_ME, { enabled, pollMs: FOLLOWUPS_POLL_MS });
+  const paged = usePaged(
+    first,
+    FOR_ME,
+    (cursor) => socket.query("followups_for_me", { cursor }),
+    (answer) => answer.followups,
+    (row) => row.id,
+    (answer) => answer.next_cursor ?? "",
+  );
+  const { more, paging, pageError, follow } = paged;
+  useEffect(() => {
+    if (enabled && more && !paging && pageError === null) follow();
+  }, [enabled, more, paging, pageError, follow]);
+  return paged;
+}
+
+/**
+ * A seat's follow-ups, on its Schedules: all of them where `trail` says the
+ * reader may read them; where it does not, those working for the reader, from
+ * the one read of theirs, and nothing at all where none does.
  */
 export function SeatFollowUps({
   seat,
@@ -304,28 +341,37 @@ export function SeatFollowUps({
   trail: boolean;
   now: number;
 }) {
+  const viewer = useViewer();
   const who = useMemo(() => seatLookup(index), [index]);
-  const { asked, rows } = useSeatFollowUps(seat.handle, trail);
+  const { asked, rows: own } = useSeatFollowUps(seat.handle, trail);
+  const mine = useFollowUpsForMe(!trail && holdsOwnSeat(viewer));
   const write = useAct("cancel_followup");
-  if (!trail) return null;
+  const forMe = useMemo(
+    () => mine.items.filter((r) => r.handle === seat.handle),
+    [mine.items, seat.handle],
+  );
+  if (!trail && forMe.length === 0) return null;
+  const rows = trail ? own : forMe;
   return (
     <Card padding="none">
       <Card.Header
         icon={<CalendarGlyph size="sm" />}
-        count={asked.data ? rows.length : undefined}
-        subtitle="Later turns it scheduled for itself"
+        count={!trail || asked.data ? rows.length : undefined}
+        subtitle={
+          trail ? "Later turns it scheduled for itself" : "Later turns it scheduled for you"
+        }
       >
         <Card.Title as="h3">Follow-ups</Card.Title>
       </Card.Header>
-      {asked.loading && !asked.data && (
+      {trail && asked.loading && !asked.data && (
         <Skeleton variant="text" rows={2} label="Loading this seat's follow-ups" />
       )}
       <QueryState
-        error={asked.error}
-        refusal={asked.refusal}
-        loading={asked.loading && !asked.data}
+        error={trail ? asked.error : null}
+        refusal={trail ? asked.refusal : null}
+        loading={trail && asked.loading && !asked.data}
         empty={
-          asked.data && rows.length === 0
+          trail && asked.data && rows.length === 0
             ? {
                 title: "No follow-ups pending",
                 hint: "Its agent schedules one with schedule_followup, to come back to work later.",
@@ -347,7 +393,7 @@ export function SeatFollowUps({
 
 /** What one seat's read answered, for the company's grid. */
 interface SeatAnswer {
-  rows: SeatFollowUp[];
+  rows: FollowUpRow[];
   failed: boolean;
 }
 
@@ -370,32 +416,41 @@ function SeatFollowUpsReader({
 
 /**
  * Every agent's follow-ups the reader may read, in one grid by seat, on the
- * company's Schedules. A seat's list is its trail, so only the seats the
- * reader holds, leads or administers are asked; the others are not named.
+ * company's Schedules: each seat's whose trail the reader holds, leads or
+ * administers, asked of that seat, and every other seat's that work for the
+ * reader, from the one read of theirs, each follow-up drawn once. A seat
+ * neither names is not asked.
  */
 export function CompanyFollowUps({ index, who, now }: { index: OrgIndex; who: Who; now: number }) {
   const viewer = useViewer();
   const write = useAct("cancel_followup");
-  const seats = useMemo(
-    () =>
-      viewer.loading
-        ? []
-        : index.seats.filter((s) => s.kind === "agent" && mayReadTrail(viewer, index, s.handle)),
-    [index, viewer],
-  );
+  const { seats, beyond } = useMemo(() => {
+    const agents = viewer.loading ? [] : index.seats.filter((s) => s.kind === "agent");
+    const trailed = agents.filter((s) => mayReadTrail(viewer, index, s.handle));
+    return { seats: trailed, beyond: trailed.length < agents.length };
+  }, [index, viewer]);
+  const asksMine = beyond && holdsOwnSeat(viewer);
+  const mine = useFollowUpsForMe(asksMine);
   const [answers, setAnswers] = useState<ReadonlyMap<string, SeatAnswer>>(new Map());
   const onAnswer = useCallback(
     (handle: string, answer: SeatAnswer) => setAnswers((held) => new Map(held).set(handle, answer)),
     [],
   );
-  if (seats.length === 0) return null;
+  if (seats.length === 0 && mine.items.length === 0) return null;
   const read = seats.flatMap((s) => {
     const answer = answers.get(s.handle);
     return answer ? [{ seat: s, answer }] : [];
   });
-  const rows = read.flatMap(({ answer }) => answer.rows);
+  // ONE ROW A FOLLOW-UP: a seat whose trail the reader reads answers the ones
+  // working for them too.
+  const byID = new Map<string, FollowUpRow>();
+  for (const r of [...read.flatMap(({ answer }) => answer.rows), ...mine.items]) {
+    if (!byID.has(r.id)) byID.set(r.id, r);
+  }
+  const rows = [...byID.values()];
   const failed = read.filter(({ answer }) => answer.failed).map(({ seat }) => seat.name);
-  const waiting = read.length < seats.length;
+  if (asksMine && (mine.error || mine.pageError)) failed.push("those working for you");
+  const waiting = read.length < seats.length || (asksMine && mine.loading);
   return (
     <Card padding="none">
       {seats.map((s) => (
@@ -409,7 +464,7 @@ export function CompanyFollowUps({ index, who, now }: { index: OrgIndex; who: Wh
         <Card.Title>Follow-ups</Card.Title>
       </Card.Header>
       {failed.length > 0 && (
-        <Callout variant="warning" title="Some seats' follow-ups could not be read">
+        <Callout variant="warning" title="Some follow-ups could not be read">
           {failed.join(", ")}
         </Callout>
       )}
@@ -419,7 +474,7 @@ export function CompanyFollowUps({ index, who, now }: { index: OrgIndex; who: Wh
         <DataGrid
           name="followups"
           rows={rows}
-          rowKey={(r) => `${r.handle}/${r.id}`}
+          rowKey={(r) => r.id}
           defaultSort="next"
           empty={{
             title: "No follow-ups pending",
