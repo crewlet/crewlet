@@ -36,10 +36,10 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // (referenceExecutor), measured with EVERY section a tool on it turns on
 // (escalation, every turn's for a lead on the default tracker, and the code
 // guidance, only a company hosting code's) and no tool catalogue, which the
-// harness delivers. Measured at ~1,444, with `## Your memory` at its longest
+// harness delivers. Measured at ~1,494, with `## Your memory` at its longest
 // (~149, ADR-0211: five keepers and an unkept harness), the work left running
 // (~73, ADR-0213: chosen before the turn ends, so no tool's answer can teach
-// it) and both notes' room (MemoryNoteTokens, ~280): ~3% headroom.
+// it) and both notes' room (MemoryNoteTokens, ~330): ~3% headroom.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,
@@ -47,7 +47,7 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t)).Text
-	withinBudget(t, "executor", p, 1482)
+	withinBudget(t, "executor", p, 1532)
 }
 
 // THE REFERENCE RENDERS EVERY GATED SECTION: a budget measured on an input
@@ -123,7 +123,7 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 // IT IS MEASURED ON A LEAD OF 500, because the roster is the one section that
 // grows with the company rather than with the diff.
 //
-// Measured at ~3,021 (the prose of both prompts with every gated section, the
+// Measured at ~3,071 (the prose of both prompts with every gated section, the
 // ~1,000-token roster allowance, the `## Human colleagues` note this fixture
 // triggers and the notes' MemoryNoteTokens), ~0.8% under wholeTurnBudget: the
 // next thing that wants room takes it out of the allowance, or raises the
@@ -152,7 +152,7 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // wholeTurnBudget is the budget TestTheWholeTurnStaysUnderBudget holds the
 // turn to, and the size its control has to exceed: one number, so the control
 // cannot go on proving the allowance against a budget the assertion left.
-const wholeTurnBudget = 3044
+const wholeTurnBudget = 3094
 
 // THE LADDER, and it is an order rather than a set: a lead reads profiles,
 // then names, then one line telling it where the rest of its team went. A

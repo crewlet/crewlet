@@ -512,12 +512,12 @@ func TestAChainsElsewhereNoteNamesEachVendorHarnessOnceInOrder(t *testing.T) {
 // COPILOT'S MEMORY IS GITHUB'S, AND ITS NOTE LETS THE SEAT JUDGE EXPOSURE: a
 // run passes --enable-memory (TestEveryMemoryPinIsWhereItsLayerSays), and its
 // model picks store_memory's scope, so the note names each scope's readers and
-// deleters, that a repository fact needs a github.com remote, and that what
-// Copilot recalls was written by others too (measured,
-// testdata/copilot/1.0.114/memory/measured.txt; GitHub's docs, read).
+// deleters, that a repository fact needs a github.com remote, that a
+// preference is the sign-in's account, which other seats share, and that
+// Copilot's recall was written by others too (measured, measured.txt; read).
 //
 // Mutation, each red: drop either scope, its audience or deleter, the remote,
-// the recall's writers or the choice; make the row on.
+// the shared account, the recall's writers or the choice; make the row on.
 func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T) {
 	t.Parallel()
 	row := harnessMemory[CopilotName]
@@ -527,15 +527,19 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 	}
 	for _, c := range []struct{ want, why string }{
 		{"GitHub Copilot CLI", "which harness the note is about"},
-		{"store_memory's scope", "that the seat's choice of scope sets the readers"},
+		{"you pick each memory's scope", "that the model chooses the scope, memory by memory"},
+		{"store_memory's scope", "the argument the choice is made in"},
 		{`"repository"`, "the repository scope by its name in the tool"},
 		{"collaborators who use Copilot Memory", "who reads a repository fact"},
 		{"public repository by anyone", "that a public repository's fact is public"},
 		{"write access in its Settings > Copilot > Memory", "who deletes a repository fact, and where"},
-		{"no github.com remote", "that a run without one keeps no repository fact"},
+		{"enclosing checkout's remote", "where a repository fact's repository comes from"},
+		{`only "user" is offered elsewhere`, "that a run outside such a checkout keeps no repository fact"},
 		{`"user"`, "the user scope by its name in the tool"},
-		{"box's GitHub account", "whose a preference is"},
-		{"admins can see and export", "who else reads a preference"},
+		{"GitHub account this run signs in as", "whose a preference is"},
+		{"shared with other seats", "that seats signed in as one account share it"},
+		{"every seat and person on that account", "who recalls a preference"},
+		{"admins see and export", "who else reads a preference"},
 		{"github.com/settings/copilot/memory", "where a preference is deleted"},
 		{"<memories>", "what the recall is called in the prompt"},
 		{"not only this seat", "that others wrote what it recalls"},
@@ -551,13 +555,13 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 }
 
 // EVERY RUNNER'S NOTE, TOGETHER, FITS THE ROOM THE PROMPT'S BUDGET CHARGES
-// ([prompts.MemoryNoteTokens], 280): a chain may name every harness with a
+// ([prompts.MemoryNoteTokens], 330): a chain may name every harness with a
 // note, a keeper's or a vendor's, and a longer note added later fails here
 // rather than past the executor prompt's budget, which is measured with that
 // room and no more. Antigravity CLI's is ~101: its two places, their
 // frontmatter and the 20,000-token rules budget it measured
-// (testdata/agy/1.5.30/memory); GitHub Copilot CLI's ~172: who reads and
-// deletes each scope's memory and who wrote its recall.
+// (testdata/agy/1.5.30/memory); GitHub Copilot CLI's ~221: who reads and
+// deletes each scope's memory, whose account it is and who wrote its recall.
 func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 	t.Parallel()
 	all := memoryNotes(harnessMemory, Names()) + "\n" + memoryElsewhere(harnessMemory, Names())

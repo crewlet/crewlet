@@ -297,14 +297,17 @@ const hermesManagedAbove = "the run's managed scope (HERMES_MANAGED_DIR, hermesO
 // copilotMemoryTold is who reads what a Copilot run stores, by the scope its
 // model picks, and who wrote what it recalls, so the seat can judge exposure
 // (measured, testdata/copilot/1.0.114/memory/measured.txt; read,
-// docs.github.com/en/copilot/concepts/agents/copilot-memory).
-const copilotMemoryTold = "GitHub Copilot CLI keeps its memory on GitHub, outside Crewlet, and store_memory's " +
-	"scope sets who reads it. \"repository\": a fact on the checkout's github.com repository (refused with no " +
-	"github.com remote), seen by its collaborators who use Copilot Memory, on a public repository by anyone, " +
-	"and deleted by those with write access in its Settings > Copilot > Memory. \"user\": a preference on the " +
-	"box's GitHub account (github.com/settings/copilot/memory), which on Copilot Business or Enterprise its " +
-	"organization's admins can see and export. What it recalls under <memories> was written by anyone who " +
-	"can write there, not only this seat. Choose the scope, and what to save, with that in mind."
+// docs.github.com/en/copilot/concepts/agents/copilot-memory). The account is
+// the run's sign-in: its entry's unless the seat's env signs in (entryEnv).
+const copilotMemoryTold = "GitHub Copilot CLI keeps its memory on GitHub, outside Crewlet; you pick each " +
+	"memory's scope (store_memory's scope), and it sets who reads it. \"repository\": a fact on the github.com " +
+	"repository the enclosing checkout's remote names (only \"user\" is offered elsewhere), seen by its " +
+	"collaborators who use Copilot Memory, on a public repository by anyone, and deleted by those with write " +
+	"access in its Settings > Copilot > Memory. \"user\": a preference on the GitHub account this run signs in " +
+	"as, usually its model entry's and so shared with other seats; every seat and person on that account " +
+	"recalls it, it is deleted at github.com/settings/copilot/memory, and on Copilot Business or Enterprise its " +
+	"organization's admins see and export it. What it recalls under <memories> was written by anyone who can " +
+	"write there, not only this seat. Choose the scope, and what to save, with that in mind."
 
 // claudeMemoryIndex is Claude Code's memory index, under its memory directory.
 const claudeMemoryIndex = "MEMORY.md"
