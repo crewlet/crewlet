@@ -175,10 +175,10 @@ func TestAResumedAgentsGrowthIsCounted(t *testing.T) {
 // A LIVE READ READS ONLY THE RECORDS THAT GREW, after one listing of their
 // sizes: of 300 agents, 2 growing cost one command and two reads, and all 300
 // growing at once cost at most [spawnedReadsMost] reads, the rest read by the
-// next read.
+// next read and counted as unread by the first alone.
 //
-// Mutation: read every record each read, or every one that grew, and a case
-// goes red.
+// Mutation: read every record each read, or every one that grew, or count the
+// records a read left past it, and a case goes red.
 func TestALiveReadReadsOnlyTheRecordsThatGrew(t *testing.T) {
 	t.Parallel()
 	r := newSpawnedRun(t)
@@ -186,13 +186,14 @@ func TestALiveReadReadsOnlyTheRecordsThatGrew(t *testing.T) {
 		r.reply(i, fmt.Sprintf("msg_%d", i))
 	}
 	r.name(300)
-	if got, reads, _ := r.read(); got.Requests != spawnedReadsMost || reads != spawnedReadsMost {
-		t.Errorf("300 grown: counted %d off %d records read, want %d off as many", got.Requests, reads,
-			spawnedReadsMost)
+	if got, reads, _ := r.read(); got.Requests != spawnedReadsMost || got.Unread != 300-spawnedReadsMost ||
+		reads != spawnedReadsMost {
+		t.Errorf("300 grown: counted %+v off %d records read, want %d and %d unread off as many", got, reads,
+			spawnedReadsMost, 300-spawnedReadsMost)
 	}
-	if got, reads, _ := r.read(); got.Requests != 300 || reads != 300-spawnedReadsMost {
-		t.Errorf("the next read counts %d off %d records read, want 300 off the %d left", got.Requests, reads,
-			300-spawnedReadsMost)
+	if got, reads, _ := r.read(); got.Requests != 300 || got.Unread != 0 || reads != 300-spawnedReadsMost {
+		t.Errorf("the next read counts %+v off %d records read, want 300 and none unread off the %d left", got,
+			reads, 300-spawnedReadsMost)
 	}
 	r.reply(7, "msg_x")
 	r.reply(250, "msg_y")
@@ -442,6 +443,50 @@ func TestALiveCountThatCannotReadARecordSaysSo(t *testing.T) {
 	r.reply(2, "msg_d")
 	if got, _, _ := r.read(); got.Requests != 2 || got.Unread != 2 || !got.PastCap(3) {
 		t.Errorf("two records left unread: counted %+v, want 2 and 2 unread, past a cap of 3", got)
+	}
+}
+
+// A RECORD A LIVE READ LEFT UNREAD MAY HIDE A REQUEST: with more records due
+// than one read reads, each one left to the next read is counted, by that read
+// alone, as a request it may hide, so a capped run is not judged within its
+// cap on what was not read. One the listing does not name, waiting behind 300
+// named records that grow at every read, is counted so at each read it waits.
+//
+// Mutation: leave the records past a read's reads out of its count, or keep
+// counting them once they are read, and it goes red.
+func TestARecordALiveReadLeftUnreadMayHideARequest(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	const named = 300
+	unnamed := " " + filepath.Base(r.agent(named))
+	r.box.answer = func(out string) string {
+		var kept []string
+		for line := range strings.SplitSeq(out, "\n") {
+			if !strings.HasSuffix(line, unnamed) {
+				kept = append(kept, line)
+			}
+		}
+		return strings.Join(kept, "\n")
+	}
+	for i := range named + 1 {
+		r.write(i, "")
+	}
+	r.name(named + 1)
+	r.read()
+	const left = named + 1 - spawnedReadsMost
+	for read := range 3 {
+		for i := range named + 1 {
+			r.reply(i, fmt.Sprintf("msg_%d_%d", read, i))
+		}
+		got, reads, _ := r.read()
+		if reads != spawnedReadsMost || got.Unread != left || !got.PastCap(got.Requests) {
+			t.Fatalf("read %d of %d grown records: read %d, counted %+v; want %d read and %d that may hide one "+
+				"each, past a cap of its requests", read, named+1, reads, got, spawnedReadsMost, left)
+		}
+	}
+	r.box.answer = nil
+	if got, _, _ := r.read(); got.Requests != 3*(named+1) || got.Undecided != 0 || got.Unread != 0 {
+		t.Errorf("once every record is read: counted %+v, want %d decided", got, 3*(named+1))
 	}
 }
 

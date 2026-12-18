@@ -33,9 +33,10 @@ type spawnedRecords struct {
 	absent []bool
 	// heldBytes is [spawnedHeldBytes], or a test's own.
 	heldBytes int
-	// skipped is how many due records the latest read left unread for
-	// [spawnedHeldBytes]: each may hide requests the count does not show.
-	skipped int
+	// left is how many due records the latest read left unread, past its
+	// [spawnedReadsMost] or for [spawnedHeldBytes]: each may hide requests the
+	// count does not show.
+	left int
 	// past is how many records the run named, at its latest naming, beyond
 	// the [spawnedRecordsMost] the count follows live.
 	past int
@@ -51,8 +52,11 @@ type spawnedRecords struct {
 const spawnedRecordsMost = 4096
 
 // spawnedReadsMost is how many records one live read reads of those that grew,
-// each one open of the box: a read past it leaves the rest, longest unread
-// first, to the next read, 2 seconds on ([sandbox.Counter]).
+// each one open of the box: a read past it leaves the rest to the next read, 2
+// seconds on ([sandbox.Counter]), and counts each as a request it may hide
+// ([sandbox.RequestCount.Unread]), so a record that waits read after read
+// (one the listing does not name, behind as many named ones that grow) is
+// never judged as holding none.
 const spawnedReadsMost = 256
 
 // spawnedHeldBytes bounds the memory a live count holds for its records'
@@ -86,7 +90,7 @@ func (s *spawnedRecords) follow(r *recordCount, end bool) bool {
 // listing did not name, or every one with end; a record that could not be read
 // fails the read, the others' count still standing.
 func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool) error {
-	s.reads, s.skipped = s.reads+1, 0
+	s.reads, s.left = s.reads+1, 0
 	var due []int
 	var errs []error
 	held, top := 0, -1
@@ -127,13 +131,14 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 			return cmp.Or(cmp.Compare(s.rank(a, top, listed), s.rank(b, top, listed)),
 				cmp.Compare(s.readAt[a], s.readAt[b]))
 		})
+		s.left = max(len(due)-spawnedReadsMost, 0)
 		due = due[:min(len(due), spawnedReadsMost)]
 	}
 	for _, i := range due {
 		r := s.records[i]
 		was := len(r.lines.held)
 		if !end && i != top && held+int(grows[i]) > cmp.Or(s.heldBytes, spawnedHeldBytes) {
-			s.skipped++
+			s.left++
 			continue
 		}
 		_, err := r.read(ctx, box, end)
@@ -150,7 +155,7 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 // says so, so a cap the count and they pass together fails the run as one it
 // could not judge. Kept out of the count held, as the next read may read them.
 func (s *spawnedRecords) unread(count sandbox.RequestCount) sandbox.RequestCount {
-	count.Unread = s.skipped
+	count.Unread = s.left
 	return count
 }
 
