@@ -2,19 +2,26 @@ package executor
 
 import (
 	"fmt"
+	"os"
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
 // heapNoise is what the heap's own bookkeeping moves between two readings of
-// it: measured at 112 B over a few MB.
+// it in a child of its own ([measuredApart]): measured at 0 to 224 B over a
+// few MB under -race.
 const heapNoise = 4 << 10
 
 // heapOf is the heap build's result holds, its slice of k values apart: what
-// a forced collection leaves before and after it.
-func heapOf[T any](k int, build func() T) int64 {
+// a forced collection leaves before and after it, in t's own child
+// ([requireApart]).
+func heapOf[T any](t testing.TB, k int, build func() T) int64 {
+	t.Helper()
+	requireApart(t)
 	collectTwice()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
@@ -29,19 +36,86 @@ func heapOf[T any](k int, build func() T) int64 {
 		allocBytes(uintptr(k)*reflect.TypeFor[T]().Size(), true)
 }
 
+// keepABlockEachCollection keeps a block at every collection until stopped,
+// allocated on the runtime's cleanup goroutine: what a cleanup or timer
+// another case left does beside a measurement.
+func keepABlockEachCollection() (stop func()) {
+	var (
+		mu      sync.Mutex
+		kept    [][]byte
+		stopped atomic.Bool
+		arm     func()
+	)
+	arm = func() {
+		runtime.AddCleanup(new([64]byte), func(struct{}) {
+			if stopped.Load() {
+				return
+			}
+			mu.Lock()
+			kept = append(kept, make([]byte, 8<<10))
+			mu.Unlock()
+			arm()
+		}, struct{}{})
+	}
+	arm()
+	return func() {
+		stopped.Store(true)
+		mu.Lock()
+		kept = nil
+		mu.Unlock()
+	}
+}
+
+// A HEAP MEASUREMENT COUNTS NONE OF THE PACKAGE'S OTHER WORK: on CI a map's
+// case read up to 6.5 KB over its charge in the package's process and exactly
+// it alone (#2560), so each case reads the heap in a child of its own. Here
+// the package's process keeps a block at every collection while the child
+// finds eight-key maps at their layout.
+//
+// Parallel, so the blocks' cleanups run beside no case that refuses a running
+// one (requireNoStrays). Mutation, red: let measuredApart and heapOf measure
+// in this process.
+func TestAHeapMeasurementCountsNoneOfThePackagesOtherWork(t *testing.T) {
+	if os.Getenv(apartChild) == "" {
+		defer keepABlockEachCollection()()
+	}
+	if !measuredApart(t) {
+		return
+	}
+	type ints = map[uint64]uint64
+	const k = 4000
+	charged := k * mapBytes(reflect.TypeFor[ints](), mapGroupSlots)
+	for range 4 {
+		held := heapOf(t, k, func() ints {
+			m := make(ints)
+			for i := range mapGroupSlots {
+				m[uint64(i)] = 0
+			}
+			return m
+		})
+		if held > charged+heapNoise {
+			t.Errorf("%d maps of a group's keys hold %d B, past their layout's %d B: the measurement counted "+
+				"what the package's process allocated beside it", k, held, charged)
+		}
+	}
+}
+
 // A MAP IS CHARGED AT LEAST WHAT ITS LAYOUT HOLDS, measured against the heap
 // a forced collection leaves: a map of eight keys or fewer is one group; a
 // map just grown or split is 7/16 full, where the charge is the layout
 // itself; a map made for a hint holds the hint's layout; and a map that
 // deletes holds what its puts grew it to, which a churn at a steady count
-// grows past that count's. Each case logs its margin. Not parallel: the heap
-// is the whole process's.
+// grows past that count's. Each case logs its margin, read in a child of its
+// own ([measuredApart]).
 //
 // Mutations, each red: charge an entry at 8/7 of its slot; charge one group
 // by its entries; charge a map that deletes at its entries, or at its most
 // entries once a table; leave out the allocator's rounding; never make a
 // churned table again.
 func TestAMapIsChargedAtLeastWhatItsLayoutHolds(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	type ints = map[uint64]uint64
 	typ := reflect.TypeFor[ints]()
 	filled := func(n, hint int) func() ints {
@@ -68,20 +142,20 @@ func TestAMapIsChargedAtLeastWhatItsLayoutHolds(t *testing.T) {
 	}
 	for n := 1; n <= mapGroupSlots; n++ {
 		const k = 4000
-		check(fmt.Sprintf("%d keys, one group", n), k, k*mapBytes(typ, n), heapOf(k, filled(n, 0)), true)
+		check(fmt.Sprintf("%d keys, one group", n), k, k*mapBytes(typ, n), heapOf(t, k, filled(n, 0)), true)
 	}
 	// Just grown: one past each table's seven eighths, from one group's 8.
 	for _, n := range []int{9, 15, 29, 57, 113, 225, 449, 897} {
 		k := max(4, 2_000_000/(n*24))
-		check(fmt.Sprintf("%d keys, just grown", n), k, int64(k)*mapBytes(typ, n), heapOf(k, filled(n, 0)), n < 897)
+		check(fmt.Sprintf("%d keys, just grown", n), k, int64(k)*mapBytes(typ, n), heapOf(t, k, filled(n, 0)), n < 897)
 	}
 	for _, n := range []int{5_000, 50_000} {
 		const k = 8
-		check(fmt.Sprintf("%d keys, split", n), k, k*mapBytes(typ, n), heapOf(k, filled(n, 0)), false)
+		check(fmt.Sprintf("%d keys, split", n), k, k*mapBytes(typ, n), heapOf(t, k, filled(n, 0)), false)
 	}
 	for _, hint := range []int{9, 100, 449, 897, 3_000} {
 		k := max(4, 2_000_000/(hint*24))
-		check(fmt.Sprintf("made for %d", hint), k, int64(k)*mapBytes(typ, hint), heapOf(k, filled(0, hint)), false)
+		check(fmt.Sprintf("made for %d", hint), k, int64(k)*mapBytes(typ, hint), heapOf(t, k, filled(0, hint)), false)
 	}
 
 	// A map that deletes: grown to its most and emptied to a tenth, and a
@@ -116,12 +190,12 @@ func TestAMapIsChargedAtLeastWhatItsLayoutHolds(t *testing.T) {
 	for _, most := range []int{100, 800, 5_000} {
 		k := max(4, 2_000_000/(most*24))
 		check(fmt.Sprintf("grown to %d, emptied to a tenth", most), k, int64(k)*charge(shrunk(most)()),
-			heapOf(k, shrunk(most)), false)
+			heapOf(t, k, shrunk(most)), false)
 	}
 	for _, steady := range []int{6, 13, 27, 100, 800} {
 		k := max(4, 2_000_000/(steady*24))
 		charged := charge(churned(steady)())
-		check(fmt.Sprintf("churned at %d", steady), k, int64(k)*charged, heapOf(k, churned(steady)), false)
+		check(fmt.Sprintf("churned at %d", steady), k, int64(k)*charged, heapOf(t, k, churned(steady)), false)
 		// Made again past twice its entries (steady+1 at most) and a group.
 		if bound := mapBytes(typ, 2*(steady+1)+mapGroupSlots); charged > bound {
 			t.Errorf("churned at %d: charged %d B; want at most %d B, twice its entries' layout", steady, charged, bound)
@@ -133,11 +207,14 @@ func TestAMapIsChargedAtLeastWhatItsLayoutHolds(t *testing.T) {
 // with its map's layout: the one state of a reading that grows a request at a
 // time.
 //
-// Not parallel: the heap is the whole process's.
+// Read in a child of its own ([measuredApart]).
 //
 // Mutation, red: charge its map an entry at 8/7 of its slot, as the walk
 // once did.
 func TestASetOfIdsIsChargedAtLeastWhatItHolds(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	for _, n := range []int{2_000, 50_000} {
 		build := func() *idSet {
 			s := &idSet{}
@@ -146,7 +223,7 @@ func TestASetOfIdsIsChargedAtLeastWhatItHolds(t *testing.T) {
 			}
 			return s
 		}
-		held := heapOf(4, build)
+		held := heapOf(t, 4, build)
 		charged := 4 * heldBytes(build())
 		t.Logf("%d ids: charged %d B, held %d B, margin %+.1f%%", n, charged, held,
 			float64(charged-held)/float64(held)*100)

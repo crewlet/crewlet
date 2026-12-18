@@ -359,12 +359,15 @@ func TestTheOpenCodeSetIsTheReleasesProbed(t *testing.T) {
 // their spans within 4 MiB of allocation, the scanner's buffer and its capture
 // bound among it, never held.
 //
-// Not parallel: it reads the process's allocation count, the fewest bytes of
-// three reads ([allocationsOf]).
+// Read in a child of its own ([measuredApart]): the process's allocation
+// count, the fewest bytes of three reads ([allocationsOf]).
 //
 // Mutation: capture a message's values at a bound past the error's size, and
 // this goes red.
 func TestTheOpenCodeCountHoldsNoStringOfAnExport(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	big := strings.Repeat("QUJD", 6<<20)
 	answer := `[{"type":"text","text":"` + big + `"}]`
 	failed := `{"id":"msg_f","time":{"created":5,"completed":6},"type":"assistant","model":{"providerID":"stub"},` +
