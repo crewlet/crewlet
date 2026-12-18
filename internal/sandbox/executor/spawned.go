@@ -30,7 +30,8 @@ type spawnedRecords struct {
 	// readAt is the read each record was last read at, reads how many reads
 	// there have been: of the due records of one rank ([spawnedRecords.rank]),
 	// the longest unread are read first. dueSince is the read each record has
-	// been due since without a read that did not fail, 0 while it is not.
+	// been due since without a read that did not fail and passed where a
+	// re-read that failed left it ([recordCount.readPast]), 0 while it is not.
 	readAt   []int
 	dueSince []int
 	reads    int
@@ -169,7 +170,7 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		if fits(root) {
 			err := s.readOne(ctx, box, root, end, &held, room)
 			errs, freed, refused = append(errs, err), false, refused || refusedRecord(err) != ""
-			if err == nil {
+			if err == nil && root.readPast() {
 				s.rootSince = 0
 			}
 		} else {
@@ -231,8 +232,9 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		}
 		err := s.readOne(ctx, box, r, end, &held, room)
 		errs, freed, refused = append(errs, err), false, refused || refusedRecord(err) != ""
-		// A READ THAT FAILED keeps its record's wait running ([spawnedWaitMost]).
-		if err == nil {
+		// A READ THAT FAILED keeps its record's wait running ([spawnedWaitMost]),
+		// as does one short of where a re-read that failed left the record.
+		if err == nil && r.readPast() {
 			s.readAt[i], s.dueSince[i] = s.reads, 0
 		}
 		s.absent[i] = !end && !listed[i] && r.lines.taken == 0

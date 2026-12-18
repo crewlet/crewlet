@@ -31,6 +31,13 @@ type readsBox struct {
 		path string
 		off  int64
 	}
+	// failRange fails every range read of its path at its offset of its
+	// length, and failed counts them.
+	failRange struct {
+		path   string
+		off, n int64
+		failed int
+	}
 	mu     sync.Mutex
 	opened map[string]bool
 }
@@ -45,6 +52,10 @@ func (b *readsBox) OpenRange(ctx context.Context, path string, off, n int64) (io
 	once := b.failOnce.path == path && b.failOnce.off == off
 	if once {
 		b.failOnce.path = ""
+	}
+	if b.failRange.path == path && b.failRange.off == off && b.failRange.n == n {
+		once = true
+		b.failRange.failed++
 	}
 	b.mu.Unlock()
 	if path == b.fail || once {
@@ -1339,18 +1350,131 @@ func TestADroppedLineWhoseReReadFailsIsReadAgain(t *testing.T) {
 	r.box.failOnce.path, r.box.failOnce.off = r.agent(0), 0
 	r.box.mu.Unlock()
 	got, err := r.counter.Read(t.Context(), r.box, sandbox.RequestCount{})
-	if err == nil || got.Undecided != 0 || got.Unjudgeable {
-		t.Fatalf("a dropped line whose re-read failed: counted %+v (%v), want the read failed, nothing undecided",
-			got, err)
-	}
 	r.box.mu.Lock()
 	missed := r.box.failOnce.path != ""
 	r.box.mu.Unlock()
 	if missed {
 		t.Fatalf("the premise: no read of the line's start was made")
 	}
+	if err == nil || got.Undecided != 0 || got.Unjudgeable {
+		t.Fatalf("a dropped line whose re-read failed: counted %+v (%v), want the read failed, nothing undecided",
+			got, err)
+	}
 	if got, _, _ := r.read(); got.Requests != 3 || got.Undecided != 0 || got.Unjudgeable {
 		t.Errorf("the read after: counted %+v, want the compaction counted whole beside the two replies", got)
+	}
+}
+
+// reReadFailingGrowth is what a record grows by each read: a line no tally
+// counts.
+const reReadFailingGrowth = `{"message":{"role":"user","content":"go"},"type":"user"}` + "\n"
+
+// reReadFailingLine is a line just past two reads of 16 KiB.
+var reReadFailingLine = `{"type":"system","subtype":"` + subtypeCompactBoundary + `","content":"` +
+	strings.Repeat("x", 32<<10+64) + `"}` + "\n"
+
+// newReReadFailingRun is a run reading 16 KiB a read whose record at path, the
+// main one or a sub-agent's, holds [reReadFailingLine], every re-read of which
+// fails, and whose room drops the line as the record grower, read after it, is
+// read beside its first two reads' buffer, and holds it read again whole:
+// measured in a twin. The caller has grower grow before each read.
+func newReReadFailingRun(t *testing.T, main bool) (r *spawnedRun, path string, grower int) {
+	t.Helper()
+	start := func() (*spawnedRun, string, func() *recordCount, int) {
+		r := newSpawnedRunReading(t, 16<<10)
+		if main {
+			path := r.withMain(reReadFailingLine)
+			r.write(0, reReadFailingGrowth)
+			r.name(1)
+			return r, path, func() *recordCount { return r.count.root }, 0
+		}
+		r.write(0, reReadFailingLine)
+		r.write(1, reReadFailingGrowth)
+		r.name(2)
+		return r, r.agent(0), func() *recordCount { return r.count.spawned.records[0] }, 1
+	}
+	twin, _, holder, grower := start()
+	for range 2 {
+		twin.write(grower, reReadFailingGrowth)
+		twin.read()
+	}
+	held := holder().lines.kept()
+	if held <= len(reReadFailingLine) {
+		t.Fatalf("the premise: two reads of the line keep %d bytes, no more than its %d", held,
+			len(reReadFailingLine))
+	}
+	room := twin.keptBytes() - held + lineEndsBytes + (len(reReadFailingLine)+held)/2
+	r, path, _, _ = start()
+	r.count.spawned.heldBytes = room
+	r.box.mu.Lock()
+	r.box.failRange.path, r.box.failRange.n = path, int64(len(reReadFailingLine))
+	r.box.mu.Unlock()
+	return r, path, grower
+}
+
+// reReadsFailed is how many re-reads of the run's line have failed.
+func (r *spawnedRun) reReadsFailed() int {
+	r.box.mu.Lock()
+	defer r.box.mu.Unlock()
+	return r.box.failRange.failed
+}
+
+// A RECORD WHOSE RE-READ FAILS ON EVERY PASS WAITS ON: a line just past two
+// reads, the main record's or a sub-agent's, dropped for room as another
+// record is read after it, is read again and fails every time, the reads
+// between it succeeding, and the read that finds the record waiting
+// spawnedWaitMost reads judges nothing.
+//
+// Mutation: end the record's wait on any read that did not fail, and every
+// read is judged with the rest of the record never read.
+func TestARecordWhoseReReadFailsOnEveryPassWaitsOn(t *testing.T) {
+	t.Parallel()
+	for _, main := range []bool{false, true} {
+		t.Run(map[bool]string{false: "a sub-agent's record", true: "the main record"}[main], func(t *testing.T) {
+			t.Parallel()
+			r, _, grower := newReReadFailingRun(t, main)
+			for read := range spawnedWaitMost + 3 {
+				r.write(grower, reReadFailingGrowth)
+				if got, _ := r.count.Read(t.Context(), r.box); got.Unjudgeable {
+					if failed := r.reReadsFailed(); failed < 2 || read < spawnedWaitMost {
+						t.Fatalf("the premise: unjudged at read %d, the line read again %d times; want it "+
+							"read again every pass, and the read judged until the record has waited", read, failed)
+					}
+					return
+				}
+			}
+			t.Errorf("a record whose re-read failed every pass: judged for %d reads, want it unjudged within %d",
+				spawnedWaitMost+3, spawnedWaitMost)
+		})
+	}
+}
+
+// A RECORD WRITTEN ANEW ENDS THE WAIT OF A LINE IT READ AGAIN: once the
+// record whose re-read failed is written anew, shorter than where it was read
+// to, and then grows by short lines, every read is judged.
+//
+// Mutation: keep where the re-read left the record across its writing anew,
+// and the read that finds it waiting spawnedWaitMost reads judges nothing.
+func TestARecordWrittenAnewEndsTheWaitOfALineItReadAgain(t *testing.T) {
+	t.Parallel()
+	r, path, grower := newReReadFailingRun(t, false)
+	for range 4 {
+		r.write(grower, reReadFailingGrowth)
+		_, _ = r.count.Read(t.Context(), r.box)
+	}
+	if r.reReadsFailed() != 1 || r.count.spawned.records[0].lines.taken == 0 {
+		t.Fatalf("the premise: after four reads %d re-reads failed, the record read to %d; want one, and "+
+			"the record read on from the line's start", r.reReadsFailed(), r.count.spawned.records[0].lines.taken)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for read := range spawnedWaitMost + 3 {
+		r.write(0, reReadFailingGrowth)
+		r.write(grower, reReadFailingGrowth)
+		if got, err := r.count.Read(t.Context(), r.box); err != nil || got.Unjudgeable {
+			t.Fatalf("read %d of the record written anew: counted %+v (%v), want it judged", read, got, err)
+		}
 	}
 }
 
