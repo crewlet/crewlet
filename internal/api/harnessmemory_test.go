@@ -113,8 +113,6 @@ func (chunkFormat) Join(entries []executorkeep.Entry) string {
 	return b.String()
 }
 
-func (chunkFormat) Refers(string, executorkeep.Entry) (string, bool) { return "", false }
-
 // cappedFiles is a seat whose files are each at every cap at once: the
 // largest file, every byte of it `fill`, split into a set's every entry, each
 // naming a turn that read TurnAuthorsMax authors of the longest handle, its

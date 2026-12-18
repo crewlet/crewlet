@@ -174,7 +174,7 @@ type wire struct {
 // joinAppServer runs the WebSocket handshake over conn and joins thread,
 // reporting ev of it.
 func joinAppServer(ctx context.Context, conn net.Conn, thread string, p pacing, ev events, skills skillSet) (*appServer, error) {
-	a, err := openAppSession(ctx, conn, thread, p, ev, skills)
+	a, err := openAppSession(ctx, conn, thread, p, ev, skills, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +194,8 @@ func joinAppServer(ctx context.Context, conn net.Conn, thread string, p pacing, 
 
 // openAppSession runs the WebSocket handshake over conn and initializes a
 // session with the app-server, following thread ("" for none).
-func openAppSession(ctx context.Context, conn net.Conn, thread string, p pacing, ev events, skills skillSet) (*appServer, error) {
+func openAppSession(ctx context.Context, conn net.Conn, thread string, p pacing, ev events, skills skillSet,
+	capabilities map[string]any) (*appServer, error) {
 	// THE HANDSHAKE IS BOUNDED as a call is: x/net's NewClient takes no context.
 	_ = conn.SetDeadline(time.Now().Add(p.callBound))
 	cfg, err := websocket.NewConfig("ws://localhost/", "http://localhost/")
@@ -211,9 +212,11 @@ func openAppSession(ctx context.Context, conn net.Conn, thread string, p pacing,
 		pending: map[int64]waiter{}, finished: map[string]bool{}, changed: make(chan struct{}),
 	}
 	go a.read()
-	if _, err = a.call(ctx, "initialize", map[string]any{
-		"clientInfo": map[string]string{"name": "crewlet-notehelper", "version": "1"},
-	}); err != nil {
+	hello := map[string]any{"clientInfo": map[string]string{"name": "crewlet-notehelper", "version": "1"}}
+	if capabilities != nil {
+		hello["capabilities"] = capabilities
+	}
+	if _, err = a.call(ctx, "initialize", hello); err != nil {
 		a.close()
 		return nil, fmt.Errorf("initializing with the app-server: %w", err)
 	}

@@ -252,7 +252,9 @@ export function HarnessSkillRow({
           <span className="t-caption">{plural(files.length, "file")}</span>
           <span className="t-caption">{fmtBytes(size)}</span>
         </span>
-        <DeleteMemoryButton target={{ handle, harness, path: skill, skill: true }} />
+        <DeleteMemoryButton
+          target={{ handle, harness, path: skill, skill: true, records: files[0]?.skill_records }}
+        />
       </div>
       <div className="list">
         {files.map((file) => (

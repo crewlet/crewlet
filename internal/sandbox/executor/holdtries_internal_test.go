@@ -55,7 +55,7 @@ func TestABoxesTriesAreReadAsAges(t *testing.T) {
 
 // THE RECORD IS ASKED OF THE BOX ITSELF: a job that has made none has made no try,
 // one just made is moments old on the box's own clock, and the next job's clear
-// leaves none of it.
+// leaves none of it, nor a route.
 //
 // Mutation: clear no hold file, and an earlier job's tries are the next one's.
 func TestTheBoxIsAskedWhenItLastReported(t *testing.T) {
@@ -86,10 +86,15 @@ func TestTheBoxIsAskedWhenItLastReported(t *testing.T) {
 	if err := os.WriteFile(paths.HoldTries()+".next", []byte("480 - 200 -\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	for _, file := range []string{paths.HoldURL(), paths.HoldURLFresh()} {
+		if err := os.WriteFile(file, []byte("https://engine.example.com/hold"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := r.ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
-	for _, file := range []string{paths.HoldTries(), paths.HoldTries() + ".next"} {
+	for _, file := range []string{paths.HoldURL(), paths.HoldURLFresh(), paths.HoldTries(), paths.HoldTries() + ".next"} {
 		if _, err := os.Stat(file); !os.IsNotExist(err) {
 			t.Errorf("%s outlived its job: %v", file, err)
 		}

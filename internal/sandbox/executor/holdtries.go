@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"math"
 	"strconv"
@@ -18,14 +17,13 @@ import (
 // one without it is ended by the runner's own rule.
 type holdAsker interface{ asksHold() }
 
-// holdAskScript is hold_ask.js, which a harness's plugin written in JavaScript
-// asks with: written beside the plugin under [holdAskEntry], the name it imports.
-//
-//go:embed hold_ask.js
-var holdAskScript []byte
+// HoldURL is the file holding the job's hold route, read by what asks at it and
+// put on no command line: it names the run's token.
+func (p Paths) HoldURL() string { return p.WorkDir() + "/hold-url" }
 
-// holdAskEntry is [holdAskScript]'s file beside the plugin.
-const holdAskEntry = "hold_ask.js"
+// HoldURLFresh is [Paths.HoldURL] under the job's other bridge token
+// ([sandbox.RunRequest.FreshWiring]).
+func (p Paths) HoldURLFresh() string { return p.WorkDir() + "/hold-url-fresh" }
 
 // HoldTries is the box's record of its reports to the hold route: one line,
 // written whole beside it and moved over it after each try, whatever that was
@@ -39,7 +37,7 @@ func (p Paths) HoldTries() string { return p.WorkDir() + "/hold-tries" }
 // holdFiles is what a job's hold leaves in its box, cleared before the next: an
 // earlier job's tries would be read as this one's.
 func (p Paths) holdFiles() []string {
-	return []string{p.HoldTries(), p.HoldTries() + ".next"}
+	return []string{p.HoldURL(), p.HoldURLFresh(), p.HoldTries(), p.HoldTries() + ".next"}
 }
 
 // holdClock prints the seconds [Paths.HoldTries] is timed by: since the box's

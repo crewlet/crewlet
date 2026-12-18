@@ -2,6 +2,7 @@ package executor
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -31,6 +32,20 @@ func (p Paths) CodexUndelivered() string { return p.WorkDir() + "/codex-undelive
 // threads are idle ([codexFollowUpHead]).
 func (p Paths) CodexFollowUp() string { return p.WorkDir() + "/codex-follow-up" }
 
+// CodexHeld is where a held run keeps what codex-hold last answered, and
+// CodexNote what the engine last had it say to its agent ([codexRun]).
+func (p Paths) CodexHeld() string { return p.WorkDir() + "/codex-held" }
+
+// CodexNote is [Paths.CodexHeld]'s note.
+func (p Paths) CodexNote() string { return p.WorkDir() + "/codex-note" }
+
+// codexHoldEnv is the variable codex-hold reads the hold route from, set in its
+// environment alone, as [codexNotesEnv].
+const codexHoldEnv = "CREWLET_HOLD_URL"
+
+// asksHold implements [holdAsker]: codex-hold asks, where the run has a hold route.
+func (Codex) asksHold() {}
+
 // codexFollowUpHead and codexFollowUpTail are that turn's brief, Crewlet's
 // words, around the threads codex-settle last found undelivered
 // ([Paths.CodexUndelivered]): Codex puts a result in front of the model in
@@ -54,6 +69,29 @@ const (
 	codexFurtherFailedEvent = "crewlet.further_turn_failed"
 )
 
+// codexNoteEvent and codexNoteFailedEvent are the same lines for a turn that
+// gives the main agent the engine's note about the work it left running
+// ([codexRun]): one that fails leaves the run as it stood before, marked as a
+// note that did not reach the agent, not a delivery ([codexEvents.noteFailed]).
+const (
+	codexNoteEvent       = "crewlet.note_turn"
+	codexNoteFailedEvent = "crewlet.note_turn_failed"
+)
+
+// codexHoldLostEvent is the line a run's script adds where codex-hold found the
+// app-server gone (its status [codexHoldLost]): the work the run held went
+// with it, and the run fails saying so ([codexEvents.holdLost]).
+const codexHoldLostEvent = "crewlet.hold_lost"
+
+// codexServerUnknownEvent is the line a held run's script adds where a turn
+// failed and codex-alive could not tell whether the app-server still serves: its
+// message is the helper's error, and the turn reads as failed on its own.
+const codexServerUnknownEvent = "crewlet.server_unknown"
+
+// codexHoldLost is codex-hold's status for a server gone (internal/notehelper's
+// exitLost).
+const codexHoldLost = 3
+
 // codexSubagentsEvent is the type of the line a run's script adds to its
 // stream once its harness is over: codex-settle's count of the run's sub-agent
 // threads, those still working and those whose result reached no request.
@@ -61,37 +99,102 @@ const codexSubagentsEvent = "crewlet.subagents"
 
 // codexRun defines the script's `codexrun`, the run's harness under the end
 // protocol ([launchHarness]): `exec --remote` on the run's thread, its brief on
-// stdin; then, while its last turn completed with no cap fired, its stated
-// responses and its turns (nt, each at least one request) are under its cap
-// (limit, 0 none), codex-settle until its sub-agents are idle, and, where a
-// result reached no request (after a further turn, ft, only where it
-// delivered one, sd), `exec --remote resume` of the thread on its brief
-// ([codexFollowUpHead], [codexFurtherEvent]); a brief it cannot write ends it,
-// no turn taken. The status of the last turn that did not fail is the run's.
-// A TERM, an end's, ends whichever runs, as the end protocol ends a harness.
-func codexRun(paths Paths, limit int) string {
+// stdin; then, while its last turn completed, no cap fired, and its responses
+// and turns (nt) are under its cap (limit, 0 none), codex-settle until its
+// sub-agents are idle and, where a result reached no request (after a further
+// turn, ft, only where it delivered one, sd), `exec --remote resume` on it
+// ([codexFollowUpHead], [codexFurtherEvent]). With hold, codex-hold asks first:
+// `end` leaves the loop (a server stopped takes the rest, measured), `say` is
+// the next turn's brief ([codexNoteEvent]), heard (sn) once it is over, a beat
+// (bp) meanwhile; [codexHoldLost], or a note's turn said over running work (tk)
+// failing with the server gone, fails the run ([codexHoldLostEvent]). An
+// unwritable brief ends it; the last turn not failed gives the status.
+func codexRun(paths Paths, limit int, hold bool) string {
 	q := shellword.Quote
 	sock := q("unix://" + paths.CodexSocket())
 	settled, follow, pointer := q(paths.CodexSettled()), q(paths.CodexFollowUp()), q(paths.CountRecord())
-	return fmt.Sprintf(`codexrun() { cp=; trap 'end "$cp" again; exit 143' TERM
-exec 3<&0
-codex exec --json --remote %[1]s "$@" - <&3 3<&- & cp=$!
-exec 3<&-
-wait "$cp"; c=$?; ft=; nt=1; rm -f %[14]s
-while [ "$c" = 0 ] && [ ! -s %[2]s ]; do
-thread || :; rollout || :
-%[3]s -rollout "$(sed -n 1p %[7]s)" -after "$(sed -n 2p %[7]s)" -undelivered %[14]s > %[4]s.next & cp=$!
-wait "$cp" && mv -f %[4]s.next %[4]s && read -r _ _ _ _ _ su _ sr _ sd < %[4]s || break
-{ %[11]s && [ "$su" -gt 0 ]; } && { [ -z "$ft" ] || { %[13]s && [ "$sd" -gt 0 ]; }; } && { [ %[8]d = 0 ] || { %[12]s && [ "$sr" -lt %[8]d ] && %[16]s && [ "$nt" -lt %[8]d ]; }; } || break
-ft=1
-{ printf '%%s' %[5]s; tr '\n' ' ' < %[14]s | sed 's/ *$//'; printf '%%s\n' %[15]s; } > %[6]s || break
-printf '{"type":"%[9]s"}\n'; codex exec --json --remote %[1]s resume "$tid" - < %[6]s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))
-[ "$fc" = 0 ] || { printf '{"type":"%[10]s"}\n'; break; }
-done
-exit "$c"; }
-`, sock, q(paths.CodexCapFired()), codexSettle(paths), settled, q(codexFollowUpHead), follow, pointer, limit,
-		codexFurtherEvent, codexFurtherFailedEvent, countHeld("su"), countHeld("sr"), countHeld("sd"),
-		q(paths.CodexUndelivered()), q(codexFollowUpTail), countHeld("nt"))
+	owed := q(paths.CodexUndelivered())
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	trap, brief, beat, beaten, given, lost := "", follow, "", "", "", ""
+	turn, failed := fmt.Sprintf("'%s'", codexFurtherEvent), fmt.Sprintf("'%s'", codexFurtherFailedEvent)
+	if hold {
+		trap, brief, turn, failed = `end "$bp"; `, `"$bf"`, `"$te"`, `"$tf"`
+		beat = fmt.Sprintf(`%s -said "$sn" -working & bp=$!; `, codexAsks(paths))
+		beaten, given = `; end "$bp"; bp=`, "\n[ \"$hw\" != say ] || sn=$hn"
+		lost = codexTurnLost(paths)
+	}
+	line(`codexrun() { cp=; trap '%send "$cp" again; exit 143' TERM`, trap)
+	line(`exec 3<&0`)
+	line(`codex exec --json --remote %s "$@" - <&3 3<&- & cp=$!`, sock)
+	line(`exec 3<&-`)
+	line(`wait "$cp"; c=$?; ft=; nt=1; rm -f %s`, owed)
+	if hold {
+		line(`bp=; sn=0`)
+	}
+	line(`while [ "$c" = 0 ] && [ ! -s %s ]; do`, q(paths.CodexCapFired()))
+	line(`thread || :; rollout || :`)
+	if hold {
+		held := q(paths.CodexHeld())
+		capped := ""
+		if limit > 0 {
+			capped = fmt.Sprintf(` -limit %d -turns "$nt" -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)"`,
+				limit, pointer)
+		}
+		line(`%s -said "$sn" -socket %s -thread-file %s -say %s%s > %s.next & cp=$!`,
+			codexAsks(paths), q(paths.CodexSocket()), q(paths.CodexThread()), q(paths.CodexNote()), capped, held)
+		line(`wait "$cp"; hc=$?; if [ "$hc" = %d ]; then printf '{"type":"%s"}\n'; break; fi`,
+			codexHoldLost, codexHoldLostEvent)
+		line(`[ "$hc" = 0 ] && mv -f %[1]s.next %[1]s && read -r hw hn hk < %[1]s && [ "$hw" != end ] || break`, held)
+		line(`bf=%s; te=%s; tf=%s; tk=${hk:-0}`, q(paths.CodexNote()), codexNoteEvent, codexNoteFailedEvent)
+		line(`if [ "$hw" != say ]; then`)
+	}
+	line(`%s -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)" -undelivered %[3]s > %[4]s.next & cp=$!`,
+		codexSettle(paths), pointer, owed, settled)
+	line(`wait "$cp" && mv -f %[1]s.next %[1]s && read -r _ _ _ _ _ su _ sr _ sd < %[1]s || break`, settled)
+	line(`{ %s && [ "$su" -gt 0 ]; } && { [ -z "$ft" ] || { %s && [ "$sd" -gt 0 ]; }; } && { [ %[3]d = 0 ] || { %[4]s && [ "$sr" -lt %[3]d ] && %[5]s && [ "$nt" -lt %[3]d ]; }; } || break`,
+		countHeld("su"), countHeld("sd"), limit, countHeld("sr"), countHeld("nt"))
+	line(`ft=1`)
+	line(`{ printf '%%s' %s; tr '\n' ' ' < %s | sed 's/ *$//'; printf '%%s\n' %s; } > %s || break`,
+		q(codexFollowUpHead), owed, q(codexFollowUpTail), follow)
+	if hold {
+		line(`bf=%s; te=%s; tf=%s; tk=0; fi`, follow, codexFurtherEvent, codexFurtherFailedEvent)
+	}
+	line(`printf '{"type":"%%s"}\n' %s; %scodex exec --json --remote %s resume "$tid" - < %s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))%s`,
+		turn, beat, sock, brief, beaten)
+	line(`[ "$fc" = 0 ] || { %sprintf '{"type":"%%s"}\n' %s; break; }%s`, lost, failed, given)
+	line(`done`)
+	line(`exit "$c"; }`)
+	return b.String()
+}
+
+// codexAsks is the note helper's codex-hold on the run's hold route and the
+// record of its tries ([codexRun]).
+func codexAsks(paths Paths) string {
+	q := shellword.Quote
+	return fmt.Sprintf(`%s=$(cat %s) %s -adapter codex-hold -hold-env %[1]s -tries %[4]s`, codexHoldEnv,
+		q(paths.HoldURL()), q(paths.CodexNoteHelper()), q(paths.HoldTries()))
+}
+
+// codexTurnLost is what a held run's script does on a turn that failed, before
+// it says so as tf: A NOTE'S TURN THAT FAILED AS THE SERVER WENT took the work
+// the note was said over (tk) with it, as codex-hold's lost status says; a turn
+// over none, a delivery's, keeps its own failure. codex-alive dials the server:
+// a dial refused, or a socket gone, is the server gone. One it cannot tell of
+// reads as the turn's own failure, said in the run's record with its error: a
+// server that went refuses at once, so what is left is a live server's full
+// backlog or the box's own trouble, never a server gone.
+func codexTurnLost(paths Paths) string {
+	return fmt.Sprintf(`[ "$tk" = 0 ] || { ae=$(%s 2>&1 > /dev/null); case $? in 0) ;; %d) tf=%s ;; *) `+
+		`printf '{"type":"%s","message":"%%s"}\n' "$(printf '%%s' "$ae" | tr '\n' ' ' | tr -d '\000-\037' | sed 's/[\\"]/\\&/g')" ;; esac; }; `,
+		codexAlive(paths), codexHoldLost, codexHoldLostEvent, codexServerUnknownEvent)
+}
+
+// codexAlive is the note helper's codex-alive on the run's app-server
+// ([codexRun], [codexStartHelper]).
+func codexAlive(paths Paths) string {
+	return shellword.Quote(paths.CodexNoteHelper()) + " -adapter codex-alive -socket " +
+		shellword.Quote(paths.CodexSocket())
 }
 
 // codexSettle is the note helper's codex-settle on the run's app-server and
@@ -105,10 +208,11 @@ func codexSettle(paths Paths) string {
 // codexSettledLine is the part of a run's script, once its harness is over and
 // before its app-server stops, that reads the run's sub-agent threads once as
 // they stand, an end's, a failed or capped turn's included, and adds the count
-// to the stream ([codexSubagentsEvent]).
+// to the stream ([codexSubagentsEvent]). A server already gone has none to
+// read, so none is asked: its dials would be refused for their whole budget.
 func codexSettledLine(paths Paths) string {
 	q := shellword.Quote
 	settled, pointer := q(paths.CodexSettled()), q(paths.CountRecord())
-	return fmt.Sprintf(`if [ -s %[1]s ] && [ -s %[2]s ] && [ -x %[3]s ]; then %[4]s -once -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)" > %[5]s; sed -n 's/^spawned \([0-9][0-9]*\) active \([0-9][0-9]*\) undelivered \([0-9][0-9]*\) responses [0-9][0-9]*$/{"type":"%[6]s","spawned":\1,"active":\2,"undelivered":\3}/p' %[5]s 2> /dev/null; fi
+	return fmt.Sprintf(`if [ -s %[1]s ] && [ -s %[2]s ] && [ -x %[3]s ] && ! gone "$apid"; then %[4]s -once -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)" > %[5]s; sed -n 's/^spawned \([0-9][0-9]*\) active \([0-9][0-9]*\) undelivered \([0-9][0-9]*\) responses [0-9][0-9]*$/{"type":"%[6]s","spawned":\1,"active":\2,"undelivered":\3}/p' %[5]s 2> /dev/null; fi
 `, q(paths.CodexThread()), pointer, q(paths.CodexNoteHelper()), codexSettle(paths), settled, codexSubagentsEvent)
 }

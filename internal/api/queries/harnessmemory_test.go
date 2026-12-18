@@ -269,6 +269,43 @@ func TestASkillsFilesAreListedUnderTheirSkill(t *testing.T) {
 	}
 }
 
+// A SKILL'S FILES NAME THE RECORDS ITS DELETE TAKES, AS THE WRITER JUDGES
+// THEM: a skill Hermes loads names its usage record, and an archived one,
+// which Hermes never loads and whose delete keeps the record, names none, so
+// the dialog promises only what the delete does.
+//
+// Mutation: name the record for every skill, or none.
+func TestASkillsFilesNameTheRecordsItsDeleteTakes(t *testing.T) {
+	t.Parallel()
+	h := newHarnessLog(t)
+	whole := executorkeep.WholeFile.Name()
+	skill := func(path, name string) executordomain.HarnessPut {
+		put := inline(path, whole, "---\nname: "+name+"\n---\n", wholeBy(""))
+		put.Kind = executorkeep.FileSkill
+		return put
+	}
+	usage := inline("skills/.usage.json", executorkeep.HermesSkillUsage.Name(), "{}", wholeBy(""))
+	usage.Kind = executorkeep.FileSkill
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: anyTurn(), Handle: "ana",
+		Harness: "hermes", Put: []executordomain.HarnessPut{skill("skills/live/SKILL.md", "live"),
+			skill("skills/.archive/old/SKILL.md", "old"), usage}})
+
+	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
+	if err != nil {
+		t.Fatalf("list ana's harness memory: %v", err)
+	}
+	records := map[string][]string{}
+	for _, f := range got.(queries.HarnessMemoryAnswer).Harnesses[0].Files {
+		if f.Skill != "" {
+			records[f.Skill] = f.SkillRecords
+		}
+	}
+	want := map[string][]string{"skills/live": {"skills/.usage.json"}, "skills/.archive/old": nil}
+	if !maps.EqualFunc(records, want, slices.Equal) {
+		t.Errorf("the skills name the records %v, want %v", records, want)
+	}
+}
+
 // WHAT A SET'S NEWEST APPLY LEFT OUT IS SHOWN FROM THE LOG, so it outlives the
 // run whose take it was: a take whose launch delivered a file the run then
 // changed applies no file and names it delivered, and the listing shows that
@@ -588,6 +625,7 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		"HarnessFilePart.Key": provenance.FieldName, "HarnessFilePart.Text": provenance.FieldFence,
 		"HarnessFileAnswer.Whole": provenance.FieldFence, "HarnessFileAnswer.Unreadable": provenance.FieldFence,
 		"HarnessLeftOutFile.Path": provenance.FieldName, "HarnessMemoryFile.Skill": provenance.FieldName,
+		"HarnessMemoryFile.SkillRecords": provenance.FieldName,
 	}
 	// THE ENGINE'S OWN: the seat it resolved, the harness it keys by, the
 	// format it registered, the turn id it minted, the reason it named.
@@ -628,7 +666,8 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 // contractHarness is a seat whose harness files fill every half of both
 // answers: a later page, an entry a turn wrote and one a record's actor wrote,
 // an author with a seat and one without, a file of a format this build does
-// not know, a file whose content no object store opens, and a skill's file.
+// not know, a file whose content no object store opens, a skill's file, and
+// Hermes's skill usage record (skills/.usage.json), so the skill names it.
 type contractHarness struct {
 	files map[string]executordomain.HarnessFile
 }
@@ -648,7 +687,10 @@ func newContractHarness() *contractHarness {
 	byTurn := executordomain.HarnessEntry{Turn: turn, Provenance: read}
 	skill := file("skills/deploy/SKILL.md", whole, "deploy with make", true, byTurn)
 	skill.Kind = executorkeep.FileSkill
+	usage := file("skills/.usage.json", executorkeep.HermesSkillUsage.Name(), "{}", true, byTurn)
+	usage.Kind = executorkeep.FileSkill
 	return &contractHarness{files: map[string]executordomain.HarnessFile{
+		"skills/.usage.json":     usage,
 		"CLAUDE.md":              file("CLAUDE.md", whole, "answer in English", true, byTurn),
 		"AGENTS.md":              file("AGENTS.md", whole, "run the tests first", true, executordomain.HarnessEntry{}),
 		"lines.md":               file("lines.md", "line_list", "one\ntwo", true, byTurn),
