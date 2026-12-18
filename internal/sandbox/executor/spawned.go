@@ -72,10 +72,12 @@ const spawnedReadsMost = 256
 // spawnedOverdueReads is how many reads a due record waits before it is
 // overdue, and spawnedOverdueShare how many of a read's [spawnedReadsMost] go
 // to the overdue, the longest waiting first, after the record keeping the
-// most. 4 is twice the reads the groups' own rotation takes at 512 due
-// records, so only a record they starve (one the listing does not name, behind
-// 256 named ones that grow at every read) is overdue; 64, a quarter, leaves
-// the groups three quarters of each read.
+// most. 4 is the reads the groups' own rotation takes, a read's 256 at a
+// time, to read 1,024 due records: while no more are due, only a record they
+// starve (one the listing does not name, behind 256 named ones that grow at
+// every read) is overdue, and past that the overdue share serves the longest
+// waiting of every kind. 64, a quarter, leaves the groups three quarters of
+// each read.
 const (
 	spawnedOverdueReads = 4
 	spawnedOverdueShare = 64

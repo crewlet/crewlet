@@ -507,8 +507,7 @@ const finished = `"}]},"type":"assistant"}` + "\n"
 // its ends. The records keep no more than the room at any read, and once the
 // lines end each record is read to its end and every reply counted.
 //
-// Mutation: read a record whatever its read may keep, or keep a line past the
-// room, and it goes red.
+// Mutation: read a record whatever its read may keep, and it goes red.
 func TestALiveCountDropsALineItHasNoRoomFor(t *testing.T) {
 	t.Parallel()
 	const room = 128 << 10
@@ -1018,7 +1017,8 @@ func TestADroppedLineCountsAsAWholeLineDoes(t *testing.T) {
 // dropped as it grew past the room is too long to read again within it at its
 // end, so its ends, which show no request, count it as one it may hide.
 //
-// Mutation: read a dropped line again whatever the room, and it is decided.
+// Mutation: read a dropped line again whatever the room, and it is decided;
+// keep a line past the room, and the count keeps more than the room.
 func TestADroppedLineIsReadAgainOnlyWithinTheRoom(t *testing.T) {
 	t.Parallel()
 	const room = 72 << 10
