@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -194,6 +195,11 @@ const MaxFellBackBytes = 1 << 10
 // runner reads it, and again as the record is published ([collectedRecord]),
 // which trusts no runner, nor a host of another build, to have bounded it.
 func BoundFellBack(why string) string { return boundReason(why, MaxFellBackBytes) }
+
+// unkeptReason is why a launch's record says a session was not kept, or none
+// was searched, at the executor log's bound for it
+// (executorkeep.UnkeptReasonMaxBytes, [boundReason]).
+func unkeptReason(why string) string { return boundReason(why, executorkeep.UnkeptReasonMaxBytes) }
 
 // boundReason is a reason as the launch's record carries it: REDACTED WHOLE,
 // THEN CUT to bound bytes on a character and marked within it

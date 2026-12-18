@@ -64,25 +64,28 @@ type sessionRecord struct {
 	refused bool
 	// release is the harness's `--version`, as it printed it.
 	release string
+	// searched is the record's `searched` line, raw: each of the seat's other
+	// sessions the script did not take into its store, `id:why` apart by
+	// spaces ([searchSkipped]); Hermes's alone writes one.
+	searched string
 }
 
 // parseSessionRecord reads a run's record of its session, a line each: `id`,
 // `continued <yes|no>`, `why` (why it started anew, else empty), `release`
-// (what --version printed), and before it `refused yes` (its harness would
-// not load the session) and, for a run that continued, `from`, kept raw
-// within [recordFromMax]
-// ([sessionRecord.runStart]). The first line of each key is the record's: the
-// release, written last, may run on into the harness's own lines, where an
-// `id` or a `from` is not the script's. An id no harness mints
-// ([sandbox.ValidSessionID]) is no id; a `continued` of neither is a start not
-// known. Walked a line at a time to the fourth key, never split: the record is
-// agent-writable up to [sandbox.MaxFileBytes] and read on every collection and
-// take (TestASessionRecordIsReadWhereItLies).
+// (what --version printed), and before it `refused yes`, `searched` and, for
+// a run that continued, `from` within [recordFromMax] ([sessionRecord]). The
+// first line of each key is the record's: the release, written last, may run
+// on into the harness's own lines, where an `id` or a `from` is not the
+// script's. An id no harness mints ([sandbox.ValidSessionID]) is no id; a
+// `continued` of neither is a start not known. Walked a line at a time to the
+// fourth key, never split: the record is agent-writable up to
+// [sandbox.MaxFileBytes] and read on every collection and take
+// (TestASessionRecordIsReadWhereItLies).
 func parseSessionRecord(text string) sessionRecord {
 	var (
 		rec                                         sessionRecord
 		readID, readContinued, readWhy, readRelease bool
-		readFrom, readRefused                       bool
+		readFrom, readRefused, readSearched         bool
 		from                                        string
 	)
 	for text != "" && (!readID || !readContinued || !readWhy || !readRelease) {
@@ -109,6 +112,9 @@ func parseSessionRecord(text string) sessionRecord {
 		case key == "refused" && !readRefused && !readRelease:
 			readRefused = true
 			rec.refused = line == "refused yes"
+		case key == "searched" && !readSearched && !readRelease:
+			readSearched = true
+			rec.searched = value
 		case key == "release" && !readRelease:
 			readRelease = true
 			rec.release = value
@@ -118,6 +124,24 @@ func parseSessionRecord(text string) sessionRecord {
 		rec.from = from
 	}
 	return rec
+}
+
+// searchSkipped is the sessions rec's `searched` line names, each an id a
+// harness mints beside a why this build names, at most
+// [executorkeep.SearchedMaxSessions]; any other word is not the script's and
+// is passed over.
+func (rec sessionRecord) searchSkipped() []executorkeep.SearchedLeftOut {
+	var out []executorkeep.SearchedLeftOut
+	for word := range strings.FieldsSeq(rec.searched) {
+		id, why, _ := strings.Cut(word, ":")
+		if len(out) == executorkeep.SearchedMaxSessions {
+			break
+		}
+		if w := executorkeep.SearchedWhy(why); sandbox.ValidSessionID(id) && w.Valid() {
+			out = append(out, executorkeep.SearchedLeftOut{Session: id, Why: w})
+		}
+	}
+	return out
 }
 
 // recordFromMax bounds the `from` a record keeps raw ([sessionRecord.from]):

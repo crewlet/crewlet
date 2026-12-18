@@ -1,0 +1,134 @@
+package executor_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+)
+
+// searchedOf is a session of the seat's Hermes Agent kept as turn, whose
+// archive opens to body, or fails to open where body is empty.
+func searchedOf(turn, body string) sandbox.SearchedSession {
+	return sandbox.SearchedSession{Turn: turn,
+		Archive: sandbox.SessionArchive{Harness: executor.HermesName, Format: executor.HermesArchiveFormat,
+			Version: "0.23.3", SessionID: "s-" + turn},
+		Open: func(context.Context) (io.ReadCloser, error) {
+			if body == "" {
+				return nil, errors.New("the store no longer holds it")
+			}
+			return io.NopCloser(strings.NewReader(body)), nil
+		}}
+}
+
+// A RUN IS STARTED WITH EACH SEARCHED SESSION ITS RUNNER COULD WRITE: Start
+// writes the seat's other sessions into the box in order, each where the
+// script takes it from, and one it cannot open is left out, named on the
+// handle with why, the rest written in its place and the run started.
+//
+// Mutation: drop the write from Start, fail the run on one session, or leave
+// a gap at the one dropped, and a check goes red.
+func TestARunIsStartedWithEachSearchedSessionItsRunnerCouldWrite(t *testing.T) {
+	t.Parallel()
+	runner := executor.NewHermes()
+	b := box(t, runner)
+	p := paths(b)
+	req := sandbox.RunRequest{Brief: "fix it", Searched: []sandbox.SearchedSession{
+		searchedOf("a", "archive of a"), searchedOf("b", ""), searchedOf("c", "archive of c")}}
+	handle, err := runner.Start(t.Context(), b, req)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	for i, want := range []string{"archive of a", "archive of c", ""} {
+		if got, _ := b.ReadFile(t.Context(), p.SessionSearched(i)); string(got) != want {
+			t.Errorf("the box holds %q as searched session %d, want %q", got, i, want)
+		}
+	}
+	if want := []executorkeep.SearchedLeftOut{{Turn: "b", Session: "s-b", Why: executorkeep.SearchedNotWritten}}; !slices.Equal(handle.SearchedNotWritten, want) {
+		t.Errorf("the handle names %+v not written, want %+v", handle.SearchedNotWritten, want)
+	}
+}
+
+// A RUN HANDED SEARCHED SESSIONS IT CANNOT TAKE IN IS REFUSED BEFORE ANYTHING
+// IS WRITTEN: on a runner whose harness searches no store, past the bound,
+// of another harness or format, under an id no harness mints, or with no
+// archive to open.
+//
+// Mutation: drop any arm of refuseSearched, or call it after the writes, and
+// a case goes red.
+func TestARunHandedSearchedSessionsItCannotTakeInIsRefused(t *testing.T) {
+	t.Parallel()
+	one := searchedOf("a", "archive of a")
+	other, badID, unopened := one, one, one
+	other.Archive.Format++
+	badID.Archive.SessionID = "../a"
+	unopened.Open = nil
+	for name, tc := range map[string]struct {
+		runner   *executor.Runner
+		searched []sandbox.SearchedSession
+	}{
+		"a runner that searches no store": {executor.NewClaudeCode(), []sandbox.SearchedSession{one}},
+		"past the bound": {executor.NewHermes(),
+			slices.Repeat([]sandbox.SearchedSession{one}, executorkeep.SearchedMaxSessions+1)},
+		"another format":  {executor.NewHermes(), []sandbox.SearchedSession{one, other}},
+		"an id unminted":  {executor.NewHermes(), []sandbox.SearchedSession{one, badID}},
+		"nothing to open": {executor.NewHermes(), []sandbox.SearchedSession{one, unopened}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := box(t, tc.runner)
+			if _, err := tc.runner.Start(t.Context(), b, sandbox.RunRequest{Brief: "fix it", Searched: tc.searched}); err == nil {
+				t.Fatal("Start ran a run it cannot hand its searched sessions")
+			}
+			if got, _ := b.ReadFile(t.Context(), paths(b).SessionSearched(0)); got != nil {
+				t.Errorf("a refused run wrote %q into the box", got)
+			}
+		})
+	}
+}
+
+// A RUN'S RECORD NAMES THE SEARCHED SESSIONS ITS BOX DID NOT TAKE IN, each an
+// id a harness mints beside a why this build names, at most the bound; any
+// other word on the line is passed over, and a line after the release is the
+// harness's, not the script's.
+//
+// Mutation: read the line after the release, keep an unnamed why or an
+// unminted id, or lift the bound, and a case goes red.
+func TestARunsRecordNamesTheSearchedSessionsItsBoxDidNotTakeIn(t *testing.T) {
+	t.Parallel()
+	many := strings.Repeat(" s-x:in_store", executorkeep.SearchedMaxSessions+1)
+	for name, tc := range map[string]struct {
+		record string
+		want   []executorkeep.SearchedLeftOut
+	}{
+		"named": {record: "id s\ncontinued yes\nwhy \nrefused \nsearched  s-a:in_store s-b:box_release ../c:not_taken s-d:lost s-e\nrelease 0.23.3\n",
+			want: []executorkeep.SearchedLeftOut{{Session: "s-a", Why: executorkeep.SearchedInStore},
+				{Session: "s-b", Why: executorkeep.SearchedBoxRelease}}},
+		"after the release": {record: "id s\ncontinued yes\nrelease 0.23.3\nsearched s-a:in_store\n"},
+		"past the bound": {record: "id s\ncontinued yes\nsearched" + many + "\nrelease 0.23.3\n",
+			want: slices.Repeat([]executorkeep.SearchedLeftOut{{Session: "s-x", Why: executorkeep.SearchedInStore}},
+				executorkeep.SearchedMaxSessions)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner := executor.NewClaudeCode()
+			b := box(t, runner)
+			p := paths(b)
+			b.Put(p.Stream(), `{"type":"result","subtype":"success","is_error":false,"result":"done"}`+"\n")
+			b.Put(p.Result(), `{"type":"result","subtype":"success","is_error":false,"result":"done"}`)
+			b.Put(p.ExitCode(), "0")
+			b.Put(p.SessionRecord(), tc.record)
+			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+			if err != nil || !slices.Equal(res.SearchSkipped, tc.want) {
+				t.Errorf("the record names %+v (%v), want %+v", res.SearchSkipped, err, tc.want)
+			}
+		})
+	}
+}

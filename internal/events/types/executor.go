@@ -80,6 +80,12 @@ type ExecutorLaunched struct {
 	// sentence (executorkeep.NotContinued.Sentence). Absent where it lost none.
 	// The collected record carries the final verdict.
 	SessionNotContinued *executorkeep.NotContinued `json:"session_not_continued,omitempty"`
+	// SessionsSearched is, for a harness that searches its own store, the
+	// seat's other sessions the launch handed its run: how many, each it left
+	// out and why, or why it handed none. Absent for every other harness. The
+	// box's own skips are on the collected record
+	// ([ExecutorCollected.SessionsSearchSkipped]).
+	SessionsSearched *executorkeep.SessionsSearched `json:"sessions_searched,omitempty"`
 	// Browser is a browser seat's browser as this launch readied it, nil for
 	// a seat with none.
 	Browser *ExecutorBrowser `json:"browser,omitempty"`
@@ -360,6 +366,11 @@ type ExecutorCollected struct {
 	// `…`. Absent where it lost none. Published once per launch, as the record
 	// is, and counted once (crewlet.executor.session.not_continued).
 	SessionNotContinued *executorkeep.NotContinued `json:"session_not_continued,omitempty"`
+	// SessionsSearchSkipped is each of the seat's other sessions its launch
+	// handed ([ExecutorLaunched.SessionsSearched]) that the box did not take
+	// into its harness's store, named by session id, and why, as its script
+	// recorded it. Absent where it took every one, or was handed none.
+	SessionsSearchSkipped []executorkeep.SearchedLeftOut `json:"sessions_search_skipped,omitempty"`
 }
 
 // The kinds of a launch that did not succeed ([ExecutorCollected.ErrorKind]).

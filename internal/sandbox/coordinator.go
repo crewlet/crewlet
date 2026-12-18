@@ -2926,6 +2926,9 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		Brief:                   string(facts.Brief),
 		HarnessSessionContinued: result.Continued,
 		SessionNotContinued:     finalNotContinued(run, facts, result),
+		// AND THE SEAT'S OTHER SESSIONS ITS BOX DID NOT TAKE IN, by the box's
+		// word, each held to its shape where it was read.
+		SessionsSearchSkipped: result.SearchSkipped,
 	}
 	// The window the run was pinned to, as its runner pins the model its launch
 	// recorded ([windowPinner]), none for a runner that pins none.
@@ -2934,7 +2937,7 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		rec.SessionTakenBytes = kept.Bytes
 		// AND WHY IT WAS NOT KEPT, at the executor log's bound for the reason: it
 		// quotes the take's refusal, which can quote the box's archive.
-		rec.SessionNotKept = boundReason(kept.NotKept, executorkeep.UnkeptReasonMaxBytes)
+		rec.SessionNotKept = unkeptReason(kept.NotKept)
 		rec.SessionNotKeptLoss = kept.Loss
 	}
 	rec.StartedAt = facts.StartedAt.UTC()
