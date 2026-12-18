@@ -1178,7 +1178,8 @@ func (l *Local) layout(id string) (boxLayout, error) {
 		credentialSteps: l.credentialSteps}, nil
 }
 
-// checkBoxID refuses an id that names no one entry of a directory of boxes.
+// checkBoxID refuses an id that names no one entry of a directory of boxes, or
+// whose processes could not be found by their mark.
 func checkBoxID(id string) error {
 	if strings.TrimSpace(id) == "" {
 		return localErrorf("local sandbox: an empty sandbox id names no box " +
@@ -1189,6 +1190,12 @@ func checkBoxID(id string) error {
 		// join is what a traversal would exploit, and the check is one
 		// comparison on a path that is about to be deleted from.
 		return localErrorf("local sandbox: %q is not a usable box id", id)
+	}
+	if strings.Contains(id, "=") {
+		// The box's processes are found by BoxMarkVar=<id>, which
+		// procgroup.WithEnv refuses for a value holding '=' (no reading
+		// tells it from two variables): such a box could not be ended.
+		return localErrorf("local sandbox: %q is not a usable box id: it holds '='", id)
 	}
 	return nil
 }

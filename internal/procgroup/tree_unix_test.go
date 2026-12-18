@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/prereqtest"
 )
 
 // marked starts argv with entry for its whole environment.
@@ -25,18 +27,20 @@ func marked(t *testing.T, entry string, argv ...string) int {
 }
 
 // A PROCESS THAT KEEPS REPLACING ITS PROGRAM IS IN EVERY LISTING, though about
-// one reading in six of its environment is empty on Linux, and on macOS some
-// readings are torn.
+// one reading in six of its environment is empty on Linux, on macOS some
+// readings are torn, and on both bash, which runs the script, splits the
+// variable at its '=' for a moment as it imports it (#2800).
 //
-// Mutation: read the environment once.
+// Mutation: read the environment once; take the split variable for none.
 func TestAProcessReplacingItsProgramIsAlwaysListed(t *testing.T) {
 	t.Parallel()
+	bash := prereqtest.OnPath(t, "bash", "the case's script runs under it, as it imports its environment", "install bash")
 	script := filepath.Join(t.TempDir(), "again")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec \"$0\"\n"), 0o700); err != nil { //nolint:gosec // a program
+	if err := os.WriteFile(script, []byte("#!"+bash+"\nexec \"$0\"\n"), 0o700); err != nil { //nolint:gosec // a program
 		t.Fatal(err)
 	}
 	entry := "CREWLET_PROCGROUP_AGAIN=" + strconv.Itoa(os.Getpid())
-	pid := marked(t, entry, "/bin/sh", script)
+	pid := marked(t, entry, bash, script)
 	for i := range 200 {
 		procs, err := WithEnv(entry)
 		if err != nil || !slices.ContainsFunc(procs, func(r Running) bool { return r.PID == pid }) {
