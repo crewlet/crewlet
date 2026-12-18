@@ -25,6 +25,14 @@ import (
 // asks nothing of the script.
 const jobScriptProtocol = 1
 
+// goneFunction defines the script's `gone PID`: true where PID runs no more,
+// though its parent has not reaped it yet, which `kill -0` takes for running.
+// It reads the process's stat as internal/procgroup does: over (X), or a
+// zombie with no thread left, is gone; a zombie whose main thread alone has
+// exited is not. With no /proc, ps's state: a zombie is gone.
+const goneFunction = `gone() { ! kill -0 "$1" 2> /dev/null || if [ -r /proc/self/stat ]; then { read -r gt < /proc/"$1"/stat; } 2> /dev/null || return 0; set -- ${gt##*) }; case "$1" in [Xx]) true;; Z) case "${18}" in 0|1) true;; *) false;; esac;; *) false;; esac; else case "$(ps -o stat= -p "$1" 2> /dev/null)" in Z*) true;; *) false;; esac; fi; }
+`
+
 // endFunction defines the script's `end PID [again]`: SIGTERM, up to stop for
 // PID to go, then SIGKILL; 1 where it had to kill, 0 where PID went or was none.
 // Every stop goes through it ([launchHarness], [openCodeStops]).
