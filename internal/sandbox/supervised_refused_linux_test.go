@@ -29,7 +29,7 @@ const refusedEnv = "CREWLET_TEST_REFUSE_SUBREAPER"
 func TestAHostThatRefusesASubreaperSaysSo(t *testing.T) {
 	t.Parallel()
 	if os.Getenv(refusedEnv) == "" {
-		cmd := exec.CommandContext(t.Context(), selfExe, "-test.run=^TestAHostThatRefusesASubreaperSaysSo$", "-test.v")
+		cmd := exec.CommandContext(t.Context(), selfExe(), "-test.run=^TestAHostThatRefusesASubreaperSaysSo$", "-test.v")
 		cmd.Env = append(os.Environ(), refusedEnv+"=1")
 		out, err := cmd.CombinedOutput()
 		if err != nil || !strings.Contains(string(out), "--- PASS: TestAHostThatRefusesASubreaperSaysSo") {

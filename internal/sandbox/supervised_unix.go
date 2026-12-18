@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package sandbox
 
 import (
@@ -12,17 +14,12 @@ import (
 	"github.com/crewlet/crewlet/internal/procgroup"
 )
 
-// selfExe is this very binary, whatever its path holds now: an upgrade that
-// replaced the file under a running engine starts no other version's
-// supervisor, and one that removed it still starts this one.
-const selfExe = "/proc/self/exe"
-
 // supervised is argv started under a job's supervisor (go doc
 // ./internal/jobsupervisor), which takes argv's place as the job's recorded
 // process. It stays at the engine's OOM priority, argv raising its own
 // ([oomFirst]): the kernel takes the job before what ends the job.
 func supervised(argv []string) []string {
-	return jobsupervisor.Argv(selfExe, JobStopGrace, argv)
+	return jobsupervisor.Argv(selfExe(), JobStopGrace, argv)
 }
 
 // supervisorStartWait is how long a supervisor has to say its job runs. One
@@ -40,7 +37,7 @@ const detachedGap = "a process a run detaches is ended only when its box is kept
 // for a host where it can do it all ([ProbeDirect]); an error is a host where no
 // job starts.
 func supervisionGap() (string, error) {
-	gap, err := jobsupervisor.Probe(selfExe, supervisorStartWait)
+	gap, err := jobsupervisor.Probe(selfExe(), supervisorStartWait)
 	if gap != "" {
 		gap = detachedGap + gap
 	}
@@ -74,11 +71,16 @@ const supervisorSlack = 2 * time.Second
 // gives every process below it [JobStopGrace], kills what is left, and exits.
 // One that did not within [supervisorSlack] more is killed from here, what is
 // below it first. False where no supervisor is running.
+//
+// ITS EXIT IS NOT THE JOB'S END: one that died, or misjudged what was left,
+// exits beside a job still running. The engine reads the job's group itself,
+// and ends what is left of it from here, in what is left of the grace.
 func endSupervised(ctx context.Context, l boxLayout) bool {
 	supervisor, running := jobSupervisor(l)
 	if !running {
 		return false
 	}
+	asked := time.Now()
 	// THE ONE PROCESS, NEVER ITS GROUP: the supervisor gives the job its
 	// grace, and a signal to the group would reach the job beside it. Asked
 	// before it is continued, so a paused one runs only to end its job.
@@ -87,9 +89,10 @@ func endSupervised(ctx context.Context, l boxLayout) bool {
 			logSignal(sig.String(), supervisor.PID, err)
 		}
 	}
-	asked, cancel := context.WithTimeout(ctx, JobStopGrace+supervisorSlack)
+	waited, cancel := context.WithTimeout(ctx, JobStopGrace+supervisorSlack)
 	defer cancel()
-	if awaitEnded(asked, supervisor) {
+	if awaitEnded(waited, supervisor) {
+		endWhatItLeft(ctx, l, asked)
 		return true
 	}
 	killBelow(ctx, l, supervisorSlack)
@@ -111,6 +114,19 @@ func jobSupervisor(l boxLayout) (procgroup.Running, bool) {
 	supervisor := procgroup.Running(leader)
 	running, err := supervisor.Alive()
 	return supervisor, err == nil && running
+}
+
+// endWhatItLeft ends the job's group where the supervisor asked at asked has
+// ended and the group has not, in what is left of the job's grace ([endGroup]).
+//
+// NO STRANGER'S GROUP: with its leader gone, the group's id is read and every
+// signal sent as an unsupervised job's are ([signalJob]), current only while a
+// living member still carries the id, which no kernel hands out meanwhile, and
+// read again before each signal ([procgroup.Leader.Current] names the residual).
+func endWhatItLeft(ctx context.Context, l boxLayout, asked time.Time) {
+	if _, left, err := jobGroup(l); err != nil || left {
+		endGroup(ctx, l, asked)
+	}
 }
 
 // awaitEnded waits for p to end, at most until ctx does: whether it has.

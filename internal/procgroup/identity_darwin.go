@@ -29,13 +29,19 @@ func inspect(pid int) (Process, bool, error) {
 	if err != nil {
 		return Process{}, false, err
 	}
+	return processOf(kinfo), true, nil
+}
+
+// processOf is the kernel's record as this package reads it.
+func processOf(kinfo *unix.KinfoProc) Process {
 	started := kinfo.Proc.P_starttime
 	micros := started.Sec*1_000_000 + int64(started.Usec)
 	return Process{
 		Start:  StartTime(strconv.FormatInt(micros, 10)),
+		Parent: int(kinfo.Eproc.Ppid),
 		Group:  int(kinfo.Eproc.Pgid),
 		Zombie: kinfo.Proc.P_stat == sZomb,
-	}, true, nil
+	}
 }
 
 // groupLiving reports whether any member of process group pgid can still run,

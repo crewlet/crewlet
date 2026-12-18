@@ -3324,8 +3324,8 @@ crewlet job-supervisor <grace> <command...>
 ```
 
 **You never run this.** It is what the engine starts a run's job under in a
-`direct` box on Linux, and the process you see leading such a job in `ps`. It
-starts the command, and once that has ended, or the supervisor is sent
+`direct` box, and the process you see leading such a job in `ps`, on macOS as
+`crewlet-job-supervisor`. It starts the command, and once that has ended, or the supervisor is sent
 `SIGTERM`, it ends every process the command started and left, in a session of
 its own or not: `SIGTERM`, the grace (a duration, `5s` as the engine starts it),
 then `SIGKILL`. One that starts during the grace is sent no `SIGTERM`: it is the
@@ -3333,12 +3333,16 @@ command's own teardown at work. Then it exits. See
 [Local sandboxes](../concepts/code-sandbox.md#local-sandboxes).
 
 - **It reads its arguments and nothing else**: no config file, no logging
-  setting. Its environment is the box's, which it hands to the command.
+  setting. Its environment is the box's, which it hands to the command, less
+  `CREWLET_JOB_SUPERVISOR_REPORT`, the engine's word that it listens on
+  descriptor 3.
 - **Do not kill it with `SIGKILL`.** It is what ties a process the run detached
   to the run. Send `SIGTERM`, which ends the whole job.
-- **It says how the command started**, one line on descriptor 3 where that is a
-  pipe, which is where the engine listens: a job whose supervisor says it did not
-  start, or nothing for 30 s, fails at its start with the reason.
+- **It says how the command started**, one line on descriptor 3 where
+  `CREWLET_JOB_SUPERVISOR_REPORT` names the pipe the engine listens on there
+  (`3:<device>:<inode>`): a job whose supervisor says it did not start, or
+  nothing for 30 s, fails at its start with the reason. Told of a pipe that is
+  not the one there, it exits saying so.
 - It does not report the command's exit status: a job writes its result to its
   box's files.
 
