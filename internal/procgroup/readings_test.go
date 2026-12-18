@@ -174,3 +174,31 @@ func TestAMacOSReadingThatNeverReadsWholeEndsAtTheBound(t *testing.T) {
 		}
 	}
 }
+
+// AN ENVIRONMENT BASH IS IMPORTING STILL NAMES THE VARIABLE: bash writes a NUL
+// over each variable's '=' for a moment, so a reading holds its name and its
+// value as two words in a row (#2800). Neither alone is the variable, nor the
+// name before another value.
+//
+// Mutation: match whole words alone, and the split variable is missed; match
+// the name alone, and another value is taken for it.
+func TestAnEnvironmentBashIsImportingStillNamesTheVariable(t *testing.T) {
+	t.Parallel()
+	entry := "CREWLET_PROCGROUP_SPLIT=7046"
+	cases := []struct {
+		env  []string
+		want bool
+	}{
+		{[]string{"PWD=/", entry, "SHLVL=0"}, true},
+		{[]string{"PWD=/", "CREWLET_PROCGROUP_SPLIT", "7046", "SHLVL=0"}, true},
+		{[]string{"PWD=/", "CREWLET_PROCGROUP_SPLIT"}, false},
+		{[]string{"CREWLET_PROCGROUP_SPLIT", "7047"}, false},
+		{[]string{"7046", "CREWLET_PROCGROUP_SPLIT"}, false},
+		{[]string{"CREWLET_PROCGROUP_SPLIT=7047"}, false},
+	}
+	for _, c := range cases {
+		if got := hasEntry(c.env, entry); got != c.want {
+			t.Errorf("hasEntry(%q) = %v, want %v", c.env, got, c.want)
+		}
+	}
+}

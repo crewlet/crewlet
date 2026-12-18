@@ -365,7 +365,7 @@ func (t procTable) withEnv(entry string) ([]Running, error) {
 			// just ended: never one this caller can tell is its own.
 			continue
 		}
-		if slices.Contains(strings.Split(string(raw), "\x00"), entry) {
+		if hasEntry(strings.Split(string(raw), "\x00"), entry) {
 			roots[pid] = true
 		}
 	}

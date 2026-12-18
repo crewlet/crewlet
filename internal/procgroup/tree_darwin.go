@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"sync"
 	"time"
 
@@ -87,8 +86,9 @@ func under(root Running, ask func(int32) int32) ([]Running, error) {
 // WithEnv is every living process of this user that was started with entry, a
 // whole NAME=value, in its environment, and everything that descends from one.
 //
-// THE ENVIRONMENT IT WAS STARTED WITH, as the kernel keeps it: a process that
-// cleared it for its children, or wrote over its own, is not found by it.
+// THE ENVIRONMENT IT WAS STARTED WITH, as its memory holds it: a process that
+// cleared it for its children, or wrote over its own, is not found by it, save
+// a shell importing it ([hasEntry]).
 func WithEnv(entry string) ([]Running, error) {
 	procs, err := table()
 	if err != nil {
@@ -97,7 +97,7 @@ func WithEnv(entry string) ([]Running, error) {
 	roots := map[int]bool{}
 	until := time.Now().Add(execWait)
 	for pid, p := range procs {
-		if !p.Zombie && slices.Contains(environment(pid, until), entry) {
+		if !p.Zombie && hasEntry(environment(pid, until), entry) {
 			roots[pid] = true
 		}
 	}

@@ -61,6 +61,9 @@
 // process's record says one is under way, on macOS, which records none, until
 // a reading names the program and holds every argument: a torn one says the
 // process is there, and only a reading that fails is asked whether it lives.
+// Both kernels read the environment from the process's memory, where bash,
+// importing it, writes a NUL over each variable's '=' for a moment: a name and
+// its value as two words in a row are the variable too ([hasEntry]).
 //
 // # What a group spent
 //

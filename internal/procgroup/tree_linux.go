@@ -10,6 +10,7 @@ func Under(root Running) ([]Running, error) { return procfs.under(root) }
 // WithEnv is every living process of this user that was started with entry, a
 // whole NAME=value, in its environment, and everything that descends from one.
 //
-// THE ENVIRONMENT IT WAS STARTED WITH, as the kernel keeps it: a process that
-// cleared it for its children, or wrote over its own, is not found by it.
+// THE ENVIRONMENT IT WAS STARTED WITH, as its memory holds it: a process that
+// cleared it for its children, or wrote over its own, is not found by it, save
+// a shell importing it ([hasEntry]).
 func WithEnv(entry string) ([]Running, error) { return procfs.withEnv(entry) }

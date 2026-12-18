@@ -92,3 +92,20 @@ func procargsEnvironment(raw []byte) ([]string, bool) {
 	}
 	return strings.Split(string(rest), "\x00"), true
 }
+
+// hasEntry reports whether env, an environment as the process's memory holds
+// it, names entry, a whole NAME=value. bash writes a NUL over each variable's
+// '=' while it imports it and then puts the '=' back (initialize_shell_variables),
+// and the kernel reads that memory as it stands: one reading of a process
+// starting bash in about 10,000 on macOS 26 and in 1,200 on Linux with bash
+// 5.2 held NAME and value as two words (#2800). So those two in a row are the
+// entry too.
+func hasEntry(env []string, entry string) bool {
+	name, value, _ := strings.Cut(entry, "=")
+	for i, word := range env {
+		if word == entry || word == name && i+1 < len(env) && env[i+1] == value {
+			return true
+		}
+	}
+	return false
+}
