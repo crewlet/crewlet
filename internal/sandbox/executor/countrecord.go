@@ -233,8 +233,8 @@ type recordCount struct {
 	// the session's earlier runs recorded, which the collection alone reads.
 	earlier bool
 	before  recordTally
-	// lost is the lines dropped for room ([streamLines.drop]) that could not
-	// be read again whole and whose ends showed nothing: each undecided.
+	// lost is the lines dropped for room ([streamLines.drop]) that there was
+	// no room to read again whole and whose ends showed nothing: each undecided.
 	lost int
 	// measured is what the count keeps besides its reader's buffers, as a
 	// live count last measured it ([heldBytes]), and rereadRoom the bytes its
