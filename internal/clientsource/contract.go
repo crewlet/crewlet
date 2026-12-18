@@ -520,6 +520,8 @@ var contract = []Entry{
 		"internal/api/queries.TestTheFollowUpsScreenReadsWhatTheAnswerSends"},
 	{"FollowUpRow", ReadInterface, "internal/api/queries.TestTheFollowUpsScreenReadsWhatTheAnswerSends"},
 	{"FollowUpsAnswer", ReadInterface, "internal/api/queries.TestTheFollowUpsScreenReadsWhatTheAnswerSends"},
+	{"FollowUpsForMeAnswer", ReadInterface,
+		"internal/api/queries.TestTheFollowUpsScreenReadsWhatTheAnswerSends"},
 
 	// identity.ts
 	{"GRANTS", ReadLiteral, "internal/api/iamapi.TestTheDashboardOffersExactlyTheEnginesGrants"},

@@ -44,6 +44,8 @@
   - `internal/agent/builtin.TestEveryFaultOfAFollowUpComesBackAtOnce`
   - `internal/agent/builtin.TestASeatCancelsItsOwnFollowUpAndNoOtherSeats`
   - `internal/agent/builtin.TestEveryUntrustedReadIsFenced`
+  - `internal/executordomain.TestAPersonsFollowUpsAreThoseWorkingForTheirSeat`
+  - `internal/api/queries.TestAPersonReadsTheFollowUpsWorkingForThemInOneRead`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -100,7 +102,8 @@ The seat schedules, lists and cancels its own through its tools
 turn's (ADR-0113). A person reads a seat's as its trail and cancels one with
 the same `cancel_followup` (the seat's lead or an admin, ADR-0024); the person
 a follow-up works for reads and cancels that one, named on the decision beside
-the leads. The seat cancels its own and no other seat's, even one it leads or
+the leads, and reads every seat's working for them in one read, found by the
+seat its row names. The seat cancels its own and no other seat's, even one it leads or
 one that works for it (`authz`'s own-seat arm). A seat's removal takes its
 follow-ups.
 

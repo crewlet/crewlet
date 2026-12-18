@@ -1,7 +1,8 @@
 /**
- * A seat's pending follow-ups, as `seat_followups` sends them: the later turns
- * its agent scheduled for itself (ADR-0212), each with when it fires, the turn
- * that scheduled it and whom that turn worked for.
+ * Pending follow-ups, as `seat_followups` sends a seat's and `followups_for_me`
+ * every seat's that work for the reader: the later turns an agent scheduled
+ * for itself (ADR-0212), each with when it fires, the turn that scheduled it
+ * and whom that turn worked for.
  *
  * EXACTLY WHAT `internal/api/queries` SENDS, held there by
  * `TestTheFollowUpsScreenReadsWhatTheAnswerSends` in both directions, the two
@@ -40,6 +41,8 @@ export interface FollowUpWorkingFor {
 
 /** One pending follow-up. */
 export interface FollowUpRow {
+  /** The agent seat that scheduled it, whose turns it fires. */
+  handle: string;
   id: string;
   /** The turn that scheduled it. */
   turn_id: string;
@@ -66,4 +69,11 @@ export interface FollowUpRow {
 export interface FollowUpsAnswer {
   handle: string;
   followups: FollowUpRow[];
+}
+
+/** A page of every seat's follow-ups working for the reader, by seat then id. */
+export interface FollowUpsForMeAnswer {
+  followups: FollowUpRow[];
+  /** The page after this one; absent on the last. */
+  next_cursor?: string;
 }

@@ -18,12 +18,16 @@ import (
 // pending ones, at most executordomain.MaxPendingFollowUps (ADR-0212).
 type FollowUps interface {
 	FollowUps(ctx context.Context, handle string, fresh statelog.Freshness) ([]executordomain.FollowUp, error)
+	FollowUpsWorkingFor(ctx context.Context, seat, cursor string,
+		fresh statelog.Freshness) (executordomain.FollowUpsPage, error)
 }
 
 // FollowUpRow is one pending follow-up as a person reads it: what the seat
 // asked of itself, when it fires, from which turn and whom that turn worked
 // for.
 type FollowUpRow struct {
+	// Handle is the agent seat that scheduled it and whose turns it fires.
+	Handle          string `json:"handle"`
 	ID              string `json:"id"`
 	Turn            string `json:"turn_id"`
 	ConversationKey string `json:"conversation_key"`
@@ -54,6 +58,41 @@ type FollowUpRow struct {
 type FollowUpsAnswer struct {
 	Handle    string        `json:"handle"`
 	FollowUps []FollowUpRow `json:"followups"`
+}
+
+// FollowUpsForMeAnswer is one page of the follow-ups working for the caller,
+// every agent seat's, by seat then id, and the cursor of the page after it,
+// absent on the last.
+type FollowUpsForMeAnswer struct {
+	FollowUps []FollowUpRow `json:"followups"`
+	Next      string        `json:"next_cursor,omitempty"`
+}
+
+// followUpsForMe answers the pending follow-ups of every agent seat that work
+// for the caller's own seat (ADR-0212): one read across the seats, so a
+// person's view never asks each seat in turn, and never a follow-up working for
+// anybody else. A person's alone ([authz.ActionFollowUpsForMe]).
+func (s Sources) followUpsForMe(ctx context.Context, p Params) (any, error) {
+	principal, err := caller(ctx, "follow-ups")
+	if err != nil {
+		return nil, err
+	}
+	if err = s.mayRead(ctx, principal, authz.ActionFollowUpsForMe, principal.Seat); err != nil {
+		return nil, err
+	}
+	fresh, err := Freshness(p)
+	if err != nil {
+		return nil, err
+	}
+	page, err := s.FollowUps.FollowUpsWorkingFor(ctx, principal.Seat, strings.TrimSpace(p.String("cursor")), fresh)
+	if err != nil {
+		return nil, executorRefusal(err)
+	}
+	rows := make([]FollowUpRow, 0, len(page.FollowUps))
+	for _, f := range page.FollowUps {
+		rows = append(rows, followUpRowOf(f))
+	}
+	return FollowUpsForMeAnswer{FollowUps: rows, Next: page.Next}, nil
 }
 
 // seatFollowUps answers a seat's pending follow-ups: its trail, as its
@@ -125,7 +164,7 @@ func (s Sources) followUpsFor(ctx context.Context, asked string, p Params, refus
 
 // followUpRowOf is f as this surface shows it.
 func followUpRowOf(f executordomain.FollowUp) FollowUpRow {
-	row := FollowUpRow{ID: f.ID.String(), Turn: f.Turn, ConversationKey: f.ConversationKey, Task: f.Task,
+	row := FollowUpRow{Handle: f.Handle, ID: f.ID.String(), Turn: f.Turn, ConversationKey: f.ConversationKey, Task: f.Task,
 		Cron: f.Cron, Timezone: f.Timezone, Until: f.Until, NextFire: f.Next, WorkingFor: f.WorkingFor,
 		ScheduledBy: f.By, ScheduledByKind: f.ByKind, ScheduledAt: f.ScheduledAt}
 	if !f.Recurring() {

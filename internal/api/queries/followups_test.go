@@ -23,6 +23,7 @@ import (
 // it was asked about.
 type stubFollowUps struct {
 	rows   []executordomain.FollowUp
+	next   string
 	asked  bool
 	handle string
 }
@@ -34,6 +35,20 @@ func (s *stubFollowUps) FollowUps(_ context.Context, handle string,
 	for _, f := range s.rows {
 		if f.Handle == handle {
 			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+// FollowUpsWorkingFor answers, as the store does, every row whose carrier
+// names seat, recording the seat it was asked about.
+func (s *stubFollowUps) FollowUpsWorkingFor(_ context.Context, seat, _ string,
+	_ statelog.Freshness) (executordomain.FollowUpsPage, error) {
+	s.asked, s.handle = true, seat
+	out := executordomain.FollowUpsPage{Next: s.next}
+	for _, f := range s.rows {
+		if w := f.WorkingFor; w != nil && w.Kind == types.WorkingForSeat && w.Seat == seat {
+			out.FollowUps = append(out.FollowUps, f)
 		}
 	}
 	return out, nil
@@ -109,12 +124,13 @@ func TestASeatsFollowUpsAreItsTrail(t *testing.T) {
 }
 
 // THE FOLLOW-UPS SCREEN READS WHAT THE ANSWER SENDS. `contract/followups.ts`
-// types the seat's and the company's follow-ups; every member it declares is a
-// key some row sends (a required one on every row) and every key sent is
-// declared. Fixtures cover a one-shot working for a seat within its grants, a
-// recurrence in a zone that has fired and works for nobody, and one working
-// for a credential; the two unions are the engine's closed sets, and the
-// scope a fire is recorded under the engine's.
+// types a seat's follow-ups and a page of a person's own; every member it
+// declares is a key some row sends (a required one on every row) and every
+// key sent is declared. Fixtures cover a one-shot working for a seat within
+// its grants, a recurrence in a zone that has fired and works for nobody, one
+// working for a credential, and a person's pages with and without one after;
+// the two unions are the engine's closed sets, and the scope a fire is
+// recorded under the engine's.
 //
 // Mutation: rename a JSON key on either side, add one on one side, add a kind
 // to one union alone, or respell the scope, and this names it.
@@ -152,6 +168,17 @@ func TestTheFollowUpsScreenReadsWhatTheAnswerSends(t *testing.T) {
 		}
 	}
 	holdShape(t, "FollowUpWorkingFor", workingFor, false)
+	// THE ONE READ OF A PERSON'S OWN, a page with a page after it and the last.
+	var pages []map[string]any
+	for _, next := range []string{"bo/" + rows[0].ID.String(), ""} {
+		got, err = askHolding(t, followUpSources(t, &stubFollowUps{rows: rows, next: next}), "ana",
+			"followups_for_me", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages = append(pages, asMap(t, got))
+	}
+	holdShape(t, "FollowUpsForMeAnswer", pages, false)
 	for name, engine := range map[string][]string{
 		"FollowUpWorkingForKind":  stringsOf(types.WorkingForKinds),
 		"FollowUpScheduledByKind": stringsOf(iam.ActorKinds),
@@ -171,5 +198,56 @@ func TestTheFollowUpsScreenReadsWhatTheAnswerSends(t *testing.T) {
 	if scope != string(types.ScheduleScopeFollowUp) {
 		t.Errorf("the dashboard knows a follow-up's fire by scope %q; the engine records it under %q", scope,
 			types.ScheduleScopeFollowUp)
+	}
+}
+
+// A PERSON READS THE FOLLOW-UPS WORKING FOR THEM IN ONE READ, every agent
+// seat's (ADR-0212): only their own seat's are asked for, whatever the call
+// names, and each row names the seat whose turns it fires. An agent seat, and
+// a credential bound to no seat, are refused and read nothing.
+// Mutation: ask the store for a seat the call names, register it for
+// everybody, or let an agent take it, and a row of somebody else's is read.
+func TestAPersonReadsTheFollowUpsWorkingForThemInOneRead(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
+	working := func(handle, seat string) executordomain.FollowUp {
+		return executordomain.FollowUp{ID: uuid.New(), Handle: handle, Turn: uuid.NewString(),
+			Task: "Check the deploy.", At: at, Until: at, Next: at,
+			WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: seat, Grants: &[]iam.Grant{}},
+			ByKind:     string(iam.ActorAgent), By: handle, ScheduledAt: at}
+	}
+	rows := []executordomain.FollowUp{working("bo", "ana"), working("cy", "ana"), working("bo", "cy")}
+
+	reads := &stubFollowUps{rows: rows}
+	got, err := askHolding(t, followUpSources(t, reads), "ana", "followups_for_me",
+		map[string]any{"seat": "cy", "handle": "cy"})
+	if err != nil || reads.handle != "ana" {
+		t.Fatalf("ana's own follow-ups: %v (read %q)", err, reads.handle)
+	}
+	answer := got.(queries.FollowUpsForMeAnswer)
+	var held []string
+	for _, row := range answer.FollowUps {
+		if row.WorkingFor == nil || row.WorkingFor.Seat != "ana" {
+			t.Errorf("ana read %s's follow-up %s working for %+v", row.Handle, row.ID, row.WorkingFor)
+		}
+		held = append(held, row.Handle)
+	}
+	if !slices.Equal(held, []string{"bo", "cy"}) || answer.Next != "" {
+		t.Errorf("ana read the follow-ups of %v (next %q); want bo's and cy's", held, answer.Next)
+	}
+
+	for name, ctx := range map[string]context.Context{
+		"an agent seat": iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.New(), Login: "cy",
+			Kind: iam.KindSeat, Seat: "cy", Stage: iam.StageActive}),
+		"a credential bound to no seat": asGrants(t, "ci", iam.GrantAdmin),
+	} {
+		reads := &stubFollowUps{rows: rows}
+		r := queries.NewRegistry()
+		queries.Register(r, followUpSources(t, reads))
+		got, err := r.Answer(ctx, "followups_for_me", nil)
+		var refusal *queries.Refusal
+		if !errors.As(err, &refusal) || reads.asked {
+			t.Errorf("%s asked for its follow-ups: %+v, %v (the store asked: %v)", name, got, err, reads.asked)
+		}
 	}
 }
