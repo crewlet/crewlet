@@ -273,12 +273,14 @@ func grokAgentsEnded() string {
 // completed a clean exit where only its memory capture did not finish: under
 // --memory-flush 2.0.15 then exits 1, its error stream's last line
 // [grokFlushSkippedLine], its stream ended `end_turn` and its session whole
-// (measured: a capture answered unreadably twice). The run says no
-// observation was saved; the job Grok's database keeps to retry goes with the
-// next launch's emptying of memory-v2.
+// (measured: a capture answered unreadably twice). It marks the stream
+// ([grokUnsavedMark]), so the run's transcript says no observation was saved;
+// the job Grok's database keeps to retry goes with the next launch's emptying
+// of memory-v2.
 func grokFlushSkipped(paths Paths) string {
-	return fmt.Sprintf(`if [ "$code" = 1 ] && grokturn | grep -qF '"outcome":"Completed"' && tail -n 1 %s 2> /dev/null | grep -q %s; then code=0; echo 'crewlet: Grok Build gave up capturing this turn into its memory (--memory-flush), so no observation of it was saved' >&2; fi
-`, shellword.Quote(paths.Err()), shellword.Quote("^"+grokFlushSkippedLine))
+	return fmt.Sprintf(`if [ "$code" = 1 ] && grokturn | grep -qF '"outcome":"Completed"' && tail -n 1 %s 2> /dev/null | grep -q %s; then code=0; printf '\n%%s\n' %s; fi
+`, shellword.Quote(paths.Err()), shellword.Quote("^"+grokFlushSkippedLine),
+		shellword.Quote(`{"type":"`+grokUnsavedMark+`"}`))
 }
 
 // grokFlushSkippedLine opens the line 2.0.15 ends its error stream with where

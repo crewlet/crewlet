@@ -34,9 +34,11 @@ func (p Paths) grokMemoryDir() string { return p.GrokHome() + "/memory-v2" }
 
 // grokWorkspaceKey is the directory Grok 2.0.15 keeps the memory of its
 // working directory in, for that directory's realpath, and false where the
-// rule is not measured for it: a path past [grokKeyPathMax], and a last
-// element past [grokKeyNameMax] holding anything but ASCII letters and digits
-// (whether the cut falls before or after the hyphens is not measured).
+// rule is not measured for it, the take then naming the scope unkeyed: a path
+// past [grokKeyPathMax], since Grok refused to start in a home of 1,028 bytes
+// or more (measured: exit 1, no key made), and a last element past
+// [grokKeyNameMax] holding anything but ASCII letters and digits (whether the
+// cut falls before or after the hyphens is not measured).
 func grokWorkspaceKey(realpath string) (string, bool) {
 	if !strings.HasPrefix(realpath, "/") || len(realpath) > grokKeyPathMax {
 		return "", false

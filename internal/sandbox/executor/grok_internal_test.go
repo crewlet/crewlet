@@ -848,13 +848,17 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 
 // A TURN GROK COMPLETED IS A CLEAN EXIT THOUGH ITS MEMORY FLUSH GAVE UP: 2.0.15
 // exits 1 then, its error stream ending on the flush's line (measured), and the
-// script records 0 and says no observation was saved; an exit 1 of any other
-// kind, a turn not completed, or another status stays as it was.
+// script records 0 and marks the stream, whose decoder puts a note in the run's
+// transcript that no observation was saved. An exit 1 of any other kind (another
+// last line, none at all, a turn not completed or never settled) and any other
+// status stay as they were, unmarked.
 //
-// Mutation: drop the turn's outcome, the status or the line from the test, or
-// read the line anywhere in the error stream, and a case goes red.
+// Mutation: drop the turn's outcome, the status or the line from the test, read
+// the line anywhere in the error stream, or drop the mark or its note, and a
+// case goes red.
 func TestAGrokTurnWhoseFlushGaveUpExitsClean(t *testing.T) {
 	t.Parallel()
+	mark := `{"type":"` + grokUnsavedMark + `"}`
 	skipped := grokFlushSkippedLine + "Memory flush did not finish; capture will retry in the background.\n"
 	completed, failed := `{"msg":"agent-host live turn settled","outcome":"Completed"}`, `{"outcome":"Failed"}`
 	for _, c := range []struct {
@@ -862,8 +866,10 @@ func TestAGrokTurnWhoseFlushGaveUpExitsClean(t *testing.T) {
 	}{
 		{"flush gave up", "1", completed, "warn\n" + skipped, "0"},
 		{"another failure", "1", completed, "Error: something else\n", "1"},
+		{"no error stream", "1", completed, "", "1"},
 		{"the line not last", "1", completed, skipped + "Error: then this\n", "1"},
 		{"the turn failed", "1", failed, skipped, "1"},
+		{"the turn never settled", "1", "", skipped, "1"},
 		{"a signal", "143", completed, skipped, "143"},
 		{"a clean exit", "0", completed, "", "0"},
 	} {
@@ -874,21 +880,39 @@ func TestAGrokTurnWhoseFlushGaveUpExitsClean(t *testing.T) {
 		if err := os.WriteFile(paths.Err(), []byte(c.errs), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		script := "exec 2>&1; code=" + c.code + "; grokturn() { printf '%s\\n' " + shellword.Quote(c.turn) + "; }\n" +
-			grokFlushSkipped(paths) + `echo "code=$code"`
+		turn := ":"
+		if c.turn != "" {
+			turn = "printf '%s\\n' " + shellword.Quote(c.turn)
+		}
+		script := "code=" + c.code + "; grokturn() { " + turn + "; }\n" + grokFlushSkipped(paths) + `echo "code=$code"`
 		out := string(runSh(t, script))
 		if !strings.Contains(out, "code="+c.want+"\n") {
 			t.Errorf("%s: the script left %q, want code=%s", c.name, out, c.want)
 		}
-		if said := strings.Contains(out, "no observation of it was saved"); said != (c.name == "flush gave up") {
-			t.Errorf("%s: the script said the capture gave up: %v", c.name, said)
+		if marked := strings.Contains(out, mark); marked != (c.name == "flush gave up") {
+			t.Errorf("%s: the script marked the capture given up: %v", c.name, marked)
 		}
 	}
 	paths := Paths{Home: "/home/crewlet"}
 	script := grokScript(sandbox.RunRequest{}, Session{ID: "11111111-2222-4333-8444-00000000a001"}, paths, time.Minute)
 	if at, exit := strings.Index(script, grokFlushSkipped(paths)), strings.LastIndex(script, `exit "$code"`); at < 0 ||
-		at < strings.Index(script, "wait \"$harness\"; code=$?") || at > exit {
-		t.Errorf("the run's script reads a skipped flush at %d: want it after the harness exits, before the script does", at)
+		at < strings.Index(script, "wait \"$harness\"; code=$?") || at > exit ||
+		at > strings.Index(script, grokDaemonUsage(paths)) {
+		t.Errorf("the run's script reads a skipped flush at %d: want it after the harness exits, before the "+
+			"daemon lines' mark and the script's exit", at)
+	}
+	stream := `{"type":"text","data":"done"}` + "\n" + `{"type":"usage","usage":{"input_tokens":1,"output_tokens":1}}` +
+		"\n" + `{"type":"end","stopReason":"end_turn"}` + "\n"
+	for marked, want := range map[bool]bool{true: true, false: false} {
+		d := &grokEvents{}
+		text := stream
+		if marked {
+			text += mark + "\n"
+		}
+		decodeAll(d, []byte(text))
+		if got := strings.Contains(d.Result().Transcript, grokUnsavedNote); got != want {
+			t.Errorf("a stream marked %v: the run's transcript says the capture was given up: %v", marked, got)
+		}
 	}
 }
 

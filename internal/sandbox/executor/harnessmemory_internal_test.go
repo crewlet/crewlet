@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -302,29 +303,39 @@ func grokFlags(t *testing.T, script string) map[string]string {
 	return out
 }
 
-// backgroundReaderSaid is what is wrong with row's word for the reader of its
+// backgroundReaderSaid is what is wrong with row's word for the readers of its
 // background calls' spend, or "": counted calls name the reader that counts
-// them and no marker, uncounted ones the reader that marks the figure cut and
-// no counter, and no other row names either.
+// them and no marker; uncounted ones the reader that marks the figure cut, and
+// the counter of those that are counted where some are; none and off name
+// neither.
 func backgroundReaderSaid(row memoryStore) string {
-	counted, uncounted := row.Background == backgroundCounted, row.Background == backgroundUncounted
-	if counted != (row.CountedBy != "") || uncounted != (row.MarkedBy != "") {
+	var ok bool
+	switch row.Background {
+	case backgroundCounted:
+		ok = row.CountedBy != "" && row.MarkedBy == ""
+	case backgroundUncounted:
+		ok = row.MarkedBy != ""
+	default:
+		ok = row.CountedBy == "" && row.MarkedBy == ""
+	}
+	if !ok {
 		return fmt.Sprintf("its background calls are %s and it names %q as their counter and %q as their marker: "+
-			"counted calls name their counter alone, uncounted ones their marker alone, no other row either",
-			row.Background, row.CountedBy, row.MarkedBy)
+			"counted calls name their counter and no marker, uncounted ones their marker (and a counter where "+
+			"some are counted), none and off neither", row.Background, row.CountedBy, row.MarkedBy)
 	}
 	return ""
 }
 
-// EVERY ROW NAMES THE READER THAT ANSWERS FOR ITS BACKGROUND CALLS' SPEND, and
-// only that one: a counted row the reader that counts them, an uncounted row
-// the reader that marks the run's figure cut wherever they may have run, so a
-// call no stream counts is never charged unsaid. The rule is held on each
-// answer, uncounted included where no registered row is, then on every row.
+// EVERY ROW NAMES THE READER THAT ANSWERS FOR ITS BACKGROUND CALLS' SPEND: a
+// counted row the reader that counts them, an uncounted row the reader that
+// marks the run's figure cut wherever they may have run, and a runner whose
+// row is uncounted can mark it (types.SpendWhyMemoryUncounted among its spend
+// gaps), so a call no stream counts is never charged unsaid. The rule is held
+// on each answer, then on every row.
 //
-// Mutations, each red: let a counted row name a marker, an uncounted row a
-// counter or no marker, or a none or off row either; drop MarkedBy from a row
-// whose calls are uncounted.
+// Mutations, each red: let a counted row name a marker, an uncounted row no
+// marker, or a none or off row either; drop Grok's MarkedBy; drop
+// SpendWhyMemoryUncounted from an uncounted runner's gaps.
 func TestEveryMemoryBackgroundNamesItsReader(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -336,11 +347,12 @@ func TestEveryMemoryBackgroundNamesItsReader(t *testing.T) {
 		{"counted, no counter", memoryStore{Background: backgroundCounted}, false},
 		{"counted, a marker beside", memoryStore{Background: backgroundCounted, CountedBy: "c", MarkedBy: "m"}, false},
 		{"uncounted, its marker named", memoryStore{Background: backgroundUncounted, MarkedBy: "m"}, true},
-		{"uncounted, no marker", memoryStore{Background: backgroundUncounted}, false},
-		{"uncounted, named a counter", memoryStore{Background: backgroundUncounted, CountedBy: "c", MarkedBy: "m"}, false},
+		{"uncounted, some counted", memoryStore{Background: backgroundUncounted, CountedBy: "c", MarkedBy: "m"}, true},
+		{"uncounted, no marker", memoryStore{Background: backgroundUncounted, CountedBy: "c"}, false},
 		{"none, a marker", memoryStore{Background: backgroundNone, MarkedBy: "m"}, false},
 		{"off, a counter", memoryStore{Background: backgroundOff, CountedBy: "c"}, false},
 		{"none", memoryStore{Background: backgroundNone}, true},
+		{"off", memoryStore{Background: backgroundOff}, true},
 	} {
 		if said := backgroundReaderSaid(c.row); (said == "") != c.ok {
 			t.Errorf("%s: the rule says %q, want it to hold: %v", c.name, said, c.ok)
@@ -352,6 +364,11 @@ func TestEveryMemoryBackgroundNamesItsReader(t *testing.T) {
 	for name, row := range harnessMemory {
 		if said := backgroundReaderSaid(row); said != "" {
 			t.Errorf("%s's memory row: %s", name, said)
+		}
+		if row.Background == backgroundUncounted &&
+			!slices.Contains(spendGapRows[name].Cases, types.SpendWhyMemoryUncounted) {
+			t.Errorf("%s's background memory calls are uncounted, and its spend read never marks a run %q",
+				name, types.SpendWhyMemoryUncounted)
 		}
 	}
 }

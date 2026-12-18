@@ -95,6 +95,8 @@ const (
 	// The row's MarkedBy names the spend reader that marks the run's figure cut
 	// (types.SpendWhyMemoryUncounted) wherever the calls may have run, so the
 	// run is charged a lower bound that says it is one; the feature stays on.
+	// Where some of the harness's memory calls are counted, CountedBy names
+	// their reader too.
 	backgroundUncounted memoryBackground = "uncounted"
 )
 
@@ -168,9 +170,9 @@ type memoryStore struct {
 	Unswitched string
 
 	// Background is whether the harness's memory makes calls of its own;
-	// CountedBy, for backgroundCounted, the spend reader that counts them where
-	// they run; MarkedBy, for backgroundUncounted, the spend reader that marks
-	// the run's figure cut where the calls may have run.
+	// CountedBy the spend reader that counts them where they run; MarkedBy, for
+	// backgroundUncounted, the spend reader that marks the run's figure cut
+	// where the uncounted calls may have run.
 	Background memoryBackground
 	CountedBy  string
 	MarkedBy   string
@@ -415,11 +417,14 @@ var harnessMemory = map[string]memoryStore{
 			{Setting: "--memory-flush", Value: "", Layer: layerCLIFlag, Above: "the run's own command line " +
 				"(grokScript); no setting turns the wait off (read, the 2.0.15 user guide)"},
 		},
-		// Capture after every turn, through the daemon: each attempt's request
-		// is a usage line of its logs. Dream archives the notes it folds.
-		Background: backgroundCounted,
-		CountedBy: "the run's daemon log lines (grokDaemonUsage), every capture attempt's among them; a run " +
-			"whose Dream archived notes is marked cut, its requests not measured (grokMemoryWritten)",
+		// Capture, after every turn, is counted: each attempt's request is a
+		// usage line of the daemon logs (measured). Dream, which archives the
+		// notes it folds, was never seen to run, so its requests are not shown
+		// counted, and a run whose Dream archived notes is marked cut.
+		Background: backgroundUncounted,
+		CountedBy:  "grokDaemonUsage: the run's daemon log lines, every capture attempt's among them",
+		MarkedBy: "grokEvents.spendGap: a run whose Dream archived notes under memory-v2 (grokMemoryWritten), " +
+			"Dream's requests never measured",
 		Loader: "each scope's MEMORY.md, the index of its topics' titles and paths Grok rebuilds at the " +
 			"session's start, up to 8 KiB a scope, once per session; a topic when the model reads it; no " +
 			"observation",

@@ -87,6 +87,15 @@ const grokRecordMark = "crewlet.main_record"
 // where the run's memory-v2 Dream ran ([grokMemoryWritten]).
 const grokMemoryMark = "crewlet.grok_memory"
 
+// grokUnsavedMark is the type of the line a run's script adds to its stream
+// where --memory-flush gave up on the turn's capture ([grokFlushSkipped]).
+const grokUnsavedMark = "crewlet.grok_memory_unsaved"
+
+// grokUnsavedNote is what the run's transcript says of a capture
+// --memory-flush gave up on.
+const grokUnsavedNote = "Grok Build gave up capturing this turn into its memory (--memory-flush), so no " +
+	"observation of it was saved"
+
 // grokEvents decodes a Grok Build run's stream ([Decoder]): its answer, the
 // words of the main agent's last request that called no tool, off the main
 // session's record the script adds after the mark ([grokMainRecord]), and off
@@ -209,6 +218,9 @@ func (d *grokEvents) Line(line []byte) {
 		return
 	case bytes.Equal(trimmed, []byte(`{"type":"`+grokMemoryMark+`"}`)):
 		d.memory = true
+		return
+	case bytes.Equal(trimmed, []byte(`{"type":"`+grokUnsavedMark+`"}`)):
+		d.transcript.add(activityline.Words(activityline.TagNote, grokUnsavedNote))
 		return
 	case bytes.Equal(trimmed, []byte(`{"type":"`+grokUsageMark+`"}`)):
 		d.daemon.read = true
