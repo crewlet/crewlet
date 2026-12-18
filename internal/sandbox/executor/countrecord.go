@@ -103,13 +103,15 @@ func (m *maxCount) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox
 
 // reachOf is counts read as one: the most requests any shows, undecided lines
 // enough that requests and undecided together are the most any shows, and
-// unread enough that the three together are ([sandbox.RequestCount.Unread]).
+// unread enough that the three together are ([sandbox.RequestCount.Unread]),
+// unjudgeable where any is.
 func reachOf(counts ...sandbox.RequestCount) sandbox.RequestCount {
 	var out sandbox.RequestCount
 	reach, unread := 0, 0
 	for _, c := range counts {
 		out.Requests = max(out.Requests, c.Requests)
 		out.InFlight = max(out.InFlight, c.InFlight)
+		out.Unjudgeable = out.Unjudgeable || c.Unjudgeable
 		reach = max(reach, c.Requests+c.Undecided)
 		unread = max(unread, c.Requests+c.Undecided+c.Unread)
 	}
@@ -230,6 +232,9 @@ type recordCount struct {
 	// the session's earlier runs recorded, which the collection alone reads.
 	earlier bool
 	before  recordTally
+	// measured is what the count keeps besides its reader's buffers, as a
+	// live count last measured it ([heldBytes]).
+	measured int
 }
 
 // Read implements [boxCount].

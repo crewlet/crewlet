@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -64,17 +63,20 @@ func (c *threadRecordsCount) Read(ctx context.Context, box sandbox.Sandbox) (san
 // read is [threadRecordsCount.Read]; with end the job is over, and each record
 // is read as one version ([recordCount.oneVersion]).
 func (c *threadRecordsCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (sandbox.RequestCount, error) {
-	var errs []error
-	under, records := "", []*recordCount{}
+	records := []*recordCount{}
 	if c.root != nil {
-		_, err := c.root.read(ctx, box, end)
-		errs = append(errs, err)
-		under, records = c.root.path, append(records, c.root)
+		records = append(records, c.root)
 	}
-	if c.root == nil || under != "" {
-		errs = append(errs, c.name(ctx, box, under, end))
-	}
-	errs = append(errs, c.spawned.read(ctx, box, end))
+	err := c.spawned.read(ctx, box, end, c.root, func() error {
+		if c.root != nil && c.root.path == "" {
+			return nil
+		}
+		under := ""
+		if c.root != nil {
+			under = c.root.path
+		}
+		return c.name(ctx, box, under, end)
+	})
 	requests, undecided := 0, c.spawned.past
 	for _, r := range append(records, c.spawned.records...) {
 		requests += r.most.Requests
@@ -82,7 +84,7 @@ func (c *threadRecordsCount) read(ctx context.Context, box sandbox.Sandbox, end 
 	}
 	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.as.inFlight,
 		Undecided: max(c.most.Undecided, undecided)}
-	return c.spawned.unread(c.most), errors.Join(errs...)
+	return c.spawned.unread(c.most), err
 }
 
 // name starts a count of each sub-agent's record the script newly named, held
@@ -202,7 +204,8 @@ func (c childCounter) Read(ctx context.Context, box sandbox.Sandbox, stream sand
 func (c childCounter) read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount, end bool) (sandbox.RequestCount, error) {
 	children, err := c.children.read(ctx, box, end)
 	return reachOf(stream, sandbox.RequestCount{Requests: stream.Main + children.Requests, InFlight: stream.InFlight,
-		Undecided: stream.Undecided + children.Undecided, Unread: stream.Unread + children.Unread}), err
+		Undecided: stream.Undecided + children.Undecided, Unread: stream.Unread + children.Unread,
+		Unjudgeable: stream.Unjudgeable || children.Unjudgeable}), err
 }
 
 // threadsNamed defines the script's `crthreads`, which names every agent's

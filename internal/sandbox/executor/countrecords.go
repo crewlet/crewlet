@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -51,12 +50,10 @@ type codexThreadsCount struct {
 // Read implements [boxCount]: a rollout that could not be read fails the read,
 // the others' count still standing.
 func (c *codexThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
-	_, err := c.root.Read(ctx, box)
-	errs := []error{err, c.name(ctx, box)}
-	errs = append(errs, c.spawned.read(ctx, box, false))
+	err := c.spawned.read(ctx, box, false, c.root, func() error { return c.name(ctx, box) })
 	own, _ := c.root.rec.(*codexRolloutCount)
 	if own == nil {
-		return c.spawned.unread(c.most), errors.Join(errs...)
+		return c.spawned.unread(c.most), err
 	}
 	requests, undecided := own.requests(), own.undecided()+c.spawned.past
 	for _, s := range c.spawned.records {
@@ -67,7 +64,7 @@ func (c *codexThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sand
 	}
 	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.root.inFlight,
 		Undecided: max(c.most.Undecided, undecided)}
-	return c.spawned.unread(c.most), errors.Join(errs...)
+	return c.spawned.unread(c.most), err
 }
 
 // name starts a count of each sub-agent's rollout the script newly named, held

@@ -36,8 +36,10 @@ type spawnedRecords struct {
 	heldBytes int
 	// left is how many due records the latest read left unread, past its
 	// [spawnedReadsMost] or its [spawnedHeldBytes]: each may hide requests the
-	// count does not show.
-	left int
+	// count does not show. unjudged is whether it judged nothing
+	// ([sandbox.RequestCount.Unjudgeable]).
+	left     int
+	unjudged bool
 	// past is how many records the run named, at its latest naming, beyond
 	// the [spawnedRecordsMost] the count follows live.
 	past int
@@ -60,14 +62,17 @@ const spawnedRecordsMost = 4096
 // never judged as holding none.
 const spawnedReadsMost = 256
 
-// spawnedHeldBytes bounds the memory a live count keeps between reads, every
-// byte its records' readers keep ([streamLines.kept]) charged: the line bound
-// one record's line may be held to ([maxLineBytes]) and one read past it
-// ([recordReadBytes]), whatever the number of records. A record whose read
-// leaves them past it drops its unfinished line ([streamLines.drop]), read on
-// to its end and judged as a line past the bound is, by its ends; one whose
-// read could not keep even those ([lineEndsBytes]) within it is left unread,
-// counted as one the read left ([spawnedRecords.left]).
+// spawnedHeldBytes bounds what a live count keeps between reads, its main
+// record's ([spawnedRecords.read]) and every sub-agent's: each record's
+// count, its tally's ids among it ([recordCount.measured]), and its reader's
+// buffers ([streamLines.kept]). It is the line bound one record's line may be
+// held to ([maxLineBytes]) and one read past it ([recordReadBytes]), whatever
+// the number of records. A record whose read leaves the count past it drops
+// its unfinished line ([streamLines.drop]); one whose read could not keep
+// even its ends ([lineEndsBytes]) is left unread, counted as one the read
+// left, once every other record's line is dropped; and where what no read
+// frees leaves no room for those ends, the read is unjudged
+// ([sandbox.RequestCount.Unjudgeable]).
 const spawnedHeldBytes = maxLineBytes + recordReadBytes
 
 // followed reports whether the count follows path.
@@ -83,31 +88,66 @@ func (s *spawnedRecords) follow(r *recordCount, end bool) bool {
 		s.follows = map[string]bool{}
 	}
 	s.follows[r.path] = true
+	r.measured = int(heldBytes(r)) - r.lines.kept()
 	s.records = append(s.records, r)
 	s.readAt = append(s.readAt, 0)
 	s.absent = append(s.absent, false)
 	return true
 }
 
-// read reads the records whose size moved since they were read and those the
-// listing did not name, or every one with end; a record that could not be read
-// fails the read, the others' count still standing.
-func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool) error {
-	s.reads, s.left = s.reads+1, 0
-	var due []int
+// read is one read of the count: its main record root first (nil where the
+// stream counts the main agent), then, once name has followed the records the
+// run newly named, the records whose size moved since they were read and those
+// the listing did not name, or every one with end, all within the count's
+// budget ([spawnedHeldBytes]); a record that could not be read fails the read,
+// the others' count still standing.
+func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool, root *recordCount,
+	name func() error) error {
+	s.reads, s.left, s.unjudged = s.reads+1, 0, false
+	room := cmp.Or(s.heldBytes, spawnedHeldBytes)
+	all := s.records
+	if root != nil {
+		if root.measured == 0 {
+			root.measured = int(heldBytes(root)) - root.lines.kept()
+		}
+		all = append([]*recordCount{root}, all...)
+	}
+	held := 0
+	for _, r := range all {
+		held += r.lines.kept() + r.measured
+	}
 	var errs []error
-	held, top := 0, -1
+	// fits reports whether r's read keeps the count within its room, every
+	// line dropped to its ends where that is needed; freed is whether every
+	// line is, as no read since has held one.
+	freed := false
+	fits := func(r *recordCount) bool {
+		if end || held-r.lines.kept()+lineEndsBytes <= room {
+			return true
+		}
+		if !freed {
+			held, freed = s.dropLines(root, held), true
+		}
+		return held-r.lines.kept()+lineEndsBytes <= room
+	}
+	if root != nil {
+		if fits(root) {
+			errs, freed = append(errs, s.readOne(ctx, box, root, end, &held, room)), false
+		} else {
+			s.left++
+		}
+	}
+	errs = append(errs, name())
+	top := -1
 	for i, r := range s.records {
-		held += r.lines.kept()
 		if top < 0 || r.lines.kept() > s.records[top].lines.kept() {
 			top = i
 		}
 	}
-	listed := map[int]bool{}
+	due, listed, isDue := []int{}, map[int]bool{}, make([]bool, len(s.records))
 	if end {
-		due = make([]int, len(s.records))
-		for i := range due {
-			due[i] = i
+		for i := range s.records {
+			due, isDue[i] = append(due, i), true
 		}
 	} else {
 		paths := make([]string, len(s.records))
@@ -119,7 +159,7 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		for i, r := range s.records {
 			size, named := sizes[r.path]
 			listed[i] = named
-			if !named || size != r.lines.taken {
+			if isDue[i] = !named || size != r.lines.taken; isDue[i] {
 				due = append(due, i)
 			}
 			s.absent[i] = !named && whole && s.absent[i]
@@ -128,32 +168,75 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 			return cmp.Or(cmp.Compare(s.rank(a, top, listed), s.rank(b, top, listed)),
 				cmp.Compare(s.readAt[a], s.readAt[b]))
 		})
-		s.left = max(len(due)-spawnedReadsMost, 0)
+		s.left += max(len(due)-spawnedReadsMost, 0)
 		due = due[:min(len(due), spawnedReadsMost)]
 	}
-	room := cmp.Or(s.heldBytes, spawnedHeldBytes)
+	leftForRoom := false
 	for _, i := range due {
 		r := s.records[i]
-		was := r.lines.kept()
-		// NO ROOM FOR WHAT ITS READ MAY KEEP, its line's ends at most once
-		// dropped: left unread, counted as such.
-		if !end && held-was+lineEndsBytes > room {
+		if !fits(r) {
 			s.left++
+			leftForRoom = true
 			continue
 		}
-		_, err := r.read(ctx, box, end)
+		errs, freed = append(errs, s.readOne(ctx, box, r, end, &held, room)), false
 		s.readAt[i] = s.reads
-		held += r.lines.kept() - was
-		// NO ROOM FOR ITS LINE: dropped, its ends kept in its place.
-		if !end && held > room {
+		s.absent[i] = !end && !listed[i] && r.lines.taken == 0
+	}
+	if !end {
+		s.unjudged = leftForRoom && s.unfreed(root, isDue) > room-lineEndsBytes
+	}
+	return errors.Join(errs...)
+}
+
+// readOne reads r, held the bytes the count keeps: past room, r's line is
+// dropped to its ends.
+func (s *spawnedRecords) readOne(ctx context.Context, box sandbox.Sandbox, r *recordCount, end bool, held *int,
+	room int) error {
+	was := r.lines.kept() + r.measured
+	_, err := r.read(ctx, box, end)
+	r.measured = int(heldBytes(r)) - r.lines.kept()
+	*held += r.lines.kept() + r.measured - was
+	if !end && *held > room {
+		*held -= r.lines.kept()
+		r.lines.drop()
+		*held += r.lines.kept()
+	}
+	return err
+}
+
+// dropLines drops the line of every record, root's among them, that keeps
+// more than its ends would, and is held less by as much.
+func (s *spawnedRecords) dropLines(root *recordCount, held int) int {
+	drop := func(r *recordCount) {
+		if r != nil && r.lines.kept() > lineEndsBytes {
 			held -= r.lines.kept()
 			r.lines.drop()
 			held += r.lines.kept()
 		}
-		s.absent[i] = !end && !listed[i] && r.lines.taken == 0
-		errs = append(errs, err)
 	}
-	return errors.Join(errs...)
+	drop(root)
+	for _, r := range s.records {
+		drop(r)
+	}
+	return held
+}
+
+// unfreed is the bytes the count keeps that no later read frees unless
+// another record grows: every record's tally ([recordCount.measured]) and
+// the lines of the records not due.
+func (s *spawnedRecords) unfreed(root *recordCount, due []bool) int {
+	n := 0
+	if root != nil {
+		n = root.measured
+	}
+	for i, r := range s.records {
+		n += r.measured
+		if !due[i] {
+			n += r.lines.kept()
+		}
+	}
+	return n
 }
 
 // unread is count with the records the latest read left unread as its unread
@@ -161,7 +244,7 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 // says so, so a cap the count and they pass together fails the run as one it
 // could not judge. Kept out of the count held, as the next read may read them.
 func (s *spawnedRecords) unread(count sandbox.RequestCount) sandbox.RequestCount {
-	count.Unread = s.left
+	count.Unread, count.Unjudgeable = s.left, s.unjudged
 	return count
 }
 
