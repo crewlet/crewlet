@@ -55,6 +55,11 @@ type SeatMemoryDeleted struct {
 
 	// Position is the executor log's record of it.
 	Position string `json:"position"`
+
+	// RecordsKept are the files still holding a deleted skill's record, which
+	// the delete could not read or key, or could not read a skill file to tell
+	// its name is not shared; the skill went all the same.
+	RecordsKept []string `json:"records_kept,omitempty" untrusted:"name"`
 }
 
 // EventType is the "seat_memory_deleted" wire type.

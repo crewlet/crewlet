@@ -19,7 +19,7 @@ import (
 // A line naming a file twice, or a name past [ValidEntryKey], is a copy the
 // format does not key ([ErrUnsplit]), which merges whole rather than lose
 // a line two keys cannot tell apart.
-var ClaudeMemoryIndex Format = claudeMemoryIndex{}
+var ClaudeMemoryIndex Index = claudeMemoryIndex{}
 
 type claudeMemoryIndex struct{}
 

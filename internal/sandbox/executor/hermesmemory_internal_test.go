@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -29,18 +30,18 @@ func hermesSkill(name string) string {
 	return "---\nname: " + name + "\ndescription: x\n---\n# " + name + "\n"
 }
 
-// A HERMES RUN'S MEMORY AND ITS OWN SKILLS ARE RESTORED WHERE HERMES READS
-// THEM AND TAKEN BACK, AND NOTHING ELSE IN ITS HOME IS: the stored MEMORY.md
-// lands in ~/.hermes/memories, a run's added entry and its new skill come
-// back, and what Hermes keeps beside them never does: its locks, its writes'
-// temporary files, its hidden state (the bundled manifest, the hub's lock, the
-// usage counts), a skill's dependency tree, the skills its start synced from
-// its own release (named in .bundled_manifest, a category's DESCRIPTION.md
-// among them) and one `hermes skills install` fetched. A skill written under
-// a delivered skill's name is left out as delivered (condition 4 of #2612).
+// A HERMES RUN'S MEMORY, OWN SKILLS AND CURATOR STATE ARE RESTORED AND TAKEN
+// BACK, AND NOTHING ELSE IN ITS HOME IS: never its locks, temporary files,
+// other hidden state, a skill's dependency tree or .git, the skills its start
+// synced (.bundled_manifest, a category's DESCRIPTION.md among them) or
+// `hermes skills install` fetched. A skill under a delivered skill's name is
+// left out as delivered (#2612); an archived skill is carried unloaded,
+// shadowing no delivered one, as Hermes never loads it.
 //
 // Mutations, each red: drop Others from the row (the bundled and hub skills
-// come back); take a Never path; leave the shadowing skill to be taken.
+// come back); take a Never path; leave the shadowing skill to be taken; drop
+// the curator's files from the row's Carried, or leave them to Others; drop
+// the row's Unloaded; judge an archived skill as shadowing.
 func TestAHermesRunsMemoryAndOwnSkillsAreTheOnlyFilesCarried(t *testing.T) {
 	t.Parallel()
 	r, box, home := hermesMemoryBox(t)
@@ -64,21 +65,27 @@ func TestAHermesRunsMemoryAndOwnSkillsAreTheOnlyFilesCarried(t *testing.T) {
 	// What the run and Hermes's start then wrote.
 	put(t, home, "memories/MEMORY.md", "deploys on Thursday\n§\nstaging is eu-west-1")
 	for rel, content := range map[string]string{
-		"memories/MEMORY.md.lock":            "",
-		"memories/.mem_abc123":               "partial",
-		"memories/MEMORY.md.bak.1797000000":  "backup",
-		"skills/new-skill/SKILL.md":          hermesSkill("new-skill"),
-		"skills/new-skill/scripts/run.sh":    "echo hi\n",
-		"skills/new-skill/node_modules/x.js": "x",
-		"skills/new-skill/.git/HEAD":         "ref: refs/heads/main\n",
-		"skills/.bundled_manifest":           "apple-notes:0123abcd\n",
-		"skills/.usage.json":                 "{}",
-		"skills/.curator_ledger.jsonl":       "{}\n",
-		"skills/apple/DESCRIPTION.md":        "Apple apps\n",
-		"skills/apple/apple-notes/SKILL.md":  hermesSkill("apple-notes"),
-		"skills/.hub/lock.json":              `{"installed": {"fetched": {"install_path": "fetched-dir"}}}`,
-		"skills/fetched-dir/SKILL.md":        hermesSkill("fetched"),
-		"skills/shadow/SKILL.md":             hermesSkill("tool-skill"),
+		"memories/MEMORY.md.lock":             "",
+		"memories/.mem_abc123":                "partial",
+		"memories/MEMORY.md.bak.1797000000":   "backup",
+		"skills/new-skill/SKILL.md":           hermesSkill("new-skill"),
+		"skills/new-skill/scripts/run.sh":     "echo hi\n",
+		"skills/new-skill/node_modules/x.js":  "x",
+		"skills/new-skill/.git/HEAD":          "ref: refs/heads/main\n",
+		"skills/.bundled_manifest":            "apple-notes:0123abcd\n",
+		"skills/.usage.json":                  "{\n  \"new-skill\": {\n    \"created_by\": \"agent\"\n  }\n}",
+		"skills/.usage_tmp1234":               "{}",
+		"skills/.curator_state":               "{\n  \"run_count\": 1\n}",
+		"skills/.curator_suppressed":          "apple-notes\n",
+		"skills/.archive/old/SKILL.md":        hermesSkill("old"),
+		"skills/.archive/old/.git/HEAD":       "ref: refs/heads/main\n",
+		"skills/.curator_ledger.jsonl":        "{}\n",
+		"skills/apple/DESCRIPTION.md":         "Apple apps\n",
+		"skills/apple/apple-notes/SKILL.md":   hermesSkill("apple-notes"),
+		"skills/.hub/lock.json":               `{"installed": {"fetched": {"install_path": "fetched-dir"}}}`,
+		"skills/fetched-dir/SKILL.md":         hermesSkill("fetched"),
+		"skills/shadow/SKILL.md":              hermesSkill("tool-skill"),
+		"skills/.archive/tool-skill/SKILL.md": hermesSkill("tool-skill"),
 	} {
 		put(t, home, rel, content)
 	}
@@ -87,7 +94,10 @@ func TestAHermesRunsMemoryAndOwnSkillsAreTheOnlyFilesCarried(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := changesByPath(take)
-	for _, want := range []string{"memories/MEMORY.md", "skills/new-skill/SKILL.md", "skills/new-skill/scripts/run.sh"} {
+	carried := []string{"memories/MEMORY.md", "skills/new-skill/SKILL.md", "skills/new-skill/scripts/run.sh",
+		"skills/.usage.json", "skills/.curator_state", "skills/.curator_suppressed", "skills/.archive/old/SKILL.md",
+		"skills/.archive/tool-skill/SKILL.md"}
+	for _, want := range carried {
 		if _, ok := got[want]; !ok {
 			t.Errorf("the take left out the run's %s; it holds %v", want, keysOf(got))
 		}
@@ -99,8 +109,17 @@ func TestAHermesRunsMemoryAndOwnSkillsAreTheOnlyFilesCarried(t *testing.T) {
 	if c := got["skills/new-skill/SKILL.md"]; c.Kind != executorkeep.FileSkill {
 		t.Errorf("the run's skill came back as kind %q, want %q", c.Kind, executorkeep.FileSkill)
 	}
-	if len(got) != 3 {
-		t.Errorf("the take handed back %v; want the run's memory and its own skill alone", keysOf(got))
+	if c := got["skills/.usage.json"]; c.Format != executorkeep.HermesSkillUsage.Name() {
+		t.Errorf(".usage.json came back as format %q, want %q", c.Format, executorkeep.HermesSkillUsage.Name())
+	}
+	for p, c := range got {
+		if archived := strings.HasPrefix(p, "skills/.archive/"); c.Unloaded != archived {
+			t.Errorf("%s came back marked unloaded %v; Hermes loads no skill under .archive/ alone", p, c.Unloaded)
+		}
+	}
+	if len(got) != len(carried) {
+		t.Errorf("the take handed back %v; want the run's memory, its own skills and its curator's files alone",
+			keysOf(got))
 	}
 	if why := leftByPath(take)["skills/shadow/SKILL.md"]; why != executorkeep.LeftDelivered {
 		t.Errorf("a skill under a delivered skill's name is left out as %q, want %q", why,
@@ -126,7 +145,7 @@ func TestHermesNamesASkillAsItsFrontmatterDoes(t *testing.T) {
 		"---\ndescription: x\n---\nname: after\n":                   "dir",
 		"---\n" + strings.Repeat("x", 4000) + "\nname: late\n---\n": "dir",
 	} {
-		if got := hermesSkillName(content, "dir"); got != want {
+		if got := executorkeep.HermesSkillName(content, "dir"); got != want {
 			t.Errorf("%q names %q, want %q", content, got, want)
 		}
 	}
@@ -208,15 +227,13 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 	})
 }
 
-// A SHARED SCOPE KEEPS ONLY WHAT AN OWNER IS SHOWN TO OWN (#2612): a box made
-// for a job lists what its setup left before anything of the seat's is in it,
-// a step run in each box or needing a credential alike, and a job continuing
-// in the box carries that listing by the record the engine holds, never
-// listing again over a home a job wrote in. Its clear keeps the skills
-// Hermes's start synced (.bundled_manifest), the hub's (.hub/lock.json), the
-// one the run's script installs, the setup's and Hermes's hidden state, and
-// loses a skill no owner names, whole, with the directory it leaves; the
-// unshared memories are emptied as ever. The setup's skill is never taken.
+// A SHARED SCOPE KEEPS ONLY WHAT AN OWNER IS SHOWN TO OWN (#2612): a box lists
+// what its setup left before anything of the seat's is in it, and a job
+// continuing in it carries that listing by the engine's record, never listing
+// again. Its clear keeps the synced, hub, script-installed and setup skills
+// and Hermes's hidden state, and loses a skill no owner names, whole, with
+// the directory it leaves; the memories and the curator's files (the seat's
+// alone) are emptied. The setup's skill is never taken.
 //
 // Mutations, each red: keep what no owner names; ignore the listing; list
 // again in a box a job continues in; list after the restore.
@@ -259,7 +276,6 @@ func TestASharedScopeKeepsOnlyWhatAnOwnerIsShownToOwn(t *testing.T) {
 		"skills/from-setup/SKILL.md":        hermesSkill("from-setup"),
 		"skills/from-setup/ref.md":          "reference\n",
 		installDir + "/SKILL.md":            "an earlier launch's copy\n",
-		"skills/.usage.json":                "{}",
 	}
 	gone := map[string]string{
 		"skills/stranger/SKILL.md":    hermesSkill("stranger"),
@@ -268,6 +284,8 @@ func TestASharedScopeKeepsOnlyWhatAnOwnerIsShownToOwn(t *testing.T) {
 		"skills/tools/older/SKILL.md": hermesSkill("older"),
 		"skills/tools/older/run.sh":   "echo older\n",
 		"memories/MEMORY.md":          "another seat's memory",
+		"skills/.usage.json":          "{}",
+		"skills/.curator_state":       "{}",
 	}
 	for rel, content := range kept {
 		put(t, home, rel, content)
@@ -1037,4 +1055,91 @@ func TestASetupListingTheBoxRewroteIsRefused(t *testing.T) {
 	if setup, err = r.clearMemory(ctx, box, paths, next); err != nil || setup.Files != nil {
 		t.Errorf("a job continuing in the box carries %v (%v) from a record not the engine's: want unknown", setup, err)
 	}
+}
+
+// HERMES'S CURATOR STATE IS THE SEAT'S AT EVERY LAUNCH, NEVER A SETUP'S: a
+// setup's .usage.json (as `hermes skills install` writes one) has the seat's
+// restored over it at each launch of the box, another seat's curator files
+// are cleared, and a take then changes nothing and leaves none of the seat's
+// files out as delivered. An oversize file or a link at a carried path leaves
+// the setup's listing known.
+//
+// Mutations, each red: list a carried path as the setup's (the setup's
+// .usage.json comes back over the seat's at the next launch, and the take
+// leaves the seat's out as delivered); keep the curator's files out of the
+// clear; judge the unreadable before leaving the carried out.
+func TestHermessCuratorStateIsTheSeatsAtEveryLaunch(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	ctx, paths := t.Context(), PathsFor(box)
+	seats := map[string]string{
+		"skills/.usage.json":           "{\n  \"mine\": {\n    \"created_by\": \"agent\"\n  }\n}",
+		"skills/.curator_state":        "{\n  \"run_count\": 3\n}",
+		"skills/.archive/old/SKILL.md": hermesSkill("old"),
+		"skills/mine/SKILL.md":         hermesSkill("mine"),
+	}
+	mem := &sandbox.HarnessMemory{}
+	for _, rel := range slices.Sorted(maps.Keys(seats)) {
+		mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: rel, Content: seats[rel]})
+	}
+	put(t, home, "skills/.usage.json", "{\n  \"hub-skill\": {}\n}") // the setup's install
+	put(t, home, "skills/.curator_suppressed", "another seat's\n")
+	put(t, home, "skills/.archive/theirs/SKILL.md", hermesSkill("theirs"))
+	// what no digest holds at a carried path: a file past the bound, and a link
+	put(t, home, "skills/.archive/huge/SKILL.md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+	if err := os.Symlink("nowhere", filepath.Join(home, "skills", ".curator_state")); err != nil {
+		t.Fatal(err)
+	}
+	first := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
+	listed, err := r.clearMemory(ctx, box, paths, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch, err := r.restoreMemory(ctx, box, paths, first, listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := func(when string) {
+		t.Helper()
+		for rel, content := range seats {
+			if got, err := os.ReadFile(filepath.Join(home, rel)); err != nil || string(got) != content {
+				t.Errorf("%s: the seat's %s is %q (%v), want %q", when, rel, got, err, content)
+			}
+		}
+		for _, rel := range []string{"skills/.curator_suppressed", "skills/.archive/theirs/SKILL.md",
+			"skills/.archive/huge/SKILL.md"} {
+			if _, err := os.Lstat(filepath.Join(home, rel)); err == nil {
+				t.Errorf("%s: another seat's %s is still in the box", when, rel)
+			}
+		}
+	}
+	restored("the first launch")
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := changesByPath(take); len(got) > 0 {
+		t.Errorf("the take handed back %v for files the run left as restored", keysOf(got))
+	}
+	left := leftByPath(take)
+	for rel := range seats {
+		if why, ok := left[rel]; ok {
+			t.Errorf("the take left out the seat's %s as %q; it is the seat's own", rel, why)
+		}
+	}
+	for p, why := range left {
+		if why == executorkeep.LeftSetupUnknown {
+			t.Errorf("the take named %s %q; what no digest holds at a carried path is no setup's", p, why)
+		}
+	}
+	put(t, home, "skills/.curator_suppressed", "another seat's\n")
+	next := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{From: launch}}
+	listed, err = r.clearMemory(ctx, box, paths, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.restoreMemory(ctx, box, paths, next, listed); err != nil {
+		t.Fatal(err)
+	}
+	restored("the kept box's next launch")
 }

@@ -132,8 +132,9 @@ func TestEachTurnsDiffMergesOntoWhatTheOtherKept(t *testing.T) {
 }
 
 // AN INDEX LOSES THE ENTRY OF A FILE THAT WENT, AND GOES WHEN EMPTIED: what
-// the change removed or left out, no index entry still names. Mutation: keep
-// an entry whose target is gone, and it stays.
+// the change removed or left out, no index entry still names, and a format
+// naming no file is no index, so no change reads its files to unlink. Mutation:
+// keep an entry whose target is gone, and it stays.
 func TestAnIndexLosesTheEntriesOfFilesThatWent(t *testing.T) {
 	t.Parallel()
 	index := "- a.md about a\n- b.md about b\n"
@@ -151,9 +152,11 @@ func TestAnIndexLosesTheEntriesOfFilesThatWent(t *testing.T) {
 	if m.Content != nil || !m.Changed {
 		t.Errorf("an index naming only gone files is %q (changed %v); want it gone", shown(m), m.Changed)
 	}
-	m, err = Unlink(WholeFile, "notes.md", "- b.md", func(string) bool { return true })
-	if err != nil || m.Changed {
-		t.Errorf("a whole file refers to nothing, yet unlink changed it (%v)", err)
+	for _, f := range BuiltinFormats() {
+		if _, refers := f.(Index); refers != slices.Contains([]Format{ClaudeMemoryIndex, MuseMemoryIndex,
+			QwenMemoryIndex}, f) {
+			t.Errorf("format %s is an index %v; only a format naming its set's files is one", f.Name(), refers)
+		}
 	}
 }
 
