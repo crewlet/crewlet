@@ -14,6 +14,8 @@ import {
   HarnessFileView,
   HarnessSets,
   TurnReadMarks,
+  VENDOR_KEPT_WORDS,
+  vendorKeeps,
 } from "./HarnessMemory.tsx";
 import { Router } from "~/app/router.tsx";
 import type { HarnessFileAnswer, HarnessMemoryFile } from "~/contract/harnessMemory.ts";
@@ -86,6 +88,37 @@ test("a seat whose harnesses kept nothing says no harness has kept memory yet", 
     </Router>,
   );
   expect(screen.getByText("No harness has kept memory yet")).toBeTruthy();
+  expect(screen.queryByText(VENDOR_KEPT_WORDS, { exact: false })).toBeNull();
+});
+
+// A COPILOT SEAT SAYS WHERE ITS MEMORY LIVES: GitHub keeps it, so the panel
+// lists none of it, empty or beside another harness's files.
+test("a seat whose chain runs Copilot says GitHub keeps that memory, empty or not", () => {
+  render(
+    <Router>
+      <HarnessSets handle="ana" sets={[]} now={NOW} vendorKept />
+    </Router>,
+  );
+  expect(screen.getByText(VENDOR_KEPT_WORDS, { exact: false })).toBeTruthy();
+  cleanup();
+  render(
+    <Router>
+      <HarnessSets
+        handle="ana"
+        sets={[{ harness: "claude-code", files: [], left_out: null }]}
+        now={NOW}
+        vendorKept
+      />
+    </Router>,
+  );
+  expect(screen.getByText(VENDOR_KEPT_WORDS)).toBeTruthy();
+  const entries = [
+    { key: "gh", harness: "copilot" },
+    { key: "cc", harness: "claude-code" },
+  ];
+  expect(vendorKeeps(["cc", "gh"], entries)).toBe(true);
+  expect(vendorKeeps(["cc"], entries)).toBe(false);
+  expect(vendorKeeps(["unknown"], entries)).toBe(false);
 });
 
 // EACH HARNESS ITS OWN PANEL, each file named with its kind and size, and no

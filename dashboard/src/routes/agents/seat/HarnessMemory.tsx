@@ -31,6 +31,12 @@
  *
  * The seat's TRAIL (`audit.seat.read`), as its sessions are, so it lives in
  * the same tab and asks nothing more of its reader.
+ *
+ * # A memory its vendor keeps is not here
+ *
+ * GitHub Copilot CLI keeps its memory on GitHub, never in the box, so nothing
+ * of it is listed; a seat whose executor chain runs Copilot says where it
+ * lives instead ([vendorKeeps]), so an empty panel is not read as none.
  */
 
 import { useId, useState } from "react";
@@ -76,10 +82,26 @@ const pickSets = (a: HarnessMemoryAnswer) => a.harnesses;
 const setId = (s: HarnessMemorySet) => s.harness;
 const nextOf = (a: HarnessMemoryAnswer) => a.next_cursor ?? "";
 
+/** The harnesses whose memory their vendor keeps off the box, by `providers.llm` harness. */
+const VENDOR_KEPT: ReadonlySet<string> = new Set(["copilot"]);
+
+/**
+ * Whether a run on the seat's executor chain (its provider keys) may keep a
+ * memory its vendor holds: a key whose entry's harness is in [VENDOR_KEPT].
+ */
+export function vendorKeeps(
+  chain: readonly string[],
+  entries: readonly { key: string; harness: string }[],
+): boolean {
+  return chain.some((key) => VENDOR_KEPT.has(entries.find((e) => e.key === key)?.harness ?? ""));
+}
+
 export function HarnessMemory({ seat, now }: { seat: Seat; now: number }) {
   const { socket } = useClient();
   const handle = seat.handle;
   const asked = { id: handle };
+  const models = useQuery("llm_entries", undefined, { enabled: handle !== "" });
+  const vendor = vendorKeeps(seat.raw.llm?.["execute"] ?? [], models.data?.entries ?? []);
   const sets = usePaged(
     useQuery("seat_harness_memory", asked, { enabled: handle !== "" }),
     asked,
@@ -105,7 +127,7 @@ export function HarnessMemory({ seat, now }: { seat: Seat; now: number }) {
         <Skeleton variant="text" rows={3} label="Loading this seat's harness memory" />
       )}
       <QueryState error={sets.error} refusal={sets.refusal} loading={sets.loading && !first}>
-        {first && <HarnessSets handle={handle} sets={sets.items} now={now} />}
+        {first && <HarnessSets handle={handle} sets={sets.items} now={now} vendorKept={vendor} />}
         {(sets.more || sets.paging || sets.pageError) && (
           <footer className="panel-foot">
             {sets.pageError ? (
@@ -122,28 +144,39 @@ export function HarnessMemory({ seat, now }: { seat: Seat; now: number }) {
   );
 }
 
-/** Every harness's files, or why there are none. */
+/** Where GitHub keeps what a Copilot run of the seat saves, which this panel never lists. */
+export const VENDOR_KEPT_WORDS =
+  "GitHub Copilot CLI keeps its memory on GitHub, not here: the account its run signs in as " +
+  "reads and deletes it at github.com/settings/copilot/memory.";
+
+/** Every harness's files, or why there are none, and where a vendor keeps its own. */
 export function HarnessSets({
   handle,
   sets,
   now,
+  vendorKept = false,
 }: {
   handle: string;
   sets: readonly HarnessMemorySet[];
   now: number;
+  /** Whether the seat's chain runs a harness whose vendor keeps its memory ([vendorKeeps]). */
+  vendorKept?: boolean;
 }) {
   if (!sets.length) {
+    const files =
+      "A harness's memory, skills and instructions appear here once a run of this seat writes them.";
     return (
       <EmptyState
         size="compact"
         icon={<BrainGlyph size={32} />}
         title="No harness has kept memory yet"
-        description="A harness's memory, skills and instructions appear here once a run of this seat writes them."
+        description={vendorKept ? `${files} ${VENDOR_KEPT_WORDS}` : files}
       />
     );
   }
   return (
     <div className="col gap-2">
+      {vendorKept && <p className="t-caption">{VENDOR_KEPT_WORDS}</p>}
       {sets.map((set) => (
         <section key={set.harness} className="prof-section" aria-label={`${set.harness}'s files`}>
           <div className="row gap-1">

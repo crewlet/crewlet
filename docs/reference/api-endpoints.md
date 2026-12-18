@@ -7451,6 +7451,9 @@ files are kept](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept
 `seat_harness_memory` query, which takes `{id, cursor}`. A seat's trail, so it
 takes `audit.seat.read` (the seat's lead, or `admin`). Read through the
 estate router, so any node answers, at the caller's freshness (`read_level`).
+A memory a harness's vendor keeps off the box is not listed: GitHub Copilot
+CLI's lives on GitHub, at `github.com/settings/copilot/memory` for the account
+the run signs in as.
 
 ```json
 {
