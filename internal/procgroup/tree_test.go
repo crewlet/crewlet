@@ -22,6 +22,11 @@ func treeLine(pid, parent int, state string) string {
 		pid, state, parent, pid, pid, 1000+pid)
 }
 
+// rootOf is pid's identity in a table [treeLine] wrote.
+func rootOf(pid int) Running {
+	return Running{PID: pid, Start: StartTime(fmt.Sprintf("boot:%d", 1000+pid))}
+}
+
 // pids is who a listing named.
 func pids(running []Running) []int {
 	out := []int{}
@@ -46,12 +51,30 @@ func TestUnderNamesEveryLivingDescendantAlone(t *testing.T) {
 		"21":   {line: treeLine(21, 20, "S")},
 		"self": {line: "not a process"},
 	}, nil)
-	got, err := table.under(10)
+	got, err := table.under(rootOf(10))
 	if err != nil || !slices.Equal(pids(got), []int{11, 13}) {
 		t.Fatalf("under(10) = %v, %v; want 11 and 13", pids(got), err)
 	}
 	if got[0].Start != "boot:1011" {
 		t.Errorf("pid 11 is named with start %q, want its own", got[0].Start)
+	}
+}
+
+// NOTHING IS UNDER A ROOT THAT HAS ENDED. Its pid reissued to another process
+// with children of its own, a listing by the pid alone would hand a stranger's
+// children to whoever ends what the root left.
+//
+// Mutation: list by the pid alone, and 11 is named.
+func TestNothingIsUnderARootWhosePidWasReissued(t *testing.T) {
+	t.Parallel()
+	table := fakeTable(map[string]fakeProc{
+		"1":  {line: treeLine(1, 0, "S")},
+		"10": {line: treeLine(10, 1, "S")},
+		"11": {line: treeLine(11, 10, "S")},
+	}, nil)
+	ended := Running{PID: 10, Start: "boot:999"}
+	if got, err := table.under(ended); err != nil || len(got) != 0 {
+		t.Fatalf("under(%+v) = %v, %v; want nobody", ended, pids(got), err)
 	}
 }
 
@@ -82,9 +105,45 @@ func TestAnOrphanMadeMidScanIsStillUnderItsSubreaper(t *testing.T) {
 		}
 		return []byte(treeLine(12, 10, "S")), nil
 	}
-	got, err := table.under(10)
+	got, err := table.under(rootOf(10))
 	if err != nil || !slices.Equal(pids(got), []int{12}) {
 		t.Fatalf("under(10) = %v, %v; want the orphan 12", pids(got), err)
+	}
+}
+
+// A PROCESS BORN WHILE THE TABLE IS READ IS LISTED. Pid 11 forks 12 and exits
+// after /proc was listed and before 11's record is read, so the first listing
+// holds nobody below 10 and never names 12; the next listing does, and 12,
+// handed to 10, is read. A supervisor that took the first reading for nothing
+// left would end its job while 12 forks on.
+//
+// Mutation: read the names of one listing alone, and 10 has nobody below it.
+func TestAProcessBornWhileTheTableIsReadIsListed(t *testing.T) {
+	t.Parallel()
+	table := fakeTable(map[string]fakeProc{
+		"1":  {line: treeLine(1, 0, "S")},
+		"10": {line: treeLine(10, 1, "S")},
+	}, nil)
+	listings, stat := 0, table.stat
+	table.list = func() ([]string, error) {
+		listings++
+		if listings == 1 {
+			return []string{"1", "10", "11"}, nil
+		}
+		return []string{"1", "10", "12"}, nil
+	}
+	table.stat = func(pid int) ([]byte, error) {
+		switch pid {
+		case 11:
+			return nil, fs.ErrNotExist
+		case 12:
+			return []byte(treeLine(12, 10, "S")), nil
+		}
+		return stat(pid)
+	}
+	got, err := table.under(rootOf(10))
+	if err != nil || !slices.Equal(pids(got), []int{12}) {
+		t.Fatalf("under(10) = %v, %v; want 12, born while the table was read", pids(got), err)
 	}
 }
 
@@ -100,7 +159,7 @@ func TestAHiddenParentEndsTheReadingsAndHidesNobodyElse(t *testing.T) {
 	scans := 0
 	names := table.list
 	table.list = func() ([]string, error) { scans++; return names() }
-	got, err := table.under(10)
+	got, err := table.under(rootOf(10))
 	if err != nil || !slices.Equal(pids(got), []int{11}) {
 		t.Fatalf("under(10) = %v, %v; want 11", pids(got), err)
 	}

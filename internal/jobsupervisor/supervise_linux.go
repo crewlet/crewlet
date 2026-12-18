@@ -66,14 +66,17 @@ func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
 	case <-over:
 	case <-asked:
 	}
-	self := os.Getpid()
+	self, err := procgroup.Identify(os.Getpid())
+	if err != nil {
+		return fmt.Errorf("job-supervisor: reading its own identity to end the job's processes: %w", err)
+	}
 	return procgroup.End(context.Background(), func() ([]procgroup.Running, error) {
 		select {
 		case <-none:
 			// No child is left, so nothing is below this process to list.
 			return nil, nil
 		default:
-			return procgroup.Under(self)
+			return procgroup.Under(procgroup.Running(self))
 		}
 	}, grace, grace)
 }
