@@ -108,11 +108,15 @@ func TestAChoiceAfterTheEndIsRefused(t *testing.T) {
 
 // A RUN THAT STOPPED FOR AN ANSWER CHOOSES NOTHING MORE, whether a person's or its
 // own call's: told its run stays open, the agent would count on work being stopped.
+// Its box told to end for it, it is told the same, and what comes next.
+//
+// Mutation: answer an ended hold before an asked one.
 func TestAChoiceAfterAQuestionIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, ask := range map[string]sandbox.Ask{
 		"a person": sandboxtest.Question("Which branch?", sandbox.AskToRequester),
 		"its call": {Call: &sandbox.CallWait{Tool: "run_report", Seq: 2}},
+		"ended":    sandboxtest.Question("Which branch?", sandbox.AskToRequester),
 	} {
 		store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 		run, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe",
@@ -122,6 +126,15 @@ func TestAChoiceAfterAQuestionIsRefused(t *testing.T) {
 		}
 		if err = sandboxtest.RecordAsk(t.Context(), store, "run-1", ask); err != nil {
 			t.Fatal(err)
+		}
+		if name == "ended" {
+			if _, ok, err := store.StepHold(t.Context(), "run-1", run.LaunchID,
+				func(h sandbox.RunHold, _ coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+					h.Ended = sandbox.WhyAsked
+					return h
+				}); err != nil || !ok {
+				t.Fatalf("StepHold = %v, %v", ok, err)
+			}
 		}
 		got, err := builtin.NewFinishRun(store).CallForTurn(turnctx.WithJob(t.Context(), run.LaunchID),
 			&turnctx.Turn{RunID: "run-1"}, map[string]any{"then": "keep_open"})
