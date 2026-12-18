@@ -237,12 +237,14 @@ func spawnedSizes(ctx context.Context, box sandbox.Sandbox, paths []string) (siz
 
 // spawnedListCommand lists the files words name, quoted, in dir: ls's own
 // settings of the box unset, and [spawnedListed] after it where it ran. Its
-// status is matched as a word, not compared as a number, and no size is
-// computed in the shell: [spawnedSizes] parses them.
+// status is matched as a word against those that say it ran, 0 to 125, not
+// compared as a number, so no status a shell gives otherwise (126 and above,
+// or past 255 for a signal) marks it; and no size is computed in the shell:
+// [spawnedSizes] parses them.
 func spawnedListCommand(dir string, words []string) string {
 	return "unset QUOTING_STYLE BLOCK_SIZE LS_BLOCK_SIZE TIME_STYLE; cd " + shellword.Quote(dir) +
 		" && { LC_ALL=C ls -lnd -- " + strings.Join(words, " ") + " 2> /dev/null; case $? in " +
-		"12[6-9]|1[3-9][0-9]|2[0-9][0-9]) ;; *) echo " + spawnedListed + " ;; esac; }"
+		"[0-9]|[0-9][0-9]|1[01][0-9]|12[0-5]) echo " + spawnedListed + " ;; esac; }"
 }
 
 // spawnedListed ends a listing's answer where ls ran (its status under 126): one
