@@ -182,6 +182,49 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 	}
 }
 
+// A KILL ENDS WHAT A SUPERVISOR THAT WENT AT ONCE LEFT: the box's recorded
+// leader is no supervisor, so SIGTERM ends it alone and its member runs on, as
+// a job runs on below a supervisor that died or misjudged what was left. The
+// member honours SIGTERM, so the case is over as soon as the engine sends one;
+// the grace is [TestTheEngineEndsAGroupItsSupervisorLeftRunning]'s.
+//
+// Mutation: drop endSupervised's read of what its supervisor left, and the
+// member is left running.
+func TestAKillEndsWhatItsGoneSupervisorLeft(t *testing.T) {
+	t.Parallel()
+	box := mustCreate(t, newDirect(t), Spec{})
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c",
+		"/bin/sh -c 'echo $$ > "+pidFile+"; exec sleep 600' & wait")
+	cmd.Stderr = os.Stderr
+	procgroup.Detach(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	leader, err := procgroup.Identify(cmd.Process.Pid)
+	if err == nil {
+		err = recordLeader(layoutOf(t, box), leader)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := procgroup.Identify(readPID(t, pidFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = procgroup.Running(member).Signal(syscall.SIGKILL) })
+
+	if err := box.KillJob(t.Context(), strconv.Itoa(leader.PID)); err != nil {
+		t.Fatalf("KillJob: %v", err)
+	}
+	t.Logf("the recorded leader ended: %v", <-waited)
+	if !killSent(t, member.PID) {
+		t.Fatal("the member its recorded leader left was left running")
+	}
+}
+
 // A SUPERVISOR'S EXIT IS NOT ITS JOB'S END: one that died, or misjudged what
 // was left, leaves its group running, and the engine ends that group itself,
 // not before the job's grace is over. The group's leader here has exited and
@@ -205,7 +248,10 @@ func TestTheEngineEndsAGroupItsSupervisorLeftRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := readPID(t, pidFile)
-	t.Cleanup(func() { _ = syscall.Kill(job, syscall.SIGKILL) })
+	// Killed by its identity: once the case is over it may be long reaped.
+	if running, err := procgroup.Identify(job); err == nil {
+		t.Cleanup(func() { _ = procgroup.Running(running).Signal(syscall.SIGKILL) })
+	}
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
