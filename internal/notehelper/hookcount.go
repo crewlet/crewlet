@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,8 +17,9 @@ import (
 // under the run's cap (-limit, or agy's -step-cap), so the engine never says a
 // note to an agent too short of requests to act on it. Each harness's are
 // counted off the record its run is counted by, by the same rule: agy's off
-// its job's stream (-stream), Grok's off its daemon logs and Muse's off its
-// sessions' records, as internal/sandbox/executor's live count reads each.
+// its job's stream (-stream) and its PreInvocation firings (-fired), Grok's off
+// its daemon logs and Muse's off its sessions' records, as
+// internal/sandbox/executor's live count reads each.
 
 // hookLeft is the requests a run capped at limit has left once made says what
 // it made; nil for a run with no cap, which reports none.
@@ -38,14 +40,17 @@ func hookLeft(limit int, made func() (int, error)) func(context.Context) (*int, 
 // internal/sandbox/executor's agyEvents.Requests: one for each agent_response
 // step done and one for each checkpoint done, whose summary requests fire no
 // PreInvocation; a line past [agyStreamLineBytes] is counted by the type its
-// head or tail names, as that count counts a line it skips.
+// head or tail names, as that count counts a line it skips. Where fired names
+// the run's firings ([agyFired]) it is the larger of that and the firings with
+// the checkpoints, as the engine's live count of a capped run is.
 type agyStreamCount struct {
-	tail *recordTail
-	n    int
+	tail                   *recordTail
+	fired                  string
+	responses, checkpoints int
 }
 
-func newAgyStreamCount(stream string) *agyStreamCount {
-	a := &agyStreamCount{}
+func newAgyStreamCount(stream, fired string) *agyStreamCount {
+	a := &agyStreamCount{fired: fired}
 	a.tail = &recordTail{path: stream, bound: agyStreamLineBytes, long: a.long}
 	return a
 }
@@ -55,7 +60,18 @@ func (a *agyStreamCount) made() (int, error) {
 	if err := a.tail.read(a.line); err != nil {
 		return 0, err
 	}
-	return a.n, nil
+	n := a.responses + a.checkpoints
+	if a.fired == "" {
+		return n, nil
+	}
+	fired, err := os.Stat(a.fired)
+	switch {
+	case err == nil:
+		return max(n, int(fired.Size())+a.checkpoints), nil
+	case os.IsNotExist(err):
+		return n, nil
+	}
+	return 0, err
 }
 
 // line counts one stream line's request.
@@ -67,9 +83,14 @@ func (a *agyStreamCount) line(raw []byte) {
 			Type  string `json:"step_type"`
 		} `json:"step_update"`
 	}
-	if json.Unmarshal(raw, &e) == nil && e.Event == "step_update" && e.Step != nil && e.Step.State == "DONE" &&
-		(e.Step.Type == "agent_response" || e.Step.Type == "checkpoint") {
-		a.n++
+	if json.Unmarshal(raw, &e) != nil || e.Event != "step_update" || e.Step == nil || e.Step.State != "DONE" {
+		return
+	}
+	switch e.Step.Type {
+	case "agent_response":
+		a.responses++
+	case "checkpoint":
+		a.checkpoints++
 	}
 }
 
@@ -80,12 +101,30 @@ const agyStreamLineBytes = 32 << 20
 
 // long counts the request of a line past the bound, off its ends.
 func (a *agyStreamCount) long(head, tail []byte) {
-	for _, step := range []string{`"step_type":"agent_response"`, `"step_type":"checkpoint"`} {
-		if bytes.Contains(head, []byte(step)) || bytes.Contains(tail, []byte(step)) {
-			a.n++
-			return
-		}
+	names := func(step string) bool {
+		return bytes.Contains(head, []byte(step)) || bytes.Contains(tail, []byte(step))
 	}
+	switch {
+	case names(`"step_type":"agent_response"`):
+		a.responses++
+	case names(`"step_type":"checkpoint"`):
+		a.checkpoints++
+	}
+}
+
+// agyFired records in path one PreInvocation firing whose request is sent, a
+// newline a firing, so the file's size is the run's main-loop requests: while
+// a background command runs, agy writes its stream nothing past that
+// command's start until it ends, so a Stop, which asks only then, finds every
+// response since missing from it (measured on 1.5.30); a firing is recorded
+// as its request is made, and the count runs over the run's turns.
+func agyFired(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // the run's own record
+	if err != nil {
+		return err
+	}
+	_, err = f.Write([]byte{'\n'})
+	return errors.Join(err, f.Close())
 }
 
 // grokUsagePrefix opens a Grok Build daemon log's line for one model request

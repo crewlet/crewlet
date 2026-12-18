@@ -14,10 +14,10 @@ import (
 // requests from 0 (`invocationNum`, carried across a Stop's continue), ends
 // the turn ([agyCapAnswer]); one after the first takes at the bridge's
 // after-a-batch boundary, as its request follows a step's results; a Stop
-// takes at the finish. The answer goes on stdout, the token on stderr. The
-// engine's own count of the stream's requests holds the cap too, a
-// checkpoint's included, which fires no PreInvocation (measured); this is
-// its fast stop.
+// takes at the finish. The answer goes on stdout, the token on stderr. A
+// PreInvocation under the cap is recorded in -fired ([agyFired]). The
+// engine's own count of the run's requests holds the cap too, a checkpoint's
+// included, which fires no PreInvocation (measured); this is its fast stop.
 
 // agyInputBytes bounds the hook's input read: ids, paths, the model's name and
 // the turn's last user input, which is the brief.
@@ -71,6 +71,11 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 		_, _ = io.WriteString(stdout, agyCapAnswer)
 		return exitDone
 	}
+	if in.Event == "PreInvocation" && f.fired != "" {
+		if err = agyFired(f.fired); err != nil {
+			logger.Printf("the request could not be recorded: %v", err)
+		}
+	}
 	var boundary string
 	switch {
 	case in.Event == "PreInvocation" && in.Invocation > 0:
@@ -116,7 +121,7 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 	// rest's record and ends the commands (internal/sandbox/executor's agyOver).
 	var left func(context.Context) (*int, error)
 	if f.stream != "" {
-		left = hookLeft(f.stepCap, newAgyStreamCount(f.stream).made)
+		left = hookLeft(f.stepCap, newAgyStreamCount(f.stream, f.fired).made)
 	}
 	word, said := ask.ask(ctx, f, getenv, stderr, "agy-hook", newAgyWatch(in.Transcript, in.FullyIdle, f.pointer).look,
 		left)

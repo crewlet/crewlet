@@ -118,6 +118,56 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 	}
 }
 
+// AN AGY STOP COUNTS THE REQUESTS ITS STREAM HAS NOT WRITTEN YET: while a
+// background command runs, agy's stream stops at the command's `tool ACTIVE`
+// step (measured on 1.5.30), so the Stop counts the PreInvocation firings
+// whose requests were sent, over the run's turns whatever invocationNum says,
+// with the stream's checkpoints, or the stream's own count where that is
+// larger; a firing the cap stops is no request.
+//
+// Mutations: the stream alone counted; the firings alone; a capped firing
+// recorded, or none; the checkpoints left off the firings.
+func TestAnAgyStopCountsTheRequestsItsStreamHasNotWrittenYet(t *testing.T) {
+	t.Parallel()
+	frozen := agyStreamLine("user_input", "DONE", "") + agyStreamLine("checkpoint", "DONE", "") +
+		agyStreamLine("agent_response", "DONE", "") + agyStreamLine("tool", "ACTIVE", "")
+	for _, tc := range []struct {
+		name    string
+		stream  string
+		invoked []int // each PreInvocation's invocationNum, in turn
+		want    int
+	}{
+		{name: "three sent, one stopped at the cap, the stream frozen", stream: frozen,
+			invoked: []int{0, 1, 0, 10}, want: 10 - 3 - 1},
+		{name: "fewer recorded than the stream shows", stream: frozen + agyStreamLine("agent_response", "DONE", ""),
+			invoked: []int{0}, want: 10 - 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end","why":"chosen"}`)}}
+				ask := (&stopRig{}).ask(e)
+				f, stop, _ := agyStopBox(t, 7)
+				f.stepCap, f.stream = 10, filepath.Join(t.TempDir(), "result.json")
+				f.fired = filepath.Join(t.TempDir(), "agy-fired")
+				write(t, f.stream, tc.stream)
+				for _, n := range tc.invoked {
+					fireOn(t.Context(), agyHook, f, ask,
+						`{"hookEventName":"PreInvocation","invocationNum":`+strconv.Itoa(n)+`}`, hookEnv)
+				}
+				fireOn(t.Context(), agyHook, f, ask, stop, hookEnv)
+				tries := e.all()
+				if len(tries) != 1 {
+					t.Fatalf("the Stop reported %d times, want once", len(tries))
+				}
+				if got := tries[0].report.RequestsLeft; leftOf(got) != tc.want {
+					t.Errorf("the report has %v requests left, want %d", leftOf(got), tc.want)
+				}
+			})
+		})
+	}
+}
+
 // leftOf is what n points at, for a message.
 func leftOf(n *int) any {
 	if n == nil {
