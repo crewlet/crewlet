@@ -26,7 +26,7 @@ import (
 // It moves ONLY with [versionedFields], whose rows name each version's fields,
 // to that table's highest version: statelogtest refuses a build reading a
 // version no field introduced, which would drop the field it was minted for.
-const RecordVersion = SpendGapVersion
+const RecordVersion = CarrierGrantsVersion
 
 // AppsKeptVersion is the version from which the applier keeps a record's
 // apps on its history row; every older record keeps an empty column.
@@ -109,7 +109,13 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "verified"}},
 	{Name: "TurnSpend.Gapped", Since: SpendGapVersion, Op: string(OpTurn),
 		Path: []string{"mutation", "spend", "gapped"}},
+	{Name: "WorkingFor.Grants", Since: CarrierGrantsVersion, Path: []string{"working_for", "grants"}},
 }
+
+// CarrierGrantsVersion is the version from which a record's carrier pins the
+// grants its turn held for a seat ([types.WorkingFor.Grants], ADR-0109): an
+// older build would keep the carrier without them, and its row would differ.
+const CarrierGrantsVersion = 26
 
 // SpendGapVersion is the version from which a turn's spend counts the runs
 // Crewlet could not read whole ([TurnSpend.Gapped]).

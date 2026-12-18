@@ -11,10 +11,11 @@ import (
 )
 
 // A FOLLOW-UP ALWAYS NAMES WHOM IT WORKS FOR, at its record's apply too: a set
-// naming nobody, or a seat without the grants its scheduling turn held, writes
-// no row on any node, while the nobody kind and a seat with its grants (none
-// among them, too) do. Mutation: drop the carrier from the apply's guard, and
-// a row is written.
+// naming nobody, a seat without the grants its scheduling turn held, or one
+// whose pin no turn holds (types.WorkingFor.PinFault), writes no row on any
+// node, while the nobody kind and a seat with its grants (none among them, too)
+// do. Mutation: drop the carrier or its pin from the apply's guard, and a row
+// is written.
 func TestAFollowUpRecordThatNamesNobodyItWorksForWritesNothing(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -26,6 +27,8 @@ func TestAFollowUpRecordThatNamesNobodyItWorksForWritesNothing(t *testing.T) {
 		"the nobody kind":       {&types.WorkingFor{Kind: types.WorkingForNobody}, 1},
 		"a seat with no grants": {&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada",
 			Grants: &[]iam.Grant{}}, 1},
+		"a seat with a faulty pin": {&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada",
+			Grants: &[]iam.Grant{iam.GrantAdmin}}, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -24,7 +24,7 @@ import (
 // every push to main ships as main's image, so a later shape may meet a build
 // without it: what a record gains is a [versionedFields] row, and each version
 // past 1 is a constant below naming what it added.
-const RecordVersion = CommentEditsVersion
+const RecordVersion = CarrierGrantsVersion
 
 // WorkingForVersion is the version from which a record carries whom an agent's
 // write was made for (ADR-0109; concerns.go, "Whom the actor acted for"): on a
@@ -68,6 +68,11 @@ const RevertsVersion = 9
 // CommentEditsVersion is the version from which a change's record may edit or delete one of its comments
 // ([OpCommentEdit], [OpCommentDelete]).
 const CommentEditsVersion = 10
+
+// CarrierGrantsVersion is the version from which a record's carrier pins the grants its turn held for
+// a seat ([types.WorkingFor.Grants], ADR-0109): an older build would keep the carrier without them, and
+// its working_for rows would differ.
+const CarrierGrantsVersion = 11
 
 // baseRecordVersion is version 1, the base format: what every build reads, and
 // what a record carrying no versioned field is stamped at. The barrier, the
@@ -138,6 +143,14 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpCommentEdit)},
 	{Name: "RecordEnvelope.Op comment_delete", Since: CommentEditsVersion, Path: []string{"op"},
 		Equals: string(OpCommentDelete)},
+	{Name: "ChangeRouting.WorkingFor.Grants", Since: CarrierGrantsVersion,
+		Path: []string{"mutation", "routing", "working_for", "grants"}},
+	{Name: "PushEntry.Routing.WorkingFor.Grants", Since: CarrierGrantsVersion, Op: string(OpPush),
+		Path: []string{"mutation", "pushes", "routing", "working_for", "grants"}},
+	{Name: "Mutation.WorkingFor.Grants", Since: CarrierGrantsVersion,
+		Path: []string{"mutation", "working_for", "grants"}},
+	{Name: "PushEntry.WorkingFor.Grants", Since: CarrierGrantsVersion, Op: string(OpPush),
+		Path: []string{"mutation", "pushes", "working_for", "grants"}},
 }
 
 // VersionedFields is the table, for the conformance suite.

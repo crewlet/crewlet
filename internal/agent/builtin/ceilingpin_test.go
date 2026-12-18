@@ -37,8 +37,9 @@ func TestAPinnedRequesterNeverHoldsMoreThanTheTurnThatPinnedIt(t *testing.T) {
 		"an empty set holds none":           {founderPrincipal(iam.GrantWorklet, iam.GrantAdmin), pin(), nil},
 		"a grant revoked since stays revoked": {founderPrincipal(iam.GrantWorklet),
 			pin(iam.GrantWorklet, iam.GrantDoclet), []iam.Grant{iam.GrantWorklet}},
-		"an admin then and now keeps admin": {founderPrincipal(iam.GrantAdmin), pin(iam.GrantAdmin),
-			[]iam.Grant{iam.GrantAdmin}},
+		// Expanded, as every writer states a pin (types.WorkingFor.PinFault).
+		"an admin then and now keeps admin": {founderPrincipal(iam.GrantAdmin),
+			pin(iam.Expand([]iam.Grant{iam.GrantAdmin})...), []iam.Grant{iam.GrantAdmin}},
 		"no pin reads the directory as it is": {founderPrincipal(iam.GrantWorklet, iam.GrantDoclet), nil,
 			[]iam.Grant{iam.GrantWorklet, iam.GrantDoclet}},
 	} {

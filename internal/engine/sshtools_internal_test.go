@@ -114,15 +114,17 @@ func TestAHandOnWakesATurnWorkingForWhoeverItCarried(t *testing.T) {
 	}
 }
 
-// AN ANSWER IS WORKED FOR WHOEVER ITS ASK WAS WORKED FOR, back on the asker
-// (ADR-0109): an ask that carried a person, a credential or a stranger answers
-// for them, an ask that carried nobody answers for the asking seat itself (so
-// the turn the answer wakes is the asker's own work, never the answering
-// colleague's), and no ask answers for nobody. The run's record keeps it for
-// an answering turn that parks on its executor.
+// AN ANSWER IS WORKED FOR WHOEVER ITS ASK WAS WORKED FOR (ADR-0109): the
+// asker's carrier, its pin included, else the asking seat itself (so the turn
+// the answer wakes is the asker's own work, never the answering colleague's),
+// and no ask answers for nobody. The run's record keeps it for an answering
+// turn that parks on its executor. The answer's carrier is a copy of its own:
+// whatever holds it cannot change the ask's.
 //
 // Mutation: answer for the answering seat, and the asker's turn the answer
-// wakes works for the colleague who answered.
+// wakes works for the colleague who answered; copy the carrier without its
+// grants, or sharing them with the ask's, and the pinned ask is answered
+// unpinned, or the answer's record edits the ask's pin.
 func TestAnAnswerIsWorkedForWhoeverItsAskWasWorkedFor(t *testing.T) {
 	t.Parallel()
 	ask := func(w *types.WorkingFor) *events.Event {
@@ -130,25 +132,35 @@ func TestAnAnswerIsWorkedForWhoeverItsAskWasWorkedFor(t *testing.T) {
 			WorkingFor: w}, events.TraceContext{})
 	}
 	person := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
+	held := []iam.Grant{iam.GrantWorklet}
+	pinned := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &held}
 	token := &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci",
 		Apps: []iam.Grant{iam.GrantWorklet}}
 	for name, tc := range map[string]struct {
 		ask  *events.Event
 		want *types.WorkingFor
 	}{
-		"an ask for a person":    {ask(person), person},
-		"an ask for a token":     {ask(token), token},
-		"an ask carrying nobody": {ask(nil), &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "dev"}},
-		"no ask":                 {nil, nil},
+		"an ask for a person":         {ask(person), person},
+		"an ask pinned to her grants": {ask(pinned), pinned},
+		"an ask for a token":          {ask(token), token},
+		"an ask carrying nobody":      {ask(nil), &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "dev"}},
+		"no ask":                      {nil, nil},
 	} {
-		if got := answeredFor(tc.ask); !reflect.DeepEqual(got, tc.want) {
+		got := answeredFor(tc.ask)
+		if !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: the answer is worked for %+v, want %+v", name, got, tc.want)
 		}
 		if tc.ask == nil {
 			continue
 		}
-		if got := colleagueAskOf(tc.ask); got == nil || !reflect.DeepEqual(got.WorkingFor, tc.want) {
-			t.Errorf("%s: the answering turn's record of its ask carries %+v, want %+v", name, got, tc.want)
+		if asked := colleagueAskOf(tc.ask); asked == nil || !reflect.DeepEqual(asked.WorkingFor, tc.want) {
+			t.Errorf("%s: the answering turn's record of its ask carries %+v, want %+v", name, asked, tc.want)
+		}
+		if got != nil && got.Grants != nil {
+			(*got.Grants)[0] = iam.GrantAdmin
+			if held[0] != iam.GrantWorklet {
+				t.Errorf("%s: editing the answer's pin edited the ask's, now %v", name, held)
+			}
 		}
 	}
 }

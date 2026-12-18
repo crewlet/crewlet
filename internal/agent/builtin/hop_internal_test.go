@@ -18,24 +18,35 @@ import (
 
 // WHO A HAND-ON WORKS FOR IS THE HANDING TURN'S OWN CEILING (ADR-0109), read
 // off the call's binding and nothing else: nobody for a turn that works for its
-// own seat; the seat of a person or a colleague seat; a credential with the
-// apps its ceiling holds it to; a stranger for a stranger and for any ceiling
-// this build cannot read.
+// own seat; the seat of a person or a colleague seat, pinned to the grants the
+// ceiling holds them to, expanded, and to none where it holds none; a
+// credential with the apps its ceiling holds it to; a stranger for a stranger
+// and for any ceiling this build cannot read.
 //
 // Mutation: carry a credential's grants as the directory states them rather
-// than as the ceiling narrowed them, and the narrowed token's ask is wider.
+// than as the ceiling narrowed them, and the narrowed token's ask is wider;
+// leave a seat's grants off, and its hand-on is read as the directory holds the
+// requester when the colleague's turn runs, not as the handing turn held them.
 func TestWhoAHandOnWorksForIsTheHandingTurnsOwnCeiling(t *testing.T) {
 	t.Parallel()
 	token := iam.Principal{Kind: iam.KindMachine, Login: "token:ci", Stage: iam.StageActive,
 		Grants: []iam.Grant{iam.GrantWorklet}}
+	admin := iam.Principal{Kind: iam.KindPerson, Seat: "founder", Stage: iam.StageActive,
+		Grants: []iam.Grant{iam.GrantAdmin}}
+	pinned := func(seat string, grants ...iam.Grant) *types.WorkingFor {
+		held := append([]iam.Grant{}, grants...)
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: seat, Grants: &held}
+	}
 	for name, tc := range map[string]struct {
 		ceiling authz.Ceiling
 		want    *types.WorkingFor
 	}{
-		"its own seat's":   {authz.Ceiling{Kind: authz.CeilingNone}, nil},
-		"a stranger's":     {authz.Ceiling{Kind: authz.CeilingStranger}, &types.WorkingFor{Kind: types.WorkingForStranger}},
-		"a person's":       {authz.Ceiling{Kind: authz.CeilingRequester, Principal: lena}, &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lena"}},
-		"a colleague seat": {authz.Ceiling{Kind: authz.CeilingRequester, Principal: iam.Principal{Kind: iam.KindSeat, Seat: "cto"}}, &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "cto"}},
+		"its own seat's": {authz.Ceiling{Kind: authz.CeilingNone}, nil},
+		"a stranger's":   {authz.Ceiling{Kind: authz.CeilingStranger}, &types.WorkingFor{Kind: types.WorkingForStranger}},
+		"a person's":     {authz.Ceiling{Kind: authz.CeilingRequester, Principal: lena}, pinned("lena", iam.GrantWorklet)},
+		"an administrator's, expanded": {authz.Ceiling{Kind: authz.CeilingRequester, Principal: admin},
+			pinned("founder", iam.Expand([]iam.Grant{iam.GrantAdmin})...)},
+		"a colleague seat holding none": {authz.Ceiling{Kind: authz.CeilingRequester, Principal: iam.Principal{Kind: iam.KindSeat, Seat: "cto"}}, pinned("cto")},
 		"a credential's": {authz.Ceiling{Kind: authz.CeilingRequester, Principal: token},
 			&types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}}},
 		"a person with no seat": {authz.Ceiling{Kind: authz.CeilingRequester, Principal: iam.Principal{Kind: iam.KindPerson}}, &types.WorkingFor{Kind: types.WorkingForStranger}},
@@ -118,14 +129,17 @@ func (a *recordingAsker) Open(_ context.Context, ask a2a.Ask) (string, error) {
 }
 
 // A COLLEAGUE'S ASK CARRIES WHOEVER THE ASKING TURN WORKS FOR, from the
-// call's own ceiling: a person's turn asks for the person, a credential's for
-// the credential at the apps it is held to here, a turn a hand-on woke for
-// whoever that carried (so a chain never widens), and a turn nobody woke for
-// nobody beyond its seat. NEVER FROM THE CALL'S ARGUMENTS: an ask whose
-// arguments name somebody to work for is no wider than the turn's own.
+// call's own ceiling: a person's turn asks for the person at the grants it
+// holds them to, a credential's for the credential at the apps it is held to
+// here, a turn a hand-on woke for whoever that carried, within what it pinned
+// (so a chain never widens, and a grant gained since never reaches it), and a
+// turn nobody woke for nobody beyond its seat. NEVER FROM THE CALL'S
+// ARGUMENTS: an ask whose arguments name somebody to work for is no wider than
+// the turn's own.
 //
 // Mutation: read a `working_for` off the arguments, and the turn nobody woke
-// asks its colleague to work for the CEO.
+// asks its colleague to work for the CEO; leave a seat's grants off the ask,
+// and the turn pinned to nothing for lena asks for her Worklet.
 func TestAColleaguesAskCarriesWhoeverTheAskingTurnWorksFor(t *testing.T) {
 	t.Parallel()
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{
@@ -146,16 +160,25 @@ func TestAColleaguesAskCarriesWhoeverTheAskingTurnWorksFor(t *testing.T) {
 	token.RequesterLogin, token.RequesterApps = "token:ci", []iam.Grant{iam.GrantWorklet, iam.GrantDoclet}
 	chained := turnOf("cto")
 	chained.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lena"}
+	// lena has gained Worklet since the turn that pinned her to nothing.
+	none := []iam.Grant{}
+	pinned := turnOf("cto")
+	pinned.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lena", Grants: &none}
+	lenaHeld := func(grants ...iam.Grant) *types.WorkingFor {
+		held := append([]iam.Grant{}, grants...)
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lena", Grants: &held}
+	}
 	for name, tc := range map[string]struct {
 		turn *turnctx.Turn
 		args map[string]any
 		want *types.WorkingFor
 	}{
-		"a person's turn": {turnOf("lena"), nil, &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lena"}},
+		"a person's turn": {turnOf("lena"), nil, lenaHeld(iam.GrantWorklet)},
 		"a credential's turn": {token, nil, &types.WorkingFor{Kind: types.WorkingForCredential,
 			Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}}},
-		"a turn a hand-on woke for lena": {chained, nil, &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lena"}},
-		"a turn nobody woke":             {turnOf(""), nil, nil},
+		"a turn a hand-on woke for lena":        {chained, nil, lenaHeld(iam.GrantWorklet)},
+		"a turn a pinned hand-on woke for lena": {pinned, nil, lenaHeld()},
+		"a turn nobody woke":                    {turnOf(""), nil, nil},
 		"a turn nobody woke, arguments naming the CEO": {turnOf(""), map[string]any{
 			"working_for": map[string]any{"kind": "seat", "seat": "ceo"}}, nil},
 	} {
@@ -165,7 +188,7 @@ func TestAColleaguesAskCarriesWhoeverTheAskingTurnWorksFor(t *testing.T) {
 		for k, v := range tc.args {
 			args[k] = v
 		}
-		if tc.turn == chained {
+		if tc.turn == chained || tc.turn == pinned {
 			args["target"] = "ceo"
 		}
 		res, err := tool.CallForTurn(t.Context(), tc.turn, args)

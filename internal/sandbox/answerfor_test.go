@@ -11,16 +11,16 @@ import (
 
 // A REPLY ANSWERS ONLY A RUN WORKING FOR WHOM IT WAS WRITTEN FOR (ADR-0077,
 // ADR-0109). Every writer here was put the question, so the rows judge that
-// clause alone. A reply for nobody else always matches. Otherwise the run's
-// principal is read in the ceiling's order (WorkingFor, else Requester where
-// not its own seat, else RequesterLogin, else its own work), both sides as the
-// ceiling reads them before the directory, compared by kind and the seat's
-// handle or credential's login, never a credential's apps.
+// clause alone. A reply for nobody else always matches; otherwise the run's
+// principal, read in the ceiling's order (WorkingFor, Requester where not its
+// own seat, RequesterLogin, its own work) before the directory, matches by
+// kind and handle or login, never apps, under one pin in any grant order.
 //
 // Mutation: drop the clause, compare kinds alone, read Requester before
-// WorkingFor, let the run's own work match only nobody, read the carrier off
-// any writer, compare a credential's apps, read a no-apps credential as itself,
-// or read an unknown kind as nobody, and a row goes red.
+// WorkingFor, let own work match only nobody, read the carrier off any writer,
+// compare apps, read a no-apps credential as itself or an unknown kind as
+// nobody, leave the pin out, read none as no pin, or compare a pin in its
+// order, and a row goes red.
 func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 	t.Parallel()
 	asked := time.Unix(1_700_000_000, 0).UTC()
@@ -43,6 +43,10 @@ func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 		return func(r *PendingRun) { r.RequesterLogin, r.RequesterApps = l, apps }
 	}
 	ownWork := func(*PendingRun) {}
+	// R UNDER A PIN, the grants the handing turn held for them.
+	pinned := func(handle string, grants ...iam.Grant) *types.WorkingFor {
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: handle, Grants: &grants}
+	}
 
 	cases := []struct {
 		name    string
@@ -89,6 +93,16 @@ func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 			workingFor(credential("l", a), "b"), credential("l", a), true},
 		{"a run for L with [a], B its requester, a reply for B", workingFor(credential("l", a), "b"),
 			seat("b"), false},
+		{"a run for R under [a], a reply for R under [a]", workingFor(pinned("r", a), "b"), pinned("r", a), true},
+		{"a run for R under [a], a reply for R under [b]", workingFor(pinned("r", a), "b"), pinned("r", b), false},
+		{"a run for R under [a], a reply for R under none", workingFor(pinned("r", a), "b"), pinned("r"), false},
+		{"a run for R under [a], an unpinned reply for R", workingFor(pinned("r", a), "b"), seat("r"), false},
+		{"an unpinned run for R, a reply for R under [a]", workingFor(seat("r"), "b"), pinned("r", a), false},
+		{"an unpinned run for R, a reply for R under none", workingFor(seat("r"), "b"), pinned("r"), false},
+		{"R's own run, a reply for R under [a]", requester("r"), pinned("r", a), false},
+		{"a run for R under [a, b], a reply for R under [b, a]", workingFor(pinned("r", a, b), "b"),
+			pinned("r", b, a), true},
+		{"a run for R under [a], a reply for nobody else", workingFor(pinned("r", a), "b"), nil, true},
 	}
 	for _, tc := range cases {
 		run := PendingRun{TurnID: "t1", AgentHandle: "swe", Status: StatusAwaiting,

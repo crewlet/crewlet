@@ -3,6 +3,7 @@ package builtin_test
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -122,9 +123,7 @@ func requestsCarried(writer *codeWrites) map[string][]types.WrittenFor {
 // states nothing, red.
 func TestEveryCodeWriteStatesWhomItIsMadeFor(t *testing.T) {
 	t.Parallel()
-	seat := func(handle string) *types.WorkingFor {
-		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: handle}
-	}
+	seat := heldByCodeRequester
 	speaker := func(handle string) []types.CanonicalIdentity {
 		return []types.CanonicalIdentity{{Handle: handle}}
 	}
@@ -224,7 +223,7 @@ func TestEveryCodeWriteStatesWhomItIsMadeFor(t *testing.T) {
 func TestACodeWriteWhoseArgumentsNameSomebodyGetsNothingWider(t *testing.T) {
 	t.Parallel()
 	forged := map[string]any{"kind": "seat", "seat": "agent-cfo"}
-	ceo := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "agent-ceo"}
+	ceo := heldByCodeRequester("agent-ceo")
 	for _, call := range codeWriteCalls() {
 		args := map[string]any{"written_for": forged, "working_for": forged}
 		for k, v := range call.args {
@@ -273,4 +272,12 @@ func TestACodeWriteWhoseArgumentsNameSomebodyGetsNothingWider(t *testing.T) {
 			}
 		}
 	}
+}
+
+// heldByCodeRequester is the carrier of a turn working for handle among
+// [codeRequesters], who each hold every app: their seat, pinned to the grants
+// the turn held for them (ADR-0109).
+func heldByCodeRequester(handle string) *types.WorkingFor {
+	held := slices.Clone(iam.Apps)
+	return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: handle, Grants: &held}
 }
