@@ -72,11 +72,12 @@ func TestACappedAgyRunIsCountedLiveByTheRequestsItSent(t *testing.T) {
 // on 1.5.30), so a run whose firings stand one above its stream's main-loop
 // requests made that many more, held to its cap by them. Such a request
 // states no spend: the run is charged its stream's, unmarked, whatever it
-// fired. An uncapped run records none and is collected off its stream.
+// fired. An uncapped run records none and is collected off its stream, never
+// its box's record: one the box refuses withholds nothing.
 //
 // Mutations: the collection off the stream alone (the cap judged one short);
 // the spend judged off the firings (a run whose one request failed marked
-// unknown).
+// unknown); the firings read for an uncapped run (its refused record withheld).
 func TestACappedAgyRunIsCollectedByTheRequestsItSent(t *testing.T) {
 	t.Parallel()
 	const conv = `"conversation_id":"0b5e0000-0000-4000-8000-000000000001"`
@@ -92,18 +93,28 @@ func TestACappedAgyRunIsCollectedByTheRequestsItSent(t *testing.T) {
 		fired   string
 		turnCap int
 		within  bool
+		refused bool
 	}{
 		{name: "a 500 past the stream's two, under a cap of three", stream: answered, fired: "\n\n\n", turnCap: 3},
 		{name: "as many fired as the stream shows", stream: answered, fired: "\n\n", turnCap: 3, within: true},
 		{name: "none recorded", stream: answered, turnCap: 3, within: true},
-		{name: "uncapped", stream: answered, fired: "\n\n\n\n\n", within: true},
+		{name: "uncapped", stream: answered, fired: "\n\n\n\n\n", within: true, refused: true},
 		{name: "its one request a 500", stream: failed, fired: "\n", turnCap: 1, within: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			runner, b := reportedRun(t, executor.AntigravityCLI{}, tc.stream)
+			fired := paths(b).AgyFired()
 			if tc.fired != "" {
-				b.Put(paths(b).AgyFired(), tc.fired)
+				b.Put(fired, tc.fired)
+			}
+			if tc.refused {
+				b.ReadErr = func(p string) error {
+					if p == fired {
+						return &sandbox.FileTooLargeError{Path: p, Limit: 1}
+					}
+					return nil
+				}
 			}
 			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: tc.turnCap}, queue.NewAnswerBudget(nil))
 			if err != nil {
@@ -115,6 +126,10 @@ func TestACappedAgyRunIsCollectedByTheRequestsItSent(t *testing.T) {
 			}
 			if !tc.within && !strings.Contains(res.Error, "the run made 4 model requests") {
 				t.Errorf("the verdict says %q, want the 4 requests sent", res.Error)
+			}
+			if tc.refused && (len(res.Withheld) != 0 || !res.Success) {
+				t.Errorf("an uncapped run beside a refused record withheld %v, success %v (%q); want its "+
+					"stream alone read", res.Withheld, res.Success, res.Error)
 			}
 			want := strings.Count(tc.stream, `"usage"`)
 			if res.InputTokens != want || res.SpendGap != "" {
