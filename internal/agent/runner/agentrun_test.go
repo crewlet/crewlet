@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
@@ -719,38 +720,43 @@ func TestAPhaseThatRanHereNamesNoBox(t *testing.T) {
 	}
 }
 
-// notingLauncher is a [playLauncher] that names, as an engine's launcher does,
-// where the harnesses of the seat's chain keep their memory
-// ([runner.MemoryNoter]).
-type notingLauncher struct {
+// tellingLauncher is a [playLauncher] that says, as an engine's launcher
+// does, how the harnesses of the seat's chain keep its memory
+// ([runner.MemoryTeller]).
+type tellingLauncher struct {
 	playLauncher
-	note string
+	memory prompts.SeatMemory
 }
 
-func (l *notingLauncher) MemoryNote(context.Context) string { return l.note }
+func (l *tellingLauncher) SeatMemory(context.Context) prompts.SeatMemory { return l.memory }
 
-// THE LAUNCHER'S MEMORY NOTE REACHES THE PROMPT SENT, inside "## Your memory":
-// it is asked before the prompt renders, so the started record and the run
-// carry the same prompt, and a launcher with no note sends the section's
-// rule alone.
+// THE LAUNCHER'S ANSWER ON THE SEAT'S MEMORY REACHES THE PROMPT SENT, inside
+// "## Your memory": it is asked before the prompt renders, so the started
+// record and the run carry the same prompt; its note is the one line a note
+// adds; and a launcher with no answer tells the seat its harness keeps none.
 func TestTheLaunchersMemoryNoteRidesTheSystemPromptSent(t *testing.T) {
 	t.Parallel()
 	const note = "Antigravity CLI keeps NOTE-MARK."
-	noting := &notingLauncher{note: note}
-	if _, _, err := agentFixture(t, noting, nil).Execute(context.Background(), 1, "", nil); err != nil {
-		t.Fatalf("Execute: %v", err)
+	run := func(l runner.AgentLauncher, last func(*testing.T) runner.AgentRunRequest) string {
+		t.Helper()
+		if _, _, err := agentFixture(t, l, nil).Execute(context.Background(), 1, "", nil); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		return last(t).System
 	}
-	system := noting.last(t).System
+	noting := &tellingLauncher{memory: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: note}}
+	system := run(noting, noting.last)
 	memory := strings.Index(system, "## Your memory")
 	at := strings.Index(system, note)
 	if memory < 0 || at < memory || strings.Contains(system[memory:at], "\n## ") {
 		t.Errorf("the note is not inside \"## Your memory\":\n%s", system)
 	}
-	plain := &playLauncher{}
-	if _, _, err := agentFixture(t, plain, nil).Execute(context.Background(), 1, "", nil); err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if got := plain.last(t).System; got != strings.Replace(system, "\n"+note, "", 1) {
+	silent := &tellingLauncher{memory: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}}}
+	if got := run(silent, silent.last); got != strings.Replace(system, "\n"+note, "", 1) {
 		t.Errorf("a launcher with no note changed the prompt beyond the note:\n%s", got)
+	}
+	plain := &playLauncher{}
+	if got := run(plain, plain.last); !strings.Contains(got, "keeps no memory for this seat") {
+		t.Errorf("a launcher that says nothing of the seat's memory left the seat told it has one:\n%s", got)
 	}
 }
