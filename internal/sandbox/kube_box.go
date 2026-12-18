@@ -39,7 +39,8 @@ func (b *kubeBox) Home() string { return DefaultHome }
 func (b *kubeBox) SharesNodeNetwork() bool { return b.nodeNetwork }
 
 // kubeJobFile records the running job as its start reported it, "start group
-// pid" ([startReport]), in the box's state directory.
+// pid" ([startReport]), in the box's state directory; a start that named none
+// writes none, so no sweep takes a start of zero, everything since boot.
 const kubeJobFile = KubeBoxStateDir + "/job"
 
 // kubeSweep is a sweep of the recorded job, then; nothing where none is.
@@ -57,7 +58,7 @@ func (b *kubeBox) StartBackground(ctx context.Context, cmd string, opts ExecOpti
 	// THE LAST JOB'S RECORD GOES BEFORE THIS ONE STARTS, so a start failing part
 	// way leaves this job with none, never with that one's.
 	body := "rm -f " + q(kubeJobFile) + "; " + jobGap + "/bin/sh -c " + q(cmd) + " </dev/null >/dev/null 2>&1 & " +
-		startReport + `; echo "${20} $g $p" > ` + q(kubeJobFile) // what is reported, recorded too
+		startReport + `; [ -z "$since" ] || echo "$since $g $p" > ` + q(kubeJobFile) // what is reported, recorded too
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
 	var stdout, stderr capture

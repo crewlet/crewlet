@@ -785,8 +785,8 @@ func (b *containerBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (
 // PID 1, started with --init to reap it: kill(0) reads a zombie as ALIVE.
 //
 // It also RECORDS WHEN THE JOB STARTED ([boxLayout.startFile]), by which its
-// kill tells the job's processes from the box's others (sweep.go), read here
-// while this shell still holds its first process.
+// kill tells the job's processes from the box's others (sweep.go), read by
+// this shell before the job exists ([jobGap]).
 func (b *containerBox) StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error) {
 	// THE LAST JOB'S RECORD GOES BEFORE THIS ONE STARTS, so a start failing part
 	// way leaves this job with none, never with that one's.
@@ -882,7 +882,7 @@ func (b *containerBox) state(ctx context.Context) (string, error) {
 
 // recordStart records the job as its exec reported it ([startReport]), for its
 // kill ([containerBox.KillJob]); where it reported nothing, which is said, the
-// kill reads the same off the job's first process.
+// kill reads the job's start off its first process.
 func (b *containerBox) recordStart(output, pid string) {
 	job, ok := reportedStart(output)
 	err := errors.New("the container's exec named no start")

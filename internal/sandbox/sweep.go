@@ -13,7 +13,7 @@ import (
 // clear its environment, but it can change neither when the kernel started it
 // nor whose child it is, so the sweep takes every process that
 //
-//   - started no earlier than the job's first process did, and
+//   - started no earlier than the job's start ([jobGap]), and
 //   - has a line of parents that reaches the box's pid 1, which takes in what
 //     the job orphaned, through nothing but such processes.
 //
@@ -58,29 +58,31 @@ const sweepBefore = `before() {
 `
 
 // jobGap is what a start runs before it starts the job: forks, until one starts
-// a clock tick later than the exec's shell did. A sweep takes what started no
-// earlier than the job's tick, so a setup command's server started a moment
-// before would share it and go with the job; this way every process already
-// there started in an earlier tick, read on the clock the sweep compares. A
-// /proc it cannot read leaves no gap, and 5,000 forks (a tick is 10 ms, a fork
-// far less) bound one whose clock never moves.
-const jobGap = `(` + procWords + sweepBefore + `words "$$"; set -- $s; z=${20:-}; i=0
+// a clock tick later than the exec's shell did, and sets since to that tick,
+// the job's start. A sweep takes what started no earlier, so a setup command's
+// server started a moment before the job would go with it were the start the
+// exec's own tick; this way every process already there started earlier, read
+// on the clock the sweep compares. The job's first process is no witness: one
+// that is over at once is reaped by this shell before its words are read. A
+// /proc it cannot read leaves since empty, and 5,000 forks (a tick is 10 ms, a
+// fork far less) bound one whose clock never moves, also leaving it empty.
+const jobGap = `since=$( { ` + procWords + sweepBefore + `words "$$"; set -- $s; z=${20:-}; i=0
 case $z in *[!0-9]*) z=;; esac
 while [ -n "$z" ] && [ "$i" -lt 5000 ]; do
-  i=$((i+1)); : & words "$!"; wait "$!"; set -- $s; before "$z" "${20:-0}" && break
-done) 2> /dev/null
+  i=$((i+1)); : & words "$!"; wait "$!"; set -- $s; before "$z" "${20:-0}" && { echo "${20}"; break; }
+done; } 2> /dev/null)
 `
 
-// startReport is what a start prints after backgrounding the job in its exec:
-// `crewlet-job <start> <group>` ([jobStart]), and the job's pid on a line of
-// its own, last. The pid is a child this shell has not waited for, so the
-// kernel still holds its words if it is over. The group is 0 where the exec's
-// own shell does not lead it, so that it may hold more than the job.
-const startReport = `p=$!; ` + procWords + `words "$p"; set -- $s; g=$3; [ "$g" = "$$" ] || g=0; ` +
-	`echo "` + startLine + ` ${20} $g"; echo "$p"`
+// startReport is what a start prints after backgrounding the job in its exec,
+// after [jobGap]: `crewlet-job <start> <group>` ([jobStart]) where the gap set
+// a start, and the job's pid on a line of its own, last. The group is the one
+// the job was born in, this shell's, 0 where the shell does not lead it, so
+// that it may hold more than the job.
+const startReport = `p=$!; ` + procWords + `words "$$"; set -- $s; g=$3; [ "$g" = "$$" ] || g=0; ` +
+	`[ -z "$since" ] || echo "` + startLine + ` $since $g"; echo "$p"`
 
-// jobStart is what the box's sweep knows a job by: when the kernel started its
-// first process, and the process group its exec's shell led, 0 where none.
+// jobStart is what the box's sweep knows a job by: the tick its start reached
+// ([jobGap]), and the process group its exec's shell led, 0 where none.
 type jobStart struct{ start, group uint64 }
 
 // reportedStart is what [startReport] printed, false where it printed no line

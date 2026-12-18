@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -55,6 +56,76 @@ func TestAJobStartsAClockTickAfterWhatWasThere(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A JOB'S START IS RECORDED WHETHER OR NOT ITS FIRST PROCESS OUTLIVES IT, in
+// every shell a box runs: later than what was there before its exec, no later
+// than the job, in the group its exec's shell leads. One that forks away and
+// is over at once is reaped by the starting shell before its words are
+// read, and a kill with no start can tell nothing of what it left.
+//
+// Mutation: read the start or the group off the job's first process, and the
+// job over at once has neither.
+func TestAJobsStartIsRecordedWhetherOrNotItsFirstProcessOutlivesIt(t *testing.T) {
+	t.Parallel()
+	for shell, argv := range sweepShells(t) {
+		for name, job := range map[string]string{
+			// wait reaps it, as the shell may on its own before the report.
+			"over at once": `true & wait "$!"; `,
+			"running":      "sleep 30 > /dev/null 2>&1 & ",
+		} {
+			t.Run(shell+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				before := exec.CommandContext(t.Context(), "sleep", "30")
+				if err := before.Start(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = before.Process.Kill(); _ = before.Wait() })
+				// Output to a file, no pipe: busybox's sleep holds the stdout its
+				// redirection saved ([TestAJobStartsAClockTickAfterWhatWasThere]).
+				out, err := os.Create(filepath.Join(t.TempDir(), "out"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = out.Close() }()
+				start := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", jobGap+job+startReport)...) //nolint:gosec // the case's own script
+				start.Stdout, start.SysProcAttr = out, &syscall.SysProcAttr{Setpgid: true}
+				if err := start.Run(); err != nil {
+					t.Fatalf("the start: %v", err)
+				}
+				said, err := os.ReadFile(out.Name())
+				if err != nil {
+					t.Fatal(err)
+				}
+				pid, err := strconv.Atoi(trailingPID(string(said)))
+				if err != nil {
+					t.Fatalf("the start said %q", said)
+				}
+				if name == "running" {
+					t.Cleanup(func() {
+						if proc, err := os.FindProcess(pid); err == nil {
+							_ = proc.Kill()
+						}
+					})
+				}
+				got, ok := reportedStart(string(said))
+				if !ok {
+					t.Fatalf("the start said %q, naming no start", said)
+				}
+				if got.group != uint64(start.Process.Pid) {
+					t.Errorf("the start named group %d, want its shell's, %d", got.group, start.Process.Pid)
+				}
+				if was := startTick(t, before.Process.Pid); got.start <= was {
+					t.Errorf("the start named tick %d, and a process there before it started in %d", got.start, was)
+				}
+				if name == "running" {
+					if is := startTick(t, pid); got.start > is {
+						t.Errorf("the start named tick %d, and the job started in %d", got.start, is)
+					}
+				}
+			})
+		}
 	}
 }
 
