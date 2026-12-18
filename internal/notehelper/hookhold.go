@@ -96,9 +96,9 @@ func (a stopAsk) rest(f flags) (done func()) {
 
 // ask reports the run's work, read by look, and the requests the run has left
 // where left reads them (nil for a run with no cap), until the engine's word,
-// and is that word with the note last heard: `say` (its number kept in -say),
-// `end` (marked in -ended) or `none`, the last also for every failure, so the
-// finish goes on as one that asks nothing.
+// and is that word with the note last heard: `say`, `end` (marked in -ended)
+// or `none`, the last also for every failure, so the finish goes on as one
+// that asks nothing.
 func (a stopAsk) ask(ctx context.Context, f flags, getenv func(string) string, stderr io.Writer, name string,
 	look hookLook, left func(context.Context) (*int, error)) (holdWord, int) {
 	logger := log.New(stderr, "notehelper: ", 0)
@@ -123,20 +123,28 @@ func (a stopAsk) ask(ctx context.Context, f flags, getenv func(string) string, s
 	word, err := h.hold(ctx, src, true, nil)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
+		logger.Printf("%s: no answer within the hook's limit (%v); the finish goes on unasked", name,
+			time.Duration(f.hookSeconds)*time.Second)
 		return none, said
 	case err != nil:
 		logger.Printf("%s: the finish goes on unasked: %v", name, err)
 		return none, said
-	case word.Do == "say":
-		if err = writeAtomic(f.say, []byte(strconv.Itoa(word.Said)+"\n")); err != nil {
-			logger.Printf("%s: the note's number could not be kept: %v", name, err)
-		}
 	case word.Do == "end" && f.ended != "":
 		if err = writeAtomic(f.ended, []byte(word.Why+"\n")); err != nil {
 			logger.Printf("%s: the run's end could not be marked: %v", name, err)
 		}
 	}
 	return word, said
+}
+
+// handed is a `say` whose block was written whole: its number kept in -say,
+// heard at the next Stop, and the turn it opens beaten. A block that was not
+// written leaves both, so the note is said again.
+func (a stopAsk) handed(ctx context.Context, f flags, word holdWord, said int, stderr io.Writer) {
+	if err := writeAtomic(f.say, []byte(strconv.Itoa(word.Said)+"\n")); err != nil {
+		fmt.Fprintf(stderr, "notehelper: the note's number could not be kept: %v\n", err)
+	}
+	a.given(ctx, f, said, stderr)
 }
 
 // given starts the turn a block opened its beat, said its last note heard.

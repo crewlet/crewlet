@@ -145,7 +145,7 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	word, said := ask.ask(ctx, f, getenv, stderr, "grok-hook", grokLook(in.Tasks, in.Transcript),
 		hookLeft(f.limit, newGrokDaemonCount(f.daemonStart, f.daemonLogs).made))
 	if word.Do == "say" && writeBlock(stdout, "block", word.Say, 0) {
-		ask.given(ctx, f, said, stderr)
+		ask.handed(ctx, f, word, said, stderr)
 	}
 	return exitDone
 }

@@ -136,7 +136,7 @@ func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	word, said := ask.ask(ctx, f, getenv, stderr, "muse-hook", newMuseWatch(f.pointer).look,
 		hookLeft(f.limit, newMuseRequestCount(f.pointer, f.children).made))
 	if word.Do == "say" && writeBlock(stdout, "block", word.Say, museAnswerBytes) {
-		ask.given(ctx, f, said, stderr)
+		ask.handed(ctx, f, word, said, stderr)
 	}
 	return exitDone
 }
