@@ -331,8 +331,9 @@ providers:
                                      #   levels; absent = the harness's default. See
                                      #   "Reasoning effort"
       workflows: false               # optional: the harness's own multi-agent workflows in
-                                     #   its executor runs (default off; claude-code only,
-                                     #   refused on every other harness). See "Workflows"
+                                     #   its executor runs (default off; claude-code and
+                                     #   copilot only, refused on every other harness).
+                                     #   See "Workflows"
       run_in: ""                     # where a seat's executor runs on this entry (a harness
                                      #   with a runner only): direct | container | kubernetes. Empty
                                      #   = providers.sandbox.default_run_in — see "Where the
@@ -576,21 +577,24 @@ entry of its own, as with `effort`. The phases on this host never have them.
 They are **off unless turned on**, since one call can spend what many runs do, and
 a harness's workflows can be turned on only once a run is shown to charge their
 agents, hold them to its [turn cap](code-sandbox.md#each-runners-cap) and wait
-for them. **This release turns on Claude Code's alone** and refuses the field on
-every other harness, an admission rule like `effort`'s.
+for them. **This release turns on Claude Code's and Copilot's** and refuses the
+field on every other harness, an admission rule like `effort`'s.
 
-**A Claude Code run with workflows on** is offered the `Workflow` tool. Its agents
-are the run's: their requests are in its spend and its live count, the run waits
-for them before it ends, and a stop ends them with it. `--max-turns` stops none
-of them, so the engine's [count](code-sandbox.md#each-runners-cap) holds the run
-to its cap and ends it there, agents and all; a run stopped or ended at its cap
-with an agent still at work is marked `sub-agent cut while working`, as for any
-sub-agent.
+**A run with workflows on** is offered its harness's workflow tools: Claude
+Code's `Workflow`, Copilot's `dynamic_workflows_manage` and
+`run_dynamic_workflow`. Their agents are the run's: their requests are in its
+spend and its live count, the run waits for them before it ends, and a stop ends
+them with it. The harness's own cap holds none of them (Claude Code's
+`--max-turns`, and Crewlet's extension, which stops Copilot's main session at
+the cap while its agents go on), so the engine's
+[count](code-sandbox.md#each-runners-cap) holds the run to its cap and ends it
+there, agents and all; a run stopped or ended at its cap with an agent still at
+work is marked `sub-agent cut while working`, as for any sub-agent.
 
 | Harness | Its workflows | In this release |
 |---|---|---|
 | `claude-code` | `Workflow` | **on where the entry turns them on**; otherwise off: refused by `--disallowedTools` and `CLAUDE_CODE_DISABLE_WORKFLOWS=1` |
-| `copilot` | `dynamic_workflows_manage`, `run_dynamic_workflow` | off: `--excluded-tools` |
+| `copilot` | `dynamic_workflows_manage`, `run_dynamic_workflow` | **on where the entry turns them on**; otherwise off: `--excluded-tools` |
 | `antigravity-cli` | `run_workflow`, `swarm` | off: refused in every run |
 | `grok` | `Execute` | off: refused in every run |
 | `kimi-code` | `AgentSwarm` | off: left out of the run's agent profile and posted as the session's `disabled_tools`, so a continued session with swarm mode on has none either |

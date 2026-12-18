@@ -1172,12 +1172,15 @@ func TestACopilotRunHandsItsSignInUnderOneName(t *testing.T) {
 	}
 }
 
-// A COPILOT RUN HAS NO WORKFLOW TOOL, AND NO WEB TOOL WHERE THE ENTRY DENIES IT
-// (web_fetch, web_search and GitHub's code search): all on --excluded-tools, each
-// value after a flag of its own (a list flag reads a second value into its list),
-// which on 1.0.114 under --yolo left none of them to the run or its subagents.
+// A COPILOT RUN HAS NO WORKFLOW TOOL UNLESS ITS ENTRY TURNS THEM ON, AND NO WEB
+// TOOL WHERE THE ENTRY DENIES IT (web_fetch, web_search and GitHub's code
+// search): all on --excluded-tools, each value after a flag of its own (a list
+// flag reads a second value into its list), which on 1.0.114 under --yolo left
+// none of them to the run or its subagents. A run that excludes nothing has no
+// such flag.
 //
-// Mutation: drop the exclusion, or leave a tool off it, and this fails.
+// Mutation: drop the exclusion, leave a tool off it, or exclude the workflows of
+// a run that turns them on, and this fails.
 func TestACopilotRunHasNoWorkflowToolNorADeniedWeb(t *testing.T) {
 	excluded := func(req sandbox.RunRequest) []string {
 		script := copilotScript(req, Session{ID: "s-1"}, Paths{Home: "/box"}, "", time.Second)
@@ -1198,9 +1201,16 @@ func TestACopilotRunHasNoWorkflowToolNorADeniedWeb(t *testing.T) {
 	if got := excluded(sandbox.RunRequest{}); !slices.Equal(got, workflows) {
 		t.Errorf("a run excludes %q, want %q", got, workflows)
 	}
-	want := append(workflows, "web_fetch", "web_search", "semantic_code_search")
+	web := []string{"web_fetch", "web_search", "semantic_code_search"}
+	want := append(slices.Clone(workflows), web...)
 	if got := excluded(sandbox.RunRequest{WebDenied: true}); !slices.Equal(got, want) {
 		t.Errorf("the web-denied run excludes %q, want %q", got, want)
+	}
+	if got := excluded(sandbox.RunRequest{Workflows: true}); len(got) != 0 {
+		t.Errorf("a run with its workflows on excludes %q, want nothing", got)
+	}
+	if got := excluded(sandbox.RunRequest{Workflows: true, WebDenied: true}); !slices.Equal(got, web) {
+		t.Errorf("the web-denied run with its workflows on excludes %q, want %q", got, web)
 	}
 }
 

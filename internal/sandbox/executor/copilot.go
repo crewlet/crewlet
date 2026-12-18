@@ -121,9 +121,13 @@ func (Copilot) Command(req sandbox.RunRequest, session Session, paths Paths, con
 }
 
 // copilotWorkflowTools is Copilot's own multi-agent workflows, which start many
-// agents at once: the tool that writes them and the one that runs them, off in
-// every run. Excluded, neither is offered and a call is answered "does not exist"
-// (measured on 1.0.114).
+// agents at once: the tool that writes them and the one that runs them, off in a
+// run its entry does not turn them on for ([sandbox.RunRequest.Workflows]).
+// Excluded, neither is offered and a call is answered "does not exist". ON,
+// THEIR AGENTS ARE THE RUN'S (measured on 1.0.114 through the runner's own
+// launch): the run's records charge and count them, a stop ends them, and the
+// engine's watch holds them to the turn cap, which Crewlet's extension, stopping
+// the main session at it, does not.
 var copilotWorkflowTools = []string{"dynamic_workflows_manage", "run_dynamic_workflow"}
 
 // copilotScript is a Copilot run's script, giving its harness stop to go once
@@ -172,6 +176,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	if req.Effort != "" {
 		parts = append(parts, "--reasoning-effort", q(req.Effort))
 	}
+	// ITS WORKFLOWS OFF unless the entry turns them on ([copilotWorkflowTools]).
 	// THE ENTRY'S WEB TOOLS OFF where it denies them ([sandbox.RunRequest.WebDenied]),
 	// and GitHub's code search, the one other tool that reached the network:
 	// excluded, they are offered to no agent of the run. Measured on 1.0.114
@@ -179,7 +184,10 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// general-purpose and research subagents and in a repository's own agent
 	// listing them. --deny-tool would not do: --yolo allows every URL, and a
 	// denied web_fetch still fetched. Each value after a flag of its own.
-	excluded := slices.Clone(copilotWorkflowTools)
+	var excluded []string
+	if !req.Workflows {
+		excluded = slices.Clone(copilotWorkflowTools)
+	}
 	if req.WebDenied {
 		excluded = append(excluded, "web_fetch", "web_search", "semantic_code_search")
 	}
