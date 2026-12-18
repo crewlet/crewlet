@@ -101,21 +101,31 @@ func (w *controlWatch) wrap(h queue.Handler) queue.Handler {
 	}
 }
 
-// returned reports whether no control handler is mid-flight and at least n
-// have returned, and what it saw, for a case's message.
-func (w *controlWatch) returned(n int) (bool, string) {
+// mark is how many control handlers have returned so far: a case takes it
+// just before its trigger, so what it then waits on counts only the handlers
+// that trigger ran, never one an earlier step left behind.
+func (w *controlWatch) mark() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.running == 0 && len(w.answered) >= n,
-		fmt.Sprintf("%d mid-flight, %d returned", w.running, len(w.answered))
+	return len(w.answered)
 }
 
-// deferredOn reports whether a control handler that returned deferred its
-// delivery on cause.
-func (w *controlWatch) deferredOn(cause queue.DeferCause) bool {
+// returned reports whether no control handler is mid-flight and at least n
+// have returned since mark, and what it saw, for a case's message.
+func (w *controlWatch) returned(mark, n int) (bool, string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for _, res := range w.answered {
+	since := len(w.answered) - mark
+	return w.running == 0 && since >= n,
+		fmt.Sprintf("%d mid-flight, %d returned since the trigger", w.running, since)
+}
+
+// deferredOn reports whether a control handler that returned since mark
+// deferred its delivery on cause.
+func (w *controlWatch) deferredOn(mark int, cause queue.DeferCause) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, res := range w.answered[mark:] {
 		if res.Outcome == queue.OutcomeDefer && res.Cause == cause {
 			return true
 		}
@@ -131,8 +141,9 @@ func (r *drainRig) control(e *Engine) *controlWatch {
 }
 
 // handlersReturn waits until no control handler of e is mid-flight and at
-// least n have returned.
-func (r *drainRig) handlersReturn(t *testing.T, e *Engine, what string, n int) {
+// least n have returned since mark ([controlWatch.mark]). At least, not
+// exactly: a waiter may announce the run again while the case waits.
+func (r *drainRig) handlersReturn(t *testing.T, e *Engine, what string, mark, n int) {
 	t.Helper()
 	w := r.control(e)
 	var seen string
@@ -143,7 +154,7 @@ func (r *drainRig) handlersReturn(t *testing.T, e *Engine, what string, n int) {
 		}
 	}()
 	eventually(t, what, func() bool {
-		done, now := w.returned(n)
+		done, now := w.returned(mark, n)
 		seen = now
 		return done
 	})
@@ -415,6 +426,7 @@ func TestADrainingNodeLeavesACompletionForTheSeatsNextHolder(t *testing.T) {
 	released()
 
 	// THE JOB FINISHES minutes into the drain, and the waiter fires.
+	mark := r.control(e).mark()
 	r.runner.Finish(sandbox.Result{Success: true, Text: "fixed the flaky test"})
 	select {
 	case <-fired:
@@ -426,8 +438,8 @@ func TestADrainingNodeLeavesACompletionForTheSeatsNextHolder(t *testing.T) {
 	eventually(t, "the draining node to defer the completion", func() bool {
 		return r.collected.Load() > 0 || deferred(t, e)
 	})
-	r.handlersReturn(t, e, "the deferred completion's handler to return", 1)
-	if !r.control(e).deferredOn(queue.DeferDraining) {
+	r.handlersReturn(t, e, "the deferred completion's handler to return", mark, 1)
+	if !r.control(e).deferredOn(mark, queue.DeferDraining) {
 		t.Fatal("no control handler deferred the completion on the drain")
 	}
 	if got := e.node.InFlightTurns(); got != turns {
@@ -717,13 +729,14 @@ func TestACompletionRefusedOnAWaitResumesOnceItClears(t *testing.T) {
 			e := r.start(t)
 			r.seedRun(t, e, "t1")
 
+			mark := r.control(e).mark()
 			r.runner.Finish(sandbox.Result{Success: true, Text: "fixed the flaky test"})
 			// TWO REFUSALS: the waiter announced the run again after the
 			// first was acked, which a quiesced attachment would not take.
 			eventually(t, "the waiter's completions to be refused twice", func() bool {
 				return refusals.Load() >= 2
 			})
-			r.handlersReturn(t, e, "the refused completions' handlers to return", 2)
+			r.handlersReturn(t, e, "the refused completions' handlers to return", mark, 2)
 			if deferred(t, e) {
 				t.Fatal("a completion refused on a wait quiesced the seat's control topic")
 			}
