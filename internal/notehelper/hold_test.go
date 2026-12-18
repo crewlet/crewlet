@@ -260,7 +260,7 @@ func TestATryNothingAnsweredIsAskedAgainNoSoonerThanItSays(t *testing.T) {
 //
 // Mutations: take a note already heard; end on a note; take `finished` with work
 // running for `none`; go on after the engine's 401 or 404; ask with nothing to
-// ask; go on once the source is gone.
+// ask; go on once the source is gone; say a note held no work, or all of it.
 func TestWhatEndsARunIsTheEnginesWord(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -270,7 +270,8 @@ func TestWhatEndsARunIsTheEnginesWord(t *testing.T) {
 		want    holdWord
 		tries   int
 	}{
-		"a note":                    {[]engineAnswer{told(`{"do":"say","say":"CLOSING","said":3}`)}, []heldWork{sub}, 2, holdWord{Do: "say", Say: "CLOSING", Said: 3}, 1},
+		"a note":                    {[]engineAnswer{told(`{"do":"say","say":"CLOSING","said":3}`)}, []heldWork{sub}, 2, holdWord{Do: "say", Say: "CLOSING", Said: 3, held: 1}, 1},
+		"a note over nothing":       {[]engineAnswer{told(`{"do":"say","say":"done","said":3}`)}, []heldWork{}, 2, holdWord{Do: "say", Say: "done", Said: 3}, 1},
 		"a note heard, then an end": {[]engineAnswer{told(`{"do":"say","say":"again","said":2}`), told(`{"do":"end","why":"chosen"}`)}, []heldWork{sub}, 2, holdWord{Do: "end", Why: "chosen"}, 2},
 		"a token it knows not":      {[]engineAnswer{{status: 401, engine: true}}, []heldWork{sub}, 0, holdWord{Do: "end"}, 1},
 		"a run no longer known":     {[]engineAnswer{{status: 404, engine: true}}, []heldWork{sub}, 0, holdWord{Do: "end"}, 1},

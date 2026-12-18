@@ -16,9 +16,9 @@ import (
 // runCodexHold is -adapter codex-hold: run by a run's script each time its turn
 // is over, it reports what still runs to the hold route (-hold-env) through the
 // hold client ([holder.hold]), even where nothing runs, so a run whose agent
-// asked a person takes no further turn, and prints `say <n>` (the note in -say,
-// heard once its turn is over: -said), `end 0`, or `none 0` where the run ends
-// as one that asks nothing. What runs is each sub-agent thread still active and
+// asked a person takes no further turn, and prints `say <n> <k>` (the note in
+// -say, heard once its turn is over: -said; k the work running as it was said),
+// `end 0 0`, or `none 0 0` where the run ends as one that asks nothing. What runs is each sub-agent thread still active and
 // the commands a thread not at work left running: a working sub-agent's are its
 // own. Codex opens no turn at a sub-agent's end (0.171.0, measured), so `tells`
 // is false. A look the app-server refuses or does not answer is made again, a
