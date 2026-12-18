@@ -36,7 +36,8 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot"), "a read of a box's files": boxFilesCommand([]string{"a"}),
 		"a chat's point":                   chatPointScript(p, chatPointRead{version: "qwen --version"}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
-		"a harness memory listing's files": memoryListEach(), "a memory clear's listing": memoryNameEach()}
+		"a harness memory listing's files": memoryListEach(), "a memory clear's listing": memoryNameEach(),
+		"an Antigravity run's transcript start": agyTranscriptStart(p), "a turn's beat ended": holdBeatStop(p)}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.
 	savedRelease := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agySupported()}
@@ -71,7 +72,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "chatpoint.go": true,
 		"chattrim.go": true, "claudecode.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexsubagents.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotrepo.go": true, "end.go": true,
-		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true,
+		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
 		"kimicarry.go": true, "muse.go": true, "musetrim.go": true, "opencode.go": true, "opencodeended.go": true,
 		"pi.go": true, "planshed.go": true, "qwenrecall.go": true, "qwenusage.go": true, "threadscount.go": true, "trim.go": true,
