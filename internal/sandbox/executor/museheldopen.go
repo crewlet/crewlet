@@ -77,14 +77,16 @@ BEGIN {
 
 // museHeldOpen is the part of a Muse Code run's script that defines
 // `museheld`, the judge over the session the live count's pointer names
-// ([Paths.CountRecord]), and `museshells`, which the launch runs once Muse
-// has started ([launchWatched]): every [museHeldPoll] seconds while Muse runs
-// and no end is under way, Muse ended through its own end once museheld holds
-// on two polls running over the same lines, so it never ends on one read
-// (a record half-written, a child about to finish), [Paths.MuseHeldOpen] then
-// written where it went within the end's grace. So too, at once, once the engine
-// told the run it is over ([Paths.HoldEnded]), which Muse, waiting on a
-// sub-agent at work, would never be by itself.
+// ([Paths.CountRecord]), and `museshells`, run once Muse has started
+// ([launchWatched]): every [museHeldPoll] seconds while Muse runs and no end is
+// under way, it ends Muse through its own end once museheld holds on two polls
+// over the same lines (never on a half-written record or a child about to
+// finish), then writes [Paths.MuseHeldOpen] where it went within the end's
+// grace; at once, too, once the engine told the run it is over
+// ([Paths.HoldEnded]), as Muse waiting on a sub-agent never ends by itself. It
+// needs no ask's mark: 1.4.25 writes the main session nothing while a blocking
+// Stop hook runs, and the run's terminal only after the Stop that ends the
+// turn, so museheld never holds mid-ask or within a note's turn (measured).
 func museHeldOpen(paths Paths) string {
 	q := shellword.Quote
 	pointer := q(paths.CountRecord())
