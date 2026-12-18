@@ -301,7 +301,7 @@ for c in %[3]s/*; do case ${c##*/} in .*) continue;; esac; [ -d "$c" ] && [ -e "
 // the tool in [Paths.AgyDenied]. A fifth of a second apart: the stream is
 // read whole each time, a few megabytes at most, and its tool's work ends
 // with the harness. Its `kill -0 "$harness"` holds only while the harness's
-// parent waits on it, reaping it, as [overWatch]'s does.
+// parent reaps it, as [overWatch]'s does.
 func agyWatch(paths Paths) string {
 	q := shellword.Quote
 	prog := `BEGIN { n = split(names, a, "|"); for (i = 1; i <= n; i++) d[a[i]] = 1 }
