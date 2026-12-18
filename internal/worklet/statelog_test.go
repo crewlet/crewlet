@@ -365,8 +365,8 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		record.Actor, record.ActorKind = "dev", worklet.AuthorAgent
 		record.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
 		if field.Name == "WorkingFor.Grants" {
-			held := []iam.Grant{iam.GrantWorklet}
-			record.WorkingFor.Grants = &held
+			none := []iam.Grant{} // AN EMPTY PIN, which must still be carried
+			record.WorkingFor.Grants = &none
 		}
 		record.Notify = &worklet.Notify{Kind: worklet.ChangeCreated}
 	case "Project.StuckAfterHours":
