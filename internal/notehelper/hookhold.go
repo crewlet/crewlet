@@ -94,12 +94,13 @@ func (a stopAsk) rest(f flags) (done func()) {
 	}
 }
 
-// ask reports the run's work, read by look, until the engine's word, and is
-// that word with the note last heard: `say` (its number kept in -say), `end`
-// (marked in -ended) or `none`, the last also for every failure, so the finish
-// goes on as one that asks nothing.
+// ask reports the run's work, read by look, and the requests the run has left
+// where left reads them (nil for a run with no cap), until the engine's word,
+// and is that word with the note last heard: `say` (its number kept in -say),
+// `end` (marked in -ended) or `none`, the last also for every failure, so the
+// finish goes on as one that asks nothing.
 func (a stopAsk) ask(ctx context.Context, f flags, getenv func(string) string, stderr io.Writer, name string,
-	look hookLook) (holdWord, int) {
+	look hookLook, left func(context.Context) (*int, error)) (holdWord, int) {
 	logger := log.New(stderr, "notehelper: ", 0)
 	none := holdWord{Do: "none"}
 	budget := time.Duration(f.hookSeconds)*time.Second - hookHoldMargin
@@ -114,6 +115,7 @@ func (a stopAsk) ask(ctx context.Context, f flags, getenv func(string) string, s
 		logger.Printf("%s: nothing was asked: %v", name, err)
 		return none, said
 	}
+	h.requests = left
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	src := newHoldSource()

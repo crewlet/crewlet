@@ -422,9 +422,12 @@ type flags struct {
 	// A Stop hook's ask's and hook-beat's ([stopAsk]): the hook's limit in its
 	// harness, in seconds; the file naming the turn's beat; the file marked as
 	// the engine ends the run; the file naming the main record and its lines
-	// at the launch; and the file marked while a Stop is in flight.
+	// at the launch; the file marked while a Stop is in flight; and where the
+	// run's requests are counted ([hookLeft]).
 	hookSeconds                  int
 	beat, ended, pointer, asking string
+	invocations, children        string
+	daemonStart, daemonLogs      string
 }
 
 // run is the whole program: the exit status for args, the environment

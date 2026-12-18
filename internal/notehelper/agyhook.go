@@ -72,6 +72,13 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 	case in.Event == "PreInvocation" && f.stepCap > 0 && in.Invocation >= f.stepCap:
 		_, _ = io.WriteString(stdout, agyCapAnswer)
 		return exitDone
+	case in.Event == "PreInvocation" && f.invocations != "":
+		// THE REQUEST LET THROUGH, counted for what a Stop reports left ([hookLeft]).
+		if err = agyKeepInvocation(f.invocations, in.Invocation); err != nil {
+			logger.Printf("the request let through could not be counted: %v", err)
+		}
+	}
+	switch {
 	case in.Event == "PreInvocation" && in.Invocation > 0:
 		boundary = boundaryBatch
 	case in.Event == "Stop":
@@ -113,7 +120,12 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 	// but not while its agent rests in this hook, so the engine says it. Its
 	// `end` needs no mark: the hook answers nothing, the run's script keeps the
 	// rest's record and ends the commands (internal/sandbox/executor's agyOver).
-	word, said := ask.ask(ctx, f, getenv, stderr, "agy-hook", newAgyWatch(in.Transcript, in.FullyIdle, f.pointer).look)
+	var left func(context.Context) (*int, error)
+	if f.invocations != "" {
+		left = hookLeft(f.stepCap, agyMade(f.invocations))
+	}
+	word, said := ask.ask(ctx, f, getenv, stderr, "agy-hook", newAgyWatch(in.Transcript, in.FullyIdle, f.pointer).look,
+		left)
 	if word.Do == "say" && writeBlock(stdout, "continue", word.Say, 0) {
 		ask.given(ctx, f, said, stderr)
 	}

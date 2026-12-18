@@ -142,7 +142,8 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	}
 	// TELLS IS FALSE: Grok opens a turn of its own as a sub-agent ends (measured),
 	// but not while its agent rests in this hook, so the engine says it.
-	word, said := ask.ask(ctx, f, getenv, stderr, "grok-hook", grokLook(in.Tasks, in.Transcript))
+	word, said := ask.ask(ctx, f, getenv, stderr, "grok-hook", grokLook(in.Tasks, in.Transcript),
+		hookLeft(f.limit, newGrokDaemonCount(f.daemonStart, f.daemonLogs).made))
 	if word.Do == "say" && writeBlock(stdout, "block", word.Say, 0) {
 		ask.given(ctx, f, said, stderr)
 	}

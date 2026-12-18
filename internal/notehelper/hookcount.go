@@ -1,0 +1,206 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// THE REQUESTS A RESTING RUN HAS LEFT: a Stop hook that asks reports them
+// under the run's cap (-limit, or agy's -step-cap), so the engine never says a
+// note to an agent too short of requests to act on it. Each harness's are
+// counted off the record its run is counted by, by the same rule: agy's
+// main-loop requests by the invocation its PreInvocation last let through,
+// Grok's off its daemon logs and Muse's off its sessions' records, as
+// internal/sandbox/executor's live count reads each.
+
+// hookLeft is the requests a run capped at limit has left once made says what
+// it made; nil for a run with no cap, which reports none.
+func hookLeft(limit int, made func() (int, error)) func(context.Context) (*int, error) {
+	if limit <= 0 {
+		return nil
+	}
+	return func(context.Context) (*int, error) {
+		n, err := made()
+		if err != nil {
+			return nil, err
+		}
+		return new(max(limit-n, 0)), nil
+	}
+}
+
+// agyKeepInvocation keeps in path the main-loop requests begun once the
+// PreInvocation of the invocation-th (from 0) lets it through.
+func agyKeepInvocation(path string, invocation int) error {
+	return writeAtomic(path, []byte(strconv.Itoa(invocation+1)+"\n"))
+}
+
+// agyMade is the main-loop requests path keeps ([agyKeepInvocation]): none
+// where no PreInvocation let one through.
+func agyMade(path string) func() (int, error) {
+	return func() (int, error) {
+		raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		return strconv.Atoi(strings.TrimSpace(string(raw)))
+	}
+}
+
+// grokUsagePrefix opens a Grok Build daemon log's line for one model request
+// (internal/sandbox/executor's grokUsagePrefix), and grokInvocation names the
+// request in it, the same however often the line is written.
+const grokUsagePrefix = "xai-grok-agent-host usage "
+
+var grokInvocation = regexp.MustCompile(`"invocationId":"[^"]*"`)
+
+// grokDaemonCount is a Grok Build run's requests off its daemon logs, by
+// internal/sandbox/executor's storeRequests: each log in logs read from its
+// size at the launch (start, `<size> <name>` a line), whole where it was not
+// listed, every request line counted once by its invocation.
+type grokDaemonCount struct {
+	start, logs string
+	from        map[string]int64
+	tails       map[string]*recordTail
+	seen        map[string]bool
+}
+
+func newGrokDaemonCount(start, logs string) *grokDaemonCount {
+	return &grokDaemonCount{start: start, logs: logs, tails: map[string]*recordTail{}, seen: map[string]bool{}}
+}
+
+// made is [hookLeft]'s count: an error where the launch measured no logs, as
+// the run's own count then has none either.
+func (g *grokDaemonCount) made() (int, error) {
+	if g.from == nil {
+		from, err := readDaemonStart(g.start)
+		if err != nil {
+			return 0, err
+		}
+		g.from = from
+	}
+	logs, err := filepath.Glob(filepath.Join(g.logs, "*.log"))
+	if err != nil {
+		return 0, err
+	}
+	for _, log := range logs {
+		t, ok := g.tails[log]
+		if !ok {
+			t = &recordTail{path: log, off: g.from[filepath.Base(log)]}
+			g.tails[log] = t
+		}
+		if err = t.read(func(line []byte) {
+			if strings.HasPrefix(string(line), grokUsagePrefix) {
+				if id := grokInvocation.Find(line); id != nil {
+					g.seen[string(id)] = true
+				}
+			}
+		}); err != nil {
+			return 0, err
+		}
+	}
+	return len(g.seen), nil
+}
+
+// readDaemonStart is each log's size at the launch, by name.
+func readDaemonStart(path string) (map[string]int64, error) {
+	f, err := os.Open(path) //nolint:gosec // the run's own record, in its work directory
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	from := map[string]int64{}
+	lines := bufio.NewScanner(f)
+	for lines.Scan() {
+		size, name, ok := strings.Cut(lines.Text(), " ")
+		if n, err := strconv.ParseInt(size, 10, 64); ok && err == nil && n >= 0 {
+			from[name] = n
+		}
+	}
+	return from, lines.Err()
+}
+
+// museRequestCount is a Muse Code run's requests off its sessions' records, by
+// internal/sandbox/executor's museTraceCount: the main record the pointer names
+// past its lines at the launch, and each sub-agent's the script names in
+// children (`<lines at the launch> <path>` a line), each request's trace and
+// each compaction's summary requests.
+type museRequestCount struct {
+	pointer, children string
+	tails             map[string]*recordTail
+	n                 int
+}
+
+func newMuseRequestCount(pointer, children string) *museRequestCount {
+	return &museRequestCount{pointer: pointer, children: children, tails: map[string]*recordTail{}}
+}
+
+// made is [hookLeft]'s count.
+func (m *museRequestCount) made() (int, error) {
+	path, skip, err := readRecordPointer(m.pointer)
+	if err != nil {
+		return 0, err
+	}
+	records := map[string]int{path: skip}
+	if raw, err := os.ReadFile(m.children); err == nil { //nolint:gosec // the run's own record
+		for _, line := range strings.Split(string(raw), "\n") {
+			lines, child, ok := strings.Cut(line, " ")
+			if n, err := strconv.Atoi(lines); ok && err == nil && n >= 0 {
+				records[child] = n
+			}
+		}
+	}
+	for path, skip := range records {
+		t, ok := m.tails[path]
+		if !ok {
+			t = &recordTail{path: path, skip: skip}
+			m.tails[path] = t
+		}
+		if err = t.read(m.line); err != nil && !os.IsNotExist(err) {
+			return 0, err
+		}
+	}
+	return m.n, nil
+}
+
+// line counts one session record's requests.
+func (m *museRequestCount) line(raw []byte) {
+	var rec struct {
+		PayloadType string `json:"payload_type"`
+		Payload     struct {
+			Event struct {
+				Kind        string `json:"kind"`
+				Diagnostics []struct {
+					Message *string `json:"message"`
+					Reason  string  `json:"reason"`
+				} `json:"diagnostics"`
+			} `json:"event"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(raw, &rec) != nil || rec.PayloadType != "runtime.session" {
+		return
+	}
+	switch rec.Payload.Event.Kind {
+	case "model_input_trace_recorded":
+		m.n++
+	case "context_compaction_candidate":
+		for _, d := range rec.Payload.Event.Diagnostics {
+			var calls struct {
+				ProviderCalls int `json:"provider_calls"`
+			}
+			if d.Reason == "summary_call_metrics" && d.Message != nil &&
+				json.Unmarshal([]byte(*d.Message), &calls) == nil {
+				m.n += calls.ProviderCalls
+				return
+			}
+		}
+	}
+}

@@ -98,6 +98,10 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.ended, "ended", "", "")
 	set.StringVar(&f.pointer, "pointer", "", "")
 	set.StringVar(&f.asking, "asking", "", "")
+	set.StringVar(&f.invocations, "invocations", "", "")
+	set.StringVar(&f.children, "children", "", "")
+	set.StringVar(&f.daemonStart, "daemon-start", "", "")
+	set.StringVar(&f.daemonLogs, "daemon-logs", "", "")
 	f.digests = digestFlag{}
 	set.Var(f.digests, "skill-digest", "")
 	set.StringVar(&f.rollout, "rollout", "", "")
