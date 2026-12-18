@@ -228,7 +228,7 @@ func TestAHeldCodexRunWhoseServerDiesInItsNoteTurnFailsSayingItsWorkWasLost(t *t
 	t.Parallel()
 	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
 	plantFile(t, filepath.Join(record, "note-server-dies"), "")
-	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1,"wait_seconds":300}`,
+	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 3: what becomes of it?","said":3,"wait_seconds":300}`,
 		`{"do":"end","why":"chosen"}`)
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
 	if _, err := os.Stat(filepath.Join(record, "server-outlived-kill")); err == nil {
@@ -290,6 +290,33 @@ func TestACodexRunWhoseServerDiesInItsDeliveryKeepsItsAnswer(t *testing.T) {
 				t.Errorf("execs %q; want the run's turn and the delivery's", execs)
 			}
 		})
+	}
+}
+
+// A HELD CODEX RUN WHOSE SERVER DIES IN A NOTE SAID OVER NO WORK KEEPS ITS
+// ANSWER, MARKED AS A NOTE THAT DID NOT REACH THE AGENT: nothing ran as the
+// engine said it, so the turn held no work to lose. The note is the engine's
+// second, so its number is not the work it was said over.
+//
+// Mutations: gate the probe on the note's number; print the number, or one,
+// for the work.
+func TestAHeldCodexRunWhoseServerDiesInANoteOverNoWorkKeepsItsAnswer(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, nil)
+	plantFile(t, filepath.Join(record, "note-server-dies"), "")
+	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 2: anything?","said":2,"wait_seconds":300}`,
+		`{"do":"end","why":"finished"}`)
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Hold: route.url})
+	if _, err := os.Stat(filepath.Join(record, "server-outlived-kill")); err == nil {
+		t.Fatal("the stand-in's server outlived its kill -9, so its turn failed with the server still there: " +
+			"the case says nothing of a server gone")
+	}
+	if !res.Success || !strings.HasPrefix(res.Text, "done") || !strings.Contains(res.Text, "engine's note") {
+		t.Errorf("the run collects success %v, %q (%q); want its answer, the note said failed", res.Success,
+			res.Text, res.Error)
+	}
+	if execs := recorded(t, record, "execs"); len(execs) != 2 {
+		t.Errorf("execs %q; want the run's turn and the note's", execs)
 	}
 }
 
