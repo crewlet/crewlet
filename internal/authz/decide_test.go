@@ -659,6 +659,20 @@ func TestTheAuthorityTableDecidesEveryClass(t *testing.T) {
 		{"admin reads any seat's", person("jane.doe", admin),
 			authz.ActionSeatTrailRead, authz.Object{Kind: authz.KindPerson, Owner: "sre"},
 			true, authz.ReasonGrant},
+		// A SEAT'S MEMORY IS DELETED BY WHOEVER READS ITS TRAIL, a person
+		// alone: the executor prompt tells the seat so (prompts.memoryKept).
+		{"a lead deletes from their agent's memory", personLeading("cto"),
+			authz.ActionSeatMemoryDelete, authz.Object{Kind: authz.KindPerson, Owner: "sre"},
+			true, authz.ReasonLead},
+		{"a colleague holding every app deletes nothing", personLeading("sam", iam.Apps...),
+			authz.ActionSeatMemoryDelete, authz.Object{Kind: authz.KindPerson, Owner: "sre"},
+			false, authz.ReasonNotSelf},
+		{"admin deletes from any seat's", person("jane.doe", admin),
+			authz.ActionSeatMemoryDelete, authz.Object{Kind: authz.KindPerson, Owner: "sre"},
+			true, authz.ReasonGrant},
+		{"and the seat itself does not", seat("sre", admin),
+			authz.ActionSeatMemoryDelete, authz.Object{Kind: authz.KindPerson, Owner: "sre"},
+			false, authz.ReasonSeatRefused},
 		// AND THE COMPANY-WIDE TRAIL IS ADMIN'S, whoever leads whom.
 		{"a lead does not read the whole company's trail", personLeading("cto"),
 			authz.ActionAuditRead, authz.Object{Kind: authz.KindCompany},

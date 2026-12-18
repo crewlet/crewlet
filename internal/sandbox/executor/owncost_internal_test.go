@@ -4,6 +4,8 @@ import (
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"math"
+	"os"
+	"os/exec"
 	"reflect"
 	"runtime"
 	"runtime/metrics"
@@ -238,6 +240,54 @@ func TestAReadersCostIsItsOwnAllocations(t *testing.T) {
 	}
 }
 
+// apartChild names, in a child of this binary, the case it runs alone to
+// read the process's counts ([measuredApart]).
+const apartChild = "CREWLET_TEST_MEASURED_APART"
+
+// apartChildTimeout is the child's own hang detector: 10 minutes, 5 times the
+// slowest case measured apart (TestAChainsPassHoldsItsSummaryWithinItsTerm,
+// 114 s under -race on CI's four-core runner), and under make test's 45, so a
+// child that hangs fails with its own goroutine dump.
+const apartChildTimeout = 10 * time.Minute
+
+// measuredApart reports whether t runs in its own child of this binary, where
+// it alone reads the process's counts. Anywhere else it runs t's test again
+// in one, relays what the child logged and fails t where the child did not
+// pass: the package's own process holds what its other cases left, a timer
+// or cleanup whose allocations land in a count, unseen by [requireNoStrays]
+// until it fires. The parent reads nothing, so it waits on its child
+// as a parallel case; the child is not one, so it may set its environment.
+func measuredApart(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv(apartChild) == t.Name() {
+		return true
+	}
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), self, "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v",
+		"-test.timeout="+apartChildTimeout.String())
+	cmd.Env = append(os.Environ(), apartChild+"="+t.Name())
+	out, err := cmd.CombinedOutput()
+	t.Logf("the child measuring apart:\n%s", out)
+	if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+		t.Errorf("the child measuring apart did not pass (%v)", err)
+	}
+	return false
+}
+
+// requireApart fails t unless it runs in its own case's child
+// ([measuredApart]): the counts a measurement reads are the whole process's.
+func requireApart(t testing.TB) {
+	t.Helper()
+	if test, _, _ := strings.Cut(t.Name(), "/"); os.Getenv(apartChild) != test {
+		t.Fatalf("%s reads the whole process's counts, which the package's other cases allocate on; "+
+			"measure in its own child (measuredApart)", t.Name())
+	}
+}
+
 // requireNoStrays fails t, naming each by its stack, when a goroutine runs
 // beside the caller that is not the test binary's own: a measurement read off
 // the process's counts ([allocationsOf], [heldBy], [allocated]) would take its
@@ -253,6 +303,7 @@ func requireNoStrays(t testing.TB) {
 // reads of the cleanup queue.
 func requireNoStraysYielding(t testing.TB, yield func()) {
 	t.Helper()
+	requireApart(t)
 	if err := drainCleanups(yield); err != nil {
 		t.Fatalf("draining the runtime's cleanups before measuring: %v", err)
 	}
@@ -369,6 +420,9 @@ func (w *strayWitness) refusal(measure func(testing.TB)) (said string) {
 //
 // Mutation: drop requireNoStrays from allocationsOf — the measurement goes on.
 func TestAMeasurementRefusesAGoroutineBesideIt(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	stop, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -405,6 +459,9 @@ var cleanupSink atomic.Pointer[[64]byte]
 //
 // Mutation: skip the drain, and the running cleanup is refused as a stray.
 func TestAMeasurementWaitsOutTheRuntimesQueuedCleanups(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	running, release := make(chan struct{}), make(chan struct{})
 	released := false
 	defer func() {
@@ -479,6 +536,9 @@ func TestAPartsOwnAllocationsAreItsFunctionsAlone(t *testing.T) {
 //
 // Mutation: count a refill, or the string cache: this goes red.
 func TestAPoolsChurnIsLeftOutOfAReadsCount(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	in, s := []byte(`"the work so far"`), ""
 	read := func() {
 		if err := jsonv2.Unmarshal(in, &s); err != nil {

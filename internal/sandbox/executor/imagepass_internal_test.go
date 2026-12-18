@@ -442,6 +442,9 @@ func TestACodexRunsFiguresAreReadOffTheLinesOfTheirKinds(t *testing.T) {
 // Mutation: hold an image's bytes, in its part or as a word: a reader's
 // allocation grows with it and a case fails.
 func TestReadingAnImagePastTheBoundHoldsNoneOfIt(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	note := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":` +
 		`"input_text","text":"one"}]}}`
 	hnote := `{"t": "messages", "r": {"id": 3, "role": "user", "content": ` +
@@ -513,9 +516,11 @@ func leastAllocation(t *testing.T, read func() error) uint64 {
 }
 
 // allocated is the bytes read allocates, read off the process's counts with
-// no goroutine but the test binary's own beside it ([requireNoStrays]).
+// no goroutine but the test binary's own beside it ([requireNoStrays]), on
+// one P as [heapOf] reads.
 func allocated(t testing.TB, read func() error) (uint64, error) {
 	t.Helper()
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	requireNoStrays(t)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)

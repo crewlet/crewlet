@@ -8,30 +8,57 @@
 // told to the session that began it, and a shell runs. OpenCode queues a
 // subagent's end to its parent in the same publish and wakes it some 25 ms
 // later, so an ended one counts as work until its parent's next step (2.3.2).
+//
+// WHERE THE RUN ASKS THE ENGINE (the `hold` option, its hold route) the word is
+// the engine's `end` and nothing else: asked each time the main agent rests with
+// a subagent or a shell still running (hold_ask.js). It then stands for good,
+// its first line `STEP ended`, since what is left running is to be stopped.
 
-import { renameSync, rmSync, writeFileSync } from "node:fs"
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+
+import { askHold } from "./hold_ask.js"
 
 // SEEN_IDS is opencode_count.js's window, for its reason: each instance's
 // subscription hears an event, and a copy heard late would undo a later one.
 const SEEN_IDS = 4096
 
+// UNHEARD_MS is how long a note given to the session may go undelivered before
+// it counts as not given: the engine then says it again, under the same id.
+const UNHEARD_MS = 60_000
+
+// PROMPT_MS bounds the call that gives one.
+const PROMPT_MS = 30_000
+
+// NAME_CHARS bounds what a piece of work is named by in a report.
+const NAME_CHARS = 400
+
 const states = (globalThis[Symbol.for("crewlet.over")] ??= new Map())
 
-const stateFor = (file, main) => {
+const stateFor = (file, main, hold, prompt) => {
   let state = states.get(file)
   if (state) return state
   const seen = new Set()
   const parent = new Map()
   const working = new Set()
   const untold = new Set()
-  const shells = new Set()
+  const shells = new Map()
+  const titles = new Map()
   let step = "-"
   let failed = ""
   let begun = false
   let said = ""
+  // told is whether the engine told the run to end; given the number of each note
+  // it said by the id the session was handed it under, note the one whose turn has
+  // not ended, and heard the last whose turn has.
+  let told = false
+  const given = new Map()
+  let note
+  let heard = 0
+  let tell = () => {}
+  const busy = () => !begun || working.has(main) || untold.size > 0
   const say = () => {
-    const over = begun && working.size === 0 && untold.size === 0 && shells.size > 0
-    const word = over ? step + "\n" + failed : ""
+    const over = hold ? told : !busy() && working.size === 0 && shells.size > 0
+    const word = !over ? "" : told && said !== "" ? said : step + (told ? " ended\n" : "\n") + failed
     if (word === said) return
     try {
       if (over) {
@@ -46,13 +73,23 @@ const stateFor = (file, main) => {
   }
   const ended = (session, error) => {
     working.delete(session)
+    if (session === main && note?.delivered) {
+      heard = note.said
+      note = undefined
+    }
     if (session !== main) untold.add(session)
     else if (error !== undefined && failed === "") {
       failed = JSON.stringify({ type: "error", timestamp: Date.now(), sessionID: main, error }) + "\n"
     }
   }
+  // MEASURED on OpenCode 2.3.2, not inferred: a sub-agent runs in a session of
+  // its own, created with its parent's id, and a shell's info.metadata.sessionID
+  // is the session that ran it, the sub-agent's for its own commands.
   const on = {
-    "session.created": (d) => parent.set(d.sessionID, d.parentID),
+    "session.created": (d) => {
+      parent.set(d.sessionID, d.parentID)
+      titles.set(d.sessionID, d.title)
+    },
     "session.execution.started": (d) => {
       if (d.sessionID === main) begun = true
       untold.delete(d.sessionID)
@@ -67,9 +104,76 @@ const stateFor = (file, main) => {
     "session.step.ended": (d) => {
       if (d.sessionID === main) step = d.assistantMessageID
     },
-    "shell.created": (d) => shells.add(d.info?.id),
+    "session.inbox.delivered": (d) => {
+      if (given.has(d.inboxID)) note = { said: given.get(d.inboxID), delivered: true }
+    },
+    "shell.created": (d) => shells.set(d.info?.id, { command: d.info?.command, owner: d.info?.metadata?.sessionID }),
     "shell.exited": (d) => shells.delete(d.id),
     "shell.deleted": (d) => shells.delete(d.id),
+  }
+  if (hold) {
+    const named = (id, kind, name) => ({ id: String(id), kind, name: String(name ?? "").slice(0, NAME_CHARS) })
+    // A SHELL OF A SUBAGENT STILL AT WORK IS THAT SUBAGENT'S: each command it runs
+    // is one (2.3.2), and listed they would have the main agent asked about each.
+    const work = () => [
+      ...[...working].filter((id) => id !== main).map((id) => named(id, "subagent", titles.get(id))),
+      ...[...shells]
+        .filter(([, shell]) => shell.owner === main || !working.has(shell.owner))
+        .map(([id, shell]) => named(id, "shell", shell.command)),
+    ]
+    let asked = false
+    const report = () => {
+      const left = work()
+      const resting = !busy() && note === undefined
+      if (!resting) return asked ? { work: left, said: heard, tells: true, working: true } : null
+      if (left.length === 0) return null
+      asked = true
+      const requests = hold.requests()
+      return { work: left, said: heard, tells: true, ...(requests === undefined ? {} : { requests_left: requests }) }
+    }
+    const changed = askHold({
+      url: hold.url,
+      tries: hold.tries,
+      report,
+      // A REPEAT IS ADMITTED ONCE: OpenCode answers one under an id it holds with
+      // the first (2.3.2), so a note said again is never put to the agent twice.
+      async say(text, number) {
+        if (number === heard) {
+          changed()
+          return true
+        }
+        const id = hold.notes + String(number).padStart(8, "0")
+        given.set(id, number)
+        const mine = { said: number, delivered: false }
+        note = mine
+        tell()
+        const undelivered = () => {
+          if (note !== mine) return false
+          note = undefined
+          tell()
+          return true
+        }
+        setTimeout(undelivered, UNHEARD_MS)
+        try {
+          await Promise.race([prompt({ sessionID: main, id, text }), new Promise((done) => setTimeout(done, PROMPT_MS))])
+        } catch {
+          return !undelivered()
+        }
+        return true
+      },
+      end() {
+        told = true
+        say()
+      },
+    })
+    const key = () => (!busy() && note === undefined ? JSON.stringify(work().map((w) => w.id)) : "")
+    let last = ""
+    tell = () => {
+      const now = key()
+      if (now === last) return
+      last = now
+      changed()
+    }
   }
   state = {
     hear(event) {
@@ -83,6 +187,7 @@ const stateFor = (file, main) => {
       if (read === undefined) return
       read(event.data ?? {})
       say()
+      tell()
     },
   }
   states.set(file, state)
@@ -95,7 +200,19 @@ export default {
     const file = ctx?.options?.file
     const main = globalThis.process?.env?.CREWLET_RUN_SESSION ?? ""
     if (typeof file !== "string" || file === "" || main === "") return undefined
-    const state = stateFor(file, main)
+    const { hold: url, tries, notes, count, cap } = ctx.options
+    // requests is what is left under the run's cap, undefined with none, off the
+    // count opencode_count.js keeps; none left where that cannot be read.
+    const requests = () => {
+      if (!(cap > 0)) return undefined
+      try {
+        return Math.max(0, cap - JSON.parse(readFileSync(count, "utf8")).requests) || 0
+      } catch {
+        return 0
+      }
+    }
+    const asks = typeof url === "string" && url !== "" ? { url, tries, notes, requests } : undefined
+    const state = stateFor(file, main, asks, (note) => ctx.session.prompt(note))
     // For the server's whole life, as opencode_count.js listens.
     const listen = async () => {
       let wait = 100

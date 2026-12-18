@@ -18,6 +18,7 @@ func TestAClosedChatRecordVersionGainsNoField(t *testing.T) {
 		2: {"MessagePost.Asks", "Notify.Answering", "Notify.Asked", "Notify.Asks", "Notify.Held"},
 		3: {"MutationRecord.WorkingFor"},
 		4: {"RecordEnvelope.Op take"},
+		5: {"WorkingFor.Grants"},
 	}
 	got := map[int][]string{}
 	for _, field := range chatlet.VersionedFields() {

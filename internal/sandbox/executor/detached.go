@@ -531,6 +531,9 @@ var _ sandbox.CallIdentifier = (*Runner)(nil)
 // And states how long its harness waits for one call ([Runner.MCPCallCeiling]).
 var _ sandbox.CallCeilinged = (*Runner)(nil)
 
+// Runner says whether its script asks what to do with work still running.
+var _ sandbox.HoldAsker = (*Runner)(nil)
+
 // New wraps a harness in the shared plumbing.
 func New(harness Harness) *Runner {
 	return &Runner{harness: harness, failureBound: sandbox.MaxFailureBytes, lineBound: maxLineBytes, now: time.Now,
@@ -626,6 +629,7 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 		// bytes ([sandbox.ChangeOf]).
 		p.Err()}
 	files = append(files, packFiles(p.SessionCapture())...)
+	files = append(files, p.holdFiles()...)
 	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging()}
 	// EVERY HARNESS'S, not this run's alone: the box may last have run another.
 	// A home file a killed run left holding its settings, the bridge's token

@@ -114,10 +114,12 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 	work.Placer = func(builtin.Actor) builtin.WorkPlacer { return nil }
 	work.Inbox = newFakeTracker()
 	// A SEAT READS THE ATLAS too, so its three tools are a seat's and no
-	// person's alone.
+	// person's alone; and it cancels its own follow-ups with the tool a
+	// person cancels one with.
 	seat, err := builtin.Register(tools.NewRegistry(), builtin.Deps{Work: work,
 		Pages: full.Pages, Knowledge: full.Knowledge, Chat: full.Chat, Code: full.Code,
-		Atlas: builtin.AtlasDeps{Settings: runsAcme}, AtlasRecord: full.AtlasRecord})
+		Atlas: builtin.AtlasDeps{Settings: runsAcme}, AtlasRecord: full.AtlasRecord,
+		FollowUps: full.FollowUps})
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -139,6 +141,8 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 		PlanResets: builtin.SessionPlanResetDeps{Resetter: &resetter{},
 			Org: func() *org.Organization { return company }, Actor: actor},
 		SeatMemory: builtin.SeatMemoryDeleteDeps{Remover: &remover{},
+			Org: func() *org.Organization { return company }, Actor: actor},
+		FollowUps: builtin.FollowUpCancelDeps{Canceller: &canceller{},
 			Org: func() *org.Organization { return company }, Actor: actor},
 		// THE CODE READS AS EVERY SURFACE WIRES THEM (Gitlet and the
 		// requester ceiling's halves) AND ITS WRITES, or the catalogue serves
@@ -275,7 +279,7 @@ var numberWords = []string{"zero", "one", "two", "three", "four", "five", "six",
 	"fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
 	"twenty-one", "twenty-two", "twenty-three", "twenty-four", "twenty-five",
 	"twenty-six", "twenty-seven", "twenty-eight", "twenty-nine", "thirty",
-	"thirty-one", "thirty-two", "thirty-three"}
+	"thirty-one", "thirty-two", "thirty-three", "thirty-four"}
 
 func spelled(t *testing.T, n int) string {
 	t.Helper()

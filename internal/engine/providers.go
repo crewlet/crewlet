@@ -340,9 +340,10 @@
 //
 // While a seat's executor run holds it, the seat's node reads the held inbox
 // with the queue's backlog read, which spends nothing, and files to the run as
-// a wake item each wake from its requester in its conversation, about its work
-// item or about a record its calls wrote, by exact identity ([routeOf],
-// [sandbox.BridgeLog.Wrote]); another writer's never on that rule (ADR-0109).
+// a wake item each wake from its requester under the run's pin in its
+// conversation, about its work item or about a record its calls wrote, by exact
+// identity ([routeOf], [sandbox.BridgeLog.Wrote]); another writer's never on
+// that rule, a write for the requester under another pin included (ADR-0109).
 // One router per busy seat ([Engine.seatRunsMoved]), nudged by the inbox's and
 // lane's streams, an idle dispatch and a backstop ([routeBackstop]); each wake
 // decided once per job. A claimed wake's delivery is skipped `joined`, naming
@@ -355,8 +356,9 @@
 // role's `triage` chain ([runTriage]) and the engine gates it ([gateOf]): input joins as
 // information, a lead's steer as a note ([Engine.fileSteer]), noise only
 // where [absorbable], the rest waits; takes are on receipts (ADR-0168).
-// A wake from neither the run's requester nor a lead of the seat is a
-// turn of its own, decided before any triage (ADR-0109). A waiting person is
+// A wake from neither the run's requester nor a lead of the seat, or one for
+// the requester under another pin ([pinApart]), is a turn of its own, decided
+// before any triage (ADR-0109). A waiting person is
 // told why once ([Engine.tellWaiting]). Runs see each other (ADR-0176).
 package engine
 

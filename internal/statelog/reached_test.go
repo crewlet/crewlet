@@ -97,7 +97,9 @@ func TestOneCheckpointTransactionIsInFlight(t *testing.T) {
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
 	h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
 	loop := h.looping(t)
-	until(t, "the write before the hold", func() bool { return h.runner.Committed().Seq >= 1 })
+	// Acknowledged, so its commit is counted ([statelog.Runner]'s order: the
+	// checkpoint, the Committed hook, the acks).
+	until(t, "the write before the hold", func() bool { return h.fetch.ackCount(1) >= 1 })
 	before := h.applier.batches()
 
 	hold.Arm()
@@ -131,13 +133,16 @@ func TestOneCheckpointTransactionIsInFlight(t *testing.T) {
 	until(t, "the checkpoint catching up once released", func() bool {
 		return h.runner.Committed().Seq == 4
 	})
-	if got := h.applier.batches() - before; got != 2 {
-		t.Errorf("%d transactions committed barriers 2 to 4, want 2 — the held one, "+
-			"and ONE after it carrying both barriers decoded meanwhile", got)
-	}
+	// COUNTED ONLY ONCE ACKNOWLEDGED: a commit moves the checkpoint first and
+	// runs the applier's Committed hook after it, then acks ([statelog.Runner]),
+	// so the checkpoint reading 4 says nothing of the hook that counts it.
 	for seq := uint64(2); seq <= 4; seq++ {
 		until(t, fmt.Sprintf("the barrier at %d acknowledged once committed", seq),
 			func() bool { return h.fetch.ackCount(seq) == 1 })
+	}
+	if got := h.applier.batches() - before; got != 2 {
+		t.Errorf("%d transactions committed barriers 2 to 4, want 2 — the held one, "+
+			"and ONE after it carrying both barriers decoded meanwhile", got)
 	}
 
 	// A RUN WITH ROWS WAITS FOR THE ONE IN FLIGHT.
@@ -165,6 +170,10 @@ func TestOneCheckpointTransactionIsInFlight(t *testing.T) {
 	hold.Release()
 	until(t, "the write committed once the checkpoint before it returned", func() bool {
 		return h.runner.Committed().Seq == 6
+	})
+	// Acknowledged, so counted, as above.
+	until(t, "the write at 6 acknowledged once committed", func() bool {
+		return h.fetch.ackCount(6) >= 1
 	})
 	if got := h.applier.batches() - before; got != 2 {
 		t.Errorf("%d transactions committed the barrier at 5 and the write at 6, "+

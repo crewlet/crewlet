@@ -177,6 +177,13 @@ var brokerStarts = map[string]func(context.Context, Config) (func(), error){
 		}
 		return c.Close, nil
 	},
+	"a broker opened for a restore": func(ctx context.Context, cfg Config) (func(), error) {
+		c, err := OpenRestore(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return func() { _ = c.Seal() }, nil
+	},
 }
 
 // A CASE ABOUT THE DERIVATION GETS THE DERIVED LIMIT: the broker it starts

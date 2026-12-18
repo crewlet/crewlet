@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -175,6 +176,11 @@ func (b *directBox) argv(cmd string) []string {
 
 func (b *directBox) ID() string   { return b.layout.id }
 func (b *directBox) Home() string { return b.layout.home() }
+
+// HostPlatform is the box's kernel and arch, by Go's names: the engine's own,
+// as a direct box runs on its host, so a program built for it is picked with no
+// question of the box (internal/sandbox/executor's note helper).
+func (b *directBox) HostPlatform() (goos, goarch string) { return runtime.GOOS, runtime.GOARCH }
 
 // TempRootEnv is every variable a process in a host box takes its temporary
 // directory from, each pointed at the box's own .tmp.
@@ -778,21 +784,16 @@ func (b *containerBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (
 // so `docker exec` returns at once while the job runs under the container's
 // PID 1, started with --init to reap it: kill(0) reads a zombie as ALIVE.
 //
-// It also RECORDS THE JOB'S PROCESS GROUP ([boxLayout.groupFile]), which only
-// this exec can name: runc makes an exec's first process a session leader, and
-// a backgrounded job stays in its shell's group, so one signal to that group
-// reaches the whole job and spares the container's main process, as
-// [containerBox.KillJob] must. The shell exits at once, so $! leads no group
-// and only the kernel's word read here names it. A runtime whose exec leads no
-// session of its own records none ([containerBox.recordGroup]). Direct mode
-// spawns the job in its own session and needs none of this.
+// It also RECORDS WHEN THE JOB STARTED ([boxLayout.startFile]), by which its
+// kill tells the job's processes from the box's others (sweep.go), read by
+// this shell before the job exists ([jobGap]).
 func (b *containerBox) StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error) {
-	// THE LAST JOB'S GROUP GOES BEFORE THIS ONE STARTS, so a start failing part
+	// THE LAST JOB'S RECORD GOES BEFORE THIS ONE STARTS, so a start failing part
 	// way leaves this job with none, never with that one's.
-	if err := removeRecord(b.layout, groupRecord); err != nil {
-		localLog.Warn("local_sandbox_job_group_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
+	if err := removeRecord(b.layout, startRecord); err != nil {
+		localLog.Warn("local_sandbox_job_start_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
 	}
-	args, err := b.execArgv(cmd+" & "+groupReport, opts)
+	args, err := b.execArgv(startJob(cmd), opts)
 	if err != nil {
 		return "", err
 	}
@@ -809,7 +810,7 @@ func (b *containerBox) StartBackground(ctx context.Context, cmd string, opts Exe
 		return "", localErrorf("container sandbox %s could not start a background job: %s",
 			b.layout.id, detail)
 	}
-	b.recordGroup(result.Stdout, pid)
+	b.recordStart(result.Stdout, pid)
 	// THIS PROCESS SAW IT START, as for a direct box ([witnessJob]).
 	witnessJob(b.layout)
 	localLog.Info("local_sandbox_job_started",
@@ -879,50 +880,17 @@ func (b *containerBox) state(ctx context.Context) (string, error) {
 	return "", nil
 }
 
-// groupReport is what a container box's exec prints after backgrounding the
-// job ([containerBox.StartBackground]): a line naming the exec shell's pid and
-// the job's process group (field 5 of /proc/<pid>/stat, counted after the LAST
-// ") " since the command name is the process's to choose), then the job's pid
-// alone on the last line for [trailingPID]. An unreadable stat names no group.
-const groupReport = `p=$!; read -r s < /proc/$p/stat; s=${s##*) }; set -- $s; echo "` + groupLine + ` $$ $3"; echo "$p"`
-
-// groupLine opens [groupReport]'s line.
-const groupLine = "crewlet-group"
-
-// reportedGroup is the exec shell's pid and the job's process group that
-// [groupReport] printed, false where it printed no line naming both.
-func reportedGroup(output string) (shell, group int, ok bool) {
-	lines := strings.Split(output, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		fields := strings.Fields(lines[i])
-		if len(fields) == 0 || fields[0] != groupLine {
-			continue
-		}
-		if len(fields) != 3 {
-			return 0, 0, false
-		}
-		shell, shellErr := strconv.Atoi(fields[1])
-		group, groupErr := strconv.Atoi(fields[2])
-		return shell, group, shellErr == nil && groupErr == nil
+// recordStart records the job as its exec reported it ([startReport]), for its
+// kill ([containerBox.KillJob]); where it reported nothing, which is said, the
+// kill reads the job's start off its first process.
+func (b *containerBox) recordStart(output, pid string) {
+	job, ok := reportedStart(output)
+	err := errors.New("the container's exec named no start")
+	if ok {
+		err = writeRecord(b.layout, startRecord, fmt.Appendf(nil, "%d %d %s", job.start, job.group, pid))
 	}
-	return 0, 0, false
-}
-
-// recordGroup records the job's process group as its exec reported it
-// ([groupReport]), only where that group is the exec shell's own; otherwise it
-// logs that none was recorded, since [containerBox.KillJob] can then name the
-// group only where an exec's own session leads it.
-func (b *containerBox) recordGroup(output, pid string) {
-	shell, group, ok := reportedGroup(output)
-	if !ok || group != shell || group < 2 {
-		localLog.Info("local_sandbox_job_group_unrecorded", "sandbox_id", b.layout.id, "pid", pid,
-			"detail", "the container's exec did not lead a process group of its own, so a kill of the "+
-				"job signals nothing of it unless an exec's own session leads the group its first "+
-				"process is in, and the box's reclaim ends it")
-		return
-	}
-	if err := writeRecord(b.layout, groupRecord, []byte(strconv.Itoa(group)+" "+pid)); err != nil {
-		localLog.Warn("local_sandbox_job_group_unrecorded", "sandbox_id", b.layout.id, "pid", pid,
+	if err != nil {
+		localLog.Warn("local_sandbox_job_start_unrecorded", "sandbox_id", b.layout.id, "pid", pid,
 			"error", err.Error())
 	}
 }
@@ -934,59 +902,18 @@ func (b *containerBox) EndJob(ctx context.Context, _ string, script int) error {
 	return endByKill(ctx, b, script)
 }
 
-// KillJob implements [Sandbox] in the container: the job's own process group,
-// sparing the container's main process, which the following read execs beside:
-// the group recorded at start ([containerJobGroup]), or else the one its first
-// process is in where an exec's own session leads it ([killFirstProcessGroup]).
-//
-// A JOB WHOSE GROUP NEITHER NAMES IS SIGNALLED NOTHING ([ErrNoJobGroup]), never
-// its first process alone: that is the runner's wrapper, whose death reads as
-// the job ended ([containerBox.Job]) while its script and harness, children a
-// signal to it does not reach, go on writing to a session taken as final. Left
-// alone, the job reads as running until the box's reclaim ends it.
+// KillJob implements [Sandbox] in the container, by one sweep of it (sweep.go).
 func (b *containerBox) KillJob(ctx context.Context, commandID string) error {
 	pid, err := strconv.Atoi(commandID)
 	if err != nil || pid <= 1 {
 		return localErrorf("container sandbox %s: job handle %q is not a process id", b.layout.id, commandID)
 	}
-	script := killFirstProcessGroup(pid)
-	if group, ok := containerJobGroup(b.layout, pid); ok {
-		script = killScript("-" + strconv.Itoa(group))
-	}
+	script := sweepKnown(containerJobStart(b.layout, pid), pid) + sweepScan + sweepReady + sweepEnd
 	res, err := b.Exec(ctx, script, ExecOptions{Cwd: DefaultHome})
 	if err != nil {
 		return fmt.Errorf("container sandbox %s: ending its job: %w", b.layout.id, err)
 	}
-	if lastLine(res.Stdout) == killUngrouped {
-		return fmt.Errorf("container sandbox %s: job %d recorded no process group as it started, and its "+
-			"first process is gone or in a group no exec's own session leads: %w", b.layout.id, pid, ErrNoJobGroup)
-	}
-	if res.ExitCode != 0 {
-		return localErrorf("container sandbox %s: ending its job failed with exit %d: %s",
-			b.layout.id, res.ExitCode, strings.TrimSpace(res.Stderr))
-	}
-	return nil
-}
-
-// killUngrouped is what [killFirstProcessGroup] prints where it names no
-// group, having signalled nothing.
-const killUngrouped = "crewlet-kill-ungrouped"
-
-// killFirstProcessGroup is the script that kills, in the container, the
-// process group a job's first process (pid) is in, read off the kernel at the
-// kill, for a job whose start recorded none. Only where that group is one an
-// exec's own session leads (its id equal to the session's, fields 5 and 6 of
-// /proc/<pid>/stat counted as [groupReport] counts; 2 or more; not the killing
-// shell's own): runc's group for every exec, never the container's main
-// process's. Anywhere else it prints [killUngrouped] and signals nothing: a
-// first process gone, a runtime whose exec leads no session (the group reads
-// as 0), a group of a session another process leads.
-//
-// READ AND SIGNALLED IN ONE EXEC: between two execs the pid could be reissued.
-func killFirstProcessGroup(pid int) string {
-	return fmt.Sprintf(`if read -r s < /proc/%d/stat; then s=${s##*) }; set -- $s; fi 2> /dev/null
-if [ "${3:-0}" = "${4:-}" ] && [ "$3" -ge 2 ] 2> /dev/null && [ "$3" != "$$" ]; then g=-$3; else echo %s; exit 0; fi
-`, pid, killUngrouped) + killScript(`"$g"`)
+	return swept(b.layout.id, pid, res)
 }
 
 // trailingPID is the last numeric line of output, the backgrounded job's pid:

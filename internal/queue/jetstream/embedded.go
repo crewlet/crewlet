@@ -126,6 +126,9 @@ type embeddedServer struct {
 	// dirLock holds the configured StoreDir until the server has stopped
 	// writing there ([StoreDirLock]). Nil for a scratch store and a leaf.
 	dirLock *flock.Lock
+	// storeDir is the configured StoreDir dirLock holds, which [Coordination.Seal]
+	// syncs; empty with dirLock.
+	storeDir string
 	// clustered decides whether anything waits for a metadata leader.
 	clustered bool
 	// metaGroup is whether this member runs a metadata group at all:
@@ -875,11 +878,15 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// Once a start, the keys this broker presents and accepts and where it
 	// listens, so a rotation's progress reads node by node.
 	auth.logKeys(openListeners(ns, routing, servesLeaves))
-	return &embeddedServer{
+	e := &embeddedServer{
 		ns: ns, started: started, death: death,
 		scratch: scratch, dirLock: dirLock, clustered: clustered, metaGroup: metaGroup, leaf: leaf,
 		auth: auth, tunnel: tun, pings: pings,
-	}, nil
+	}
+	if dirLock != nil {
+		e.storeDir = opts.StoreDir
+	}
+	return e, nil
 }
 
 // StoreDirLock is the lock file an embedded member holds inside its configured
@@ -1307,9 +1314,23 @@ func (e *embeddedServer) connect(at watched, as processUser) (*nats.Conn, error)
 // names). A leaf's tunnel closes after its server has closed the link through
 // it; closed first, it would cut a link the server re-dials into nothing.
 func (e *embeddedServer) shutdown() {
+	_ = e.shutdownSynced(nil)
+}
+
+// shutdownSynced is [embeddedServer.shutdown] that hands the stopped server's
+// store directory to sync before letting it go, so what sync makes durable is
+// all the server wrote (bar the late write [Server.Shutdown] names) and no
+// other broker writes there meanwhile. A nil sync, or no configured store
+// directory, syncs nothing.
+func (e *embeddedServer) shutdownSynced(sync func(dir string) error) error {
 	shutdownAndClean(e.ns, e.started, e.scratch)
 	e.tunnel.close()
+	var err error
+	if sync != nil && e.storeDir != "" {
+		err = sync(e.storeDir)
+	}
 	e.dirLock.Release()
+	return err
 }
 
 // stoppable is the half of a nats-server that [shutdownAndClean] drives, and

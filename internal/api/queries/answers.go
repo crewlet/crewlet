@@ -398,6 +398,11 @@ type Sources struct {
 	// Nil leaves `executor_sessions` and `executor_session` unregistered.
 	ExecutorSessions ExecutorSessions
 
+	// FollowUps is the seats' follow-ups (ADR-0212), read through the
+	// estate router. Nil leaves `seat_followups` and `followups_for_me`
+	// unregistered.
+	FollowUps FollowUps
+
 	// HarnessMemory is the files each seat's harness keeps between turns,
 	// read through the estate router and opened out of their sealed objects
 	// on this node (harnessmemory.go). Nil leaves `seat_harness_memory` and
@@ -1037,6 +1042,13 @@ func Register(r *Registry, s Sources) {
 			// same object: the trail too (see executorsessionplans.go).
 			r.Register("executor_session_plans", DecidedBy(authz.ActionSeatTrailRead), s.executorSessionPlans)
 		}
+	}
+	if s.FollowUps != nil {
+		// A SEAT'S PENDING FOLLOW-UPS, each its model's words: the seat's
+		// trail, read by the seat, its lead and an admin, as its sessions are.
+		r.Register("seat_followups", DecidedBy(authz.ActionSeatTrailRead), s.seatFollowUps)
+		// AND A PERSON'S OWN, every seat's working for them in one read.
+		r.Register("followups_for_me", DecidedBy(authz.ActionFollowUpsForMe), s.followUpsForMe)
 	}
 	if s.Retention != nil {
 		// THE DEPLOYMENT'S. The answer names every node in the fleet, its

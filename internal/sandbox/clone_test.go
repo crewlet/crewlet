@@ -196,20 +196,20 @@ func fill(paths []string) {
 func TestTheCloneRecipesAreTheirShapes(t *testing.T) {
 	t.Parallel()
 	coding := `if [ ! -e 'web'/.git ]; then
-  git clone --quiet --single-branch --filter=blob:none --no-checkout -- "$CREWLET_GIT_URL"/'web.git' 'web' &&
-  git -C 'web' sparse-checkout set --cone --skip-checks -- 'src' 'docs' &&
-  git -C 'web' fetch --quiet --no-tags --filter=blob:none origin '` + cloneBase + `' &&
-  git -C 'web' checkout --quiet -B 'seats/swe/ENG-7' '` + cloneBase + `'
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "$CREWLET_GIT_URL"/'web.git' 'web' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' sparse-checkout set --cone --skip-checks -- 'src' 'docs' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' fetch --quiet --no-tags --filter=blob:none origin '` + cloneBase + `' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' checkout --quiet -B 'seats/swe/ENG-7' '` + cloneBase + `'
 fi`
 	empty := `if [ ! -e 'web'/.git ]; then
-  git clone --quiet --single-branch --filter=blob:none --no-checkout -- "$CREWLET_GIT_URL"/'web.git' 'web' &&
-  git -C 'web' symbolic-ref HEAD 'refs/heads/seats/swe/ENG-7'
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "$CREWLET_GIT_URL"/'web.git' 'web' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' symbolic-ref HEAD 'refs/heads/seats/swe/ENG-7'
 fi`
 	single := `if [ ! -e 'web'/.git ]; then
-  git init --quiet 'web' && git -C 'web' remote add origin "$CREWLET_GIT_URL"/'web.git' &&
-  git -C 'web' fetch --quiet --no-tags --depth=1 --filter=blob:none origin '` + cloneBase + `' &&
-  git -C 'web' sparse-checkout set --cone --skip-checks -- 'src' 'docs' &&
-  git -C 'web' checkout --quiet --detach '` + cloneBase + `'
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false init --quiet 'web' && git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' remote add origin "$CREWLET_GIT_URL"/'web.git' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' fetch --quiet --no-tags --depth=1 --filter=blob:none origin '` + cloneBase + `' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' sparse-checkout set --cone --skip-checks -- 'src' 'docs' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' checkout --quiet --detach '` + cloneBase + `'
 fi`
 	noCone := cloned()
 	noCone.Paths, noCone.Base = nil, ""
@@ -264,6 +264,7 @@ func TestACloneStepsValuesArriveAsLiteralArguments(t *testing.T) {
 	t.Parallel()
 	const url = "https://git.example.com/box/git"
 	stub := gittest.Fake(t, "git version 2.56.0", `{ for arg in "$@"; do printf '%s\037' "$arg"; done; printf '\n'; } >> "$STUB_CALLS"
+while [ "$1" = -c ]; do shift 2; done
 case "$1" in
 clone|init)
   for dir in "$@"; do :; done
@@ -274,6 +275,9 @@ exit 0`)
 	r.Branch = `seats/swe/a$(touch${IFS}x)'b`
 	r.Paths = []string{"src", "dir with 'quote'", "[odd]", "!bang"}
 	cone := []string{"src", "dir with 'quote'", "[odd]", "!bang"}
+	boxed := func(args ...string) []string {
+		return append([]string{"-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false"}, args...)
+	}
 
 	run := func(t *testing.T, box string, step sandbox.SetupStep) [][]string {
 		t.Helper()
@@ -308,10 +312,10 @@ exit 0`)
 		box := t.TempDir()
 		calls := run(t, box, step)
 		want := [][]string{
-			{"clone", "--quiet", "--single-branch", "--filter=blob:none", "--no-checkout", "--", url + "/web.git", "web"},
-			append([]string{"-C", "web", "sparse-checkout", "set", "--cone", "--skip-checks", "--"}, cone...),
-			{"-C", "web", "fetch", "--quiet", "--no-tags", "--filter=blob:none", "origin", cloneBase},
-			{"-C", "web", "checkout", "--quiet", "-B", r.Branch, cloneBase},
+			boxed("clone", "--quiet", "--single-branch", "--filter=blob:none", "--no-checkout", "--", url+"/web.git", "web"),
+			boxed(append([]string{"-C", "web", "sparse-checkout", "set", "--cone", "--skip-checks", "--"}, cone...)...),
+			boxed("-C", "web", "fetch", "--quiet", "--no-tags", "--filter=blob:none", "origin", cloneBase),
+			boxed("-C", "web", "checkout", "--quiet", "-B", r.Branch, cloneBase),
 		}
 		sameCalls(t, calls, want)
 		if _, err := os.Stat(filepath.Join(box, "x")); !errors.Is(err, os.ErrNotExist) {
@@ -332,9 +336,9 @@ exit 0`)
 		}
 		box := t.TempDir()
 		sameCalls(t, run(t, box, step), [][]string{
-			{"clone", "--quiet", "--single-branch", "--filter=blob:none", "--no-checkout", "--", url + "/web.git", "web"},
-			append([]string{"-C", "web", "sparse-checkout", "set", "--cone", "--skip-checks", "--"}, cone...),
-			{"-C", "web", "symbolic-ref", "HEAD", "refs/heads/" + r.Branch},
+			boxed("clone", "--quiet", "--single-branch", "--filter=blob:none", "--no-checkout", "--", url+"/web.git", "web"),
+			boxed(append([]string{"-C", "web", "sparse-checkout", "set", "--cone", "--skip-checks", "--"}, cone...)...),
+			boxed("-C", "web", "symbolic-ref", "HEAD", "refs/heads/"+r.Branch),
 		})
 		noHook(t, box, "the empty repository's clone")
 	})
@@ -348,11 +352,11 @@ exit 0`)
 		}
 		box := t.TempDir()
 		sameCalls(t, run(t, box, step), [][]string{
-			{"init", "--quiet", "web"},
-			{"-C", "web", "remote", "add", "origin", url + "/web.git"},
-			{"-C", "web", "fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", "origin", cloneBase},
-			append([]string{"-C", "web", "sparse-checkout", "set", "--cone", "--skip-checks", "--"}, cone...),
-			{"-C", "web", "checkout", "--quiet", "--detach", cloneBase},
+			boxed("init", "--quiet", "web"),
+			boxed("-C", "web", "remote", "add", "origin", url+"/web.git"),
+			boxed("-C", "web", "fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", "origin", cloneBase),
+			boxed(append([]string{"-C", "web", "sparse-checkout", "set", "--cone", "--skip-checks", "--"}, cone...)...),
+			boxed("-C", "web", "checkout", "--quiet", "--detach", cloneBase),
 		})
 		noHook(t, box, "a check's checkout")
 	})
@@ -602,5 +606,30 @@ func noHook(t *testing.T, box, what string) {
 	if _, err := os.Lstat(filepath.Join(box, "web", ".git", "hooks", "prepare-commit-msg")); !errors.Is(err,
 		os.ErrNotExist) {
 		t.Errorf("%s has a commit hook (%v): a commit's attribution is its run's, never a checkout's", what, err)
+	}
+}
+
+// NO GIT THE ENGINE RUNS IN A BOX DETACHES ITS MAINTENANCE: a clone may run
+// while the job does (`code_checkout`), and what detaches then is the job's to
+// the sweep that ends it, so it would be ended half done.
+//
+// Mutation: drop either setting from a git the recipes run, and a recipe goes
+// red.
+func TestNoGitTheEngineRunsInABoxDetachesItsMaintenance(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		r       sandbox.RunRepo
+		purpose sandbox.ClonePurpose
+	}{{cloned(), sandbox.CloneCoding}, {checked(), sandbox.CloneSingleSHA}} {
+		step, err := sandbox.CloneRecipe(tc.r, tc.purpose)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runs := strings.Count(step.Commands[0], "git ") - strings.Count(step.Commands[0], ".git ")
+		held := strings.Count(step.Commands[0], "git -c gc.autoDetach=false -c maintenance.autoDetach=false ")
+		if runs == 0 || held != runs {
+			t.Errorf("%s: %d of its %d gits keep their maintenance from detaching:\n%s", tc.purpose, held, runs,
+				step.Commands[0])
+		}
 	}
 }

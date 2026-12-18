@@ -30,7 +30,8 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { CHART_ORG } from "~/test/orgchart.ts";
-import { Router } from "~/app/router.tsx";
+import { Router, href } from "~/app/router.tsx";
+import { FOLLOWUP_SCOPE } from "~/contract/followups.ts";
 import { pinZoneForTest } from "~/lib/prefs.ts";
 import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
 import type { ScheduleRow } from "~/protocol/index.ts";
@@ -568,6 +569,34 @@ test("a fire with no recorded tick draws the empty value, never the epoch", asyn
   const runs = gridWith(container, "For the tick");
   expect(runs.textContent).not.toMatch(/1969|1970/);
   expect(runs.textContent).toContain("No time recorded");
+});
+
+// A FOLLOW-UP'S FIRE HAS NO SCHEDULE PAGE: its row is named "Follow-up",
+// scoped to the seat that scheduled it rather than its id in a pill, and opens
+// that seat's Schedules, which lists the follow-up, never a schedule address
+// nothing answers.
+//
+// Mutation: link a follow-up's fire as a schedule's, or draw its scope by id,
+// and this reads otherwise.
+test("a follow-up's fire is named as one, scoped to its seat, and opens the seat's Schedules", async () => {
+  const id = "6f1c2a9e-3b7d-4c5a-9e8f-0a1b2c3d4e5f";
+  const { container } = await mountScreen(undefined, {
+    runs: [
+      fire({
+        scope_type: FOLLOWUP_SCOPE,
+        scope_id: id,
+        scope_name: id,
+        schedule_name: id,
+        target_handle: "swe",
+      }),
+    ],
+  });
+  const runs = gridWith(container, "For the tick");
+  expect(runs.textContent).toContain("Follow-up");
+  expect(runs.textContent).not.toContain(id);
+  const links = [...runs.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+  expect(links).toContain(href(["company", "org", "seats", "swe"], { tab: "schedules" }));
+  expect(links.some((l) => l?.includes(`schedules/${FOLLOWUP_SCOPE}`))).toBe(false);
 });
 
 // A SEAT'S CUT NAME IS READ WHOLE ON HOVER, with the handle beside it: the

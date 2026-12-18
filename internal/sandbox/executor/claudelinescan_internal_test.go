@@ -1355,11 +1355,14 @@ func TestAResetReaderReadsAsAFreshOne(t *testing.T) {
 // type, a leg's answer) leave the reader that read them holding no more than
 // one that read ordinary lines but the capture buffer its scanner keeps
 // ([jsonscan.Scanner.Capture]): under twice threadValueMax more, where the 17
-// buffers kept would hold 17 times it. Not parallel: what a reader holds is
-// read off the heap.
+// buffers kept would hold 17 times it. What a reader holds is read off the
+// heap, in a child of its own ([measuredApart]).
 //
 // Mutation: keep every scratch buffer whatever it grew to.
 func TestAReaderKeepsNoScratchALineOfLongValuesGrew(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	ctx := t.Context()
 	long := `"` + strings.Repeat("x", threadValueMax-2) + `"`
 	held := func(member string) uint64 {
@@ -1598,11 +1601,15 @@ func scanCallsHeld(each, head int) int {
 // and one call more fails it closed; a line writing `message` twice, each
 // fitting, fails; a value of [threadValueMax] bytes reads and one byte more
 // fails; and a line past either bound is still classed by a later fault or
-// by its head. Not parallel: what a line holds is read off the heap.
+// by its head. What a line holds is read off the heap, in a child of its own
+// ([measuredApart]).
 //
 // Mutation: charge an array by its header, or a call without its strings, its
 // target, or before its type; refund a replaced frame; drop the value bound.
 func TestALinesFactsAreHeldToTheBound(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	ctx := t.Context()
 	small := `{"type":"tool_result","tool_use_id":"a"}`
 	target := strings.Repeat("a", claudeAgentMaxBytes)

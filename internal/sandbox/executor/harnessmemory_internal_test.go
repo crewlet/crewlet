@@ -7,6 +7,7 @@ import (
 	"path"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,9 +26,9 @@ import (
 // spend reader); every pin names its layer and what is above it; an on row
 // names its stream's web marks, or why it has none (NoWebMarks).
 //
-// Mutations, each red: drop a row; empty a Why; name an unkept format; scope a
-// memoryNone row; leave a background unsaid; give an on row neither pins nor
-// Unswitched, or both, or an off row one; drop an on row's WebMarks unsaid.
+// Mutations, each red: drop a row; empty a Why or an on row's Name; name an
+// unkept format; scope a none row; leave a background unsaid; give an on row
+// neither pins nor Unswitched, or both, or an off row one; drop WebMarks.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
@@ -52,6 +53,10 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 		if on != (row.Root != nil) || on != (len(row.Scopes) > 0) || (!on && len(row.Formats) > 0) {
 			t.Errorf("%s's %s row names root %v, %d scopes and %d formats: an on row names a root and its "+
 				"scopes, no other row any", name, row.State, row.Root != nil, len(row.Scopes), len(row.Formats))
+		}
+		if on != (row.Name != "") {
+			t.Errorf("%s's %s row is named %q: an on row names its harness for the seat's prompt, no other row",
+				name, row.State, row.Name)
 		}
 		if on && row.Loader == "" {
 			t.Errorf("%s's memory is on and its row says not what its loader reads", name)
@@ -193,12 +198,13 @@ func memoryScopePaths(paths Paths) []string {
 // EVERY MEMORY PIN IS WHERE ITS LAYER SAYS: each switch a row of
 // [harnessMemory] pins is in what its runner's launch writes at that layer,
 // at the row's value: Claude Code's pinned `--settings` copy, Qwen Code's
-// system-tier settings, Codex's `-c` command line and Hermes's managed overlay. A row's word for its
-// layer is thus the launch's, not a claim beside it.
+// system-tier settings, Codex's `-c` command line, Grok's command line and
+// Hermes's managed overlay. A row's word for its layer is thus the launch's,
+// not a claim beside it.
 //
-// Mutations, each red: drop `features.memories=false` from codexPosture;
-// leave autoDreamEnabled out of Claude Code's pinned copy; pin a row's switch
-// at a layer its launch does not write.
+// Mutations, each red: drop `features.memories=false` from codexPosture; drop
+// `--no-memory` from grokScript; leave autoDreamEnabled out of Claude Code's
+// pinned copy; pin a row's switch at a layer its launch does not write.
 func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/crewlet"}
@@ -209,6 +215,7 @@ func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true))},
 		CodexName:    {layerCLIFlag: codexOverrides(codexPosture(req))},
 		HermesName:   {layerManaged: flatSettings(t, hermesOverlayOf(t))},
+		GrokName:     {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace))},
 	}
 	pins := 0
 	for name, row := range harnessMemory {
@@ -271,6 +278,27 @@ func codexOverrides(argv []string) map[string]string {
 		}
 		k, v, _ := strings.Cut(strings.Trim(argv[i+1], "'"), "=")
 		out[k] = strings.Trim(v, `"`)
+	}
+	return out
+}
+
+// grokFlags is each `--` flag of the grok command line in a Grok run's
+// script, valued "": a pin at Grok's command line is a flag the launch passes.
+func grokFlags(t *testing.T, script string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for line := range strings.Lines(script) {
+		if !strings.Contains(line, "grok --output-format") {
+			continue
+		}
+		for _, f := range strings.Fields(line) {
+			if strings.HasPrefix(f, "--") {
+				out[f] = ""
+			}
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("a Grok run's script runs no grok command line")
 	}
 	return out
 }
@@ -384,6 +412,36 @@ func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 	} {
 		if got := memoryNotes(rows, tc.chain); got != tc.want {
 			t.Errorf("chain %v: note %q, want %q", tc.chain, got, tc.want)
+		}
+	}
+}
+
+// A CHAIN'S KEEPERS ARE EACH CARRYING HARNESS ONCE, in chain order, by the
+// name its model knows, and a member whose memory does not travel with the
+// seat (off, none, or a runner with no row) makes the chain one a run can
+// start without the seat's memory on.
+func TestAChainsMemoryKeepersNameEachCarryingHarnessOnceAndSayWhereNone(t *testing.T) {
+	t.Parallel()
+	rows := map[string]memoryStore{
+		"a":    {State: memoryOn, Name: "A Code"},
+		"b":    {State: memoryOn, Name: "B Agent"},
+		"off":  {State: memoryOff},
+		"none": {State: memoryNone},
+	}
+	for _, tc := range []struct {
+		chain   []string
+		keepers []string
+		unkept  bool
+	}{
+		{[]string{"a"}, []string{"A Code"}, false},
+		{[]string{"a", "b", "a"}, []string{"A Code", "B Agent"}, false},
+		{[]string{"b", "off", "a"}, []string{"B Agent", "A Code"}, true},
+		{[]string{"none"}, nil, true},
+		{[]string{"unknown", "a"}, []string{"A Code"}, true},
+	} {
+		keepers, unkept := memoryKeepers(rows, tc.chain)
+		if !slices.Equal(keepers, tc.keepers) || unkept != tc.unkept {
+			t.Errorf("chain %v: keepers %q, unkept %v; want %q, %v", tc.chain, keepers, unkept, tc.keepers, tc.unkept)
 		}
 	}
 }

@@ -226,9 +226,9 @@ func TestARunsCheckoutCarriesWhomItsTurnWorksFor(t *testing.T) {
 		want *types.WorkingFor
 	}{
 		{"a colleague's ask", func(turn *turnctx.Turn) { turn.Requester = "agent-ceo" },
-			&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "agent-ceo"}},
+			heldByCodeRequester("agent-ceo")},
 		{"a person's ask", func(turn *turnctx.Turn) { turn.Requester = "founder" },
-			&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"}},
+			heldByCodeRequester("founder")},
 		{"a credential's write", func(turn *turnctx.Turn) {
 			turn.RequesterLogin, turn.RequesterApps = "token:ci", []iam.Grant{iam.GrantGitlet, iam.GrantWorklet}
 		}, &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci",

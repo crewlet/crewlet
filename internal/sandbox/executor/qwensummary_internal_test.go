@@ -339,6 +339,9 @@ const (
 // Mutation: read each compaction's payload a second time apart from the
 // walk: this goes red.
 func TestAQwenSummaryAddsOnlyItsWordsToTheWalk(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	const session = "11111111-2222-4333-8444-000000002020"
 	summary := strings.Repeat("the work so far ", 512) + "and on."
 	record := strings.Join([]string{

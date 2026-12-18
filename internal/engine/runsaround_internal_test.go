@@ -21,6 +21,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
@@ -76,6 +77,13 @@ func (r *runsRig) launch(t *testing.T, turn, requester, harness, task, item stri
 	if item != "" {
 		run.WorkItem = &types.WorkItem{Backend: types.WorkWorklet, ID: item, Key: item}
 	}
+	return r.begin(t, run)
+}
+
+// begin opens run's launch and suspends it working, its job's id returned.
+func (r *runsRig) begin(t *testing.T, run sandbox.PendingRun) string {
+	t.Helper()
+	turn := run.TurnID
 	opened, err := r.store.BeginLaunch(t.Context(), run, sandbox.Fence{})
 	if err != nil {
 		t.Fatalf("BeginLaunch %s: %v", turn, err)
@@ -200,6 +208,50 @@ func TestAMessageIsRefusedAcrossRequestersToItselfPastItsBoundsAndToARunNotWorki
 	}
 	if sent := mustRow(t, r.store, "run-a").RunSends; sent != sandbox.MaxJobRunSends {
 		t.Errorf("run-a has sent %d, want %d with its retry counted once", sent, sandbox.MaxJobRunSends)
+	}
+}
+
+// NO WORDS PASS BETWEEN RUNS FOR ONE PERSON UNDER TWO PINS (ADR-0109): two
+// runs handed on for ana, one under worklet and one under doclet, are refused
+// each other's messages, and another seat's such run a wait, as another
+// requester's, each refusal saying it is ana's work under other permissions; a
+// run for ana under worklet takes the message and the wait.
+//
+// Mutation: leave the pin out of the requester check, or drop either refusal's
+// own words for it, and this goes red.
+func TestNoWordsPassBetweenRunsForOnePersonUnderTwoPins(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRunsRig(t).charted(t)
+	forAna := func(turn, seat string, grants ...iam.Grant) string {
+		agent := uuid.NewSHA1(uuid.NameSpaceOID, []byte(seat)).String()
+		return r.begin(t, sandbox.PendingRun{TurnID: turn, AgentID: agent, AgentHandle: seat, Role: seat,
+			Harness: "claude-code", Requester: "cto", TaskDescription: "ana's work", ConversationKey: "chatlet:c1",
+			TraceID: "tr-1", CreatedAt: time.Now().UTC(), Steer: sandbox.RunSteer{Seat: r.steers.anchor(turn, agent, seat)},
+			WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ana", Grants: &grants}})
+	}
+	job := forAna("run-a", "swe", iam.GrantWorklet)
+	forAna("run-b", "swe", iam.GrantDoclet)
+	forAna("run-c", "swe", iam.GrantWorklet)
+	forAna("run-qa", "qa", iam.GrantDoclet)
+	forAna("run-qa2", "qa", iam.GrantWorklet)
+	for _, refused := range []struct {
+		what string
+		err  error
+	}{
+		{"a message", r.desk.Message(ctx, "run-a", job, "run-b", "I am on the login form")},
+		{"a wait on another seat's run", r.desk.Wait(ctx, "run-a", job, "run-qa", "its tests first", "")},
+	} {
+		if refusedFor(refused.err) != builtin.RunRefusedRequester ||
+			!strings.Contains(refused.err.Error(), "other permissions") {
+			t.Errorf("%s across pins answered %v, want refused naming the permissions", refused.what, refused.err)
+		}
+	}
+	if err := r.desk.Message(ctx, "run-a", job, "run-c", "I am on the login form"); err != nil {
+		t.Errorf("a message under one pin was refused: %v", err)
+	}
+	if err := r.desk.Wait(ctx, "run-a", job, "run-qa2", "its tests first", ""); err != nil {
+		t.Errorf("a wait on another seat's run under one pin was refused: %v", err)
 	}
 }
 

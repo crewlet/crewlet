@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -370,6 +371,49 @@ type PlansReset struct {
 	Turn            string `json:"turn"`
 }
 
+// FollowUpSet is a follow-up a seat scheduled of its own seat (package doc, "A
+// seat's follow-ups"), on the seat's subject, at [FollowUpRecordVersion]. The
+// seat is the record's actor. Next is the first fire as the writer computed it
+// from At or the cron in Timezone ("" is UTC), since the applier reads no zone
+// database; Until ends a recurrence.
+type FollowUpSet struct {
+	V               int    `json:"v"`
+	Handle          string `json:"handle"`
+	ID              string `json:"id"`
+	Turn            string `json:"turn"`
+	ConversationKey string `json:"conversation_key,omitempty"`
+	// Task is the seat's own words to its later turn, which may carry what
+	// it read.
+	Task       string            `json:"task" untrusted:"fence"`
+	At         time.Time         `json:"at,omitzero"`
+	Cron       string            `json:"cron,omitempty"`
+	Timezone   string            `json:"timezone,omitempty"`
+	Until      time.Time         `json:"until"`
+	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
+	Next       time.Time         `json:"next"`
+}
+
+// FollowUpCancel takes one of a seat's pending follow-ups off, on the seat's
+// subject; who asked is the record's actor.
+type FollowUpCancel struct {
+	V      int    `json:"v"`
+	Handle string `json:"handle"`
+	ID     string `json:"id"`
+}
+
+// FollowUpFired is the engine's fire of a follow-up, on the seat's subject:
+// Fire the instant it stood for and Label its fire label. Next is the
+// recurrence's next fire as the writer computed it, zero where the follow-up
+// is done (a one-shot, or a recurrence past its until).
+type FollowUpFired struct {
+	V      int       `json:"v"`
+	Handle string    `json:"handle"`
+	ID     string    `json:"id"`
+	Fire   time.Time `json:"fire"`
+	Label  string    `json:"label"`
+	Next   time.Time `json:"next,omitzero"`
+}
+
 // BoxArchiveAct is what a [BoxArchive] record does.
 type BoxArchiveAct string
 
@@ -434,6 +478,12 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[SeatDelete](rec)
 	case k == KindSeat && op == OpDelete:
 		return decodePayload[Delete](rec)
+	case k == KindSeat && op == OpFollowUpSet:
+		return decodePayload[FollowUpSet](rec)
+	case k == KindSeat && op == OpFollowUpCancel:
+		return decodePayload[FollowUpCancel](rec)
+	case k == KindSeat && op == OpFollowUpFired:
+		return decodePayload[FollowUpFired](rec)
 	case k == KindHarness && (op == OpHarnessApply || op == OpHarnessRemove || op == OpHarnessRemoveEntry):
 		return decodePayload[HarnessFiles](rec)
 	case k == KindEviction && op == OpEviction:

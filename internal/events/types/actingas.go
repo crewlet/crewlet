@@ -20,6 +20,10 @@ type ActsAs struct {
 	// Apps is the apps a credential's carrier or writes named, for kind
 	// credential.
 	Apps []iam.Grant
+	// Within is the grants a seat's carrier pinned ([WorkingFor.Grants]), for
+	// kind seat, nil where none did: no more than the ceiling may keep, and no
+	// part of who it is, so [ActsAs.Same] leaves it out.
+	Within *[]iam.Grant
 }
 
 // ActsAsKind is which of the four an [ActsAs] is.
@@ -56,10 +60,14 @@ func (a ActsAs) Same(b ActsAs) bool {
 // seat that asked or wrote; then the requester seat, with any login it
 // carried; then a credential acting as no seat, with apps. A carrier naming
 // seat itself is its own work (nobody); one naming no seat or login, a
-// stranger, or a kind this build does not know is a stranger. Pure:
+// stranger, nobody, a kind this build does not know, or a faulty pin
+// ([WorkingFor.PinFault]) is a stranger. Pure:
 // internal/agent/builtin composes a ceiling from it with a directory read, and
 // internal/engine weighs a busy seat's wakes by it with none.
 func ActingAs(seat, requester, login string, apps []iam.Grant, carrier *WorkingFor) ActsAs {
+	if carrier.PinFault() != nil {
+		return ActsAs{Kind: ActsAsStranger}
+	}
 	if carrier != nil {
 		switch carrier.Kind {
 		case WorkingForSeat:
@@ -69,7 +77,7 @@ func ActingAs(seat, requester, login string, apps []iam.Grant, carrier *WorkingF
 			case handle == seat:
 				return ActsAs{Kind: ActsAsNobody}
 			default:
-				return ActsAs{Kind: ActsAsSeat, Seat: handle}
+				return ActsAs{Kind: ActsAsSeat, Seat: handle, Within: carrier.Grants}
 			}
 		case WorkingForCredential:
 			if carried := strings.TrimSpace(carrier.Login); carried != "" {

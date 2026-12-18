@@ -14,9 +14,10 @@ import (
 // message by sequence or subject) until something answers, for as long as ctx
 // allows: a request presumed lost after t.ReadTerm, another sent t.ReAsk later,
 // WITH EVERY REQUEST STILL OUTSTANDING ([hedge]). The first answer wins;
-// [Unanswered] is the only condition that is not one. again, when non-nil, is
-// called per request presumed lost with the number sent. When ctx ends first
-// the silence's error returns ([nats.ErrNoResponders] or [nats.ErrTimeout]), else ctx's.
+// [Unanswered] and [Leaderless] are the conditions that are not one. again,
+// when non-nil, is called per request presumed lost with the number sent. When
+// ctx ends first the last leaderless answer returns, else the silence's error
+// ([nats.ErrNoResponders] or [nats.ErrTimeout]), else ctx's.
 //
 // A WRITE IS NEVER ASKED THIS WAY when its reply is held or its repeat is a
 // second fact: a create asks through [Timing.Ask] ([AskTerm]).
@@ -141,6 +142,12 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 			replies <- reply{ask: ask, v: v, err: err}
 		})
 	}
+	// leaderless is the newest answer that the group asked has no leader
+	// ([Leaderless]): an election under way, asked again as a request nobody
+	// answered is, and reported only once ctx's deadline ends the asking
+	// ([ended]). Package doc, "A group with no leader is waited out, not
+	// answered".
+	var leaderless error
 	// settled cancels every request still out and hears each of them end,
 	// answering with the first the object answered, if any did.
 	settled := func() (reply, bool) {
@@ -155,7 +162,10 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 		for {
 			select {
 			case r := <-replies:
-				if !found && answered(r.err) {
+				switch {
+				case Leaderless(r.err):
+					leaderless = r.err
+				case !found && answered(r.err):
 					first, found = r, true
 				}
 			case <-ended:
@@ -167,6 +177,16 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 	// silence is what the requests nobody answered said, naming the reason
 	// where any of them did ([namedSilence]).
 	var silence error
+	// ended is what a read whose deadline ended unanswered reports: the
+	// election it met where it met one, which says why, else the silence
+	// that names something ([namedSilence]). A caller giving up
+	// (context.Canceled) is told so.
+	ended := func(err error) error {
+		if leaderless != nil && errors.Is(err, context.DeadlineExceeded) {
+			return leaderless
+		}
+		return namedSilence(silence, err)
+	}
 	term := time.NewTimer(t.ReadTerm)
 	defer term.Stop()
 	// reAsk is armed once the newest request is presumed lost, and sends
@@ -182,15 +202,30 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 	for {
 		select {
 		case r := <-replies:
+			if Leaderless(r.err) {
+				// AN ELECTION, not an answer about the object: the
+				// newest request is lost now, as a silent one is, and
+				// the next goes a [ReAsk] later.
+				leaderless = r.err
+				if r.ask == asks && reAsk == nil {
+					term.Stop()
+					lost()
+				}
+				continue
+			}
 			if !Unanswered(ctx, r.err) {
 				// ANY ANSWER, from any request — the object, a
 				// not-found, a refusal — or ctx's own ending, which
-				// says nothing about the object: then the silence
-				// that named something is the honest answer.
+				// says nothing about the object: then the election
+				// or the silence that named something is the honest
+				// answer.
 				if late, ok := settled(); ok && !answered(r.err) {
 					return late.v, late.err
 				}
-				return r.v, namedSilence(silence, r.err)
+				if answered(r.err) {
+					return r.v, r.err
+				}
+				return r.v, ended(r.err)
 			}
 			silence = namedSilence(silence, r.err)
 			// THE NEWEST REQUEST WAS TOLD NOTHING before its term —
@@ -228,7 +263,7 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 				return late.v, late.err
 			}
 			var zero T
-			return zero, namedSilence(silence, ctx.Err())
+			return zero, ended(ctx.Err())
 		}
 	}
 }

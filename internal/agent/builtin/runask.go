@@ -86,7 +86,10 @@ func (t *AskAndWait) Description() string {
 		"the person answers with one press, the one you `recommended` and your " +
 		"`rationale`, never options written into the context: a question you would " +
 		"ask in words still has answers you expect, and the person can always answer " +
-		"in their own words instead. After it is recorded, END YOUR TURN at once: do not call " +
+		"in their own words instead. Asking ends this run, whoever in it asks: " +
+		"once its main agent ends its turn, every sub-agent and shell still running is stopped, " +
+		"so finish or wait for any whose work is needed before you ask. After it is recorded, " +
+		"END YOUR TURN at once: do not call " +
 		"`" + toolname.SubmitWork + "`. Their answer arrives as your next prompt in this session, " +
 		"on this machine or, if it is gone by then, on a fresh one from your branch; only " +
 		"where this session cannot be continued does a fresh run start from your branch " +
@@ -194,7 +197,7 @@ func (t *AskAndWait) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refused(tools.RefusalNotRunning, "This run is no longer running, so "+
 			"nothing can wait on a question here. End your turn."), nil
 	}
-	return tools.Result{Output: "Your question is recorded and has been put to a person. " +
+	return tools.Result{Output: "Your question is recorded, and is put to a person once this run has ended. " +
 		"END YOUR TURN NOW: stop working and do not call `" + toolname.SubmitWork + "`. Their " +
 		"answer arrives as your next prompt in this session, on this machine or, if it is " +
 		"gone by then, on a fresh one from your branch; only where this session cannot be " +
