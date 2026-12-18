@@ -24,7 +24,7 @@ func copilotRepoLaunched(t *testing.T, files map[string]string) (Paths, string) 
 	if err := os.MkdirAll(p.CopilotSkills(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	bin, err := noteHelperBinary(runtime.GOARCH)
+	bin, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
 	if err != nil {
 		t.Fatal(err)
 	}

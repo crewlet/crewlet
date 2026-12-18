@@ -1,14 +1,16 @@
 // Package helperbuild builds the note helper (internal/notehelper) for every
-// box arch: the one recipe the release, the image, `make notehelper` and the
-// tests run, so a helper is always built from the source beside the engine it
-// serves and nothing executable is committed.
+// box platform: the one recipe the release, the image, `make notehelper` and
+// the tests run, so a helper is always built from the source beside the engine
+// it serves and nothing executable is committed.
 //
-// A box is Linux whatever host the engine runs on, and its arch is its own, so
-// every engine install carries a build per arch in [Archs], named [File]. The
-// engine finds them at run time (internal/sandbox/executor's
-// noteHelperSearch): only in the directory [DirEnv] names while it is set,
-// else beside its executable (a release archive, `make crewlet`), then under
-// /usr/local/share/crewlet (the image).
+// A container's or a pod's box is Linux whatever host the engine runs on, and
+// its arch is its own, so every engine install carries a Linux build per arch.
+// A direct box is the engine's host, so an engine on macOS carries the macOS
+// build for its own arch too ([Platforms], each named [File]). The engine finds
+// them at run time (internal/sandbox/executor's noteHelperSearch): only in the
+// directory [DirEnv] names while it is set, else beside its executable (a
+// release archive, `make crewlet`), then under /usr/local/share/crewlet (the
+// image, which runs Linux boxes alone and carries the Linux builds).
 //
 // # The recipe
 //
@@ -42,6 +44,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -52,8 +55,27 @@ import (
 // builds: while it is set, the only place the engine looks.
 const DirEnv = "CREWLET_NOTE_HELPER_DIR"
 
-// Archs are the box arches the helper is built for, by GOARCH's names.
-var Archs = []string{"amd64", "arm64"}
+// Platform is a box's kernel and arch, by GOOS's and GOARCH's names.
+type Platform struct{ OS, Arch string }
+
+// String is p as Go writes a target, `linux/amd64`.
+func (p Platform) String() string { return p.OS + "/" + p.Arch }
+
+// Platforms are the box platforms the helper is built for: Linux on each arch
+// a container or a pod may run, and macOS on each a macOS host may.
+var Platforms = []Platform{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "amd64"}, {"darwin", "arm64"}}
+
+// ForHost is the platforms an engine on goos and goarch launches boxes on: every
+// Linux one, and its own where that is another (a direct box on a macOS host).
+func ForHost(goos, goarch string) []Platform {
+	var out []Platform
+	for _, p := range Platforms {
+		if p.OS == "linux" || p == (Platform{goos, goarch}) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
 
 // pkg is the helper's import path: built by path, so a build runs from any
 // directory of the module, a test's package directory included.
@@ -66,28 +88,32 @@ const sourcePkg = "github.com/crewlet/crewlet/internal/notehelper/helpersource"
 // module's root.
 const DigestFile = "internal/notehelper/helpersource/digest.go"
 
-// File is the name of the helper's build for a linux box of arch.
-func File(arch string) string { return "notehelper-linux-" + arch }
+// File is the name of the helper's build for a box of p.
+func File(p Platform) string { return "notehelper-" + p.OS + "-" + p.Arch }
 
 // StaticEnv is the environment a box program is built in for a linux box of
-// arch, by the recipe the package doc gives. A build appends it to its own
-// environment, where the last of a duplicated key wins (os/exec), so the
-// caller's settings never reach the program.
-func StaticEnv(arch string) []string {
-	return []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + arch, "GOAMD64=v1", "GOARM64=v8.0", "GOFLAGS="}
+// arch, by the recipe the package doc gives ([PlatformEnv]).
+func StaticEnv(arch string) []string { return PlatformEnv(Platform{"linux", arch}) }
+
+// PlatformEnv is the environment a box program is built in for a box of p, by
+// the recipe the package doc gives. A build appends it to its own environment,
+// where the last of a duplicated key wins (os/exec), so the caller's settings
+// never reach the program.
+func PlatformEnv(p Platform) []string {
+	return []string{"CGO_ENABLED=0", "GOOS=" + p.OS, "GOARCH=" + p.Arch, "GOAMD64=v1", "GOARM64=v8.0", "GOFLAGS="}
 }
 
-// Build writes the helper's build for every arch in [Archs] into dir, as
-// [File] names each, by goCmd.
-func Build(ctx context.Context, goCmd, dir string) error {
+// Build writes the helper's build for each of platforms into dir, as [File]
+// names each, by goCmd.
+func Build(ctx context.Context, goCmd, dir string, platforms []Platform) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("helperbuild: making %s: %w", dir, err)
 	}
-	for _, arch := range Archs {
-		out := filepath.Join(dir, File(arch))
+	for _, p := range platforms {
+		out := filepath.Join(dir, File(p))
 		cmd := exec.CommandContext(ctx, goCmd, "build", "-trimpath", "-buildvcs=false", //nolint:gosec // the caller's go, building this module's helper
 			"-ldflags=-s -w -buildid=", "-o", out, pkg)
-		cmd.Env = append(os.Environ(), StaticEnv(arch)...)
+		cmd.Env = append(os.Environ(), PlatformEnv(p)...)
 		if msg, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("helperbuild: building %s with %s: %w\n%s", out, goCmd, err, msg)
 		}
@@ -105,10 +131,11 @@ func GoCommand() string {
 	return "go"
 }
 
-// WithHelpers builds the helpers into a temporary directory, names it in
-// [DirEnv], and returns run's status, removing the directory after: a test
-// binary's TestMain runs `os.Exit(helperbuild.WithHelpers(m.Run))`. A build
-// that fails ends the binary with 1, naming why.
+// WithHelpers builds the helpers this host's boxes run ([ForHost]) into a
+// temporary directory, names it in [DirEnv], and returns run's status, removing
+// the directory after: a test binary's TestMain runs
+// `os.Exit(helperbuild.WithHelpers(m.Run))`. A build that fails ends the binary
+// with 1, naming why.
 func WithHelpers(run func() int) int {
 	dir, err := os.MkdirTemp("", "notehelper-")
 	if err != nil {
@@ -116,7 +143,7 @@ func WithHelpers(run func() int) int {
 		return 1
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	if err = Build(context.Background(), GoCommand(), dir); err != nil {
+	if err = Build(context.Background(), GoCommand(), dir, ForHost(runtime.GOOS, runtime.GOARCH)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -131,9 +158,9 @@ func WithHelpers(run func() int) int {
 // package doc of helpersource says what it covers), listed by goCmd.
 func SourceDigest(ctx context.Context, goCmd string) (string, error) {
 	dirs := map[string]string{}
-	for _, arch := range Archs {
+	for _, p := range Platforms {
 		cmd := exec.CommandContext(ctx, goCmd, "list", "-deps", "-json=ImportPath,Dir,Module", pkg) //nolint:gosec // the caller's go, listing this module's helper
-		cmd.Env = append(os.Environ(), StaticEnv(arch)...)
+		cmd.Env = append(os.Environ(), PlatformEnv(p)...)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
