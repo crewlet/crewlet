@@ -118,6 +118,11 @@ func jobSupervisor(l boxLayout) (procgroup.Running, bool) {
 
 // endWhatItLeft ends the job's group where the supervisor asked at asked has
 // ended and the group has not, in what is left of the job's grace ([endGroup]).
+//
+// NO STRANGER'S GROUP: with its leader gone, the group's id is read and every
+// signal sent as an unsupervised job's are ([signalJob]), current only while a
+// living member still carries the id, which no kernel hands out meanwhile, and
+// read again before each signal ([procgroup.Leader.Current] names the residual).
 func endWhatItLeft(ctx context.Context, l boxLayout, asked time.Time) {
 	if _, left, err := jobGroup(l); err != nil || left {
 		endGroup(ctx, l, asked)
