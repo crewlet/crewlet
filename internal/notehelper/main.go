@@ -412,15 +412,17 @@ type flags struct {
 	working, tells, deaf bool
 	// A Stop hook's ask's and hook-beat's ([stopAsk]): the file holding the hold
 	// route; the hook's limit in its harness, in seconds; the file naming the
-	// turn's beat; the file marked as the engine ends the run; the file naming
-	// the main record and its lines at the launch; the file marked while a Stop
-	// is in flight; and where the run's requests are counted ([hookLeft]),
-	// agy's PreInvocation firings among them ([agyFired]).
-	holdFile                     string
-	hookSeconds                  int
-	beat, ended, pointer, asking string
-	stream, children, fired      string
-	daemonStart, daemonLogs      string
+	// turn's beat; the file marked as the engine ends the run, and the
+	// harness's stdout, whose size the mark records ([markEnded]); the file
+	// naming the main record and its lines at the launch; the file marked
+	// while a Stop is in flight; and where the run's requests are counted
+	// ([hookLeft]), agy's PreInvocation firings among them ([agyFired]).
+	holdFile                string
+	hookSeconds             int
+	beat, ended, report     string
+	pointer, asking         string
+	stream, children, fired string
+	daemonStart, daemonLogs string
 }
 
 // run is the whole program: the exit status for args, the environment

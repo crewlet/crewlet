@@ -181,13 +181,47 @@ func TestAHookHeldRunIsAskedHeldAskedAgainAndEnded(t *testing.T) {
 		if got := e2.all()[0].report.Said; got != 1 {
 			t.Errorf("the next Stop reported said %d, want 1, the note heard", got)
 		}
-		if raw, _ := os.ReadFile(b.f.ended); strings.TrimSpace(string(raw)) != "chosen" {
-			t.Errorf("the end marked %q, want the engine's why, chosen", raw)
+		if raw, _ := os.ReadFile(b.f.ended); string(raw) != "-\nchosen\n" {
+			t.Errorf("the end marked %q, want no stdout's size and the engine's why, chosen", raw)
 		}
 		if len(rig.beats) != 1 || rig.stopped != 2 {
 			t.Errorf("beats %v, ended %d: an end starts no beat, and each Stop ends the last", rig.beats, rig.stopped)
 		}
 	})
+}
+
+// ONLY A RUN'S FIRST END MARKS IT, WITH THE HARNESS'S STDOUT SIZE THEN: the
+// script reads the ended run's report past that size, so a later end, of a
+// run the harness started of its own, keeps the mark; a size that cannot be
+// read is `-`, never a size the script would read past.
+//
+// Mutations: a later end rewrites the mark (the anchor moved to the later
+// run); the size left out, or 0 for an unread one.
+func TestOnlyARunsFirstEndMarksItWithItsStdoutSize(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	f := flags{ended: filepath.Join(dir, "hold-ended"), report: filepath.Join(dir, "result.json")}
+	write(t, f.report, "{\"payload_type\":\"run.lifecycle.started\"}\n")
+	if err := markEnded(f, "chosen"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, f.report, "{\"payload_type\":\"run.lifecycle.started\"}\n{\"payload_type\":\"run.terminal.completed\"}\n")
+	if err := markEnded(f, "again"); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(f.ended); string(raw) != "41\nchosen\n" {
+		t.Errorf("two ends marked %q, want the first's: the stdout's 41 bytes then, and its why", raw)
+	}
+	unread := flags{ended: filepath.Join(dir, "unread-ended"), report: filepath.Join(dir, "none")}
+	if err := markEnded(unread, "chosen"); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(unread.ended); string(raw) != "-\nchosen\n" {
+		t.Errorf("an end beside no stdout marked %q, want no size", raw)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".hold-ended-*")); len(left) != 0 {
+		t.Errorf("the marks left %v behind", left)
+	}
 }
 
 // GROK'S EXIT ASKS NOTHING: the Stop 2.0.15 fires as it exits (`shutdown`) is

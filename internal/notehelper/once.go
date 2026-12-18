@@ -98,6 +98,7 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.IntVar(&f.hookSeconds, "hook-seconds", 0, "")
 	set.StringVar(&f.beat, "beat", "", "")
 	set.StringVar(&f.ended, "ended", "", "")
+	set.StringVar(&f.report, "report", "", "")
 	set.StringVar(&f.pointer, "pointer", "", "")
 	set.StringVar(&f.asking, "asking", "", "")
 	set.StringVar(&f.stream, "stream", "", "")

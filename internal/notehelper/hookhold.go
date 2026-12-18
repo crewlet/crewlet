@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,9 +27,10 @@ import (
 // record, until the engine's word, for at most -hook-seconds, the hook's limit,
 // and hands it back as the harness's block (`say`) or as nothing (`end`,
 // `none`). -say keeps the last note's number, heard at the next Stop; -ended is
-// marked on `end`, for a script whose harness would wait on its work. The
-// agent's turn after a block is beaten by hook-beat, a process named in -beat,
-// which the next Stop ends, so the two never write the tries record at once.
+// marked on the run's first `end` ([markEnded]), for a script whose harness
+// would wait on its work. The agent's turn after a block is beaten by
+// hook-beat, a process named in -beat, which the next Stop ends, so the two
+// never write the tries record at once.
 
 // hookHoldMargin is how long before the harness's limit on the hook the ask
 // gives up: a try in flight ends with its context at once, so this covers the
@@ -149,11 +152,46 @@ func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string
 		logger.Printf("%s: the finish goes on unasked: %v", name, err)
 		return none, said
 	case word.Do == "end" && f.ended != "":
-		if err = writeAtomic(f.ended, []byte(word.Why+"\n")); err != nil {
+		if err = markEnded(f, word.Why); err != nil {
 			logger.Printf("%s: the run's end could not be marked: %v", name, err)
 		}
 	}
 	return word, said
+}
+
+// markEnded marks -ended, unless a mark stands: its first line the size of
+// -report, the harness's stdout, as the engine ended the run (`-` where none
+// is named or it cannot be read), its second the engine's why. The harness
+// writes nothing there while its agent rests in this hook, so what follows
+// that size is the ended run's report. ONLY THE FIRST END MARKS: a run the
+// harness starts of its own after it (Muse, on a sub-agent's result) is one
+// the end never chose, and its own Stop's end would move the size past the
+// ended run's report (measured on Muse Code 1.4.25).
+func markEnded(f flags, why string) error {
+	size := "-"
+	if info, err := os.Stat(f.report); err == nil {
+		size = strconv.FormatInt(info.Size(), 10)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(f.ended), ".hold-ended-*")
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", f.ended, err)
+	}
+	name := tmp.Name()
+	defer func() { _ = os.Remove(name) }()
+	_, err = tmp.WriteString(size + "\n" + why + "\n")
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		// A LINK, NEVER A RENAME: it fails on a standing mark, which it keeps.
+		if err = os.Link(name, f.ended); errors.Is(err, fs.ErrExist) {
+			err = nil
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", f.ended, err)
+	}
+	return nil
 }
 
 // handed is a `say` whose block was written whole: its number kept in -say,
