@@ -376,7 +376,7 @@ func TestWorkKeepsItsIDAcrossLooks(t *testing.T) {
 			transcript := filepath.Join(t.TempDir(), "transcript.jsonl")
 			lines := strings.SplitAfter(readFixture(t, "agy/1.5.30/hold-transcript.jsonl"), "\n")
 			write(t, transcript, strings.Join(lines[:7], ""))
-			return newAgyWatch(transcript, false).look, func() { write(t, transcript, strings.Join(lines[:8], "")) }
+			return newAgyWatch(transcript, false, "").look, func() { write(t, transcript, strings.Join(lines[:8], "")) }
 		}, first: []heldWork{agy("2", beat), agy("3", "sleep 2; echo SHORT"),
 			agy("4", `trap '' TERM; echo "quoted"; while :; do date +%s >> $HOME/beat; sleep 1; done`)},
 			after: []heldWork{agy("2", beat),
@@ -422,7 +422,7 @@ func TestACommandsCredentialNeverLeavesInAName(t *testing.T) {
 		"content": "Tool is running as a background task with task id: c0ffee00-0000-4000-8000-000000000001/task-2\n" +
 			"Task Description: " + command + "\nTask logs are available at: file:///box/task-2.log"})
 	write(t, transcript, string(step)+"\n")
-	work, err := newAgyWatch(transcript, false).look(t.Context())
+	work, err := newAgyWatch(transcript, false, "").look(t.Context())
 	if err != nil || len(work) != 1 {
 		t.Fatalf("the look is %+v (%v), want the one command", work, err)
 	}

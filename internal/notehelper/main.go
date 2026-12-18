@@ -421,7 +421,8 @@ type flags struct {
 	working, tells, deaf bool
 	// A Stop hook's ask's and hook-beat's ([stopAsk]): the hook's limit in its
 	// harness, in seconds; the file naming the turn's beat; the file marked as
-	// the engine ends the run; and the file naming Muse Code's main records.
+	// the engine ends the run; and the file naming the main record and its
+	// lines at the launch.
 	hookSeconds          int
 	beat, ended, pointer string
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -36,10 +37,17 @@ type agyStep struct {
 	Content string `json:"content"`
 }
 
-func newAgyWatch(transcript string, idle bool) *agyWatch {
+// newAgyWatch reads transcript past the lines pointer says it held at the
+// launch, an earlier job's of a continued conversation, whose step left
+// `RUNNING` by a job killed is never rewritten; a pointer naming another
+// transcript, or none, leaves it read whole.
+func newAgyWatch(transcript string, idle bool, pointer string) *agyWatch {
 	w := &agyWatch{idle: idle || transcript == "", running: map[string]string{}}
 	if !w.idle {
 		w.tail = &recordTail{path: transcript}
+		if path, skip, err := readRecordPointer(pointer); err == nil && filepath.Clean(path) == filepath.Clean(transcript) {
+			w.tail.skip = skip
+		}
 	}
 	return w
 }

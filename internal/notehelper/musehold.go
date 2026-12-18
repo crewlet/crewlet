@@ -24,8 +24,6 @@ import (
 type museWatch struct {
 	pointer string
 	main    *recordTail
-	skip    int
-	read    int
 	order   []string
 	subs    map[string]*museSub
 	shells  map[string]*museShell
@@ -83,17 +81,17 @@ func newMuseWatch(pointer string) *museWatch {
 		names: map[string]string{}}
 }
 
-// errMuseUnnamed is a pointer that names no session yet.
-var errMuseUnnamed = errors.New("the run's count names no Muse Code session")
+// errRecordUnnamed is a pointer that names no record yet.
+var errRecordUnnamed = errors.New("the run's count names no record of the session")
 
 // look is [hookLook] over the run's main records.
 func (m *museWatch) look(context.Context) ([]heldWork, error) {
 	if m.main == nil {
-		path, skip, err := readMusePointer(m.pointer)
+		path, skip, err := readRecordPointer(m.pointer)
 		if err != nil {
 			return nil, err
 		}
-		m.main, m.skip = &recordTail{path: path}, skip
+		m.main = &recordTail{path: path, skip: skip}
 	}
 	if err := m.main.read(m.line); err != nil {
 		return nil, err
@@ -118,9 +116,6 @@ func (m *museWatch) look(context.Context) ([]heldWork, error) {
 
 // line reads one main record.
 func (m *museWatch) line(raw []byte) {
-	if m.read++; m.read <= m.skip {
-		return
-	}
 	var r museRecord
 	if json.Unmarshal(raw, &r) != nil {
 		return
@@ -187,10 +182,10 @@ func (s *museSub) childRead() bool {
 	return s.childAtEnd
 }
 
-// readMusePointer is the main records' path and the lines they held at the
-// launch, as the run's count keeps them (internal/sandbox/executor's
+// readRecordPointer is a main record's path and the lines it held at the
+// launch, as the run's script keeps them (internal/sandbox/executor's
 // CountRecord: the path, then that count).
-func readMusePointer(path string) (string, int, error) {
+func readRecordPointer(path string) (string, int, error) {
 	f, err := os.Open(path) //nolint:gosec // the run's own record, in its work directory
 	if err != nil {
 		return "", 0, err
@@ -202,7 +197,7 @@ func readMusePointer(path string) (string, int, error) {
 		got = append(got, strings.TrimSpace(lines.Text()))
 	}
 	if len(got) == 0 || got[0] == "" {
-		return "", 0, errMuseUnnamed
+		return "", 0, errRecordUnnamed
 	}
 	skip := 0
 	if len(got) > 1 {

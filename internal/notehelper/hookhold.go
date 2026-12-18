@@ -196,10 +196,14 @@ func hookWorkName(s string) string {
 
 // recordTail reads a record a harness appends to, a line at a time, from where
 // it last stopped: a line not yet ended is read whole next time, and one past
-// [hookLineBytes] is passed over.
+// [hookLineBytes] is passed over. Its first skip lines, an earlier run's, are
+// passed over too, a line past the bound counted among them as the run's
+// count counts it (internal/sandbox/executor's CountRecord).
 type recordTail struct {
-	path string
-	off  int64
+	path  string
+	skip  int
+	off   int64
+	lines int
 }
 
 // read hands each whole line past the last read to each.
@@ -232,7 +236,7 @@ func (t *recordTail) read(each func(line []byte)) error {
 			return err
 		}
 		t.off += int64(n)
-		if !long {
+		if t.lines++; !long && t.lines > t.skip {
 			each(line)
 		}
 		line, n, long = line[:0], 0, false
