@@ -382,7 +382,7 @@ func TestATurnsBeatStopsWithItsScript(t *testing.T) {
 		if got, want := e.since(start), at(0, 300, 600); !reflect.DeepEqual(got, want) {
 			t.Errorf("it beat at %v, want %v", got, want)
 		}
-		if ended := time.Now().Sub(start); ended > 651*time.Second {
+		if ended := time.Since(start); ended > 651*time.Second {
 			t.Errorf("the beat went on %v, past its script's end at 650s", ended)
 		}
 	})

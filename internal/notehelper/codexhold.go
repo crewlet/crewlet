@@ -43,11 +43,11 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 	}
 	src := newHoldSource()
 	if f.working {
-		ctx, cancel := context.WithCancel(ctx)
+		beat, cancel := context.WithCancel(ctx)
 		defer cancel()
-		go whileParent(ctx, cancel, os.Getppid, h.pace.waitMost)
+		go whileParent(beat, cancel, os.Getppid, h.pace.waitMost)
 		src.set(&holdReport{Work: []heldWork{}, Said: f.said, Working: true})
-		_, _ = h.hold(ctx, src, false, nil)
+		_, _ = h.hold(beat, src, false, nil)
 		return exitDone
 	}
 	thread, err := readThread(f.threadFile)
