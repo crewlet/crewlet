@@ -57,6 +57,16 @@ func hookHoldArgs(paths Paths, ended bool) []string {
 	return args
 }
 
+// hookCapArgs is the note helper's flags that report the requests a run capped
+// at turnCap has left, counted off what its count reads (count); none for a
+// run with no cap.
+func hookCapArgs(turnCap int, count ...string) []string {
+	if turnCap <= 0 {
+		return nil
+	}
+	return append([]string{"-limit", strconv.Itoa(turnCap)}, count...)
+}
+
 // hookHoldRoute is the shell words before a Stop hook's note helper that set
 // [holdEnv] for it alone from [Paths.HoldURL]: the route is never on a command
 // line, and a hook's environment is the harness's choice. An unread file leaves

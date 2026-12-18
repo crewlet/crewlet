@@ -46,7 +46,7 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 
 	t.Run("grok", func(t *testing.T) {
 		t.Parallel()
-		hooks := grokHooks(paths, true, false, true, nil)
+		hooks := grokHooks(paths, true, false, true, 0, nil)
 		stop := hooks[strings.Index(hooks, "[[hooks.Stop]]"):]
 		if !strings.Contains(stop, "timeout = "+strconv.Itoa(hookHoldSeconds)+" }") {
 			t.Errorf("the Stop hook is %q, want its limit %d s", stop, hookHoldSeconds)
@@ -58,7 +58,7 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 		if !strings.Contains(stop, "-ended") {
 			t.Errorf("the Stop hook %q marks no end, which Grok waiting on a sub-agent needs", stop)
 		}
-		if only := grokHooks(paths, false, false, true, nil); strings.Count(only, "[[hooks.") != 1 ||
+		if only := grokHooks(paths, false, false, true, 0, nil); strings.Count(only, "[[hooks.") != 1 ||
 			strings.Contains(only, "-loads-only") {
 			t.Errorf("a run that asks and takes no notes hooks %q, want its Stop alone, asking", only)
 		}
@@ -66,7 +66,7 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 
 	t.Run("muse", func(t *testing.T) {
 		t.Parallel()
-		ask := append(hookHoldArgs(paths, true), "-pointer", paths.CountRecord())
+		ask := museAsks(sandbox.RunRequest{Hold: "https://engine.example.com/hold"}, paths)
 		raw, err := musePluginManifest(paths.MuseNoteHelper(), paths.MuseTakeConfig(), true, false, nil, ask,
 			hookHoldRoute(paths))
 		if err != nil {
@@ -285,4 +285,52 @@ if `+grokOver(p)+`; then echo over; else echo held; fi`)))
 	if got := over(); got != "over" {
 		t.Errorf("told by the engine to end, the run is %s, want over", got)
 	}
+}
+
+// A CAPPED RUN THAT ASKS REPORTS ITS REQUESTS LEFT, off what its count reads:
+// Grok's daemon logs past their size at the launch, Muse's main and sub-agents'
+// records, and the main-loop requests agy's PreInvocation lets through; an
+// uncapped run reports none.
+//
+// Mutations: the cap left out of any harness's hook; agy's PreInvocation
+// counting nothing.
+func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
+	t.Parallel()
+	paths := PathsFor(sandbox.NewFakeSandbox("b"))
+	has := func(t *testing.T, harness, command string, parts ...string) {
+		t.Helper()
+		words := strings.ReplaceAll(strings.ReplaceAll(command, `\"`, `"`), "'", "")
+		for _, part := range parts {
+			if !strings.Contains(words, part) {
+				t.Errorf("%s's hook %q lacks %q", harness, command, part)
+			}
+		}
+	}
+	grok := grokHooks(paths, false, false, true, 30, nil)
+	has(t, "Grok", grok, "-limit 30", "-daemon-start "+paths.GrokDaemonStart(), "-daemon-logs "+paths.GrokDaemonLogs(),
+		"-asking "+paths.HoldAsking())
+	if strings.Contains(grokHooks(paths, false, false, true, 0, nil), "-limit") {
+		t.Error("an uncapped Grok run's hook reports a cap")
+	}
+	req := sandbox.RunRequest{Hold: "https://engine.example.com/hold", Limits: sandbox.Limits{MaxTurns: 30}}
+	has(t, "Muse", strings.Join(museAsks(req, paths), " "), "-limit 30", "-children "+paths.MuseChildRecords(),
+		"-pointer "+paths.CountRecord())
+	req.Limits.MaxTurns = 0
+	if strings.Contains(strings.Join(museAsks(req, paths), " "), "-limit") {
+		t.Error("an uncapped Muse run's hook reports a cap")
+	}
+	raw, err := agyHooks(paths, "crewlet_ab12", 30, false, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hooks map[string]map[string][]struct {
+		Command string `json:"command"`
+	}
+	if err := json.Unmarshal(raw, &hooks); err != nil {
+		t.Fatal(err)
+	}
+	events := hooks["crewlet_ab12"]
+	has(t, "Antigravity's PreInvocation", events["PreInvocation"][0].Command, "-step-cap 30",
+		"-invocations "+paths.AgyInvocations())
+	has(t, "Antigravity's Stop", events["Stop"][0].Command, "-step-cap 30", "-invocations "+paths.AgyInvocations())
 }

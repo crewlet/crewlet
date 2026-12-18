@@ -1103,6 +1103,18 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	return paths.MuseSettings(), nil
 }
 
+// museAsks is the Stop hook's flags that ask at the hold route, nil for a run
+// with none: its main records named by the run's count ([Paths.CountRecord]),
+// and, under the run's cap, its sub-agents' too ([Paths.MuseChildRecords]),
+// whose requests count to it.
+func museAsks(req sandbox.RunRequest, paths Paths) []string {
+	if req.Hold == "" {
+		return nil
+	}
+	return append(append(hookHoldArgs(paths, true), "-pointer", paths.CountRecord()),
+		hookCapArgs(req.Limits.MaxTurns, "-children", paths.MuseChildRecords())...)
+}
+
 // writeMuseCheckouts writes what a run's plugin and its checkouts need, the
 // note helper written already: the checkouts' launch config and the foreign
 // rules Muse would load in the home file's place ([Muse.checkoutHome]); the
@@ -1143,12 +1155,8 @@ func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	if !notes && !loads && !hold && nested == nil {
 		return nil
 	}
-	var ask []string
-	if hold {
-		ask = append(hookHoldArgs(paths, true), "-pointer", paths.CountRecord())
-	}
-	manifest, err := musePluginManifest(paths.MuseNoteHelper(), paths.MuseTakeConfig(), notes, loads, nested, ask,
-		hookHoldRoute(paths))
+	manifest, err := musePluginManifest(paths.MuseNoteHelper(), paths.MuseTakeConfig(), notes, loads, nested,
+		museAsks(req, paths), hookHoldRoute(paths))
 	if err != nil {
 		return err
 	}

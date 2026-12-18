@@ -516,7 +516,9 @@ func (a AntigravityCLI) system(req sandbox.RunRequest, servers []string, paths P
 // agy-hook also asks at the hold route, under [hookHoldSeconds], its route set
 // in its own command ([hookHoldRoute]); its `end` needs no mark, since the rest
 // it keeps is what ends the run's commands ([agyOver]). Its transcript is read
-// past an earlier job's lines ([Paths.AgyTranscriptStart]).
+// past an earlier job's lines ([Paths.AgyTranscriptStart]), and a capped run's
+// requests left counted off those PreInvocation lets through
+// ([Paths.AgyInvocations]).
 func agyHooks(paths Paths, name string, cap int, notes, helper, hold bool) ([]byte, error) {
 	q := shellword.Quote
 	type command struct {
@@ -545,6 +547,9 @@ func agyHooks(paths Paths, name string, cap int, notes, helper, hold bool) ([]by
 		return strings.Join(append([]string{q(paths.AgyNoteHelper()), "-adapter", adapter, "-config", q(config)}, more...), " ")
 	}
 	take := run("agy-hook", paths.AgyTakeConfig(), "-step-cap", strconv.Itoa(cap))
+	if hold && cap > 0 {
+		take += " -invocations " + q(paths.AgyInvocations())
+	}
 	before, rests := "", ""
 	if cap > 0 || notes {
 		before = take

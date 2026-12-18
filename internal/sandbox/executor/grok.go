@@ -1112,7 +1112,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
 	hold := req.Hold != ""
-	contract := grokHooks(paths, notes, loads, hold, req.Skills)
+	contract := grokHooks(paths, notes, loads, hold, req.Limits.MaxTurns, req.Skills)
 	own, err := grokConfig(req.MCPServers, nonce, paths.GrokRules(), contract+grokNestedHook(paths, nested))
 	if err != nil {
 		return "", err
@@ -1165,7 +1165,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		// THE FRESH SESSION'S SETTINGS NAME THE RULES DIRECTORY ITS FILE IS
 		// MOVED INTO ([grokSessionGate]), the run's own.
 		freshOwn, ferr := grokConfig(f.MCPServers, freshNonce, paths.GrokRules(),
-			grokHooks(paths, notes, loads, hold, req.Skills)+grokNestedHook(paths, nested))
+			grokHooks(paths, notes, loads, hold, req.Limits.MaxTurns, req.Skills)+grokNestedHook(paths, nested))
 		if ferr != nil {
 			return "", ferr
 		}
