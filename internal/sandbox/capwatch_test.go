@@ -20,11 +20,12 @@ func (r *waiterRig) launchCapped(turnID string, turnCap int) PendingRun {
 // its completion goes out in the same tick, so its collection ends the job.
 // Past its cap by no more than its runner's requests in flight it is left to
 // its harness's own stop, which an end would erase; a cap the count cannot
-// judge (lines that may each hide a request) ends it as the collection would
-// fail it.
+// judge (lines that may each hide a request, or a read that judged nothing)
+// ends it as the collection would fail it.
 //
-// Mutation: drop the watch, count at collection only, or end at more requests
-// than the cap whatever is in flight, and a case goes red.
+// Mutation: drop the watch, count at collection only, end at more requests
+// than the cap whatever is in flight, or judge an unjudgeable read by its
+// count, and a case goes red.
 func TestARunPastItsTurnCapIsEndedWithinOneTickOfTheWatch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -38,6 +39,7 @@ func TestARunPastItsTurnCapIsEndedWithinOneTickOfTheWatch(t *testing.T) {
 		{name: "with lines that may hide a request past it", shown: RequestCount{Requests: 3, Undecided: 1},
 			ended: true},
 		{name: "with what its read left unread past it", shown: RequestCount{Requests: 3, Unread: 1}, ended: true},
+		{name: "with a read that judged nothing", shown: RequestCount{Requests: 1, Unjudgeable: true}, ended: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
