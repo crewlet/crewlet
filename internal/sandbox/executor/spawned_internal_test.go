@@ -40,12 +40,14 @@ func (b *readsBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOption
 }
 
 // spawnedRun is a real box whose run's sub-agents' transcripts a Claude Code
-// count follows, and the count.
+// count follows, and the count: counter's, as the watch reads it, of which
+// count is the sub-agents' part.
 type spawnedRun struct {
-	t     *testing.T
-	box   *readsBox
-	dir   string
-	count *threadRecordsCount
+	t       *testing.T
+	box     *readsBox
+	dir     string
+	counter childCounter
+	count   *threadRecordsCount
 }
 
 func newSpawnedRun(t *testing.T) *spawnedRun {
@@ -62,8 +64,8 @@ func newSpawnedRunReading(t *testing.T, readBytes int64) *spawnedRun {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return &spawnedRun{t: t, box: &readsBox{Sandbox: box}, dir: dir,
-		count: NewClaudeCode().childCounter(ClaudeCode{}, readBytes).children}
+	counter := NewClaudeCode().childCounter(ClaudeCode{}, readBytes)
+	return &spawnedRun{t: t, box: &readsBox{Sandbox: box}, dir: dir, counter: counter, count: counter.children}
 }
 
 // agent is the transcript of the run's i-th sub-agent.
@@ -105,6 +107,18 @@ func (r *spawnedRun) read() (count sandbox.RequestCount, reads, commands int64) 
 		r.t.Fatalf("the live count: %v", err)
 	}
 	return count, r.box.reads.Load(), r.box.commands.Load()
+}
+
+// watched is one live read as the watch makes it, beside a stream that counted
+// none: the run's count, and the records it read.
+func (r *spawnedRun) watched() (count sandbox.RequestCount, reads int64) {
+	r.t.Helper()
+	r.box.reads.Store(0)
+	count, err := r.counter.Read(r.t.Context(), r.box, sandbox.RequestCount{})
+	if err != nil {
+		r.t.Fatalf("the live count: %v", err)
+	}
+	return count, r.box.reads.Load()
 }
 
 // A LIVE COUNT FOLLOWS EVERY AGENT A RUN STARTS, however many it starts over its
@@ -476,12 +490,14 @@ func TestALiveCountReadsEveryRecordHoweverLittleRoomIsLeft(t *testing.T) {
 
 // A RECORD A LIVE READ LEFT UNREAD MAY HIDE A REQUEST: with more records due
 // than one read reads, each one left to the next read is counted, by that read
-// alone, as a request it may hide, so a capped run is not judged within its
-// cap on what was not read. One the listing does not name, waiting behind 300
-// named records that grow at every read, is counted so at each read it waits.
+// alone, as a request it may hide, in the run's count as the watch reads it,
+// so a capped run is not judged within its cap on what was not read. One the
+// listing does not name, waiting behind 300 named records that grow at every
+// read, is counted so at each read it waits, and the collection, which reads
+// every record, counts none so.
 //
-// Mutation: leave the records past a read's reads out of its count, or keep
-// counting them once they are read, and it goes red.
+// Mutation: leave the records past a read's reads out of its count or out of
+// the run's, or count them past the read that left them, and it goes red.
 func TestARecordALiveReadLeftUnreadMayHideARequest(t *testing.T) {
 	t.Parallel()
 	r := newSpawnedRun(t)
@@ -506,15 +522,16 @@ func TestARecordALiveReadLeftUnreadMayHideARequest(t *testing.T) {
 		for i := range named + 1 {
 			r.reply(i, fmt.Sprintf("msg_%d_%d", read, i))
 		}
-		got, reads, _ := r.read()
+		got, reads := r.watched()
 		if reads != spawnedReadsMost || got.Unread != left || !got.PastCap(got.Requests) {
 			t.Fatalf("read %d of %d grown records: read %d, counted %+v; want %d read and %d that may hide one "+
 				"each, past a cap of its requests", read, named+1, reads, got, spawnedReadsMost, left)
 		}
 	}
-	r.box.answer = nil
-	if got, _, _ := r.read(); got.Requests != 3*(named+1) || got.Undecided != 0 || got.Unread != 0 {
-		t.Errorf("once every record is read: counted %+v, want %d decided", got, 3*(named+1))
+	got, err := r.counter.read(t.Context(), r.box, sandbox.RequestCount{}, true)
+	if err != nil || got.Requests != 3*(named+1) || got.Undecided != 0 || got.Unread != 0 {
+		t.Errorf("the collection, which reads every record: counted %+v (%v), want %d decided", got, err,
+			3*(named+1))
 	}
 }
 
