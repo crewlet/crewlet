@@ -1,0 +1,167 @@
+package executor
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// spawnedRecords is the sub-agents' records one live count follows: every one
+// the run names, read by what grew. Each read lists their sizes in one box
+// command ([spawnedSizes]) and reads only the records whose size moved from what
+// was read of them, so its cost is the agents at work, not every agent the run
+// ever started: a finished agent's count stands in the sum unread, and is read
+// on from where it stood once its record grows again (an agent resumed). The
+// collection reads every one.
+type spawnedRecords struct {
+	records []*recordCount
+	follows map[string]bool
+	// readAt is the read each record was last read at, reads how many reads
+	// there have been: the records longest unread are read first.
+	readAt []int
+	reads  int
+	// past is how many records the run named, at its latest naming, beyond
+	// the [spawnedRecordsMost] the count follows live.
+	past int
+}
+
+// spawnedRecordsMost is how many sub-agents' records a live count follows over
+// a run's life, each a line of its every listing ([spawnedSizes]) and a tally
+// the node holds: a bound on what a run that writes the names itself can cost
+// its node, 4,096 being past any cap but one larger still. Each record a run
+// names past it is counted as a request it may hide
+// ([sandbox.RequestCount.Undecided]), so a cap the count and they pass together
+// fails the run as one it could not judge; the collection counts every one.
+const spawnedRecordsMost = 4096
+
+// spawnedReadsMost is how many records one live read reads of those that grew,
+// each one open of the box: a read past it leaves the rest, longest unread
+// first, to the next read, 2 seconds on ([sandbox.Counter]).
+const spawnedReadsMost = 256
+
+// followed reports whether the count follows path.
+func (s *spawnedRecords) followed(path string) bool { return s.follows[path] }
+
+// follow adds r to the records followed, false where the count follows as many
+// as it may live; with end, the job is over, and every one is followed.
+func (s *spawnedRecords) follow(r *recordCount, end bool) bool {
+	if !end && len(s.records) >= spawnedRecordsMost {
+		return false
+	}
+	if s.follows == nil {
+		s.follows = map[string]bool{}
+	}
+	s.follows[r.path] = true
+	s.records = append(s.records, r)
+	s.readAt = append(s.readAt, 0)
+	return true
+}
+
+// read reads the records whose size moved since they were read, or every one
+// with end; a record that could not be read fails the read, the others' count
+// still standing. Where the listing failed or was not whole, any record not
+// listed may have grown.
+func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool) error {
+	s.reads++
+	var due []int
+	var errs []error
+	if end {
+		due = make([]int, len(s.records))
+		for i := range due {
+			due[i] = i
+		}
+	} else {
+		paths := make([]string, len(s.records))
+		for i, r := range s.records {
+			paths[i] = r.path
+		}
+		sizes, whole, err := spawnedSizes(ctx, box, paths)
+		errs = append(errs, err)
+		for i, r := range s.records {
+			size, listed := sizes[r.path]
+			if listed && size != r.lines.taken || !listed && !whole {
+				due = append(due, i)
+			}
+		}
+		slices.SortStableFunc(due, func(a, b int) int { return cmp.Compare(s.readAt[a], s.readAt[b]) })
+		due = due[:min(len(due), spawnedReadsMost)]
+	}
+	for _, i := range due {
+		_, err := s.records[i].read(ctx, box, end)
+		s.readAt[i] = s.reads
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// spawnedListBytes is how much one listing command of [spawnedSizes] may cost:
+// each record its path's bytes below the records' common directory and
+// [spawnedListLine]. It keeps the command, one word to `sh -c`, well inside
+// Linux's 128 KiB a word, and its answer inside a box command's 256 KiB of
+// output ([sandbox] captureLimit): about 600 of Claude Code's workflow agents a
+// command.
+const spawnedListBytes = 96 << 10
+
+// spawnedListLine is the most an `ls -lnd` line holds besides its name: mode,
+// links, owner, group, size and time.
+const spawnedListLine = 96
+
+// spawnedSizes is the size of each of paths the box holds as a regular file, off
+// `ls -lnd` in their common directory, one command for every [spawnedListBytes]:
+// ls reads no file's bytes, so a pipe in a record's place holds up nothing.
+// Whole where every command's answer ended on [spawnedListed], so a path not
+// listed is missing or no regular file, which no read would count.
+func spawnedSizes(ctx context.Context, box sandbox.Sandbox, paths []string) (sizes map[string]int64, whole bool,
+	err error) {
+	sizes, whole = map[string]int64{}, true
+	if len(paths) == 0 {
+		return sizes, whole, nil
+	}
+	dir := paths[0][:strings.LastIndex(paths[0], "/")+1]
+	for _, p := range paths[1:] {
+		for !strings.HasPrefix(p, dir) {
+			dir = dir[:strings.LastIndex(dir[:len(dir)-1], "/")+1]
+		}
+	}
+	for len(paths) > 0 {
+		n, cost := 0, 0
+		for n < len(paths) && (n == 0 || cost+len(paths[n])-len(dir)+spawnedListLine <= spawnedListBytes) {
+			cost += len(paths[n]) - len(dir) + spawnedListLine
+			n++
+		}
+		words := make([]string, n)
+		for i, p := range paths[:n] {
+			words[i] = shellword.Quote(strings.TrimPrefix(p, dir))
+		}
+		paths = paths[n:]
+		res, err := box.Exec(ctx, "cd "+shellword.Quote(dir)+" && LC_ALL=C ls -lnd -- "+strings.Join(words, " ")+
+			" 2> /dev/null; echo "+spawnedListed, sandbox.ExecOptions{})
+		if err != nil {
+			return sizes, false, fmt.Errorf("executor: listing the sizes of the run's sub-agents' records: %w", err)
+		}
+		whole = whole && strings.HasSuffix("\n"+res.Stdout, "\n"+spawnedListed+"\n")
+		for line := range strings.SplitSeq(res.Stdout, "\n") {
+			// A REGULAR FILE'S LINE: its mode first, its size fifth, its name
+			// last, as no name below dir that the count follows holds a space.
+			fields := strings.Fields(line)
+			if len(fields) < 7 || !strings.HasPrefix(fields[0], "-") {
+				continue
+			}
+			if size, err := strconv.ParseInt(fields[4], 10, 64); err == nil && size >= 0 {
+				sizes[dir+fields[len(fields)-1]] = size
+			}
+		}
+	}
+	return sizes, whole, nil
+}
+
+// spawnedListed ends a listing's answer: one without it was cut (a box command
+// keeps its output's head) or never ran, and says nothing of what it left out.
+const spawnedListed = "crewlet-listed"
