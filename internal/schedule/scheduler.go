@@ -778,6 +778,10 @@ type dispatch struct {
 	task types.TaskAssigned
 	// partition and conversation are the keys the wake is stamped with.
 	partition, conversation string
+	// eventID is the wake's event id where every send of the fire must
+	// carry the same one (a follow-up's, [FollowUpEventID]), so the
+	// completion ledger runs one turn for all of them; nil for a fresh one.
+	eventID uuid.UUID
 }
 
 // fireKey is one fire of e under label, addressed to handle.
@@ -851,7 +855,14 @@ func (d dispatcher) dispatch(ctx context.Context, f dispatch) dispatched {
 	if !claimed {
 		return dispatched{status: dispatchHeld}
 	}
+	return d.send(ctx, f, trace)
+}
 
+// send publishes f's wake, claimed already: by [dispatcher.dispatch] just
+// now, or, for a follow-up's fire claimed with no fire recorded, earlier
+// ([Scheduler.fireFollowUp]), which sends it again under the same event id.
+func (d dispatcher) send(ctx context.Context, f dispatch, trace events.TraceContext) dispatched {
+	k := f.key
 	runID := runID(k, f.scopeName)
 	out := dispatched{status: dispatchSent, traceID: trace.TraceID, runID: runID}
 	// TYPED, not a Payload bag. The task text is the whole ask this fire
@@ -863,6 +874,9 @@ func (d dispatcher) dispatch(ctx context.Context, f dispatch) dispatched {
 	wake.TaskID, wake.Agent, wake.RoleName, wake.ScheduledAt = runID, f.agentID.String(), f.seat.Name, f.at.UTC()
 	task := events.New(wake, trace)
 	task.Source = "scheduler"
+	if f.eventID != uuid.Nil {
+		task.ID = f.eventID
+	}
 	notify.Stamp(task, f.partition, f.conversation)
 
 	if err := d.pub.Publish(ctx, topics.AgentInbox(f.agentID), task); err != nil {
@@ -870,11 +884,15 @@ func (d dispatcher) dispatch(ctx context.Context, f dispatch) dispatched {
 		// the trade rather than an oversight: a publish failure is
 		// AMBIGUOUS — the broker may have persisted the event and lost the
 		// acknowledgement — so releasing the claim to retry would risk
-		// waking the seat twice. The fire is dropped, loudly.
+		// waking the seat twice. A schedule's fire is dropped, loudly; a
+		// follow-up's is sent again under its event id (f.eventID).
+		hint := "the fire is CLAIMED and will not be retried; the ledger row records a " +
+			"dispatch that never reached the seat"
+		if f.eventID != uuid.Nil {
+			hint = "the fire stays due and the next tick sends it again under the same event id"
+		}
 		log.ErrorContext(ctx, "schedule_publish_failed", "schedule", k.ScheduleName, "scope_type", k.Scope,
-			"handle", k.TargetHandle, "fire_label", k.FireLabel, "error", err,
-			"hint", "the fire is CLAIMED and will not be retried; the ledger row records a "+
-				"dispatch that never reached the seat")
+			"handle", k.TargetHandle, "fire_label", k.FireLabel, "error", err, "hint", hint)
 		out.status = dispatchPublishFailed
 		return out
 	}

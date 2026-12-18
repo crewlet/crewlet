@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -193,14 +195,16 @@ func TestAFollowUpOfNoConversationKeysOneOfItsOwn(t *testing.T) {
 	}
 }
 
-// A FOLLOW-UP'S FIRE IS SENT AT MOST ONCE ACROSS TWO DUTIES: one whose record
-// did not land leaves the row due, and the next duty to read it finds the
-// claim held, sends nothing and records it. Mutation: record the fire
-// before claiming, or send without claiming, and two wakes go out.
-func TestAFollowUpsFireIsSentAtMostOnceAcrossTwoDuties(t *testing.T) {
+// EVERY SEND OF ONE FIRE CARRIES ONE EVENT ID: a duty whose record did not
+// land leaves the row due, and the next duty to read it finds the claim held,
+// sends it again under the same id and records it, so the completion ledger
+// runs one turn. Mutation: give the wake a fresh id, and the two sends are
+// two turns; record before the send is confirmed, and a lost send ends it.
+func TestEverySendOfAFollowUpsFireCarriesOneEventID(t *testing.T) {
 	t.Parallel()
 	book := &followUpBook{fails: 1}
-	book.put(followUpOf("qa", tickAt(9, 0, 0), "chat:C1"))
+	f := followUpOf("qa", tickAt(9, 0, 0), "chat:C1")
+	book.put(f)
 	a := build(t, seatOnlyOrg(), withBook(book))
 	if got := a.tick(tickAt(9, 0, 10)); got != 1 {
 		t.Fatalf("the first duty sent %d, want 1", got)
@@ -209,14 +213,29 @@ func TestAFollowUpsFireIsSentAtMostOnceAcrossTwoDuties(t *testing.T) {
 		t.Fatal("the row moved though its record failed")
 	}
 	b := build(t, seatOnlyOrg(), withBook(book), func(o *Options) { o.Ledger = a.ledger; o.Publisher = a.q })
-	if got := b.tick(tickAt(9, 0, 20)); got != 0 {
-		t.Fatalf("the second duty sent %d, want none", got)
+	if got := b.tick(tickAt(9, 0, 20)); got != 1 {
+		t.Fatalf("the second duty sent %d, want the held fire again", got)
 	}
-	if got := len(a.q.inboxTasks()); got != 1 {
-		t.Fatalf("%d wakes went out for one fire", got)
-	}
+	assertOneFire(t, a.q, f)
 	if left := book.pending(); len(left) != 0 {
-		t.Errorf("the second duty did not record the held fire: %+v", left)
+		t.Errorf("the second duty did not record the fire: %+v", left)
+	}
+}
+
+// assertOneFire holds every wake q carries to f's one fire: at least one,
+// each under the event id its key derives, so the completion ledger runs
+// one turn for all of them.
+func assertOneFire(t *testing.T, q *fakeQueue, f executordomain.FollowUp) {
+	t.Helper()
+	tasks := q.inboxTasks()
+	if len(tasks) == 0 {
+		t.Fatal("the follow-up was never sent")
+	}
+	want := FollowUpEventID(followUpKey(f, executordomain.FollowUpOnceLabel))
+	for _, task := range tasks {
+		if task.ev.ID != want {
+			t.Errorf("a wake went out as event %s, want the fire's %s", task.ev.ID, want)
+		}
 	}
 }
 
@@ -267,41 +286,135 @@ func TestARecurrenceMissedForDaysFiresItsLatestTickOnce(t *testing.T) {
 	}
 }
 
-// A FOLLOW-UP ON A PAUSED SEAT OR A HELD COMPANY IS RECORDED AND NOT SENT, as
-// a schedule's fire is, and its record moves it on, so the resume or the lift
-// does not replay it. Mutation: skip without recording, and it is sent once
-// the seat resumes.
-func TestAFollowUpOnAPausedSeatOrAHeldCompanyIsRecordedAndNotSent(t *testing.T) {
+// A FOLLOW-UP ON A PAUSED SEAT OR A HELD COMPANY STAYS DUE AND FIRES ONCE
+// AFTER: read again each tick without spending a claim, and sent once the
+// pause or the hold lifts. Mutation: record it as a schedule's fire is, and
+// the one-shot is gone; claim it while waiting, and the claims grow.
+func TestAFollowUpOnAPausedSeatOrAHeldCompanyStaysDueAndFiresOnceAfter(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		apply func(*Options, *bool)
-		want  Outcome
-	}{
-		"paused": {func(o *Options, on *bool) {
-			o.Paused = func(uuid.UUID) (bool, error) { return *on, nil }
-		}, OutcomeSkippedPaused},
-		"held": {func(o *Options, on *bool) {
-			o.Held = func() (bool, error) { return *on, nil }
-		}, OutcomeSkippedHeld},
+	for name, apply := range map[string]func(*Options, *atomic.Bool){
+		"paused": func(o *Options, on *atomic.Bool) {
+			o.Paused = func(uuid.UUID) (bool, error) { return on.Load(), nil }
+		},
+		"held": func(o *Options, on *atomic.Bool) {
+			o.Held = func() (bool, error) { return on.Load(), nil }
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			book := &followUpBook{}
-			book.put(followUpOf("qa", tickAt(9, 0, 0), "chat:C1"))
-			on := true
-			h := build(t, seatOnlyOrg(), withBook(book), func(o *Options) { tc.apply(o, &on) })
-			if got := h.tick(tickAt(9, 0, 10)); got != 0 || len(h.q.inboxTasks()) != 0 {
-				t.Fatalf("Tick = %d with %d wakes sent, want none", got, len(h.q.inboxTasks()))
+			f := followUpOf("qa", tickAt(9, 0, 0), "chat:C1")
+			book.put(f)
+			var on atomic.Bool
+			on.Store(true)
+			h := build(t, seatOnlyOrg(), withBook(book), func(o *Options) { apply(o, &on) })
+			for _, at := range []time.Time{tickAt(9, 0, 10), tickAt(9, 1, 10), tickAt(9, 2, 10)} {
+				if got := h.tick(at); got != 0 || len(h.q.inboxTasks()) != 0 {
+					t.Fatalf("Tick = %d at %s with %d wakes, want none while it waits", got, at,
+						len(h.q.inboxTasks()))
+				}
 			}
-			rows := h.ledger.rows(t)
-			if len(rows) != 1 || rows[0].Outcome != tc.want {
-				t.Fatalf("ledger rows = %+v, want one %s", rows, tc.want)
+			if claims := h.ledger.count(); claims != 0 || len(book.pending()) != 1 {
+				t.Fatalf("%d claims spent and %d pending while it waited, want none and it due", claims,
+					len(book.pending()))
 			}
-			on = false
-			if got := h.tick(tickAt(9, 1, 10)); got != 0 || len(book.pending()) != 0 {
-				t.Errorf("the follow-up was replayed or left pending (%d sent)", got)
+			on.Store(false)
+			if got := h.tick(tickAt(9, 3, 10)); got != 1 {
+				t.Fatalf("Tick = %d once it lifted, want the fire", got)
+			}
+			if got := h.tick(tickAt(9, 4, 10)); got != 0 || len(book.pending()) != 0 {
+				t.Errorf("a later tick sent %d with %d pending, want it done", got, len(book.pending()))
+			}
+			assertOneFire(t, h.q, f)
+			if got := len(h.q.inboxTasks()); got != 1 {
+				t.Errorf("%d wakes went out, want 1", got)
 			}
 		})
+	}
+}
+
+// A RECURRENCE DUE DURING A PAUSE FIRES ONLY ITS LATEST TICK AFTER: days of
+// ticks pass unclaimed, and the resume sends one fire, the latest's. Mutation:
+// fire the row's next fire, and the oldest tick goes out.
+func TestARecurrenceDueDuringAPauseFiresOnlyItsLatestTickAfter(t *testing.T) {
+	t.Parallel()
+	book := &followUpBook{}
+	first := tickAt(9, 0, 0)
+	book.put(dailyOf("qa", first, first.Add(10*24*time.Hour)))
+	var paused atomic.Bool
+	paused.Store(true)
+	h := build(t, seatOnlyOrg(), withBook(book), func(o *Options) {
+		o.Paused = func(uuid.UUID) (bool, error) { return paused.Load(), nil }
+	})
+	for day := range 3 {
+		if got := h.tick(tickAt(10, 0, 0).Add(time.Duration(day) * 24 * time.Hour)); got != 0 {
+			t.Fatalf("day %d sent %d while paused", day, got)
+		}
+	}
+	paused.Store(false)
+	latest := first.Add(2 * 24 * time.Hour)
+	if got := h.tick(latest.Add(2 * time.Hour)); got != 1 {
+		t.Fatalf("Tick = %d after the pause, want one fire", got)
+	}
+	rows := h.ledger.rows(t)
+	if len(rows) != 1 || rows[0].FireLabel != FireLabel(latest, time.UTC) {
+		t.Fatalf("ledger rows = %+v, want the latest tick's alone", rows)
+	}
+	if left := book.pending(); len(left) != 1 || !left[0].Next.Equal(latest.Add(24*time.Hour)) {
+		t.Errorf("the recurrence moved to %+v, want the tick after the latest", left)
+	}
+}
+
+// A PUBLISH THAT FAILED LEAVES THE FIRE DUE, and the next tick sends it once,
+// under its event id. Mutation: record the fire on a failed publish, and the
+// one-shot is gone with nothing sent.
+func TestAFollowUpWhosePublishFailedIsSentOnceOnTheNextTick(t *testing.T) {
+	t.Parallel()
+	book := &followUpBook{}
+	f := followUpOf("qa", tickAt(9, 0, 0), "chat:C1")
+	book.put(f)
+	h := build(t, seatOnlyOrg(), withBook(book))
+	h.q.mu.Lock()
+	h.q.refuse[seatInbox("qa")] = errors.New("the broker did not acknowledge")
+	h.q.mu.Unlock()
+	if got := h.tick(tickAt(9, 0, 10)); got != 0 || len(book.pending()) != 1 {
+		t.Fatalf("Tick = %d on a failed publish with %d pending, want none sent and it due", got,
+			len(book.pending()))
+	}
+	h.q.mu.Lock()
+	delete(h.q.refuse, seatInbox("qa"))
+	h.q.mu.Unlock()
+	if got := h.tick(tickAt(9, 1, 10)); got != 1 || len(book.pending()) != 0 {
+		t.Fatalf("Tick = %d after the broker answered with %d pending, want it sent and done", got,
+			len(book.pending()))
+	}
+	assertOneFire(t, h.q, f)
+	if got := len(h.q.inboxTasks()); got != 1 {
+		t.Errorf("%d wakes went out, want 1", got)
+	}
+}
+
+// A NODE LOST BETWEEN ITS CLAIM AND ITS PUBLISH leaves the claim held and no
+// fire recorded, and the next duty sends it once. Mutation: take a held claim
+// as sent elsewhere, and the one-shot is recorded with nothing sent.
+func TestAFollowUpClaimedByALostNodeIsSentOnce(t *testing.T) {
+	t.Parallel()
+	book := &followUpBook{}
+	f := followUpOf("qa", tickAt(9, 0, 0), "chat:C1")
+	book.put(f)
+	h := build(t, seatOnlyOrg(), withBook(book))
+	key := followUpKey(f, executordomain.FollowUpOnceLabel)
+	if claimed, err := h.ledger.Claim(t.Context(), Run{FireKey: key, ScheduledAt: f.Next,
+		FiredAt: fleettime.StoredStarted(tickAt(9, 0, 5)), Outcome: OutcomeFired}); err != nil || !claimed {
+		t.Fatalf("the lost node's claim: %v, %v", claimed, err)
+	}
+	if got := h.tick(tickAt(9, 0, 10)); got != 1 || len(book.pending()) != 0 {
+		t.Fatalf("Tick = %d over the lost node's claim with %d pending, want it sent and done", got,
+			len(book.pending()))
+	}
+	assertOneFire(t, h.q, f)
+	if got := len(h.q.inboxTasks()); got != 1 {
+		t.Errorf("%d wakes went out, want 1", got)
 	}
 }
 

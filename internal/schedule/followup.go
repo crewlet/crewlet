@@ -3,6 +3,7 @@ package schedule
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,10 +20,10 @@ import (
 // its follow-up past that fire on every node. The engine's reads them off the
 // executor log.
 //
-// THE RECORD, NOT THE CLAIM, is what stops a re-fire: a claim is remembered
-// for the ledger's retention, and a follow-up a fortnight overdue would fire
-// again past it. The claim is what keeps two duties from both sending one
-// fire before either record lands.
+// THE RECORD, NOT THE CLAIM, ends a fire, and only once its publish is
+// confirmed: a claim is remembered for the ledger's retention, and one held
+// with no fire recorded is sent again. Every send of one fire carries one
+// event id ([FollowUpEventID]), so the completion ledger runs its turn once.
 type FollowUps interface {
 	DueFollowUps(ctx context.Context, at time.Time,
 		after executordomain.FollowUpCursor) ([]executordomain.FollowUp, error)
@@ -74,6 +75,20 @@ func followUpKey(f executordomain.FollowUp, label string) FireKey {
 		FireLabel: label}, TargetHandle: f.Handle}
 }
 
+// followUpFireSpace is the namespace a follow-up fire's event id is derived
+// in ([FollowUpEventID]).
+var followUpFireSpace = uuid.MustParse("6f1c2b0e-8a4d-5e7f-9b3c-2d1e0f4a5b6c")
+
+// FollowUpEventID is the event id every send of the fire under key carries:
+// derived from the key, so a fire sent again (a publish that failed, a node
+// lost between its claim and its publish, two duties) is one unit of work to
+// the completion ledger, which runs its turn once (ADR-0212). A mailbox
+// collapses no repeated id, so the ledger is the guard, not the broker.
+func FollowUpEventID(key FireKey) uuid.UUID {
+	return uuid.NewSHA1(followUpFireSpace, []byte(strings.Join([]string{string(key.Scope), key.ScopeID,
+		key.ScheduleName, key.FireLabel, key.TargetHandle}, "\x00")))
+}
+
 // followUpDispatch is f's fire under key to its seat, standing for at: the
 // follow-up's own partition, the conversation its scheduling turn was on
 // (notify.FollowUpConversation), and its task as the seat's own words beside
@@ -83,6 +98,7 @@ func followUpDispatch(f executordomain.FollowUp, seat *org.Role, agentID uuid.UU
 	at time.Time) dispatch {
 	id := f.ID.String()
 	return dispatch{key: key, scopeName: f.Handle, seat: seat, agentID: agentID, at: at, outcome: OutcomeFired,
+		eventID:      FollowUpEventID(key),
 		partition:    notify.FollowUpPartition(id),
 		conversation: notify.FollowUpConversation(f.Handle, id, f.ConversationKey),
 		task: types.TaskAssigned{
@@ -123,9 +139,13 @@ func (s *Scheduler) fireFollowUps(ctx context.Context, company *org.Organization
 }
 
 // fireFollowUp sends one due follow-up through the tick's own checks and
-// dispatch, and records the fire wherever its claim is spent: sent, held by a
-// peer's duty, skipped held or paused, or a publish that failed after its
-// claim. A fire neither claimed nor recorded stays due for the next tick.
+// dispatch, and records the fire only once a publish of it is confirmed: a
+// one-shot is a promise its seat made, so a fire not sent stays due. A paused
+// seat or a held company spends no claim and leaves it due, read again each
+// tick; a recurrence then fires its latest tick once ([followUpFire]). A
+// claim already held with no fire recorded (a publish that failed, a node lost
+// between its claim and its publish, a peer's duty mid-send) is sent again
+// under the same event id ([FollowUpEventID]).
 func (s *Scheduler) fireFollowUp(ctx context.Context, company *org.Organization, f executordomain.FollowUp,
 	at time.Time) fireOutcome {
 	fire, loc, err := followUpFire(f, at)
@@ -152,16 +172,9 @@ func (s *Scheduler) fireFollowUp(ctx context.Context, company *org.Organization,
 	label := FollowUpLabel(f, fire, loc)
 	key := followUpKey(f, label)
 	name := fmt.Sprintf("followup %s", f.ID)
-	if companyHeld(ctx, s.held, name, f.Handle) {
-		s.recordSkipped(ctx, key, fire, OutcomeSkippedHeld, "followup_skipped_held",
-			"whatever runs this company holds it, so the fire was recorded and not sent")
-		s.recordFollowUpFired(ctx, f, fire, label)
-		return fireNotSent
-	}
-	if s.pausedSeat(ctx, agentID, f.Handle, name) {
-		s.recordSkipped(ctx, key, fire, OutcomeSkippedPaused, "followup_skipped_paused",
-			"a person has this seat paused, so the fire was recorded and not sent")
-		s.recordFollowUpFired(ctx, f, fire, label)
+	if companyHeld(ctx, s.held, name, f.Handle) || s.pausedSeat(ctx, agentID, f.Handle, name) {
+		log.DebugContext(ctx, "followup_waits", "handle", f.Handle, "followup", f.ID.String(),
+			"fire_label", label, "detail", "the seat is paused or the company held; it stays due")
 		return fireNotSent
 	}
 	// THE MAILBOX BEFORE THE CLAIM: see [Options.Mailboxes]. The row stays
@@ -173,24 +186,27 @@ func (s *Scheduler) fireFollowUp(ctx context.Context, company *org.Organization,
 			return fireDeferred
 		}
 	}
-	status := s.dispatcher().dispatch(ctx, followUpDispatch(f, seat, agentID, key, fire)).status
-	if status == dispatchClaimUnknown {
+	d := s.dispatcher()
+	wake := followUpDispatch(f, seat, agentID, key, fire)
+	sent := d.dispatch(ctx, wake)
+	if sent.status == dispatchHeld {
+		sent = d.send(ctx, wake, d.trace(ctx))
+	}
+	if sent.status != dispatchSent {
 		return fireNotSent
 	}
 	s.recordFollowUpFired(ctx, f, fire, label)
-	if status == dispatchSent {
-		return fireSent
-	}
-	return fireNotSent
+	return fireSent
 }
 
 // recordFollowUpFired records f's fire; a failure leaves the row due, and the
-// next tick finds the claim held and records it then.
+// next tick finds the claim held and sends it again under its event id, which
+// the completion ledger runs once.
 func (s *Scheduler) recordFollowUpFired(ctx context.Context, f executordomain.FollowUp, fire time.Time,
 	label string) {
 	if err := s.followUps.FollowUpFired(ctx, f, fire, label); err != nil {
 		log.ErrorContext(ctx, "followup_fire_record_failed", "handle", f.Handle, "followup", f.ID.String(),
 			"fire_label", label, "error", err,
-			"detail", "the next tick finds the fire claimed and records it again")
+			"detail", "the next tick sends the fire again under its event id and records it then")
 	}
 }

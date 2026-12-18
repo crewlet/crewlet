@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
@@ -17,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
@@ -99,6 +102,36 @@ func TestAFollowUpsTurnWorksForItsCarrierWhateverItsWordsSay(t *testing.T) {
 		if got := workingForIn(tc.evs); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: the turn works for %+v, want exactly %+v", name, got, tc.want)
 		}
+	}
+}
+
+// A FOLLOW-UP'S FIRE SENT AGAIN IS DROPPED ONCE ITS FIRST SEND WAS WORKED:
+// every send carries the event id its fire's key derives
+// (schedule.FollowUpEventID), and the completion ledger, the fleet's and
+// durable, keys a delivery on it. Mutation: let the ledger leave a task's
+// fire out, or derive the id from anything but the key, and the second send
+// runs.
+func TestAFollowUpsFireSentAgainIsDroppedOnceItsFirstWasWorked(t *testing.T) {
+	t.Parallel()
+	key := schedule.FireKey{FireMinute: schedule.FireMinute{Scope: types.ScheduleScopeFollowUp,
+		ScopeID: uuid.NewString(), FireLabel: executordomain.FollowUpOnceLabel}, TargetHandle: "swe"}
+	key.ScheduleName = key.ScopeID
+	send := func() *events.Event {
+		ev := events.New(types.TaskAssigned{Agent: "a1", FollowUp: &types.FollowUpFire{ID: key.ScopeID,
+			Seat: "swe", Task: "Read the alerts.", WorkingFor: &types.WorkingFor{Kind: types.WorkingForStranger}}},
+			events.TraceContext{})
+		ev.ID = schedule.FollowUpEventID(key)
+		return ev
+	}
+	ledger := ledgerstore.NewMemoryCompletions()
+	d := &Dispatcher{Completions: ledger, Ledgered: inbox.Ledgered}
+	first := send()
+	if err := ledger.Record(t.Context(), "swe", inbox.WorkKeyFor([]*events.Event{first}, inbox.Ledgered),
+		"turn-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if surviving, _ := d.dropWorked(t.Context(), "swe", []*events.Event{send()}); len(surviving) != 0 {
+		t.Error("a follow-up's fire sent again runs a second turn")
 	}
 }
 
