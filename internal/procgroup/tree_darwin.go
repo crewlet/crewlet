@@ -143,10 +143,13 @@ func startedWith(raw []byte) ([]string, bool) {
 	return words[argc:], true
 }
 
-// table is every process of this user, from one sysctl: the kernel copies it
-// under its process-list lock, so no parent is missed by a process that exits
-// meanwhile.
-func table() (scanned, error) {
+// table is every process of this user, read until it settles ([settle]).
+func table() (scanned, error) { return settle(readTable) }
+
+// readTable is one kern.proc.uid reading. XNU takes only the pids under its
+// process-list lock and fills each record after releasing it (proc_iterate),
+// so a process forked meanwhile is missing from it.
+func readTable() (scanned, error) {
 	all, err := unix.SysctlKinfoProcSlice("kern.proc.uid", os.Geteuid())
 	if err != nil {
 		return nil, fmt.Errorf("procgroup: sysctl kern.proc.uid: %w", err)
@@ -154,6 +157,33 @@ func table() (scanned, error) {
 	procs := make(scanned, len(all))
 	for i := range all {
 		procs[int(all[i].Proc.P_pid)] = processOf(&all[i])
+	}
+	return procs, nil
+}
+
+// settle reads the table again until a reading names no pid an earlier one did
+// not, [scanTries] readings at most, and answers the last: a process born
+// behind one reading is in the next. A parent reaped before its record was
+// filled is in none, so its child is tied by its group or by who is
+// responsible for it ([Under]), never by its parent.
+func settle(read func() (scanned, error)) (scanned, error) {
+	seen := map[int]bool{}
+	var procs scanned
+	for range scanTries {
+		reading, err := read()
+		if err != nil {
+			return nil, err
+		}
+		fresh := false
+		for pid := range reading {
+			if !seen[pid] {
+				seen[pid], fresh = true, true
+			}
+		}
+		procs = reading
+		if !fresh {
+			break
+		}
 	}
 	return procs, nil
 }

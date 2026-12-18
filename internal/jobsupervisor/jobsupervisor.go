@@ -43,7 +43,7 @@
 // as a subreaper, whatever descends from it is its child or below one, so its
 // wait answering ECHILD is nothing left, where a chain forking and exiting
 // faster than /proc is read can slip past every listing. On macOS ECHILD says
-// only that its own children are gone, and the listings, read in one sysctl,
+// only that its own children are gone, and the listings, read until they settle,
 // say the rest. No other signal ends it but SIGKILL, which the engine sends
 // only once nothing is left below it.
 //
