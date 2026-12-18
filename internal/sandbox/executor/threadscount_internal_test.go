@@ -294,15 +294,16 @@ func TestAKimiRecordCountsStepsAndCompactions(t *testing.T) {
 const claudeThreadsSession = "0b5e0000-0000-4000-8000-0000000027a2"
 
 // claudeThreadsRuns are measured Claude Code runs: a foreground sub-agent, two of
-// them, a workflow's agent, and a fork, whose transcript repeats the reply that
-// started it, with what the stream names and what the stand-in model answered.
+// them, a workflow's agent, a workflow of two agents run through the runner's
+// own launch, and a fork, whose transcript repeats the reply that started it,
+// with what the stream names and what the stand-in model answered.
 var claudeThreadsRuns = []struct {
 	release, name      string
 	agents             int
 	workflow           bool
 	streamed, answered int
 }{{"2.1.310", "fg", 1, false, 6, 7}, {"2.1.310", "fgtwo", 2, false, 12, 14}, {"2.1.310", "wf", 1, true, 4, 8},
-	{"2.1.330", "fork", 1, false, 6, 7}}
+	{"2.1.330", "fork", 1, false, 6, 7}, {"2.1.330", "wftwo", 2, true, 4, 15}}
 
 // claudeThreadsCounted is a measured run counted live and by its collection in
 // a real box, its sub-agents' transcripts holding earlier's lines as its harness
@@ -369,6 +370,22 @@ func TestAClaudeRunIsCountedWithItsSubAgentsRequests(t *testing.T) {
 				t.Errorf("live %+v, collected %+v; want the %d the model answered", live, collected, run.answered)
 			}
 		})
+	}
+}
+
+// A CLAUDE CODE RUN WHOSE WORKFLOW'S AGENTS GO PAST ITS CAP IS PAST IT TO THE
+// WATCH: --max-turns stops none of them, so the engine's watch holds the run to
+// its cap on the live count, by the one predicate its tick ends a run on
+// ([sandbox.RequestCount.PastCap]). The recorded run's records as the watch
+// ended it at a cap of 3 (2.1.330, through the runner's own launch): its main
+// agent's three requests and one of an agent's, past a cap of 3 and within 4.
+//
+// Mutation: count the stream alone, and the run is within its cap to the watch.
+func TestAClaudeWorkflowRunPastItsCapIsPastItToTheWatch(t *testing.T) {
+	t.Parallel()
+	_, live, collected := claudeThreadsCounted(t, "2.1.330", "wfcut", 2, true, nil)
+	if live.Requests != 4 || collected.Requests != 4 || !live.PastCap(3) || live.PastCap(4) {
+		t.Errorf("live %+v, collected %+v; want 4 each, past a cap of 3 and within 4", live, collected)
 	}
 }
 
