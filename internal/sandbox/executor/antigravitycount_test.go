@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -60,6 +61,65 @@ func TestACappedAgyRunIsCountedLiveByTheRequestsItSent(t *testing.T) {
 			}
 			if got.Requests != tc.want {
 				t.Errorf("the live count reads %+v, want %d requests", got, tc.want)
+			}
+		})
+	}
+}
+
+// A CAPPED AGY RUN IS COLLECTED BY THE REQUESTS IT SENT, as its live count and
+// its hook count them: a request agy's server answered with a 500 ends the
+// turn unretried and writes no step, while its PreInvocation fired (measured
+// on 1.5.30), so a run whose firings stand one above its stream's main-loop
+// requests made that many more, held to its cap by them. Such a request
+// states no spend: the run is charged its stream's, unmarked, whatever it
+// fired. An uncapped run records none and is collected off its stream.
+//
+// Mutations: the collection off the stream alone (the cap judged one short);
+// the spend judged off the firings (a run whose one request failed marked
+// unknown).
+func TestACappedAgyRunIsCollectedByTheRequestsItSent(t *testing.T) {
+	t.Parallel()
+	const conv = `"conversation_id":"0b5e0000-0000-4000-8000-000000000001"`
+	start := `{"event":"init",` + conv + `,"init":{"cwd":"/tmp/r","tools":[]}}`
+	done := `{"event":"result","result":{` + conv + `,"status":"SUCCESS","response":"done"}}`
+	// TWO MAIN-LOOP RESPONSES AND A CHECKPOINT: three requests off the stream.
+	answered := streamOf(start, agyCountStep("1", "agent_response"), agyCountStep("2", "checkpoint"),
+		agyCountStep("3", "agent_response"), done)
+	failed := streamOf(start, `{"event":"result","result":{`+conv+`,"status":"ERROR","response":""}}`)
+	for _, tc := range []struct {
+		name    string
+		stream  string
+		fired   string
+		turnCap int
+		within  bool
+	}{
+		{name: "a 500 past the stream's two, under a cap of three", stream: answered, fired: "\n\n\n", turnCap: 3},
+		{name: "as many fired as the stream shows", stream: answered, fired: "\n\n", turnCap: 3, within: true},
+		{name: "none recorded", stream: answered, turnCap: 3, within: true},
+		{name: "uncapped", stream: answered, fired: "\n\n\n\n\n", within: true},
+		{name: "its one request a 500", stream: failed, fired: "\n", turnCap: 1, within: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runner, b := reportedRun(t, executor.AntigravityCLI{}, tc.stream)
+			if tc.fired != "" {
+				b.Put(paths(b).AgyFired(), tc.fired)
+			}
+			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: tc.turnCap}, queue.NewAnswerBudget(nil))
+			if err != nil {
+				t.Fatalf("Collect: %v", err)
+			}
+			if tc.within == res.TurnCapExceeded {
+				t.Errorf("collected exceeded %v under a cap of %d, want %v: %q", res.TurnCapExceeded, tc.turnCap,
+					!tc.within, res.Error)
+			}
+			if !tc.within && !strings.Contains(res.Error, "the run made 4 model requests") {
+				t.Errorf("the verdict says %q, want the 4 requests sent", res.Error)
+			}
+			want := strings.Count(tc.stream, `"usage"`)
+			if res.InputTokens != want || res.SpendGap != "" {
+				t.Errorf("charged %d input tokens, gap %q; want the stream's %d, unmarked", res.InputTokens,
+					res.SpendGap, want)
 			}
 		})
 	}

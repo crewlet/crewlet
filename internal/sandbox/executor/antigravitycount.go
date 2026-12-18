@@ -23,9 +23,9 @@ func (AntigravityCLI) firingsFile(paths Paths) string { return paths.AgyFired() 
 // agyFiredCount is the live count of a capped [firingsBeside] run: the larger
 // of the stream's count and the requests its box recorded as sent, with the
 // stream's requests no firing records (its summaries', [sandbox.RequestCount]'s
-// Requests past Main). Its collection counts off the stream alone, whole once
-// the harness is over. An uncapped run records none, and is counted off the
-// stream, as no watch holds it to a cap.
+// Requests past Main). Its collection counts the same way, off the stream
+// whole once the harness is over ([collectedFirings]). An uncapped run records
+// none, and is counted off the stream, as no watch holds it to a cap.
 type agyFiredCount struct {
 	harness firingsBeside
 	fired   int
@@ -47,4 +47,23 @@ func (c *agyFiredCount) Read(ctx context.Context, box sandbox.Sandbox,
 	}
 	return reachOf(stream, sandbox.RequestCount{Requests: c.fired + stream.Requests - stream.Main,
 		InFlight: stream.InFlight}), err
+}
+
+// collectedFirings is a capped [firingsBeside] run's count at its collection,
+// counted off streamed, the stream's whole count, as its live count counts it
+// ([agyFiredCount]): a request agy's server answers with a 500 ends the turn
+// unretried and writes no step, so the stream alone misses it, though its
+// PreInvocation fired and agy's own invocationNum counts it (measured on
+// 1.5.30). reason is why the record was not read, the stream's count then
+// standing, a lower bound.
+func collectedFirings(ctx context.Context, box sandbox.Sandbox, fb firingsBeside,
+	streamed sandbox.RequestCount) (_ sandbox.RequestCount, reason sandbox.WithheldReason, _ error) {
+	count, err := (&agyFiredCount{harness: fb}).Read(ctx, box, streamed)
+	if reason = refusedRecord(err); reason != "" {
+		return streamed, reason, nil
+	}
+	if err != nil {
+		return sandbox.RequestCount{}, "", err
+	}
+	return count, "", nil
 }
