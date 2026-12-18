@@ -1163,9 +1163,8 @@ const claudeProjectDir = "crewlet"
 // so a transcript is `<config>/projects/crewlet/<session>.jsonl` whatever the
 // working directory (2.1.234+); auto memory off below the pinned settings; the
 // compaction window; no self-update (the package doc's "A box's release is
-// pinned"); workflows as [claudeWorkflowsOn] says ([claudeWorkflowsOff]);
-// [claudeWaitCeiling]. The transcript's trim is the script's
-// ([claudeLocalGCFloor]).
+// pinned"); [claudeWorkflowsOff] as [claudeWorkflowsOn] says;
+// [claudeWaitCeiling]. The transcript's trim is the script's ([claudeLocalGCFloor]).
 func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow, workflows bool) []Pinned {
 	pins := []Pinned{
 		{Name: "CLAUDE_CONFIG_DIR", Value: paths.ClaudeConfigDir()},
