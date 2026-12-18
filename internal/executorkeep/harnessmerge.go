@@ -47,10 +47,11 @@ type Index interface {
 // takes that skill's entry with it, as the harness's own delete does.
 // SkillName is the key of the record of the skill at dir whose skill file
 // holds skill; Loads reports whether the harness loads the skill at dir as
-// one of those the file at records keeps the records of.
+// one of those the file at records keeps the records of, isSkill saying
+// whether a directory of the set holds a skill file.
 type SkillRecords interface {
 	SkillName(dir, skill string) string
-	Loads(records, dir string) bool
+	Loads(records, dir string, isSkill func(dir string) bool) bool
 }
 
 // Formats is a set of formats by name.

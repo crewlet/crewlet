@@ -786,18 +786,22 @@ func hermesSkillFile(path, name string) executorkeep.FileChange {
 	return skill(path, "---\nname: "+name+"\n---\nDo it.\n")
 }
 
+// bigHermesSkillFile is [hermesSkillFile] past the inline room, kept in an
+// object a test can lose.
+func bigHermesSkillFile(path, name string) executorkeep.FileChange {
+	return skill(path, "---\nname: "+name+"\n---\n"+strings.Repeat("d", executordomain.HarnessInlineMaxBytes))
+}
+
 // A SKILL'S DELETE TAKES ITS RECORD ONLY WHERE THE HARNESS'S OWN WOULD, AND
-// NEVER FAILS FOR A RECORD: an archived skill's delete keeps the record, as
-// Hermes's purge does, and so does a delete of a skill whose name another
-// stored skill carries (its archived copy); a record file the delete cannot
-// key (stored by entry, its format now refusing the layout) or read stays as
-// it was, named in the answer, and the skill goes all the same. A record no
-// format could key is kept whole, no record to the delete, and stays as it
-// was.
+// NEVER FAILS FOR A RECORD: the record stays for an archived skill, one in a
+// skill's support directory (references/) and a name another skill carries;
+// where the delete cannot read or key the record, or read a skill file to
+// tell the name is unshared, it stays, named, and the skill goes all the
+// same. A record file not in Hermes's layout is kept whole and stays unnamed.
 //
-// Mutations, each red: forget an unloaded skill's record; forget a name
-// another skill carries; fail the delete on an unkeyed or unread record; read
-// a file of a format naming no file to unlink.
+// Mutations, each red: forget an unloaded or support skill's record; forget a
+// shared name; fail the delete on an unkeyed or unread record; take the record
+// where a skill file is unread; read a format naming no file to unlink.
 func TestASkillsDeleteTakesItsRecordOnlyWhereItsHarnessWould(t *testing.T) {
 	t.Parallel()
 	const records = "skills/.usage.json"
@@ -821,6 +825,16 @@ func TestASkillsDeleteTakesItsRecordOnlyWhereItsHarnessWould(t *testing.T) {
 		{name: "a name its archived copy carries", skills: []executorkeep.FileChange{
 			hermesSkillFile("skills/x/SKILL.md", "x"), hermesSkillFile("skills/.archive/x-1797000000/SKILL.md", "x")},
 			record: usageOf(0, "x"), delete: "skills/x", wantStays: true},
+		{name: "a skill inside another's support directory", skills: []executorkeep.FileChange{
+			hermesSkillFile("skills/foo/SKILL.md", "foo"), hermesSkillFile("skills/foo/references/bar/SKILL.md", "bar"),
+			hermesSkillFile("skills/bar/SKILL.md", "bar-live")},
+			record: usageOf(0, "bar", "foo"), delete: "skills/foo/references/bar", wantStays: true},
+		{name: "a skill file that cannot be read", skills: []executorkeep.FileChange{
+			bigHermesSkillFile("skills/x/SKILL.md", "x")},
+			record: usageOf(0, "x"), unread: true, delete: "skills/x", wantKept: true, wantStays: true},
+		{name: "another skill's file that cannot be read", skills: []executorkeep.FileChange{
+			hermesSkillFile("skills/x/SKILL.md", "x"), bigHermesSkillFile("skills/y/SKILL.md", "y")},
+			record: usageOf(0, "x", "y"), unread: true, delete: "skills/x", wantKept: true, wantStays: true},
 		{name: "a record kept whole", skills: []executorkeep.FileChange{
 			hermesSkillFile("skills/x/SKILL.md", "x")},
 			record: `{"x": {"created_by": "agent"}}`, delete: "skills/x", wantStays: true},

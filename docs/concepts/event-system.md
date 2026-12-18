@@ -530,7 +530,8 @@ seat_memory_deleted        # a person deleted a file a seat's harness keeps,
                            # or one entry of it (harness, path, entry,
                            # deleted_by, deleted_by_kind, operator_id,
                            # position, records_kept: a deleted skill's
-                           # record files it could not read), published
+                           # record files it could not read or key, or
+                           # whose skill files it could not read), published
                            # once the executor log's record landed
 seat_placed                # a node took a seat (on_node, epoch, and since,
                            # the tenure's start on the lease store's clock)

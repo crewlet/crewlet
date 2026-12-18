@@ -221,8 +221,9 @@ func (t *deleteSeatMemory) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	if len(done.RecordsKept) > 0 {
 		answer["records_kept"] = done.RecordsKept
-		answer["records_kept_why"] = "The skill is deleted; these files still hold its record, which the " +
-			"delete could not read or key. Its harness tolerates a record whose skill is gone."
+		answer["records_kept_why"] = "The skill is deleted; these files still hold its record: the delete " +
+			"could not read or key the record, or could not read a skill file to tell its name is not " +
+			"shared. Its harness tolerates a record whose skill is gone."
 	}
 	return jsonResult(answer)
 }

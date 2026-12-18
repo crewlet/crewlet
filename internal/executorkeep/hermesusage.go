@@ -98,17 +98,29 @@ func (hermesSkillUsage) SkillName(dir, skill string) string {
 
 // Loads implements [SkillRecords]: Hermes loads a skill under its skills
 // directory, the record's own, unless a directory on its way is one its
-// scanners skip, such as the curator's .archive/, whose purge keeps the record
-// (agent/skill_utils.py:28-42, hermes_cli/curator.py:503-512 at v0.23.3, read).
-func (hermesSkillUsage) Loads(records, dir string) bool {
-	rel, ok := strings.CutPrefix(dir, path.Dir(records)+"/")
+// scanners skip, such as the curator's .archive/, whose purge keeps the record,
+// or a support directory (references/, scripts/) right inside a skill
+// (agent/skill_utils.py:28-56, hermes_cli/curator.py:503-512 at v0.23.3, read).
+func (hermesSkillUsage) Loads(records, dir string, isSkill func(dir string) bool) bool {
+	root := path.Dir(records)
+	rel, ok := strings.CutPrefix(dir, root+"/")
 	if !ok {
 		return false
 	}
-	return !slices.ContainsFunc(strings.Split(rel, "/"), func(part string) bool {
-		return slices.Contains(hermesUnscannedDirs, part)
-	})
+	parts := strings.Split(rel, "/")
+	for i, part := range parts {
+		if slices.Contains(hermesUnscannedDirs, part) ||
+			slices.Contains(hermesSupportDirs, part) && isSkill(path.Join(root, path.Join(parts[:i]...))) {
+			return false
+		}
+	}
+	return true
 }
+
+// hermesSupportDirs are the directories inside a skill Hermes 0.23.3 reads as
+// its parts, never as skills of their own (SKILL_SUPPORT_DIRS,
+// agent/skill_utils.py:36, read).
+var hermesSupportDirs = []string{"references", "templates", "assets", "scripts"}
 
 // hermesUnscannedDirs are the directories Hermes 0.23.3's skill scanners never
 // enter (EXCLUDED_SKILL_DIRS, agent/skill_utils.py:28-32, read).
