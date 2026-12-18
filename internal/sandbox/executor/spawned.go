@@ -39,9 +39,9 @@ type spawnedRecords struct {
 	// heldBytes is [spawnedHeldBytes], or a test's own.
 	heldBytes int
 	// left is how many due records the latest read left unread, past its
-	// [spawnedReadsMost] or its [spawnedHeldBytes]: each may hide requests the
-	// count does not show. unjudged is whether it judged nothing
-	// ([sandbox.RequestCount.Unjudgeable]).
+	// [spawnedReadsMost] or its [spawnedHeldBytes], or failed to read: each
+	// may hide requests the count does not show. unjudged is whether it judged
+	// nothing ([sandbox.RequestCount.Unjudgeable]).
 	left     int
 	unjudged bool
 	// past is how many records the run named, at its latest naming, beyond
@@ -217,7 +217,7 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 }
 
 // readOne reads r, held the bytes the count keeps: past room, r's line is
-// dropped to its ends.
+// dropped to its ends; a read that fails is counted as one left.
 func (s *spawnedRecords) readOne(ctx context.Context, box sandbox.Sandbox, r *recordCount, end bool, held *int,
 	room int) error {
 	was := r.lines.kept() + r.measured
@@ -232,6 +232,9 @@ func (s *spawnedRecords) readOne(ctx context.Context, box sandbox.Sandbox, r *re
 		*held -= r.lines.kept()
 		r.lines.drop()
 		*held += r.lines.kept()
+	}
+	if err != nil && !end {
+		s.left++
 	}
 	return err
 }

@@ -19,11 +19,13 @@ import (
 // readsBox is a box that counts the reads of a file's range, each a record's
 // read, the records they read, and the commands, each a listing; a command
 // runs after before, and answers what answer makes of its answer, where set.
+// A read of fail fails.
 type readsBox struct {
 	sandbox.Sandbox
 	reads, commands atomic.Int64
 	before          string
 	answer          func(string) string
+	fail            string
 	mu              sync.Mutex
 	opened          map[string]bool
 }
@@ -36,6 +38,9 @@ func (b *readsBox) OpenRange(ctx context.Context, path string, off, n int64) (io
 	}
 	b.opened[path] = true
 	b.mu.Unlock()
+	if path == b.fail {
+		return nil, 0, errors.New("the box could not be read")
+	}
 	return b.Sandbox.OpenRange(ctx, path, off, n)
 }
 
@@ -887,6 +892,26 @@ func TestARecordDuePastTheWaitBoundLeavesTheReadUnjudged(t *testing.T) {
 		if read == spawnedWaitMost && (!got.Unjudgeable || !got.PastCap(got.Requests+1000)) {
 			t.Errorf("read %d: counted %+v, want it unjudged, past a cap 1000 above its count", read, got)
 		}
+	}
+}
+
+// A RECORD A LIVE READ COULD NOT READ MAY HIDE A REQUEST: of two records that
+// grew, the one whose read fails is counted by that read as one it may hide.
+//
+// Mutation: count a failed read as read, and it hides none.
+func TestARecordALiveReadCouldNotReadMayHideARequest(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.write(0, "")
+	r.write(1, "")
+	r.name(2)
+	r.read()
+	r.reply(0, "msg_a")
+	r.reply(1, "msg_b")
+	r.box.fail = r.agent(1)
+	got, err := r.count.Read(t.Context(), r.box)
+	if err == nil || got.Requests != 1 || got.Unread != 1 {
+		t.Errorf("two grown records, one unreadable: counted %+v (%v), want 1 and one it may hide", got, err)
 	}
 }
 
