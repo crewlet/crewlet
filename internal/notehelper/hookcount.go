@@ -117,7 +117,10 @@ func (a *agyStreamCount) long(head, tail []byte) {
 // a background command runs, agy writes its stream nothing past that
 // command's start until it ends, so a Stop, which asks only then, finds every
 // response since missing from it (measured on 1.5.30); a firing is recorded
-// as its request is made, and the count runs over the run's turns.
+// as its request is made, and the count runs over the run's turns. A cut-off
+// reply's re-ask fires none, so the firings and the stream's count agree; a
+// 500, never retried, ends the turn fired with no step written, one firing
+// past that count (measured on 1.5.30).
 func agyFired(path string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // the run's own record
 	if err != nil {

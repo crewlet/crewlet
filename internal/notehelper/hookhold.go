@@ -18,16 +18,16 @@ import (
 	"time"
 )
 
-// THE STOP HOOK'S ASK: grok-hook, muse-hook and agy-hook, given -hold-file,
-// the file holding the hold route, ask the hold client ([holder.hold]) at the main agent's finish. Their harness
-// waits on its Stop hook as its agent rests, so the hook IS the rest: it
-// reports what still runs, read from the harness's own record, until the
-// engine's word, for at most -hook-seconds, the hook's limit, and hands it back
-// as the harness's block (`say`) or as nothing (`end`, `none`). -say keeps the
-// last note's number, heard at the next Stop; -ended is marked on `end`, for a
-// script whose harness would wait on its work. The agent's turn after a block
-// is beaten by hook-beat, a process named in -beat, which the next Stop ends,
-// so the two never write the tries record at once.
+// THE STOP HOOK'S ASK: grok-hook, muse-hook and agy-hook, given -hold-file, the
+// file holding the hold route, ask the hold client ([holder.hold]) at the main
+// agent's finish. Their harness waits on its Stop hook as its agent rests, so
+// the hook IS the rest: it reports what still runs, read from the harness's own
+// record, until the engine's word, for at most -hook-seconds, the hook's limit,
+// and hands it back as the harness's block (`say`) or as nothing (`end`,
+// `none`). -say keeps the last note's number, heard at the next Stop; -ended is
+// marked on `end`, for a script whose harness would wait on its work. The
+// agent's turn after a block is beaten by hook-beat, a process named in -beat,
+// which the next Stop ends, so the two never write the tries record at once.
 
 // hookHoldMargin is how long before the harness's limit on the hook the ask
 // gives up: a try in flight ends with its context at once, so this covers the

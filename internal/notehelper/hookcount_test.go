@@ -121,7 +121,7 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 // AN AGY STOP COUNTS THE REQUESTS ITS STREAM HAS NOT WRITTEN YET: while a
 // background command runs, agy's stream stops at the command's `tool ACTIVE`
 // step (measured on 1.5.30), so the Stop counts the PreInvocation firings
-// whose requests were sent, over the run's turns whatever invocationNum says,
+// whose requests were sent, over the run's turns (invocationNum runs on),
 // with the stream's checkpoints, or the stream's own count where that is
 // larger; a firing the cap stops is no request.
 //
@@ -138,7 +138,7 @@ func TestAnAgyStopCountsTheRequestsItsStreamHasNotWrittenYet(t *testing.T) {
 		want    int
 	}{
 		{name: "three sent, one stopped at the cap, the stream frozen", stream: frozen,
-			invoked: []int{0, 1, 0, 10}, want: 10 - 3 - 1},
+			invoked: []int{0, 1, 2, 10}, want: 10 - 3 - 1},
 		{name: "fewer recorded than the stream shows", stream: frozen + agyStreamLine("agent_response", "DONE", ""),
 			invoked: []int{0}, want: 10 - 3},
 	} {
