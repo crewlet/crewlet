@@ -82,7 +82,7 @@ func TestAClaudeWorkflowRunIsChargedItsAgents(t *testing.T) {
 // red. The launch's half is TestAClaudeRunIsRefusedItsWorkflowsAndADeniedWeb.
 func TestAWorkflowAgentIsRefusedTheWebWhenItsEntryDeniesIt(t *testing.T) {
 	t.Parallel()
-	for _, release := range []string{"2.1.322", "2.1.330"} {
+	for _, release := range []string{"2.1.310", "2.1.322", "2.1.330"} {
 		t.Run(release, func(t *testing.T) {
 			t.Parallel()
 			results := workflowAgentResults(t, claudeWorkflowFile(t, release, "wfrefused.agent.jsonl"))
