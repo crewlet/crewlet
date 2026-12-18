@@ -126,10 +126,10 @@ func TestAQwenBoxWhoseKeyWouldEndItsSessionLeavesItsProjectNotesUnkeyed(t *testi
 	if qwenMemoryFits(realpath) {
 		t.Fatalf("the workspace %q keys within %d bytes; the case proves nothing", realpath, qwenKeyMax)
 	}
-	project := "projects/" + memoryKeyToken + "/memory/MEMORY.md"
+	project := qwenMemoryDir + "/projects/" + memoryKeyToken + "/memory/MEMORY.md"
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
 		{Path: project, Content: "- [a](project/a.md) — a\n"},
-		{Path: "memories/MEMORY.md", Content: "- [b](user/b.md) — b\n"}}}
+		{Path: qwenMemoryDir + "/memories/MEMORY.md", Content: "- [b](user/b.md) — b\n"}}}
 	req := sandbox.RunRequest{Memory: mem}
 	setup, err := r.clearMemory(ctx, box, paths, req)
 	if err != nil {
@@ -149,8 +149,58 @@ func TestAQwenBoxWhoseKeyWouldEndItsSessionLeavesItsProjectNotesUnkeyed(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if left := leftByPath(take); len(take.Changes) != 0 || left["projects/"+memoryKeyToken] != executorkeep.LeftUnkeyed {
+	if left := leftByPath(take); len(take.Changes) != 0 || left[qwenMemoryDir+"/projects/"+memoryKeyToken] != executorkeep.LeftUnkeyed {
 		t.Errorf("the take changes %v and leaves out %v: want nothing taken and the project notes named unkeyed",
 			keysOf(changesByPath(take)), left)
+	}
+}
+
+// QWEN CODE'S SKILLS UNDER ITS WORKING DIRECTORY ARE THE SEAT'S, NEVER ONE OF
+// THE RUN'S NAMESPACE (#2612): a skill the seat kept comes back where 0.28.4
+// lists project skills, `workspace/.qwen/skills/`; one its skill review wrote
+// there in the turn is taken as a skill; one whose name, frontmatter or
+// directory, is the run's namespace's would hide the run's own skill of that
+// name, and is left out as delivered; and the run's own skills, installed in
+// its own directory, are never taken.
+//
+// Mutations, each red: drop the skills scope; drop the row's Reserved; take
+// the namespace by directory name alone.
+func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	_, box, _ := memoryBox(t)
+	r, paths := NewQwenCode(), PathsFor(box)
+	kept := qwenSkillsDir + "/kept/SKILL.md"
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: kept, Content: "---\nname: kept\ndescription: the seat's\n---\nKeep it.\n"}}}
+	req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
+	setup, err := r.clearMemory(ctx, box, paths, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(paths.Home, kept)); err != nil || !strings.Contains(string(got), "Keep it.") {
+		t.Fatalf("the seat's skill came back as %q (%v)", got, err)
+	}
+	reviewed := qwenSkillsDir + "/auto-skill-probe-steps/SKILL.md"
+	put(t, paths.Home, reviewed, "---\nname: probe-steps\ndescription: how\nsource: auto-skill\n---\nGlob.\n")
+	put(t, paths.Home, qwenSkillsDir+"/crewlet-probe/SKILL.md", "no frontmatter\n")
+	put(t, paths.Home, qwenSkillsDir+"/probe/SKILL.md", "---\nname: crewlet-probe\ndescription: d\n---\nx\n")
+	put(t, paths.QwenSkills(), "crewlet-probe/SKILL.md", "---\nname: crewlet-probe\ndescription: the run's\n---\nx\n")
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := changesByPath(take)
+	if c, ok := changes[reviewed]; !ok || c.Kind != executorkeep.FileSkill || len(changes) != 1 {
+		t.Errorf("the take changes %v, want the review's skill alone, as a skill", keysOf(changes))
+	}
+	left := leftByPath(take)
+	for _, p := range []string{qwenSkillsDir + "/crewlet-probe/SKILL.md", qwenSkillsDir + "/probe/SKILL.md"} {
+		if left[p] != executorkeep.LeftDelivered {
+			t.Errorf("%s, of the run's namespace, is left out as %q, want delivered (left: %v)", p, left[p], left)
+		}
 	}
 }

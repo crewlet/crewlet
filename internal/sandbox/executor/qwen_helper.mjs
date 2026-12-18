@@ -16,8 +16,9 @@
 //     (`crewlet_qwen_*`) between them: the stream the runner reads
 //     (qwenstream.go). Stops with session/cancel, never a signal: SIGTERM
 //     tears the chat file Qwen Code is writing (measured on 0.28.4). A run is
-//     over once its turn is and every subagent left in the background has
-//     reported to it (settle).
+//     over once its turn is, every subagent left in the background has
+//     reported to it (settle) and its memory's own agents are done
+//     (memorySettle).
 //
 //   node qwen-helper.mjs skill <config>
 //     The PostToolUse hook on the `skill` tool: reports the skill loaded to
@@ -135,6 +136,23 @@ const hurriedPostMs = 1_000
 // its stdin closed: the 2.4 s measured, and room on a busy box.
 const exitWaitMs = 10_000
 
+// MEMORY'S OWN AGENTS OUTLIVE THE TURN: its extraction, its dream and its skill
+// review each start as the brief's turn ends, and a closed stdin ends Qwen Code
+// within 0.2 s, cutting them off before they write anything (measured on
+// 0.28.4, testdata/qwen/0.28.4/dream/measured.txt). Nothing of ACP's lists
+// them, but each request of theirs is a session/update whose lifecycle names
+// the agent `managed-...`, so the run waits until none is out and none has
+// started for memoryIdleMs, as a person's headless `qwen -p` waits for its
+// memory tasks. memoryAgentPrefix is that name's start.
+const memoryAgentPrefix = "managed-"
+
+// memoryIdleMs is how long no memory request may have been out before the
+// agents are taken as done: the gap between two of an agent's rounds is its
+// local file tools (31 ms measured), and its first request started before the
+// turn's answer (0.6 s measured), so two seconds is room on a busy box. The
+// wait is bounded by config.memoryWaitMs (qwen.go, qwenMemoryWait).
+const memoryIdleMs = 2_000
+
 const [mode, configPath, sessionID, fourth] = process.argv.slice(2)
 
 // ---- the skill hook -------------------------------------------------------
@@ -201,6 +219,11 @@ class Host {
     this.turns = new Set()
     this.turned = 0
     this.lastTurn = "end_turn"
+    // memoryOut is each request of memory's own agents still out, by its
+    // execution, and memoryAt when one last started or ended (memorySettle).
+    this.memoryOut = new Set()
+    this.memoryAt = 0
+    this.memoryWaiting = false
     // settling is set while the run waits on them, and nudge ends one wait.
     this.settling = false
     this.nudge = () => {}
@@ -212,7 +235,7 @@ class Host {
     // reaches the helper, which stops the turn with session/cancel, and never
     // Qwen Code itself; a helper killed outright closes Qwen Code's stdin,
     // and it exits.
-    this.child = spawn("qwen", args, { stdio: ["pipe", "pipe", "inherit"], detached: true })
+    this.child = spawn("qwen", args, { stdio: ["pipe", "pipe", "inherit"], detached: true, env: defaultsEnv(this.config) })
     this.exited = new Promise((resolve) => {
       this.child.on("exit", (code, signal) => resolve({ code, signal }))
       this.child.on("error", (err) => {
@@ -272,6 +295,7 @@ class Host {
     }
     if (shells.length > 0) this.out({ type: "crewlet_qwen_shells", shells })
     await this.inbox.stop(this.stopping)
+    if (briefed === "end_turn") await this.memorySettle()
     if (!this.stopping && !this.outputClosed) {
       const usage = await this.call("qwen/status/session/context_usage", { sessionId: session }, true, stopWaitMs)
       const window = usage?.result?.usage?.contextWindowSize
@@ -405,6 +429,41 @@ class Host {
     return Promise.race([sleep(ms, over.signal), nudged]).finally(() => over.abort())
   }
 
+  // memorySettle waits for memory's own agents (memoryAgentPrefix): until no
+  // request of theirs is out and none started or ended for memoryIdleMs, the
+  // turn's end counting as one, up to config.memoryWaitMs, a signal or Qwen
+  // Code's going.
+  async memorySettle() {
+    this.memoryWaiting = true
+    const bound = this.config.memoryWaitMs
+    const deadline = Date.now() + bound
+    this.memoryAt = Math.max(this.memoryAt, Date.now())
+    while (!this.stopping && !this.outputClosed) {
+      const now = Date.now()
+      const idle = now - this.memoryAt
+      if (this.memoryOut.size === 0 && idle >= memoryIdleMs) break
+      if (now >= deadline) {
+        process.stderr.write(`crewlet: Qwen Code's memory agents were still at work after ${bound / 1000}s; ` +
+          "the run ended without them\n")
+        break
+      }
+      const left = this.memoryOut.size > 0 ? taskPollMs : memoryIdleMs - idle
+      await this.pause(Math.min(left, deadline - now))
+    }
+    this.memoryWaiting = false
+  }
+
+  // memory follows one request of memory's own agents (memorySettle).
+  memory(life) {
+    if (life?.kind !== "request" || !String(life.subagentId ?? "").startsWith(memoryAgentPrefix)) return
+    const id = String(life.executionId ?? "")
+    if (life.phase === "started") this.memoryOut.add(id)
+    else if (life.phase === "ended") this.memoryOut.delete(id)
+    else return
+    this.memoryAt = Date.now()
+    this.nudge()
+  }
+
   // stop ends the turn as a signal asks: session/cancel, which Qwen Code
   // answers by ending the prompt with stopReason cancelled; the rest of the
   // run's end follows from there.
@@ -413,6 +472,10 @@ class Host {
     this.stopping = true
     if (this.settling) {
       this.notify("session/cancel", { sessionId: this.config.session })
+      this.nudge()
+      return
+    }
+    if (this.memoryWaiting) {
       this.nudge()
       return
     }
@@ -533,6 +596,7 @@ class Host {
       }
       const update = m.params?.update
       this.told(update)
+      this.memory(life)
       process.stdout.write(line + "\n")
       return
     }
@@ -1065,6 +1129,30 @@ function skillsOff(skills) {
     }
   }
   return found
+}
+
+// defaultsEnv is the environment Qwen Code starts in: the helper's, and where
+// the box names a defaults file of its own (QWEN_CODE_SYSTEM_DEFAULTS_PATH),
+// which 0.28.4 reads in place of Crewlet's beside the run's settings, that
+// file written over Crewlet's at config.defaults, the box's keys winning, and
+// named instead. Crewlet's defaults stay below every tier of the box's (qwen.go,
+// qwenDefaults); a box file that does not read is passed over, as Qwen Code
+// reads it as empty.
+function defaultsEnv(config) {
+  const theirs = process.env.QWEN_CODE_SYSTEM_DEFAULTS_PATH
+  if (!theirs || !config.defaults || path.resolve(theirs) === path.resolve(config.defaults)) return process.env
+  const ours = readSettings(config.defaults) ?? {}
+  const merged = readSettings(theirs) ?? {}
+  const memory = merged.memory !== null && typeof merged.memory === "object" && !Array.isArray(merged.memory)
+    ? merged.memory : {}
+  merged.memory = { ...(ours.memory ?? {}), ...memory }
+  try {
+    fs.writeFileSync(config.defaults, JSON.stringify(merged, null, 2))
+  } catch (err) {
+    process.stderr.write(`crewlet: could not write Crewlet's Qwen Code defaults under the box's ${theirs}: ${err.message}\n`)
+    return process.env
+  }
+  return { ...process.env, QWEN_CODE_SYSTEM_DEFAULTS_PATH: config.defaults }
 }
 
 // settingsFiles is the settings files below the run's system tier, lowest

@@ -51,22 +51,26 @@ const (
 	layerCLIFlag memoryLayer = "cli_flag"
 	// layerManaged is a managed settings source.
 	layerManaged memoryLayer = "managed_settings"
+	// layerDefaults is a defaults file the launch writes below every settings
+	// file of the box's, whose explicit setting wins, as in a person's own
+	// session (ADR-0211's amendment).
+	layerDefaults memoryLayer = "defaults_file"
 )
 
 // Valid reports whether l is one of the layers.
 func (l memoryLayer) Valid() bool {
 	switch l {
-	case layerEnv, layerSettingsFile, layerCLIFlag, layerManaged:
+	case layerEnv, layerSettingsFile, layerCLIFlag, layerManaged, layerDefaults:
 		return true
 	}
 	return false
 }
 
-// memoryPin is one switch a launch pins for a runner's memory. A SWITCH IS
-// PINNED AT THE LAYER THAT WINS: the pin names the layer the launch sets it at
-// and why no layer above it, a checkout's own settings least of all, can flip
-// it; a repository turning a background pass on would be spend no run's
-// stream counts ([memoryBackground]).
+// memoryPin is one switch a launch sets for a runner's memory, at the layer
+// it names. A SWITCH THAT KEEPS THE STORE WORKING IS PINNED AT THE LAYER THAT
+// WINS, which no checkout's own settings outrank; a feature Crewlet turns on is
+// a default below the box's own settings (layerDefaults), which a person or a
+// repository may turn off as in their own session (ADR-0211's amendment).
 type memoryPin struct {
 	// Setting is the switch as the launch writes it: a dotted key of the
 	// settings file or command line its layer names (`env.` for a settings
@@ -74,8 +78,8 @@ type memoryPin struct {
 	Setting string
 	Value   string
 	Layer   memoryLayer
-	// Above is why no layer above Layer flips it: what outranks it, and why
-	// that is no checkout's.
+	// Above is what outranks Layer: why that is no checkout's, or, at
+	// layerDefaults, whose explicit setting wins.
 	Above string
 }
 
@@ -148,6 +152,12 @@ type memoryStore struct {
 	// one: a seat's skill under a launched skill's name is not the seat's
 	// ([memoryStore.shadowing]).
 	SkillName func(content, dir string) string
+
+	// Reserved, where set, reports whether a skill name of a shared skill
+	// scope is one the harness lists the launch's own skills under from a
+	// directory outside every scope: a seat's skill of such a name would hide
+	// the launch's, and is never the seat's ([memoryStore.shadowing]).
+	Reserved func(name string) bool
 
 	// StartsIn, where set, is the directory the harness starts in, whose
 	// realpath a keyed scope's key is named from; the box's workspace where
@@ -297,6 +307,13 @@ const claudeFlagAbove = "the run's --settings (flagSettings), after the user's, 
 // are Qwen Code's system tier (QWEN_CODE_SYSTEM_SETTINGS_PATH, [Paths.QwenSettings]).
 const qwenSystemAbove = "the run's settings are the system tier, read after the home's and the workspace's and " +
 	"overriding them key by key; no tier is above it (0.28.4, read)"
+
+// qwenDefaultsAbove is what outranks a default of Qwen Code's defaults tier
+// ([Paths.QwenSystemDefaults]): every other tier, the home's and the
+// workspace's among them, which a person or a repository sets.
+const qwenDefaultsAbove = "the home's and the workspace's settings and the run's system tier, read after the " +
+	"defaults tier and overriding it key by key (measured on 0.28.4, testdata/qwen/0.28.4/dream/measured.json): a " +
+	"person's or a repository's explicit setting wins, as in their own session"
 
 // hermesManagedAbove is why nothing flips a switch a Hermes run's overlay pins.
 const hermesManagedAbove = "the run's managed scope (HERMES_MANAGED_DIR, hermesOverlay), the top layer: Hermes " +
@@ -513,11 +530,14 @@ var harnessMemory = map[string]memoryStore{
 	PiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
-	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: Paths.QwenMemoryDir,
-		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
-			{Dir: "projects", Kind: executorkeep.FileMemory, Key: qwenProjectKey}},
-		Formats: map[string]string{"memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
-			"projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
+	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: qwenMemoryDir + "/memories", Kind: executorkeep.FileMemory},
+			{Dir: qwenMemoryDir + "/projects", Kind: executorkeep.FileMemory, Key: qwenProjectKey},
+			// Shared: a box's setup may leave project skills here too.
+			{Dir: qwenSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
+		Formats: map[string]string{qwenMemoryDir + "/memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
+			qwenMemoryDir + "/projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
+		SkillName: qwenListedName, Reserved: qwenReserved,
 		// Its extractor's own state beside each project's notes, and the dream's
 		// lock. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
 		// IT (read off 0.28.4's packages/core/src/memory): it only tells a run with
@@ -525,20 +545,28 @@ var harnessMemory = map[string]memoryStore{
 		// hasNewUserMessages), and every launch brings one; the extractor is handed
 		// the session's newest entries either way (client.ts,
 		// captureCacheSafeParams). Its mark of an index left to rebuild goes too: the
-		// next note written rebuilds the index whole.
+		// next note written rebuilds the index whole. meta.json also holds when the
+		// dream last ran, which gates it on its 24 hours only beside the five
+		// sessions since, which a box holds only where it was kept.
 		Never: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/extract-cursor.json",
 			qwenMemoryDir + "/**/consolidation.lock"},
-		// Memory off where the box's key would end the session ([qwenMemoryFits]).
+		// Memory off where the box's key would end the session ([qwenMemoryFits]);
+		// the dream and the skill review are Crewlet's defaults, below the home's
+		// and the workspace's settings ([qwenDefaults]).
 		Pins: []memoryPin{
 			{Setting: "memory.enableManagedAutoMemory", Value: "true", Layer: layerSettingsFile, Above: qwenSystemAbove},
-			{Setting: "memory.enableManagedAutoDream", Value: "false", Layer: layerSettingsFile, Above: qwenSystemAbove},
+			{Setting: "memory.enableManagedAutoDream", Value: "true", Layer: layerDefaults, Above: qwenDefaultsAbove},
+			{Setting: "memory.enableAutoSkill", Value: "true", Layer: layerDefaults, Above: qwenDefaultsAbove},
+			{Setting: "memory.autoSkillConfirm", Value: "false", Layer: layerDefaults, Above: qwenDefaultsAbove},
 		},
-		// Extraction and recall are model calls of their own, which its usage
-		// file counts with the turn's ([markTotal]); the dream stays off.
+		// Extraction, recall, the dream and the skill review are model calls of
+		// their own, each counted by its usage file with the turn's once the
+		// helper waits its memory agents out (qwen_helper.mjs, memorySettle).
 		Background: backgroundCounted,
-		CountedBy:  "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal)",
+		CountedBy: "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal); a memory request the " +
+			"run's end cuts off is marked interrupted (qwenEvents.unanswered)",
 		Loader: "each root's MEMORY.md, its first 200 lines of 150 characters or 25,000 in all, in its prompt at the " +
-			"session's start; a note's body as recall picks it",
+			"session's start; a note's body as recall picks it; its skills listed by name and description",
 		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
 		Why: "measured on 0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
 			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
@@ -546,9 +574,15 @@ var harnessMemory = map[string]memoryStore{
 			"(s0-qwen16: honored; testdata/qwen/0.28.4/key/measured.txt), a key past 255 bytes failing the " +
 			"session whole with memory on (s0-qwen16); notes under user, feedback, project and reference " +
 			"beside a MEMORY.md rebuilt from them only after an extractor write (testdata/qwen/0.28.4/memory); " +
-			"extraction counted by the usage file and no other side call under the run's tier (tiers.json, " +
-			"s0-qwen19); the loader's bounds read from its bundle; its web tools' names read there (s0-qwen20) " +
-			"as its stream names a tool (_meta.toolName, testdata/qwen/0.28.4/stream-cap.jsonl)"},
+			"extraction counted by the usage file and no other side call under the run's tier (s0-qwen19); " +
+			"the dream and the skill review each starting as the turn ends, cut off by its close unless " +
+			"waited for, then counted by the usage file, the review writing .qwen/skills/" +
+			"auto-skill-<name>/SKILL.md under the working directory, unconfirmed, after 20 tool calls, the dream " +
+			"after five sessions since its last (testdata/qwen/0.28.4/dream/measured.json); the defaults tier " +
+			"under the home's and the workspace's (the same); read from its bundle: enableManagedAutoDream " +
+			"defaulting on, enableAutoSkill off and autoSkillConfirm on (DEFAULT_QWEN_MEMORY_SETTINGS), the " +
+			"skill name its frontmatter's (parseSkillContent), the loader's bounds; its web tools' names read " +
+			"there (s0-qwen20) as its stream names a tool (_meta.toolName, testdata/qwen/0.28.4/stream-cap.jsonl)"},
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of

@@ -19,6 +19,13 @@ func (p Paths) QwenMemoryDir() string { return p.Home + "/" + qwenMemoryDir }
 // run's.
 func (p Paths) QwenSettings() string { return p.WorkDir() + "/qwen-settings.json" }
 
+// QwenSystemDefaults is Crewlet's defaults for a run ([qwenDefaults]), Qwen
+// Code's system-defaults tier, below the home's and the working directory's
+// settings, which outrank it key by key: the file 0.28.4 reads beside its
+// system tier where QWEN_CODE_SYSTEM_DEFAULTS_PATH names none (measured). A
+// box that names its own, the helper writes it here under the box's keys.
+func (p Paths) QwenSystemDefaults() string { return p.WorkDir() + "/system-defaults.json" }
+
 // QwenSkills is where a run's own skills are written, a directory each
 // ([qwenSkillName]): a directory of the run's that the settings name in
 // `skills.directories`, apart from the home's own skills directory, which

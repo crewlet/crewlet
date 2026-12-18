@@ -999,9 +999,11 @@ const memoryOtherKeysNamedMax = 4
 // shadowing is each file read lists in a skill of a shared skill scope that
 // takes, from another directory, the name of a skill the launch left there
 // (launched: its config's, the box's setup's or the run's script's, by stored
-// path), even one the run has since removed. Hermes and Antigravity CLI each
-// load one skill of a name, so a seat's would hide the launch's, and is never
-// the seat's ([executorkeep.LeftDelivered]; condition 4 of #2612).
+// path), even one the run has since removed, or a name the row reserves for
+// the launch's skills kept elsewhere ([memoryStore.Reserved]). Hermes,
+// Antigravity CLI and Qwen Code each load one skill of a name, so a seat's
+// would hide the launch's, and is never the seat's
+// ([executorkeep.LeftDelivered]; condition 4 of #2612).
 func (row memoryStore) shadowing(read memoryRead, launched map[string]string) map[string]bool {
 	out := map[string]bool{}
 	listed := read.listed()
@@ -1023,7 +1025,9 @@ func (row memoryStore) shadowing(read memoryRead, launched map[string]string) ma
 		}
 		isSkill := func(p string) bool { _, ok := names[path.Dir(p)]; return ok && path.Base(p) == executorkeep.SkillFile }
 		for p := range listed {
-			if dir, ok := executorkeep.SkillDir(p, isSkill); ok && launchedNames[names[dir]] && !launchedDirs[dir] {
+			dir, ok := executorkeep.SkillDir(p, isSkill)
+			reserved := ok && row.Reserved != nil && row.Reserved(names[dir])
+			if ok && (reserved || launchedNames[names[dir]] && !launchedDirs[dir]) {
 				out[p] = true
 			}
 		}

@@ -52,8 +52,10 @@ that rests on state the box does not carry stays off. A harness's background
 memory pass stays on: spend no run's stream counts is marked `cut` on the run
 (`types.SpendWhyMemoryUncounted`) and stated in the docs, never avoided by
 switching the pass off ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
-Each switch is pinned at the layer that wins, one no checkout's own settings
-outrank, and each runner says whether its memory makes model calls of its own:
+Each switch that keeps a store working is pinned at the layer that wins, one
+no checkout's own settings outrank; a pass Crewlet turns on that its harness
+leaves off is a default below the box's own settings (below). Each runner says
+whether its memory makes model calls of its own:
 none, off, counted or uncounted; off only for a pass the harness cannot run in
 a box, the row saying why.
 
@@ -111,3 +113,9 @@ stream: it does not bound it, and the run is told so rather than the feature
 taken away ([What the count holds against](../docs/concepts/code-sandbox.md#each-runners-cap)).
 A pass is off only where the harness cannot run it in a box, its row saying
 why.
+
+A pass Crewlet turns on is written as a default, below the home's and the
+repository's settings, never pinned over them: their explicit `false` turns it
+off, as in a person's own session, since pinning it on would take a person's
+choice away as surely as pinning it off takes the harness's feature
+(`layerDefaults`; Qwen Code's dream and skill review).
