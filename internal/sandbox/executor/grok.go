@@ -189,12 +189,12 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		q(paths.SessionRecord()))
 	// THE MAIN SESSION NAMED for the note hooks, which fire in a subagent's
 	// session too and take or report only in this one ([Paths.GrokThread]).
-	if req.Steer.Set() || req.SkillLoads.Set() {
-		line(`printf '%%s\n' "$s" > %s || echo 'crewlet: the session could not be named to the note hooks, so the run takes no notes and reports no skill load' >&2`,
+	if req.Steer.Set() || req.SkillLoads.Set() || req.Hold != "" {
+		line(`printf '%%s\n' "$s" > %s || echo 'crewlet: the session could not be named to the note hooks, so the run takes no notes, reports no skill load and asks nothing at its finish' >&2`,
 			q(paths.GrokThread()))
 		// THE NOTE HELPER EXECUTABLE, which every hook runs by its path: the
 		// box writes it as a plain file ([writeNoteHelper]).
-		line(`chmod 0755 %s || echo 'crewlet: the note helper could not be made executable, so the run takes no notes and reports no skill load' >&2`,
+		line(`chmod 0755 %s || echo 'crewlet: the note helper could not be made executable, so the run takes no notes, reports no skill load and asks nothing at its finish' >&2`,
 			q(paths.GrokNoteHelper()))
 	}
 	// IN THE BOX HOME, the run's working directory.

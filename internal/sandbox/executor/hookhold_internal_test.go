@@ -190,3 +190,23 @@ func TestASessionOfItsOwnAsksUnderItsOwnToken(t *testing.T) {
 		t.Error("a fresh wiring with no hold route was taken")
 	}
 }
+
+// A GROK RUN THAT ONLY ASKS NAMES ITS SESSION TO ITS STOP HOOK: the hook asks
+// only in the run's own session, read off [Paths.GrokThread], and runs the
+// note helper by its path, so a run that takes no notes and reports no load
+// but asks at its finish still names its session and makes the helper
+// executable, or its Stop hook asks nothing (measured on 2.0.15).
+//
+// Mutation: name the session only where notes or loads are wired.
+func TestAGrokRunThatOnlyAsksNamesItsSessionToItsStopHook(t *testing.T) {
+	t.Parallel()
+	paths := PathsFor(sandbox.NewFakeSandbox("b"))
+	req := sandbox.RunRequest{Brief: "Do it.", Hold: "https://engine.example.com/hold"}
+	script := grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace)
+	for _, want := range []string{`printf '%s\n' "$s" > '` + paths.GrokThread() + `'`,
+		`chmod 0755 '` + paths.GrokNoteHelper() + `'`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("a run that only asks lacks %q", want)
+		}
+	}
+}
