@@ -84,20 +84,27 @@ func writeFamilies() []writeFamily {
 
 // A WRITE CARRIES WHOEVER THE WRITING TURN WORKS FOR (ADR-0109), composed from
 // the call's bound ceiling on every family alike: a person's turn for the
-// person, a credential's for it at the apps this node holds it to, a turn a
-// colleague's ask woke for whoever that carried (B to C to D carries the
-// founder end to end), and a turn nobody woke for nobody beyond its seat, which
-// it still STATES: the stores refuse an agent's write that states nothing.
+// person at the grants it holds them to, a credential's for it at the apps this
+// node holds it to, a turn a colleague's ask woke for whoever that carried,
+// within what it pinned (B to C to D carries the founder end to end, and the
+// app she gained since the pin reaches none of it), and a turn nobody woke for
+// nobody beyond its seat, which it still STATES: the stores refuse an agent's
+// write that states nothing.
 //
-// Mutation: drop the carrier from one family's actor (pageActor builds its
-// actor without it), and that family's writes state nothing: this names it,
-// and the store refuses them.
+// Mutation: drop the carrier from one family's actor (pageActor builds it
+// without), and that family's writes state nothing, which the store refuses;
+// leave a seat's grants off, and the founder's carries the app gained since.
 func TestAWriteCarriesWhoeverTheWritingTurnWorksFor(t *testing.T) {
 	t.Parallel()
 	every := []iam.Grant{iam.GrantWorklet, iam.GrantDoclet, iam.GrantChatlet}
+	now := append(slices.Clone(every), iam.GrantArtifacts)
 	who := requesters{
-		"founder":        founderPrincipal(every...),
+		"founder":        founderPrincipal(now...),
 		"login:token:ci": {Kind: iam.KindMachine, Login: "token:ci", Stage: iam.StageActive, Grants: every},
+	}
+	pinnedTo := func(grants []iam.Grant) *types.WorkingFor {
+		held := iam.Expand(grants)
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder", Grants: &held}
 	}
 	founder := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"}
 	turnOf := func(requester string) *turnctx.Turn {
@@ -110,17 +117,20 @@ func TestAWriteCarriesWhoeverTheWritingTurnWorksFor(t *testing.T) {
 	token.RequesterApps = append(slices.Clone(every), iam.GrantArtifacts)
 	chained := turnOf("agent-ceo")
 	chained.WorkingFor = founder
+	pinned := turnOf("agent-ceo")
+	pinned.WorkingFor = pinnedTo(every)
 	for _, family := range writeFamilies() {
 		for name, c := range map[string]struct {
 			turn *turnctx.Turn
 			want *types.WorkingFor
 		}{
-			"a person's turn": {turnOf("founder"), founder},
+			"a person's turn": {turnOf("founder"), pinnedTo(now)},
 			// NARROWED HERE: the write carried artifacts, which this node
 			// gives the token no longer.
 			"a credential's turn": {token, &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci",
 				Apps: iam.AppsOf(every)}},
-			"a turn a colleague's ask woke for the founder": {chained, founder},
+			"a turn a colleague's ask woke for the founder": {chained, pinnedTo(now)},
+			"a turn a pinned hand-on woke for the founder":  {pinned, pinnedTo(every)},
 			"a turn nobody woke":                            {turnOf(""), nil},
 		} {
 			reg, written := family.wire(t, who)

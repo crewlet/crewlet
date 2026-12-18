@@ -248,11 +248,16 @@ func heldThen(now, then []iam.Grant) []iam.Grant {
 
 // workingForOf is whom a turn's hand-on works for ([types.WorkingFor]), on an
 // ask and every write ([writtenForTurn]): nil for the turn's own seat; the
-// requester's seat; a credential with the apps already narrowed here; a
-// stranger for a stranger or a ceiling this build cannot read. It reads the
-// call's bound ceiling ([ceilingOf]) and nothing else, so it cannot drift
-// from the rule every family decides by and nothing the model writes reaches
-// it.
+// requester's seat, pinned to the grants the ceiling holds them to; a
+// credential with the apps already narrowed here; a stranger for a stranger or
+// a ceiling this build cannot read. It reads the call's bound ceiling
+// ([ceilingOf]) and nothing else, so it cannot drift from the rule every
+// family decides by and nothing the model writes reaches it.
+//
+// EVERY SEAT HAND-ON PINS, not only one from a pinned turn: the ceiling's
+// grants are already the handing turn's whole reach ([heldThen] narrowed them
+// where its own carrier pinned), so the woken turn never holds more than the
+// handing turn did, and one rule needs no ceiling to remember a pin (ADR-0109).
 func workingForOf(c authz.Ceiling) *types.WorkingFor {
 	switch c.Kind {
 	case authz.CeilingNone:
@@ -264,7 +269,8 @@ func workingForOf(c authz.Ceiling) *types.WorkingFor {
 				Apps: iam.AppsOf(p.Grants)}
 		}
 		if seat := strings.TrimSpace(p.Seat); seat != "" {
-			return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: seat}
+			held := iam.Expand(p.Grants)
+			return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: seat, Grants: &held}
 		}
 	}
 	return &types.WorkingFor{Kind: types.WorkingForStranger}

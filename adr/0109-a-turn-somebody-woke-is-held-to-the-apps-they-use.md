@@ -43,6 +43,9 @@
   - `internal/agent/builtin.TestWhoAHandOnWorksForIsTheHandingTurnsOwnCeiling`
   - `internal/agent/builtin.TestAHandedOnTurnIsHeldToWhoeverItCarried`
   - `internal/agent/builtin.TestAColleaguesAskCarriesWhoeverTheAskingTurnWorksFor`
+  - `internal/agent/builtin.TestAnAgentsCommentAndResolveCarryWhomItsTurnWorksForPinned`
+  - `internal/sandbox.TestARunIsCarriedAsWhateverHandedItOnPinIncluded`
+  - `internal/gitlet.TestWhomACodeWriteIsMadeForIsWellFormed`
   - `internal/engine.TestAHandOnWakesATurnWorkingForWhoeverItCarried`
   - `internal/engine.TestAnAnswerIsWorkedForWhoeverItsAskWasWorkedFor`
   - `internal/events/types.TestAnAgentsWriteStatesWhomItWasMadeFor`
@@ -563,3 +566,32 @@ nothing.
 - **The reply.** A seat whose deliveries land on an older node matches by its writer alone, and a
   reply written on a seat node of a build before the carrier carries nobody and matches as the nil
   edge, until the roll completes.
+
+## Amendment: a hand-on carries what its turn held
+
+A seat's carrier names its requester and the grants the handing turn held for them
+(`types.WorkingFor.Grants`, expanded through `iam.Expand`), on every hand-on: an ask, its answer and
+every write made for somebody, on Worklet, Doclet, Chatlet, the artifacts' comments and Gitlet.
+`builtin.workingForOf` takes them from the call's bound ceiling, whose grants are the handing turn's
+whole reach: the directory read at the call, within whatever the turn's own carrier pinned
+(`builtin.heldThen`). The woken turn keeps only those of the requester's current grants, so a chain
+of hand-ons never holds more than its first turn did, and a revocation since still applies.
+
+**Every seat hand-on pins, not only one from a pinned turn.** The alternative needs a ceiling to
+remember whether it was pinned, a second state every composer must set. The cost is a tightening on
+every ask and write, follow-up or not: an app the requester gains between the hand-on and the woken
+turn no longer reaches that turn, which reads them as the hand-on found them.
+
+Where nothing carried a pin, a carrier is built from the run or the ask itself (an ask that carried
+nobody answers for its asking seat; a run's own requester stands for it), with no grants: no ceiling
+was there to read, so the woken turn reads the directory now, as that origin would. A pinned
+carrier always reaches the turn it wakes, never one of those (`sandbox.CarrierOf`, the engine's
+`answeredFor`).
+
+**The pin is bounded and stamped.** Gitlet admits a seat's grants only as a seat's expanded set,
+each once (`writtenForInvalid`); the widest carrier, a seat at `iam.MaxLogin` pinned to every grant,
+is 166 bytes, within `MaxCarrierBytes`. Every domain whose records keep a carrier stamps one
+carrying grants at a version of its own (`CarrierGrantsVersion`), so an older node retains it rather
+than keep the carrier without them. During a roll, an older node still reads an ask's or a run's
+carrier without its grants, as it reads every carrier, and holds the woken turn to the directory now,
+the rule before this amendment.
