@@ -46,6 +46,10 @@
   - `internal/agent/builtin.TestAnAgentsCommentAndResolveCarryWhomItsTurnWorksForPinned`
   - `internal/sandbox.TestARunIsCarriedAsWhateverHandedItOnPinIncluded`
   - `internal/gitlet.TestWhomACodeWriteIsMadeForIsWellFormed`
+  - `internal/notify.TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt`
+  - `internal/events/types.TestAnEmptyPinArrivesAPinOfNone`
+  - `internal/events/types.TestAPinIsASeatsExpandedGrantsOrAStrangers`
+  - `internal/a2a.TestAnAskAndItsAnswerCarryAPinOfTheirOwn`
   - `internal/engine.TestAHandOnWakesATurnWorkingForWhoeverItCarried`
   - `internal/engine.TestAnAnswerIsWorkedForWhoeverItsAskWasWorkedFor`
   - `internal/events/types.TestAnAgentsWriteStatesWhomItWasMadeFor`
@@ -588,10 +592,23 @@ was there to read, so the woken turn reads the directory now, as that origin wou
 carrier always reaches the turn it wakes, never one of those (`sandbox.CarrierOf`, the engine's
 `answeredFor`).
 
-**The pin is bounded and stamped.** Gitlet admits a seat's grants only as a seat's expanded set,
-each once (`writtenForInvalid`); the widest carrier, a seat at `iam.MaxLogin` pinned to every grant,
-is 166 bytes, within `MaxCarrierBytes`. Every domain whose records keep a carrier stamps one
-carrying grants at a version of its own (`CarrierGrantsVersion`), so an older node retains it rather
-than keep the carrier without them. During a roll, an older node still reads an ask's or a run's
-carrier without its grants, as it reads every carrier, and holds the woken turn to the directory now,
-the rule before this amendment.
+**One pin, one turn.** A partition keys a seat's carrier by its pin too (`notify.WorkingForKey`):
+two writes for one requester under two pins wake two turns, each held to its own, never the first
+write's pin for both. An empty pin is a pin of none, never an absent one: the field is omitted only
+when nil (`omitzero`), so no encoder reads `[]` as unpinned.
+
+**The pin is a seat's, bounded and stamped.** A pin is a seat's grants, each named once, none empty,
+those this build knows their own expansion (`types.WorkingFor.PinFault`); a grant a later build adds
+passes, matching nothing this build gives. Every writer refuses another (`types.WrittenFor.For`, the
+artifacts' `checkNotify`, a follow-up's `FollowUpCarrierFault`), every reader takes one as a
+stranger's (`types.ActingAs`), and every apply keeps one as a stranger's (`types.WorkingFor.Kept`),
+so a faulty node's carrier widens nothing. The widest carrier, a seat at `iam.MaxLogin` pinned to
+every grant, is 166 bytes, within Gitlet's `MaxCarrierBytes`. Every domain whose records keep a
+carrier stamps one carrying grants at a version of its own (`CarrierGrantsVersion`), so an older
+node retains it rather than keep the carrier without them.
+
+**During a roll**, an older node still reads an ask's or a run's carrier without its grants, as it
+reads every carrier, and holds the woken turn to the directory now, the rule before this amendment.
+An older seat node keys a pinned carrier by its seat alone, so until the roll completes its marks of
+a chat edit worked through match no newer node's wake for the same edit, which then runs again (a
+duplicate, the safe direction).
