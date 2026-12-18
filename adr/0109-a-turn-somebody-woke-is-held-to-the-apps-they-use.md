@@ -616,9 +616,10 @@ apply writes no row for one. So a faulty node's carrier widens nothing.
 holds both to one pin (`types.SamePin`, spelled as the partition key spells it): a wake joins a busy
 seat's run only from the run's requester under the run's pin, and a write for the requester under
 another is another writer's, never weighed as a lead's either (`engine.pinApart`); a reply answers a
-parked run only written under its pin (`sandbox.Reply`); and two runs share a requester, to pass
-each other words or wait on each other, only under one pin (`sandbox.SameRequester`). A person's
-own message carries no carrier, and at most what they hold now, so it joins as before.
+parked run only written under its pin (`sandbox.Reply`); and two runs share a requester only under
+one pin (`sandbox.SameRequester`), so no message passes to a run under another pin, and no run waits
+on another seat's such run. A person's own message carries no carrier, and at most what they hold
+now, so it joins as before.
 
 The widest carrier, a seat at `iam.MaxLogin` pinned to every grant, is 166 bytes, within Gitlet's
 `MaxCarrierBytes`. Every domain whose records keep a
