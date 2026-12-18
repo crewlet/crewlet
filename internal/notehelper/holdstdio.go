@@ -43,7 +43,7 @@ func holdStdio(ctx context.Context, h *holder, stdin io.Reader, stdout, stderr i
 	// answers that nobody awaits is dropped ([readHoldLines]), not left blocking.
 	src, given := newHoldSource(), make(chan bool, 1)
 	go func() {
-		readHoldLines(ctx, stdin, src, given, stderr)
+		readHoldLines(stdin, src, given, stderr)
 		cancel()
 	}()
 	out := json.NewEncoder(stdout)
@@ -78,8 +78,10 @@ func holdStdio(ctx context.Context, h *holder, stdin io.Reader, stdout, stderr i
 // framing.
 const holdLineBytes = holdAnswerBytes + 1024
 
-// readHoldLines reads the plugin's lines ([runHoldStdio]) until its input ends.
-func readHoldLines(ctx context.Context, in io.Reader, src *holdSource, given chan<- bool, stderr io.Writer) {
+// readHoldLines reads the plugin's lines ([runHoldStdio]) until its input ends,
+// its one way to stop: no context unblocks a read, and hold-stdio's return ends
+// the helper's process, its input with it.
+func readHoldLines(in io.Reader, src *holdSource, given chan<- bool, stderr io.Writer) {
 	lines := bufio.NewScanner(in)
 	lines.Buffer(make([]byte, 0, 64<<10), holdLineBytes)
 	for lines.Scan() {
