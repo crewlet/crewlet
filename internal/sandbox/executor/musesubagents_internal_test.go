@@ -538,6 +538,55 @@ func TestAMuseChildOfAnEarlierRunHoldsNoRunOpen(t *testing.T) {
 	}
 }
 
+// A MUSE RUN THE ENGINE ENDED IS ENDED ONCE IT REPORTED, NEVER BEFORE: the
+// hook marks the end before Muse ends its turn, so museshells ends Muse at the
+// first poll after its stdout holds the run's terminal record, completed or
+// failed, never on a model's words quoting one; and one that never reports, as
+// Muse waiting on a sub-agent, [museEndGrace] polls on.
+//
+// Mutations: an end at once on the mark (the report cut, the answer lost); no
+// grace (a Muse that never reports never ended).
+func TestAMuseRunTheEngineEndedIsEndedOnceItReported(t *testing.T) {
+	t.Parallel()
+	grace, err := strconv.Atoi(museEndGrace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := `{"payload_type":"run.terminal.completed","payload":{"text":"done"}}`
+	failed := `{"payload_type":"run.terminal.failed","payload":{"reason":"no"}}`
+	for name, c := range map[string]struct {
+		at     int
+		record string
+		want   string
+	}{
+		"completed at the second poll": {at: 2, record: completed, want: "ended at 2"},
+		"failed at the first poll":     {at: 1, record: failed, want: "ended at 1"},
+		"never reported":               {want: fmt.Sprintf("ended at %d", grace)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := museScriptHome(t, nil)
+			quoted := `{"payload_type":"run.output.delta","payload":{"text":"\"payload_type\":\"run.terminal.completed\""}}`
+			if err := os.WriteFile(p.Result(), []byte(quoted+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p.HoldEnded(), []byte("ended\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// THE POLLS COUNTED BY sleep ITSELF: no poll waits on the clock.
+			out := runSh(t, museHeldOpen(p)+`museheld() { return 1; }
+polls=0
+sleep() { polls=$((polls + 1)); [ "$polls" != `+strconv.Itoa(c.at)+` ] || printf '%s\n' `+shellword.Quote(c.record)+` >> `+shellword.Quote(p.Result())+`; [ "$polls" -lt 100 ] || endhalted=1; }
+end() { echo "ended at $polls"; endhalted=1; }
+harness=$$; museshells; [ "$polls" -lt 100 ] || echo never ended
+`)
+			if got := strings.TrimSpace(string(out)); got != c.want {
+				t.Errorf("museshells once the engine ended the run: %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // A MUSE RUN IS ENDED ON TWO POLLS THAT AGREE, NEVER ON ONE: the judge must
 // hold on two polls running, over the same lines, so a read between a
 // child's end and the main thread's next request, or of a half-written

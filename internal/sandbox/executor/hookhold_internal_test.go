@@ -153,7 +153,7 @@ func TestAnEndTheEngineGaveEndsAHarnessThatWouldWait(t *testing.T) {
 	if over := grokOver(paths); !strings.HasPrefix(over, mark+" || ") {
 		t.Errorf("Grok's over-watch %q is not ended by the mark %s", over, mark)
 	}
-	if held := museHeldOpen(paths); !strings.Contains(held, "if "+mark+"; then end \"$harness\"") {
+	if held := museHeldOpen(paths); !strings.Contains(held, "if "+mark+"; then ") {
 		t.Errorf("Muse's watch %q is not ended by the mark %s", held, mark)
 	}
 	req := sandbox.RunRequest{Brief: "Do it.", Hold: "https://engine.example.com/hold"}

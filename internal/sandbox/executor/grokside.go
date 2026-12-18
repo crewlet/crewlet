@@ -258,6 +258,11 @@ grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | gre
 // hook mid-ask and the engine having answered only `hold` (measured). Or the
 // engine told the run it is over ([Paths.HoldEnded]), as Grok never is itself.
 func grokOver(paths Paths) string {
+	// THE ENGINE'S END WAITS ON NO REPORT, unlike Muse's ([museEndGrace]):
+	// Grok writes the turn's answer to its stream before the Stop hook asks,
+	// and nothing more until the interrupt, whose `cancelled` end the stream
+	// takes as the over-marked end; 5 of 5 runs ended so kept their answer
+	// (measured on 2.0.15).
 	q := shellword.Quote
 	return fmt.Sprintf(`[ -e %s ] || { grep -qF '"type":"BackgroundTaskStarted"' %s && %s && ! grokagents | grep -q ' working$' && {
     grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || { %s && {

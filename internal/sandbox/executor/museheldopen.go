@@ -25,6 +25,21 @@ func (p Paths) MuseHeldOpen() string { return p.WorkDir() + "/muse-held-open" }
 // so held keeps its seat and box a second at most.
 const museHeldPoll = "1"
 
+// museEndGrace is how many [museHeldPoll]s the script waits, once the engine
+// told the run it is over, for Muse's report on its stdout, a `run.terminal`
+// record ([museReported]; [museEvents.Ended]), before it ends Muse anyway. The
+// hook marks the end before Muse ends its turn, so an end at once can cut the
+// report and lose the answer (1 run in 14). Muse 1.4.25 wrote it 108-180 ms
+// after the mark in 10 of 10 runs (measured); 5 s is over 25 times that,
+// and bounds how long a Muse that waits on a sub-agent, never reporting,
+// keeps its seat past the end.
+const museEndGrace = "5"
+
+// museReported is the start of the stdout record Muse ends its run's report
+// with, completed or failed ([museEvents.Ended]); a model's words in it are
+// escaped, so only the record itself holds it.
+const museReported = `"payload_type":"run.terminal.`
+
 // museHeldJudge is the awk that answers whether a background shell alone holds
 // Muse open (exit 0, printing the lines it read, which two polls must agree
 // on), reading first each child's session.jsonl named on stdin, from its lines
@@ -82,15 +97,16 @@ BEGIN {
 // under way, it ends Muse through its own end once museheld holds on two polls
 // over the same lines (never on a half-written record or a child about to
 // finish), then writes [Paths.MuseHeldOpen] where it went within the end's
-// grace; at once, too, once the engine told the run it is over
-// ([Paths.HoldEnded]), as Muse waiting on a sub-agent never ends by itself. It
-// needs no ask's mark: 1.4.25 writes the main session nothing while a blocking
-// Stop hook runs, and the run's terminal only after the Stop that ends the
-// turn, so museheld never holds mid-ask or within a note's turn (measured).
+// grace; and, as Muse waiting on a sub-agent never ends, once the engine said
+// the run is over ([Paths.HoldEnded]) and Muse reported ([museEndGrace]). No
+// ask's mark is needed: 1.4.25 writes the main session nothing while a Stop
+// hook blocks, and the run's terminal only after the Stop that ends the turn,
+// so museheld never holds mid-ask or within a note's turn (measured).
 func museHeldOpen(paths Paths) string {
 	q := shellword.Quote
 	pointer := q(paths.CountRecord())
 	return fmt.Sprintf(`museheld() { hm=$(sed -n 1p %[1]s 2> /dev/null); hs=$(sed -n 2p %[1]s 2> /dev/null); [ -n "$hm" ] || return 1; find "${hm%%/session.jsonl}/subagent" -type f -name session.jsonl 2> /dev/null | awk -v main="$hm" -v skip="${hs:-0}" -v lines=%[5]s %[2]s; }
-museshells() { hp=; while [ -z "$endhalted" ] && kill -0 "$harness" 2> /dev/null; do if [ -e %[6]s ]; then end "$harness" && : > %[3]s; return 0; fi; if hn=$(museheld); then if [ "$hn" = "$hp" ]; then end "$harness" && : > %[3]s; return 0; fi; hp=$hn; else hp=; fi; sleep %[4]s; done; }
-`, pointer, q(museHeldJudge), q(paths.MuseHeldOpen()), museHeldPoll, q(paths.MuseChildLines()), q(paths.HoldEnded()))
+museshells() { hp=; hg=0; while [ -z "$endhalted" ] && kill -0 "$harness" 2> /dev/null; do if [ -e %[6]s ]; then if [ "$hg" -ge %[7]s ] || grep -qF %[8]s %[9]s 2> /dev/null; then end "$harness" && : > %[3]s; return 0; fi; hg=$((hg + 1)); elif hn=$(museheld); then if [ "$hn" = "$hp" ]; then end "$harness" && : > %[3]s; return 0; fi; hp=$hn; else hp=; fi; sleep %[4]s; done; }
+`, pointer, q(museHeldJudge), q(paths.MuseHeldOpen()), museHeldPoll, q(paths.MuseChildLines()), q(paths.HoldEnded()),
+		museEndGrace, q(museReported), q(paths.Result()))
 }
