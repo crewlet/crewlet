@@ -903,12 +903,10 @@ func TestNoSettingsFileHoldsAKeyNewerThanTheOldestReleaseItIsHanded(t *testing.T
 // every pinned settings copy, and every guarded copy a run handed the bridge
 // gets in their place, pins CLAUDE_CODE_DISABLE_WORKFLOWS to 1 over a
 // repository's own where the run is not offered them (its entry does not turn
-// them on, or it has no turn cap), and names it not at all where it is; the
-// feature flags stay off ([claudeFlagsOff]) either way.
+// them on, or it has no turn cap), and names it not at all where it is.
 //
 // Mutation: pin either copy's switch whatever the entry says, pin it off the
-// entry alone, leave it off the guarded copies, or pin the flags off only
-// where workflows are, and a case goes red.
+// entry alone, or leave it off the guarded copies, and a case goes red.
 func TestAClaudeRunsPinnedSettingsHoldItsWorkflowsSwitch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -945,10 +943,6 @@ func TestAClaudeRunsPinnedSettingsHoldItsWorkflowsSwitch(t *testing.T) {
 				t.Errorf("workflows %v at a turn cap of %d: %s names CLAUDE_CODE_DISABLE_WORKFLOWS %v (%v), "+
 					"want it 1 off, unnamed on", tc.workflows, tc.maxTurns, file, named, got)
 			}
-			if flags := doc.Env["CLAUDE_CODE_DISABLE_FEATURE_FLAGS"]; flags == nil || *flags != "1" {
-				t.Errorf("workflows %v at a turn cap of %d: %s holds CLAUDE_CODE_DISABLE_FEATURE_FLAGS %v, want 1",
-					tc.workflows, tc.maxTurns, file, flags)
-			}
 		}
 	}
 }
@@ -968,9 +962,9 @@ func pinnedOf(p executor.Paths, file string) string {
 // --settings, so a repository could move the compaction point the wrapper
 // pinned. Each file written has a pinned copy with the same settings and an
 // `env` of exactly the pin: the model's window, the two overrides blank (read
-// as none), the resume's two switches blank (the next case's), the wrapper's
-// other pins, and the seat's memory on with its post-turn pass and the
-// selector's CLAUDE_MEMORY_STORES off. The file itself holds no `env`.
+// as none), the resume's two switches blank (the next case's),
+// DISABLE_AUTOUPDATER 1 and the seat's memory on with its post-turn pass off.
+// The file itself holds no `env`, since a release below the floor gets it.
 //
 // Mutation: drop or change a pinned copy's block, leave a name out rather than
 // blank, or write the block into the file itself, and this goes red.
@@ -996,8 +990,6 @@ func TestEverySettingsFileHasAPinnedCopyHoldingTheEnginesCompactionPoint(t *test
 		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG":  "",
 		"CLAUDE_CODE_POST_TURN_MEMORY_SYNC":    "",
 		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
-		"CLAUDE_CODE_DISABLE_FEATURE_FLAGS":    "1",
-		"CLAUDE_MEMORY_STORES":                 "",
 	}
 	read := func(file string) map[string]any {
 		raw, err := b.ReadFile(t.Context(), file)

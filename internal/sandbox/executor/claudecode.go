@@ -307,8 +307,7 @@ var claudeWorkflowTools = []string{"Workflow"}
 // claudeWorkflowsOff is the switch that takes Claude Code's workflows away with
 // their tool, pinned to 1 in a run not offered them
 // ([sandbox.RunRequest.WorkflowsOn]) and ABSENT in one that is: the harness
-// offers them by default, its feature flags off too ([claudeFlagsOff];
-// measured on 2.1.310, 2.1.322 and 2.1.330).
+// offers them by default (each release).
 const claudeWorkflowsOff = "CLAUDE_CODE_DISABLE_WORKFLOWS"
 
 // claudeDisallowedTools is every tool of Claude Code's own a run is refused: its
@@ -1157,8 +1156,8 @@ const claudeProjectDir = "crewlet"
 // so a transcript is `<config>/projects/crewlet/<session>.jsonl` whatever the
 // working directory (2.1.234+); auto memory off below the pinned settings; the
 // compaction window; no self-update (the package doc's "A box's release is
-// pinned"); [claudeWorkflowsOff] unless [sandbox.RunRequest.WorkflowsOn];
-// [claudeWaitCeiling]; no feature flags ([claudeFlagsOff]). The trim: [claudeLocalGCFloor].
+// pinned"); [claudeWorkflowsOff] as [sandbox.RunRequest.WorkflowsOn] says;
+// [claudeWaitCeiling]. The transcript's trim is the script's ([claudeLocalGCFloor]).
 func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow, workflows bool) []Pinned {
 	pins := []Pinned{
 		{Name: "CLAUDE_CONFIG_DIR", Value: paths.ClaudeConfigDir()},
@@ -1175,7 +1174,6 @@ func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow, workflows b
 		{Name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", Value: strconv.Itoa(window.Tokens)},
 		{Name: "DISABLE_AUTOUPDATER", Value: "1"},
 		{Name: claudeWaitCeiling, Value: "0"},
-		{Name: claudeFlagsOff, Value: "1"},
 	}
 	if !workflows {
 		pins = append(pins, Pinned{Name: claudeWorkflowsOff, Value: "1"})
@@ -1244,9 +1242,9 @@ func newClaudePinnedSettings(env map[string]string) claudeSettings {
 
 // claudeSettingsPin is the `env` block of every pinned settings file
 // ([claudeSettingsPinFloor]): CLAUDE_CODE_AUTO_COMPACT_WINDOW at the window
-// [claudeSessionLayout] pins, its other pins again ([claudeWorkflowsOff] as it
-// pins it), the seat's memory on, and blank the two compaction overrides,
-// every resume switch ([claudeResumeSwitches]) and each memory pass's switch.
+// [claudeSessionLayout] pins, the two compaction overrides and every resume
+// switch ([claudeResumeSwitches]) blank, DISABLE_AUTOUPDATER and
+// [claudeWorkflowsOff] as [claudeSessionLayout] pins it, and [claudeWaitCeiling] 0.
 //
 // THE WRAPPER'S AND SCRIPT'S PINS AGAIN: the harness assigns every settings
 // source's `env` after it starts, a later source winning (2.1.310, 2.1.322), so a
@@ -1267,12 +1265,6 @@ func claudeSettingsPin(window sandbox.ExecutorWindow, workflows bool) map[string
 		// (2.1.310 to 2.1.330, read from each binary). So autoMemoryEnabled
 		// is not set: the env outranks it (read from 2.1.330).
 		"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0",
-		// ANTHROPIC'S SERVER-SIDE FEATURE FLAGS OFF ([claudeFlagsOff]).
-		claudeFlagsOff: "1",
-		// THE MEMORY SELECTOR'S OTHER DOOR SHUT: set, 2.1.330 runs its
-		// selector with no flag ([claudeFlagsOff]), a request no stream counts
-		// (read and measured); blank reads as unset.
-		"CLAUDE_MEMORY_STORES": "",
 	}
 	if !workflows {
 		pin[claudeWorkflowsOff] = "1"
@@ -1285,18 +1277,6 @@ func claudeSettingsPin(window sandbox.ExecutorWindow, workflows bool) map[string
 	}
 	return pin
 }
-
-// claudeFlagsOff holds every one of Anthropic's server-side feature flags at
-// its default in a run, the wrapper's pin ([claudeSessionLayout]) and every
-// pinned copy's: A PINNED RELEASE BEHAVES AS IT WAS MEASURED, and every
-// measurement here ran with flags at their defaults. A flag the server sets per
-// account changes that, and one, tengu_moth_copse, adds a memory-selection
-// request on the default Sonnet that no stream reports (measured on 2.1.330:
-// the result's per-model usage leaves it out). Read when a flag is asked, after
-// every settings source's `env`, so the pinned copy outranks a checkout's
-// (measured); 2.1.330's flag override variable is read nowhere, so no single
-// flag can be pinned instead.
-const claudeFlagsOff = "CLAUDE_CODE_DISABLE_FEATURE_FLAGS"
 
 // claudeWaitCeiling is how long Claude Code's print mode waits for background
 // agents once its main agent's turn is done, 0 for no limit: by default it

@@ -607,8 +607,6 @@ func TestAContinuedClaudeSessionRunsUnderTheEnginesWindow(t *testing.T) {
 		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG":  "",
 		"CLAUDE_CODE_POST_TURN_MEMORY_SYNC":    "",
 		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
-		"CLAUDE_CODE_DISABLE_FEATURE_FLAGS":    "1",
-		"CLAUDE_MEMORY_STORES":                 "",
 	}; !maps.Equal(settings.Env, want) {
 		got, _ := json.Marshal(settings.Env)
 		t.Errorf("the settings the harness was handed, %q, hold env %s, want the window pinned and both "+
@@ -654,11 +652,11 @@ func TestABoxsClaudeCodeReleaseCannotChangeUnderItsSession(t *testing.T) {
 // below the settings pin's floor too, whose environment alone says it: off over
 // the seat's own value, unless the entry turns them on, where the switch is not
 // set at all; a run with no turn cap starts with them off whatever its entry
-// says. Its feature flags are off either way.
+// says.
 //
 // Mutation: drop CLAUDE_CODE_DISABLE_WORKFLOWS from claudeSessionLayout's pins,
-// pin it whatever the entry says, leave it off an uncapped run, or pin the
-// flags off only where workflows are, and a case goes red.
+// pin it whatever the entry says, or leave it off an uncapped run, and a case
+// goes red.
 func TestAClaudeRunStartsWithItsWorkflowsOff(t *testing.T) {
 	t.Parallel()
 	for _, release := range []string{"2.1.309", "2.1.310"} {
@@ -681,31 +679,6 @@ func TestAClaudeRunStartsWithItsWorkflowsOff(t *testing.T) {
 				t.Errorf("%s, workflows %v: the harness's environment sets the switch %v, to 1 %v; want it 1 "+
 					"over the seat's own off, unset on", release, on, set, off)
 			}
-			if !slices.Contains(env, "CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1") {
-				t.Errorf("%s, workflows %v: the harness's environment lacks CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1",
-					release, on)
-			}
-		}
-	}
-}
-
-// A CLAUDE CODE RUN STARTS WITH ANTHROPIC'S FEATURE FLAGS OFF, over the seat's
-// own value, on a release below the settings pin's floor too, whose
-// environment alone says it: a pinned release behaves as it was measured
-// (claudeFlagsOff).
-//
-// Mutation: drop claudeFlagsOff from claudeSessionLayout's pins, and the seat's
-// value stands.
-func TestAClaudeRunStartsWithItsFeatureFlagsOff(t *testing.T) {
-	t.Parallel()
-	for _, release := range []string{"2.1.309", "2.1.310"} {
-		runner, box := sessionBox(t, release)
-		runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin",
-			Env: map[string]string{"CLAUDE_CODE_DISABLE_FEATURE_FLAGS": "0"}})
-		env := strings.Split(boxFile(t, box, box.Home()+"/env"), "\n")
-		if !slices.Contains(env, "CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1") {
-			t.Errorf("%s: the harness's environment lacks CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1, the seat's own "+
-				"value replaced", release)
 		}
 	}
 }
