@@ -1,8 +1,10 @@
 package executor_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,5 +88,86 @@ func TestACopilotWorkflowRunPastItsCapIsPastItToTheWatch(t *testing.T) {
 	}
 	if live.Requests != 6 || !live.PastCap(3) || live.PastCap(6) {
 		t.Errorf("live %+v; want 6, past a cap of 3 and within 6", live)
+	}
+}
+
+// A COPILOT WORKFLOW AGENT IS REFUSED THE WEB WHEN ITS ENTRY DENIES IT, and its
+// crewlet tools are the run's own bridge's. Measured on 1.0.114 through the
+// runner's own launch (web denied, workflows on, the bridge given) with a server
+// named crewlet declared besides in the repository's .mcp.json and
+// .github/mcp.json: the workflow agent's web_fetch, web_search and
+// semantic_code_search do not exist, its bridge tool is answered by the bridge,
+// a tool only those others list does not exist, and the run is charged every
+// request. Read off the run's stream, where each call names its agent.
+//
+// Mutation: none in this tree; a release that lets one through, re-recorded,
+// goes red. The launch's half is
+// TestACopilotRunHasNoWorkflowToolNorADeniedWeb.
+func TestACopilotWorkflowAgentIsRefusedTheWebWhenItsEntryDeniesIt(t *testing.T) {
+	t.Parallel()
+	stream := copilotWorkflowFixture(t, "subagents", "copilot-1.0.114", "wfrefused.jsonl")
+	type call struct{ agent, tool, says string }
+	var calls []call
+	named := map[string]int{}
+	for line := range strings.SplitSeq(stream, "\n") {
+		var ev struct {
+			Type    string `json:"type"`
+			AgentID string `json:"agentId"`
+			Data    struct {
+				ToolCallID string `json:"toolCallId"`
+				ToolName   string `json:"toolName"`
+				Result     struct {
+					Content string `json:"content"`
+				} `json:"result"`
+			} `json:"data"`
+		}
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		switch ev.Type {
+		case "tool.execution_start":
+			named[ev.Data.ToolCallID] = len(calls)
+			calls = append(calls, call{agent: ev.AgentID, tool: ev.Data.ToolName})
+		case "tool.execution_complete":
+			if i, ok := named[ev.Data.ToolCallID]; ok {
+				calls[i].says = ev.Data.Result.Content
+			}
+		}
+	}
+	for _, want := range []struct{ tool, says string }{
+		{"web_fetch", "Tool 'web_fetch' does not exist"},
+		{"web_search", "Tool 'web_search' does not exist"},
+		{"semantic_code_search", "Tool 'semantic_code_search' does not exist"},
+		{"crewlet-submit_work", "SERVED-BY-bridge"},
+		{"crewlet-agent_only", "Tool 'crewlet-agent_only' does not exist"},
+	} {
+		i := slices.IndexFunc(calls, func(c call) bool { return c.tool == want.tool })
+		if i < 0 || calls[i].agent == "" || !strings.HasPrefix(calls[i].says, want.says) {
+			t.Errorf("%s: a workflow agent's call %+v, want one answered %q", want.tool, calls, want.says)
+		}
+	}
+	res := collectCapped(t, executor.Copilot{}, stream, 0)
+	if !res.Success || res.InputTokens != 23055 || res.OutputTokens != 442 || res.SpendGap != "" {
+		t.Errorf("success %v, charged %d in, %d out, gap %q; want a success of 23055, 442, exact", res.Success,
+			res.InputTokens, res.OutputTokens, res.SpendGap)
+	}
+}
+
+// A COPILOT WORKFLOW AGENT RUN AS A DEFINITION THAT BRINGS ITS OWN CREWLET FAILS
+// THE RUN. Copilot 1.0.114 connects the servers a custom agent's file declares
+// for a workflow's agent run as it (`ctx.agent`'s `agent`) too, and announces
+// the connection under the agent before its first call; the run's extension
+// stops the run there (measured: the declared server was started and asked
+// nothing), and the run fails in its words, naming the agent.
+//
+// Mutation: collect the recording as a success, and it goes red.
+func TestACopilotWorkflowAgentWithItsOwnCrewletFailsTheRun(t *testing.T) {
+	t.Parallel()
+	res := collectCapped(t, executor.Copilot{}, copilotWorkflowFixture(t, "subagents", "copilot-1.0.114",
+		"wfguarded.jsonl"), 0)
+	if res.Success || !strings.Contains(res.Error, "may not take a name inside Crewlet's own server's tool names") ||
+		!strings.Contains(res.Error, "the custom agent probe") {
+		t.Errorf("success %v, error %q; want the run failed naming the agent and the bridge's place", res.Success,
+			res.Error)
 	}
 }
