@@ -3,4 +3,4 @@
 package helpersource
 
 // Digest is the note helper's source, as the package doc says.
-const Digest = Prefix + "f9da74f1a1e715ff0f6a253fa5adda6404de423f42135b50379c98aa2f43ad9b"
+const Digest = Prefix + "53db6639ffac83a8eeda131a9158b6e775af7040f5a63a7ce1dc084679e0b1f3"
