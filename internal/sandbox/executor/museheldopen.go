@@ -48,8 +48,8 @@ const museReported = `"payload_type":"run.terminal.`
 // (internal/notehelper's markEnded), its agent resting there, so an earlier
 // run's report lies before it and the ended run's past it. `musepast` prints
 // the stdout past it, nothing where the mark holds no size: `tail -c +SIZE`
-// reads from the mark's last byte, the break ending the record before, so no
-// sum is taken.
+// reads from the last byte before the mark, the break ending the record
+// before, so no sum is taken.
 
 // museEndedEvent is the type of the line a run's script adds to its stream
 // once Muse has exited, where the engine ended the run: the ended run's
