@@ -125,7 +125,8 @@ func TestWhatFinishedIsSaidByTheEngineAndNothingRunningAsksNothing(t *testing.T)
 		t.Fatal(err)
 	}
 	res := collected(t, runner, box, handle, "its sub-agent finished")
-	if got := route.all(); len(got) != 3 || len(got[1].Work) != 0 || got[1].Said != 0 || got[2].Said != 1 {
+	// The note turn's beat is the stand-in's pace, as above.
+	if got := slices.DeleteFunc(route.all(), func(r heldReportBody) bool { return r.Working }); len(got) != 3 || len(got[1].Work) != 0 || got[1].Said != 0 || got[2].Said != 1 {
 		t.Errorf("it reported %+v; want the work, nothing running, then the note heard", got)
 	}
 	if execs := recorded(t, record, "execs"); len(execs) != 2 || res.Text != "after-note" || !res.Success {

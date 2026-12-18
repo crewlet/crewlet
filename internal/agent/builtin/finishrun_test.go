@@ -82,7 +82,8 @@ func TestAChoiceOfAnotherJobIsRefused(t *testing.T) {
 }
 
 // A CHOICE MADE AFTER THE RUN WAS TOLD TO END IS NOT RECORDED: said to be, the
-// agent would count on work that is being stopped.
+// agent would count on work that is being stopped. The run was held open, so its
+// end is recorded (one nothing held is answered from its row and keeps none).
 func TestAChoiceAfterTheEndIsRefused(t *testing.T) {
 	t.Parallel()
 	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
@@ -93,7 +94,7 @@ func TestAChoiceAfterTheEndIsRefused(t *testing.T) {
 	}
 	ended, ok, err := store.StepHold(t.Context(), "run-1", run.LaunchID,
 		func(h sandbox.RunHold, now coord.StoreNow[coord.InRuns]) sandbox.RunHold {
-			h, _ = h.Next(sandbox.HoldReport{RequestsLeft: -1}, time.Hour, now)
+			h, _ = h.Choose(sandbox.HoldKeepOpen, nil, 0, now).Next(sandbox.HoldReport{RequestsLeft: -1}, time.Hour, now)
 			return h
 		})
 	if err != nil || !ok || ended.Ended == "" {
