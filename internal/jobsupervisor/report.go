@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,16 @@ const (
 	reportFailed  = "failed"
 )
 
+// reportFD is the descriptor a supervisor says how its job started on, once,
+// where whoever started it left a pipe there and said so in reportVar
+// ([Listen]).
+const reportFD = 3
+
+// reportVar names the variable that says a pipe is at [reportFD]. SAID, NOT
+// GUESSED: a descriptor a supervisor was handed nothing at is the runtime's
+// next, and on macOS its kqueue reads as a pipe (the supervisor's reporter).
+const reportVar = "CREWLET_JOB_SUPERVISOR_REPORT"
+
 // reportMost bounds a report: a word and a kernel's error.
 const reportMost = 4 << 10
 
@@ -27,15 +38,16 @@ const reportMost = 4 << 10
 // a job started under no supervisor: nothing is said, and nothing is waited for.
 type Report struct{ read, write *os.File }
 
-// Listen has cmd, a supervisor's command ([Argv]) not started yet, report how
-// its job starts. The caller closes the report.
+// Listen has cmd, a supervisor's command ([Argv]) not started yet and its
+// environment set, report how its job starts. The caller closes the report.
 func Listen(cmd *exec.Cmd) (*Report, error) {
 	read, write, err := os.Pipe()
 	if err != nil {
 		return nil, fmt.Errorf("job-supervisor: a pipe for its report: %w", err)
 	}
-	// The first of these is descriptor 3 in the child, where it looks.
+	// The first of these is descriptor 3 in the child, where it looks, told so.
 	cmd.ExtraFiles = []*os.File{write}
+	cmd.Env = append(cmd.Environ(), reportVar+"="+strconv.Itoa(reportFD))
 	return &Report{read: read, write: write}, nil
 }
 

@@ -3,6 +3,7 @@
 package jobsupervisor_test
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,22 +40,58 @@ func reported(t *testing.T, bound time.Duration, env string, argv ...string) (ga
 }
 
 // A JOB THAT RUNS IS SAID TO RUN, and the pipe it was said on is no part of it:
-// a job holding the pipe would keep a descriptor of the engine's for its life.
+// a job holding the pipe would keep a descriptor of the engine's for its life,
+// and one told of it would tell a supervisor it starts of a pipe it has not.
 //
 // Mutation: say nothing once the command has started; leave the pipe open to
-// the command.
+// the command, or the word of it in the command's environment.
 func TestASupervisorSaysItsJobRuns(t *testing.T) {
 	t.Parallel()
 	held := filepath.Join(t.TempDir(), "held")
-	gap, err := reported(t, within, "X=1", "/bin/sh", "-c", "(: >&3) 2> /dev/null && echo held > "+held+"; exit 0")
+	gap, err := reported(t, within, "X=1", "/bin/sh", "-c", "(: >&3) 2> /dev/null && echo held > "+held+
+		"; env | grep -q '^CREWLET_JOB_SUPERVISOR_REPORT=' && echo told >> "+held+"; exit 0")
 	if err != nil || gap != "" {
 		t.Fatalf("the supervisor reported %q, %v; want its job running and no gap", gap, err)
 	}
 	if _, err := os.Stat(held); err == nil {
-		t.Error("the job was given its supervisor's pipe")
+		t.Error("the job was given its supervisor's pipe, or told of it")
 	}
 	if gap, err := jobsupervisor.Probe(os.Args[0], within); err != nil || gap != "" {
 		t.Errorf("the probe answered %q, %v", gap, err)
+	}
+}
+
+// A SUPERVISOR TOLD OF NO PIPE SAYS NOTHING, whatever is at its report's
+// descriptor, and runs its job: on macOS the Go runtime's kqueue reads as a
+// pipe, and a supervisor that took it for its report closed it and died.
+//
+// Mutation: take any pipe at the descriptor for the report, and this one hears
+// the start.
+func TestASupervisorToldOfNoPipeSaysNothing(t *testing.T) {
+	t.Parallel()
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	ran := filepath.Join(t.TempDir(), "ran")
+	full := jobsupervisor.Argv(os.Args[0], shortGrace, []string{"/bin/sh", "-c", "echo ran > " + ran})
+	cmd := exec.CommandContext(t.Context(), full[0], full[1:]...)
+	cmd.ExtraFiles = []*os.File{write}
+	procgroup.Detach(cmd)
+	err = cmd.Start()
+	_ = write.Close()
+	if err != nil {
+		t.Fatalf("starting a supervisor: %v", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("the supervisor ended with %v", err)
+	}
+	if heard, err := io.ReadAll(read); err != nil || len(heard) > 0 {
+		t.Errorf("a pipe it was not told of heard %q (%v)", heard, err)
+	}
+	if _, err := os.Stat(ran); err != nil {
+		t.Errorf("its job did not run: %v", err)
 	}
 }
 

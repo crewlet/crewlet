@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -22,10 +23,6 @@ import (
 // length. Its program's pages are the engine's own, held once for both. Taken
 // as the same on macOS, where it was not measured.
 const Memory = 10 << 20
-
-// reportFD is the descriptor a supervisor says how its job started on, once,
-// where whoever started it left a pipe there ([Listen]).
-const reportFD = 3
 
 // supervise is [Run] for a parsed command.
 func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
@@ -111,13 +108,16 @@ func reap(job int, over, none chan<- struct{}) {
 }
 
 // reporter is the supervisor's side: it says one thing, once. Started by hand,
-// a supervisor has no pipe at [reportFD], and says nothing.
+// a supervisor is told of no pipe ([reportVar]), and says nothing: XNU's fstat
+// of a kqueue answers S_IFIFO, so a pipe found at [reportFD] may be the Go
+// runtime's poller, and closing it there ends this process.
 func reporter() func(word, what string) {
-	var at syscall.Stat_t
-	if err := syscall.Fstat(reportFD, &at); err != nil || at.Mode&syscall.S_IFMT != syscall.S_IFIFO {
+	told := os.Getenv(reportVar) == strconv.Itoa(reportFD)
+	// The job is no part of this: not the word, and not the pipe, which one
+	// holding it would keep open.
+	if err := os.Unsetenv(reportVar); err != nil || !told {
 		return func(string, string) {}
 	}
-	// The job is no part of this, and one holding the pipe would keep it open.
 	syscall.CloseOnExec(reportFD)
 	return func(word, what string) {
 		_, _ = syscall.Write(reportFD, []byte(word+" "+strings.ReplaceAll(what, "\n", " ")+"\n"))

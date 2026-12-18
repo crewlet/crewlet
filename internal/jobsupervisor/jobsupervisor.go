@@ -49,7 +49,8 @@
 //
 // # It says how its job started
 //
-// Whoever starts it leaves a pipe at descriptor 3 ([Listen]) and hears one line:
+// Whoever starts it leaves a pipe at descriptor 3, says so in its environment
+// ([Listen]), and hears one line:
 // the job runs, with what the kernel refused the supervisor, or it does not, and
 // why. Without it a kernel's refusal would be said on a job's stderr, which
 // nobody reads, and a binary that does not dispatch this command would lose
