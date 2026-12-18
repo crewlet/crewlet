@@ -50,6 +50,10 @@ const (
 	// [rule.seatOnly].
 	ActionFollowUpSchedule Action = "schedule_followup"
 	ActionFollowUpsList    Action = "list_followups"
+	// A PERSON'S OWN FOLLOW-UPS: those agent seats keep working for them, every
+	// seat's in one read (the query registry's `followups_for_me`). DOTTED, as
+	// a read no tool takes is.
+	ActionFollowUpsForMe Action = "followups.for_me.read"
 
 	// --- a colleague's ordinary work -------------------------------- //
 	//
@@ -1510,6 +1514,10 @@ var rules = map[Action]rule{
 	ActionFollowUpSchedule: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 	ActionFollowUpsList: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
+	// THE FOLLOW-UPS WORKING FOR A PERSON, answered for their own seat alone: a
+	// person's, as the agents' work they started is theirs to see and cancel.
+	ActionFollowUpsForMe: {class: ClassSelf, humanOnly: true, seated: true, recency: iam.RecencyAny,
+		assist: AssistRead},
 	// A SEAT'S OWN QUESTION WITHDRAWN: the tracker's writer holds it to its
 	// author and a run to its seat.
 	ActionWithdrawAsk: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
