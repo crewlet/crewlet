@@ -13,7 +13,7 @@ const Memory = 0
 
 // reportWord names nothing: no supervisor here listens for a report.
 func reportWord(int) (string, error) {
-	return "", errors.New("job-supervisor: this platform runs no supervisor to report")
+	return "", errors.New("a supervisor runs on Linux and macOS only")
 }
 
 // supervise has nothing to run on: no job starts under a supervisor here.

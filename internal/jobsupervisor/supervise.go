@@ -130,18 +130,24 @@ func reportWord(fd int) (string, error) {
 // refuses any other at [reportFD], the runtime's included: a kqueue's inode is
 // 0 (kqueue_stat), a pipe's its own.
 func reporter() (func(word, what string), error) {
-	told := os.Getenv(reportVar)
+	told, set := os.LookupEnv(reportVar)
 	// The job is no part of this: not the word, and not the pipe, which one
 	// holding it would keep open.
 	if err := os.Unsetenv(reportVar); err != nil {
 		return nil, fmt.Errorf("job-supervisor: keeping %s from its job: %w", reportVar, err)
 	}
-	if told == "" {
+	if !set {
 		return func(string, string) {}, nil
 	}
-	if here, err := reportWord(reportFD); err != nil || here != told {
-		return nil, fmt.Errorf("job-supervisor: %s=%s names no pipe at descriptor %d (%s, %v): start it "+
-			"with jobsupervisor.Listen, or without %s", reportVar, told, reportFD, here, err, reportVar)
+	const fix = "start it with jobsupervisor.Listen, or without " + reportVar
+	here, err := reportWord(reportFD)
+	if err != nil {
+		return nil, fmt.Errorf("job-supervisor: %s=%q, but descriptor %d: %w; %s",
+			reportVar, told, reportFD, err, fix)
+	}
+	if here != told {
+		return nil, fmt.Errorf("job-supervisor: %s=%q, but the pipe at descriptor %d is %s; %s",
+			reportVar, told, reportFD, here, fix)
 	}
 	syscall.CloseOnExec(reportFD)
 	return func(word, what string) {

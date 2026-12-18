@@ -99,50 +99,95 @@ func TestASupervisorToldOfNoPipeSaysNothing(t *testing.T) {
 
 // A SUPERVISOR TOLD OF A PIPE THAT IS NOT THERE STARTS NOTHING, and says which
 // variable told it: its line would go to whatever is at the descriptor, and
-// close it. Here that is another pipe, as a kqueue the runtime put there reads
-// on macOS: only the pipe's identity tells them apart.
+// close it. Another pipe there is what a kqueue the runtime put there reads as
+// on macOS, which only the pipe's identity tells apart; a file named by its own
+// identity is no pipe at all; and a variable set empty names nothing.
 //
-// Mutation: compare the descriptor alone, or trust the variable without
-// looking, and the job runs, its line in the other pipe.
+// Mutation: compare the descriptor alone, trust the variable without looking,
+// take any named descriptor for a pipe, or read an empty variable as unset, and
+// the job runs, its line at the descriptor.
 func TestASupervisorToldOfAnotherPipeStartsNothing(t *testing.T) {
 	t.Parallel()
-	ran := filepath.Join(t.TempDir(), "ran")
-	named, unnamed, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
+	identity := func(t *testing.T, f *os.File) string {
+		info, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := info.Sys().(*syscall.Stat_t)
+		return fmt.Sprintf("3:%d:%d", at.Dev, at.Ino)
 	}
-	defer named.Close()
-	defer unnamed.Close()
+	// Each puts something at the supervisor's descriptor 3, and says the word
+	// it is told and how to read what reached the descriptor once it is over.
+	for name, at := range map[string]func(t *testing.T) (held *os.File, word string, heard func() []byte){
+		"another pipe": func(t *testing.T) (*os.File, string, func() []byte) {
+			named, unnamed, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _, _ = named.Close(), unnamed.Close() })
+			return pipeAt(t, identity(t, unnamed))
+		},
+		"a file named by its own identity": func(t *testing.T) (*os.File, string, func() []byte) {
+			held, err := os.Create(filepath.Join(t.TempDir(), "held"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return held, identity(t, held), func() []byte {
+				wrote, err := os.ReadFile(held.Name())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return wrote
+			}
+		},
+		"an empty variable": func(t *testing.T) (*os.File, string, func() []byte) {
+			return pipeAt(t, "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ran := filepath.Join(t.TempDir(), "ran")
+			held, word, heard := at(t)
+			full := jobsupervisor.Argv(os.Args[0], shortGrace, []string{"/bin/sh", "-c", "echo ran > " + ran})
+			cmd := exec.CommandContext(t.Context(), full[0], full[1:]...)
+			cmd.Env = append(os.Environ(), "CREWLET_JOB_SUPERVISOR_REPORT="+word)
+			cmd.ExtraFiles = []*os.File{held}
+			var said strings.Builder
+			cmd.Stderr = &said
+			procgroup.Detach(cmd)
+			err := cmd.Run()
+			_ = held.Close()
+			if err == nil {
+				t.Error("the supervisor ended well")
+			}
+			if !strings.Contains(said.String(), "CREWLET_JOB_SUPERVISOR_REPORT") {
+				t.Errorf("the supervisor said %q, naming no variable", said.String())
+			}
+			if _, err := os.Stat(ran); err == nil {
+				t.Error("its job ran")
+			}
+			if wrote := heard(); len(wrote) > 0 {
+				t.Errorf("its descriptor heard %q", wrote)
+			}
+		})
+	}
+}
+
+// pipeAt is a pipe's write end to hand a supervisor as its descriptor 3, word,
+// and what reached the pipe once the end is closed.
+func pipeAt(t *testing.T, word string) (*os.File, string, func() []byte) {
+	t.Helper()
 	read, held, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer read.Close()
-	info, err := unnamed.Stat()
-	if err != nil {
-		t.Fatal(err)
-	}
-	at := info.Sys().(*syscall.Stat_t)
-	full := jobsupervisor.Argv(os.Args[0], shortGrace, []string{"/bin/sh", "-c", "echo ran > " + ran})
-	cmd := exec.CommandContext(t.Context(), full[0], full[1:]...)
-	cmd.Env = append(os.Environ(), fmt.Sprintf("CREWLET_JOB_SUPERVISOR_REPORT=3:%d:%d", at.Dev, at.Ino))
-	cmd.ExtraFiles = []*os.File{held}
-	var said strings.Builder
-	cmd.Stderr = &said
-	procgroup.Detach(cmd)
-	err = cmd.Run()
-	_ = held.Close()
-	if err == nil {
-		t.Error("the supervisor ended well")
-	}
-	if !strings.Contains(said.String(), "CREWLET_JOB_SUPERVISOR_REPORT") {
-		t.Errorf("the supervisor said %q, naming no variable", said.String())
-	}
-	if _, err := os.Stat(ran); err == nil {
-		t.Error("its job ran")
-	}
-	if heard, err := io.ReadAll(read); err != nil || len(heard) > 0 {
-		t.Errorf("the pipe at its descriptor heard %q (%v)", heard, err)
+	t.Cleanup(func() { _ = read.Close() })
+	return held, word, func() []byte {
+		heard, err := io.ReadAll(read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return heard
 	}
 }
 
