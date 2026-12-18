@@ -618,6 +618,14 @@ The prerequisites that legitimately vary by machine:
   `internal/prereqtest` rule above. Debian and Ubuntu package all four under
   those names; CI installs what its runner image lacks.
 
+- **Every shell a box may run as `/bin/sh`**, `dash`, `bash`, `busybox` and
+  `mksh`: a `container` or `kubernetes` box's start and sweep are shell
+  scripts, and a box's image may carry any of them (dash on Debian and Ubuntu,
+  bash on Fedora, RHEL and Arch, busybox's on Alpine, mksh, whose integers
+  are 32 bits). `internal/sandbox`'s script tests run under each, found by the
+  `internal/prereqtest` rule above. Debian and Ubuntu package all four under
+  those names; CI installs what its runner image lacks.
+
 - **`npm`** builds and tests the dashboard. Vitest runs its assertions (the
   wire protocol, the router's history rules, the ordering comparators, the
   purity of `src/contract/`, and the MEASURED contrast of every colour token

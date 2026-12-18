@@ -663,17 +663,19 @@ jobs:
         run: |
           "$APT_UPDATE"
           sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev zlib1g-dev
-      # EVERY AWK A BOX'S PACK MAY RUN. A box image is the company's own, so a
-      # trimming harness's pack meets mawk (Debian, Ubuntu), gawk (Fedora, RHEL,
-      # Arch), busybox's (Alpine) or BWK's (macOS, a `direct` box), and its
-      # media count runs under each; `internal/prereqtest` fails a missing one
-      # under the make targets. Only what the runner image lacks is installed.
+      # EVERY AWK AND SHELL A BOX MAY RUN. A box image is the company's own, so
+      # a trimming harness's pack meets mawk (Debian, Ubuntu), gawk (Fedora,
+      # RHEL, Arch), busybox's (Alpine) or BWK's (macOS, a `direct` box), and
+      # its media count runs under each; a sweep's scripts meet dash, bash,
+      # busybox's sh or mksh as /bin/sh, and run under each. `internal/prereqtest`
+      # fails a missing one under the make targets. Only what the runner image
+      # lacks is installed.
       - &box-awks
-        name: install every awk a box's pack may run
+        name: install every awk and shell a box may run
         timeout-minutes: 15
         run: |
           missing=""
-          for p in gawk:gawk busybox:busybox original-awk:original-awk mawk:mawk; do
+          for p in gawk:gawk busybox:busybox original-awk:original-awk mawk:mawk dash:dash bash:bash mksh:mksh; do
             command -v "${p%%:*}" >/dev/null || missing="$missing ${p#*:}"
           done
           if [ -n "$missing" ]; then
