@@ -297,15 +297,16 @@
 // write the instructions, codex-renew where it could not renew them, and
 // codex-bridge where the run may not start or it cannot tell, codex-settle
 // where it cannot read the threads, codex-hold 3 where the harness's server is
-// gone with the work the run held or cannot be dialled or joined, hold-stdio 1
-// where it cannot tell the plugin the run ends, codex-materialize where a
-// compressed rollout is left, and agy-save where it wrote no store. A route that refuses
-// the helper (401 or 404: its token no longer resolves, or the run has no such
-// route) ends only what that route is for, logged: the notes route its polls,
-// the skill route its reports, the cap and the other route going on.
-// -interrupt-once exits 0 once it interrupted the turn in flight, 3 where no
-// turn was in flight to interrupt, and 1 where it cannot tell. Every error goes
-// to stderr, which the run's script sends to the run's error stream.
+// gone with the work the run held or cannot be dialled or joined (codex-alive 3
+// where a dial is refused, 0 where it is taken), hold-stdio 1 where it cannot
+// tell the plugin the run ends, codex-materialize where a compressed rollout is
+// left, and agy-save where it wrote no store. A route that refuses the helper
+// (401 or 404: its token no longer resolves, or the run has no such route) ends
+// only what that route is for, logged: the notes route its polls, the skill
+// route its reports, the cap and the other route going on.
+// -interrupt-once exits 0 once it interrupted the turn in flight, 3 where none
+// was, 1 where it cannot tell. Every error goes to stderr, the run's error
+// stream.
 //
 // # Its builds
 //
@@ -344,8 +345,9 @@ const (
 	// exitNothing is -interrupt-once finding no turn in flight: nothing was
 	// cut short, so the next turn would start with no helper bounding it.
 	exitNothing = 3
-	// exitLost is codex-hold finding the harness's server gone: the work the
-	// run held went with it, so nothing the engine says can be acted on.
+	// exitLost is codex-hold or codex-alive finding the harness's server gone:
+	// the work the run held went with it, so nothing the engine says can be
+	// acted on.
 	exitLost = 3
 )
 
