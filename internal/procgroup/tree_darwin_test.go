@@ -1,7 +1,6 @@
 package procgroup
 
 import (
-	"encoding/binary"
 	"os"
 	"os/exec"
 	"slices"
@@ -75,28 +74,12 @@ func TestAMacOSWithoutTheCallStillListsTheGroupAndTheDescendants(t *testing.T) {
 	}
 }
 
-// A PROCESS IS FOUND BY A VARIABLE IT WAS STARTED WITH, and not by an argument
-// spelled like one.
+// A PROCESS IS FOUND BY A VARIABLE IT WAS STARTED WITH, read from the kernel
+// (readings_test.go holds what a reading's shape decides).
 //
-// A reading with no program, or short of its arguments, is not whole: an
-// exec under way gives one, and its process is read again.
-//
-// Mutation: search the whole reading, and the argument is taken for a variable;
-// take any reading as whole, and a torn one is.
+// Mutation: read the environment of another process, and this one is missed.
 func TestAProcessIsFoundByTheVariableItWasStartedWith(t *testing.T) {
 	t.Parallel()
-	raw := binary.NativeEndian.AppendUint32(nil, 2)
-	raw = append(raw, "/bin/sleep\x00\x00\x00sleep\x00A=argument\x00B=variable\x00"...)
-	if got, whole := startedWith(raw); !whole || slices.Contains(got, "A=argument") || !slices.Contains(got, "B=variable") {
-		t.Fatalf("the environment reads %q (whole %v)", got, whole)
-	}
-	for _, torn := range [][]byte{nil, binary.NativeEndian.AppendUint32(nil, 2),
-		append(binary.NativeEndian.AppendUint32(nil, 2), "\x00\x00sleep\x00B=variable\x00"...),
-		append(binary.NativeEndian.AppendUint32(nil, 3), "/bin/sleep\x00\x00sleep\x00"...)} {
-		if got, whole := startedWith(torn); whole {
-			t.Errorf("a reading %q of no program, or short of its arguments, is whole: %q", torn, got)
-		}
-	}
 	entry := "CREWLET_PROCGROUP_CASE=" + strconv.Itoa(os.Getpid())
 	cmd := exec.CommandContext(t.Context(), "/bin/sleep", "60")
 	cmd.Env = []string{entry}

@@ -52,8 +52,9 @@ func Responsible(pid int) (int, error) {
 // descends from root or is in its process group, root itself left out. The
 // first holds only for a root responsible for itself (internal/jobsupervisor
 // makes itself so), and only while it runs; without it a process that left the
-// group and lost its parent is not listed. Nothing is under a root that has
-// ended: its pid may be a stranger's by the listing.
+// group and lost its parent is not listed. Nothing is under a root the table
+// does not hold, or holds under another start: its pid may be a stranger's.
+// One that ended while the table was read still lists its group ([settle]).
 func Under(root Running) ([]Running, error) {
 	ask, err := responsibleFor()
 	if err != nil {

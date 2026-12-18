@@ -248,10 +248,10 @@ func (e *ending) remaining() ([]Running, error) {
 type scanned map[int]Process
 
 // scanTries bounds how often [procTable.scan] lists /proc, and how often macOS
-// reads its table ([settle]). A listing after the
-// first reads only what is new to it, about a readdir of /proc, so a tree
-// forking every few milliseconds settles by the second or third; the bound is
-// for a /proc that hides other users' entries, where a parent is never read.
+// reads its table ([settle]). A listing after the first reads only what is new
+// to it, about a readdir of /proc, so a tree forking every few milliseconds
+// settles by the second or third; the bound is for a /proc that hides other
+// users' entries, where a parent is never read.
 const scanTries = 5
 
 // scan reads every process's record, then lists /proc again and reads what

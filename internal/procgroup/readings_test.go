@@ -3,6 +3,7 @@
 package procgroup
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"slices"
@@ -42,9 +43,8 @@ func TestAProcessBornBehindAMacOSReadingIsInTheNext(t *testing.T) {
 }
 
 // A PROCESS ONE READING OF THE TABLE MISSES IS KEPT FROM THE READING BEFORE,
-// however many readings after miss it, each pid by its latest record: a
-// reading that adds nobody settles the table, so answering the last alone
-// dropped a process whose program was being replaced as it was read (#2800).
+// each pid by its latest record: the reading that misses it adds nobody, so it
+// settles the table, and answering it alone dropped what it missed.
 //
 // Mutation: answer the last reading, and 10 is gone; keep the first record of
 // each pid, and 12's start is the stranger's before it.
@@ -53,15 +53,14 @@ func TestAProcessAMacOSReadingMissesIsKeptFromTheOneBefore(t *testing.T) {
 	readings := []scanned{
 		{1: {Start: "1"}, 10: {Start: "10", Parent: 1}, 12: {Start: "old", Parent: 1}},
 		{1: {Start: "1"}, 12: {Start: "12", Parent: 1}},
-		{1: {Start: "1"}, 12: {Start: "12", Parent: 1}},
 	}
 	read := 0
 	procs, err := settle(func() (scanned, error) {
 		read++
 		return readings[min(read, len(readings))-1], nil
 	})
-	if err != nil || procs[10].Start != "10" || procs[12].Start != "12" {
-		t.Fatalf("after %d readings the table is %v (%v); want 10 from the first and 12 by the last", read, procs, err)
+	if err != nil || procs[10].Start != "10" || procs[12].Start != "12" || read != 2 {
+		t.Fatalf("after %d readings the table is %v (%v); want 10 from the first and 12 by the last, after 2", read, procs, err)
 	}
 }
 
@@ -77,47 +76,78 @@ func procArgs2(path string, argv, env []string) []byte {
 }
 
 // A TORN READING OF A PROCESS'S ENVIRONMENT IS READ AGAIN UNTIL ONE IS WHOLE,
-// even where its record, read beside it, has no process: the kernel answered
-// the reading, so the process was there, and a lookup made while it replaces
-// its program misses it (#2800). A reading that fails, of a process with no
-// record, is one that ended.
+// whatever its record, read beside it, says: the kernel answered the reading,
+// so the process was there. A reading that fails is read again while the
+// process's record says it lives, and ends at once on one that says it ended.
 //
 // Mutation: take a torn reading whose record is missing for an ended process,
-// and the process is missed; read a failed one again, and an ended process is
-// waited on until the bound.
+// and the process is missed; end on any failed reading, and the living one is;
+// read a failed one again whatever its record says, and an ended process is
+// read past its one reading.
 func TestATornMacOSReadingIsReadAgainUntilWhole(t *testing.T) {
 	t.Parallel()
 	entry := "CREWLET_PROCGROUP_TORN=1"
-	whole := procArgs2("/bin/sh", []string{"again"}, []string{entry})
+	whole := procArgs2("/bin/sh", []string{"/bin/sh", "again"}, []string{entry})
+	failed := []byte("failed")
 	gone := func() (Process, bool, error) { return Process{}, false, nil }
+	living := func() (Process, bool, error) { return Process{Start: "1"}, true, nil }
+	zombie := func() (Process, bool, error) { return Process{Start: "1", Zombie: true}, true, nil }
 	cases := []struct {
 		name     string
 		readings [][]byte
-		fail     bool
+		record   func() (Process, bool, error)
 		found    bool
-		reads    int
 	}{
-		{"torn twice, then whole", [][]byte{nil, {1, 0, 0, 0, 0}, whole}, false, true, 3},
-		{"cut after the path", [][]byte{procArgs2("/bin/sh", []string{"again"}, []string{entry})[:12], whole}, false, true, 2},
-		{"ended", nil, true, false, 1},
+		{"torn twice, then whole", [][]byte{nil, {2, 0, 0, 0, 0}, whole}, gone, true},
+		{"cut inside the last argument", [][]byte{whole[:len(whole)-len(entry)-3], whole}, gone, true},
+		{"failed while it lives, then whole", [][]byte{failed, whole}, living, true},
+		{"failed, its record gone", [][]byte{failed}, gone, false},
+		{"failed, its record a zombie's", [][]byte{failed}, zombie, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			reads := 0
 			read := func() ([]byte, error) {
-				reads++
-				if c.fail {
-					return nil, errors.New("sysctl: invalid argument")
+				if reads++; reads > len(c.readings) {
+					t.Fatalf("read %d times, want %d", reads, len(c.readings))
 				}
-				return c.readings[min(reads, len(c.readings))-1], nil
+				if raw := c.readings[reads-1]; !bytes.Equal(raw, failed) {
+					return raw, nil
+				}
+				return nil, errors.New("sysctl: invalid argument")
 			}
 			// A bound an hour out: what ends each read is a reading.
-			got := readEnvironment(read, gone, time.Now().Add(time.Hour))
-			if slices.Contains(got, entry) != c.found || reads != c.reads {
-				t.Fatalf("after %d readings the environment is %q, want %s in it %v after %d", reads, got, entry, c.found, c.reads)
+			got := readEnvironment(read, c.record, time.Now().Add(time.Hour))
+			if slices.Contains(got, entry) != c.found || reads != len(c.readings) {
+				t.Fatalf("after %d readings the environment is %q, want %s in it %v after %d",
+					reads, got, entry, c.found, len(c.readings))
 			}
 		})
+	}
+}
+
+// A READING NAMES THE VARIABLES A PROCESS WAS STARTED WITH, not an argument
+// spelled like one, and is whole only where it holds the executable's path and
+// every argument, each with its terminator: an exec under way gives one that
+// does not, whose process is read again.
+//
+// Mutation: search the whole reading, and the argument is taken for a variable;
+// count a word cut short as an argument, and a torn reading is whole.
+func TestAMacOSReadingNamesTheVariablesNotTheArguments(t *testing.T) {
+	t.Parallel()
+	raw := procArgs2("/bin/sleep", []string{"sleep", "A=argument"}, []string{"B=variable"})
+	if got, whole := procargsEnvironment(raw); !whole || slices.Contains(got, "A=argument") ||
+		!slices.Contains(got, "B=variable") {
+		t.Fatalf("the environment reads %q (whole %v)", got, whole)
+	}
+	argc := func(n uint32, rest string) []byte { return append(binary.NativeEndian.AppendUint32(nil, n), rest...) }
+	for _, torn := range [][]byte{nil, argc(2, ""), argc(2, "\x00\x00sleep\x00B=variable\x00"),
+		argc(3, "/bin/sleep\x00\x00sleep\x00"), argc(1, "/bin/sleep\x00\x00\x00"), argc(2, "/bin/sleep\x00\x00sleep\x00A=arg"),
+		argc(0, "/bin/sle")} {
+		if got, whole := procargsEnvironment(torn); whole {
+			t.Errorf("a reading %q of no program, or short of its arguments, is whole: %q", torn, got)
+		}
 	}
 }
 
@@ -131,7 +161,9 @@ func TestAMacOSReadingThatNeverReadsWholeEndsAtTheBound(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		reads := 0
 		got := readEnvironment(func() ([]byte, error) {
-			reads++
+			if reads++; reads > 1 {
+				t.Fatalf("failing %v: read %d times past the bound", fail, reads)
+			}
 			if fail {
 				return nil, errors.New("sysctl: invalid argument")
 			}

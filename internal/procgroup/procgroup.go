@@ -42,7 +42,8 @@
 // the two, leaving a child no reading names. So the table is read again, until
 // a reading adds nothing: a process born after that had a parent it holds. What
 // any reading named is kept, as a reading on macOS can miss a process while it
-// replaces its program; whoever reads a process that ended meanwhile is told so.
+// replaces its program, so one that ended meanwhile is listed, with what its
+// group and descent tie to it, until its signal or its reading finds it gone.
 //
 // [End] ends what a listing names: SIGTERM, a grace, SIGKILL. SIGTERM goes to
 // the first listing alone, as one to a group goes to its members of that moment:

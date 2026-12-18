@@ -15,12 +15,12 @@ import (
 
 // settle reads the table again until a reading names no pid an earlier one did
 // not, [scanTries] readings at most, and answers every pid any reading named,
-// each by its latest record. A process born behind one reading is in the next,
-// and one a reading misses while it replaces its program is kept from the one
-// before (#2800); one that ended meanwhile is checked by whoever reads it
-// ([Running.Signal], [readEnvironment]), as /proc's scan keeps what it read. A
-// parent reaped before its record was filled is in none, so its child is tied
-// by its group or by who is responsible for it ([Under]), never by its parent.
+// each by its latest record, as /proc's scan keeps what it read: a reading that
+// lacks a pid says nothing of it, and one that ended meanwhile is told apart by
+// whoever reads it ([Running.Signal], [readEnvironment]). A process born behind
+// one reading is in the next. A parent reaped before its record was filled is
+// in none, so its child is tied by its group or by who is responsible for it
+// ([Under]), never by its parent.
 func settle(read func() (scanned, error)) (scanned, error) {
 	procs := scanned{}
 	for range scanTries {
@@ -43,17 +43,18 @@ func settle(read func() (scanned, error)) (scanned, error) {
 }
 
 // readEnvironment is the environment a process was started with: read, its
-// kern.procargs2, again until a reading is whole ([startedWith]), it has ended,
-// or until. A torn reading is never the answer that it is not the caller's:
-// the kernel answered it, so the process was there, whatever its record read
-// beside it says, as a lookup made while it replaces its program misses it
-// (#2800). A reading that fails is one that ended or forbids reading it,
-// unless inspect, its record, says it lives.
+// kern.procargs2, again until a reading is whole ([procargsEnvironment]), it
+// has ended, or until. A torn reading is never the answer that it is not the
+// caller's: the kernel answered it, so the process was there. A reading that
+// fails is one that ended or forbids reading it, unless inspect, its record,
+// says it lives: on macOS 26 about one reading in eighty of a process replacing
+// its program fails while its record holds it, which never went missing in
+// 20,000 lookups (#2800).
 func readEnvironment(read func() ([]byte, error), inspect func() (Process, bool, error), until time.Time) []string {
 	for {
 		raw, err := read()
 		if err == nil {
-			if env, whole := startedWith(raw); whole {
+			if env, whole := procargsEnvironment(raw); whole {
 				return env
 			}
 		} else if p, found, err := inspect(); err != nil || !found || p.Zombie {
@@ -66,29 +67,28 @@ func readEnvironment(read func() ([]byte, error), inspect func() (Process, bool,
 	}
 }
 
-// startedWith is the environment in a kern.procargs2 reading: the count of
-// arguments, the executable's path, padding, then each argument and each
-// variable, all NUL-terminated. The arguments are skipped by the count, so one
-// spelled NAME=value is no variable. A reading is whole where it names the
-// executable and holds every argument with its terminator, as a living
-// program's always does: one cut after the path holds none, though splitting
-// its nothing gives one empty word, enough for a program run with one (#2800).
-func startedWith(raw []byte) ([]string, bool) {
+// procargsEnvironment is the environment in a kern.procargs2 reading: the
+// count of arguments, the executable's path, padding, then each argument and
+// each variable, all NUL-terminated. The arguments are skipped by the count, so
+// one spelled NAME=value is no variable. A reading is whole where it holds the
+// path and every argument with its terminator, as a living program's always
+// does: a word cut short has none, though splitting on NUL counts it.
+// Two limits: an empty argument right after the padding is taken for padding,
+// and a reading cut between two variables reads as whole without the rest.
+func procargsEnvironment(raw []byte) ([]string, bool) {
 	if len(raw) < 4 {
 		return nil, false
 	}
 	argc := int(binary.NativeEndian.Uint32(raw))
-	path, rest, _ := bytes.Cut(raw[4:], []byte{0})
-	if len(path) == 0 || argc < 0 {
+	path, rest, terminated := bytes.Cut(raw[4:], []byte{0})
+	if !terminated || len(path) == 0 || argc < 0 {
 		return nil, false
 	}
 	rest = bytes.TrimLeft(rest, "\x00")
 	for range argc {
-		_, after, terminated := bytes.Cut(rest, []byte{0})
-		if !terminated {
+		if _, rest, terminated = bytes.Cut(rest, []byte{0}); !terminated {
 			return nil, false
 		}
-		rest = after
 	}
 	return strings.Split(string(rest), "\x00"), true
 }
