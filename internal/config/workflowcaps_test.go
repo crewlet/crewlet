@@ -30,9 +30,10 @@ func workflowsDoc(entries, chain, defaultCap, seatCap string) string {
 // the cap is all that holds a workflow's agents, and a run is charged only once
 // it ends, so an uncapped seat is refused at its sandbox.max_turns, naming the
 // first entry of its chain that turns them on, the two fields that cap it and
-// the entry's own, in a person's words too. A cap of its own or the company's
-// admits it; its own 0 opts out of the company's and is refused. An admission
-// rule: a stored revision keeping it still applies.
+// the entry's own, in a person's words too, on copilot as on claude-code. A
+// cap of its own or the company's admits it; its own 0 opts out of the
+// company's and is refused. An admission rule: a stored revision keeping it
+// still applies.
 //
 // Mutation: check only the chain's head, take the company's cap over the
 // seat's own 0, or judge the rule at apply, and a case goes red.
@@ -47,6 +48,8 @@ func TestASeatOnAnEntryWithWorkflowsOnHasATurnCap(t *testing.T) {
 		{"uncapped", workflowsDoc(on, "", "", ""), "providers.llm.main"},
 		{"a fallback member", workflowsDoc(plain+on, "[plain, main]", "", ""), "providers.llm.main"},
 		{"its own 0 over the company's cap", workflowsDoc(on, "", "40", "0"), "providers.llm.main"},
+		{"on copilot", workflowsDoc("    pilot:\n      harness: copilot\n      model: gpt-5.2\n      workflows: true\n",
+			"", "", ""), "providers.llm.pilot"},
 	} {
 		_, err := config.ParseCompany([]byte(tc.doc))
 		got := problemsAt(err, at)
@@ -65,6 +68,8 @@ func TestASeatOnAnEntryWithWorkflowsOnHasATurnCap(t *testing.T) {
 		appliesAndWarns(t, tc.doc, at)
 	}
 	for name, doc := range map[string]string{
+		"copilot, capped": workflowsDoc("    pilot:\n      harness: copilot\n      model: gpt-5.2\n      workflows: true\n",
+			"", "40", ""),
 		"its own cap":             workflowsDoc(on, "", "", "40"),
 		"the company's cap":       workflowsDoc(on, "", "40", ""),
 		"workflows off":           workflowsDoc(entryIn("main", ""), "", "", ""),
