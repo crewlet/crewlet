@@ -18,8 +18,9 @@ import (
 // command ([spawnedSizes]) and reads only the records whose size moved from what
 // was read of them, so its cost is the agents at work, not every agent the run
 // ever started: a finished agent's count stands in the sum unread, and is read
-// on from where it stood once its record grows again (an agent resumed). The
-// collection reads every one.
+// on from where it stood once its record grows again (an agent resumed). A
+// record the listing does not name is read all the same, so nothing the
+// listing misses goes uncounted. The collection reads every one.
 type spawnedRecords struct {
 	records []*recordCount
 	follows map[string]bool
@@ -27,6 +28,9 @@ type spawnedRecords struct {
 	// there have been: the records longest unread are read first.
 	readAt []int
 	reads  int
+	// absent marks a record a whole listing did not name whose last read
+	// found no bytes: it is read after every other due record.
+	absent []bool
 	// past is how many records the run named, at its latest naming, beyond
 	// the [spawnedRecordsMost] the count follows live.
 	past int
@@ -61,17 +65,18 @@ func (s *spawnedRecords) follow(r *recordCount, end bool) bool {
 	s.follows[r.path] = true
 	s.records = append(s.records, r)
 	s.readAt = append(s.readAt, 0)
+	s.absent = append(s.absent, false)
 	return true
 }
 
-// read reads the records whose size moved since they were read, or every one
-// with end; a record that could not be read fails the read, the others' count
-// still standing. Where the listing failed or was not whole, any record not
-// listed may have grown.
+// read reads the records whose size moved since they were read and those the
+// listing did not name, or every one with end; a record that could not be read
+// fails the read, the others' count still standing.
 func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool) error {
 	s.reads++
 	var due []int
 	var errs []error
+	listed := map[int]bool{}
 	if end {
 		due = make([]int, len(s.records))
 		for i := range due {
@@ -85,20 +90,34 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		sizes, whole, err := spawnedSizes(ctx, box, paths)
 		errs = append(errs, err)
 		for i, r := range s.records {
-			size, listed := sizes[r.path]
-			if listed && size != r.lines.taken || !listed && !whole {
+			size, named := sizes[r.path]
+			listed[i] = named
+			if !named || size != r.lines.taken {
 				due = append(due, i)
 			}
+			s.absent[i] = !named && whole && s.absent[i]
 		}
-		slices.SortStableFunc(due, func(a, b int) int { return cmp.Compare(s.readAt[a], s.readAt[b]) })
+		slices.SortStableFunc(due, func(a, b int) int {
+			return cmp.Or(cmp.Compare(btoi(s.absent[a]), btoi(s.absent[b])), cmp.Compare(s.readAt[a], s.readAt[b]))
+		})
 		due = due[:min(len(due), spawnedReadsMost)]
 	}
 	for _, i := range due {
-		_, err := s.records[i].read(ctx, box, end)
+		r := s.records[i]
+		_, err := r.read(ctx, box, end)
 		s.readAt[i] = s.reads
+		s.absent[i] = !end && !listed[i] && r.lines.taken == 0
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// btoi is 1 for true.
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // spawnedListBytes is how much one listing command of [spawnedSizes] may cost:
@@ -115,9 +134,10 @@ const spawnedListLine = 96
 
 // spawnedSizes is the size of each of paths the box holds as a regular file, off
 // `ls -lnd` in their common directory, one command for every [spawnedListBytes]:
-// ls reads no file's bytes, so a pipe in a record's place holds up nothing.
-// Whole where every command's answer ended on [spawnedListed], so a path not
-// listed is missing or no regular file, which no read would count.
+// ls reads no file's bytes, so a pipe in a record's place holds up nothing. The
+// box's own settings of how ls quotes a name and sizes a file are unset. Whole
+// where every command's ls ran ([spawnedListed]); a path it does not name is
+// read all the same ([spawnedRecords.read]).
 func spawnedSizes(ctx context.Context, box sandbox.Sandbox, paths []string) (sizes map[string]int64, whole bool,
 	err error) {
 	sizes, whole = map[string]int64{}, true
@@ -141,8 +161,9 @@ func spawnedSizes(ctx context.Context, box sandbox.Sandbox, paths []string) (siz
 			words[i] = shellword.Quote(strings.TrimPrefix(p, dir))
 		}
 		paths = paths[n:]
-		res, err := box.Exec(ctx, "cd "+shellword.Quote(dir)+" && LC_ALL=C ls -lnd -- "+strings.Join(words, " ")+
-			" 2> /dev/null; echo "+spawnedListed, sandbox.ExecOptions{})
+		res, err := box.Exec(ctx, "unset QUOTING_STYLE BLOCK_SIZE LS_BLOCK_SIZE TIME_STYLE; cd "+shellword.Quote(dir)+
+			" && { LC_ALL=C ls -lnd -- "+strings.Join(words, " ")+" 2> /dev/null; [ $? -lt 126 ] && echo "+
+			spawnedListed+"; }", sandbox.ExecOptions{})
 		if err != nil {
 			return sizes, false, fmt.Errorf("executor: listing the sizes of the run's sub-agents' records: %w", err)
 		}
@@ -162,6 +183,7 @@ func spawnedSizes(ctx context.Context, box sandbox.Sandbox, paths []string) (siz
 	return sizes, whole, nil
 }
 
-// spawnedListed ends a listing's answer: one without it was cut (a box command
-// keeps its output's head) or never ran, and says nothing of what it left out.
+// spawnedListed ends a listing's answer where ls ran (its status under 126): one
+// without it was cut (a box command keeps its output's head), or its ls was
+// missing or killed.
 const spawnedListed = "crewlet-listed"

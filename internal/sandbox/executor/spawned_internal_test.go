@@ -16,10 +16,13 @@ import (
 )
 
 // readsBox is a box that counts the reads of a file's range, each a record's
-// read, and the commands, each a listing.
+// read, and the commands, each a listing; a command runs after before, and
+// answers what answer makes of its answer, where set.
 type readsBox struct {
 	sandbox.Sandbox
 	reads, commands atomic.Int64
+	before          string
+	answer          func(string) string
 }
 
 func (b *readsBox) OpenRange(ctx context.Context, path string, off, n int64) (io.ReadCloser, int64, error) {
@@ -29,7 +32,11 @@ func (b *readsBox) OpenRange(ctx context.Context, path string, off, n int64) (io
 
 func (b *readsBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 	b.commands.Add(1)
-	return b.Sandbox.Exec(ctx, cmd, opts)
+	res, err := b.Sandbox.Exec(ctx, b.before+cmd, opts)
+	if b.answer != nil {
+		res.Stdout = b.answer(res.Stdout)
+	}
+	return res, err
 }
 
 // spawnedRun is a real box whose run's sub-agents' transcripts a Claude Code
@@ -43,13 +50,20 @@ type spawnedRun struct {
 
 func newSpawnedRun(t *testing.T) *spawnedRun {
 	t.Helper()
+	return newSpawnedRunReading(t, 1<<20)
+}
+
+// newSpawnedRunReading is a [spawnedRun] whose count reads at most readBytes of
+// a record at a time.
+func newSpawnedRunReading(t *testing.T, readBytes int64) *spawnedRun {
+	t.Helper()
 	box, p := threadsBox(t)
 	dir := p.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/" + claudeThreadsSession + "/subagents"
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return &spawnedRun{t: t, box: &readsBox{Sandbox: box}, dir: dir,
-		count: NewClaudeCode().childCounter(ClaudeCode{}, 1<<20).children}
+		count: NewClaudeCode().childCounter(ClaudeCode{}, readBytes).children}
 }
 
 // agent is the transcript of the run's i-th sub-agent.
@@ -224,5 +238,88 @@ func TestTheListingSizesEachRecordByItsPath(t *testing.T) {
 	}
 	if _, whole, err = spawnedSizes(t.Context(), sandbox.NewFakeSandbox("box-1"), []string{a}); err != nil || whole {
 		t.Errorf("an answer with no end is whole %v (%v), want not whole", whole, err)
+	}
+}
+
+// write appends body to the i-th sub-agent's transcript.
+func (r *spawnedRun) write(i int, body string) {
+	r.t.Helper()
+	f, err := os.OpenFile(r.agent(i), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	_, err = f.WriteString(body)
+	if err = errors.Join(err, f.Close()); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// A LISTING WHOSE ls NEVER RAN IS NO LISTING: the answer is not whole, and every
+// record it named none of is read, so a box with no ls (or one killed) leaves
+// no agent's request uncounted.
+//
+// Mutation: end the answer as a listing's whatever ls did, or skip a record
+// the listing did not name, and a case goes red.
+func TestAListingWhoseLsNeverRanReadsEveryRecord(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.box.before = "PATH=/nonexistent; "
+	for i := range 3 {
+		r.reply(i, fmt.Sprintf("msg_%d", i))
+	}
+	r.name(3)
+	if _, whole, err := spawnedSizes(t.Context(), r.box, []string{r.agent(0)}); err != nil || whole {
+		t.Errorf("with no ls the listing is whole %v (%v), want not whole", whole, err)
+	}
+	if got, _, _ := r.read(); got.Requests != 3 {
+		t.Errorf("with no ls 3 agents are counted %d", got.Requests)
+	}
+	r.reply(1, "msg_more")
+	if got, _, _ := r.read(); got.Requests != 4 {
+		t.Errorf("with no ls an agent's new request is counted %d, want 4", got.Requests)
+	}
+}
+
+// THE BOX'S OWN SETTINGS OF HOW ls QUOTES AND SIZES MOVE NO LISTING: a box
+// whose environment has ls quote every name and size files for a person still
+// lists each record by its path and its size in bytes.
+//
+// Mutation: list without unsetting them, and the record is not named.
+func TestTheBoxsLsSettingsMoveNoListing(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.box.before = "QUOTING_STYLE=shell-always BLOCK_SIZE=human-readable LS_BLOCK_SIZE=human-readable " +
+		"TIME_STYLE=long-iso; export QUOTING_STYLE BLOCK_SIZE LS_BLOCK_SIZE TIME_STYLE; "
+	r.write(0, strings.Repeat("x", 2000))
+	sizes, whole, err := spawnedSizes(t.Context(), r.box, []string{r.agent(0)})
+	if err != nil || !whole || sizes[r.agent(0)] != 2000 {
+		t.Errorf("listed %v (whole %v, %v), want %s at 2000 bytes", sizes, whole, err, r.agent(0))
+	}
+}
+
+// A RECORD WHOSE LISTED SIZE CANNOT BE READ IS READ: a listing line whose size
+// is no count of bytes names nothing, and the record's growth is counted.
+//
+// Mutation: skip a record a whole listing did not name, and it goes red.
+func TestARecordWhoseListedSizeCannotBeReadIsRead(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.box.answer = func(out string) string {
+		lines := strings.Split(out, "\n")
+		for i, line := range lines {
+			if fields := strings.Fields(line); len(fields) > 5 && strings.HasPrefix(fields[0], "-") {
+				lines[i] = strings.Replace(line, " "+fields[4]+" ", " 1,2K ", 1)
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	r.reply(0, "msg_a")
+	r.name(1)
+	if got, _, _ := r.read(); got.Requests != 1 {
+		t.Fatalf("the agent is counted %d", got.Requests)
+	}
+	r.reply(0, "msg_b")
+	if got, _, _ := r.read(); got.Requests != 2 {
+		t.Errorf("its new request is counted %d, want 2", got.Requests)
 	}
 }
