@@ -84,8 +84,17 @@ var grokLimitWords = []string{"status 402 Payment Required", "Some resource has 
 const grokRecordMark = "crewlet.main_record"
 
 // grokMemoryMark is the type of the line a run's script adds to its stream
-// where the run wrote under ~/.grok/memory-v2 ([grokMemoryWritten]).
+// where the run's memory-v2 Dream ran ([grokMemoryWritten]).
 const grokMemoryMark = "crewlet.grok_memory"
+
+// grokUnsavedMark is the type of the line a run's script adds to its stream
+// where --memory-flush gave up on the turn's capture ([grokFlushSkipped]).
+const grokUnsavedMark = "crewlet.grok_memory_unsaved"
+
+// grokUnsavedNote is what the run's transcript says of a capture
+// --memory-flush gave up on.
+const grokUnsavedNote = "Grok Build gave up capturing this turn into its memory (--memory-flush), so no " +
+	"observation of it was saved"
 
 // grokEvents decodes a Grok Build run's stream ([Decoder]): its answer, the
 // words of the main agent's last request that called no tool, off the main
@@ -97,8 +106,8 @@ type grokEvents struct {
 	// skips notes a usage line past the read bound ([spendGapper]).
 	skips usageSkips
 
-	// memory says the run wrote under ~/.grok/memory-v2, whose requests no
-	// count holds ([grokMemoryWritten]).
+	// memory says the run's memory-v2 Dream ran, whose requests no count was
+	// measured to hold ([grokMemoryWritten]).
 	memory bool
 
 	undecidedLines
@@ -209,6 +218,9 @@ func (d *grokEvents) Line(line []byte) {
 		return
 	case bytes.Equal(trimmed, []byte(`{"type":"`+grokMemoryMark+`"}`)):
 		d.memory = true
+		return
+	case bytes.Equal(trimmed, []byte(`{"type":"`+grokUnsavedMark+`"}`)):
+		d.transcript.add(activityline.Words(activityline.TagNote, grokUnsavedNote))
 		return
 	case bytes.Equal(trimmed, []byte(`{"type":"`+grokUsageMark+`"}`)):
 		d.daemon.read = true
@@ -574,8 +586,8 @@ func (d *grokEvents) daemonFigure() bool {
 // runSpend is the run's own spend ([runSpender]): its daemon lines'
 // ([grokDaemon]), else, a lower bound, every `usage` line's, its subagents'
 // included, the prompt not served from the cache as Grok states it, stated
-// wherever a line was read; the session-title request and a compaction's state
-// no `usage` (measured on 2.0.15). Grok's `end` total omits a background
+// wherever a line was read; the session-title request, a compaction's and a
+// memory capture's state no `usage` (measured on 2.0.15). Grok's `end` total omits a background
 // subagent's and says `usage_is_incomplete`, so it is not read.
 func (d *grokEvents) runSpend() (runSpend, bool) {
 	if d.daemonFigure() {

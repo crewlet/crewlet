@@ -925,8 +925,9 @@ func readIfAny(ctx context.Context, box sandbox.Sandbox, paths Paths, p string) 
 }
 
 // memoryKeys is each keyed scope of row's directory in box, by its Dir,
-// from the realpath of the box's workspace, the harness's working directory;
-// a scope whose rule is not measured for that path is named by none.
+// from the realpath of the harness's working directory, the box's workspace
+// unless the row starts it elsewhere ([memoryStore.StartsIn]); a scope whose
+// rule is not measured for that path is named by none.
 func memoryKeys(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (map[string]string, error) {
 	keys := map[string]string{}
 	realpath, resolved := "", false
@@ -935,8 +936,12 @@ func memoryKeys(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 			continue
 		}
 		if !resolved {
+			dir := path.Join(paths.Home, sandbox.WorkspaceSubdir)
+			if row.StartsIn != nil {
+				dir = row.StartsIn(paths)
+			}
 			var err error
-			if realpath, err = boxWorkspace(ctx, box, paths); err != nil {
+			if realpath, err = boxRealpath(ctx, box, dir, "the harness's working directory"); err != nil {
 				return nil, err
 			}
 			resolved = true
@@ -951,13 +956,19 @@ func memoryKeys(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 // boxWorkspace is the realpath of the box's workspace, made if missing: the
 // working directory a harness that keys by its path keys by.
 func boxWorkspace(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
-	ws := shellword.Quote(path.Join(paths.Home, sandbox.WorkspaceSubdir))
-	res, err := box.Exec(ctx, "mkdir -p -- "+ws+" && cd -- "+ws+" && pwd -P", sandbox.ExecOptions{})
+	return boxRealpath(ctx, box, path.Join(paths.Home, sandbox.WorkspaceSubdir), "the box's workspace")
+}
+
+// boxRealpath is the realpath of dir in box, made if missing; what names dir
+// in an error.
+func boxRealpath(ctx context.Context, box sandbox.Sandbox, dir, what string) (string, error) {
+	q := shellword.Quote(dir)
+	res, err := box.Exec(ctx, "mkdir -p -- "+q+" && cd -- "+q+" && pwd -P", sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
-		return "", fmt.Errorf("executor: resolving the box's workspace: %w", err)
+		return "", fmt.Errorf("executor: resolving %s: %w", what, err)
 	}
 	return strings.TrimSuffix(res.Stdout, "\n"), nil
 }
@@ -988,9 +999,11 @@ const memoryOtherKeysNamedMax = 4
 // shadowing is each file read lists in a skill of a shared skill scope that
 // takes, from another directory, the name of a skill the launch left there
 // (launched: its config's, the box's setup's or the run's script's, by stored
-// path), even one the run has since removed. Hermes and Antigravity CLI each
-// load one skill of a name, so a seat's would hide the launch's, and is never
-// the seat's ([executorkeep.LeftDelivered]; condition 4 of #2612).
+// path), even one the run has since removed, or a name the row reserves for
+// the launch's skills kept elsewhere ([memoryStore.Reserved]). Hermes,
+// Antigravity CLI and Qwen Code each load one skill of a name, so a seat's
+// would hide the launch's, and is never the seat's
+// ([executorkeep.LeftDelivered]; condition 4 of #2612).
 func (row memoryStore) shadowing(read memoryRead, launched map[string]string) map[string]bool {
 	out := map[string]bool{}
 	listed := read.listed()
@@ -1012,7 +1025,9 @@ func (row memoryStore) shadowing(read memoryRead, launched map[string]string) ma
 		}
 		isSkill := func(p string) bool { _, ok := names[path.Dir(p)]; return ok && path.Base(p) == executorkeep.SkillFile }
 		for p := range listed {
-			if dir, ok := executorkeep.SkillDir(p, isSkill); ok && launchedNames[names[dir]] && !launchedDirs[dir] {
+			dir, ok := executorkeep.SkillDir(p, isSkill)
+			reserved := ok && row.Reserved != nil && row.Reserved(names[dir])
+			if ok && (reserved || launchedNames[names[dir]] && !launchedDirs[dir]) {
 				out[p] = true
 			}
 		}

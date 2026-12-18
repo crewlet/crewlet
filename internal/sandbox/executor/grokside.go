@@ -15,15 +15,15 @@ import (
 // A GROK BUILD RUN'S REQUESTS ARE ITS AGENT HOST'S DAEMON LOG LINES
 // ([grokUsagePrefix]), its spend and its count alike: 2.0.15 writes one a
 // request as it is answered, a subagent's (under its own conversation), the
-// session title's and a compaction's included, and none for a request a 429
-// refused (its retry writes one). Measured against a stand-in: 8 for 8, 10 for
-// 10, and the 6 answered before a SIGKILL all there after it. Every grok
-// process writes a log of its own (`daemon-<pid>-<hex>.log`) under
+// title's, a compaction's and a memory capture's included, none for a request
+// a 429 refused (its retry writes one). Measured against a stand-in: 8 for 8,
+// 10 for 10, 5 for 5 with a capture, the 6 answered before a SIGKILL all there
+// after it. Every grok process writes a log, `daemon-<pid>-<hex>.log`, under
 // [Paths.GrokDaemonLogs], which no setting moves but GROK_HOME (unset for a
 // run), and exits with grok. A box runs one job at a time
 // ([sandbox.PriorBox.ContinuesIn]), so every line past the launch's sizes is
-// the run's ([grokDaemonPast]). The stream's `usage` lines miss the title's and
-// a compaction's, and usage.json is written once a turn ends.
+// the run's ([grokDaemonPast]). The stream's `usage` lines miss the title's, a
+// compaction's and a capture's, and usage.json is written once a turn ends.
 
 // grokUsagePrefix opens a daemon log's line for one answered request, a JSON
 // object after it ([grokDaemonLine]).
@@ -269,17 +269,36 @@ func grokAgentsEnded() string {
 `, grokAgentMark)
 }
 
+// grokFlushSkipped is the part of a run's script that keeps a turn Grok
+// completed a clean exit where only its memory capture did not finish: under
+// --memory-flush 2.0.15 then exits 1, its error stream's last line
+// [grokFlushSkippedLine], its stream ended `end_turn` and its session whole
+// (measured: a capture answered unreadably twice). It marks the stream
+// ([grokUnsavedMark]), so the run's transcript says no observation was saved;
+// the job Grok's database keeps to retry goes with the next launch's emptying
+// of memory-v2.
+func grokFlushSkipped(paths Paths) string {
+	return fmt.Sprintf(`if [ "$code" = 1 ] && grokturn | grep -qF '"outcome":"Completed"' && tail -n 1 %s 2> /dev/null | grep -q %s; then code=0; printf '\n%%s\n' %s; fi
+`, shellword.Quote(paths.Err()), shellword.Quote("^"+grokFlushSkippedLine),
+		shellword.Quote(`{"type":"`+grokUnsavedMark+`"}`))
+}
+
+// grokFlushSkippedLine opens the line 2.0.15 ends its error stream with where
+// --memory-flush gave up on a turn's capture (measured), no character of it
+// one a basic regular expression reads.
+const grokFlushSkippedLine = "Error: memory flush skipped: "
+
 // grokMemoryWritten is the part of a run's script that marks its stream
-// ([grokMemoryMark]) where the run wrote under ~/.grok/memory-v2 anyway:
-// `--no-memory` keeps memory-v2 off unless a requirements.toml turns it on,
-// and then its capture requests are in no count, so the run's figure is short
-// ([grokEvents.spendGap]). A file newer than the launch's record of the daemon
-// logs ([grokRunStart]) is the run's; where none was written, any file is,
-// since a figure said to be short when it is whole misleads less than the
-// reverse; so is a directory no find lists, a link or one closed. Before the
-// daemon lines' mark, after which every line is a log's.
+// ([grokMemoryMark]) where its memory-v2 Dream ran: a note it folded is
+// archived (the 2.0.15 user guide), and no Dream was measured, so whether the
+// daemon logs its requests as they do capture's is not known and the run's
+// figure is short ([grokEvents.spendGap]). A file under an archive/ newer than
+// the launch's record of the daemon logs ([grokRunStart]) is the run's; where
+// none was written, any is, since a launch empties memory-v2 of all but what it
+// restores, never an archive; so is a memory-v2 no find lists, a link or one
+// closed. Before the daemon lines' mark, after which every line is a log's.
 func grokMemoryWritten(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`gm=%[1]s/memory-v2; if [ -d "$gm" ]; then if [ -L "$gm" ]; then gf=$gm; elif [ -f %[2]s ]; then gf=$(find "$gm" -type f -newer %[2]s 2> /dev/null) || gf=$gm; else gf=$(find "$gm" -type f 2> /dev/null) || gf=$gm; fi; [ -z "$gf" ] || printf '\n%%s\n' %[3]s; fi
+	return fmt.Sprintf(`gm=%[1]s/memory-v2; if [ -d "$gm" ]; then if [ -L "$gm" ]; then gf=$gm; elif [ -f %[2]s ]; then gf=$(find "$gm" -path '*/archive/*' -type f -newer %[2]s 2> /dev/null) || gf=$gm; else gf=$(find "$gm" -path '*/archive/*' -type f 2> /dev/null) || gf=$gm; fi; [ -z "$gf" ] || printf '\n%%s\n' %[3]s; fi
 `, q(paths.GrokHome()), q(paths.GrokDaemonStart()), q(`{"type":"`+grokMemoryMark+`"}`))
 }

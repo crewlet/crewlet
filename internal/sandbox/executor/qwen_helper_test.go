@@ -161,7 +161,7 @@ func startQwenHelperAs(t *testing.T, mode string, held []byte, notes string, tur
 		}
 	}
 	full := map[string]any{"authType": "openai", "qwenHome": run.home, "servers": []string{"probe"},
-		"bridge": "probe", "mcpWaitMs": 60000, "notes": notes, "namespace": "crewlet"}
+		"bridge": "probe", "mcpWaitMs": 60000, "notes": notes, "namespace": "crewlet", "memoryWaitMs": 60000}
 	for k, v := range config {
 		full[k] = v
 	}
@@ -1011,5 +1011,134 @@ func TestAQwenRunLoadsItsHomesExtensions(t *testing.T) {
 	argv, _ := saw[0]["argv"].([]any)
 	if len(argv) == 0 || slices.Contains(argv, any("--extensions")) {
 		t.Errorf("Qwen Code started with %v, want no --extensions", argv)
+	}
+}
+
+// A QWEN RUN WAITS OUT ITS MEMORY'S OWN AGENTS, WITHIN ITS BOUND. 0.28.4's
+// dream and skill review start as the turn ends and die with Qwen Code as its
+// stdin closes, before they write anything (measured,
+// testdata/qwen/0.28.4/dream/measured.json). Replayed as 0.28.4 states each of
+// their requests: the helper closes Qwen Code's stdin only once every request
+// of a `managed-` agent has ended and none followed within its idle allowance
+// (a review's second round starts 30 ms after its first ends), never past its
+// bound, and never waits on a request of another agent's.
+//
+// Mutations, each red: close at the turn's end; close once none is out, with
+// no allowance; drop the bound; wait on every agent's request.
+func TestAQwenRunWaitsOutItsMemoryAgentsWithinItsBound(t *testing.T) {
+	t.Parallel()
+	type step struct {
+		Ms    int    `json:"ms"`
+		ID    string `json:"id"`
+		Agent string `json:"agent"`
+		Phase string `json:"phase"`
+	}
+	const review, dream = "managed-skill-extractor-1", "managed-auto-memory-dreamer-1"
+	for name, tc := range map[string]struct {
+		steps  []step
+		waitMs int
+		sent   int // the steps the stand-in sent before its stdin closed
+	}{
+		"a dream and a skill review of two rounds": {steps: []step{{300, "d1", dream, "started"},
+			{50, "r1", review, "started"}, {300, "d1", dream, "ended"}, {400, "r1", review, "ended"},
+			{30, "r2", review, "started"}, {400, "r2", review, "ended"}}, waitMs: 60_000, sent: 6},
+		"a dream past the bound": {steps: []step{{100, "d1", dream, "started"}, {8000, "d1", dream, "ended"}},
+			waitMs: 1500, sent: 1},
+		"a request of another agent's": {steps: []step{{100, "g1", "general-purpose-1", "started"},
+			{8000, "g1", "general-purpose-1", "ended"}}, waitMs: 60_000, sent: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bridge := newQwenBridge(t)
+			run := startQwenHelper(t, bridge.steer(), "acp-note.jsonl", map[string]any{"memoryWaitMs": tc.waitMs},
+				"QWEN_FAKE_MEMORY="+string(mustJSON(t, tc.steps)))
+			lines, code := run.finish(t)
+			if end := typed(lines, "crewlet_qwen_end"); code != 0 || len(end) != 1 || end[0]["stop_reason"] != "end_turn" {
+				t.Fatalf("the helper exited %d, its turn ending %v; want 0 at end_turn", code, end)
+			}
+			sent, closed := 0, false
+			for _, e := range run.standinSaw(t) {
+				switch {
+				case e["memory"] != nil && closed:
+					t.Errorf("the stand-in sent %v after its stdin closed", e)
+				case e["memory"] != nil:
+					sent++
+				case e["stdin"] == "closed":
+					closed = true
+				}
+			}
+			if !closed || sent != tc.sent {
+				t.Errorf("Qwen Code's stdin closed (%v) once it had sent %d of the steps, want %d", closed, sent, tc.sent)
+			}
+		})
+	}
+}
+
+// A QWEN RUN HANDS QWEN CODE CREWLET'S DEFAULTS UNDER THE BOX'S OWN. 0.28.4
+// reads one defaults file: the one QWEN_CODE_SYSTEM_DEFAULTS_PATH names, else
+// the one beside the run's settings, where Crewlet's lies. A box naming its
+// own has Crewlet's memory defaults written under its keys, its own winning,
+// and that file named instead; a box naming none leaves the variable unset,
+// as one naming Crewlet's own file leaves it.
+//
+// Mutations, each red: Crewlet's keys over the box's; drop the box's other
+// keys; leave the variable naming the box's file.
+func TestAQwenRunHandsQwenCrewletsDefaultsUnderTheBoxsOwn(t *testing.T) {
+	t.Parallel()
+	const ours = `{"memory":{"enableManagedAutoDream":true,"enableAutoSkill":true,"autoSkillConfirm":false}}`
+	for name, tc := range map[string]struct {
+		box     string // the box's own defaults file, "" for none, "ours" for Crewlet's
+		want    string // the defaults Qwen Code reads
+		renamed bool
+	}{
+		"the box names its own": {box: `{"ui":{"hideTips":true},"memory":{"enableAutoSkill":false}}`,
+			want: `{"memory":{"autoSkillConfirm":false,"enableAutoSkill":false,"enableManagedAutoDream":true},` +
+				`"ui":{"hideTips":true}}`, renamed: true},
+		"the box names none":            {want: ours},
+		"the box names Crewlet's own":   {box: "ours", want: ours},
+		"the box names one not reading": {box: "{not json", want: ours, renamed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			defaults := filepath.Join(dir, "system-defaults.json")
+			if err := os.WriteFile(defaults, []byte(ours), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var env []string
+			theirs := filepath.Join(dir, "box-defaults.json")
+			switch tc.box {
+			case "":
+			case "ours":
+				env = append(env, "QWEN_CODE_SYSTEM_DEFAULTS_PATH="+defaults)
+			default:
+				if err := os.WriteFile(theirs, []byte(tc.box), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				env = append(env, "QWEN_CODE_SYSTEM_DEFAULTS_PATH="+theirs)
+			}
+			run := startQwenHelper(t, newQwenBridge(t).steer(), "acp-note.jsonl", map[string]any{"defaults": defaults},
+				env...)
+			run.finish(t)
+			seen, _ := run.standinSaw(t)[0]["defaults"].(string)
+			switch {
+			case tc.renamed && seen != defaults:
+				t.Errorf("Qwen Code was named %q, want Crewlet's %s", seen, defaults)
+			case !tc.renamed && tc.box == "" && seen != "":
+				t.Errorf("Qwen Code was named %q, want no defaults file named", seen)
+			}
+			raw, err := os.ReadFile(defaults)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, want any
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatalf("Crewlet's defaults file reads %q: %v", raw, err)
+			}
+			_ = json.Unmarshal([]byte(tc.want), &want)
+			if g, w := mustJSON(t, got), mustJSON(t, want); !bytes.Equal(g, w) {
+				t.Errorf("Qwen Code reads the defaults %s, want %s", g, w)
+			}
+		})
 	}
 }

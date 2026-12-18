@@ -51,22 +51,26 @@ const (
 	layerCLIFlag memoryLayer = "cli_flag"
 	// layerManaged is a managed settings source.
 	layerManaged memoryLayer = "managed_settings"
+	// layerDefaults is a defaults file the launch writes below every settings
+	// file of the box's, whose explicit setting wins, as in a person's own
+	// session (ADR-0211's amendment).
+	layerDefaults memoryLayer = "defaults_file"
 )
 
 // Valid reports whether l is one of the layers.
 func (l memoryLayer) Valid() bool {
 	switch l {
-	case layerEnv, layerSettingsFile, layerCLIFlag, layerManaged:
+	case layerEnv, layerSettingsFile, layerCLIFlag, layerManaged, layerDefaults:
 		return true
 	}
 	return false
 }
 
-// memoryPin is one switch a launch pins for a runner's memory. A SWITCH IS
-// PINNED AT THE LAYER THAT WINS: the pin names the layer the launch sets it at
-// and why no layer above it, a checkout's own settings least of all, can flip
-// it; a repository turning a background pass on would be spend no run's
-// stream counts ([memoryBackground]).
+// memoryPin is one switch a launch sets for a runner's memory, at the layer
+// it names. A SWITCH THAT KEEPS THE STORE WORKING IS PINNED AT THE LAYER THAT
+// WINS, which no checkout's own settings outrank; a feature Crewlet turns on is
+// a default below the box's own settings (layerDefaults), which a person or a
+// repository may turn off as in their own session (ADR-0211's amendment).
 type memoryPin struct {
 	// Setting is the switch as the launch writes it: a dotted key of the
 	// settings file or command line its layer names (`env.` for a settings
@@ -74,8 +78,8 @@ type memoryPin struct {
 	Setting string
 	Value   string
 	Layer   memoryLayer
-	// Above is why no layer above Layer flips it: what outranks it, and why
-	// that is no checkout's.
+	// Above is what outranks Layer: why that is no checkout's, or, at
+	// layerDefaults, whose explicit setting wins.
 	Above string
 }
 
@@ -91,12 +95,19 @@ const (
 	// backgroundCounted is calls that run and are charged, the row naming
 	// the spend reader that counts them.
 	backgroundCounted memoryBackground = "counted"
+	// backgroundUncounted is calls that run and that no run's stream counts.
+	// The row's MarkedBy names the spend reader that marks the run's figure cut
+	// (types.SpendWhyMemoryUncounted) wherever the calls may have run, so the
+	// run is charged a lower bound that says it is one; the feature stays on.
+	// Where some of the harness's memory calls are counted, CountedBy names
+	// their reader too.
+	backgroundUncounted memoryBackground = "uncounted"
 )
 
 // Valid reports whether b is one of the answers.
 func (b memoryBackground) Valid() bool {
 	switch b {
-	case backgroundNone, backgroundOff, backgroundCounted:
+	case backgroundNone, backgroundOff, backgroundCounted, backgroundUncounted:
 		return true
 	}
 	return false
@@ -142,6 +153,17 @@ type memoryStore struct {
 	// ([memoryStore.shadowing]).
 	SkillName func(content, dir string) string
 
+	// Reserved, where set, reports whether a skill name of a shared skill
+	// scope is one the harness lists the launch's own skills under from a
+	// directory outside every scope: a seat's skill of such a name would hide
+	// the launch's, and is never the seat's ([memoryStore.shadowing]).
+	Reserved func(name string) bool
+
+	// StartsIn, where set, is the directory the harness starts in, whose
+	// realpath a keyed scope's key is named from; the box's workspace where
+	// nil ([memoryKeys]).
+	StartsIn func(Paths) string
+
 	// Installs, where set, is what the run's script writes into a scope
 	// after the restore, from its request: each file by stored path, with
 	// its content, in a directory the script replaces whole. A restore
@@ -157,10 +179,13 @@ type memoryStore struct {
 	// says it, an off row being off by its pins.
 	Unswitched string
 
-	// Background is whether the harness's memory makes calls of its own, and
-	// CountedBy the spend reader that counts them where they run.
+	// Background is whether the harness's memory makes calls of its own;
+	// CountedBy the spend reader that counts them where they run; MarkedBy, for
+	// backgroundUncounted, the spend reader that marks the run's figure cut
+	// where the uncounted calls may have run.
 	Background memoryBackground
 	CountedBy  string
+	MarkedBy   string
 
 	// Loader is what the harness reads of the store into a run, as bounded.
 	Loader string
@@ -283,6 +308,13 @@ const claudeFlagAbove = "the run's --settings (flagSettings), after the user's, 
 const qwenSystemAbove = "the run's settings are the system tier, read after the home's and the workspace's and " +
 	"overriding them key by key; no tier is above it (0.28.4, read)"
 
+// qwenDefaultsAbove is what outranks a default of Qwen Code's defaults tier
+// ([Paths.QwenSystemDefaults]): every other tier, the home's and the
+// workspace's among them, which a person or a repository sets.
+const qwenDefaultsAbove = "the home's and the workspace's settings and the run's system tier, read after the " +
+	"defaults tier and overriding it key by key (measured on 0.28.4, testdata/qwen/0.28.4/dream/measured.json): a " +
+	"person's or a repository's explicit setting wins, as in their own session"
+
 // hermesManagedAbove is why nothing flips a switch a Hermes run's overlay pins.
 const hermesManagedAbove = "the run's managed scope (HERMES_MANAGED_DIR, hermesOverlay), the top layer: Hermes " +
 	"merges it over the home's config.yaml per leaf (measured on 0.23.3; read, hermes_cli/config.py:2072-2081 at " +
@@ -381,18 +413,51 @@ var harnessMemory = map[string]memoryStore{
 			"through the root agent's store_memory tool, and a programmatic session keeps it off unless " +
 			"--enable-memory is passed, which the box never passes (read, " +
 			"docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
-	GrokName: {State: memoryOff,
-		Pins: []memoryPin{{Setting: "--no-memory", Value: "", Layer: layerCLIFlag,
-			Above: "the flag on the run's command line (grokScript) outranks GROK_MEMORY, every config layer " +
-				"and the remote managed setting below them (measured on 2.0.15); only a requirements.toml " +
-				"is above it, an organization's signed one or /etc/grok's, the box image's, never a " +
-				"checkout's, and an unsigned ~/.grok/requirements.toml for the one launch Grok then deletes " +
-				"it at, whose writes the run's stream marks (grokMemoryWritten)"}},
-		// Memory-v2's capture after every turn and its Dream.
-		Background: backgroundOff,
-		Why: "not carried: memory-v2 (~/.grok/memory-v2) is written only by its capture, a model request " +
-			"after every turn, and its Dream, which the session's count leaves out (measured on 2.0.15: 0 " +
-			"capture calls under --no-memory), so its store would cost spend no run is charged"},
+	GrokName: {State: memoryOn, Name: "Grok Build", Root: Paths.grokMemoryDir,
+		Scopes: []memoryScope{{Dir: "global", Kind: executorkeep.FileMemory},
+			{Dir: "workspaces", Kind: executorkeep.FileMemory, Key: grokWorkspaceKey}},
+		// The box home: Grok runs there (grokScript), outside any repository.
+		StartsIn: func(p Paths) string { return p.Home },
+		// What Grok keeps beside each scope's topics/ and observations/_inbox/:
+		// the index it rebuilds from topics/ at every start, its database of
+		// capture jobs and sessions, its search index and the notes Dream archived.
+		Never: []string{".grok/memory-v2/*/MEMORY.md", ".grok/memory-v2/workspaces/*/MEMORY.md",
+			".grok/memory-v2/**/*.sqlite*", ".grok/memory-v2/*/archive", ".grok/memory-v2/workspaces/*/archive"},
+		Pins: []memoryPin{
+			{Setting: "GROK_MEMORY", Value: "1", Layer: layerEnv, Above: "only a requirements.toml's [memory_v2] or " +
+				"[memory] enabled (an organization's signed one, /etc/grok's, the box image's, or an unsigned " +
+				"~/.grok/requirements.toml for the one launch Grok deletes it at) and --no-memory, which no run " +
+				"passes, are above the variable; every config layer and the remote managed setting are below it " +
+				"(read, the 2.0.15 user guide's priority order; measured on 2.0.15, s0-grok5)"},
+			// Capture waits for the turn's end, so without the flag a capture
+			// slower than the exit is cancelled and saves nothing (measured).
+			{Setting: "--memory-flush", Value: "", Layer: layerCLIFlag, Above: "the run's own command line " +
+				"(grokScript); no setting turns the wait off (read, the 2.0.15 user guide)"},
+		},
+		// Capture, after every turn, is counted: each attempt's request is a
+		// usage line of the daemon logs (measured). Dream, which archives the
+		// notes it folds, was never seen to run, so its requests are not shown
+		// counted, and a run whose Dream archived notes is marked cut.
+		Background: backgroundUncounted,
+		CountedBy:  "grokDaemonUsage: the run's daemon log lines, every capture attempt's among them",
+		MarkedBy: "grokEvents.spendGap: a run whose Dream archived notes under memory-v2 (grokMemoryWritten), " +
+			"Dream's requests never measured",
+		Loader: "each scope's MEMORY.md, the index of its topics' titles and paths Grok rebuilds at the " +
+			"session's start, up to 8 KiB a scope, once per session; a topic when the model reads it; no " +
+			"observation",
+		WebMarks: []string{`"toolName":"web_search"`},
+		Why: "measured on 2.0.15 in a home outside any repository against a stand-in " +
+			"(testdata/grok/2.0.15/memory/measured.txt): with GROK_MEMORY=1 memory-v2 under ~/.grok, scopes " +
+			"global/ and workspaces/<key>/ (testdata/grok/2.0.15/key/measured.txt), each topics/*.md written " +
+			"by the model's own file tools and observations/_inbox/*.md by capture, a record_observations " +
+			"request after every turn, one whose model wrote nothing too, whose every attempt the daemon logs " +
+			"as a usage line (4 requests, 4 lines), cancelled where the " +
+			"run exits before it answers unless --memory-flush waits; MEMORY.md rebuilt from topics/ at the " +
+			"start; no Dream in a session over 120 notes 40 days old, nor from /dream as a headless prompt or " +
+			"[memory_v2] dream keys in config.toml, so whether the daemon logs count Dream is unmeasured and " +
+			"a run whose Dream ran is marked cut; memory off in a home under /tmp or " +
+			"TMPDIR; its web tool's name; read, Auto-Dream's switch a remote key alone (the binary) and the " +
+			"index's 8 KiB (the user guide)"},
 	HermesName: {State: memoryOn, Name: "Hermes Agent", Root: Paths.HermesHome,
 		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
 			{Dir: hermesSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
@@ -465,11 +530,14 @@ var harnessMemory = map[string]memoryStore{
 	PiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
-	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: Paths.QwenMemoryDir,
-		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
-			{Dir: "projects", Kind: executorkeep.FileMemory, Key: qwenProjectKey}},
-		Formats: map[string]string{"memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
-			"projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
+	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: qwenMemoryDir + "/memories", Kind: executorkeep.FileMemory},
+			{Dir: qwenMemoryDir + "/projects", Kind: executorkeep.FileMemory, Key: qwenProjectKey},
+			// Shared: a box's setup may leave project skills here too.
+			{Dir: qwenSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
+		Formats: map[string]string{qwenMemoryDir + "/memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
+			qwenMemoryDir + "/projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
+		SkillName: qwenListedName, Reserved: qwenReserved,
 		// Its extractor's own state beside each project's notes, and the dream's
 		// lock. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
 		// IT (read off 0.28.4's packages/core/src/memory): it only tells a run with
@@ -477,20 +545,28 @@ var harnessMemory = map[string]memoryStore{
 		// hasNewUserMessages), and every launch brings one; the extractor is handed
 		// the session's newest entries either way (client.ts,
 		// captureCacheSafeParams). Its mark of an index left to rebuild goes too: the
-		// next note written rebuilds the index whole.
+		// next note written rebuilds the index whole. meta.json also holds when the
+		// dream last ran, which gates it on its 24 hours only beside the five
+		// sessions since, which a box holds only where it was kept.
 		Never: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/extract-cursor.json",
 			qwenMemoryDir + "/**/consolidation.lock"},
-		// Memory off where the box's key would end the session ([qwenMemoryFits]).
+		// Memory off where the box's key would end the session ([qwenMemoryFits]);
+		// the dream and the skill review are Crewlet's defaults, below the home's
+		// and the workspace's settings ([qwenDefaults]).
 		Pins: []memoryPin{
 			{Setting: "memory.enableManagedAutoMemory", Value: "true", Layer: layerSettingsFile, Above: qwenSystemAbove},
-			{Setting: "memory.enableManagedAutoDream", Value: "false", Layer: layerSettingsFile, Above: qwenSystemAbove},
+			{Setting: "memory.enableManagedAutoDream", Value: "true", Layer: layerDefaults, Above: qwenDefaultsAbove},
+			{Setting: "memory.enableAutoSkill", Value: "true", Layer: layerDefaults, Above: qwenDefaultsAbove},
+			{Setting: "memory.autoSkillConfirm", Value: "false", Layer: layerDefaults, Above: qwenDefaultsAbove},
 		},
-		// Extraction and recall are model calls of their own, which its usage
-		// file counts with the turn's ([markTotal]); the dream stays off.
+		// Extraction, recall, the dream and the skill review are model calls of
+		// their own, each counted by its usage file with the turn's once the
+		// helper waits its memory agents out (qwen_helper.mjs, memorySettle).
 		Background: backgroundCounted,
-		CountedBy:  "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal)",
+		CountedBy: "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal); a memory request the " +
+			"run's end cuts off is marked interrupted (qwenEvents.unanswered)",
 		Loader: "each root's MEMORY.md, its first 200 lines of 150 characters or 25,000 in all, in its prompt at the " +
-			"session's start; a note's body as recall picks it",
+			"session's start; a note's body as recall picks it; its skills listed by name and description",
 		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
 		Why: "measured on 0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
 			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
@@ -498,9 +574,15 @@ var harnessMemory = map[string]memoryStore{
 			"(s0-qwen16: honored; testdata/qwen/0.28.4/key/measured.txt), a key past 255 bytes failing the " +
 			"session whole with memory on (s0-qwen16); notes under user, feedback, project and reference " +
 			"beside a MEMORY.md rebuilt from them only after an extractor write (testdata/qwen/0.28.4/memory); " +
-			"extraction counted by the usage file and no other side call under the run's tier (tiers.json, " +
-			"s0-qwen19); the loader's bounds read from its bundle; its web tools' names read there (s0-qwen20) " +
-			"as its stream names a tool (_meta.toolName, testdata/qwen/0.28.4/stream-cap.jsonl)"},
+			"extraction counted by the usage file and no other side call under the run's tier (s0-qwen19); " +
+			"the dream and the skill review each starting as the turn ends, cut off by its close unless " +
+			"waited for, then counted by the usage file, the review writing .qwen/skills/" +
+			"auto-skill-<name>/SKILL.md under the working directory, unconfirmed, after 20 tool calls, the dream " +
+			"after five sessions since its last (testdata/qwen/0.28.4/dream/measured.json); the defaults tier " +
+			"under the home's and the workspace's (the same); read from its bundle: enableManagedAutoDream " +
+			"defaulting on, enableAutoSkill off and autoSkillConfirm on (DEFAULT_QWEN_MEMORY_SETTINGS), the " +
+			"skill name its frontmatter's (parseSkillContent), the loader's bounds; its web tools' names read " +
+			"there (s0-qwen20) as its stream names a tool (_meta.toolName, testdata/qwen/0.28.4/stream-cap.jsonl)"},
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of

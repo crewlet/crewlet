@@ -145,14 +145,11 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		"grok", "--output-format", "streaming-json",
 		// No run asks: a headless one that would is refused the call.
 		"--always-approve", "--no-auto-update",
-		// NO MEMORY-V2: its capture is a model request after every turn and its
-		// Dream more, none in the session's count, and the store is carried by
-		// nobody. The flag outranks GROK_MEMORY, every config layer and so the
-		// remote managed setting below them (measured on 2.0.15: 0 capture
-		// calls). Only a requirements.toml outranks it: an org's signed one,
-		// /etc/grok's, or an unsigned ~/.grok/requirements.toml for the one
-		// launch it is there at, as Grok deletes it then (measured).
-		"--no-memory",
+		// MEMORY-V2 CAPTURED BEFORE THE RUN ENDS: 2.0.15 captures a turn once it
+		// is over, and cancels a capture still out as it exits, so without the
+		// flag one slower than the exit saved nothing (measured: 5 s). Memory is
+		// on by GROK_MEMORY ([Grok.Pins], harnessMemory's Grok row).
+		"--memory-flush",
 		// A SUBAGENT ALWAYS HOLDS A RUN: with this flag Grok waits on its
 		// subagents with no limit, in place of one wait for them and the shells,
 		// ten minutes, that a subagent was cut at.
@@ -225,6 +222,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	watch, unwatch := overWatch(paths, grokOver(paths), overInterrupt)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	b.WriteString(unwatch)
+	b.WriteString(grokFlushSkipped(paths))
 	line(`grokput; trap - EXIT TERM INT HUP`)
 	// BEFORE THE DAEMON LINES' MARK, after which every line is a log's.
 	b.WriteString(grokMemoryWritten(paths))
@@ -615,12 +613,14 @@ func (Grok) Output(paths Paths) Output {
 
 // Pins is what the runner needs of a run, over whatever the seat's env, the
 // image or a profile set: no update, since a session continues only on the
-// release that wrote it ([grokSupported]); and no turn summary, a model
-// request after the answer whose spend the stream states nowhere (measured on
-// 1.0; 2.0.15 still reads the switch, and its runs measured made no such
-// request with it off).
+// release that wrote it ([grokSupported]); no turn summary, a model request
+// after the answer whose spend the stream states nowhere (measured on 1.0;
+// 2.0.15 still reads the switch, and its runs measured made no such request
+// with it off); and memory-v2 on, which 2.0.15 leaves off unless a setting or
+// its remote one turns it on (harnessMemory's Grok row).
 func (Grok) Pins(context.Context, sandbox.RunRequest, Paths) []Pinned {
-	return []Pinned{{Name: "GROK_DISABLE_AUTOUPDATER", Value: "1"}, {Name: "GROK_TURN_SUMMARY", Value: "0"}}
+	return []Pinned{{Name: "GROK_DISABLE_AUTOUPDATER", Value: "1"}, {Name: "GROK_TURN_SUMMARY", Value: "0"},
+		{Name: "GROK_MEMORY", Value: "1"}}
 }
 
 // Events is a new decoder for one stream, read whole or followed ([Decoder]).

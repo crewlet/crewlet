@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -78,12 +79,9 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 		}
 		switch {
 		case !row.Background.Valid():
-			t.Errorf("%s's row says background calls %q, want none, off or counted", name, row.Background)
+			t.Errorf("%s's row says background calls %q, want none, off, counted or uncounted", name, row.Background)
 		case row.Background == backgroundOff && len(row.Pins) == 0:
 			t.Errorf("%s's background memory calls are off and its row pins no switch that turns them off", name)
-		case (row.Background == backgroundCounted) != (row.CountedBy != ""):
-			t.Errorf("%s's background memory calls are %s and its row names %q as their spend reader: counted "+
-				"calls name theirs, no other row any", name, row.Background, row.CountedBy)
 		}
 		for _, p := range row.Pins {
 			if p.Setting == "" || !p.Layer.Valid() || p.Above == "" {
@@ -198,13 +196,15 @@ func memoryScopePaths(paths Paths) []string {
 // EVERY MEMORY PIN IS WHERE ITS LAYER SAYS: each switch a row of
 // [harnessMemory] pins is in what its runner's launch writes at that layer,
 // at the row's value: Claude Code's pinned `--settings` copy, Qwen Code's
-// system-tier settings, Codex's `-c` command line, Grok's command line and
-// Hermes's managed overlay. A row's word for its layer is thus the launch's,
-// not a claim beside it.
+// system-tier settings and defaults file, Codex's `-c` command line, Grok's command line and
+// environment and Hermes's managed overlay. A row's word for its layer is thus
+// the launch's, not a claim beside it.
 //
 // Mutations, each red: drop `features.memories=false` from codexPosture; drop
-// `--no-memory` from grokScript; leave autoDreamEnabled out of Claude Code's
-// pinned copy; pin a row's switch at a layer its launch does not write.
+// `--memory-flush` from grokScript or GROK_MEMORY from Grok's pins; leave
+// autoDreamEnabled out of Claude Code's pinned copy; write Qwen Code's
+// enableAutoSkill false; pin a row's switch at a layer its launch does not
+// write.
 func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/crewlet"}
@@ -212,10 +212,12 @@ func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	written := map[string]map[memoryLayer]map[string]string{
 		ClaudeCodeName: {layerSettingsFile: flatSettings(t,
 			newClaudePinnedSettings(claudeSettingsPin(sandbox.ExecutorWindow{Tokens: 200_000})))},
-		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true))},
-		CodexName:    {layerCLIFlag: codexOverrides(codexPosture(req))},
-		HermesName:   {layerManaged: flatSettings(t, hermesOverlayOf(t))},
-		GrokName:     {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace))},
+		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true)),
+			layerDefaults: flatSettings(t, qwenDefaults())},
+		CodexName:  {layerCLIFlag: codexOverrides(codexPosture(req))},
+		HermesName: {layerManaged: flatSettings(t, hermesOverlayOf(t))},
+		GrokName: {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace)),
+			layerEnv: pinnedEnv(Grok{}.Pins(t.Context(), req, paths))},
 	}
 	pins := 0
 	for name, row := range harnessMemory {
@@ -299,6 +301,86 @@ func grokFlags(t *testing.T, script string) map[string]string {
 	}
 	if len(out) == 0 {
 		t.Fatal("a Grok run's script runs no grok command line")
+	}
+	return out
+}
+
+// backgroundReaderSaid is what is wrong with row's word for the readers of its
+// background calls' spend, or "": counted calls name the reader that counts
+// them and no marker; uncounted ones the reader that marks the figure cut, and
+// the counter of those that are counted where some are; none and off name
+// neither.
+func backgroundReaderSaid(row memoryStore) string {
+	var ok bool
+	switch row.Background {
+	case backgroundCounted:
+		ok = row.CountedBy != "" && row.MarkedBy == ""
+	case backgroundUncounted:
+		ok = row.MarkedBy != ""
+	default:
+		ok = row.CountedBy == "" && row.MarkedBy == ""
+	}
+	if !ok {
+		return fmt.Sprintf("its background calls are %s and it names %q as their counter and %q as their marker: "+
+			"counted calls name their counter and no marker, uncounted ones their marker (and a counter where "+
+			"some are counted), none and off neither", row.Background, row.CountedBy, row.MarkedBy)
+	}
+	return ""
+}
+
+// EVERY ROW NAMES THE READER THAT ANSWERS FOR ITS BACKGROUND CALLS' SPEND: a
+// counted row the reader that counts them, an uncounted row the reader that
+// marks the run's figure cut wherever they may have run, and a runner whose
+// row is uncounted can mark it (types.SpendWhyMemoryUncounted among its spend
+// gaps), so a call no stream counts is never charged unsaid. The rule is held
+// on each answer, then on every row.
+//
+// Mutations, each red: let a counted row name a marker, an uncounted row no
+// marker, or a none or off row either; drop Grok's MarkedBy; drop
+// SpendWhyMemoryUncounted from an uncounted runner's gaps.
+func TestEveryMemoryBackgroundNamesItsReader(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		row  memoryStore
+		ok   bool
+	}{
+		{"counted, its counter named", memoryStore{Background: backgroundCounted, CountedBy: "c"}, true},
+		{"counted, no counter", memoryStore{Background: backgroundCounted}, false},
+		{"counted, a marker beside", memoryStore{Background: backgroundCounted, CountedBy: "c", MarkedBy: "m"}, false},
+		{"uncounted, its marker named", memoryStore{Background: backgroundUncounted, MarkedBy: "m"}, true},
+		{"uncounted, some counted", memoryStore{Background: backgroundUncounted, CountedBy: "c", MarkedBy: "m"}, true},
+		{"uncounted, no marker", memoryStore{Background: backgroundUncounted, CountedBy: "c"}, false},
+		{"none, a marker", memoryStore{Background: backgroundNone, MarkedBy: "m"}, false},
+		{"off, a counter", memoryStore{Background: backgroundOff, CountedBy: "c"}, false},
+		{"none", memoryStore{Background: backgroundNone}, true},
+		{"off", memoryStore{Background: backgroundOff}, true},
+	} {
+		if said := backgroundReaderSaid(c.row); (said == "") != c.ok {
+			t.Errorf("%s: the rule says %q, want it to hold: %v", c.name, said, c.ok)
+		}
+		if !c.row.Background.Valid() {
+			t.Errorf("%s: %q is no answer Valid takes", c.name, c.row.Background)
+		}
+	}
+	for name, row := range harnessMemory {
+		if said := backgroundReaderSaid(row); said != "" {
+			t.Errorf("%s's memory row: %s", name, said)
+		}
+		if row.Background == backgroundUncounted &&
+			!slices.Contains(spendGapRows[name].Cases, types.SpendWhyMemoryUncounted) {
+			t.Errorf("%s's background memory calls are uncounted, and its spend read never marks a run %q",
+				name, types.SpendWhyMemoryUncounted)
+		}
+	}
+}
+
+// pinnedEnv is each variable a runner pins over the box's, by its name: a pin
+// at the environment layer is one of these.
+func pinnedEnv(pins []Pinned) map[string]string {
+	out := map[string]string{}
+	for _, p := range pins {
+		out[p.Name] = p.Value
 	}
 	return out
 }
