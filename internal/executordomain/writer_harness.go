@@ -503,6 +503,7 @@ type plannedPut struct {
 	kind       executorkeep.FileKind
 	format     string
 	executable bool
+	unloaded   bool
 	content    string
 	entries    []HarnessEntries
 }
@@ -684,7 +685,8 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 			p.leave(f.Path, executorkeep.LeftTooLarge)
 			continue
 		}
-		p.write(plannedPut{path: f.Path, kind: f.Kind, format: format, executable: executable}, m, t.Provenance.Turn)
+		p.write(plannedPut{path: f.Path, kind: f.Kind, format: format, executable: executable,
+			unloaded: f.Unloaded}, m, t.Provenance.Turn)
 	}
 	p.bound()
 	return nil
@@ -724,7 +726,8 @@ func (p *harnessPlanner) dropForRoom(path string) error {
 func (p *harnessPlanner) removeFile(path string) error {
 	f := p.stored(path)
 	if f == nil {
-		if skill := p.storedSkill(path + "/" + executorkeep.SkillFile); skill == nil {
+		skill := p.storedSkill(path + "/" + executorkeep.SkillFile)
+		if skill == nil {
 			return fmt.Errorf("%w: %s's %s file %q", ErrNotFound, p.snap.set.Handle, p.snap.set.Harness, path)
 		}
 		for _, g := range p.snap.set.Files {
@@ -733,13 +736,33 @@ func (p *harnessPlanner) removeFile(path string) error {
 				p.goneMark(g.Path)
 			}
 		}
-		return nil
+		return p.forgetSkill(path, skill)
 	}
 	if err := p.partOfSkill(f); err != nil {
 		return err
 	}
 	p.removes = append(p.removes, path)
 	p.goneMark(path)
+	return nil
+}
+
+// forgetSkill takes the record of the skill at dir out of every file of the set
+// that records skills by name ([executorkeep.SkillRecords]), as the harness's
+// own delete does; a file holding none is left as it is.
+func (p *harnessPlanner) forgetSkill(dir string, skill *HarnessFile) error {
+	content, err := p.content(skill)
+	if err != nil || content == nil {
+		return err
+	}
+	for _, f := range p.snap.set.Files {
+		records, ok := p.format(f.Format).(executorkeep.SkillRecords)
+		if !ok || strings.HasPrefix(f.Path, dir+"/") {
+			continue
+		}
+		if err := p.removeEntry(f.Path, records.SkillKey(dir, *content)); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -791,8 +814,10 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 	return nil
 }
 
-// bound leaves out, in path order, each planned file the set's bounds have no
-// room for once every removal has freed its own ([executorkeep.LeftOverSet]).
+// bound leaves out each planned file the set's bounds have no room for once
+// every removal has freed its own ([executorkeep.LeftOverSet]): the files its
+// harness loads first, then those it only keeps ([executorkeep.FileChange]'s
+// Unloaded), each in path order, so an archive never crowds out a live file.
 func (p *harnessPlanner) bound() {
 	kept, files, keyed := int64(0), 0, 0
 	removed := map[string]bool{}
@@ -809,8 +834,18 @@ func (p *harnessPlanner) bound() {
 		}
 		kept, files, keyed = kept+f.KeptBytes, files+1, keyed+keyedOf(f.Entries)
 	}
-	puts := p.puts[:0]
-	for _, put := range p.puts {
+	ranked := slices.Clone(p.puts)
+	slices.SortStableFunc(ranked, func(a, b plannedPut) int {
+		switch {
+		case a.unloaded == b.unloaded:
+			return 0
+		case b.unloaded:
+			return -1
+		}
+		return 1
+	})
+	left := map[string]bool{}
+	for _, put := range ranked {
 		cost := executorkeep.KeptBytes(int64(len(put.content)), encodedLen(put.content),
 			encodedLen(put.content) <= HarnessInlineMaxBytes)
 		n := 0
@@ -827,12 +862,12 @@ func (p *harnessPlanner) bound() {
 				kept, files, keyed = kept+f.KeptBytes, files+1, keyed+keyedOf(f.Entries)
 			}
 			p.leave(put.path, executorkeep.LeftOverSet)
+			left[put.path] = true
 			continue
 		}
 		kept, files, keyed = kept+cost, files+1, keyed+n
-		puts = append(puts, put)
 	}
-	p.puts = puts
+	p.puts = slices.DeleteFunc(p.puts, func(put plannedPut) bool { return left[put.path] })
 }
 
 // keyedOf is how many of a file's entries are keyed: what the set's entry

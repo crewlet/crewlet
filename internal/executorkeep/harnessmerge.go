@@ -37,6 +37,14 @@ type Format interface {
 	Refers(path string, e Entry) (target string, ok bool)
 }
 
+// SkillRecords is a format whose entries each record one skill of its set,
+// keyed by the skill's name: a person's delete of a skill takes that skill's
+// entry with it, as the harness's own delete does. SkillKey is the key of the
+// record of the skill at dir whose skill file holds skill.
+type SkillRecords interface {
+	SkillKey(dir, skill string) string
+}
+
 // Formats is a set of formats by name.
 type Formats map[string]Format
 

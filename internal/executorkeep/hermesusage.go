@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"slices"
 	"strings"
 )
 
@@ -12,12 +14,13 @@ import (
 // whether its curator manages the skill and when it was last used. Hermes
 // 0.23.3 writes it as Python's json.dumps(indent=2, sort_keys=True,
 // ensure_ascii=False) and reads a file it cannot parse as empty
-// (tools/skill_usage.py:380-392 at v0.23.3, read), which would hand every
-// skill back to nobody. An entry is one skill's member, keyed by its name, so
-// two runs of one seat each land their own skills' records; Join writes the
-// separators and the braces itself, so whatever members a merge keeps make one
-// object. A file not in that exact layout is one the format does not key
-// ([ErrUnsplit]) and merges whole.
+// (tools/skill_usage.py:380-392 at v0.23.3, read), which would drop every skill
+// out of curation. An entry is one skill's member, keyed by its name, so two
+// runs of one seat each land their own skills' records (one skill's record
+// merges whole: the later wins); Join writes the separators and the braces
+// itself, so whatever members a merge keeps make one object. A file not in that
+// exact layout, or naming a skill no entry key spells, is one the format does
+// not key ([ErrUnsplit]) and merges whole.
 var HermesSkillUsage Format = hermesSkillUsage{}
 
 type hermesSkillUsage struct{}
@@ -28,7 +31,7 @@ const hermesUsageMember = `  "`
 
 func (hermesSkillUsage) Name() string { return "hermes_skill_usage" }
 
-func (u hermesSkillUsage) Split(content string) ([]Entry, error) {
+func (hermesSkillUsage) Split(content string) ([]Entry, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(content), &top); err != nil || top == nil {
 		return nil, errors.New("not one JSON object")
@@ -55,6 +58,9 @@ func (u hermesSkillUsage) Split(content string) ([]Entry, error) {
 			if err := json.NewDecoder(strings.NewReader(line[2:])).Decode(&key); err != nil {
 				return nil, fmt.Errorf("a member whose name is unread: %w", err)
 			}
+			if !ValidEntryKey(key) || slices.ContainsFunc(out, func(e Entry) bool { return e.Key == key }) {
+				return nil, fmt.Errorf("a member named %q, which no entry key spells once", key)
+			}
 			out = append(out, Entry{Key: key, Text: line})
 			continue
 		}
@@ -63,8 +69,10 @@ func (u hermesSkillUsage) Split(content string) ([]Entry, error) {
 		}
 		out[len(out)-1].Text += "\n" + line
 	}
-	if len(out) != len(top) || u.Join(out) != content {
-		return nil, errors.New("not json.dumps' indented layout")
+	// Every line a member opened is the object's own, so a nested line at a
+	// member's indent shows as more members than the object holds.
+	if len(out) != len(top) {
+		return nil, errors.New("a nested line at a member's indent")
 	}
 	return out, nil
 }
@@ -82,3 +90,42 @@ func (hermesSkillUsage) Join(entries []Entry) string {
 }
 
 func (hermesSkillUsage) Refers(string, Entry) (string, bool) { return "", false }
+
+// SkillKey implements [SkillRecords]: Hermes keys a skill's record by the name
+// it gives the skill, and its own delete forgets that record
+// (tools/skill_manager_tool.py:785 at v0.23.3, read).
+func (hermesSkillUsage) SkillKey(dir, skill string) string {
+	return HermesSkillName(skill, path.Base(dir))
+}
+
+// HermesSkillName is the name Hermes 0.23.3 gives a skill whose SKILL.md is
+// content: the frontmatter's first non-empty `name:` within its first 4,000
+// characters, its quotes stripped, else fallback, the directory's name
+// (tools/skill_usage.py:246-257 at v0.23.3, read).
+func HermesSkillName(content, fallback string) string {
+	if r := []rune(strings.TrimPrefix(content, "\uFEFF")); len(r) > 4000 {
+		content = string(r[:4000])
+	} else {
+		content = string(r)
+	}
+	lines := strings.Split(content, "\n")
+	for i := range lines {
+		lines[i] = HermesStrip(lines[i])
+	}
+	open := slices.Index(lines, "---")
+	if open < 0 {
+		return fallback
+	}
+	block := lines[open+1:]
+	if end := slices.Index(block, "---"); end >= 0 {
+		block = block[:end]
+	}
+	for _, line := range block {
+		if v, ok := strings.CutPrefix(line, "name:"); ok {
+			if v = strings.Trim(HermesStrip(v), `"'`); v != "" {
+				return v
+			}
+		}
+	}
+	return fallback
+}

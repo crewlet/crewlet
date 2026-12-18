@@ -538,7 +538,8 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 	return executordomain.HarnessTurn{Handle: "swe", Harness: harness, Provenance: harnessProvenance(),
 		Files: []executorkeep.FileChange{{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
 			Format: executorkeep.WholeFile.Name(), Base: &base, Digest: executorkeep.FileDigest(captured),
-			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed}},
+			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed,
+			Unloaded: true}},
 		LeftOut: harnessLeftOuts()}
 }
 

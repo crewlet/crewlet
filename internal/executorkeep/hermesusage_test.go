@@ -64,7 +64,9 @@ func TestAHermesSkillRecordIsOneEntry(t *testing.T) {
 
 // TWO RUNS OF ONE SEAT KEEP EACH OTHER'S SKILL RECORDS: what one run landed
 // while the other worked (a skill it made, a use it counted) stays beside
-// the other's own, and a skill a person removed meanwhile stays gone. Every
+// the other's own, and a skill a person removed meanwhile stays gone. The
+// case is of different skills: of one skill's record, the later merge wins
+// whole. Every
 // merged file is one JSON object Hermes can read: Hermes reads a file it
 // cannot parse as no records at all, which would hand every skill back to
 // nobody.
@@ -105,10 +107,11 @@ func TestTwoRunsOfOneSeatKeepEachOthersSkillRecords(t *testing.T) {
 
 // A USAGE FILE NOT IN HERMES'S OWN LAYOUT IS NOT KEYED, so it merges whole
 // rather than be rebuilt into something other than it was: compact JSON, a
-// trailing newline, a repeated name, an array, a line before the first member.
+// trailing newline, a repeated name, an array, a line before the first member,
+// a nested line at a member's indent, or a skill's name no entry key spells.
 //
-// Mutation: accept any JSON object's members, or drop the round-trip check,
-// and a case goes red.
+// Mutation: accept any JSON object's members, or drop the member-count or the
+// key check, and a case goes red.
 func TestAUsageFileNotInHermessLayoutIsNotKeyed(t *testing.T) {
 	t.Parallel()
 	for name, raw := range map[string]string{
@@ -119,6 +122,8 @@ func TestAUsageFileNotInHermessLayoutIsNotKeyed(t *testing.T) {
 		"no separator":     "{\n  \"a\": 1\n  \"b\": 2\n}",
 		"four spaces":      "{\n    \"a\": 1\n}",
 		"not json":         "{\n  \"a\": \n}",
+		"nested at indent": "{\n  \"a\": [1,\n  \"b\"],\n  \"c\": 2\n}",
+		"spaced name":      "{\n  \"two words\": {}\n}",
 	} {
 		if entries, err := HermesSkillUsage.Split(raw); err == nil {
 			t.Errorf("%s: %q split into %v", name, raw, entries)

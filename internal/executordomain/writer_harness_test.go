@@ -695,3 +695,55 @@ func TestASkillIsDeletedWholeInOneRecord(t *testing.T) {
 		t.Errorf("deleting a path that is neither a file nor a skill answered %v; want ErrNotFound", err)
 	}
 }
+
+// A PERSON'S DELETE OF A SKILL FORGETS ITS RECORD, as the harness's own delete
+// does: Hermes's .usage.json loses the member named as Hermes names the skill
+// (its frontmatter's name, not its directory), and keeps every other skill's.
+// Mutation: delete the skill's files alone, and its record stays.
+func TestAPersonsDeleteOfASkillForgetsItsRecord(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	usage := "{\n  \"deploy-notes\": {\n    \"created_by\": \"agent\"\n  },\n  \"review\": {\n    \"use_count\": 2\n  }\n}"
+	record := change("skills/.usage.json", executorkeep.HermesSkillUsage, nil, some(usage))
+	record.Kind = executorkeep.FileSkill
+	applyTurn(t, w, turnOf(newTurnID(), skill("skills/deploy/SKILL.md", "---\nname: deploy-notes\n---\n"),
+		skill("skills/review/SKILL.md", "---\nname: review\n---\n"), record))
+
+	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("skills/deploy", ""), "ana", "claude-code",
+		"skills/deploy"); err != nil {
+		t.Fatal(err)
+	}
+	f, ok := fileIn(harnessSet(t, n), "skills/.usage.json")
+	if want := "{\n  \"review\": {\n    \"use_count\": 2\n  }\n}"; !ok || f.Content != want {
+		t.Errorf("after the skill's delete its record file holds %q (%v); want %q", f.Content, ok, want)
+	}
+}
+
+// THE FILES A HARNESS LOADS TAKE THE SET'S ROOM BEFORE THOSE IT ONLY KEEPS: an
+// archived skill, which sorts first by path, is left out past the bound so the
+// live skills are kept. Mutation: fill the room in path order alone, and a
+// live skill is left out for the archive.
+func TestTheFilesAHarnessLoadsTakeTheSetsRoomFirst(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	part := strings.Repeat("p", 900<<10)
+	archived := skill("skills/.archive/old/SKILL.md", part)
+	archived.Unloaded = true
+	res := applyTurn(t, harnessWriter(t, n, objects), turnOf(newTurnID(), archived,
+		skill("skills/live1/SKILL.md", part), skill("skills/live2/SKILL.md", part)))
+
+	want := []executorkeep.LeftOut{{Path: "skills/.archive/old/SKILL.md", Why: executorkeep.LeftOverSet}}
+	if !slices.Equal(res.LeftOut.Files, want) {
+		t.Errorf("the apply left out %+v; want %+v", res.LeftOut.Files, want)
+	}
+	var kept []string
+	for _, f := range harnessSet(t, n).Files {
+		kept = append(kept, f.Path)
+	}
+	if !slices.Equal(kept, []string{"skills/live1/SKILL.md", "skills/live2/SKILL.md"}) {
+		t.Errorf("the set keeps %q; want both live skills", kept)
+	}
+}
