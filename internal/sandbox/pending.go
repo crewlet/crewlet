@@ -2572,7 +2572,8 @@ type PendingStore interface {
 	// job's hold as the row has it and the runs bucket's clock, and answers the hold as
 	// written. PINNED TO THE JOB AND ITS RUNNING, as [PendingStore.RecordAsk] is: false
 	// where the row no longer holds that job launching or running, with nothing written.
-	// step may run more than once, on a fresh copy each time, and the last run's stands.
+	// A step that changes nothing writes nothing and is answered true, so a rest answered
+	// off the row leaves it as it was ([RunHold.Next]). step may run more than once, on a fresh copy each time, and the last run's stands.
 	// An unread clock is an error: a hold judged on none would be checked never.
 	StepHold(ctx context.Context, turnID, launch string, step func(RunHold, coord.StoreNow[coord.InRuns]) RunHold) (RunHold, bool, error)
 

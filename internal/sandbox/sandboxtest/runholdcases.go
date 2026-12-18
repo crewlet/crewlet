@@ -15,6 +15,7 @@ var runHoldCases = []struct {
 	fn   func(*testing.T, sandbox.PendingStore)
 }{
 	{"AJobsHoldIsKept", testAJobsHoldIsKept},
+	{"AStepThatChangesNothingWritesNothing", testAStepThatChangesNothingWritesNothing},
 	{"OnlyTheRunningJobsHoldMoves", testOnlyTheRunningJobsHoldMoves},
 	{"TheNextJobOpensWithNoHold", testTheNextJobOpensWithNoHold},
 	{"AQuestionIsItsJobsAlone", testAQuestionIsItsJobsAlone},
@@ -52,6 +53,22 @@ func testAJobsHoldIsKept(t *testing.T, s sandbox.PendingStore) {
 		return h
 	}); err != nil || given.Choice != sandbox.HoldKeepOpen || !given.Covered || !given.Since.Equal(wrote.Since) {
 		t.Errorf("the next step is given %+v (%v), want the choice and its interval", given, err)
+	}
+}
+
+func testAStepThatChangesNothingWritesNothing(t *testing.T, s sandbox.PendingStore) {
+	// A REST ANSWERED OFF THE ROW leaves the row as it was: a run never held
+	// keeps no hold, so a later turn's work is judged afresh.
+	//
+	// Mutation: write the hold the step returned unchanged.
+	job := mustLaunched(t, s, run("t1"))
+	if _, ok, err := s.StepHold(t.Context(), "t1", job, func(h sandbox.RunHold, _ coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+		return h
+	}); !ok || err != nil {
+		t.Fatalf("StepHold = %v, %v; want the running job answered", ok, err)
+	}
+	if row := mustGet(t, s, "t1"); row.Hold != nil {
+		t.Errorf("a step that changed nothing left the row holding %+v, want no hold", *row.Hold)
 	}
 }
 

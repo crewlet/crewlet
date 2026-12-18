@@ -2782,19 +2782,29 @@ func (s *CoordStore) StepHold(ctx context.Context, turnID, launch string,
 		return RunHold{}, false, fmt.Errorf("sandbox: reading the clock run %s is held by: %w", turnID, err)
 	}
 	var next RunHold
+	live := false
 	_, won, err := s.mutateLive(ctx, turnID, func(run *PendingRun) bool {
 		if run.LaunchID != launch || (run.Status != StatusLaunching && run.Status != StatusRunning) {
+			live = false
 			return false
 		}
-		next = step(run.JobHold(), now)
+		held := run.JobHold()
+		held.Launch = launch
+		next = step(held, now)
 		next.Launch = launch
+		// A STEP THAT CHANGED NOTHING WRITES NOTHING: a rest answered off the row
+		// ([RunHold.Next]) leaves it as it was, a row never held included.
+		live = true
+		if reflect.DeepEqual(next, held) {
+			return false
+		}
 		run.Hold = &next
 		return true
 	})
 	if errors.Is(err, ErrRunEnding) {
 		return RunHold{}, false, nil
 	}
-	if err != nil || !won {
+	if err != nil || (!won && !live) {
 		return RunHold{}, false, err
 	}
 	return next, true, nil

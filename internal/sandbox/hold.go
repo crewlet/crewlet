@@ -312,11 +312,23 @@ func (h RunHold) Choose(choice HoldChoice, waitFor []string, askAfter time.Durat
 	return h
 }
 
+// unheld reports whether nothing ever held the run open: no choice, no note, no
+// work waited for.
+func (h RunHold) unheld() bool {
+	return h.HeldSince.IsZero() && h.Choice == "" && !h.Open && h.Said == 0 && len(h.WaitFor) == 0
+}
+
 // Next is the hold after report, and what the box is told. check is the seat's
 // check interval.
 func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow[coord.InRuns]) (RunHold, HoldAnswer) {
 	if h.Ended != "" {
 		return h, HoldAnswer{Do: HoldStop, Why: h.Ended}
+	}
+	if len(report.Work) == 0 && !report.Working && h.unheld() && (!h.asked || h.nobody) {
+		// NOTHING RUNS AND NOTHING WAS HELD: a box at rest asks only whether its
+		// agent asked a person. Answered and left as it was, since recorded, the
+		// end would stop the work a later turn of the same job starts.
+		return h, HoldAnswer{Do: HoldStop, Why: WhyFinished}
 	}
 	h.HeardAt = coord.StoredOn[coord.InRuns](now.Shown())
 	if report.Working {

@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -316,6 +317,29 @@ func TestAWorkIDIsPlainAndBounded(t *testing.T) {
 		if got := ValidWorkID(id); got != want {
 			t.Errorf("ValidWorkID(%q) = %v", id, got)
 		}
+	}
+}
+
+// A REST WITH NOTHING RUNNING OF A RUN NOTHING HELD IS ANSWERED AND LEFT: told it
+// is over, or to end for a person's question, but recorded only for the question,
+// so work a later turn of the job starts is judged afresh, not ended at once.
+//
+// Mutations: record the end; answer a run that asked a person as finished; leave
+// a run once held open unjudged.
+func TestARestWithNothingRunningIsAnsweredFromTheHold(t *testing.T) {
+	t.Parallel()
+	idle, _ := wantHold(t, RunHold{}, atRest(0), 0, HoldStop, WhyFinished)
+	if !reflect.DeepEqual(idle, RunHold{}) {
+		t.Fatalf("a rest with nothing running left the hold %+v, want it as it was", idle)
+	}
+	wantHold(t, idle, atRest(0, subWork), time.Minute, HoldSay, WhyUnchosen)
+	asked := PendingRun{LaunchID: "job", Hold: &RunHold{Launch: "job"}, Question: "which branch?"}.JobHold()
+	if ended, _ := wantHold(t, asked, atRest(0), 0, HoldStop, WhyAsked); ended.Ended != WhyAsked {
+		t.Errorf("a run that asked a person is left %+v, want its end recorded", ended)
+	}
+	kept := RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(0))
+	if ended, _ := wantHold(t, kept, atRest(0), time.Minute, HoldStop, WhyFinished); ended.Ended != WhyFinished {
+		t.Errorf("a run held open is left %+v at its end, want the end recorded", ended)
 	}
 }
 
