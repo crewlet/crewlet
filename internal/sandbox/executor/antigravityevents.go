@@ -272,7 +272,7 @@ func (d *agyEvents) step(s *agyStep) {
 		// A REPLY CUT OFF: agy states the prompt it sent and no output, then asks
 		// again in a step of its own (measured on 1.5.30), so the prompt is
 		// charged and the run marked short by the reply ([requestLoser]), its
-		// request counted once, with the answer. A 500's step states no usage.
+		// request counted once, with the answer. A 500 writes no step at all.
 		d.spend(s.Usage)
 		d.lost = true
 	case s.Type == agyCheckpoint && s.State == agyDone:

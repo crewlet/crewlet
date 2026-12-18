@@ -152,16 +152,15 @@ func museJSONString(s string) string {
 	return b.String()
 }
 
-// musePluginManifest is the run's plugin's manifest for a run whose take
-// config is config: a hook per [museNoteHooks], each the note helper at
-// helper once per firing, where notes says so; the first PostToolUse hook
-// also reports skill loads where skills says so; the Stop hook also asks at
-// the hold route where ask holds its flags, under [hookHoldSeconds]
-// ([hookHoldArgs]); and, where nested names a
-// command, the nested hook ([museNestedCommand]): a PostToolUse hook of its
-// own, so its answer has Muse's 16,384-byte ceiling to itself, never the
-// notes' room. Its approval is the definition's hash, which the run's script
-// asks for after installing it.
+// musePluginManifest is the run's plugin's manifest for a run whose take config
+// is config: a hook per [museNoteHooks], each the note helper at helper once
+// per firing, where notes says so; the first PostToolUse hook also reports
+// skill loads where skills says so; the Stop hook also asks at the hold route
+// where ask holds its flags, under [hookHoldSeconds] ([hookHoldArgs]); and,
+// where nested names a command, the nested hook ([museNestedCommand]): a
+// PostToolUse hook of its own, so its answer has Muse's 16,384-byte ceiling to
+// itself, never the notes' room. Its approval is the definition's hash, which
+// the run's script asks for after installing it.
 func musePluginManifest(helper, config string, notes, skills bool, nested, ask []string) ([]byte, error) {
 	var hooks []map[string]any
 	for _, h := range museNoteHooks {

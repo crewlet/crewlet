@@ -138,9 +138,10 @@ func grokHooked(notes, loads, hold bool) []string {
 // one of skills, read whole as written (its -skill-digest), where loads says
 // so, and PostToolUse alone, taking nothing, where the run reports loads and
 // takes no notes. Where hold says so, Stop also asks at the hold route, under
-// [hookHoldSeconds] ([hookHoldArgs]); its `end` marked for the script, since Grok waits on a sub-agent at work, its ask
-// marked while in flight ([grokOver]), and, under turnCap, the requests left
-// counted off the daemon logs, as the run's count reads them ([Grok.storeRequests]).
+// [hookHoldSeconds] ([hookHoldArgs]); its `end` marked for the script, since
+// Grok waits on a sub-agent at work, its ask marked while in flight
+// ([grokOver]), and, under turnCap, the requests left counted off the daemon
+// logs, as the run's count reads them ([Grok.storeRequests]).
 func grokHooks(paths Paths, notes, loads, hold bool, turnCap int, skills []sandbox.Skill) string {
 	var b strings.Builder
 	for _, event := range grokHooked(notes, loads, hold) {
