@@ -27,6 +27,7 @@
   - `internal/engine.TestAFollowUpsRecordsWaitForEveryReader`
   - `internal/engine.TestAFollowUpsTurnWorksForItsCarrierWhateverItsWordsSay`
   - `internal/engine.TestOnlyAFollowUpsFireReadsNobodyAsTheSeatsOwnWork`
+  - `internal/engine.TestAFollowUpsFireWorksWithinItsSchedulingTurnsCeiling`
   - `internal/engine.TestAFollowUpsFireSentAgainIsDroppedOnceItsFirstWasWorked`
   - `internal/engine.TestFiresOfOneFollowUpMergeAndOfTwoDoNot`
   - `internal/engine.TestACompanyWithAnAgentSeatArmsTheLoopForItsFollowUps`

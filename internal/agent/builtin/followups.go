@@ -189,8 +189,18 @@ func (t *scheduleFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	handle, now, loc := seat.Handle(), t.deps.now(), t.deps.zone()
 	actor := turnIdentity(turn)
 	id := uuid.NewSHA1(followUpNamespace, []byte(opIDFor(actor.asBegun(), tool, "followup", handle, args)))
+	// WHOEVER THIS TURN WORKS FOR, from the call's bound ceiling, never from
+	// the arguments: each fire works for them as the company holds them then,
+	// within what this turn held for them (ADR-0109, ADR-0212).
+	ceiling, err := ceilingOf(ctx, turn, handle, t.requesters)
+	if err != nil {
+		return refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, err),
+			fmt.Sprintf("%s could not establish who this turn's work is for, which each fire works "+
+				"for. Nothing was scheduled. Try again shortly.", tool)), nil
+	}
 	n := executordomain.NewFollowUp{ID: id, Handle: handle, Turn: turn.RunID,
-		ConversationKey: turn.ConversationKey, Task: argString(args, "task")}
+		ConversationKey: turn.ConversationKey, Task: argString(args, "task"),
+		WorkingFor: followUpWorkingFor(ceiling)}
 	var fires executordomain.FollowUpFires
 	faults := readFollowUpTiming(args, now, loc, &n)
 	if faults == nil {
@@ -202,16 +212,6 @@ func (t *scheduleFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refusedBy(tools.RefusalInvalid, faults, fmt.Sprintf("%s: %s. Change it and call "+
 			"again. Nothing was scheduled.", tool, followUpFaults(faults))), nil
 	}
-	// WHOEVER THIS TURN WORKS FOR, from the call's bound ceiling, never from
-	// the arguments: each fire works for them as the company holds them then
-	// (ADR-0109).
-	ceiling, err := ceilingOf(ctx, turn, handle, t.requesters)
-	if err != nil {
-		return refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, err),
-			fmt.Sprintf("%s could not establish who this turn's work is for, which each fire works "+
-				"for. Nothing was scheduled. Try again shortly.", tool)), nil
-	}
-	n.WorkingFor = workingForOf(ceiling)
 	done, err := t.deps.Book.SetFollowUp(ctx, actor.OperationSince(), n)
 	switch {
 	case errors.Is(err, executordomain.ErrFollowUpCap):

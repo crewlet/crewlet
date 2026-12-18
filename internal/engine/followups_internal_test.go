@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A FOLLOW-UP'S RECORDS WAIT FOR EVERY READER: its fire's record, and a
@@ -206,4 +210,104 @@ func TestFiresOfOneFollowUpMergeAndOfTwoDoNot(t *testing.T) {
 			t.Errorf("%s merged into one run", name)
 		}
 	}
+}
+
+// setFollowUps is the engine's follow-up book as schedule_followup sees it,
+// keeping what each call asked it to record.
+type setFollowUps struct{ set []executordomain.NewFollowUp }
+
+var _ builtin.FollowUpBook = (*setFollowUps)(nil)
+
+func (b *setFollowUps) SetFollowUp(_ context.Context, _ time.Time, n executordomain.NewFollowUp) (
+	executordomain.FollowUpResult, error) {
+	b.set = append(b.set, n)
+	return executordomain.FollowUpResult{Result: statelog.Result{Outcome: statelog.OutcomeApplied}}, nil
+}
+
+func (*setFollowUps) FollowUps(context.Context, string, statelog.Freshness) ([]executordomain.FollowUp, error) {
+	return nil, nil
+}
+
+func (*setFollowUps) CancelFollowUp(context.Context, iam.Actor, string, uuid.UUID) (statelog.Result, error) {
+	return statelog.Result{}, errors.New("no case here cancels")
+}
+
+// A FOLLOW-UP'S FIRE WORKS WITHIN ITS SCHEDULING TURN'S CEILING, of every
+// kind: schedule_followup records the turn's carrier, which the writer keeps,
+// the log carries it as JSON, and the fire's turn composes the scheduling
+// turn's ceiling again, a person granted more since included (ADR-0212).
+// Mutation: record a seat without its grants or the nobody kind as nothing,
+// or read a fire's carrier as any other hand-on's, and a case goes red.
+func TestAFollowUpsFireWorksWithinItsSchedulingTurnsCeiling(t *testing.T) {
+	t.Parallel()
+	o := writtenChart(t)
+	ada := iam.Principal{Kind: iam.KindPerson, Login: "ada@example.com", Seat: "ada", Stage: iam.StageActive,
+		Grants: []iam.Grant{iam.GrantWorklet, iam.GrantChatlet}}
+	ci := iam.Principal{Kind: iam.KindMachine, Login: "token:ci", Stage: iam.StageActive,
+		Grants: []iam.Grant{iam.GrantWorklet, iam.GrantDoclet}}
+	for name, tc := range map[string]struct {
+		woke  func(*turnctx.Turn)
+		since []iam.Grant // ada's grants once the follow-up is set; nil keeps them
+		want  authz.CeilingKind
+	}{
+		"a person's turn": {func(turn *turnctx.Turn) { turn.Requester = "ada" }, nil, authz.CeilingRequester},
+		"a person granted more since": {func(turn *turnctx.Turn) { turn.Requester = "ada" },
+			[]iam.Grant{iam.GrantAdmin}, authz.CeilingRequester},
+		"a credential's turn": {func(turn *turnctx.Turn) {
+			turn.RequesterLogin, turn.RequesterApps = "token:ci", []iam.Grant{iam.GrantWorklet}
+		}, nil, authz.CeilingRequester},
+		"a stranger's turn": {func(turn *turnctx.Turn) {
+			turn.WorkingFor = &types.WorkingFor{Kind: types.WorkingForStranger}
+		}, nil, authz.CeilingStranger},
+		"a turn nobody woke": {func(*turnctx.Turn) {}, nil, authz.CeilingNone},
+	} {
+		people := personSeats{"ada": ada, "login:token:ci": ci}
+		book := &setFollowUps{}
+		tool := seatTool(t, o, people, builtin.Deps{FollowUps: builtin.FollowUpDeps{Book: book}},
+			builtin.ScheduleFollowUpTool)
+		scheduling := &turnctx.Turn{RunID: uuid.NewString(), Seat: o.AgentSeatByHandle("cto"), Org: o}
+		tc.woke(scheduling)
+		set, err := builtin.CeilingOfTurn(t.Context(), scheduling, people)
+		if err != nil || set.Kind != tc.want {
+			t.Fatalf("%s: the scheduling turn's ceiling is %v (%v), want %v", name, set.Kind, err, tc.want)
+		}
+		if got := called(t, tool, scheduling, map[string]any{"task": "Read the alerts.", "after": "1h"}); got.Failed ||
+			len(book.set) != 1 {
+			t.Fatalf("%s: answered %q and recorded %d follow-ups, want one", name, got.Output, len(book.set))
+		}
+		n := book.set[0]
+		if _, err := n.Check(time.Now()); err != nil {
+			t.Fatalf("%s: the writer refuses what the tool recorded: %v", name, err)
+		}
+		if tc.since != nil {
+			people["ada"] = iam.Principal{Kind: ada.Kind, Login: ada.Login, Seat: ada.Seat, Stage: ada.Stage,
+				Grants: tc.since}
+		}
+		raw, err := json.Marshal(n.WorkingFor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kept *types.WorkingFor
+		if err := json.Unmarshal(raw, &kept); err != nil {
+			t.Fatal(err)
+		}
+		fire := events.New(types.TaskAssigned{FollowUp: &types.FollowUpFire{ID: n.ID.String(), Seat: "cto",
+			Task: n.Task, WorkingFor: kept}}, events.TraceContext{})
+		fired := &turnctx.Turn{RunID: uuid.NewString(), Seat: scheduling.Seat, Org: o,
+			WorkingFor: workingForIn([]*events.Event{fire})}
+		got, err := builtin.CeilingOfTurn(t.Context(), fired, people)
+		if err != nil || got.Kind != set.Kind || got.Principal.Seat != set.Principal.Seat ||
+			got.Principal.Login != set.Principal.Login || !sameGrants(got.Principal.Grants, set.Principal.Grants) {
+			t.Errorf("%s: the fire's ceiling is %+v (%v), want the scheduling turn's %+v", name, got, err, set)
+		}
+	}
+}
+
+// sameGrants reports whether a and b hold the same apps, an admin grant read
+// as every app it brings (iam.Expand).
+func sameGrants(a, b []iam.Grant) bool {
+	x, y := iam.Expand(a), iam.Expand(b)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(x, y)
 }

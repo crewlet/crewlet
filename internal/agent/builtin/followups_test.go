@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -154,32 +155,48 @@ func TestASeatSchedulesAFollowUpOfItsOwnSeatAlone(t *testing.T) {
 // A FOLLOW-UP WORKS FOR WHOEVER ITS SCHEDULING TURN DID, AND NOBODY WIDER.
 //
 // The carrier is the call's bound ceiling (ADR-0109), never an argument: a
-// call naming one is refused, a turn somebody woke records them, a turn
-// nobody woke records nobody, and a ceiling that cannot be composed schedules
-// nothing.
+// call naming one is refused, and a follow-up always names whom it works for.
+// A turn somebody woke records them, a seat requester with every grant the
+// turn held for them, expanded; a credential with the apps it was held to; a
+// turn nobody woke the nobody kind; a stranger's turn a stranger. A ceiling
+// that cannot be composed schedules nothing.
 //
-// Mutation: record nil, or a seat from the arguments, and this goes red.
+// Mutation: record nil, a seat from the arguments, or a seat without its
+// grants, and this goes red.
 func TestAFollowUpWorksForTheSchedulingTurnsCeiling(t *testing.T) {
 	t.Parallel()
-	people := requesters{"founder": founderPrincipal(iam.GrantWorklet)}
+	people := requesters{"founder": founderPrincipal(iam.GrantWorklet),
+		"admin": {Kind: iam.KindPerson, Login: "admin@example.com", Seat: "admin", Stage: iam.StageActive,
+			Grants: []iam.Grant{iam.GrantAdmin}},
+		"login:token:ci": {Kind: iam.KindMachine, Login: "token:ci", Stage: iam.StageActive,
+			Grants: []iam.Grant{iam.GrantWorklet, iam.GrantChatlet}}}
 	for _, c := range []struct {
 		name      string
 		requester string
+		login     string
 		carried   *types.WorkingFor
 		want      *types.WorkingFor
 		refused   bool
 	}{
-		{"woken by the founder", "founder", nil, &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"}, false},
-		{"woken by nobody", "", nil, nil, false},
-		{"handed on for a stranger", "", &types.WorkingFor{Kind: types.WorkingForStranger},
+		{"woken by the founder", "founder", "", nil, &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder",
+			Grants: &[]iam.Grant{iam.GrantWorklet}}, false},
+		{"woken by an administrator", "admin", "", nil, &types.WorkingFor{Kind: types.WorkingForSeat,
+			Seat: "admin", Grants: new(iam.Expand([]iam.Grant{iam.GrantAdmin}))}, false},
+		{"woken by a credential", "", "token:ci", nil, &types.WorkingFor{Kind: types.WorkingForCredential,
+			Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}}, false},
+		{"woken by nobody", "", "", nil, &types.WorkingFor{Kind: types.WorkingForNobody}, false},
+		{"handed on for a stranger", "", "", &types.WorkingFor{Kind: types.WorkingForStranger},
 			&types.WorkingFor{Kind: types.WorkingForStranger}, false},
-		{"woken by a seat nobody can compose", "ghost", nil, nil, true},
+		{"woken by a seat nobody can compose", "ghost", "", nil, nil, true},
 	} {
 		ledger := &followUpLedger{}
 		tool := registered(t, builtin.Deps{FollowUps: ledger.deps(), Requesters: people},
 			builtin.ScheduleFollowUpTool)
 		turn := followUpTurn(t, "agent-cto")
 		turn.Requester, turn.WorkingFor = c.requester, c.carried
+		if c.login != "" {
+			turn.RequesterLogin, turn.RequesterApps = c.login, []iam.Grant{iam.GrantWorklet}
+		}
 		widened := callAsTurn(t, tool, turn, map[string]any{"task": "report back", "after": "1h",
 			"working_for": map[string]any{"kind": "seat", "seat": "agent-ceo"}})
 		if !widened.Failed {
@@ -194,8 +211,11 @@ func TestAFollowUpWorksForTheSchedulingTurnsCeiling(t *testing.T) {
 			}
 		case got.Failed || len(w) != 1:
 			t.Errorf("%s: answered %q and wrote %d, want one follow-up", c.name, got.Output, len(w))
-		case fmt.Sprint(w[0].WorkingFor) != fmt.Sprint(c.want):
-			t.Errorf("%s: recorded working for %+v, want %+v", c.name, w[0].WorkingFor, c.want)
+		case !reflect.DeepEqual(w[0].WorkingFor, c.want):
+			t.Errorf("%s: recorded working for %s, want %s", c.name, jsonOf(t, w[0].WorkingFor), jsonOf(t, c.want))
+		case executordomain.FollowUpCarrierFault(w[0].WorkingFor) != nil:
+			t.Errorf("%s: recorded a carrier the writer refuses: %v", c.name,
+				executordomain.FollowUpCarrierFault(w[0].WorkingFor))
 		}
 	}
 }
@@ -281,4 +301,14 @@ func TestASeatCancelsItsOwnFollowUpAndNoOtherSeats(t *testing.T) {
 	if len(ledger.cancelled) != 1 || ledger.cancelled[0] != "agent-ceo/"+id.String() || ledger.by[0] != want {
 		t.Errorf("cancelled %v by %v, want agent-ceo's %s by %+v", ledger.cancelled, ledger.by, id, want)
 	}
+}
+
+// jsonOf is v as the log writes it, for a failure that names a carrier.
+func jsonOf(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal %T: %v", v, err)
+	}
+	return string(b)
 }
