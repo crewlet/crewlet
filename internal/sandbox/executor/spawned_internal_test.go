@@ -1339,15 +1339,15 @@ func TestADroppedLineWhoseReReadFailsIsReadAgain(t *testing.T) {
 	r.box.failOnce.path, r.box.failOnce.off = r.agent(0), 0
 	r.box.mu.Unlock()
 	got, err := r.counter.Read(t.Context(), r.box, sandbox.RequestCount{})
-	if err == nil || got.Undecided != 0 || got.Unjudgeable {
-		t.Fatalf("a dropped line whose re-read failed: counted %+v (%v), want the read failed, nothing undecided",
-			got, err)
-	}
 	r.box.mu.Lock()
 	missed := r.box.failOnce.path != ""
 	r.box.mu.Unlock()
 	if missed {
 		t.Fatalf("the premise: no read of the line's start was made")
+	}
+	if err == nil || got.Undecided != 0 || got.Unjudgeable {
+		t.Fatalf("a dropped line whose re-read failed: counted %+v (%v), want the read failed, nothing undecided",
+			got, err)
 	}
 	if got, _, _ := r.read(); got.Requests != 3 || got.Undecided != 0 || got.Unjudgeable {
 		t.Errorf("the read after: counted %+v, want the compaction counted whole beside the two replies", got)
