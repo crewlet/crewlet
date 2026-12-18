@@ -14,9 +14,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
-
-	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // THE STOP HOOK'S ASK: grok-hook, muse-hook and agy-hook, given -hold-env,
@@ -35,9 +32,10 @@ import (
 // answer written, the beat started, and the hook started before this process.
 const hookHoldMargin = time.Minute
 
-// hookFirstLook bounds the looks before one reads the run's work: a source that
-// cannot be read reports nothing, which would rest the agent until the hook's
-// limit, so the ask is given up and the run goes on as one that asks nothing.
+// hookFirstLook bounds the looks before one reads the run's work, and the
+// counts before one counts its requests ([counted]): a source that cannot be
+// read reports nothing, which would rest the agent until the hook's limit, so
+// the ask is given up and the run goes on as one that asks nothing.
 const hookFirstLook = 10 * time.Second
 
 // hookBeatGone bounds the wait for a turn's beat to end once told: its last try
@@ -48,12 +46,11 @@ const hookBeatGone = 5 * time.Second
 // and no line the looks need (a start, an end, a shell's state) comes close.
 const hookLineBytes = 16 << 20
 
-// hookNameRunes is the most of a piece of work's name reported: its first line,
-// the way a stopped shell's is (internal/sandbox's MaxShellNameRunes).
-const hookNameRunes = 200
-
 // errHookUnread is a run whose source of what runs could not be read at all.
 var errHookUnread = errors.New("what the run leaves running could not be read")
+
+// errHookUncounted is a capped run whose requests could not be counted at all.
+var errHookUncounted = errors.New("the requests the run made could not be counted")
 
 // hookLook is what the run's main agent left running now, from its harness's
 // own record.
@@ -115,10 +112,10 @@ func (a stopAsk) ask(ctx context.Context, f flags, getenv func(string) string, s
 		logger.Printf("%s: nothing was asked: %v", name, err)
 		return none, said
 	}
-	h.requests = left
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	src := newHoldSource()
+	h.requests = counted(src, left)
 	go watchHook(ctx, look, said, src, h.pace)
 	word, err := h.hold(ctx, src, true, nil)
 	switch {
@@ -187,6 +184,31 @@ func watchHook(ctx context.Context, look hookLook, said int, src *holdSource, pa
 	}
 }
 
+// counted is left (nil for none) giving the ask up, by ending src, where it
+// never counted within [hookFirstLook], as a look that never read does
+// ([watchHook]): the hold client asks again after a count that failed, and a
+// record never written would rest the agent until the hook's limit.
+func counted(src *holdSource, left func(context.Context) (*int, error)) func(context.Context) (*int, error) {
+	if left == nil {
+		return nil
+	}
+	var first time.Time
+	read := false
+	return func(ctx context.Context) (*int, error) {
+		if first.IsZero() {
+			first = time.Now()
+		}
+		n, err := left(ctx)
+		switch {
+		case err == nil:
+			read = true
+		case !read && time.Since(first) >= hookFirstLook:
+			src.fail(fmt.Errorf("%w: %w", errHookUncounted, err))
+		}
+		return n, err
+	}
+}
+
 // readSaid is the last note's number path keeps, 0 for none.
 func readSaid(path string) int {
 	raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
@@ -198,23 +220,6 @@ func readSaid(path string) int {
 		return 0
 	}
 	return n
-}
-
-// hookWorkName is s as a piece of work is named in a report: redacted whole,
-// then its first non-empty line cut to [hookNameRunes], an ellipsis ending one
-// cut, as a stopped shell's is (internal/sandbox's BoundShells): a command can
-// hold a credential, and half of one cut first no longer reads as one.
-func hookWorkName(s string) string {
-	s = strings.ToValidUTF8(strings.TrimSpace(redact.Secrets(s)), "\uFFFD")
-	line, rest, _ := strings.Cut(s, "\n")
-	line = strings.TrimSpace(line)
-	if utf8.RuneCountInString(line) <= hookNameRunes && rest == "" {
-		return holdName(line)
-	}
-	if runes := []rune(line); len(runes) >= hookNameRunes {
-		line = string(runes[:hookNameRunes-1])
-	}
-	return holdName(line + "…")
 }
 
 // recordTail reads a record a harness appends to, a line at a time, from where

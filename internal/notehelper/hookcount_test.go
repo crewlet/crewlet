@@ -1,12 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"math"
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 // EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, counted off the record
@@ -91,4 +97,54 @@ func leftOf(n *int) any {
 		return "none"
 	}
 	return *n
+}
+
+// A COUNT THAT NEVER READS GIVES THE ASK UP, as a look that never reads does:
+// the hold client asks again after a count that failed, so a record never
+// written would rest the agent until the hook's limit; one that counts late is
+// still asked, with what it counted.
+//
+// Mutations: give the ask up on the first count that fails; never give it up.
+func TestACountThatNeverReadsGivesTheAskUp(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		failing int
+		asked   bool
+	}{
+		{name: "never counted", failing: math.MaxInt},
+		{name: "counted on the third count", failing: 2, asked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end","why":"chosen"}`)}}
+				f := hookFlags(t.TempDir())
+				counts := 0
+				left := hookLeft(10, func() (int, error) {
+					if counts++; counts <= tc.failing {
+						return 0, errors.New("no record yet")
+					}
+					return 3, nil
+				})
+				look := func(context.Context) ([]heldWork, error) { return []heldWork{{ID: "1", Kind: "shell"}}, nil }
+				var errs bytes.Buffer
+				start := time.Now()
+				word, _ := (&stopRig{}).ask(e).ask(t.Context(), f, hookEnv, &errs, "grok-hook", look, left)
+				tries := e.all()
+				switch {
+				case !tc.asked && (word.Do != "none" || len(tries) != 0 ||
+					!strings.Contains(errs.String(), errHookUncounted.Error())):
+					t.Errorf("never counted, the ask is %+v after %d tries (%s), want given up unasked",
+						word, len(tries), errs.String())
+				case !tc.asked && time.Since(start) >= time.Minute:
+					t.Errorf("the ask gave up after %v, want within its first look's bound and a backoff",
+						time.Since(start))
+				case tc.asked && (word.Do != "end" || len(tries) != 1 || leftOf(tries[0].report.RequestsLeft) != 7):
+					t.Errorf("counted late, the ask is %+v after %d tries, want asked once with 7 left",
+						word, len(tries))
+				}
+			})
+		})
+	}
 }

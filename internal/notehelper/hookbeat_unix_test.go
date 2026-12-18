@@ -91,6 +91,7 @@ func TestATurnsBeatIsAProcessOfItsOwnUntilTheNextStopOrTheRunsEnd(t *testing.T) 
 		_ = json.Unmarshal(raw, &report)
 		reports <- report
 		if forgot.Load() {
+			w.Header().Set("X-Crewlet-Engine", "1") // the engine's own 404, never a gateway's
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}

@@ -38,7 +38,7 @@ func grokLook(tasks []grokTask, transcript string) hookLook {
 			if kind != "subagent" && kind != "shell" {
 				kind = "subagent" // a kind this build does not know holds the run as a sub-agent does
 			}
-			work = append(work, heldWork{ID: t.ID, Kind: kind, Name: hookWorkName(t.Description)})
+			work = append(work, heldWork{ID: t.ID, Kind: kind, Name: holdName(t.Description)})
 		}
 		return work, nil
 	}

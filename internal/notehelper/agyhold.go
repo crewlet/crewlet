@@ -63,7 +63,7 @@ func (w *agyWatch) look(context.Context) ([]heldWork, error) {
 	}
 	for _, id := range w.order {
 		if command, ok := w.running[id]; ok {
-			work = append(work, heldWork{ID: id, Kind: "shell", Name: hookWorkName(command)})
+			work = append(work, heldWork{ID: id, Kind: "shell", Name: holdName(command)})
 		}
 	}
 	return work, nil

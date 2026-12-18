@@ -409,14 +409,16 @@ func readFixture(t *testing.T, name string) string {
 }
 
 // A COMMAND'S CREDENTIAL NEVER LEAVES THE BOX IN A NAME: what a piece of work is
-// called is redacted whole before its first line is cut, as a stopped shell's
-// is, so neither the whole credential nor half of one reaches the engine.
+// called is a hold report's name ([holdName]), redacted whole before it is cut
+// to its bound, so neither the whole credential nor half of one reaches the
+// engine, which keeps the first line.
 //
-// Mutations: name work by its command as written; cut before redacting.
+// Mutation: name work by its command as written.
 func TestACommandsCredentialNeverLeavesInAName(t *testing.T) {
 	t.Parallel()
 	token := "ghp_" + strings.Repeat("A1b2C3d4E5", 4)[:36]
-	command := `curl -H "Authorization: token ` + token + `" https://api.example.com/repos` + "\nsleep 100000"
+	command := `curl -H "Authorization: token ` + token + `" https://api.example.com/repos` + "\nsleep 100000" +
+		strings.Repeat(" x", holdNameBytes)
 	transcript := filepath.Join(t.TempDir(), "transcript.jsonl")
 	step, _ := json.Marshal(map[string]any{"step_index": 2, "source": "MODEL", "status": "RUNNING",
 		"content": "Tool is running as a background task with task id: c0ffee00-0000-4000-8000-000000000001/task-2\n" +
@@ -427,11 +429,8 @@ func TestACommandsCredentialNeverLeavesInAName(t *testing.T) {
 		t.Fatalf("the look is %+v (%v), want the one command", work, err)
 	}
 	if name := work[0].Name; strings.Contains(name, token) || strings.Contains(name, token[:20]) ||
-		strings.Contains(name, "sleep") || !strings.HasPrefix(name, "curl -H") {
-		t.Errorf("the command is named %q, want its first line, the credential redacted", name)
-	}
-	if long := hookWorkName(strings.Repeat("x", 500)); len([]rune(long)) != hookNameRunes {
-		t.Errorf("a long name is %d runes, want %d", len([]rune(long)), hookNameRunes)
+		!strings.HasPrefix(name, "curl -H") || len(name) > holdNameBytes {
+		t.Errorf("the command is named %q, want it within %d bytes, the credential redacted", name, holdNameBytes)
 	}
 }
 

@@ -103,12 +103,12 @@ func (m *museWatch) look(context.Context) ([]heldWork, error) {
 				s.done = true
 			}
 			if !s.done {
-				work = append(work, heldWork{ID: id, Kind: "subagent", Name: hookWorkName(s.name)})
+				work = append(work, heldWork{ID: id, Kind: "subagent", Name: holdName(s.name)})
 			}
 			continue
 		}
 		if s := m.shells[id]; s.running {
-			work = append(work, heldWork{ID: id, Kind: "shell", Name: hookWorkName(cmp.Or(m.names[id], s.command))})
+			work = append(work, heldWork{ID: id, Kind: "shell", Name: holdName(cmp.Or(m.names[id], s.command))})
 		}
 	}
 	return work, nil
