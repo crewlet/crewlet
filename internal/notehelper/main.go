@@ -49,10 +49,10 @@
 //
 // # Holding a run open
 //
-// codex-hold, hold-stdio and the Stop hooks' ask ([stopAsk]) report a run
-// whose agent rested with work still running to the hold route, through one
-// client (hold.go) holding the route's whole contract; an adapter says only
-// what its run is doing now. hold-stdio's lines are [runHoldStdio]'s.
+// codex-hold and hold-stdio report a run whose agent rested with work still
+// running to the hold route, through one client (hold.go) holding the route's
+// whole contract; an adapter says only what its run is doing now. hold-stdio's
+// lines are [runHoldStdio]'s.
 //
 // # When it polls
 //
