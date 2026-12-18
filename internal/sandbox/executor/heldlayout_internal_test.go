@@ -11,17 +11,22 @@ import (
 	"testing"
 )
 
-// heapNoise is what the heap's own bookkeeping moves between two readings of
-// it in a child of its own ([measuredApart]): measured at 0 to 224 B over a
-// few MB under -race.
+// heapNoise is what the runtime's own records move between two readings of
+// the heap ([heapOf]): measured at 0 B on one P over a churned build's window
+// under -race and load. 4 KB leaves room for a few dozen of the odd record
+// that remains, a timer's slot or a sudog.
 const heapNoise = 4 << 10
 
 // heapOf is the heap build's result holds, its slice of k values apart: what
 // a forced collection leaves before and after it, in t's own child
-// ([requireApart]).
+// ([requireApart]). GOMAXPROCS is one meanwhile, as [allocationsOf]'s is: on
+// several, a collection's workers park on one P and wake on another, so each
+// P's cache keeps the sudogs another's gave back, 112 B each, a few dozen
+// over a churned build's collections on CI's loaded runners (#2560).
 func heapOf[T any](t testing.TB, k int, build func() T) int64 {
 	t.Helper()
 	requireApart(t)
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	collectTwice()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
@@ -66,11 +71,10 @@ func keepABlockEachCollection() (stop func()) {
 	}
 }
 
-// A HEAP MEASUREMENT COUNTS NONE OF THE PACKAGE'S OTHER WORK: on CI a map's
-// case read up to 6.5 KB over its charge in the package's process and exactly
-// it alone (#2560), so each case reads the heap in a child of its own. Here
-// the package's process keeps a block at every collection while the child
-// finds eight-key maps at their layout.
+// A HEAP MEASUREMENT COUNTS NONE OF THE PACKAGE'S OTHER WORK: a timer or
+// cleanup another case left allocates whenever it fires, so each case reads
+// the heap in a child of its own. Here the package's process keeps a block at
+// every collection while the child finds eight-key maps at their layout.
 //
 // Parallel, so the blocks' cleanups run beside no case that refuses a running
 // one (requireNoStrays). Mutation, red: let measuredApart and heapOf measure

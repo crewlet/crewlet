@@ -255,7 +255,7 @@ const apartChildTimeout = 10 * time.Minute
 // in one, relays what the child logged and fails t where the child did not
 // pass: the package's own process holds what its other cases left, a timer
 // or cleanup whose allocations land in a count, unseen by [requireNoStrays]
-// until it fires (#2560). The parent reads nothing, so it waits on its child
+// until it fires. The parent reads nothing, so it waits on its child
 // as a parallel case; the child is not one, so it may set its environment.
 func measuredApart(t *testing.T) bool {
 	t.Helper()
