@@ -176,13 +176,15 @@ var claudeMemorySwitches = []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_C
 // is on by Claude Code's default, and a home's or repository's setting below
 // the run's settings decides as it would for a person.
 //
+// The seat's values are ones no pin uses, so a pin put back at any value shows.
+//
 // Mutation: pin a switch back in the settings or the wrapper, or unset one, and
 // a check goes red.
 func TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs(t *testing.T) {
 	t.Parallel()
 	seat := map[string]string{}
 	for i, name := range claudeMemorySwitches {
-		seat[name] = strconv.Itoa(i + 1)
+		seat[name] = "seat-" + strconv.Itoa(i+1)
 	}
 	for _, release := range []string{"2.1.330", "2.1.310", "2.1.309"} {
 		runner, b := sessionBox(t, release)
@@ -215,10 +217,9 @@ func TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs(t *testing.T) {
 
 // A CHECKOUT'S OWN SETTINGS DO NOT MOVE WHAT A CLAUDE LAUNCH PINS: a
 // repository's .claude/settings.json and settings.local.json leave the run's
-// --settings copy as a launch without them writes it. 2.1.330 reads that copy
-// as flagSettings, above both, its env applied after theirs (read from the
-// binary), and it names no memory switch
-// (TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs), so theirs decide.
+// --settings copy as a launch without them writes it, its DISABLE_AUTOUPDATER
+// pin with it. 2.1.330 reads that copy as flagSettings, above both, its env
+// applied after theirs (read from the binary).
 //
 // Mutation: start the harness on the checkout's settings in the copy's
 // place, and the copy reads the checkout's value.

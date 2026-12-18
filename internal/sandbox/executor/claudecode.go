@@ -280,7 +280,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// EVERY SUB-AGENT'S TRANSCRIPT NAMED for the count ([claudeThreads]) as
 	// the run goes, and once more when its harness is gone, for its collection.
 	watched, unwatched := threadsWatch()
-	b.WriteString(claudeThreads(paths) + watched)
+	b.WriteString(claudeThreads(paths) + watched + claudeMemoryWatch(paths))
 	b.WriteString(guardBefore)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	b.WriteString(unwatched + "crthreads .last\n" + unwatch + claudeOverLine(paths))
@@ -1137,9 +1137,10 @@ const claudeProjectDir = "crewlet"
 // home's own, [claudeStateLink]; the login stays at `.claude/.credentials.json`,
 // where a local box is seeded); CLAUDE_CODE_PROJECT_DIR_NAME, [claudeProjectDir],
 // so a transcript is `<config>/projects/crewlet/<session>.jsonl` whatever the
-// working directory (2.1.234+); the compaction window; no self-update (the package doc's "A box's release is
-// pinned"); no workflows ([claudeWorkflowTools]); and [claudeWaitCeiling]. The
-// transcript's trim is the script's ([claudeLocalGCFloor]).
+// working directory (2.1.234+); the compaction window; no self-update (the
+// package doc's "A box's release is pinned"); no workflows
+// ([claudeWorkflowTools]); and [claudeWaitCeiling]. The transcript's trim is the
+// script's ([claudeLocalGCFloor]).
 func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow) []Pinned {
 	return []Pinned{
 		{Name: "CLAUDE_CONFIG_DIR", Value: paths.ClaudeConfigDir()},
@@ -1343,7 +1344,10 @@ func (ClaudeCode) ContinuesWriter(writer string) (bool, string) {
 // the wrapper, running after all three, reaches: so they are UNSET, not refused
 // in config, on every run, since the bridge is every run's tools. A settings
 // file's `disableAllHooks` is the box's own, never overruled: a run starting a
-// hook it switches off is refused ([claudeHooksOff]). No --setting-sources (it drops CLAUDE.md) and no --include-hook-events.
+// hook it switches off is refused ([claudeHooksOff]). No --setting-sources (it
+// drops CLAUDE.md) and no --include-hook-events. Bare mode also switches memory
+// off, which a person does in a box with autoMemoryEnabled or
+// CLAUDE_CODE_DISABLE_AUTO_MEMORY, both of which reach the harness.
 var claudeSwitchesOff = []string{"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"}
 
 // claudeHostedOff is every variable that starts Claude Code in the mode of

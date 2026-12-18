@@ -1,0 +1,102 @@
+package executor
+
+import "github.com/crewlet/crewlet/internal/shellword"
+
+// claudeSelectorFloor is the oldest release whose instructions records were
+// measured to show the memory selector's gate ([claudeMemoryTraces]). Below it
+// only a picked file's attachment marks a run, so a selector that picked
+// nothing is missed; and a pass a later release opens is not marked, since the
+// gate reads a newer release as this one.
+const claudeSelectorFloor = "2.1.330"
+
+// claudeMemoryEvent is the type of the line a run's script adds where the
+// run's memory selector ran: its request is in no result, per-model usage, cost
+// or saved total, and no record of it is written (measured on 2.1.330), so the
+// run's figure is short ([claudeEvents.spendGap]).
+const claudeMemoryEvent = "crewlet.claude_memory_selected"
+
+// claudeMemorySeen is where a run's script notes each trace of its memory
+// selector the session's record held: `pick`, or a time and the index's state
+// an instructions record left (`in`, `out`, or `-` for no change).
+func (p Paths) claudeMemorySeen() string { return p.WorkDir() + "/claude-memory-seen" }
+
+// claudeMemoryStop is what tells a run's memory watcher to stop.
+func (p Paths) claudeMemoryStop() string { return p.WorkDir() + "/claude-memory-stop" }
+
+// claudeMemoryTraces is awk reading the selector's traces in a session's
+// record, its lines filtered to them first: a file it picked reaching a model
+// (`relevant_memories`, read where picks is set), and its gate (flag
+// tengu_moth_copse or CLAUDE_MEMORY_STORES) keeping the index out of the
+// instructions. Each run's start records them where they changed: an AutoMem
+// entry at the index's path puts it in, a `changed` record's `removed` naming
+// it takes it out, a whole one (a session's first, the first after a
+// compaction) without it leaves it out (measured on 2.1.330). A line before
+// since is not the run's; its time is its last `timestamp`, the record's own.
+// A string's quotes are escaped, so no tool's output holds a key these match.
+const claudeMemoryTraces = `{ t = $0; ts = ""; while ((i = index(t, "\"timestamp\":\"")) > 0) { t = substr(t, i + 13); ts = substr(t, 1, 24) }
+  if (since != "" && ts < since) next }
+index($0, "\"attachment\":{\"type\":\"relevant_memories\"") { if (picks != "") print "pick"; next }
+{ if (index($0, "\"path\":" ix ",\"type\":\"AutoMem\"")) st = "in"
+  else if (index($0, "\"changed\":true")) st = index($0, ix) ? "out" : "-"
+  else st = "out"
+  print ts " " st }`
+
+// claudeMemorySelected defines, for a run's script, what reads its memory
+// selector's traces off its session's record (s): cmtrace; cmscan, which notes
+// the run's own ([Paths.claudeMemorySeen]) from the records changed since its
+// last look, or all with an argument; and cmselected, which stops the
+// watcher ([claudeMemoryWatch]) and says whether the selector ran: a file
+// picked, or an index that held notes beside a topic file as the run began
+// (cm) left out at its end. Needless where a person's setting switches memory
+// off with such an index; it misses topic files with no index, or an empty
+// one, and a pick a trim dropped within a poll of its writing.
+func claudeMemorySelected(paths Paths) string {
+	q := shellword.Quote
+	main := claudeSessionFile(paths)
+	seen := q(paths.claudeMemorySeen())
+	agents := q(paths.ClaudeConfigDir()+"/projects/"+claudeProjectDir) + `/"$s"/subagents`
+	ix := q(`"` + paths.claudeMemoryDir() + "/" + claudeMemoryIndex + `"`)
+	stamp := q(paths.claudeMemorySeen() + ".at")
+	return `cmtrace() { awk -v since="$1" -v picks="$2" -v ix=` + ix + ` '` + claudeMemoryTraces + `'; }
+cmscan() { if [ -n "${1-}" ]; then set --; else set -- -newer ` + stamp + `; fi; : > ` + stamp + `.next
+{ if [ -n "$(find ` + main + ` -prune -type f "$@" 2> /dev/null)" ] && crplain ` + main + `; then
+grep -a -F -e '"attachment":{"type":"relevant_memories"' -e '"attachment":{"type":"instructions"' ` + main +
+		` 2> /dev/null | cmtrace "$ck" 1; fi
+find ` + agents + ` -name '*.jsonl' -type f "$@" -exec grep -a -h -F '"attachment":{"type":"relevant_memories"' {} + 2> /dev/null |
+  cmtrace "$ck" 1
+} >> ` + seen + `; mv -f ` + stamp + `.next ` + stamp + `; }
+cmselected() { [ -z "${cmw-}" ] || { : > ` + q(paths.claudeMemoryStop()) + `; wait "$cmw" 2> /dev/null; cmw=; }
+cmscan all; ! grep -q '^pick$' ` + seen + ` || return 0
+[ -n "${cm-}" ] && [ ` + main + ` -nt ` + q(paths.SessionRecord()) + ` ] || return 1
+cms=$(grep -E '^[0-9][^ ]* (in|out)$' ` + seen + ` | sort | tail -n 1); cms=${cms##* }; [ "${cms:-$cp}" != in ]; }
+`
+}
+
+// claudeMemoryBefore is the part of a run's script that keeps, just before its
+// harness starts, what its selector mark starts from: as cp, the index's state
+// the session's instructions records leave; as ck, the second the run's records
+// begin at, BY TIME, NEVER BY LINE, since a compaction trims the transcript to
+// the history from it on and renames that over it ([claudeLocalGCFloor]); and
+// as cm, from [claudeSelectorFloor] on, whether the index held notes beside a
+// topic file, without which the selector asks nothing (measured).
+func claudeMemoryBefore(paths Paths) string {
+	q := shellword.Quote
+	main := claudeSessionFile(paths)
+	return `cp=; ! crplain ` + main + ` || cp=$(grep -a -F '"attachment":{"type":"instructions"' ` + main + ` 2> /dev/null |
+  cmtrace '' '' | grep -v ' -$' | tail -n 1); cp=${cp##* }
+ck=$(date -u +%Y-%m-%dT%H:%M:%S); : > ` + q(paths.claudeMemorySeen()) + `; : > ` + q(paths.claudeMemorySeen()+".at") +
+		`; rm -f ` + q(paths.claudeMemoryStop()) + `
+cm=; if at ` + floorArgs(claudeSelectorFloor) + `; then [ ! -s ` + q(paths.claudeMemoryDir()+"/"+claudeMemoryIndex) +
+		` ] || ! find ` + q(paths.claudeMemoryDir()) + ` -type f -name '*.md' ! -name ` + q(claudeMemoryIndex) +
+		` 2> /dev/null | grep -q . || cm=1; fi`
+}
+
+// claudeMemoryWatch is the watcher beside a run's harness that notes its
+// selector's traces as they appear, each [spawnedRecordsPoll], until
+// cmselected stops it: a trim drops only what was written within a poll of it.
+func claudeMemoryWatch(paths Paths) string {
+	return `( while [ ! -e ` + shellword.Quote(paths.claudeMemoryStop()) + ` ] && kill -0 $$ 2> /dev/null; do cmscan; sleep ` +
+		spawnedRecordsPoll + `; done ) &
+cmw=$!
+`
+}

@@ -356,8 +356,13 @@ var harnessMemory = map[string]memoryStore{
 			"tengu_moth_copse or CLAUDE_MEMORY_STORES is set, a request no result, per-model usage, cost " +
 			"or session total counts; the dream pass (autoDream), which refuses every SDK entrypoint, and " +
 			"-p always runs as sdk-cli (measured: no request with its flag seeded); and the post-turn " +
-			"pass, which runs only with Anthropic's hosted memory server mounted (measured: skipped with " +
-			"CLAUDE_CODE_POST_TURN_MEMORY set). Either of the last two runs by itself if Anthropic opens it"},
+			"pass, which runs only with Anthropic's hosted memory server mounted, as only its hosted carrier " +
+			"(CLAUDE_CODE_REMOTE, which the wrapper unsets) mounts it: with CLAUDE_CODE_POST_TURN_MEMORY " +
+			"and its config set, a seat's own server named memory listing memory_write, with or without " +
+			"the hosted server's x-mcp-server-id, was connected and the pass still found no write tool " +
+			"(measured); an account's connectors are named claude.ai, never memory. Either of the last " +
+			"two runs by itself, unmarked, if a later release opens it, since the script reads a release " +
+			"past 2.1.330 as 2.1.330"},
 	CodexName: {State: memoryOff,
 		Pins: []memoryPin{{Setting: "features.memories", Value: "false", Layer: layerCLIFlag,
 			Above: "a `-c` on the app-server's command line (codexPosture), the session-flags layer " +
