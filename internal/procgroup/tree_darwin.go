@@ -51,25 +51,30 @@ func Responsible(pid int) (int, error) {
 	return int(got), nil
 }
 
-// Under is every living process of this user that pid is responsible for,
-// descends from pid or is in its process group, pid itself left out. The first
-// holds only for a pid responsible for itself (internal/jobsupervisor makes
-// itself so), and only while it runs; without it a process that left the group
-// and lost its parent is not listed.
-func Under(pid int) ([]Running, error) {
+// Under is every living process of this user that root is responsible for,
+// descends from root or is in its process group, root itself left out. The
+// first holds only for a root responsible for itself (internal/jobsupervisor
+// makes itself so), and only while it runs; without it a process that left the
+// group and lost its parent is not listed. Nothing is under a root that has
+// ended: its pid may be a stranger's by the listing.
+func Under(root Running) ([]Running, error) {
 	ask, err := responsibleFor()
 	if err != nil {
 		ask = func(int32) int32 { return 0 }
 	}
-	return under(pid, ask)
+	return under(root, ask)
 }
 
 // under is [Under] asking ask who is responsible for each.
-func under(pid int, ask func(int32) int32) ([]Running, error) {
+func under(root Running, ask func(int32) int32) ([]Running, error) {
 	procs, err := table()
 	if err != nil {
 		return nil, err
 	}
+	if p, found := procs[root.PID]; !found || p.Start != root.Start {
+		return nil, nil
+	}
+	pid := root.PID
 	roots := map[int]bool{pid: true}
 	for other, p := range procs {
 		if p.Group == pid || int(ask(int32(other))) == pid { //nolint:gosec // a pid

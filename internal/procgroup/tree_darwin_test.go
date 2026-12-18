@@ -24,7 +24,8 @@ func TestMacOSStillSaysWhoIsResponsible(t *testing.T) {
 // WITHOUT THAT CALL A PROCESS'S GROUP AND ITS DESCENDANTS ARE STILL FOUND, and
 // with it whatever names the process is too.
 //
-// Mutation: list only what the call names, and a macOS without it finds nothing.
+// Mutation: list only what the call names, and a macOS without it finds nothing;
+// list under a pid whatever process holds it, and an ended root has a stranger's.
 func TestAMacOSWithoutTheCallStillListsTheGroupAndTheDescendants(t *testing.T) {
 	t.Parallel()
 	start := func(setup func(*exec.Cmd)) int {
@@ -46,12 +47,24 @@ func TestAMacOSWithoutTheCallStillListsTheGroupAndTheDescendants(t *testing.T) {
 		}
 		return slices.ContainsFunc(procs, func(r Running) bool { return r.PID == pid })
 	}
-	procs, err := under(self, func(int32) int32 { return 0 })
+	identity := func(pid int) Running {
+		t.Helper()
+		leader, err := Identify(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Running(leader)
+	}
+	procs, err := under(identity(self), func(int32) int32 { return 0 })
 	if !holds(procs, err, child) || !holds(procs, err, stranger) || holds(procs, err, self) {
 		t.Fatalf("below %d without the call: %v, want %d and %d and not itself", self, procs, child, stranger)
 	}
+	// A root whose pid is now another process's has nothing under it.
+	if procs, err := under(Running{PID: self, Start: "0"}, func(int32) int32 { return 0 }); err != nil || len(procs) != 0 {
+		t.Fatalf("below an ended root at pid %d: %v, %v; want nobody", self, procs, err)
+	}
 	// The stranger stands in for a process init took: named by the call alone.
-	procs, err = under(child, func(pid int32) int32 {
+	procs, err = under(identity(child), func(pid int32) int32 {
 		if int(pid) == stranger {
 			return int32(child) //nolint:gosec // a pid
 		}
