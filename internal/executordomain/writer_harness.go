@@ -1,6 +1,7 @@
 package executordomain
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -405,7 +406,8 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 	for _, planned := range p.puts {
 		record.Put = append(record.Put, HarnessPut{Path: planned.path, Kind: planned.kind, Format: planned.format,
 			Digest: executorkeep.FileDigest(planned.content), Size: int64(len(planned.content)),
-			Executable: planned.executable, Content: planned.content, Entries: planned.entries})
+			Executable: planned.executable, Unloaded: planned.unloaded, Content: planned.content,
+			Entries: planned.entries})
 		if encodedLen(planned.content) > HarnessInlineMaxBytes {
 			if err = putObject(len(record.Put) - 1); err != nil {
 				return HarnessFiles{}, "", err
@@ -789,7 +791,8 @@ func (p *harnessPlanner) forgetSkill(dir string, skill *HarnessFile) {
 		case err != nil:
 			p.recordsKept = append(p.recordsKept, f.Path)
 		case found:
-			p.write(plannedPut{path: f.Path, kind: f.Kind, format: f.Format, executable: f.Executable}, m, "")
+			p.write(plannedPut{path: f.Path, kind: f.Kind, format: f.Format, executable: f.Executable,
+				unloaded: f.Unloaded}, m, "")
 		}
 	}
 }
@@ -868,16 +871,19 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 		return fmt.Errorf("%w: entry %q of %s's %s file %q", ErrNotFound, key, p.snap.set.Handle,
 			p.snap.set.Harness, path)
 	}
-	p.write(plannedPut{path: path, kind: f.Kind, format: f.Format, executable: f.Executable}, m, "")
+	p.write(plannedPut{path: path, kind: f.Kind, format: f.Format, executable: f.Executable,
+		unloaded: f.Unloaded}, m, "")
 	return nil
 }
 
 // bound leaves out each planned file the set's bounds have no room for once
 // every removal has freed its own ([executorkeep.LeftOverSet]), filling with
 // the change's files its harness loads first, then those it only keeps
-// ([executorkeep.FileChange]'s Unloaded), each in path order. A stored file is
-// never displaced: an archive an earlier turn kept still counts first, and can
-// leave a later turn's new live file out.
+// ([executorkeep.FileChange]'s Unloaded), each in path order. A loaded file
+// the set has no room for takes the room of the stored files its harness
+// never loads, oldest written first, each removed and named
+// ([executorkeep.LeftEvicted]), so a seat's notes it never loads do not keep
+// out one it does; a stored loaded file is never displaced.
 func (p *harnessPlanner) bound() {
 	kept, files, keyed := int64(0), 0, 0
 	removed := map[string]bool{}
@@ -888,12 +894,19 @@ func (p *harnessPlanner) bound() {
 	for _, put := range p.puts {
 		planned[put.path] = true
 	}
+	var evictable []HarnessFile
 	for _, f := range p.snap.set.Files {
 		if removed[f.Path] || planned[f.Path] {
 			continue
 		}
 		kept, files, keyed = kept+f.KeptBytes, files+1, keyed+keyedOf(f.Entries)
+		if f.Unloaded {
+			evictable = append(evictable, f)
+		}
 	}
+	slices.SortStableFunc(evictable, func(a, b HarnessFile) int {
+		return cmp.Or(a.WrittenAt.Compare(b.WrittenAt), strings.Compare(a.Path, b.Path))
+	})
 	ranked := slices.Clone(p.puts)
 	slices.SortStableFunc(ranked, func(a, b plannedPut) int {
 		switch {
@@ -904,6 +917,16 @@ func (p *harnessPlanner) bound() {
 		}
 		return 1
 	})
+	// over reports whether a file of cost and n keyed entries is past the
+	// set's bounds once the first evicted of evictable have gone.
+	over := func(cost int64, n, evicted int) bool {
+		b, f, k := kept, files, keyed
+		for _, e := range evictable[:evicted] {
+			b, f, k = b-e.KeptBytes, f-1, k-keyedOf(e.Entries)
+		}
+		return b+cost > executorkeep.HarnessSetMaxBytes || f+1 > executorkeep.HarnessSetMaxFiles ||
+			k+n > executorkeep.HarnessSetMaxEntries
+	}
 	left := map[string]bool{}
 	for _, put := range ranked {
 		cost := executorkeep.KeptBytes(int64(len(put.content)), encodedLen(put.content),
@@ -916,8 +939,24 @@ func (p *harnessPlanner) bound() {
 				}
 			}
 		}
-		if kept+cost > executorkeep.HarnessSetMaxBytes || files+1 > executorkeep.HarnessSetMaxFiles ||
-			keyed+n > executorkeep.HarnessSetMaxEntries {
+		if over(cost, n, 0) && !put.unloaded {
+			// EVICTED ONLY WHERE THAT MAKES ROOM: a file past what every
+			// unloaded one frees stays out, and they all stay.
+			at := 1
+			for at < len(evictable) && over(cost, n, at) {
+				at++
+			}
+			if at <= len(evictable) && !over(cost, n, at) {
+				for _, f := range evictable[:at] {
+					kept, files, keyed = kept-f.KeptBytes, files-1, keyed-keyedOf(f.Entries)
+					p.removes = append(p.removes, f.Path)
+					p.goneMark(f.Path)
+					p.leave(f.Path, executorkeep.LeftEvicted)
+				}
+				evictable = evictable[at:]
+			}
+		}
+		if over(cost, n, 0) {
 			if f := p.stored(put.path); f != nil {
 				kept, files, keyed = kept+f.KeptBytes, files+1, keyed+keyedOf(f.Entries)
 			}
@@ -1017,5 +1056,6 @@ func (p *harnessPlanner) planned(path string) (plannedPut, error) {
 	if err != nil {
 		return plannedPut{}, err
 	}
-	return plannedPut{path: path, kind: f.Kind, format: f.Format, executable: f.Executable, content: *content}, nil
+	return plannedPut{path: path, kind: f.Kind, format: f.Format, executable: f.Executable,
+		unloaded: f.Unloaded, content: *content}, nil
 }

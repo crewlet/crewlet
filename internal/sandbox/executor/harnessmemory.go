@@ -147,9 +147,10 @@ type memoryStore struct {
 	// name under it ([memoryStore.neverCarried]).
 	Carried []string
 
-	// Unloaded are paths under the box's home holding files the harness keeps
-	// and never loads: a take marks each file under one so, and the writer
-	// gives the set's room to every loaded file first ([executorkeep.FileChange]).
+	// Unloaded are paths under the box's home, each name a [path.Match]
+	// pattern, holding files the harness keeps and never loads: a take marks
+	// each file under one so, and the writer gives the set's room to every
+	// loaded file first ([executorkeep.FileChange], [executorkeep.LeftEvicted]).
 	Unloaded []string
 
 	// Others, where set, names the files a take lists that are not the
@@ -432,6 +433,10 @@ var harnessMemory = map[string]memoryStore{
 		// capture jobs and sessions, its search index and the notes Dream archived.
 		Never: []string{".grok/memory-v2/*/MEMORY.md", ".grok/memory-v2/workspaces/*/MEMORY.md",
 			".grok/memory-v2/**/*.sqlite*", ".grok/memory-v2/*/archive", ".grok/memory-v2/workspaces/*/archive"},
+		// What capture writes: Grok loads topics/ (its MEMORY.md lists them)
+		// and never an observation, which the main request names as a place
+		// alone; a full set gives an observation's room to a topic.
+		Unloaded: []string{".grok/memory-v2/global/observations", ".grok/memory-v2/workspaces/*/observations"},
 		Pins: []memoryPin{
 			// Written only where the box's own settings set no memory key
 			// (grokMergeConfig), so a person's setting either way stands.

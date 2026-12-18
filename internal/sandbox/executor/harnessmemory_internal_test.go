@@ -786,3 +786,24 @@ func TestACarriedPathIsExemptOnlyItself(t *testing.T) {
 		}
 	}
 }
+
+// A GROK OBSERVATION IS A FILE ITS HARNESS NEVER LOADS, in either scope and
+// whatever the workspace's key, and a topic is one it loads, so a full set
+// gives an observation's room to a topic ([memoryStore.Unloaded]).
+//
+// Mutation, red: drop either Unloaded path, or match its pattern as text.
+func TestGrokObservationsAreFilesItNeverLoads(t *testing.T) {
+	t.Parallel()
+	row, p := harnessMemory[GrokName], Paths{Home: "/home/user"}
+	for rel, unloaded := range map[string]bool{
+		"global/observations/_inbox/s__t1.md":                true,
+		"workspaces/user-0a1b2c3d/observations/_inbox/s.md":  true,
+		"workspaces/user-0a1b2c3d/topics/deploys.md":         false,
+		"global/topics/release-owner.md":                     false,
+		"workspaces/user-0a1b2c3d/observationsx/_inbox/s.md": false,
+	} {
+		if got := row.unloaded(p, rel); got != unloaded {
+			t.Errorf("Grok's %s is read as unloaded %v, want %v", rel, got, unloaded)
+		}
+	}
+}

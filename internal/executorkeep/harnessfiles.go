@@ -204,8 +204,10 @@ func FileDigest(content string) string {
 // [Format] its entries are merged by. Executable is whether the turn left it
 // with its owner's executable bit, the one part of a file's mode a set keeps:
 // a skill's script the harness runs by its path runs only with it. Unloaded
-// is a file its harness keeps and never loads (Hermes's archived skills): the
-// writer gives the set's room to every loaded file of the turn first.
+// is a file its harness keeps and never loads (Hermes's archived skills,
+// Grok's observations): the writer gives the set's room to every loaded file
+// of the turn first, and a full set's to a loaded file over the oldest stored
+// unloaded one ([LeftEvicted]).
 type FileChange struct {
 	Path       string
 	Kind       FileKind
@@ -347,6 +349,10 @@ const (
 	// content in an object: its entries and paths alone filled it.
 	LeftNoRoom LeftOutReason = "no_room"
 
+	// LeftEvicted is a stored file its harness never loads, the oldest
+	// written, taken out of a full set for a file its harness loads.
+	LeftEvicted LeftOutReason = "evicted"
+
 	// LeftDelivered is a file the harness wrote at a path its launch
 	// delivered (a tool skill, a setup file, a file the engine keeps in
 	// the home), or under a delivered skill's name: a seat may not shadow
@@ -410,7 +416,7 @@ const (
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted}
+	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

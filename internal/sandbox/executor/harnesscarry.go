@@ -224,6 +224,24 @@ func (memoryStore) under(dirs []string, home string) bool {
 	return slices.ContainsFunc(dirs, func(d string) bool { return within(home, d) })
 }
 
+// unloaded reports whether rel, a path under row's root, lies under one of
+// its [memoryStore.Unloaded] paths, whose names may be [path.Match] patterns.
+func (row memoryStore) unloaded(paths Paths, rel string) bool {
+	names := strings.Split(row.homeRel(paths, rel), "/")
+	return slices.ContainsFunc(row.Unloaded, func(d string) bool {
+		glob := strings.Split(d, "/")
+		if len(glob) > len(names) {
+			return false
+		}
+		for i, g := range glob {
+			if ok, err := path.Match(g, names[i]); err != nil || !ok {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 // homeRel is rel, a path under row's root, as a path under the box's home.
 func (row memoryStore) homeRel(paths Paths, rel string) string {
 	return strings.TrimPrefix(path.Join(row.Root(paths), rel), paths.Home+"/")
@@ -1026,7 +1044,7 @@ func (row memoryStore) shadowing(paths Paths, read memoryRead, launched map[stri
 		names := map[string]string{} // a skill's directory: its name
 		for p := range listed {
 			if path.Base(p) == executorkeep.SkillFile && within(p, sc.stored()) &&
-				!row.under(row.Unloaded, row.homeRel(paths, p)) {
+				!row.unloaded(paths, p) {
 				names[path.Dir(p)] = row.SkillName(read.files[p], path.Base(path.Dir(p)))
 			}
 		}
@@ -1203,7 +1221,7 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		scope, _ := row.scopeOf(paths, p)
 		change := executorkeep.FileChange{Path: p, Kind: scope.Kind, Format: row.formatOf(p), Digest: digest,
 			Size: int64(len(content)), Executable: read.executable[p], Captured: &content,
-			Unloaded: row.under(row.Unloaded, row.homeRel(paths, p))}
+			Unloaded: row.unloaded(paths, p)}
 		if had {
 			change.Base = &base
 		}
