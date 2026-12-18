@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -19,11 +20,13 @@ import (
 // ([recordCollected]).
 
 // codexRolloutName is a rollout's file name, `rollout-<time>-<thread>.jsonl`.
-var codexRolloutName = regexp.MustCompile(`^rollout-[0-9A-Za-z.:-]+\.jsonl$`)
+var codexRolloutName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^rollout-[0-9A-Za-z.:-]+\.jsonl$`)
+})
 
 // codexRolloutPlace is where Codex keeps its rollouts.
 func codexRolloutPlace(paths Paths) recordPlace {
-	return recordPlace{root: paths.CodexSessions(), depth: 3, name: codexRolloutName}
+	return recordPlace{root: paths.CodexSessions(), depth: 3, name: codexRolloutName()}
 }
 
 // liveRecord implements [recordCounted]: the rollout the script found for the
@@ -82,7 +85,7 @@ func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error
 	}
 	lines := strings.Split(string(raw), "\n")
 	session := lines[0]
-	if !codexSessionID.MatchString(session) {
+	if !codexSessionID().MatchString(session) {
 		return nil
 	}
 	for _, path := range lines[1:] {
@@ -100,7 +103,9 @@ func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error
 }
 
 // codexSessionID is a session's id as the script names one.
-var codexSessionID = regexp.MustCompile(`^[0-9A-Za-z-]+$`)
+var codexSessionID = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9A-Za-z-]+$`)
+})
 
 // spawnedRecordsMost is how many sub-agents' records a live count reads, each
 // opened at every 2-second read of the watch. Each has made a request, so a run
@@ -140,7 +145,7 @@ type codexRolloutCount struct {
 
 // Line counts a response the script would append ([codexKept]).
 func (c *codexRolloutCount) Line(line []byte) {
-	if codexKept.Match(line) && bytes.Contains(line, c.session) {
+	if codexKept().Match(line) && bytes.Contains(line, c.session) {
 		c.responses.add(line)
 	}
 }
@@ -148,7 +153,7 @@ func (c *codexRolloutCount) Line(line []byte) {
 // Skipped judges the line as the script wraps it, and only where the script
 // would append it: its kind opens it ([codexRolloutKinds]).
 func (c *codexRolloutCount) Skipped(line LongLine) {
-	if !codexKept.Match(line.Head) || !bytes.Contains(line.Head, c.session) {
+	if !codexKept().Match(line.Head) || !bytes.Contains(line.Head, c.session) {
 		return
 	}
 	response, undecided := codexRolloutSkipped(wrapped(line, `{"type":"`+codexRolloutEvent+`","line":`, "}"))
@@ -317,12 +322,14 @@ type qwenChatRecord struct{}
 
 // qwenChatName is a session's chat file name, `<session>.jsonl`, its session
 // a UUID as the runner mints one.
-var qwenChatName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$`)
+var qwenChatName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$`)
+})
 
 // liveRecord implements [recordCounted]: the chat file the script found for
 // the run's session, and its lines as the run began ([qwenPointer]).
 func (qwenChatRecord) liveRecord(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, int, bool, error) {
-	return recordPlace{root: paths.QwenDir() + "/projects", depth: 2, name: qwenChatName}.named(ctx, box, paths)
+	return recordPlace{root: paths.QwenDir() + "/projects", depth: 2, name: qwenChatName()}.named(ctx, box, paths)
 }
 
 // recordTally implements [recordCounted].

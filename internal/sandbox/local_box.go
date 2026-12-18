@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
@@ -215,6 +216,9 @@ func (b *directBox) childEnv(extra map[string]string) map[string]string {
 	for key, value := range extra {
 		env[key] = value
 	}
+	// LAST, so no run environment can take it away: it is how a process that
+	// outlived what started it is known to be this box's ([endMarked]).
+	env[BoxMarkVar] = b.layout.id
 	return env
 }
 
@@ -266,14 +270,14 @@ func (b *directBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (Exe
 	})
 }
 
-// StartBackground spawns a launch's detached job in its own session.
+// StartBackground spawns a launch's detached job in its own session, under a
+// supervisor that ends with it every process it starts ([supervised]).
 //
 // Spawned directly, not backgrounded in a shell, so the pid leads its own
-// session ([procgroup.Detach]): one signal reaches the tree, no terminal's
-// Ctrl-C does, and it survives the engine's process (not a stopped container
-// or a rebooted host, which the box's witness tells from a crash,
-// local_witness.go); and the engine holds it unreaped, so its identity is read
-// before the pid can be reissued.
+// session ([procgroup.Detach]): no terminal's Ctrl-C reaches it, and it
+// survives the engine's process (not a stopped container or a rebooted host,
+// which local_witness.go tells from a crash); and the engine holds it unreaped,
+// so its identity is read before the pid can be reissued.
 //
 // The [reap] goroutine is required: Go reaps a child only on Wait, and kill(0)
 // reads a zombie as ALIVE, so the runner's completion probe would never see
@@ -284,7 +288,7 @@ func (b *directBox) StartBackground(ctx context.Context, cmd string, opts ExecOp
 		return "", err
 	}
 	// Not exec.CommandContext: the job must outlive the turn that starts it.
-	argv := b.argv(inWorkdir(rel, cmd))
+	argv := supervised(b.argv(inWorkdir(rel, cmd)))
 	proc := exec.Command(argv[0], argv[1:]...) //nolint:noctx // deliberate; see above
 	proc.Dir = b.layout.home()
 	proc.Env = hostbox.Environ(b.childEnv(opts.Env))
@@ -292,6 +296,11 @@ func (b *directBox) StartBackground(ctx context.Context, cmd string, opts ExecOp
 	// nil stdio is os/exec's /dev/null, which is what we want: nothing reads
 	// these, and a pipe nobody drains would block the agent on a full buffer.
 	proc.Stdin, proc.Stdout, proc.Stderr = nil, nil, nil
+	report, err := listen(proc)
+	if err != nil {
+		return "", localErrorf("local sandbox %s could not start a background job: %v", b.layout.id, err)
+	}
+	defer report.Close()
 
 	if err = proc.Start(); err != nil {
 		return "", localErrorf("local sandbox %s could not start a background job: %v", b.layout.id, err)
@@ -309,16 +318,31 @@ func (b *directBox) StartBackground(ctx context.Context, cmd string, opts ExecOp
 		// Without the record no later process can reach this job's group, so it
 		// would run unkillable. Kill it now, while the unreaped leader still makes
 		// the group certainly the job's.
-		logSignal("kill", pid, procgroup.Kill(pid))
-		go reap(proc)
+		b.abandon(ctx, proc)
 		return "", localErrorf("local sandbox %s could not record its job's process group: %v", b.layout.id, err)
 	}
+	// HEARD AFTER IT IS RECORDED, so an engine that stops in between leaves a job
+	// the next one can end.
+	gap, err := report.Await(supervisorStartWait)
+	if err != nil {
+		b.abandon(ctx, proc)
+		return "", localErrorf("local sandbox %s could not start a background job: %v", b.layout.id, err)
+	}
+	logUnsupervised(b.layout.id, gap)
 	go reap(proc)
 	// THIS PROCESS SAW IT START, and is its witness until another process
 	// of this engine finds it running ([witnessJob]).
 	witnessJob(b.layout)
 	localLog.Info("local_sandbox_job_started", "sandbox_id", b.layout.id, "pid", pid)
 	return strconv.Itoa(pid), nil
+}
+
+// abandon kills a job whose start failed, and what is below it, its leader held
+// unreaped until then so its pid is still its own.
+func (b *directBox) abandon(ctx context.Context, proc *exec.Cmd) {
+	killBelowPID(ctx, b.layout.id, proc.Process.Pid, JobStopGrace)
+	logSignal("kill", proc.Process.Pid, procgroup.Kill(proc.Process.Pid))
+	go reap(proc)
 }
 
 // Job implements [Sandbox] for a job on the engine host.
@@ -573,7 +597,8 @@ func (b *directBox) Touch(ctx context.Context) error {
 	return nil
 }
 
-// Pause SIGSTOPs the job's process group, resumed on Connect: nil once the
+// Pause SIGSTOPs the job's process group and whatever of the job left it
+// ([signalBelow]), resumed on Connect: nil once the
 // stop is sent or where no job is left to stop, and otherwise the stop withheld
 // or refused ([signalJob]), so the collection records no pause that did not
 // take. A paused box still holds its directory and whatever of the group is
@@ -584,6 +609,7 @@ func (b *directBox) Pause(ctx context.Context) error {
 		return err
 	}
 	if current {
+		signalBelow(b.layout, "stop", syscall.SIGSTOP)
 		localLog.Debug("local_sandbox_paused", "sandbox_id", b.layout.id)
 	}
 	return nil
@@ -591,14 +617,16 @@ func (b *directBox) Pause(ctx context.Context) error {
 
 // resume SIGCONTs a paused box — the Connect auto-resume.
 func (b *directBox) resume() {
+	signalBelow(b.layout, "continue", syscall.SIGCONT)
 	signalLogged(b.layout, "continue", procgroup.Continue)
 }
 
-// Close kills the job's process group ([killJobGroup], which continues a
-// stopped tree first so it can handle SIGTERM), syncs credentials and removes
-// the box.
+// Close kills the job ([killJobGroup], which continues a stopped tree first so
+// it can handle SIGTERM) and whatever else was started in the box and is still
+// running ([endMarked]), syncs credentials and removes the box.
 func (b *directBox) Close(ctx context.Context) error {
 	killJobGroup(ctx, b.layout)
+	endMarked(ctx, b.layout, JobStopGrace)
 	collectCredentials(ctx, b.layout, b.credentials)
 	removeBox(b.layout)
 	localLog.Debug("local_sandbox_closed", "sandbox_id", b.layout.id)

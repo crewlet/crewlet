@@ -172,28 +172,36 @@ func composeCeiling(ctx context.Context, turn *turnctx.Turn, seat string, r Requ
 	if turn == nil {
 		return authz.Ceiling{Kind: authz.CeilingNone}, nil
 	}
-	// A hand-on's carrier first: an ask, or the answer to one, works for
-	// whoever the handing turn did, never the seat that asked or answered.
-	if w := turn.WorkingFor; w != nil {
-		return WorkingForCeiling(ctx, *w, seat, r)
+	// A hand-on's carrier first ([types.ActingAs]): an ask, or the answer to
+	// one, works for whoever the handing turn did, never the seat that asked
+	// or answered.
+	as := types.ActingAs(seat, turn.Requester, turn.RequesterLogin, turn.RequesterApps, turn.WorkingFor)
+	if as.Kind == types.ActsAsNobody && turn.WorkingFor == nil && unknownSender(turn, seat) {
+		return authz.Ceiling{Kind: authz.CeilingStranger}, nil
 	}
-	if handle := strings.TrimSpace(turn.Requester); handle != "" && handle != seat {
+	return ceilingActingAs(ctx, as, r)
+}
+
+// ceilingActingAs composes the ceiling of whom a turn acts as on this node: a
+// seat as the directory holds it now, a credential narrowed here
+// ([credentialCeiling]), nobody as none and a stranger as one.
+func ceilingActingAs(ctx context.Context, as types.ActsAs, r Requesters) (authz.Ceiling, error) {
+	switch as.Kind {
+	case types.ActsAsSeat:
 		if r == nil {
 			return authz.Ceiling{}, errNoRequesters
 		}
-		requester, err := r.Requester(ctx, handle)
+		requester, err := r.Requester(ctx, as.Seat)
 		if err != nil {
-			return authz.Ceiling{}, fmt.Errorf("builtin: compose requester %s: %w", handle, err)
+			return authz.Ceiling{}, fmt.Errorf("builtin: compose requester %s: %w", as.Seat, err)
 		}
 		return authz.Ceiling{Kind: authz.CeilingRequester, Principal: requester}, nil
+	case types.ActsAsCredential:
+		return credentialCeiling(ctx, as.Login, as.Apps, r)
+	case types.ActsAsNobody:
+		return authz.Ceiling{Kind: authz.CeilingNone}, nil
 	}
-	if login := strings.TrimSpace(turn.RequesterLogin); login != "" {
-		return credentialCeiling(ctx, login, turn.RequesterApps, r)
-	}
-	if unknownSender(turn, seat) {
-		return authz.Ceiling{Kind: authz.CeilingStranger}, nil
-	}
-	return authz.Ceiling{Kind: authz.CeilingNone}, nil
+	return authz.Ceiling{Kind: authz.CeilingStranger}, nil
 }
 
 // unknownSender reports whether a sender of turn is somebody other than seat
@@ -222,26 +230,7 @@ func unknownSender(turn *turnctx.Turn, seat string) bool {
 func WorkingForCeiling(ctx context.Context, w types.WorkingFor, seat string, r Requesters) (authz.Ceiling,
 	error) {
 
-	switch w.Kind {
-	case types.WorkingForSeat:
-		handle := strings.TrimSpace(w.Seat)
-		switch {
-		case handle == "":
-			return authz.Ceiling{Kind: authz.CeilingStranger}, nil
-		case handle == seat:
-			return authz.Ceiling{Kind: authz.CeilingNone}, nil
-		case r == nil:
-			return authz.Ceiling{}, errNoRequesters
-		}
-		requester, err := r.Requester(ctx, handle)
-		if err != nil {
-			return authz.Ceiling{}, fmt.Errorf("builtin: compose requester %s: %w", handle, err)
-		}
-		return authz.Ceiling{Kind: authz.CeilingRequester, Principal: requester}, nil
-	case types.WorkingForCredential:
-		return credentialCeiling(ctx, strings.TrimSpace(w.Login), w.Apps, r)
-	}
-	return authz.Ceiling{Kind: authz.CeilingStranger}, nil
+	return ceilingActingAs(ctx, types.ActingAs(seat, "", "", nil, &w), r)
 }
 
 // workingForOf is whom a turn's hand-on works for ([types.WorkingFor]), on an

@@ -522,16 +522,19 @@ func TestEstablishedRefusesEachSideForItsOwnReason(t *testing.T) {
 	}
 }
 
-// HEALTH IS SEVENTEEN FIELDS, DECLARED ONCE.
+// HEALTH IS EIGHTEEN FIELDS, DECLARED ONCE.
 //
 // Copied per reader, it becomes lists that disagree, and the fields most
 // likely dropped are the NILABLE ones, which carry "unknown" rather than
 // "zero": a zero-because-unknown lag serves a bounded stale read unbounded.
+// The eighteenth, Identity, is the sentence a `wrong_stream` refusal names, a
+// read's and a report's alike; the readiness gate decides on codes and the
+// register's heartbeat carries the divergence as a flag, so neither reads it.
 func TestHealthCarriesEveryFieldItsContractsCite(t *testing.T) {
 	t.Parallel()
 	typ := reflect.TypeFor[statelog.Health]()
-	if got := typ.NumField(); got != 17 {
-		t.Fatalf("Health has %d fields, want 17 — this struct is cited from the "+
+	if got := typ.NumField(); got != 18 {
+		t.Fatalf("Health has %d fields, want 18 — this struct is cited from the "+
 			"framework's contracts, the readiness gate, the operator surface and "+
 			"the register's heartbeat, and a field added here without a reason "+
 			"is a field one of them will not know about", got)

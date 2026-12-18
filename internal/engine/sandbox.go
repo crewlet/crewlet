@@ -3021,9 +3021,6 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// wake from the run's requester about its work handed to it. See
 		// wakerouter.go.
 		Busy: e.seatRunsMoved,
-		// AND A FOLD-IN A PERSON ANSWERED is read by the seat's router at
-		// once. See foldin.go.
-		FoldInAnswered: e.nudgeRouter,
 		// A run that stops with a turn still suspended into it takes the
 		// working indicator down with it, whichever way it stopped: the
 		// agent is waiting on a person, or is never coming back at all,

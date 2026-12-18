@@ -189,6 +189,20 @@ func (c *Coordinator) askedWith(claimed PendingRun, words AnswerWords) *AskedRun
 // HeldMakes reports whether answer choice makes the call: once or always.
 func HeldMakes(choice string) bool { return choice == HeldOnce || choice == HeldAlways }
 
+// TaskEvidence is what a question put to people about a run cites: the work
+// item the run is on, where it is a Crewlet Works task (the one kind of item a
+// task reference names), labelled by its key where that fits a label.
+func TaskEvidence(item *types.WorkItem) []decision.Evidence {
+	if item == nil || item.Backend != types.WorkWorklet || item.ID == "" {
+		return nil
+	}
+	label := item.Key
+	if len(label) > decision.MaxEvidenceLabel {
+		label = ""
+	}
+	return []decision.Evidence{{Kind: decision.EvidenceTask, Ref: item.ID, Label: label}}
+}
+
 // HeldDecision is the decision a held call is asked as: its question, the
 // three answers, and the evidence (the run's work item, if any). Role
 // approver, since the answer decides the call; no recommendation, since the

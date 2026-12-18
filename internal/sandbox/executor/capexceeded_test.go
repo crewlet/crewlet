@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -386,13 +387,25 @@ func TestAMuseRunEndedMidRequestCollectsItsRequests(t *testing.T) {
 	}
 }
 
-// capStopSites is every place a decoder reads its run's own enforcer stopping
-// it at its cap ([sandbox.Result.StoppedAtCap]): the stream of a run so stopped.
-var capStopSites = []struct {
+// capStopSite is one place a decoder reads its run's own enforcer stopping it
+// at its cap ([sandbox.Result.StoppedAtCap]): the stream of a run so stopped.
+type capStopSite struct {
 	site   string
 	h      executor.Harness
 	stream func(t *testing.T) string
-}{
+}
+
+// capStopExempt is every runner whose decoder reads no stop of its own enforcer,
+// and why.
+var capStopExempt = map[string]string{
+	executor.OpenCodeName: "its own cap, the agent's `steps`, shows only as a refused call's error words " +
+		"(\"Tools are disabled after the maximum agent steps\"), in the fields a tool's own failure fills " +
+		"alike (executed false, error type tool.execution, measured on 2.3.2), so no stop can be read " +
+		"that a tool's output could not forge; the engine's count alone holds a run past it",
+}
+
+// capStopSites is every [capStopSite]: each runner's, or its [capStopExempt].
+var capStopSites = []capStopSite{
 	{"Claude Code's error_max_turns", executor.ClaudeCode{}, func(*testing.T) string {
 		s := requestStreams[executor.ClaudeCodeName](4)
 		return s[:strings.LastIndex(s, "\n")+1] + `{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":4}`
@@ -452,9 +465,20 @@ func capFixture(t *testing.T, dir, release, name string) string {
 //
 // Mutation: have any one decoder set RoundCapped in place of StoppedAtCap, set
 // the stop on any end, or clear it where the count is past the cap, and its
-// row goes red.
+// row goes red; drop a runner's row, and the table goes red.
 func TestEveryRunItsEnforcerStoppedStaysStoppedPastItsCap(t *testing.T) {
 	t.Parallel()
+	for _, h := range executor.Registered() {
+		rows := slices.ContainsFunc(capStopSites, func(c capStopSite) bool { return c.h.Name() == h.Name() })
+		why, exempt := capStopExempt[h.Name()]
+		switch {
+		case !rows && !exempt:
+			t.Errorf("%s has no cap stop site: give it a row for each place its decoder reads its own "+
+				"enforcer's stop, or an exemption saying why it reads none", h.Name())
+		case rows && exempt:
+			t.Errorf("%s has a cap stop site and an exemption (%s): drop the exemption", h.Name(), why)
+		}
+	}
 	for _, c := range capStopSites {
 		t.Run(c.site, func(t *testing.T) {
 			t.Parallel()

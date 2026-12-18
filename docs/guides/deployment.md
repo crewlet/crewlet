@@ -1254,7 +1254,7 @@ held outside the runtime and the boxes' line.
 A node running seats keeps two more floors in its runtime's line beside the
 others: one **set of stage buffers** (38 MiB) for the reads of its
 [live readings](../concepts/code-sandbox.md#watching-a-run-live), and the
-**readings' floor** (126 MiB): one reading of a run at its bound and one
+**readings' floor** (157 MiB): one reading of a run at its bound and one
 typical ([The boxes' line](#the-boxes-line)). A node whose boxes run on its
 own host and whose memory cannot hold them beside its boxes' floor, or one
 whose boxes have memory of their own and whose memory cannot hold the engine's
@@ -1317,8 +1317,9 @@ anything
 
 A node whose company runs seats' harnesses in `direct` boxes, or in `container`
 boxes `run_args` give no memory of their own, keeps a line of its memory for
-those runs, each weighed at least at the largest one-turn peak among those
-harnesses ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory)).
+those runs, each weighed at least at the largest one-turn peak among them: its
+harness's ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory))
+and, in a `direct` box on Linux, 10 MiB for the supervisor its job runs under.
 With `node.max_box_runs` set, the line is that many such runs. Unset, it is what
 the memory leaves, in this order of keeping:
 
@@ -1344,21 +1345,21 @@ from rather than reading the run's event stream from its first byte
 ([Watching a run live](../concepts/code-sandbox.md#watching-a-run-live)). Its readings share a **budget of bytes**: after each read a reading is
 charged what it then holds (its decoding, its redaction's stages and the text
 its views keep), measured, not a bound. The budget's floor is one reading at
-its bound, 64.1 MiB (its redaction parked at its stated ceiling with its live
+its bound, 82.3 MiB (its redaction parked at its stated ceiling with its live
 text past the settled point, beside the text its views and its line buffers
 keep; measured, the most is 16.6 MiB, a last message near the 32 MiB a stream
 line may hold that redaction turns into markers end to end), and a typical
 one, 11.75 MiB (measured 10.1 MiB, a Codex run of fifty thousand requests, the
-heaviest runner's): 75.8 MiB, 126 MiB of the runtime's line with the heap's
+heaviest runner's): 94.1 MiB, 157 MiB of the runtime's line with the heap's
 room and the limit's tenth. Past the floor it keeps a typical reading for each
 further run it holds at once, of what is past its floors: with
 `node.max_box_runs` set, that many runs; unset, as many as its boxes' line
 holds at the lightest one-turn peak among its harnesses; with no such line
 (`container` boxes with a memory of their own), a reading for each turn it runs
-at once (`node.max_concurrent`), at most 440 MiB at the defaults, 734 MiB of
-the runtime's line, which such a node reaches from about 8 GiB (370 MiB at
-4 GiB). A node with a line of Claude Code runs keeps 88 MiB at 4 GiB, 276 MiB
-at 8 GiB and 652 MiB at 16 GiB. After
+at once (`node.max_concurrent`), at most 458 MiB at the defaults, 764 MiB of
+the runtime's line, which such a node reaches from about 8 GiB (341 MiB at
+4 GiB). A node of two cores with a line of Claude Code's `direct` runs keeps
+94 MiB at 4 GiB, 282 MiB at 8 GiB and 646 MiB at 16 GiB. After
 each charge the readings least recently advanced are let go until the rest fit,
 and one that alone holds past the budget is let go itself, so the readings
 never hold more; each is counted on `crewlet.executor.readings.dropped` and

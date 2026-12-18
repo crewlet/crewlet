@@ -7,8 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-
-	"github.com/crewlet/crewlet/internal/events/types"
 )
 
 // A seat holds up to its cap of runs in [Holding] at once, at most one per
@@ -429,36 +427,6 @@ func (c *Coordinator) readmitFreed(ctx context.Context, handle string) {
 		delete(c.asideFull, handle)
 	}
 	c.mu.Unlock()
-}
-
-// readmitFoldIn hands back the wake the fold-in ev answered decides, which waits
-// aside under its run's key or its conversation's while one of the seat's runs
-// works that ([RunKey]): the inbox's screen then reads the answer at once, an
-// approval filing it into the running work, a refusal setting it aside again
-// until the run leaves. A wake not aside is handed back nothing.
-func (c *Coordinator) readmitFoldIn(ctx context.Context, ev types.ExecutorAnswerGiven) {
-	if c.hold == nil || ev.AgentHandle == "" {
-		return
-	}
-	run, found, err := c.pending.Get(ctx, ev.TurnID)
-	if err != nil || !found {
-		log.DebugContext(ctx, "sandbox_foldin_readmit_unread", "agent", ev.AgentHandle, "turn_id", ev.TurnID,
-			"found", found, "error", fmt.Sprint(err))
-		return
-	}
-	keys := []string{RunKey(ev.TurnID)}
-	for _, f := range run.FoldIns {
-		if f.ID == ev.FoldIn && f.Conversation != "" {
-			keys = append(keys, f.Conversation)
-		}
-	}
-	for _, key := range keys {
-		if _, err := c.hold.Readmit(ctx, ev.AgentHandle, key, ev.TurnID); err != nil {
-			log.WarnContext(ctx, "sandbox_aside_readmit_failed", "agent", ev.AgentHandle, "key", key,
-				"turn_id", ev.TurnID, "error", err.Error(), "detail", "the answered fold-in's wake is read "+
-					"when its run leaves")
-		}
-	}
 }
 
 // HoldForAside holds handle's inbox for a delivery that would wait aside
