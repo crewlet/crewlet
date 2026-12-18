@@ -246,6 +246,8 @@ func (d *codexEvents) Line(line []byte) {
 	case codexHelperLostEvent:
 		d.helperLost = true
 		d.transcript.add(activityline.Words(activityline.TagError, codexHelperLostWords))
+	case codexHelperEndedEvent:
+		d.transcript.add(activityline.Words(activityline.TagNote, codexHelperEndedWords))
 	}
 }
 
@@ -769,6 +771,10 @@ func (d *codexEvents) Result() sandbox.Result {
 // codexHelperLostWords is what a run whose helper ended under it says.
 const codexHelperLostWords = "the note helper ended while Codex worked, so the run's turn was interrupted " +
 	"rather than left without its round cap, notes or skill loads"
+
+// codexHelperEndedWords is what a run whose guard found its helper ended and
+// its server gone says: only what the guard saw.
+const codexHelperEndedWords = "the note helper ended, and Codex's app-server was gone when the guard found it"
 
 // roundCapped reports that the run ended on its round cap: the helper marked
 // it, and the rollout records the turn interrupted. An interrupt with no mark

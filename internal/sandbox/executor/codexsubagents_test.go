@@ -20,15 +20,15 @@ const codexStandInSub = "019a1f62-0000-7000-8000-0000000000a1"
 // codexSubAgentBox is codexBox with the stand-in app-server holding the run's
 // thread and threads, each `<id> <parent>`, those named in active working. Its
 // `exec` on the follow-up brief keeps it in record/stdin-follow; follow-fails
-// fails its turn (exit 1); else it appends a response to the rollout,
-// adds the thread record/again names, working, beside the run's, and answers
-// `after-subagents`. record/notify-first and notify-after go to the rollout
-// before and after a first turn. On a brief opening HOLDNOTE it keeps it in
-// record/stdin-note and, with record/await-beat, waits up to 10 s for
-// record/beat; record/note-fails fails its turn; else it appends
-// record/note-notifies and a response, answering `after-note`. Either turn's
-// <turn>-server-dies fails it once the server it kills is gone, as Codex's turn
-// fails on its server's end (record/server-outlived-kill where it is not).
+// fails its turn; else it appends a response to the rollout, adds the thread
+// record/again names, working, and answers `after-subagents`. notify-first and
+// notify-after go to the rollout around a first turn. On a brief opening
+// HOLDNOTE it keeps it in record/stdin-note and, with await-beat, waits up to
+// 10 s for record/beat; note-fails fails its turn; else it appends
+// note-notifies and a response, answering `after-note`. <turn>-server-dies
+// fails either turn once the server it kills is gone (server-outlived-kill
+// where not), and with await-guard once the run's guard marked its helper
+// (else guard-unseen).
 func codexSubAgentBox(t *testing.T, threads []string, active ...string) (*executor.Runner, sandbox.Sandbox, string) {
 	t.Helper()
 	runner, box, record := codexBox(t, "0.171.0")

@@ -243,28 +243,53 @@ func TestAHeldCodexRunWhoseServerDiesInItsNoteTurnFailsSayingItsWorkWasLost(t *t
 	}
 }
 
-// A HELD CODEX RUN WHOSE SERVER DIES IN ITS DELIVERY KEEPS ITS ANSWER, MARKED
-// AS A DELIVERY THAT FAILED: the engine said nothing ran, so the turn handing
-// the agent its sub-agents' results held no work to lose, and the run reads as
-// it would unheld.
+// A CODEX RUN WHOSE SERVER DIES IN ITS DELIVERY KEEPS ITS ANSWER, MARKED AS A
+// DELIVERY THAT FAILED, held or not, its note helper beside it or not: a held
+// run's engine said nothing ran, so that turn held no work to lose, and a
+// helper that ended with its server is no helper lost, however fast the guard
+// looked. The stand-in fails the turn once the guard has marked the helper.
 //
-// Mutation: probe the delivery's turn as a note's.
-func TestAHeldCodexRunWhoseServerDiesInItsDeliveryKeepsItsAnswer(t *testing.T) {
+// Mutations: probe the delivery's turn as a note's; mark a helper that ended
+// with its server lost.
+func TestACodexRunWhoseServerDiesInItsDeliveryKeepsItsAnswer(t *testing.T) {
 	t.Parallel()
-	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
-	plantFile(t, filepath.Join(record, "follow-server-dies"), "")
-	route := newHoldRoute(t, `{"do":"end","why":"finished"}`)
-	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
-	if _, err := os.Stat(filepath.Join(record, "server-outlived-kill")); err == nil {
-		t.Fatal("the stand-in's server outlived its kill -9, so its turn failed with the server still there: " +
-			"the case says nothing of a server gone")
-	}
-	if !res.Success || !strings.HasPrefix(res.Text, "done") || !strings.Contains(res.Text, "sub-agents' results failed") {
-		t.Errorf("the run collects success %v, %q (%q); want its answer, the delivery said failed", res.Success,
-			res.Text, res.Error)
-	}
-	if execs := recorded(t, record, "execs"); len(execs) != 2 {
-		t.Errorf("execs %q; want the run's turn and the delivery's", execs)
+	for name, c := range map[string]struct{ held, helped bool }{
+		"held":                {true, false},
+		"held, with helper":   {true, true},
+		"unheld, with helper": {false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+			plantFile(t, filepath.Join(record, "follow-server-dies"), "")
+			req := sandbox.RunRequest{Brief: "fan out"}
+			if c.held {
+				req.Hold = newHoldRoute(t, `{"do":"end","why":"finished"}`).url
+			}
+			if c.helped {
+				plantFile(t, filepath.Join(record, "await-guard"), "")
+				req.Limits.MaxTurns = 5
+			}
+			_, res := runToEnd(t, runner, box, req)
+			for file, why := range map[string]string{
+				"server-outlived-kill": "the stand-in's server outlived its kill -9, so its turn failed with the server still there",
+				"guard-unseen":         "the run's guard marked nothing after the helper's server went",
+			} {
+				if _, err := os.Stat(filepath.Join(record, file)); err == nil {
+					t.Fatal(why + ": the case says nothing of a server gone")
+				}
+			}
+			if !res.Success || !strings.HasPrefix(res.Text, "done") || !strings.Contains(res.Text, "sub-agents' results failed") {
+				t.Errorf("the run collects success %v, %q (%q); want its answer, the delivery said failed", res.Success,
+					res.Text, res.Error)
+			}
+			if ended := strings.Contains(res.Transcript, "app-server was gone when the guard found it"); ended != c.helped {
+				t.Errorf("its record says the helper ended with its server: %v, want %v", ended, c.helped)
+			}
+			if execs := recorded(t, record, "execs"); len(execs) != 2 {
+				t.Errorf("execs %q; want the run's turn and the delivery's", execs)
+			}
+		})
 	}
 }
 

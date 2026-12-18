@@ -191,7 +191,7 @@ func codexTurnLost(paths Paths) string {
 }
 
 // codexAlive is the note helper's codex-alive on the run's app-server
-// ([codexRun]).
+// ([codexRun], [codexStartHelper]).
 func codexAlive(paths Paths) string {
 	return shellword.Quote(paths.CodexNoteHelper()) + " -adapter codex-alive -socket " +
 		shellword.Quote(paths.CodexSocket())

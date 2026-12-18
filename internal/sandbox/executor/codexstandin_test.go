@@ -319,7 +319,7 @@ func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 	}, "\n")
 	script := fmt.Sprintf(`#!/bin/sh
 rec=%[1]s
-dies() { sp=$(cat "$rec/server-pid"); kill -9 "$sp"; i=0; while kill -0 "$sp" 2> /dev/null && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ! kill -0 "$sp" 2> /dev/null || : > "$rec/server-outlived-kill"; }
+dies() { sp=$(cat "$rec/server-pid"); kill -9 "$sp"; i=0; while kill -0 "$sp" 2> /dev/null && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ! kill -0 "$sp" 2> /dev/null || : > "$rec/server-outlived-kill"; [ ! -e "$rec/await-guard" ] || { i=0; until [ -e %[10]s ] || [ -e %[11]s ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; [ -e %[10]s ] || [ -e %[11]s ] || : > "$rec/guard-unseen"; }; }
 if [ "$1" = app-server ] && [ "$2" != --listen ]; then
   printf '%%s\n' "$@" > "$rec/guard-argv"; pwd -P > "$rec/guard-cwd"; printf '%%s\n' "$CODEX_HOME" > "$rec/guard-home"
   cp "$CODEX_HOME/config.toml" "$rec/guard-config.toml" 2> /dev/null
@@ -375,7 +375,8 @@ EOF
 esac
 exit 2
 `, shellword.Quote(record), release, codexStandInSocket, codexStandInRecord, shellword.Quote(bin), codexStandInThread, rollout,
-		shellword.Quote(codexInstructionsLine("the stand-in's first launch")), codexStandInClone)
+		shellword.Quote(codexInstructionsLine("the stand-in's first launch")), codexStandInClone,
+		shellword.Quote(p.CodexHelperLost()), shellword.Quote(p.CodexHelperEnded()))
 	writeBoxStandIn(t, box, p.BinDir()+"/codex", script)
 }
 
