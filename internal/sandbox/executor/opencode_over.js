@@ -55,11 +55,13 @@ const holdThrough = ({ helper, url, tries, report, say, end }) => {
   let sent
   let over = false
   let again = AGAIN_MS
-  const write = (line) => {
+  // write sends to one helper: an answer goes to the helper that asked, never its
+  // replacement, which asked nothing.
+  const write = (to, line) => {
     try {
-      child.stdin.write(JSON.stringify(line) + "\n")
+      to.stdin.write(JSON.stringify(line) + "\n")
     } catch {
-      // The helper is gone: started again on its exit, which sends the report anew.
+      // The helper is gone: started again once it closes, which sends the report anew.
     }
   }
   const changed = () => {
@@ -67,9 +69,10 @@ const holdThrough = ({ helper, url, tries, report, say, end }) => {
     const now = JSON.stringify(report())
     if (now === sent) return
     sent = now
-    write({ report: JSON.parse(now) })
+    write(child, { report: JSON.parse(now) })
   }
   const start = () => {
+    if (over) return
     // A helper just started has nothing to ask, as a null report says, so it is
     // sent the report only once there is one.
     sent = "null"
@@ -87,7 +90,9 @@ const holdThrough = ({ helper, url, tries, report, say, end }) => {
       again = Math.min(again * 2, AGAIN_MOST_MS)
     }
     mine.on("error", (err) => lost(`could not run: ${err.message}`))
-    mine.on("exit", (code, signal) => lost(`exited (${signal ?? code})`))
+    // On 'close', not 'exit': its output read to the end, so an `end` it said
+    // before exiting is heard rather than raced by a replacement.
+    mine.on("close", (code, signal) => lost(`exited (${signal ?? code})`))
     mine.stdin.on("error", () => {})
     createInterface({ input: mine.stdout }).on("line", async (line) => {
       let word
@@ -101,7 +106,7 @@ const holdThrough = ({ helper, url, tries, report, say, end }) => {
         over = true
         end(typeof word.why === "string" ? word.why : "")
       } else if (word?.do === "say") {
-        write({ given: (await say(word.say, word.said)) === true })
+        write(mine, { given: (await say(word.say, word.said)) === true })
       }
     })
     changed()
@@ -215,7 +220,7 @@ const stateFor = (file, main, hold, prompt) => {
       // A REPEAT IS ADMITTED ONCE: OpenCode answers one under an id it holds with
       // the first (2.3.2), so a note said again is never put to the agent twice.
       async say(text, number) {
-        if (number === heard) {
+        if (number <= heard) {
           changed()
           return true
         }
