@@ -293,8 +293,8 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		// written for pinned to the grants that turn held for them.
 		subject = artifactsdomain.CommentSubject(mustID(artifact),
 			uuid.NewSHA1(suiteNamespace, []byte("thread-carrying")))
-		p, held := commentOpenPayload("carrying"), []iam.Grant{iam.GrantArtifacts}
-		p.Notify.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &held}
+		p, none := commentOpenPayload("carrying"), []iam.Grant{} // AN EMPTY PIN, still carried
+		p.Notify.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &none}
 		op, payload = artifactsdomain.OpCommentOpen, p
 	case "RecordEnvelope.Op inbox_marks":
 		subject, op = artifactsdomain.ReaderSubject("suite"), artifactsdomain.OpInboxMarks
