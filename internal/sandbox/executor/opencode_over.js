@@ -31,8 +31,17 @@ const UNHEARD_MS = 60_000
 // PROMPT_MS bounds the call that gives one.
 const PROMPT_MS = 30_000
 
-// NAME_CHARS bounds what a piece of work is named by in a report.
+// NAME_CHARS bounds what a piece of work is named by in a report, which keeps
+// a report within the line the helper reads (holdLineBytes) whatever command a
+// shell runs. A name is cut at a word: one the cut runs through is left out
+// whole, since the helper redacts what it is sent and a credential cut short
+// is no longer recognised.
 const NAME_CHARS = 400
+const boundedName = (name) => {
+  if (name.length <= NAME_CHARS) return name
+  const cut = name.slice(0, NAME_CHARS + 1)
+  return cut.slice(0, Math.max(cut.search(/\s\S*$/), 0)).trimEnd()
+}
 
 // HOLD_ENV is the variable the helper reads the hold route from, set in its
 // environment alone: the route names the run's token.
@@ -193,7 +202,7 @@ const stateFor = (file, main, hold, prompt) => {
     "shell.deleted": (d) => shells.delete(d.id),
   }
   if (hold) {
-    const named = (id, kind, name) => ({ id: String(id), kind, name: String(name ?? "").slice(0, NAME_CHARS) })
+    const named = (id, kind, name) => ({ id: String(id), kind, name: boundedName(String(name ?? "")) })
     // A SHELL OF A SUBAGENT STILL AT WORK IS THAT SUBAGENT'S: each command it runs
     // is one (2.3.2), and listed they would have the main agent asked about each.
     const work = () => [
