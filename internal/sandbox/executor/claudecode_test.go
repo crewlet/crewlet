@@ -914,9 +914,9 @@ func pinnedOf(p executor.Paths, file string) string {
 // --settings, so a repository could move the compaction point the wrapper
 // pinned. Each file written has a pinned copy with the same settings and an
 // `env` of exactly the pin: the model's window, the two overrides blank (read
-// as none), the resume's two switches blank (the next case's),
-// DISABLE_AUTOUPDATER 1 and the seat's memory on with its post-turn pass off.
-// The file itself holds no `env`, since a release below the floor gets it.
+// as none), the resume's two switches blank (the next case's), the wrapper's
+// other pins, and the seat's memory on with its post-turn pass and the
+// selector's CLAUDE_MEMORY_STORES off. The file itself holds no `env`.
 //
 // Mutation: drop or change a pinned copy's block, leave a name out rather than
 // blank, or write the block into the file itself, and this goes red.
@@ -942,6 +942,8 @@ func TestEverySettingsFileHasAPinnedCopyHoldingTheEnginesCompactionPoint(t *test
 		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG":  "",
 		"CLAUDE_CODE_POST_TURN_MEMORY_SYNC":    "",
 		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
+		"CLAUDE_CODE_DISABLE_FEATURE_FLAGS":    "1",
+		"CLAUDE_MEMORY_STORES":                 "",
 	}
 	read := func(file string) map[string]any {
 		raw, err := b.ReadFile(t.Context(), file)
