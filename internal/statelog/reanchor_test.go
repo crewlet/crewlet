@@ -1492,7 +1492,7 @@ func TestAReanchoredRunnerFollowsTheAdoptedStream(t *testing.T) {
 			}
 		},
 		"rebuilt under the running loop": func(t *testing.T, h *applyHarness) {
-			if !h.runner.ObserveStream(rebuilt) {
+			if h.runner.ObserveStream(rebuilt) == nil {
 				t.Fatal("a live reading of the rebuilt stream established nothing")
 			}
 		},
@@ -1884,7 +1884,7 @@ func TestAJoinReKeysTheRunnerOnlyToTheFleetsHistory(t *testing.T) {
 		if err := h.run(1); err != nil {
 			t.Fatalf("run: %v", err)
 		}
-		if !h.runner.ObserveStream(rebuilt) || !h.runner.ObserveFleetGeneration(2) {
+		if h.runner.ObserveStream(rebuilt) == nil || !h.runner.ObserveFleetGeneration(2) {
 			t.Fatal("the rebuild and the peer's generation established nothing")
 		}
 		return h
@@ -1991,7 +1991,7 @@ func TestARerunJudgesItsVerdictsAgainstTheCheckpointItLoads(t *testing.T) {
 	// lost stream keep it, and rows keyed to the live one clear it and re-key
 	// the runner to that stream.
 	h = fresh(t)
-	if !h.runner.ObserveStream(rebuilt) {
+	if h.runner.ObserveStream(rebuilt) == nil {
 		t.Fatal("the rebuild established nothing")
 	}
 	if err := runOnce(t, h.runner); !errors.Is(err, statelog.ErrStreamRecreated) {

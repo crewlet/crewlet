@@ -125,6 +125,7 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	}); tool != nil {
 		c.AskTool = tool
 	}
+	c.FinishTool = builtin.NewFinishRun(runAsks{engine: e})
 	// AND THE RUNS IN FLIGHT AROUND IT, which it lists, messages and waits
 	// for through the same rows (ADR-0176).
 	if desk := newRunsDesk(e); desk != nil {

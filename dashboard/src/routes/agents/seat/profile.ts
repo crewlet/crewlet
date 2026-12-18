@@ -7,7 +7,7 @@
 import type { ServicesRun } from "~/lib/services.ts";
 import { BUDGET_WINDOWS } from "~/contract/config.ts";
 import { PERIOD_WORDS } from "~/lib/budget.ts";
-import { fmtCount, tsKey } from "~/lib/format.ts";
+import { fmtCount, fmtSetting, tsKey } from "~/lib/format.ts";
 import { callWords } from "~/lib/turnsteps.ts";
 import { callOf, callOfTurn } from "~/lib/seatturn.ts";
 import { isOwnSeat, leadsInLine, roundOf, type OrgIndex, type Seat } from "~/lib/seats.ts";
@@ -435,6 +435,7 @@ export function sandboxWords(role: ConfigRole): string {
     mcp?: { servers?: unknown[] };
     browser?: boolean;
     max_turns?: number;
+    hold_check_seconds?: number;
     max_concurrent_runs?: number;
   };
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -448,6 +449,9 @@ export function sandboxWords(role: ConfigRole): string {
   if (box.browser === true) parts.push("a browser");
   if (typeof box.max_turns === "number") {
     parts.push(box.max_turns === 0 ? "no turn cap" : `up to ${box.max_turns} turns`);
+  }
+  if (typeof box.hold_check_seconds === "number") {
+    parts.push(`held runs checked every ${fmtSetting(box.hold_check_seconds)}`);
   }
   if (typeof box.max_concurrent_runs === "number") {
     parts.push(count(box.max_concurrent_runs, "run at a time", "runs at once"));

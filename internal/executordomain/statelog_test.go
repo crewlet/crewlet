@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -334,7 +335,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpSet, seatScope(id)
 		payload = executordomain.FollowUpSet{V: 1, Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
 			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
-			Next: suiteStamped.Add(time.Hour)}
+			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody}}
 	case "RecordEnvelope.Op followup_cancel":
 		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpCancel, seatScope(id)
 		payload = executordomain.FollowUpCancel{V: 1, Handle: id, ID: suiteFollowUp(id)}

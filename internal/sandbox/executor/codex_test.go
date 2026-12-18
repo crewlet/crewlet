@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -816,10 +817,11 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 // SIGTERM, the script's teardown ends exec first, then the app-server, and the
 // session is packed before the run exits. The stand-in exec runs in a process
 // group of its own, so the group's SIGTERM misses it and the script's own ends
-// it: the order is the script's, never the group's.
+// it: the order is the script's, never the group's. The pack's tar takes half a
+// second, so it is at work through several listings of the job's processes.
 //
-// Mutation: stop the app-server before exec in the teardown, or drop the pack
-// from it, and this goes red.
+// Mutation: stop the app-server before exec in the teardown, drop the pack from
+// it, or send SIGTERM to what the teardown starts, and this goes red.
 func TestACodexRunTornDownEndsInOrderAndPacksItsSession(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexBox(t, "0.171.0")
@@ -828,6 +830,11 @@ func TestACodexRunTornDownEndsInOrderAndPacksItsSession(t *testing.T) {
 			t.Fatalf("arm the stand-in: %v", err)
 		}
 	}
+	packer, err := exec.LookPath("tar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/tar", "#!/bin/sh\nsleep 0.5\nexec "+packer+" \"$@\"\n")
 	handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go"})
 	if err != nil {
 		t.Fatalf("Start: %v", err)

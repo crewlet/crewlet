@@ -44,6 +44,11 @@ type Process struct {
 	// life, including after it exits and until its parent reaps it.
 	Start StartTime
 
+	// Parent is the pid of the process's parent now: an orphan's is whatever
+	// process the kernel gave it to. Zero where the platform's reading does
+	// not take it (darwin).
+	Parent int
+
 	// Group is the id of the process group the process belongs to.
 	Group int
 

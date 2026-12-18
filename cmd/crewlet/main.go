@@ -47,6 +47,7 @@ import (
 	"github.com/crewlet/crewlet/internal/insights"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcprelay"
 	"github.com/crewlet/crewlet/internal/observe"
@@ -160,7 +161,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	// environment variable because it belongs to the invocation), and no
 	// WARNING is silenced. `run` sets its own level from its flag. The relay is
 	// excluded too: its stdout IS the MCP protocol stream (internal/mcprelay).
-	if cmd != "run" && cmd != mcprelay.Command {
+	// So is a job's supervisor, whose environment is its box's.
+	if cmd != "run" && cmd != mcprelay.Command && cmd != jobsupervisor.Command {
 		// The level, not the destination: installing `stderr` as the
 		// process-wide sink races between parallel tests pointing the global at
 		// their own buffers. See [logging.Configure].
@@ -244,6 +246,9 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		// The literal is mcprelay.Command; a case is read as the command list
 		// ([TestTheRelayIsDispatchedUnderItsOwnName] holds the two together).
 		return mcprelay.Run(rest, os.Stdin, stdout, stderr)
+	case "job-supervisor":
+		// The literal is jobsupervisor.Command, held together as mcp-relay's.
+		return jobsupervisor.Run(rest, stderr)
 	case "speech":
 		return runSpeech(rest, stdout, stderr)
 	case "speech-worker":
@@ -315,6 +320,9 @@ Usage:
                               on their own scripts or against a candidate model
   crewlet mcp-relay SOCKET    Not for people: the MCP server a seat's harness
                               starts, relaying its stdio to the engine's tools
+  crewlet job-supervisor GRACE COMMAND...
+                              Not for people: what a direct box's job runs under,
+                              ending with it every process it started
   crewlet speech prepare -dir DIR
                               Download and verify the dictation recognizer into
                               DIR, for dictation.recognizer_dir or an image

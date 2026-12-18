@@ -570,7 +570,7 @@ type executorFollowUpArgs struct {
 	Label  string
 }
 
-var opExecutorCancelFollowUp = define("executor.cancel_followup", opIdempotentWrite, executorDomain, false,
+var opExecutorCancelFollowUp = define("executor.followup_cancelled", opIdempotentWrite, executorDomain, false,
 	func(ctx context.Context, b Backend, _ *Actor, a executorFollowUpArgs) (statelog.Result, error) {
 		w, err := b.executorWriter()
 		if err != nil {

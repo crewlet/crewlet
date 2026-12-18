@@ -443,7 +443,9 @@ included), so a peer's tick of the same minute, or this node's after the resume,
 does not send it; a resumed seat picks up at its next fire. A fire due while whatever
 runs the engine has the company [on hold](../guides/operate.md#holding-the-company)
 is recorded **`skipped_held`** the same way, never `skipped_paused`: no seat was
-paused, and nobody in the company can act on it.
+paused, and nobody in the company can act on it. A seat's
+[follow-up](#a-seats-follow-ups) is neither: it is the seat's own promise, so it
+waits, unclaimed, and fires its latest tick once after.
 
 Each node reads the pauses from its own watched copy of the coordination record,
 so the answer follows the duty. A node that has not read the pauses yet (the
@@ -580,24 +582,31 @@ outlives the node and the turn that set it
   turn and whom it works for come from the turn, never an argument. A harness's
   own scheduling, cron and loop tools are off in a seat's run, which ends with
   its turn: these are how an agent comes back to work later.
-- **Fired by the same tick, the same way.** Each tick reads the follow-ups due
-  across every seat and sends each through the dispatcher a schedule's fire takes:
-  claimed in the `fires` slot first (at most once, scope `followup`, the
+- **Fired by the same tick, sent until it is confirmed.** Each tick reads the
+  follow-ups due across every seat and sends each through the dispatcher a
+  schedule's fire takes: claimed in the `fires` slot (scope `followup`, the
   follow-up's id as its scope id and name, the fire's local minute as its label,
-  `once` for a one-shot), skipped while its seat is
-  [paused](#a-paused-seats-fires-are-skipped) or the company is on hold, held while
-  the seat's [mailbox](#fires-that-wait-for-a-seats-mailbox) is unconfirmed, and
-  run under the default [wall-clock cap](#hard-wall-clock-timeout). The fire is
-  recorded on the log after its publish: a one-shot is done, a recurrence moves to
-  its next fire. A recurrence missed while the loop was down fires its latest tick
-  once. A seat's fires show in the history like a schedule's, scope `followup`.
+  `once` for a one-shot), held while the seat's
+  [mailbox](#fires-that-wait-for-a-seats-mailbox) is unconfirmed, and run under
+  the default [wall-clock cap](#hard-wall-clock-timeout). Only a confirmed publish
+  ends a fire, recorded on the log: a one-shot is done, a recurrence moves to its
+  next fire. Until then it stays due: while its seat is
+  [paused](#a-paused-seats-fires-are-skipped) or the company is on hold (no claim
+  is spent), after a failed publish, or when the node that claimed it was lost
+  before sending, and the next tick sends it again. Every send of one fire carries
+  one event id, derived from its fire's key, so the seat runs its turn once
+  however often it was sent. A recurrence missed for days, by a pause or a loop
+  that was down, fires its latest tick once. A seat's fires show in the history
+  like a schedule's, scope `followup`.
 - **Bounded.** At most ten pending per seat; nothing more than 90 days out (later
   work belongs on a work item); a recurrence's fires never closer than the default
   cap, 30 minutes, over its whole life. Every fault is said at once.
 - **Its own words, and no more authority than they came with.** The woken turn is
   told it scheduled this itself, when, in which turn and for whom, and is handed
-  the task as its own earlier words, fenced. It works for whom the scheduling turn
-  worked for, as the company holds them now, and nothing the task says widens it.
+  the task as its own earlier words, fenced. A follow-up always names whom it
+  works for: whom the scheduling turn worked for, as the company holds them now
+  and never with more apps than that turn held for them, or nobody but the seat
+  where that turn worked for nobody. Nothing the task says widens it.
 - **It continues its turn's conversation.** A fire continues the conversation of
   the turn that set it, so it picks up where that turn left off; one set from a
   turn of no conversation keys one of its own, `followup/<seat>/<id>`

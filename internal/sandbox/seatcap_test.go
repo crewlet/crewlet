@@ -8,9 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/google/uuid"
-
-	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 )
 
@@ -292,38 +289,6 @@ func TestARunLeavingReadmitsWhatWaitedOnItAndNeverWhatAnotherHolds(t *testing.T)
 	slices.Sort(got)
 	if want := []string{"swe/a", "swe/c", "swe/" + RunKey("t3")}; !slices.Equal(got, want) {
 		t.Fatalf("t3 leaving readmitted %v, want %v", got, want)
-	}
-}
-
-// AN ANSWERED FOLD-IN HANDS BACK THE WAKE IT DECIDES. A request another writer
-// left on a busy seat waits aside on its run (internal/engine's beside) while
-// the fold-in put to the run's approvers waits; their answer reaches the seat
-// on its control topic, and the wake is readmitted under the run's key and its
-// conversation's, so the screen files it on an approval or sets it aside again
-// on a refusal, now rather than when the run leaves.
-//
-// Mutation: readmit nothing on a fold-in's answer, and nothing is readmitted.
-func TestAnAnsweredFoldInReadmitsTheWakeItDecides(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	rig := newCoordRig(t)
-	holds := rig.withHold()
-	run := rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "a" })
-	f := FoldIn{ID: uuid.NewString(), Launch: run.LaunchID, Wake: uuid.NewString(), Asker: "ceo",
-		Conversation: "b", Words: "and fix the logo", PutTo: []string{"lead"}}
-	if _, err := rig.pending.AskFoldIn(ctx, "t1", f); err != nil {
-		t.Fatalf("AskFoldIn: %v", err)
-	}
-	_ = holds.readmitted()
-	answered := events.New(types.ExecutorAnswerGiven{AgentHandle: "swe", TurnID: "t1", FoldIn: f.ID},
-		events.TraceContext{})
-	if err := rig.coordinator.OnEvent(ctx, answered); err != nil {
-		t.Fatalf("OnEvent: %v", err)
-	}
-	got := holds.readmitted()
-	slices.Sort(got)
-	if want := []string{"swe/b", "swe/" + RunKey("t1")}; !slices.Equal(got, want) {
-		t.Fatalf("an answered fold-in readmitted %v, want %v", got, want)
 	}
 }
 

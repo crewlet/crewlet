@@ -172,28 +172,40 @@ func composeCeiling(ctx context.Context, turn *turnctx.Turn, seat string, r Requ
 	if turn == nil {
 		return authz.Ceiling{Kind: authz.CeilingNone}, nil
 	}
-	// A hand-on's carrier first: an ask, or the answer to one, works for
-	// whoever the handing turn did, never the seat that asked or answered.
-	if w := turn.WorkingFor; w != nil {
-		return WorkingForCeiling(ctx, *w, seat, r)
+	// A hand-on's carrier first ([types.ActingAs]): an ask, or the answer to
+	// one, works for whoever the handing turn did, never the seat that asked
+	// or answered.
+	as := types.ActingAs(seat, turn.Requester, turn.RequesterLogin, turn.RequesterApps, turn.WorkingFor)
+	if as.Kind == types.ActsAsNobody && turn.WorkingFor == nil && unknownSender(turn, seat) {
+		return authz.Ceiling{Kind: authz.CeilingStranger}, nil
 	}
-	if handle := strings.TrimSpace(turn.Requester); handle != "" && handle != seat {
+	return ceilingActingAs(ctx, as, r)
+}
+
+// ceilingActingAs composes the ceiling of whom a turn acts as on this node: a
+// seat as the directory holds it now, within any grants its carrier pinned
+// ([heldThen]), a credential narrowed here ([credentialCeiling]), nobody as
+// none and a stranger as one.
+func ceilingActingAs(ctx context.Context, as types.ActsAs, r Requesters) (authz.Ceiling, error) {
+	switch as.Kind {
+	case types.ActsAsSeat:
 		if r == nil {
 			return authz.Ceiling{}, errNoRequesters
 		}
-		requester, err := r.Requester(ctx, handle)
+		requester, err := r.Requester(ctx, as.Seat)
 		if err != nil {
-			return authz.Ceiling{}, fmt.Errorf("builtin: compose requester %s: %w", handle, err)
+			return authz.Ceiling{}, fmt.Errorf("builtin: compose requester %s: %w", as.Seat, err)
+		}
+		if as.Within != nil {
+			requester.Grants = heldThen(requester.Grants, *as.Within)
 		}
 		return authz.Ceiling{Kind: authz.CeilingRequester, Principal: requester}, nil
+	case types.ActsAsCredential:
+		return credentialCeiling(ctx, as.Login, as.Apps, r)
+	case types.ActsAsNobody:
+		return authz.Ceiling{Kind: authz.CeilingNone}, nil
 	}
-	if login := strings.TrimSpace(turn.RequesterLogin); login != "" {
-		return credentialCeiling(ctx, login, turn.RequesterApps, r)
-	}
-	if unknownSender(turn, seat) {
-		return authz.Ceiling{Kind: authz.CeilingStranger}, nil
-	}
-	return authz.Ceiling{Kind: authz.CeilingNone}, nil
+	return authz.Ceiling{Kind: authz.CeilingStranger}, nil
 }
 
 // unknownSender reports whether a sender of turn is somebody other than seat
@@ -209,10 +221,10 @@ func unknownSender(turn *turnctx.Turn, seat string) bool {
 
 // WorkingForCeiling is the ceiling of a turn a hand-on woke, composed again on
 // this node from whoever it carried ([types.WorkingFor]): a seat requester as
-// the directory holds them now, so a revocation since applies (the seat
-// itself, carried back, is its own work); a credential narrowed again, never
-// widened ([credentialCeiling]); a stranger, or a kind this build does not
-// know, as a stranger.
+// the directory holds them now, so a revocation since applies, within any
+// grants the carrier pinned (the seat itself, carried back, is its own work);
+// a credential narrowed again, never widened ([credentialCeiling]); a
+// stranger, nobody, or a kind this build does not know, as a stranger.
 //
 // Exported for internal/engine's merge-queue close of a landed change's work
 // item, a write made after the enqueuing turn ended, so it reads this same
@@ -222,26 +234,16 @@ func unknownSender(turn *turnctx.Turn, seat string) bool {
 func WorkingForCeiling(ctx context.Context, w types.WorkingFor, seat string, r Requesters) (authz.Ceiling,
 	error) {
 
-	switch w.Kind {
-	case types.WorkingForSeat:
-		handle := strings.TrimSpace(w.Seat)
-		switch {
-		case handle == "":
-			return authz.Ceiling{Kind: authz.CeilingStranger}, nil
-		case handle == seat:
-			return authz.Ceiling{Kind: authz.CeilingNone}, nil
-		case r == nil:
-			return authz.Ceiling{}, errNoRequesters
-		}
-		requester, err := r.Requester(ctx, handle)
-		if err != nil {
-			return authz.Ceiling{}, fmt.Errorf("builtin: compose requester %s: %w", handle, err)
-		}
-		return authz.Ceiling{Kind: authz.CeilingRequester, Principal: requester}, nil
-	case types.WorkingForCredential:
-		return credentialCeiling(ctx, strings.TrimSpace(w.Login), w.Apps, r)
-	}
-	return authz.Ceiling{Kind: authz.CeilingStranger}, nil
+	return ceilingActingAs(ctx, types.ActingAs(seat, "", "", nil, &w), r)
+}
+
+// heldThen is the grants now holds that then held too, each set expanded
+// (iam.Expand) so an admin grant gained since does not bring back every app:
+// a pinned requester never holds more than the handing turn did, and an
+// empty then holds nothing.
+func heldThen(now, then []iam.Grant) []iam.Grant {
+	held := iam.Expand(then)
+	return slices.DeleteFunc(iam.Expand(now), func(g iam.Grant) bool { return !slices.Contains(held, g) })
 }
 
 // workingForOf is whom a turn's hand-on works for ([types.WorkingFor]), on an

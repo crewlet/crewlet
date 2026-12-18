@@ -3,6 +3,7 @@ package executordomain_test
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,13 +27,14 @@ func seatCall(handle string) executordomain.Call {
 // oneShot is a follow-up of handle's due an hour past the writers' clock.
 func oneShot(handle string) executordomain.NewFollowUp {
 	return executordomain.NewFollowUp{ID: uuid.New(), Handle: handle, Turn: newTurnID(),
-		ConversationKey: "chat:a", Task: "Check whether the deploy finished.", At: writerClock.Add(time.Hour)}
+		ConversationKey: "chat:a", Task: "Check whether the deploy finished.", At: writerClock.Add(time.Hour),
+		WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody}}
 }
 
 // daily is a recurrence of handle's every day at 09:00 UTC.
 func daily(handle string) executordomain.NewFollowUp {
 	return executordomain.NewFollowUp{ID: uuid.New(), Handle: handle, Turn: newTurnID(),
-		Task: "Read the overnight alerts.", Cron: "0 9 * * *"}
+		Task: "Read the overnight alerts.", Cron: "0 9 * * *", WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody}}
 }
 
 // scheduled sets n as its own seat and fails the test unless it was read back.
@@ -366,16 +368,46 @@ func TestARemovedSeatsFollowUpsGoWithIt(t *testing.T) {
 }
 
 // THE REQUESTER RIDES ON THE ROW AS THE CALLER COMPOSED IT: who the scheduling
-// turn worked for is read back whole, so the fire can recompose it. Mutation:
-// drop working_for from the apply's insert.
+// turn worked for, and the grants it held for them, are read back whole, an
+// empty set as empty, so the fire recomposes them within those grants.
+// Mutation: drop working_for from the apply's insert, or its grants.
 func TestTheRequesterRidesOnTheFollowUpsRow(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
-	spec := oneShot("ana")
-	spec.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"}
-	f := n.scheduled(spec)
-	if f.WorkingFor == nil || f.WorkingFor.Kind != types.WorkingForSeat || f.WorkingFor.Seat != "founder" {
-		t.Errorf("the follow-up works for %+v; want the founder's seat", f.WorkingFor)
+	for _, held := range [][]iam.Grant{{iam.GrantWorklet}, {}} {
+		spec := oneShot("ana")
+		spec.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder", Grants: &held}
+		f := n.scheduled(spec)
+		if w := f.WorkingFor; w == nil || w.Kind != types.WorkingForSeat || w.Seat != "founder" ||
+			w.Grants == nil || !slices.Equal(*w.Grants, held) {
+			t.Errorf("the follow-up works for %+v; want the founder's seat within %v", w, held)
+		}
+	}
+}
+
+// A FOLLOW-UP ALWAYS NAMES WHOM IT WORKS FOR, and a seat requester with the
+// grants its scheduling turn held for them: the writer refuses either left
+// out, naming it, and writes nothing. Mutation: let a set name nobody it
+// works for, or a seat with no grants, and a row is written.
+func TestAFollowUpAlwaysNamesWhomItWorksFor(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	for name, tc := range map[string]struct {
+		w    *types.WorkingFor
+		says string
+	}{
+		"nobody named":          {nil, "always names whom it works for"},
+		"a seat without grants": {&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"}, "grants"},
+	} {
+		spec := oneShot("ana")
+		spec.WorkingFor = tc.w
+		_, err := n.writer.SetFollowUp(t.Context(), seatCall("ana"), spec)
+		if !errors.Is(err, executordomain.ErrInvalid) || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: set = %v; want %v saying %q", name, err, executordomain.ErrInvalid, tc.says)
+		}
+	}
+	if got := n.followUps("ana"); len(got) != 0 {
+		t.Errorf("a refused follow-up was written: %+v", got)
 	}
 }
 

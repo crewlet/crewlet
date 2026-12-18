@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -300,7 +301,7 @@ func (d *piEvents) Line(line []byte) {
 			d.entry(*ev.Entry)
 		}
 	case "auto_retry_start":
-		d.lost = d.lost || !piRefused.MatchString(ev.ErrorMessage) && !piUnsent.MatchString(ev.ErrorMessage)
+		d.lost = d.lost || !piRefused().MatchString(ev.ErrorMessage) && !piUnsent().MatchString(ev.ErrorMessage)
 		d.transcript.add(activityline.Words(activityline.TagError, fmt.Sprintf("retrying (attempt %d of %d): %s",
 			ev.Attempt, ev.MaxAttempts, firstLine(ev.ErrorMessage, transcriptDetailLimit))))
 	case "compaction_end":
@@ -472,13 +473,17 @@ func (d *piEvents) InFlight() int { return 0 }
 // with `500: ` where a connection dropped mid-reply says `terminated: …`. pi
 // states a retry's cause in words alone, and a client that gives no status has
 // the refusal's own: throttled, over a quota or a rate, or overloaded.
-var piRefused = regexp.MustCompile(`(?i)^[45][0-9][0-9]\b|\bstatus(?: code)?:? [45][0-9][0-9]\b` +
-	`|throttl|rate.?limit|too many requests|quota|overloaded|service.?unavailable|internal.?server.?error`)
+var piRefused = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^[45][0-9][0-9]\b|\bstatus(?: code)?:? [45][0-9][0-9]\b` +
+		`|throttl|rate.?limit|too many requests|quota|overloaded|service.?unavailable|internal.?server.?error`)
+})
 
 // piUnsent matches those of one whose connection was never made, so that no
 // vendor was sent it: Node's codes for a refused port (measured on 1.6.0) and an
 // unknown host.
-var piUnsent = regexp.MustCompile(`\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b`)
+var piUnsent = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b`)
+})
 
 // lostRequest implements [requestLoser]: pi runs no sub-agent of its own.
 func (d *piEvents) lostRequest() bool { return d.lost }
@@ -554,7 +559,7 @@ func (d *piEvents) Result() sandbox.Result {
 		res.Error = "the seat's tools never reached the model: " + d.hidden
 	case d.capped > 0 && d.aborted:
 		res.Error = fmt.Sprintf("this run reached its turn cap of %d model turns and was stopped", d.capped)
-		res.RoundCapped = true
+		res.StoppedAtCap = true
 	case d.overflowFailed != "":
 		res.Error = "the conversation outgrew the model's context and pi could not compact it: " + d.overflowFailed
 		res.ContextExhausted = true

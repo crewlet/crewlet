@@ -48,8 +48,9 @@ a local box.
 
 **The pod reaps what its execs leave.** The pod shares its process namespace,
 so its pause process is PID 1 and reaps a background job its exec shell
-orphaned. A job's process group is recorded in the box's state directory,
-which pause, the job's end and its kill read.
+orphaned. When a job started is recorded in the box's state directory, by
+which pause, a keep and the job's kill tell its processes from the box's
+others (`internal/sandbox`'s `sweep.go`).
 
 **The run's secrets ride the box's Secret, never the pod's spec or an exec.**
 The run's environment is the per-box Secret, owned by the pod so it goes with

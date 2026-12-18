@@ -132,7 +132,7 @@ type Role struct {
 
 	// Sandbox is what this seat's executor box reads beyond the engine-wide
 	// catalogue. See [RoleSandbox].
-	Sandbox *RoleSandbox `yaml:"sandbox,omitempty" json:"sandbox,omitempty" desc:"What this seat's executor box reads beyond providers.sandbox: setup, env, optional_keys, mcp, pause_ttl_seconds, max_turns, max_concurrent_runs, browser. Absent = the engine-wide settings only."`
+	Sandbox *RoleSandbox `yaml:"sandbox,omitempty" json:"sandbox,omitempty" desc:"What this seat's executor box reads beyond providers.sandbox: setup, env, optional_keys, mcp, pause_ttl_seconds, max_turns, hold_check_seconds, max_concurrent_runs, browser. Absent = the engine-wide settings only."`
 
 	// Placement constrains which nodes may run this seat; absent is
 	// anywhere, which is what a single-process deployment always means.
@@ -324,6 +324,13 @@ type RoleSandbox struct {
 	// "say nothing" would be the same zero.
 	MaxTurns *int `yaml:"max_turns,omitempty" json:"max_turns,omitempty" js:"min=0" desc:"Agentic-round cap for one of this seat's executor runs. Unset = providers.sandbox.default_max_turns; 0 = uncapped."`
 
+	// HoldCheckSeconds is how often this seat's agent is asked again whether to
+	// keep a run open for what its finished turn left running. UNSET inherits
+	// providers.sandbox.default_hold_check_seconds; under [MinHoldCheckSeconds]
+	// and past [MaxHoldCheckSeconds] is refused. A pointer, so a seat that names
+	// the default and one that says nothing stay apart on a round trip.
+	HoldCheckSeconds *int `yaml:"hold_check_seconds,omitempty" json:"hold_check_seconds,omitempty" js:"min=60;max=86400" desc:"How often this seat's agent is asked again whether to keep a run open for the work its finished turn left running; no answer ends the run. Unset = providers.sandbox.default_hold_check_seconds."`
+
 	// MaxConcurrentRuns caps how many of this seat's executor runs hold it at
 	// once, at most one per conversation (ADR-0169). UNSET is
 	// [org.DefaultMaxConcurrentRuns]; 0 or less is refused, since a seat that
@@ -401,6 +408,12 @@ func (s *RoleSandbox) validate(path Path) error {
 		p.add(at(path, "max_turns"), ErrOutOfRange,
 			"%d (a round cap cannot be negative; omit the field to inherit "+
 				"the provider default, or set 0 for uncapped)", *s.MaxTurns)
+	}
+	if n := s.HoldCheckSeconds; n != nil && !holdCheckInRange(*n) {
+		p.add(at(path, "hold_check_seconds"), ErrOutOfRange,
+			"%d (a held run is checked at most once a minute and at least once a "+
+				"day; omit the field to inherit the provider default, or set it "+
+				"from %d to %d)", *n, MinHoldCheckSeconds, MaxHoldCheckSeconds)
 	}
 	if s.MaxConcurrentRuns != nil && *s.MaxConcurrentRuns < 1 {
 		p.add(at(path, "max_concurrent_runs"), ErrOutOfRange,
@@ -820,6 +833,7 @@ func (r *Role) Seat() *org.Role {
 		seat.Sandbox = &org.RoleSandbox{
 			PauseTTLSeconds:   s.PauseTTLSeconds,
 			MaxTurns:          s.MaxTurns,
+			HoldCheckSeconds:  s.HoldCheckSeconds,
 			MaxConcurrentRuns: s.MaxConcurrentRuns,
 			Setup:             seatSetupSteps(s.Setup),
 			MCP:               org.RoleSandboxMCP{Servers: append([]string(nil), s.MCP.Servers...)},

@@ -32,6 +32,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcprelay"
 	"github.com/crewlet/crewlet/internal/observe"
@@ -2382,6 +2383,24 @@ func TestValidateLocatesAnEntrysProfileRefusal(t *testing.T) {
 				t.Errorf("problems = %+v, want one at %s", report.Problems, tc.path)
 			}
 		})
+	}
+}
+
+// A JOB'S SUPERVISOR IS DISPATCHED UNDER THE NAME A BOX STARTS IT BY, as the
+// relay is below: renamed on one side, every direct job would be a command the
+// binary answers `unknown command` to, and end with nothing run.
+//
+// And it refuses a command line no box writes by its own words, before any
+// logging is set up from an environment that is the box's.
+func TestAJobsSupervisorIsDispatchedUnderItsOwnName(t *testing.T) {
+	t.Parallel()
+	if !slices.Contains(dispatchedCommands(t), jobsupervisor.Command) {
+		t.Fatalf("runIn() dispatches no %q, the command every direct job is started under", jobsupervisor.Command)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{jobsupervisor.Command}, &stdout, &stderr); err == nil ||
+		!strings.Contains(stderr.String(), "usage: crewlet "+jobsupervisor.Command) {
+		t.Fatalf("a supervisor with nothing to run ended %v, saying %q; want its usage", err, stderr.String())
 	}
 }
 

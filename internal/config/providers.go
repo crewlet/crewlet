@@ -227,6 +227,12 @@ type LLMProvider struct {
 	// ([harnessprofile.Effort]). Empty passes none: the harness's own default.
 	Effort string `yaml:"effort,omitempty" json:"effort,omitempty" desc:"Reasoning effort, in the harness's own levels (claude-code: low, medium, high, xhigh, max). Refused on a harness with no such setting, or a level it does not take. Absent: the harness's default."`
 
+	// Workflows turns on the harness's own multi-agent workflows, a script that
+	// starts many agents at once, for the runs launched on this entry. OFF UNLESS
+	// SET: one call can spend what many runs do. Refused on every harness
+	// ([LLMProvider.validateWorkflows]).
+	Workflows bool `yaml:"workflows,omitempty" json:"workflows,omitempty" desc:"Turn on the harness's own multi-agent workflows in executor runs on this entry (default off). Refused on every harness: this release supports turning on none's."`
+
 	// RunIn is WHERE a run launched on this entry happens, naming a cell of
 	// providers.sandbox. Empty takes the catalogue's default.
 	//
@@ -787,14 +793,16 @@ func (c *Company) validateLLMCredentials() error {
 	return p.err()
 }
 
-// validateLLMModels is [LLMProvider.validateModel] and
-// [LLMProvider.validateEffort] over every entry of the company, in key order.
+// validateLLMModels is [LLMProvider.validateModel],
+// [LLMProvider.validateEffort] and [LLMProvider.validateWorkflows] over every
+// entry of the company, in key order.
 func (c *Company) validateLLMModels() error {
 	var p problems
 	for _, key := range sortedKeys(c.Providers.LLM) {
 		spec := c.Providers.LLM[key]
 		p.wrap(spec.validateModel(entryPath(key)))
 		p.wrap(spec.validateEffort(entryPath(key)))
+		p.wrap(spec.validateWorkflows(entryPath(key)))
 	}
 	return p.err()
 }
@@ -830,6 +838,29 @@ func (l *LLMProvider) validateEffort(path Path) error {
 	default:
 		p.add(at(path, "effort"), ErrUnknownValue, "%s", problem)
 	}
+	return p.err()
+}
+
+// workflowsUnheld is the harnesses with multi-agent workflows of their own this
+// build turns on for no run: one is admitted once a run is shown to charge its
+// agents, hold them to its turn cap and wait for them.
+var workflowsUnheld = []Harness{HarnessClaudeCode, HarnessAntigravityCLI, HarnessCopilot, HarnessGrok,
+	HarnessMuseCode, HarnessKimiCode}
+
+// validateWorkflows refuses an entry that turns on workflows its harness has not,
+// or ones this build does not turn on ([workflowsUnheld]). ADMISSION, like
+// validateEffort: a newer peer may turn them on, and this build runs the entry
+// as if the field were not set.
+func (l *LLMProvider) validateWorkflows(path Path) error {
+	if !l.Workflows || (l.Harness != "" && !l.Harness.Valid()) {
+		return nil
+	}
+	why := "has no multi-agent workflows of its own"
+	if slices.Contains(workflowsUnheld, Harness(l.HarnessName())) {
+		why = "has multi-agent workflows this release does not support turning on"
+	}
+	var p problems
+	p.add(at(path, "workflows"), ErrConflict, "the %s harness %s. Remove the field", l.HarnessName(), why)
 	return p.err()
 }
 

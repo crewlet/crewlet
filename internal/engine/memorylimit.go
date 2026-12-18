@@ -42,24 +42,24 @@ type gitletMemory struct {
 // executor's pools it runs, its store's connections and how its page cache is
 // sized. Gitlet's reserve and the runtime's limit both read it.
 func (e *Engine) budgetNode(boot *config.Bootstrap) nodebudget.Node {
-	var harnesses []string
-	if held := e.boxHarnesses.Load(); held != nil {
-		harnesses = *held
+	var runs []config.HostRun
+	if held := e.hostRuns.Load(); held != nil {
+		runs = *held
 	}
 	return nodebudget.Node{Work: gitWork(e.profile, boot),
 		Conns: storeOptions(boot, 0).NodeConnections(heldLogs(boot)), PageCacheSized: pageCacheSized(),
-		Harnesses: harnesses, BoxRuns: boot.Node.MaxBoxRuns,
+		Runs: runs, BoxRuns: boot.Node.MaxBoxRuns,
 		LiveAdvancesAtMost: e.liveAdvancesAtMost, LiveAdvancesAtMostBy: e.liveAdvancesBy,
 		RestoresAtMost: e.restoresAtMost, RestoresAtMostBy: e.restoresBy}
 }
 
-// holdBoxHarnesses keeps the harnesses c runs in boxes on this node's host as
+// holdHostRuns keeps the kinds of run c makes in boxes on this node's host as
 // the node's, once a process: the first company's, since the lines sized from
 // them are (Gitlet's lanes are sized once, by its pool). A later company that
 // places a heavier harness is told so ([Engine.boxesWanted]).
-func (e *Engine) holdBoxHarnesses(c *config.Company) {
-	held := c.HostHarnesses()
-	e.boxHarnesses.CompareAndSwap(nil, &held)
+func (e *Engine) holdHostRuns(c *config.Company) {
+	held := c.HostRuns()
+	e.hostRuns.CompareAndSwap(nil, &held)
 }
 
 // explicitLimitSaid logs an explicit GOMEMLIMIT once a process.

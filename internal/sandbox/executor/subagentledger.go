@@ -135,10 +135,9 @@ func (l *subagentLedger) subagentGap() types.SubagentGap {
 	return ""
 }
 
-// subagentUnpaid implements [subagentGapper]. NOT ONE THE MAIN AGENT STOPPED
-// ITSELF, or went on from: it cost the run no answer, and whether a request of
-// its own was out is read as any request's is (requestended.go).
-func (l *subagentLedger) subagentUnpaid() bool {
+// subagentWorked implements [subagentWorker]. NOT ONE THE MAIN AGENT STOPPED
+// ITSELF, or went on from: it cost the run no answer.
+func (l *subagentLedger) subagentWorked() bool {
 	for _, state := range l.open.m {
 		if !state.ended || state.stopped {
 			return true
@@ -152,10 +151,13 @@ func (l *subagentLedger) subagentUnpaid() bool {
 type subagentGapper interface {
 	// subagentGap is the run's [sandbox.Result.SubagentGap].
 	subagentGap() types.SubagentGap
-	// subagentUnpaid is whether one was cut at work: the request it had in
-	// flight states no usage anywhere, so the run's spend may fall short.
-	subagentUnpaid() bool
 }
+
+// subagentWorker is a decoder that knows whether one of its run's sub-agents was
+// cut at work. THAT ALONE LEAVES NO SPEND OUT: one ended inside a tool had every
+// request answered, so the run is short by it only where a request was out too,
+// as its harness says of any ([lostSignsOf]).
+type subagentWorker interface{ subagentWorked() bool }
 
 // subagentsOnRecord is a decoder that learns whether its run's sub-agents were
 // heard from the harness's records, not its stream, and whether this run may

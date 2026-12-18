@@ -438,7 +438,7 @@ var wireTags = map[string][]string{
 	"agent_turn_steered":            {"agent_handle", "agent_id", "boundary", "iteration", "launch_id", "note", "note_id", "operator_id", "outcome", "phase", "retold", "role", "round", "sent_at", "steered_by", "steered_by_kind", "turn_id", "work_key"},
 	"agent_turn_browser_held":       {"agent_handle", "agent_held_off", "agent_id", "armed_at", "box_report", "cut", "ended_by", "epoch", "from", "hubs", "latency", "launch_id", "model_refused", "note", "origins", "person", "result", "role", "tabs_closed", "tabs_more", "tabs_opened", "to", "turn_id", "work_key"},
 	"agent_turn_joined":             {"agent_handle", "agent_id", "boundary", "iteration", "launch_id", "outcome", "owes_answer", "role", "sent_at", "trigger_ids", "turn_id", "wake_id", "work_key", "written_by", "written_by_kind", "written_on"},
-	"executor_answer_given":         {"agent_handle", "agent_id", "answer", "answered_by", "answered_by_kind", "approval", "choice", "delegated_rule", "fold_in", "launch_id", "operator_id", "turn_id"},
+	"executor_answer_given":         {"agent_handle", "agent_id", "answer", "answered_by", "answered_by_kind", "approval", "choice", "delegated_rule", "launch_id", "operator_id", "turn_id"},
 	"executor_wait_over":            {"agent_handle", "agent_id", "launch_id", "turn_id"},
 	"executor_browser_watched":      {"actor", "actor_kind", "agent_handle", "agent_id", "duration_ms", "ended_by", "launch_id", "operator_id", "phase", "run_turn_id", "session"},
 	"executor_browser_controlled":   {"actor", "actor_kind", "agent_handle", "agent_id", "epoch", "launch_id", "noted", "operator_id", "phase", "result", "run_turn_id"},

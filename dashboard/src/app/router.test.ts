@@ -615,7 +615,6 @@ describe("the resolver", () => {
       [`ask:${uuid}`, ["inbox", "ask", uuid]],
       ["run:turn-7", ["inbox", "run", "turn-7"]],
       ["run:turn-7:q1", ["inbox", "run", "turn-7", "q1"]],
-      ["fold_in:fold-1", ["inbox", "fold_in", "fold-1"]],
       ["seat:pm", ["inbox", "seat", "pm"]],
       ["condition:seat-state-pm", ["inbox", "condition", "seat-state-pm"]],
       [`notice:${uuid}`, ["inbox", "notice", uuid]],

@@ -218,6 +218,11 @@ type recordCount struct {
 	seen  int
 	rec   recordTally
 	most  sandbox.RequestCount
+	// mostSteps is the most steps the record's tally showed ([stepTally]),
+	// held as most is: a tally started again where the record shrank shows
+	// fewer until it has read them again, and the steps beside most are
+	// those most counted, never the tally's of the moment.
+	mostSteps int
 
 	// earlier asks for the lines skipped to be tallied too, into before: what
 	// the session's earlier runs recorded, which the collection alone reads.
@@ -276,6 +281,9 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 		InFlight:  c.inFlight,
 		Undecided: max(c.most.Undecided, c.rec.undecided()),
 	}
+	if t, ok := c.rec.(stepTally); ok {
+		c.mostSteps = max(c.mostSteps, t.steps())
+	}
 	if err != nil {
 		return c.most, fmt.Errorf("executor: reading the run's record to count its requests: %w", err)
 	}
@@ -283,6 +291,15 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 		return c.most, c.oneVersion(body, size)
 	}
 	return c.most, nil
+}
+
+// steps is the most steps the record showed ([recordCount.mostSteps]), every
+// request it counted for a tally that does not tell them apart.
+func (c *recordCount) steps() int {
+	if _, ok := c.rec.(stepTally); ok {
+		return c.mostSteps
+	}
+	return c.most.Requests
 }
 
 // next is the tally the record's next line goes to: the run's own past the
@@ -491,9 +508,9 @@ type spendGap struct {
 // own. A record unread, missing or behind its stream leaves the stream's
 // figure, a lower bound; one with lines or tokens it could not read is short
 // too: each cut, or unknown where the charge is nothing. A record charged
-// whole clears the stream's gap, its figure replacing the stream's, but a cut
-// sub-agent's; a stream whose own gap is unknown keeps it. Each case names its
-// own reason, so the record, the alarm and the gap metric say it.
+// whole clears the stream's gap, its figure replacing the stream's; a stream
+// whose own gap is unknown keeps it. Each case names its own reason, so the
+// record, the alarm and the gap metric say it.
 func (g spendGap) mark(spent *runSpend, unread sandbox.WithheldReason, gap types.SpendGap, why types.SpendGapWhy) (
 	types.SpendGap, types.SpendGapWhy) {
 	short := func(w types.SpendGapWhy) (types.SpendGap, types.SpendGapWhy) {
@@ -517,9 +534,6 @@ func (g spendGap) mark(spent *runSpend, unread sandbox.WithheldReason, gap types
 		return short(types.SpendWhyRecordLineUnread)
 	case g.charged && g.uncharged > 0:
 		return short(types.SpendWhyRecordTokensUnread)
-	case g.charged && why == types.SpendWhySubagentCut:
-		// A REQUEST IN FLIGHT AS THE RUN ENDED is in no record either.
-		return short(why)
 	case g.charged:
 		return "", ""
 	}

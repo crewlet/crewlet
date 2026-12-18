@@ -95,7 +95,7 @@ func qwenCheckoutsEntry(paths Paths) map[string]any {
 func qwenCheckoutsGate(paths Paths) string {
 	h := QwenCode{}.checkoutHome(paths)
 	q := shellword.Quote
-	return "qrestore() { " + h.saySkipped() + "; " + QwenCode{}.homeRestore(paths) + "; }; trap qrestore EXIT\n" +
+	return "qrestore() { " + h.saySkipped() + "; " + QwenCode{}.homeRestore(paths) + `; [ -z "${qd-}" ] || qrgone; }; trap qrestore EXIT` + "\n" +
 		`trap 'end "$harness"; qrestore; trap - EXIT; exit 143' TERM; trap 'end "$harness"; qrestore; trap - EXIT; exit 130' INT; ` +
 		`trap 'end "$harness"; qrestore; trap - EXIT; exit 129' HUP` + "\n" +
 		"qn=$(node " + q(paths.QwenHelper()) + " checkouts " + q(paths.QwenContextHomes()) + " " +

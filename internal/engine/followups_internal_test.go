@@ -10,6 +10,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
@@ -17,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
@@ -89,20 +94,82 @@ func TestAFollowUpsTurnWorksForItsCarrierWhateverItsWordsSay(t *testing.T) {
 			FollowUp: &types.FollowUpFire{ID: uuid.NewString(), Seat: "swe", Task: widening, WorkingFor: w}},
 			events.TraceContext{})}
 	}
-	person := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
+	person := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &[]iam.Grant{iam.GrantWorklet}}
 	token := &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci",
 		Apps: []iam.Grant{iam.GrantWorklet}}
+	stranger := &types.WorkingFor{Kind: types.WorkingForStranger}
 	for name, tc := range map[string]struct {
 		evs  []*events.Event
 		want *types.WorkingFor
 	}{
 		"scheduled working for a person":     {fire(person), person},
 		"scheduled working for a credential": {fire(token), token},
-		"scheduled working for nobody":       {fire(nil), nil},
+		"scheduled working for nobody":       {fire(&types.WorkingFor{Kind: types.WorkingForNobody}), nil},
+		"naming nobody it works for":         {fire(nil), stranger},
+		"a person without the grants held":   {fire(&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}), stranger},
 	} {
 		if got := workingForIn(tc.evs); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: the turn works for %+v, want exactly %+v", name, got, tc.want)
 		}
+	}
+}
+
+// NOBODY IS A FOLLOW-UP'S CARRIER ALONE: on a colleague's ask, its answer, a
+// pickup or an agent's write, the nobody kind is a stranger's, and only a
+// follow-up's fire reads it as the seat's own work. Mutation: honour it in
+// builtin.WorkingForCeiling, or pass a follow-up's on as it is, and a case
+// is red.
+func TestOnlyAFollowUpsFireReadsNobodyAsTheSeatsOwnWork(t *testing.T) {
+	t.Parallel()
+	nobody := &types.WorkingFor{Kind: types.WorkingForNobody}
+	writer := &types.NotificationWriter{Kind: iam.ActorAgent, Seat: "ops", WorkingFor: nobody}
+	var tc events.TraceContext
+	for name, c := range map[string]struct {
+		ev   *events.Event
+		want authz.CeilingKind
+	}{
+		"a colleague's ask": {events.New(types.A2ARequest{WorkingFor: nobody}, tc), authz.CeilingStranger},
+		"an answer":         {events.New(types.A2AMessage{WorkingFor: nobody}, tc), authz.CeilingStranger},
+		"a pickup":          {events.New(types.WorkPickup{WorkingFor: nobody}, tc), authz.CeilingStranger},
+		"an agent's write":  {events.New(types.ExternalNotification{Writer: writer}, tc), authz.CeilingStranger},
+		"a follow-up's fire": {events.New(types.TaskAssigned{FollowUp: &types.FollowUpFire{ID: uuid.NewString(),
+			Seat: "swe", Task: "Read the alerts.", WorkingFor: nobody}}, tc), authz.CeilingNone},
+	} {
+		turn := &turnctx.Turn{WorkingFor: workingForIn([]*events.Event{c.ev})}
+		got, err := builtin.CeilingOfTurn(t.Context(), turn, nil)
+		if err != nil || got.Kind != c.want {
+			t.Errorf("%s: the turn's ceiling is %v (%v), want %v", name, got.Kind, err, c.want)
+		}
+	}
+}
+
+// A FOLLOW-UP'S FIRE SENT AGAIN IS DROPPED ONCE ITS FIRST SEND WAS WORKED:
+// every send carries the event id its fire's key derives
+// (schedule.FollowUpEventID), and the completion ledger, the fleet's and
+// durable, keys a delivery on it. Mutation: let the ledger leave a task's
+// fire out, or derive the id from anything but the key, and the second send
+// runs.
+func TestAFollowUpsFireSentAgainIsDroppedOnceItsFirstWasWorked(t *testing.T) {
+	t.Parallel()
+	key := schedule.FireKey{FireMinute: schedule.FireMinute{Scope: types.ScheduleScopeFollowUp,
+		ScopeID: uuid.NewString(), FireLabel: executordomain.FollowUpOnceLabel}, TargetHandle: "swe"}
+	key.ScheduleName = key.ScopeID
+	send := func() *events.Event {
+		ev := events.New(types.TaskAssigned{Agent: "a1", FollowUp: &types.FollowUpFire{ID: key.ScopeID,
+			Seat: "swe", Task: "Read the alerts.", WorkingFor: &types.WorkingFor{Kind: types.WorkingForStranger}}},
+			events.TraceContext{})
+		ev.ID = schedule.FollowUpEventID(key)
+		return ev
+	}
+	ledger := ledgerstore.NewMemoryCompletions()
+	d := &Dispatcher{Completions: ledger, Ledgered: inbox.Ledgered}
+	first := send()
+	if err := ledger.Record(t.Context(), "swe", inbox.WorkKeyFor([]*events.Event{first}, inbox.Ledgered),
+		"turn-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if surviving, _ := d.dropWorked(t.Context(), "swe", []*events.Event{send()}); len(surviving) != 0 {
+		t.Error("a follow-up's fire sent again runs a second turn")
 	}
 }
 

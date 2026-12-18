@@ -108,6 +108,12 @@ const pollFloorMs = backoffFirstMs
 const toolsPollMs = 100
 const toolsSlackMs = 1_000
 
+// recordPollMs is how often a capped run's agents' records are read for its
+// count beside each step's start (stepped): it bounds how late a request only a
+// record shows (a compaction, a sub-agent's step whose frame is late) is
+// counted, and a quarter of a second is well under one model request.
+const recordPollMs = 250
+
 // endBoundMs bounds each step of an asked end — the cancel, then the server's
 // stop — within the five seconds the script gives the driver (JobStopGrace).
 const endBoundMs = 1_500
@@ -127,8 +133,8 @@ const handPrefix = "crewlet-checkouts-"
 
 // webTools is Kimi's own web tools, posted with the brief and every steered
 // note as the session's disabled_tools on a web-denied run, which every agent
-// of the session is held to, a subagent included; any other run posts none,
-// so a session a denied run carried here gets its web back (kimi.go,
+// of the session is held to, a subagent included; any other run leaves them
+// out, so a session a denied run carried here gets its web back (kimi.go,
 // kimiWebTools).
 const webTools = ["FetchURL", "WebSearch"]
 
@@ -137,39 +143,80 @@ const webTools = ["FetchURL", "WebSearch"]
 // its own a run can set, so an uncapped one never ends (kimi.go, kimiGoalTools).
 const goalTools = ["CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal"]
 
-// disabledTools is the session's disabled_tools for this run ([webTools],
-// [goalTools]).
+// workflowTools is Kimi's multi-agent workflow, posted as the session's
+// disabled_tools on every run beside the allowlist that leaves it out (kimi.go,
+// kimiWorkflowTools, says which of the two was measured).
+const workflowTools = ["AgentSwarm"]
+
+// disabledTools is the session's disabled_tools for this run ([workflowTools],
+// [webTools], [goalTools]).
 function disabledTools() {
-  return [...(settings.webDenied ? webTools : []), ...(settings.turnCap > 0 ? [] : goalTools)]
+  return [...workflowTools, ...(settings.webDenied ? webTools : []), ...(settings.turnCap > 0 ? [] : goalTools)]
 }
 
-// stepped holds the run to its turn cap across its turns, a goal's included,
-// counting the main agent's steps (a model request each), as Kimi's own cap
-// (KIMI_LOOP_MAX_STEPS_PER_TURN) holds one turn alone. A cap-th step that is
-// also its turn's cap-th is Kimi's to stop exactly; one that earlier turns
-// brought on, any step past the cap, and any turn started once it is spent are
-// the driver's: it cancels the session as that step or turn begins. Kimi
-// honours a cancel 20 to 50 ms late, finishing the request in flight and
-// aborting the one it sends next (measured on 2.7.2; a cancel at a step's end
-// let a second through), so at most one past the cap is made, aborted, which
-// `crewlet.turn_cap` says on the stream (kimievents.go).
+// stepped holds the run to its turn cap across its turns and agents, a goal's
+// included, as Kimi's own cap (KIMI_LOOP_MAX_STEPS_PER_TURN) holds one turn of
+// one agent alone: it counts an agent's step (a model request each) as its
+// socket shows it begin, reads every agent's record then, and judges the count
+// (judged). A turn of the main agent's started once the cap is spent is
+// cancelled as it begins.
 function stepped(event) {
   if (!(settings.turnCap > 0)) return
+  const agent = event?.agent_id ?? "main"
   if (event?.type === "turn.started") {
-    if (capped) cancelAtCap()
+    if (capped && agent === "main") cancelAtCap()
     return
   }
   if (cancelled) return
   const index = event?.type === "turn.updated" ? event.step?.index : event?.item?.step_index
   const turn = event?.turn_id
-  if (!Number.isInteger(index) || typeof turn !== "string" || steps.has(turn + "/" + index)) return
-  steps.add(turn + "/" + index)
-  if (steps.size < settings.turnCap) return
-  capped = true
-  if (steps.size > settings.turnCap || index < settings.turnCap) cancelAtCap()
+  if (!Number.isInteger(index) || typeof turn !== "string" || steps.has(agent + "/" + turn + "/" + index)) return
+  steps.add(agent + "/" + turn + "/" + index)
+  streamed.set(agent, (streamed.get(agent) ?? 0) + 1)
+  if (agent === "main") mainIndex = Math.max(mainIndex, index)
+  readRecords()
 }
 
-// cancelAtCap cancels the main agent's turn at the run's turn cap (stepped), and
+// requests is the run's count against its cap, mirroring the engine's
+// (kimievents.go, kimiRequests): each agent's steps, the larger of those its
+// socket showed and those its record began, and every compaction beside them,
+// which no step holds. A sub-agent's socket steps, which the engine's stream
+// leaves out, make it count more than the engine, never less.
+function requests() {
+  let n = 0
+  for (const agent of new Set([...streamed.keys(), ...recorded.keys()])) n += Math.max(streamed.get(agent) ?? 0, recorded.get(agent) ?? 0)
+  for (const c of compacted.values()) n += c
+  return n
+}
+
+// readRecords reads what every agent's record has gained, then judges the count.
+function readRecords() {
+  try {
+    for (const [agent, file] of agentRecords()) if (fs.existsSync(file)) readRecord(agent, file)
+  } catch {
+    // Not written yet, or gone: the next read tries again.
+  }
+  judged()
+}
+
+// judged cancels the main agent's turn as the count rises to the cap. A cap-th
+// request that is the main agent's step at its turn's cap-th is Kimi's to stop
+// exactly, as every request then is that turn's; one that earlier turns, a
+// sub-agent or a compaction brought on, and any past the cap, are the
+// driver's. Kimi honours a cancel 20 to 50 ms late, finishing the request in
+// flight and aborting the one it sends next (measured on 2.7.2; a cancel at a
+// step's end let a second through), so at most one past the cap is made,
+// aborted, which `crewlet.turn_cap` says on the stream (kimievents.go).
+function judged() {
+  const n = requests()
+  if (cancelled || n <= counted) return
+  counted = n
+  if (n < settings.turnCap) return
+  capped = true
+  if (n > settings.turnCap || mainIndex < settings.turnCap) cancelAtCap()
+}
+
+// cancelAtCap cancels the main agent's turn at the run's turn cap (judged), and
 // any started since. ITS TURN ALONE: Kimi opens one to tell the main agent of a
 // sub-agent that a cancel of the background kills, at once, and that turn's
 // requests are past the cap (measured on 2.7.2: a cap of 3, 6 answered). What
@@ -183,7 +230,7 @@ function cancelAtCap() {
 function sayCapped() {
   if (cancelled) return
   cancelled = true
-  say({ type: "crewlet.turn_cap", requests: steps.size })
+  say({ type: "crewlet.turn_cap", requests: requests() })
 }
 
 // bindBoundMs bounds the wait for a fresh session's bound profile on disk, as a
@@ -230,11 +277,19 @@ const hands = new Set()
 let handing = Promise.resolve()
 let firing = false
 let again = false
-// steps is every model request of the run's main agent the session's events
-// started, by turn and step, every turn's together, a goal's included; capped
-// whether the run reached its turn cap, and cancelled whether the driver ended
-// the session there (stepped).
+// steps is every step the session's events showed an agent begin, by agent,
+// turn and step, and streamed how many of them each agent's are; recorded is
+// the steps each agent's record began past the run's start (skipRecords), and
+// compacted its compactions, a `usage.record` of scope `session`; mainIndex is
+// the highest step of a main agent's turn either showed. counted is the count
+// last judged (judged), capped whether the run reached its turn cap, and
+// cancelled whether the driver ended the session there.
 const steps = new Set()
+const streamed = new Map()
+const recorded = new Map()
+const compacted = new Map()
+let mainIndex = 0
+let counted = 0
 let capped = false
 let cancelled = false
 
@@ -308,6 +363,7 @@ async function run() {
 
   await subscribe()
   skipRecords()
+  if (settings.turnCap > 0) setInterval(readRecords, recordPollMs).unref()
   const briefID = briefPrefix + randomUUID()
   ours.add(briefID)
   const posted = await call("POST", `/api/v1/sessions/${sid}/prompts`, { prompt_id: briefID, content: [{ type: "text", text: brief }], disabled_tools: disabledTools() })
@@ -502,7 +558,7 @@ async function handOnce() {
       resolve(error ? "" : stdout)
     }),
   )
-  // NOTHING PAST THE TURN CAP (stepped): the steer would open a turn.
+  // NOTHING PAST THE TURN CAP (judged): the steer would open a turn.
   if (text === "" || life.signal.aborted || capped) return
   const id = handPrefix + randomUUID()
   hands.add(id)
@@ -709,9 +765,11 @@ async function subscribe() {
         const named = children(event).filter((id) => !agents.has(id))
         named.forEach((id) => agents.add(id))
         if (named.length > 0) ask(named)
-        if (event?.agent_id !== undefined && event.agent_id !== "main") return
-        if (kept.has(event?.type)) process.stdout.write(text.replace(/\n/g, " ") + "\n")
+        const main = event?.agent_id === undefined || event.agent_id === "main"
+        if (main && kept.has(event?.type)) process.stdout.write(text.replace(/\n/g, " ") + "\n")
+        // EVERY AGENT'S STEPS COUNT toward the cap, the main agent's alone printed.
         stepped(event)
+        if (!main) return
         if (event?.type === "item.updated" && event.set?.fields !== undefined) ran.add(event.item_id)
         if (event?.type === "item.ended" && event?.item?.type === "tool_call") hand()
         const why = refused === "" ? denial(event) : ""
@@ -765,6 +823,7 @@ function subagentsHold() {
     process.stderr.write("crewlet: what works in the background could not be read: " + err.message + "\n")
     return false
   }
+  if (settings.turnCap > 0) judged()
   if (!turning.get("main")) releaseAnswers()
   return turning.get("main") || atWork.size > 0
 }
@@ -816,10 +875,18 @@ function readRecord(agent, file) {
 }
 
 // noteRecord reads one line of agent's record: a background task but a shell
-// begun or ended, a step, and the main agent's turns.
+// begun or ended, a step or a compaction (requests), and the main agent's turns.
 function noteRecord(agent, line) {
   if (line.startsWith('{"type":"context.append_loop_event"')) {
-    if (line.includes('"event":{"type":"step.begin"')) for (const [id, task] of atWork) if (task.of === agent && task.told) atWork.delete(id)
+    if (!line.includes('"event":{"type":"step.begin"')) return
+    recorded.set(agent, (recorded.get(agent) ?? 0) + 1)
+    const step = parsed(line)?.event?.step
+    if (agent === "main" && Number.isInteger(step)) mainIndex = Math.max(mainIndex, step)
+    for (const [id, task] of atWork) if (task.of === agent && task.told) atWork.delete(id)
+    return
+  }
+  if (line.startsWith('{"type":"usage.record"')) {
+    if (parsed(line)?.usageScope === "session") compacted.set(agent, (compacted.get(agent) ?? 0) + 1)
     return
   }
   if (!/^\{"type":"(task\.started|task\.terminated|turn\.prompt|turn\.ended)"/.test(line)) return
@@ -843,6 +910,15 @@ function noteRecord(agent, line) {
   if (event.type === "task.started") atWork.set(taskId, { of: agent, agent: agentId, told: false })
   else if (agent === "main" && atWork.has(taskId)) atWork.set(taskId, { of: agent, agent: agentId, told: true })
   else atWork.delete(taskId)
+}
+
+// parsed is a record's line as JSON, undefined where it is none.
+function parsed(line) {
+  try {
+    return JSON.parse(line)
+  } catch {
+    return undefined
+  }
 }
 
 // settled is whether the session holds no active or queued prompt.
@@ -910,7 +986,7 @@ function poller(url) {
     for (const note of notes) {
       if (!wellFormed(note)) return { ok: false, admitted: admittedAny }
       if (note.seq <= cursor) continue
-      // NO NOTE PAST THE TURN CAP (stepped): a turn it opened would make
+      // NO NOTE PAST THE TURN CAP (judged): a turn it opened would make
       // requests past it, so the route is done, the note left unread.
       if (capped) {
         route.abort()

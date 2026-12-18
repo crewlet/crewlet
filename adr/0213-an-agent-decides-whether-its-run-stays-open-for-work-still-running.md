@@ -1,0 +1,78 @@
+# ADR-0213: An agent decides whether its run stays open for work still running
+
+- **Status:** accepted
+- **Authority:** `internal/sandbox`
+- **Enforced-by:**
+  - `internal/sandbox.TestAnAgentThatNeverAnswersIsLeftToTheDefaultPolicy`
+  - `internal/sandbox.TestAHoldEndsAtTheFirstCheckNobodyAnswers`
+  - `internal/sandbox.TestAnAgentsOwnWaitNeverPutsTheCheckOff`
+  - `internal/sandbox.TestAnAgentThatCannotAnswerIsNotAsked`
+  - `internal/sandbox.TestARunWhoseBoxStopsReportingIsEnded`
+  - `internal/api/mcpbridge.TestAHoldThatCannotBeAnsweredIsAskedAgain`
+  - `internal/api/mcpbridge.TestTheChoiceIsListedOnlyToARunThatIsAsked`
+  - `internal/engine.TestAHoldIsCheckedAsTheSeatSays`
+  - `internal/config.TestAHeldRunIsAlwaysChecked`
+- **Tag-status:** unreleased
+
+## The decision
+
+**A run whose main agent ends its turn with sub-agents or shells still running
+is held open, or ended, by what that agent chose.** It chooses with
+`finish_run`: `end` stops all of it, `keep_open` waits for the work it names.
+The box asks the engine as its main agent comes to rest, naming what still
+runs; the engine answers from the choice on the run's record: put this note to
+the agent, hold, or end.
+
+**Silence loses no more than it did.** An agent that chose nothing is asked
+twice. Then the default policy applies, one rule for every harness: its
+sub-agents are waited for, its shells end with the run. An agent with fewer
+than the two requests an ask costs left under its cap is not asked.
+
+**Nothing bounds a hold in all.** Every check interval (two hours unless the
+company or the seat says otherwise) the agent is asked again, and the hold goes
+on only while it answers that it should. A check nobody answers ends the run,
+and so does any other note its agent could not be given for a whole interval.
+A limit on the whole hold would cut a long build its agent is right to wait
+for, and one long enough not to would leave a hung command holding a seat for
+most of a day.
+
+**Waking later is no third choice.** A message, a colleague's answer, a watched
+item and a schedule each start the seat's next turn already, so an agent that
+wants one sets it and ends its run. A third value would be a second way to
+write the same record.
+
+## Why the engine answers, and not the box
+
+The choice arrives over the run's bridge at whichever node holds the seat, and
+a run outlives that node: state kept in the box would be read by nothing but
+the box, and one answer per harness would be eleven copies of one rule. On the
+run's record, any node answers the same, and the dashboard shows what a run is
+held for from the same fields.
+
+**An unreachable engine is never the agent's silence, nor the box's.** A box
+turned away, by a store that did not answer or a seat on its way to another
+node, asks again. Only an answer, or a run that is over, ends it. An end is kept
+on the record, so a box that lost it is told it again.
+
+**A silent box is the engine's to end.** It can ask its agent nothing, so no
+check would end its run. The node that launched it times the silence in its own
+memory, so a node that was itself away does not read its absence as the box's.
+Past the bound on every other silence of a run's host it asks the box when it
+last tried to report, and ends the run only where that too is as long ago, or
+where the box could not be read to say for as long again, recorded as that. A try
+is no report, though: where none has landed for a whole check interval, the
+agent was not asked again, and the run ends as that too. A report the engine
+itself turned away, as while the seat moves, starts that interval over.
+
+**An id nobody lists is asked about, not refused.** `finish_run` cannot tell a
+mistyped id from work started in the same turn, which no box has listed yet. The
+box's next list can, so the agent is told then, and until it answers the run is
+held for everything.
+
+## Consequences
+
+- A runner asks only once it can list what runs, put a note in front of its
+  resting agent and end its harness cleanly. Until then its run ends as its own
+  script and its harness have it, which wait for sub-agents to differing
+  degrees, and `finish_run` is not listed to it.
+- A held seat is busy: its next message waits or reaches the run as a note.

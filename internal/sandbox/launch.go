@@ -536,6 +536,10 @@ type OpenedJob struct {
 	// THE RUNNER'S, NEVER THE ROW'S, as CallIDMeta is.
 	CallCeiling time.Duration
 
+	// AsksHold is whether the job's box asks what to do with the work its main
+	// agent leaves running ([HoldAsker]): the runner's, as CallIDMeta is.
+	AsksHold bool
+
 	// ParkedCalls is how many calls the job is parked on already, as its row
 	// holds them ([PendingRun.ParkedCalls]): zero for a job just opened, and
 	// the row's count for one a node serves again after taking its seat over.
@@ -568,6 +572,8 @@ const (
 type JobTerms struct {
 	CallIDMeta  string
 	CallCeiling time.Duration
+	// AsksHold is [HoldAsker]'s.
+	AsksHold bool
 }
 
 // NamedJob is the job r's row names, as what serves its box is told it
@@ -580,7 +586,7 @@ type JobTerms struct {
 // round, nor without what its runner states of its calls.
 func (r PendingRun) NamedJob(lastSeq int, terms JobTerms) OpenedJob {
 	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: terms.CallIDMeta,
-		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls)}
+		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls), AsksHold: terms.AsksHold}
 	if RelaysScreen(r.Launch.Browser) {
 		job.Browser = JobBrowserReady
 	}

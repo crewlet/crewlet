@@ -95,7 +95,7 @@ type FollowUp struct {
 	Until    time.Time
 
 	// WorkingFor is who the scheduling turn worked for, as its gate's ceiling
-	// composed it (ADR-0109); nil for the seat's own work.
+	// composed it (ADR-0109); the nobody kind for the seat's own work.
 	WorkingFor *types.WorkingFor
 
 	// ByKind and By are who scheduled it (as iam.ActorFor records a
@@ -188,19 +188,21 @@ func pendingFollowUps(ctx context.Context, tx *sql.Tx, handle string) (int, erro
 func applyFollowUpSet(ctx context.Context, tx *sql.Tx, c applyContext, p FollowUpSet) (int, error) {
 	// AN ID IN ITS ONE SPELLING, as a turn's is ([canonicalTurn]), so one
 	// follow-up is never two rows.
+	// AND WHOM IT WORKS FOR, always: a record that names nobody, or a seat
+	// without its grants, writes nothing ([FollowUpCarrierFault]). A kind
+	// this build does not know is kept, a newer peer's, and read as a
+	// stranger's where it fires.
 	if !present(p.Handle) || !present(p.Turn) || p.Task == "" || p.Next.IsZero() || p.Until.IsZero() ||
-		!canonicalTurn(p.ID) {
+		!canonicalTurn(p.ID) || p.WorkingFor == nil ||
+		p.WorkingFor.Kind == types.WorkingForSeat && p.WorkingFor.Grants == nil {
 		return 0, nil
 	}
-	workingFor := ""
-	if p.WorkingFor != nil {
-		encoded, err := json.Marshal(p.WorkingFor)
-		if err != nil {
-			return 0, fmt.Errorf("executordomain: encode %s's follow-up %s's requester at %s: %w",
-				p.Handle, p.ID, c.position, err)
-		}
-		workingFor = string(encoded)
+	encoded, err := json.Marshal(p.WorkingFor)
+	if err != nil {
+		return 0, fmt.Errorf("executordomain: encode %s's follow-up %s's requester at %s: %w",
+			p.Handle, p.ID, c.position, err)
 	}
+	workingFor := string(encoded)
 	res, err := tx.ExecContext(ctx, putFollowUpStatement, p.Handle, p.ID, p.Turn, p.ConversationKey, p.Task,
 		encodedInstant(p.At), p.Cron, p.Timezone, store.EncodeTime(p.Until), workingFor,
 		string(c.record.ActorKind), c.record.Actor, c.at(), c.packed, store.EncodeTime(p.Next))

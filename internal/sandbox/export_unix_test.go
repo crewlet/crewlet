@@ -19,3 +19,10 @@ func GroupStopped(t *testing.T, pgid, leader int) (bool, map[int][]string) {
 	group := groupThreads(t, pgid)
 	return stoppedTree(group, leader), group
 }
+
+// ContainerBoxOn is a container box whose stand-in runtime runs each `exec`'s
+// command, "$@", as the shell text run does ([containerRigOn]).
+func ContainerBoxOn(t *testing.T, run string) Sandbox {
+	t.Helper()
+	return containerRigOn(t, run).box
+}
