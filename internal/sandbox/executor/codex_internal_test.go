@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -287,6 +288,92 @@ func TestACodexRunReadsAsCappedOnlyOnTheHelpersMarkAndAnInterrupt(t *testing.T) 
 				res.StoppedAtCap, res.Error, tc.roundCapped, tc.errorHolding)
 		}
 	}
+}
+
+// A SERVER GONE WITH A HELD RUN'S WORK IS WHAT THE RUN FAILED OF, whatever
+// it cut short on its way: the turn it was serving, and the note helper it
+// left with no server. Each of those is in the transcript, in either order.
+//
+// Mutation: say the turn's failure or the lost helper ahead of the lost work.
+func TestAHeldCodexRunsLostServerIsWhatItFailedOf(t *testing.T) {
+	t.Parallel()
+	started := `{"type":"thread.started","thread_id":"x"}` + "\n"
+	note := `{"type":"` + codexNoteEvent + `"}` + "\n"
+	failed := `{"type":"turn.failed","error":{"message":"stream disconnected"}}` + "\n"
+	lost := `{"type":"` + codexHoldLostEvent + `"}` + "\n"
+	helper := `{"type":"` + codexHelperLostEvent + `"}` + "\n"
+	for name, stream := range map[string]string{
+		"the turn's failure, then the loss": started + note + failed + lost,
+		"the loss, then the turn's failure": started + note + lost + failed,
+		"the helper left with no server":    started + note + failed + lost + helper,
+	} {
+		res := Codex{}.Parse([]byte(stream))
+		if res.Success || res.Error != codexHoldLostWords {
+			t.Errorf("%s: success %v, %q; want it failed of its lost work", name, res.Success, res.Error)
+		}
+	}
+}
+
+// A HELD RUN'S FAILED TURN IS READ BY WHAT CODEX-ALIVE SAYS OF ITS SERVER: a
+// dial refused is the work lost, a dial taken the turn's own failure, and one
+// it cannot tell of the turn's own failure too, its error kept in the run's
+// record whatever bytes it holds, so a person can tell that run from the plain
+// one.
+//
+// Mutation: read a status the helper cannot tell by as lost, or as nothing.
+func TestAHeldCodexRunsFailedTurnIsReadByWhatCodexAliveSays(t *testing.T) {
+	t.Parallel()
+	errText := "dial unix /h/codex.sock: \"odd\" \\ path\n\tsecond line\x01"
+	for name, c := range map[string]struct {
+		status int
+		lost   bool
+		said   string
+	}{
+		"a dial taken":        {0, false, ""},
+		"a dial refused":      {codexHoldLost, true, ""},
+		"no telling":          {1, false, errText},
+		"a refused flag line": {2, false, errText},
+	} {
+		paths := Paths{Home: t.TempDir()}
+		if err := os.MkdirAll(paths.WorkDir(), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		helper := fmt.Sprintf("#!/bin/sh\nprintf '%%s' %s >&2\nexit %d\n", shellword.Quote(errText), c.status)
+		if err := os.WriteFile(paths.CodexNoteHelper(), []byte(helper), 0o700); err != nil { //nolint:gosec // the case's own helper
+			t.Fatal(err)
+		}
+		script := `tf=` + codexNoteFailedEvent + `; ` + codexTurnLost(paths) + `printf '{"type":"%s"}\n' "$tf"`
+		out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output() //nolint:gosec // the case's own script
+		if err != nil {
+			t.Fatalf("%s: the script failed: %v", name, err)
+		}
+		stream := `{"type":"thread.started","thread_id":"x"}` + "\n" +
+			`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"done"}}` + "\n" +
+			`{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}` + "\n" +
+			`{"type":"` + codexNoteEvent + `"}` + "\n" +
+			`{"type":"turn.failed","error":{"message":"stream disconnected"}}` + "\n" + string(out)
+		res := Codex{}.Parse([]byte(stream))
+		if c.lost != (res.Error == codexHoldLostWords) || c.lost == res.Success {
+			t.Errorf("%s: success %v, %q (script said %q); want lost %v", name, res.Success, res.Error, out, c.lost)
+		}
+		record := strings.Join(strings.Fields(res.Transcript), " ")
+		said := strings.Contains(record, strings.TrimSpace(codexServerUnknownWords))
+		if said != (c.said != "") || said && !strings.Contains(record, saidAs(c.said)) {
+			t.Errorf("%s: the record holds %q; want what could not be told %v, with %q", name, res.Transcript,
+				c.said != "", saidAs(c.said))
+		}
+	}
+}
+
+// saidAs is s as a run's record keeps it: control characters dropped, runs of
+// space one.
+func saidAs(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if r < 0x20 && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, s)), " ")
 }
 
 // A REFUSED KEY IS READ OFF THE TURN'S FINAL WORD, never a retry: Codex

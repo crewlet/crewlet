@@ -232,6 +232,8 @@ func (d *codexEvents) Line(line []byte) {
 	case codexNoteFailedEvent:
 		d.restore(d.beforeFurther)
 		d.noteFailed = true
+	case codexServerUnknownEvent:
+		d.transcript.add(activityline.Words(activityline.TagNote, codexServerUnknownWords+ev.Message))
 	case codexHoldLostEvent:
 		d.holdLost = true
 		d.transcript.add(activityline.Words(activityline.TagError, codexHoldLostWords))
@@ -527,6 +529,11 @@ const codexDeliveryFailedWords = "(the turn that was to hand the main agent its 
 const codexNoteFailedWords = "(the turn that was to give the main agent the engine's note about the work it " +
 	"left running failed, so this answer is the one it gave before it)"
 
+// codexServerUnknownWords begins what a held run's record says where a turn
+// failed and codex-alive could not tell ([codexServerUnknownEvent]).
+const codexServerUnknownWords = "a turn failed and whether Codex's app-server still served could not be " +
+	"told, so the turn is read as failed on its own: "
+
 // codexHoldLostWords is the error of a run whose app-server ended while it held
 // work still running.
 const codexHoldLostWords = "Codex's app-server ended while the run held work still running, so that work " +
@@ -744,13 +751,16 @@ func (d *codexEvents) Result() sandbox.Result {
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if !res.Success {
 		res.Error = firstNonBlank(d.failure, d.lastError, "the harness produced no answer")
+		// A SERVER GONE WITH THE RUN'S WORK is the cause of what failed after
+		// it, a turn it cut short or the helper it left with no server, each
+		// said in the transcript.
 		switch {
 		case d.roundCapped():
 			res.Error, res.StoppedAtCap = d.cappedWords(), true
+		case d.holdLost:
+			res.Error = codexHoldLostWords
 		case d.helperLost && d.failure == "":
 			res.Error = codexHelperLostWords
-		case d.holdLost && d.failure == "":
-			res.Error = codexHoldLostWords
 		}
 	}
 	return res

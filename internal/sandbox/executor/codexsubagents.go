@@ -83,6 +83,11 @@ const (
 // with it, and the run fails saying so ([codexEvents.holdLost]).
 const codexHoldLostEvent = "crewlet.hold_lost"
 
+// codexServerUnknownEvent is the line a held run's script adds where a turn
+// failed and codex-alive could not tell whether the app-server still serves: its
+// message is the helper's error, and the turn reads as failed on its own.
+const codexServerUnknownEvent = "crewlet.server_unknown"
+
 // codexHoldLost is codex-hold's status for a server gone (internal/notehelper's
 // exitLost).
 const codexHoldLost = 3
@@ -117,12 +122,7 @@ func codexRun(paths Paths, limit int, hold bool) string {
 		trap, brief, turn, failed = `end "$bp"; `, `"$bf"`, `"$te"`, `"$tf"`
 		beat = fmt.Sprintf(`%s -said "$sn" -working & bp=$!; `, codexAsks(paths))
 		beaten, given = `; end "$bp"; bp=`, "\n[ \"$hw\" != say ] || sn=$hn"
-		// A TURN THAT FAILED AS THE SERVER WENT took the run's held work with it, as
-		// codex-hold's lost status says. Its exec sees the socket close as the
-		// server exits, and the script's own wait reaps it at once: a second is
-		// the bound, not the decision.
-		lost = fmt.Sprintf(`gi=0; while [ "$gi" -lt 10 ] && kill -0 "$apid" 2> /dev/null; do sleep 0.1; gi=$((gi + 1)); done; `+
-			`kill -0 "$apid" 2> /dev/null || tf=%s; `, codexHoldLostEvent)
+		lost = codexTurnLost(paths)
 	}
 	line(`codexrun() { cp=; trap '%send "$cp" again; exit 143' TERM`, trap)
 	line(`exec 3<&0`)
@@ -174,6 +174,26 @@ func codexAsks(paths Paths) string {
 	q := shellword.Quote
 	return fmt.Sprintf(`%s=$(cat %s) %s -adapter codex-hold -hold-env %[1]s -tries %[4]s`, codexHoldEnv,
 		q(paths.HoldURL()), q(paths.CodexNoteHelper()), q(paths.HoldTries()))
+}
+
+// codexTurnLost is what a held run's script does on a turn that failed, before
+// it says so as tf: A TURN THAT FAILED AS THE SERVER WENT took the run's held
+// work with it, as codex-hold's lost status says. codex-alive dials the server,
+// and a dial refused, or a socket gone, is the server gone. One it cannot tell
+// of is read as the turn's own failure, said in the run's record with its error:
+// a server that went refuses at once, so what is left is a live server's full
+// backlog or the box's own trouble, never a server gone.
+func codexTurnLost(paths Paths) string {
+	return fmt.Sprintf(`ae=$(%s 2>&1 > /dev/null); case $? in 0) ;; %d) tf=%s ;; *) `+
+		`printf '{"type":"%s","message":"%%s"}\n' "$(printf '%%s' "$ae" | tr '\n' ' ' | tr -d '\000-\037' | sed 's/[\\"]/\\&/g')" ;; esac; `,
+		codexAlive(paths), codexHoldLost, codexHoldLostEvent, codexServerUnknownEvent)
+}
+
+// codexAlive is the note helper's codex-alive on the run's app-server
+// ([codexRun]).
+func codexAlive(paths Paths) string {
+	return shellword.Quote(paths.CodexNoteHelper()) + " -adapter codex-alive -socket " +
+		shellword.Quote(paths.CodexSocket())
 }
 
 // codexSettle is the note helper's codex-settle on the run's app-server and
