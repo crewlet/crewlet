@@ -219,6 +219,26 @@ func TestAHeldCodexRunWhoseServerDiesFailsSayingItsWorkWasLost(t *testing.T) {
 	}
 }
 
+// A HELD CODEX RUN WHOSE SERVER DIES IN ITS NOTE TURN FAILS, SAYING ITS WORK
+// WAS LOST: the turn failed because the server went, and the run's sub-agents
+// and shells went with it, which is not a note that failed to reach the agent.
+//
+// Mutation: read every failed turn as the note's.
+func TestAHeldCodexRunWhoseServerDiesInItsNoteTurnFailsSayingItsWorkWasLost(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
+	plantFile(t, filepath.Join(record, "note-server-dies"), "")
+	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1,"wait_seconds":300}`,
+		`{"do":"end","why":"chosen"}`)
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+	if res.Success || !strings.Contains(res.Error, "app-server ended while the run held work") {
+		t.Errorf("the run collects success %v, %q; want it failed, its work lost", res.Success, res.Error)
+	}
+	if execs := recorded(t, record, "execs"); len(execs) != 2 {
+		t.Errorf("execs %q; want the run's turn and the note's", execs)
+	}
+}
+
 // A CAPPED HELD CODEX RUN REPORTS WHAT ITS CAP LEAVES AT REST: the cap less the
 // more of the responses its rollout states and the turns it took, each turn at
 // least one request, as the script stops its turns by.

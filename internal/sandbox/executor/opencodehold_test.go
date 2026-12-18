@@ -299,9 +299,32 @@ func TestAnOpenCodeRunAnswersTheHelperThatAsked(t *testing.T) {
 		t.Errorf("it started %d helpers and answered helper %v, want two, the first answered", len(play.started),
 			play.givenTo)
 	}
-	play = playHold(t, nil, resting, `{"exit":0,"open":true}`, endWord, `{"close":0}`, `{"tick":600000}`)
+	play = playHold(t, nil, resting, `{"exit":0,"open":true}`, `{"tick":1000}`, endWord, `{"close":0}`, `{"tick":600000}`)
 	if len(play.started) != 1 || play.word != "msg_1 ended\n" {
 		t.Errorf("with its end read after its exit it started %d helpers and left %q", len(play.started), play.word)
+	}
+}
+
+// A NAME IS CUT AT A WORD, never through one: the helper redacts what it is
+// sent, and a credential the cut ran through would no longer be recognised, so
+// the word it runs through is left out whole.
+//
+// Mutation: cut the name at its bound.
+func TestAnOpenCodeRunCutsAWorksNameAtAWord(t *testing.T) {
+	t.Parallel()
+	var h holdEvents
+	key := "sk-ant-api03-" + strings.Repeat("Q", 40)
+	words := strings.Repeat("make ", 78) // 390 characters
+	for name, c := range map[string]struct{ command, want string }{
+		"one cut through": {words + "--token " + key, strings.TrimSpace(words) + " --token"},
+		"one that fits":   {"make watch", "make watch"},
+		"no word at all":  {strings.Repeat("Q", 500), ""},
+	} {
+		created := h.event("shell.created", `"info":{"id":"sh_1","command":"`+c.command+`"}`)
+		play := playHold(t, nil, h.emit(created, h.turn("ses_main", "msg_1")))
+		if got := rests(play); len(got) != 1 || len(got[0]) != 1 || got[0][0].(map[string]any)["name"] != c.want {
+			t.Errorf("%s: it reported %v, want the shell named %q", name, got, c.want)
+		}
 	}
 }
 

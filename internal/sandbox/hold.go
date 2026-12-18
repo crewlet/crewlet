@@ -60,11 +60,12 @@ const (
 )
 
 // ValidWorkID reports whether id can name a piece of work: plain characters
-// within [MaxWorkIDBytes], so it is written as it is and an agent can repeat it.
+// within [MaxWorkIDBytes], so it is written as it is and an agent can repeat it,
+// and nothing [redact.Secrets] would change, as a [HeldName] is kept.
 func ValidWorkID(id string) bool {
 	return id != "" && len(id) <= MaxWorkIDBytes && !strings.ContainsFunc(id, func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-_.:/", r)
-	})
+	}) && redact.Secrets(id) == id
 }
 
 // WorkID is the id a hold knows a piece of work by: its box's own where that is

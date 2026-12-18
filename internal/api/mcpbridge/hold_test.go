@@ -152,12 +152,14 @@ func TestWorkWithAnIDNobodyCanRepeatIsKept(t *testing.T) {
 	}
 }
 
-// A HELD RUN'S WORK NAMES ARE KEPT REDACTED, whatever the box sent: the route
-// is where the engine stops trusting the box, so a name holding a credential is
-// redacted and bounded before anything of the engine's sees it.
+// A HELD RUN'S WORK IS KEPT REDACTED, whatever the box sent: the route is
+// where the engine stops trusting the box, so a name holding a credential is
+// redacted and bounded before anything of the engine's sees it, and an id that
+// reads as one is kept under its stand-in.
 //
-// Mutation: take the names as the box sent them.
-func TestAHeldRunsWorkNamesAreKeptRedacted(t *testing.T) {
+// Mutations: take the names as the box sent them; keep a plain id redaction
+// would change.
+func TestAHeldRunsWorkIsKeptRedacted(t *testing.T) {
 	t.Parallel()
 	var got []sandbox.HeldWork
 	endpoint := openHold(t, func(s *mcpbridge.Session) {
@@ -174,6 +176,16 @@ func TestAHeldRunsWorkNamesAreKeptRedacted(t *testing.T) {
 		}
 		if len(got) != 1 || got[0].Name != sandbox.HeldName(name) || strings.Contains(got[0].Name, shape.Sample) {
 			t.Errorf("%s: the work is kept as %+v, want its name redacted", shape.Name, got)
+		}
+		if shape.Name != "anthropic-key" {
+			continue
+		}
+		report, _ = json.Marshal(map[string]any{"work": []map[string]string{{"id": shape.Sample, "kind": "shell"}}})
+		if resp, body := postHold(t, endpoint, http.MethodPost, string(report)); resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: answered %d %s, want the report taken", shape.Name, resp.StatusCode, body)
+		}
+		if len(got) != 1 || got[0].ID == shape.Sample || !sandbox.ValidWorkID(got[0].ID) {
+			t.Errorf("work under a credential's id is kept as %+v, want a stand-in", got)
 		}
 	}
 }

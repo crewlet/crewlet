@@ -612,7 +612,7 @@ func TestAHeldNameLeavesTheBoxRedacted(t *testing.T) {
 		}
 		src := newHoldSource()
 		line, _ := json.Marshal(map[string]any{"report": holdReport{Work: []heldWork{{ID: "sh_1", Kind: "shell", Name: name}}}})
-		readHoldLines(t.Context(), bytes.NewReader(append(line, '\n')), src, make(chan bool, 1), io.Discard)
+		readHoldLines(bytes.NewReader(append(line, '\n')), src, make(chan bool, 1), io.Discard)
 		if r, _, err := src.now(); err != nil || r == nil || len(r.Work) != 1 || strings.Contains(r.Work[0].Name, s.Sample) {
 			t.Errorf("%s: hold-stdio took the plugin's report as %+v (%v)", s.Name, r, err)
 		}

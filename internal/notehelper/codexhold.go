@@ -71,11 +71,11 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 	defer a.close()
 	if f.limit > 0 {
 		h.requests = func(ctx context.Context) (*int, error) {
-			left, err := codexRequestsLeft(ctx, a, thread, f)
-			if errors.Is(err, errGone) {
-				return nil, fmt.Errorf("%w: %w", errHoldSourceGone, err)
+			left, readErr := codexRequestsLeft(ctx, a, thread, f)
+			if errors.Is(readErr, errGone) {
+				return nil, fmt.Errorf("%w: %w", errHoldSourceGone, readErr)
 			}
-			return left, err
+			return left, readErr
 		}
 	}
 	looks, stop := context.WithCancel(ctx)
