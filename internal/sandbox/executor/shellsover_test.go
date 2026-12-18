@@ -214,7 +214,7 @@ func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 				}
 				waited := ""
 				if tc.waited {
-					waited = "gw=1; "
+					waited = "gw=$(( $(date +%s) - 241 )); "
 				}
 				store, err := os.ReadFile(filepath.Join(dir, tc.store+".sqlite"))
 				if err != nil {

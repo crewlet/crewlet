@@ -682,7 +682,7 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 // OverConditions is each runner's [overWatch] condition judged by its stream
 // alone, by harness.
 func OverConditions(p Paths) map[string]string {
-	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p), Grok{}.Name(): grokAgents(p) + grokTurns(p) + grokOver(p)}
+	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p), Grok{}.Name(): grokAgents(p) + grokTurns(p) + sinceShell(openCodeClock) + grokOver(p)}
 }
 
 // GrokOverStores puts a main session's store whose agent has answered its

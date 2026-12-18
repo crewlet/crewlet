@@ -261,9 +261,10 @@ func grokOver(paths Paths) string {
 	return fmt.Sprintf(`{ grep -qF '"type":"BackgroundTaskStarted"' %[1]s && ! grokagents | grep -q ' working$' && {
     grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || {
     %[2]s    [ -n "$gn" ] && "$gn" --no-warnings %[3]s over %[4]s/"$s"/session.sqlite %[5]s %[6]s 2> /dev/null; }; } && {
-    %[2]s    [ -z "$gn" ] || { "$gn" --no-warnings %[3]s capturing %[7]s 2> /dev/null; [ $? = 1 ]; } || { gw=${gw:-$(date +%%s)}; [ $(( $(date +%%s) - gw )) -ge %[8]d ]; }; }; }`,
+    %[2]s    [ -z "$gn" ] || { "$gn" --no-warnings %[3]s capturing %[7]s 2> /dev/null; [ $? = 1 ]; } || { gw=${gw:-$(%[9]s)}; crewlet_since gw; [ "$ce" -ge %[8]d ]; }; }; }`,
 		q(Grok{}.Output(paths).Stdout), grokNode(paths), q(paths.GrokHelper()), q(paths.GrokSessions()),
-		q(grokSummaryOpen), q(grokFeedbackOpen), q(paths.GrokHome()+"/memory-v2"), int(grokCaptureWait/time.Second))
+		q(grokSummaryOpen), q(grokFeedbackOpen), q(paths.GrokHome()+"/memory-v2"), int(grokCaptureWait/time.Second),
+		openCodeClock)
 }
 
 // grokCaptureWait is the longest a run's end waits on a capture job still to

@@ -219,6 +219,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(recordsDue())
 	b.WriteString(grokAgents(paths))
 	b.WriteString(grokTurns(paths))
+	b.WriteString(sinceShell(openCodeClock))
 	watch, unwatch := overWatch(paths, grokOver(paths), overInterrupt)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	b.WriteString(unwatch)
