@@ -155,6 +155,7 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 	line(`p=%s`, q(paths.AgyBrief()))
 	line(`st=%s`, q(paths.AgyStage()))
 	b.WriteString(agySessionGate(session, paths, req.FreshWiring != nil))
+	b.WriteString(hookHoldGate(req, session, paths))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$rv" > %s`, q(paths.SessionRecord()))
 	line(`exec < "$p" || { echo 'crewlet: the brief could not be read' >&2; exit 1; }`)
 	b.WriteString(agyRunDir())
@@ -176,6 +177,7 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 	watch, unwatch := overWatch(paths, over, endShells)
 	b.WriteString(launchWatched(agyCommand(req), "( agywatch ) & wpid=$!\n"+watch, paths))
 	b.WriteString(unwatch)
+	b.WriteString(holdBeatStop(paths))
 	line(`end "$wpid"; wpid=; end "$tpid"; tpid=; agythread || :`)
 	b.WriteString(lost)
 	line(`[ ! -s %[1]s ] || printf '{"event":%[2]q,"tool":"%%s"}\n' "$(cat %[1]s)" >> %[3]s`,
@@ -507,8 +509,11 @@ func (a AntigravityCLI) system(req sandbox.RunRequest, servers []string, paths P
 // printf of its own; PreInvocation and Stop saying whether the agent rests
 // ([agyAsks], [agyRests]); and, where the box holds the note helper, the two
 // running its agy-hook, where the run is capped or wired to its notes, and
-// PreInvocation its agy-nested ([agyCheckouts]).
-func agyHooks(paths Paths, name string, cap int, notes, helper bool) ([]byte, error) {
+// PreInvocation its agy-nested ([agyCheckouts]). Where hold says so, Stop's
+// agy-hook also asks at the hold route, under [hookHoldSeconds], its route set
+// in its own command ([hookHoldRoute]); its `end` needs no mark, since the rest
+// it keeps is what ends the run's commands ([agyOver]).
+func agyHooks(paths Paths, name string, cap int, notes, helper, hold bool) ([]byte, error) {
 	q := shellword.Quote
 	type command struct {
 		Type    string `json:"type"`
@@ -545,6 +550,14 @@ func agyHooks(paths Paths, name string, cap int, notes, helper bool) ([]byte, er
 	}
 	events["PreInvocation"] = append(once(agyAsks(paths, before)), once(run("agy-nested", paths.AgyCheckouts()+"/nested.json"))...)
 	events["Stop"] = once(agyRests(paths, rests))
+	if hold {
+		asks := hookHoldArgs(paths, false)
+		for i, a := range asks {
+			asks[i] = q(a)
+		}
+		rests = hookHoldRoute(paths) + take + " " + strings.Join(asks, " ")
+		events["Stop"] = []command{{Type: "command", Command: agyRests(paths, rests), Timeout: hookHoldSeconds}}
+	}
 	return json.Marshal(map[string]any{name: events})
 }
 
@@ -574,7 +587,7 @@ func (a AntigravityCLI) agyStage(ctx context.Context, box sandbox.Sandbox, req s
 		return nil, fmt.Errorf("executor: the run's standing instructions are %d bytes, past the %d "+
 			"Antigravity CLI keeps of AGENTS.md; shorten the seat's prompt or policies", len(system), agyRuleMax)
 	}
-	hooks, err := agyHooks(paths, agyHookName(nonce), req.Limits.MaxTurns, steer.Set(), helper)
+	hooks, err := agyHooks(paths, agyHookName(nonce), req.Limits.MaxTurns, steer.Set(), helper, helper && req.Hold != "")
 	if err != nil {
 		return nil, err
 	}
@@ -664,6 +677,9 @@ func (a AntigravityCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, re
 	if err != nil {
 		return "", err
 	}
+	if err = writeHookHold(ctx, box, req, session, paths); err != nil {
+		return "", err
+	}
 	if fresh != nil {
 		more, ferr := a.agyStage(ctx, box, req, fresh.MCPServers, fresh.Steer, paths.AgyStageFresh(), nonce, helper,
 			paths)
@@ -705,13 +721,13 @@ func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 	paths Paths) (bool, error) {
 
 	err := writeNoteHelper(ctx, box, paths.AgyNoteHelper())
-	needed := req.Limits.MaxTurns > 0 || req.Steer.Set() || fresh != nil && fresh.Steer.Set()
+	needed := req.Limits.MaxTurns > 0 || req.Steer.Set() || fresh != nil && fresh.Steer.Set() || req.Hold != ""
 	switch {
 	case errors.Is(err, errNoHelperBuild) && !needed:
 		return false, nil
 	case err != nil:
-		return false, fmt.Errorf("executor: the run is capped or takes notes, which its hooks need the note "+
-			"helper for: %w", err)
+		return false, fmt.Errorf("executor: the run is capped, takes notes or asks what to do with work left "+
+			"running, which its hooks need the note helper for: %w", err)
 	}
 	configs := map[string]*sandbox.Wiring{paths.AgyTakeConfig(): {MCPServers: req.MCPServers, Steer: req.Steer}}
 	if fresh != nil {

@@ -155,28 +155,41 @@ func museJSONString(s string) string {
 // musePluginManifest is the run's plugin's manifest for a run whose take
 // config is config: a hook per [museNoteHooks], each the note helper at
 // helper once per firing, where notes says so; the first PostToolUse hook
-// also reports skill loads where skills says so; and, where nested names a
+// also reports skill loads where skills says so; the Stop hook also asks at
+// the hold route where ask holds its flags, under [hookHoldSeconds], through a
+// shell that sets its route (route, [hookHoldRoute]); and, where nested names a
 // command, the nested hook ([museNestedCommand]): a PostToolUse hook of its
 // own, so its answer has Muse's 16,384-byte ceiling to itself, never the
 // notes' room. Its approval is the definition's hash, which the run's script
 // asks for after installing it.
-func musePluginManifest(helper, config string, notes, skills bool, nested []string) ([]byte, error) {
+func musePluginManifest(helper, config string, notes, skills bool, nested, ask []string,
+	route string) ([]byte, error) {
 	var hooks []map[string]any
 	for _, h := range museNoteHooks {
 		takes := notes
 		loads := skills && h.slot == 1
-		if !takes && !loads {
+		asks := ask != nil && h.event == "Stop"
+		if !takes && !loads && !asks {
 			continue
 		}
 		command := []string{helper, "-adapter", "muse-hook", "-config", config, "-slot", strconv.Itoa(h.slot)}
 		if loads {
 			command = append(command, "-skill-loads")
 		}
-		if !takes {
+		if !takes && !asks {
 			command = append(command, "-loads-only")
 		}
+		timeout := museHookTimeout
+		if asks {
+			words := make([]string, 0, len(command)+len(ask))
+			for _, c := range append(command, ask...) {
+				words = append(words, shellword.Quote(c))
+			}
+			command = []string{"sh", "-c", route + strings.Join(words, " ")}
+			timeout = time.Duration(hookHoldSeconds) * time.Second
+		}
 		hooks = append(hooks, map[string]any{"id": h.id, "event": h.event, "command": command,
-			"timeoutMs": museHookTimeout.Milliseconds(), "async": false})
+			"timeoutMs": timeout.Milliseconds(), "async": false})
 	}
 	if nested != nil {
 		hooks = append(hooks, map[string]any{"id": museNestedHookID, "event": "PostToolUse", "command": nested,

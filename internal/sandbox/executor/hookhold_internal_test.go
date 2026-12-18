@@ -1,0 +1,192 @@
+package executor
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// A STOP HOOK THAT ASKS OUTLASTS THE LONGEST HOLD: Grok Build, Muse Code and
+// Antigravity CLI kill a hook past its limit and go on with nothing from it,
+// and the engine answers a held run within one check interval of the hold, its
+// last beat and the ask's own tries on top. So the hook that asks is given
+// [hookHoldSeconds], in each harness's own unit, and asks through the note
+// helper with the hold route set in its own command, never on its command line;
+// every other hook keeps its ten seconds.
+//
+// Mutations: the Stop hook kept at ten seconds; the limit at the check alone;
+// Muse's limit in seconds; the route left out of the hook's command.
+func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
+	t.Parallel()
+	if want := config.MaxHoldCheckSeconds + int(2*sandbox.HoldBeat/time.Second); hookHoldSeconds < want {
+		t.Fatalf("the hook's limit is %d s, under the longest check, a beat and the ask's tries (%d s)",
+			hookHoldSeconds, want)
+	}
+	paths := PathsFor(sandbox.NewFakeSandbox("b"))
+	asks := func(t *testing.T, harness, command string) {
+		t.Helper()
+		if !strings.Contains(command, holdEnv+"=$(cat '"+paths.HoldURL()+"' 2> /dev/null) ") {
+			t.Errorf("%s's asking Stop hook %q does not set its route", harness, command)
+		}
+		words := strings.ReplaceAll(command, "'", "")
+		for _, part := range []string{"-hold-env " + holdEnv, "-tries " + paths.HoldTries(), "-say " + paths.HoldSaid(),
+			"-beat " + paths.HoldBeat(), "-hook-seconds " + strconv.Itoa(hookHoldSeconds)} {
+			if !strings.Contains(words, part) {
+				t.Errorf("%s's asking Stop hook %q lacks %q", harness, command, part)
+			}
+		}
+	}
+
+	t.Run("grok", func(t *testing.T) {
+		t.Parallel()
+		hooks := grokHooks(paths, true, false, true, nil)
+		stop := hooks[strings.Index(hooks, "[[hooks.Stop]]"):]
+		if !strings.Contains(stop, "timeout = "+strconv.Itoa(hookHoldSeconds)+" }") {
+			t.Errorf("the Stop hook is %q, want its limit %d s", stop, hookHoldSeconds)
+		}
+		if strings.Count(hooks, "timeout = 10 }") != 2 {
+			t.Errorf("the hooks are %q, want PostToolUse and PostToolUseFailure at ten seconds", hooks)
+		}
+		asks(t, "Grok", strings.ReplaceAll(stop, `\"`, `"`))
+		if !strings.Contains(stop, "-ended") {
+			t.Errorf("the Stop hook %q marks no end, which Grok waiting on a sub-agent needs", stop)
+		}
+		if only := grokHooks(paths, false, false, true, nil); strings.Count(only, "[[hooks.") != 1 ||
+			strings.Contains(only, "-loads-only") {
+			t.Errorf("a run that asks and takes no notes hooks %q, want its Stop alone, asking", only)
+		}
+	})
+
+	t.Run("muse", func(t *testing.T) {
+		t.Parallel()
+		ask := append(hookHoldArgs(paths, true), "-pointer", paths.CountRecord())
+		raw, err := musePluginManifest(paths.MuseNoteHelper(), paths.MuseTakeConfig(), true, false, nil, ask,
+			hookHoldRoute(paths))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var manifest struct {
+			Capabilities struct {
+				Hooks []struct {
+					Event   string   `json:"event"`
+					Command []string `json:"command"`
+					Timeout int64    `json:"timeoutMs"`
+				} `json:"hooks"`
+			} `json:"capabilities"`
+		}
+		if err := json.Unmarshal(raw, &manifest); err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range manifest.Capabilities.Hooks {
+			if h.Event != "Stop" {
+				if h.Timeout != museHookTimeout.Milliseconds() {
+					t.Errorf("a %s hook's limit is %d ms, want %d", h.Event, h.Timeout, museHookTimeout.Milliseconds())
+				}
+				continue
+			}
+			if h.Timeout != int64(hookHoldSeconds)*1000 || len(h.Command) != 3 || h.Command[0] != "sh" {
+				t.Fatalf("the Stop hook is %q at %d ms, want a shell under %d ms", h.Command, h.Timeout,
+					int64(hookHoldSeconds)*1000)
+			}
+			asks(t, "Muse", h.Command[2])
+		}
+	})
+
+	t.Run("agy", func(t *testing.T) {
+		t.Parallel()
+		raw, err := agyHooks(paths, "crewlet_ab12", 0, true, true, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		type command struct {
+			Command string `json:"command"`
+			Timeout int    `json:"timeout"`
+		}
+		var hooks map[string]struct {
+			PreInvocation, Stop []command
+		}
+		if err := json.Unmarshal(raw, &hooks); err != nil {
+			t.Fatal(err)
+		}
+		events := hooks["crewlet_ab12"]
+		if len(events.Stop) != 1 || events.Stop[0].Timeout != hookHoldSeconds {
+			t.Fatalf("the Stop hooks are %+v, want one under %d s", events.Stop, hookHoldSeconds)
+		}
+		asks(t, "Antigravity", events.Stop[0].Command)
+		for _, h := range events.PreInvocation {
+			if h.Timeout != agyHookTimeout {
+				t.Errorf("a PreInvocation hook's limit is %d s, want %d", h.Timeout, agyHookTimeout)
+			}
+		}
+	})
+}
+
+// AN END THE ENGINE GAVE ENDS A HARNESS THAT WOULD WAIT ON ITS WORK: Grok
+// Build and Muse Code wait on a sub-agent at work once their Stop hook answers
+// nothing, so each run's script ends its harness once the hook marked the end;
+// and a turn's beat still running once the harness is over is ended, so no try
+// is kept after the run.
+//
+// Mutations: either harness's watch blind to the mark; a script that leaves
+// the beat running.
+func TestAnEndTheEngineGaveEndsAHarnessThatWouldWait(t *testing.T) {
+	t.Parallel()
+	paths := PathsFor(sandbox.NewFakeSandbox("b"))
+	mark := "[ -e '" + paths.HoldEnded() + "' ]"
+	if over := grokOver(paths); !strings.HasPrefix(over, mark+" || ") {
+		t.Errorf("Grok's over-watch %q is not ended by the mark %s", over, mark)
+	}
+	if held := museHeldOpen(paths); !strings.Contains(held, "if "+mark+"; then end \"$harness\"") {
+		t.Errorf("Muse's watch %q is not ended by the mark %s", held, mark)
+	}
+	req := sandbox.RunRequest{Brief: "Do it.", Hold: "https://engine.example.com/hold"}
+	for name, script := range map[string]string{
+		"grok": grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace),
+		"muse": museScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace),
+		"agy":  agyScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace),
+	} {
+		if !strings.Contains(script, holdBeatStop(paths)) {
+			t.Errorf("the %s script never ends a turn's beat once its harness is over", name)
+		}
+	}
+}
+
+// A SESSION STARTED IN A CONTINUED ONE'S PLACE ASKS UNDER ITS OWN TOKEN: the
+// route under the job's other token is written beside the run's own and moved
+// over it where the script starts a session of its own; a wiring that holds no
+// route for that session is refused, never left asking under the other's.
+//
+// Mutations: no fresh route written; a run with one wiring moving one; a fresh
+// wiring without a hold route taken.
+func TestASessionOfItsOwnAsksUnderItsOwnToken(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	box := sandbox.NewFakeSandbox("b")
+	paths := PathsFor(box)
+	continued := Session{ID: "s", Continues: true, Fresh: "f"}
+	req := sandbox.RunRequest{Hold: "https://engine.example.com/a/hold",
+		FreshWiring: &sandbox.Wiring{Hold: "https://engine.example.com/b/hold"}}
+	if err := writeHookHold(ctx, box, req, continued, paths); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{paths.HoldURL(): req.Hold, paths.HoldURLFresh(): req.FreshWiring.Hold} {
+		if got, err := box.ReadFile(ctx, file); err != nil || string(got) != want {
+			t.Errorf("%s holds %q (%v), want %q", file, got, err, want)
+		}
+	}
+	if gate := hookHoldGate(req, continued, paths); gate != freshRoute(paths.HoldURL(), paths.HoldURLFresh()) {
+		t.Errorf("the gate is %q, want the fresh route moved over the run's", gate)
+	}
+	if gate := hookHoldGate(req, Session{ID: "s"}, paths); gate != "" {
+		t.Errorf("a run continuing nothing gates %q, want nothing", gate)
+	}
+	req.FreshWiring.Hold = ""
+	if err := writeHookHold(ctx, box, req, continued, paths); err == nil {
+		t.Error("a fresh wiring with no hold route was taken")
+	}
+}

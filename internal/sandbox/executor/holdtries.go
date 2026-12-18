@@ -25,6 +25,10 @@ func (p Paths) HoldURL() string { return p.WorkDir() + "/hold-url" }
 // ([sandbox.RunRequest.FreshWiring]).
 func (p Paths) HoldURLFresh() string { return p.WorkDir() + "/hold-url-fresh" }
 
+// holdEnv is the variable the note helper reads the hold route from, set in its
+// environment alone, as [codexNotesEnv]: the route names the run's token.
+const holdEnv = "CREWLET_HOLD_URL"
+
 // HoldTries is the box's record of its reports to the hold route: one line,
 // written whole beside it and moved over it after each try, whatever that was
 // answered — `LAST AWAY ANSWERED RESTED`, the last try's [holdClock] reading,
@@ -37,7 +41,8 @@ func (p Paths) HoldTries() string { return p.WorkDir() + "/hold-tries" }
 // holdFiles is what a job's hold leaves in its box, cleared before the next: an
 // earlier job's tries would be read as this one's.
 func (p Paths) holdFiles() []string {
-	return []string{p.HoldURL(), p.HoldURLFresh(), p.HoldTries(), p.HoldTries() + ".next"}
+	return []string{p.HoldURL(), p.HoldURLFresh(), p.HoldTries(), p.HoldTries() + ".next", p.HoldSaid(),
+		p.HoldBeat(), p.HoldEnded()}
 }
 
 // holdClock prints the seconds [Paths.HoldTries] is timed by: since the box's

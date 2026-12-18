@@ -268,7 +268,7 @@ func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
 		"web denied": {req: sandbox.RunRequest{WebDenied: true}, helper: true},
 		"no helper":  {},
 	} {
-		raw, err := agyHooks(paths, "crewlet_ab12", tc.req.Limits.MaxTurns, tc.notes, tc.helper)
+		raw, err := agyHooks(paths, "crewlet_ab12", tc.req.Limits.MaxTurns, tc.notes, tc.helper, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -350,7 +350,7 @@ func TestEveryAntigravityStartRunsInTheSameDirectoryStagedAfresh(t *testing.T) {
 // Mutation: write the hook's printf by hand with a quote in its reason.
 func TestAntigravitysBoxRefusalIsPrintedWhole(t *testing.T) {
 	t.Parallel()
-	raw, err := agyHooks(Paths{Home: "/home/agent"}, "crewlet_ab12", 0, false, false)
+	raw, err := agyHooks(Paths{Home: "/home/agent"}, "crewlet_ab12", 0, false, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

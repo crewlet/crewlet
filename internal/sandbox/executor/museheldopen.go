@@ -82,11 +82,13 @@ BEGIN {
 // and no end is under way, Muse ended through its own end once museheld holds
 // on two polls running over the same lines, so it never ends on one read
 // (a record half-written, a child about to finish), [Paths.MuseHeldOpen] then
-// written where it went within the end's grace.
+// written where it went within the end's grace. So too, at once, once the engine
+// told the run it is over ([Paths.HoldEnded]), which Muse, waiting on a
+// sub-agent at work, would never be by itself.
 func museHeldOpen(paths Paths) string {
 	q := shellword.Quote
 	pointer := q(paths.CountRecord())
 	return fmt.Sprintf(`museheld() { hm=$(sed -n 1p %[1]s 2> /dev/null); hs=$(sed -n 2p %[1]s 2> /dev/null); [ -n "$hm" ] || return 1; find "${hm%%/session.jsonl}/subagent" -type f -name session.jsonl 2> /dev/null | awk -v main="$hm" -v skip="${hs:-0}" -v lines=%[5]s %[2]s; }
-museshells() { hp=; while [ -z "$endhalted" ] && kill -0 "$harness" 2> /dev/null; do if hn=$(museheld); then if [ "$hn" = "$hp" ]; then end "$harness" && : > %[3]s; return 0; fi; hp=$hn; else hp=; fi; sleep %[4]s; done; }
-`, pointer, q(museHeldJudge), q(paths.MuseHeldOpen()), museHeldPoll, q(paths.MuseChildLines()))
+museshells() { hp=; while [ -z "$endhalted" ] && kill -0 "$harness" 2> /dev/null; do if [ -e %[6]s ]; then end "$harness" && : > %[3]s; return 0; fi; if hn=$(museheld); then if [ "$hn" = "$hp" ]; then end "$harness" && : > %[3]s; return 0; fi; hp=$hn; else hp=; fi; sleep %[4]s; done; }
+`, pointer, q(museHeldJudge), q(paths.MuseHeldOpen()), museHeldPoll, q(paths.MuseChildLines()), q(paths.HoldEnded()))
 }

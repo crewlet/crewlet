@@ -147,7 +147,7 @@ func codexPosture(req sandbox.RunRequest) []string {
 // not pick one up by accident. No protection: the run's `config.toml` holds
 // the token (code-sandbox.md, "Credentials and the run environment").
 func codexShellExcluded() []string {
-	return []string{codexNotesEnv, codexSkillsEnv, codexHoldEnv, "RUST_LOG", "LOG_FORMAT"}
+	return []string{codexNotesEnv, codexSkillsEnv, holdEnv, "RUST_LOG", "LOG_FORMAT"}
 }
 
 // tomlString is s as a TOML basic string: `"` and `\` escaped, every control

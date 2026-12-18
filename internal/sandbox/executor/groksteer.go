@@ -120,11 +120,12 @@ func (Grok) hookAnswer(event, take string, notes []HookNote) string {
 var grokHookEvents = []string{"PostToolUse", "PostToolUseFailure", "Stop"}
 
 // grokHooked is the events of [grokHookEvents] a run registers a hook at: each
-// where it takes notes, PostToolUse alone where it reports loads only.
-func grokHooked(notes, loads bool) []string {
+// where it takes notes, Stop where it asks at hold, PostToolUse alone where it
+// reports loads only.
+func grokHooked(notes, loads, hold bool) []string {
 	var events []string
 	for _, event := range grokHookEvents {
-		if notes || loads && event == "PostToolUse" {
+		if notes || loads && event == "PostToolUse" || hold && event == "Stop" {
 			events = append(events, event)
 		}
 	}
@@ -136,12 +137,15 @@ func grokHooked(notes, loads bool) []string {
 // run's own session ([Paths.GrokThread]), the first also reporting a load of
 // one of skills, read whole as written (its -skill-digest), where loads says
 // so, and PostToolUse alone, taking nothing, where the run reports loads and
-// takes no notes.
-func grokHooks(paths Paths, notes, loads bool, skills []sandbox.Skill) string {
+// takes no notes. Where hold says so, Stop also asks at the hold route, under
+// [hookHoldSeconds], its route set in its own command ([hookHoldRoute]); its
+// `end` marked for the script, since Grok waits on a sub-agent at work.
+func grokHooks(paths Paths, notes, loads, hold bool, skills []sandbox.Skill) string {
 	var b strings.Builder
-	for _, event := range grokHooked(notes, loads) {
+	for _, event := range grokHooked(notes, loads, hold) {
 		takes := notes
 		reports := loads && event == "PostToolUse"
+		asks := hold && event == "Stop"
 		command := []string{paths.GrokNoteHelper(), "-adapter", "grok-hook", "-config", paths.GrokTakeConfig(),
 			"-thread-file", paths.GrokThread()}
 		if reports {
@@ -150,15 +154,20 @@ func grokHooks(paths Paths, notes, loads bool, skills []sandbox.Skill) string {
 				command = append(command, "-skill-digest", digest)
 			}
 		}
-		if !takes {
+		if !takes && !asks {
 			command = append(command, "-loads-only")
+		}
+		timeout, route := grokHookTimeout, ""
+		if asks {
+			command = append(command, hookHoldArgs(paths, true)...)
+			timeout, route = hookHoldSeconds, hookHoldRoute(paths)
 		}
 		quoted := make([]string, len(command))
 		for i, c := range command {
 			quoted[i] = shellword.Quote(c)
 		}
 		fmt.Fprintf(&b, "[[hooks.%s]]\nhooks = [{ type = \"command\", command = %s, timeout = %d }]\n\n", event,
-			grokTOMLString(strings.Join(quoted, " ")), grokHookTimeout)
+			grokTOMLString(route+strings.Join(quoted, " ")), timeout)
 	}
 	return b.String()
 }
