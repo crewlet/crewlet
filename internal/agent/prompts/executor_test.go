@@ -445,3 +445,25 @@ func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 		}
 	}
 }
+
+// A SEAT IS TOLD ITS PAST SPANS EVERYONE IT WORKED FOR, whatever keeps its
+// memory: its sessions are the seat's whoever each turn worked for, and a
+// harness's own session search finds them, so "## Your memory" says once that
+// the seat judges what of one person's it passes to another.
+//
+// Mutation: drop the rule from either variant, and a case goes red.
+func TestASeatIsToldItsPastSpansEveryoneItWorkedFor(t *testing.T) {
+	t.Parallel()
+	for name, memory := range map[string]SeatMemory{
+		"a chain that keeps memory": {Keepers: []string{"Hermes Agent"}},
+		"a chain that keeps none":   {},
+	} {
+		section, ok := slice(BuildExecutor(lead(), ExecutorInput{Memory: memory}), KeyYourMemory)
+		if !ok {
+			t.Fatalf("%s: no your_memory section", name)
+		}
+		if n := strings.Count(section, spansPeople); n != 1 {
+			t.Errorf("%s: your_memory says the rule %d times, want once:\n%s", name, n, section)
+		}
+	}
+}
