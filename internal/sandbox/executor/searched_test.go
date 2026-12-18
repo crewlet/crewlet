@@ -31,7 +31,8 @@ func searchedOf(turn, body string) sandbox.SearchedSession {
 // A RUN IS STARTED WITH EACH SEARCHED SESSION ITS RUNNER COULD WRITE: Start
 // writes the seat's other sessions into the box in order, each where the
 // script takes it from, and one it cannot open is left out, named on the
-// handle with why, the rest written in its place and the run started.
+// handle with why, the rest written in its place and the run started; the
+// script takes in those written and no other.
 //
 // Mutation: drop the write from Start, fail the run on one session, or leave
 // a gap at the one dropped, and a check goes red.
@@ -53,6 +54,16 @@ func TestARunIsStartedWithEachSearchedSessionItsRunnerCouldWrite(t *testing.T) {
 	}
 	if want := []executorkeep.SearchedLeftOut{{Turn: "b", Session: "s-b", Why: executorkeep.SearchedNotWritten}}; !slices.Equal(handle.SearchedNotWritten, want) {
 		t.Errorf("the handle names %+v not written, want %+v", handle.SearchedNotWritten, want)
+	}
+	var script string
+	for _, e := range b.Execs() {
+		if e.Background {
+			script = e.Command
+		}
+	}
+	if !strings.Contains(script, "/searched/s-a") || !strings.Contains(script, "/searched/s-c") ||
+		strings.Contains(script, "/searched/s-b") {
+		t.Error("the run's script does not take in exactly the sessions written")
 	}
 }
 

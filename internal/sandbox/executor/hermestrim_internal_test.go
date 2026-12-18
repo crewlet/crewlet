@@ -666,7 +666,7 @@ func TestEveryHermesPackTrimsAtTheTakesBounds(t *testing.T) {
 	}
 	nothing := fmt.Sprintf("exit %d", packNothing)
 	for name, c := range map[string]struct{ script, staged, want string }{
-		"end": {hermesFinish(p), p.SessionStaging(), "finish() {\npacked= " + trimRelVar + "=$n\n" +
+		"end": {hermesFinish(p), p.SessionStaging(), "finish() {\nhunsearch\npacked= " + trimRelVar + "=$n\n" +
 			hermesPackAt(p, p.SessionStaging(), p.SessionCapture(), ":", trimAt())},
 		"stop": {Hermes{}.Pack(p, hermesFixtureTitle, p.SessionPackStaging("1"), p.SessionPackHeld("1"), true),
 			p.SessionPackStaging("1"), hermesPackAt(p, p.SessionPackStaging("1"), p.SessionPackHeld("1"), nothing, trimAt())},

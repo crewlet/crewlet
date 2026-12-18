@@ -186,7 +186,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	home := hermesLaunchHome(paths, req.Model)
 	line(`hput() { %s; }`, everyStep(home.restore(), home.saySkipped()))
 	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; endgw; end "$harness"; harness=; hput; finish; exit "$1"; }`)
-	line(`trap 'endgw; hput' EXIT`)
+	line(`trap 'endgw; hput; hunsearch' EXIT`)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
 	// NO GATEWAY WHILE THE STORE IS RESTORED OR RENEWED, nor one an earlier run
 	// left serving the next client with its own environment and plugin
@@ -198,9 +198,9 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(home.gate())
 	b.WriteString(hermesSystemWithCheckouts(paths))
 	b.WriteString(hermesSessionGate(req, session, paths, req.FreshWiring != nil))
-	b.WriteString(hermesSearched(paths))
+	b.WriteString(hermesSearched(paths, req.Searched))
 	b.WriteString(hermesGuard(req))
-	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$v" > %s`,
+	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nsearched %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$srch" "$v" > %s`,
 		q(paths.SessionRecord()))
 	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
 	line(`[ -z "$endasked" ] || endbefore`)
@@ -417,7 +417,7 @@ func (Hermes) artifactFiles(p Paths) []string {
 		p.HermesRecord(), p.HermesOpenRequests(), p.HermesNotesURL(), p.HermesNotesURLFresh(), p.HermesSkillsURL(),
 		p.HermesSkillsURLFresh(), p.HermesBrief(), p.HermesStderr(), p.HermesCarry(), p.HermesCarryErrors(),
 		p.HermesRecordRead(), p.HermesRunStart(), p.HermesNoteHelper(), p.HermesCheckoutLaunch(),
-		p.HermesCheckoutSections(), p.HermesSystem()}
+		p.HermesCheckoutSections(), p.HermesSystem(), p.HermesSearched()}
 }
 
 // artifactDirs is the staging directory a Hermes run installs its plugin and

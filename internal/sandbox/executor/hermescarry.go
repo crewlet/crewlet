@@ -141,12 +141,13 @@ func hermesOnDemand(paths Paths, session, staged, dest string) string {
 }
 
 // hermesFinish defines the script's `finish`, run once Hermes and its gateway
-// have stopped, on the run's own end and a teardown's alike: the session
+// have stopped, on the run's own end and a teardown's alike: the seat's other
+// sessions taken out of the store ([hermesUnsearch]), then the session
 // packed over [Paths.SessionCapture] ([hermesPack]), trimmed by the box's
 // release, n ([trimRelVar]). Nothing to pack is said nowhere; a failed pack is
 // said on the error stream, and the run's status is never the pack's.
 func hermesFinish(paths Paths) string {
-	return "finish() {\npacked= " + trimRelVar + "=$n\n" +
+	return hermesUnsearch(paths) + "finish() {\nhunsearch\npacked= " + trimRelVar + "=$n\n" +
 		hermesPack(paths, paths.SessionStaging(), paths.SessionCapture(), ":") + "}\n"
 }
 
@@ -381,38 +382,60 @@ func (Hermes) searchesSessions() bool { return true }
 
 // hermesSearched is the part of a run's script, once the session gate has
 // settled sid and k, that leaves the store holding sid's tree where k is yes
-// (none where no: a session of its own starts in a store built from nothing)
-// and the sessions of each archive handed ([Paths.SessionSearched]), each
-// unpacked as a carried one is, AND NO OTHER, the carry script's `search`, so
-// an earlier run's copy the log has moved past is not searched; the session
-// index and kept launches then name sid alone. A store it cannot make so is
-// said and left as the gate made it: the run's own session is still whole.
-// Why: code-sandbox.md, "Hermes searches the seat's other sessions".
-func hermesSearched(paths Paths) string {
+// (none where no: a session of its own starts in a store built from nothing,
+// whether or not it was handed any) and the sessions of each archive handed
+// ([Paths.SessionSearched]), named by its session id, AND NO OTHER: the carry
+// script's `search`, under [hermesFloor]'s schema alone, so on a box of
+// another release none is taken in and the store is left as it is. Each
+// archive is read and removed before the next; what was taken is recorded
+// for [hermesUnsearch], and each one not taken, with why, in srch for the
+// run's record. A store it cannot make so is said, and left as the gate made
+// it: the run's own session is still whole. Why: code-sandbox.md, "Hermes
+// searches the seat's other sessions".
+func hermesSearched(paths Paths, searched []sandbox.SearchedSession) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
-	in := paths.SessionStaging() + "/searched"
-	all := in + "/all"
-	line(`rm -rf %s; mkdir -p %s`, q(in), q(all))
-	for i := range executorkeep.SearchedMaxSessions {
-		at := fmt.Sprintf("%s/%d", in, i)
-		member := q(at + "/" + hermesArchiveMember)
-		line(`if [ -s %[1]s ] && mkdir -p %[2]s && tar -xzf %[1]s -C %[2]s < /dev/null > /dev/null 2>&1 && [ -f %[3]s ] && [ ! -L %[3]s ]; then mv -f %[3]s %[4]s; fi; rm -f %[1]s`,
-			q(paths.SessionSearched(i)), q(at), member, q(fmt.Sprintf("%s/%d.jsonl", all, i)))
+	in, out, floor := q(paths.SessionStaging()+"/searched"), q(paths.HermesSearched()), hermesFloor()
+	line(`srch=; rm -rf %[1]s %[2]s; mkdir -p %[1]s`, in, out)
+	for i, s := range searched {
+		at := q(paths.SessionSearched(i))
+		line(`[ ! -f %[1]s ] || mv -f %[1]s %[2]s`, at, q(paths.SessionStaging()+"/searched/"+s.Archive.SessionID))
 	}
-	line(`t=; [ "$k" != yes ] || t=$sid`)
+	line(`if [ "$n" != %s ]; then`, q(floor))
+	line(`  for f in %s/*; do [ ! -e "$f" ] || srch="$srch ${f##*/}:%s"; done`, in, executorkeep.SearchedBoxRelease)
+	line(`  [ -z "$srch" ] || echo "crewlet: this box runs Hermes Agent $n, and the seat's other sessions are taken into its store under %s's schema alone, so this run's session_search finds none of them" >&2`, floor)
+	line(`else`)
+	line(`  t=; [ "$k" != yes ] || t=$sid`)
 	// Nothing handed and no store: nothing to add or drop, so no interpreter starts.
-	line(`if [ -e %s ] || [ -n "$(ls -A %s)" ]; then`, q(paths.HermesStateDB()), q(all))
-	line(`case "$(hcarry search %s "$t" %s)" in 'crewlet-carry ok '[0-9]*) ;; *) echo "crewlet: the seat's other sessions could not be added to the Hermes store, so this run's session_search finds only what the store already holds: $(tail -n 1 %s 2> /dev/null)" >&2;; esac`,
-		q(paths.HermesStateDB()), q(all), q(paths.HermesCarryErrors()))
-	line(`fi`)
-	line(`rm -rf %s`, q(in))
+	line(`  if [ -e %s ] || [ -n "$(ls -A %s)" ]; then`, q(paths.HermesStateDB()), in)
+	line(`    case "$(hcarry search %s "$t" %s %s)" in 'crewlet-carry ok '[0-9]*) ;; *) echo "crewlet: the seat's other sessions could not all be added to the Hermes store, so this run's session_search finds only what the store holds: $(tail -n 1 %s 2> /dev/null)" >&2;; esac`,
+		q(paths.HermesStateDB()), in, out, q(paths.HermesCarryErrors()))
+	line(`  fi`)
+	line(`  [ ! -f %s ] || srch=$(sed -n 's/^skipped \([A-Za-z0-9_-]*\) \([a-z_]*\)$/\1:\2/p' %s | tr '\n' ' ')`, out, out)
+	line(`  for f in %s/*; do [ ! -e "$f" ] || srch="$srch ${f##*/}:%s"; done`, in, executorkeep.SearchedNotTaken)
 	index := q(paths.HermesSessions())
-	line(`{ [ "$k" != yes ] || grep "^$sid " %[1]s 2> /dev/null; } > %[1]s.next; mv -f %[1]s.next %[1]s`, index)
+	line(`  { [ "$k" != yes ] || grep "^$sid " %[1]s 2> /dev/null; } > %[1]s.next; mv -f %[1]s.next %[1]s`, index)
 	policy := q(paths.WorkDir() + "/hermes-policy")
-	line(`for f in %[1]s-*; do [ "$f" = %[1]s-"$sid" ] || rm -f "$f"; done`, policy)
+	line(`  for f in %[1]s-*; do [ "$f" = %[1]s-"$sid" ] || rm -f "$f"; done`, policy)
+	line(`fi`)
+	line(`rm -rf %s`, in)
 	return b.String()
+}
+
+// hermesUnsearch defines the script's `hunsearch`: the sessions [hermesSearched]
+// took into the store deleted again once the gateway has stopped, before the
+// pack and on every other way out, so the box's store holds the run's own
+// tree alone and the next run in it need not build it again. One it cannot
+// delete is said; the next run's search then builds the store again from the
+// run's session, which keeps only what a dump carries.
+func hermesUnsearch(paths Paths) string {
+	q := shellword.Quote
+	return fmt.Sprintf("hunsearch() { if [ -s %[1]s ]; then case \"$(hcarry unsearch %[2]s %[1]s)\" in "+
+		"'crewlet-carry ok '[0-9]*) ;; *) echo \"crewlet: the seat's other sessions added to the Hermes store for "+
+		"this run could not be taken out again, so the next run in this box builds its store again from this "+
+		"run's session: $(tail -n 1 %[3]s 2> /dev/null)\" >&2;; esac; fi; rm -f %[1]s; }\n",
+		q(paths.HermesSearched()), q(paths.HermesStateDB()), q(paths.HermesCarryErrors()))
 }
 
 // hermesCarryRun defines the script's `hcarry`: the carry script run under

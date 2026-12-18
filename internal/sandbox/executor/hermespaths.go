@@ -114,6 +114,11 @@ func (p Paths) HermesRecordRead() string { return p.WorkDir() + "/hermes-record-
 // failed pack's error names.
 func (p Paths) HermesCarryErrors() string { return p.WorkDir() + "/hermes-carry.err" }
 
+// HermesSearched is what the carry script's search did with each of the seat's
+// other sessions a run was handed ([hermesSearched]): those it took into the
+// store, which [hermesUnsearch] deletes again, and those it did not.
+func (p Paths) HermesSearched() string { return p.WorkDir() + "/hermes-searched" }
+
 // HermesEnabled marks that the box's Hermes configuration enables the runner's
 // plugin, so later runs in the box skip the enabling command.
 func (p Paths) HermesEnabled() string { return p.WorkDir() + "/hermes-plugin-enabled" }
