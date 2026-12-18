@@ -279,16 +279,16 @@ func TestASkillsFilesNameTheRecordsItsDeleteTakes(t *testing.T) {
 	t.Parallel()
 	h := newHarnessLog(t)
 	whole := executorkeep.WholeFile.Name()
-	skill := func(path string) executordomain.HarnessPut {
-		put := inline(path, whole, "---\nname: x\n---\n", wholeBy(""))
+	skill := func(path, name string) executordomain.HarnessPut {
+		put := inline(path, whole, "---\nname: "+name+"\n---\n", wholeBy(""))
 		put.Kind = executorkeep.FileSkill
 		return put
 	}
 	usage := inline("skills/.usage.json", executorkeep.HermesSkillUsage.Name(), "{}", wholeBy(""))
 	usage.Kind = executorkeep.FileSkill
 	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: anyTurn(), Handle: "ana",
-		Harness: "hermes", Put: []executordomain.HarnessPut{skill("skills/live/SKILL.md"),
-			skill("skills/.archive/old/SKILL.md"), usage}})
+		Harness: "hermes", Put: []executordomain.HarnessPut{skill("skills/live/SKILL.md", "live"),
+			skill("skills/.archive/old/SKILL.md", "old"), usage}})
 
 	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
 	if err != nil {
@@ -666,7 +666,8 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 // contractHarness is a seat whose harness files fill every half of both
 // answers: a later page, an entry a turn wrote and one a record's actor wrote,
 // an author with a seat and one without, a file of a format this build does
-// not know, a file whose content no object store opens, and a skill's file.
+// not know, a file whose content no object store opens, a skill's file, and
+// Hermes's skill usage record (skills/.usage.json), so the skill names it.
 type contractHarness struct {
 	files map[string]executordomain.HarnessFile
 }

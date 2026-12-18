@@ -892,8 +892,8 @@ func TestASkillsDeleteTakesItsRecordOnlyWhereItsHarnessWould(t *testing.T) {
 			}
 			if f, _ := fileIn(set, records); tc.wantStays && f.Content != tc.record {
 				t.Errorf("the record is now %q; want it as it was, %q", f.Content, tc.record)
-			} else if tc.wantTaken && (f.Content == tc.record || !strings.Contains(f.Content, `"bar"`)) {
-				t.Errorf("the record is now %q; want the deleted skill's entry taken and bar's kept", f.Content)
+			} else if want := usageOf(0, "bar"); tc.wantTaken && f.Content != want {
+				t.Errorf("the record is now %q; want only foo's entry taken, %q", f.Content, want)
 			}
 		})
 	}

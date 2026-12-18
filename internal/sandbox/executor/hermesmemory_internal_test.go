@@ -34,9 +34,9 @@ func hermesSkill(name string) string {
 // BACK, AND NOTHING ELSE IN ITS HOME IS: never its locks, temporary files,
 // other hidden state, a skill's dependency tree or .git, the skills its start
 // synced (.bundled_manifest, a category's DESCRIPTION.md among them) or
-// `hermes skills install` fetched. A skill under
-// a delivered skill's name is left out as delivered (#2612); an archived
-// skill is carried unloaded, shadowing none, as Hermes never loads it.
+// `hermes skills install` fetched. A skill under a delivered skill's name is
+// left out as delivered (#2612); an archived skill is carried unloaded,
+// shadowing no delivered one, as Hermes never loads it.
 //
 // Mutations, each red: drop Others from the row (the bundled and hub skills
 // come back); take a Never path; leave the shadowing skill to be taken; drop
@@ -232,9 +232,8 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 // continuing in it carries that listing by the engine's record, never listing
 // again. Its clear keeps the synced, hub, script-installed and setup skills
 // and Hermes's hidden state, and loses a skill no owner names, whole, with
-// the directory it leaves; the
-// memories and the curator's files (the seat's alone) are emptied. The
-// setup's skill is never taken.
+// the directory it leaves; the memories and the curator's files (the seat's
+// alone) are emptied. The setup's skill is never taken.
 //
 // Mutations, each red: keep what no owner names; ignore the listing; list
 // again in a box a job continues in; list after the restore.
