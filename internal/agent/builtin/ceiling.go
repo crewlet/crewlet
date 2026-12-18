@@ -248,18 +248,12 @@ func heldThen(now, then []iam.Grant) []iam.Grant {
 
 // followUpWorkingFor is whom a follow-up works for, from the scheduling
 // turn's ceiling ([workingForOf]): a follow-up always names whom it works for,
-// the nobody kind where that turn worked for nobody but its seat, and a seat
-// requester with every grant that turn held for them, so its fire holds no
-// more ([heldThen], ADR-0212).
+// the nobody kind where that turn worked for nobody but its seat (ADR-0212).
 func followUpWorkingFor(c authz.Ceiling) *types.WorkingFor {
-	w := workingForOf(c)
-	switch {
-	case w == nil:
-		return &types.WorkingFor{Kind: types.WorkingForNobody}
-	case w.Kind == types.WorkingForSeat:
-		w.Grants = new(iam.Expand(c.Principal.Grants))
+	if w := workingForOf(c); w != nil {
+		return w
 	}
-	return w
+	return &types.WorkingFor{Kind: types.WorkingForNobody}
 }
 
 // workingForOf is whom a turn's hand-on works for ([types.WorkingFor]), on an
