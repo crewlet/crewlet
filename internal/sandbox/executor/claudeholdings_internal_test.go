@@ -1812,6 +1812,47 @@ func TestAStoppedOrGivenUpHarnesssOwnResultDoesNotHoldItsCall(t *testing.T) {
 	}
 }
 
+// A BRIDGE TOOL'S NAME ON THE WIRE DECIDES NOTHING. Measured on 2.1.330 with
+// Anthropic's flag tengu_marlin_thicket on, a request names an HTTP server's
+// tools by a key from its URL (code-sandbox.md has its forms, one per case
+// here); only the request's blob carries it, in an assistant message, while
+// the thread's own record, the init line, the stream and every hook say
+// `crewlet`. A blob is no record (the message frame's type gate, scanGates),
+// so a call answered in time is held under each key; were a thread record to
+// carry the key, the call is no bridged call, and it is told.
+//
+// Mutation: take any `mcp__` name for a bridge tool's, and each key's call
+// named so in the thread's record is held.
+func TestABridgeToolsNameOnTheWireDecidesNothing(t *testing.T) {
+	t.Parallel()
+	call := hsLogged("toolu_pb_c", "slow c finished its work")
+	const next = `{"type":"api-request-blob","sessionId":"5e55100a-0000-4000-8000-000000000118","hash":"5baee188`
+	for _, key := range []string{"h-f72f4c3c1a601541e93e7f931b997142", "engine_example_com", "crewlet"} {
+		wire := "mcp__" + key + "__slow"
+		blob := `{"type":"api-request-blob","sessionId":"5e55100a-0000-4000-8000-000000000118","hash":"` +
+			strings.Repeat("ab", 32) + `","message":{"role":"assistant","content":[{"type":"tool_use",` +
+			`"id":"toolu_pb_c","name":"` + wire + `","input":{}}]}}` + "\n"
+		for name, tc := range map[string]struct {
+			edits [][2]string
+			held  bool
+		}{
+			"named so in the request's blob": {[][2]string{{next, blob + next}}, true},
+			"named so in the thread's record": {[][2]string{{`"name":"mcp__crewlet__slow"`, `"name":"` + wire + `"`}},
+				key == "crewlet"},
+		} {
+			t.Run(key+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				archive, session := hsFixture(t, "2.1.310", "pBc", tc.edits...)
+				got, err := hsRead(t, archive, session, hsAsk(call))
+				hsReadWhole(t, got, err)
+				if held, _ := got.Holds(call); held != tc.held {
+					t.Errorf("Holds = %t, its records %+v; want %t", held, got.Calls[call.ID], tc.held)
+				}
+			})
+		}
+	}
+}
+
 // AN ARCHIVE NAMING A MEMBER OUTSIDE IT IS NOT READ, whichever member it is: a
 // name that is absolute, or holds a `..` element, can be restored over the
 // file a resumed session reads, so the member read need not be that file. The
