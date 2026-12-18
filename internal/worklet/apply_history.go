@@ -379,7 +379,7 @@ func workingForColumn(record MutationRecord) any {
 	if record.V < WorkingForVersion || record.WorkingFor == nil {
 		return nil
 	}
-	return jsonOf(record.WorkingFor)
+	return jsonOf(record.WorkingFor.Kept())
 }
 
 // noticesWoke is who a record's change woke, for its notice rows to keep: nil,

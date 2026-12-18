@@ -33,6 +33,8 @@ func TestAClosedCodeRecordVersionGainsNoField(t *testing.T) {
 			"Ejection.Reason checks_undefined"},
 		gitlet.RevertsVersion:      {"ChangeOption.Reverts"},
 		gitlet.CommentEditsVersion: {"RecordEnvelope.Op comment_delete", "RecordEnvelope.Op comment_edit"},
+		gitlet.CarrierGrantsVersion: {"ChangeRouting.WorkingFor.Grants", "Mutation.WorkingFor.Grants",
+			"PushEntry.Routing.WorkingFor.Grants", "PushEntry.WorkingFor.Grants"},
 	}
 	got := map[int][]string{}
 	for _, field := range gitlet.VersionedFields() {

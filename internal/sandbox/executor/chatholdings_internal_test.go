@@ -212,11 +212,14 @@ const clLineAllocates = 256 << 10
 // A CHAT FILE'S READING HOLDS NO LINE: a 64 MiB line passes through within
 // [clLineAllocates], whatever its length.
 //
-// Not parallel: it reads the process's allocation count, the fewest bytes of
-// three reads ([allocationsOf]).
+// Read in a child of its own ([measuredApart]): the process's allocation
+// count, the fewest bytes of three reads ([allocationsOf]).
 //
 // Mutation: buffer a line whole, and this goes red.
 func TestAChatFilesReadingHoldsNoLine(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	// A piece a Read: a byte a Read, one read of the line takes the race
 	// detector some 50 s on a two-core host.
 	vs := bytes.Repeat([]byte("v"), textDigestBytes)

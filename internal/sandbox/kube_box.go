@@ -39,7 +39,8 @@ func (b *kubeBox) Home() string { return DefaultHome }
 func (b *kubeBox) SharesNodeNetwork() bool { return b.nodeNetwork }
 
 // kubeJobFile records the running job as its start reported it, "start group
-// pid" ([startReport]), in the box's state directory.
+// pid" ([startReport]), in the box's state directory; a start that named none
+// writes none, so no sweep reads the group or the pid as the job's start.
 const kubeJobFile = KubeBoxStateDir + "/job"
 
 // kubeSweep is a sweep of the recorded job, then; nothing where none is.
@@ -48,16 +49,22 @@ func kubeSweep(then string) string {
 		sweepScan + sweepReady + then + ") fi 2> /dev/null\n"
 }
 
+// kubeStart is the body of the exec that starts cmd as a pod's job, recording
+// it in [kubeJobFile] as [startReport] reports it. THE LAST JOB'S RECORD GOES
+// BEFORE THIS ONE STARTS, so a start failing part way leaves this job with
+// none, never with that one's.
+func kubeStart(cmd string) string {
+	q := shellword.Quote
+	return "rm -f " + q(kubeJobFile) + "; " + startJob("/bin/sh -c "+q(cmd)+" </dev/null >/dev/null 2>&1") +
+		`; [ -z "$start" ] || echo "$start $g $p" > ` + q(kubeJobFile)
+}
+
 // StartBackground starts the job in the background of one exec and answers
 // its pid; the exec returns at once, the job's streams on /dev/null so none
 // holds it open, and the pod's pause process (sharing the pod's process
 // namespace) takes the job as its shell exits, and reaps it.
 func (b *kubeBox) StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error) {
-	q := shellword.Quote
-	// THE LAST JOB'S RECORD GOES BEFORE THIS ONE STARTS, so a start failing part
-	// way leaves this job with none, never with that one's.
-	body := "rm -f " + q(kubeJobFile) + "; " + jobGap + "/bin/sh -c " + q(cmd) + " </dev/null >/dev/null 2>&1 & " +
-		startReport + `; echo "${20} $g $p" > ` + q(kubeJobFile) // what is reported, recorded too
+	body := kubeStart(cmd)
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
 	var stdout, stderr capture

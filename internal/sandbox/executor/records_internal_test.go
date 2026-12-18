@@ -473,6 +473,9 @@ func TestAResultsSpendModelByModelReadsAsItsWholeDecodeReadIt(t *testing.T) {
 // model's spend each time the walk meets it, and the repeated line costs one
 // per repeat.
 func TestAResultsSpendModelByModelCostsItsReaderAModelAtATime(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	// Each read is handed bytes made once, outside what is measured, as a
 	// reader is handed a line it did not copy.
 	stream := func(line string) func() {

@@ -820,19 +820,20 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 	}
 }
 
-// A CODEX RUN TORN DOWN ENDS IN ORDER WITHIN ITS GRACE: on the group's
-// SIGTERM, the script's teardown ends exec first, then the app-server, and the
-// session is packed before the run exits. The stand-in exec runs in a process
-// group of its own, so the group's SIGTERM misses it and the script's own ends
-// it: the order is the script's, never the group's. The pack's tar takes half a
-// second, so it is at work through several listings of the job's processes.
+// A CODEX RUN TORN DOWN ENDS IN ORDER WITHIN ITS GRACE: on the box's SIGTERM,
+// the script's teardown ends exec first, then the app-server, and the session
+// is packed before the run exits. The box's ending signals every process of
+// the job at once (internal/procgroup), so the stand-in exec stands that first
+// SIGTERM, as the app-server does, and stops once, on the script's: the order
+// is the script's, never the box's. The pack's tar takes half a second, so it
+// is at work through several listings of the job's processes.
 //
 // Mutation: stop the app-server before exec in the teardown, drop the pack from
 // it, or send SIGTERM to what the teardown starts, and this goes red.
 func TestACodexRunTornDownEndsInOrderAndPacksItsSession(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexBox(t, "0.171.0")
-	for name, body := range map[string]string{"block": "", "own-group": ""} {
+	for name, body := range map[string]string{"block": "", "stand-one": ""} {
 		if err := os.WriteFile(filepath.Join(record, name), []byte(body), 0o600); err != nil {
 			t.Fatalf("arm the stand-in: %v", err)
 		}

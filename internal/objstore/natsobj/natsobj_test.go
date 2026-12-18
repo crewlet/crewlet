@@ -331,6 +331,56 @@ func TestADeleteLeavesNoMessage(t *testing.T) {
 	}
 }
 
+// A DELETE REMOVES NOTHING WRITTEN AFTER THE METADATA IT READ: its purge is
+// asked again after a lost or leaderless answer, so the leader may apply it
+// twice, and a purge by subject alone would take an object put under the name
+// in between. Here the put lands just before the purge is asked.
+//
+// Mutation: purge the metadata by subject alone, and this goes red.
+func TestADeleteRemovesNothingWrittenAfterTheMetadataItRead(t *testing.T) {
+	t.Parallel()
+	client := memberClient(t)
+	b := open(t, client)
+	const name = "files/twice"
+	if err := b.Put(t.Context(), name, strings.NewReader("first"), objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	between := &puttingStream{put: func(ctx context.Context) error {
+		return b.Put(ctx, name, strings.NewReader("second"), objstore.PutMeta{})
+	}}
+	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { between.Stream = s; return between })
+	if err := b.Delete(t.Context(), name); err != nil {
+		t.Fatal(err)
+	}
+	if between.err != nil {
+		t.Fatalf("the put between the read and the purge: %v", between.err)
+	}
+	r, err := b.Get(deadline(t), name, 0, -1)
+	if err != nil {
+		t.Fatalf("the object put after the delete read its metadata: %v", err)
+	}
+	defer r.Close()
+	if got, err := io.ReadAll(r); err != nil || string(got) != "second" {
+		t.Fatalf("read back %q (%v), want the second put whole", got, err)
+	}
+}
+
+// puttingStream runs put once, before the first purge it forwards: a flag,
+// not a sync.Once, since a failed put purges its leftovers through here.
+type puttingStream struct {
+	jetstream.Stream
+	put  func(context.Context) error
+	done atomic.Bool
+	err  error
+}
+
+func (s *puttingStream) Purge(ctx context.Context, opts ...jetstream.StreamPurgeOpt) error {
+	if s.done.CompareAndSwap(false, true) {
+		s.err = s.put(ctx)
+	}
+	return s.Stream.Purge(ctx, opts...)
+}
+
 // A DELETE INTERRUPTED BETWEEN ITS TWO PURGES LEAVES PIECES NOTHING NAMES, and
 // they are pending — found, dated and abandoned like the pieces of a put that
 // died — while the pieces of every object that still has its metadata are

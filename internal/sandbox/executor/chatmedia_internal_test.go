@@ -273,6 +273,9 @@ func TestAChatLineOfTheBoundBesideItsMediaIsCountedAndOnePastItNot(t *testing.T)
 //
 // Mutation: hold a medium's bytes: an allocation grows with it.
 func TestReadingAChatLinesMediaHoldsNoneOfIt(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	qwen := chatCountHarnessOf(t, "qwen")
 	for _, r := range []struct {
 		name string

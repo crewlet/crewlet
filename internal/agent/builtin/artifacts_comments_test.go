@@ -5,6 +5,7 @@ import (
 	"context"
 	"image"
 	"image/png"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifacts/commentanchor"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -287,5 +289,36 @@ func TestAThreadsPictureReachesAModelNamedAsItsWriters(t *testing.T) {
 	all := r.call(t, turn, builtin.ListArtifactCommentsTool, map[string]any{"artifact": h.ID.String()})
 	if all.Failed || len(all.Images) != 0 {
 		t.Errorf("a listing of every thread carries %d images, want none", len(all.Images))
+	}
+}
+
+// AN AGENT'S COMMENT AND RESOLVE CARRY WHOM ITS TURN WORKS FOR, PINNED
+// (ADR-0109): a turn a pinned hand-on woke for the founder writes for her
+// within what that turn held, so an app she gained since reaches neither the
+// reply nor the resolve, nor any turn their wakes start.
+//
+// Mutation: carry the comment's or the resolve's requester without the turn's
+// grants, and the founder's artifacts reach a turn the pin kept them from.
+func TestAnAgentsCommentAndResolveCarryWhomItsTurnWorksForPinned(t *testing.T) {
+	t.Parallel()
+	gained := founderPrincipal(iam.GrantArtifacts, iam.GrantWorklet)
+	r := newArtifactRig(t, artifactChart{}, requesters{"founder": gained}, nil)
+	held := []iam.Grant{iam.GrantArtifacts}
+	turn := turnFor(t, "agent-cto")
+	turn.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder", Grants: &held}
+	want := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder", Grants: &held}
+	h := r.f.seed("agent-cto", iam.ActorAgent, cto, []artifacts.Share{shareWith("founder", artifacts.RoleEditor)},
+		[2]string{"index.html", "<p>x</p>"})
+	th := r.f.comment(h.ID, commentanchor.Whole(), "", remark("founder", iam.ActorHuman, "Fix the title."))
+
+	got := r.call(t, turn, builtin.CommentOnArtifactTool, map[string]any{
+		"artifact": h.ID.String(), "thread": th.ID.String(), "body": "Fixed in version 1.", "asks": false})
+	if got.Failed || len(r.f.replied) != 1 || !reflect.DeepEqual(r.f.replied[0].Notify.WorkingFor, want) {
+		t.Fatalf("a reply answered %q and wrote %+v, want it written for %+v", got.Output, r.f.replied, want)
+	}
+	got = r.call(t, turn, builtin.ResolveArtifactCommentTool, map[string]any{
+		"artifact": h.ID.String(), "thread": th.ID.String(), "version": 1})
+	if got.Failed || len(r.f.resolved) != 1 || !reflect.DeepEqual(r.f.resolved[0].Notify.WorkingFor, want) {
+		t.Fatalf("a resolve answered %q and wrote %+v, want it written for %+v", got.Output, r.f.resolved, want)
 	}
 }

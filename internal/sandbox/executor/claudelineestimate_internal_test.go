@@ -1054,6 +1054,9 @@ func TestALineReadUnaskedAnswersNoEstimate(t *testing.T) {
 // Mutation: hold an element's charge in a growing list, or make a fault an
 // error as it is met, and this fails.
 func TestAnEstimatingReaderAllocatesNothingAnElement(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	element := `{"type":"document","source":{"type":"content","content":[{"type":"text","text":"ab"}]},` +
 		`"title":"a.json"}`
 	head := `{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":[` +
