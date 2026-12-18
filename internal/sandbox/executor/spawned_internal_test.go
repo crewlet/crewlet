@@ -1067,6 +1067,12 @@ func TestTheMainRecordIsKeptWithinTheCountsBudget(t *testing.T) {
 	if kept := r.keptBytes(); kept > room {
 		t.Errorf("the records keep %d bytes, want at most %d", kept, room)
 	}
+	r.write(1, unfinished(1, 30<<10))
+	r.read()
+	if kept := r.keptBytes(); kept > room {
+		t.Errorf("a sub-agent's line grown beside the main record's held one: the records keep %d bytes, want "+
+			"at most %d", kept, room)
+	}
 }
 
 // withMain gives the run's count a main record whose transcript holds body.
