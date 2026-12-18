@@ -172,6 +172,46 @@ func TestAWriterWhoseCarrierComposesToNobodyIsNeitherLeadNorRequester(t *testing
 	}
 }
 
+// A WRITE FOR THE REQUESTER UNDER ANOTHER PIN IS NEVER A LEAD'S (ADR-0109):
+// run-1 works for chief, which leads swe, under worklet; ops writing for chief
+// under doclet is neither the requester nor a lead, so it is never weighed and
+// waits as another writer's, while the same write under worklet is the
+// requester's, and boss, a lead writing as themselves, is still a lead.
+//
+// Mutation: read the lead from the carrier's seat whatever its pin, or drop
+// the pin from the requester check, and a case goes red.
+func TestAWriteForTheRequesterUnderAnotherPinIsNeverALeads(t *testing.T) {
+	t.Parallel()
+	r := newTriageRig(t)
+	withSeats(r)
+	chiefUnder := func(grants ...iam.Grant) *types.WorkingFor {
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "chief", Grants: &grants}
+	}
+	run := sandbox.PendingRun{AgentHandle: "swe", Requester: "ops", ConversationKey: "chat:C1",
+		WorkingFor: chiefUnder(iam.GrantWorklet)}
+	for _, tc := range []struct {
+		name            string
+		o               wakeOrigin
+		lead, requester bool
+	}{
+		{"ops for chief under doclet", wakeOrigin{requester: "ops", workingFor: chiefUnder(iam.GrantDoclet)}, false, false},
+		{"ops for chief under none", wakeOrigin{requester: "ops", workingFor: chiefUnder()}, false, false},
+		{"ops for chief under worklet", wakeOrigin{requester: "ops", workingFor: chiefUnder(iam.GrantWorklet)}, true, true},
+		{"boss as themselves", wakeOrigin{requester: "boss"}, true, false},
+	} {
+		tc.o.conversation = "chat:C1"
+		rel := r.e.relationsOf(t.Context(), "swe", run, tc.o, false)
+		if rel.lead != tc.lead || isRequester(run, tc.o) != tc.requester {
+			t.Errorf("%s: lead %v, requester %v; want %v, %v", tc.name, rel.lead, isRequester(run, tc.o),
+				tc.lead, tc.requester)
+		}
+		_, stay := routeOf(run, &events.Event{Type: types.ExternalNotification{}.EventType()}, tc.o, false, false)
+		if !tc.lead && !tc.requester && weighed(stay, rel) {
+			t.Errorf("%s: weighed for triage as %q", tc.name, stay)
+		}
+	}
+}
+
 // EVERY FACT OF A STEER IS READ FROM WHOM ITS WAKE WRITES AS: a person's wake
 // carrying chief, a seat that leads swe, writes as chief, so a triage calling
 // it a steer files no note (a steer note is a person lead's own) and it waits

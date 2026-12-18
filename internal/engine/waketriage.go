@@ -289,7 +289,8 @@ func (r wakeRelations) place() prompts.WakePlace {
 // a record the run wrote ([wroteAbout]). The lead is the chart's answer
 // ([ChartAuthority.Leads]), as `steer_turn` decides it, for whom o writes as
 // ([wakeOrigin.as]) where that is a seat and o carries no login; a chart that
-// cannot tell, and a writer that is nobody or a stranger, is no.
+// cannot tell, a writer that is nobody or a stranger, and a write for the run's
+// requester under another pin ([pinApart]) is no.
 func (e *Engine) relationsOf(ctx context.Context, handle string, run sandbox.PendingRun, o wakeOrigin,
 	wrote bool) wakeRelations {
 
@@ -300,7 +301,7 @@ func (e *Engine) relationsOf(ctx context.Context, handle string, run sandbox.Pen
 		room: o.room != "" && (run.ConversationKey == o.room ||
 			strings.HasPrefix(run.ConversationKey, o.room+":")),
 	}
-	if writes := o.as(handle); o.login == "" && writes.Kind == types.ActsAsSeat {
+	if writes := o.as(handle); o.login == "" && writes.Kind == types.ActsAsSeat && !pinApart(run, o) {
 		leads, err := ChartAuthorityOf(e).Leads(ctx, writes.Seat, handle)
 		rel.lead = err == nil && leads
 	}
@@ -407,13 +408,21 @@ func (e *Engine) writesAsPerson(o wakeOrigin, seat string) bool {
 }
 
 // isRequester reports whether o writes as run's requester, both read in one
-// order ([types.ActingAs]); never where either is nobody or a stranger. A wake
-// carrying a carrier must carry the run's pin too ([types.SamePin]): one pin,
-// one turn (ADR-0109). A person's own message carries none, and at most what
-// they hold now, so it still joins a run working for them.
+// order ([types.ActingAs]), under the run's pin ([pinApart]); never where
+// either is nobody or a stranger.
 func isRequester(run sandbox.PendingRun, o wakeOrigin) bool {
+	writes := o.as(run.AgentHandle)
+	return somebody(writes) && writes.Same(runAs(run)) && !pinApart(run, o)
+}
+
+// pinApart reports whether o is a write for run's own requester under another
+// pin than the run's ([types.SamePin]). ONE PIN, ONE TURN (ADR-0109): it is
+// another writer's, never the requester's nor a lead's ([Engine.relationsOf]),
+// so it is never triaged into the run. A person's own message carries no
+// carrier, and at most what they hold now, so it is never apart.
+func pinApart(run sandbox.PendingRun, o wakeOrigin) bool {
 	writes, runs := o.as(run.AgentHandle), runAs(run)
-	return somebody(writes) && writes.Same(runs) && (o.workingFor == nil || types.SamePin(writes.Within, runs.Within))
+	return o.workingFor != nil && writes.Same(runs) && !types.SamePin(writes.Within, runs.Within)
 }
 
 // routeMemo is what a router remembers across reads, by job: the wakes
