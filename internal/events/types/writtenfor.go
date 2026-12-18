@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // WrittenFor is whom a write was made for, as the actor that makes it states
@@ -47,8 +48,8 @@ func (f WrittenFor) Carrier() *WorkingFor { return f.carrier.Clone() }
 
 // For is whom a write by an actor of kind was made for, or why it cannot make
 // it: an agent's actor stating nothing is refused ([ErrWrittenForUnstated]), as
-// is a carrier on a person's, credential's or the engine's write
-// ([ErrWrittenForNotAnAgents]).
+// are a pin no seat's carrier holds ([ErrPinInvalid]) and a carrier on a
+// person's, credential's or the engine's write ([ErrWrittenForNotAnAgents]).
 //
 // THE ZERO VALUE STATES NOTHING. An agent writes only in a turn, which works
 // for somebody or its own seat, so an actor stating neither came from a builder
@@ -58,8 +59,11 @@ func (f WrittenFor) Carrier() *WorkingFor { return f.carrier.Clone() }
 // nobody but themselves, so for them the zero value is the answer.
 func (f WrittenFor) For(kind iam.ActorKind) (*WorkingFor, error) {
 	if kind == iam.ActorAgent {
-		if !f.stated {
+		switch {
+		case !f.stated:
 			return nil, ErrWrittenForUnstated
+		case f.carrier.PinFault() != nil:
+			return nil, f.carrier.PinFault()
 		}
 		return f.Carrier(), nil
 	}
@@ -154,4 +158,51 @@ func (w *WorkingFor) Clone() *WorkingFor {
 		c.Grants = &grants
 	}
 	return &c
+}
+
+// ErrPinInvalid is a carrier whose grants are no seat's pin: every writer
+// refuses it ([WrittenFor.For]) and every reader takes it as a stranger's
+// ([ActingAs]), so a faulty node's carrier can widen nothing (ADR-0109).
+var ErrPinInvalid = errors.New("a carrier's grants must be a seat's expanded grants, each named once")
+
+// PinFault is why w's grants are no pin a seat's carrier holds, or nil: none
+// for an unpinned carrier; otherwise a seat's, each named once and none empty,
+// the ones this build knows their own expansion (iam.Expand), as a handing
+// turn pins them. A grant this build does not know is a later build's and
+// passes: it matches nothing this build's directory gives. A kind this build
+// does not know passes too; every reader takes it as a stranger's.
+func (w *WorkingFor) PinFault() error {
+	if w == nil || w.Grants == nil || !w.Kind.Valid() {
+		return nil
+	}
+	if w.Kind != WorkingForSeat {
+		return fmt.Errorf("%w: a %s's carrier pins none", ErrPinInvalid, w.Kind)
+	}
+	grants := *w.Grants
+	known := make([]iam.Grant, 0, len(grants))
+	for i, g := range grants {
+		switch {
+		case g == "":
+			return fmt.Errorf("%w: grant %d is empty", ErrPinInvalid, i)
+		case slices.Contains(grants[:i], g):
+			return fmt.Errorf("%w: %q is named twice", ErrPinInvalid, g)
+		case g.Valid():
+			known = append(known, g)
+		}
+	}
+	if !slices.Equal(iam.Expand(known), known) {
+		return fmt.Errorf("%w: %s is not stated expanded, as %s", ErrPinInvalid, words.And(known),
+			words.And(iam.Expand(known)))
+	}
+	return nil
+}
+
+// Kept is w as a row keeps it: w, or a stranger's carrier where its pin is
+// faulty ([WorkingFor.PinFault]), so what an apply writes widens nothing
+// whoever reads it.
+func (w *WorkingFor) Kept() *WorkingFor {
+	if w.PinFault() != nil {
+		return &WorkingFor{Kind: WorkingForStranger}
+	}
+	return w
 }

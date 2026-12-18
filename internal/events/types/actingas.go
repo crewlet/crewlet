@@ -60,10 +60,14 @@ func (a ActsAs) Same(b ActsAs) bool {
 // seat that asked or wrote; then the requester seat, with any login it
 // carried; then a credential acting as no seat, with apps. A carrier naming
 // seat itself is its own work (nobody); one naming no seat or login, a
-// stranger, nobody, or a kind this build does not know is a stranger. Pure:
+// stranger, nobody, a kind this build does not know, or a faulty pin
+// ([WorkingFor.PinFault]) is a stranger. Pure:
 // internal/agent/builtin composes a ceiling from it with a directory read, and
 // internal/engine weighs a busy seat's wakes by it with none.
 func ActingAs(seat, requester, login string, apps []iam.Grant, carrier *WorkingFor) ActsAs {
+	if carrier.PinFault() != nil {
+		return ActsAs{Kind: ActsAsStranger}
+	}
 	if carrier != nil {
 		switch carrier.Kind {
 		case WorkingForSeat:
