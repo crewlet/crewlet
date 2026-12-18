@@ -726,3 +726,9 @@ func SubagentGapOf(h Harness, stream []byte) types.SubagentGap {
 	gap, _ := subagentsOf(h, strings.Split(string(stream), "\n"))
 	return gap
 }
+
+// MeasuredApart is measuredApart, for a case outside the package.
+func MeasuredApart(t *testing.T) bool { return measuredApart(t) }
+
+// RequireApart is requireApart, for a case outside the package.
+func RequireApart(t testing.TB) { requireApart(t) }

@@ -3,14 +3,12 @@ package executor
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"reflect"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // heapNoise is what the heap's own bookkeeping moves between two readings of
@@ -18,49 +16,12 @@ import (
 // few MB under -race.
 const heapNoise = 4 << 10
 
-// heapChild names, in a child of this binary, the case it runs alone to read
-// the heap ([measuredApart]).
-const heapChild = "CREWLET_TEST_HEAP_CHILD"
-
-// heapChildTimeout is the child's own hang detector: 10 minutes, 17 times the
-// slowest run of the slowest case (34 s under -race on CI's four-core runner),
-// and under make test's 45, so a child that hangs fails with its own dump.
-const heapChildTimeout = 10 * time.Minute
-
-// measuredApart reports whether t runs in its own child of this binary, where
-// it alone reads the heap. Anywhere else it runs t's test again in one,
-// relays what the child logged and fails t where the child did not pass: the
-// package's own process holds what its other cases left running, a goroutine,
-// timer or cleanup whose allocations land in the measurement (#2560).
-func measuredApart(t *testing.T) bool {
-	t.Helper()
-	if os.Getenv(heapChild) == t.Name() {
-		return true
-	}
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(t.Context(), self, "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v",
-		"-test.timeout="+heapChildTimeout.String())
-	cmd.Env = append(os.Environ(), heapChild+"="+t.Name())
-	out, err := cmd.CombinedOutput()
-	t.Logf("the child measuring the heap:\n%s", out)
-	if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()) {
-		t.Errorf("the child measuring the heap did not pass (%v)", err)
-	}
-	return false
-}
-
 // heapOf is the heap build's result holds, its slice of k values apart: what
-// a forced collection leaves before and after it. It reads the whole
-// process's heap, so it measures only in t's own child ([measuredApart]).
+// a forced collection leaves before and after it, in t's own child
+// ([requireApart]).
 func heapOf[T any](t testing.TB, k int, build func() T) int64 {
 	t.Helper()
-	if os.Getenv(heapChild) != t.Name() {
-		t.Fatalf("heapOf reads the whole process's heap, which the package's other cases allocate on; "+
-			"measure in %s's own child (measuredApart)", t.Name())
-	}
+	requireApart(t)
 	collectTwice()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
@@ -115,8 +76,7 @@ func keepABlockEachCollection() (stop func()) {
 // one (requireNoStrays). Mutation, red: let measuredApart and heapOf measure
 // in this process.
 func TestAHeapMeasurementCountsNoneOfThePackagesOtherWork(t *testing.T) {
-	t.Parallel()
-	if os.Getenv(heapChild) == "" {
+	if os.Getenv(apartChild) == "" {
 		defer keepABlockEachCollection()()
 	}
 	if !measuredApart(t) {
@@ -153,7 +113,6 @@ func TestAHeapMeasurementCountsNoneOfThePackagesOtherWork(t *testing.T) {
 // entries once a table; leave out the allocator's rounding; never make a
 // churned table again.
 func TestAMapIsChargedAtLeastWhatItsLayoutHolds(t *testing.T) {
-	t.Parallel()
 	if !measuredApart(t) {
 		return
 	}
@@ -253,7 +212,6 @@ func TestAMapIsChargedAtLeastWhatItsLayoutHolds(t *testing.T) {
 // Mutation, red: charge its map an entry at 8/7 of its slot, as the walk
 // once did.
 func TestASetOfIdsIsChargedAtLeastWhatItHolds(t *testing.T) {
-	t.Parallel()
 	if !measuredApart(t) {
 		return
 	}

@@ -442,6 +442,9 @@ func TestACodexRunsFiguresAreReadOffTheLinesOfTheirKinds(t *testing.T) {
 // Mutation: hold an image's bytes, in its part or as a word: a reader's
 // allocation grows with it and a case fails.
 func TestReadingAnImagePastTheBoundHoldsNoneOfIt(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	note := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":` +
 		`"input_text","text":"one"}]}}`
 	hnote := `{"t": "messages", "r": {"id": 3, "role": "user", "content": ` +

@@ -4218,11 +4218,14 @@ func TestAReplysUsageIsWhatClaudeCodeCountsItByOrAnError(t *testing.T) {
 // list of one and no more bytes than a few usage copies. A usage past
 // [threadValueMax] is no reading: the line ends it ([errThreadBound]).
 //
-// Not parallel: the counts are the process's.
+// Counted in a child of its own ([measuredApart]).
 //
 // Mutation: decode the list whole, or collect its entries, and a long list
 // costs an allocation per entry; drop the bound, and the line past it reads.
 func TestAReplysIterationsCostItsUsageAnEntryAtATime(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	const (
 		head = `{"type":"assistant","message":{"role":"assistant","content":[],"usage":{"input_tokens":3,` +
 			`"iterations":[`
@@ -4423,9 +4426,12 @@ func ctKeysRecord(t *testing.T, head string, key func(i int) string, tail string
 // and no more bytes than two copies of the list; a walk nobody keeps costs the
 // same for a long list as for one. A list read to its end leaves held what
 // Message says: a call per call block, the array at most twice them, the bytes
-// of each id. Not parallel: the counts are the process's.
+// of each id, counted in a child of its own ([measuredApart]).
 // Mutation: copy pieces, read past a refused block, decode edits whole, collect the list, or grow calls past twice.
 func TestAContentListCostsOneBlockAtATime(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	ctx := t.Context()
 	// slack is how many more allocations a long list's edits may cost than a
 	// list of one, though they read no more of it: a collection while it is
@@ -4539,11 +4545,14 @@ func TestAContentListCostsOneBlockAtATime(t *testing.T) {
 // keys, and hands each name out in a reused buffer, never a string or copy,
 // either of which allocates per key.
 //
-// Not parallel: the counts are the process's.
+// Counted in a child of its own ([measuredApart]).
 //
 // Mutation: collect the keys first, or hand out a copy of each name, and an
 // object of listBytes costs an allocation or more per key.
 func TestAnObjectsWalkCostsWhatOneKeyCosts(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	keepNone := func([]byte, json.RawMessage, int) error { return nil }
 	for name, key := range map[string]func(int) string{
 		"names written plainly": func(i int) string { return fmt.Sprintf(`"m%06x":{}`, i) },

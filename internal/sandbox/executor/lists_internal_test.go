@@ -95,12 +95,15 @@ func heldBy(t testing.TB, read func() any) uint64 {
 // elements that say nothing cost no more allocations than one, and no more
 // bytes than a few copies of the list.
 //
-// Not parallel: the counts are the process's.
+// Counted in a child of its own ([measuredApart]).
 //
 // Mutation: decode any of those lists whole before reading the first element,
 // or have the blocks' walk collect them before handing out the first, and the
 // list costs hundreds of thousands of allocations, or tens of MiB, more.
 func TestAListInAHarnesssRecordCostsItsReaderOneElementAtATime(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	// Each read is handed bytes made once, outside what is measured, as a
 	// reader is handed a line it did not copy.
 	stream := func(line string) func() {
