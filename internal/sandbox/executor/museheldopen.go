@@ -120,12 +120,11 @@ BEGIN {
 // no end is under way, it ends Muse through its own end once museheld holds on
 // two polls over the same lines (never on a half-written record or a child
 // about to finish), then writes [Paths.MuseHeldOpen] where it went within the
-// end's grace; and, as Muse waiting on a sub-agent never ends, once the engine
-// said the run is over ([Paths.HoldEnded]) and the ended run reported, whatever
-// starts after ([museEndGrace]). No ask's mark is needed: 1.4.25 writes the
-// main session nothing while a Stop hook blocks, and the run's terminal only
-// after the Stop that ends the turn, so museheld never holds mid-ask or
-// within a note's turn (measured).
+// end's grace; and once the engine said the run is over ([Paths.HoldEnded])
+// and the ended run reported ([museEndGrace]), as Muse waiting on a sub-agent
+// never ends. No ask's mark is needed: 1.4.25 writes the main session nothing
+// while a Stop hook blocks, and the run's terminal only after the Stop ending
+// the turn, so museheld never holds mid-ask or within a note's turn (measured).
 func museHeldOpen(paths Paths) string {
 	q := shellword.Quote
 	pointer := q(paths.CountRecord())
