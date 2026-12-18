@@ -569,7 +569,8 @@ func (l *logbook) HarnessFile(_ context.Context, handle, harness, path string,
 // harnessWrote records a harness write and answers it recorded, with what an
 // apply left out.
 func (l *logbook) harnessWrote(op string, c executordomain.Call) executordomain.HarnessResult {
-	return executordomain.HarnessResult{Result: l.wrote(op, c), LeftOut: harnessLeftOuts(), Recorded: true}
+	return executordomain.HarnessResult{Result: l.wrote(op, c), LeftOut: harnessLeftOuts(), Recorded: true,
+		RecordsKept: []string{"skills/.usage.json"}}
 }
 
 func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,

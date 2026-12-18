@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -61,6 +62,11 @@ type HarnessResult struct {
 
 	// LeftOut is what an apply did not keep, as its record names it.
 	LeftOut executorkeep.LeftOuts
+
+	// RecordsKept is each file of the set still holding the record of a skill
+	// the change deleted, which it could not read, key or tell no other skill
+	// shares ([executorkeep.SkillRecords]); the skill went all the same.
+	RecordsKept []string
 
 	// Recorded is true when the set was read back holding every file the
 	// record wrote and none it removed. False on an applied result means the
@@ -230,7 +236,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		if err != nil {
 			return HarnessResult{}, err
 		}
-		out := HarnessResult{LeftOut: record.LeftOut}
+		out := HarnessResult{LeftOut: record.LeftOut, RecordsKept: planner.recordsKept}
 		if len(record.Put)+len(record.Remove) == 0 && (op != OpHarnessApply ||
 			(record.LeftOut.Empty() && snap.set.LeftOut == nil)) {
 			out.Result, out.Recorded = statelog.Result{Outcome: statelog.OutcomeApplied, OpID: c.OpID}, true
@@ -492,6 +498,10 @@ type harnessPlanner struct {
 	removes []string
 	leftOut executorkeep.LeftOuts
 
+	// recordsKept is each file still holding a deleted skill's record that the
+	// change could not read, key or judge ([harnessPlanner.forgetSkill]).
+	recordsKept []string
+
 	// gone is every path the change removed or left out with none stored:
 	// what the index rule unlinks.
 	gone map[string]bool
@@ -736,7 +746,8 @@ func (p *harnessPlanner) removeFile(path string) error {
 				p.goneMark(g.Path)
 			}
 		}
-		return p.forgetSkill(path, skill)
+		p.forgetSkill(path, skill)
+		return nil
 	}
 	if err := p.partOfSkill(f); err != nil {
 		return err
@@ -747,23 +758,73 @@ func (p *harnessPlanner) removeFile(path string) error {
 }
 
 // forgetSkill takes the record of the skill at dir out of every file of the set
-// that records skills by name ([executorkeep.SkillRecords]), as the harness's
-// own delete does; a file holding none is left as it is.
-func (p *harnessPlanner) forgetSkill(dir string, skill *HarnessFile) error {
-	content, err := p.content(skill)
-	if err != nil || content == nil {
-		return err
-	}
+// that records skills by name ([executorkeep.SkillRecords]) and whose harness
+// loads that skill, as the harness's own delete does, unless another skill the
+// set holds carries its name. The skill goes whatever its records: one the
+// planner cannot read or key, or cannot tell no other skill shares, stays,
+// named in recordsKept, as Hermes keeps a record whose skill is gone.
+func (p *harnessPlanner) forgetSkill(dir string, skill *HarnessFile) {
 	for _, f := range p.snap.set.Files {
 		records, ok := p.format(f.Format).(executorkeep.SkillRecords)
-		if !ok || strings.HasPrefix(f.Path, dir+"/") {
+		if !ok || strings.HasPrefix(f.Path, dir+"/") || !records.Loads(f.Path, dir) {
 			continue
 		}
-		if err := p.removeEntry(f.Path, records.SkillKey(dir, *content)); err != nil && !errors.Is(err, ErrNotFound) {
-			return err
+		name, known := p.skillName(records, skill)
+		if !known {
+			p.recordsKept = append(p.recordsKept, f.Path)
+			continue
+		}
+		shared, known := p.nameShared(records, dir, name)
+		if !known {
+			p.recordsKept = append(p.recordsKept, f.Path)
+			continue
+		}
+		if shared {
+			continue
+		}
+		content, err := p.content(&f)
+		if err != nil {
+			p.recordsKept = append(p.recordsKept, f.Path)
+			continue
+		}
+		m, found, err := executorkeep.Without(p.format(f.Format), *content, name)
+		switch {
+		case err != nil:
+			p.recordsKept = append(p.recordsKept, f.Path)
+		case found:
+			p.write(plannedPut{path: f.Path, kind: f.Kind, format: f.Format, executable: f.Executable}, m, "")
 		}
 	}
-	return nil
+}
+
+// skillName is the name records keys the skill file f by, and false where f
+// cannot be read.
+func (p *harnessPlanner) skillName(records executorkeep.SkillRecords, f *HarnessFile) (string, bool) {
+	content, err := p.content(f)
+	if err != nil {
+		return "", false
+	}
+	return records.SkillName(path.Dir(f.Path), *content), true
+}
+
+// nameShared reports whether a skill the set holds outside dir, loaded or
+// not, carries name, and false for known where one cannot be read.
+func (p *harnessPlanner) nameShared(records executorkeep.SkillRecords, dir, name string) (shared, known bool) {
+	for i := range p.snap.set.Files {
+		g := &p.snap.set.Files[i]
+		if g.Kind != executorkeep.FileSkill || path.Base(g.Path) != executorkeep.SkillFile ||
+			strings.HasPrefix(g.Path, dir+"/") {
+			continue
+		}
+		other, ok := p.skillName(records, g)
+		if !ok {
+			return false, false
+		}
+		if other == name {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 // storedSkill is the stored skill file at path, nil where the set holds none.
@@ -815,9 +876,11 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 }
 
 // bound leaves out each planned file the set's bounds have no room for once
-// every removal has freed its own ([executorkeep.LeftOverSet]): the files its
-// harness loads first, then those it only keeps ([executorkeep.FileChange]'s
-// Unloaded), each in path order, so an archive never crowds out a live file.
+// every removal has freed its own ([executorkeep.LeftOverSet]), filling with
+// the change's files its harness loads first, then those it only keeps
+// ([executorkeep.FileChange]'s Unloaded), each in path order. A stored file is
+// never displaced: an archive an earlier turn kept still counts first, and can
+// leave a later turn's new live file out.
 func (p *harnessPlanner) bound() {
 	kept, files, keyed := int64(0), 0, 0
 	removed := map[string]bool{}

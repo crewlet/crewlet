@@ -89,12 +89,32 @@ func (hermesSkillUsage) Join(entries []Entry) string {
 	return "{\n" + strings.Join(texts, ",\n") + "\n}"
 }
 
-// SkillKey implements [SkillRecords]: Hermes keys a skill's record by the name
-// it gives the skill, and its own delete forgets that record
+// SkillName implements [SkillRecords]: Hermes keys a skill's record by the
+// name it gives the skill, and its own delete forgets that record
 // (tools/skill_manager_tool.py:785 at v0.23.3, read).
-func (hermesSkillUsage) SkillKey(dir, skill string) string {
+func (hermesSkillUsage) SkillName(dir, skill string) string {
 	return HermesSkillName(skill, path.Base(dir))
 }
+
+// Loads implements [SkillRecords]: Hermes loads a skill under its skills
+// directory, the record's own, unless a directory on its way is one its
+// scanners skip, such as the curator's .archive/, whose purge keeps the record
+// (agent/skill_utils.py:28-42, hermes_cli/curator.py:503-512 at v0.23.3, read).
+func (hermesSkillUsage) Loads(records, dir string) bool {
+	rel, ok := strings.CutPrefix(dir, path.Dir(records)+"/")
+	if !ok {
+		return false
+	}
+	return !slices.ContainsFunc(strings.Split(rel, "/"), func(part string) bool {
+		return slices.Contains(hermesUnscannedDirs, part)
+	})
+}
+
+// hermesUnscannedDirs are the directories Hermes 0.23.3's skill scanners never
+// enter (EXCLUDED_SKILL_DIRS, agent/skill_utils.py:28-32, read).
+var hermesUnscannedDirs = []string{".git", ".github", ".hub", ".archive", ".curator_backups", ".locks",
+	".hermes-dist", ".venv", "venv", "node_modules", "site-packages", "__pycache__", ".tox", ".nox",
+	".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
 // HermesSkillName is the name Hermes 0.23.3 gives a skill whose SKILL.md is
 // content: the frontmatter's first non-empty `name:` within its first 4,000

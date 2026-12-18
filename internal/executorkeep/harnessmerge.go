@@ -43,11 +43,14 @@ type Index interface {
 }
 
 // SkillRecords is a format whose entries each record one skill of its set,
-// keyed by the skill's name: a person's delete of a skill takes that skill's
-// entry with it, as the harness's own delete does. SkillKey is the key of the
-// record of the skill at dir whose skill file holds skill.
+// keyed by the skill's name: a person's delete of a skill its harness loads
+// takes that skill's entry with it, as the harness's own delete does.
+// SkillName is the key of the record of the skill at dir whose skill file
+// holds skill; Loads reports whether the harness loads the skill at dir as
+// one of those the file at records keeps the records of.
 type SkillRecords interface {
-	SkillKey(dir, skill string) string
+	SkillName(dir, skill string) string
+	Loads(records, dir string) bool
 }
 
 // Formats is a set of formats by name.

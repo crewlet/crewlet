@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -24,6 +26,7 @@ type memoryLog struct {
 	keys    []string
 	files   []string
 	readErr error
+	kept    []string
 }
 
 func (l *memoryLog) RemoveHarnessFile(_ context.Context, c executordomain.Call,
@@ -46,7 +49,7 @@ func (l *memoryLog) answer(c executordomain.Call, key string) (executordomain.Ha
 		outcome = statelog.OutcomeApplied
 	}
 	return executordomain.HarnessResult{Result: statelog.Result{Outcome: outcome, OpID: c.OpID,
-		Position: statelog.Position{Seq: 7}}, Recorded: true}, nil
+		Position: statelog.Position{Seq: 7}}, Recorded: true, RecordsKept: l.kept}, nil
 }
 
 func (l *memoryLog) HarnessSet(_ context.Context, handle, harness string,
@@ -134,7 +137,8 @@ func TestTheDeleteIsWrittenAsThePerson(t *testing.T) {
 }
 
 // EVERY DELETE IS AN AUDIT EVENT, once its record lands, naming the seat, the
-// harness, the file, the entry, the person and the record's position; a delete
+// harness, the file, the entry, the person, the record's position and the files still
+// holding a deleted skill's record the delete could not read; a delete
 // refused, or not yet applied, announces nothing.
 //
 // Mutation: skip the announce, announce a refused one, or drop a field.
@@ -143,13 +147,18 @@ func TestEveryDeleteIsAnAuditEvent(t *testing.T) {
 	var announced []types.SeatMemoryDeleted
 	entry := notesDelete("key-1")
 	entry.Entry = "intro"
-	if _, err := memoryDelete(&memoryLog{}, &announced).remove(t.Context(), memoryAsker, entry); err != nil {
+	kept := []string{"skills/.usage.json"}
+	removed, err := memoryDelete(&memoryLog{kept: kept}, &announced).remove(t.Context(), memoryAsker, entry)
+	if err != nil {
 		t.Fatal(err)
 	}
 	want := types.SeatMemoryDeleted{AgentHandle: "ana", Harness: "claude-code", Path: "memory/notes.md",
 		Entry: "intro", By: "jane", ByKind: string(iam.ActorHuman), OperatorID: "session:jane-1",
-		Position: statelog.Position{Seq: 7}.String()}
-	if len(announced) != 1 || announced[0] != want {
+		Position: statelog.Position{Seq: 7}.String(), RecordsKept: kept}
+	if !slices.Equal(removed.RecordsKept, kept) {
+		t.Errorf("the delete answered records kept %q, want %q", removed.RecordsKept, kept)
+	}
+	if len(announced) != 1 || !reflect.DeepEqual(announced[0], want) {
 		t.Fatalf("an applied delete announced %+v, want once, %+v", announced, want)
 	}
 	for name, log := range map[string]*memoryLog{

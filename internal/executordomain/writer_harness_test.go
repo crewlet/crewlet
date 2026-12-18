@@ -3,6 +3,8 @@ package executordomain_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -47,8 +49,17 @@ func (memoryIndex) Refers(_ string, e executorkeep.Entry) (string, bool) { retur
 // harnessWriter is node n's writer, keeping a memory index as entries.
 func harnessWriter(t *testing.T, n *writeNode, objects executordomain.HarnessObjects) *executordomain.Writer {
 	t.Helper()
+	return harnessWriterWith(t, n, objects, nil)
+}
+
+// harnessWriterWith is [harnessWriter] with each of override's formats in
+// place of the builtin of its name: a build reading a format otherwise.
+func harnessWriterWith(t *testing.T, n *writeNode, objects executordomain.HarnessObjects,
+	override executorkeep.Formats) *executordomain.Writer {
+	t.Helper()
 	formats := executorkeep.BuiltinFormats()
 	formats[memoryIndex{}.Name()] = memoryIndex{}
+	maps.Copy(formats, override)
 	w, err := executordomain.NewWriter(executordomain.WriterDeps{Publisher: n.pub, DB: n.db.Reader(),
 		Now: func() time.Time { return writerClock }, Formats: formats, Objects: objects})
 	if err != nil {
@@ -745,5 +756,124 @@ func TestTheFilesAHarnessLoadsTakeTheSetsRoomFirst(t *testing.T) {
 	}
 	if !slices.Equal(kept, []string{"skills/live1/SKILL.md", "skills/live2/SKILL.md"}) {
 		t.Errorf("the set keeps %q; want both live skills", kept)
+	}
+}
+
+// usageOf is Hermes's skill usage record naming each of names, as Hermes
+// writes it, each member padded by pad bytes.
+func usageOf(pad int, names ...string) string {
+	members := make([]string, len(names))
+	for i, name := range names {
+		members[i] = fmt.Sprintf("  %q: {\n    \"created_by\": \"agent\",\n    \"note\": %q\n  }", name,
+			strings.Repeat("n", pad))
+	}
+	return "{\n" + strings.Join(members, ",\n") + "\n}"
+}
+
+// strictUsage is Hermes's usage record as a build reads it that no longer
+// splits a layout an older build kept by entry.
+type strictUsage struct {
+	executorkeep.Format
+	executorkeep.SkillRecords
+}
+
+func (strictUsage) Split(string) ([]executorkeep.Entry, error) {
+	return nil, errors.New("a layout this build no longer reads")
+}
+
+// hermesSkillFile is a stored skill file of Hermes's naming its skill name.
+func hermesSkillFile(path, name string) executorkeep.FileChange {
+	return skill(path, "---\nname: "+name+"\n---\nDo it.\n")
+}
+
+// A SKILL'S DELETE TAKES ITS RECORD ONLY WHERE THE HARNESS'S OWN WOULD, AND
+// NEVER FAILS FOR A RECORD: an archived skill's delete keeps the record, as
+// Hermes's purge does, and so does a delete of a skill whose name another
+// stored skill carries (its archived copy); a record file the delete cannot
+// key (stored by entry, its format now refusing the layout) or read stays as
+// it was, named in the answer, and the skill goes all the same. A record no
+// format could key is kept whole, no record to the delete, and stays as it
+// was.
+//
+// Mutations, each red: forget an unloaded skill's record; forget a name
+// another skill carries; fail the delete on an unkeyed or unread record; read
+// a file of a format naming no file to unlink.
+func TestASkillsDeleteTakesItsRecordOnlyWhereItsHarnessWould(t *testing.T) {
+	t.Parallel()
+	const records = "skills/.usage.json"
+	many := make([]string, 120)
+	for i := range many {
+		many[i] = fmt.Sprintf("s%03d", i)
+	}
+	for _, tc := range []struct {
+		name      string
+		skills    []executorkeep.FileChange
+		record    string
+		unread    bool
+		strict    bool
+		delete    string
+		wantKept  bool
+		wantStays bool
+	}{
+		{name: "an archived skill", skills: []executorkeep.FileChange{
+			hermesSkillFile("skills/.archive/old/SKILL.md", "old"), hermesSkillFile("skills/live/SKILL.md", "live")},
+			record: usageOf(0, "live", "old"), delete: "skills/.archive/old", wantStays: true},
+		{name: "a name its archived copy carries", skills: []executorkeep.FileChange{
+			hermesSkillFile("skills/x/SKILL.md", "x"), hermesSkillFile("skills/.archive/x-1797000000/SKILL.md", "x")},
+			record: usageOf(0, "x"), delete: "skills/x", wantStays: true},
+		{name: "a record kept whole", skills: []executorkeep.FileChange{
+			hermesSkillFile("skills/x/SKILL.md", "x")},
+			record: `{"x": {"created_by": "agent"}}`, delete: "skills/x", wantStays: true},
+		{name: "a record its format no longer keys", skills: []executorkeep.FileChange{
+			hermesSkillFile("skills/x/SKILL.md", "x")},
+			record: usageOf(0, "x"), strict: true, delete: "skills/x", wantKept: true, wantStays: true},
+		{name: "a record that cannot be read", skills: []executorkeep.FileChange{
+			hermesSkillFile("skills/x/SKILL.md", "x")},
+			record: usageOf(900, append([]string{"x"}, many...)...), unread: true, delete: "skills/x",
+			wantKept: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, backend := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			usage := change(records, executorkeep.HermesSkillUsage, nil, some(tc.record))
+			usage.Kind = executorkeep.FileSkill
+			applyTurn(t, w, turnOf(newTurnID(), append(slices.Clone(tc.skills), usage)...))
+			if tc.unread {
+				var names []string
+				if err := backend.List(t.Context(), func(o objstore.Info) error {
+					names = append(names, o.Name)
+					return nil
+				}); err != nil || len(names) == 0 {
+					t.Fatalf("the record is in no object to lose (%v)", err)
+				}
+				if err := backend.DeleteBatch(t.Context(), names); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.strict {
+				format := executorkeep.HermesSkillUsage
+				strict := strictUsage{format, format.(executorkeep.SkillRecords)}
+				w = harnessWriterWith(t, n, objects, executorkeep.Formats{format.Name(): strict})
+			}
+			res, err := w.RemoveHarnessFile(t.Context(), personDelete(tc.delete, ""), "ana", "claude-code",
+				tc.delete)
+			if err != nil || res.Outcome != statelog.OutcomeApplied {
+				t.Fatalf("the skill's delete answered (%+v, %v); want it applied", res, err)
+			}
+			if kept := slices.Equal(res.RecordsKept, []string{records}); kept != tc.wantKept ||
+				(!tc.wantKept && len(res.RecordsKept) > 0) {
+				t.Errorf("the delete answered records kept %q; want the record named %v", res.RecordsKept,
+					tc.wantKept)
+			}
+			set := harnessSet(t, n)
+			if _, ok := fileIn(set, tc.delete+"/SKILL.md"); ok {
+				t.Errorf("%s is still in the set", tc.delete)
+			}
+			if f, _ := fileIn(set, records); tc.wantStays && f.Content != tc.record {
+				t.Errorf("the record is now %q; want it as it was, %q", f.Content, tc.record)
+			}
+		})
 	}
 }
