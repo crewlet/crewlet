@@ -101,11 +101,13 @@ func reportedStart(output string) (jobStart, bool) {
 // sweepScan is the shell functions a sweep is made of, after a line setting
 // since, group and first (the job's first pid), each a number or empty. init
 // and outside are the parents a line ends at: the box's pid 1, and 0, the
-// parent of one whose parent is outside the box. A line meeting a pid the
-// listing lacks is TORN, and the listing is made again ([sweepReady]). A box
-// whose sweeping exec has a line reaching pid 1 shares another's (an operator's
-// `--pid host`), and takes the job's group alone. Starts are compared by
-// [sweepBefore].
+// parent of one whose parent is outside the box. A scan lists /proc again
+// until a listing names nobody new (five at most), as procgroup's listing
+// settles: a process born while the table is read is in it. A line meeting a
+// pid the listing lacks is TORN, and the listing is made again ([sweepReady]).
+// A box whose sweeping exec has a line reaching pid 1 shares another's (an
+// operator's `--pid host`), and takes the job's group alone. Starts are
+// compared by [sweepBefore].
 const sweepScan = `init=1; outside=0
 ` + procWords + sweepBefore + `line() { a=$1; while :; do
   eval "q=\$_p$a"
@@ -117,10 +119,14 @@ const sweepScan = `init=1; outside=0
 done; }
 n=0
 scan() {
-  n=$((n+1)); all=; live=; torn=
-  for d in /proc/[0-9]*; do
-    p=${d##*/}; words "$p"; [ -n "$s" ] || continue
-    set -- $s; eval "_n$p=$n _z$p=$1 _p$p=$2 _g$p=$3 _t$p=${20}"; all="$all $p"
+  n=$((n+1)); all=; live=; torn=; _x=1; _y=0
+  while [ -n "$_x" ] && [ "$_y" -lt 5 ]; do _x=; _y=$((_y+1))
+    for d in /proc/[0-9]*; do
+      p=${d##*/}; case $p in *[!0-9]*) continue;; esac
+      eval "_v=\${_r$p:-}"; [ "$_v" = "$n" ] && continue
+      eval "_r$p=$n"; _x=1; words "$p"; [ -n "$s" ] || continue
+      set -- $s; eval "_n$p=$n _z$p=$1 _p$p=$2 _g$p=$3 _t$p=${20}"; all="$all $p"
+    done
   done
   line "$$" 0; [ "$r" = torn ] && { torn=1; return; }; own=$r
   for p in $all; do

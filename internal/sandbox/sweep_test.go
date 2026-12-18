@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox/boxscripttest"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // sweepProc is one process a case's process table holds.
@@ -235,6 +236,41 @@ func TestAStartPastTwoToTheThirtyFirstIsOrderedByItsDigits(t *testing.T) {
 				t.Errorf("%s: %s before %s answers %q (%v), want %v", shell, tc.a, tc.b, out, err, tc.before)
 			}
 		}
+	}
+}
+
+// A PROCESS BORN WHILE A BOX IS READ IS THE SWEEP'S. The job's pid 30 forks
+// 31 and exits after /proc was listed and before 30's record is read, so that
+// listing holds nothing of the job and never names 31; the next one does. A
+// kill that took the first for nothing left would end while 31 forks on.
+//
+// Mutation: list /proc once a scan, and the job reads as ended.
+func TestAProcessBornWhileABoxIsReadIsSwept(t *testing.T) {
+	t.Parallel()
+	table := []sweepProc{
+		{pid: 1, parent: 0, group: 1, session: 1, start: 1},
+		{pid: 20, parent: 1, group: 20, session: 20, start: 100},
+		{pid: 30, parent: 1, group: 29, session: 29, start: 500},
+		{pid: 50, parent: 0, group: 50, session: 50, start: 950},
+	}
+	for shell, argv := range sweepShells(t) {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			proc, later := t.TempDir(), t.TempDir()
+			for _, p := range table {
+				writeStat(t, proc, p)
+			}
+			writeStat(t, later, sweepProc{pid: 31, parent: 1, group: 29, session: 29, start: 510})
+			scan := strings.Replace(sweepScan, "words() {", "listed() {", 1)
+			fork := `words() { if [ "$1" = 30 ] && ! [ -e /proc/31 ]; then mv ` + shellword.Quote(later+"/31") +
+				` /proc/31 && rm -r /proc/30; fi; listed "$1"; }` + "\n"
+			script := sweepKnown(jobStart{start: 500, group: 29}, 30) + scan + fork + sweepReady + `echo "live$live"`
+			script = strings.ReplaceAll(strings.ReplaceAll(script, "/proc/", proc+"/"), `"$$"`, "50")
+			out, err := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...).CombinedOutput() //nolint:gosec // the case's own script
+			if got := strings.TrimSpace(string(out)); err != nil || got != "live 31" {
+				t.Fatalf("the sweep found %q (%v), want 31, born while /proc was read", got, err)
+			}
+		})
 	}
 }
 
