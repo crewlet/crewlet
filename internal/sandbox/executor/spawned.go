@@ -25,7 +25,8 @@ type spawnedRecords struct {
 	records []*recordCount
 	follows map[string]bool
 	// readAt is the read each record was last read at, reads how many reads
-	// there have been: the records longest unread are read first.
+	// there have been: of the due records of one rank ([spawnedRecords.rank]),
+	// the longest unread are read first.
 	readAt []int
 	reads  int
 	// absent marks a record a whole listing did not name whose last read
@@ -33,9 +34,10 @@ type spawnedRecords struct {
 	absent []bool
 	// heldBytes is [spawnedHeldBytes], or a test's own.
 	heldBytes int
-	// skipped is how many due records the latest read left unread for
-	// [spawnedHeldBytes]: each may hide requests the count does not show.
-	skipped int
+	// left is how many due records the latest read left unread, past its
+	// [spawnedReadsMost] or its [spawnedHeldBytes]: each may hide requests the
+	// count does not show.
+	left int
 	// past is how many records the run named, at its latest naming, beyond
 	// the [spawnedRecordsMost] the count follows live.
 	past int
@@ -51,16 +53,21 @@ type spawnedRecords struct {
 const spawnedRecordsMost = 4096
 
 // spawnedReadsMost is how many records one live read reads of those that grew,
-// each one open of the box: a read past it leaves the rest, longest unread
-// first, to the next read, 2 seconds on ([sandbox.Counter]).
+// each one open of the box: a read past it leaves the rest to the next read, 2
+// seconds on ([sandbox.Counter]), and counts each as a request it may hide
+// ([sandbox.RequestCount.Unread]), so a record that waits read after read
+// (one the listing does not name, behind as many named ones that grow) is
+// never judged as holding none.
 const spawnedReadsMost = 256
 
-// spawnedHeldBytes bounds the memory a live count holds for its records'
-// unfinished lines: the line bound one record's line may be held to
-// ([maxLineBytes]) and one read past it ([recordReadBytes]). A record whose
-// read could take them past it waits, and stays due, unless it holds the most
-// of them, which reads on to its line's end, at most the line bound more: so a
-// count holds about what two records could, whatever their number.
+// spawnedHeldBytes bounds the memory a live count keeps between reads, every
+// byte its records' readers keep ([streamLines.kept]) charged: the line bound
+// one record's line may be held to ([maxLineBytes]) and one read past it
+// ([recordReadBytes]), whatever the number of records. A record whose read
+// leaves them past it drops its unfinished line ([streamLines.drop]), read on
+// to its end and judged as a line past the bound is, by its ends; one whose
+// read could not keep even those ([lineEndsBytes]) within it is left unread,
+// counted as one the read left ([spawnedRecords.left]).
 const spawnedHeldBytes = maxLineBytes + recordReadBytes
 
 // followed reports whether the count follows path.
@@ -86,19 +93,16 @@ func (s *spawnedRecords) follow(r *recordCount, end bool) bool {
 // listing did not name, or every one with end; a record that could not be read
 // fails the read, the others' count still standing.
 func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool) error {
-	s.reads, s.skipped = s.reads+1, 0
+	s.reads, s.left = s.reads+1, 0
 	var due []int
 	var errs []error
 	held, top := 0, -1
 	for i, r := range s.records {
-		held += len(r.lines.held)
-		if top < 0 || len(r.lines.held) > len(s.records[top].lines.held) {
+		held += r.lines.kept()
+		if top < 0 || r.lines.kept() > s.records[top].lines.kept() {
 			top = i
 		}
 	}
-	// grows is what a record's read may add to the lines it holds: what the
-	// listing shows past what was read, else a whole read.
-	grows := map[int]int64{}
 	listed := map[int]bool{}
 	if end {
 		due = make([]int, len(s.records))
@@ -114,10 +118,7 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		errs = append(errs, err)
 		for i, r := range s.records {
 			size, named := sizes[r.path]
-			listed[i], grows[i] = named, min(r.readBytes, int64(r.bound))
-			if named && size >= r.lines.taken {
-				grows[i] = min(grows[i], size-r.lines.taken)
-			}
+			listed[i] = named
 			if !named || size != r.lines.taken {
 				due = append(due, i)
 			}
@@ -127,35 +128,45 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 			return cmp.Or(cmp.Compare(s.rank(a, top, listed), s.rank(b, top, listed)),
 				cmp.Compare(s.readAt[a], s.readAt[b]))
 		})
+		s.left = max(len(due)-spawnedReadsMost, 0)
 		due = due[:min(len(due), spawnedReadsMost)]
 	}
+	room := cmp.Or(s.heldBytes, spawnedHeldBytes)
 	for _, i := range due {
 		r := s.records[i]
-		was := len(r.lines.held)
-		if !end && i != top && held+int(grows[i]) > cmp.Or(s.heldBytes, spawnedHeldBytes) {
-			s.skipped++
+		was := r.lines.kept()
+		// NO ROOM FOR WHAT ITS READ MAY KEEP, its line's ends at most once
+		// dropped: left unread, counted as such.
+		if !end && held-was+lineEndsBytes > room {
+			s.left++
 			continue
 		}
 		_, err := r.read(ctx, box, end)
 		s.readAt[i] = s.reads
-		held += len(r.lines.held) - was
+		held += r.lines.kept() - was
+		// NO ROOM FOR ITS LINE: dropped, its ends kept in its place.
+		if !end && held > room {
+			held -= r.lines.kept()
+			r.lines.drop()
+			held += r.lines.kept()
+		}
 		s.absent[i] = !end && !listed[i] && r.lines.taken == 0
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
 
-// unread is count with the records the latest read left unread among its
-// undecided: a live count that could not read a record says so, so a cap the
-// count and they pass together fails the run as one it could not judge. Kept
-// out of the count held, as the next read may read them.
+// unread is count with the records the latest read left unread as its unread
+// ([sandbox.RequestCount.Unread]): a live count that could not read a record
+// says so, so a cap the count and they pass together fails the run as one it
+// could not judge. Kept out of the count held, as the next read may read them.
 func (s *spawnedRecords) unread(count sandbox.RequestCount) sandbox.RequestCount {
-	count.Undecided += s.skipped
+	count.Unread = s.left
 	return count
 }
 
-// rank orders a due record in a live read: the record holding the most of the
-// unfinished lines first, as its read is what frees them; then those the
+// rank orders a due record in a live read: the record keeping the most
+// ([streamLines.kept]) first, as its read is what frees it; then those the
 // listing named grown; then those it did not name; then those it did not name
 // whose last read found no bytes.
 func (s *spawnedRecords) rank(i, top int, listed map[int]bool) int {
@@ -233,12 +244,14 @@ func spawnedSizes(ctx context.Context, box sandbox.Sandbox, paths []string) (siz
 
 // spawnedListCommand lists the files words name, quoted, in dir: ls's own
 // settings of the box unset, and [spawnedListed] after it where it ran. Its
-// status is matched as a word, not compared as a number, and no size is
-// computed in the shell: [spawnedSizes] parses them.
+// status is matched as a word against those that say it ran, 0 to 125, not
+// compared as a number, so no status a shell gives otherwise (126 and above,
+// or past 255 for a signal) marks it; and no size is computed in the shell:
+// [spawnedSizes] parses them.
 func spawnedListCommand(dir string, words []string) string {
 	return "unset QUOTING_STYLE BLOCK_SIZE LS_BLOCK_SIZE TIME_STYLE; cd " + shellword.Quote(dir) +
 		" && { LC_ALL=C ls -lnd -- " + strings.Join(words, " ") + " 2> /dev/null; case $? in " +
-		"12[6-9]|1[3-9][0-9]|2[0-9][0-9]) ;; *) echo " + spawnedListed + " ;; esac; }"
+		"[0-9]|[0-9][0-9]|1[01][0-9]|12[0-5]) echo " + spawnedListed + " ;; esac; }"
 }
 
 // spawnedListed ends a listing's answer where ls ran (its status under 126): one

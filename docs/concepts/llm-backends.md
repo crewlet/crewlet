@@ -332,8 +332,9 @@ providers:
                                      #   "Reasoning effort"
       workflows: false               # optional: the harness's own multi-agent workflows in
                                      #   its executor runs (default off; claude-code and
-                                     #   copilot only, refused on every other harness).
-                                     #   See "Workflows"
+                                     #   copilot only, refused on every other harness, and
+                                     #   while a seat that can launch on the entry has no
+                                     #   turn cap). See "Workflows"
       run_in: ""                     # where a seat's executor runs on this entry (a harness
                                      #   with a runner only): direct | container | kubernetes. Empty
                                      #   = providers.sandbox.default_run_in — see "Where the
@@ -609,7 +610,7 @@ of the 16,521 input tokens answered, a Copilot one on 1.0.114 21,031 of
 
 | Harness | Its workflows | In this release |
 |---|---|---|
-| `claude-code` | `Workflow` | **on where the entry turns them on**; otherwise off: refused by `--disallowedTools` and `CLAUDE_CODE_DISABLE_WORKFLOWS=1` |
+| `claude-code` | `Workflow` | **on where the entry turns them on and the run has a turn cap**; otherwise off: refused by `--disallowedTools` and `CLAUDE_CODE_DISABLE_WORKFLOWS=1` |
 | `copilot` | `dynamic_workflows_manage`, `run_dynamic_workflow` | **on where the entry turns them on**; otherwise off: `--excluded-tools` |
 | `antigravity-cli` | `run_workflow`, `swarm` | off: refused in every run |
 | `grok` | `Execute` | off: refused in every run |

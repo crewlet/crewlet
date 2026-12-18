@@ -1413,9 +1413,10 @@ type RunRequest struct {
 	WebDenied bool
 
 	// Workflows is the entry's `workflows`: the run may start its harness's own
-	// multi-agent workflows. Only a harness whose workflows this build holds to
-	// the run's charge and cap is handed it; config refuses it on any other
-	// (docs/concepts/llm-backends.md, "Workflows").
+	// multi-agent workflows where [RunRequest.WorkflowsOn] says. Only a harness
+	// whose workflows this build holds to the run's charge and cap is handed
+	// it; config refuses it on any other (docs/concepts/llm-backends.md,
+	// "Workflows").
 	Workflows bool
 
 	// MCPServers are the MCP servers the engine hands the run, keyed by
@@ -1477,6 +1478,15 @@ type RunRequest struct {
 	// is left exactly as the box and the repository configure it.
 	Attribution *CommitAttribution
 }
+
+// WorkflowsOn reports whether the run is offered its harness's own workflows:
+// its entry turns them on ([RunRequest.Workflows]) and it has a turn cap. The
+// cap is the only bound on any harness's workflow agents, which its own turn
+// limit does not stop and whose spend is charged only once the run ends.
+// Config refuses an uncapped seat on such an entry; a revision applied past
+// that rule (a newer peer's) still runs none uncapped. The one rule every
+// runner reads.
+func (r RunRequest) WorkflowsOn() bool { return r.Workflows && r.Limits.MaxTurns > 0 }
 
 // SkillNamespace is what a run's harness lists every skill of
 // [RunRequest.Skills] under: `crewlet:<name>` ([Skill.Listed]).

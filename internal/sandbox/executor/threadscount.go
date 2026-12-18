@@ -202,7 +202,7 @@ func (c childCounter) Read(ctx context.Context, box sandbox.Sandbox, stream sand
 func (c childCounter) read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount, end bool) (sandbox.RequestCount, error) {
 	children, err := c.children.read(ctx, box, end)
 	return reachOf(stream, sandbox.RequestCount{Requests: stream.Main + children.Requests, InFlight: stream.InFlight,
-		Undecided: stream.Undecided + children.Undecided}), err
+		Undecided: stream.Undecided + children.Undecided, Unread: stream.Unread + children.Unread}), err
 }
 
 // threadsNamed defines the script's `crthreads`, which names every agent's
