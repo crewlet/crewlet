@@ -330,13 +330,14 @@ case "$1" in
 app-server)
   printf '%%s\n' "$@" > "$rec/server-argv"; pwd > "$rec/server-cwd"
   cp "$CODEX_HOME/config.toml" "$rec/config.toml" 2> /dev/null; cp "$CODEX_HOME/AGENTS.md" "$rec/AGENTS.md" 2> /dev/null; stat -c %%a "$CODEX_HOME/config.toml" > "$rec/config-mode" 2> /dev/null
-  for a; do case "$a" in unix://*) s=${a#unix://};; esac; done
+  for a; do case "$a" in unix://*) s=${a#unix://};; esac; done; echo "$$" > "$rec/server-pid"
   %[3]s="$s" %[4]s="$rec" exec %[5]s;;
 exec)
   if [ -e "$rec/own-group" ] && [ -z "$CREWLET_TEST_OWN_GROUP" ]; then CREWLET_TEST_OWN_GROUP=1 exec setsid "$0" "$@"; fi
   printf '%%s\n' "$*" >> "$rec/execs"; env >> "$rec/env-every"; cat > "$rec/stdin.in"
   if grep -q '^HOLDNOTE' "$rec/stdin.in"; then cat "$rec/stdin.in" >> "$rec/stdin-note"; rm "$rec/stdin.in"; printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$6"
     if [ -e "$rec/await-beat" ]; then i=0; until [ -e "$rec/beat" ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; fi
+    if [ -e "$rec/note-server-dies" ]; then kill -9 "$(cat "$rec/server-pid")"; printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
     if [ -e "$rec/note-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
     f=$(find "$CODEX_HOME/sessions" -name "rollout-*-$6.jsonl" | head -n 1); [ ! -e "$rec/note-notifies" ] || cat "$rec/note-notifies" >> "$f"
     printf '%%s\n' '{"timestamp":"2026-11-22T09:00:06.000Z","ordinal":96,"type":"token_usage_record","payload":{"turn_id":"tn","response_id":"resp_n","usage":{"input_tokens":1,"output_tokens":1}}}' >> "$f"

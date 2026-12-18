@@ -101,9 +101,9 @@ const codexSubagentsEvent = "crewlet.subagents"
 // ([codexFollowUpHead], [codexFurtherEvent]). With hold, codex-hold asks first:
 // its `end` leaves the loop (stopping the server takes the rest with no further
 // request, measured), its `say` is the next turn's brief ([codexNoteEvent]),
-// heard (sn) once that turn is over, a beat (bp) meanwhile; its status
-// [codexHoldLost] fails the run ([codexHoldLostEvent]). An unwritable brief
-// ends it; the last turn not failed gives the status; an end's TERM ends all.
+// heard (sn) once that turn is over, a beat (bp) meanwhile; [codexHoldLost], or
+// a turn failed with the server gone, fails the run ([codexHoldLostEvent]). An
+// unwritable brief ends it; the last turn not failed gives the status.
 func codexRun(paths Paths, limit int, hold bool) string {
 	q := shellword.Quote
 	sock := q("unix://" + paths.CodexSocket())
@@ -111,12 +111,18 @@ func codexRun(paths Paths, limit int, hold bool) string {
 	owed := q(paths.CodexUndelivered())
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	trap, brief, beat, beaten, given := "", follow, "", "", ""
+	trap, brief, beat, beaten, given, lost := "", follow, "", "", "", ""
 	turn, failed := fmt.Sprintf("'%s'", codexFurtherEvent), fmt.Sprintf("'%s'", codexFurtherFailedEvent)
 	if hold {
 		trap, brief, turn, failed = `end "$bp"; `, `"$bf"`, `"$te"`, `"$tf"`
 		beat = fmt.Sprintf(`%s -said "$sn" -working & bp=$!; `, codexAsks(paths))
 		beaten, given = `; end "$bp"; bp=`, "\n[ \"$hw\" != say ] || sn=$hn"
+		// A TURN THAT FAILED AS THE SERVER WENT took the run's held work with it, as
+		// codex-hold's lost status says. Its exec sees the socket close as the
+		// server exits, and the script's own wait reaps it at once: a second is
+		// the bound, not the decision.
+		lost = fmt.Sprintf(`gi=0; while [ "$gi" -lt 10 ] && kill -0 "$apid" 2> /dev/null; do sleep 0.1; gi=$((gi + 1)); done; `+
+			`kill -0 "$apid" 2> /dev/null || tf=%s; `, codexHoldLostEvent)
 	}
 	line(`codexrun() { cp=; trap '%send "$cp" again; exit 143' TERM`, trap)
 	line(`exec 3<&0`)
@@ -156,7 +162,7 @@ func codexRun(paths Paths, limit int, hold bool) string {
 	}
 	line(`printf '{"type":"%%s"}\n' %s; %scodex exec --json --remote %s resume "$tid" - < %s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))%s`,
 		turn, beat, sock, brief, beaten)
-	line(`[ "$fc" = 0 ] || { printf '{"type":"%%s"}\n' %s; break; }%s`, failed, given)
+	line(`[ "$fc" = 0 ] || { %sprintf '{"type":"%%s"}\n' %s; break; }%s`, lost, failed, given)
 	line(`done`)
 	line(`exit "$c"; }`)
 	return b.String()
