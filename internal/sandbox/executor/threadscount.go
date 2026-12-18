@@ -82,7 +82,7 @@ func (c *threadRecordsCount) read(ctx context.Context, box sandbox.Sandbox, end 
 	}
 	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.as.inFlight,
 		Undecided: max(c.most.Undecided, undecided)}
-	return c.most, errors.Join(errs...)
+	return c.spawned.unread(c.most), errors.Join(errs...)
 }
 
 // name starts a count of each sub-agent's record the script newly named, held

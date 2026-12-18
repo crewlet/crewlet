@@ -33,6 +33,9 @@ type spawnedRecords struct {
 	absent []bool
 	// heldBytes is [spawnedHeldBytes], or a test's own.
 	heldBytes int
+	// skipped is how many due records the latest read left unread for
+	// [spawnedHeldBytes]: each may hide requests the count does not show.
+	skipped int
 	// past is how many records the run named, at its latest naming, beyond
 	// the [spawnedRecordsMost] the count follows live.
 	past int
@@ -83,9 +86,19 @@ func (s *spawnedRecords) follow(r *recordCount, end bool) bool {
 // listing did not name, or every one with end; a record that could not be read
 // fails the read, the others' count still standing.
 func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool) error {
-	s.reads++
+	s.reads, s.skipped = s.reads+1, 0
 	var due []int
 	var errs []error
+	held, top := 0, -1
+	for i, r := range s.records {
+		held += len(r.lines.held)
+		if top < 0 || len(r.lines.held) > len(s.records[top].lines.held) {
+			top = i
+		}
+	}
+	// grows is what a record's read may add to the lines it holds: what the
+	// listing shows past what was read, else a whole read.
+	grows := map[int]int64{}
 	listed := map[int]bool{}
 	if end {
 		due = make([]int, len(s.records))
@@ -101,28 +114,26 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		errs = append(errs, err)
 		for i, r := range s.records {
 			size, named := sizes[r.path]
-			listed[i] = named
+			listed[i], grows[i] = named, min(r.readBytes, int64(r.bound))
+			if named && size >= r.lines.taken {
+				grows[i] = min(grows[i], size-r.lines.taken)
+			}
 			if !named || size != r.lines.taken {
 				due = append(due, i)
 			}
 			s.absent[i] = !named && whole && s.absent[i]
 		}
 		slices.SortStableFunc(due, func(a, b int) int {
-			return cmp.Or(cmp.Compare(btoi(s.absent[a]), btoi(s.absent[b])), cmp.Compare(s.readAt[a], s.readAt[b]))
+			return cmp.Or(cmp.Compare(s.rank(a, top), s.rank(b, top)),
+				cmp.Compare(s.readAt[a], s.readAt[b]))
 		})
 		due = due[:min(len(due), spawnedReadsMost)]
-	}
-	held, top := 0, -1
-	for i, r := range s.records {
-		held += len(r.lines.held)
-		if top < 0 || len(r.lines.held) > len(s.records[top].lines.held) {
-			top = i
-		}
 	}
 	for _, i := range due {
 		r := s.records[i]
 		was := len(r.lines.held)
-		if !end && i != top && held+int(min(r.readBytes, int64(r.bound))) > cmp.Or(s.heldBytes, spawnedHeldBytes) {
+		if !end && i != top && held+int(grows[i]) > cmp.Or(s.heldBytes, spawnedHeldBytes) {
+			s.skipped++
 			continue
 		}
 		_, err := r.read(ctx, box, end)
@@ -134,12 +145,26 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 	return errors.Join(errs...)
 }
 
-// btoi is 1 for true.
-func btoi(b bool) int {
-	if b {
+// unread is count with the records the latest read left unread among its
+// undecided: a live count that could not read a record says so, so a cap the
+// count and they pass together fails the run as one it could not judge. Kept
+// out of the count held, as the next read may read them.
+func (s *spawnedRecords) unread(count sandbox.RequestCount) sandbox.RequestCount {
+	count.Undecided += s.skipped
+	return count
+}
+
+// rank orders a due record in a live read: the record holding the most of the
+// unfinished lines first, as its read is what frees them; then the others;
+// then those the listing did not name whose last read found no bytes.
+func (s *spawnedRecords) rank(i, top int) int {
+	switch {
+	case i == top:
+		return 0
+	case !s.absent[i]:
 		return 1
 	}
-	return 0
+	return 2
 }
 
 // spawnedListBytes is how much one listing command of [spawnedSizes] may cost:
