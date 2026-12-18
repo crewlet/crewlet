@@ -13,8 +13,8 @@ cmd/crewlet/          # Its commands: run / validate / schema / migrate / budget
                       #   feeds / doctor / seats / artifacts / chatlet / secrets / config /
                       #   iam / llm / search / assistant / gitlet, the five vendor
                       #   CLIs (gitlab, github, jira, slack, confluence)
-                      #   and mcp-relay (started by a seat's coding harness, not a
-                      #   person)
+                      #   and mcp-relay and job-supervisor (started by a seat's coding
+                      #   harness and by a direct box, not by a person)
 ```
 
 **A CLI command that talks to a running node authenticates with `CREWLET_API_TOKEN` only.**

@@ -299,11 +299,7 @@ export const ACTIONS = {
     // screen drew) rides every answer: a run that moved on to another
     // question refuses it `conflict` rather than taking an answer to a
     // question nobody showed.
-    //
-    // AND A FOLD-IN (`fold_in`): whether another person's request joins a
-    // running executor's work, `choice` approve or refuse, `launch_id` the
-    // running job's.
-    args: ["turn_id", "launch_id", "fold_in", "choice", "answer"],
+    args: ["turn_id", "launch_id", "choice", "answer"],
     domain: null,
     apps: [],
     refreshes: ["executors", "decisions"],
@@ -354,6 +350,16 @@ export const ACTIONS = {
     domain: null,
     apps: [],
     refreshes: ["seat_harness_memory", "seat_harness_file"],
+    scope: "person",
+  },
+  cancel_followup: {
+    // A FOLLOW-UP AN AGENT SCHEDULED, cancelled from its seat's Schedules or
+    // the company's: the executor log's record, which no question reads at a
+    // floor, so it raises none; the seat's follow-ups are asked again.
+    args: ["handle", "followup_id"],
+    domain: null,
+    apps: [],
+    refreshes: ["seat_followups", "followups_for_me"],
     scope: "person",
   },
   run_schedule: {

@@ -6,7 +6,12 @@
  */
 
 import { expect, test } from "vitest";
-import { conversationLabel, conversationRole, isScheduleConversation } from "./conversationKey.ts";
+import {
+  conversationLabel,
+  conversationRole,
+  isFollowUpConversation,
+  isScheduleConversation,
+} from "./conversationKey.ts";
 
 // A ROW PRINTS A UUID'S HEAD — the way every narrow row names one — and
 // nothing else in a key changes, so `work:ENG-32` stays whole.
@@ -60,4 +65,19 @@ test("a schedule's key is said to be the schedule a turn was a fire of", () => {
     "the schedule this turn was a fire of",
   );
   expect(conversationRole("slack:C9:1718.001")).toBe("the external conversation this turn served");
+});
+
+// A FOLLOW-UP'S OWN KEY NAMES THE FOLLOW-UP A TURN WAS A FIRE OF, printed
+// decoded with its id cut, as a schedule's is: nobody replies into it, so it
+// is never called the external conversation a turn served.
+//
+// Mutation: drop the follow-up prefix from either reading, and its key prints
+// escaped or is worded as an external conversation.
+test("a follow-up's own key is said to be the follow-up a turn was a fire of", () => {
+  const key = "followup/agent%20cto/4d631f6d-5107-46f0-8043-a1f9d7a74abc";
+  expect(conversationLabel(key)).toBe("followup/agent cto/4d631f6d");
+  expect(isFollowUpConversation(key)).toBe(true);
+  expect(isFollowUpConversation("jira:followup/x")).toBe(false);
+  expect(isScheduleConversation(key)).toBe(false);
+  expect(conversationRole(key)).toBe("the follow-up this turn was a fire of");
 });

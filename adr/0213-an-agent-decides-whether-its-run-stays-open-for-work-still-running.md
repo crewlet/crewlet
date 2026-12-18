@@ -8,6 +8,8 @@
   - `internal/sandbox.TestAnAgentsOwnWaitNeverPutsTheCheckOff`
   - `internal/sandbox.TestAnAgentThatCannotAnswerIsNotAsked`
   - `internal/sandbox.TestARunWhoseBoxStopsReportingIsEnded`
+  - `internal/sandbox.TestAQuestionEndsTheHold`
+  - `internal/sandbox.TestAHeldRunThatAskedAPersonEndsOnceItsBoxRestsSince`
   - `internal/api/mcpbridge.TestAHoldThatCannotBeAnsweredIsAskedAgain`
   - `internal/api/mcpbridge.TestTheChoiceIsListedOnlyToARunThatIsAsked`
   - `internal/engine.TestAHoldIsCheckedAsTheSeatSays`
@@ -41,6 +43,15 @@ item and a schedule each start the seat's next turn already, so an agent that
 wants one sets it and ends its run. A third value would be a second way to
 write the same record.
 
+**A question to a person ends the hold.** It reaches them only once the run has
+ended and parked, so held on, they would wait for the work instead of it. The
+work is lost, as `ask_and_wait` says before the agent asks. A report the engine
+turns away holds the question no longer: once the box has tried to report at
+rest since it was asked, the node that launched the run ends it, and it parks
+as if the box had been told to end. A run that stopped
+for its own call or another run keeps nobody waiting and had no warning: its
+sub-agents get one check interval.
+
 ## Why the engine answers, and not the box
 
 The choice arrives over the run's bridge at whichever node holds the seat, and
@@ -62,7 +73,8 @@ last tried to report, and ends the run only where that too is as long ago, or
 where the box could not be read to say for as long again, recorded as that. A try
 is no report, though: where none has landed for a whole check interval, the
 agent was not asked again, and the run ends as that too. A report the engine
-itself turned away, as while the seat moves, starts that interval over.
+itself turned away, as while the seat moves, starts that interval over, three
+intervals at most.
 
 **An id nobody lists is asked about, not refused.** `finish_run` cannot tell a
 mistyped id from work started in the same turn, which no box has listed yet. The

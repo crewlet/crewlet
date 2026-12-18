@@ -221,7 +221,6 @@ export function pagePath(path: readonly string[]): string[] {
 export const INBOX_ITEM_KINDS = [
   "ask",
   "run",
-  "fold_in",
   "seat",
   "condition",
   "notice",

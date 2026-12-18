@@ -174,7 +174,15 @@ func (t *FinishRun) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	case err != nil:
 		return nodeFailure(ctx, FinishRunTool, err, FinishRunTool+" could not record your choice",
 			"Nothing was chosen: call it again."), nil
-	case !recorded || held.Ended != "":
+	case !recorded:
+		return refused(tools.RefusalNotRunning, "This run is no longer running, so there is nothing to keep open "+
+			"or end. End your turn."), nil
+	case held.Asked():
+		// Before an ended hold: the question is why it ended, and its answer is
+		// what comes next.
+		return refused(tools.RefusalNotRunning, "This run already stopped for an answer, so it ends with this turn "+
+			"whatever still runs, and the answer arrives as your next prompt. Nothing was chosen. END YOUR TURN NOW."), nil
+	case held.Ended != "":
 		return refused(tools.RefusalNotRunning, "This run is no longer running, so there is nothing to keep open "+
 			"or end. End your turn."), nil
 	case in.Then == sandbox.HoldEnd:

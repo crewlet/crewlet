@@ -351,11 +351,8 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		// Its question is answered or never asked; a reply now is the new job's.
 		existing.Question, existing.Audience = "", ""
 		existing.QuestionContext, existing.Decision = "", nil
-		// The held call and its audience are the old job's, and so are its
-		// fold-ins: an answer to one would let a request join work it was
-		// never asked for.
+		// The held call and its audience are the old job's.
 		existing.HeldCall, existing.WaitsFor, existing.ParkedCalls, existing.WaitOver = nil, nil, nil, nil
-		existing.FoldIns = nil
 		existing.AudienceHandles, existing.AudienceFallback = nil, false
 		// EVERYTHING ITS ANSWER WAS MEASURED AGAINST: the next question is
 		// anchored on its own asking, and a reply one question declined may be
@@ -2822,6 +2819,10 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 		}
 	}
 	ask = ask.Redacted()
+	now, err := s.RunsNow(ctx)
+	if err != nil {
+		return "", fmt.Errorf("sandbox: reading the clock run %s asks by: %w", turnID, err)
+	}
 	// WHY NOT, per the last decision. Never "recorded": only the store's answer
 	// says a write landed; a decision agreeing to write can lose to a writer
 	// that removed the row, after which no decision runs.
@@ -2862,6 +2863,9 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 		} else {
 			run.Branch = ask.Branch
 		}
+		hold := run.JobHold()
+		hold.Launch, hold.AskedAt = launch, coord.StoredOn[coord.InRuns](now.Shown())
+		run.Hold = &hold
 		refusal = AskNotRunning
 		return true
 	})
@@ -3222,28 +3226,58 @@ func (s *CoordStore) MarkEndedAtDeadline(ctx context.Context, turnID, launch str
 // MarkEndedAtTurnCap records that the launching node's watch saw a running job's
 // stream past its turn cap. See the contract on [PendingStore].
 func (s *CoordStore) MarkEndedAtTurnCap(ctx context.Context, turnID, launch string) (bool, error) {
-	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) { job.EndedAtTurnCap = true })
+	return s.markBeingEnded(ctx, turnID, launch, func(run *PendingRun) bool { run.Launch.EndedAtTurnCap = true; return true })
 }
 
 // MarkEndedPastHarness records that the launching node's poll saw a running
 // job's script outlive its harness. See the contract on [PendingStore].
 func (s *CoordStore) MarkEndedPastHarness(ctx context.Context, turnID, launch string) (bool, error) {
-	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) { job.EndedPastHarness = true })
+	return s.markBeingEnded(ctx, turnID, launch, func(run *PendingRun) bool { run.Launch.EndedPastHarness = true; return true })
 }
 
 // MarkEndedHeld records that the launching node ended a job held open, and why.
 // See the contract on [PendingStore].
-func (s *CoordStore) MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd) (bool, error) {
-	if !why.Valid() {
-		return false, fmt.Errorf("sandbox: %q is no reason a held run is ended for", why)
+func (s *CoordStore) MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd, answered int) (bool, error) {
+	if !why.Valid() || why == HeldAsked {
+		return false, fmt.Errorf("sandbox: %q is no reason a held run is ended for here", why)
 	}
-	return s.markBeingEnded(ctx, turnID, launch, func(job *LaunchRecord) { job.EndedHeld = why })
+	return s.markBeingEnded(ctx, turnID, launch, func(run *PendingRun) bool {
+		run.Launch.EndedHeld, run.Launch.EndedHeldAnswer = why, answered
+		return true
+	})
 }
 
-// markBeingEnded sets mark on the record of the job named, once, on a running
-// row whose end nothing decided yet ([LaunchRecord.beingEnded]).
+// MarkEndedAsked records that the launching node ended a held job for the
+// person it asked. See the contract on [PendingStore].
+func (s *CoordStore) MarkEndedAsked(ctx context.Context, turnID, launch string, rested time.Duration,
+	read time.Time) (bool, error) {
+
+	now, err := s.RunsNow(ctx)
+	if err != nil {
+		return false, fmt.Errorf("sandbox: reading the clock run %s was asked by: %w", turnID, err)
+	}
+	// NO NODE'S CLOCK DECIDES: the try's age is the box clock's, plus this node's
+	// monotonic time since the read, taken after the store's reading so a try
+	// reads older, never newer; the question's is the runs bucket's (ADR-0210).
+	// The skew tolerated is that bucket's members' disagreement across a leader
+	// failover (ADR-0201's premise). Erring old waits for the next rest; erring
+	// new ends a run that rested before it asked, which parks on its question.
+	rested += time.Since(read)
+	return s.markBeingEnded(ctx, turnID, launch, func(run *PendingRun) bool {
+		hold := run.JobHold()
+		if !hold.Asked() || run.EngineAnswers() || hold.Ended != "" || hold.AskedAt.IsZero() ||
+			hold.AskedAt.Age(now) <= rested {
+			return false
+		}
+		run.Launch.EndedHeld = HeldAsked
+		return true
+	})
+}
+
+// markBeingEnded marks the row of the job named, once, on a running row whose end
+// nothing decided yet ([LaunchRecord.beingEnded]), where mark does.
 func (s *CoordStore) markBeingEnded(ctx context.Context, turnID, launch string,
-	mark func(*LaunchRecord)) (bool, error) {
+	mark func(*PendingRun) bool) (bool, error) {
 
 	if launch == "" {
 		return false, nil
@@ -3252,8 +3286,7 @@ func (s *CoordStore) markBeingEnded(ctx context.Context, turnID, launch string,
 		if run.LaunchID != launch || run.Status != StatusRunning || run.Ending != nil || run.Launch.beingEnded() {
 			return false
 		}
-		mark(&run.Launch)
-		return true
+		return mark(run)
 	})
 	return marked, err
 }

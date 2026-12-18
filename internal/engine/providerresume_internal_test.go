@@ -358,8 +358,8 @@ func newLimitedResume(t *testing.T, retryIn time.Duration) *limitedResume {
 	lr.model.limited.Store(true)
 	withModels(t, e, lr.model)
 	r.seedRun(t, e, "t1")
-	handlers := e.backends.Queue.InFlightCount()
 
+	mark := r.control(e).mark()
 	r.runner.Finish(sandbox.Result{Success: true, Text: "fixed the flaky test"})
 	// THE REAL RESUME, into the limit: the run is claimed, collected, and
 	// its turn calls the model, which refuses.
@@ -367,9 +367,7 @@ func newLimitedResume(t *testing.T, retryIn time.Duration) *limitedResume {
 		return lr.model.calls.Load() > 0
 	})
 	stopWaiter(e)
-	eventually(t, "the refused resume's handlers to return", func() bool {
-		return e.backends.Queue.InFlightCount() == handlers
-	})
+	r.handlersReturn(t, e, "the refused resume's handlers to return", mark, 1)
 	eventually(t, "the run to be given back to running", func() bool {
 		return r.run(t, e, "t1").Status == sandbox.StatusRunning
 	})

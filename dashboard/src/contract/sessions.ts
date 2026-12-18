@@ -29,6 +29,14 @@ import type { LogPosition } from "./positions.ts";
 export const SCHEDULE_CONVERSATION_PREFIX = "schedule/";
 
 /**
+ * What a follow-up's own conversation key starts with (`notify.FollowUpPrefix`):
+ * the conversation a follow-up's fires continue where the turn that scheduled
+ * it was on none, keyed this, then the seat's handle and the follow-up's id,
+ * each escaped as a schedule's parts are (`notify.FollowUpConversation`).
+ */
+export const FOLLOWUP_CONVERSATION_PREFIX = "followup/";
+
+/**
  * What the engine tells a reader of a turn that has not ended whose row names a
  * newer capture than the one they read (`executorread.LiveKept`): that it has
  * not ended, and its runs have kept its session — "again since", where its

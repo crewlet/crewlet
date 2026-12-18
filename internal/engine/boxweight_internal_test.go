@@ -18,15 +18,17 @@ import (
 // (node_memory); an uncounted one weighs the most its harness resumes, held
 // to the line, never dropped. A cell holding none of the node's memory, or a
 // node keeping no line, weighs nothing. Claude Code's curve (MiB): 216 at
-// none, 514 at 16 MiB, 2,737 at 256; the line is 2 GiB.
+// none, 514 at 16 MiB, 2,737 at 256, with a direct job's supervisor beside it;
+// the line is 2 GiB.
 //
 // Mutations, each red: weigh at the base alone, drop an uncounted session,
-// keep a session heavier than the line, hold no weight to the line, or weigh
-// a kubernetes box.
+// keep a session heavier than the line, hold no weight to the line, weigh
+// a kubernetes box, or weigh a direct run without its supervisor.
 func TestALaunchIsWeighedAtTheSessionItResumes(t *testing.T) {
 	t.Parallel()
 	const line = 2 << 30
-	peak, _ := executor.ResidentPeakOf(executor.ClaudeCodeName)
+	bare, _ := executor.ResidentPeakOf(executor.ClaudeCodeName)
+	base, resumed := bare.Base()+sandbox.JobMemory(sandbox.Direct), 514<<20+sandbox.JobMemory(sandbox.Direct)
 	member := harnessProvider(t, chainMember{key: "head", agent: executor.ClaudeCodeName,
 		model: "claude-opus-5-5", fleet: true})
 	kept := func(plain int64) *runner.SessionContinuation {
@@ -46,16 +48,17 @@ func TestALaunchIsWeighedAtTheSessionItResumes(t *testing.T) {
 		copyKept bool
 		lost     executorkeep.Loss
 	}{
-		"no session": {cell: sandbox.Direct, weight: peak.Base()},
-		"a small kept session": {cell: sandbox.Direct, session: kept(16 << 20), weight: 514 << 20,
+		"no session":                   {cell: sandbox.Direct, weight: base},
+		"a container sharing the host": {cell: sandbox.Container, weight: bare.Base()},
+		"a small kept session": {cell: sandbox.Direct, session: kept(16 << 20), weight: resumed,
 			keptKept: true},
 		"an uncounted kept session": {cell: sandbox.Direct, session: kept(0), weight: line, keptKept: true},
 		"a kept session heavier than the line": {cell: sandbox.Direct, session: kept(200 << 20),
-			weight: peak.Base(), lost: executorkeep.LossNodeMemory},
+			weight: base, lost: executorkeep.LossNodeMemory},
 		"a heavy copy beside a small kept session": {cell: sandbox.Direct, session: kept(16 << 20),
-			copy: inPlace(200 << 20), weight: 514 << 20, keptKept: true},
-		"a small copy": {cell: sandbox.Direct, copy: inPlace(16 << 20), weight: 514 << 20, copyKept: true},
-		"a heavy copy alone": {cell: sandbox.Direct, copy: inPlace(200 << 20), weight: peak.Base(),
+			copy: inPlace(200 << 20), weight: resumed, keptKept: true},
+		"a small copy": {cell: sandbox.Direct, copy: inPlace(16 << 20), weight: resumed, copyKept: true},
+		"a heavy copy alone": {cell: sandbox.Direct, copy: inPlace(200 << 20), weight: base,
 			lost: executorkeep.LossNodeMemory},
 		"a kubernetes box": {cell: sandbox.Kubernetes, session: kept(200 << 20), keptKept: true},
 		"a node keeping no line": {noLine: true, cell: sandbox.Direct, session: kept(200 << 20),
@@ -69,7 +72,8 @@ func TestALaunchIsWeighedAtTheSessionItResumes(t *testing.T) {
 			}
 			seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
 			l := &agentLauncher{engine: e, seat: seat, turn: &turnctx.Turn{RunID: "run-1", Seat: seat}}
-			company := &config.Company{}
+			company := &config.Company{Providers: config.Providers{
+				Sandbox: &config.SandboxProvider{Local: &config.LocalSandbox{}}}}
 			req := runner.AgentRunRequest{Session: tc.session, Continue: tc.copy}
 			req = l.tooHeavy(t.Context(), req, company, member, tc.cell, true)
 			if got := l.boxWeight(req, company, member, tc.cell, true); got != tc.weight {

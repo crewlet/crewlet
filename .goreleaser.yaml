@@ -43,11 +43,11 @@ project_name: crewlet
 before:
   hooks:
     - go run ./scripts/notices -out build/notices/THIRD_PARTY_NOTICES.txt -main ./cmd/crewlet,./internal/notehelper -targets linux/amd64,linux/arm64,darwin/amd64,darwin/arm64
-    # The note helper a box runs, one build per box arch, into every archive
+    # The note helper a box runs, one build per box platform, into the archives
     # and the image (internal/notehelper/helperbuild's recipe). Built here, not
-    # as a `builds` entry, because every archive carries both linux builds
-    # (a box is Linux, and its arch is its own), and a build's artifacts reach
-    # only the archives of their own platform.
+    # as a `builds` entry, because every archive carries both linux builds (a
+    # container's or a pod's box is Linux, and its arch is its own), and a
+    # build's artifacts reach only the archives of their own platform.
     - go run ./scripts/notehelper -out build/notehelper
 
 builds:
@@ -144,10 +144,16 @@ archives:
         dst: dashboard
         strip_parent: true
       # Beside the binary, where the engine looks first. Exact paths, so a
-      # build missing from build/notehelper fails the release.
+      # build missing from build/notehelper fails the release. The last is the
+      # archive's own platform's, for a direct box, which is the engine's host:
+      # a darwin archive's macOS build; a linux archive's names one above, and
+      # goreleaser keeps the first file listed at a path (v2.20.4 on), logging
+      # one warning per linux archive.
       - src: build/notehelper/notehelper-linux-amd64
         strip_parent: true
       - src: build/notehelper/notehelper-linux-arm64
+        strip_parent: true
+      - src: "build/notehelper/notehelper-{{ .Os }}-{{ .Arch }}"
         strip_parent: true
 
 # A snapshot is main's image or a rehearsal of it: `main-` and twelve hex

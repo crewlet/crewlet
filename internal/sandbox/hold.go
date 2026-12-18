@@ -154,6 +154,9 @@ const (
 	// WhyUnlisted: the agent chose to wait for work that its box does not list,
 	// which finished before its turn ended or never had that id.
 	WhyUnlisted HoldWhy = "unlisted"
+	// WhyAsked: the agent asked a person, who sees the question only once the run
+	// has ended and parked.
+	WhyAsked HoldWhy = "asked"
 )
 
 // holdAsks is how many times an agent is asked what to do with work it chose
@@ -185,6 +188,11 @@ type RunHold struct {
 	// (heldsilent.go): zero for one told to end.
 	HeardAt coord.Stored[coord.InRuns] `json:"heard_at,omitzero"`
 
+	// AskedAt is when the job's question was recorded ([PendingStore.RecordAsk]),
+	// zero for a job that asked nothing: a report its box tried at rest after it
+	// ends the run though none landed ([HeldAsked]).
+	AskedAt coord.Stored[coord.InRuns] `json:"asked_at,omitzero"`
+
 	// Ended is why the box was told to end, which it is told again however
 	// often it asks; empty for a job that was not.
 	Ended HoldWhy `json:"ended,omitempty"`
@@ -215,6 +223,10 @@ type RunHold struct {
 	Named      []string                   `json:"named,omitempty"`
 	Unanswered int                        `json:"unanswered,omitempty"`
 
+	// asked is whether the job's question is on the row, and nobody whether the
+	// engine answers it itself, as [PendingRun.JobHold] reads them.
+	asked, nobody bool
+
 	// Extra is every key of the hold this build does not know (wirekeys.go).
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -241,11 +253,17 @@ func (h *RunHold) UnmarshalJSON(raw []byte) error {
 // JobHold is the hold of the job the run holds now: the zero hold where the
 // record's is an earlier job's, which a relaunch carries.
 func (r PendingRun) JobHold() RunHold {
-	if r.Hold == nil || r.Hold.Launch != r.LaunchID {
-		return RunHold{}
+	var h RunHold
+	if r.Hold != nil && r.Hold.Launch == r.LaunchID {
+		h = *r.Hold
 	}
-	return *r.Hold
+	h.asked, h.nobody = r.asked(), r.EngineAnswers()
+	return h
 }
+
+// Asked reports whether the job stopped for an answer ([PendingStore.RecordAsk]):
+// its run ends for it, whatever it chose or would choose ([RunHold.Choose]).
+func (h RunHold) Asked() bool { return h.asked }
 
 // HoldReport is what a box says as its main agent rests with work running.
 type HoldReport struct {
@@ -280,11 +298,11 @@ type HoldAnswer struct {
 }
 
 // Choose records what the agent chose, for everything the box lists next. A
-// job told to end keeps its end.
+// job told to end keeps its end, and one that asked a question is to end.
 func (h RunHold) Choose(choice HoldChoice, waitFor []string, askAfter time.Duration,
 	now coord.StoreNow[coord.InRuns]) RunHold {
 
-	if h.Ended != "" {
+	if h.Ended != "" || h.asked {
 		return h
 	}
 	h.Choice, h.WaitFor = choice, slices.Clone(waitFor)
@@ -324,7 +342,18 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 	for i, w := range report.Work {
 		ids[i] = w.ID
 	}
-	canAsk := !report.Deaf && (report.RequestsLeft < 0 || report.RequestsLeft >= holdAskRequests)
+	if h.asked && !h.nobody {
+		// A PERSON'S QUESTION OUTRANKS WHAT STILL RUNS: it reaches them once the
+		// run parks, and the tool told the agent that before it asked.
+		return h, HoldAnswer{Do: HoldStop, Why: WhyAsked}
+	}
+	if h.asked {
+		// PARKED ON A CALL OF ITS OWN, or on another run: it can go on with nothing
+		// until that returns, so it chooses nothing more, and what it chose would
+		// keep the result from it. The default policy's end is bounded by the check.
+		h.Open, h.Choice, h.WaitFor = false, "", nil
+	}
+	canAsk := !h.asked && !report.Deaf && (report.RequestsLeft < 0 || report.RequestsLeft >= holdAskRequests)
 	tells := h.Why == WhyFinished || h.Why == WhyUnlisted // worth saying with nothing left running
 	if h.Open && (len(ids) > 0 || tells) {
 		if report.Said < h.Said && canAsk {

@@ -163,9 +163,11 @@ func everySeam(t *testing.T) queries.Sources {
 		SessionObjects:   failingObjects{},
 		// A SEAT'S HARNESS MEMORY, holding none.
 		HarnessMemory: emptyHarness{},
-		Config:        surface,
-		Work:          emptyWork{},
-		Pages:         emptyPages{},
+		// A SEAT'S FOLLOW-UPS, holding none.
+		FollowUps: &stubFollowUps{},
+		Config:    surface,
+		Work:      emptyWork{},
+		Pages:     emptyPages{},
 		// THE SEARCH INDEX IS ITS OWN SEAM, so a node with a board and
 		// no index is a real shape this sweep can describe.
 		WorkSearch: emptyWork{},

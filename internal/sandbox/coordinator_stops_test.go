@@ -1465,20 +1465,6 @@ func (s *refusingStore) ListActiveOn(ctx context.Context, on RunsOn) ([]PendingR
 	return s.inner.ListActiveOn(ctx, on)
 }
 
-func (s *refusingStore) AskFoldIn(ctx context.Context, turnID string, f FoldIn) (FoldIn, error) {
-	if s.called("AskFoldIn") {
-		return FoldIn{}, errRefusedCall
-	}
-	return s.inner.AskFoldIn(ctx, turnID, f)
-}
-
-func (s *refusingStore) AnswerFoldIn(ctx context.Context, turnID, id string, a FoldInAnswered) (FoldIn, error) {
-	if s.called("AnswerFoldIn") {
-		return FoldIn{}, errRefusedCall
-	}
-	return s.inner.AnswerFoldIn(ctx, turnID, id, a)
-}
-
 func (s *refusingStore) TakeNotes(ctx context.Context, turnID string, take NoteTake) ([]RunNote, error) {
 	if s.called("TakeNotes") {
 		return nil, errRefusedCall
@@ -1586,11 +1572,20 @@ func (s *refusingStore) MarkEndedPastHarness(ctx context.Context, turnID, launch
 	return s.inner.MarkEndedPastHarness(ctx, turnID, launch)
 }
 
-func (s *refusingStore) MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd) (bool, error) {
+func (s *refusingStore) MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd, answered int) (bool, error) {
 	if s.called("MarkEndedHeld") {
 		return false, errRefusedCall
 	}
-	return s.inner.MarkEndedHeld(ctx, turnID, launch, why)
+	return s.inner.MarkEndedHeld(ctx, turnID, launch, why, answered)
+}
+
+func (s *refusingStore) MarkEndedAsked(ctx context.Context, turnID, launch string, rested time.Duration,
+	read time.Time) (bool, error) {
+
+	if s.called("MarkEndedAsked") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkEndedAsked(ctx, turnID, launch, rested, read)
 }
 
 func (s *refusingStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, read EndRead) (bool, error) {

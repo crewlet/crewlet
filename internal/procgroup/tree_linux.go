@@ -1,0 +1,15 @@
+package procgroup
+
+// Under is every living process that descends from root, root itself left
+// out: its children, theirs, and every orphan of those the kernel gave back to
+// root because it is a child subreaper. A process that left root's group or
+// session is still listed; an orphan that went to init is not. Nothing is under
+// a root that has ended: its pid may be a stranger's by the listing.
+func Under(root Running) ([]Running, error) { return procfs.under(root) }
+
+// WithEnv is every living process of this user that was started with entry, a
+// whole NAME=value, in its environment, and everything that descends from one.
+//
+// THE ENVIRONMENT IT WAS STARTED WITH, as the kernel keeps it: a process that
+// cleared it for its children, or wrote over its own, is not found by it.
+func WithEnv(entry string) ([]Running, error) { return procfs.withEnv(entry) }

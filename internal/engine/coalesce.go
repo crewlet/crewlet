@@ -32,14 +32,12 @@ func mergePartition(prompts notify.Prompts, evs []*events.Event) (*events.Event,
 // together into ONE run: the latest fire, told which earlier fires it stands
 // for ([types.TaskAssigned.Missed]), not a digest: every fire asks for the
 // same work, done as of now, so the seat need only know the others existed.
-// Reports false for anything that is not two or more fires of one schedule.
-//
-// Every fire carries the schedule's one conversation as both keys (notify's
-// ScheduleConversation), so the merged fire is stamped alike. The latest is by
-// [dueAt], so a fire republished by a park cannot pass for a later tick. Its
-// trace is the latest fire's, not the first constituent's as a digest's: the
-// run IS that fire, and each earlier one links to its superseded record
-// ([Dispatcher.noteSuperseded]).
+// Reports false for anything but two or more fires of one schedule or
+// follow-up ([fireOf]), whose fires all carry the same two keys, so the merged
+// fire is stamped alike. The latest is by [dueAt], so a fire republished by a
+// park cannot pass for a later tick. Its trace is the latest fire's, not the
+// first constituent's as a digest's: the run IS that fire, and each earlier
+// one links to its superseded record ([Dispatcher.noteSuperseded]).
 func mergeScheduledFires(evs []*events.Event) (*events.Event, bool) {
 	if len(evs) < 2 {
 		return nil, false
@@ -48,10 +46,10 @@ func mergeScheduledFires(evs []*events.Event) (*events.Event, bool) {
 	latest := -1
 	for i, ev := range evs {
 		fire, ok := events.DataAs[*types.TaskAssigned](ev)
-		if !ok || fire == nil || fire.Schedule == "" {
+		if !ok || fire == nil || fireOf(fire) == "" {
 			return nil, false
 		}
-		if i > 0 && fire.Schedule != fires[0].Schedule {
+		if i > 0 && fireOf(fire) != fireOf(fires[0]) {
 			return nil, false
 		}
 		fires[i] = fire
@@ -82,6 +80,19 @@ func mergeScheduledFires(evs []*events.Event) (*events.Event, bool) {
 	out.DelegationDepth, out.DelegationChain = delegationOf(evs)
 	notify.Stamp(out, partitionKeyOf(evs), conversationIdentityOf(evs))
 	return out, true
+}
+
+// fireOf is what a fire is a fire of: its schedule, by name, or the follow-up
+// its seat scheduled (ADR-0212), by id; "" for a task that is neither. Fires of
+// one follow-up merge as a schedule's do, each a recurrence's tick.
+func fireOf(fire *types.TaskAssigned) string {
+	switch {
+	case fire.FollowUp != nil && fire.FollowUp.ID != "":
+		return types.OriginFollowUp + ":" + fire.FollowUp.ID
+	case fire.Schedule != "":
+		return types.OriginSchedule + ":" + fire.Schedule
+	}
+	return ""
 }
 
 // dueAt is when a fire came due: the instant the scheduler stamped on it, or

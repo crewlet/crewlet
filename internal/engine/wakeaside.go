@@ -115,7 +115,6 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		}
 		route := e.seatRoute(handle)
 		route.mu.Lock()
-		e.expireFoldIns(ctx, handle, runs, route.memo)
 		route.memo.prune(runs)
 		read := &routeRead{wrote: wrote}
 		for _, ev := range evs {
@@ -222,13 +221,13 @@ const asideWaitLine = "is waiting for its run here to finish the work it waits o
 
 // tellAside tells the person who wrote ev, waiting aside on handle's inbox, why
 // it waits, on the conversation's queued line ([Engine.tellWaiting]'s memory):
-// once, and never over a reason the routing told first (a fold-in's approver,
+// once, and never over a reason the routing told first (another writer's,
 // a refusal), which says more of the same wait.
 func (e *Engine) tellAside(ctx context.Context, handle string, ev *events.Event, why string) {
 	if ev == nil {
 		return
 	}
 	o := e.originOf(handle, ev)
-	e.explainWait(ctx, handle, ev, ev.ID.String(), o.login == "" && e.seatIsHuman(o.requester), why,
+	e.explainWait(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(o, handle), why,
 		e.waitsTold.first)
 }

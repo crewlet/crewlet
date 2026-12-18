@@ -1763,13 +1763,6 @@ type PendingRun struct {
 	// the same turn.
 	Steer RunSteer `json:"steer,omitzero"`
 
-	// FoldIns are the questions the job's running work asked of the people who
-	// may let another writer's request join it ([FoldIn], foldin.go), at most
-	// [MaxJobFoldIns]. The JOB's: cleared when the next job opens
-	// ([PendingStore.BeginLaunch]), so no answer reaches work it was not
-	// asked for.
-	FoldIns []FoldIn `json:"fold_ins,omitempty"`
-
 	// BriefNotes is TRANSIENT, an instruction to [PendingStore.BeginLaunch] like
 	// [PendingRun.Continues]: the notes the job's brief carries, which the write
 	// opening the job records read by it. A note the record holds, or never held
@@ -2862,21 +2855,6 @@ type PendingStore interface {
 	// one per seat nor per run.
 	ListActiveOn(ctx context.Context, on RunsOn) ([]PendingRun, error)
 
-	// AskFoldIn records fold-in f on the run's row for its job ([FoldIn]):
-	// only while the row holds that job in [ItemStatuses] and no ending is
-	// decided, else [ErrFoldInClosed]; once per job and wake, a repeat
-	// answering the one recorded; within [MaxJobFoldIns] for the job, else
-	// [ErrFoldInsSpent]; and [ErrFoldInTooLarge] past [MaxFoldInBytes]. The
-	// store stamps its AskedAt.
-	AskFoldIn(ctx context.Context, turnID string, f FoldIn) (FoldIn, error)
-
-	// AnswerFoldIn records the answer to fold-in id: only while the row holds
-	// its job in [ItemStatuses], else [ErrFoldInClosed]; the first answer
-	// alone, a later one refused [ErrFoldInAnswered] with the fold-in naming
-	// the first; never its asker's ([ErrFoldInAsker]). The store stamps its
-	// AnsweredAt.
-	AnswerFoldIn(ctx context.Context, turnID, id string, a FoldInAnswered) (FoldIn, error)
-
 	// TakeNotes records the notes a take names read, where its Read says, and answers
 	// the ones THIS CALL recorded, each with its read. Pinned ([NoteTake]): a failed
 	// pin, a note no longer waiting, an item for a job its Read does not name
@@ -3004,9 +2982,19 @@ type PendingStore interface {
 	MarkEndedPastHarness(ctx context.Context, turnID, launch string) (bool, error)
 
 	// MarkEndedHeld records that the launching node's poll ended the job named
-	// while it was held open, and why ([LaunchRecord.EndedHeld]), on the terms of
+	// while it was held open, why ([LaunchRecord.EndedHeld]) and what its box was
+	// last answered ([LaunchRecord.EndedHeldAnswer]), on the terms of
 	// MarkEndedAtTurnCap.
-	MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd) (bool, error)
+	MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd, answered int) (bool, error)
+
+	// MarkEndedAsked records that the launching node's poll ended the job named
+	// for the person it asked ([HeldAsked]), on the terms of MarkEndedAtTurnCap
+	// and only where the job asked a person, whom the engine does not answer
+	// for ([PendingRun.EngineAnswers]), whose box was not told to end already
+	// ([RunHold.Ended]), and its box tried to report at rest after the question
+	// was recorded: rested before read, on this node's monotonic clock
+	// ([RunHold.AskedAt]).
+	MarkEndedAsked(ctx context.Context, turnID, launch string, rested time.Duration, read time.Time) (bool, error)
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
@@ -3952,9 +3940,13 @@ type LaunchRecord struct {
 	EndedPastHarness bool `json:"ended_past_harness,omitempty"`
 
 	// EndedHeld says the launching node's poll ENDED THIS JOB WHILE IT WAS HELD
-	// OPEN (heldsilent.go), and why, on the terms of EndedPastHarness: an older
-	// build carries it unread.
+	// OPEN (heldsilent.go), and why, on the terms of EndedPastHarness, except
+	// [HeldAsked]: that job keeps its question and parks on it. An older build
+	// carries it unread.
 	EndedHeld HeldEnd `json:"ended_held,omitempty"`
+	// EndedHeldAnswer is the HTTP status the engine last answered a report of a
+	// job ended as [HeldUnchecked]; zero where its box got no answer.
+	EndedHeldAnswer int `json:"ended_held_answer,omitempty"`
 
 	// HostStoreSilentSince, where set, says the host of this job's box last answered a
 	// collection that its own store did not answer its read of the row

@@ -135,6 +135,7 @@ import type {
   ExecutorSessionsAnswer,
 } from "../contract/sessions.ts";
 import type { HarnessFileAnswer, HarnessMemoryAnswer } from "../contract/harnessMemory.ts";
+import type { FollowUpsAnswer, FollowUpsForMeAnswer } from "../contract/followups.ts";
 import type {
   LinkedFromStatus,
   PageBacklinks,
@@ -6954,8 +6955,9 @@ export interface TurnRow {
  *  its name), `colleague_ask` (`id` the colleague channel's), `code_change`
  *  (`id` the change as the Gitlet screens name it, `web!42`, `reason` the code
  *  notice's), `alarm` (`id` the alarm instance as the alarms page names it,
- *  `reason` its transition: `fired` or `cleared`) or `delegated_request`
- *  (`id` the request a delegate decides, `reason` its act). OPEN, for
+ *  `reason` its transition: `fired` or `cleared`), `delegated_request`
+ *  (`id` the request a delegate decides, `reason` its act) or `followup`
+ *  (`id` the follow-up the seat scheduled for itself). OPEN, for
  *  a kind a newer engine adds. */
 export interface TurnOrigin {
   kind:
@@ -6966,6 +6968,7 @@ export interface TurnOrigin {
     | "code_change"
     | "alarm"
     | "delegated_request"
+    | "followup"
     | (string & {});
   id: string;
   reason?: string;
@@ -7310,40 +7313,12 @@ export interface CompanyFeedAnswer {
   complete: boolean;
 }
 
-/**
- * A fold-in waiting on a person's decision: whether another person's request,
- * waiting behind a running executor, joins that executor's work on the apps of
- * whom the work is for. Answered with `answer_executor{turn_id, launch_id,
- * fold_in, choice}`, `choice` one of the decision's options.
- */
-export interface FoldInItem {
-  id: string;
-  turn_id: string;
-  launch_id: string;
-  /** The busy seat, and whom its running work is for. */
-  seat: string;
-  requester: string;
-  /** Who asked, where, and their words as the row keeps them; `cut` more
-   *  characters are where they were written. */
-  asker: string;
-  asker_kind: string;
-  conversation: string;
-  words: string;
-  cut: number;
-  /** Whom it was put to, the requester first. */
-  put_to: string[];
-  asked_at: string;
-  decision: WorkDecision;
-  work_item?: WorkItemRef | null;
-}
-
 /** One thing waiting on a person's decision. */
 export interface DecisionItem {
-  kind: "ask" | "run" | "fold_in";
+  kind: "ask" | "run";
   at: string;
   ask?: WorkAskRow;
   run?: ExecutorRow;
-  fold_in?: FoldInItem;
   /**
    * The agent that asked was asked under access it no longer holds: what
    * changed in its access since, as the lines it is told. Empty where the
@@ -9067,6 +9042,12 @@ export interface QueryMap {
   seat_harness_memory: HarnessMemoryAnswer;
   /** One harness file's text, part by part with the turn that wrote each. */
   seat_harness_file: HarnessFileAnswer;
+  /** A seat's pending follow-ups — its trail, since each task is its
+   *  model's words. */
+  seat_followups: FollowUpsAnswer;
+  /** Every seat's pending follow-ups working for the reader, in one read — a
+   *  person's own, whichever seat's trail they may not read. */
+  followups_for_me: FollowUpsForMeAnswer;
   retention: RetentionReport;
   sign_in_policy: SignInPolicyAnswer;
   limits: LimitsAnswer;

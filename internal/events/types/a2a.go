@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/events"
@@ -104,9 +105,31 @@ type WorkingFor struct {
 	// was held to for it, for kind credential.
 	Login string      `json:"login,omitempty"`
 	Apps  []iam.Grant `json:"apps,omitempty"`
+	// Grants, for kind seat, is every grant the handing turn held for the
+	// requester, expanded (iam.Expand), and nil where nothing pinned them:
+	// the woken turn keeps only the requester's grants found here, so it
+	// never holds more than the handing turn did, and an empty set keeps
+	// none. A follow-up always pins them.
+	Grants *[]iam.Grant `json:"grants,omitempty"`
 }
 
-// WorkingForKind is which of the three a [WorkingFor] is.
+// said is whom w names, as a follow-up's brief tells the woken turn.
+func (w *WorkingFor) said() string {
+	switch {
+	case w != nil && w.Kind == WorkingForNobody:
+		return "That turn worked for nobody but this seat, so this one works for nobody either."
+	case w == nil:
+	case w.Kind == WorkingForSeat && w.Seat != "":
+		return "That turn worked for " + w.Seat + ", and this one works for them as the company holds them " +
+			"now, within what that turn held for them."
+	case w.Kind == WorkingForCredential && w.Login != "":
+		return "That turn worked for the credential " + w.Login + ", and this one works for it within " +
+			"the apps that turn was held to."
+	}
+	return "That turn worked for somebody the company does not know, so this one is held as a stranger's."
+}
+
+// WorkingForKind is which of the four a [WorkingFor] is.
 type WorkingForKind string
 
 const (
@@ -117,16 +140,21 @@ const (
 	WorkingForCredential WorkingForKind = "credential"
 	// WorkingForStranger is somebody the company does not know.
 	WorkingForStranger WorkingForKind = "stranger"
+	// WorkingForNobody is a follow-up whose scheduling turn worked for
+	// nobody but its own seat. Only a follow-up's fire reads it so
+	// (internal/engine's workingForIn); on any other carrier it is a
+	// stranger's, as a kind no composer names is.
+	WorkingForNobody WorkingForKind = "nobody"
 )
+
+// WorkingForKinds is every [WorkingForKind] this build knows, the set a
+// client that words one is held to.
+var WorkingForKinds = []WorkingForKind{WorkingForSeat, WorkingForCredential, WorkingForStranger, WorkingForNobody}
 
 // Valid reports a kind this build knows. A kind it does not is read as a
 // stranger's by whoever composes a ceiling from it, the closed end.
 func (k WorkingForKind) Valid() bool {
-	switch k {
-	case WorkingForSeat, WorkingForCredential, WorkingForStranger:
-		return true
-	}
-	return false
+	return slices.Contains(WorkingForKinds, k)
 }
 
 // EventType is the "a2a_request" wire type.

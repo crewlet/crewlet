@@ -158,7 +158,9 @@ func (t *runSchedule) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	ref := strings.TrimPrefix(strings.TrimSpace(argString(args, "scope")), "@")
 	name := strings.TrimSpace(argString(args, "name"))
 	switch {
-	case !scope.Valid():
+	// A FOLLOW-UP IS NO SCHEDULE a person runs now: it fires when its seat
+	// asked, and a person cancels it (cancel_followup).
+	case scope != types.ScheduleScopeRole && scope != types.ScheduleScopeUnit:
 		return failed(RunScheduleTool + " needs a `scope_type` of `role` or `unit`."), nil
 	case ref == "":
 		return failed(RunScheduleTool + " needs a `scope`: the seat's handle, or the unit's key."), nil

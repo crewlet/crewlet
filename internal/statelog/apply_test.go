@@ -2298,7 +2298,7 @@ func TestALiveReadingOfARebuiltLogIsTheRunnersVerdict(t *testing.T) {
 		"the same stream at a finer resolution": born.Add(100 * time.Nanosecond),
 		"a reading that could not be taken":     {},
 	} {
-		if h.runner.ObserveStream(live) {
+		if h.runner.ObserveStream(live) != nil {
 			t.Fatalf("%s established a rebuild", name)
 		}
 		if err := h.runner.StreamIdentity(); err != nil {
@@ -2309,13 +2309,18 @@ func TestALiveReadingOfARebuiltLogIsTheRunnersVerdict(t *testing.T) {
 	}
 
 	rebuiltAt := born.Add(time.Hour)
-	if !h.runner.ObserveStream(rebuiltAt) {
-		t.Fatal("a reading of a stream created an hour later did not establish " +
-			"a rebuild")
+	recreated := h.runner.ObserveStream(rebuiltAt)
+	if !errors.Is(recreated, statelog.ErrStreamRecreated) {
+		t.Fatalf("a reading of a stream created an hour later established %v, "+
+			"want the rebuild", recreated)
 	}
 	identity := h.runner.StreamIdentity()
 	if !errors.Is(identity, statelog.ErrStreamRecreated) {
 		t.Fatalf("StreamIdentity = %v, want %v", identity, statelog.ErrStreamRecreated)
+	}
+	if recreated.Error() != identity.Error() {
+		t.Errorf("the verdict handed over reads %q and the identity %q: the line "+
+			"logging it must name what refusals name", recreated, identity)
 	}
 	for _, want := range []string{
 		born.Format(time.RFC3339Nano), rebuiltAt.Format(time.RFC3339Nano), "reanchor",
@@ -2328,7 +2333,7 @@ func TestALiveReadingOfARebuiltLogIsTheRunnersVerdict(t *testing.T) {
 
 	// ESTABLISHED ONCE, so the line naming the rebuild is written once,
 	// not per beat.
-	if h.runner.ObserveStream(rebuiltAt) {
+	if h.runner.ObserveStream(rebuiltAt) != nil {
 		t.Fatal("a second reading of the same rebuild reported it again")
 	}
 	// AND A RE-RUN NEITHER FORGETS IT NOR APPLIES FROM THE REBUILT STREAM:

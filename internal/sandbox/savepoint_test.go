@@ -614,7 +614,7 @@ func TestACaptureIsPlacedByItsLogReadOnlyWhereItsHarnessEndedItsOwnRun(t *testin
 						return EndAsked, nil
 					}
 					rig.provider.Box(launched.SandboxID).KillJobFunc = func(context.Context, string) error {
-						return ErrNoJobGroup
+						return ErrJobUnidentified
 					}
 				}
 				if tc.lost {

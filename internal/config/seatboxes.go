@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"iter"
 	"maps"
@@ -94,33 +95,43 @@ func (c *Company) SeatBoxes() iter.Seq[SeatBox] {
 	}
 }
 
-// HostHarnesses is every harness a seat's executor can run on the engine's own
-// host, sorted: a runner-capable member of an agent seat's executor chain
-// placed in a `direct` box, or in a `container` box whose local.run_args give
-// it no memory of its own ([LocalSandbox.MemoryLimit]), which shares the
-// host's. The node keeps a line of its memory for their runs
+// HostRun is one kind of run a seat's executor makes in the engine host's own
+// memory: a harness, and the cell its box is in, which adds what the cell
+// itself holds for a job (internal/sandbox's JobMemory).
+type HostRun struct {
+	Harness string
+	Cell    Placement
+}
+
+// HostRuns is every kind of run a seat's executor can make on the engine's own
+// host, sorted by harness and then cell: a runner-capable member of an agent
+// seat's executor chain placed in a `direct` box, or in a `container` box whose
+// local.run_args give it no memory of its own ([LocalSandbox.MemoryLimit]),
+// which shares the host's. The node keeps a line of its memory for these runs
 // (internal/nodebudget's Lines.Boxes); a `kubernetes` box holds
 // none of it.
-func (c *Company) HostHarnesses() []string {
+func (c *Company) HostRuns() []HostRun {
 	if !c.Providers.Sandbox.Enabled() {
 		return nil
 	}
-	on := map[string]bool{}
+	on := map[HostRun]bool{}
 	for seat := range c.executorSeats() {
 		for _, key := range c.runners(seat.chain) {
-			if c.OnHost(c.EntryCell(key)) {
+			if cell := c.EntryCell(key); c.OnHost(cell) {
 				entry := c.Providers.LLM[key]
-				on[entry.HarnessName()] = true
+				on[HostRun{Harness: entry.HarnessName(), Cell: cell}] = true
 			}
 		}
 	}
-	return slices.Sorted(maps.Keys(on))
+	return slices.SortedFunc(maps.Keys(on), func(a, b HostRun) int {
+		return cmp.Or(cmp.Compare(a.Harness, b.Harness), cmp.Compare(a.Cell, b.Cell))
+	})
 }
 
 // OnHost reports whether a box in cell holds the engine host's own memory: a
 // `direct` box, or a `container` box local.run_args give no memory of its own
 // ([LocalSandbox.MemoryLimit]). What the node's box line is kept for
-// ([Company.HostHarnesses]) and a launch is admitted against.
+// ([Company.HostRuns]) and a launch is admitted against.
 func (c *Company) OnHost(cell Placement) bool {
 	switch cell {
 	case PlacementDirect:
