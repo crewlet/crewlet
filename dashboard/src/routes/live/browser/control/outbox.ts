@@ -1254,7 +1254,9 @@ export class Outbox {
     };
     const ahead = after.filter((g) => !waits(g)).map((g) => ({ ...g, ahead: true }));
     this.queue = [...ahead, ...this.queue.filter(waits)];
-    this.cleared(batch.act);
+    // What played, and what waits on the word, clear a notice; what goes ahead
+    // of the word has not played.
+    this.cleared(Math.max(...batch.groups.filter((g, k) => k <= i || waits(g)).map((g) => g.act)));
   }
 
   /**

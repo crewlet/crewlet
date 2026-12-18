@@ -1353,6 +1353,51 @@ describe("a page's dialog while a word is asked", () => {
     ).toEqual([[answered("d2")], [word("f3"), typed("abc"), typed("def")]]);
   });
 
+  // AT THE ASK, WHAT WAITS ON THE WORD CLEARS A NOTICE as an act applied
+  // does, and an answer that goes ahead of the word only as it plays: until
+  // then it is no act applied or asked about.
+  //
+  // Mutation: clear a notice at the ask by an answer gone ahead of the word,
+  // or not by what waits on the word.
+  test("at the ask, what waits on the word clears a notice, and an answer ahead only as it plays", async () => {
+    const { outbox } = await holding();
+    const tooLong = () =>
+      expect(outbox.push([typed("x".repeat(BROWSER_TEXT_MAX_CHARS + 1), "paste")])).toBe(false);
+    const first = deferred();
+    const third = deferred();
+    answer("input", first.promise, asking(0, "f3"), third.promise);
+    outbox.push([key("Escape")]);
+    await flush();
+    outbox.push([typed("abc")]);
+    tooLong();
+    outbox.push([answered("d1")]);
+    first.give(applied(batches()[0]!));
+    await flush();
+    expect(batches().map((b) => b.events)).toEqual([
+      [key("Escape")],
+      [typed("abc"), answered("d1")],
+      [answered("d1")],
+    ]);
+    expect(outbox.state()).toMatchObject({ ask: { id: "f3" }, notice: { kind: "too_long" } });
+    third.give(applied(batches()[2]!));
+    await flush();
+    expect(outbox.state()).toMatchObject({ ask: { id: "f3" }, notice: null });
+    outbox.confirmAsk(outbox.state().ask!);
+    await wait(1_000);
+
+    const out = deferred();
+    answer("input", out.promise, asking(0, "f4"));
+    outbox.push([key("Home")]);
+    await flush();
+    outbox.push([typed("ghi")]);
+    tooLong();
+    outbox.push([key("Tab")]);
+    out.give(applied(batches().at(-1)!));
+    await flush();
+    expect(batches().at(-1)?.events).toEqual([typed("ghi"), key("Tab")]);
+    expect(outbox.state()).toMatchObject({ ask: { id: "f4" }, notice: null });
+  });
+
   // ONE ASK AT A TIME: an answer refused for a word while another is asked is
   // dropped and said, and what waits on the first waits still.
   //
