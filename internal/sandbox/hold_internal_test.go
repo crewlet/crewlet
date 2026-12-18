@@ -318,3 +318,38 @@ func TestAWorkIDIsPlainAndBounded(t *testing.T) {
 		}
 	}
 }
+
+// A PERSON'S QUESTION IS NEVER HELD BACK: it reaches them once the run has parked,
+// so the first report at rest after it ends the run, over a choice to keep it open,
+// a sub-agent at work and a note unanswered; a turn still running is not cut. A
+// run parked on a call of its own waits for its sub-agents, for a check at most,
+// asked and told nothing: nobody waits on that, and its agent had no warning.
+//
+// Mutations, each red: leave the question out of the hold; end a working turn; let
+// the choice made before it stand; end one parked on its own call at once, or ask it.
+func TestAQuestionEndsTheHold(t *testing.T) {
+	t.Parallel()
+	kept := RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(0))
+	noted, _ := wantHold(t, RunHold{}, atRest(0, subWork, shellWork), 0, HoldSay, WhyUnchosen)
+	row := func(h RunHold, calls ...CallWait) RunHold {
+		h.Launch = "job"
+		return PendingRun{LaunchID: "job", Hold: &h, Question: "which branch?", ParkedCalls: calls}.JobHold()
+	}
+	for name, h := range map[string]RunHold{"never held": {}, "kept open": kept, "with a note open": noted} {
+		asked, _ := wantHold(t, row(h), HoldReport{Working: true, Work: []HeldWork{subWork}}, time.Minute, HoldWait, "")
+		ended, _ := wantHold(t, asked, atRest(0, subWork, shellWork), 2*time.Minute, HoldStop, WhyAsked)
+		if ended.Ended != WhyAsked || len(ended.HeldFor) != 0 {
+			t.Errorf("%s: the row says %+v, want it ended and held for nothing", name, ended)
+		}
+		own := row(h, CallWait{Tool: "run_report", Ask: true})
+		own, _ = wantHold(t, own, atRest(0, subWork, shellWork), time.Minute, HoldWait, "")
+		if len(own.HeldFor) != 1 || own.HeldFor[0] != subWork || own.HoldBy != HeldByDefault {
+			t.Errorf("%s: parked on its own call it is held for %v by %q, want its sub-agent by default", name, own.HeldFor, own.HoldBy)
+		}
+		wantHold(t, own, atRest(0, shellWork), 2*time.Minute, HoldStop, WhyDefault)
+		wantHold(t, own, atRest(0, subWork), time.Minute+testCheck, HoldStop, WhyCheck)
+	}
+	if h := row(RunHold{}).Choose(HoldKeepOpen, nil, 0, holdAt(0)); h.Choice != "" || !h.Asked() {
+		t.Errorf("a choice after the question is kept as %+v", h)
+	}
+}

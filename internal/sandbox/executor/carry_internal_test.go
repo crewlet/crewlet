@@ -88,13 +88,16 @@ func TestARunsReasonForStartingAnewIsHeldToItsBound(t *testing.T) {
 // agent-writable up to the 32 MiB the engine reads whole, and read on every
 // collection and take. Its reason is handed on as the box wrote it, bounded
 // only where the result is built ([TestARunsReasonForStartingAnewIsHeldToItsBound]).
-// Not parallel, since an allocation count is the whole process's: over a
-// hundred reads a stray allocation elsewhere divides to nothing, while a parse
-// that allocates divides to one or more.
+// Counted in a child of its own ([measuredApart]): over a hundred reads a stray
+// allocation divides to nothing, while a parse that allocates divides to one or
+// more.
 //
 // Mutation: split the record into its lines, keep a set of the keys it named,
 // or hold the reason to its bound as it is read, and the case goes red.
 func TestASessionRecordIsReadWhereItLies(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	const id = "9a8b7c6d-0000-4000-8000-000000000003"
 	// Past the reason's bound, so holding it as it is read cuts it.
 	why := "OpenCode did not import it:" + strings.Repeat(" Error: the export's format is not one "+
@@ -113,6 +116,7 @@ func TestASessionRecordIsReadWhereItLies(t *testing.T) {
 			"four lines, the reason as the box wrote it (%d bytes)", rec.id, rec.continued, len(rec.why),
 			rec.release, len(why))
 	}
+	requireApart(t)
 	if allocs := testing.AllocsPerRun(100, func() { _ = parseSessionRecord(record) }); allocs != 0 {
 		t.Errorf("reading a record of %d bytes allocated %.0f times, where it allocates nothing: it is "+
 			"split, its keys are kept, or its reason is held as it is read", len(record), allocs)

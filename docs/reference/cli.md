@@ -1830,7 +1830,7 @@ crewlet seats resume <handle>
 
 Pause an agent seat, or resume it: the same `pause_seat` and `resume_seat` the dashboard's buttons call, over the same route ([`POST /operator/act/{tool}`](api-endpoints.md#operatoract--the-dashboards-write-surface)), one gesture with one record. The node decides it on the principal `CREWLET_API_TOKEN` resolves to: the seat's holder, whoever leads it, or an administrator. The write is recorded under the caller's own name, kind and credential; nobody is refused for being bound to no seat, and a token with the authority acts under its own login.
 
-A paused seat starts no new turn, its incoming mail waits on its inbox in order, and its scheduled runs are recorded `skipped_paused` rather than sent. The turn it is on finishes first unless `-stop` is given, which ends that turn at its next round and its executor in its box at once, the box reclaimed and what it had spent charged; what was stopped is not run again. `-reason` is one line (at most 500 characters), shown on the seat and in the feed. Pausing a paused seat changes nothing (except that `-stop` adds the stop), and resuming a seat that is not paused changes nothing. See [Agent Runtime § Pausing a seat](../concepts/agent-runtime.md#pausing-a-seat).
+A paused seat starts no new turn, its incoming mail waits on its inbox in order, and its scheduled runs are recorded `skipped_paused` rather than sent, while its own follow-ups wait to fire once it resumes. The turn it is on finishes first unless `-stop` is given, which ends that turn at its next round and its executor in its box at once, the box reclaimed and what it had spent charged; what was stopped is not run again. `-reason` is one line (at most 500 characters), shown on the seat and in the feed. Pausing a paused seat changes nothing (except that `-stop` adds the stop), and resuming a seat that is not paused changes nothing. See [Agent Runtime § Pausing a seat](../concepts/agent-runtime.md#pausing-a-seat).
 
 The outcome is `applied` (the pause is the fleet's record; the node holding the seat carries it out from its own copy within about a second) or `unknown`, when the node could not confirm the write. Every invocation sends an operation id as the request's `Idempotency-Key`, which the act route requires: `-op-id` takes any id in the engine's operation-id grammar; without it the command mints `<uuidv7>.pause` or `<uuidv7>.resume`. An `unknown` outcome, or no answer, prints that id; send it again with `-op-id` so the retry is the same operation. Pass it exactly as printed: it carries the instant it was minted, which a node reads to decide whether it can still vouch for a retry.
 
@@ -3324,8 +3324,8 @@ crewlet job-supervisor <grace> <command...>
 ```
 
 **You never run this.** It is what the engine starts a run's job under in a
-`direct` box on Linux, and the process you see leading such a job in `ps`. It
-starts the command, and once that has ended, or the supervisor is sent
+`direct` box, and the process you see leading such a job in `ps`, on macOS as
+`crewlet-job-supervisor`. It starts the command, and once that has ended, or the supervisor is sent
 `SIGTERM`, it ends every process the command started and left, in a session of
 its own or not: `SIGTERM`, the grace (a duration, `5s` as the engine starts it),
 then `SIGKILL`. One that starts during the grace is sent no `SIGTERM`: it is the
@@ -3333,12 +3333,16 @@ command's own teardown at work. Then it exits. See
 [Local sandboxes](../concepts/code-sandbox.md#local-sandboxes).
 
 - **It reads its arguments and nothing else**: no config file, no logging
-  setting. Its environment is the box's, which it hands to the command.
+  setting. Its environment is the box's, which it hands to the command, less
+  `CREWLET_JOB_SUPERVISOR_REPORT`, the engine's word that it listens on
+  descriptor 3.
 - **Do not kill it with `SIGKILL`.** It is what ties a process the run detached
   to the run. Send `SIGTERM`, which ends the whole job.
-- **It says how the command started**, one line on descriptor 3 where that is a
-  pipe, which is where the engine listens: a job whose supervisor says it did not
-  start, or nothing for 30 s, fails at its start with the reason.
+- **It says how the command started**, one line on descriptor 3 where
+  `CREWLET_JOB_SUPERVISOR_REPORT` names the pipe the engine listens on there
+  (`3:<device>:<inode>`): a job whose supervisor says it did not start, or
+  nothing for 30 s, fails at its start with the reason. Told of a pipe that is
+  not the one there, it exits saying so.
 - It does not report the command's exit status: a job writes its result to its
   box's files.
 

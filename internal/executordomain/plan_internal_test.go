@@ -34,7 +34,8 @@ func TestTheExecutorStatementsArePlanned(t *testing.T) {
 	covered := []string{"executor_sessions", "executor_session_tombs", "executor_seat_removals",
 		"executor_session_serves", "executor_session_media", "executor_session_summaries",
 		"executor_box_archives", "executor_harness_files", "executor_harness_entries",
-		"executor_harness_turns", "executor_harness_left_out", "executor_plan_resets"}
+		"executor_harness_turns", "executor_harness_left_out", "executor_plan_resets",
+		"executor_followups"}
 
 	used := map[string]bool{}
 	var planned []string
@@ -248,6 +249,19 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a conversation's plan reset dropped": seek(planResetKey, dropPlanResetStatement, seat, key),
 		"a conversation's row held":           seek(conversationIdx, conversationRowStatement, seat, key),
 
+		// A SEAT'S FOLLOW-UPS, by their key: one, a seat's in id order, each
+		// fire's move and drop; every seat's due by their next fire, and every
+		// seat's working for one seat.
+		"a follow-up":         seek(followUpKey, followUpStatement, seat, "f-1"),
+		"a seat's follow-ups": inOrder(followUpKey, seatFollowUpsStatement, seat),
+		"a follow-up dropped": seek(followUpKey, dropFollowUpStatement, seat, "f-1"),
+		"a follow-up fired":   seek(followUpKey, firedFollowUpStatement, 2, 1, "once", seat, "f-1", 1),
+		"a follow-up done":    seek(followUpKey, doneFollowUpStatement, seat, "f-1", 1),
+		"the follow-ups due": inOrder(followUpDueIdx, dueFollowUpsStatement, 1, 2, 1, seat, seat,
+			"f-1", MaxDueFollowUps),
+		"the follow-ups working for a seat": inOrder(followUpWorkingForIdx, workingForStatement, seat, seat,
+			seat, "f-1", MaxFollowUpsWorkingFor+1),
+
 		// WHETHER A MINTED SESSION IS FRESH: any row naming its id.
 		"whether a session is held": seek(sessionIdx, sessionHeldStatement, "s-1"),
 
@@ -370,6 +384,8 @@ func executorCensuses() map[string]executorPlanned {
 		"a removed seat's harness left-out":    {seatHarnessLeftOutStatement, []any{"ana"}},
 		"a removed seat's box archives":        {seatArchivesStatement, []any{"ana"}},
 		"a removed seat's plan resets":         {seatPlanResetsStatement, []any{"ana"}},
+		"a seat's follow-ups counted":          {seatFollowUpCountStatement, []any{"ana"}},
+		"a removed seat's follow-ups":          {seatFollowUpsDropStatement, []any{"ana"}},
 	}
 }
 
@@ -380,6 +396,7 @@ func executorPasses() map[string]executorPlanned {
 	return map[string]executorPlanned{
 		"the seats holding sessions":       {handlesStatement, []any{"ana"}},
 		"the seats holding harness files":  {harnessHandlesStatement, []any{"ana"}},
+		"the seats holding follow-ups":     {followUpHandlesStatement, []any{"ana"}},
 		"the sessions by sealing key":      {sealedKeysStatement, nil},
 		"the media by sealing key":         {sealedMediaKeysStatement, nil},
 		"the summaries by sealing key":     {sealedSummaryKeysStatement, nil},

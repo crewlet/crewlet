@@ -172,6 +172,56 @@ func TestAWriterWhoseCarrierComposesToNobodyIsNeitherLeadNorRequester(t *testing
 	}
 }
 
+// A WRITE FOR THE REQUESTER UNDER ANOTHER PIN IS NEVER A LEAD'S (ADR-0109):
+// a run works for chief, which leads swe, under worklet, or unpinned with a
+// login its request carried; ops writing for chief under doclet or none is
+// neither the requester nor a lead, so it is never weighed and waits as another
+// writer's, while the same write under worklet is the requester's, and boss, a
+// lead writing as themselves, is still a lead.
+//
+// Mutation: read the lead from the carrier's seat whatever its pin, compare
+// the login as well as the seat, or drop the pin from the requester check, and
+// a case goes red.
+func TestAWriteForTheRequesterUnderAnotherPinIsNeverALeads(t *testing.T) {
+	t.Parallel()
+	r := newTriageRig(t)
+	withSeats(r)
+	chiefUnder := func(grants ...iam.Grant) *types.WorkingFor {
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "chief", Grants: &grants}
+	}
+	pinned := sandbox.PendingRun{AgentHandle: "swe", Requester: "ops", ConversationKey: "chat:C1",
+		WorkingFor: chiefUnder(iam.GrantWorklet)}
+	login := sandbox.PendingRun{AgentHandle: "swe", Requester: "chief", RequesterLogin: "token:ci",
+		ConversationKey: "chat:C1"}
+	for _, tc := range []struct {
+		name            string
+		run             sandbox.PendingRun
+		o               wakeOrigin
+		lead, requester bool
+	}{
+		{"ops for chief under doclet", pinned, wakeOrigin{requester: "ops", workingFor: chiefUnder(iam.GrantDoclet)},
+			false, false},
+		{"ops for chief under none", pinned, wakeOrigin{requester: "ops", workingFor: chiefUnder()}, false, false},
+		{"ops for chief under worklet", pinned, wakeOrigin{requester: "ops", workingFor: chiefUnder(iam.GrantWorklet)},
+			true, true},
+		{"boss as themselves", pinned, wakeOrigin{requester: "boss"}, true, false},
+		{"ops for chief under doclet, to chief's run with a login", login,
+			wakeOrigin{requester: "ops", workingFor: chiefUnder(iam.GrantDoclet)}, false, false},
+	} {
+		run := tc.run
+		tc.o.conversation = "chat:C1"
+		rel := r.e.relationsOf(t.Context(), "swe", run, tc.o, false)
+		if rel.lead != tc.lead || isRequester(run, tc.o) != tc.requester {
+			t.Errorf("%s: lead %v, requester %v; want %v, %v", tc.name, rel.lead, isRequester(run, tc.o),
+				tc.lead, tc.requester)
+		}
+		_, stay := routeOf(run, &events.Event{Type: types.ExternalNotification{}.EventType()}, tc.o, false, false)
+		if !tc.lead && !tc.requester && weighed(stay, rel) {
+			t.Errorf("%s: weighed for triage as %q", tc.name, stay)
+		}
+	}
+}
+
 // EVERY FACT OF A STEER IS READ FROM WHOM ITS WAKE WRITES AS: a person's wake
 // carrying chief, a seat that leads swe, writes as chief, so a triage calling
 // it a steer files no note (a steer note is a person lead's own) and it waits

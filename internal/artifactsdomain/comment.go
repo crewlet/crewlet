@@ -367,6 +367,9 @@ func checkNotify(n CommentNotify) error {
 			return fmt.Errorf("%w: the comment's wake names no version", ErrInvalid)
 		}
 	}
+	if err := n.WorkingFor.PinFault(); err != nil {
+		return fmt.Errorf("%w: whom the comment's wake is written for: %w", ErrInvalid, err)
+	}
 	for side, list := range map[string][]Recipient{"agents": n.Agents, "people": n.People} {
 		if len(list) > MaxNotifyRecipients {
 			return fmt.Errorf("%w: the comment notifies %d %s and the most is %d", ErrInvalid,

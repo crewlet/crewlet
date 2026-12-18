@@ -869,16 +869,17 @@ type Sandbox interface {
 	EndJob(ctx context.Context, commandID string, script int) error
 
 	// KillJob ends every process of the job commandID names and KEEPS the box
-	// and its files for the read that follows: SIGTERM, [JobStopGrace], SIGKILL,
-	// [JobStopGrace] for the kernel ([JobKillWait]). On the engine host that is
-	// the job's recorded group, continued first as Close does; in a container,
-	// the job's group there, never every process the box's user may signal
-	// (that would stop the container the read execs its pack in).
-	// NEVER A PART OF THE JOB FOR THE WHOLE: a box naming no process group of
-	// the job signals nothing and answers [ErrNoJobGroup]. Killing the first
-	// process alone leaves its children (script, harness) running, yet it is
-	// what [Sandbox.Job] answers by, so a working job would read as ended. A
-	// job already over is nothing to kill; other errors: box not askable.
+	// and its files for the read that follows: SIGTERM (and SIGCONT),
+	// [JobStopGrace], SIGKILL, [JobStopGrace] for the kernel ([JobKillWait]).
+	// On the engine host through the job's supervisor; in a container or a pod
+	// by the sweep (sweep.go), which spares the box's main process, every exec
+	// of the engine's and what a setup command left.
+	// NEVER A PART OF THE JOB FOR THE WHOLE: a box that cannot tell the job's
+	// processes signals nothing and answers [ErrJobUnidentified]. Killing the
+	// first process alone leaves its children (script, harness) running, yet it
+	// is what [Sandbox.Job] answers by, so a working job would read as ended. A
+	// job already over still has what it left ended; other errors: box not
+	// askable, or processes the kernel did not take.
 	KillJob(ctx context.Context, commandID string) error
 
 	// WriteFile puts content at path whole, by REPLACING the file: staged under
@@ -1264,8 +1265,14 @@ type HoldTries struct {
 	// Last is the last try, whatever it was answered.
 	Last *time.Duration
 	// TurnedAway is the last try the engine answered it could not take: a 502 or a
-	// 503 whose body carries the engine's `code`.
+	// 503 with its own header (httpjson.EngineHeader), which a proxy's has not.
 	TurnedAway *time.Duration
+	// Answered is the HTTP status the last try was answered, zero where it got no
+	// answer: what a run ended for it says.
+	Answered int
+	// Rested is the last try made with the main agent at rest, a turn's beat
+	// never: what says a run that asked a person may end ([HeldAsked]).
+	Rested *time.Duration
 }
 
 // HoldAsker is the optional word of a runner whose box asks the engine what to
@@ -1434,6 +1441,13 @@ type RunRequest struct {
 	// endpoint, and a resumed turn's next launch is handed its own.
 	Steer SteerWiring
 
+	// Hold is where the run's box asks what to do once its main agent rests
+	// with work of its own still running ([HoldAsker]): the URL of the job's
+	// hold route, which holds the run's token, so a runner writes it to a file
+	// and never to a command line. Empty for a runner that asks nothing. NEVER
+	// PERSISTED, for the reason Steer is not.
+	Hold string
+
 	// ReportedRepos are the repositories on Gitlet this
 	// run may push to ([Pushable]), by the names it was given them under.
 	// What it pushes there the engine reads from the push record and reports
@@ -1463,7 +1477,7 @@ type RunRequest struct {
 
 	// FreshWiring is how the run's harness reaches the seat's tools where its
 	// script starts a session of its own in place of the one Resume names:
-	// MCPServers, Steer, SkillLoads and Browser as they are but under the job's
+	// MCPServers, Steer, Hold, SkillLoads and Browser as they are but under the job's
 	// OTHER bridge token, which the bridge reads as the box having started a
 	// session of its own (internal/api/mcpbridge). The run's script installs
 	// exactly one of the two once its restore settles and removes the other
@@ -1611,13 +1625,14 @@ type CommitAttribution struct {
 }
 
 // Wiring is how a run's harness reaches the seat's tools and the engine's: its
-// MCP servers, the tool bridge among them, where it asks for its turn's notes,
-// where it reports a skill it loaded, and where its browser's relay posts —
-// the parts of a run's request that name the job's bridge endpoint
-// ([RunRequest.FreshWiring]).
+// MCP servers, the tool bridge among them, where it asks for its turn's notes
+// and what to do with work still running, where it reports a skill it loaded,
+// and where its browser's relay posts — the parts of a run's request that name
+// the job's bridge endpoint ([RunRequest.FreshWiring]).
 type Wiring struct {
 	MCPServers map[string]MCPServer
 	Steer      SteerWiring
+	Hold       string
 	SkillLoads SkillWiring
 	Browser    BrowserWiring
 }
@@ -1702,14 +1717,6 @@ func probeByKill(ctx context.Context, box Sandbox, commandID string) (bool, erro
 // it names is no living process of the job.
 var ErrNotJobProcess = errors.New("sandbox: the pid is no living process of the job")
 
-// ErrNoJobGroup is a kill ([Sandbox.KillJob]) that signalled nothing, because
-// its box can name no process group that is the job's own: a container job
-// whose start recorded none, and whose first process is gone or in a group no
-// exec's session of its own leads. What is left of such a job runs on until
-// its box is reclaimed, and whether it is over is its poll's to say.
-var ErrNoJobGroup = errors.New("sandbox: the box names no process group of the job's own, " +
-	"so nothing of it was signalled")
-
 // The words [endScript] answers in, one for each of its two outcomes, so an
 // exec that never ran the script — a container runtime that is down, an exec
 // cut off mid-stream — is told from a pid that is not there.
@@ -1756,21 +1763,4 @@ func endByKill(ctx context.Context, box Sandbox, script int) error {
 func lastLine(out string) string {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	return strings.TrimSpace(lines[len(lines)-1])
-}
-
-// killScript is the shell script that ends every process target names — a
-// pid, or `-<pgid>` for a process group — in the shape [Sandbox.KillJob]
-// promises: SIGTERM, up to [JobStopGrace] for them to go, SIGKILL, and up to
-// [JobStopGrace] more for the kernel to take them, each wait over as soon as
-// `kill -0` finds nothing of target left. A target with nothing left to
-// signal is done at once.
-//
-// THE `-SIG` SPELLING, which reads a negative operand as a pid in dash, bash
-// and busybox ash alike; dash takes `kill -s TERM -<pgid>` for an option it
-// does not know, and wants a `--` before the pid that busybox ash need not
-// read the same way (end-job-scratch/exp-kill.sh).
-func killScript(target string) string {
-	await := fmt.Sprintf(`i=0; while kill -0 %s 2> /dev/null && [ "$i" -lt %d ]; do sleep 0.1; i=$((i+1)); done`,
-		target, int(JobStopGrace/(100*time.Millisecond)))
-	return fmt.Sprintf("kill -TERM %s || exit 0\n%s\nkill -KILL %s\n%s\n", target, await, target, await)
 }

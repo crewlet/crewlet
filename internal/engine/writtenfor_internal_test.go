@@ -494,7 +494,7 @@ func TestATurnAWriteWakesIsHeldToWhoeverTheWriteWasMadeFor(t *testing.T) {
 			refused bool
 		}{
 			"for ada, who uses the family's app alone": {ctoFor("ada", ""),
-				&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}, true},
+				&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &[]iam.Grant{family.app}}, true},
 			"for a token whose write carried the family's app alone": {ctoFor("", "token:ci", family.app),
 				&types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci",
 					Apps: iam.AppsOf([]iam.Grant{family.app})}, true},
@@ -536,9 +536,10 @@ func TestARequesterRidesEveryHopOfWhatSeatsWrite(t *testing.T) {
 	t.Parallel()
 	o := writtenChart(t)
 	reg := partyRegistry(o, nil)
-	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
-	people := personSeats{"ada": {Kind: iam.KindPerson, Seat: "ada", Stage: iam.StageActive,
-		Grants: []iam.Grant{iam.GrantWorklet, iam.GrantDoclet, iam.GrantChatlet, iam.GrantGitlet}}}
+	held := []iam.Grant{iam.GrantWorklet, iam.GrantDoclet, iam.GrantChatlet, iam.GrantGitlet}
+	// ADA PINNED TO WHAT CTO'S TURN HELD FOR HER, end to end.
+	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &held}
+	people := personSeats{"ada": {Kind: iam.KindPerson, Seat: "ada", Stage: iam.StageActive, Grants: held}}
 	for _, family := range writeFamilies() {
 		cto := &turnctx.Turn{Org: o, Seat: o.AgentSeatByHandle("cto"), RunID: statelog.NewOpID(time.Now(), ""),
 			Requester: "ada"}

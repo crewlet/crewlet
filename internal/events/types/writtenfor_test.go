@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsonwhole"
@@ -116,5 +117,97 @@ func TestWhomAWriteWasMadeForCrossesTheWireAsStated(t *testing.T) {
 	var semantic *jsonv2.SemanticError
 	if !errors.As(err, &semantic) || !errors.Is(err, jsonv2.ErrUnknownName) || semantic.JSONPointer != "/WrittenFor/later" {
 		t.Errorf("a carrier holding a member nothing declares decoded as %v, want it refused at /WrittenFor/later", err)
+	}
+}
+
+// AN EMPTY PIN STAYS A PIN (ADR-0109): a seat's carrier pinned to no grant
+// keeps none, while an unpinned one reads the directory, so `[]` must never
+// come back nil. Through encoding/json, through json/v2 under its own
+// semantics, and on an ask's event, which crosses every node, it arrives
+// pinned to none.
+//
+// Mutation: tag Grants omitempty, and json/v2 drops the empty pin, so the turn
+// it wakes reads its requester's current grants.
+func TestAnEmptyPinArrivesAPinOfNone(t *testing.T) {
+	t.Parallel()
+	none := []iam.Grant{}
+	carrier := types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &none}
+	pinnedToNone := func(w *types.WorkingFor) bool { return w != nil && w.Grants != nil && len(*w.Grants) == 0 }
+	for name, codec := range map[string]struct {
+		marshal   func(any) ([]byte, error)
+		unmarshal func([]byte, any) error
+	}{
+		"encoding/json": {json.Marshal, json.Unmarshal},
+		"json/v2": {func(v any) ([]byte, error) { return jsonv2.Marshal(v) },
+			func(b []byte, v any) error { return jsonv2.Unmarshal(b, v) }},
+	} {
+		raw, err := codec.marshal(carrier)
+		var got types.WorkingFor
+		if err == nil {
+			err = codec.unmarshal(raw, &got)
+		}
+		if err != nil || !pinnedToNone(&got) {
+			t.Errorf("through %s an empty pin goes out as %s and arrives as %+v (%v), want a pin of none",
+				name, raw, got, err)
+		}
+	}
+	raw, err := json.Marshal(events.New(types.A2ARequest{ChannelID: "ch-1", WorkingFor: &carrier}, events.TraceContext{}))
+	var ask events.Event
+	if err == nil {
+		err = json.Unmarshal(raw, &ask)
+	}
+	req, ok := events.DataAs[*types.A2ARequest](&ask)
+	if err != nil || !ok || !pinnedToNone(req.WorkingFor) {
+		t.Errorf("an ask pinned to none goes out as %s and arrives as %+v (%v)", raw, req, err)
+	}
+}
+
+// A PIN IS A SEAT'S EXPANDED GRANTS, OR WHOEVER CARRIES IT IS A STRANGER
+// (ADR-0109): every writer refuses a carrier whose grants are not a seat's,
+// each once, none empty, the known ones their own expansion (For), and every
+// reader takes one as a stranger's, by kind (ActingAs) and in the rows an apply
+// keeps (Kept), so a faulty node's carrier widens nothing. A grant or kind this
+// build does not know is a later build's and passes.
+//
+// Mutation: drop any one test from PinFault, or For's, ActingAs's or Kept's
+// use of it, and a row goes red.
+func TestAPinIsASeatsExpandedGrantsOrAStrangers(t *testing.T) {
+	t.Parallel()
+	pin := func(kind types.WorkingForKind, grants ...iam.Grant) *types.WorkingFor {
+		return &types.WorkingFor{Kind: kind, Seat: "ada", Grants: &grants}
+	}
+	seat := types.WorkingForSeat
+	for name, c := range map[string]struct {
+		carrier *types.WorkingFor
+		faulty  bool
+	}{
+		"nobody":                           {nil, false},
+		"a seat unpinned":                  {&types.WorkingFor{Kind: seat, Seat: "ada"}, false},
+		"a seat pinned to none":            {pin(seat), false},
+		"a seat pinned to its grants":      {pin(seat, iam.GrantWorklet, iam.GrantDoclet), false},
+		"a seat pinned to admin, expanded": {pin(seat, iam.Expand([]iam.Grant{iam.GrantAdmin})...), false},
+		"a seat pinned to a later grant":   {pin(seat, iam.GrantWorklet, iam.Grant("ledger")), false},
+		"a later kind pinned":              {pin(types.WorkingForKind("robot"), iam.GrantAdmin), false},
+		"a seat pinned to admin alone":     {pin(seat, iam.GrantAdmin), true},
+		"a seat pinned to a grant twice":   {pin(seat, iam.GrantWorklet, iam.GrantWorklet), true},
+		"a seat pinned to an empty name":   {pin(seat, ""), true},
+		"a credential pinned":              {pin(types.WorkingForCredential, iam.GrantWorklet), true},
+		"a stranger pinned":                {pin(types.WorkingForStranger), true},
+	} {
+		err := c.carrier.PinFault()
+		if (err != nil) != c.faulty || (err != nil && !errors.Is(err, types.ErrPinInvalid)) {
+			t.Errorf("%s: PinFault = %v, want faulty %v", name, err, c.faulty)
+		}
+		_, forErr := types.ForTurn(c.carrier).For(iam.ActorAgent)
+		as := types.ActingAs("swe", "", "", nil, c.carrier)
+		kept := c.carrier.Kept()
+		switch {
+		case c.faulty && (!errors.Is(forErr, types.ErrPinInvalid) || as.Kind != types.ActsAsStranger ||
+			kept == nil || kept.Kind != types.WorkingForStranger || kept.Grants != nil):
+			t.Errorf("%s: written refused %v, read as %s, kept as %+v; want refused, a stranger, a stranger's",
+				name, forErr, as.Kind, kept)
+		case !c.faulty && (forErr != nil || kept != c.carrier):
+			t.Errorf("%s: written refused %v, kept as %+v; want written and kept as it is", name, forErr, kept)
+		}
 	}
 }

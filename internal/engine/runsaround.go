@@ -447,6 +447,11 @@ func (d *runsDesk) Message(ctx context.Context, turnID, job, target, text string
 // does: another requester's, not working, or under a harness reading no notes.
 func (d *runsDesk) messageRefusal(ctx context.Context, caller, run sandbox.PendingRun) error {
 	switch {
+	case sandbox.PinApart(caller, run):
+		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedRequester,
+			"Run "+run.TurnID+" works for your requester under other permissions than this run's: each run "+
+				"is held to the apps its own hand-on carried for them, so no message passes between the two. If "+
+				"its work bears on yours, say it in your final reply.")
 	case !sandbox.SameRequester(caller, run):
 		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedRequester,
 			"Run "+run.TurnID+" works for another requester. A run's words carry its requester's data, and no "+
@@ -572,6 +577,11 @@ func (d *runsDesk) Wait(ctx context.Context, turnID, job, target, reason, branch
 		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedUnknown,
 			"No run in flight around this one has turn "+target+": call `"+builtin.ListRunsTool+
 				"` for the runs there are.")
+	case run.AgentHandle != caller.AgentHandle && sandbox.PinApart(*caller, run):
+		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedRequester,
+			"Run "+target+" is another seat's, working for your requester under other permissions than this "+
+				"run's: a run waits on another seat's run only where both work for one requester under the "+
+				"same permissions. Tell your requester instead.")
 	case run.AgentHandle != caller.AgentHandle && !sandbox.SameRequester(*caller, run):
 		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedRequester,
 			"Run "+target+" is another seat's, working for another requester: a run waits on another seat's "+

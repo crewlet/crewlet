@@ -357,9 +357,10 @@ rows) would rise over a row it could not see and delete records a node still
 needed. So:
 
 - **A key is read with `STREAM.MSG.GET`**, which only the stream leader
-  answers. A member that cannot see a leader answers an error, the third value
-  rather than a stale one; one that has not noticed its leader is gone answers
-  nothing, and the read is asked again until its bound
+  answers. A member that cannot see a leader answers so (`503`, error code
+  10008), never a stale value; one that has not noticed its leader is gone
+  answers nothing. Either way the read is asked again until its bound, and is
+  the third value only once the election outlasts it
   ([above](#the-three-valued-answer)).
 - **A listing is certified against the leader's key index.** The stream's
   per-subject index is read from the leader beside the pass, and every key it

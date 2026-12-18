@@ -5,6 +5,8 @@
 /crewlet
 /notehelper-linux-amd64
 /notehelper-linux-arm64
+/notehelper-darwin-amd64
+/notehelper-darwin-arm64
 /dist/
 /build/
 

@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/commentanchor"
 	"github.com/crewlet/crewlet/internal/artifacts/foldername"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -287,6 +288,14 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		subject = artifactsdomain.CommentSubject(mustID(artifact),
 			uuid.NewSHA1(suiteNamespace, []byte("thread-carrying")))
 		op, payload = artifactsdomain.OpCommentOpen, commentOpenPayload("carrying")
+	case "CommentNotify.WorkingFor.Grants":
+		// AN AGENT'S COMMENT MADE IN A TURN A PERSON WOKE, whom it was
+		// written for pinned to the grants that turn held for them.
+		subject = artifactsdomain.CommentSubject(mustID(artifact),
+			uuid.NewSHA1(suiteNamespace, []byte("thread-carrying")))
+		p, none := commentOpenPayload("carrying"), []iam.Grant{} // AN EMPTY PIN, still carried
+		p.Notify.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &none}
+		op, payload = artifactsdomain.OpCommentOpen, p
 	case "RecordEnvelope.Op inbox_marks":
 		subject, op = artifactsdomain.ReaderSubject("suite"), artifactsdomain.OpInboxMarks
 		payload = artifactsdomain.PersonMarks{V: 1, Handle: "suite", Gesture: artifactsdomain.MarkGesture{

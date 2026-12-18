@@ -390,6 +390,8 @@ func fullSurface(t *testing.T) *operator.Server {
 			SeatMemory: builtin.SeatMemoryDeleteDeps{Remover: struct{ builtin.SeatMemoryRemover }{}},
 			// AND A CONVERSATION'S PLAN RESET, which a session's plans panel sends.
 			PlanResets: builtin.SessionPlanResetDeps{Resetter: struct{ builtin.SessionPlanResetter }{}},
+			// AND A CANCEL OF AN AGENT'S FOLLOW-UP, which the Schedules screens send.
+			FollowUps: builtin.FollowUpCancelDeps{Canceller: struct{ builtin.FollowUpCanceller }{}},
 		}),
 		Org:    func() *org.Organization { return nil },
 		Runs:   builtin.RunDeps{Desk: struct{ builtin.RunDesk }{}},

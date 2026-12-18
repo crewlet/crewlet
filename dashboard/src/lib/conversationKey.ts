@@ -11,7 +11,7 @@
  * rather than there.
  */
 
-import { SCHEDULE_CONVERSATION_PREFIX } from "~/contract/sessions.ts";
+import { FOLLOWUP_CONVERSATION_PREFIX, SCHEDULE_CONVERSATION_PREFIX } from "~/contract/sessions.ts";
 
 /** A uuid anywhere inside an identifier. */
 const UUID_IN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -30,7 +30,8 @@ function unescapedPart(part: string): string {
  * eight characters — `work:task:4d631f6d` — and everything else as it is, so
  * `work:ENG-32` and `slack:C9:1718.001` are untouched; and a schedule's key
  * with its parts as they were written — `schedule/unit/eng/weekly report`, not
- * `weekly%20report` — a role schedule's seat id cut like any other uuid.
+ * `weekly%20report` — a role schedule's seat id cut like any other uuid, and
+ * a follow-up's own key likewise.
  *
  * THE KEY IS THE CONVERSATION'S ONLY IDENTITY on a row, and a Worklet task
  * nobody gave a key is `work:task:` and a uuid — 46 unbreakable characters that
@@ -43,11 +44,22 @@ function unescapedPart(part: string): string {
  */
 export function conversationLabel(key: string): string {
   const raw = key ?? "";
-  const prefix = SCHEDULE_CONVERSATION_PREFIX;
-  const shown = raw.startsWith(prefix)
+  const prefix = scheduledPrefix(raw);
+  const shown = prefix
     ? prefix + raw.slice(prefix.length).split("/").map(unescapedPart).join("/")
     : raw;
   return shown.replace(UUID_IN, (id) => id.slice(0, 8));
+}
+
+/**
+ * The engine's prefix a key starts with where every turn of it is a fire: a
+ * schedule's, or a follow-up's own (`notify.Scheduled`); "" for any other key.
+ * Both escape their parts, so both print decoded.
+ */
+function scheduledPrefix(key: string): string {
+  if (key.startsWith(SCHEDULE_CONVERSATION_PREFIX)) return SCHEDULE_CONVERSATION_PREFIX;
+  if (key.startsWith(FOLLOWUP_CONVERSATION_PREFIX)) return FOLLOWUP_CONVERSATION_PREFIX;
+  return "";
 }
 
 /**
@@ -67,7 +79,17 @@ export function isScheduleConversation(key: string): boolean {
  * served.
  */
 export function conversationRole(key: string): string {
-  return isScheduleConversation(key)
-    ? "the schedule this turn was a fire of"
-    : "the external conversation this turn served";
+  if (isScheduleConversation(key)) return "the schedule this turn was a fire of";
+  if (isFollowUpConversation(key)) return "the follow-up this turn was a fire of";
+  return "the external conversation this turn served";
+}
+
+/**
+ * Whether a conversation key is a follow-up's own: the one its fires continue
+ * where the turn that scheduled it was on none (`notify.FollowUpConversation`),
+ * which nobody replies into. A follow-up scheduled in a conversation continues
+ * that one, whose key is its source's.
+ */
+export function isFollowUpConversation(key: string): boolean {
+  return (key ?? "").startsWith(FOLLOWUP_CONVERSATION_PREFIX);
 }

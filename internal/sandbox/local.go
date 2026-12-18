@@ -242,13 +242,14 @@ func (l boxLayout) runFile() string { return filepath.Join(l.records(), runRecor
 // envFile is the container runtime's --env-file. See containerBox.envArgs.
 func (l boxLayout) envFile() string { return filepath.Join(l.records(), envRecord) }
 
-// groupFile records a container box's job's process group IN ITS CONTAINER, as
-// the exec that started it read it off the kernel ([containerBox.StartBackground]):
-// `<group> <handle>`, so [containerBox.KillJob] can end every process of the
-// job it names and nothing else. Only the exec knows the group: the handle is
-// the job's first process, which leads none. A record of the engine's, out of
-// the job's reach, since what is signalled through it is read back from it.
-func (l boxLayout) groupFile() string { return filepath.Join(l.records(), groupRecord) }
+// startFile records when a container box's job started and its process group IN
+// ITS CONTAINER, as the exec that started it read them off the kernel
+// ([containerBox.StartBackground]): `<start> <group> <handle>`, so
+// [containerBox.KillJob] can end every process of the job it names and nothing
+// else. Only the exec knows them: the job's first process may be gone at once.
+// A record of the engine's, out of the job's reach, since what is signalled
+// through it is read back from it.
+func (l boxLayout) startFile() string { return filepath.Join(l.records(), startRecord) }
 
 // witnessFile records the engine process that last saw the box's job running,
 // which is how a job its engine's restart killed is told from one that ended
@@ -264,7 +265,7 @@ const (
 	runRecord         = "run.json"
 	envRecord         = "env"
 	witnessRecord     = "witness"
-	groupRecord       = "job.group"
+	startRecord       = "job.start"
 )
 
 // seededCredential is one login file a box was seeded with, as the box's
@@ -875,63 +876,68 @@ func removeRecord(l boxLayout, name string) error {
 	return nil
 }
 
-// containerJobGroup is the in-container process group a container box
-// recorded for the job pid names as it started ([boxLayout.groupFile]), false
-// where there is none: an older build's job, a runtime whose exec led no
-// session of its own ([containerBox.StartBackground]), another job's record,
-// or an unreadable one, which is said. A job with none is killed through its
-// first process's group ([killFirstProcessGroup]).
-func containerJobGroup(l boxLayout, pid int) (int, bool) {
-	raw, err := readRecord(l, groupRecord)
+// containerJobStart is what a container box recorded of the job pid names as it
+// started ([boxLayout.startFile]), the zero value where there is none: another
+// job's record, or an unreadable one, which is said. The sweep then reads the
+// job's start off its first process ([sweepKnown]).
+func containerJobStart(l boxLayout, pid int) jobStart {
+	raw, err := readRecord(l, startRecord)
 	if absent(err) {
-		return 0, false
+		return jobStart{}
 	}
 	if err != nil {
-		localLog.Warn("local_sandbox_job_group_unreadable", "sandbox_id", l.id, "path", l.groupFile(),
-			"error", err.Error(), "detail", "the job's process group in its container could not be read, "+
-				"so its kill reads the group off the job's first process instead")
-		return 0, false
+		localLog.Warn("local_sandbox_job_start_unreadable", "sandbox_id", l.id, "path", l.startFile(),
+			"error", err.Error(), "detail", "when the job started in its container could not be read, "+
+				"so its kill reads it off the job's first process instead")
+		return jobStart{}
 	}
-	fields := strings.Fields(string(raw))
-	if len(fields) != 2 {
-		return 0, false
+	var job jobStart
+	var first int
+	if n, err := fmt.Sscan(string(raw), &job.start, &job.group, &first); err != nil || n != 3 || first != pid {
+		return jobStart{}
 	}
-	group, groupErr := strconv.Atoi(fields[0])
-	job, jobErr := strconv.Atoi(fields[1])
-	if groupErr != nil || jobErr != nil || group < 2 || job != pid {
-		return 0, false
-	}
-	return group, true
+	return job
 }
 
 // killJobGroup ends a direct box's job and leaves the box and its files
 // ([Sandbox.KillJob]): through its supervisor where one runs ([endSupervised]),
-// which ends every process the job started. Where none does (no Linux, or the
-// job killed it), by the group alone: SIGCONT first — a stopped process never
-// runs again to handle SIGTERM — then SIGTERM, up to [JobStopGrace] for the
-// group to go, SIGKILL, and up to [JobStopGrace] more for the kernel to take it
-// ([JobKillWait]). What left that group is found by the box's mark, at its keep
-// and its release ([endMarked]).
-//
-// Each signal re-reads the job's identity ([signalJob]) rather than reusing one
-// reading: the group may end between two of them, and its pid is then free to
-// be reissued to a stranger before the next.
+// which ends every process the job started. Where none does (no supervisor on
+// this platform, or the job killed it), by the group alone ([endGroup]). What
+// left that group is found by the box's mark, at its keep and its release
+// ([endMarked]).
 func killJobGroup(ctx context.Context, l boxLayout) {
 	if endSupervised(ctx, l) {
 		return
 	}
-	if signalLogged(l, "continue", procgroup.Continue) {
-		signalLogged(l, "terminate", procgroup.Terminate)
-		awaitJobExit(ctx, l)
-		// Whether or not it went: SIGKILL reaches nothing on a group that
-		// is already gone, and the alternative is a tree left running
-		// because the grace expired.
-		if signalLogged(l, "kill", procgroup.Kill) {
-			// Waited for again: a teardown's removal of the box races the
-			// dying wrapper's last writes exactly as Kill's does, and a read
-			// after a kill reads what the wrapper last wrote.
-			awaitJobExit(ctx, l)
-		}
+	endGroup(ctx, l, time.Now())
+}
+
+// endGroup ends the box's job group from here, timed from asked, when the job
+// was first asked to end: SIGCONT first — a stopped process never runs again to
+// handle SIGTERM — then SIGTERM, until [JobStopGrace] past asked for the group
+// to go, SIGKILL, and until [JobKillWait] past it for the kernel to take it.
+//
+// Each signal re-reads the job's identity ([signalJob]) rather than reusing one
+// reading: the group may end between two of them, and its pid is then free to
+// be reissued to a stranger before the next.
+func endGroup(ctx context.Context, l boxLayout, asked time.Time) {
+	if !signalLogged(l, "continue", procgroup.Continue) {
+		return
+	}
+	signalLogged(l, "terminate", procgroup.Terminate)
+	graced, cancelGrace := context.WithDeadline(ctx, asked.Add(JobStopGrace))
+	defer cancelGrace()
+	awaitJobExit(graced, l)
+	// Whether or not it went: SIGKILL reaches nothing on a group that is
+	// already gone, and the alternative is a tree left running because the
+	// grace expired.
+	if signalLogged(l, "kill", procgroup.Kill) {
+		// Waited for again: a teardown's removal of the box races the dying
+		// wrapper's last writes exactly as Kill's does, and a read after a
+		// kill reads what the wrapper last wrote.
+		taken, cancelTaken := context.WithDeadline(ctx, asked.Add(JobKillWait))
+		defer cancelTaken()
+		awaitJobExit(taken, l)
 	}
 }
 

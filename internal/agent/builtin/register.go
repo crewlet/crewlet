@@ -119,6 +119,10 @@ type Deps struct {
 	// enabled: false`), and a node with no object store. See sessions.go.
 	Sessions SessionDeps
 
+	// FollowUps is the seat's own follow-ups (ADR-0212): scheduled, listed
+	// and cancelled by the seat itself. The zero value omits the three.
+	FollowUps FollowUpDeps
+
 	// Withdraw is withdraw_ask's resolver and run desk (ADR-0111); its tracker
 	// reads and writes are [Deps.Work]'s, set by [Register].
 	Withdraw WithdrawDeps
@@ -187,6 +191,10 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		// neither tool can answer a call. See sessions.go.
 		{&listSessions{deps: deps.Sessions}, deps.Sessions.serves()},
 		{&readSession{deps: deps.Sessions, within: SessionReadWithin}, deps.Sessions.serves()},
+		// AND ITS OWN FOLLOW-UPS (ADR-0212), the cancel a person's tool too.
+		{&scheduleFollowUp{deps: deps.FollowUps, requesters: deps.Requesters}, deps.FollowUps.serves()},
+		{&listFollowUps{deps: deps.FollowUps}, deps.FollowUps.serves()},
+		{&cancelFollowUp{deps: deps.FollowUps.cancelDeps(), authorize: deps.Authorize}, deps.FollowUps.serves()},
 		{&loadToolSkill{skills: deps.ToolSkills, events: deps.Events}, deps.ToolSkills != nil},
 		{&searchKnowledge{search: deps.Knowledge, events: deps.Events, granted: deps.GrantHeld},
 			deps.Knowledge != nil},
@@ -385,7 +393,7 @@ func annotationsFor(name string) tools.Annotations {
 	}
 	switch name {
 	case LookupColleagueTool, LoadToolSkillTool, SearchKnowledgeTool, ListSessionsTool, ReadSessionTool, AtlasSearchTool, AtlasGetTool,
-		AtlasTraceTool:
+		AtlasTraceTool, ListFollowUpsTool:
 		// Reads, and idempotent, so a phase may retry one. The session tools
 		// read the seat's own record and take no hold.
 		return tools.Annotations{ReadOnly: mcp.Yes, Idempotent: mcp.Yes}
@@ -612,6 +620,18 @@ func annotationsFor(name string) tools.Annotations {
 		// drops nothing more. Closed-world: only the seat's next launch reads it.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes,
 			Idempotent: mcp.Yes, OpenWorld: mcp.No}
+	case ScheduleFollowUpTool:
+		// It writes the seat's own later turn: not destructive, and
+		// idempotent, since a retry of one call schedules the same follow-up.
+		// Closed-world: only the seat's later turns are touched.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No,
+			Idempotent: mcp.Yes, OpenWorld: mcp.No}
+	case CancelFollowUpTool:
+		// DESTRUCTIVE: the follow-up is gone and fires no more, and nothing
+		// restores it. Not idempotent: a second call finds it gone and says
+		// so. Closed-world: only the seat's later turns are touched.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes,
+			Idempotent: mcp.No, OpenWorld: mcp.No}
 	case DeleteSeatMemoryTool:
 		// DESTRUCTIVE: what the harness remembered is gone from the seat's
 		// next launch, and nothing restores it. Not idempotent: a second call

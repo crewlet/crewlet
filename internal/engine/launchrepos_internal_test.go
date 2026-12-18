@@ -522,8 +522,11 @@ func TestARunsRowCarriesWhomItsTurnWorksForToItsBoxAndItsNextRound(t *testing.T)
 		name, requester string
 		want            *types.WorkingFor
 	}{
-		{"a colleague's ask", "designer", &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "designer"}},
-		{"a person's ask", "founder", &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"}},
+		// Each pinned to what the turn held for them: every app ([colleagues]).
+		{"a colleague's ask", "designer", &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "designer",
+			Grants: new(slices.Clone(iam.Apps))}},
+		{"a person's ask", "founder", &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder",
+			Grants: new(slices.Clone(iam.Apps))}},
 		{"nobody's ask", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

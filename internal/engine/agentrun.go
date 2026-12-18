@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -1181,7 +1182,8 @@ func (e *Engine) callRunner() string {
 // bridgeOpening is what a job's box is given at endpoint, one of its bridge
 // tokens: the bridge's servers ([bridgeServers]), each waited on for a call
 // as long as wait, where its harness asks for its turn's notes where steered,
-// where it reports loading one of its skills where it is handed any, and
+// where its box asks what to do with work still running where it does, where it
+// reports loading one of its skills where it is handed any, and
 // where its browser's relay posts where it has a screen — under THE SAME
 // NAMES THE BRIDGE SERVES, so the box and the bridge cannot disagree.
 func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait time.Duration) sandbox.Opening {
@@ -1189,6 +1191,9 @@ func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait tim
 	if steered {
 		opening.Steer = sandbox.SteerWiring{Server: config.ToolServerName,
 			Tool: mcpbridge.SteerTool, URL: mcpbridge.SteerURL(endpoint)}
+	}
+	if s.Hold != nil {
+		opening.Hold = mcpbridge.HoldURL(endpoint)
 	}
 	if len(s.Skills) > 0 {
 		opening.SkillLoads = sandbox.SkillWiring{Server: config.ToolServerName,
@@ -1310,14 +1315,16 @@ func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,
 	return picked, picked.Provider.(*harness.Provider), pick, nil
 }
 
-var _ runner.MemoryNoter = (*agentLauncher)(nil)
+var _ runner.MemoryTeller = (*agentLauncher)(nil)
 
-// MemoryNote is [runner.MemoryNoter]: the notes of the harnesses the seat's
-// executor chain runs ([executor.MemoryNotes]), whichever a launch picks.
-// None where the chain cannot be walked, which the launch then refuses with
-// its own reason.
-func (l *agentLauncher) MemoryNote(context.Context) string {
-	return executor.MemoryNotes(l.chainHarnesses())
+// SeatMemory is [runner.MemoryTeller]: which harnesses of the seat's executor
+// chain keep its memory ([executor.MemoryKeepers]) and their notes
+// ([executor.MemoryNotes]), whichever a launch picks. None where the chain
+// cannot be walked, which the launch then refuses with its own reason.
+func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
+	runners := l.chainHarnesses()
+	keepers, unkept := executor.MemoryKeepers(runners)
+	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners)}
 }
 
 var _ runner.HoldAsker = (*agentLauncher)(nil)

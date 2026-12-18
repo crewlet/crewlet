@@ -235,9 +235,13 @@ func mibUp(n int64) int64 { return (n + 1<<20 - 1) >> 20 }
 // resumed session the line cannot hold (`box_line_short`), and the launches
 // waiting for the line at now (`box_memory_held`), nothing of which on a node
 // that keeps no line, where no launch is weighed; and the counts of its capped
-// runs kept apart from their readings, on any node ([Engine.readingCounts]).
+// runs kept apart from their readings ([Engine.readingCounts]) and the held runs
+// whose reports are turned away (`run_hold_turned_away`), on any node.
 func (e *Engine) boxReading(now time.Time, out *statelog.Reading) {
 	e.readingCounts(out)
+	if w := e.sandboxWaiter.Load(); w != nil {
+		holdsTurnedAway(w.HoldsTurnedAway(), now, out)
+	}
 	kept := e.boxMemory.Load()
 	if kept == nil || kept.line == 0 {
 		return
@@ -248,6 +252,16 @@ func (e *Engine) boxReading(now time.Time, out *statelog.Reading) {
 	if rt := e.sandbox.Load(); rt != nil && rt.coordinator != nil {
 		boxMemoryHeld(rt.coordinator.MemoryWaits(), now, out)
 	}
+}
+
+// holdsTurnedAway fills out with the held runs whose reports are turned away at
+// now; nothing where there is none.
+func holdsTurnedAway(h sandbox.HoldsTurnedAway, now time.Time, out *statelog.Reading) {
+	if h.Runs == 0 {
+		return
+	}
+	out.HoldsTurnedAway, out.HoldsTurnedAwaySeat = h.Runs, h.Seat
+	out.HoldsTurnedAwayFor = max(now.Sub(h.Since), 0)
 }
 
 // boxMemoryHeld fills out with the launches waiting for the box line at now;

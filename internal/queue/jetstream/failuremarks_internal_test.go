@@ -1,8 +1,10 @@
 package jetstream
 
 import (
+	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -152,5 +154,81 @@ func TestAFailureMarkNamesOneMessageOfOnePair(t *testing.T) {
 	again.NumDelivered = 9
 	if got := failureSubject(key, &again); got != base {
 		t.Errorf("a later delivery of the message marks %s, want its own %s", got, base)
+	}
+}
+
+// heldOpenJS answers a stream's lookup at once, except to a caller whose
+// context carries heldOpen: that one waits until released, as a read waiting
+// out an election does.
+type heldOpenJS struct {
+	jetstream.JetStream
+	entered chan struct{}
+	enter   sync.Once
+	release chan struct{}
+}
+
+// heldOpen marks the caller [heldOpenJS] holds.
+type heldOpen struct{}
+
+func (f *heldOpenJS) Stream(ctx context.Context, _ string) (jetstream.Stream, error) {
+	if ctx.Value(heldOpen{}) == nil {
+		return firstSurvivorStream{first: 2}, nil
+	}
+	f.enter.Do(func() { close(f.entered) })
+	select {
+	case <-f.release:
+		return firstSurvivorStream{first: 1}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// A CALLER WHOSE FIRST OPEN OF THE MARKS STREAM WAITS HOLDS NO OTHER: the open
+// waits out an election up to its deadline, so it is read outside the lock
+// every caller of the marks takes. Two first opens answer one stream, and the
+// first stored is the one every caller is handed.
+//
+// Mutation: read under the lock, and the second caller waits on the first.
+func TestAWaitingOpenOfTheFailureMarksHoldsNoOtherCaller(t *testing.T) {
+	t.Parallel()
+	js := &heldOpenJS{entered: make(chan struct{}), release: make(chan struct{})}
+	q := &Queue{js: js, cfg: Config{}, streams: map[string]struct{}{streamFailures: {}},
+		log: slog.New(slog.DiscardHandler)}
+
+	type opened struct {
+		st  jetstream.Stream
+		err error
+	}
+	first := make(chan opened, 1)
+	go func() {
+		st, err := q.failureStream(context.WithValue(t.Context(), heldOpen{}, true))
+		first <- opened{st, err}
+	}()
+	<-js.entered
+	second := make(chan opened, 1)
+	go func() {
+		st, err := q.failureStream(t.Context())
+		second <- opened{st, err}
+	}()
+	var got opened
+	select {
+	case got = <-second:
+	// WELL INSIDE the thirty seconds the held open waits before its read ends
+	// ([jsprovision.LookupBudget]), which would free a lock it held.
+	case <-time.After(10 * time.Second): //fixedwait:liveness
+		close(js.release)
+		t.Fatal("a second open of the failure marks waited on a first one waiting out an election")
+	}
+	close(js.release)
+	if got.err != nil {
+		t.Fatalf("the second open: %v", got.err)
+	}
+	held := <-first
+	if held.err != nil {
+		t.Fatalf("the first open: %v", held.err)
+	}
+	if held.st != got.st {
+		t.Errorf("the first open was handed %v and the second %v: the stream stored first is "+
+			"the one every caller is handed", held.st, got.st)
 	}
 }

@@ -2982,9 +2982,19 @@ type PendingStore interface {
 	MarkEndedPastHarness(ctx context.Context, turnID, launch string) (bool, error)
 
 	// MarkEndedHeld records that the launching node's poll ended the job named
-	// while it was held open, and why ([LaunchRecord.EndedHeld]), on the terms of
+	// while it was held open, why ([LaunchRecord.EndedHeld]) and what its box was
+	// last answered ([LaunchRecord.EndedHeldAnswer]), on the terms of
 	// MarkEndedAtTurnCap.
-	MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd) (bool, error)
+	MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd, answered int) (bool, error)
+
+	// MarkEndedAsked records that the launching node's poll ended the job named
+	// for the person it asked ([HeldAsked]), on the terms of MarkEndedAtTurnCap
+	// and only where the job asked a person, whom the engine does not answer
+	// for ([PendingRun.EngineAnswers]), whose box was not told to end already
+	// ([RunHold.Ended]), and its box tried to report at rest after the question
+	// was recorded: rested before read, on this node's monotonic clock
+	// ([RunHold.AskedAt]).
+	MarkEndedAsked(ctx context.Context, turnID, launch string, rested time.Duration, read time.Time) (bool, error)
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
@@ -3930,9 +3940,13 @@ type LaunchRecord struct {
 	EndedPastHarness bool `json:"ended_past_harness,omitempty"`
 
 	// EndedHeld says the launching node's poll ENDED THIS JOB WHILE IT WAS HELD
-	// OPEN (heldsilent.go), and why, on the terms of EndedPastHarness: an older
-	// build carries it unread.
+	// OPEN (heldsilent.go), and why, on the terms of EndedPastHarness, except
+	// [HeldAsked]: that job keeps its question and parks on it. An older build
+	// carries it unread.
 	EndedHeld HeldEnd `json:"ended_held,omitempty"`
+	// EndedHeldAnswer is the HTTP status the engine last answered a report of a
+	// job ended as [HeldUnchecked]; zero where its box got no answer.
+	EndedHeldAnswer int `json:"ended_held_answer,omitempty"`
 
 	// HostStoreSilentSince, where set, says the host of this job's box last answered a
 	// collection that its own store did not answer its read of the row

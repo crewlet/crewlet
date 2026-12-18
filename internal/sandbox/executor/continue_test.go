@@ -607,6 +607,8 @@ func TestAContinuedClaudeSessionRunsUnderTheEnginesWindow(t *testing.T) {
 		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG":  "",
 		"CLAUDE_CODE_POST_TURN_MEMORY_SYNC":    "",
 		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
+		"CLAUDE_CODE_DISABLE_FEATURE_FLAGS":    "1",
+		"CLAUDE_MEMORY_STORES":                 "",
 	}; !maps.Equal(settings.Env, want) {
 		got, _ := json.Marshal(settings.Env)
 		t.Errorf("the settings the harness was handed, %q, hold env %s, want the window pinned and both "+
@@ -679,6 +681,27 @@ func TestAClaudeRunStartsWithItsWorkflowsOff(t *testing.T) {
 				t.Errorf("%s, workflows %v: the harness's environment sets the switch %v, to 1 %v; want it 1 "+
 					"over the seat's own off, unset on", release, on, set, off)
 			}
+		}
+	}
+}
+
+// A CLAUDE CODE RUN STARTS WITH ANTHROPIC'S FEATURE FLAGS OFF, over the seat's
+// own value, on a release below the settings pin's floor too, whose
+// environment alone says it: a pinned release behaves as it was measured
+// (claudeFlagsOff).
+//
+// Mutation: drop claudeFlagsOff from claudeSessionLayout's pins, and the seat's
+// value stands.
+func TestAClaudeRunStartsWithItsFeatureFlagsOff(t *testing.T) {
+	t.Parallel()
+	for _, release := range []string{"2.1.309", "2.1.310"} {
+		runner, box := sessionBox(t, release)
+		runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin",
+			Env: map[string]string{"CLAUDE_CODE_DISABLE_FEATURE_FLAGS": "0"}})
+		env := strings.Split(boxFile(t, box, box.Home()+"/env"), "\n")
+		if !slices.Contains(env, "CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1") {
+			t.Errorf("%s: the harness's environment lacks CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1, the seat's own "+
+				"value replaced", release)
 		}
 	}
 }

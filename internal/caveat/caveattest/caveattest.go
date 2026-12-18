@@ -98,6 +98,8 @@ var valueFields = []string{"tool", "outcome", "position", "op_id", "id", "item",
 	// AND THE IDS AN ANSWER TO A RUN IS READ BACK BY: the question it answers
 	// and the answer's own delivery, which a screen finds on the run's record.
 	"launch_id", "answer_id",
+	// A SEAT'S FOLLOW-UP, by the id its follow-ups list it under.
+	"followup_id",
 	// A CHAT GESTURE'S ROOM AND MESSAGE, by the ids a screen opens them by,
 	// the handles a membership names or an add put in, the emoji a reaction
 	// is, and the topic and purpose people gave a room, shown as they were

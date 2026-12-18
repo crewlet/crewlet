@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -404,6 +405,64 @@ func TestAnAnswerByTurnToARunAlreadyAnsweredIsNotMine(t *testing.T) {
 	}
 	if got := rig.get("t1"); got.Answer == nil || !slices.Equal(got.Answer.EventIDs, []string{firstEv.ID.String()}) {
 		t.Errorf("the run's answer is %+v, want the first one still recorded", got.Answer)
+	}
+}
+
+// A QUESTION ASKED WHILE THE RUN WAS HELD OPEN GOES OUT ONCE AND IS ANSWERED ONCE:
+// its box is told to end over the choice to keep it open, the run parks, and an
+// answer is taken from then, never from a job still at work, which could then not
+// be collected.
+//
+// Mutation: let the choice to keep it open stand, and nobody sees the question.
+func TestAQuestionAskedWhileHeldParksAndIsAnsweredOnce(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	launchWithNoConversation(t, rig, "t1")
+	report := func(choose bool) (answer HoldAnswer) {
+		t.Helper()
+		if _, ok, err := rig.pending.StepHold(t.Context(), "t1", rig.get("t1").LaunchID,
+			func(h RunHold, now coord.StoreNow[coord.InRuns]) RunHold {
+				if choose {
+					h = h.Choose(HoldKeepOpen, nil, 0, now)
+				}
+				h, answer = h.Next(atRest(0, subWork), testCheck, now)
+				return h
+			}); !ok || err != nil {
+			t.Fatalf("the report = %v, %v", ok, err)
+		}
+		return answer
+	}
+	if got := report(true); got.Do != HoldWait {
+		t.Fatalf("the premise: held, the box is told %+v", got)
+	}
+	rig.ask("t1", Ask{Question: "which branch?", To: AskToManager, Decision: choosing("which branch?")})
+	early, earlyEv := givenAgainst(t, rig, "t1")
+	if d, err := rig.coordinator.AnswerByTurn(t.Context(), early, earlyEv); err != nil || d != AnswerNotMine {
+		t.Fatalf("an answer before the park = %q, %v, want it refused", d, err)
+	}
+	if got := rig.answeredRecords(); len(got) != 1 || got[0].Outcome != types.AnswerNotAwaiting {
+		t.Errorf("the early answer is recorded as %+v, want not_awaiting", got)
+	}
+	if got := report(false); got.Do != HoldStop || got.Why != WhyAsked {
+		t.Fatalf("its agent at rest, the box is told %+v, want its end", got)
+	}
+	rig.runner.Finish(Result{})
+	payload, ev := rig.completion("t1")
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+		t.Fatalf("OnCompleted: %v", err)
+	}
+	if got, asked := rig.get("t1").Status, rig.questions(); got != StatusAwaiting || len(asked) != 1 || asked[0].Question != "which branch?" {
+		t.Fatalf("the run is %q and asked %+v, want it parked and its question out once", got, asked)
+	}
+	for range 2 {
+		given, givenEv := givenAgainst(t, rig, "t1")
+		if _, err := rig.coordinator.AnswerByTurn(t.Context(), given, givenEv); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rig.fireRetries()
+	if calls := rig.resumer.calls(); len(calls) != 1 || askedOf(calls[0]).Answer != "use the release branch" {
+		t.Errorf("the run was resumed %d times, want once with the answer", len(calls))
 	}
 }
 

@@ -30,10 +30,11 @@ import (
 // ONLY ABOUT ITS WORK. Its conversation or its work item, and nothing another
 // writer wrote, nothing the ledger worked, no type whose claim is never read,
 // no review's own channel and no schedule's next fire. An empty item never
-// matches an empty item.
+// matches an empty item. A write for the run's requester joins only under the
+// run's pin (ADR-0109); the person's own message joins as they are.
 //
-// Mutation: compare the requester alone without the login or whom it works for
-// (requester-only), or match a nil item to a nil item, and a case goes red.
+// Mutation: compare the requester alone without the login, whom it works for
+// or its pin, or match a nil item to a nil item, and a case goes red.
 func TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork(t *testing.T) {
 	t.Parallel()
 	item := &types.WorkItem{Backend: types.WorkBackend("worklet"), ID: "task-1"}
@@ -41,6 +42,17 @@ func TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork(t *testing.T) {
 	lead := wakeOrigin{requester: "lead", conversation: "chat:C1"}
 	wake := &events.Event{Type: types.ExternalNotification{}.EventType()}
 	with := func(o wakeOrigin, edit func(*wakeOrigin)) wakeOrigin { edit(&o); return o }
+	// A RUN WORKING FOR ADA under a pin, and writes for her under each pin.
+	none, p1, p2 := []iam.Grant{}, &[]iam.Grant{iam.GrantWorklet}, &[]iam.Grant{iam.GrantDoclet}
+	adaUnder := func(pin *[]iam.Grant) *types.WorkingFor {
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: pin}
+	}
+	pinnedRun := func(pin *[]iam.Grant) sandbox.PendingRun {
+		return sandbox.PendingRun{Requester: "lead", ConversationKey: "chat:C1", WorkingFor: adaUnder(pin)}
+	}
+	pinned := func(pin *[]iam.Grant) wakeOrigin {
+		return wakeOrigin{requester: "lead", conversation: "chat:C1", workingFor: adaUnder(pin)}
+	}
 	for _, tc := range []struct {
 		name   string
 		run    sandbox.PendingRun
@@ -66,6 +78,20 @@ func TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork(t *testing.T) {
 		{"the requester working for another", run, wake, with(lead, func(o *wakeOrigin) {
 			o.workingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ceo"}
 		}), false, ruleNone, stayWriter},
+		{"a write for the run's requester under the run's pin", pinnedRun(p1), wake, pinned(p1), false,
+			ruleConversation, ""},
+		{"a write for the run's requester under another pin", pinnedRun(p1), wake, pinned(p2), false,
+			ruleNone, stayWriter},
+		{"a write for the run's requester pinned to none", pinnedRun(p1), wake, pinned(&none), false,
+			ruleNone, stayWriter},
+		{"an unpinned write for the run's requester", pinnedRun(p1), wake, pinned(nil), false,
+			ruleNone, stayWriter},
+		{"a pinned write for an unpinned run's requester", pinnedRun(nil), wake, pinned(p1), false,
+			ruleNone, stayWriter},
+		{"a write pinned to none for an unpinned run's requester", pinnedRun(nil), wake, pinned(&none), false,
+			ruleNone, stayWriter},
+		{"the person's own message to a run pinned for them", pinnedRun(p1), wake,
+			wakeOrigin{requester: "ada", conversation: "chat:C1"}, false, ruleConversation, ""},
 		{"a type the ledger does not key", run, &events.Event{Type: "agent_phase_started"}, lead, false,
 			ruleNone, stayKind},
 		{"a delegated review", run, &events.Event{Type: types.DelegatedReviewType}, lead, false, ruleNone,
