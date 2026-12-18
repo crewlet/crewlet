@@ -454,8 +454,7 @@ func (s *CoordStore) ListActiveOn(ctx context.Context, on RunsOn) ([]PendingRun,
 func CarrierOf(run PendingRun) *types.WorkingFor {
 	switch {
 	case run.WorkingFor != nil:
-		carried := *run.WorkingFor
-		return &carried
+		return run.WorkingFor.Clone()
 	case run.Requester != "":
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: run.Requester}
 	case run.RequesterLogin != "":

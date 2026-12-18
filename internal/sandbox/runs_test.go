@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -375,5 +376,45 @@ func TestWhatEitherRunWroteFindsItInOneListingOfTheRows(t *testing.T) {
 	if listings, reads := runs.listings.Load(), runs.reads.Load(); listings != 2 || reads != 0 {
 		t.Errorf("two lookups made %d listings and %d reads of a run, want one listing each and no read",
 			listings, reads)
+	}
+}
+
+// A RUN IS CARRIED AS WHATEVER HANDED IT ON, ITS PIN INCLUDED (ADR-0109): a
+// run a pinned hand-on woke is carried pinned, never by the fallbacks that
+// name its requester's seat as the directory holds them, which only a run
+// nothing handed on reaches; and the carrier is a copy of its own, so whatever
+// holds it cannot change the run's.
+//
+// Mutation: carry a handed-on run by its requester's seat, or copy its carrier
+// sharing the grants, and the pinned run is carried unpinned, or the carrier's
+// holder edits the run's pin.
+func TestARunIsCarriedAsWhateverHandedItOnPinIncluded(t *testing.T) {
+	t.Parallel()
+	held := []iam.Grant{iam.GrantWorklet}
+	pinned := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &held}
+	for name, tc := range map[string]struct {
+		run  sandbox.PendingRun
+		want *types.WorkingFor
+	}{
+		"a run a pinned hand-on woke": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ada",
+			WorkingFor: pinned}, pinned},
+		"a run its requester woke": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ada"},
+			&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}},
+		"a run a credential woke": {sandbox.PendingRun{AgentHandle: "swe", RequesterLogin: "token:ci",
+			RequesterApps: []iam.Grant{iam.GrantDoclet}}, &types.WorkingFor{Kind: types.WorkingForCredential,
+			Login: "token:ci", Apps: []iam.Grant{iam.GrantDoclet}}},
+		"a run nobody woke": {sandbox.PendingRun{AgentHandle: "swe"},
+			&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "swe"}},
+	} {
+		got := sandbox.CarrierOf(tc.run)
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: the run is carried as %+v, want %+v", name, got, tc.want)
+		}
+		if got != nil && got.Grants != nil {
+			(*got.Grants)[0] = iam.GrantAdmin
+			if held[0] != iam.GrantWorklet {
+				t.Errorf("%s: editing the carrier's pin edited the run's, now %v", name, held)
+			}
+		}
 	}
 }
