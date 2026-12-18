@@ -297,9 +297,9 @@
 // write the instructions, codex-renew where it could not renew them, and
 // codex-bridge where the run may not start or it cannot tell, codex-settle
 // where it cannot read the threads, codex-hold 3 where the harness's server is
-// gone with the work the run held, hold-stdio 1 where it cannot tell the plugin
-// the run ends, codex-materialize where a compressed
-// rollout is left, and agy-save where it wrote no store. A route that refuses
+// gone with the work the run held or cannot be dialled or joined, hold-stdio 1
+// where it cannot tell the plugin the run ends, codex-materialize where a
+// compressed rollout is left, and agy-save where it wrote no store. A route that refuses
 // the helper (401 or 404: its token no longer resolves, or the run has no such
 // route) ends only what that route is for, logged: the notes route its polls,
 // the skill route its reports, the cap and the other route going on.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -161,4 +162,37 @@ func TestAServerCodexHoldCannotDialIsLost(t *testing.T) {
 			t.Errorf("with no server to dial it exited %d (%s), want %d", status, stderr.String(), exitLost)
 		}
 	})
+}
+
+// A SERVER CODEX-HOLD CANNOT JOIN TOOK THE RUN'S WORK WITH IT as well: one that
+// takes the connection and hangs up before the session opens is lost too.
+//
+// Mutation: exit as an error on a join that fails.
+func TestAServerCodexHoldCannotJoinIsLost(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	thread, sock := filepath.Join(dir, "thread"), filepath.Join(dir, "s.sock")
+	writeThread(t, thread, "run")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	f := flags{holdEnv: "CREWLET_HOLD_URL", tries: filepath.Join(dir, "tries"), say: filepath.Join(dir, "say")}
+	f.socket, f.threadFile = sock, thread
+	var stderr bytes.Buffer
+	status := runCodexHold(t.Context(), f, nil, io.Discard, &stderr,
+		func(string) string { return "https://engine.example.com/mcp/tok/hold" })
+	if status != exitLost || !strings.Contains(stderr.String(), "WebSocket") {
+		t.Errorf("with a server that hangs up it exited %d (%s), want %d on the join", status, stderr.String(), exitLost)
+	}
 }
