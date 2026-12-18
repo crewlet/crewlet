@@ -39,13 +39,19 @@ func runHoldStdio(ctx context.Context, f flags, stdin io.Reader, stdout, stderr 
 func holdStdio(ctx context.Context, h *holder, stdin io.Reader, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	src, given := newHoldSource(), make(chan bool)
+	// given holds one answer: the plugin answers each note once, and one it
+	// answers that nobody awaits is dropped ([readHoldLines]), not left blocking.
+	src, given := newHoldSource(), make(chan bool, 1)
 	go func() {
 		readHoldLines(ctx, stdin, src, given, stderr)
 		cancel()
 	}()
 	out := json.NewEncoder(stdout)
 	give := func(word holdWord) bool {
+		select {
+		case <-given: // an answer to no note of this one
+		default:
+		}
 		if out.Encode(word) != nil {
 			cancel()
 			return false
@@ -103,8 +109,8 @@ func readHoldLines(ctx context.Context, in io.Reader, src *holdSource, given cha
 			}
 			select {
 			case given <- ok:
-			case <-ctx.Done():
-				return
+			default:
+				fmt.Fprintln(stderr, "notehelper: hold-stdio: a `given` no note awaits, left")
 			}
 		default:
 			fmt.Fprintln(stderr, "notehelper: hold-stdio: a line holding neither `report` nor `given` alone, left")
