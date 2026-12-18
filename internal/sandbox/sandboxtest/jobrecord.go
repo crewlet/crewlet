@@ -263,6 +263,51 @@ func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandb
 	}
 }
 
+// A RUN THAT ASKED A PERSON IS ENDED FOR IT ONLY ONCE ITS BOX RESTED SINCE.
+// The question's recording dates it on the store's clock, and the launching node
+// may end the job for it ([sandbox.HeldAsked]) once its box tried to report at
+// rest after that: never for a job that asked nothing or a try from before the
+// question, once, and only through this write, which judges the order.
+//
+// Mutation: date no question, or end the job whenever the box rested, and a
+// check goes red.
+func testARunThatAskedAPersonIsEndedOnlyOnceItRestedSince(t *testing.T, s sandbox.PendingStore) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		launch := mustLaunched(t, s, run("t-asked"))
+		end := func(rested time.Duration) bool {
+			t.Helper()
+			ok, err := s.MarkEndedAsked(ctx, "t-asked", launch, rested, time.Now())
+			if err != nil {
+				t.Fatalf("MarkEndedAsked: %v", err)
+			}
+			return ok
+		}
+		if end(0) {
+			t.Fatal("a job that asked nothing was ended for its question")
+		}
+		if got, err := s.RecordAsk(ctx, "t-asked", launch, branchAsk()); err != nil || got != sandbox.AskRecorded {
+			t.Fatalf("RecordAsk = %q, %v", got, err)
+		}
+		time.Sleep(time.Minute)
+		if end(2 * time.Minute) {
+			t.Error("a job was ended for a rest before its question")
+		}
+		if !end(time.Second) {
+			t.Fatal("a job that rested after its question was not ended for it")
+		}
+		if end(0) {
+			t.Error("a second end was written")
+		}
+		if got := mustGet(t, s, "t-asked").Launch.EndedHeld; got != sandbox.HeldAsked {
+			t.Errorf("the job's record says it ended for %q, want %q", got, sandbox.HeldAsked)
+		}
+		if _, err := s.MarkEndedHeld(ctx, "t-asked", launch, sandbox.HeldAsked, 0); err == nil {
+			t.Error("an end for a question was written without its order judged")
+		}
+	})
+}
+
 // HOW A JOB'S HARNESS ENDED IS RECORDED FOR ITS OWN JOB, AND CUT OFF STANDS. The
 // read that collects a job records on the claimed row whether its harness ended
 // its own run, and a relaunch that carries the round on in the job's box reads

@@ -857,7 +857,8 @@ func worstRow(t *testing.T) PendingRun {
 	for i := range workIDs {
 		workIDs[i] = fmt.Sprintf("%0*d", MaxWorkIDBytes, i)
 	}
-	hold := &RunHold{Launch: uuid.NewString(), HeldSince: coord.StoredOn[coord.InRuns](worstAt), HeardAt: coord.StoredOn[coord.InRuns](worstAt), HeldForMore: math.MaxInt,
+	hold := &RunHold{Launch: uuid.NewString(), HeldSince: coord.StoredOn[coord.InRuns](worstAt), HeardAt: coord.StoredOn[coord.InRuns](worstAt),
+		AskedAt: coord.StoredOn[coord.InRuns](worstAt), HeldForMore: math.MaxInt,
 		NextCheckAt: coord.StoredOn[coord.InRuns](worstAt), HoldBy: HeldByDefault, Choice: HoldKeepOpen, WaitFor: workIDs,
 		Covers: workIDs, Covered: true, Since: coord.StoredOn[coord.InRuns](worstAt), AskAfter: math.MaxInt, Said: math.MaxInt,
 		Why: WhyUnchosen, Open: true, Named: workIDs, Unanswered: math.MaxInt,

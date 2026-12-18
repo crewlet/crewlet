@@ -291,8 +291,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_477_264
-	measuredSpare       = 348_336
+	measuredOtherFields = 2_477_308
+	measuredSpare       = 348_292
 )
 
 // The per-call bounds of the bridged call log. See [MaxBridgeCallBytes].

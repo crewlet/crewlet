@@ -40,6 +40,7 @@ export function askHold({ url, tries, report, say, end }) {
   let changed = false
   let wake = () => {}
   let away = "-"
+  let rested = "-"
   let unkept = false
 
   // pause is ms, or for good with none, cut short by a change where early.
@@ -56,11 +57,13 @@ export function askHold({ url, tries, report, say, end }) {
       if (early) wake = done
     })
 
-  const keep = (status, turnedAway) => {
+  // keep records one try: a beat's (working) never counts as made at rest.
+  const keep = (status, turnedAway, working) => {
     const now = clock()
     if (turnedAway) away = now
+    if (!working) rested = now
     try {
-      writeFileSync(tries + ".next", `${now} ${away} ${status}\n`)
+      writeFileSync(tries + ".next", `${now} ${away} ${status} ${rested}\n`)
       renameSync(tries + ".next", tries)
     } catch (err) {
       if (!unkept) process.stderr.write(`crewlet: when this run last reported could not be kept in ${tries}: ${err.message}\n`)
@@ -90,7 +93,7 @@ export function askHold({ url, tries, report, say, end }) {
     } catch {
       // Asked again by what follows.
     }
-    keep(status, turnedAway)
+    keep(status, turnedAway, body.working === true)
     return { status, answer, after: after > 0 ? Math.min(after, BEAT_MS) : 0 }
   }
 

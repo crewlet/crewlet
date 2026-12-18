@@ -31,6 +31,10 @@ func (l LaunchRecord) beingEnded() bool {
 	return l.EndedAtTurnCap || l.EndedPastHarness || l.EndedHeld != ""
 }
 
+// endedToAsk reports whether the launching node ended the job for the person it
+// asked ([HeldAsked]): its question is kept, so it parks on it.
+func (l LaunchRecord) endedToAsk() bool { return l.EndedHeld == HeldAsked }
+
 // closing is the poll's answer for run's job in box, found closing: running
 // until [JobEndWait] has passed since this waiter first found it so, then
 // asked to end through runner, and running until JobEndWait more has passed,

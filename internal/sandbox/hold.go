@@ -188,6 +188,11 @@ type RunHold struct {
 	// (heldsilent.go): zero for one told to end.
 	HeardAt coord.Stored[coord.InRuns] `json:"heard_at,omitzero"`
 
+	// AskedAt is when the job's question was recorded ([PendingStore.RecordAsk]),
+	// zero for a job that asked nothing: a report its box tried at rest after it
+	// ends the run though none landed ([HeldAsked]).
+	AskedAt coord.Stored[coord.InRuns] `json:"asked_at,omitzero"`
+
 	// Ended is why the box was told to end, which it is told again however
 	// often it asks; empty for a job that was not.
 	Ended HoldWhy `json:"ended,omitempty"`

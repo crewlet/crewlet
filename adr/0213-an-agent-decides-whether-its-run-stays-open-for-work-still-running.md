@@ -9,6 +9,7 @@
   - `internal/sandbox.TestAnAgentThatCannotAnswerIsNotAsked`
   - `internal/sandbox.TestARunWhoseBoxStopsReportingIsEnded`
   - `internal/sandbox.TestAQuestionEndsTheHold`
+  - `internal/sandbox.TestAHeldRunThatAskedAPersonEndsOnceItsBoxRestsSince`
   - `internal/api/mcpbridge.TestAHoldThatCannotBeAnsweredIsAskedAgain`
   - `internal/api/mcpbridge.TestTheChoiceIsListedOnlyToARunThatIsAsked`
   - `internal/engine.TestAHoldIsCheckedAsTheSeatSays`
@@ -44,7 +45,10 @@ write the same record.
 
 **A question to a person ends the hold.** It reaches them only once the run has
 ended and parked, so held on, they would wait for the work instead of it. The
-work is lost, as `ask_and_wait` says before the agent asks. A run that stopped
+work is lost, as `ask_and_wait` says before the agent asks. A report the engine
+turns away holds the question no longer: once the box has tried to report at
+rest since it was asked, the node that launched the run ends it, and it parks
+as if the box had been told to end. A run that stopped
 for its own call or another run keeps nobody waiting and had no warning: its
 sub-agents get one check interval.
 

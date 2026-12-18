@@ -1269,6 +1269,9 @@ type HoldTries struct {
 	// Answered is the HTTP status the last try was answered, zero where it got no
 	// answer: what a run ended for it says.
 	Answered int
+	// Rested is the last try made with the main agent at rest, a turn's beat
+	// never: what says a run that asked a person may end ([HeldAsked]).
+	Rested *time.Duration
 }
 
 // HoldAsker is the optional word of a runner whose box asks the engine what to
