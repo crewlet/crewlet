@@ -122,6 +122,7 @@ api)
     if [ -s "$HOME/.crewlet/result.json" ]; then echo printed; else echo early; fi >> "$d/jobs-asked"
     printf '{"data":[{"id":"sh_1","kind":"shell","title":"sleep"}'
     [ "$(wc -l < "$d/jobs-asked")" -gt "${FAKE_JOBS_BUSY:-0}" ] || printf ',{"id":"cm_1","kind":"codemode"}'
+    [ -z "${FAKE_JOBS_SUB:-}" ] || printf ',{"kind":"subagent","id":"%s","status":"running","title":"a \"childSessionID\":\"ses_none\"","childSessionID":"%s"}' "$FAKE_JOBS_SUB" "$FAKE_JOBS_SUB"
     echo ']}' ;;
   session.get)
     held "${3#sessionID=}" || { echo "Error: Session not found: ${3#sessionID=}" >&2; exit 1; }

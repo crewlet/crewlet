@@ -1180,7 +1180,8 @@ func (e *Engine) callRunner() string {
 // bridgeOpening is what a job's box is given at endpoint, one of its bridge
 // tokens: the bridge's servers ([bridgeServers]), each waited on for a call
 // as long as wait, where its harness asks for its turn's notes where steered,
-// where it reports loading one of its skills where it is handed any, and
+// where its box asks what to do with work still running where it does, where it
+// reports loading one of its skills where it is handed any, and
 // where its browser's relay posts where it has a screen — under THE SAME
 // NAMES THE BRIDGE SERVES, so the box and the bridge cannot disagree.
 func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait time.Duration) sandbox.Opening {
@@ -1188,6 +1189,9 @@ func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait tim
 	if steered {
 		opening.Steer = sandbox.SteerWiring{Server: config.ToolServerName,
 			Tool: mcpbridge.SteerTool, URL: mcpbridge.SteerURL(endpoint)}
+	}
+	if s.Hold != nil {
+		opening.Hold = mcpbridge.HoldURL(endpoint)
 	}
 	if len(s.Skills) > 0 {
 		opening.SkillLoads = sandbox.SkillWiring{Server: config.ToolServerName,

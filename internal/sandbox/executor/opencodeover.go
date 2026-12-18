@@ -1,7 +1,9 @@
 package executor
 
 import (
+	"crypto/rand"
 	_ "embed"
+	"encoding/hex"
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -14,16 +16,42 @@ import (
 //go:embed opencode_over.js
 var openCodeOverPlugin []byte
 
+// asksHold implements [holdAsker]: the plugin asks, where the run has a hold route.
+func (OpenCode) asksHold() {}
+
+// openCodeOverOptions is the plugin's options: where it leaves its word and, for
+// a run that asks at hold (a reference, "" for none), the box's record of its
+// tries, the id its notes are admitted under but for each one's number, and the
+// count of requests with its cap, zero for none.
+//
+// AN ID OF THE JOB'S OWN, random and in [openCodeSteerIDs]'s form: a session
+// outlives its job, so another job's note of the same number is another note,
+// and one never delivered is cancelled as a person's is.
+func openCodeOverOptions(paths Paths, hold string, maxTurns int) map[string]any {
+	options := map[string]any{"file": paths.OpenCodeOver()}
+	if hold == "" {
+		return options
+	}
+	job := make([]byte, 12)
+	rand.Read(job) //nolint:errcheck // never fails (crypto/rand)
+	options["hold"], options["tries"] = hold, paths.HoldTries()
+	options["notes"] = "msg_" + hex.EncodeToString(job)
+	options["count"], options["cap"] = paths.OpenCodeCount(), maxTurns
+	return options
+}
+
 // openCodeJobsEvent is the type of the line a run's script adds where it ended
-// the client: the jobs the server listed then, each a background shell.
+// the client: the jobs the server listed then, background shells and, where the
+// engine ended the run, subagents.
 const openCodeJobsEvent = "crewlet.jobs"
 
 // openCodeOver is [overWatch]'s condition and stop for an OpenCode run, and
 // what the script adds after: the plugin says the run is over
 // ([Paths.OpenCodeOver]) and still does as it is taken, the stream holds the
 // main agent's last step, so its answer is printed, and the server lists no job
-// but shells, since another kind tells the plugin nothing. That call is held to
-// bound, in seconds, and ended with the watcher.
+// but shells, since another kind tells the plugin nothing — unless the engine
+// told the run to end, whatever still runs. That call is held to bound, in
+// seconds, and ended with the watcher.
 //
 // THE CLIENT IS KILLED, NEVER ASKED TO END: asked, it stops each shell, and
 // OpenCode tells the main agent of each, one more request whose answer is lost
@@ -32,15 +60,27 @@ const openCodeJobsEvent = "crewlet.jobs"
 func openCodeOver(paths Paths, bound int) (over, stop, after string) {
 	q := shellword.Quote
 	word, taken, jobs := q(paths.OpenCodeOver()), q(paths.OpenCodeOver()+".ended"), q(paths.OpenCodeOver()+".jobs")
-	over = fmt.Sprintf(`{ trap 'kill "$oc" 2> /dev/null; unbound; exit' TERM; read -r ov 2> /dev/null < %[1]s &&
+	over = fmt.Sprintf(`{ trap 'kill "$oc" 2> /dev/null; unbound; exit' TERM; read -r ov told 2> /dev/null < %[1]s &&
     { [ "$ov" = - ] || grep -F '"type":"step_finish"' %[2]s | grep -qF "\"messageID\":\"$ov\""; } &&
     bounded jobs %[5]d e opencode api --server "$url" experimental.job.list --param sessionID="$sid" --param descendants=true > %[3]s 2> /dev/null &&
-    grep -q '"kind":"shell"' %[3]s && ! tr ',{' '\n\n' < %[3]s | grep '"kind":' | grep -qv '"kind":"shell"' &&
+    { [ -n "$told" ] || { grep -q '"kind":"shell"' %[3]s && ! tr ',{' '\n\n' < %[3]s | grep '"kind":' | grep -qv '"kind":"shell"'; }; } &&
     { [ -z "$os" ] || mv -f %[1]s %[4]s 2> /dev/null; }; }`, word, q(OpenCode{}.Output(paths).Stdout), jobs, taken, bound)
+	// A SUBAGENT STILL AT WORK IS INTERRUPTED once the client is gone, before the
+	// usage is read, or the server goes on spending for it. Its end wakes the agent
+	// that began it for one request, so that is cut too: a nested one by the second
+	// round, the main agent last (measured on 2.3.2, where an interrupt of the idle
+	// main agent alone stops nothing).
 	after = fmt.Sprintf(`if [ -n "$over" ]; then
-  printf '{"type":"%s","answer":'; tr -d '\n' < %s; printf '}\n'
+  printf '{"type":"%[1]s","answer":'; tr -d '\n' < %[2]s; printf '}\n'
+  subs=$(grep -o '"childSessionID":"ses_[0-9A-Za-z]*"' %[2]s | sed 's/.*:"//; s/"$//')
+  if [ -n "$subs" ]; then
+    for id in $subs - $subs - "$sid"; do
+      if [ "$id" = - ]; then sleep 1; continue; fi
+      bounded substop %[4]d e opencode api --server "$url" session.interrupt --param sessionID="$id" > /dev/null 2>&1
+    done
+  fi
   sed 1d %[3]s; ! grep -q '"type":"error"' %[3]s || code=1
 fi
-`, openCodeJobsEvent, jobs, taken)
+`, openCodeJobsEvent, jobs, taken, bound)
 	return over, `kill -KILL "$harness"`, after
 }

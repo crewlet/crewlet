@@ -1265,8 +1265,14 @@ type HoldTries struct {
 	// Last is the last try, whatever it was answered.
 	Last *time.Duration
 	// TurnedAway is the last try the engine answered it could not take: a 502 or a
-	// 503 whose body carries the engine's `code`.
+	// 503 with its own header (httpjson.EngineHeader), which a proxy's has not.
 	TurnedAway *time.Duration
+	// Answered is the HTTP status the last try was answered, zero where it got no
+	// answer: what a run ended for it says.
+	Answered int
+	// Rested is the last try made with the main agent at rest, a turn's beat
+	// never: what says a run that asked a person may end ([HeldAsked]).
+	Rested *time.Duration
 }
 
 // HoldAsker is the optional word of a runner whose box asks the engine what to
@@ -1428,6 +1434,13 @@ type RunRequest struct {
 	// endpoint, and a resumed turn's next launch is handed its own.
 	Steer SteerWiring
 
+	// Hold is where the run's box asks what to do once its main agent rests
+	// with work of its own still running ([HoldAsker]): the URL of the job's
+	// hold route, which holds the run's token, so a runner writes it to a file
+	// and never to a command line. Empty for a runner that asks nothing. NEVER
+	// PERSISTED, for the reason Steer is not.
+	Hold string
+
 	// ReportedRepos are the repositories on Gitlet this
 	// run may push to ([Pushable]), by the names it was given them under.
 	// What it pushes there the engine reads from the push record and reports
@@ -1457,7 +1470,7 @@ type RunRequest struct {
 
 	// FreshWiring is how the run's harness reaches the seat's tools where its
 	// script starts a session of its own in place of the one Resume names:
-	// MCPServers, Steer, SkillLoads and Browser as they are but under the job's
+	// MCPServers, Steer, Hold, SkillLoads and Browser as they are but under the job's
 	// OTHER bridge token, which the bridge reads as the box having started a
 	// session of its own (internal/api/mcpbridge). The run's script installs
 	// exactly one of the two once its restore settles and removes the other
@@ -1596,13 +1609,14 @@ type CommitAttribution struct {
 }
 
 // Wiring is how a run's harness reaches the seat's tools and the engine's: its
-// MCP servers, the tool bridge among them, where it asks for its turn's notes,
-// where it reports a skill it loaded, and where its browser's relay posts —
-// the parts of a run's request that name the job's bridge endpoint
-// ([RunRequest.FreshWiring]).
+// MCP servers, the tool bridge among them, where it asks for its turn's notes
+// and what to do with work still running, where it reports a skill it loaded,
+// and where its browser's relay posts — the parts of a run's request that name
+// the job's bridge endpoint ([RunRequest.FreshWiring]).
 type Wiring struct {
 	MCPServers map[string]MCPServer
 	Steer      SteerWiring
+	Hold       string
 	SkillLoads SkillWiring
 	Browser    BrowserWiring
 }

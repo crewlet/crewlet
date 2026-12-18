@@ -20,7 +20,7 @@ import (
 // no build exists for; a missing install must never reach that path.
 // Mutation, red: answer a missing build as the no-build-for-this-machine error.
 func TestNoRunnerStartsWithoutTheHelperItsBoxHasABuildFor(t *testing.T) {
-	built, err := os.ReadFile(filepath.Join(os.Getenv(helperbuild.DirEnv), helperbuild.File("amd64")))
+	built, err := os.ReadFile(filepath.Join(os.Getenv(helperbuild.DirEnv), helperbuild.File(helperbuild.Platform{OS: "linux", Arch: "amd64"})))
 	if err != nil {
 		t.Fatalf("TestMain's build of the note helper: %v", err)
 	}
@@ -66,13 +66,15 @@ func x86Box(name string) *sandbox.FakeSandbox {
 }
 
 // A BOX THE HELPER HAS NO BUILD FOR REFUSES CODEX, CLEARLY, AND NO OTHER RUNNER:
-// the helper is built for Linux on x86_64 and aarch64 alone, so a `direct` box
-// on a macOS host (its kernel Darwin, on arm64, a machine the helper is built
-// for), a box with no uname and one of another machine each refuse a Codex
-// run, which needs the helper, naming what the box answered, while every
-// other runner starts there without it.
+// a container's or a pod's box is asked its kernel and machine, and runs a
+// Linux build on x86_64 or aarch64 alone, so one that says another kernel,
+// one that can say neither (no uname, and a kernel before 6.1 naming no arch)
+// and one of another machine each refuse a Codex run, which needs the helper,
+// naming what the box answered, while every other runner starts there without
+// it.
 //
-// Mutation: drop the kernel's check, and the macOS box takes the Linux build.
+// Mutation: drop the kernel's check, and the other kernel's box takes the
+// Linux build.
 func TestABoxTheHelperHasNoBuildForRefusesCodexAlone(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -80,10 +82,11 @@ func TestABoxTheHelperHasNoBuildForRefusesCodexAlone(t *testing.T) {
 		answer sandbox.ExecResult
 		said   string
 	}{
-		{"a macOS host's", sandbox.ExecResult{Stdout: "Darwin arm64\n"}, `kernel is "Darwin"`},
-		{"one with no uname", sandbox.ExecResult{ExitCode: 127, Stderr: "sh: uname: not found\n"}, "has it no uname?"},
+		{"another kernel's", sandbox.ExecResult{Stdout: "FreeBSD amd64\n"}, `kernel is "FreeBSD"`},
+		{"one that can say neither", sandbox.ExecResult{ExitCode: 2,
+			Stderr: "sh: 1: cannot open /proc/sys/kernel/arch: No such file\n"}, `runs one built for "linux/amd64" and "linux/arm64")`},
 		{"another machine's", sandbox.ExecResult{Stdout: "Linux riscv64\n"}, `machine is "riscv64"`},
-		{"one whose uname says its kernel alone", sandbox.ExecResult{Stdout: "Linux\n"}, "has it no uname?"},
+		{"one whose uname says its kernel alone", sandbox.ExecResult{Stdout: "Linux\n"}, "not its kernel and machine"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -107,3 +110,42 @@ func TestABoxTheHelperHasNoBuildForRefusesCodexAlone(t *testing.T) {
 		})
 	}
 }
+
+// A DIRECT BOX TAKES THE ENGINE'S OWN PLATFORM'S BUILD, ASKED NOTHING: it runs
+// on the engine's host, so a macOS host's takes the macOS build for its arch,
+// never a Linux one, whatever the host's tools say.
+//
+// Mutations: ask a direct box its uname; take a direct box's build for Linux.
+func TestADirectBoxTakesTheEnginesOwnPlatformsBuild(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ goos, goarch, says string }{
+		{"linux", "amd64", ""},
+		{"darwin", "arm64", "no note helper for a darwin/arm64 box"},
+	} {
+		box := &hostFake{FakeSandbox: sandbox.NewFakeSandbox("box-direct"), goos: tc.goos, goarch: tc.goarch}
+		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			if cmd == executor.NoteHelperUname {
+				t.Errorf("a direct box on %s/%s was asked its kernel and machine", tc.goos, tc.goarch)
+			}
+			return sandbox.ExecResult{}, nil
+		}
+		req := sandbox.RunRequest{Brief: "x"}
+		codex := executor.Codex{}
+		_, err := codex.WriteConfig(t.Context(), box, req, codex.Session(req), executor.PathsFor(box))
+		switch {
+		case tc.says == "" && err != nil:
+			t.Errorf("a direct box on %s/%s: %v, want this host's Linux build", tc.goos, tc.goarch, err)
+		case tc.says != "" && (err == nil || !strings.Contains(err.Error(), tc.says)):
+			t.Errorf("a direct box on %s/%s: %v, want a refusal saying %q (this suite builds Linux's alone)",
+				tc.goos, tc.goarch, err, tc.says)
+		}
+	}
+}
+
+// hostFake is a fake direct box: on the engine's host, of goos and goarch.
+type hostFake struct {
+	*sandbox.FakeSandbox
+	goos, goarch string
+}
+
+func (b *hostFake) HostPlatform() (goos, goarch string) { return b.goos, b.goarch }

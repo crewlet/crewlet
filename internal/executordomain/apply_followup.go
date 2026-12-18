@@ -25,8 +25,10 @@ const (
 	// follow-up, and a seat's by its prefix.
 	followUpKey = "sqlite_autoindex_executor_followups_1"
 
-	// followUpDueIdx is the duty's read, by next fire.
-	followUpDueIdx = "executor_followups_due"
+	// followUpDueIdx is the duty's read, by next fire; followUpWorkingForIdx
+	// a person's, by the seat a follow-up works for.
+	followUpDueIdx        = "executor_followups_due"
+	followUpWorkingForIdx = "executor_followups_working_for"
 
 	// followUpColumns is every column a [FollowUp] is read from, in scan
 	// order ([scanFollowUp]).
@@ -49,13 +51,19 @@ const (
 		followUpDueIdx + ` WHERE next_fire >= ? AND next_fire <= ? AND (next_fire > ? OR agent_handle > ? OR
 		(agent_handle = ? AND followup_id > ?)) ORDER BY next_fire, agent_handle, followup_id LIMIT ?`
 
+	// workingForStatement is every seat's follow-ups working for one seat,
+	// past a seat and an id, by seat then id.
+	workingForStatement = `SELECT ` + followUpColumns + ` FROM executor_followups INDEXED BY ` +
+		followUpWorkingForIdx + ` WHERE working_for_seat = ? AND (agent_handle > ? OR
+		(agent_handle = ? AND followup_id > ?)) ORDER BY agent_handle, followup_id LIMIT ?`
+
 	// putFollowUpStatement writes a new follow-up once: a redelivered set
 	// writes nothing.
 	putFollowUpStatement = `
 		INSERT INTO executor_followups (agent_handle, followup_id, turn_id, conversation_key, task, at,
-			cron, timezone, until_at, working_for, by_kind, by_id, scheduled_at, position, next_fire,
-			last_fire, last_label)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '')
+			cron, timezone, until_at, working_for, working_for_seat, by_kind, by_id, scheduled_at, position,
+			next_fire, last_fire, last_label)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '')
 		ON CONFLICT (agent_handle, followup_id) DO NOTHING`
 
 	// dropFollowUpStatement takes one follow-up off; firedFollowUpStatement
@@ -209,11 +217,21 @@ func applyFollowUpSet(ctx context.Context, tx *sql.Tx, c applyContext, p FollowU
 	workingFor := string(encoded)
 	res, err := tx.ExecContext(ctx, putFollowUpStatement, p.Handle, p.ID, p.Turn, p.ConversationKey, p.Task,
 		encodedInstant(p.At), p.Cron, p.Timezone, store.EncodeTime(p.Until), workingFor,
-		string(c.record.ActorKind), c.record.Actor, c.at(), c.packed, store.EncodeTime(p.Next))
+		workingForSeat(p.WorkingFor), string(c.record.ActorKind), c.record.Actor, c.at(), c.packed,
+		store.EncodeTime(p.Next))
 	if err != nil {
 		return 0, fmt.Errorf("executordomain: write %s's follow-up %s at %s: %w", p.Handle, p.ID, c.position, err)
 	}
 	return affected(res), nil
+}
+
+// workingForSeat is the seat w names, where it names one: what a person's
+// read of the follow-ups working for them seeks ([Reader.FollowUpsWorkingFor]).
+func workingForSeat(w *types.WorkingFor) string {
+	if w == nil || w.Kind != types.WorkingForSeat {
+		return ""
+	}
+	return w.Seat
 }
 
 // applyFollowUpCancel takes one follow-up off; one already gone writes

@@ -135,6 +135,7 @@ import type {
   ExecutorSessionsAnswer,
 } from "../contract/sessions.ts";
 import type { HarnessFileAnswer, HarnessMemoryAnswer } from "../contract/harnessMemory.ts";
+import type { FollowUpsAnswer, FollowUpsForMeAnswer } from "../contract/followups.ts";
 import type {
   LinkedFromStatus,
   PageBacklinks,
@@ -9041,6 +9042,12 @@ export interface QueryMap {
   seat_harness_memory: HarnessMemoryAnswer;
   /** One harness file's text, part by part with the turn that wrote each. */
   seat_harness_file: HarnessFileAnswer;
+  /** A seat's pending follow-ups — its trail, since each task is its
+   *  model's words. */
+  seat_followups: FollowUpsAnswer;
+  /** Every seat's pending follow-ups working for the reader, in one read — a
+   *  person's own, whichever seat's trail they may not read. */
+  followups_for_me: FollowUpsForMeAnswer;
   retention: RetentionReport;
   sign_in_policy: SignInPolicyAnswer;
   limits: LimitsAnswer;

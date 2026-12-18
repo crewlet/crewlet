@@ -110,3 +110,42 @@ func (e *Engine) CancelFollowUp(ctx context.Context, by iam.Actor, handle string
 	call := executordomain.Call{By: by, OpID: executordomain.FollowUpCancelOpID(e.now(), handle, id, by)}
 	return e.router.ExecutorWrites().CancelFollowUp(ctx, call, handle, id)
 }
+
+// FollowUpToolDeps is a seat's follow-up tools on this node: the engine, on the
+// company's clock, or the zero value, which omits them, on a node with no
+// estate router.
+func FollowUpToolDeps(e *Engine) builtin.FollowUpDeps {
+	if e == nil || e.router == nil {
+		return builtin.FollowUpDeps{}
+	}
+	return builtin.FollowUpDeps{Book: e, Zone: e.Zone, Now: e.now}
+}
+
+var _ builtin.FollowUpBook = (*Engine)(nil)
+
+// SetFollowUp records n AS its seat, under the operation its call was asked
+// at while the retention vouches for that instant, else now: a retry of the
+// call is the same operation, and schedules nothing twice.
+func (e *Engine) SetFollowUp(ctx context.Context, asked time.Time, n executordomain.NewFollowUp) (
+	executordomain.FollowUpResult, error) {
+	if why := e.followUpReaders(ctx); why != "" {
+		return executordomain.FollowUpResult{}, fmt.Errorf("%w: %s", builtin.ErrFollowUpsNotYet, why)
+	}
+	if e.router == nil {
+		return executordomain.FollowUpResult{}, errors.New("this node has no estate router to write the " +
+			"executor log through")
+	}
+	minted, _ := statelog.MintAt(asked, e.now())
+	by := iam.Actor{Name: n.Handle, Kind: iam.ActorAgent}
+	call := executordomain.Call{By: by, OpID: executordomain.FollowUpSetOpID(minted, n.Handle, n.ID)}
+	return e.router.ExecutorWrites().SetFollowUp(ctx, call, n)
+}
+
+// FollowUps is handle's pending follow-ups, read through the estate router.
+func (e *Engine) FollowUps(ctx context.Context, handle string, fresh statelog.Freshness) (
+	[]executordomain.FollowUp, error) {
+	if e.router == nil {
+		return nil, errors.New("this node has no estate router to read the executor log through")
+	}
+	return e.router.ExecutorReads().FollowUps(ctx, handle, fresh)
+}

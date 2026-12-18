@@ -1962,7 +1962,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	if err = c.drainCalls(ctx, run); err != nil {
 		return run, Result{}, false, c.collectFailed(ctx, run, err)
 	}
-	if ended {
+	if ended && !run.Launch.endedToAsk() {
 		// NO QUESTION, whatever it asked on its way: a run being stopped is not
 		// one a person's answer could continue ([endedAtDeadline]), so it is
 		// collected and resumed like any ending, nothing parked.
@@ -2188,7 +2188,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	case run.Launch.EndedAtTurnCap:
 		result = endedAtTurnCap(result, run.Launch.TurnCap, run.Question)
 	case run.Launch.EndedHeld != "":
-		result = endedHeld(result, run.Launch.EndedHeld, run.Question)
+		result = endedHeld(result, run.Launch, run.Question)
 	case run.Launch.EndedPastHarness || result.AskedPastHarness:
 		result = endedPastHarness(result, run.Question)
 	case run.Deadline.IsZero():

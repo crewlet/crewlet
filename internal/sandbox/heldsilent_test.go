@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,13 +110,20 @@ func TestAHoldNobodyHearsOfEnds(t *testing.T) {
 		// turnedAway is a box the engine answered at each try that it could not
 		// take its report.
 		turnedAway bool
-		want       HeldEnd
-		after, by  time.Duration
+		// answered is what each try was answered.
+		answered int
+		// missed is how long before the engine turning it away is counted, zero for
+		// never ([Waiter.HoldsTurnedAway]).
+		missed    time.Duration
+		want      HeldEnd
+		after, by time.Duration
 	}{
 		"still trying":                            {quiet: trying, want: HeldUnchecked, after: check, by: check + HoldBeat},
 		"refused from its first":                  {quiet: trying, unlanded: true, want: HeldUnchecked, after: check, by: check + 3*HoldBeat},
-		"turned away by the engine":               {quiet: trying, turnedAway: true},
-		"turned away from its first":              {quiet: trying, unlanded: true, turnedAway: true},
+		"a report the engine fails on every time": {quiet: trying, answered: 500, want: HeldUnchecked, after: check, by: check + HoldBeat},
+		"its first one too":                       {quiet: trying, unlanded: true, answered: 500, want: HeldUnchecked, after: check, by: check + 3*HoldBeat},
+		"turned away by the engine":               {quiet: trying, turnedAway: true, answered: 503, want: HeldUnchecked, after: heldTurnedAway * check, by: heldTurnedAway*check + HoldBeat, missed: check},
+		"turned away from its first":              {quiet: trying, unlanded: true, turnedAway: true, answered: 503, want: HeldUnchecked, after: heldTurnedAway * check, by: heldTurnedAway*check + 3*HoldBeat, missed: check},
 		"its first and then no more":              {quiet: func(int) (time.Duration, error) { return time.Hour, nil }, unlanded: true, want: HeldSilent, after: HoldBeat, by: bound + 2*HoldBeat},
 		"a clock that stepped back, then no more": {quiet: steppedBack, want: HeldSilent, after: 2 * bound, by: 2*bound + 2*HoldBeat},
 		"stopped long ago":                        {quiet: func(int) (time.Duration, error) { return time.Hour, nil }, want: HeldSilent, after: bound, by: bound + HoldBeat},
@@ -137,7 +146,7 @@ func TestAHoldNobodyHearsOfEnds(t *testing.T) {
 				if err != nil || c.never {
 					return HoldTries{}, err
 				}
-				tries := HoldTries{Last: &quiet}
+				tries := HoldTries{Last: &quiet, Answered: c.answered}
 				if c.turnedAway {
 					tries.TurnedAway = &quiet
 				}
@@ -147,13 +156,28 @@ func TestAHoldNobodyHearsOfEnds(t *testing.T) {
 				rig.reports("t1", atRest(0, subWork))
 			}
 			fired, waited := rig.tick(), time.Duration(0)
-			for fired == 0 && waited < 2*check {
+			missed := time.Duration(0)
+			for fired == 0 && waited < (heldTurnedAway+1)*check {
 				waited += HoldBeat - time.Second
 				rig.now = rig.now.Add(HoldBeat - time.Second)
 				fired += rig.tick()
+				if away := rig.waiter.HoldsTurnedAway(); away.Runs != 0 && missed == 0 {
+					if missed = waited; away.Runs != 1 || away.Seat != rig.get("t1").AgentHandle {
+						t.Errorf("counted as %+v at %s", away, rig.now)
+					}
+				}
+			}
+			if (missed != 0) != (c.missed != 0) || missed < c.missed || missed > c.missed+3*HoldBeat {
+				t.Errorf("counted as turned away after %s, want %s", missed, c.missed)
 			}
 			if got := rig.get("t1").Launch.EndedHeld; got != c.want || (fired == 1) != (c.want != "") {
 				t.Fatalf("fired %d after %s, recorded %q; want %q", fired, waited, got, c.want)
+			}
+			// AND SAYS WHAT THE ENGINE ANSWERED, or a fault of its own reads as the box's.
+			job := rig.get("t1").Launch
+			if said := strings.Contains(endedHeld(Result{}, job, "").Error, fmt.Sprintf("HTTP %d ", c.answered)); job.EndedHeldAnswer != c.answered ||
+				said != (c.answered != 0) {
+				t.Errorf("recorded as last answered %d, said %v; want %d", job.EndedHeldAnswer, said, c.answered)
 			}
 			if fired == 1 && (waited < c.after || waited > c.by) {
 				t.Errorf("ended after %s, want from %s to %s", waited, c.after, c.by)
@@ -218,9 +242,125 @@ func TestAHoldEndedForALaterReasonIsEnded(t *testing.T) {
 	if fired := rig.tick(); fired != 1 {
 		t.Errorf("fired %d completions of a job a newer node ended, want 1", fired)
 	}
-	got := endedHeld(Result{Success: true}, run.Launch.EndedHeld, "")
+	got := endedHeld(Result{Success: true}, run.Launch, "")
 	if got.Success || !strings.Contains(got.Error, "held open") || strings.Contains(got.Error, "stopped reporting") {
 		t.Errorf("the run reports success %v, %q; want an end, for no reason this build would be guessing", got.Success, got.Error)
+	}
+}
+
+// A REPORT THAT LANDS ENDS THE COUNT: the alarm stands only while the engine goes
+// on turning a run's reports away, and a box told to end is done with.
+func TestAHoldTurnedAwayIsCountedUntilAReportLands(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	const check = 4 * DefaultHostGrace
+	rig.waiter.holdCheck = func(string) time.Duration { return check }
+	rig.launch("t1")
+	state := JobRunning
+	rig.polls(&state)
+	rig.runner.HoldAsks = true
+	rig.runner.Tries = func() (HoldTries, error) {
+		return HoldTries{Last: new(time.Minute), TurnedAway: new(time.Minute), Answered: 503}, nil
+	}
+	choose := func(choice HoldChoice) {
+		t.Helper()
+		if _, ok, err := rig.pending.StepHold(t.Context(), "t1", rig.get("t1").LaunchID,
+			func(h RunHold, now coord.StoreNow[coord.InRuns]) RunHold { return h.Choose(choice, nil, 0, now) }); !ok || err != nil {
+			t.Fatalf("choosing %s = %v, %v", choice, ok, err)
+		}
+	}
+	// Each round: a report lands, which nothing is counted for, then a check
+	// interval passes with every one turned away.
+	choose(HoldKeepOpen)
+	for round := range 2 {
+		rig.reports("t1", atRest(0, subWork))
+		rig.tick()
+		if got := rig.waiter.HoldsTurnedAway(); got != (HoldsTurnedAway{}) {
+			t.Errorf("round %d: counted as %+v once a report landed", round, got)
+		}
+		for waited := time.Duration(0); waited < check+HoldBeat; waited += HoldBeat - time.Second {
+			rig.now = rig.now.Add(HoldBeat - time.Second)
+			rig.tick()
+		}
+		if got := rig.waiter.HoldsTurnedAway().Runs; got != 1 {
+			t.Fatalf("round %d: %d runs counted as turned away past a check interval, want 1", round, got)
+		}
+	}
+	choose(HoldEnd)
+	rig.reports("t1", atRest(0, subWork))
+	if why := rig.get("t1").JobHold().Ended; why != WhyChosen {
+		t.Fatalf("the premise: the box is told to end for %q", why)
+	}
+	rig.tick()
+	if got := rig.waiter.HoldsTurnedAway(); got != (HoldsTurnedAway{}) {
+		t.Errorf("counted as %+v once its box was told to end", got)
+	}
+}
+
+// A PARKED RUN IS NOT JUDGED BY ITS BOX'S SILENCE, however long the person takes: its
+// job is over and its box paused, though its row still holds the job's hold. Nor does
+// what was timed of it before keep its alarm up.
+//
+// Mutations, each red: keep what was timed of a run no longer polled; poll a parked run.
+func TestAParkedRunIsNotJudgedByItsBoxsSilence(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	const check = 4 * DefaultHostGrace
+	rig.waiter.holdCheck = func(string) time.Duration { return check }
+	rig.launch("t1")
+	state := JobRunning
+	rig.polls(&state)
+	rig.runner.HoldAsks = true
+	asked := 0
+	rig.runner.Tries = func() (HoldTries, error) {
+		asked++
+		return HoldTries{Last: new(time.Minute), TurnedAway: new(time.Minute), Answered: 503}, nil
+	}
+	rig.reports("t1", atRest(0, subWork))
+	rig.tick()
+	for waited := time.Duration(0); waited < check+HoldBeat; waited += HoldBeat - time.Second {
+		rig.now = rig.now.Add(HoldBeat - time.Second)
+		rig.tick()
+	}
+	if got := rig.waiter.HoldsTurnedAway().Runs; got != 1 {
+		t.Fatalf("the premise: %d runs counted as turned away", got)
+	}
+	rig.park("t1")
+	if run := rig.get("t1"); run.Hold == nil || run.JobHold().Ended != "" {
+		t.Fatalf("the premise: the parked run's row holds %+v", run.Hold)
+	}
+	rig.tick()
+	if got := rig.waiter.HoldsTurnedAway(); got != (HoldsTurnedAway{}) {
+		t.Errorf("parked, it is still counted as %+v", got)
+	}
+	asked = 0
+	for waited := time.Duration(0); waited < 2*check; waited += HoldBeat - time.Second {
+		rig.now = rig.now.Add(HoldBeat - time.Second)
+		if fired := rig.tick(); fired != 0 {
+			t.Fatalf("its end was announced %s after it parked", waited)
+		}
+	}
+	if run := rig.get("t1"); asked != 0 || !slices.Contains(Awaiting, run.Status) || run.Launch.EndedHeld != "" || run.Ending != nil {
+		t.Errorf("parked, its box was asked %d times and its row reads %s, ended %q", asked, run.Status, run.Launch.EndedHeld)
+	}
+}
+
+// THE ALARM NAMES THE SEAT NOBODY HAS HEARD FROM LONGEST, of every run counted, and
+// counts none the engine is not turning away.
+func TestTheHoldsTurnedAwayNameTheLongestUnheard(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	for turn, seen := range map[string]heardFrom{
+		"t1": {seat: "dev", landed: rig.now.Add(-3 * time.Hour), missed: true},
+		"t2": {seat: "qa", landed: rig.now.Add(-5 * time.Hour), missed: true},
+		"t3": {seat: "ops", landed: rig.now.Add(-4 * time.Hour), missed: true},
+		"t4": {seat: "pm", landed: rig.now.Add(-9 * time.Hour)},
+	} {
+		rig.waiter.hear(turn, seen)
+	}
+	want := HoldsTurnedAway{Runs: 3, Seat: "qa", Since: rig.now.Add(-5 * time.Hour)}
+	if got := rig.waiter.HoldsTurnedAway(); got != want {
+		t.Errorf("counted as %+v, want %+v", got, want)
 	}
 }
 
@@ -269,7 +409,7 @@ func TestAnOutageIsNotABoxesSilence(t *testing.T) {
 // refusesHeldEnd is a store whose [PendingStore.MarkEndedHeld] fails.
 type refusesHeldEnd struct{ PendingStore }
 
-func (refusesHeldEnd) MarkEndedHeld(context.Context, string, string, HeldEnd) (bool, error) {
+func (refusesHeldEnd) MarkEndedHeld(context.Context, string, string, HeldEnd, int) (bool, error) {
 	return false, errors.New("the store refused the write")
 }
 
@@ -300,10 +440,62 @@ func TestAnEndForSilenceIsRecordedAndSaysWhy(t *testing.T) {
 	if fired := rig.tick(); fired != 1 {
 		t.Fatalf("the next poll fired %d completions, want the end announced", fired)
 	}
+	// AND WHAT IT HAD ASKED, which parks on nothing now: dropped, no one would know.
+	if got := endedHeld(Result{}, LaunchRecord{EndedHeld: HeldSilent}, "Which branch?"); !strings.Contains(got.Error, "It had asked: Which branch?") {
+		t.Errorf("a run that asked and went silent reports %q", got.Error)
+	}
 	for why, says := range map[HeldEnd]string{HeldSilent: "had stopped reporting;", HeldUnread: "could not be read",
 		HeldUnchecked: "no report of its box"} {
-		if got := endedHeld(Result{Success: true, Text: "so far"}, why, ""); got.Success || !strings.Contains(got.Error, says) {
+		if got := endedHeld(Result{Success: true, Text: "so far"}, LaunchRecord{EndedHeld: why}, ""); got.Success || !strings.Contains(got.Error, says) {
 			t.Errorf("%s: the run reports success %v, %q", why, got.Success, got.Error)
 		}
+	}
+}
+
+// A HELD RUN WHOSE AGENT ASKED A PERSON ENDS ONCE ITS BOX RESTS SINCE, whether
+// or not a report lands, since only its end puts the question to them: it parks
+// on its question, recorded as stopped to ask, not failed. A box in a turn, or
+// at rest only before the question, holds on.
+//
+// Mutations: end on any rest; take a turn's try for a rest; collect it without
+// its question.
+func TestAHeldRunThatAskedAPersonEndsOnceItsBoxRestsSince(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	rig.launch("t1")
+	rig.coordinator.countRun("swe", StatusRunning)
+	state := JobRunning
+	rig.polls(&state)
+	rig.reports("t1", atRest(0, subWork))
+	var rested *time.Duration
+	rig.runner.HoldAsks = true
+	rig.runner.Tries = func() (HoldTries, error) {
+		return HoldTries{Last: new(time.Second), TurnedAway: new(time.Second), Answered: 503, Rested: rested}, nil
+	}
+	rig.ask("t1", whichBranch())
+	for _, held := range []struct {
+		name   string
+		rested *time.Duration
+	}{{"in a turn", nil}, {"at rest before it asked", new(time.Hour)}} {
+		rested = held.rested
+		rig.now = rig.now.Add(time.Minute)
+		if fired := rig.tick(); fired != 0 {
+			t.Fatalf("%s: fired %d, recorded %q", held.name, fired, rig.get("t1").Launch.EndedHeld)
+		}
+	}
+	rested = new(30 * time.Second)
+	if fired := rig.tick(); fired != 1 || rig.get("t1").Launch.EndedHeld != HeldAsked {
+		t.Fatalf("at rest since it asked: fired %d, recorded %q", fired, rig.get("t1").Launch.EndedHeld)
+	}
+	rig.runner.Finish(Result{Text: "asked which branch"})
+	payload, ev := rig.completion("t1")
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+		t.Fatalf("OnCompleted: %v", err)
+	}
+	if got := rig.get("t1"); got.Status != StatusAwaiting || got.Question != whichBranch().Question {
+		t.Fatalf("collected as %q with question %q, want it parked on its question", got.Status, got.Question)
+	}
+	if recs, asked := rig.collected(), rig.questions(); len(recs) != 1 || recs[0].Failed || len(asked) != 1 {
+		t.Errorf("recorded %+v and asked %+v, want its own end and its question put", recs, asked)
 	}
 }

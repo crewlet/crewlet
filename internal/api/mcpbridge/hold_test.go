@@ -10,9 +10,12 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -191,23 +194,27 @@ func TestAHoldThatCannotBeAnsweredIsAskedAgain(t *testing.T) {
 		edit         func(*mcpbridge.Session)
 		method, body string
 		want, asks   int
-		retry        bool
+		retry        time.Duration
 	}{
 		{"the store is away", answer(fmt.Errorf("the row: %w", coord.ErrUnavailable), nil), http.MethodPost, `{}`,
-			http.StatusServiceUnavailable, 1, true},
+			http.StatusServiceUnavailable, 1, coord.HolderRetryCeiling},
 		{"the report cannot be recorded", answer(errors.New("the row is past its bound"), nil), http.MethodPost, `{}`,
-			http.StatusInternalServerError, 1, false},
+			http.StatusInternalServerError, 1, sandbox.HoldBeat},
 		{"the seat is leaving", answer(nil, func() error { return errors.New("not held") }), http.MethodPost, `{}`,
-			http.StatusServiceUnavailable, 0, true},
-		{"a run whose box never asks", nil, http.MethodPost, `{}`, http.StatusNotFound, 0, false},
-		{"a read", answer(nil, nil), http.MethodGet, ``, http.StatusMethodNotAllowed, 0, false},
-		{"no report", answer(nil, nil), http.MethodPost, `[`, http.StatusBadRequest, 0, false},
+			http.StatusServiceUnavailable, 0, coord.HolderRetryCeiling},
+		{"a run whose box never asks", nil, http.MethodPost, `{}`, http.StatusNotFound, 0, 0},
+		{"a read", answer(nil, nil), http.MethodGet, ``, http.StatusMethodNotAllowed, 0, 0},
+		{"no report", answer(nil, nil), http.MethodPost, `[`, http.StatusBadRequest, 0, sandbox.HoldBeat},
 		{"a body past its bound", answer(nil, nil), http.MethodPost, `{"later":"` + strings.Repeat("x", 256<<10) + `"}`,
-			http.StatusRequestEntityTooLarge, 0, false},
+			http.StatusRequestEntityTooLarge, 0, sandbox.HoldBeat},
 	} {
 		asked = 0
 		resp, body := postHold(t, openHold(t, c.edit), c.method, c.body)
-		if resp.StatusCode != c.want || asked != c.asks || (resp.Header.Get("Retry-After") != "") != c.retry {
+		retry := ""
+		if c.retry > 0 {
+			retry = strconv.Itoa(httpjson.RetrySeconds(c.retry))
+		}
+		if resp.StatusCode != c.want || asked != c.asks || resp.Header.Get("Retry-After") != retry {
 			t.Errorf("%s: answered %d (Retry-After %q, asked %d times) %s; want %d", c.name, resp.StatusCode,
 				resp.Header.Get("Retry-After"), asked, body, c.want)
 		}

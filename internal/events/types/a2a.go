@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/events"
@@ -147,14 +148,14 @@ const (
 	WorkingForNobody WorkingForKind = "nobody"
 )
 
+// WorkingForKinds is every [WorkingForKind] this build knows, the set a
+// client that words one is held to.
+var WorkingForKinds = []WorkingForKind{WorkingForSeat, WorkingForCredential, WorkingForStranger, WorkingForNobody}
+
 // Valid reports a kind this build knows. A kind it does not is read as a
 // stranger's by whoever composes a ceiling from it, the closed end.
 func (k WorkingForKind) Valid() bool {
-	switch k {
-	case WorkingForSeat, WorkingForCredential, WorkingForStranger, WorkingForNobody:
-		return true
-	}
-	return false
+	return slices.Contains(WorkingForKinds, k)
 }
 
 // EventType is the "a2a_request" wire type.

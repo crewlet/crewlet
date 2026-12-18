@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -86,8 +87,14 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 		httpjson.Fail(w, http.StatusMethodNotAllowed, httpjson.CodeMethodNotAllowed)
 		return
 	}
+	// A REPORT THAT CANNOT BE READ OR RECORDED may fail so every time, so its box is
+	// told to wait a report's beat, not to ask again at once.
+	again := func() {
+		w.Header().Set("Retry-After", strconv.Itoa(httpjson.RetrySeconds(sandbox.HoldBeat)))
+	}
 	body, err := httpjson.ReadBody(w, r, holdReportBody)
 	if err != nil {
+		again()
 		httpjson.Refuse(w, err)
 		return
 	}
@@ -97,6 +104,7 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 		return b.signer.DeriveFor(token, "hold-work|"+opened.id+"|"+opened.session.RunID)
 	})
 	if err != nil {
+		again()
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeInvalidBody, httpjson.Detail{"detail": err.Error()})
 		return
 	}
@@ -115,6 +123,7 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 		log.WarnContext(r.Context(), "run_hold_unanswered", "run_id", opened.session.RunID, "error", err.Error(),
 			"detail", "the run stays open and its box asks again")
 		if !errors.Is(err, coord.ErrUnavailable) {
+			again()
 			httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 			return
 		}

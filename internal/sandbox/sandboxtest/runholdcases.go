@@ -17,6 +17,7 @@ var runHoldCases = []struct {
 	{"AJobsHoldIsKept", testAJobsHoldIsKept},
 	{"OnlyTheRunningJobsHoldMoves", testOnlyTheRunningJobsHoldMoves},
 	{"TheNextJobOpensWithNoHold", testTheNextJobOpensWithNoHold},
+	{"AQuestionIsItsJobsAlone", testAQuestionIsItsJobsAlone},
 }
 
 // heldReport is a box's word that a sub-agent of its run still works.
@@ -88,5 +89,21 @@ func testTheNextJobOpensWithNoHold(t *testing.T, s sandbox.PendingStore) {
 		return h
 	}); !ok || err != nil || given.Choice != "" || given.Said != 0 {
 		t.Errorf("the next job's first step is given %+v (%v, %v), want none", given, ok, err)
+	}
+}
+
+func testAQuestionIsItsJobsAlone(t *testing.T, s sandbox.PendingStore) {
+	// THE JOB THAT ASKED ENDS, and the one its answer starts holds its run open as
+	// any other does.
+	first := mustLaunched(t, s, run("t1"))
+	Ask(t, s, "t1", Question("which branch?", sandbox.AskToRequester))
+	if h, ok, err := s.StepHold(t.Context(), "t1", first, keepOpen); !ok || err != nil || h.Choice != "" ||
+		h.Ended != sandbox.WhyAsked {
+		t.Errorf("the job that asked is held as %+v (%v, %v), want it told to end", h, ok, err)
+	}
+	second := mustBeginLaunch(t, s, run("t1"))
+	if h, ok, err := s.StepHold(t.Context(), "t1", second, keepOpen); !ok || err != nil || h.Asked() ||
+		h.Choice != sandbox.HoldKeepOpen || len(h.HeldFor) != 1 {
+		t.Errorf("the next job is held as %+v (%v, %v), want its own choice kept", h, ok, err)
 	}
 }
