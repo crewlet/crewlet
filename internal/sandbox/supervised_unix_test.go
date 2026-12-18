@@ -174,6 +174,53 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 	}
 }
 
+// A SUPERVISOR'S EXIT IS NOT ITS JOB'S END: one that died, or misjudged what
+// was left, leaves its group running, and the engine ends that group itself,
+// not before the job's grace is over. The group's leader here has exited and
+// been reaped, as a supervisor that died has, and its job ignores SIGTERM.
+//
+// Mutation: take the supervisor's exit for the job's end, and the job is left
+// running; kill at once, and it reads killed inside its grace.
+func TestTheEngineEndsAGroupItsSupervisorLeftRunning(t *testing.T) {
+	t.Parallel()
+	box := mustCreate(t, newDirect(t), Spec{})
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c",
+		"/bin/sh -c 'trap \"\" TERM; echo $$ > "+pidFile+"; exec sleep 600' &")
+	procgroup.Detach(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Read before it is reaped, while its pid is still its own.
+	leader, err := procgroup.Identify(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := readPID(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(job, syscall.SIGKILL) })
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	layout := layoutOf(t, box)
+	if err := recordLeader(layout, leader); err != nil {
+		t.Fatal(err)
+	}
+
+	inBubble(t, func(t *testing.T) {
+		done := make(chan struct{})
+		go func() { endWhatItLeft(t.Context(), layout, time.Now()); close(done) }()
+		time.Sleep(JobStopGrace - time.Nanosecond)
+		synctest.Wait()
+		if killSent(t, job) {
+			t.Fatalf("the job was killed inside its %v grace", JobStopGrace)
+		}
+		<-done
+	})
+	if !killSent(t, job) {
+		t.Fatal("the group its supervisor left was left running")
+	}
+}
+
 // A JOB THAT KILLS ITS SUPERVISOR IS STILL FOUND, by the mark its box starts
 // every process with: what it detached is running after its group is killed,
 // and ended by the keep and by the release.
