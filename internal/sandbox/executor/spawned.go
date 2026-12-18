@@ -39,9 +39,9 @@ type spawnedRecords struct {
 	// heldBytes is [spawnedHeldBytes], or a test's own.
 	heldBytes int
 	// left is how many due records the latest read left unread, past its
-	// [spawnedReadsMost] or its [spawnedHeldBytes], or failed to read: each
-	// may hide requests the count does not show. unjudged is whether it judged
-	// nothing ([sandbox.RequestCount.Unjudgeable]).
+	// [spawnedReadsMost] or its [spawnedHeldBytes]: each may hide requests the
+	// count does not show. unjudged is whether it judged nothing
+	// ([sandbox.RequestCount.Unjudgeable]).
 	left     int
 	unjudged bool
 	// past is how many records the run named, at its latest naming, beyond
@@ -122,8 +122,10 @@ func (s *spawnedRecords) follow(r *recordCount, end bool) bool {
 // stream counts the main agent), then, once name has followed the records the
 // run newly named, the records whose size moved since they were read and those
 // the listing did not name, or every one with end, all within the count's
-// budget ([spawnedHeldBytes]); a record that could not be read fails the read,
-// the others' count still standing.
+// budget ([spawnedHeldBytes]). A record that could not be read fails the read,
+// which is judged on what could be read; one the box refused for what stands
+// at its path ([refusedRecord]), which no later read would read, leaves the
+// read unjudged.
 func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool, root *recordCount,
 	name func() error) error {
 	s.reads, s.left, s.unjudged = s.reads+1, 0, false
@@ -140,6 +142,7 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		held += r.lines.kept() + r.measured
 	}
 	var errs []error
+	refused := false
 	// fits reports whether r's read keeps the count within its room, every
 	// line dropped to its ends where that is needed; freed is whether every
 	// line is, as no read since has held one.
@@ -155,7 +158,8 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 	}
 	if root != nil {
 		if fits(root) {
-			errs, freed = append(errs, s.readOne(ctx, box, root, end, &held, room)), false
+			err := s.readOne(ctx, box, root, end, &held, room)
+			errs, freed, refused = append(errs, err), false, refused || refusedRecord(err) != ""
 		} else {
 			s.left++
 		}
@@ -206,18 +210,19 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 			leftForRoom = true
 			continue
 		}
-		errs, freed = append(errs, s.readOne(ctx, box, r, end, &held, room)), false
+		err := s.readOne(ctx, box, r, end, &held, room)
+		errs, freed, refused = append(errs, err), false, refused || refusedRecord(err) != ""
 		s.readAt[i], s.dueSince[i] = s.reads, 0
 		s.absent[i] = !end && !listed[i] && r.lines.taken == 0
 	}
 	if !end {
-		s.unjudged = leftForRoom && s.unfreed(root, isDue) > room-lineEndsBytes || s.waitedPast()
+		s.unjudged = refused || leftForRoom && s.unfreed(root, isDue) > room-lineEndsBytes || s.waitedPast()
 	}
 	return errors.Join(errs...)
 }
 
 // readOne reads r, held the bytes the count keeps: past room, r's line is
-// dropped to its ends; a read that fails is counted as one left.
+// dropped to its ends.
 func (s *spawnedRecords) readOne(ctx context.Context, box sandbox.Sandbox, r *recordCount, end bool, held *int,
 	room int) error {
 	was := r.lines.kept() + r.measured
@@ -232,9 +237,6 @@ func (s *spawnedRecords) readOne(ctx context.Context, box sandbox.Sandbox, r *re
 		*held -= r.lines.kept()
 		r.lines.drop()
 		*held += r.lines.kept()
-	}
-	if err != nil && !end {
-		s.left++
 	}
 	return err
 }

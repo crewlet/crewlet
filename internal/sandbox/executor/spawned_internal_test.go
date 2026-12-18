@@ -895,11 +895,13 @@ func TestARecordDuePastTheWaitBoundLeavesTheReadUnjudged(t *testing.T) {
 	}
 }
 
-// A RECORD A LIVE READ COULD NOT READ MAY HIDE A REQUEST: of two records that
-// grew, the one whose read fails is counted by that read as one it may hide.
+// A LIVE READ THAT FAILS IS JUDGED ON WHAT IT COULD READ: of two records that
+// grew, the one whose read fails adds nothing it may hide, so a run at its cap
+// is not ended for one read the box did not answer.
 //
-// Mutation: count a failed read as read, and it hides none.
-func TestARecordALiveReadCouldNotReadMayHideARequest(t *testing.T) {
+// Mutation: count a failed read as one that may hide a request, and the run
+// is past its cap.
+func TestALiveReadThatFailsIsJudgedOnWhatItCouldRead(t *testing.T) {
 	t.Parallel()
 	r := newSpawnedRun(t)
 	r.write(0, "")
@@ -909,9 +911,36 @@ func TestARecordALiveReadCouldNotReadMayHideARequest(t *testing.T) {
 	r.reply(0, "msg_a")
 	r.reply(1, "msg_b")
 	r.box.fail = r.agent(1)
-	got, err := r.count.Read(t.Context(), r.box)
-	if err == nil || got.Requests != 1 || got.Unread != 1 {
-		t.Errorf("two grown records, one unreadable: counted %+v (%v), want 1 and one it may hide", got, err)
+	got, err := r.counter.Read(t.Context(), r.box, sandbox.RequestCount{})
+	if err == nil || got.Requests != 1 || got.Unread != 0 || got.Unjudgeable || got.PastCap(got.Requests) {
+		t.Errorf("two grown records, one whose read failed: counted %+v (%v), want 1 and within a cap of 1",
+			got, err)
+	}
+}
+
+// A RECORD REFUSED FOR WHAT IT IS LEAVES THE READ UNJUDGED: a record whose
+// place now holds a pipe, which no read of the box will read, makes the read
+// that finds it judge nothing, past any cap.
+//
+// Mutation: judge such a read on what it could read, and the run is within a
+// cap far above its count.
+func TestARecordRefusedForWhatItIsLeavesTheReadUnjudged(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.reply(0, "msg_a")
+	r.reply(1, "msg_b")
+	r.name(2)
+	r.read()
+	if err := os.Remove(r.agent(1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(r.agent(1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.counter.Read(t.Context(), r.box, sandbox.RequestCount{})
+	if err == nil || !got.Unjudgeable || !got.PastCap(got.Requests+1000) {
+		t.Errorf("a record's place holding a pipe: counted %+v (%v), want it unjudged, past a cap 1000 above "+
+			"its count", got, err)
 	}
 }
 
