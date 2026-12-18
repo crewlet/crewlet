@@ -700,6 +700,13 @@ func (w *Waiter) acquireSlot(walkCtx context.Context) bool {
 	return true
 }
 
+// polls reports whether run's job is one this waiter asks after: running, in a box
+// its node launched, its ending undecided and its resume not held.
+func (w *Waiter) polls(run PendingRun) bool {
+	return w.drivesRun(run) && run.Ending == nil && run.Status == StatusRunning && run.SandboxID != "" &&
+		!run.Held(w.fleet())
+}
+
 // order is the runs needing a task, the one whose last task ended longest ago
 // first and the listing's own order between equals; listed is when the store
 // was asked for that listing.
@@ -718,7 +725,7 @@ func (w *Waiter) order(runs []PendingRun, listed time.Time) []task {
 			// refused its claim, a keepalive would keep alive the very box
 			// the ending is reclaiming, and a reap would race the ending's
 			// own reclaim.
-		case run.Status == StatusRunning && run.SandboxID != "" && !run.Held(w.fleet()):
+		case w.polls(run):
 			work = append(work, task{run: run, listed: listed})
 		case pauseExpired(run, now):
 			work = append(work, task{run: run, reap: true})
@@ -945,8 +952,12 @@ type connectStreak struct {
 // active, so a reused turn id never inherits a dead run's streak or place.
 func (w *Waiter) forget(runs []PendingRun) {
 	active := make(map[string]bool, len(runs))
+	polled := make(map[string]string, len(runs))
 	for _, run := range runs {
 		active[run.TurnID] = true
+		if w.polls(run) {
+			polled[run.TurnID] = run.LaunchID
+		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -970,8 +981,10 @@ func (w *Waiter) forget(runs []PendingRun) {
 			delete(w.closings, id)
 		}
 	}
-	for id := range w.heard {
-		if !active[id] {
+	// A PARKED RUN'S BOX IS SILENT BY DESIGN, so what was timed of it goes as it
+	// stops being polled, or its alarm would stand for as long as the person takes.
+	for id, seen := range w.heard {
+		if polled[id] != seen.launch {
 			delete(w.heard, id)
 		}
 	}

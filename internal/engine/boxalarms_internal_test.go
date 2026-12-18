@@ -116,6 +116,26 @@ func TestBoxMemoryHeldReadsTheLaunchesWaitingNow(t *testing.T) {
 	}
 }
 
+// RUN_HOLD_TURNED_AWAY READS THE HELD RUNS NO REPORT OF WHICH IS TAKEN: how many,
+// and the seat and the time of the one longest so; nothing where there is none.
+//
+// Mutation: fill a reading where there is none, or leave the seat out.
+func TestHoldsTurnedAwayReadsTheRunsNoReportOfWhichIsTaken(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	var r statelog.Reading
+	holdsTurnedAway(sandbox.HoldsTurnedAway{Runs: 2, Seat: "qa", Since: now.Add(-3 * time.Hour)}, now, &r)
+	if r.HoldsTurnedAway != 2 || r.HoldsTurnedAwaySeat != "qa" || r.HoldsTurnedAwayFor != 3*time.Hour ||
+		!raisedOn(r, statelog.KindRunHoldTurnedAway) {
+		t.Errorf("two held runs, qa's for 3h, read %+v, want them raised", r)
+	}
+	var none statelog.Reading
+	holdsTurnedAway(sandbox.HoldsTurnedAway{}, now, &none)
+	if raisedOn(none, statelog.KindRunHoldTurnedAway) || none.HoldsTurnedAwayFor != 0 {
+		t.Errorf("no held run turned away reads %+v", none)
+	}
+}
+
 // BOTH OF A NODE'S ALARM PASSES READ ITS BOXES: a node without `data` on its
 // own loop, and a data node on its retention heartbeat, or the alarms would
 // be judged on only one kind of node.

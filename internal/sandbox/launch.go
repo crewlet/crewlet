@@ -610,6 +610,10 @@ type Opening struct {
 	// ([RunRequest.Steer]); the zero value takes none inside the run.
 	Steer SteerWiring
 
+	// Hold is the job's hold route ([RunRequest.Hold]), empty for a job whose
+	// box asks nothing ([OpenedJob.AsksHold]).
+	Hold string
+
 	// SkillLoads is where the job's harness reports loading one of the
 	// skills it is handed as its own ([RunRequest.SkillLoads]); the zero
 	// value names nowhere, which a job handed none needs.
@@ -626,7 +630,7 @@ type Opening struct {
 	// browser waits for nothing, and on a Fresh.
 	BrowserReady func()
 
-	// Fresh is the same wiring, Servers, Steer, SkillLoads and Browser, under
+	// Fresh is the same wiring, Servers, Steer, Hold, SkillLoads and Browser, under
 	// the job's other bridge token: what its box is wired with where its
 	// script starts a session of its own in place of the one the launch
 	// continues ([RunRequest.FreshWiring]), so the token its harness dials
@@ -1045,6 +1049,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// below reads: the job's own runner and the standing instructions that
 	// list the servers a box has.
 	var steer SteerWiring
+	var hold string
 	var skillLoads SkillWiring
 	// bridgedTools is how many tools the servers naming the job joins list in
 	// all ([Opening.Tools]).
@@ -1074,11 +1079,11 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		}
 		if f := named.Fresh; f != nil {
 			fresh = &Wiring{MCPServers: withServers(req.MCPServers, f.Servers), Steer: f.Steer,
-				SkillLoads: f.SkillLoads}
+				Hold: f.Hold, SkillLoads: f.SkillLoads}
 			freshBrowser = f.Browser
 		}
 		req.MCPServers, bridgedTools = withServers(req.MCPServers, named.Servers), named.Tools
-		steer = named.Steer
+		steer, hold = named.Steer, named.Hold
 		skillLoads = named.SkillLoads
 		browserWiring, browserReady = named.Browser, named.BrowserReady
 	}
@@ -1311,6 +1316,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// WHERE THE JOB'S HARNESS ASKS FOR ITS TURN'S NOTES, as the job's own
 		// opening answered it — see [Opening.Steer].
 		Steer: steer,
+		// AND WHERE ITS BOX ASKS WHAT TO DO WITH WORK STILL RUNNING, where it
+		// does — see [Opening.Hold].
+		Hold: hold,
 		// WHERE ITS BROWSER'S RELAY POSTS, as the job's own opening answered
 		// it, where its browser relays its screen — see [Opening.Browser].
 		Browser: relay,

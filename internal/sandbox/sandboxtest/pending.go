@@ -89,6 +89,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"AMintedSessionIsOneLiveRuns", testAMintedSessionIsOneLiveRuns},
 		{"AJobItsCapEndedIsRecordedOnceForItsOwnJob", testAJobItsCapEndedIsRecordedOnceForItsOwnJob},
 		{"ARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob", testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob},
+		{"ARunThatAskedAPersonIsEndedOnlyOnceItRestedSince", testARunThatAskedAPersonIsEndedOnlyOnceItRestedSince},
 		{"AJobsHarnessEndIsRecordedForItsOwnJobAndCutOffStands", testAJobsHarnessEndIsRecordedForItsOwnJobAndCutOffStands},
 		{"AJobsHarnessEndRidesEveryWriteOfItsRecord", testAJobsHarnessEndRidesEveryWriteOfItsRecord},
 		{"AReleaseRecordsTheHarnessEndByTheRecordsRule", testAReleaseRecordsTheHarnessEndByTheRecordsRule},
