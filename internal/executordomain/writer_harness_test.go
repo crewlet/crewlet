@@ -800,7 +800,8 @@ func bigHermesSkillFile(path, name string) executorkeep.FileChange {
 // same. A record file not in Hermes's layout is kept whole and stays unnamed.
 //
 // Mutations, each red: forget an unloaded or support skill's record; forget a
-// shared name; fail the delete on an unkeyed or unread record; take the record
+// shared name; keep the record of a skill under a support-named directory of
+// no skill; fail the delete on an unkeyed or unread record; take the record
 // where a skill file is unread; read a format naming no file to unlink.
 func TestASkillsDeleteTakesItsRecordOnlyWhereItsHarnessWould(t *testing.T) {
 	t.Parallel()
@@ -818,6 +819,7 @@ func TestASkillsDeleteTakesItsRecordOnlyWhereItsHarnessWould(t *testing.T) {
 		delete    string
 		wantKept  bool
 		wantStays bool
+		wantTaken bool
 	}{
 		{name: "an archived skill", skills: []executorkeep.FileChange{
 			hermesSkillFile("skills/.archive/old/SKILL.md", "old"), hermesSkillFile("skills/live/SKILL.md", "live")},
@@ -829,6 +831,9 @@ func TestASkillsDeleteTakesItsRecordOnlyWhereItsHarnessWould(t *testing.T) {
 			hermesSkillFile("skills/foo/SKILL.md", "foo"), hermesSkillFile("skills/foo/references/bar/SKILL.md", "bar"),
 			hermesSkillFile("skills/bar/SKILL.md", "bar-live")},
 			record: usageOf(0, "bar", "foo"), delete: "skills/foo/references/bar", wantStays: true},
+		{name: "a support-named directory under no skill", skills: []executorkeep.FileChange{
+			hermesSkillFile("skills/scripts/foo/SKILL.md", "foo"), hermesSkillFile("skills/bar/SKILL.md", "bar")},
+			record: usageOf(0, "bar", "foo"), delete: "skills/scripts/foo", wantTaken: true},
 		{name: "a skill file that cannot be read", skills: []executorkeep.FileChange{
 			bigHermesSkillFile("skills/x/SKILL.md", "x")},
 			record: usageOf(0, "x"), unread: true, delete: "skills/x", wantKept: true, wantStays: true},
@@ -887,6 +892,8 @@ func TestASkillsDeleteTakesItsRecordOnlyWhereItsHarnessWould(t *testing.T) {
 			}
 			if f, _ := fileIn(set, records); tc.wantStays && f.Content != tc.record {
 				t.Errorf("the record is now %q; want it as it was, %q", f.Content, tc.record)
+			} else if tc.wantTaken && (f.Content == tc.record || !strings.Contains(f.Content, `"bar"`)) {
+				t.Errorf("the record is now %q; want the deleted skill's entry taken and bar's kept", f.Content)
 			}
 		})
 	}
