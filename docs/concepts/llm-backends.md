@@ -332,7 +332,9 @@ providers:
                                      #   "Reasoning effort"
       workflows: false               # optional: the harness's own multi-agent workflows in
                                      #   its executor runs (default off; claude-code only,
-                                     #   refused on every other harness). See "Workflows"
+                                     #   refused on every other harness, and while a seat
+                                     #   that can launch on the entry has no turn cap).
+                                     #   See "Workflows"
       run_in: ""                     # where a seat's executor runs on this entry (a harness
                                      #   with a runner only): direct | container | kubernetes. Empty
                                      #   = providers.sandbox.default_run_in — see "Where the
