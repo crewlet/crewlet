@@ -84,14 +84,22 @@ func StageOf(run PendingRun) RunStage {
 
 // SameRequester reports whether a and b work for one requester, each read as
 // the ceiling composes it ([runPrincipal]): a seat by its handle, a credential
-// by its login, a run's own work as its own seat's. A stranger is nobody's
-// requester, so two strangers' runs are never one requester's: a run carries
-// its requester's data, and words passed between two runs whose requesters
-// differ, or cannot be told apart, could hand one's data to the other
-// (ADR-0109).
+// by its login, a run's own work as its own seat's, and under one pin
+// ([types.SamePin]). A stranger is nobody's requester, so two strangers' runs
+// are never one requester's: a run carries its requester's data, and words
+// passed between two runs whose requesters differ, or cannot be told apart,
+// could hand one's data to the other; and one held to fewer of the requester's
+// apps than the other could steer it, or read what it read (ADR-0109).
 func SameRequester(a, b PendingRun) bool {
 	pa, pb := requesterOf(a), requesterOf(b)
-	return pa.kind != principalStranger && pa == pb
+	return pa.kind != principalStranger && pa == pb && types.SamePin(a.WorkingFor.Pin(), b.WorkingFor.Pin())
+}
+
+// PinApart reports whether a and b work for one requester under two pins: not
+// [SameRequester], for a reason a refusal names on its own.
+func PinApart(a, b PendingRun) bool {
+	pa, pb := requesterOf(a), requesterOf(b)
+	return pa.kind != principalStranger && pa == pb && !types.SamePin(a.WorkingFor.Pin(), b.WorkingFor.Pin())
 }
 
 // RequesterName is whom run works for as a line names them: the seat's

@@ -155,6 +155,42 @@ func TestTwoRunsShareARequesterOnlyWhereTheirCeilingsNameOne(t *testing.T) {
 	}
 }
 
+// TWO RUNS SHARE A REQUESTER ONLY UNDER ONE PIN (ADR-0109): runs for one
+// person under two pins, a pin and none, or a pin and their own request are
+// apart ([sandbox.PinApart]), so no words pass between them, while one pin
+// named in two orders is one. Two people are apart by requester, not by pin.
+//
+// Mutation: leave the pin out of SameRequester, read a pin of none as no pin,
+// or compare a pin in its order, and a case goes red.
+func TestTwoRunsShareARequesterOnlyUnderOnePin(t *testing.T) {
+	t.Parallel()
+	a, b := iam.GrantWorklet, iam.GrantDoclet
+	forAna := func(grants ...iam.Grant) sandbox.PendingRun {
+		return sandbox.PendingRun{AgentHandle: "swe", Requester: "cto",
+			WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ana", Grants: &grants}}
+	}
+	own := sandbox.PendingRun{AgentHandle: "swe", Requester: "ana"}
+	bob := sandbox.PendingRun{AgentHandle: "swe", Requester: "cto",
+		WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "bob", Grants: &[]iam.Grant{b}}}
+	for name, tc := range map[string]struct {
+		x, y        sandbox.PendingRun
+		same, apart bool
+	}{
+		"one pin":                            {forAna(a), forAna(a), true, false},
+		"one pin in two orders":              {forAna(a, b), forAna(b, a), true, false},
+		"two pins":                           {forAna(a), forAna(b), false, true},
+		"a pin and a pin of none":            {forAna(a), forAna(), false, true},
+		"a pin and the person's own request": {forAna(a), own, false, true},
+		"a pin of none and no pin":           {forAna(), own, false, true},
+		"two people":                         {forAna(b), bob, false, false},
+	} {
+		if same, apart := sandbox.SameRequester(tc.x, tc.y), sandbox.PinApart(tc.x, tc.y); same != tc.same ||
+			apart != tc.apart {
+			t.Errorf("%s: SameRequester %v, PinApart %v; want %v, %v", name, same, apart, tc.same, tc.apart)
+		}
+	}
+}
+
 // A WAIT CLOSING A CYCLE OF RUNS IS FOUND, through any number of runs up to the
 // walk's bound and as a cycle past it; a chain ending in a run waiting on
 // nobody, or one not listed, is none.
