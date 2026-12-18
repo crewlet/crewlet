@@ -19,14 +19,14 @@ const codexStandInSub = "019a1f62-0000-7000-8000-0000000000a1"
 
 // codexSubAgentBox is codexBox with the stand-in app-server holding the run's
 // thread and threads, each `<id> <parent>`, those named in active working. Its
-// `exec` on the follow-up brief keeps it in record/stdin-follow; with
-// record/follow-fails fails its turn (exit 1); else appends a response to the
-// run's rollout, adds the thread record/again names, working, beside the
-// run's, and answers `after-subagents`. record/notify-first and notify-after
-// are appended to the rollout before and after a first exec's turn. Its `exec`
-// on a brief opening HOLDNOTE (the engine's note) keeps it in record/stdin-note;
-// with record/note-fails fails its turn (exit 1); else appends
-// record/note-notifies and a response to the run's rollout, and answers
+// `exec` on the follow-up brief keeps it in record/stdin-follow;
+// record/follow-fails fails its turn (exit 1); else it appends a response to
+// the rollout, adds the thread record/again names, working, beside the run's,
+// and answers `after-subagents`. record/notify-first and notify-after go to the
+// rollout before and after a first turn. On a brief opening HOLDNOTE (the
+// engine's note) it keeps it in record/stdin-note and, with record/await-beat,
+// waits up to 10 s for record/beat; record/note-fails fails its turn; else it
+// appends record/note-notifies and a response to the rollout, answering
 // `after-note`.
 func codexSubAgentBox(t *testing.T, threads []string, active ...string) (*executor.Runner, sandbox.Sandbox, string) {
 	t.Helper()

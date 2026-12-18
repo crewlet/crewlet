@@ -23,16 +23,20 @@ type heldReportBody struct {
 	Said    int                `json:"said"`
 	Tells   bool               `json:"tells"`
 	Working bool               `json:"working"`
+	// RequestsLeft is a capped run's at rest.
+	RequestsLeft *int `json:"requests_left"`
 }
 
 // holdRoute is a stand-in hold route: each report is answered with the next of
 // answers, the last again once they run out, and kept on reports, which the
-// case reads off got as each lands.
+// case reads off got as each lands. A turn's beat (a working report) creates
+// beat where set, which the stand-in's note turn awaits (record/await-beat).
 type holdRoute struct {
 	mu      sync.Mutex
 	reports []heldReportBody
 	got     chan heldReportBody
 	url     string
+	beat    string
 }
 
 func newHoldRoute(t *testing.T, answers ...string) *holdRoute {
@@ -45,7 +49,11 @@ func newHoldRoute(t *testing.T, answers ...string) *holdRoute {
 		h.mu.Lock()
 		h.reports = append(h.reports, report)
 		answer := answers[min(len(h.reports), len(answers))-1]
+		beat := h.beat
 		h.mu.Unlock()
+		if report.Working && beat != "" {
+			_ = os.WriteFile(beat, nil, 0o600)
+		}
 		_, _ = io.WriteString(w, answer)
 		h.got <- report
 	}))
@@ -62,25 +70,29 @@ func (h *holdRoute) all() []heldReportBody {
 
 // A HELD CODEX RUN ASKS THE ENGINE WHAT BECOMES OF ITS WORK: its sub-agent at
 // work and the command its main agent left running, Codex telling nothing of
-// their ends itself; the engine's note is the next turn's brief, said heard once
-// that turn is over, and its end stops the run with no turn after it, the
-// sub-agent still working cut.
+// their ends itself; the engine's note is the next turn's brief, beaten through
+// as the note not yet heard and said heard once that turn is over, and its end
+// stops the run with no turn after it, the sub-agent still working cut.
 //
 // Mutations: report the result as Codex's own to tell; settle the sub-agents
-// after the end; or turn again for the result after it.
+// after the end; turn again for the result after it; beat no note turn, or
+// beat it as heard.
 func TestAHeldCodexRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
 	plantFile(t, filepath.Join(record, "shells-"+codexStandInThread), "call_1 make watch\n")
+	plantFile(t, filepath.Join(record, "await-beat"), "")
 	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1,"wait_seconds":300}`,
 		`{"do":"end","why":"chosen"}`)
+	route.mu.Lock()
+	route.beat = filepath.Join(record, "beat")
+	route.mu.Unlock()
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
-	// The note turn's beat reports at its start, unless the turn is over first:
-	// whether it does is the stand-in's pace, and the helper's suite holds it.
-	got := slices.DeleteFunc(route.all(), func(r heldReportBody) bool { return r.Working })
+	got := route.all()
 	want := []heldReportBody{
 		{Work: []sandbox.HeldWork{{ID: codexStandInSub, Kind: sandbox.WorkSubagent, Name: "task of " + codexStandInSub},
 			{ID: "call_1", Kind: sandbox.WorkShell, Name: "make watch"}}},
+		{Work: []sandbox.HeldWork{}, Working: true},
 		{Work: []sandbox.HeldWork{{ID: codexStandInSub, Kind: sandbox.WorkSubagent, Name: "task of " + codexStandInSub},
 			{ID: "call_1", Kind: sandbox.WorkShell, Name: "make watch"}}, Said: 1},
 	}
@@ -204,5 +216,37 @@ func TestAHeldCodexRunWhoseServerDiesFailsSayingItsWorkWasLost(t *testing.T) {
 	}
 	if execs := recorded(t, record, "execs"); len(execs) != 1 {
 		t.Errorf("execs %q; want the run's turn alone", execs)
+	}
+}
+
+// A CAPPED HELD CODEX RUN REPORTS WHAT ITS CAP LEAVES AT REST: the cap less the
+// more of the responses its rollout states and the turns it took, each turn at
+// least one request, as the script stops its turns by.
+//
+// Mutations: hand codex-hold no turns, no rollout or no cap.
+func TestACappedHeldCodexRunReportsWhatItsCapLeaves(t *testing.T) {
+	t.Parallel()
+	response := func(id string) string {
+		return `{"timestamp":"2026-11-22T09:00:00.500Z","ordinal":89,"type":"token_usage_record","payload":` +
+			`{"turn_id":"t9","response_id":"` + id + `","usage":{"input_tokens":1,"output_tokens":1}}}` + "\n"
+	}
+	for name, c := range map[string]struct {
+		file, body string
+		want       int
+	}{
+		"a turn that states no response": {"no-usage", "", 4},
+		"a turn of three responses":      {"notify-first", response("resp_a") + response("resp_b"), 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
+			plantFile(t, filepath.Join(record, c.file), c.body)
+			route := newHoldRoute(t, `{"do":"end","why":"chosen"}`)
+			runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url,
+				Limits: sandbox.Limits{MaxTurns: 5}})
+			if got := route.all(); len(got) != 1 || got[0].RequestsLeft == nil || *got[0].RequestsLeft != c.want {
+				t.Errorf("a cap of five reported %+v, want one report at rest with %d left", got, c.want)
+			}
+		})
 	}
 }
