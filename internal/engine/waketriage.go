@@ -407,10 +407,13 @@ func (e *Engine) writesAsPerson(o wakeOrigin, seat string) bool {
 }
 
 // isRequester reports whether o writes as run's requester, both read in one
-// order ([types.ActingAs]); never where either is nobody or a stranger.
+// order ([types.ActingAs]); never where either is nobody or a stranger. A wake
+// carrying a carrier must carry the run's pin too ([notify.SamePin]): one pin,
+// one turn (ADR-0109). A person's own message carries none, and at most what
+// they hold now, so it still joins a run working for them.
 func isRequester(run sandbox.PendingRun, o wakeOrigin) bool {
-	writes := o.as(run.AgentHandle)
-	return somebody(writes) && writes.Same(runAs(run))
+	writes, runs := o.as(run.AgentHandle), runAs(run)
+	return somebody(writes) && writes.Same(runs) && (o.workingFor == nil || notify.SamePin(writes.Within, runs.Within))
 }
 
 // routeMemo is what a router remembers across reads, by job: the wakes
