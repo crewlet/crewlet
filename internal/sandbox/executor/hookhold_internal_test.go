@@ -248,3 +248,41 @@ func TestAnAntigravityRunNamesItsContinuedTranscriptsStart(t *testing.T) {
 		t.Errorf("a new conversation's run names a start: %v", err)
 	}
 }
+
+// GROK IS NEVER ENDED UNDER ITS STOP HOOK'S ASK: the over-watch, which ends a
+// run left holding shells alone, holds while the hook asks, since Grok then
+// rests in it waiting on the engine's word (measured: ended 2.2 s after its
+// answer, the ask cut off); the engine's end still ends it.
+//
+// Mutation: an over-watch blind to the ask.
+func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
+	t.Parallel()
+	p := museScriptHome(t, nil)
+	stdout := Grok{}.Output(p).Stdout
+	if err := os.MkdirAll(filepath.Dir(stdout), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stdout, []byte(`{"type":"BackgroundTaskStarted"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	over := func() string {
+		return strings.TrimSpace(string(runSh(t, `grokagents() { :; }; grokturn() { echo '"outcome":"Failed"'; }
+if `+grokOver(p)+`; then echo over; else echo held; fi`)))
+	}
+	if got := over(); got != "over" {
+		t.Fatalf("a run left holding a shell is %s, want over", got)
+	}
+	mark := func(path string) {
+		if err := os.WriteFile(path, []byte("1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mark(p.HoldAsking())
+	if got := over(); got != "held" {
+		t.Errorf("under its Stop hook's ask the run is %s, want held", got)
+	}
+	mark(p.HoldEnded())
+	if got := over(); got != "over" {
+		t.Errorf("told by the engine to end, the run is %s, want over", got)
+	}
+}

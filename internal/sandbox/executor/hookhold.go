@@ -41,6 +41,11 @@ func (p Paths) HoldBeat() string { return p.WorkDir() + "/hold-beat" }
 // script then ends a harness that would wait on its work.
 func (p Paths) HoldEnded() string { return p.WorkDir() + "/hold-ended" }
 
+// HoldAsking is marked by a Stop hook for as long as it runs, so the script's
+// watch never ends its harness under an ask the engine has not answered
+// ([grokOver]).
+func (p Paths) HoldAsking() string { return p.WorkDir() + "/hold-asking" }
+
 // hookHoldArgs is the note helper's flags that ask at a Stop, and -ended where
 // ended, for a harness whose script must end it.
 func hookHoldArgs(paths Paths, ended bool) []string {

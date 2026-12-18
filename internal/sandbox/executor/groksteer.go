@@ -139,7 +139,8 @@ func grokHooked(notes, loads, hold bool) []string {
 // so, and PostToolUse alone, taking nothing, where the run reports loads and
 // takes no notes. Where hold says so, Stop also asks at the hold route, under
 // [hookHoldSeconds], its route set in its own command ([hookHoldRoute]); its
-// `end` marked for the script, since Grok waits on a sub-agent at work.
+// `end` marked for the script, since Grok waits on a sub-agent at work, and its
+// ask marked while in flight ([grokOver]).
 func grokHooks(paths Paths, notes, loads, hold bool, skills []sandbox.Skill) string {
 	var b strings.Builder
 	for _, event := range grokHooked(notes, loads, hold) {
@@ -159,7 +160,7 @@ func grokHooks(paths Paths, notes, loads, hold bool, skills []sandbox.Skill) str
 		}
 		timeout, route := grokHookTimeout, ""
 		if asks {
-			command = append(command, hookHoldArgs(paths, true)...)
+			command = append(append(command, hookHoldArgs(paths, true)...), "-asking", paths.HoldAsking())
 			timeout, route = hookHoldSeconds, hookHoldRoute(paths)
 		}
 		quoted := make([]string, len(command))

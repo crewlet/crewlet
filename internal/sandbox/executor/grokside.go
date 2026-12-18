@@ -252,15 +252,18 @@ grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | gre
 // by the run's helper on the node Grok unpacks as it first starts, or its latest
 // turn failed or met the run's turn cap, by Grok's log: GROK WAITS ON A SHELL
 // AFTER EITHER as after any other, and opens a turn on a sub-agent's end at once
-// (measured on 2.0.15). Or the engine told the run it is over ([Paths.HoldEnded]),
-// which Grok, waiting on its work, would never be by itself.
+// (measured on 2.0.15), but never while its Stop hook asks ([Paths.HoldAsking]):
+// Grok then rests in it, waiting on the engine's word, which an end here would
+// cut off (measured: 2.2 s after the answer). Or the engine told the run it is
+// over ([Paths.HoldEnded]), which Grok, waiting on its work, would never be by
+// itself.
 func grokOver(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`[ -e %s ] || { grep -qF '"type":"BackgroundTaskStarted"' %s && ! grokagents | grep -q ' working$' && {
+	return fmt.Sprintf(`[ -e %s ] || { grep -qF '"type":"BackgroundTaskStarted"' %s && [ ! -e %s ] && ! grokagents | grep -q ' working$' && {
     grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || {
     %s    [ -n "$gn" ] && "$gn" --no-warnings %s over %s/"$s"/session.sqlite %s %s 2> /dev/null; }; }; }`,
-		q(paths.HoldEnded()), q(Grok{}.Output(paths).Stdout), grokNode(paths), q(paths.GrokHelper()),
-		q(paths.GrokSessions()), q(grokSummaryOpen), q(grokFeedbackOpen))
+		q(paths.HoldEnded()), q(Grok{}.Output(paths).Stdout), q(paths.HoldAsking()), grokNode(paths),
+		q(paths.GrokHelper()), q(paths.GrokSessions()), q(grokSummaryOpen), q(grokFeedbackOpen))
 }
 
 // grokAgentsEnded is the part of a run's script that adds the [grokAgentMark]
