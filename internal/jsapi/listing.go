@@ -134,12 +134,13 @@ func leaderless(reply *nats.Msg) error {
 	if reply == nil || !bytes.Contains(reply.Data, noLeaderCode) {
 		return nil
 	}
+	// A reply that does not decode is its caller's to refuse, as any other.
 	var resp server.ApiResponse
-	if json.Unmarshal(reply.Data, &resp) != nil || resp.Error == nil ||
-		!server.IsNatsErr(resp.Error, server.JSClusterNotAvailErr) {
-		return nil
+	if json.Unmarshal(reply.Data, &resp) == nil && resp.Error != nil &&
+		server.IsNatsErr(resp.Error, server.JSClusterNotAvailErr) {
+		return ClientError(resp.Error)
 	}
-	return ClientError(resp.Error)
+	return nil
 }
 
 // page asks one page of a paged listing and decodes its answer into resp,
