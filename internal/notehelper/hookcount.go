@@ -150,10 +150,10 @@ func (m *museRequestCount) made() (int, error) {
 		return 0, err
 	}
 	records := map[string]int{path: skip}
-	if raw, err := os.ReadFile(m.children); err == nil { //nolint:gosec // the run's own record
+	if raw, rerr := os.ReadFile(m.children); rerr == nil { //nolint:gosec // the run's own record
 		for _, line := range strings.Split(string(raw), "\n") {
 			lines, child, ok := strings.Cut(line, " ")
-			if n, err := strconv.Atoi(lines); ok && err == nil && n >= 0 {
+			if n, nerr := strconv.Atoi(lines); ok && nerr == nil && n >= 0 {
 				records[child] = n
 			}
 		}
