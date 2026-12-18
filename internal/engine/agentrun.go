@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -1313,14 +1314,16 @@ func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,
 	return picked, picked.Provider.(*harness.Provider), pick, nil
 }
 
-var _ runner.MemoryNoter = (*agentLauncher)(nil)
+var _ runner.MemoryTeller = (*agentLauncher)(nil)
 
-// MemoryNote is [runner.MemoryNoter]: the notes of the harnesses the seat's
-// executor chain runs ([executor.MemoryNotes]), whichever a launch picks.
-// None where the chain cannot be walked, which the launch then refuses with
-// its own reason.
-func (l *agentLauncher) MemoryNote(context.Context) string {
-	return executor.MemoryNotes(l.chainHarnesses())
+// SeatMemory is [runner.MemoryTeller]: which harnesses of the seat's executor
+// chain keep its memory ([executor.MemoryKeepers]) and their notes
+// ([executor.MemoryNotes]), whichever a launch picks. None where the chain
+// cannot be walked, which the launch then refuses with its own reason.
+func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
+	runners := l.chainHarnesses()
+	keepers, unkept := executor.MemoryKeepers(runners)
+	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners)}
 }
 
 var _ runner.HoldAsker = (*agentLauncher)(nil)
