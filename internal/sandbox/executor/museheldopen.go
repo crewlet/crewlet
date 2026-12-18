@@ -36,9 +36,15 @@ const museHeldPoll = "1"
 const museEndGrace = "5"
 
 // museReported is the start of the stdout record Muse ends its run's report
-// with, completed or failed ([museEvents.Ended]); a model's words in it are
-// escaped, so only the record itself holds it.
+// with, completed or failed ([museEvents.Ended]), counted only as the newest
+// [museRunRecord]: one exec may hold several runs, and an earlier run's
+// terminal is no report of the run the engine ended. A model's words in either
+// are escaped, so only the record itself holds them.
 const museReported = `"payload_type":"run.terminal.`
+
+// museRunRecord is the start of every stdout record of a run, its start's
+// (`run.lifecycle.started`) and its words' among them, none after its terminal.
+const museRunRecord = `"payload_type":"run.`
 
 // museHeldJudge is the awk that answers whether a background shell alone holds
 // Muse open (exit 0, printing the lines it read, which two polls must agree
@@ -106,7 +112,7 @@ func museHeldOpen(paths Paths) string {
 	q := shellword.Quote
 	pointer := q(paths.CountRecord())
 	return fmt.Sprintf(`museheld() { hm=$(sed -n 1p %[1]s 2> /dev/null); hs=$(sed -n 2p %[1]s 2> /dev/null); [ -n "$hm" ] || return 1; find "${hm%%/session.jsonl}/subagent" -type f -name session.jsonl 2> /dev/null | awk -v main="$hm" -v skip="${hs:-0}" -v lines=%[5]s %[2]s; }
-museshells() { hp=; hg=0; while [ -z "$endhalted" ] && kill -0 "$harness" 2> /dev/null; do if [ -e %[6]s ]; then if [ "$hg" -ge %[7]s ] || grep -qF %[8]s %[9]s 2> /dev/null; then end "$harness" && : > %[3]s; return 0; fi; hg=$((hg + 1)); elif hn=$(museheld); then if [ "$hn" = "$hp" ]; then end "$harness" && : > %[3]s; return 0; fi; hp=$hn; else hp=; fi; sleep %[4]s; done; }
+museshells() { hp=; hg=0; while [ -z "$endhalted" ] && kill -0 "$harness" 2> /dev/null; do if [ -e %[6]s ]; then if [ "$hg" -ge %[7]s ] || { grep -F %[10]s %[9]s 2> /dev/null | tail -n 1 | grep -qF %[8]s; }; then end "$harness" && : > %[3]s; return 0; fi; hg=$((hg + 1)); elif hn=$(museheld); then if [ "$hn" = "$hp" ]; then end "$harness" && : > %[3]s; return 0; fi; hp=$hn; else hp=; fi; sleep %[4]s; done; }
 `, pointer, q(museHeldJudge), q(paths.MuseHeldOpen()), museHeldPoll, q(paths.MuseChildLines()), q(paths.HoldEnded()),
-		museEndGrace, q(museReported), q(paths.Result()))
+		museEndGrace, q(museReported), q(paths.Result()), q(museRunRecord))
 }

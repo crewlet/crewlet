@@ -540,12 +540,14 @@ func TestAMuseChildOfAnEarlierRunHoldsNoRunOpen(t *testing.T) {
 
 // A MUSE RUN THE ENGINE ENDED IS ENDED ONCE IT REPORTED, NEVER BEFORE: the
 // hook marks the end before Muse ends its turn, so museshells ends Muse at the
-// first poll after its stdout holds the run's terminal record, completed or
-// failed, never on a model's words quoting one; and one that never reports, as
-// Muse waiting on a sub-agent, [museEndGrace] polls on.
+// first poll after its stdout's newest run record is the run's terminal,
+// completed or failed, never on a model's words quoting one nor on an earlier
+// run's terminal (one exec may hold several runs); and one that never reports,
+// as Muse waiting on a sub-agent, [museEndGrace] polls on.
 //
 // Mutations: an end at once on the mark (the report cut, the answer lost); no
-// grace (a Muse that never reports never ended).
+// grace (a Muse that never reports never ended); any terminal in the file
+// read as the report (the later run ended at once).
 func TestAMuseRunTheEngineEndedIsEndedOnceItReported(t *testing.T) {
 	t.Parallel()
 	grace, err := strconv.Atoi(museEndGrace)
@@ -554,20 +556,26 @@ func TestAMuseRunTheEngineEndedIsEndedOnceItReported(t *testing.T) {
 	}
 	completed := `{"payload_type":"run.terminal.completed","payload":{"text":"done"}}`
 	failed := `{"payload_type":"run.terminal.failed","payload":{"reason":"no"}}`
+	// AN EARLIER RUN, reported, before the one the engine ended started.
+	earlier := `{"payload_type":"run.usage","payload":{}}` + "\n" + completed + "\n" +
+		`{"payload_type":"run.lifecycle.started","payload":{}}`
 	for name, c := range map[string]struct {
-		at     int
-		record string
-		want   string
+		earlier string
+		at      int
+		record  string
+		want    string
 	}{
-		"completed at the second poll": {at: 2, record: completed, want: "ended at 2"},
-		"failed at the first poll":     {at: 1, record: failed, want: "ended at 1"},
-		"never reported":               {want: fmt.Sprintf("ended at %d", grace)},
+		"completed at the second poll":           {at: 2, record: completed, want: "ended at 2"},
+		"failed at the first poll":               {at: 1, record: failed, want: "ended at 1"},
+		"never reported":                         {want: fmt.Sprintf("ended at %d", grace)},
+		"never reported after an earlier run's":  {earlier: earlier, want: fmt.Sprintf("ended at %d", grace)},
+		"reported at the third after an earlier": {earlier: earlier, at: 3, record: completed, want: "ended at 3"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := museScriptHome(t, nil)
 			quoted := `{"payload_type":"run.output.delta","payload":{"text":"\"payload_type\":\"run.terminal.completed\""}}`
-			if err := os.WriteFile(p.Result(), []byte(quoted+"\n"), 0o600); err != nil {
+			if err := os.WriteFile(p.Result(), []byte(strings.TrimPrefix(c.earlier+"\n", "\n")+quoted+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(p.HoldEnded(), []byte("ended\n"), 0o600); err != nil {
