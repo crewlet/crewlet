@@ -138,11 +138,14 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 	argv := jobsupervisor.Argv(selfExe(), time.Hour, []string{"/bin/sh", "-c",
 		"trap '' TERM; echo $$ > " + pidFile + "; " + staying})
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
+	// Its own words, a crash's included, are the case's.
+	cmd.Stderr = os.Stderr
 	procgroup.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = cmd.Wait() }()
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
 	leader, err := procgroup.Identify(cmd.Process.Pid)
 	if err == nil {
 		err = recordLeader(layoutOf(t, box), leader)
@@ -169,8 +172,13 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 			t.Errorf("the kill took %v, past the %v it is held to", took, JobKillWait)
 		}
 	})
-	if !killSent(t, job) || !killSent(t, leader.PID) {
-		t.Fatal("the job or its supervisor was left running by the kill")
+	if !killSent(t, job) {
+		t.Error("the job was left running by the kill")
+	}
+	if !killSent(t, leader.PID) {
+		t.Error("its supervisor was left running by the kill")
+	} else {
+		t.Logf("its supervisor ended: %v", <-waited)
 	}
 }
 
