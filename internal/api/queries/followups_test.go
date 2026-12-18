@@ -106,10 +106,10 @@ func TestASeatsFollowUpsAreItsTrail(t *testing.T) {
 // THE FOLLOW-UPS SCREEN READS WHAT THE ANSWER SENDS. `contract/followups.ts`
 // types the seat's and the company's follow-ups; every member it declares is a
 // key some row sends (a required one on every row) and every key sent is
-// declared. Fixtures cover a one-shot working for a seat, a recurrence in a
-// zone that has fired and works for nobody, and one working for a credential;
-// the two unions are the engine's closed sets, and the scope a fire is
-// recorded under the engine's.
+// declared. Fixtures cover a one-shot working for a seat within its grants, a
+// recurrence in a zone that has fired and works for nobody, and one working
+// for a credential; the two unions are the engine's closed sets, and the
+// scope a fire is recorded under the engine's.
 //
 // Mutation: rename a JSON key on either side, add one on one side, add a kind
 // to one union alone, or respell the scope, and this names it.
@@ -119,11 +119,13 @@ func TestTheFollowUpsScreenReadsWhatTheAnswerSends(t *testing.T) {
 	rows := []executordomain.FollowUp{
 		{ID: uuid.New(), Handle: "bo", Turn: uuid.NewString(), ConversationKey: "chat:room",
 			Task: "Check the deploy.", At: at, Until: at, Next: at,
-			WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ana"},
-			ByKind:     string(iam.ActorAgent), By: "bo", ScheduledAt: at.Add(-time.Hour)},
+			WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ana",
+				Grants: &[]iam.Grant{iam.GrantWorklet}},
+			ByKind: string(iam.ActorAgent), By: "bo", ScheduledAt: at.Add(-time.Hour)},
 		{ID: uuid.New(), Handle: "bo", Turn: uuid.NewString(), Task: "Read the alerts.",
 			Cron: "0 9 * * *", Timezone: "Europe/Berlin", Until: at.Add(240 * time.Hour), Next: at,
-			LastFire: at.Add(-24 * time.Hour), ByKind: string(iam.ActorAgent), By: "bo", ScheduledAt: at},
+			LastFire: at.Add(-24 * time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody},
+			ByKind: string(iam.ActorAgent), By: "bo", ScheduledAt: at},
 		{ID: uuid.New(), Handle: "bo", Turn: uuid.NewString(), Task: "Post the digest.", At: at,
 			Until: at, Next: at, WorkingFor: &types.WorkingFor{Kind: types.WorkingForCredential,
 				Login: "ci-bot", Apps: []iam.Grant{iam.GrantWorklet}},

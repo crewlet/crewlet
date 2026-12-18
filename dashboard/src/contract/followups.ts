@@ -17,8 +17,11 @@
  */
 export const FOLLOWUP_SCOPE = "followup";
 
-/** Whom a turn worked for, in the engine's three words (`types.WorkingForKinds`). */
-type FollowUpWorkingForKind = "seat" | "credential" | "stranger";
+/**
+ * Whom a turn worked for, in the engine's four words (`types.WorkingForKinds`):
+ * `nobody` is a turn that worked for nobody but its agent.
+ */
+type FollowUpWorkingForKind = "seat" | "credential" | "stranger" | "nobody";
 
 /** Who scheduled a follow-up, in the engine's four words (`iam.ActorKinds`). */
 type FollowUpScheduledByKind = "agent" | "human" | "operator" | "system";
@@ -28,6 +31,8 @@ export interface FollowUpWorkingFor {
   kind: FollowUpWorkingForKind;
   /** The requester's seat, for `seat`. */
   seat?: string;
+  /** Every grant the scheduling turn held for that seat, for `seat`: no fire holds more. */
+  grants?: string[];
   /** The credential's login, and the apps the turn was held to, for `credential`. */
   login?: string;
   apps?: string[];
@@ -51,8 +56,8 @@ export interface FollowUpRow {
   next_fire: string;
   /** Its last fire, null before its first. */
   last_fire: string | null;
-  /** Null for a turn that worked for nobody but its agent. */
-  working_for: FollowUpWorkingFor | null;
+  /** Always set: a follow-up always names whom it works for. */
+  working_for: FollowUpWorkingFor;
   scheduled_by: string;
   scheduled_by_kind: FollowUpScheduledByKind;
   scheduled_at: string;

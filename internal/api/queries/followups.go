@@ -37,7 +37,8 @@ type FollowUpRow struct {
 	NextFire time.Time  `json:"next_fire"`
 	LastFire *time.Time `json:"last_fire"`
 	// WorkingFor is whom the scheduling turn worked for, kind `nobody` where it
-	// worked for nobody but the seat.
+	// worked for nobody but the seat: a follow-up always names whom it works
+	// for.
 	WorkingFor *types.WorkingFor `json:"working_for"`
 	// ScheduledBy is who scheduled it, the seat itself, and ScheduledAt when.
 	ScheduledBy     string    `json:"scheduled_by" untrusted:"name"`

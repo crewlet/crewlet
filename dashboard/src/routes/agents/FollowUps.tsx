@@ -62,9 +62,10 @@ export interface SeatFollowUp extends FollowUpRow {
 }
 
 /** Whom a follow-up's turns work for, as a cell names somebody who is not a seat. */
-export function workingForWords(w: FollowUpWorkingFor | null): string {
-  if (!w) return "Nobody but its agent";
+export function workingForWords(w: FollowUpWorkingFor): string {
   switch (w.kind) {
+    case "nobody":
+      return "Nobody but its agent";
     case "seat":
       return w.seat ?? "";
     case "credential":
@@ -177,11 +178,11 @@ export function followUpColumns({
       shrink: true,
       drop: 1,
       sortValue: (r) =>
-        r.working_for?.kind === "seat" && r.working_for.seat
+        r.working_for.kind === "seat" && r.working_for.seat
           ? who(r.working_for.seat).name
           : workingForWords(r.working_for),
       cell: (r) =>
-        r.working_for?.kind === "seat" && r.working_for.seat ? (
+        r.working_for.kind === "seat" && r.working_for.seat ? (
           <TableEntityCell
             {...linkedSeat({ handle: r.working_for.seat, ...who(r.working_for.seat) })}
           />

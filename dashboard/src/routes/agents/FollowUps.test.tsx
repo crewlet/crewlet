@@ -220,7 +220,7 @@ test("a seat's follow-ups draw each task as text, its recurrence and the turn th
         timezone: "Europe/Berlin",
         until: "2031-05-12T07:00:00Z",
         conversation_key: "",
-        working_for: null,
+        working_for: { kind: "nobody" },
         last_fire: "2031-04-07T07:00:00Z",
       }),
     ],
