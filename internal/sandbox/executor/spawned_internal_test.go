@@ -895,6 +895,34 @@ func TestARecordDuePastTheWaitBoundLeavesTheReadUnjudged(t *testing.T) {
 	}
 }
 
+// A RECORD WHOSE READS FAIL WAITS AS AN UNREAD ONE DOES: a growing record whose
+// every read fails is judged on what could be read until it has waited
+// spawnedWaitMost reads, and then the read judges nothing.
+//
+// Mutation: end a record's wait at a read that failed, and the run is judged
+// within a cap far above its count however long its record goes unread.
+func TestARecordWhoseReadsFailWaitsAsAnUnreadOneDoes(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.write(0, "")
+	r.name(1)
+	r.read()
+	r.box.fail = r.agent(0)
+	for read := range spawnedWaitMost + 1 {
+		r.reply(0, fmt.Sprintf("msg_%d", read))
+		got, err := r.counter.Read(t.Context(), r.box, sandbox.RequestCount{})
+		if err == nil {
+			t.Fatalf("read %d: the premise: the record's read did not fail", read)
+		}
+		if read < spawnedWaitMost && got.Unjudgeable {
+			t.Fatalf("read %d: counted %+v, want it judged on what could be read", read, got)
+		}
+		if read == spawnedWaitMost && (!got.Unjudgeable || !got.PastCap(got.Requests+1000)) {
+			t.Errorf("read %d: counted %+v, want it unjudged, past a cap 1000 above its count", read, got)
+		}
+	}
+}
+
 // A LIVE READ THAT FAILS IS JUDGED ON WHAT IT COULD READ: of two records that
 // grew, the one whose read fails adds nothing it may hide, so a run at its cap
 // is not ended for one read the box did not answer.

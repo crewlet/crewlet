@@ -29,7 +29,7 @@ type spawnedRecords struct {
 	// readAt is the read each record was last read at, reads how many reads
 	// there have been: of the due records of one rank ([spawnedRecords.rank]),
 	// the longest unread are read first. dueSince is the read each record has
-	// been due since unread, 0 while it is not.
+	// been due since without a read that did not fail, 0 while it is not.
 	readAt   []int
 	dueSince []int
 	reads    int
@@ -212,7 +212,10 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 		}
 		err := s.readOne(ctx, box, r, end, &held, room)
 		errs, freed, refused = append(errs, err), false, refused || refusedRecord(err) != ""
-		s.readAt[i], s.dueSince[i] = s.reads, 0
+		// A READ THAT FAILED keeps its record's wait running ([spawnedWaitMost]).
+		if err == nil {
+			s.readAt[i], s.dueSince[i] = s.reads, 0
+		}
 		s.absent[i] = !end && !listed[i] && r.lines.taken == 0
 	}
 	if !end {
