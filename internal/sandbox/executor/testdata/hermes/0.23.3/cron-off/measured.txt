@@ -1,0 +1,7 @@
+# hermes-agent 0.23.3, this change's run script: ~/.hermes/cron/jobs.json seeded with an agent job and a no_agent script job, each due 30 s before the run
+# run ev: the script's scheduler check let the run start (it refuses any answer but ok); Hermes ran 57 s
+model requests: 6
+model requests carrying a job's prompt: 0
+files the script job writes: none
+# run profiles: the box's Hermes holding two named profiles (hermes profile create work, then play); the run's error stream
+crewlet: Hermes Agent would fire the scheduled jobs its box holds: the gateway would tick 3 profile homes (default, play, work), and with more than one it runs Hermes's built-in ticker whatever cron.provider names (remove the profiles the box does not use). The run was refused before Hermes Agent started.

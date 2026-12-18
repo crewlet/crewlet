@@ -563,8 +563,7 @@ func TestGrokBuildsBridgeAndHooksCannotBeSwitchedOffUnseen(t *testing.T) {
 // a finished run where it offered the server, and otherwise waits for good,
 // so only the guard ends it.
 func museRequestThenWait(added string) string {
-	return `#!/bin/sh
-request() { printf '{"payload_type":"runtime.session","payload":{"event":{"kind":"model_request_configured","tools":["read_skill"%s]}}}\n' "$1" >> "$f"; }
+	return "#!/bin/sh\n" + museCronOffLive + `request() { printf '{"payload_type":"runtime.session","payload":{"event":{"kind":"model_request_configured","tools":["read_skill"%s]}}}\n' "$1" >> "$f"; }
 offers() { printf ',"mcp__%s__submit_work"' "$(printf '%s' "$1" | tr - _)"; }
 case "$1 $2" in
 "--version "*) echo 'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;;

@@ -20,8 +20,7 @@ import (
 // home's settings as the harness starts; the release check is answered, and
 // `plugins remove` drops the plugin's capability records from the settings,
 // as 1.4.25's does (measured, row swprobe).
-const museLoadsStandIn = `#!/bin/sh
-printf '%s\n' "$*" >> "$HOME/muse-calls"
+const museLoadsStandIn = "#!/bin/sh\n" + museCronOffLive + `printf '%s\n' "$*" >> "$HOME/muse-calls"
 case "$1 $2" in "plugins remove") [ ! -f "$HOME/.config/muse/settings.json" ] || sed -i 's/"plugin:crewlet-notes:/"dropped:/g' "$HOME/.config/muse/settings.json";; esac
 case "$1" in --version) echo 'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;; exec) ;; *) exit 0;; esac
 printf '%s\n' "$@" > "$HOME/observed.argv"
@@ -29,18 +28,18 @@ printf '%s\n' "$@" > "$HOME/observed.argv"
 cp "$HOME/.config/muse/settings.json" "$HOME/observed.settings"
 `
 
-// museLoads is Muse Code's row of TestEveryRunLoadsWhatAPersonsSessionLoads.
-// A real box whose home and start directory (`workspace/`) hold what a
-// person's `muse exec` loads (measured on 1.4.25): instructions, settings with
-// an MCP server, a plugin (Muse's hooks come only from plugins), skills, and
-// another harness's personal rules and skills, which it loads without
-// `--no-foreign-personal-context`. As `muse exec` starts each is there, the
-// home's settings with the run's instructions set in them, telemetry off as
-// `-c`; its notes plugin (its hook) replaces an earlier one; its MCP server is
-// added beside the home's after the last run's goes, and taken out once Muse
+// museLoads is Muse Code's row of TestEveryRunLoadsWhatAPersonsSessionLoads: a
+// real box whose home and `workspace/` hold what a person's `muse exec` loads
+// (measured on 1.4.25): instructions, settings with an MCP server, a plugin
+// (hooks come only from plugins), skills, and another harness's rules and
+// skills, loaded without `--no-foreign-personal-context`. As `muse exec` starts
+// each is there, the run's instructions set in the home's settings, telemetry
+// off as `-c`; its notes plugin replaces an earlier one, and the scheduling
+// plugin is written, installed and approved before the servers; its MCP server
+// is added beside the home's after the last run's goes, and out once Muse
 // exits; its skills replace an earlier run's `crewlet:*`. Mutations, each red:
-// clear a home place again; restore the flag; write the settings whole; drop
-// the plugin's removal, the servers' (either end) or the skills' clear.
+// clear a home place again; restore the flag; write the settings whole; drop a
+// plugin's removal, write or install, the servers' (either end) or skills' clear.
 func museLoads(t *testing.T) {
 	runner, box := standInBox(t, executor.NewMuse(), map[string]string{"muse": museLoadsStandIn})
 	p := executor.PathsFor(box)
@@ -101,12 +100,19 @@ func museLoads(t *testing.T) {
 	_, added, _ := strings.Cut(calls, "mcp add-json ")
 	added, _, _ = strings.Cut(added, " ")
 	for _, step := range []string{"plugins remove crewlet-notes", "plugins install " + p.MuseNotesPlugin(),
-		"plugins approve crewlet-notes", "mcp add-json crewlet-", "exec ", "mcp remove " + added + " --user"} {
+		"plugins approve crewlet-notes", "plugins install " + p.MuseCronOffPlugin(), "plugins approve crewlet-cron-off",
+		"mcp add-json crewlet-", "exec ", "mcp remove " + added + " --user"} {
 		at := strings.Index(calls, step)
 		if at <= last {
 			t.Fatalf("%q is not after the step before it in the calls:\n%s", step, calls)
 		}
 		last = at
+	}
+	seen := boxFile(t, box, box.Home()+"/observed.files")
+	for _, f := range []string{"/muse-cron-off-plugin/.muse-plugin/plugin.json", "/muse-cron-off-plugin/hooks/cron-off.sh"} {
+		if !strings.Contains(seen, f+"\n") {
+			t.Errorf("the scheduling plugin's %s was not in the box as muse exec started:\n%s", f, seen)
+		}
 	}
 	if added == "crewlet-0ld000" || strings.Contains(calls, "crewlet-0ld000") {
 		t.Errorf("the run added or removed the last run's server by muse, want it gone before:\n%s", calls)
@@ -214,3 +220,13 @@ func TestAKilledMuseRunsInstructionsLeaveTheHomeAtTheNextStart(t *testing.T) {
 		})
 	}
 }
+
+// museCronOffLive is the line a stand-in `muse` opens with to answer as 1.4.25
+// does once the script installed and approved the plugin refusing its
+// scheduling tools (measured): the install's answer naming the package's
+// digest, then `plugins inspect` reporting it active, its hook trusted_enabled
+// and the same digest under record. Other calls, the install's record included, are left
+// to the stand-in.
+const museCronOffLive = `case "$1 $2 $3" in "plugins inspect crewlet-cron-off") printf '%s\n' '{' '  "active": true,' '  "record": {"package_sha256": "sha256:c0ff"},' '  "runtime_capabilities": [{"status": "trusted_enabled"}]' '}'; exit 0;;
+"plugins install "*/muse-cron-off-plugin) printf '%s\n' '{' '  "installed": {' '    "package_sha256": "sha256:c0ff"' '  }' '}';; esac
+`

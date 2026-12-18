@@ -185,7 +185,8 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	// killed outright leaves them to the next run's clear ([homeKeeper]).
 	home := hermesLaunchHome(paths, req.Model)
 	line(`hput() { %s; }`, everyStep(home.restore(), home.saySkipped()))
-	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; endgw; end "$harness"; harness=; hput; finish; exit "$1"; }`)
+	b.WriteString(hermesCronCheckEnd)
+	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; endcheck; endgw; end "$harness"; harness=; hput; finish; exit "$1"; }`)
 	line(`trap 'endgw; hput' EXIT`)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
 	// NO GATEWAY WHILE THE STORE IS RESTORED OR RENEWED, nor one an earlier run
@@ -199,6 +200,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesSystemWithCheckouts(paths))
 	b.WriteString(hermesSessionGate(req, session, paths, req.FreshWiring != nil))
 	b.WriteString(hermesGuard(req))
+	b.WriteString(hermesCronCheck(paths, hermesCronAskWithin, hermesCronCheckBound))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$v" > %s`,
 		q(paths.SessionRecord()))
 	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))

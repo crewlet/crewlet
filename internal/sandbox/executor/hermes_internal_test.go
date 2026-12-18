@@ -111,16 +111,20 @@ func TestAHermesRunNamesItsSessionAndCreatesItOnlyWhereNew(t *testing.T) {
 // once the firings, which run in the gateway, are gone.
 //
 // Mutation: drop the gateway's stop from endharness or from the EXIT trap, or
-// hput from the trap, quit or the run's end, and this goes red.
+// hput from the trap, quit or the run's end, or endcheck from quit, or its
+// definition from before quit, and this goes red.
 func TestAHermesRunsEndStopsItsGateway(t *testing.T) {
 	t.Parallel()
 	script := hermesScript(sandbox.RunRequest{}, Session{ID: "s"}, PathsFor(sandbox.NewFakeSandbox("b")), hermesRunTimes())
 	for _, want := range []string{`endedas=asked; relaying && kill "$relay" 2> /dev/null; endgw; end "$harness"`,
 		`trap 'endgw; hput' EXIT`,
-		`quit() { trap '' USR1; trap - EXIT TERM INT HUP; endgw; end "$harness"; harness=; hput;`, "\nendgw; hput\n"} {
+		`quit() { trap '' USR1; trap - EXIT TERM INT HUP; endcheck; endgw; end "$harness"; harness=; hput;`, "\nendgw; hput\n"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("the script lacks %q", want)
 		}
+	}
+	if def, quit := strings.Index(script, hermesCronCheckEnd), strings.Index(script, "\nquit() {"); def < 0 || quit < def {
+		t.Errorf("the script defines endcheck at %d, want it before quit (at %d), which calls it", def, quit)
 	}
 }
 
@@ -381,7 +385,7 @@ func TestTheHermesOverlayCarriesTheServersAndTheWebDenial(t *testing.T) {
 	if s.URL != "http://bridge.example.com/mcp" || s.Headers["Authorization"] != "Bearer t" || s.Timeout != 600 {
 		t.Errorf("server = %+v", s)
 	}
-	if !slices.Equal(got.Agent.Disabled, []string{"web", "browser", "x_search"}) {
+	if !slices.Equal(got.Agent.Disabled, []string{"cronjob", "web", "browser", "x_search"}) {
 		t.Errorf("disabled toolsets = %v", got.Agent.Disabled)
 	}
 	if got.Tools.Search.Enabled != "off" {
@@ -420,11 +424,11 @@ func TestEveryHermesRunButOneHandedASeatsBrowserTurnsItsOwnBrowserOff(t *testing
 		want      []string
 	}{
 		"a run with no browser": {servers: map[string]sandbox.MCPServer{"crewlet": bridge},
-			want: []string{"browser"}},
+			want: []string{"cronjob", "browser"}},
 		"a seat's browser handed": {servers: map[string]sandbox.MCPServer{"crewlet": bridge,
-			browser.ServerName: seat}},
+			browser.ServerName: seat}, want: []string{"cronjob"}},
 		"a web-denied run": {servers: map[string]sandbox.MCPServer{"crewlet": bridge}, webDenied: true,
-			want: []string{"web", "browser", "x_search"}},
+			want: []string{"cronjob", "web", "browser", "x_search"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -590,6 +594,14 @@ def resolve_runtime_provider(*, requested=None, explicit_api_key=None, explicit_
 	}
 	maps.Copy(modules, hermesGuardStandIn)
 	maps.Copy(modules, hermesCheckoutStandIn)
+	maps.Copy(modules, hermesCronStandIn)
+	modules["hermes_cli/config.py"] += `def cfg_get(config, *keys, default=None):
+    for k in keys:
+        if not isinstance(config, dict) or k not in config:
+            return default
+        config = config[k]
+    return config
+`
 	modules["agent/skill_utils.py"] += hermesSkillUtilsStandIn
 	modules["hermes_cli/config.py"] += `def get_compatible_custom_providers(config):
     return config.get("custom_providers") or []
@@ -816,7 +828,7 @@ func TestAHermesRunsManagedScopeIsTheBoxsWithTheRunsKeysOver(t *testing.T) {
 			got.Model["default"] != "pinned-model" {
 			t.Errorf("the overlay = %+v, want the box's server and model beside the run's server", got)
 		}
-		if want := []string{"homeassistant", "web", "browser", "x_search"}; !slices.Equal(got.Agent.Disabled, want) {
+		if want := []string{"homeassistant", "cronjob", "web", "browser", "x_search"}; !slices.Equal(got.Agent.Disabled, want) {
 			t.Errorf("disabled toolsets = %v, want %v", got.Agent.Disabled, want)
 		}
 		if string(env) != "IT_PINNED=1\n" {
@@ -824,13 +836,13 @@ func TestAHermesRunsManagedScopeIsTheBoxsWithTheRunsKeysOver(t *testing.T) {
 		}
 	})
 	t.Run("a box's managed scope, web allowed", func(t *testing.T) {
-		if got, _, _ := install(t, scope, false); !slices.Equal(got.Agent.Disabled, []string{"homeassistant", "browser"}) {
+		if got, _, _ := install(t, scope, false); !slices.Equal(got.Agent.Disabled, []string{"homeassistant", "cronjob", "browser"}) {
 			t.Errorf("disabled toolsets = %v, want the box's and then Hermes's own browser", got.Agent.Disabled)
 		}
 	})
 	t.Run("no managed scope, web denied", func(t *testing.T) {
 		got, env, kept := install(t, nil, true)
-		if want := []string{"moa", "web", "browser", "x_search"}; !slices.Equal(got.Agent.Disabled, want) {
+		if want := []string{"moa", "cronjob", "web", "browser", "x_search"}; !slices.Equal(got.Agent.Disabled, want) {
 			t.Errorf("disabled toolsets = %v, want %v", got.Agent.Disabled, want)
 		}
 		if kept {

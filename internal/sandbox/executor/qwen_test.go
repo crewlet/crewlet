@@ -49,7 +49,7 @@ func writtenQwen(t *testing.T, req sandbox.RunRequest) (settings, helper map[str
 // FOLLOW ITS WIRING: the key in the settings and the shell's environment; the
 // bridge as `httpUrl` held to the question hold, its tools always offered;
 // managed memory on, its dream off; co-author trailer, statistics and updates
-// off, the chat file kept; ask and plan tools denied, agent offered; the run's
+// off, the chat file kept; ask, plan and scheduling tools denied, agent offered; the run's
 // skills named, a hook reporting a load; the note instruction last; the helper
 // told the routes and the bridge, nothing secret. A run wired to nothing has
 // no hook, skills or instruction; one handed no key signs in with the paid login.
@@ -79,7 +79,8 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	for _, d := range deny {
 		denied = append(denied, d.(string))
 	}
-	if want := []string{"ask_user_question", "enter_plan_mode", "exit_plan_mode"}; !slices.Equal(denied, want) {
+	if want := []string{"ask_user_question", "enter_plan_mode", "exit_plan_mode", "cron_create", "cron_list", "cron_delete",
+		"loop_wakeup"}; !slices.Equal(denied, want) {
 		t.Errorf("the settings deny %v, want %v", denied, want)
 	}
 	if skill := boxFile(t, b, p.QwenSkills()+"/crewlet-probe/SKILL.md"); !strings.Contains(skill, `name: "crewlet-probe"`) {
@@ -131,13 +132,13 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 // starts `node <helper> run <config> <session> <new|load>`, its session the
 // one the gate named, so an end request reaches the helper as SIGTERM, which
 // it answers with session/cancel; the run's text names QWEN_SYSTEM_IDENTITY_MD,
-// the channel that keeps Qwen Code's own prompt; models.dev is off; the
-// model is OPENAI_MODEL; memory has its own directory, keyed by the workspace.
+// the channel that keeps Qwen Code's own prompt; models.dev and the scheduler
+// are off; the model is OPENAI_MODEL; memory has its own workspace directory.
 //
 // Mutations, each red: start the helper outside launchHarness (no end
 // protocol); leave the session or its mode off its command line; name a
 // session the gate did not; pin QWEN_SYSTEM_MD to a file, which replaces the
-// prompt the identity file keeps; drop either memory variable.
+// prompt the identity file keeps; drop either memory variable or the cron pin.
 func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 	t.Parallel()
 	q := executor.QwenCode{}
@@ -158,7 +159,8 @@ func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 	}
 	if pins["QWEN_SYSTEM_IDENTITY_MD"] != p.System() || pins["QWEN_CODE_MODELS_DEV"] != "off" ||
 		pins["OPENAI_MODEL"] != "qwen3-coder-plus" || pins["QWEN_SYSTEM_MD"] != "false" ||
-		pins["QWEN_CODE_MEMORY_BASE_DIR"] != p.QwenMemoryDir() || pins["QWEN_CODE_MEMORY_PROJECT_SCOPE"] != "workspace" {
+		pins["QWEN_CODE_MEMORY_BASE_DIR"] != p.QwenMemoryDir() || pins["QWEN_CODE_MEMORY_PROJECT_SCOPE"] != "workspace" ||
+		pins["QWEN_CODE_DISABLE_CRON"] != "1" {
 		t.Errorf("the run pins %v", pins)
 	}
 	if again := q.Session(req); again.ID == session.ID {

@@ -48,7 +48,7 @@ const (
 	// AN AGENT SEAT'S OWN FOLLOW-UPS (ADR-0212): what it schedules for its own
 	// later turns, and the list of them, an agent's alone — see
 	// [rule.seatOnly].
-	ActionFollowUpSchedule Action = "schedule_followup"
+	ActionFollowUpSchedule Action = toolname.ScheduleFollowUp
 	ActionFollowUpsList    Action = "list_followups"
 	// A PERSON'S OWN FOLLOW-UPS: those agent seats keep working for them, every
 	// seat's in one read (the query registry's `followups_for_me`). DOTTED, as

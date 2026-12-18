@@ -24,6 +24,11 @@ func (p Paths) HermesSkills() string { return p.HermesHome() + "/skills" }
 // ([hermesPluginFiles]), a user plugin Hermes loads in its gateway.
 func (p Paths) HermesPlugin() string { return p.HermesHome() + "/plugins/" + hermesPluginName }
 
+// HermesCronOff is the directory Hermes loads the run's cron provider from
+// ([hermesCronOffName]), beside the plugin: the run's own copy, written over
+// whatever the home held under that name.
+func (p Paths) HermesCronOff() string { return p.HermesHome() + "/plugins/" + hermesCronOffName }
+
 // HermesManaged is the directory a Hermes run names as HERMES_MANAGED_DIR: the
 // box's own managed scope with the run's keys over it ([hermesInstallOverlay]),
 // merged over the box's configuration per leaf, so the run's MCP servers and

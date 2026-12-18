@@ -667,14 +667,22 @@ var kimiWebServices = []string{
 // 2.7.2 lists them (`tool_select.initialized`), less AskUserQuestion
 // (a headless run has nobody to answer; ask_and_wait is on the bridge),
 // ExitPlanMode (it asks for a plan's approval the same way) and
-// [kimiWorkflowTools]; with WebSearch, which a login's search service
-// registers. An allowlist, so a tool a later release adds is left out rather
-// than let in unread; a name Kimi does not know is only warned about.
+// [kimiCronTools] and [kimiWorkflowTools]; with WebSearch, which a login's
+// search service registers. An allowlist, so a tool a later release adds is
+// left out rather than let in unread; a name Kimi does not know is only warned
+// about.
 var kimiDefaultTools = []string{
-	"Agent", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "FetchURL",
-	"GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "SetGoalBudget", "Skill", "TaskList", "TaskOutput",
-	"TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Write", "select_tools",
+	"Agent", "Bash", "CreateGoal", "Edit", "FetchURL", "GetGoal", "Glob", "Grep", "Read",
+	"ReadMediaFile", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal",
+	"WaitFor", "WebSearch", "Write", "select_tools",
 }
+
+// kimiCronTools is Kimi Code's scheduling tools, whose prompt fires only while
+// the session lives, so never once the run ends (docs/concepts/code-sandbox.md,
+// "A run schedules nothing for later"): left out of every run's allowlist and
+// posted as the session's disabled_tools (kimi_driver.js), which, as for
+// [kimiWebTools], is what holds a subagent of the session to it.
+var kimiCronTools = []string{"CronCreate", "CronList", "CronDelete"}
 
 // kimiWorkflowTools is Kimi Code's multi-agent workflow, off in every run
 // (docs/concepts/llm-backends.md, "Workflows"): left out of every run's

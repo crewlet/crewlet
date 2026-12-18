@@ -376,7 +376,7 @@ var creditBoxes = map[string]func(t *testing.T) (*executor.Runner, sandbox.Sandb
 	// the script's other calls (the release, `muse mcp` and `muse plugins`
 	// wiring the run) only answer.
 	executor.MuseName: func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-		return standInBox(t, executor.NewMuse(), map[string]string{"muse": "#!/bin/sh\n" +
+		return standInBox(t, executor.NewMuse(), map[string]string{"muse": "#!/bin/sh\n" + museCronOffLive +
 			"case \"$1\" in --version) echo 'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;; exec) ;; *) exit 0;; esac\n" +
 			scenarioRun})
 	},
@@ -396,7 +396,7 @@ var creditBoxes = map[string]func(t *testing.T) (*executor.Runner, sandbox.Sandb
 	executor.HermesName: func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 		return standInBox(t, executor.NewHermes(), map[string]string{"hermes": "#!/bin/sh\n" +
 			"case \"$1\" in --version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;; chat) ;;\n" +
-			"--run-module) shift 4; [ \"$2\" != gate ] || { echo '{}' > \"$4\"; echo 'crewlet-carry ok'; exit 0; }; [ \"$2\" = overlay ] || exit 0; mkdir -p \"$4\" && cp \"$3\" \"$4/config.yaml\" && echo 'crewlet-carry ok'; exit 0;;\n" +
+			"--run-module) shift 4; [ \"$2\" != gate ] || { echo '{}' > \"$4\"; echo 'crewlet-carry ok'; exit 0; }; [ \"$2\" != cronoff ] || { echo 'crewlet-carry ok'; exit 0; }; [ \"$2\" = overlay ] || exit 0; mkdir -p \"$4\" && cp \"$3\" \"$4/config.yaml\" && echo 'crewlet-carry ok'; exit 0;;\n" +
 			"*) exit 0;; esac\n" + scenarioRun})
 	},
 	// One `pi` process is the run, and its bash tool's commands run under the

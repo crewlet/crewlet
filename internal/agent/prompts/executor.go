@@ -90,6 +90,18 @@ const workLeftRunningSection = "\n## Work still running when you finish" +
 	toolname.FinishRun + "`, where you have it: end the run, which stops them, or keep it open for them. " +
 	"Say nothing, and sub-agents are waited for and shells are stopped."
 
+// KeyFollowUps is the outline key of how a run comes back to work later.
+const KeyFollowUps = "followups"
+
+// followUpsSection is the one way a run comes back to work later, and why its
+// harness's own way is gone: internal/sandbox/executor switches every
+// harness's scheduling tools off, since a run ends with its turn. Said here as
+// well as in the tool's description, as [workLeftRunningSection] is, since a
+// harness may show its tools only once they are searched.
+const followUpsSection = "\n## Coming back to work later" +
+	"\nTo come back to this work later, schedule a turn of your own with `" + toolname.ScheduleFollowUp + "`. " +
+	"Your harness's own scheduling, cron and loop tools are off: your run ends with your turn, so nothing they set would fire."
+
 // KeyCodeHistory is the outline key of the guidance on answering questions
 // about the company's own code.
 const KeyCodeHistory = "code_history"
@@ -266,6 +278,11 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	b.Heading("escalation", BuildEscalationSection(in.AvailableTools)...)
 	if in.AsksHold {
 		b.Heading(KeyWorkLeftRunning, workLeftRunningSection)
+	}
+	// Gated on the tool, as the code sections are, so no seat is sent to a
+	// tool its surface lacks.
+	if slices.Contains(in.AvailableTools, toolname.ScheduleFollowUp) {
+		b.Heading(KeyFollowUps, followUpsSection)
 	}
 	// How to read fenced text, before any of it. Unconditional and constant
 	// ([provenance.StandingInstruction]): the token lives in the fences, so

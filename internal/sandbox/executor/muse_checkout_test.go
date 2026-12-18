@@ -23,11 +23,10 @@ import (
 // (session_id its own thread's) and twice as the main loop's (session_id
 // MUSE_SESSION_ID, the run's --session-id), recording each answer
 // (nested-sub, nested-1, nested-2) and the skills after them (skills-late).
-const museCheckoutStandIn = `#!/bin/sh
-printf '%s\n' "$*" >> "$HOME/muse-calls"
+const museCheckoutStandIn = "#!/bin/sh\n" + museCronOffLive + `printf '%s\n' "$*" >> "$HOME/muse-calls"
 case "$1" in
 --version) echo 'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;;
-plugins) [ "$2" != install ] || cp "$3/.muse-plugin/plugin.json" "$HOME/seen-plugin.json"; exit 0;;
+plugins) [ "$2" != install ] || case "$3" in *muse-notes-plugin) cp "$3/.muse-plugin/plugin.json" "$HOME/seen-plugin.json";; esac; exit 0;;
 exec) ;;
 *) exit 0;;
 esac
@@ -240,8 +239,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAMuseRun(t *testing.T) {
 // exec` starts, then does what $HOME/mode says: exit 0, exit 1, signal its
 // script as a teardown does (TERM, INT or HUP) and wait to be ended, or kill
 // its script outright.
-const museRestoreStandIn = `#!/bin/sh
-case "$1" in --version) echo 'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;; exec) ;; *) exit 0;; esac
+const museRestoreStandIn = "#!/bin/sh\n" + museCronOffLive + `case "$1" in --version) echo 'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;; exec) ;; *) exit 0;; esac
 for n in AGENTS.md CLAUDE.md; do
   if [ -e "$HOME/.config/muse/$n" ]; then echo "== $n"; cat "$HOME/.config/muse/$n"; fi
 done > "$HOME/seen-rules"

@@ -98,19 +98,25 @@ func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 	}
 }
 
-// A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS, AND ITS WEB WHERE THE ENTRY DENIES
-// IT, all on one --disallowedTools, which on 2.1.330 refused them under
-// bypassPermissions, in subagents too. The list takes values until the next
-// flag, so nothing but those names stands before one. Read off the argv the
-// harness was started with, since a run's script adds flags of its own.
+// A CLAUDE CODE RUN IS REFUSED ITS SCHEDULING, ITS WORKFLOWS, AND ITS WEB WHERE
+// THE ENTRY DENIES IT, all on one --disallowedTools, which on 2.1.330 refused
+// them under bypassPermissions, in subagents too: ScheduleWakeup and the three
+// Cron tools, Workflow, then both web tools. The list takes values until the
+// next flag, so nothing but those names stands before one. Read off the argv the
+// harness was started with, since a run's script adds flags of its own. Its
+// CLAUDE_CODE_DISABLE_CRON=1, over the seat's own value, removes the Cron tools
+// and the scheduler of `.claude/scheduled_tasks.json`, not ScheduleWakeup (2.1.310).
 //
 // Mutation: drop the list, leave a tool off it, or add a second one, in either
-// spelling, where the launch is built or where the script adds its flags.
-func TestAClaudeRunIsRefusedItsWorkflowsAndADeniedWeb(t *testing.T) {
+// spelling, where the launch is built or where the script adds its flags; or
+// drop the pin.
+func TestAClaudeRunIsRefusedItsSchedulingItsWorkflowsAndADeniedWeb(t *testing.T) {
 	t.Parallel()
-	for denied, want := range map[bool][]string{false: {"Workflow"}, true: {"Workflow", "WebFetch", "WebSearch"}} {
+	kept := []string{"ScheduleWakeup", "CronCreate", "CronList", "CronDelete", "Workflow"}
+	for denied, want := range map[bool][]string{false: kept, true: append(slices.Clone(kept), "WebFetch", "WebSearch")} {
 		runner, b := sessionBox(t, "2.1.330")
-		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied})
+		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied,
+			Env: map[string]string{"CLAUDE_CODE_DISABLE_CRON": "0"}})
 		argv := argvOf(t, b)
 		var lists [][]string
 		for i, arg := range argv {
@@ -133,6 +139,9 @@ func TestAClaudeRunIsRefusedItsWorkflowsAndADeniedWeb(t *testing.T) {
 		// ONE FLAG: nothing here says whether Claude Code joins a second list or drops the first.
 		if len(lists) != 1 || !slices.Equal(lists[0], want) {
 			t.Errorf("web denied %v: the run is refused %q, want one list of %q: %q", denied, lists, want, argv)
+		}
+		if env := strings.Split(boxFile(t, b, b.Home()+"/env"), "\n"); !slices.Contains(env, "CLAUDE_CODE_DISABLE_CRON=1") {
+			t.Errorf("web denied %v: the harness's environment lacks CLAUDE_CODE_DISABLE_CRON=1 over the seat's 0", denied)
 		}
 	}
 }

@@ -453,17 +453,18 @@ func TestTheKimiDriverReportsOnceAndSteersEachNoteUnderItsInboxID(t *testing.T) 
 	}
 }
 
-// A KIMI RUN'S BRIEF DISABLES ITS WORKFLOW, A WEB-DENIED RUN'S THE WEB TOOLS,
-// AND AN UNCAPPED RUN'S THE GOAL TOOLS, FOR THE WHOLE SESSION: AgentSwarm on
-// every run, FetchURL and WebSearch on a denied one, the four goal tools on one
-// with no turn cap, posted as the disabled_tools of the brief and of every
-// steered note, which every agent of the session is held to, a subagent
-// included (measured on 2.7.2); a capped run that keeps the web posts the
+// A KIMI RUN'S BRIEF DISABLES THE CRON TOOLS AND ITS WORKFLOW, A WEB-DENIED
+// RUN'S THE WEB TOOLS, AND AN UNCAPPED RUN'S THE GOAL TOOLS, FOR THE WHOLE
+// SESSION: the three Cron tools and AgentSwarm on every run, FetchURL and
+// WebSearch on a denied one, the four goal tools on one with no turn cap,
+// posted as the disabled_tools of the brief and of every steered note, which
+// every agent of the session is held to, a subagent included (measured on
+// 2.7.2); a capped run that keeps the web posts the Cron tools and the
 // workflow alone, so a carried session gets the others back.
 //
 // Mutation: post a list on every run that is not due on it, post none where it
 // is due, leave a tool off it, or post none with a note — a case fails.
-func TestAKimiRunsBriefDisablesWorkflowsTheWebOfADeniedRunAndTheGoalsOfAnUncappedOne(t *testing.T) {
+func TestAKimiRunsBriefDisablesCronWorkflowsTheWebOfADeniedRunAndTheGoalsOfAnUncappedOne(t *testing.T) {
 	for _, c := range []struct {
 		denied  bool
 		turnCap int
@@ -475,7 +476,7 @@ func TestAKimiRunsBriefDisablesWorkflowsTheWebOfADeniedRunAndTheGoalsOfAnUncappe
 		if code := kimiDriverEnds(t, cmd); code != 0 {
 			t.Fatalf("%+v: the driver exited %d, want 0:\n%s", c, code, stdout)
 		}
-		want := slices.Clone(kimiWorkflowTools)
+		want := slices.Concat(kimiCronTools, kimiWorkflowTools)
 		if c.denied {
 			want = append(want, kimiWebTools...)
 		}

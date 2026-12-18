@@ -136,8 +136,10 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 		// host, `direct` does not) beside the run env's credentials.
 		"--permission-mode", "bypassPermissions",
 	}
-	// ONE FLAG FOR EVERY TOOL REFUSED ([claudeDisallowedTools]), before "$@",
-	// whose first value is a flag, so the list takes these alone.
+	// ONE FLAG FOR EVERY TOOL REFUSED ([claudeDisallowedTools]): on 2.1.330,
+	// under bypassPermissions, each is "disabled for this session, in subagents
+	// as well as here". Before "$@", whose first value is a flag, so the list
+	// takes these alone.
 	parts = append(append(parts, "--disallowedTools"), claudeDisallowedTools(req)...)
 	parts = append(parts,
 		// WHAT THE SCRIPT DECIDED BY THE HARNESS'S RELEASE: the run's settings, and
@@ -297,14 +299,14 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 // ([claudeSessionLayout]), takes the feature away with its tool.
 var claudeWorkflowTools = []string{"Workflow"}
 
-// claudeDisallowedTools is every tool of Claude Code's own a run is refused: its
-// workflows, and the web where the entry denies it, as its runs on the engine
-// host have none. On 2.1.330, under bypassPermissions, each is refused as
-// "disabled for this session, in subagents as well as here"; a repository's
-// settings allowing a web tool, or an agent of its own listing it, did not bring
-// it back.
+// claudeDisallowedTools is every tool of Claude Code's own a run is refused, in
+// one order: its scheduling ([claudeSchedulingTools]), its workflows, and the
+// web where the entry denies it, as its runs on the engine host have none. On
+// 2.1.330, under bypassPermissions, each is refused as "disabled for this
+// session, in subagents as well as here"; a repository's settings allowing a
+// web tool, or an agent of its own listing it, did not bring it back.
 func claudeDisallowedTools(req sandbox.RunRequest) []string {
-	tools := slices.Clone(claudeWorkflowTools)
+	tools := slices.Concat(claudeSchedulingTools, claudeWorkflowTools)
 	if req.WebDenied {
 		tools = append(tools, "WebFetch", "WebSearch")
 	}
@@ -1116,6 +1118,16 @@ func (ClaudeCode) Pins(ctx context.Context, req sandbox.RunRequest, paths Paths)
 	return claudeSessionLayout(paths, window)
 }
 
+// claudeSchedulingTools is every tool of Claude Code's that schedules a prompt
+// for later, refused to every run with --disallowedTools: a run must bound and
+// account for the agent work it starts, and a scheduled prompt fires after the
+// run has ended, if ever (docs/concepts/code-sandbox.md, "A run schedules
+// nothing for later").
+// CLAUDE_CODE_DISABLE_CRON ([claudeSessionLayout]) removes the three Cron
+// tools and the scheduler that runs `.claude/scheduled_tasks.json`, but not
+// ScheduleWakeup (measured on 2.1.310), so the list names all four.
+var claudeSchedulingTools = []string{"ScheduleWakeup", "CronCreate", "CronList", "CronDelete"}
+
 // claudeProjectDir is the name every Claude Code run in a box files its
 // sessions under — `<config>/projects/crewlet/<session>.jsonl` — pinned as
 // CLAUDE_CODE_PROJECT_DIR_NAME ([claudeSessionLayout]). Unpinned, the harness names
@@ -1129,17 +1141,17 @@ func (ClaudeCode) Pins(ctx context.Context, req sandbox.RunRequest, paths Paths)
 const claudeProjectDir = "crewlet"
 
 // claudeSessionLayout is what the wrapper pins for every Claude Code run in a
-// box, over whatever the seat's role.sandbox.env, the image or a profile set
-// ([Harness.Pins]): CLAUDE_CONFIG_DIR, the box home's `.claude`
-// ([Paths.ClaudeConfigDir]), because the project directory is read only where it
-// is set (it moves `.claude.json` there, which the script links back to the
-// home's own, [claudeStateLink]; the login stays at `.claude/.credentials.json`,
+// box, over the seat's role.sandbox.env, the image or a profile ([Harness.Pins]):
+// CLAUDE_CONFIG_DIR, the home's `.claude` ([Paths.ClaudeConfigDir]), because the
+// project directory is read only where it is set (it moves `.claude.json` there,
+// linked back by [claudeStateLink]; the login stays at `.claude/.credentials.json`,
 // where a local box is seeded); CLAUDE_CODE_PROJECT_DIR_NAME, [claudeProjectDir],
 // so a transcript is `<config>/projects/crewlet/<session>.jsonl` whatever the
 // working directory (2.1.234+); auto memory off below the pinned settings; the
 // compaction window; no self-update (the package doc's "A box's release is
-// pinned"); no workflows ([claudeWorkflowTools]); and [claudeWaitCeiling]. The
-// transcript's trim is the script's ([claudeLocalGCFloor]).
+// pinned"); no cron (CLAUDE_CODE_DISABLE_CRON, [claudeSchedulingTools]); no
+// workflows ([claudeWorkflowTools]); and [claudeWaitCeiling]. The transcript's
+// trim is the script's ([claudeLocalGCFloor]).
 func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow) []Pinned {
 	return []Pinned{
 		{Name: "CLAUDE_CONFIG_DIR", Value: paths.ClaudeConfigDir()},
@@ -1154,6 +1166,7 @@ func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow) []Pinned {
 		// (2.1.312+), so no request carries more. The switches that move it are
 		// unset ([claudeCompactionOff]) and pinned in the settings.
 		{Name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", Value: strconv.Itoa(window.Tokens)},
+		{Name: "CLAUDE_CODE_DISABLE_CRON", Value: "1"},
 		{Name: "DISABLE_AUTOUPDATER", Value: "1"},
 		{Name: "CLAUDE_CODE_DISABLE_WORKFLOWS", Value: "1"},
 		{Name: claudeWaitCeiling, Value: "0"},
@@ -1222,8 +1235,8 @@ func newClaudePinnedSettings(env map[string]string) claudeSettings {
 // claudeSettingsPin is the `env` block of every pinned settings file
 // ([claudeSettingsPinFloor]): CLAUDE_CODE_AUTO_COMPACT_WINDOW at the window
 // [claudeSessionLayout] pins, the two compaction overrides and every resume
-// switch ([claudeResumeSwitches]) blank, DISABLE_AUTOUPDATER and
-// CLAUDE_CODE_DISABLE_WORKFLOWS 1, and [claudeWaitCeiling] 0.
+// switch ([claudeResumeSwitches]) blank, DISABLE_AUTOUPDATER, CLAUDE_CODE_DISABLE_CRON
+// and CLAUDE_CODE_DISABLE_WORKFLOWS 1, and [claudeWaitCeiling] 0.
 //
 // THE WRAPPER'S AND SCRIPT'S PINS AGAIN: the harness assigns every settings
 // source's `env` after it starts, a later source winning (2.1.310, 2.1.322), so a
@@ -1237,6 +1250,7 @@ func claudeSettingsPin(window sandbox.ExecutorWindow) map[string]string {
 		"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":     "",
 		"CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE": "",
 		"DISABLE_AUTOUPDATER":                 "1",
+		"CLAUDE_CODE_DISABLE_CRON":            "1",
 		"CLAUDE_CODE_DISABLE_WORKFLOWS":       "1",
 		claudeWaitCeiling:                     "0",
 		// THE SEAT'S MEMORY ON (ADR-0211), over the wrapper's "1"

@@ -580,6 +580,16 @@ func HermesCharged(stdout []byte) sandbox.Result {
 	return spent.on(res)
 }
 
+// HermesCronCheckEnd defines endcheck, which a Hermes run's end calls on a
+// cron check still running ([hermesCronCheckEnd]).
+const HermesCronCheckEnd = hermesCronCheckEnd
+
+// HermesCronCheck is the part of a Hermes run's script that refuses the run
+// unless Hermes would start the scheduler that fires nothing ([hermesCronCheck]).
+func HermesCronCheck(paths Paths, within, bound time.Duration) string {
+	return hermesCronCheck(paths, within, bound)
+}
+
 // OpenCodeUnanswered reports whether stdout, an OpenCode run's, says a request
 // had no answer as it ended.
 func OpenCodeUnanswered(stdout []byte) bool {

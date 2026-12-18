@@ -72,6 +72,16 @@ func (p Paths) MuseTakeConfigFresh() string { return p.WorkDir() + "/muse-take-f
 // the run's script installs and approves.
 func (p Paths) MuseNotesPlugin() string { return p.WorkDir() + "/muse-notes-plugin" }
 
+// MuseCronOffPlugin is the package of the plugin whose hook refuses Muse
+// Code's scheduling tools ([museCronOffManifest]), which the run's script
+// installs, approves and confirms live ([museCronOff]).
+func (p Paths) MuseCronOffPlugin() string { return p.WorkDir() + "/muse-cron-off-plugin" }
+
+// MuseCronOffInstall is Muse Code's answer to the script's install of the
+// plugin refusing its scheduling tools, whose `installed.package_sha256` the
+// active plugin must report for the run to start ([museCronOff]).
+func (p Paths) MuseCronOffInstall() string { return p.WorkDir() + "/muse-cron-off-install.json" }
+
 // MuseNotesInstall is Muse Code's answer to the script's install of the notes
 // plugin (`muse plugins install --json`), whose `installed.package_sha256`
 // every run of the plugin's hooks records as its `source_digest`: the confirm

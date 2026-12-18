@@ -601,6 +601,7 @@ func TestAContinuedClaudeSessionRunsUnderTheEnginesWindow(t *testing.T) {
 		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN":  "",
 		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP":  "",
 		"DISABLE_AUTOUPDATER":                  "1",
+		"CLAUDE_CODE_DISABLE_CRON":             "1",
 		"CLAUDE_CODE_DISABLE_WORKFLOWS":        "1",
 		"CLAUDE_CODE_DISABLE_AUTO_MEMORY":      "0",
 		"CLAUDE_CODE_POST_TURN_MEMORY":         "",

@@ -201,6 +201,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		b.WriteString(museGuard(paths, own))
 		watch = "museguard; museshells"
 	}
+	b.WriteString(museCronJobsGone(paths))
 	b.WriteString(museHeldOpen(paths))
 	b.WriteString(recordsDue())
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
@@ -1073,6 +1074,9 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err := writeMuseCheckouts(ctx, box, req, paths, nested, skipped); err != nil {
 		return "", err
 	}
+	if err := writeMuseCronOff(ctx, box, paths); err != nil {
+		return "", err
+	}
 	if f := freshSessionWiring(req, session); f != nil {
 		if err := writeMuseServers(ctx, box, paths.MuseServersFresh(), f.MCPServers, sessionNonce(session.Fresh)); err != nil {
 			return "", err
@@ -1149,17 +1153,17 @@ func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 }
 
 // museWiring is the part of a run's script that wires the box home's settings
-// before its harness starts: an earlier run's notes plugin removed, and this
-// run's installed and approved where it has one; and each of this run's MCP
-// servers recorded ([Paths.MuseServersAdded]) and added whole, beside the
-// home's own, an earlier run's gone already ([Muse.mendHome]). AN APPROVAL REWRITES THE
-// SETTINGS, dropping every server's `required` and `tool_timeout_sec`, while
-// `muse mcp add-json` keeps both (measured on 1.4.25), so the servers come
-// after it. A plugin Muse would not take leaves the run without its notes, as
-// its error stream says; a server it would not add fails the run.
-// The install's answer is kept whole ([Paths.MuseNotesInstall]) for the
-// confirm to read the package's digest from, and removed where the approval
-// failed.
+// before its harness starts: an earlier run's notes plugin removed, this run's
+// installed and approved where it has one; the plugin refusing Muse's
+// scheduling tools installed and confirmed live ([museCronOff]); and each of
+// this run's MCP servers recorded ([Paths.MuseServersAdded]) and added whole,
+// beside the home's own, an earlier run's gone already ([Muse.mendHome]). AN
+// APPROVAL REWRITES THE SETTINGS, dropping every server's `required` and
+// `tool_timeout_sec` (measured on 1.4.25), so the servers come after it. A
+// notes plugin Muse would not take leaves the run without its notes, as its
+// error stream says; a server it would not add fails the run. The install's
+// answer is kept whole ([Paths.MuseNotesInstall]) for the confirm to read the
+// package's digest from, and removed where the approval failed.
 func museWiring(paths Paths) string {
 	q := shellword.Quote
 	plugin := paths.MuseNotesPlugin()
@@ -1180,6 +1184,7 @@ func museWiring(paths Paths) string {
 	line(`    rm -f %s`, installed)
 	line(`  fi`)
 	line(`fi`)
+	b.WriteString(museCronOff(paths))
 	line(`for f in %s/*.json; do`, q(paths.MuseServers()))
 	line(`  [ -f "$f" ] || continue`)
 	line(`  n=${f##*/}; n=${n%%.json}`)
@@ -1378,15 +1383,15 @@ func museCapabilitiesBack(settings map[string]json.RawMessage, home []byte, file
 // login are kept.
 func (Muse) artifactFiles(p Paths) []string {
 	return []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
-		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
+		p.MuseNotesInstall(), p.MuseCronOffInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
 		p.MuseHomeRulesOwn()}
 }
 
 // artifactDirs is the directories a Muse Code run leaves of its own
-// ([artifactDirHolder]): its MCP servers, a fresh session's, and its plugin.
+// ([artifactDirHolder]): its MCP servers, a fresh session's, and its plugins.
 // Its skills are cleared by name ([writeMuseSkills]), beside the home's own.
 func (Muse) artifactDirs(p Paths) []string {
-	return []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin()}
+	return []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin(), p.MuseCronOffPlugin()}
 }
 
 // museChargeBytes is the fewest bytes a Muse Code session's brief is counted
