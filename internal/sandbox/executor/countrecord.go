@@ -292,10 +292,17 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 			// that, one its ends show nothing of may hide a request.
 			dropped := n <= int64(c.bound)
 			if dropped && n <= int64(c.rereadRoom-c.lines.kept()) {
-				if line, rerr := c.reread(ctx, box, c.lines.taken-n, n); rerr == nil {
-					t.Line(bytes.TrimRight(line, "\r\n"))
-					return nil
+				line, rerr := c.reread(ctx, box, c.lines.taken-n, n)
+				if rerr != nil {
+					// A RE-READ THAT FAILED leaves the line to the next read,
+					// the record rewound to the line's start.
+					c.seen--
+					c.lines.rewind(n)
+					return fmt.Errorf("executor: reading again a line of the run's record dropped for room: %w",
+						rerr)
 				}
+				t.Line(bytes.TrimRight(line, "\r\n"))
+				return nil
 			}
 			shown := t.requests() + t.undecided()
 			t.Skipped(LongLine{Size: n, Bound: c.bound, Head: head, Tail: tail})

@@ -34,7 +34,7 @@ type spawnedRecords struct {
 	readAt   []int
 	dueSince []int
 	reads    int
-	// rootSince is dueSince of the main record, which every read reads.
+	// rootSince is dueSince of the main record, which every read is due to read.
 	rootSince int
 	// absent marks a record a whole listing did not name whose last read
 	// found no bytes: it is read after every other due record.
@@ -90,17 +90,18 @@ const (
 // ([sandbox.RequestCount.Unjudgeable]).
 const spawnedWaitMost = spawnedOverdueReads + spawnedRecordsMost/spawnedOverdueShare
 
-// spawnedHeldBytes bounds what a live count keeps between reads, its main
-// record's ([spawnedRecords.read]) and every sub-agent's: each record's
+// spawnedHeldBytes bounds what a live count the watch judges keeps between
+// reads, the line bound ([maxLineBytes]) and one read past it: each record's
 // count, its tally's ids ([recordCount.measured]), its reader's buffers
 // ([streamLines.kept]) and the count's bookkeeping of it
 // ([spawnedRecords.booked]), a record named in a read charged from that read.
 // Within a read a line read whole again is held in what is left of it, and
-// the count may pass it by one record's tally growth and what the records
-// named add; a count still past it once its lines are dropped is unjudged
-// ([sandbox.RequestCount.Unjudgeable]), as is a read leaving a record for
-// room only what no read frees holds. It is the line bound one record's line
-// may be held to ([maxLineBytes]) and one read past it ([recordReadBytes]).
+// the count may pass it by one record's tally growth, what the records named
+// add, and what the record being read reads in it, up to 8 MiB
+// ([recordReadBytes]), until its line is dropped; still past it once its lines
+// are dropped, it is unjudged ([sandbox.RequestCount.Unjudgeable]). A record
+// that cannot keep its ends ([lineEndsBytes]) is left unread, and where what
+// no read frees leaves no room for those ends, the read is unjudged.
 const spawnedHeldBytes = maxLineBytes + recordReadBytes
 
 // followed reports whether the count follows path.
