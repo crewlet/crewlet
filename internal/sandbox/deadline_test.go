@@ -118,7 +118,7 @@ func TestARunEndedAtItsDeadlineIsCollectedWithWhatItDid(t *testing.T) {
 // so, or else its script heard the request or its record names one), it fails
 // citing the wall-clock cap and is never parked on its question. A job that
 // finished before the collection read it is collected as finished: not asked,
-// not swept, whatever the poll could say.
+// whatever the poll could say, and what it left is swept.
 //
 // Mutation: read ENDED off the job being over, off the poll alone, or without
 // the job's own record of the request; mark every unsure poll or every
@@ -194,9 +194,9 @@ func TestACappedRunStillSaysItWasCutOffAtItsCap(t *testing.T) {
 				t.Fatalf("the job was asked to end %d times, want %d: asked wherever its poll did not find "+
 					"it over", asks, tc.asks)
 			}
-			if tc.asks == 0 && len(box.JobCalls()) != 0 {
-				t.Fatalf("the job that finished by itself saw %q; want it collected as any finished job is, "+
-					"nothing of it asked or swept", box.JobCalls())
+			if want := []string{"kill " + launched.CommandID}; tc.asks == 0 && !slices.Equal(box.JobCalls(), want) {
+				t.Fatalf("the job that finished by itself saw %q, want %q: collected as any finished job is, "+
+					"not asked to end, and what it left swept", box.JobCalls(), want)
 			}
 			calls := rig.resumer.calls()
 			if len(calls) != 1 {

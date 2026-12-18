@@ -1095,6 +1095,8 @@ type Engine struct {
 	usageSettled func()
 	// resumeGate is Options.resumeGate.
 	resumeGate func(sandbox.TurnGate) sandbox.TurnGate
+	// controlHandler is Options.controlHandler.
+	controlHandler func(queue.Handler) queue.Handler
 	// turns is how many turns this node runs at once, node.max_concurrent
 	// as its gate resolves it, read at boot since the coordinator is built
 	// before the node: the reads of its runs' boxes it makes at once
@@ -1167,7 +1169,7 @@ type Engine struct {
 	runWaits runWaits
 
 	// waitsTold is what each wake waiting behind a busy seat was told of why
-	// it waits, so a person is told each reason once (foldin.go).
+	// it waits, so a person is told each reason once (waittold.go).
 	waitsTold waitsTold
 	// receipts is where a running turn's take of a message is recorded on
 	// its receipt (wakereceipt.go); nil records through this node's chat
@@ -1472,6 +1474,11 @@ type Options struct {
 	// ([Engine.turnGate]), nil for the node's admission as it stands, so a case
 	// can refuse a resume on a condition it cannot produce on demand.
 	resumeGate func(sandbox.TurnGate) sandbox.TurnGate
+	// controlHandler wraps each seat's sandbox control handler
+	// ([Engine.prepareSeatSandbox]), nil for none, so a case can wait on that
+	// handler returning, never on the queue's whole in-flight count, which
+	// every other attachment's handlers move too.
+	controlHandler func(queue.Handler) queue.Handler
 
 	// mirrorSeams stands between a Gitlet node's mirrors and the options they
 	// are built with ([mirror.Options]), nil for none, so a case about the
@@ -1795,6 +1802,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		usageEvery:          opts.usageEvery,
 		usageSettled:        opts.usageSettled,
 		resumeGate:          opts.resumeGate,
+		controlHandler:      opts.controlHandler,
 		turns:               node.TurnsAtOnce(opts.Bootstrap.Node.MaxConcurrent),
 		sandboxSeats:        map[string]bool{},
 		bridge:              bridge,
