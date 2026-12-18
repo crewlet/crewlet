@@ -415,14 +415,16 @@ func isRequester(run sandbox.PendingRun, o wakeOrigin) bool {
 	return somebody(writes) && writes.Same(runAs(run)) && !pinApart(run, o)
 }
 
-// pinApart reports whether o is a write for run's own requester under another
-// pin than the run's ([types.SamePin]). ONE PIN, ONE TURN (ADR-0109): it is
-// another writer's, never the requester's nor a lead's ([Engine.relationsOf]),
-// so it is never triaged into the run. A person's own message carries no
-// carrier, and at most what they hold now, so it is never apart.
+// pinApart reports whether o is a write for the seat run works for under
+// another pin than the run's ([types.SamePin]), whatever login either carried.
+// ONE PIN, ONE TURN (ADR-0109): it is another writer's, never the requester's
+// nor a lead's ([Engine.relationsOf]), so it is never triaged into the run. A
+// person's own message carries no carrier, and at most what they hold now, so
+// it is never apart.
 func pinApart(run sandbox.PendingRun, o wakeOrigin) bool {
 	writes, runs := o.as(run.AgentHandle), runAs(run)
-	return o.workingFor != nil && writes.Same(runs) && !types.SamePin(writes.Within, runs.Within)
+	return o.workingFor != nil && writes.Kind == types.ActsAsSeat && runs.Kind == types.ActsAsSeat &&
+		writes.Seat == runs.Seat && !types.SamePin(writes.Within, runs.Within)
 }
 
 // routeMemo is what a router remembers across reads, by job: the wakes

@@ -173,13 +173,15 @@ func TestAWriterWhoseCarrierComposesToNobodyIsNeitherLeadNorRequester(t *testing
 }
 
 // A WRITE FOR THE REQUESTER UNDER ANOTHER PIN IS NEVER A LEAD'S (ADR-0109):
-// run-1 works for chief, which leads swe, under worklet; ops writing for chief
-// under doclet is neither the requester nor a lead, so it is never weighed and
-// waits as another writer's, while the same write under worklet is the
-// requester's, and boss, a lead writing as themselves, is still a lead.
+// a run works for chief, which leads swe, under worklet, or unpinned with a
+// login its request carried; ops writing for chief under doclet or none is
+// neither the requester nor a lead, so it is never weighed and waits as another
+// writer's, while the same write under worklet is the requester's, and boss, a
+// lead writing as themselves, is still a lead.
 //
-// Mutation: read the lead from the carrier's seat whatever its pin, or drop
-// the pin from the requester check, and a case goes red.
+// Mutation: read the lead from the carrier's seat whatever its pin, compare
+// the login as well as the seat, or drop the pin from the requester check, and
+// a case goes red.
 func TestAWriteForTheRequesterUnderAnotherPinIsNeverALeads(t *testing.T) {
 	t.Parallel()
 	r := newTriageRig(t)
@@ -187,18 +189,26 @@ func TestAWriteForTheRequesterUnderAnotherPinIsNeverALeads(t *testing.T) {
 	chiefUnder := func(grants ...iam.Grant) *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "chief", Grants: &grants}
 	}
-	run := sandbox.PendingRun{AgentHandle: "swe", Requester: "ops", ConversationKey: "chat:C1",
+	pinned := sandbox.PendingRun{AgentHandle: "swe", Requester: "ops", ConversationKey: "chat:C1",
 		WorkingFor: chiefUnder(iam.GrantWorklet)}
+	login := sandbox.PendingRun{AgentHandle: "swe", Requester: "chief", RequesterLogin: "token:ci",
+		ConversationKey: "chat:C1"}
 	for _, tc := range []struct {
 		name            string
+		run             sandbox.PendingRun
 		o               wakeOrigin
 		lead, requester bool
 	}{
-		{"ops for chief under doclet", wakeOrigin{requester: "ops", workingFor: chiefUnder(iam.GrantDoclet)}, false, false},
-		{"ops for chief under none", wakeOrigin{requester: "ops", workingFor: chiefUnder()}, false, false},
-		{"ops for chief under worklet", wakeOrigin{requester: "ops", workingFor: chiefUnder(iam.GrantWorklet)}, true, true},
-		{"boss as themselves", wakeOrigin{requester: "boss"}, true, false},
+		{"ops for chief under doclet", pinned, wakeOrigin{requester: "ops", workingFor: chiefUnder(iam.GrantDoclet)},
+			false, false},
+		{"ops for chief under none", pinned, wakeOrigin{requester: "ops", workingFor: chiefUnder()}, false, false},
+		{"ops for chief under worklet", pinned, wakeOrigin{requester: "ops", workingFor: chiefUnder(iam.GrantWorklet)},
+			true, true},
+		{"boss as themselves", pinned, wakeOrigin{requester: "boss"}, true, false},
+		{"ops for chief under doclet, to chief's run with a login", login,
+			wakeOrigin{requester: "ops", workingFor: chiefUnder(iam.GrantDoclet)}, false, false},
 	} {
+		run := tc.run
 		tc.o.conversation = "chat:C1"
 		rel := r.e.relationsOf(t.Context(), "swe", run, tc.o, false)
 		if rel.lead != tc.lead || isRequester(run, tc.o) != tc.requester {
