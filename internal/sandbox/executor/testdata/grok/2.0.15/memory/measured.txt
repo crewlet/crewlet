@@ -1,5 +1,6 @@
 # grok build 2.0.15, memory-v2 on as a box starts it: the box's flags with --memory-flush and without --no-memory,
-# GROK_MEMORY=1, GROK_TURN_SUMMARY=0, in a home outside any repository and outside /tmp, against a stand-in model
+# GROK_MEMORY=1 (in the rounds before the switch moved to the settings file; the switches below measure that file),
+# GROK_TURN_SUMMARY=0, in a home outside any repository and outside /tmp, against a stand-in model
 # (10 tokens in, 5 out a request) that scripts the model's calls and holds a capture's answer where a case says.
 #
 # Where it keeps its memory, under ~/.grok/memory-v2:
@@ -44,7 +45,45 @@
 # manual_dream_enabled set true under [memory_v2] in ~/.grok/config.toml (12 notes 40 days old in each inbox, watched
 # 30 s). grok memory offers only `clear`. No headless way to start Dream was found, so its requests were never seen.
 #
-# Memory off, no memory-v2 made: a home under /tmp; a home under TMPDIR (/dev/shm/p3g/tmproot) outside /tmp.
+# What turns memory on (no GROK_MEMORY unless said, --memory-flush):
+#   ~/.grok/config.toml [memory_v2] enabled = true                 on
+#   [memory_v2] enabled = false                                    off: exit 1, the error stream's last line
+#                                                                  "Error: memory flush skipped: Memory is turned off
+#                                                                  for this session."
+#   [memory_v2] enabled = true, GROK_MEMORY=0                      off
+#   nothing                                                        off (the stand-in saw /v1/api-key, /v1/models and
+#                                                                  /v1/responses alone: the remote setting unmeasured)
+#   [memory] enabled = true                                        on
+#   [memory_v2] enabled = false, GROK_MEMORY=1                     on
+#   [memory] enabled = false                                       off
+# (Read in the binary, its layers in order: requirement env system_managed_config managed_config user_config
+# env_overlay remote default.)
+#
+# The main request names the memory: both scopes' topics/ and observations/_inbox/ by their full paths, with
+# what to save in each.
+#
+# Interrupting grok (SIGINT) 2 s after its turn settled, a capture held 20 s, --memory-flush: grok exited at once,
+# exit 1, "Error: memory flush failed: memory: a request to Grok's background service failed: transport error";
+# no observation written.
+#
+# A capture held 125 s, --memory-flush: exit 1 after 243 s, "Memory flush did not finish"; the daemon log's
+# "[memory] memory capture failed" at attempt 1 and attempt 2, each "class":"timeout", "extraction model timed out
+# after 120 seconds"; 2 daemon usage lines, the session's title and main request: a timed-out attempt writes none.
+# A capture held 5 s, no --memory-flush: "Model call result rejected ... AbortError: The model call was aborted",
+# then "[memory] memory capture failed ... "class":"model" ... [canceled] side inference cancelled"; 2 usage lines.
+#
+# Memory off, no memory-v2 made, for a home grok also started in: under /tmp; /tmp/p3x with TMPDIR elsewhere;
+# under /var/tmp; under TMPDIR (/dev/shm/p3g/tmproot) outside /tmp; equal to TMPDIR; a link into /tmp. On for a
+# home holding TMPDIR, and for one under /dev/shm. The start directory decides, not the home: a plain home
+# started in /tmp/p3c off; a home /tmp/p3h9 started in a plain directory on; a plain home started in TMPDIR off;
+# TMPDIR unset, a plain home on.
+#
+# A capture job's row (capture_jobs, running) is in the workspace database by the time grok logs "agent-host live
+# turn settled" (sampled each 0.1 s, twice), and completed or failed before grok exits.
+#
+# A capture timed out, or cancelled as grok exits, logs "Model call result rejected ... AbortError" for each
+# attempt (capture-timed-out.daemon-log.txt, capture-cancelled.daemon-log.txt); a capture answered unreadably
+# twice logs a usage line for each attempt, each its own invocationId (capture-retried.daemon-log.txt).
 #
 # A web search: the stream's line {"type":"tool_call",...,"title":"web_search","kind":"web_search",
 # "toolName":"web_search",...}.

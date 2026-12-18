@@ -1591,10 +1591,11 @@ const noSeatInbox queue.Attachment = 0
 //
 // Mutation, each red: answer from the first member alone (the mixed chains
 // lose a keeper or their note); drop Unkept (the OpenCode chain is told its
-// memory stays).
+// memory stays); judge Grok by its runner alone (the chain whose boxes lie
+// under /tmp names it).
 func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	t.Parallel()
-	agyNote := executor.MemoryNotes([]string{executor.AntigravityCLIName})
+	agyNote := executor.MemoryNotes([]executor.MemoryMember{{Runner: executor.AntigravityCLIName}})
 	if agyNote == "" {
 		t.Fatal("Antigravity CLI's memory row carries no note")
 	}
@@ -1602,10 +1603,12 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	agyAgain := chainMember{key: "agy2", agent: executor.AntigravityCLIName, model: "gemini-3-flash"}
 	claude := chainMember{key: "cc", agent: "claude-code", model: "opus"}
 	oc := chainMember{key: "oc", agent: executor.OpenCodeName, model: "open-model"}
+	grok := chainMember{key: "grok", agent: executor.GrokName, model: "grok-code"}
 	for name, tc := range map[string]struct {
 		members []chainMember
 		want    prompts.SeatMemory
 		asks    bool
+		home    string
 	}{
 		"antigravity alone": {members: []chainMember{agy},
 			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}, asks: true},
@@ -1618,19 +1621,27 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		"claude code, then opencode": {members: []chainMember{claude, oc},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
 		"opencode alone": {members: []chainMember{oc}, want: prompts.SeatMemory{Unkept: true}},
+		// A CELL WHOSE BOX HOMES ARE TEMPORARY keeps no Grok memory.
+		"grok in a container's home": {members: []chainMember{grok},
+			want: prompts.SeatMemory{Keepers: []string{"Grok Build"}}},
+		"grok, its boxes under /tmp": {members: []chainMember{grok, claude}, home: "/tmp/crewlet/sandboxes/boxes",
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
 			asks := sandbox.NewFakeRunner(executor.AntigravityCLIName)
 			asks.HoldAsks = true
+			provider := sandbox.NewFakeProvider()
+			provider.Home = tc.home
 			manager, err := sandbox.NewManager(sandbox.ManagerOptions{
-				Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
+				Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},
 				DefaultPlacement: sandbox.Direct,
 				Runners: map[string]sandbox.Runner{
 					executor.AntigravityCLIName: asks,
 					"claude-code":               sandbox.NewFakeRunner("claude-code"),
 					executor.OpenCodeName:       sandbox.NewFakeRunner(executor.OpenCodeName),
+					executor.GrokName:           sandbox.NewFakeRunner(executor.GrokName),
 				},
 			})
 			if err != nil {

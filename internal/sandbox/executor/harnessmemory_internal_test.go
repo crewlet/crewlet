@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -197,11 +199,11 @@ func memoryScopePaths(paths Paths) []string {
 // [harnessMemory] pins is in what its runner's launch writes at that layer,
 // at the row's value: Claude Code's pinned `--settings` copy, Qwen Code's
 // system-tier settings, Codex's `-c` command line, Grok's command line and
-// environment and Hermes's managed overlay. A row's word for its layer is thus
+// settings file and Hermes's managed overlay. A row's word for its layer is thus
 // the launch's, not a claim beside it.
 //
 // Mutations, each red: drop `features.memories=false` from codexPosture; drop
-// `--memory-flush` from grokScript or GROK_MEMORY from Grok's pins; leave
+// `--memory-flush` from grokScript or memory_v2.enabled from grokConfig; leave
 // autoDreamEnabled out of Claude Code's pinned copy; pin a row's switch at a
 // layer its launch does not write.
 func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
@@ -215,7 +217,7 @@ func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 		CodexName:    {layerCLIFlag: codexOverrides(codexPosture(req))},
 		HermesName:   {layerManaged: flatSettings(t, hermesOverlayOf(t))},
 		GrokName: {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace)),
-			layerEnv: pinnedEnv(Grok{}.Pins(t.Context(), req, paths))},
+			layerSettingsFile: flatSettings(t, grokSettingsOf(t))},
 	}
 	pins := 0
 	for name, row := range harnessMemory {
@@ -373,14 +375,79 @@ func TestEveryMemoryBackgroundNamesItsReader(t *testing.T) {
 	}
 }
 
-// pinnedEnv is each variable a runner pins over the box's, by its name: a pin
-// at the environment layer is one of these.
-func pinnedEnv(pins []Pinned) map[string]string {
-	out := map[string]string{}
-	for _, p := range pins {
-		out[p.Name] = p.Value
+// EVERY MEMORY THE LAUNCH KEEPS OFF SAYS WHY: a row whose store is off, whose
+// background calls are off, or one of whose pins keeps a pass off names what it
+// keeps off and why (Off), and no other row says it, so each switch ADR-0211's
+// amendment has yet to turn on is stated where its row is read.
+//
+// Mutation, red: empty a row's Off, or set one on a row keeping nothing off.
+func TestEveryMemoryTheLaunchKeepsOffSaysWhy(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		row  memoryStore
+		want bool
+	}{
+		{"off store, said", memoryStore{State: memoryOff, Off: "why"}, true},
+		{"off store, unsaid", memoryStore{State: memoryOff}, false},
+		{"off calls, unsaid", memoryStore{State: memoryOn, Background: backgroundOff}, false},
+		{"a pass pinned false, unsaid", memoryStore{State: memoryOn, Background: backgroundCounted,
+			Pins: []memoryPin{{Setting: "dream", Value: "false", Off: true}}}, false},
+		{"a pass pinned off, said", memoryStore{State: memoryOn, Pins: []memoryPin{{Setting: "nudge", Value: "0",
+			Off: true}}, Off: "why"}, true},
+		{"a store pinned on with a 0, unsaid", memoryStore{State: memoryOn,
+			Pins: []memoryPin{{Setting: "DISABLE", Value: "0"}}}, true},
+		{"nothing off, said", memoryStore{State: memoryOn, Background: backgroundUncounted,
+			Pins: []memoryPin{{Setting: "on", Value: "true"}}, Off: "why"}, false},
+		{"nothing off, unsaid", memoryStore{State: memoryOn, Background: backgroundNone}, true},
+	} {
+		if got := offSaid(c.row); got != c.want {
+			t.Errorf("%s: a row's Off read as said where due %v, want %v", c.name, got, c.want)
+		}
 	}
-	return out
+	for name, row := range harnessMemory {
+		if !offSaid(row) {
+			t.Errorf("%s keeps %q off by its row (State %s, Background %s), and its Off says %q: say what it "+
+				"keeps off and why, exactly where something is", name, keptOff(row), row.State, row.Background, row.Off)
+		}
+	}
+}
+
+// keptOff is the pins of row that keep something off.
+func keptOff(row memoryStore) []string {
+	var off []string
+	for _, p := range row.Pins {
+		if p.Off {
+			off = append(off, p.Setting)
+		}
+	}
+	return off
+}
+
+// offSaid reports whether row's Off is set exactly where it keeps something
+// off.
+func offSaid(row memoryStore) bool {
+	due := row.State == memoryOff || row.Background == backgroundOff || len(keptOff(row)) > 0
+	return due == (row.Off != "")
+}
+
+// grokSettingsOf is a Grok run's settings file in a box whose own sets no
+// memory key, decoded.
+func grokSettingsOf(t *testing.T) map[string]any {
+	t.Helper()
+	own, err := grokConfig(nil, "n", "/rules", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, _, err := grokMergeConfig(nil, own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]any{}
+	if _, err := toml.Decode(string(merged), &settings); err != nil {
+		t.Fatal(err)
+	}
+	return settings
 }
 
 // hermesOverlayOf is a Hermes run's overlay with no server, as JSON.
@@ -479,6 +546,7 @@ func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 		"second": {State: memoryOn, Told: "SECOND keeps it there."},
 		"silent": {State: memoryOn},
 		"off":    {State: memoryOff, Told: "OFF would say this."},
+		"homed":  {State: memoryOn, Told: "HOMED keeps it.", HomeOff: func(h string) bool { return h == "/scratch" }},
 	}
 	for _, tc := range []struct {
 		chain []string
@@ -489,9 +557,45 @@ func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 		{[]string{"told", "told"}, "TOLD keeps it here."},
 		{[]string{"second", "silent", "told", "second"}, "SECOND keeps it there.\nTOLD keeps it here."},
 		{[]string{"off", "unknown"}, ""},
+		{[]string{"homed"}, "HOMED keeps it."},
+		{[]string{"homed@/scratch"}, ""},
 	} {
-		if got := memoryNotes(rows, tc.chain); got != tc.want {
+		if got := memoryNotes(rows, membersOf(tc.chain)); got != tc.want {
 			t.Errorf("chain %v: note %q, want %q", tc.chain, got, tc.want)
+		}
+	}
+}
+
+// membersOf is a chain's members, each `runner` or `runner@home`.
+func membersOf(chain []string) []MemoryMember {
+	members := make([]MemoryMember, len(chain))
+	for i, m := range chain {
+		runner, home, _ := strings.Cut(m, "@")
+		members[i] = MemoryMember{Runner: runner, Home: home}
+	}
+	return members
+}
+
+// GROK BUILD KEEPS NO MEMORY FOR A CELL WHOSE BOX HOMES LIE IN A TEMPORARY
+// DIRECTORY (measured: memory off under /tmp and /var/tmp), so the seat's prompt
+// names it no keeper there, and names it in a container's home or a direct
+// cell's under the operator's home.
+//
+// Mutation, red: drop Grok's HomeOff, match /tmpfoo, or drop /var/tmp.
+func TestGrokKeepsNoMemoryInACellWhoseHomesAreTemporary(t *testing.T) {
+	t.Parallel()
+	for home, kept := range map[string]bool{
+		sandbox.DefaultHome:                 true,
+		"/home/op/.crewlet/sandboxes/boxes": true,
+		"/tmpfoo/boxes":                     true,
+		"":                                  true,
+		"/tmp":                              false,
+		"/tmp/crewlet/boxes":                false,
+		"/var/tmp/boxes":                    false,
+	} {
+		keepers, _ := MemoryKeepers([]MemoryMember{{Runner: GrokName, Home: home}})
+		if got := slices.Contains(keepers, "Grok Build"); got != kept {
+			t.Errorf("a cell whose homes lie at %q: Grok Build named a keeper %v, want %v", home, got, kept)
 		}
 	}
 }
@@ -503,10 +607,11 @@ func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 func TestAChainsMemoryKeepersNameEachCarryingHarnessOnceAndSayWhereNone(t *testing.T) {
 	t.Parallel()
 	rows := map[string]memoryStore{
-		"a":    {State: memoryOn, Name: "A Code"},
-		"b":    {State: memoryOn, Name: "B Agent"},
-		"off":  {State: memoryOff},
-		"none": {State: memoryNone},
+		"a":     {State: memoryOn, Name: "A Code"},
+		"b":     {State: memoryOn, Name: "B Agent"},
+		"off":   {State: memoryOff},
+		"none":  {State: memoryNone},
+		"homed": {State: memoryOn, Name: "Homed", HomeOff: func(h string) bool { return h == "/scratch" }},
 	}
 	for _, tc := range []struct {
 		chain   []string
@@ -518,8 +623,11 @@ func TestAChainsMemoryKeepersNameEachCarryingHarnessOnceAndSayWhereNone(t *testi
 		{[]string{"b", "off", "a"}, []string{"B Agent", "A Code"}, true},
 		{[]string{"none"}, nil, true},
 		{[]string{"unknown", "a"}, []string{"A Code"}, true},
+		{[]string{"homed@/home/user", "a"}, []string{"Homed", "A Code"}, false},
+		{[]string{"homed@/scratch", "a"}, []string{"A Code"}, true},
+		{[]string{"homed@/scratch", "homed@/home/user"}, []string{"Homed"}, true},
 	} {
-		keepers, unkept := memoryKeepers(rows, tc.chain)
+		keepers, unkept := memoryKeepers(rows, membersOf(tc.chain))
 		if !slices.Equal(keepers, tc.keepers) || unkept != tc.unkept {
 			t.Errorf("chain %v: keepers %q, unkept %v; want %q, %v", tc.chain, keepers, unkept, tc.keepers, tc.unkept)
 		}
@@ -534,7 +642,7 @@ func TestAChainsMemoryKeepersNameEachCarryingHarnessOnceAndSayWhereNone(t *testi
 // the 20,000-token rules budget it measured (testdata/agy/1.5.30/memory).
 func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 	t.Parallel()
-	all := memoryNotes(harnessMemory, Names())
+	all := memoryNotes(harnessMemory, membersOf(Names()))
 	if !prompts.MemoryNoteFits(all) {
 		t.Errorf("the runners' memory notes together are ~%d code points, past the %d tokens the "+
 			"executor prompt's budget charges for them (prompts.MemoryNoteTokens): shorten a note, "+

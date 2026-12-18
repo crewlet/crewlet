@@ -84,7 +84,7 @@ var grokLimitWords = []string{"status 402 Payment Required", "Some resource has 
 const grokRecordMark = "crewlet.main_record"
 
 // grokMemoryMark is the type of the line a run's script adds to its stream
-// where the run's memory-v2 Dream ran ([grokMemoryWritten]).
+// where a memory-v2 Dream started in the run ([grokMemoryWritten]).
 const grokMemoryMark = "crewlet.grok_memory"
 
 // grokUnsavedMark is the type of the line a run's script adds to its stream
@@ -95,6 +95,21 @@ const grokUnsavedMark = "crewlet.grok_memory_unsaved"
 // --memory-flush gave up on.
 const grokUnsavedNote = "Grok Build gave up capturing this turn into its memory (--memory-flush), so no " +
 	"observation of it was saved"
+
+// grokMemoryOffMark is the type of the line a run's script adds to its stream
+// where Grok kept its memory off for the session ([grokFlushSkipped]), `"why":
+// "temp"` where the launch found Grok starting in a temporary directory.
+const grokMemoryOffMark = "crewlet.grok_memory_off"
+
+// grokMemoryOffNote and grokMemoryTempNote are what the run's transcript says
+// of a run whose memory Grok kept off: by a setting, or for where it starts.
+const (
+	grokMemoryOffNote = "Grok Build kept its memory off for this run, as a setting of the box's or its " +
+		"account's says, so it read none of the seat's memory and saved nothing to it"
+	grokMemoryTempNote = "Grok Build kept its memory off for this run, as it does where it starts in a " +
+		"temporary directory (under /tmp, /var/tmp or TMPDIR), as it does in this box's home, so it read none " +
+		"of the seat's memory and saved nothing to it"
+)
 
 // grokEvents decodes a Grok Build run's stream ([Decoder]): its answer, the
 // words of the main agent's last request that called no tool, off the main
@@ -221,6 +236,12 @@ func (d *grokEvents) Line(line []byte) {
 		return
 	case bytes.Equal(trimmed, []byte(`{"type":"`+grokUnsavedMark+`"}`)):
 		d.transcript.add(activityline.Words(activityline.TagNote, grokUnsavedNote))
+		return
+	case bytes.Equal(trimmed, []byte(`{"type":"`+grokMemoryOffMark+`"}`)):
+		d.transcript.add(activityline.Words(activityline.TagNote, grokMemoryOffNote))
+		return
+	case bytes.Equal(trimmed, []byte(`{"type":"`+grokMemoryOffMark+`","why":"temp"}`)):
+		d.transcript.add(activityline.Words(activityline.TagNote, grokMemoryTempNote))
 		return
 	case bytes.Equal(trimmed, []byte(`{"type":"`+grokUsageMark+`"}`)):
 		d.daemon.read = true
