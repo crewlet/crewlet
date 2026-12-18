@@ -82,7 +82,7 @@ var errHarnessReplan = errors.New("executordomain: the harness's files changed s
 // ApplyHarnessTurn applies one turn's capture of a seat's harness files onto
 // what the set keeps now ([executorkeep.Merge]), entry by entry where a file's
 // format has entries, and drops each index entry that names a file the change
-// removed or left out ([executorkeep.Format]'s Refers). Past a bound it keeps
+// removed or left out ([executorkeep.Index]'s Refers). Past a bound it keeps
 // what fits, in path order, and names the rest on its record
 // ([HarnessResult.LeftOut]); a change that keeps nothing still records what it
 // left out. Refused [ErrInvalid] for a file of no known kind or format.
@@ -889,11 +889,15 @@ func (p *harnessPlanner) finish() error {
 	for changed := len(p.gone) > 0; changed; {
 		changed = false
 		for _, path := range p.keptPaths() {
+			index, ok := p.format(p.formatAt(path)).(executorkeep.Index)
+			if !ok {
+				continue // NAMES NO FILE, so it is never read to unlink one
+			}
 			file, err := p.planned(path)
 			if err != nil {
 				return err
 			}
-			m, err := executorkeep.Unlink(p.format(file.format), path, file.content,
+			m, err := executorkeep.Unlink(index, path, file.content,
 				func(target string) bool { return p.gone[target] })
 			if errors.Is(err, executorkeep.ErrUnsplit) {
 				continue
@@ -929,6 +933,16 @@ func (p *harnessPlanner) keptPaths() []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// formatAt is the format a kept path's file has once the plan is done.
+func (p *harnessPlanner) formatAt(path string) string {
+	for _, put := range p.puts {
+		if put.path == path {
+			return put.format
+		}
+	}
+	return p.stored(path).Format
 }
 
 // planned is a kept path's file as the plan leaves it, its entries apart.

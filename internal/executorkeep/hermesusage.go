@@ -89,8 +89,6 @@ func (hermesSkillUsage) Join(entries []Entry) string {
 	return "{\n" + strings.Join(texts, ",\n") + "\n}"
 }
 
-func (hermesSkillUsage) Refers(string, Entry) (string, bool) { return "", false }
-
 // SkillKey implements [SkillRecords]: Hermes keys a skill's record by the name
 // it gives the skill, and its own delete forgets that record
 // (tools/skill_manager_tool.py:785 at v0.23.3, read).
