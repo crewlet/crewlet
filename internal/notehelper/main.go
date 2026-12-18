@@ -42,9 +42,9 @@
 //
 // The notes, skill and hold routes carry the run's bridge token in their
 // paths (mcpbridge.SteerURL, mcpbridge.SkillURL, mcpbridge.HoldURL), so each
-// is read from the environment variable -notes-env, -skills-env or -hold-env
-// names, never from the command line, which every process in the box can
-// read, and never printed: an error names the route ("the hold route"),
+// is read from the variable -notes-env, -skills-env or -hold-env or the file
+// -hold-file names, never from the command line, which any process in the box
+// reads, and never printed: an error names the route ("the hold route"),
 // never its address ([route.scrub]).
 //
 // # When it polls
@@ -412,12 +412,13 @@ type flags struct {
 	holdEnv, tries, say  string
 	said, limit, turns   int
 	working, tells, deaf bool
-	// A Stop hook's ask's and hook-beat's ([stopAsk]): the hook's limit in its
-	// harness, in seconds; the file naming the turn's beat; the file marked as
-	// the engine ends the run; the file naming the main record and its lines
-	// at the launch; the file marked while a Stop is in flight; and where the
-	// run's requests are counted ([hookLeft]), agy's PreInvocation firings
-	// among them ([agyFired]).
+	// A Stop hook's ask's and hook-beat's ([stopAsk]): the file holding the hold
+	// route; the hook's limit in its harness, in seconds; the file naming the
+	// turn's beat; the file marked as the engine ends the run; the file naming
+	// the main record and its lines at the launch; the file marked while a Stop
+	// is in flight; and where the run's requests are counted ([hookLeft]),
+	// agy's PreInvocation firings among them ([agyFired]).
+	holdFile                     string
 	hookSeconds                  int
 	beat, ended, pointer, asking string
 	stream, children, fired      string

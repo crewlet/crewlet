@@ -18,8 +18,8 @@ import (
 	"time"
 )
 
-// THE STOP HOOK'S ASK: grok-hook, muse-hook and agy-hook, given -hold-env,
-// ask the hold client ([holder.hold]) at the main agent's finish. Their harness
+// THE STOP HOOK'S ASK: grok-hook, muse-hook and agy-hook, given -hold-file,
+// the file holding the hold route, ask the hold client ([holder.hold]) at the main agent's finish. Their harness
 // waits on its Stop hook as its agent rests, so the hook IS the rest: it
 // reports what still runs, read from the harness's own record, until the
 // engine's word, for at most -hook-seconds, the hook's limit, and hands it back
@@ -78,7 +78,19 @@ type stopAsk struct {
 var hookAsk = stopAsk{holder: newHolder, beat: startBeat(selfCommand), stopBeat: stopBeat}
 
 // hookHoldWired reports whether f asks at the finish.
-func hookHoldWired(f flags) bool { return f.holdEnv != "" }
+func hookHoldWired(f flags) bool { return f.holdFile != "" }
+
+// readHoldRoute is the hold route path holds, "" for one that cannot be read,
+// which the hold client then refuses: a file, so no word of the hook's command
+// holds the route, and no harness's rule for its hooks' environment or words
+// stands between it and the helper.
+func readHoldRoute(path string) string {
+	raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
 
 // rest is a Stop firing's start: the turn is over, so its beat is ended before
 // anything is taken or asked, and -asking is marked until the firing returns
@@ -106,18 +118,18 @@ func (a stopAsk) rest(f flags) (done func()) {
 // and is that word with the note last heard: `say`, `end` (marked in -ended)
 // or `none`, the last also for every failure, so the finish goes on as one
 // that asks nothing.
-func (a stopAsk) ask(ctx context.Context, f flags, getenv func(string) string, stderr io.Writer, name string,
-	look hookLook, left func(context.Context) (*int, error)) (holdWord, int) {
+func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string, look hookLook,
+	left func(context.Context) (*int, error)) (holdWord, int) {
 	logger := log.New(stderr, "notehelper: ", 0)
 	none := holdWord{Do: "none"}
 	budget := time.Duration(f.hookSeconds)*time.Second - hookHoldMargin
 	if f.tries == "" || f.say == "" || f.beat == "" || budget <= 0 {
-		logger.Printf("%s: nothing was asked: -hold-env takes -tries, -say, -beat and -hook-seconds past %v", name,
+		logger.Printf("%s: nothing was asked: -hold-file takes -tries, -say, -beat and -hook-seconds past %v", name,
 			hookHoldMargin)
 		return none, 0
 	}
 	said := readSaid(f.say)
-	h, err := a.holder(holdConfig{route: getenv(f.holdEnv), tries: f.tries, said: said, name: name}, stderr)
+	h, err := a.holder(holdConfig{route: readHoldRoute(f.holdFile), tries: f.tries, said: said, name: name}, stderr)
 	if err != nil {
 		logger.Printf("%s: nothing was asked: %v", name, err)
 		return none, said
@@ -349,7 +361,7 @@ func selfCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
 // cancels nothing.
 func startBeat(self func(context.Context, ...string) (*exec.Cmd, error)) func(context.Context, flags, int) error {
 	return func(ctx context.Context, f flags, said int) error {
-		cmd, err := self(context.WithoutCancel(ctx), "-adapter", "hook-beat", "-hold-env", f.holdEnv,
+		cmd, err := self(context.WithoutCancel(ctx), "-adapter", "hook-beat", "-hold-file", f.holdFile,
 			"-tries", f.tries, "-said", strconv.Itoa(said), "-beat", f.beat)
 		if err != nil {
 			return err
@@ -408,13 +420,14 @@ func isBeat(pid int) bool {
 // in its Stop hook ([stopAsk]), saying within every beat that the agent has a
 // turn, until it is told to stop (SIGTERM) or the engine ends the run; then it
 // removes -beat, which names it, after its last try.
-func runHookBeat(ctx context.Context, f flags, _ io.Reader, _, stderr io.Writer, getenv func(string) string) int {
-	if f.holdEnv == "" || f.tries == "" || f.beat == "" {
-		fmt.Fprintln(stderr, "notehelper: hook-beat takes -hold-env, the variable holding the hold route, -tries, "+
+func runHookBeat(ctx context.Context, f flags, _ io.Reader, _, stderr io.Writer, _ func(string) string) int {
+	if f.holdFile == "" || f.tries == "" || f.beat == "" {
+		fmt.Fprintln(stderr, "notehelper: hook-beat takes -hold-file, the file holding the hold route, -tries, "+
 			"the file keeping its tries, and -beat, the file naming it")
 		return exitUsage
 	}
-	h, err := newHolder(holdConfig{route: getenv(f.holdEnv), tries: f.tries, said: f.said, name: "hook-beat"}, stderr)
+	h, err := newHolder(holdConfig{route: readHoldRoute(f.holdFile), tries: f.tries, said: f.said, name: "hook-beat"},
+		stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: hook-beat: %v\n", err)
 		return exitUsage

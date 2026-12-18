@@ -17,16 +17,12 @@ import (
 	"time"
 )
 
-// hookRoute is the hold route a Stop hook's ask reads from its environment.
+// hookRoute is the hold route a Stop hook's ask reads from its file.
 const hookRoute = "https://engine.example.com/mcp/tok/hold"
 
-// hookEnv is a hook's environment: the hold route under [holdEnv]'s name alone.
-func hookEnv(name string) string {
-	if name == "CREWLET_HOLD_URL" {
-		return hookRoute
-	}
-	return ""
-}
+// hookEnv is a hook's environment: nothing the ask reads, the hold route
+// included, which is a file's ([readHoldRoute]).
+func hookEnv(string) string { return "" }
 
 // stopRig is a Stop hook's ask on e, in a bubble: each beat it would start and
 // each beat it would end, kept.
@@ -62,10 +58,13 @@ func (r *stopRig) ask(e *bubbleEngine) stopAsk {
 }
 
 // hookFlags is a Stop hook's flags asking at the hold route, its files in dir.
-func hookFlags(dir string) flags {
-	return flags{config: filepath.Join(dir, "take.json"), holdEnv: "CREWLET_HOLD_URL",
+func hookFlags(t *testing.T, dir string) flags {
+	t.Helper()
+	f := flags{config: filepath.Join(dir, "take.json"), holdFile: filepath.Join(dir, "hold-url"),
 		tries: filepath.Join(dir, "hold-tries"), say: filepath.Join(dir, "hold-said"),
 		beat: filepath.Join(dir, "hold-beat"), ended: filepath.Join(dir, "hold-ended"), hookSeconds: 3600}
+	write(t, f.holdFile, hookRoute+"\n")
+	return f
 }
 
 // grokBox is a box home holding the recorded Grok Build Stop's records
@@ -94,7 +93,7 @@ func newGrokBox(t *testing.T) grokBox {
 		return strings.ReplaceAll(string(raw), "@HOME@", home)
 	}
 	project := filepath.Join(home, ".grok", "agent-host", "projects", "box-home")
-	b := grokBox{f: hookFlags(dir), stop: read("hold-stop.json"), home: home, subID: grokSub, shellID: grokShellID,
+	b := grokBox{f: hookFlags(t, dir), stop: read("hold-stop.json"), home: home, subID: grokSub, shellID: grokShellID,
 		sub:      filepath.Join(project, "agent-transcripts", grokSession, "subagents", grokSub+".jsonl"),
 		terminal: filepath.Join(project, "terminals", grokShellID+".txt")}
 	b.f.threadFile = filepath.Join(dir, "thread")

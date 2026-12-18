@@ -21,8 +21,8 @@ import (
 
 // beatSelf runs this test binary as the note helper (TestMain's
 // NOTEHELPER_TEST_ARGS), args on its command line too, so the process table
-// names it a beat as a box's does, its hold route route.
-func beatSelf(t *testing.T, route string) func(context.Context, ...string) (*exec.Cmd, error) {
+// names it a beat as a box's does.
+func beatSelf(t *testing.T) func(context.Context, ...string) (*exec.Cmd, error) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -34,7 +34,7 @@ func beatSelf(t *testing.T, route string) func(context.Context, ...string) (*exe
 			return nil, err
 		}
 		cmd := exec.CommandContext(ctx, exe, args...) //nolint:gosec // this test binary
-		cmd.Env = append(os.Environ(), "NOTEHELPER_TEST_ARGS="+string(raw), "CREWLET_HOLD_URL="+route)
+		cmd.Env = append(os.Environ(), "NOTEHELPER_TEST_ARGS="+string(raw))
 		return cmd, nil
 	}
 }
@@ -99,10 +99,11 @@ func TestATurnsBeatIsAProcessOfItsOwnUntilTheNextStopOrTheRunsEnd(t *testing.T) 
 	}))
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
-	f := hookFlags(dir)
+	f := hookFlags(t, dir)
+	write(t, f.holdFile, srv.URL+"\n")
 	const rested = "100.00"
 	write(t, f.tries, "100.00 - 200 "+rested+"\n")
-	ask := stopAsk{holder: newHolder, beat: startBeat(beatSelf(t, srv.URL)), stopBeat: stopBeat}
+	ask := stopAsk{holder: newHolder, beat: startBeat(beatSelf(t)), stopBeat: stopBeat}
 
 	ask.given(t.Context(), f, 3, io.Discard)
 	pid := beatPID(t, f.beat)

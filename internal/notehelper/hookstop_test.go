@@ -31,7 +31,7 @@ const museStop = `{"hook_event_name":"Stop"}`
 func agyStopBox(t *testing.T, lines int) (flags, string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	f := hookFlags(dir)
+	f := hookFlags(t, dir)
 	write(t, f.config, "{}")
 	transcript := filepath.Join(dir, "transcript.jsonl")
 	write(t, transcript, strings.Join(strings.SplitAfter(readFixture(t, "agy/1.5.30/hold-transcript.jsonl"), "\n")[:lines], ""))
@@ -43,7 +43,7 @@ func agyStopBox(t *testing.T, lines int) (flags, string, string) {
 func museStopBox(t *testing.T) flags {
 	t.Helper()
 	dir := t.TempDir()
-	f := hookFlags(dir)
+	f := hookFlags(t, dir)
 	write(t, f.config, "{}")
 	main := filepath.Join(dir, "session.jsonl")
 	write(t, main, readFixture(t, "muse/1.4.25/hold-session.jsonl"))

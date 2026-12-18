@@ -123,7 +123,7 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 	if f.stream != "" {
 		left = hookLeft(f.stepCap, newAgyStreamCount(f.stream, f.fired).made)
 	}
-	word, said := ask.ask(ctx, f, getenv, stderr, "agy-hook", newAgyWatch(in.Transcript, in.FullyIdle, f.pointer).look,
+	word, said := ask.ask(ctx, f, stderr, "agy-hook", newAgyWatch(in.Transcript, in.FullyIdle, f.pointer).look,
 		left)
 	if word.Do == "say" && writeBlock(stdout, "continue", word.Say, 0) {
 		ask.handed(ctx, f, word, said, stderr)

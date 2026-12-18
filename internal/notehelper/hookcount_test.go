@@ -196,7 +196,7 @@ func TestACountThatNeverReadsGivesTheAskUp(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end","why":"chosen"}`)}}
-				f := hookFlags(t.TempDir())
+				f := hookFlags(t, t.TempDir())
 				counts := 0
 				left := hookLeft(10, func() (int, error) {
 					if counts++; counts <= tc.failing {
@@ -207,7 +207,7 @@ func TestACountThatNeverReadsGivesTheAskUp(t *testing.T) {
 				look := func(context.Context) ([]heldWork, error) { return []heldWork{{ID: "1", Kind: "shell"}}, nil }
 				var errs bytes.Buffer
 				start := time.Now()
-				word, _ := (&stopRig{}).ask(e).ask(t.Context(), f, hookEnv, &errs, "grok-hook", look, left)
+				word, _ := (&stopRig{}).ask(e).ask(t.Context(), f, &errs, "grok-hook", look, left)
 				tries := e.all()
 				switch {
 				case !tc.asked && (word.Do != "none" || len(tries) != 0 ||

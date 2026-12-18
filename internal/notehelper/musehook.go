@@ -133,7 +133,7 @@ func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	// TELLS IS FALSE: Muse starts a run of its own once a sub-agent's result
 	// arrives after its last ended (measured), but not while its agent rests in
 	// this hook, so the engine says it.
-	word, said := ask.ask(ctx, f, getenv, stderr, "muse-hook", newMuseWatch(f.pointer).look,
+	word, said := ask.ask(ctx, f, stderr, "muse-hook", newMuseWatch(f.pointer).look,
 		hookLeft(f.limit, newMuseRequestCount(f.pointer, f.children).made))
 	if word.Do == "say" && writeBlock(stdout, "block", word.Say, museAnswerBytes) {
 		ask.handed(ctx, f, word, said, stderr)

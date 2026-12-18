@@ -85,6 +85,7 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.IntVar(&f.after, "after", -1, "")
 	set.StringVar(&f.undelivered, "undelivered", "", "")
 	set.StringVar(&f.holdEnv, "hold-env", "", "")
+	set.StringVar(&f.holdFile, "hold-file", "", "")
 	set.StringVar(&f.tries, "tries", "", "")
 	set.StringVar(&f.say, "say", "", "")
 	set.IntVar(&f.said, "said", 0, "")
