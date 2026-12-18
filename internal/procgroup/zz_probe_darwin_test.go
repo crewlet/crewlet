@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -142,6 +141,7 @@ func TestZZProbeMacOSReadingsMidExec(t *testing.T) {
 	}
 	zzQuantiles(t, "record-miss gap", gaps)
 	zzQuantiles(t, "table-miss gap", tableGaps)
+	t.Error("PROBE report: failed on purpose so its lines are printed, not a finding")
 }
 
 func zzOldWithEnv(entry string) []int {
@@ -213,5 +213,5 @@ func TestZZProbeMacOSListingsMidExec(t *testing.T) {
 	}
 	t.Logf("PROBE listings missed: this head %d of 20000, main's %d of 20000", head, old)
 	zzQuantiles(t, "head listing", took)
-	_ = fmt.Sprint()
+	t.Error("PROBE report: failed on purpose so its lines are printed, not a finding")
 }
