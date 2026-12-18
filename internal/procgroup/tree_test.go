@@ -170,7 +170,10 @@ func TestAHiddenParentEndsTheReadingsAndHidesNobodyElse(t *testing.T) {
 
 // A MARK IS A WHOLE ENTRY, never a part of one, and whoever descends from a
 // marked process is the box's too, its own environment cleared or not. One
-// whose environment cannot be read is nobody's.
+// whose environment cannot be read is nobody's. One read while bash imports it,
+// its '=' a NUL, is the mark's; a value empty or holding '=' is refused.
+//
+// Mutation: match whole words alone, and 16 is missed.
 func TestWithEnvMatchesWholeEntriesAndTakesWhatTheyStarted(t *testing.T) {
 	t.Parallel()
 	table := fakeTable(map[string]fakeProc{
@@ -181,9 +184,12 @@ func TestWithEnvMatchesWholeEntriesAndTakesWhatTheyStarted(t *testing.T) {
 		"13": {line: treeLine(13, 1, "S")},
 		"14": {line: treeLine(14, 1, "S")},
 		"15": {line: treeLine(15, 1, "Z")},
+		"16": {line: treeLine(16, 1, "S")},
+		"17": {line: treeLine(17, 1, "S")},
 	}, nil)
 	environs := map[int]string{
-		10: "HOME=/h\x00MARK=b1\x00", 11: "", 12: "MARK=b10\x00", 13: "XMARK=b1\x00", 15: "MARK=b1\x00"}
+		10: "HOME=/h\x00MARK=b1\x00", 11: "", 12: "MARK=b10\x00", 13: "XMARK=b1\x00", 15: "MARK=b1\x00",
+		16: "HOME=/h\x00MARK\x00b1\x00", 17: "MARK\x00b10\x00"}
 	table.environ = func(pid int) ([]byte, error) {
 		env, ok := environs[pid]
 		if !ok {
@@ -192,8 +198,11 @@ func TestWithEnvMatchesWholeEntriesAndTakesWhatTheyStarted(t *testing.T) {
 		return []byte(env), nil
 	}
 	got, err := table.withEnv("MARK=b1")
-	if err != nil || !slices.Equal(pids(got), []int{10, 11}) {
-		t.Fatalf("withEnv = %v, %v; want 10 and its child 11", pids(got), err)
+	if err != nil || !slices.Equal(pids(got), []int{10, 11, 16}) {
+		t.Fatalf("withEnv = %v, %v; want 10 and its child 11, and 16, read while bash imports it", pids(got), err)
+	}
+	if got, err := table.withEnv("MARK=b1=c"); !errors.Is(err, ErrAmbiguousEntry) {
+		t.Errorf("withEnv(MARK=b1=c) = %v, %v; want ErrAmbiguousEntry", pids(got), err)
 	}
 }
 

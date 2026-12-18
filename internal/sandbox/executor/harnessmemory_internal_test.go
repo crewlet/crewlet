@@ -204,9 +204,8 @@ func memoryScopePaths(paths Paths) []string {
 //
 // Mutations, each red: drop `features.memories=false` from codexPosture; drop
 // `--memory-flush` from grokScript or GROK_MEMORY from Grok's pins; leave
-// autoDreamEnabled, the feature flags' switch or CLAUDE_MEMORY_STORES out of
-// Claude Code's pinned copy; pin a row's switch at a layer its launch does not
-// write.
+// autoDreamEnabled out of Claude Code's pinned copy; pin a row's switch at a
+// layer its launch does not write.
 func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/crewlet"}
