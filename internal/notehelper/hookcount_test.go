@@ -19,18 +19,17 @@ import (
 )
 
 // EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, counted off the record
-// the run is counted by: agy's stream's responses and checkpoints done, a line
-// past the engine's bound among them by either end; Grok's daemon log lines past their size at the
-// launch, each invocation once, a log the launch did not list read whole, one
-// gone since the logs were listed passed over; Muse's traces and compactions'
-// summaries past each record's lines at the launch, its sub-agents' among
-// them. A run with no cap reports none.
+// the run is counted by: agy's stream's responses and checkpoints done, one
+// past the engine's bound by either end; Grok's daemon log lines past their
+// size at the launch, each invocation once, a log the launch did not list read
+// whole, one gone since listed passed over; Muse's traces and compactions'
+// summaries past each record's lines at the launch, its sub-agents' among them.
+// A run with no cap reports none.
 //
-// Mutations: agy's checkpoints, or its line past the bound, not counted, or a
-// step not done counted, a line within the engine's bound included, or a
-// long line read off its head alone; a Grok invocation counted twice, a log read from its
-// start, or one gone failing the count; Muse's earlier lines counted, or its
-// sub-agent not.
+// Mutations: agy's checkpoints, or its line past the bound, not counted, a step
+// not done counted, within the engine's bound too, or a long line read off its
+// head alone; a Grok invocation counted twice, a log read from its start, or
+// one gone failing the count; Muse's earlier lines counted, or its sub-agent not.
 func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 	t.Parallel()
 	trace := `{"payload_type":"runtime.session","payload":{"event":{"kind":"model_input_trace_recorded"}}}` + "\n"
