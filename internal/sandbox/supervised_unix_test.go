@@ -138,6 +138,13 @@ func TestAKillDoesNotRestOnTheSupervisorItAsked(t *testing.T) {
 	argv := jobsupervisor.Argv(selfExe(), time.Hour, []string{"/bin/sh", "-c",
 		"trap '' TERM; echo $$ > " + pidFile + "; " + staying})
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
+	if dir := os.Getenv("CREWLET_DIAG_DIR"); dir != "" {
+		errs, err := os.Create(filepath.Join(dir, "supervisor-stderr.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Stderr = errs
+	}
 	procgroup.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

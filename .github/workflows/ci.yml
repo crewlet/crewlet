@@ -21,7 +21,7 @@ jobs:
         run: |
           go test -c -race -o "$RUNNER_TEMP/st" ./internal/sandbox/
           export CREWLET_DIAG_DIR="$RUNNER_TEMP/diag"
-          for mode in base noident end both; do
+          for mode in end base; do
             for i in 1 2 3; do
               rm -rf "$CREWLET_DIAG_DIR"; mkdir -p "$CREWLET_DIAG_DIR"
               case $mode in

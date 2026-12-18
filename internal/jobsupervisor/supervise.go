@@ -65,6 +65,7 @@ func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
 	case <-asked:
 	}
 	self, err := procgroup.Identify(os.Getpid())
+	procgroup.Diag("supervisor: woke; identity %+v (%v)", self, err)
 	if err != nil {
 		return fmt.Errorf("job-supervisor: reading its own identity to end the job's processes: %w", err)
 	}

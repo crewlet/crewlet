@@ -72,7 +72,8 @@ func under(root Running, ask func(int32) int32) ([]Running, error) {
 		return nil, err
 	}
 	if p, found := procs[root.PID]; !found || p.Start != root.Start {
-		Diag("under: root %d found=%v start=%q want=%q noident=%q", root.PID, found, p.Start, root.Start, os.Getenv("CREWLET_DIAG_NOIDENT"))
+		single, sfound, serr := inspect(root.PID)
+		Diag("under: root %d found=%v start=%q want=%q noident=%q; table of %d; kern.proc.pid says %+v %v %v", root.PID, found, p.Start, root.Start, os.Getenv("CREWLET_DIAG_NOIDENT"), len(procs), single, sfound, serr)
 		if os.Getenv("CREWLET_DIAG_NOIDENT") == "" {
 			return nil, nil
 		}
