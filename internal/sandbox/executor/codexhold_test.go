@@ -8,9 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -63,9 +66,8 @@ func (h *holdRoute) all() []heldReportBody {
 // that turn is over, and its end stops the run with no turn after it, the
 // sub-agent still working cut.
 //
-// Mutations: report the result as Codex's own to tell; take the note turn's
-// number before its turn is over; settle the sub-agents after the end; or turn
-// again for the result after it.
+// Mutations: report the result as Codex's own to tell; settle the sub-agents
+// after the end; or turn again for the result after it.
 func TestAHeldCodexRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
@@ -73,7 +75,9 @@ func TestAHeldCodexRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1,"wait_seconds":300}`,
 		`{"do":"end","why":"chosen"}`)
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
-	got := route.all()
+	// The note turn's beat reports at its start, unless the turn is over first:
+	// whether it does is the stand-in's pace, and the helper's suite holds it.
+	got := slices.DeleteFunc(route.all(), func(r heldReportBody) bool { return r.Working })
 	want := []heldReportBody{
 		{Work: []sandbox.HeldWork{{ID: codexStandInSub, Kind: sandbox.WorkSubagent, Name: "task of " + codexStandInSub},
 			{ID: "call_1", Kind: sandbox.WorkShell, Name: "make watch"}}},
@@ -98,13 +102,14 @@ func TestAHeldCodexRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	}
 }
 
-// WHAT FINISHED IS SAID BY THE ENGINE, AND NOTHING RUNNING ASKS NOTHING: a held
+// WHAT FINISHED IS SAID BY THE ENGINE, AND NOTHING RUNNING IS ONLY TOLD: a held
 // run whose sub-agent finishes reports that at once, the engine's note hands the
 // result over, and its end then turns no more; a run with nothing left running
-// asks nothing at all, as one with no hold route.
+// reports that once, and the engine's `finished` leaves it to end as one with no
+// hold route.
 //
 // Mutations: wait out the interval though the work changed; hand the result over
-// again in a further turn; ask with nothing running.
+// again in a further turn; fail the run on the engine's `finished`.
 func TestWhatFinishedIsSaidByTheEngineAndNothingRunningAsksNothing(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
@@ -128,11 +133,75 @@ func TestWhatFinishedIsSaidByTheEngineAndNothingRunningAsksNothing(t *testing.T)
 	}
 
 	runner, box, _ = codexSubAgentBox(t, nil)
-	quiet := newHoldRoute(t, `{"do":"end"}`)
-	if _, res = runToEnd(t, runner, box, sandbox.RunRequest{Brief: "alone", Hold: quiet.url}); !res.Success || len(quiet.all()) != 0 {
-		t.Errorf("with nothing running it collects %v after %d reports", res.Success, len(quiet.all()))
+	quiet := newHoldRoute(t, `{"do":"end","why":"finished"}`)
+	if _, res = runToEnd(t, runner, box, sandbox.RunRequest{Brief: "alone", Hold: quiet.url}); !res.Success ||
+		len(quiet.all()) != 1 || len(quiet.all()[0].Work) != 0 {
+		t.Errorf("with nothing running it collects %v after reporting %+v, want one report of nothing", res.Success,
+			quiet.all())
 	}
 	if !runner.AsksHold() {
 		t.Error("a Codex run is not said to ask")
+	}
+}
+
+// A RUN THAT ASKED A PERSON TAKES NO FURTHER TURN: its sub-agent's result left
+// undelivered would have a turn of its own, but the engine says the run ended
+// for the question once it rests, so the run ends on the answer it gave, and
+// with the engine's `finished` it takes that turn.
+//
+// Mutation: settle the run's sub-agents with nothing running, before asking.
+func TestACodexRunThatAskedAPersonTakesNoFurtherTurn(t *testing.T) {
+	t.Parallel()
+	for why, turns := range map[string]int{"asked": 1, "finished": 2} {
+		runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+		route := newHoldRoute(t, `{"do":"end","why":"`+why+`"}`)
+		_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+		if execs := recorded(t, record, "execs"); len(execs) != turns || !res.Success {
+			t.Errorf("told %s: execs %q, success %v; want %d turns", why, execs, res.Success, turns)
+		}
+	}
+}
+
+// A NOTE TURN THAT FAILS KEEPS THE ANSWER BEFORE IT, MARKED AS A NOTE THAT DID
+// NOT REACH THE AGENT: not the sub-agents' delivery, which it was not, and no
+// further turn is taken.
+//
+// Mutation: mark it as the delivery's failure, or read it as the run's.
+func TestACodexNoteTurnThatFailsKeepsTheAnswerBeforeIt(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
+	plantFile(t, filepath.Join(record, "note-fails"), "")
+	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1,"wait_seconds":300}`,
+		`{"do":"end","why":"chosen"}`)
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+	if !res.Success || !strings.HasPrefix(res.Text, "done") || !strings.Contains(res.Text, "engine's note") ||
+		strings.Contains(res.Text, "sub-agents' results failed") {
+		t.Errorf("the run collects success %v, %q (%q); want its own answer, the note said failed", res.Success,
+			res.Text, res.Error)
+	}
+	if res.SpendGap != types.SpendCut || res.SpendGapWhy != types.SpendWhyNoteTurnFailed {
+		t.Errorf("its spend is %q (%q), want cut by the note turn", res.SpendGap, res.SpendGapWhy)
+	}
+	if execs := recorded(t, record, "execs"); len(execs) != 2 {
+		t.Errorf("execs %q; want the run's turn and the note's", execs)
+	}
+}
+
+// A HELD CODEX RUN WHOSE SERVER DIES FAILS, SAYING ITS WORK WAS LOST: the
+// app-server held the run's sub-agents and shells, so the helper's status says
+// they are gone, and the run takes no turn after.
+//
+// Mutations: take the lost server for an end; go on to settle.
+func TestAHeldCodexRunWhoseServerDiesFailsSayingItsWorkWasLost(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
+	plantFile(t, filepath.Join(record, "server-dies"), "")
+	route := newHoldRoute(t, `{"do":"end","why":"chosen"}`)
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+	if res.Success || !strings.Contains(res.Error, "app-server ended while the run held work") {
+		t.Errorf("the run collects success %v, %q; want it failed, its work lost", res.Success, res.Error)
+	}
+	if execs := recorded(t, record, "execs"); len(execs) != 1 {
+		t.Errorf("execs %q; want the run's turn alone", execs)
 	}
 }

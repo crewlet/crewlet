@@ -751,11 +751,11 @@ func homeHoldsNo(t *testing.T, box sandbox.Sandbox, token string) {
 // NO COMMAND LINE AND NO MODEL SHELL CARRIES THE BRIDGE'S TOKEN, which is in
 // the path of every bridge URL: the run's script, the app-server's and exec's
 // argv, and the helper's command line name files and variables, never a
-// route's value; the notes and skill routes reach the helper's environment
-// alone, never Codex's, and the model's shell policy excludes them by name,
+// route's value; the notes, skill and hold routes reach the helper's
+// environment alone, never Codex's, and the model's shell policy excludes them by name,
 // beside Crewlet's other variables, the runner's shared strip.
 //
-// Mutation: put the MCP url or the notes route on a command line, export the
+// Mutation: put the MCP url or the notes route on a command line, export a
 // route to Codex, drop a route from the shell policy's exclude list, or hand
 // the helper no digest of the skill as written, and this goes red.
 func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
@@ -770,6 +770,7 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 		t.Errorf("the run's script carries the token:\n%s", script)
 	}
 	runner, box, record := codexBox(t, "0.171.0")
+	req.Hold = newHoldRoute(t, `{"do":"end","why":"finished"}`).url
 	runToEnd(t, runner, box, req)
 	// A VALUE, NEVER A NAME: the shell policy on the server's argv names the
 	// routes' variables to exclude them, and carries neither route.

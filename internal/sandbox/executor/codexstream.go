@@ -124,10 +124,13 @@ type codexEvents struct {
 	subagentsWorking     int
 	subagentsUndelivered int
 	// beforeFurther is how the run stood before its newest further turn
-	// ([codexFurtherEvent]), and furtherFailed says one failed, which leaves
-	// the run as it stood then.
+	// ([codexFurtherEvent]) or note turn ([codexNoteEvent]); furtherFailed and
+	// noteFailed say one failed, which leaves the run as it stood then; holdLost
+	// that the app-server went with the work the run held ([codexHoldLostEvent]).
 	beforeFurther codexEnding
 	furtherFailed bool
+	noteFailed    bool
+	holdLost      bool
 	// shells is the shells that ended with the run ([codexShellsEvent]).
 	shells shellsSeen
 	// resent says a request was lost and sent again ([codexResentNotice]).
@@ -221,11 +224,17 @@ func (d *codexEvents) Line(line []byte) {
 		d.keepRollout(ev.Line)
 	case codexCappedEvent:
 		d.capped = max(ev.Rounds, 1)
-	case codexFurtherEvent:
+	case codexFurtherEvent, codexNoteEvent:
 		d.beforeFurther = d.ending()
 	case codexFurtherFailedEvent:
 		d.restore(d.beforeFurther)
 		d.furtherFailed = true
+	case codexNoteFailedEvent:
+		d.restore(d.beforeFurther)
+		d.noteFailed = true
+	case codexHoldLostEvent:
+		d.holdLost = true
+		d.transcript.add(activityline.Words(activityline.TagError, codexHoldLostWords))
 	case codexSubagentsEvent:
 		if ev.Spawned != nil {
 			d.subagentsSaid, d.subagentsWorking, d.subagentsUndelivered = true, ev.Active, ev.Undelivered
@@ -480,6 +489,8 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		// A FAILED TURN'S LAST REQUEST, a stream that broke, writes no
 		// token_usage_record (0.171.0 writes one per response it completes).
 		return types.SpendCut, types.SpendWhyDeliveryFailed
+	case d.noteFailed:
+		return types.SpendCut, types.SpendWhyNoteTurnFailed
 	}
 	return "", ""
 }
@@ -511,6 +522,15 @@ func (d *codexEvents) restore(e codexEnding) {
 // answer: the engine's turn to hand the main agent its sub-agents' results.
 const codexDeliveryFailedWords = "(the turn that was to hand the main agent its sub-agents' results failed, " +
 	"so this answer is the one it gave before them)"
+
+// codexNoteFailedWords is what a run whose note turn failed adds to its answer.
+const codexNoteFailedWords = "(the turn that was to give the main agent the engine's note about the work it " +
+	"left running failed, so this answer is the one it gave before it)"
+
+// codexHoldLostWords is the error of a run whose app-server ended while it held
+// work still running.
+const codexHoldLostWords = "Codex's app-server ended while the run held work still running, so that work " +
+	"was lost"
 
 // subagentGap is the run's sub-agents' end ([sandbox.Result.SubagentGap]):
 // cut where the script counted one still working as the run ended, or one
@@ -713,11 +733,14 @@ func (d *codexEvents) Result() sandbox.Result {
 	if d.furtherFailed {
 		res.Text = withNote(res.Text, codexDeliveryFailedWords)
 	}
+	if d.noteFailed {
+		res.Text = withNote(res.Text, codexNoteFailedWords)
+	}
 	if d.answerDropped > 0 {
 		res.Text = withNote(res.Text, fmt.Sprintf("(%s more of the answer not kept: past the %s a run's "+
 			"answer is read to)", humanSize(int64(d.answerDropped)), humanSize(int64(d.bound()))))
 	}
-	res.Success = d.completed && d.failure == "" && d.answer != "" && !d.roundCapped() && !d.helperLost
+	res.Success = d.completed && d.failure == "" && d.answer != "" && !d.roundCapped() && !d.helperLost && !d.holdLost
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if !res.Success {
 		res.Error = firstNonBlank(d.failure, d.lastError, "the harness produced no answer")
@@ -726,6 +749,8 @@ func (d *codexEvents) Result() sandbox.Result {
 			res.Error, res.StoppedAtCap = d.cappedWords(), true
 		case d.helperLost && d.failure == "":
 			res.Error = codexHelperLostWords
+		case d.holdLost && d.failure == "":
+			res.Error = codexHoldLostWords
 		}
 	}
 	return res

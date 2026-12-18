@@ -94,7 +94,9 @@ func serveCodexStandIn(socket, record string) int {
 // ([standInThreads]), each listed and read; initialize, thread/resume and
 // thread/turns/list with a turn in flight, then as many token-usage updates
 // as record/steps says (each a model response); turn/steer, recorded to
-// record/steers; and turn/interrupt, recorded to record/interrupted. Where
+// record/steers; and turn/interrupt, recorded to record/interrupted; where
+// record/server-dies exists, the first thread/backgroundTerminals/list ends
+// the server, as a crash would. Where
 // record/idle exists no turn is in flight, and where record/final exists the
 // turn completed before the interrupt reached it: either way an interrupt is
 // refused as Codex refuses one of no turn, and recorded to
@@ -156,6 +158,9 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 			result = map[string]any{"thread": map[string]any{"id": p.ThreadID, "preview": "task of " + p.ThreadID,
 				"parentThreadId": standInThreads(record)[p.ThreadID], "status": map[string]string{"type": status}}}
 		case "thread/backgroundTerminals/list":
+			if _, err := os.Stat(filepath.Join(record, "server-dies")); err == nil {
+				os.Exit(1)
+			}
 			var p struct {
 				ThreadID string `json:"threadId"`
 			}
@@ -331,6 +336,7 @@ exec)
   if [ -e "$rec/own-group" ] && [ -z "$CREWLET_TEST_OWN_GROUP" ]; then CREWLET_TEST_OWN_GROUP=1 exec setsid "$0" "$@"; fi
   printf '%%s\n' "$*" >> "$rec/execs"; cat > "$rec/stdin.in"
   if grep -q '^HOLDNOTE' "$rec/stdin.in"; then cat "$rec/stdin.in" >> "$rec/stdin-note"; rm "$rec/stdin.in"; printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$6"
+    if [ -e "$rec/note-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
     f=$(find "$CODEX_HOME/sessions" -name "rollout-*-$6.jsonl" | head -n 1); [ ! -e "$rec/note-notifies" ] || cat "$rec/note-notifies" >> "$f"
     printf '%%s\n' '{"timestamp":"2026-11-22T09:00:06.000Z","ordinal":96,"type":"token_usage_record","payload":{"turn_id":"tn","response_id":"resp_n","usage":{"input_tokens":1,"output_tokens":1}}}' >> "$f"
     printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"after-note"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'; exit 0; fi

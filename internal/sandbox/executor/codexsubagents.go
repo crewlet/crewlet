@@ -69,6 +69,24 @@ const (
 	codexFurtherFailedEvent = "crewlet.further_turn_failed"
 )
 
+// codexNoteEvent and codexNoteFailedEvent are the same lines for a turn that
+// gives the main agent the engine's note about the work it left running
+// ([codexRun]): one that fails leaves the run as it stood before, marked as a
+// note that did not reach the agent, not a delivery ([codexEvents.noteFailed]).
+const (
+	codexNoteEvent       = "crewlet.note_turn"
+	codexNoteFailedEvent = "crewlet.note_turn_failed"
+)
+
+// codexHoldLostEvent is the line a run's script adds where codex-hold found the
+// app-server gone (its status [codexHoldLost]): the work the run held went
+// with it, and the run fails saying so ([codexEvents.holdLost]).
+const codexHoldLostEvent = "crewlet.hold_lost"
+
+// codexHoldLost is codex-hold's status for a server gone (internal/notehelper's
+// exitLost).
+const codexHoldLost = 3
+
 // codexSubagentsEvent is the type of the line a run's script adds to its
 // stream once its harness is over: codex-settle's count of the run's sub-agent
 // threads, those still working and those whose result reached no request.
@@ -82,9 +100,10 @@ const codexSubagentsEvent = "crewlet.subagents"
 // turn, ft, only where it delivered one, sd), `exec --remote resume` on its brief
 // ([codexFollowUpHead], [codexFurtherEvent]). With hold, codex-hold asks first:
 // its `end` leaves the loop (stopping the server takes the rest with no further
-// request, measured), its `say` is the next turn's brief, heard (sn) once that
-// turn is over, a beat (bp) meanwhile. A brief it cannot write ends it; the last
-// turn that did not fail gives the status; a TERM, an end's, ends whichever runs.
+// request, measured), its `say` is the next turn's brief ([codexNoteEvent]),
+// heard (sn) once that turn is over, a beat (bp) meanwhile; its status
+// [codexHoldLost] fails the run ([codexHoldLostEvent]). An unwritable brief
+// ends it; the last turn not failed gives the status; an end's TERM ends all.
 func codexRun(paths Paths, limit int, hold bool) string {
 	q := shellword.Quote
 	sock := q("unix://" + paths.CodexSocket())
@@ -93,8 +112,9 @@ func codexRun(paths Paths, limit int, hold bool) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	trap, brief, beat, beaten, given := "", follow, "", "", ""
+	turn, failed := fmt.Sprintf("'%s'", codexFurtherEvent), fmt.Sprintf("'%s'", codexFurtherFailedEvent)
 	if hold {
-		trap, brief = `end "$bp"; `, `"$bf"`
+		trap, brief, turn, failed = `end "$bp"; `, `"$bf"`, `"$te"`, `"$tf"`
 		beat = fmt.Sprintf(`%s -said "$sn" -working & bp=$!; `, codexAsks(paths))
 		beaten, given = `; end "$bp"; bp=`, "\n[ \"$hw\" != say ] || sn=$hn"
 	}
@@ -117,8 +137,10 @@ func codexRun(paths Paths, limit int, hold bool) string {
 		}
 		line(`%s -said "$sn" -socket %s -thread-file %s -say %s%s > %s.next & cp=$!`,
 			codexAsks(paths), q(paths.CodexSocket()), q(paths.CodexThread()), q(paths.CodexNote()), capped, held)
-		line(`wait "$cp" && mv -f %[1]s.next %[1]s && read -r hw hn < %[1]s && [ "$hw" != end ] || break`, held)
-		line(`bf=%s`, q(paths.CodexNote()))
+		line(`wait "$cp"; hc=$?; if [ "$hc" = %d ]; then printf '{"type":"%s"}\n'; break; fi`,
+			codexHoldLost, codexHoldLostEvent)
+		line(`[ "$hc" = 0 ] && mv -f %[1]s.next %[1]s && read -r hw hn < %[1]s && [ "$hw" != end ] || break`, held)
+		line(`bf=%s; te=%s; tf=%s`, q(paths.CodexNote()), codexNoteEvent, codexNoteFailedEvent)
 		line(`if [ "$hw" != say ]; then`)
 	}
 	line(`%s -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)" -undelivered %[3]s > %[4]s.next & cp=$!`,
@@ -130,11 +152,11 @@ func codexRun(paths Paths, limit int, hold bool) string {
 	line(`{ printf '%%s' %s; tr '\n' ' ' < %s | sed 's/ *$//'; printf '%%s\n' %s; } > %s || break`,
 		q(codexFollowUpHead), owed, q(codexFollowUpTail), follow)
 	if hold {
-		line(`bf=%s; fi`, follow)
+		line(`bf=%s; te=%s; tf=%s; fi`, follow, codexFurtherEvent, codexFurtherFailedEvent)
 	}
-	line(`printf '{"type":"%s"}\n'; %scodex exec --json --remote %s resume "$tid" - < %s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))%s`,
-		codexFurtherEvent, beat, sock, brief, beaten)
-	line(`[ "$fc" = 0 ] || { printf '{"type":"%s"}\n'; break; }%s`, codexFurtherFailedEvent, given)
+	line(`printf '{"type":"%%s"}\n' %s; %scodex exec --json --remote %s resume "$tid" - < %s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))%s`,
+		turn, beat, sock, brief, beaten)
+	line(`[ "$fc" = 0 ] || { printf '{"type":"%%s"}\n' %s; break; }%s`, failed, given)
 	line(`done`)
 	line(`exit "$c"; }`)
 	return b.String()
