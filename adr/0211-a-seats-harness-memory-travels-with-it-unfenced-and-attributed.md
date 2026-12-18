@@ -35,6 +35,7 @@
   - `internal/engine.TestTheHarnessGateTellsBelowFromUnknown`
   - `internal/api/queries.TestADeliveredRefusalIsShownAfterItsRunIsGone`
   - `internal/executordomain.TestAnApplyOfNoFileRecordsWhatItLeftOut`
+  - `internal/sandbox/executor.TestEveryMemoryBackgroundNamesItsReader`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -47,10 +48,13 @@ seat's turns run in, from the executor log's set for the seat and harness, and
 taken at the end of each job: what the run changed against what its launch
 restored is applied onto the set entry by entry (`executorkeep.MergeOn`), so
 two turns' memories merge and a person's delete during a turn sticks. A store
-that rests on state the box does not carry stays off, and a background memory
-pass whose spend no run's stream counts stays off. Each switch is pinned at the
-layer that wins, one no checkout's own settings outrank, and each runner says
-whether its memory makes model calls of its own: none, off, or counted.
+that rests on state the box does not carry stays off. A background memory
+pass stays on, and spend it leaves out of the run's count is marked `cut` on
+the run and documented ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
+Each switch is pinned at the layer that wins, one no checkout's own settings
+outrank, and each runner says whether its memory makes model calls of its own:
+none, off, counted by the reader it names, or uncounted, marked cut by the
+reader it names.
 
 **It comes back unfenced, as the harness loads it: an exception to ADR-0040.**
 The harness reads its memory itself, before any tool answers, so no fence can
@@ -90,3 +94,18 @@ harness is built to keep, which is why a seat is given its harness at all.
 **Carrying the whole store as an opaque archive**, as a session is. Two turns
 of one seat run side by side, and the second archive would overwrite the
 first's memories, and a person's delete, whole.
+
+## Amendment: a background memory pass stays on, its uncounted spend marked cut
+
+A background pass (a capture after each turn, a consolidation, a review) is
+the harness's own memory working, and switching it off loses what the seat is
+given its harness for. So it stays on. Where the run's own record counts its
+requests, the row names that reader (`counted`); where nothing the run reads
+counts them, the row names the reader that marks the run's figure `cut`
+(`types.SpendWhyMemoryUncounted`) wherever the calls may have run, and the
+harness's page says which calls the figure leaves out (`uncounted`). The run is
+charged a lower bound that says it is one, and what bounds the rest is the
+sign-in's own spend limit at its vendor, as it already bounds what no count
+sees ([Each runner's cap](../docs/concepts/code-sandbox.md#each-runners-cap),
+"What the count holds against"). A pass is off only where a measurement shows
+it cannot work in a box.

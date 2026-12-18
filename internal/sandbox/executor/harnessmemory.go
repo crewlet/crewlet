@@ -91,12 +91,17 @@ const (
 	// backgroundCounted is calls that run and are charged, the row naming
 	// the spend reader that counts them.
 	backgroundCounted memoryBackground = "counted"
+	// backgroundUncounted is calls that run and that no run's stream counts.
+	// The row's MarkedBy names the spend reader that marks the run's figure cut
+	// (types.SpendWhyMemoryUncounted) wherever the calls may have run, so the
+	// run is charged a lower bound that says it is one; the feature stays on.
+	backgroundUncounted memoryBackground = "uncounted"
 )
 
 // Valid reports whether b is one of the answers.
 func (b memoryBackground) Valid() bool {
 	switch b {
-	case backgroundNone, backgroundOff, backgroundCounted:
+	case backgroundNone, backgroundOff, backgroundCounted, backgroundUncounted:
 		return true
 	}
 	return false
@@ -162,10 +167,13 @@ type memoryStore struct {
 	// says it, an off row being off by its pins.
 	Unswitched string
 
-	// Background is whether the harness's memory makes calls of its own, and
-	// CountedBy the spend reader that counts them where they run.
+	// Background is whether the harness's memory makes calls of its own;
+	// CountedBy, for backgroundCounted, the spend reader that counts them where
+	// they run; MarkedBy, for backgroundUncounted, the spend reader that marks
+	// the run's figure cut where the calls may have run.
 	Background memoryBackground
 	CountedBy  string
+	MarkedBy   string
 
 	// Loader is what the harness reads of the store into a run, as bounded.
 	Loader string
@@ -420,9 +428,12 @@ var harnessMemory = map[string]memoryStore{
 			"(testdata/grok/2.0.15/memory/measured.txt): with GROK_MEMORY=1 memory-v2 under ~/.grok, scopes " +
 			"global/ and workspaces/<key>/ (testdata/grok/2.0.15/key/measured.txt), each topics/*.md written " +
 			"by the model's own file tools and observations/_inbox/*.md by capture, a record_observations " +
-			"request after the turn whose every attempt the daemon logs as a usage line, cancelled where the " +
+			"request after every turn, one whose model wrote nothing too, whose every attempt the daemon logs " +
+			"as a usage line (4 requests, 4 lines), cancelled where the " +
 			"run exits before it answers unless --memory-flush waits; MEMORY.md rebuilt from topics/ at the " +
-			"start; no Dream in a session over 120 notes 40 days old; memory off in a home under /tmp or " +
+			"start; no Dream in a session over 120 notes 40 days old, nor from /dream as a headless prompt or " +
+			"[memory_v2] dream keys in config.toml, so whether the daemon logs count Dream is unmeasured and " +
+			"a run whose Dream ran is marked cut; memory off in a home under /tmp or " +
 			"TMPDIR; its web tool's name; read, Auto-Dream's switch a remote key alone (the binary) and the " +
 			"index's 8 KiB (the user guide)"},
 	HermesName: {State: memoryOn, Name: "Hermes Agent", Root: Paths.HermesHome,

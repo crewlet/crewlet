@@ -21,6 +21,8 @@
 #   daemon log usage lines: 5 (one a request, the capture's under the session's conversation)
 #   the stream's usage lines: 3 (the main requests' alone)
 # A capture answered unreadably: retried once, both attempts a usage line (4 lines for 4 requests).
+# A turn whose model wrote nothing (a text answer alone): session_title, 1 main, 2 record_observations (the second a
+# retry of an unreadable answer); 4 daemon log usage lines. Capture runs after every turn, whatever it wrote.
 # No request came after grok exited, in 30 s watched.
 #
 # A capture still out as grok exits:
@@ -37,7 +39,10 @@
 # Dream: none. A session started in a home whose two inboxes held 60 observations each, created 40 days before,
 # made its title, main and capture requests alone, nothing in the 60 s after; with --memory-flush the same; no
 # note archived. (Read in the binary: memory_v2_automatic_dream_enabled and memory_v2_manual_dream_enabled are
-# remote keys, batch_dream_enabled only how Dream runs.)
+# remote keys, batch_dream_enabled only how Dream runs.) Nor did "/dream" as a headless run's prompt (a turn like any
+# other: title, main, capture; no note archived), nor batch_dream_enabled, automatic_dream_enabled and
+# manual_dream_enabled set true under [memory_v2] in ~/.grok/config.toml (12 notes 40 days old in each inbox, watched
+# 30 s). grok memory offers only `clear`. No headless way to start Dream was found, so its requests were never seen.
 #
 # Memory off, no memory-v2 made: a home under /tmp; a home under TMPDIR (/dev/shm/p3g/tmproot) outside /tmp.
 #

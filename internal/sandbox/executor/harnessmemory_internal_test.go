@@ -78,12 +78,9 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 		}
 		switch {
 		case !row.Background.Valid():
-			t.Errorf("%s's row says background calls %q, want none, off or counted", name, row.Background)
+			t.Errorf("%s's row says background calls %q, want none, off, counted or uncounted", name, row.Background)
 		case row.Background == backgroundOff && len(row.Pins) == 0:
 			t.Errorf("%s's background memory calls are off and its row pins no switch that turns them off", name)
-		case (row.Background == backgroundCounted) != (row.CountedBy != ""):
-			t.Errorf("%s's background memory calls are %s and its row names %q as their spend reader: counted "+
-				"calls name theirs, no other row any", name, row.Background, row.CountedBy)
 		}
 		for _, p := range row.Pins {
 			if p.Setting == "" || !p.Layer.Valid() || p.Above == "" {
@@ -303,6 +300,60 @@ func grokFlags(t *testing.T, script string) map[string]string {
 		t.Fatal("a Grok run's script runs no grok command line")
 	}
 	return out
+}
+
+// backgroundReaderSaid is what is wrong with row's word for the reader of its
+// background calls' spend, or "": counted calls name the reader that counts
+// them and no marker, uncounted ones the reader that marks the figure cut and
+// no counter, and no other row names either.
+func backgroundReaderSaid(row memoryStore) string {
+	counted, uncounted := row.Background == backgroundCounted, row.Background == backgroundUncounted
+	if counted != (row.CountedBy != "") || uncounted != (row.MarkedBy != "") {
+		return fmt.Sprintf("its background calls are %s and it names %q as their counter and %q as their marker: "+
+			"counted calls name their counter alone, uncounted ones their marker alone, no other row either",
+			row.Background, row.CountedBy, row.MarkedBy)
+	}
+	return ""
+}
+
+// EVERY ROW NAMES THE READER THAT ANSWERS FOR ITS BACKGROUND CALLS' SPEND, and
+// only that one: a counted row the reader that counts them, an uncounted row
+// the reader that marks the run's figure cut wherever they may have run, so a
+// call no stream counts is never charged unsaid. The rule is held on each
+// answer, uncounted included where no registered row is, then on every row.
+//
+// Mutations, each red: let a counted row name a marker, an uncounted row a
+// counter or no marker, or a none or off row either; drop MarkedBy from a row
+// whose calls are uncounted.
+func TestEveryMemoryBackgroundNamesItsReader(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		row  memoryStore
+		ok   bool
+	}{
+		{"counted, its counter named", memoryStore{Background: backgroundCounted, CountedBy: "c"}, true},
+		{"counted, no counter", memoryStore{Background: backgroundCounted}, false},
+		{"counted, a marker beside", memoryStore{Background: backgroundCounted, CountedBy: "c", MarkedBy: "m"}, false},
+		{"uncounted, its marker named", memoryStore{Background: backgroundUncounted, MarkedBy: "m"}, true},
+		{"uncounted, no marker", memoryStore{Background: backgroundUncounted}, false},
+		{"uncounted, named a counter", memoryStore{Background: backgroundUncounted, CountedBy: "c", MarkedBy: "m"}, false},
+		{"none, a marker", memoryStore{Background: backgroundNone, MarkedBy: "m"}, false},
+		{"off, a counter", memoryStore{Background: backgroundOff, CountedBy: "c"}, false},
+		{"none", memoryStore{Background: backgroundNone}, true},
+	} {
+		if said := backgroundReaderSaid(c.row); (said == "") != c.ok {
+			t.Errorf("%s: the rule says %q, want it to hold: %v", c.name, said, c.ok)
+		}
+		if !c.row.Background.Valid() {
+			t.Errorf("%s: %q is no answer Valid takes", c.name, c.row.Background)
+		}
+	}
+	for name, row := range harnessMemory {
+		if said := backgroundReaderSaid(row); said != "" {
+			t.Errorf("%s's memory row: %s", name, said)
+		}
+	}
 }
 
 // pinnedEnv is each variable a runner pins over the box's, by its name: a pin
