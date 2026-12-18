@@ -176,11 +176,12 @@ func TestAMuseRunStartedAfterAnEarlierOneEndsOnItsOwnReport(t *testing.T) {
 // the first report past that size to the stream, so a run Muse started of its
 // own after the ended run reported, reported or not, never replaces the ended
 // run's answer, while an earlier run's report, before the size, is never read
-// as the ended run's.
+// as the ended run's, nor a later run's answer beside the ended run's failure.
 //
 // Mutations: the report read from the stream's start (the earlier run's answer
 // read as the ended run's); the last report past the size (the later run's
-// answer); the script's line ignored (the ended run's answer dropped).
+// answer); the script's line ignored (the ended run's answer dropped); the
+// later run's answer kept on the ended run's failure.
 func TestAMuseExecTheEngineEndedEndsOnTheEndedRunsReport(t *testing.T) {
 	t.Parallel()
 	asks := museAsks(sandbox.RunRequest{Hold: "https://engine.example.com/hold"}, Paths{Home: "/box"})
@@ -196,6 +197,13 @@ func TestAMuseExecTheEngineEndedEndsOnTheEndedRunsReport(t *testing.T) {
 	if ended.Text == "" || own.Text == "" || ended.Text == own.Text {
 		t.Fatalf("the two runs answer %q and %q, want two answers apart", ended.Text, own.Text)
 	}
+	// A failure that is no cap's, so that only the ended run's ending is read.
+	failed := woken[:bytes.Index(woken, []byte(`"payload_type":"run.terminal.failed"`))]
+	failed = woken[:len(failed)+bytes.IndexByte(woken[len(failed):], '\n')+1]
+	failed = bytes.Replace(failed, []byte(museCapped+"2 step(s)"), []byte("the provider closed the stream"), 1)
+	if bytes.Contains(failed, []byte(museCapped)) {
+		t.Fatal("the ended run's failure still reads as its cap's")
+	}
 	cut := bytes.Index(later, []byte(`"payload_type":"run.output.delta"`))
 	unreported := later[:bytes.LastIndexByte(later[:cut], '\n')+1]
 	// THE MARK AS THE HOOK WRITES IT, its agent resting: past the run's start,
@@ -208,6 +216,7 @@ func TestAMuseExecTheEngineEndedEndsOnTheEndedRunsReport(t *testing.T) {
 		stream []byte
 		mark   int
 		want   string
+		fails  bool
 	}{
 		"a later run that never reported": {stream: append(slices.Clone(first), unreported...), mark: before(first, 0),
 			want: ended.Text},
@@ -215,6 +224,8 @@ func TestAMuseExecTheEngineEndedEndsOnTheEndedRunsReport(t *testing.T) {
 			want: ended.Text},
 		"the ended run after an earlier one": {stream: append(slices.Clone(first), later...),
 			mark: before(append(slices.Clone(first), later...), len(first)), want: own.Text},
+		"an ended run that failed before a later one completed": {stream: append(slices.Clone(failed), later...),
+			mark: before(failed, 0), fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -226,7 +237,11 @@ func TestAMuseExecTheEngineEndedEndsOnTheEndedRunsReport(t *testing.T) {
 				t.Fatal(err)
 			}
 			added := runSh(t, museHeldOpen(p)+museEndedReport())
-			if res := (Muse{}).Parse(append(slices.Clone(c.stream), added...)); !res.Success || res.Text != c.want {
+			res := (Muse{}).Parse(append(slices.Clone(c.stream), added...))
+			if c.fails && (res.Success || res.Text != "") {
+				t.Errorf("the exec reads as %+v, want the ended run's failure with no answer", res)
+			}
+			if !c.fails && (!res.Success || res.Text != c.want) {
 				t.Errorf("the exec reads as %+v, want a success with the ended run's answer %q", res, c.want)
 			}
 		})
