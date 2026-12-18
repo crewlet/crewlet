@@ -26,8 +26,13 @@ type readsBox struct {
 	before          string
 	answer          func(string) string
 	fail            string
-	mu              sync.Mutex
-	opened          map[string]bool
+	// failOnce fails the one next range read of its path at its offset.
+	failOnce struct {
+		path string
+		off  int64
+	}
+	mu     sync.Mutex
+	opened map[string]bool
 }
 
 func (b *readsBox) OpenRange(ctx context.Context, path string, off, n int64) (io.ReadCloser, int64, error) {
@@ -37,8 +42,12 @@ func (b *readsBox) OpenRange(ctx context.Context, path string, off, n int64) (io
 		b.opened = map[string]bool{}
 	}
 	b.opened[path] = true
+	once := b.failOnce.path == path && b.failOnce.off == off
+	if once {
+		b.failOnce.path = ""
+	}
 	b.mu.Unlock()
-	if path == b.fail {
+	if path == b.fail || once {
 		return nil, 0, errors.New("the box could not be read")
 	}
 	return b.Sandbox.OpenRange(ctx, path, off, n)
@@ -1246,5 +1255,47 @@ func TestALinePastTheRoomDropsOnlyItself(t *testing.T) {
 	}
 	if held := len(r.count.spawned.records[0].lines.held); held < 30<<10 {
 		t.Errorf("another record's 30 KiB line that fits: kept %d bytes of it, want it whole", held)
+	}
+}
+
+// A DROPPED LINE WHOSE RE-READ FAILS IS READ AGAIN: the read fails, counting
+// nothing of the line and nothing it may hide, and the next read counts it
+// whole.
+//
+// Mutation: judge the line by its ends when its re-read fails, and the read
+// does not fail, counting one it may hide.
+func TestADroppedLineWhoseReReadFailsIsReadAgain(t *testing.T) {
+	t.Parallel()
+	const room = 72 << 10
+	r := newSpawnedRun(t)
+	r.count.spawned.heldBytes = room
+	r.write(0, `{"type":"system","subtype":"`+subtypeCompactBoundary+`","content":"`+strings.Repeat("x", 24<<10))
+	r.write(1, unfinished(1, 24<<10))
+	r.write(2, "")
+	r.name(3)
+	r.read()
+	r.reply(2, "msg_a")
+	r.readWithin(room)
+	if r.count.spawned.records[0].lines.over == 0 {
+		t.Fatalf("the premise: the first record's line dropped for room")
+	}
+	r.write(0, `"}`+"\n")
+	r.write(1, finished)
+	r.box.mu.Lock()
+	r.box.failOnce.path, r.box.failOnce.off = r.agent(0), 0
+	r.box.mu.Unlock()
+	got, err := r.counter.Read(t.Context(), r.box, sandbox.RequestCount{})
+	if err == nil || got.Undecided != 0 || got.Unjudgeable {
+		t.Fatalf("a dropped line whose re-read failed: counted %+v (%v), want the read failed, nothing undecided",
+			got, err)
+	}
+	r.box.mu.Lock()
+	missed := r.box.failOnce.path != ""
+	r.box.mu.Unlock()
+	if missed {
+		t.Fatalf("the premise: no read of the line's start was made")
+	}
+	if got, _, _ := r.read(); got.Requests != 3 || got.Undecided != 0 || got.Unjudgeable {
+		t.Errorf("the read after: counted %+v, want the compaction counted whole beside the two replies", got)
 	}
 }

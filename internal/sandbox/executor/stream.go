@@ -293,6 +293,13 @@ func (l *streamLines) drop() {
 	l.held = nil
 }
 
+// rewind gives back the last n bytes taken, a line handed on as skipped that
+// the next read reads again from its start: nothing of it is kept.
+func (l *streamLines) rewind(n int64) {
+	l.taken -= n
+	l.held, l.over, l.head, l.tail = nil, 0, nil, nil
+}
+
 // makeEnds gives a line past the bound buffers of exactly its ends' sizes,
 // which [streamLines.keepTail] and the head's fill never grow: what the reader
 // keeps of the line is [lineEndsBytes], whatever the line.
