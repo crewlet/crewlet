@@ -130,32 +130,99 @@ func TestAJobsStartIsRecordedWhetherOrNotItsFirstProcessOutlivesIt(t *testing.T)
 	}
 }
 
-// A JOB'S START SETS NOTHING THE JOB INHERITS, in every shell a box runs: a
-// variable the run's environment names (lowercase names are a run's to
-// choose) reaches the job as the run set it, never as what its start learned.
+// startBoxes are the starts of the boxes whose start is a script, by box: the
+// pod's with its record at record.
+func startBoxes(record string) map[string]func(job string) string {
+	return map[string]func(string) string{
+		"container": startJob,
+		"pod": func(job string) string {
+			return strings.ReplaceAll(kubeStart(job), shellword.Quote(kubeJobFile), shellword.Quote(record))
+		},
+	}
+}
+
+// A JOB'S START HANDS IT NOTHING OF ITS OWN, in a container and in a pod, in
+// every shell a box runs: no positional parameter, and a variable the run's
+// environment names (lowercase names are a run's to choose) as the run set
+// it, never what its start learned.
 //
-// Mutation: set the start in a variable named since, and a job whose run names
-// since reads the tick, or nothing.
-func TestAJobsStartSetsNothingTheJobInherits(t *testing.T) {
+// Mutation: set the start in a variable named since, or start the job in the
+// shell that holds the start in $1, and the job reads the tick.
+func TestAJobsStartHandsItNothingOfItsOwn(t *testing.T) {
 	t.Parallel()
 	for shell, argv := range sweepShells(t) {
-		t.Run(shell, func(t *testing.T) {
-			t.Parallel()
-			said := filepath.Join(t.TempDir(), "since")
-			script := jobGap + `printf %s "${since-unset}" > ` + shellword.Quote(said) + " & " + startReport + "; wait"
-			start := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...) //nolint:gosec // the case's own script
-			start.Env = append(os.Environ(), "since=the run's")
-			if out, err := start.CombinedOutput(); err != nil {
-				t.Fatalf("the start: %v: %s", err, out)
-			}
-			got, err := os.ReadFile(said) //nolint:gosec // the case's own file
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(got) != "the run's" {
-				t.Errorf("the job read since as %q, want the run's own", got)
-			}
-		})
+		for box, start := range startBoxes(filepath.Join(t.TempDir(), "job")) {
+			t.Run(shell+"/"+box, func(t *testing.T) {
+				t.Parallel()
+				said := filepath.Join(t.TempDir(), "said")
+				script := start(`printf %s "$#:${since-unset}" > `+shellword.Quote(said)) + "; wait"
+				run := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...) //nolint:gosec // the case's own script
+				run.Env = append(os.Environ(), "since=the run's")
+				if out, err := run.CombinedOutput(); err != nil {
+					t.Fatalf("the start: %v: %s", err, out)
+				}
+				got, err := os.ReadFile(said) //nolint:gosec // the case's own file
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != "0:the run's" {
+					t.Errorf("the job read $#:since as %q, want 0:the run's", got)
+				}
+			})
+		}
+	}
+}
+
+// A JOB'S HANDLE IS ITS OWN PROCESS, in a container and in a pod, in every
+// shell a box runs: what its start answers is the process running the job's
+// command, which Job polls and a kill or an end signals, never a copy of the
+// starting shell, whose end would leave the job running.
+//
+// Mutation: start the job as `{ set --; job; } &`, and bash and mksh answer a
+// copy of the shell.
+func TestAJobsHandleIsItsOwnProcess(t *testing.T) {
+	t.Parallel()
+	for shell, argv := range sweepShells(t) {
+		for box, start := range startBoxes(filepath.Join(t.TempDir(), "job")) {
+			t.Run(shell+"/"+box, func(t *testing.T) {
+				t.Parallel()
+				// Output to a file, no pipe, as [TestAJobStartsAClockTickAfterWhatWasThere].
+				out, err := os.Create(filepath.Join(t.TempDir(), "out"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = out.Close() }()
+				run := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", start("sleep 30 > /dev/null 2>&1"))...) //nolint:gosec // the case's own script
+				run.Stdout = out
+				if err := run.Run(); err != nil {
+					t.Fatalf("the start: %v", err)
+				}
+				said, err := os.ReadFile(out.Name())
+				if err != nil {
+					t.Fatal(err)
+				}
+				pid := trailingPID(string(said))
+				if pid == "" {
+					t.Fatalf("the start said %q", said)
+				}
+				t.Cleanup(func() {
+					if n, err := strconv.Atoi(pid); err == nil {
+						if proc, err := os.FindProcess(n); err == nil {
+							_ = proc.Kill()
+						}
+					}
+				})
+				line, err := os.ReadFile("/proc/" + pid + "/cmdline")
+				if err != nil {
+					t.Fatal(err)
+				}
+				// A copy of the starting shell runs the start's script, and so names its report.
+				if words := strings.ReplaceAll(string(line), "\x00", " "); !strings.Contains(words, "sleep 30") ||
+					strings.Contains(words, startLine) {
+					t.Errorf("the start answered %s, running %q, not the job", pid, words)
+				}
+			})
+		}
 	}
 }
 

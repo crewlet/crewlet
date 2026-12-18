@@ -55,8 +55,8 @@ func kubeSweep(then string) string {
 // none, never with that one's.
 func kubeStart(cmd string) string {
 	q := shellword.Quote
-	return "rm -f " + q(kubeJobFile) + "; " + jobGap + "/bin/sh -c " + q(cmd) + " </dev/null >/dev/null 2>&1 & " +
-		startReport + `; [ -z "$start" ] || echo "$start $g $p" > ` + q(kubeJobFile)
+	return "rm -f " + q(kubeJobFile) + "; " + startJob("/bin/sh -c "+q(cmd)+" </dev/null >/dev/null 2>&1") +
+		`; [ -z "$start" ] || echo "$start $g $p" > ` + q(kubeJobFile)
 }
 
 // StartBackground starts the job in the background of one exec and answers

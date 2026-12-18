@@ -59,12 +59,13 @@ const sweepBefore = `before() {
 
 // jobGap is what a start runs before it starts the job: forks, until one starts
 // a clock tick later than the exec's shell did, and sets $1 to that tick, the
-// job's start, so as to set no variable the job inherits (one the exec's
-// environment named would reach it so). A sweep takes what started no earlier:
-// every process already there started earlier, on the clock the sweep
-// compares. The job's first process is no witness: this shell reaps one over
-// at once before its words are read. A /proc it cannot read leaves $1 empty,
-// as do 5,000 forks (a tick is 10 ms, a fork far less) of a stopped clock.
+// job's start, a parameter [startJob] hides from the job, never a variable,
+// which the job would inherit where the exec's environment named it. A sweep
+// takes what started no earlier: every process already there started earlier,
+// on the clock the sweep compares. The job's first process is no witness: this
+// shell reaps one over at once before its words are read. A /proc it cannot
+// read leaves $1 empty, as do 5,000 forks (a tick is 10 ms, a fork far less)
+// of a stopped clock.
 const jobGap = `set -- "$( { ` + procWords + sweepBefore + `words "$$"; set -- $s; z=${20:-}; i=0
 case $z in *[!0-9]*) z=;; esac
 while [ -n "$z" ] && [ "$i" -lt 5000 ]; do
@@ -79,6 +80,14 @@ done; } 2> /dev/null)"
 // shell does not lead it, so that it may hold more than the job.
 const startReport = `p=$!; start=$1; ` + procWords + `words "$$"; set -- $s; g=$3; [ "$g" = "$$" ] || g=0; ` +
 	`[ -z "$start" ] || echo "` + startLine + ` $start $g"; echo "$p"`
+
+// startJob is a start's script: [jobGap], job in the background, then
+// [startReport]. The job is started by a function called with no arguments,
+// so it sees none of the parameters the gap set; never by `{ set --; job; } &`,
+// which bash and mksh run in a copy of this shell, so $! would name the copy.
+func startJob(job string) string {
+	return jobGap + "crewlet_job() { " + job + " & }; crewlet_job; " + startReport
+}
 
 // jobStart is what the box's sweep knows a job by: the tick its start reached
 // ([jobGap]), and the process group its exec's shell led, 0 where none.
