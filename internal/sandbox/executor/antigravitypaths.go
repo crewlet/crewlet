@@ -102,3 +102,8 @@ func (p Paths) AgyTranscriptStart() string { return p.WorkDir() + "/agy-transcri
 
 // AgyEnding is [Paths.AgyAtRest] once the run is being ended.
 func (p Paths) AgyEnding() string { return p.WorkDir() + "/agy-ending" }
+
+// AgyFired is a capped run's record of its main-loop requests as each is sent,
+// a newline for each PreInvocation its cap lets through, written by the note
+// helper's agy-hook ([agyFiredCount]).
+func (p Paths) AgyFired() string { return p.WorkDir() + "/agy-fired" }

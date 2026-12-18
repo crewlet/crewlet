@@ -44,8 +44,8 @@ type RequestCount struct {
 	Requests, InFlight, Undecided int
 
 	// Main is the main agent's own among Requests, where a stream tells them
-	// from its sub-agents' and the count goes on to those agents' own records;
-	// 0 elsewhere.
+	// from its sub-agents' or its summaries' and the count goes on to another
+	// record of either; 0 elsewhere.
 	Main int
 }
 

@@ -382,7 +382,7 @@ func (AntigravityCLI) Parse(stdout []byte) sandbox.Result { return decodeAll(&ag
 func (AntigravityCLI) artifactFiles(p Paths) []string {
 	return []string{p.AgyBrief(), p.AgyFreshBrief(), p.AgyTakeConfig(), p.AgyTakeConfigFresh(), p.AgyNames(),
 		p.AgyNoteHelper(), p.AgyCheckoutLaunch(), p.AgyCheckoutSections(), p.AgyCheckoutCopied(), p.AgyDenied(),
-		p.AgyAtRest(), p.AgyAtRest() + ".next", p.AgyEnding()}
+		p.AgyAtRest(), p.AgyAtRest() + ".next", p.AgyEnding(), p.AgyFired()}
 }
 
 // artifactDirs is every directory of the run's own the clear removes.
@@ -516,10 +516,10 @@ func (a AntigravityCLI) system(req sandbox.RunRequest, servers []string, paths P
 // PreInvocation its agy-nested ([agyCheckouts]). Where hold says so, Stop's
 // agy-hook also asks at the hold route, under [hookHoldSeconds], its route set
 // in its own command ([hookHoldRoute]); its `end` needs no mark, since the rest
-// it keeps is what ends the run's commands ([agyOver]). Its transcript is read
-// past an earlier job's lines ([Paths.AgyTranscriptStart]), and a capped run's
-// requests left counted off the job's stream as the run's are
-// ([agyEvents.Requests]).
+// it keeps ends the run's commands ([agyOver]). It reads the transcript past an
+// earlier job's lines ([Paths.AgyTranscriptStart]); a capped run's records each
+// request sent ([Paths.AgyFired]) and counts what is left as the run's live
+// count does ([agyFiredCount]).
 func agyHooks(paths Paths, name string, cap int, notes, helper, hold bool) ([]byte, error) {
 	q := shellword.Quote
 	type command struct {
@@ -548,6 +548,9 @@ func agyHooks(paths Paths, name string, cap int, notes, helper, hold bool) ([]by
 		return strings.Join(append([]string{q(paths.AgyNoteHelper()), "-adapter", adapter, "-config", q(config)}, more...), " ")
 	}
 	take := run("agy-hook", paths.AgyTakeConfig(), "-step-cap", strconv.Itoa(cap))
+	if cap > 0 {
+		take += " -fired " + q(paths.AgyFired())
+	}
 	before, rests := "", ""
 	if cap > 0 || notes {
 		before = take

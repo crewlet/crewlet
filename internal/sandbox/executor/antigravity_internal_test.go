@@ -252,9 +252,11 @@ func TestAnAntigravityTakeIsHeldOnceAResponseFollowsIt(t *testing.T) {
 // THE HOOKS DENY EXACTLY THE REFUSED TOOLS, search_web among them on every
 // run, the web denied or not, under the run's own hook name, and run the note
 // helper only where the box holds it: the cap's and the notes' hook where the
-// run has either, the clone hook always.
+// run has either, the clone hook always; a capped run's records each request
+// it sends where its live count reads them ([Paths.AgyFired]).
 //
-// Mutations, each red: an unanchored matcher; the cap hook without a cap.
+// Mutations, each red: an unanchored matcher; the cap hook without a cap; no
+// record of requests sent, or one on an uncapped run.
 func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/agent"}
@@ -298,6 +300,9 @@ func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
 		for _, c := range h.PreInvocation {
 			if strings.Contains(c.Command, "agy-hook") {
 				capHook++
+				if fired := strings.Contains(c.Command, " -fired '"+paths.AgyFired()+"'"); fired != (tc.req.Limits.MaxTurns > 0) {
+					t.Errorf("%s: the cap hook records the requests sent: %v", name, fired)
+				}
 			}
 		}
 		if len(h.PreInvocation) == 0 || len(h.Stop) != 1 || strings.Contains(h.Stop[0].Command, "agy-hook") != tc.notes ||
