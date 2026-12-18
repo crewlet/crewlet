@@ -373,8 +373,8 @@ const (
 	LeftStillRunning LeftOutReason = "still_running"
 
 	// LeftUnkeyed is a memory directory its harness names after the box's
-	// working directory, by a rule measured for characters that directory's
-	// path does not hold all of: the directory the harness used is not
+	// working directory, by a rule measured for characters or a length that
+	// directory's path does not keep to: the directory the harness used is not
 	// known, so it is neither restored nor taken, and the stored copy stands.
 	LeftUnkeyed LeftOutReason = "unkeyed"
 
