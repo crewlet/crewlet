@@ -76,7 +76,9 @@ type pacing struct {
 // by at most thirty seconds once a down bridge is back; twenty seconds is the
 // bridge's ten-second hold (mcpbridge's pollHold) and the same again. The
 // thread file lands milliseconds after the harness starts, so a look every
-// 50 ms rising to a second costs nothing and adds at most a second. A socket
+// 50 ms rising to a second costs nothing and adds at most a second; the same
+// looks pace codex-hold's reads of what runs, so a sub-agent's end reaches
+// the engine within a second, each read a few local calls. A socket
 // not answering, or a thread refusing its join, ten seconds on is broken (the
 // refusals end within 137 ms). A steer took at most 2.8 ms and a join's resume
 // 41 ms (measured, Codex 0.171.0): thirty seconds per call is only ever

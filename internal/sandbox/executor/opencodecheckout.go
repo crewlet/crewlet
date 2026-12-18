@@ -125,17 +125,21 @@ type openCodeNestedHand struct {
 
 // writeOpenCodeCheckouts writes what an OpenCode run hands its checkouts with:
 // the note helper's build for the box (a box with none starts without them,
-// [checkoutHome.gate] says so) and its launch config, and, unless off names
+// [checkoutHome.gate] says so, unless the run asks how it ends, held, which it
+// asks through the helper: then it is refused) and its launch config, and, unless off names
 // what keeps it from loading ([openCodePluginStopped]), the checkouts plugin,
 // returned as the configuration's entry for it; nil for none. Where off does,
 // the plugin is not loaded and the run is not refused for it (it carries no
 // notes, skills or bridge): its reasons go to [Paths.OpenCodeCheckoutsOffBy]
 // for the run's skip log ([openCodeCheckoutsGate]).
 func writeOpenCodeCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
-	off []string) (map[string]any, error) {
-	if err := writeNoteHelper(ctx, box, paths.OpenCodeNoteHelper()); errors.Is(err, errNoHelperBuild) {
+	off []string, held bool) (map[string]any, error) {
+	switch err := writeNoteHelper(ctx, box, paths.OpenCodeNoteHelper()); {
+	case errors.Is(err, errNoHelperBuild) && !held:
 		return nil, nil
-	} else if err != nil {
+	case errors.Is(err, errNoHelperBuild):
+		return nil, fmt.Errorf("executor: an OpenCode run that asks how it ends asks through the note helper: %w", err)
+	case err != nil:
 		return nil, err
 	}
 	home := OpenCode{}.checkoutHome(paths)

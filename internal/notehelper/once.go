@@ -21,7 +21,8 @@ import (
 // THE ONE-SHOT CORE: a hook of the harness's own runs the helper once per
 // firing, and the helper takes the run's notes once over the bridge
 // (steer_take, the tool a hook of the run calls on its MCP server) or reports
-// one skill load, and exits. Its logic names no harness: an adapter (oneShots) reads its
+// one skill load, and exits; hold-stdio alone lives as long as the plugin
+// feeding it. Its logic names no harness: an adapter (oneShots) reads its
 // harness's hook input and writes the answer in its harness's shape.
 
 // oneShots is every adapter the helper runs once per firing, by -adapter.
@@ -46,6 +47,7 @@ var oneShots = map[string]oneShot{
 	"codex-materialize": {run: runCodexMaterialize},
 	"codex-settle":      {run: runCodexSettle},
 	"codex-hold":        {run: runCodexHold},
+	"hold-stdio":        {run: runHoldStdio},
 	"agy-save":          {run: runAgySave},
 	"copilot-launch":    {run: runCopilotLaunch, config: true},
 	"copilot-nested":    {run: runCopilotNested, config: true},
@@ -88,6 +90,8 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.IntVar(&f.limit, "limit", 0, "")
 	set.IntVar(&f.turns, "turns", 0, "")
 	set.BoolVar(&f.working, "working", false, "")
+	set.BoolVar(&f.tells, "tells", false, "")
+	set.BoolVar(&f.deaf, "deaf", false, "")
 	f.digests = digestFlag{}
 	set.Var(f.digests, "skill-digest", "")
 	set.StringVar(&f.rollout, "rollout", "", "")

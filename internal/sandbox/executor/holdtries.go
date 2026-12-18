@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"math"
 	"strconv"
@@ -17,15 +16,6 @@ import (
 // work its main agent leaves running ([sandbox.HoldAsker]). OPTIONAL: the run of
 // one without it is ended by the runner's own rule.
 type holdAsker interface{ asksHold() }
-
-// holdAskScript is hold_ask.js, which a harness's plugin written in JavaScript
-// asks with: written beside the plugin under [holdAskEntry], the name it imports.
-//
-//go:embed hold_ask.js
-var holdAskScript []byte
-
-// holdAskEntry is [holdAskScript]'s file beside the plugin.
-const holdAskEntry = "hold_ask.js"
 
 // HoldURL is the file holding the job's hold route, read by what asks at it and
 // put on no command line: it names the run's token.

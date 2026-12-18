@@ -253,6 +253,8 @@ type fakeAppServer struct {
 	// terminals each one's commands left running, page by page.
 	held      map[string]heldThread
 	terminals map[string][][]string
+	// terminalRefusals is how many thread/backgroundTerminals/list are refused.
+	terminalRefusals int
 	// hello is each initialize's params.
 	hello record[json.RawMessage]
 }
@@ -327,6 +329,15 @@ func (s *fakeAppServer) serve(ws *websocket.Conn) {
 		case "initialize":
 			s.hello.add(m.Params)
 		case "thread/backgroundTerminals/list":
+			s.mu.Lock()
+			refused := s.terminalRefusals > 0
+			s.terminalRefusals--
+			s.mu.Unlock()
+			if refused {
+				_ = websocket.JSON.Send(ws, map[string]any{"jsonrpc": "2.0", "id": m.ID,
+					"error": map[string]any{"code": -32600, "message": "thread not loaded"}})
+				continue
+			}
 			var p struct {
 				ThreadID string `json:"threadId"`
 				Cursor   string `json:"cursor"`

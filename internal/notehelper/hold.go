@@ -10,34 +10,42 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"slices"
+	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-// newHolder is the hold client a hold adapter reports through: the route in the
-// variable -hold-env names, its tries kept in -tries, the note last heard -said.
-func newHolder(f flags, getenv func(string) string, warn io.Writer) (*holder, error) {
-	to, err := newRoute(getenv(f.holdEnv), "the hold route")
+// THE HOLD CLIENT: every runner's adapter reports its run to the hold route
+// (docs/reference/api-endpoints.md) through [holder.hold], which alone holds
+// the route's contract: when a report goes out, what is asked again and how
+// soon, which answers end the run, and the record of each try the engine reads
+// when none reaches it. An adapter only says what its run is doing now
+// ([holdSource]) and acts on the word it is given: codex-hold for one turn's
+// end, hold-stdio for a plugin's whole run, by the lines [runHoldStdio] names.
+
+// holdConfig is one adapter's way into the client: the route, read from the
+// environment and never a command line's; the record of its tries; the last
+// note the run's agent was given, its turn over; whether its harness itself
+// tells the agent of each sub-agent's end (tells) and whether it can give a
+// resting agent no note (deaf); and the adapter's name, for what it says.
+type holdConfig struct {
+	route, tries string
+	said         int
+	tells, deaf  bool
+	name         string
+}
+
+// newHolder is the client for c.
+func newHolder(c holdConfig, warn io.Writer) (*holder, error) {
+	to, err := newRoute(c.route, "the hold route")
 	if err != nil {
 		return nil, err
 	}
-	away, rested := lastTries(f.tries)
-	return &holder{to: to, tries: f.tries, away: away, rested: rested, said: f.said, pace: defaultPacing,
-		clock: holdClock, beat: holdBeat, warn: warn}, nil
-}
-
-// handOver gives the run's script the engine's word: a note in the file say,
-// then the word and the note's number on stdout.
-func handOver(word holdWord, say string, stdout io.Writer) error {
-	if word.Do == "say" {
-		if err := os.WriteFile(say, []byte(word.Say), 0o600); err != nil {
-			return fmt.Errorf("keeping what the engine says: %w", err)
-		}
-	}
-	_, err := fmt.Fprintf(stdout, "%s %d\n", word.Do, word.Said)
-	return err
+	away, rested := lastTries(c.tries)
+	return &holder{to: to, c: c, away: away, rested: rested, pace: defaultPacing, clock: holdClock,
+		beat: holdBeat, warn: warn}, nil
 }
 
 // holdBeat is the longest between two reports whatever is answered: a box silent
@@ -47,107 +55,189 @@ const holdBeat = 5 * time.Minute
 // holdNameBytes bounds a piece of work's name in a report: the engine keeps less.
 const holdNameBytes = 400
 
-// heldWork is one piece of work still running, as the hold route takes it.
+// holdAnswerBytes bounds an answer read: a message and its few fields.
+const holdAnswerBytes = 256 << 10
+
+// heldWork is one piece of work still running, as the hold route takes it: its
+// id the same in every report of the run.
 type heldWork struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
 	Name string `json:"name"`
 }
 
-// holdReport is a report as it is posted, and holdWord its answer
-// (docs/reference/api-endpoints.md, the hold route).
+// holdReport is a report as it is posted, and holdWord its answer. Tells and
+// Deaf are the runner's ([holdConfig]), set as each is sent.
 type holdReport struct {
 	Work         []heldWork `json:"work"`
 	Said         int        `json:"said"`
 	Tells        bool       `json:"tells"`
+	Deaf         bool       `json:"deaf,omitempty"`
 	RequestsLeft *int       `json:"requests_left,omitempty"`
 	Working      bool       `json:"working,omitempty"`
 }
 
 type holdWord struct {
 	Do          string `json:"do"`
-	Say         string `json:"say"`
-	Said        int    `json:"said"`
-	WaitSeconds int    `json:"wait_seconds"`
-	Why         string `json:"why"`
+	Say         string `json:"say,omitempty"`
+	Said        int    `json:"said,omitempty"`
+	WaitSeconds int    `json:"wait_seconds,omitempty"`
+	Why         string `json:"why,omitempty"`
+}
+
+// errHoldSourceGone is a run whose own source of what it runs is gone, its
+// harness's server dead: what it held is lost, and no answer changes that.
+var errHoldSourceGone = errors.New("what the run was holding is gone with its harness's server")
+
+// holdSource is what an adapter says its run is doing now: the report to make,
+// nil for nothing to ask, and a wake as it changes. A source that is gone for
+// good says so ([errHoldSourceGone]) and the client stops.
+type holdSource struct {
+	mu      sync.Mutex
+	report  *holdReport
+	put     bool
+	gone    error
+	changed chan struct{}
+}
+
+func newHoldSource() *holdSource { return &holdSource{changed: make(chan struct{}, 1)} }
+
+// set says r is what the run is doing now, nil for nothing to ask; the client
+// is woken only by a change.
+func (s *holdSource) set(r *holdReport) {
+	s.mu.Lock()
+	same := s.put && reflect.DeepEqual(s.report, r)
+	if !same {
+		s.report, s.put = r, true
+	}
+	s.mu.Unlock()
+	if !same {
+		s.wake()
+	}
+}
+
+// fail ends the source with err.
+func (s *holdSource) fail(err error) {
+	s.mu.Lock()
+	s.gone = err
+	s.mu.Unlock()
+	s.wake()
+}
+
+func (s *holdSource) wake() {
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
+}
+
+// now is the report to make and whether one was ever said, or the source's end.
+func (s *holdSource) now() (*holdReport, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.report == nil {
+		return nil, s.put, s.gone
+	}
+	r := *s.report
+	r.Work = append([]heldWork{}, s.report.Work...)
+	return &r, s.put, s.gone
 }
 
 // holder reports one run to its hold route.
 type holder struct {
-	to    *route
-	tries string
+	to *route
+	c  holdConfig
 	// away is the last try the engine turned away, and rested the last made with
-	// the agent at rest, as tries keeps them.
+	// the agent at rest, as the record keeps them.
 	away, rested string
-	// said is the last message the run's agent was given, its turn over.
-	said  int
-	pace  pacing
-	clock func() string
-	beat  time.Duration
-	warn  io.Writer
+	pace         pacing
+	clock        func() string
+	beat         time.Duration
+	warn         io.Writer
+	// requests, where set, is the requests the run has left under its cap,
+	// read as a report at rest goes out and not before: it reads the rollout.
+	requests func(context.Context) (*int, error)
 	// unkept is whether a try that could not be kept was said.
 	unkept bool
 }
 
-// ask reports what work lists until the engine says something to do. ONLY AN
-// ANSWER ENDS THE RUN, or a token the engine no longer knows (401, 404): what
-// cannot be reached, or cannot list the work just now, is asked again.
-func (h *holder) ask(ctx context.Context, work func(context.Context) ([]heldWork, *int, error)) (holdWord, error) {
-	asked := h.said > 0
-	var last []heldWork
-	var due time.Time
-	var failed, look time.Duration
+// hold reports what src says until the engine's word ends it, and is that word:
+// `end` (also for a token it no longer knows, 401 or 404), or the context's end.
+// A process that decides once (once) is given `say` above the last note heard,
+// and `none` where nothing runs and nothing holds the run; one that lives as
+// long as its run hands a note to give, false where it could not be given, and
+// goes on. Nothing else ends it: what cannot be reached is asked again.
+func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func(holdWord) bool) (holdWord, error) {
+	var failed time.Duration
 	for {
-		left, requests, err := work(ctx)
-		var refused *rpcError
+		select {
+		case <-src.changed:
+		default:
+		}
+		r, put, err := src.now()
 		switch {
-		case ctx.Err() != nil:
-			return holdWord{}, ctx.Err()
-		case errors.As(err, &refused):
-			// A THREAD GONE BETWEEN THE LIST AND ITS READ, or a server busy: looked at
-			// again. One that always refuses is a box that reports nothing, which
-			// the engine ends.
-			failed = next(failed, h.pace.backoffFirst, h.pace.backoffMost)
-			if !sleep(ctx, failed) {
-				return holdWord{}, ctx.Err()
-			}
-			continue
 		case err != nil:
 			return holdWord{}, err
-		case len(left) == 0 && !asked:
+		case r == nil && once && put:
 			return holdWord{Do: "none"}, nil
-		}
-		if slices.Equal(left, last) && time.Now().Before(due) {
-			look = next(look, h.pace.waitFirst, h.pace.waitMost)
-			if !sleep(ctx, min(look, max(time.Until(due), 0))) {
+		case r == nil:
+			if !h.pause(ctx, src, 0, true) {
 				return holdWord{}, ctx.Err()
 			}
 			continue
 		}
-		asked = true
-		status, word, after := h.try(ctx, holdReport{Work: append([]heldWork{}, left...), Said: h.said,
-			RequestsLeft: requests})
+		if !r.Working && h.requests != nil {
+			if r.RequestsLeft, err = h.requests(ctx); err != nil {
+				return holdWord{}, err
+			}
+		}
+		status, word, after := h.try(ctx, *r)
 		switch {
 		case ctx.Err() != nil:
 			return holdWord{}, ctx.Err()
-		case word.Do == "end" && word.Why == "finished" && len(left) == 0:
-			// NOTHING RUNS, so there is nothing to stop: what finished meanwhile is
-			// handed over as in a run that asks nothing.
+		case once && word.Do == "end" && word.Why == "finished" && len(r.Work) == 0:
+			// NOTHING RUNS, so there is nothing to stop: the run ends as one that
+			// asks nothing does, its results handed over.
 			return holdWord{Do: "none"}, nil
 		case word.Do == "end", status == http.StatusUnauthorized, status == http.StatusNotFound:
-			return holdWord{Do: "end"}, nil
-		case word.Do == "say" && word.Said != h.said:
+			return holdWord{Do: "end", Why: word.Why}, nil
+		case word.Do == "say" && once && word.Said > r.Said:
 			return word, nil
-		case word.Do == "hold":
-			last, due, failed, look = left, time.Now().Add(h.wait(word)), 0, 0
+		case word.Do == "say" && !once && give != nil && give(word), word.Do == "hold":
+			failed = 0
+			if !h.pause(ctx, src, h.wait(word), true) {
+				return holdWord{}, ctx.Err()
+			}
 			continue
 		}
 		failed = next(failed, h.pace.backoffFirst, h.pace.backoffMost)
-		if !sleep(ctx, cmp.Or(after, failed)) {
+		if !h.pause(ctx, src, cmp.Or(after, failed), false) {
 			return holdWord{}, ctx.Err()
 		}
-		last, due = nil, time.Time{}
 	}
+}
+
+// pause waits d (for good with 0), cut short by a change of src where early;
+// false where ctx ended first.
+func (h *holder) pause(ctx context.Context, src *holdSource, d time.Duration, early bool) bool {
+	var timer <-chan time.Time
+	if d > 0 {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		timer = t.C
+	}
+	var changed <-chan struct{}
+	if early {
+		changed = src.changed
+	}
+	select {
+	case <-timer:
+	case <-changed:
+		src.wake() // read again at the loop's head
+	case <-ctx.Done():
+		return false
+	}
+	return true
 }
 
 // wait is how long word lets the run go before its next report.
@@ -158,34 +248,10 @@ func (h *holder) wait(word holdWord) time.Duration {
 	return min(time.Duration(word.WaitSeconds)*time.Second, h.beat)
 }
 
-// working says within every beat that the run's agent has a turn, until ctx ends
-// or parent, this process's, is another than it was: a script killed outright
-// ends nothing it started, and a beat left behind would say a run is there.
-func (h *holder) working(ctx context.Context, parent func() int) {
-	started := parent()
-	until := time.Now().Add(h.beat)
-	var failed time.Duration
-	for sleep(ctx, min(h.pace.waitMost, max(time.Until(until), 0))) && parent() == started {
-		if time.Now().Before(until) {
-			continue
-		}
-		_, word, after := h.try(ctx, holdReport{Work: []heldWork{}, Said: h.said, Working: true})
-		if word.Do != "" {
-			failed = 0
-			until = time.Now().Add(h.wait(word))
-			continue
-		}
-		failed = next(failed, h.pace.backoffFirst, h.pace.backoffMost)
-		until = time.Now().Add(cmp.Or(after, failed))
-	}
-}
-
-// holdAnswerBytes bounds an answer read: a message and its few fields.
-const holdAnswerBytes = 256 << 10
-
 // try makes one report, and keeps it: its status (0 for no answer), what was
 // answered (the zero word for nothing readable), and how long it asks to be left.
 func (h *holder) try(ctx context.Context, r holdReport) (status int, word holdWord, after time.Duration) {
+	r.Tells, r.Deaf = h.c.tells, h.c.deaf
 	body, err := json.Marshal(r)
 	if err != nil {
 		return 0, holdWord{}, 0 // of strings and numbers: never
@@ -218,9 +284,9 @@ func (h *holder) try(ctx context.Context, r holdReport) (status int, word holdWo
 	return status, word, after
 }
 
-// keep writes the record the engine reads when no report reaches it, as
-// hold_ask.js does and internal/sandbox/executor's Paths.HoldTries says: a
-// turn's beat (working) is never a try at rest.
+// keep writes the record the engine reads when no report reaches it
+// (internal/sandbox/executor's Paths.HoldTries): a turn's beat (working) is
+// never a try at rest.
 func (h *holder) keep(status int, turnedAway, working bool) {
 	now := h.clock()
 	if turnedAway {
@@ -229,19 +295,18 @@ func (h *holder) keep(status int, turnedAway, working bool) {
 	if !working {
 		h.rested = now
 	}
-	err := os.WriteFile(h.tries+".next", []byte(fmt.Sprintf("%s %s %d %s\n", now, h.away, status, h.rested)), 0o600)
+	err := os.WriteFile(h.c.tries+".next", fmt.Appendf(nil, "%s %s %d %s\n", now, h.away, status, h.rested), 0o600)
 	if err == nil {
-		err = os.Rename(h.tries+".next", h.tries)
+		err = os.Rename(h.c.tries+".next", h.c.tries)
 	}
 	if err != nil && !h.unkept {
 		h.unkept = true
-		fmt.Fprintf(h.warn, "notehelper: codex-hold: when this run last reported could not be kept: %v\n", err)
+		fmt.Fprintf(h.warn, "notehelper: %s: when this run last reported could not be kept: %v\n", h.c.name, err)
 	}
 }
 
 // lastTries is the last try turned away and the last made at rest that the
-// record at path names, `-` for none: a run's reports are several processes'
-// ([runCodexHold]).
+// record at path names, `-` for none: a run's reports may be several processes'.
 func lastTries(path string) (away, rested string) {
 	raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
 	if fields := strings.Fields(string(raw)); err == nil && len(fields) == 4 {
@@ -267,4 +332,16 @@ func holdName(s string) string {
 		s = s[:holdNameBytes]
 	}
 	return strings.ToValidUTF8(s, "")
+}
+
+// handOver gives a run's script the engine's word: a note in the file say, then
+// the word and the note's number on stdout (`say 3`, `end 0`, `none 0`).
+func handOver(word holdWord, say string, stdout io.Writer) error {
+	if word.Do == "say" {
+		if err := os.WriteFile(say, []byte(word.Say), 0o600); err != nil {
+			return fmt.Errorf("keeping what the engine says: %w", err)
+		}
+	}
+	_, err := fmt.Fprintf(stdout, "%s %d\n", word.Do, word.Said)
+	return err
 }

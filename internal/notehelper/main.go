@@ -47,6 +47,13 @@
 // read, and never printed: an error names the route ("the hold route"),
 // never its address ([route.scrub]).
 //
+// # Holding a run open
+//
+// codex-hold and hold-stdio report a run whose agent rested with work still
+// running to the hold route, through one client (hold.go) holding the route's
+// whole contract; an adapter says only what its run is doing now. hold-stdio's
+// lines are [runHoldStdio]'s.
+//
 // # When it polls
 //
 // Only while the harness takes a note now ([harness.ready]: for Codex, a turn
@@ -295,8 +302,10 @@
 // over); 1 when the harness cannot be reached; 2 for a command line or
 // environment it cannot run with; checkout-launch exits 1 where it could not
 // write the instructions, codex-renew where it could not renew them, and
-// codex-bridge where the run may not start or it cannot tell, codex-settle and
-// codex-hold where they cannot read the threads, codex-materialize where a compressed
+// codex-bridge where the run may not start or it cannot tell, codex-settle
+// where it cannot read the threads, codex-hold 3 where the harness's server is
+// gone with the work the run held, hold-stdio 1 where it cannot tell the plugin
+// the run ends, codex-materialize where a compressed
 // rollout is left, and agy-save where it wrote no store. A route that refuses
 // the helper (401 or 404: its token no longer resolves, or the run has no such
 // route) ends only what that route is for, logged: the notes route its polls,
@@ -342,6 +351,9 @@ const (
 	// exitNothing is -interrupt-once finding no turn in flight: nothing was
 	// cut short, so the next turn would start with no helper bounding it.
 	exitNothing = 3
+	// exitLost is codex-hold finding the harness's server gone: the work the
+	// run held went with it, so nothing the engine says can be acted on.
+	exitLost = 3
 )
 
 func main() {
@@ -399,13 +411,14 @@ type flags struct {
 	once        bool
 	after       int
 	undelivered string
-	// codex-hold's: the variable holding the hold route, the record of its
-	// tries, where what the engine says is kept, the last of it the run's agent
-	// was given, the run's cap and the turns it has taken, and whether its agent
-	// has a turn.
-	holdEnv, tries, say string
-	said, limit, turns  int
-	working             bool
+	// codex-hold's and hold-stdio's: the variable holding the hold route, the
+	// record of its tries, where what the engine says is kept, the last of it
+	// the run's agent was given, the run's cap and the turns it has taken,
+	// whether its agent has a turn, whether its harness tells the agent of each
+	// sub-agent's end, and whether it can give a resting agent no note.
+	holdEnv, tries, say  string
+	said, limit, turns   int
+	working, tells, deaf bool
 }
 
 // run is the whole program: the exit status for args, the environment

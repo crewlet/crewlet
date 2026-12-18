@@ -1,97 +1,129 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
-// fakeEngine is a hold route that answers each report with the next of its
-// answers, the last again once they run out, and keeps every report.
-type fakeEngine struct {
-	answers []func(http.ResponseWriter)
-	reports record[holdReport]
-	srv     *httptest.Server
+// bubbleEngine is a hold route for a case in a synctest bubble: each try is
+// answered by the next of its answers (the last again once they run out) and
+// kept with the bubble's clock as it came, so every interval is exact.
+type bubbleEngine struct {
+	mu      sync.Mutex
+	answers []engineAnswer
+	tries   []engineTry
 }
 
-func newFakeEngine(t *testing.T, answers ...func(http.ResponseWriter)) *fakeEngine {
-	t.Helper()
-	e := &fakeEngine{answers: answers}
-	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var report holdReport
-		body, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(body, &report)
-		n := len(e.reports.all()) + 1
-		e.answers[min(n, len(e.answers))-1](w)
-		e.reports.add(report)
-	}))
-	t.Cleanup(e.srv.Close)
-	return e
+// engineAnswer is one answer: none at all (unreached), else its status, whether
+// the engine names itself, its Retry-After (0 for none) and body.
+type engineAnswer struct {
+	unreached bool
+	status    int
+	engine    bool
+	after     int
+	body      string
 }
 
-func (e *fakeEngine) got() []holdReport { return e.reports.all() }
-
-// reported waits for n reports.
-func (e *fakeEngine) reported(n int) {
-	e.reports.await(func(r []holdReport) bool { return len(r) >= n })
+// engineTry is a try as the engine heard it.
+type engineTry struct {
+	at     time.Time
+	report holdReport
 }
 
-// answered is an answer of the engine's: status, the header naming it, and body.
-func answered(status int, body string) func(http.ResponseWriter) {
-	return func(w http.ResponseWriter) {
-		w.Header().Set("X-Crewlet-Engine", "1")
-		if status != http.StatusOK {
-			w.Header().Set("Retry-After", "1")
-		}
-		w.WriteHeader(status)
-		_, _ = io.WriteString(w, body)
+// told is the engine's own 200 answering body.
+func told(body string) engineAnswer { return engineAnswer{status: 200, engine: true, body: body} }
+
+func (e *bubbleEngine) RoundTrip(r *http.Request) (*http.Response, error) {
+	var report holdReport
+	raw, _ := io.ReadAll(r.Body)
+	_ = json.Unmarshal(raw, &report)
+	e.mu.Lock()
+	n := len(e.tries)
+	e.tries = append(e.tries, engineTry{at: time.Now(), report: report})
+	a := e.answers[min(n, len(e.answers)-1)]
+	e.mu.Unlock()
+	if a.unreached {
+		return nil, errors.New("connection refused")
 	}
+	h := http.Header{}
+	if a.engine {
+		h.Set("X-Crewlet-Engine", "1")
+	}
+	if a.after > 0 {
+		h.Set("Retry-After", strconv.Itoa(a.after))
+	}
+	return &http.Response{StatusCode: a.status, Header: h, Body: io.NopCloser(strings.NewReader(a.body)),
+		Request: r}, nil
 }
 
-func holder4(t *testing.T, e *fakeEngine, said int) (*holder, string) {
+func (e *bubbleEngine) all() []engineTry {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]engineTry(nil), e.tries...)
+}
+
+// since is when each try came, after start. Called only inside a bubble.
+//
+//fixedwait:bubble
+func (e *bubbleEngine) since(start time.Time) (out []time.Duration) {
+	for _, try := range e.all() {
+		out = append(out, try.at.Sub(start))
+	}
+	return out
+}
+
+// bubbleHolder is the hold client for c on e, its clock the bubble's seconds.
+func bubbleHolder(t *testing.T, e *bubbleEngine, c holdConfig) *holder {
 	t.Helper()
-	r, err := newRoute(e.srv.URL+"/mcp/tok/hold", "the hold route")
+	c.route = "https://engine.example.com/mcp/tok/hold"
+	if c.tries == "" {
+		c.tries = filepath.Join(t.TempDir(), "hold-tries")
+	}
+	h, err := newHolder(c, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tries := filepath.Join(t.TempDir(), "hold-tries")
-	n := 0
-	return &holder{to: r, tries: tries, away: "-", said: said, pace: quickPacing, beat: time.Hour,
-		clock: func() string { n++; return strings.Repeat("1", n) }, warn: io.Discard}, tries
+	h.to.client = &http.Client{Transport: e}
+	h.clock = func() string { return strconv.FormatInt(time.Now().Unix(), 10) }
+	return h
 }
 
-// working lists what is set to it.
-type working struct {
-	mu    sync.Mutex
-	now   []heldWork
-	errs  int
-	looks record[int]
+// holding runs h on src in the bubble, once or not, and is its word when it
+// returns, and a stop.
+func holding(ctx context.Context, h *holder, src *holdSource, once bool,
+	give func(holdWord) bool) (<-chan holdWord, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan holdWord, 1)
+	go func() {
+		word, err := h.hold(ctx, src, once, give)
+		if err != nil {
+			word = holdWord{Do: "error: " + err.Error()}
+		}
+		done <- word
+	}()
+	return done, cancel
 }
 
-func (w *working) set(work ...heldWork) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.now = work
-}
-
-func (w *working) list(context.Context) ([]heldWork, *int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.looks.add(0)
-	if w.errs > 0 {
-		w.errs--
-		return nil, nil, &rpcError{Code: -32600, Message: "thread not loaded"}
+// at is n seconds.
+func at(n ...int) (out []time.Duration) {
+	for _, s := range n {
+		out = append(out, time.Duration(s)*time.Second)
 	}
-	return w.now, nil, nil
+	return out
 }
 
 var (
@@ -99,140 +131,363 @@ var (
 	shell = heldWork{ID: "call_1", Kind: "shell", Name: "make watch"}
 )
 
-// A RUN ASKS THE ENGINE ONLY WITH WORK TO ASK ABOUT, then once more each
-// time it changes, at once, and otherwise only when due; a note already given is
-// not taken twice, and a run told to end, or no longer known, ends.
+// A REPORT GOES OUT AS THE WORK CHANGES, AT ONCE, AND WHEN DUE, and at no other
+// time: nothing changed is reported again only once the engine's wait is out.
 //
-// Mutations: ask with nothing running; report again while nothing changed; take a
-// note already given; end on a 503; take a token-less answer for the run's word.
-func TestARunAsksTheEngineOnlyAsItsWorkChanges(t *testing.T) {
+// Mutations: report only on a change; report again what did not change; wait
+// out the interval though the work changed.
+func TestAReportGoesOutAsTheWorkChangesAndWhenDue(t *testing.T) {
 	t.Parallel()
-	// An engine asked with nothing running ends the run, so such a report shows.
-	quiet := newFakeEngine(t, answered(200, `{"do":"end"}`))
-	h, _ := holder4(t, quiet, 0)
-	var w working
-	if word, err := h.ask(t.Context(), w.list); err != nil || word.Do != "none" || len(quiet.got()) != 0 {
-		t.Fatalf("with nothing running it answered %+v, %v and reported %d times", word, err, len(quiet.got()))
-	}
-	e := newFakeEngine(t, answered(200, `{"do":"hold","wait_seconds":7200}`))
-	h, _ = holder4(t, e, 0)
-	w.set(sub, shell)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan holdWord, 1)
-	go func() {
-		word, _ := h.ask(ctx, w.list)
-		done <- word
-	}()
-	e.reported(1)
-	// LOOKED AT AGAIN AND AGAIN, nothing changed: no second report.
-	seen := len(w.looks.all())
-	w.looks.await(func(l []int) bool { return len(l) >= seen+5 })
-	if n := len(e.got()); n != 1 {
-		t.Fatalf("with nothing changed it reported %d times", n)
-	}
-	w.set(sub)
-	e.reported(2)
-	cancel()
-	<-done
-	got := e.got()
-	if want := []holdReport{{Work: []heldWork{sub, shell}}, {Work: []heldWork{sub}}}; !reflect.DeepEqual(got, want) {
-		t.Errorf("it reported %+v, want %+v", got, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":100}`)}}
+		src := newHoldSource()
+		src.set(&holdReport{Work: []heldWork{sub}})
+		start := time.Now()
+		_, stop := holding(t.Context(), bubbleHolder(t, e, holdConfig{}), src, true, nil)
+		time.Sleep(150 * time.Second)
+		synctest.Wait()
+		src.set(&holdReport{Work: []heldWork{sub, shell}})
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		src.set(&holdReport{Work: []heldWork{sub, shell}})
+		time.Sleep(80 * time.Second)
+		synctest.Wait()
+		stop()
+		if got, want := e.since(start), at(0, 100, 150); !reflect.DeepEqual(got, want) {
+			t.Errorf("it reported at %v, want %v", got, want)
+		}
+	})
+}
 
-	for name, tc := range map[string]struct {
-		answers []func(http.ResponseWriter)
+// A TRY NOTHING ANSWERED IS ASKED AGAIN, NO SOONER THAN IT SAYS, and kept: its
+// status (0 for none), and whether the engine itself turned it away, which only
+// the engine's own 502 or 503 says. A wait past the beat is held to the beat,
+// and failures one after another double the pause.
+//
+// Mutations: end on a failed try; ask again at once; count a proxy's 503 as the
+// engine's; keep no record of a try nothing answered; wait out a Retry-After
+// past the beat.
+func TestATryNothingAnsweredIsAskedAgainNoSoonerThanItSays(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		first    engineAnswer
+		next     int
+		answered string
+		away     bool
+	}{
+		"no answer":              {engineAnswer{unreached: true}, 1, "0", false},
+		"the engine's 503":       {engineAnswer{status: 503, engine: true, after: 5}, 5, "503", true},
+		"the engine's 502":       {engineAnswer{status: 502, engine: true, after: 7}, 7, "502", true},
+		"a proxy's 503":          {engineAnswer{status: 503}, 1, "503", false},
+		"a report not recorded":  {engineAnswer{status: 500, engine: true, after: 300}, 300, "500", false},
+		"a wait past the beat":   {engineAnswer{status: 503, engine: true, after: 900}, 300, "503", true},
+		"an answer that is none": {told(`{"do":"dance"}`), 1, "200", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := &bubbleEngine{answers: []engineAnswer{c.first, told(`{"do":"end","why":"chosen"}`)}}
+				h := bubbleHolder(t, e, holdConfig{})
+				src := newHoldSource()
+				src.set(&holdReport{Work: []heldWork{sub}})
+				start := time.Now()
+				done, stop := holding(t.Context(), h, src, true, nil)
+				defer stop()
+				synctest.Wait()
+				kept, _ := os.ReadFile(h.c.tries)
+				fields := strings.Fields(string(kept))
+				if len(fields) != 4 || fields[2] != c.answered || (fields[1] != "-") != c.away || fields[3] != fields[0] {
+					t.Errorf("it kept %q, want status %s, turned away: %v, made at rest", kept, c.answered, c.away)
+				}
+				if word := <-done; word.Do != "end" {
+					t.Errorf("it ended on %+v", word)
+				}
+				if got, want := e.since(start), at(0, c.next); !reflect.DeepEqual(got, want) {
+					t.Errorf("it tried at %v, want %v", got, want)
+				}
+			})
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		e := &bubbleEngine{answers: []engineAnswer{{unreached: true}, {unreached: true}, {unreached: true},
+			told(`{"do":"end"}`)}}
+		src := newHoldSource()
+		src.set(&holdReport{Work: []heldWork{sub}})
+		start := time.Now()
+		done, stop := holding(t.Context(), bubbleHolder(t, e, holdConfig{}), src, true, nil)
+		defer stop()
+		<-done
+		if got, want := e.since(start), at(0, 1, 3, 7); !reflect.DeepEqual(got, want) {
+			t.Errorf("failing again and again it tried at %v, want %v", got, want)
+		}
+	})
+}
+
+// WHAT ENDS A RUN IS THE ENGINE'S WORD, A TOKEN IT NO LONGER KNOWS, OR A SOURCE
+// GONE, and a process that decides once takes a note only above the last heard:
+// an end with nothing running stops nothing, so the run hands its results over
+// (`none`), as one with nothing to ask does.
+//
+// Mutations: take a note already heard; end on a note; take `finished` with work
+// running for `none`; go on after a 401 or 404; ask with nothing to ask; go on
+// once the source is gone.
+func TestWhatEndsARunIsTheEnginesWord(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		answers []engineAnswer
+		work    []heldWork
 		said    int
 		want    holdWord
+		tries   int
 	}{
-		"a note":                    {[]func(http.ResponseWriter){answered(200, `{"do":"say","say":"CLOSING","said":3}`)}, 2, holdWord{Do: "say", Say: "CLOSING", Said: 3}},
-		"a note given, then an end": {[]func(http.ResponseWriter){answered(200, `{"do":"say","say":"again","said":2}`), answered(200, `{"do":"end","why":"chosen"}`)}, 2, holdWord{Do: "end"}},
-		"turned away, then an end":  {[]func(http.ResponseWriter){answered(503, `{}`), answered(200, `{"do":"end","why":"check"}`)}, 0, holdWord{Do: "end"}},
-		"a run no longer known":     {[]func(http.ResponseWriter){answered(404, `{}`)}, 0, holdWord{Do: "end"}},
-		"an unreadable answer":      {[]func(http.ResponseWriter){answered(200, `nonsense`), answered(200, `{"do":"end"}`)}, 0, holdWord{Do: "end"}},
+		"a note":                    {[]engineAnswer{told(`{"do":"say","say":"CLOSING","said":3}`)}, []heldWork{sub}, 2, holdWord{Do: "say", Say: "CLOSING", Said: 3}, 1},
+		"a note heard, then an end": {[]engineAnswer{told(`{"do":"say","say":"again","said":2}`), told(`{"do":"end","why":"chosen"}`)}, []heldWork{sub}, 2, holdWord{Do: "end", Why: "chosen"}, 2},
+		"a token it knows not":      {[]engineAnswer{{status: 401}}, []heldWork{sub}, 0, holdWord{Do: "end"}, 1},
+		"a run no longer known":     {[]engineAnswer{{status: 404, engine: true}}, []heldWork{sub}, 0, holdWord{Do: "end"}, 1},
+		"finished, nothing running": {[]engineAnswer{told(`{"do":"end","why":"finished"}`)}, []heldWork{}, 1, holdWord{Do: "none"}, 1},
+		"finished, work running":    {[]engineAnswer{told(`{"do":"end","why":"finished"}`)}, []heldWork{sub}, 1, holdWord{Do: "end", Why: "finished"}, 1},
+		"asked, nothing running":    {[]engineAnswer{told(`{"do":"end","why":"asked"}`)}, []heldWork{}, 0, holdWord{Do: "end", Why: "asked"}, 1},
 	} {
-		e := newFakeEngine(t, tc.answers...)
-		h, _ := holder4(t, e, tc.said)
-		w := working{now: []heldWork{sub}}
-		if word, err := h.ask(t.Context(), w.list); err != nil || word != tc.want {
-			t.Errorf("%s: answered %+v, %v, want %+v", name, word, err, tc.want)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := &bubbleEngine{answers: c.answers}
+				src := newHoldSource()
+				src.set(&holdReport{Work: c.work, Said: c.said})
+				done, stop := holding(t.Context(), bubbleHolder(t, e, holdConfig{}), src, true, nil)
+				defer stop()
+				if word := <-done; word != c.want || len(e.all()) != c.tries {
+					t.Errorf("answered %+v after %d tries, want %+v after %d", word, len(e.all()), c.want, c.tries)
+				}
+			})
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end"}`)}}
+		src := newHoldSource()
+		src.set(nil)
+		done, stop := holding(t.Context(), bubbleHolder(t, e, holdConfig{}), src, true, nil)
+		defer stop()
+		if word := <-done; word.Do != "none" || len(e.all()) != 0 {
+			t.Errorf("with nothing to ask it answered %+v after %d tries", word, len(e.all()))
 		}
-	}
+		src = newHoldSource()
+		done, stop = holding(t.Context(), bubbleHolder(t, e, holdConfig{}), src, true, nil)
+		defer stop()
+		src.fail(errHoldSourceGone)
+		if word := <-done; !strings.Contains(word.Do, errHoldSourceGone.Error()) {
+			t.Errorf("with its source gone it answered %+v", word)
+		}
+	})
 }
 
-// WHAT FINISHED WITH NOTHING LEFT RUNNING IS HANDED OVER: a run asked before
-// reports that nothing runs, and the engine's end then stops nothing, so the run
-// goes on to hand its results over; a list that cannot be read just now is read
-// again, never taken for nothing running.
+// EVERY TRY IS KEPT, the last turned away and the last made at rest carried
+// over from the record an earlier process of the run left, and a turn's beat
+// is never a try at rest. A report says the runner's own `tells` and `deaf`.
 //
-// Mutations: stop asking once nothing runs; take the end for one with work; end
-// on a list refused.
-func TestWhatFinishedWithNothingRunningIsHandedOver(t *testing.T) {
+// Mutations: start from no record; keep a beat as a rest; drop the flags.
+func TestEveryTryIsKeptAcrossTheRunsProcesses(t *testing.T) {
 	t.Parallel()
-	e := newFakeEngine(t, answered(200, `{"do":"end","why":"finished"}`))
-	h, _ := holder4(t, e, 1)
-	w := working{errs: 2}
-	if word, err := h.ask(t.Context(), w.list); err != nil || word.Do != "none" {
-		t.Errorf("answered %+v, %v, want the results handed over", word, err)
-	}
-	if got := e.got(); len(got) != 1 || got[0].Said != 1 || got[0].Work == nil || len(got[0].Work) != 0 {
-		t.Errorf("it reported %+v, want nothing running, its note heard", got)
-	}
-	w.set(sub)
-	if word, _ := h.ask(t.Context(), w.list); word.Do != "end" {
-		t.Errorf("with work running the end is taken as %+v", word)
-	}
-}
-
-// EVERY TRY IS KEPT where the engine reads it, the last turned away carried
-// across the run's several asks.
-//
-// Mutation: forget the earlier away, or keep only answered tries.
-func TestEveryTryIsKept(t *testing.T) {
-	t.Parallel()
-	e := newFakeEngine(t, answered(503, `{}`), answered(200, `{"do":"end"}`))
-	h, tries := holder4(t, e, 0)
-	if _, err := h.ask(t.Context(), (&working{now: []heldWork{sub}}).list); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := os.ReadFile(tries); string(got) != "11 1 200 11\n" {
-		t.Errorf("the record holds %q, want the last try's clock, the one turned away, its status and the last at rest", got)
-	}
-	if away, rested := lastTries(tries); away != "1" || rested != "11" {
-		t.Errorf("the next ask reads the last turned away as %q and the last at rest as %q", away, rested)
-	}
-	if away, rested := lastTries(tries + "-none"); away != "-" || rested != "-" {
+	synctest.Test(t, func(t *testing.T) {
+		tries := filepath.Join(t.TempDir(), "hold-tries")
+		if err := os.WriteFile(tries, []byte("50 30 503 40\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end"}`)}}
+		h := bubbleHolder(t, e, holdConfig{tries: tries, tells: true, deaf: true})
+		h.clock = func() string { return "60" }
+		src := newHoldSource()
+		src.set(&holdReport{Work: []heldWork{}, Working: true})
+		done, stop := holding(t.Context(), h, src, false, nil)
+		defer stop()
+		<-done
+		if got, _ := os.ReadFile(tries); string(got) != "60 30 200 40\n" {
+			t.Errorf("after a beat the record holds %q, want the earlier away and rest kept", got)
+		}
+		if r := e.all()[0].report; !r.Tells || !r.Deaf {
+			t.Errorf("it reported %+v, want the runner's tells and deaf", r)
+		}
+		h = bubbleHolder(t, e, holdConfig{tries: tries})
+		h.clock = func() string { return "70" }
+		src.set(&holdReport{Work: []heldWork{sub}})
+		done, stop = holding(t.Context(), h, src, true, nil)
+		defer stop()
+		<-done
+		if got, _ := os.ReadFile(tries); string(got) != "70 30 200 70\n" {
+			t.Errorf("after a rest the record holds %q, want the rest taken", got)
+		}
+	})
+	if away, rested := lastTries(filepath.Join(t.TempDir(), "none")); away != "-" || rested != "-" {
 		t.Errorf("with no record the last turned away is %q and the last at rest %q", away, rested)
 	}
 }
 
-// A TURN'S BEAT SAYS ONLY THAT THE AGENT HAS ONE, within every beat, and stops
-// with the script that started it.
+// A CAPPED RUN'S REQUESTS ARE READ AS A REPORT AT REST GOES OUT, AND ONLY THEN:
+// the read is the rollout's, so a beat or a look that changed nothing reads
+// none, and each report at rest says what it read.
 //
-// Mutation: beat once and stop, or outlive the script.
+// Mutations: read on every look; read for a beat; report no cap.
+func TestACappedRunsRequestsAreReadAsAReportAtRestGoesOut(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":100}`)}}
+		h := bubbleHolder(t, e, holdConfig{})
+		reads := 0
+		h.requests = func(context.Context) (*int, error) { reads++; return new(9 - reads), nil }
+		src := newHoldSource()
+		src.set(&holdReport{Work: []heldWork{sub}})
+		_, stop := holding(t.Context(), h, src, true, nil)
+		time.Sleep(150 * time.Second)
+		synctest.Wait()
+		src.set(&holdReport{Work: []heldWork{}, Working: true})
+		synctest.Wait()
+		stop()
+		var left []any
+		for _, try := range e.all() {
+			if r := try.report.RequestsLeft; r != nil {
+				left = append(left, *r)
+			} else {
+				left = append(left, nil)
+			}
+		}
+		if want := []any{8, 7, nil}; !reflect.DeepEqual(left, want) || reads != 2 {
+			t.Errorf("it reported %v left after %d reads, want %v after two", left, reads, want)
+		}
+	})
+}
+
+// A TURN'S BEAT SAYS ONLY THAT THE AGENT HAS ONE, within every beat whatever
+// the engine's wait, and stops with the script that started it.
+//
+// Mutations: beat once and stop; wait out the engine's two hours; outlive the
+// script.
 func TestATurnsBeatStopsWithItsScript(t *testing.T) {
 	t.Parallel()
-	e := newFakeEngine(t, answered(200, `{"do":"hold","wait_seconds":7200}`))
-	h, _ := holder4(t, e, 4)
-	h.beat = 5 * time.Millisecond
-	var mu sync.Mutex
-	parent := 7
-	done := make(chan struct{})
-	go func() {
-		h.working(t.Context(), func() int { mu.Lock(); defer mu.Unlock(); return parent })
-		close(done)
-	}()
-	e.reported(2)
-	mu.Lock()
-	parent = 1
-	mu.Unlock()
-	// ONE BEAT MAY BE ON ITS WAY as the script goes; a second is a beat that outlived it.
-	after := len(e.got()) + 2
-	if _, beat := e.reports.awaitOr(done, func(r []holdReport) bool { return len(r) >= after }); beat {
-		t.Fatal("the beat went on with its script gone")
-	}
-	for _, r := range e.got() {
-		if !r.Working || r.Said != 4 || r.Work == nil || len(r.Work) != 0 {
-			t.Errorf("a beat said %+v", r)
+	synctest.Test(t, func(t *testing.T) {
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":7200}`)}}
+		src := newHoldSource()
+		src.set(&holdReport{Work: []heldWork{}, Said: 4, Working: true})
+		start := time.Now()
+		ctx, cancel := context.WithCancel(t.Context())
+		var mu sync.Mutex
+		parent := 7
+		go whileParent(ctx, cancel, func() int { mu.Lock(); defer mu.Unlock(); return parent }, time.Second)
+		done, stop := holding(ctx, bubbleHolder(t, e, holdConfig{}), src, false, nil)
+		defer stop()
+		time.Sleep(650 * time.Second)
+		mu.Lock()
+		parent = 1
+		mu.Unlock()
+		<-done
+		if got, want := e.since(start), at(0, 300, 600); !reflect.DeepEqual(got, want) {
+			t.Errorf("it beat at %v, want %v", got, want)
 		}
+		if ended := time.Now().Sub(start); ended > 651*time.Second {
+			t.Errorf("the beat went on %v, past its script's end at 650s", ended)
+		}
+	})
+}
+
+// A NOTE GIVEN IS WAITED OUT, AND ONE NOT GIVEN IS ASKED AGAIN: a process that
+// lives as long as its run hands each note to its runner, and goes on.
+//
+// Mutations: return on a note; take a note not given as given.
+func TestANoteNotGivenIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"say","say":"hi","said":1,"wait_seconds":100}`),
+			told(`{"do":"say","say":"hi","said":1,"wait_seconds":100}`), told(`{"do":"end","why":"chosen"}`)}}
+		src := newHoldSource()
+		src.set(&holdReport{Work: []heldWork{sub}})
+		start := time.Now()
+		var gave []bool
+		done, stop := holding(t.Context(), bubbleHolder(t, e, holdConfig{}), src, false, func(holdWord) bool {
+			gave = append(gave, len(gave) > 0)
+			return gave[len(gave)-1]
+		})
+		defer stop()
+		if word := <-done; word.Do != "end" || !reflect.DeepEqual(gave, []bool{false, true}) {
+			t.Errorf("it ended on %+v, giving %v", word, gave)
+		}
+		if got, want := e.since(start), at(0, 1, 101); !reflect.DeepEqual(got, want) {
+			t.Errorf("it tried at %v, want %v", got, want)
+		}
+	})
+}
+
+// HOLD-STDIO SPEAKS ITS LINES: each report the plugin writes goes to the engine,
+// a note comes back as a `say` line answered by a `given`, and the end as an
+// `end` line after which it exits; so does an input that ends.
+//
+// Mutations: report the flags off the plugin's line; say no `say`; wait for no
+// `given`; exit without the end's line; outlive the input.
+func TestHoldStdioSpeaksItsLines(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"say","say":"hi","said":1,"wait_seconds":100}`),
+			told(`{"do":"end","why":"chosen"}`)}}
+		h := bubbleHolder(t, e, holdConfig{tells: true})
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		status := make(chan int, 1)
+		go func() { status <- holdStdio(t.Context(), h, inR, outW, io.Discard); _ = outW.Close() }()
+		lines := bufio.NewScanner(outR)
+		write := func(s string) {
+			if _, err := io.WriteString(inW, s+"\n"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(`{"report":{"work":[{"id":"call_1","kind":"shell","name":"make watch"}],"said":0,"tells":false}}`)
+		if !lines.Scan() || lines.Text() != `{"do":"say","say":"hi","said":1,"wait_seconds":100}` {
+			t.Fatalf("it said %q, want the note", lines.Text())
+		}
+		write(`{"given":true}`)
+		write(`{"report":{"work":[],"said":1}}`)
+		if !lines.Scan() || lines.Text() != `{"do":"end","why":"chosen"}` {
+			t.Fatalf("it said %q, want the end", lines.Text())
+		}
+		if s := <-status; s != exitDone {
+			t.Errorf("it exited %d", s)
+		}
+		_ = inW.Close()
+		if r := e.all()[0].report; !r.Tells || len(r.Work) != 1 || len(e.all()) != 2 || e.all()[1].report.Said != 1 {
+			t.Errorf("it reported %+v", e.all())
+		}
+
+		h = bubbleHolder(t, &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold"}`)}}, holdConfig{})
+		inR, inW = io.Pipe()
+		go func() { status <- holdStdio(t.Context(), h, inR, io.Discard, io.Discard) }()
+		write(`{"report":null}`)
+		_ = inW.Close()
+		if s := <-status; s != exitDone {
+			t.Errorf("with its input ended it exited %d", s)
+		}
+	})
+}
+
+// THE GO CLOCK IS THE SHELL'S: the record's readings are compared with the
+// box's own, which the executor reads by its rule (internal/sandbox/executor's
+// holdClock, quoted here), so the helper's must lie between two of its own.
+//
+// Mutation, red: read the wall clock where /proc/uptime is there.
+func TestTheHoldClockIsTheShells(t *testing.T) {
+	t.Parallel()
+	const rule = `{ cut -d ' ' -f 1 /proc/uptime 2> /dev/null || date +%s; }`
+	shell := func() float64 {
+		out, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", rule).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	before := shell()
+	got, err := strconv.ParseFloat(holdClock(), 64)
+	after := shell()
+	if err != nil || got < before || got > after {
+		t.Errorf("the helper's clock read %s between the shell's %v and %v", holdClock(), before, after)
 	}
 }
