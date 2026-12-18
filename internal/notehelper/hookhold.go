@@ -68,7 +68,7 @@ type stopAsk struct {
 }
 
 // hookAsk is a Stop hook's ask in a box.
-var hookAsk = stopAsk{holder: newHolder, beat: startBeat, stopBeat: stopBeat}
+var hookAsk = stopAsk{holder: newHolder, beat: startBeat(selfCommand), stopBeat: stopBeat}
 
 // hookHoldWired reports whether f asks at the finish.
 func hookHoldWired(f flags) bool { return f.holdEnv != "" }
@@ -296,23 +296,34 @@ func processGone(pid int) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
-// startBeat starts the turn's beat (hook-beat), apart from the hook so it
-// outlives it, and keeps its process's id in -beat, where the next Stop finds it.
-// THE BEAT OUTLIVES THE FIRING BY DESIGN, so the firing's end cancels nothing.
-func startBeat(ctx context.Context, f flags, said int) error {
+// selfCommand is this program run again with args.
+func selfCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), exe, "-adapter", "hook-beat", "-hold-env", f.holdEnv, //nolint:gosec // itself
-		"-tries", f.tries, "-said", strconv.Itoa(said), "-beat", f.beat)
-	cmd.SysProcAttr = detached()
-	if err = cmd.Start(); err != nil {
-		return err
+	return exec.CommandContext(ctx, exe, args...), nil //nolint:gosec // itself
+}
+
+// startBeat starts the turn's beat (hook-beat) by self, apart from the hook so
+// it outlives it, and keeps its process's id in -beat, where the next Stop
+// finds it. THE BEAT OUTLIVES THE FIRING BY DESIGN, so the firing's end
+// cancels nothing.
+func startBeat(self func(context.Context, ...string) (*exec.Cmd, error)) func(context.Context, flags, int) error {
+	return func(ctx context.Context, f flags, said int) error {
+		cmd, err := self(context.WithoutCancel(ctx), "-adapter", "hook-beat", "-hold-env", f.holdEnv,
+			"-tries", f.tries, "-said", strconv.Itoa(said), "-beat", f.beat)
+		if err != nil {
+			return err
+		}
+		cmd.SysProcAttr = detached()
+		if err = cmd.Start(); err != nil {
+			return err
+		}
+		pid := cmd.Process.Pid
+		_ = cmd.Process.Release()
+		return writeAtomic(f.beat, []byte(strconv.Itoa(pid)+"\n"))
 	}
-	pid := cmd.Process.Pid
-	_ = cmd.Process.Release()
-	return writeAtomic(f.beat, []byte(strconv.Itoa(pid)+"\n"))
 }
 
 // stopBeat ends the beat path names, waiting [hookBeatGone] for it to say so by
