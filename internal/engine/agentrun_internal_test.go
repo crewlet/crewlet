@@ -1587,12 +1587,13 @@ const noSeatInbox queue.Attachment = 0
 // A SEAT IS TOLD HOW ITS CHAIN'S HARNESSES KEEP ITS MEMORY, from the chain
 // rather than the member a launch picks: which harnesses keep it, once each
 // in chain order; whether another keeps none; the notes of those that need
-// one; and where a harness's vendor keeps its own (Copilot's, GitHub's), so
-// either member's run is told the truth of its own.
+// one; and where a harness's vendor keeps its own (Copilot's, GitHub's) for a
+// member whose entry is offered it, so either member's run is told the truth.
 //
 // Mutation, each red: answer from the first member alone (the mixed chains
 // lose a keeper or their note); drop Unkept (the OpenCode chain is told its
-// memory stays); drop Elsewhere (the Copilot chains are told nothing of it).
+// memory stays); drop Elsewhere (the Copilot chains are told nothing of it);
+// tell it of a provider entry (offered no memory tool).
 func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	t.Parallel()
 	agyNote := executor.MemoryNotes([]string{executor.AntigravityCLIName})
@@ -1608,6 +1609,8 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		t.Fatal("GitHub Copilot CLI's memory row carries no note on who sees and deletes GitHub's copy")
 	}
 	cop := chainMember{key: "cop", agent: executor.CopilotName, model: "gpt-5.2"}
+	byok := chainMember{key: "byok", agent: executor.CopilotName, model: "gpt-4.1",
+		env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:1/v1", "COPILOT_PROVIDER_API_KEY": "k"}}
 	for name, tc := range map[string]struct {
 		members []chainMember
 		want    prompts.SeatMemory
@@ -1628,6 +1631,9 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 			want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
 		"claude code, then copilot": {members: []chainMember{claude, cop},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true, Elsewhere: copilotNote}},
+		"copilot on a provider of its own": {members: []chainMember{byok}, want: prompts.SeatMemory{Unkept: true}},
+		"copilot on a provider, then on github": {members: []chainMember{byok, cop},
+			want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

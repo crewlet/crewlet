@@ -1319,13 +1319,22 @@ var _ runner.MemoryTeller = (*agentLauncher)(nil)
 // SeatMemory is [runner.MemoryTeller]: which harnesses of the seat's executor
 // chain keep its memory ([executor.MemoryKeepers]), their notes
 // ([executor.MemoryNotes]) and the notes of those whose vendor keeps theirs
-// ([executor.MemoryElsewhere]), whichever a launch picks. None where the chain
-// cannot be walked, which the launch then refuses with its own reason.
+// ([executor.MemoryElsewhere]) where the member's entry is offered it
+// ([executor.OffersVendorMemory]), whichever a launch picks. None where the
+// chain cannot be walked, which the launch then refuses with its own reason.
 func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
-	runners := l.chainHarnesses()
+	agents := l.chainAgents()
+	runners := make([]string, 0, len(agents))
+	var vendor []string
+	for _, agent := range agents {
+		runners = append(runners, agent.Harness())
+		if executor.OffersVendorMemory(agent.Harness(), agent.SandboxEnv()) {
+			vendor = append(vendor, agent.Harness())
+		}
+	}
 	keepers, unkept := executor.MemoryKeepers(runners)
 	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners),
-		Elsewhere: executor.MemoryElsewhere(runners)}
+		Elsewhere: executor.MemoryElsewhere(vendor)}
 }
 
 var _ runner.HoldAsker = (*agentLauncher)(nil)
@@ -1343,6 +1352,17 @@ func (l *agentLauncher) AsksHold(context.Context) bool {
 // chainHarnesses is the harness of each member of the seat's executor chain, in
 // order; none where the chain cannot be walked.
 func (l *agentLauncher) chainHarnesses() []string {
+	agents := l.chainAgents()
+	runners := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		runners = append(runners, agent.Harness())
+	}
+	return runners
+}
+
+// chainAgents is [agentLauncher.chainHarnesses]'s members themselves, each
+// with its entry.
+func (l *agentLauncher) chainAgents() []*harness.Provider {
 	manager := l.company.catalogue
 	if manager == nil {
 		return nil
@@ -1351,13 +1371,13 @@ func (l *agentLauncher) chainHarnesses() []string {
 	if err != nil {
 		return nil
 	}
-	runners := make([]string, 0, len(members))
+	agents := make([]*harness.Provider, 0, len(members))
 	for _, m := range members {
 		if agent, ok := m.Provider.(*harness.Provider); ok {
-			runners = append(runners, agent.Harness())
+			agents = append(agents, agent)
 		}
 	}
-	return runners
+	return agents
 }
 
 // executorRunners is seat's executor chain as a launch can take it: every
