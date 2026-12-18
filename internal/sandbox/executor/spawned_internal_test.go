@@ -324,6 +324,29 @@ func TestARecordWhoseListedSizeCannotBeReadIsRead(t *testing.T) {
 	}
 }
 
+// A RECORD NAMED IN A LATER LISTING COMMAND IS LISTED THERE: of 2,000 records,
+// three commands' worth, the last growing costs those three commands and a
+// read of it alone.
+//
+// Mutation: run the first command alone, and the others are read unlisted.
+func TestARecordInALaterListingCommandIsListedThere(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	const agents = 2000
+	for i := range agents {
+		r.write(i, "")
+	}
+	r.name(agents)
+	if got, reads, _ := r.read(); got.Requests != 0 || reads != 0 {
+		t.Fatalf("%d empty records: counted %d off %d reads", agents, got.Requests, reads)
+	}
+	r.reply(agents-1, "msg_last")
+	if got, reads, commands := r.read(); got.Requests != 1 || reads != 1 || commands != 3 {
+		t.Errorf("the last record grown: counted %d off %d reads and %d commands, want 1 off 1 and 3",
+			got.Requests, reads, commands)
+	}
+}
+
 // A LIVE COUNT HOLDS BOUNDED UNFINISHED LINES: its records' unfinished last
 // lines, but the longest one's, which reads on to its end, stay within its
 // bound together, the records that would pass it waiting their turn, and every
