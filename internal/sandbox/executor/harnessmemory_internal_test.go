@@ -21,8 +21,8 @@ import (
 // was measured or read; an on row's root, scopes and a kept format
 // ([executorkeep.BuiltinFormats]), no other row any; an on row's pins or why
 // it has none (Unswitched), an off row's pins; whether its memory makes calls
-// of its own (a counted one naming its reader); each pin's layer; a carried
-// path a Never glob names; an on row's web marks, or why none (NoWebMarks).
+// of its own (a counted one naming its reader); each pin's layer and what is
+// above it; a carried path a Never glob names; an on row's web marks, or why none (NoWebMarks).
 //
 // Mutations, each red: drop a row; empty a Why or an on row's Name; name an
 // unkept format; scope a none row; leave a background unsaid; give an on row
