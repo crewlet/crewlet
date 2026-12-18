@@ -294,14 +294,17 @@ const hermesManagedAbove = "the run's managed scope (HERMES_MANAGED_DIR, hermesO
 	"v0.23.3, which agent/agent_init.py and agent/curator.py read each pinned key from), the box's own managed scope goes under the " +
 	"run's keys (hermesInstallOverlay), and a checkout names no configuration"
 
-// copilotMemoryTold is where GitHub keeps what a Copilot run stores and who
-// sees and deletes it (read, docs.github.com/en/copilot/concepts/agents/
-// copilot-memory): a repository fact is shown to readers using Copilot Memory
-// there and deleted by writers in its settings; a preference is the account's.
-const copilotMemoryTold = "GitHub Copilot CLI's store_memory saves to GitHub, not to this seat: a fact about " +
-	"a repository is shown to everyone with read access using Copilot Memory there, and anyone with write " +
-	"access deletes it (its Settings > Copilot > Memory); a preference is the signed-in account's " +
-	"(github.com/settings/copilot/memory). Save nothing confidential there."
+// copilotMemoryTold is who reads what a Copilot run stores, by the scope its
+// model picks, and who wrote what it recalls, so the seat can judge exposure
+// (measured, testdata/copilot/1.0.114/memory/measured.txt; read,
+// docs.github.com/en/copilot/concepts/agents/copilot-memory).
+const copilotMemoryTold = "GitHub Copilot CLI keeps its memory on GitHub, outside Crewlet, and store_memory's " +
+	"scope sets who reads it. \"repository\": a fact on the checkout's github.com repository (refused with no " +
+	"github.com remote), seen by its collaborators who use Copilot Memory, on a public repository by anyone, " +
+	"and deleted by those with write access in its Settings > Copilot > Memory. \"user\": a preference on the " +
+	"box's GitHub account (github.com/settings/copilot/memory), which on Copilot Business or Enterprise its " +
+	"organization's admins can see and export. What it recalls under <memories> was written by anyone who " +
+	"can write there, not only this seat. Choose the scope, and what to save, with that in mind."
 
 // claudeMemoryIndex is Claude Code's memory index, under its memory directory.
 const claudeMemoryIndex = "MEMORY.md"

@@ -15,3 +15,18 @@ memory service answer unparsable at start: the session runs without the memory t
 {"memory": false} in $COPILOT_HOME/settings.json and .github/copilot/settings.json, with --enable-memory: 21 offered, store succeeds
 same settings, no --enable-memory: 19 offered
 COPILOT_PROVIDER_* provider, no GitHub sign-in, --enable-memory: 21 offered, none of them memory tools
+# the scope: store_memory's required "scope" argument, chosen by the model; enum per workspace
+checkout, origin https://github.com/O/R: enum repository,user; repository -> PUT .../memory/v0/O/R; user -> PUT .../memory/v0/user
+checkout, origin git@github.com:O/R: the same, O/R from the ssh remote
+checkout, only remote "upstream" https://github.com/U/R: the same, U/R
+a subdirectory of the checkout: the same, the enclosing repository's remote
+git repo with an origin off github.com (gitlab.example.com, gitlet.example.com), git repo with no remote, no git:
+  enum user only; enabled/memories GETs carry no repo=; repository is refused before any request
+  ("Memory scope 'repository' is not available in the current context. Supported values are 'user'.");
+  user -> PUT .../memory/v0/user
+both scopes: the same body, no scope or visibility field; the same token; only the path differs
+vote_memory: {fact, direction upvote|downvote, reason, scope (default repository)}; enum as store_memory's
+  repository -> POST .../memory/v0/O/R/vote, body {fact, direction, reason, agent, interactionId, baseModel}
+store_memory's scope description: user "apply to this user across all repositories"; repository "relevant to all repository contributors"
+no CLI flag, config key or request field keeps a repository fact to its writer: --help (--enable-memory only),
+  `copilot help config` (memory on/off), `copilot memories` (import only), the binary's strings

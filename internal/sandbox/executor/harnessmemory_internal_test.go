@@ -509,26 +509,40 @@ func TestAChainsElsewhereNoteNamesEachVendorHarnessOnceInOrder(t *testing.T) {
 	}
 }
 
-// COPILOT'S MEMORY IS GITHUB'S, AND ITS NOTE SAYS WHO SEES AND DELETES IT: a
-// run passes --enable-memory (TestEveryMemoryPinIsWhereItsLayerSays), so
-// store_memory writes to GitHub under the box's sign-in, where neither the
-// seat's lead nor the company's dashboard reaches it. The note names both of
-// GitHub's places a person deletes it from and who may (docs.github.com's
-// copilot-memory pages, read), and Copilot carries nothing in the box.
+// COPILOT'S MEMORY IS GITHUB'S, AND ITS NOTE LETS THE SEAT JUDGE EXPOSURE: a
+// run passes --enable-memory (TestEveryMemoryPinIsWhereItsLayerSays), and its
+// model picks store_memory's scope, so the note names each scope's readers and
+// deleters, that a repository fact needs a github.com remote, and that what
+// Copilot recalls was written by others too (measured,
+// testdata/copilot/1.0.114/memory/measured.txt; GitHub's docs, read).
 //
-// Mutation, each red: drop the repository's settings path, the account's page
-// or who sees a fact; make the row on.
-func TestCopilotsMemoryIsGitHubsAndItsNoteSaysWhoSeesAndDeletesIt(t *testing.T) {
+// Mutation, each red: drop either scope, its audience or deleter, the remote,
+// the recall's writers or the choice; make the row on.
+func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T) {
 	t.Parallel()
 	row := harnessMemory[CopilotName]
 	if row.State != memoryVendor || CarriesMemory(CopilotName) {
 		t.Fatalf("Copilot's memory row is %s (carried %v), want vendor: GitHub keeps it, the box carries nothing",
 			row.State, CarriesMemory(CopilotName))
 	}
-	for _, want := range []string{"GitHub Copilot CLI", "store_memory", "read access", "write access",
-		"Settings > Copilot > Memory", "github.com/settings/copilot/memory"} {
-		if !strings.Contains(row.Told, want) {
-			t.Errorf("Copilot's memory note lacks %q: %q", want, row.Told)
+	for _, c := range []struct{ want, why string }{
+		{"GitHub Copilot CLI", "which harness the note is about"},
+		{"store_memory's scope", "that the seat's choice of scope sets the readers"},
+		{`"repository"`, "the repository scope by its name in the tool"},
+		{"collaborators who use Copilot Memory", "who reads a repository fact"},
+		{"public repository by anyone", "that a public repository's fact is public"},
+		{"write access in its Settings > Copilot > Memory", "who deletes a repository fact, and where"},
+		{"no github.com remote", "that a run without one keeps no repository fact"},
+		{`"user"`, "the user scope by its name in the tool"},
+		{"box's GitHub account", "whose a preference is"},
+		{"admins can see and export", "who else reads a preference"},
+		{"github.com/settings/copilot/memory", "where a preference is deleted"},
+		{"<memories>", "what the recall is called in the prompt"},
+		{"not only this seat", "that others wrote what it recalls"},
+		{"Choose the scope, and what to save", "that the seat decides with this in mind"},
+	} {
+		if !strings.Contains(row.Told, c.want) {
+			t.Errorf("Copilot's memory note lacks %q (%s): %q", c.want, c.why, row.Told)
 		}
 	}
 	if got := MemoryElsewhere([]string{ClaudeCodeName, CopilotName}); got != row.Told {
@@ -537,13 +551,13 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteSaysWhoSeesAndDeletesIt(t *testing.T) 
 }
 
 // EVERY RUNNER'S NOTE, TOGETHER, FITS THE ROOM THE PROMPT'S BUDGET CHARGES
-// ([prompts.MemoryNoteTokens], 190): a chain may name every harness with a
+// ([prompts.MemoryNoteTokens], 280): a chain may name every harness with a
 // note, a keeper's or a vendor's, and a longer note added later fails here
 // rather than past the executor prompt's budget, which is measured with that
 // room and no more. Antigravity CLI's is ~101: its two places, their
 // frontmatter and the 20,000-token rules budget it measured
-// (testdata/agy/1.5.30/memory); GitHub Copilot CLI's ~86: where GitHub keeps
-// it and who sees and deletes it.
+// (testdata/agy/1.5.30/memory); GitHub Copilot CLI's ~172: who reads and
+// deletes each scope's memory and who wrote its recall.
 func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 	t.Parallel()
 	all := memoryNotes(harnessMemory, Names()) + "\n" + memoryElsewhere(harnessMemory, Names())
