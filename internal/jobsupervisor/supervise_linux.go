@@ -70,15 +70,25 @@ func supervise(grace time.Duration, argv []string, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("job-supervisor: reading its own identity to end the job's processes: %w", err)
 	}
-	return procgroup.End(context.Background(), func() ([]procgroup.Running, error) {
+	return endLeft(context.Background(), func() ([]procgroup.Running, error) {
+		return procgroup.Under(procgroup.Running(self))
+	}, none, grace)
+}
+
+// endLeft ends what list names below this process, given grace, until none
+// closes: the kernel's word that no child is left, which listings only
+// approach ([procgroup.EndUntil]).
+func endLeft(ctx context.Context, list func() ([]procgroup.Running, error), none <-chan struct{},
+	grace time.Duration) error {
+	return procgroup.EndUntil(ctx, func() ([]procgroup.Running, error) {
 		select {
 		case <-none:
 			// No child is left, so nothing is below this process to list.
 			return nil, nil
 		default:
-			return procgroup.Under(procgroup.Running(self))
+			return list()
 		}
-	}, grace, grace)
+	}, none, grace, grace)
 }
 
 // reap waits on every child, the command and each orphan handed to this

@@ -80,7 +80,18 @@ const endScan = 50 * time.Millisecond
 // grace, never the kill. An error is what the kernel had not taken wait after
 // the first SIGKILL, with why where that is known.
 func End(ctx context.Context, list func() ([]Running, error), grace, wait time.Duration) error {
-	return end(ctx, ending{list: list, send: Running.Signal, alive: Running.Alive,
+	return EndUntil(ctx, list, nil, grace, wait)
+}
+
+// EndUntil is [End] for a caller the kernel tells when nothing is left, which
+// closes gone then: a child subreaper, whose wait answers ECHILD once nothing
+// descends from it. Until then empty listings do not end it, since a process
+// can fork and exit faster than a listing reads the table: it lists on, asking
+// and killing what it finds as [End] does, and says so wait after its SIGKILL.
+// A nil gone leaves it to the listings.
+func EndUntil(ctx context.Context, list func() ([]Running, error), gone <-chan struct{},
+	grace, wait time.Duration) error {
+	return end(ctx, ending{list: list, send: Running.Signal, alive: Running.Alive, gone: gone,
 		told: map[Running]bool{}, sent: map[Running]bool{}}, grace, wait)
 }
 
@@ -95,7 +106,7 @@ func end(ctx context.Context, e ending, grace, wait time.Duration) error {
 			if !asked {
 				asked = e.ask()
 			}
-			if e.pass() {
+			if e.pass() && e.over() {
 				return nil
 			}
 			select {
@@ -110,9 +121,12 @@ func end(ctx context.Context, e ending, grace, wait time.Duration) error {
 	limit := time.NewTimer(wait)
 	defer limit.Stop()
 	clear(e.told)
-	for !e.pass(syscall.SIGKILL) {
+	for !e.pass(syscall.SIGKILL) || !e.over() {
 		select {
 		case <-limit.C:
+			if e.left == 0 && e.err == nil {
+				return fmt.Errorf("procgroup: a process is still there %v after SIGKILL, though no listing names it", wait)
+			}
 			return fmt.Errorf("procgroup: %d processes are still there %v after SIGKILL: %w", e.left, wait,
 				cmp.Or(e.err, errors.New("the kernel has not taken them yet")))
 		case <-tick.C:
@@ -129,6 +143,8 @@ type ending struct {
 	list  func() ([]Running, error)
 	send  func(Running, os.Signal) error
 	alive func(Running) (bool, error)
+	// gone closes once nothing is left, nil where the listings say ([EndUntil]).
+	gone <-chan struct{}
 	// told is who the signals of this stage have been sent to.
 	told map[Running]bool
 	// sent is who any signal has been sent to. One is left until it has exited,
@@ -189,6 +205,20 @@ func (e *ending) pass(signals ...os.Signal) bool {
 		}
 	}
 	return true
+}
+
+// over reports whether the caller's word, where it has one, is that nothing is
+// left.
+func (e *ending) over() bool {
+	if e.gone == nil {
+		return true
+	}
+	select {
+	case <-e.gone:
+		return true
+	default:
+		return false
+	}
 }
 
 // remaining is who is listed, and who was signalled and has not exited.
