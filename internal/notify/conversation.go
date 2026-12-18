@@ -72,7 +72,6 @@ package notify
 
 import (
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/events"
@@ -360,29 +359,9 @@ func WorkingForKey(c *types.WorkingFor) string {
 		return ForSeparator + "seat:" + url.PathEscape(strings.TrimSpace(c.Seat)) + types.PinKey(c.Grants)
 	case types.WorkingForCredential:
 		return ForSeparator + "login:" + url.PathEscape(strings.TrimSpace(c.Login)) + ":" +
-			joined(knownApps(c.Apps))
+			types.SpellGrants(knownApps(c.Apps))
 	}
 	return ForSeparator + url.PathEscape(string(c.Kind))
-}
-
-// known is the grants of order that held names, once each, in order's order.
-func known(order, held []iam.Grant) []iam.Grant {
-	var out []iam.Grant
-	for _, g := range order {
-		if slices.Contains(held, g) {
-			out = append(out, g)
-		}
-	}
-	return out
-}
-
-// joined spells grants as a key does: escaped, joined by "+".
-func joined(grants []iam.Grant) string {
-	out := make([]string, 0, len(grants))
-	for _, g := range grants {
-		out = append(out, url.PathEscape(string(g)))
-	}
-	return strings.Join(out, "+")
 }
 
 // KeyOfAll is the partition key for a whole partition: the key its events

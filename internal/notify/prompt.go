@@ -226,7 +226,7 @@ func FirstPartyWriter(kind iam.ActorKind, actor string, apps []iam.Grant,
 
 // knownApps is apps as a writer carries them: only the apps this build knows,
 // once each, in iam.Apps order, and nil for none.
-func knownApps(apps []iam.Grant) []iam.Grant { return known(iam.Apps, apps) }
+func knownApps(apps []iam.Grant) []iam.Grant { return types.KnownGrants(iam.Apps, apps) }
 
 // Parties resolves a third-party app's external id to a colleague in the org.
 //

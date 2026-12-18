@@ -209,19 +209,34 @@ func (w *WorkingFor) Pin() *[]iam.Grant {
 }
 
 // PinKey is a pin as a partition key spells it: "" unpinned, else ":" and its
-// known grants in [iam.AllGrants]'s order, each once, escaped and joined by
-// "+", so a pin of none keys apart from no pin and order never counts.
+// known grants in [iam.AllGrants]'s order ([KnownGrants], [SpellGrants]), so a
+// pin of none keys apart from no pin and order never counts.
 func PinKey(grants *[]iam.Grant) string {
 	if grants == nil {
 		return ""
 	}
-	spelled := make([]string, 0, len(*grants))
-	for _, g := range iam.AllGrants {
-		if slices.Contains(*grants, g) {
-			spelled = append(spelled, url.PathEscape(string(g)))
+	return ":" + SpellGrants(KnownGrants(iam.AllGrants, *grants))
+}
+
+// KnownGrants is the grants of order that held names, once each, in order's
+// order, nil for none: what a key spells of a pin or a credential's apps.
+func KnownGrants(order, held []iam.Grant) []iam.Grant {
+	var out []iam.Grant
+	for _, g := range order {
+		if slices.Contains(held, g) {
+			out = append(out, g)
 		}
 	}
-	return ":" + strings.Join(spelled, "+")
+	return out
+}
+
+// SpellGrants spells grants as a partition key does: escaped, joined by "+".
+func SpellGrants(grants []iam.Grant) string {
+	out := make([]string, 0, len(grants))
+	for _, g := range grants {
+		out = append(out, url.PathEscape(string(g)))
+	}
+	return strings.Join(out, "+")
 }
 
 // SamePin reports whether a and b are one pin as [PinKey] spells them. ONE
