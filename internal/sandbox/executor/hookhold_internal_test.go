@@ -20,14 +20,13 @@ import (
 // and the engine answers a held run within one check interval of the hold, its
 // last beat and the ask's own tries on top. So the hook that asks is given
 // [hookHoldSeconds], in each harness's own unit, and asks through the note
-// helper reading the hold route from its file, never from its command; every
-// other hook keeps its ten seconds. Muse Code 1.4.25 installs no plugin with a
-// hook command's word holding a `/` past its start (measured), so each of
-// Muse's words is a path from the root, a flag or a value with no `/`.
+// helper reading the hold route from its file; every other hook keeps its ten
+// seconds. Muse Code 1.4.25 installs no plugin whose hook command has a word
+// with a `/` past its start (measured), so no Muse hook's word has one.
 //
 // Mutations: the Stop hook kept at ten seconds; the limit at the check alone;
-// Muse's limit in seconds; the route's file left out of the hook's command;
-// Muse's Stop through a shell.
+// Muse's limit in seconds; the route's file left out; Muse's Stop through a
+// shell.
 func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 	t.Parallel()
 	if want := config.MaxHoldCheckSeconds + int(2*sandbox.HoldBeat/time.Second); hookHoldSeconds < want {
