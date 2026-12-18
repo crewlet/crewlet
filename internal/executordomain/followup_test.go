@@ -386,9 +386,10 @@ func TestTheRequesterRidesOnTheFollowUpsRow(t *testing.T) {
 }
 
 // A FOLLOW-UP ALWAYS NAMES WHOM IT WORKS FOR, and a seat requester with the
-// grants its scheduling turn held for them: the writer refuses either left
-// out, naming it, and writes nothing. Mutation: let a set name nobody it
-// works for, or a seat with no grants, and a row is written.
+// grants its scheduling turn held for them, as a seat's pin: the writer
+// refuses either left out, or a faulty pin, naming it, and writes nothing.
+// Mutation: let a set name nobody it works for, a seat with no grants or a
+// faulty pin, and a row is written.
 func TestAFollowUpAlwaysNamesWhomItWorksFor(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -398,6 +399,8 @@ func TestAFollowUpAlwaysNamesWhomItWorksFor(t *testing.T) {
 	}{
 		"nobody named":          {nil, "always names whom it works for"},
 		"a seat without grants": {&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"}, "grants"},
+		"a seat with a faulty pin": {&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder",
+			Grants: &[]iam.Grant{iam.GrantAdmin}}, "expanded"},
 	} {
 		spec := oneShot("ana")
 		spec.WorkingFor = tc.w
