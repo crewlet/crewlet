@@ -254,7 +254,6 @@ test("a Mac's caret and deletion chords go as Linux's that do the same", () => {
     ["Delete", { altKey: true, shiftKey: true }],
     ["Backspace", { metaKey: true, shiftKey: true }],
     ["ArrowLeft", { metaKey: true, altKey: true }],
-    ["ArrowLeft", { ctrlKey: true }],
   ];
   for (const [name, held] of macChords) {
     expect(press(sink, { key: name, code: name, ...held })).toBe(true);
@@ -278,7 +277,6 @@ test("a Mac's caret and deletion chords go as Linux's that do the same", () => {
     [key("Delete", ["Control"])],
     [key("Backspace", ["Control", "Shift"])],
     [key("ArrowLeft", ["Alt", "Control"])],
-    [key("ArrowLeft", ["Control"])],
   ]);
 
   // Off a Mac, the same keys go as they are.
@@ -287,6 +285,178 @@ test("a Mac's caret and deletion chords go as Linux's that do the same", () => {
   expect(press(sink, { key: "ArrowLeft", code: "ArrowLeft", altKey: true })).toBe(true);
   expect(press(sink, { key: "Backspace", code: "Backspace", metaKey: true })).toBe(true);
   expect(pushed).toEqual([[key("ArrowLeft", ["Alt"])], [key("Backspace", ["Meta"])]]);
+});
+
+// A MAC'S CONTROL BINDINGS, after Emacs's, do on the box what they do on the
+// Mac, though the box's Chromium on Linux binds them otherwise (Control+A
+// selects all, B bolds, V pastes) or not at all: each goes as the Linux chord
+// doing the same, and none through the clipboard. Each is pressed with Shift
+// too: Shift goes with the Linux chord where the Mac's Shift form extends the
+// selection, is dropped where the Mac reads it as the same, and the chord goes
+// as its keys where the Mac binds nothing to it. Off a Mac, Control's chords
+// are Linux's own.
+//
+// Mutation: read a Mac's Control as Command, and each goes as its keys, V
+// pasting; change any binding's Shift form, and its pair goes red; or look the
+// bindings up off a Mac, and Control+A selects nothing there.
+test("a Mac's Control bindings go as Linux's chords that do the same", () => {
+  onAMac();
+  const { sink } = mount();
+  type Sent = ReturnType<typeof key> | ReturnType<typeof code>;
+  // The key pressed under Control, what goes for it, and what goes with Shift held too.
+  const bindings: [{ key: string; code: string; altKey?: boolean }, Sent, Sent][] = [
+    [{ key: "a", code: "KeyA" }, key("Home"), key("Home", ["Shift"])],
+    [{ key: "e", code: "KeyE" }, key("End"), key("End", ["Shift"])],
+    [{ key: "b", code: "KeyB" }, key("ArrowLeft"), key("ArrowLeft", ["Shift"])],
+    [{ key: "f", code: "KeyF" }, key("ArrowRight"), key("ArrowRight", ["Shift"])],
+    [{ key: "p", code: "KeyP" }, key("ArrowUp"), key("ArrowUp", ["Shift"])],
+    [{ key: "n", code: "KeyN" }, key("ArrowDown"), key("ArrowDown", ["Shift"])],
+    [{ key: "v", code: "KeyV" }, key("PageDown"), key("PageDown", ["Shift"])],
+    [{ key: "h", code: "KeyH" }, key("Backspace"), code("KeyH", ["Control", "Shift"])],
+    [{ key: "d", code: "KeyD" }, key("Delete"), code("KeyD", ["Control", "Shift"])],
+    [{ key: "ArrowLeft", code: "ArrowLeft" }, key("Home"), key("Home", ["Shift"])],
+    [{ key: "ArrowRight", code: "ArrowRight" }, key("End"), key("End", ["Shift"])],
+    [{ key: "ArrowUp", code: "ArrowUp" }, key("PageUp"), key("PageUp")],
+    [{ key: "ArrowDown", code: "ArrowDown" }, key("PageDown"), key("PageDown")],
+    [{ key: "Backspace", code: "Backspace" }, key("Backspace"), key("Backspace")],
+    [
+      { key: "∫", code: "KeyB", altKey: true },
+      key("ArrowLeft", ["Control"]),
+      key("ArrowLeft", ["Control", "Shift"]),
+    ],
+    [
+      { key: "ƒ", code: "KeyF", altKey: true },
+      key("ArrowRight", ["Control"]),
+      key("ArrowRight", ["Control", "Shift"]),
+    ],
+    [
+      { key: "Backspace", code: "Backspace", altKey: true },
+      key("Backspace", ["Control"]),
+      key("Backspace", ["Control"]),
+    ],
+  ];
+  for (const [held, plain, shifted] of bindings) {
+    pushed = [];
+    const typed = held.key.length === 1 ? held.key.toUpperCase() : held.key;
+    const claimed = [
+      press(sink, { ...held, ctrlKey: true }),
+      press(sink, { ...held, key: typed, ctrlKey: true, shiftKey: true }),
+    ];
+    expect({ held, claimed, pushed }).toEqual({
+      held,
+      claimed: [true, true],
+      pushed: [[plain], [shifted]],
+    });
+  }
+  expect(copies).toEqual([]);
+
+  delete (navigator as { platform?: string }).platform;
+  pushed = [];
+  expect(press(sink, { key: "a", code: "KeyA", ctrlKey: true })).toBe(true);
+  expect(press(sink, { key: "ArrowUp", code: "ArrowUp", ctrlKey: true, shiftKey: true })).toBe(
+    true,
+  );
+  expect(press(sink, { key: "v", code: "KeyV", ctrlKey: true })).toBe(false);
+  expect(pushed).toEqual([[code("KeyA", ["Control"])], [key("ArrowUp", ["Control", "Shift"])]]);
+});
+
+// EVERY OTHER CONTROL CHORD ON A MAC GOES AS ITS KEYS, so the page hears the
+// chord pressed, as a web terminal hears Control+C: a Mac copies, cuts and
+// pastes with Command, so its Control+C and X are not the clipboard's, nor is
+// Control with Option, Shift and V. So go the bindings Linux has no chord for
+// (kill and yank, transpose, open line, centre), chords the Mac binds nothing
+// to, and Control with Command, bound to no caret or text there. Command's
+// chords are the clipboard's, Control held or not, and so is Control+Insert.
+//
+// Mutation: read a Mac's Control+C as Command's, and a terminal's interrupt
+// copies instead; drop a chord Linux has no binding for, and the page never
+// hears it; or read Command with Control as Control's, and its V plays the
+// box's own paste.
+test("a Mac's other Control chords go as their keys, its clipboard's being Command's and Insert's", () => {
+  onAMac();
+  const { sink } = mount();
+  const keys: [KeyboardEventInit & { code: string }, BrowserModifier[]][] = [
+    [{ key: "c", code: "KeyC", ctrlKey: true }, ["Control"]],
+    [{ key: "x", code: "KeyX", ctrlKey: true }, ["Control"]],
+    [{ key: "k", code: "KeyK", ctrlKey: true }, ["Control"]],
+    [{ key: "y", code: "KeyY", ctrlKey: true }, ["Control"]],
+    [{ key: "t", code: "KeyT", ctrlKey: true }, ["Control"]],
+    [{ key: "o", code: "KeyO", ctrlKey: true }, ["Control"]],
+    [{ key: "l", code: "KeyL", ctrlKey: true }, ["Control"]],
+    [{ key: "z", code: "KeyZ", ctrlKey: true }, ["Control"]],
+    [
+      { key: "◊", code: "KeyV", ctrlKey: true, altKey: true, shiftKey: true },
+      ["Alt", "Control", "Shift"],
+    ],
+    [{ key: "a", code: "KeyA", ctrlKey: true, metaKey: true }, ["Control"]],
+  ];
+  const claimed = keys.map(([held]) => press(sink, held));
+  claimed.push(press(sink, { key: "ArrowLeft", code: "ArrowLeft", ctrlKey: true, metaKey: true }));
+  claimed.push(press(sink, { key: "Delete", code: "Delete", ctrlKey: true }));
+  expect(claimed).toEqual([...keys.map(() => true), true, true]);
+  expect(copies).toEqual([]);
+  expect(pushed).toEqual([
+    ...keys.map(([held, modifiers]) => [code(held.code, modifiers)]),
+    [key("ArrowLeft", ["Control"])],
+    [key("Delete", ["Control"])],
+  ]);
+
+  pushed = [];
+  const clipboard = [
+    press(sink, { key: "c", code: "KeyC", metaKey: true }),
+    press(sink, { key: "x", code: "KeyX", metaKey: true, ctrlKey: true }),
+    press(sink, { key: "v", code: "KeyV", metaKey: true, ctrlKey: true }),
+    press(sink, { key: "Insert", code: "Insert", ctrlKey: true }),
+  ];
+  expect(clipboard).toEqual([true, true, false, true]);
+  expect(copies).toEqual([[], [code("KeyX", ["Control"])], []]);
+  expect(pushed).toEqual([]);
+});
+
+// A MAC'S CONTROL-CLICK IS ITS SECONDARY CLICK: its browser reports the main
+// button under Control and opens a context menu for it, which Chromium on
+// Linux opens for the right button alone, the main one under Control opening a
+// link in a new tab there. It goes as the right button, Control held as the
+// Mac's own context menu event says, Command held too or not, and its let go
+// as the right's, though Control went up first. Under Command alone, and off a
+// Mac, the main button is the left.
+//
+// Mutation: send a Mac's Control-click as the left button, and a link opens in
+// a new tab where the person asked for its menu; or read a let go by its own
+// modifiers, and the right button stays down in the page.
+test("a Mac's Control-click goes as the right button", () => {
+  onAMac();
+  const { picture } = mount();
+  const at = { clientX: 100, clientY: 50, button: 0 };
+  const mouse = (action: string, button: string, modifiers?: BrowserModifier[]) => ({
+    kind: "mouse",
+    action,
+    x: 200,
+    y: 100,
+    button,
+    ...(action === "down" ? { clicks: 1 } : {}),
+    ...(modifiers ? { modifiers } : {}),
+    frame: REF,
+  });
+  fireEvent.mouseDown(picture, { ...at, detail: 1, ctrlKey: true });
+  fireEvent.mouseUp(picture, at);
+  fireEvent.mouseDown(picture, { ...at, detail: 1, ctrlKey: true, metaKey: true });
+  fireEvent.mouseUp(picture, { ...at, ctrlKey: true, metaKey: true });
+  fireEvent.mouseDown(picture, { ...at, detail: 1, metaKey: true });
+  fireEvent.mouseUp(picture, { ...at, metaKey: true });
+  delete (navigator as { platform?: string }).platform;
+  fireEvent.mouseDown(picture, { ...at, detail: 1, ctrlKey: true });
+  fireEvent.mouseUp(picture, { ...at, ctrlKey: true });
+  expect(pushed).toEqual([
+    [mouse("down", "right", ["Control"])],
+    [mouse("up", "right")],
+    [mouse("down", "right", ["Control"])],
+    [mouse("up", "right", ["Control"])],
+    [mouse("down", "left", ["Control"])],
+    [mouse("up", "left", ["Control"])],
+    [mouse("down", "left", ["Control"])],
+    [mouse("up", "left", ["Control"])],
+  ]);
 });
 
 // OFF A MAC, Alt with a letter is a shortcut, sent by the key's place, and
@@ -302,6 +472,36 @@ test("Alt with a letter is a shortcut off a Mac, and AltGr types its character",
   expect(press(sink, altGr)).toBe(false);
   expect(edit(sink, "insertText", "@")).toBe(true);
   expect(pushed).toEqual([[code("KeyS", ["Alt"])], [code("KeyA", ["Meta"])], [text("@", "typed")]]);
+});
+
+// A MAC HAS NO ALTGR, though Firefox there reports Option as one: a chord
+// with Option goes as in Safari and Chrome there, Control+Option+B and F by
+// the word, Control+Option+Shift+V and Command+Option+J as their keys, and
+// Option alone types its character.
+//
+// Mutation: read AltGr on a Mac, and in Firefox there Control+Option+B never
+// moves by the word and Command+Option's shortcuts are left to the browser.
+test("a Mac's Option is no AltGr, though Firefox there reports it as one", () => {
+  onAMac();
+  const { sink } = mount();
+  const option = { altKey: true, modifierAltGraph: true };
+  const claimed = [
+    press(sink, { key: "∫", code: "KeyB", ctrlKey: true, ...option }),
+    press(sink, { key: "Ï", code: "KeyF", ctrlKey: true, shiftKey: true, ...option }),
+    press(sink, { key: "◊", code: "KeyV", ctrlKey: true, shiftKey: true, ...option }),
+    press(sink, { key: "∆", code: "KeyJ", metaKey: true, ...option }),
+    press(sink, { key: "ß", code: "KeyS", ...option }),
+  ];
+  expect(edit(sink, "insertText", "ß")).toBe(true);
+  expect(claimed).toEqual([true, true, true, true, false]);
+  expect(copies).toEqual([]);
+  expect(pushed).toEqual([
+    [key("ArrowLeft", ["Control"])],
+    [key("ArrowRight", ["Control", "Shift"])],
+    [code("KeyV", ["Alt", "Control", "Shift"])],
+    [code("KeyJ", ["Alt", "Control"])],
+    [text("ß", "typed")],
+  ]);
 });
 
 // SPACE IS A CHARACTER, typed as one: its key is left to the sink, which

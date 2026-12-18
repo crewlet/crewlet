@@ -7,7 +7,11 @@
  *
  * On the picture, through its element's props: the mouse's presses, moves and
  * let gos, each read on the frame drawn (`mapping.ts`), a press taking the
- * pointer so its let go comes back wherever it lands. A middle let go is
+ * pointer so its let go comes back wherever it lands. A Mac's main button
+ * pressed under Control is its secondary click, which opens a context menu: it
+ * goes as the right button with Control held, and its let go as the right's,
+ * since Chromium on Linux opens the menu for the right one alone, the main one
+ * under Control opening a link in a new tab there. A middle let go is
  * claimed, and its auxclick, since on Linux the person's browser would paste
  * their own selection into whatever holds the focus, the sink among them,
  * wherever on the picture it lands (Chromium at the mouseup, Firefox at the
@@ -35,20 +39,42 @@
  * and the box keeps it down until a later event names others. A letter or
  * digit held with Control or Meta, or with Alt off an Apple platform, goes by
  * its place (`code`), a shortcut, AltGr's characters and a Mac's Option ones
- * going as the text they type; Command goes as Control, the box being
- * Chromium on Linux, whose shortcuts are Control's. A Mac's caret and
- * deletion chords, which that Chromium binds otherwise, go as the Linux
- * chords doing the same ([MAC_CHORDS]). A key an input method reports as 229
+ * going as the text they type (a Mac has no AltGr, though Firefox there
+ * reports Option as one); a shortcut on a key the route names no code for
+ * (punctuation, Space) goes nowhere. A key an input method reports as 229
  * goes by what it does to the text.
  *
- * No chord the box's Chromium binds to its own clipboard goes as its keys
- * alone, which would copy into that clipboard or paste out of it, never the
- * person's ([CLIPBOARD]): Mod+C and Control+Insert go through the outbox's
- * copy, and so do Mod+X and Shift+Delete, each with its own keys after the
- * copy in its batch; Mod+V, Mod+Shift+V, Shift+Insert and a Mac's
- * Option+Shift+Command+V ([MAC_PASTES]) are left to the browser, whose paste
- * goes as text, and go nowhere where it pastes nothing. The browser's own Copy
- * and Cut (its menu's, a keyboard's Copy key) go as Mod+C and Mod+X do. A
+ * Command goes as Control, the box being Chromium on Linux, whose shortcuts
+ * are Control's. Of a Mac's key bindings, which that Chromium binds otherwise
+ * or not at all, Command's and Option's to a line's, the text's and a word's
+ * ends and for deleting go as the Linux chords doing the same ([MAC_CHORDS]),
+ * and so does each of Control's, after Emacs's (A to a line's start, B back a
+ * character, V down a page), that a Linux chord does too. A page reading keys
+ * hears those Linux chords, not the one pressed: a web terminal hears Home for
+ * Control+A, ArrowLeft for B (tmux's prefix) and Delete for D, which ends no
+ * input. Sent as pressed, each would do Linux's binding in a field instead
+ * (Control+A selects all), the route carrying keys alone, never the Mac's
+ * editing command Chromium could run where the page takes no key. Any other
+ * Control chord of a Mac's goes as Control with its key, so the page hears the
+ * chord pressed, as a terminal hears Control+C; where Linux binds it in a
+ * field (Control+X cuts there, Z undoes, Y redoes), that binding acts. Two go
+ * otherwise: Control+Insert copies, as in Chrome on a Mac, and a chord on a
+ * key with no code goes nowhere. Command and Control held together go as
+ * Control, the box having one, and C, X and V under them are the clipboard's,
+ * as under Command alone: a Mac binds the two to no caret or text, and
+ * Control+V as keys would paste the box's own clipboard.
+ *
+ * No chord the person copies, cuts or pastes with goes as its keys alone,
+ * which the box's Chromium would play on its own clipboard, never the person's
+ * ([CLIPBOARD]): Mod+C and Control+Insert go through the outbox's copy, and so
+ * do Mod+X and Shift+Delete, each with its own keys after the copy in its
+ * batch; Mod+V, Mod+Shift+V, Shift+Insert and a Mac's Option+Shift+Command+V
+ * ([MAC_PASTES]) are left to the browser, whose paste goes as text, and go
+ * nowhere where it pastes nothing. A Mac's Mod is Command: its Control+C and X
+ * copy and cut nothing there, so they go as their keys, which copy or cut the
+ * page's selection into the box's clipboard, and none of its Control chords
+ * pastes out of that clipboard, Control+V being a page down. The browser's own
+ * Copy and Cut (its menu's, a keyboard's Copy key) go as Mod+C and Mod+X do. A
  * cut's keys still cut into the box's clipboard, where the agent's next paste
  * finds it: Blink's cut is what fires the page's cut event and takes the
  * selection out as the page expects, and what it holds was the page's.
@@ -153,6 +179,11 @@ const BARE = new Set<string>(BROWSER_MODIFIERS);
 /** The mouse's buttons by a DOM event's `button`; its back and forward buttons are none of the box's. */
 const BUTTONS: Partial<Record<number, MouseButton>> = { 0: "left", 1: "middle", 2: "right" };
 
+/** The box's button for a press of e's: a Mac's main one under Control is its secondary click, the right. */
+function buttonOf(e: { button: number; ctrlKey: boolean }): MouseButton | undefined {
+  return e.button === 0 && e.ctrlKey && isApplePlatform() ? "right" : BUTTONS[e.button];
+}
+
 /** How an edit's `inputType` says it only typed, corrected or took away words, bringing none in from elsewhere. */
 const TYPING =
   /^(insert(Text|ReplacementText|LineBreak|Paragraph|Transpose|CompositionText|FromComposition)$|delete)/;
@@ -185,52 +216,126 @@ function modifiersOf(e: Held): BrowserModifier[] {
   return BROWSER_MODIFIERS.filter((m) => held[m]);
 }
 
-/**
- * A Mac's caret and deletion chords, by the one modifier held (Command as
- * `Meta`, Option as `Alt`) and the key, as the key and modifiers of the
- * chord doing the same in the box's Chromium on Linux, as measured there:
- * Command with left or right goes to the line's ends, with up or down to the
- * text's; Option with left, right, Backspace or Delete goes by the word; and
- * Command with Backspace deletes to the line's start. Any other chord goes as
- * its keys, Command as Control. A Mac reads Shift beside Backspace or Delete
- * as the chord without it, its key bindings naming no Shift form of either,
- * so Shift with Delete deletes forward there, where Linux's cuts.
- */
-const MAC_CHORDS: Partial<Record<string, { key: NamedKey; modifiers: BrowserModifier[] }>> = {
-  "Meta ArrowLeft": { key: "Home", modifiers: [] },
-  "Meta ArrowRight": { key: "End", modifiers: [] },
-  "Meta ArrowUp": { key: "Home", modifiers: ["Control"] },
-  "Meta ArrowDown": { key: "End", modifiers: ["Control"] },
-  "Alt ArrowLeft": { key: "ArrowLeft", modifiers: ["Control"] },
-  "Alt ArrowRight": { key: "ArrowRight", modifiers: ["Control"] },
-  "Alt Backspace": { key: "Backspace", modifiers: ["Control"] },
-  "Alt Delete": { key: "Delete", modifiers: ["Control"] },
-  "Meta Backspace": { key: "Backspace", modifiers: ["Control", "Shift"] },
-};
+/** A named key as the box presses it, with the modifiers held. */
+interface Chord {
+  key: NamedKey;
+  modifiers?: BrowserModifier[];
+}
 
 /**
- * A named key's event as the box takes it: a Mac's caret or deletion chord
- * ([MAC_CHORDS]) as Linux's, Shift beside an arrow kept and beside a deletion
- * dropped, and any other key with the modifiers e holds.
+ * The Linux chord a Mac's binding goes as, and what Shift beside the Mac's
+ * chord is there: the binding's form extending the selection, as Shift beside
+ * the Linux chord is too (`select`), or the binding itself (`same`). Left out,
+ * the Mac binds nothing to the chord with Shift, which goes as its keys.
  */
-function namedKey(key: NamedKey, e: Held): { key: NamedKey; modifiers?: BrowserModifier[] } {
-  const apple = isApplePlatform();
-  const deletion = apple && (key === "Backspace" || key === "Delete");
+interface MacChord {
+  key: NamedKey;
+  modifiers: BrowserModifier[];
+  shift?: "select" | "same";
+}
+
+/**
+ * A Mac's key bindings (Cocoa's standard ones, which a Mac's browsers act on
+ * in a field, but where an entry says otherwise) that the box's Chromium on
+ * Linux binds otherwise or not at all, by the Mac's own modifiers held but
+ * Shift (Command as `Meta`, Option as `Alt`) and the key, as the chord doing
+ * the same there, as measured on it: Command's and Option's to a line's, the
+ * text's and a word's ends and for deleting, and each of Control's a Linux
+ * chord does too. A page reading keys hears that chord, not the Mac's (the
+ * module doc). A Mac reads Shift beside Backspace or Delete as the chord
+ * without it ([namedKey]), so Shift with Delete deletes forward there, where
+ * Linux's cuts. Any other chord goes as its keys, Command as Control.
+ */
+const MAC_CHORDS: Partial<Record<string, MacChord>> = {
+  // Command: to a line's ends and the text's, and deleting to the line's start.
+  "Meta ArrowLeft": { key: "Home", modifiers: [], shift: "select" },
+  "Meta ArrowRight": { key: "End", modifiers: [], shift: "select" },
+  "Meta ArrowUp": { key: "Home", modifiers: ["Control"], shift: "select" },
+  "Meta ArrowDown": { key: "End", modifiers: ["Control"], shift: "select" },
+  "Meta Backspace": { key: "Backspace", modifiers: ["Control", "Shift"] },
+  // Option, and Control and Option with B, F or Backspace: by the word.
+  "Alt ArrowLeft": { key: "ArrowLeft", modifiers: ["Control"], shift: "select" },
+  "Alt ArrowRight": { key: "ArrowRight", modifiers: ["Control"], shift: "select" },
+  "Alt Backspace": { key: "Backspace", modifiers: ["Control"] },
+  "Alt Delete": { key: "Delete", modifiers: ["Control"] },
+  "Alt+Control KeyB": { key: "ArrowLeft", modifiers: ["Control"], shift: "select" },
+  "Alt+Control KeyF": { key: "ArrowRight", modifiers: ["Control"], shift: "select" },
+  "Alt+Control Backspace": { key: "Backspace", modifiers: ["Control"] },
+  // Control: back, forward, up and down a character or a line; to a line's ends, which for A
+  // and E are a paragraph's on a Mac, Linux's Home and End stopping where a line wraps; and V
+  // down a page, never a paste.
+  "Control KeyB": { key: "ArrowLeft", modifiers: [], shift: "select" },
+  "Control KeyF": { key: "ArrowRight", modifiers: [], shift: "select" },
+  "Control KeyP": { key: "ArrowUp", modifiers: [], shift: "select" },
+  "Control KeyN": { key: "ArrowDown", modifiers: [], shift: "select" },
+  "Control KeyA": { key: "Home", modifiers: [], shift: "select" },
+  "Control KeyE": { key: "End", modifiers: [], shift: "select" },
+  "Control ArrowLeft": { key: "Home", modifiers: [], shift: "select" },
+  "Control ArrowRight": { key: "End", modifiers: [], shift: "select" },
+  "Control KeyV": { key: "PageDown", modifiers: [], shift: "select" },
+  // Scrolling a page, as Safari and Firefox on a Mac do, Chrome there doing nothing, and as
+  // Linux's keys do, which in a field move the caret with it.
+  "Control ArrowUp": { key: "PageUp", modifiers: [], shift: "same" },
+  "Control ArrowDown": { key: "PageDown", modifiers: [], shift: "same" },
+  // Deleting a character: back with H or Backspace, forward with D. Backspace's binding would
+  // first take an accent off the character, which Chromium does not; Firefox on a Mac does
+  // nothing with it.
+  "Control KeyH": { key: "Backspace", modifiers: [] },
+  "Control KeyD": { key: "Delete", modifiers: [] },
+  "Control Backspace": { key: "Backspace", modifiers: [] },
+  // No Linux chord kills to a paragraph's end (K) or yanks it back (Y), and the box's Chromium
+  // keeps nothing it kills, Blink keeping a kill ring on a Mac alone; transposes (T); opens a
+  // line (O), an Enter pressed for it being the field's own, which may submit a form or send a
+  // message; or centres the selection (L), which Chrome and Firefox on a Mac do not do either.
+  // Each goes as its keys, which the page hears, as a terminal binding them would; of them
+  // Linux binds only Y in a field, to redo. A quote under Control, typed straight on a Mac but
+  // by no Chromium, goes nowhere, as does any shortcut on a key the route names no code for.
+};
+
+/** The Linux chord a Mac's binding of the key named goes as ([MAC_CHORDS]); null for any other. */
+function macChord(name: NamedKey | KeyCode, e: Held): Chord | null {
+  if (!isApplePlatform()) return null;
+  const own: Record<BrowserModifier, boolean> = {
+    Alt: e.altKey,
+    Control: e.ctrlKey,
+    Meta: e.metaKey,
+    Shift: false,
+  };
+  const mac = MAC_CHORDS[`${BROWSER_MODIFIERS.filter((m) => own[m]).join("+")} ${name}`];
+  if (!mac || (e.shiftKey && !mac.shift)) return null;
+  const select = e.shiftKey && mac.shift === "select";
+  const held = BROWSER_MODIFIERS.filter(
+    (m) => mac.modifiers.includes(m) || (m === "Shift" && select),
+  );
+  return { key: mac.key, ...holding(held) };
+}
+
+/**
+ * A named key's event as the box takes it: a Mac's binding ([MAC_CHORDS]) as
+ * Linux's chord, Shift beside a Mac's deletion dropped, and any other key with
+ * the modifiers e holds.
+ */
+function namedKey(key: NamedKey, e: Held): Chord {
+  const deletion = isApplePlatform() && (key === "Backspace" || key === "Delete");
   const read: Held = {
     altKey: e.altKey,
     ctrlKey: e.ctrlKey,
     metaKey: e.metaKey,
     shiftKey: e.shiftKey && !deletion,
   };
-  const one =
-    read.metaKey !== read.altKey && !read.ctrlKey ? (read.metaKey ? "Meta" : "Alt") : null;
-  const arrow = key.startsWith("Arrow");
-  const mac = one && apple && (arrow || !read.shiftKey) ? MAC_CHORDS[`${one} ${key}`] : null;
-  if (!mac) return { key, ...holding(modifiersOf(read)) };
-  const held = BROWSER_MODIFIERS.filter(
-    (m) => mac.modifiers.includes(m) || (m === "Shift" && read.shiftKey),
-  );
-  return { key: mac.key, ...holding(held) };
+  return macChord(key, read) ?? { key, ...holding(modifiersOf(read)) };
+}
+
+/**
+ * A letter's or digit's event as the box takes it: a Mac's binding
+ * ([MAC_CHORDS]) as Linux's chord, and any other as a shortcut by its place,
+ * with the modifiers e holds.
+ */
+function shortcutKey(
+  code: KeyCode,
+  e: Held,
+): Chord | { code: KeyCode; modifiers: BrowserModifier[] } {
+  return macChord(code, e) ?? { code, modifiers: modifiersOf(e) };
 }
 
 /** An event's modifiers member: left out with none held. */
@@ -261,9 +366,17 @@ const CLIPBOARD: Partial<Record<string, "copy" | "cut" | "paste">> = {
  */
 const MAC_PASTES = new Set(["Alt+Control+Shift KeyV"]);
 
-/** What a chord, as the box would play it, does to a clipboard ([CLIPBOARD], [MAC_PASTES]). */
-function clipboardOf(chord: string): "copy" | "cut" | "paste" | undefined {
-  return isApplePlatform() && MAC_PASTES.has(chord) ? "paste" : CLIPBOARD[chord];
+/**
+ * What the chord e pressed does to a clipboard, by key, its event as the box
+ * would play it ([CLIPBOARD], [MAC_PASTES]). A Mac copies, cuts and pastes
+ * with Command, so there a letter under Control without it is none of these:
+ * a text binding, or the page's own, as a terminal's Control+C.
+ */
+function clipboardOf(key: Kind<"key">, e: Held): "copy" | "cut" | "paste" | undefined {
+  const chord = `${key.modifiers?.join("+") ?? ""} ${key.key ?? key.code}`;
+  if (!isApplePlatform()) return CLIPBOARD[chord];
+  if (key.code && !e.metaKey) return undefined;
+  return MAC_PASTES.has(chord) ? "paste" : CLIPBOARD[chord];
 }
 
 /** The key a shortcut names by its place: the letter or digit typed, else the key's own place. */
@@ -296,8 +409,8 @@ interface Point {
 class Capturer {
   options!: CaptureOptions;
   private sinkEl: HTMLTextAreaElement | null = null;
-  /** The buttons the person holds down on the picture, as sent. */
-  private readonly buttons = new Set<MouseButton>();
+  /** The buttons the person holds down on the picture, as sent, by the DOM's: a let go is its press's. */
+  private readonly buttons = new Map<number, MouseButton>();
   /** Escape held: its modifiers, and whether another key cut its hold short and sent it. */
   private escape: { modifiers: BrowserModifier[]; sent: boolean } | null = null;
   private leaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -332,7 +445,7 @@ class Capturer {
    * ([clipboardOf]): a paste is left to the browser, unclaimed.
    */
   private sendKey(e: KeyboardEvent<HTMLTextAreaElement>, key: Kind<"key"> | null): void {
-    const clip = key && clipboardOf(`${key.modifiers?.join("+") ?? ""} ${key.key ?? key.code}`);
+    const clip = key && clipboardOf(key, e);
     // The browser's own paste, whose text the paste event reads.
     if (clip === "paste") return;
     e.preventDefault();
@@ -411,13 +524,13 @@ class Capturer {
       if (!outbox.accepting()) return;
       e.preventDefault();
       this.sinkEl?.focus({ preventScroll: true });
-      const button = BUTTONS[e.button];
+      const button = buttonOf(e);
       const at = this.point(e.currentTarget, e.clientX, e.clientY);
       if (!button || !at) return;
       const clicks = Math.min(Math.max(e.detail, 1), BROWSER_MAX_CLICKS);
       const held = holding(modifiersOf(e));
       if (outbox.push([{ kind: "mouse", action: "down", ...at, button, clicks, ...held }])) {
-        this.buttons.add(button);
+        this.buttons.set(e.button, button);
       }
     },
     onMouseMove: (e: MouseEvent<HTMLElement>): void => {
@@ -430,8 +543,10 @@ class Capturer {
     onMouseUp: (e: MouseEvent<HTMLElement>): void => {
       // No paste of the person's own selection, as the module doc says.
       if (e.button === 1) e.preventDefault();
-      const button = BUTTONS[e.button];
-      if (!button || !this.buttons.delete(button)) return;
+      // As its press went: a Mac's secondary click's, Control let go first or not.
+      const button = this.buttons.get(e.button);
+      if (!button) return;
+      this.buttons.delete(e.button);
       const at = this.point(e.currentTarget, e.clientX, e.clientY);
       const up: BrowserInputEvent | null = at && { kind: "mouse", action: "up", ...at, button };
       // Let go off the page, or not taken, the press still ends.
@@ -487,15 +602,17 @@ class Capturer {
         this.sendKey(e, { kind: "key", action: "press", ...namedKey(e.key as NamedKey, e) });
         return;
       }
-      const altGraph = e.getModifierState("AltGraph");
-      const shortcut = !altGraph && (e.ctrlKey || e.metaKey || (!isApplePlatform() && e.altKey));
+      // AltGr types a character. A Mac has none, though Firefox there reports Option as one.
+      const apple = isApplePlatform();
+      const altGraph = !apple && e.getModifierState("AltGraph");
+      const shortcut = !altGraph && (e.ctrlKey || e.metaKey || (!apple && e.altKey));
       // A character goes as the text the sink commits, a space under Shift saying so.
       if (!shortcut) {
         if (e.key === " " && e.shiftKey) this.shiftSpace = true;
         return;
       }
       const code = codeOf(e);
-      this.sendKey(e, code ? { kind: "key", action: "press", code, modifiers: held } : null);
+      this.sendKey(e, code ? { kind: "key", action: "press", ...shortcutKey(code, e) } : null);
     },
     onKeyUp: (e: KeyboardEvent<HTMLTextAreaElement>): void => {
       this.down.delete(e.code || e.key);
