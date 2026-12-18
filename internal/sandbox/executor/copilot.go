@@ -122,7 +122,7 @@ func (Copilot) Command(req sandbox.RunRequest, session Session, paths Paths, con
 
 // copilotWorkflowTools is Copilot's own multi-agent workflows, which start many
 // agents at once: the tool that writes them and the one that runs them, off in a
-// run its entry does not turn them on for ([sandbox.RunRequest.Workflows]).
+// run they are not on for ([copilotWorkflowsOn]).
 // Excluded, neither is offered and a call is answered "does not exist". ON,
 // THEIR AGENTS ARE THE RUN'S (measured on 1.0.114 through the runner's own
 // launch; TestACopilotWorkflowRunIsChargedItsAgentsAndHeldByTheEnginesCap): the
@@ -130,6 +130,14 @@ func (Copilot) Command(req sandbox.RunRequest, session Session, paths Paths, con
 // holds them to the turn cap, which Crewlet's extension, stopping the main
 // session at it, does not.
 var copilotWorkflowTools = []string{"dynamic_workflows_manage", "run_dynamic_workflow"}
+
+// copilotWorkflowsOn reports whether req's run is offered Copilot's workflows:
+// its entry turns them on and the run has a turn cap, the one bound on a
+// workflow's agents. Config refuses an uncapped seat on such an entry; a
+// revision applied past that rule (a newer peer's) still runs none uncapped.
+func copilotWorkflowsOn(req sandbox.RunRequest) bool {
+	return req.Workflows && req.Limits.MaxTurns > 0
+}
 
 // copilotScript is a Copilot run's script, giving its harness stop to go once
 // asked to end: the end protocol (end.go); the release read and held to
@@ -177,7 +185,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	if req.Effort != "" {
 		parts = append(parts, "--reasoning-effort", q(req.Effort))
 	}
-	// ITS WORKFLOWS OFF unless the entry turns them on ([copilotWorkflowTools]).
+	// ITS WORKFLOWS OFF unless they are on ([copilotWorkflowsOn]).
 	// THE ENTRY'S WEB TOOLS OFF where it denies them ([sandbox.RunRequest.WebDenied]),
 	// and GitHub's code search, the one other tool that reached the network:
 	// excluded, they are offered to no agent of the run. Measured on 1.0.114
@@ -187,7 +195,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// allows every URL, and a denied web_fetch still fetched. Each value after a
 	// flag of its own.
 	var excluded []string
-	if !req.Workflows {
+	if !copilotWorkflowsOn(req) {
 		excluded = slices.Clone(copilotWorkflowTools)
 	}
 	if req.WebDenied {

@@ -1177,10 +1177,12 @@ func TestACopilotRunHandsItsSignInUnderOneName(t *testing.T) {
 // search): all on --excluded-tools, each value after a flag of its own (a list
 // flag reads a second value into its list), which on 1.0.114 under --yolo left
 // none of them to the run or its subagents. A run that excludes nothing has no
-// such flag.
+// such flag. A run with no turn cap excludes the workflows whatever its entry
+// says: the cap is all that holds their agents.
 //
-// Mutation: drop the exclusion, leave a tool off it, or exclude the workflows of
-// a run that turns them on, and this fails.
+// Mutation: drop the exclusion, leave a tool off it, exclude the workflows of a
+// capped run that turns them on, or offer them to an uncapped one, and this
+// fails.
 func TestACopilotRunHasNoWorkflowToolNorADeniedWeb(t *testing.T) {
 	excluded := func(req sandbox.RunRequest) []string {
 		script := copilotScript(req, Session{ID: "s-1"}, Paths{Home: "/box"}, "", time.Second)
@@ -1206,11 +1208,18 @@ func TestACopilotRunHasNoWorkflowToolNorADeniedWeb(t *testing.T) {
 	if got := excluded(sandbox.RunRequest{WebDenied: true}); !slices.Equal(got, want) {
 		t.Errorf("the web-denied run excludes %q, want %q", got, want)
 	}
-	if got := excluded(sandbox.RunRequest{Workflows: true}); len(got) != 0 {
-		t.Errorf("a run with its workflows on excludes %q, want nothing", got)
+	capped := sandbox.Limits{MaxTurns: 5}
+	if got := excluded(sandbox.RunRequest{Workflows: true, Limits: capped}); len(got) != 0 {
+		t.Errorf("a capped run with its workflows on excludes %q, want nothing", got)
 	}
-	if got := excluded(sandbox.RunRequest{Workflows: true, WebDenied: true}); !slices.Equal(got, web) {
-		t.Errorf("the web-denied run with its workflows on excludes %q, want %q", got, web)
+	if got := excluded(sandbox.RunRequest{Workflows: true, WebDenied: true, Limits: capped}); !slices.Equal(got, web) {
+		t.Errorf("the web-denied capped run with its workflows on excludes %q, want %q", got, web)
+	}
+	if got := excluded(sandbox.RunRequest{Workflows: true}); !slices.Equal(got, workflows) {
+		t.Errorf("an uncapped run with its workflows on excludes %q, want %q", got, workflows)
+	}
+	if got := excluded(sandbox.RunRequest{Workflows: true, WebDenied: true}); !slices.Equal(got, want) {
+		t.Errorf("the web-denied uncapped run with its workflows on excludes %q, want %q", got, want)
 	}
 }
 
