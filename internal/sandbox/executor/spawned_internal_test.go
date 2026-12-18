@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -16,18 +17,47 @@ import (
 )
 
 // readsBox is a box that counts the reads of a file's range, each a record's
-// read, and the commands, each a listing; a command runs after before, and
-// answers what answer makes of its answer, where set.
+// read, the records they read, and the commands, each a listing; a command
+// runs after before, and answers what answer makes of its answer, where set.
+// A read of fail fails.
 type readsBox struct {
 	sandbox.Sandbox
 	reads, commands atomic.Int64
 	before          string
 	answer          func(string) string
+	fail            string
+	mu              sync.Mutex
+	opened          map[string]bool
 }
 
 func (b *readsBox) OpenRange(ctx context.Context, path string, off, n int64) (io.ReadCloser, int64, error) {
 	b.reads.Add(1)
+	b.mu.Lock()
+	if b.opened == nil {
+		b.opened = map[string]bool{}
+	}
+	b.opened[path] = true
+	b.mu.Unlock()
+	if path == b.fail {
+		return nil, 0, errors.New("the box could not be read")
+	}
 	return b.Sandbox.OpenRange(ctx, path, off, n)
+}
+
+// records is how many records the reads since reset read.
+func (b *readsBox) records() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.opened)
+}
+
+// reset forgets the reads, the records and the commands so far.
+func (b *readsBox) reset() {
+	b.reads.Store(0)
+	b.commands.Store(0)
+	b.mu.Lock()
+	b.opened = nil
+	b.mu.Unlock()
 }
 
 func (b *readsBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
@@ -100,8 +130,7 @@ func (r *spawnedRun) reply(i int, id string) {
 // it ran.
 func (r *spawnedRun) read() (count sandbox.RequestCount, reads, commands int64) {
 	r.t.Helper()
-	r.box.reads.Store(0)
-	r.box.commands.Store(0)
+	r.box.reset()
 	count, err := r.count.Read(r.t.Context(), r.box)
 	if err != nil {
 		r.t.Fatalf("the live count: %v", err)
@@ -399,9 +428,18 @@ func TestALiveCountHoldsBoundedUnfinishedLines(t *testing.T) {
 	}
 }
 
-// keptBytes is the bytes the count's records' readers keep between reads, read
-// off their buffers' capacities.
+// keptBytes is the bytes the count keeps between reads, its main record's
+// and its own bookkeeping among them, measured off what it holds.
 func (r *spawnedRun) keptBytes() int {
+	n := int(heldBytes(&r.count.spawned))
+	if r.count.root != nil {
+		n += int(heldBytes(r.count.root))
+	}
+	return n
+}
+
+// linesKept is the bytes the count's records' readers keep in their buffers.
+func (r *spawnedRun) linesKept() int {
 	n := 0
 	for _, rec := range r.count.spawned.records {
 		n += cap(rec.lines.held) + cap(rec.lines.head) + cap(rec.lines.tail)
@@ -432,12 +470,12 @@ func (r *spawnedRun) due() int {
 func (r *spawnedRun) readWithin(room int) sandbox.RequestCount {
 	r.t.Helper()
 	due := r.due()
-	got, reads, _ := r.read()
+	got, _, _ := r.read()
 	if kept := r.keptBytes(); kept > room {
-		r.t.Fatalf("the records' readers keep %d bytes between reads, want at most %d", kept, room)
+		r.t.Fatalf("the records keep %d bytes between reads, want at most %d", kept, room)
 	}
-	if int(reads)+got.Unread != due {
-		r.t.Fatalf("of %d records due, a read read %d and counted %d left", due, reads, got.Unread)
+	if read := r.box.records(); read+got.Unread != due {
+		r.t.Fatalf("of %d records due, a read read %d and counted %d left", due, read, got.Unread)
 	}
 	return got
 }
@@ -463,17 +501,13 @@ func unfinished(i, n int) string {
 
 const finished = `"}]},"type":"assistant"}` + "\n"
 
-// A LIVE COUNT DROPS A LINE IT HAS NO ROOM FOR AND LEAVES A RECORD IT HAS NO
-// ROOM TO READ: with one record's unfinished line holding a third of the room
-// and growing no more, three others whose unfinished lines grow are each read
-// while what its read may keep fits, a line past the room left dropped and
-// judged as a line too long is, by its opening, and left unread, counted as a
-// request it may hide, once it does not. The readers keep no more than the
-// room at any read, and once the lines end each record is read to its end and
-// every reply counted.
+// A LIVE COUNT DROPS A LINE IT HAS NO ROOM FOR: with one record's unfinished
+// line holding a third of the room and growing no more, three others whose
+// unfinished lines grow are each read, a line past the room left dropped to
+// its ends. The records keep no more than the room at any read, and once the
+// lines end each record is read to its end and every reply counted.
 //
-// Mutation: read a record whatever its read may keep, keep a line past the
-// room, or leave a record uncounted, and it goes red.
+// Mutation: read a record whatever its read may keep, and it goes red.
 func TestALiveCountDropsALineItHasNoRoomFor(t *testing.T) {
 	t.Parallel()
 	const room = 128 << 10
@@ -494,9 +528,9 @@ func TestALiveCountDropsALineItHasNoRoomFor(t *testing.T) {
 			dropped++
 		}
 	}
-	if dropped == 0 || got.Unread == 0 {
-		t.Fatalf("the premise: three 50 KiB lines beside a 40 KiB one in %d bytes of room: %d dropped, "+
-			"%d left unread, want some of each", room, dropped, got.Unread)
+	if dropped == 0 {
+		t.Fatalf("the premise: three 50 KiB lines beside a 40 KiB one in %d bytes of room: none dropped (%+v)",
+			room, got)
 	}
 	for i := 1; i <= 3; i++ {
 		r.write(i, finished)
@@ -524,13 +558,14 @@ func TestALiveCountDropsALineItHasNoRoomFor(t *testing.T) {
 // A LIVE COUNT KEEPS WITHIN ITS BUDGET AT EVERY RECORD IT FOLLOWS: with as many
 // sub-agents as it follows, each writing one long line, whole or unfinished
 // (grown past what was held of it, so lines are dropped), the bytes its
-// records' readers keep between reads stay within spawnedHeldBytes at every
-// read, and every record due is read or counted as a request it may hide. A
-// whole line keeps nothing once read, so every one is read in as many reads as
-// reading all of them takes; once every line ends, every reply is counted.
+// records keep between reads, their tallies' among them, stay within
+// spawnedHeldBytes at every read, and every record due is read or counted as
+// a request it may hide. A whole line keeps nothing once read, so every one is
+// read in as many reads as reading all of them takes; once every line ends,
+// every reply is counted.
 //
-// Mutation: keep a reader's emptied buffer, or charge a line's ends nothing,
-// and a case goes red.
+// Mutation: keep a reader's emptied buffer, charge a line's ends nothing, or
+// charge a record's tally nothing, and a case goes red.
 func TestALiveCountKeepsWithinItsBudgetAtEveryRecordItFollows(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -560,7 +595,8 @@ func TestALiveCountKeepsWithinItsBudgetAtEveryRecordItFollows(t *testing.T) {
 				got = r.readWithin(spawnedHeldBytes)
 			}
 			if tc.whole {
-				if kept := r.keptBytes(); kept != 0 || got.Requests != spawnedRecordsMost || got.Unread != 0 {
+				if kept := r.linesKept(); kept != 0 || got.Requests != spawnedRecordsMost || got.Unread != 0 ||
+					got.Unjudgeable {
 					t.Fatalf("%d whole lines read in %d reads: readers keep %d bytes, counted %+v; want none "+
 						"kept, every one counted", spawnedRecordsMost, spawnedRecordsMost/spawnedReadsMost, kept, got)
 				}
@@ -589,7 +625,7 @@ func TestALiveCountKeepsWithinItsBudgetAtEveryRecordItFollows(t *testing.T) {
 					break
 				}
 			}
-			if got.Requests != spawnedRecordsMost || got.Undecided != 0 || got.Unread != 0 {
+			if got.Requests != spawnedRecordsMost || got.Undecided != 0 || got.Unread != 0 || got.Unjudgeable {
 				t.Errorf("once %d lines end: counted %+v, want every one decided", spawnedRecordsMost, got)
 			}
 		})
@@ -653,7 +689,7 @@ func TestARecordALiveReadLeftUnreadMayHideARequest(t *testing.T) {
 func TestTheRecordHoldingTheMostIsReadFirst(t *testing.T) {
 	t.Parallel()
 	r := newSpawnedRun(t)
-	r.count.spawned.heldBytes = 128 << 10
+	r.count.spawned.heldBytes = 1 << 20
 	const others = spawnedReadsMost + 44
 	for i := range others {
 		r.write(i, "")
@@ -713,5 +749,502 @@ func TestARecordTheListingNamedGrownIsReadFirst(t *testing.T) {
 	r.nameThese(append(agents, 0))
 	if got, _, _ := r.read(); got.Requests != 1 {
 		t.Errorf("the grown record behind %d names of none is counted %d, want 1", junk, got.Requests)
+	}
+}
+
+// holdLines has the run's first n sub-agents each write an unfinished line of
+// size bytes, named and read once, so each holds it.
+func (r *spawnedRun) holdLines(n, size int) {
+	r.t.Helper()
+	for i := range n {
+		r.write(i, unfinished(i, size))
+	}
+	r.write(n, "")
+	r.name(n + 1)
+	r.read()
+	for i := range n {
+		if held := len(r.count.spawned.records[i].lines.held); held < size {
+			r.t.Fatalf("the premise: record %d holds %d bytes of its line", i, held)
+		}
+	}
+}
+
+// A LIVE COUNT DROPS THE LINES OF THE RECORDS IT WILL NOT READ BEFORE IT LEAVES
+// ONE FOR ROOM: with two records whose unfinished lines grow no more holding
+// most of the room, a third that grows is read once their lines are dropped to
+// their ends, and the read judges it; once their lines end, each is read
+// again whole and counted.
+//
+// Mutation: drop only the record just read, and the third is left, the read
+// unjudged.
+func TestALiveCountDropsTheLinesOfRecordsItWillNotReadBeforeLeavingOne(t *testing.T) {
+	t.Parallel()
+	const room = 80 << 10
+	r := newSpawnedRun(t)
+	r.count.spawned.heldBytes = room
+	r.holdLines(2, 30<<10)
+	r.reply(2, "msg_a")
+	if got := r.readWithin(room); got.Requests != 1 || got.Unread != 0 || got.Unjudgeable {
+		t.Fatalf("a reply beside two stalled 30 KiB lines in %d bytes of room: counted %+v, want it read", room, got)
+	}
+	for i := range 2 {
+		r.write(i, finished)
+	}
+	if got := r.readWithin(room); got.Requests != 3 || got.Undecided != 0 || got.Unread != 0 {
+		t.Errorf("once the stalled lines end: counted %+v, want 3 decided", got)
+	}
+}
+
+// A ROOM THE RECORDS IT WILL NOT READ KEEP LEAVES THE READ UNJUDGED: with two
+// records whose unfinished lines grow no more holding more of the room than a
+// third's read leaves, and less each than their ends would, nothing a read
+// frees makes room for the third, so the read judges nothing and the run is
+// past a cap far above its count.
+//
+// Mutation: count the third as one request it may hide alone, and the run is
+// judged within the cap.
+func TestARoomTheRecordsItWillNotReadKeepLeavesTheReadUnjudged(t *testing.T) {
+	t.Parallel()
+	const room = 40 << 10
+	r := newSpawnedRun(t)
+	r.count.spawned.heldBytes = room
+	r.holdLines(2, 10<<10)
+	r.reply(2, "msg_a")
+	got, _ := r.watched()
+	if !got.Unjudgeable || !got.PastCap(got.Requests+1000) {
+		t.Errorf("a reply beside two stalled 10 KiB lines in %d bytes of room: counted %+v, want it unjudged, "+
+			"past a cap 1000 above its count", room, got)
+	}
+}
+
+// A RECORD THE GROUPS STARVE IS READ WITHIN THE WAIT BOUND: one the listing
+// does not name, behind 300 named records that grow at every read, is read
+// within spawnedWaitMost reads, every read judged.
+//
+// Mutation: leave the overdue to the groups' order, and it is never read.
+func TestARecordTheGroupsStarveIsReadWithinTheWaitBound(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	const named = 300
+	unnamed := " " + filepath.Base(r.agent(named))
+	r.box.answer = func(out string) string {
+		var kept []string
+		for line := range strings.SplitSeq(out, "\n") {
+			if !strings.HasSuffix(line, unnamed) {
+				kept = append(kept, line)
+			}
+		}
+		return strings.Join(kept, "\n")
+	}
+	for i := range named + 1 {
+		r.write(i, "")
+	}
+	r.name(named + 1)
+	r.read()
+	r.reply(named, "msg_starved")
+	starved := r.count.spawned.records[named]
+	for read := range spawnedWaitMost {
+		for i := range named {
+			r.reply(i, fmt.Sprintf("msg_%d_%d", read, i))
+		}
+		if got, _, _ := r.read(); got.Unjudgeable {
+			t.Fatalf("read %d: counted %+v, want it judged", read, got)
+		}
+		if starved.most.Requests == 1 {
+			return
+		}
+	}
+	t.Errorf("the record the listing does not name was not read in %d reads", spawnedWaitMost)
+}
+
+// A RECORD DUE PAST THE WAIT BOUND LEAVES THE READ UNJUDGED: with two records'
+// dropped lines growing at every read and filling the room with their ends, a
+// third that grew once is left for room at every read, judged as one it may
+// hide until it has waited spawnedWaitMost reads, and then the read judges
+// nothing.
+//
+// Mutation: count a record however long it waits as one it may hide, and the
+// run is judged within a cap far above its count.
+func TestARecordDuePastTheWaitBoundLeavesTheReadUnjudged(t *testing.T) {
+	t.Parallel()
+	const room = 60 << 10
+	r := newSpawnedRun(t)
+	r.count.spawned.heldBytes = room
+	for i := range 2 {
+		r.write(i, unfinished(i, 30<<10))
+	}
+	r.write(2, "")
+	r.name(3)
+	r.read()
+	r.reply(2, "msg_a")
+	for read := range spawnedWaitMost + 1 {
+		for i := range 2 {
+			r.write(i, "x")
+		}
+		got, _ := r.watched()
+		if read < spawnedWaitMost && (got.Unjudgeable || got.Unread != 1) {
+			t.Fatalf("read %d: counted %+v, want the third record left as one it may hide", read, got)
+		}
+		if read == spawnedWaitMost && (!got.Unjudgeable || !got.PastCap(got.Requests+1000)) {
+			t.Errorf("read %d: counted %+v, want it unjudged, past a cap 1000 above its count", read, got)
+		}
+	}
+}
+
+// A RECORD WHOSE READS FAIL WAITS AS AN UNREAD ONE DOES: a growing record whose
+// every read fails is judged on what could be read until it has waited
+// spawnedWaitMost reads, and then the read judges nothing.
+//
+// Mutation: end a record's wait at a read that failed, and the run is judged
+// within a cap far above its count however long its record goes unread.
+func TestARecordWhoseReadsFailWaitsAsAnUnreadOneDoes(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.write(0, "")
+	r.name(1)
+	r.read()
+	r.box.fail = r.agent(0)
+	for read := range spawnedWaitMost + 1 {
+		r.reply(0, fmt.Sprintf("msg_%d", read))
+		got, err := r.counter.Read(t.Context(), r.box, sandbox.RequestCount{})
+		if err == nil {
+			t.Fatalf("read %d: the premise: the record's read did not fail", read)
+		}
+		if read < spawnedWaitMost && got.Unjudgeable {
+			t.Fatalf("read %d: counted %+v, want it judged on what could be read", read, got)
+		}
+		if read == spawnedWaitMost && (!got.Unjudgeable || !got.PastCap(got.Requests+1000)) {
+			t.Errorf("read %d: counted %+v, want it unjudged, past a cap 1000 above its count", read, got)
+		}
+	}
+}
+
+// A LIVE READ THAT FAILS IS JUDGED ON WHAT IT COULD READ: of two records that
+// grew, the one whose read fails adds nothing it may hide, so a run at its cap
+// is not ended for one read the box did not answer.
+//
+// Mutation: count a failed read as one that may hide a request, and the run
+// is past its cap.
+func TestALiveReadThatFailsIsJudgedOnWhatItCouldRead(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.write(0, "")
+	r.write(1, "")
+	r.name(2)
+	r.read()
+	r.reply(0, "msg_a")
+	r.reply(1, "msg_b")
+	r.box.fail = r.agent(1)
+	got, err := r.counter.Read(t.Context(), r.box, sandbox.RequestCount{})
+	if err == nil || got.Requests != 1 || got.Unread != 0 || got.Unjudgeable || got.PastCap(got.Requests) {
+		t.Errorf("two grown records, one whose read failed: counted %+v (%v), want 1 and within a cap of 1",
+			got, err)
+	}
+}
+
+// A RECORD REFUSED FOR WHAT IT IS LEAVES THE READ UNJUDGED: a record whose
+// place now holds a pipe, which no read of the box will read, makes the read
+// that finds it judge nothing, past any cap.
+//
+// Mutation: judge such a read on what it could read, and the run is within a
+// cap far above its count.
+func TestARecordRefusedForWhatItIsLeavesTheReadUnjudged(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.reply(0, "msg_a")
+	r.reply(1, "msg_b")
+	r.name(2)
+	r.read()
+	if err := os.Remove(r.agent(1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(r.agent(1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.counter.Read(t.Context(), r.box, sandbox.RequestCount{})
+	if err == nil || !got.Unjudgeable || !got.PastCap(got.Requests+1000) {
+		t.Errorf("a record's place holding a pipe: counted %+v (%v), want it unjudged, past a cap 1000 above "+
+			"its count", got, err)
+	}
+}
+
+// A DROPPED LINE COUNTS AS A WHOLE LINE DOES: a compaction's boundary, or the
+// line a fork's transcript opens with, dropped to its ends for room, is read
+// again whole at its end and counted as it would have been: the compaction as
+// a request, the fork's parent's reply as none of its own.
+//
+// Mutation: judge a dropped line by its ends, as a line past the bound, and
+// the compaction is missed, the parent's reply counted.
+func TestADroppedLineCountsAsAWholeLineDoes(t *testing.T) {
+	t.Parallel()
+	const room = 72 << 10
+	pad := strings.Repeat("x", 24<<10)
+	for _, tc := range []struct {
+		name, opening, rest string
+		want                int
+	}{
+		{name: "compaction", opening: `{"type":"system","subtype":"` + subtypeCompactBoundary + `","content":"` + pad,
+			rest: `"}` + "\n", want: 3},
+		{name: "fork", opening: `{"type":"` + claudeForkRef + `","pad":"` + pad,
+			rest: `"}` + "\n" + `{"message":{"id":"msg_parent","role":"assistant","model":"m"},"type":"assistant"}` + "\n" +
+				`{"message":{"role":"user","content":"go"},"type":"user"}` + "\n" +
+				`{"message":{"id":"msg_own","role":"assistant","model":"m"},"type":"assistant"}` + "\n", want: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newSpawnedRun(t)
+			r.count.spawned.heldBytes = room
+			r.write(0, tc.opening)
+			r.write(1, unfinished(1, 24<<10))
+			r.write(2, "")
+			r.name(3)
+			r.read()
+			r.reply(2, "msg_a")
+			r.readWithin(room)
+			if r.count.spawned.records[0].lines.over == 0 {
+				t.Fatalf("the premise: the first record's line dropped for room")
+			}
+			r.write(0, tc.rest)
+			r.write(1, finished)
+			if got := r.readWithin(room); got.Requests != tc.want || got.Undecided != 0 {
+				t.Errorf("counted %+v, want %d decided", got, tc.want)
+			}
+		})
+	}
+}
+
+// A DROPPED LINE IS READ AGAIN ONLY WITHIN THE ROOM: a compaction's boundary
+// dropped as it grew past the room is too long to read again within it at its
+// end, so its ends, which show no request, count it as one it may hide.
+//
+// Mutation: read a dropped line again whatever the room, and it is decided.
+func TestADroppedLineIsReadAgainOnlyWithinTheRoom(t *testing.T) {
+	t.Parallel()
+	const room = 72 << 10
+	r := newSpawnedRun(t)
+	r.count.spawned.heldBytes = room
+	r.write(0, `{"type":"system","subtype":"`+subtypeCompactBoundary+`","content":"`+strings.Repeat("x", 24<<10))
+	r.name(1)
+	r.read()
+	r.write(0, strings.Repeat("x", 60<<10))
+	r.readWithin(room)
+	if r.count.spawned.records[0].lines.over == 0 {
+		t.Fatalf("the premise: the line dropped as it grew past the room")
+	}
+	r.write(0, `"}`+"\n")
+	if got := r.readWithin(room); got.Requests != 0 || got.Undecided != 1 {
+		t.Errorf("a dropped compaction too long to read again: counted %+v, want one undecided", got)
+	}
+}
+
+// THE MAIN RECORD IS KEPT WITHIN THE COUNT'S BUDGET: its unfinished line is
+// charged beside the sub-agents', so a sub-agent's line past what is left is
+// dropped, and dropped to its ends itself before a sub-agent's reply is left
+// for room.
+//
+// Mutation: leave the main record's line out of the charge, or out of what is
+// dropped, and it goes red.
+func TestTheMainRecordIsKeptWithinTheCountsBudget(t *testing.T) {
+	t.Parallel()
+	const room = 64 << 10
+	r := newSpawnedRun(t)
+	r.count.spawned.heldBytes = room
+	r.withMain(unfinished(9, 30<<10))
+	r.write(0, unfinished(0, 30<<10))
+	r.write(1, "")
+	r.name(2)
+	r.read()
+	if r.count.root.lines.kept() <= lineEndsBytes {
+		t.Fatalf("the premise: the main record holds %d bytes of its line", r.count.root.lines.kept())
+	}
+	if kept := r.keptBytes(); kept > room {
+		t.Errorf("the records keep %d bytes beside the main record's line, want at most %d", kept, room)
+	}
+	r.reply(1, "msg_a")
+	if got, _, _ := r.read(); got.Requests != 1 || got.Unread != 0 || got.Unjudgeable {
+		t.Errorf("a reply beside the main record's line: counted %+v, want it read", got)
+	}
+	if kept := r.keptBytes(); kept > room {
+		t.Errorf("the records keep %d bytes, want at most %d", kept, room)
+	}
+	r.write(1, unfinished(1, 30<<10))
+	r.read()
+	if kept := r.keptBytes(); kept > room {
+		t.Errorf("a sub-agent's line grown beside the main record's held one: the records keep %d bytes, want "+
+			"at most %d", kept, room)
+	}
+}
+
+// withMain gives the run's count a main record whose transcript holds body.
+func (r *spawnedRun) withMain(body string) string {
+	r.t.Helper()
+	main := filepath.Dir(r.dir) + "/main.jsonl"
+	if err := os.WriteFile(main, []byte(body), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	r.count.root = &recordCount{harness: claudeAgentRecord{}, path: main, bound: r.count.as.bound,
+		readBytes: r.count.as.readBytes}
+	return main
+}
+
+// A MAIN RECORD LEFT FOR ROOM LEAVES THE READ UNJUDGED: with two sub-agents'
+// unfinished lines that grow no more keeping the room a main record's read
+// needs, the read that leaves the main record judges nothing, however many
+// replies it holds.
+//
+// Mutation: count the main record left as one request it may hide alone, and
+// the run is within a cap far above its count.
+func TestAMainRecordLeftForRoomLeavesTheReadUnjudged(t *testing.T) {
+	t.Parallel()
+	const room = 40 << 10
+	r := newSpawnedRun(t)
+	r.count.spawned.heldBytes = room
+	main := r.withMain("")
+	r.holdLines(2, 10<<10)
+	f, err := os.OpenFile(main, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		fmt.Fprintf(f, `{"message":{"id":"msg_main_%d","role":"assistant","model":"m"},"type":"assistant"}`+"\n", i)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := r.watched()
+	if !got.Unjudgeable || !got.PastCap(got.Requests+1000) {
+		t.Errorf("five replies in a main record with no room to read it: counted %+v, want it unjudged, past a "+
+			"cap 1000 above its count", got)
+	}
+}
+
+// A MAIN RECORD WHOSE READS FAIL WAITS AS A SUB-AGENT'S DOES: judged on what
+// could be read until it has gone spawnedWaitMost reads unread, and then the
+// read judges nothing.
+//
+// Mutation: end the main record's wait at a read that failed, or leave it out
+// of the wait bound, and the run stays judged.
+func TestAMainRecordWhoseReadsFailWaitsAsASubAgentsDoes(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.box.fail = r.withMain("")
+	r.name(0)
+	for read := range spawnedWaitMost + 1 {
+		got, err := r.counter.Read(t.Context(), r.box, sandbox.RequestCount{})
+		if err == nil {
+			t.Fatalf("read %d: the premise: the main record's read did not fail", read)
+		}
+		if read < spawnedWaitMost && got.Unjudgeable {
+			t.Fatalf("read %d: counted %+v, want it judged on what could be read", read, got)
+		}
+		if read == spawnedWaitMost && !got.Unjudgeable {
+			t.Errorf("read %d: counted %+v, want it unjudged", read, got)
+		}
+	}
+}
+
+// A RECORD NAMED DURING A READ IS CHARGED FROM THAT READ: with 512 records
+// named in the read that finds another's unfinished line, what following them
+// keeps leaves the line no room, so the count keeps no more than the room or
+// the read judges nothing.
+//
+// Mutation: charge the records a read names from the next read, and the line
+// is kept past the room by a read judged.
+func TestARecordNamedDuringAReadIsChargedFromThatRead(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.write(0, "")
+	r.name(1)
+	r.read()
+	room := r.keptBytes() + 32<<10 + 200<<10
+	r.count.spawned.heldBytes = room
+	r.write(0, unfinished(0, 30<<10))
+	for i := 1; i <= 512; i++ {
+		r.write(i, "")
+	}
+	r.name(513)
+	got, _ := r.watched()
+	if kept := r.keptBytes(); kept > room && !got.Unjudgeable {
+		t.Errorf("512 records named beside a 30 KiB line: the count keeps %d bytes of %d room, counted %+v; "+
+			"want it within the room or unjudged", kept, room, got)
+	}
+}
+
+// THE COUNT'S OWN BOOKKEEPING IS CHARGED: with as many records as it follows,
+// what it keeps to follow them (their order, waits and paths' index) is held
+// within the room with their lines and tallies.
+//
+// Mutation: charge the bookkeeping nothing, and the count keeps more than the
+// room.
+func TestTheCountsOwnBookkeepingIsCharged(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	for i := range spawnedRecordsMost {
+		r.write(i, "")
+	}
+	r.name(spawnedRecordsMost)
+	r.read()
+	booked := r.keptBytes()
+	for _, rec := range r.count.spawned.records {
+		booked -= int(heldBytes(rec))
+	}
+	r.count.spawned.heldBytes = r.keptBytes() + 64<<10 - booked/2
+	r.write(0, unfinished(0, 60<<10))
+	got, _ := r.watched()
+	if kept, room := r.keptBytes(), r.count.spawned.heldBytes; kept > room && !got.Unjudgeable {
+		t.Errorf("a 60 KiB line beside %d records: the count keeps %d bytes of %d room, counted %+v; want it "+
+			"within the room or unjudged", spawnedRecordsMost, kept, room, got)
+	}
+}
+
+// A COUNT PAST ITS ROOM BY WHAT A TALLY GREW JUDGES NOTHING: a record read
+// within the room whose tally grows past it by the ids of a thousand replies
+// leaves the count over the room with no line to drop, so the read is
+// unjudged.
+//
+// Mutation: judge a read on its records alone however far past the room
+// their tallies took it, and the count keeps more than the room, judged.
+func TestACountPastItsRoomByWhatATallyGrewJudgesNothing(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.write(0, "")
+	r.name(1)
+	r.read()
+	room := r.keptBytes() + lineEndsBytes + 4<<10
+	r.count.spawned.heldBytes = room
+	var b strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&b, `{"message":{"id":"msg_many_%04d","role":"assistant","model":"m"},"type":"assistant"}`+"\n", i)
+	}
+	r.write(0, b.String())
+	got, _ := r.watched()
+	if got.Requests != 1000 {
+		t.Fatalf("the premise: a thousand replies read, counted %+v", got)
+	}
+	if kept := r.keptBytes(); kept <= room || !got.Unjudgeable {
+		t.Errorf("a thousand ids grown past %d bytes of room: the count keeps %d, counted %+v; want it past "+
+			"the room and unjudged", room, kept, got)
+	}
+}
+
+// A LINE PAST THE ROOM DROPS ONLY ITSELF: a record whose line grows past the
+// room as it is read has that line dropped to its ends, and another's line
+// that fits keeps its place.
+//
+// Mutation: keep a line past the room, and the read drops every line.
+func TestALinePastTheRoomDropsOnlyItself(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	r.holdLines(1, 30<<10)
+	room := r.keptBytes() + lineEndsBytes + 1<<10
+	r.count.spawned.heldBytes = room
+	r.write(1, unfinished(1, 60<<10))
+	got, _ := r.watched()
+	if kept := r.keptBytes(); kept > room || got.Unjudgeable {
+		t.Fatalf("a 60 KiB line past %d bytes of room: the count keeps %d, counted %+v; want it within the room",
+			room, kept, got)
+	}
+	if held := len(r.count.spawned.records[0].lines.held); held < 30<<10 {
+		t.Errorf("another record's 30 KiB line that fits: kept %d bytes of it, want it whole", held)
 	}
 }
