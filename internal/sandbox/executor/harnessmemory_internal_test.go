@@ -193,12 +193,13 @@ func memoryScopePaths(paths Paths) []string {
 // EVERY MEMORY PIN IS WHERE ITS LAYER SAYS: each switch a row of
 // [harnessMemory] pins is in what its runner's launch writes at that layer,
 // at the row's value: Claude Code's pinned `--settings` copy, Qwen Code's
-// system-tier settings, Codex's `-c` command line and Hermes's managed overlay. A row's word for its
-// layer is thus the launch's, not a claim beside it.
+// system-tier settings, Codex's `-c` command line, Grok's command line and
+// Hermes's managed overlay. A row's word for its layer is thus the launch's,
+// not a claim beside it.
 //
-// Mutations, each red: drop `features.memories=false` from codexPosture;
-// leave autoDreamEnabled out of Claude Code's pinned copy; pin a row's switch
-// at a layer its launch does not write.
+// Mutations, each red: drop `features.memories=false` from codexPosture; drop
+// `--no-memory` from grokScript; leave autoDreamEnabled out of Claude Code's
+// pinned copy; pin a row's switch at a layer its launch does not write.
 func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/crewlet"}
@@ -209,6 +210,7 @@ func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true))},
 		CodexName:    {layerCLIFlag: codexOverrides(codexPosture(req))},
 		HermesName:   {layerManaged: flatSettings(t, hermesOverlayOf(t))},
+		GrokName:     {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace))},
 	}
 	pins := 0
 	for name, row := range harnessMemory {
@@ -271,6 +273,27 @@ func codexOverrides(argv []string) map[string]string {
 		}
 		k, v, _ := strings.Cut(strings.Trim(argv[i+1], "'"), "=")
 		out[k] = strings.Trim(v, `"`)
+	}
+	return out
+}
+
+// grokFlags is each `--` flag of the grok command line in a Grok run's
+// script, valued "": a pin at Grok's command line is a flag the launch passes.
+func grokFlags(t *testing.T, script string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for line := range strings.Lines(script) {
+		if !strings.Contains(line, "grok --output-format") {
+			continue
+		}
+		for _, f := range strings.Fields(line) {
+			if strings.HasPrefix(f, "--") {
+				out[f] = ""
+			}
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("a Grok run's script runs no grok command line")
 	}
 	return out
 }

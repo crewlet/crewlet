@@ -371,10 +371,18 @@ var harnessMemory = map[string]memoryStore{
 			"through the root agent's store_memory tool, and a programmatic session keeps it off unless " +
 			"--enable-memory is passed, which the box never passes (read, " +
 			"docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
-	GrokName: {State: memoryNone,
-		Background: backgroundNone,
-		Why: "not carried: no memory store measured at 2.0.15, which offers no memory tool any fixture " +
-			"records, and no store was found reading it (memtrace/ is written, and is not memory)"},
+	GrokName: {State: memoryOff,
+		Pins: []memoryPin{{Setting: "--no-memory", Value: "", Layer: layerCLIFlag,
+			Above: "the flag on the run's command line (grokScript) outranks GROK_MEMORY, every config layer " +
+				"and the remote managed setting below them (measured on 2.0.15); only a requirements.toml " +
+				"is above it, an organization's signed one or /etc/grok's, the box image's, never a " +
+				"checkout's, and an unsigned ~/.grok/requirements.toml for the one launch Grok then deletes " +
+				"it at, whose writes the run's stream marks (grokMemoryWritten)"}},
+		// Memory-v2's capture after every turn and its Dream.
+		Background: backgroundOff,
+		Why: "not carried: memory-v2 (~/.grok/memory-v2) is written only by its capture, a model request " +
+			"after every turn, and its Dream, which the session's count leaves out (measured on 2.0.15: 0 " +
+			"capture calls under --no-memory), so its store would cost spend no run is charged"},
 	HermesName: {State: memoryOn, Root: Paths.HermesHome,
 		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
 			{Dir: hermesSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
