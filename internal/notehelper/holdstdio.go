@@ -97,8 +97,13 @@ func readHoldLines(ctx context.Context, in io.Reader, src *holdSource, given cha
 				fmt.Fprintf(stderr, "notehelper: hold-stdio: a report it cannot read, left: %v\n", err)
 				continue
 			}
-			if r != nil && r.Work == nil {
-				r.Work = []heldWork{}
+			if r != nil {
+				if r.Work == nil {
+					r.Work = []heldWork{}
+				}
+				for i := range r.Work {
+					r.Work[i].Name = holdName(r.Work[i].Name)
+				}
 			}
 			src.set(r)
 		case acked && !reported:

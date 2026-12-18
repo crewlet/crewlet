@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // THE HOLD CLIENT: every runner's adapter reports its run to the hold route
@@ -342,8 +344,11 @@ func holdClock() string {
 	return strconv.FormatInt(time.Now().Unix(), 10)
 }
 
-// holdName is s cut to [holdNameBytes], no character split.
+// holdName is s redacted ([redact.Secrets]), then cut to [holdNameBytes], no
+// character split: no adapter's command line leaves the box as written. Cut
+// first, a credential split at the bound would no longer be recognised.
 func holdName(s string) string {
+	s = redact.Secrets(s)
 	if len(s) > holdNameBytes {
 		s = s[:holdNameBytes]
 	}

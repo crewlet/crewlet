@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -147,6 +148,32 @@ func TestWorkWithAnIDNobodyCanRepeatIsKept(t *testing.T) {
 	for i, id := range ids(open("job-2"), "make watch")[:3] {
 		if id == kept[i] {
 			t.Errorf("another job's work of the same id is known by %q too", id)
+		}
+	}
+}
+
+// A HELD RUN'S WORK NAMES ARE KEPT REDACTED, whatever the box sent: the route
+// is where the engine stops trusting the box, so a name holding a credential is
+// redacted and bounded before anything of the engine's sees it.
+//
+// Mutation: take the names as the box sent them.
+func TestAHeldRunsWorkNamesAreKeptRedacted(t *testing.T) {
+	t.Parallel()
+	var got []sandbox.HeldWork
+	endpoint := openHold(t, func(s *mcpbridge.Session) {
+		s.Hold = func(_ context.Context, r sandbox.HoldReport) (mcpbridge.HoldWord, error) {
+			got = r.Work
+			return mcpbridge.HoldWord{Do: sandbox.HoldWait, WaitSeconds: 1}, nil
+		}
+	})
+	for _, shape := range redacttest.Shapes() {
+		name := "deploy --credential " + shape.Sample + " &"
+		report, _ := json.Marshal(map[string]any{"work": []map[string]string{{"id": "s1", "kind": "shell", "name": name}}})
+		if resp, body := postHold(t, endpoint, http.MethodPost, string(report)); resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: answered %d %s, want the report taken", shape.Name, resp.StatusCode, body)
+		}
+		if len(got) != 1 || got[0].Name != sandbox.HeldName(name) || strings.Contains(got[0].Name, shape.Sample) {
+			t.Errorf("%s: the work is kept as %+v, want its name redacted", shape.Name, got)
 		}
 	}
 }

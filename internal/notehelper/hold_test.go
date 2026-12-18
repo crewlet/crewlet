@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,9 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/redact/redacttest"
 )
 
 // bubbleEngine is a hold route for a case in a synctest bubble: each try is
@@ -590,5 +594,32 @@ func TestTheHoldClockIsTheShells(t *testing.T) {
 	after := shell()
 	if err != nil || got < before || got > after {
 		t.Errorf("the helper's clock read %s between the shell's %v and %v", holdClock(), before, after)
+	}
+}
+
+// A HELD NAME LEAVES THE BOX REDACTED, whichever adapter read it: no
+// credential shape is left in a name codex-hold builds or in a line hold-stdio
+// reads, and one that straddles the bound is redacted before the cut.
+//
+// Mutations: send a name as written; redact after the cut; leave hold-stdio's
+// names as the plugin wrote them.
+func TestAHeldNameLeavesTheBoxRedacted(t *testing.T) {
+	t.Parallel()
+	for _, s := range redacttest.Shapes() {
+		name := `deploy --credential "` + s.Sample + `" &`
+		if got := holdName(name); strings.Contains(got, s.Sample) || !strings.Contains(got, redact.Marker) {
+			t.Errorf("%s: the name went out as %q", s.Name, got)
+		}
+		src := newHoldSource()
+		line, _ := json.Marshal(map[string]any{"report": holdReport{Work: []heldWork{{ID: "sh_1", Kind: "shell", Name: name}}}})
+		readHoldLines(t.Context(), bytes.NewReader(append(line, '\n')), src, make(chan bool, 1), io.Discard)
+		if r, _, err := src.now(); err != nil || r == nil || len(r.Work) != 1 || strings.Contains(r.Work[0].Name, s.Sample) {
+			t.Errorf("%s: hold-stdio took the plugin's report as %+v (%v)", s.Name, r, err)
+		}
+	}
+	const key = "sk-ant-api03-"
+	straddling := strings.Repeat("a ", (holdNameBytes-20)/2) + key + strings.Repeat("Q", 40)
+	if got := holdName(straddling); strings.Contains(got, key) || len(got) > holdNameBytes {
+		t.Errorf("a key across the bound went out as %q", got[max(len(got)-40, 0):])
 	}
 }
