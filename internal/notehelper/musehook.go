@@ -124,7 +124,7 @@ func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 		}
 		_, _ = io.WriteString(stderr, token+"\n")
 		if in.Event == "Stop" {
-			ask.given(f, readSaid(f.say), stderr)
+			ask.given(ctx, f, readSaid(f.say), stderr)
 		}
 		return exitDone
 	case in.Event != "Stop" || !hookHoldWired(f):
@@ -135,7 +135,7 @@ func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	// this hook, so the engine says it.
 	word, said := ask.ask(ctx, f, getenv, stderr, "muse-hook", newMuseWatch(f.pointer).look)
 	if word.Do == "say" && writeBlock(stdout, "block", word.Say, museAnswerBytes) {
-		ask.given(f, said, stderr)
+		ask.given(ctx, f, said, stderr)
 	}
 	return exitDone
 }

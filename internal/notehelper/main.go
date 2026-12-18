@@ -49,24 +49,10 @@
 //
 // # Holding a run open
 //
-// codex-hold and hold-stdio report a run whose agent rested with work still
-// running to the hold route, through one client (hold.go) holding the route's
-// whole contract; an adapter says only what its run is doing now. hold-stdio's
-// lines are [runHoldStdio]'s.
-//
-// grok-hook, muse-hook and agy-hook ask at the main agent's finish where
-// -hold-env names the route ([stopAsk]): their harness waits on its Stop hook,
-// so the firing asks until the engine's word, for at most -hook-seconds, the
-// hook's limit in the harness. Each keeps -tries as codex-hold does; -say, the
-// number of the last note it handed over, heard once the next Stop fires;
-// -beat, the id of the process beating the turn that note opened (hook-beat),
-// which the next Stop ends; and -ended, marked on `end`, where the run's script
-// ends a harness that would wait on its work. What runs is the harness's own:
-// Grok Build's Stop input lists it, read against its sub-agents' transcripts
-// and its shells' files; Muse Code's main session records it (-pointer names
-// that record, as the run's count does); Antigravity CLI's transcript holds
-// each background command's start and end. A Grok Stop of reason `shutdown`,
-// its exit, asks nothing.
+// codex-hold, hold-stdio and the Stop hooks' ask ([stopAsk]) report a run
+// whose agent rested with work still running to the hold route, through one
+// client (hold.go) holding the route's whole contract; an adapter says only
+// what its run is doing now. hold-stdio's lines are [runHoldStdio]'s.
 //
 // # When it polls
 //

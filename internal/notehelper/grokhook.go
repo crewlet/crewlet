@@ -133,7 +133,7 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 		}
 		_, _ = io.WriteString(stderr, token+"\n")
 		if finish {
-			ask.given(f, readSaid(f.say), stderr)
+			ask.given(ctx, f, readSaid(f.say), stderr)
 		}
 		return exitDone
 	}
@@ -144,7 +144,7 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	// but not while its agent rests in this hook, so the engine says it.
 	word, said := ask.ask(ctx, f, getenv, stderr, "grok-hook", grokLook(in.Tasks, in.Transcript))
 	if word.Do == "say" && writeBlock(stdout, "block", word.Say, 0) {
-		ask.given(f, said, stderr)
+		ask.given(ctx, f, said, stderr)
 	}
 	return exitDone
 }

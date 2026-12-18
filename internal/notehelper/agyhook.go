@@ -102,7 +102,7 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 		}
 		_, _ = io.WriteString(stderr, token+"\n")
 		if in.Event == "Stop" {
-			ask.given(f, readSaid(f.say), stderr)
+			ask.given(ctx, f, readSaid(f.say), stderr)
 		}
 		return exitDone
 	}
@@ -115,7 +115,7 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 	// rest's record and ends the commands (internal/sandbox/executor's agyOver).
 	word, said := ask.ask(ctx, f, getenv, stderr, "agy-hook", newAgyWatch(in.Transcript, in.FullyIdle).look)
 	if word.Do == "say" && writeBlock(stdout, "continue", word.Say, 0) {
-		ask.given(f, said, stderr)
+		ask.given(ctx, f, said, stderr)
 	}
 	return exitDone
 }

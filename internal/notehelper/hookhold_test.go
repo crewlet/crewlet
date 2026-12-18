@@ -47,7 +47,7 @@ func (r *stopRig) ask(e *bubbleEngine) stopAsk {
 			h.clock = func() string { return strconv.FormatInt(time.Now().Unix(), 10) }
 			return h, nil
 		},
-		beat: func(_ flags, said int) error {
+		beat: func(_ context.Context, _ flags, said int) error {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.beats = append(r.beats, said)

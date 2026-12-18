@@ -23,10 +23,12 @@ import (
 // ask the hold client ([holder.hold]) at the main agent's finish. Their harness
 // waits on its Stop hook as its agent rests, so the hook IS the rest: it
 // reports what still runs, read from the harness's own record, until the
-// engine's word, handed back as the harness's block (`say`) or as nothing
-// (`end`, `none`). A turn a block opens is beaten by a process of its own
-// (hook-beat), ended as the next Stop fires, so the two never write the tries
-// record at once. The package doc's "Holding a run open" has the files.
+// engine's word, for at most -hook-seconds, the hook's limit, and hands it back
+// as the harness's block (`say`) or as nothing (`end`, `none`). -say keeps the
+// last note's number, heard at the next Stop; -ended is marked on `end`, for a
+// script whose harness would wait on its work. A turn a block opens is beaten
+// by hook-beat, a process named in -beat, which the next Stop ends, so the two
+// never write the tries record at once.
 
 // hookHoldMargin is how long before the harness's limit on the hook the ask
 // gives up: a try in flight ends with its context at once, so this covers the
@@ -61,7 +63,7 @@ type hookLook func(ctx context.Context) ([]heldWork, error)
 // a stand-in engine and process table.
 type stopAsk struct {
 	holder   func(holdConfig, io.Writer) (*holder, error)
-	beat     func(f flags, said int) error
+	beat     func(ctx context.Context, f flags, said int) error
 	stopBeat func(path string)
 }
 
@@ -123,11 +125,11 @@ func (a stopAsk) ask(ctx context.Context, f flags, getenv func(string) string, s
 }
 
 // given starts the turn a block opened its beat, said its last note heard.
-func (a stopAsk) given(f flags, said int, stderr io.Writer) {
+func (a stopAsk) given(ctx context.Context, f flags, said int, stderr io.Writer) {
 	if !hookHoldWired(f) || f.beat == "" {
 		return
 	}
-	if err := a.beat(f, said); err != nil {
+	if err := a.beat(ctx, f, said); err != nil {
 		fmt.Fprintf(stderr, "notehelper: the turn's beat did not start: %v\n", err)
 	}
 }
@@ -269,13 +271,14 @@ func processGone(pid int) bool {
 
 // startBeat starts the turn's beat (hook-beat), apart from the hook so it
 // outlives it, and keeps its process's id in -beat, where the next Stop finds it.
-func startBeat(f flags, said int) error {
+// THE BEAT OUTLIVES THE FIRING BY DESIGN, so the firing's end cancels nothing.
+func startBeat(ctx context.Context, f flags, said int) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(exe, "-adapter", "hook-beat", "-hold-env", f.holdEnv, "-tries", f.tries, //nolint:gosec // itself
-		"-said", strconv.Itoa(said), "-beat", f.beat)
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), exe, "-adapter", "hook-beat", "-hold-env", f.holdEnv, //nolint:gosec // itself
+		"-tries", f.tries, "-said", strconv.Itoa(said), "-beat", f.beat)
 	cmd.SysProcAttr = detached()
 	if err = cmd.Start(); err != nil {
 		return err
