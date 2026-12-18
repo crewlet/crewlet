@@ -816,6 +816,80 @@ func TestARoomTheRecordsItWillNotReadKeepLeavesTheReadUnjudged(t *testing.T) {
 	}
 }
 
+// A RECORD THE GROUPS STARVE IS READ WITHIN THE WAIT BOUND: one the listing
+// does not name, behind 300 named records that grow at every read, is read
+// within spawnedWaitMost reads, every read judged.
+//
+// Mutation: leave the overdue to the groups' order, and it is never read.
+func TestARecordTheGroupsStarveIsReadWithinTheWaitBound(t *testing.T) {
+	t.Parallel()
+	r := newSpawnedRun(t)
+	const named = 300
+	unnamed := " " + filepath.Base(r.agent(named))
+	r.box.answer = func(out string) string {
+		var kept []string
+		for line := range strings.SplitSeq(out, "\n") {
+			if !strings.HasSuffix(line, unnamed) {
+				kept = append(kept, line)
+			}
+		}
+		return strings.Join(kept, "\n")
+	}
+	for i := range named + 1 {
+		r.write(i, "")
+	}
+	r.name(named + 1)
+	r.read()
+	r.reply(named, "msg_starved")
+	starved := r.count.spawned.records[named]
+	for read := range spawnedWaitMost {
+		for i := range named {
+			r.reply(i, fmt.Sprintf("msg_%d_%d", read, i))
+		}
+		if got, _, _ := r.read(); got.Unjudgeable {
+			t.Fatalf("read %d: counted %+v, want it judged", read, got)
+		}
+		if starved.most.Requests == 1 {
+			return
+		}
+	}
+	t.Errorf("the record the listing does not name was not read in %d reads", spawnedWaitMost)
+}
+
+// A RECORD DUE PAST THE WAIT BOUND LEAVES THE READ UNJUDGED: with two records'
+// dropped lines growing at every read and filling the room with their ends, a
+// third that grew once is left for room at every read, judged as one it may
+// hide until it has waited spawnedWaitMost reads, and then the read judges
+// nothing.
+//
+// Mutation: count a record however long it waits as one it may hide, and the
+// run is judged within a cap far above its count.
+func TestARecordDuePastTheWaitBoundLeavesTheReadUnjudged(t *testing.T) {
+	t.Parallel()
+	const room = 60 << 10
+	r := newSpawnedRun(t)
+	r.count.spawned.heldBytes = room
+	for i := range 2 {
+		r.write(i, unfinished(i, 30<<10))
+	}
+	r.write(2, "")
+	r.name(3)
+	r.read()
+	r.reply(2, "msg_a")
+	for read := range spawnedWaitMost + 1 {
+		for i := range 2 {
+			r.write(i, "x")
+		}
+		got, _ := r.watched()
+		if read < spawnedWaitMost && (got.Unjudgeable || got.Unread != 1) {
+			t.Fatalf("read %d: counted %+v, want the third record left as one it may hide", read, got)
+		}
+		if read == spawnedWaitMost && (!got.Unjudgeable || !got.PastCap(got.Requests+1000)) {
+			t.Errorf("read %d: counted %+v, want it unjudged, past a cap 1000 above its count", read, got)
+		}
+	}
+}
+
 // A DROPPED LINE COUNTS AS A WHOLE LINE DOES: a compaction's boundary, or the
 // line a fork's transcript opens with, dropped to its ends for room, is read
 // again whole at its end and counted as it would have been: the compaction as

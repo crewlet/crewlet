@@ -20,16 +20,19 @@ import (
 // was read of them, so its cost is the agents at work, not every agent the run
 // ever started: a finished agent's count stands in the sum unread, and is read
 // on from where it stood once its record grows again (an agent resumed). A
-// record the listing does not name is read all the same, so nothing the
-// listing misses goes uncounted. The collection reads every one.
+// record the listing does not name is read all the same, within
+// [spawnedWaitMost] reads, each read that leaves it counting it as one it may
+// hide. The collection reads every one.
 type spawnedRecords struct {
 	records []*recordCount
 	follows map[string]bool
 	// readAt is the read each record was last read at, reads how many reads
 	// there have been: of the due records of one rank ([spawnedRecords.rank]),
-	// the longest unread are read first.
-	readAt []int
-	reads  int
+	// the longest unread are read first. dueSince is the read each record has
+	// been due since unread, 0 while it is not.
+	readAt   []int
+	dueSince []int
+	reads    int
 	// absent marks a record a whole listing did not name whose last read
 	// found no bytes: it is read after every other due record.
 	absent []bool
@@ -63,6 +66,25 @@ const spawnedRecordsMost = 4096
 // never judged as holding none.
 const spawnedReadsMost = 256
 
+// spawnedOverdueReads is how many reads a due record waits before it is
+// overdue, and spawnedOverdueShare how many of a read's [spawnedReadsMost] go
+// to the overdue, the longest waiting first, after the record keeping the
+// most. 4 is twice the reads the groups' own rotation takes at 512 due
+// records, so only a record they starve (one the listing does not name, behind
+// 256 named ones that grow at every read) is overdue; 64, a quarter, leaves
+// the groups three quarters of each read.
+const (
+	spawnedOverdueReads = 4
+	spawnedOverdueShare = 64
+)
+
+// spawnedWaitMost is the reads within which every due record is read, room
+// allowing: overdue after [spawnedOverdueReads], then behind at most
+// [spawnedRecordsMost] others, [spawnedOverdueShare] a read, 68 reads (about
+// two minutes) in all. A record due longer makes the read unjudged
+// ([sandbox.RequestCount.Unjudgeable]).
+const spawnedWaitMost = spawnedOverdueReads + spawnedRecordsMost/spawnedOverdueShare
+
 // spawnedHeldBytes bounds what a live count keeps between reads, its main
 // record's ([spawnedRecords.read]) and every sub-agent's: each record's
 // count, its tally's ids among it ([recordCount.measured]), and its reader's
@@ -91,7 +113,7 @@ func (s *spawnedRecords) follow(r *recordCount, end bool) bool {
 	s.follows[r.path] = true
 	r.measured = int(heldBytes(r)) - r.lines.kept()
 	s.records = append(s.records, r)
-	s.readAt = append(s.readAt, 0)
+	s.readAt, s.dueSince = append(s.readAt, 0), append(s.dueSince, 0)
 	s.absent = append(s.absent, false)
 	return true
 }
@@ -162,6 +184,9 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 			listed[i] = named
 			if isDue[i] = !named || size != r.lines.taken; isDue[i] {
 				due = append(due, i)
+				s.dueSince[i] = cmp.Or(s.dueSince[i], s.reads)
+			} else {
+				s.dueSince[i] = 0
 			}
 			s.absent[i] = !named && whole && s.absent[i]
 		}
@@ -169,6 +194,7 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 			return cmp.Or(cmp.Compare(s.rank(a, top, listed), s.rank(b, top, listed)),
 				cmp.Compare(s.readAt[a], s.readAt[b]))
 		})
+		due = s.overdueFirst(due, top)
 		s.left += max(len(due)-spawnedReadsMost, 0)
 		due = due[:min(len(due), spawnedReadsMost)]
 	}
@@ -181,11 +207,11 @@ func (s *spawnedRecords) read(ctx context.Context, box sandbox.Sandbox, end bool
 			continue
 		}
 		errs, freed = append(errs, s.readOne(ctx, box, r, end, &held, room)), false
-		s.readAt[i] = s.reads
+		s.readAt[i], s.dueSince[i] = s.reads, 0
 		s.absent[i] = !end && !listed[i] && r.lines.taken == 0
 	}
 	if !end {
-		s.unjudged = leftForRoom && s.unfreed(root, isDue) > room-lineEndsBytes
+		s.unjudged = leftForRoom && s.unfreed(root, isDue) > room-lineEndsBytes || s.waitedPast()
 	}
 	return errors.Join(errs...)
 }
@@ -242,6 +268,42 @@ func (s *spawnedRecords) unfreed(root *recordCount, due []bool) int {
 		}
 	}
 	return n
+}
+
+// waitedPast reports whether a due record has waited [spawnedWaitMost] reads
+// unread: what it grew by is past what any read of the count judged.
+func (s *spawnedRecords) waitedPast() bool {
+	for _, since := range s.dueSince {
+		if since != 0 && s.reads-since >= spawnedWaitMost {
+			return true
+		}
+	}
+	return false
+}
+
+// overdueFirst is due with the overdue among it (due for [spawnedOverdueReads]
+// reads or more) moved ahead, the longest waiting first, up to
+// [spawnedOverdueShare] of them, after top, the record keeping the most.
+func (s *spawnedRecords) overdueFirst(due []int, top int) []int {
+	var over []int
+	for _, i := range due {
+		if i != top && s.reads-s.dueSince[i] >= spawnedOverdueReads {
+			over = append(over, i)
+		}
+	}
+	slices.SortStableFunc(over, func(a, b int) int { return cmp.Compare(s.dueSince[a], s.dueSince[b]) })
+	over = over[:min(len(over), spawnedOverdueShare)]
+	out := make([]int, 0, len(due))
+	if slices.Contains(due, top) {
+		out = append(out, top)
+	}
+	out = append(out, over...)
+	for _, i := range due {
+		if i != top && !slices.Contains(over, i) {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // unread is count with the records the latest read left unread as its unread
