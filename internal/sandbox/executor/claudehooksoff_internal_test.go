@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,19 +106,22 @@ func TestABoxFilesAnswerCutAnywhereReadsCut(t *testing.T) {
 	}
 }
 
-// A CUT ANSWER NEVER READS AS NOTHING SWITCHING CLAUDE CODE'S HOOKS OFF: a file
-// past the box's output bound may hold the switch, so the read fails and the
-// launch with it, rather than run hooks a policy left unread switched off.
+// A CUT ANSWER OF CLAUDE CODE'S SETTINGS READS AS SWITCHING ITS HOOKS OFF: a
+// file past the box's output bound may hold the switch, so the run takes the
+// path a file saying so takes (refused for its hooks, or started without the
+// checkouts' hook), never a launch error that would stop every run of the box,
+// nor hooks a file it never read switched off.
 //
-// Mutation: read the cut answer's files as all there are, and this goes red.
-func TestACutAnswerOfClaudeCodesSettingsFailsTheirRead(t *testing.T) {
+// Mutation: fail the read, or leave either answer empty, and this goes red.
+func TestACutAnswerOfClaudeCodesSettingsSwitchesItsHooksOff(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("b")
 	box.ExecFunc = func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		return sandbox.ExecResult{Stdout: boxFilesMark + "2 /etc/claude-code/managed-settings.json\n{}" +
 			"\n(9 more bytes of output not kept: past the 256 KiB a control command's output may hold)"}, nil
 	}
-	if why, _, err := claudeHooksOff(t.Context(), box, PathsFor(box), true, nil); err == nil {
-		t.Fatalf("a cut answer read as whole: switched off %q", why)
+	why, by, err := claudeHooksOff(t.Context(), box, PathsFor(box), true, nil)
+	if err != nil || !strings.Contains(why, claudeHooksCut) || !slices.Equal(by, []string{claudeHooksCut}) {
+		t.Fatalf("a cut answer read as switched off %q, by %q (%v); want %q for both", why, by, err, claudeHooksCut)
 	}
 }
