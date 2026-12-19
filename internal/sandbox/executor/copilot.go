@@ -121,9 +121,15 @@ func (Copilot) Command(req sandbox.RunRequest, session Session, paths Paths, con
 }
 
 // copilotWorkflowTools is Copilot's own multi-agent workflows, which start many
-// agents at once: the tool that writes them and the one that runs them, off in
-// every run. Excluded, neither is offered and a call is answered "does not exist"
-// (measured on 1.0.114).
+// agents at once: the tool that writes them and the one that runs them, off in a
+// run they are not on for ([sandbox.RunRequest.WorkflowsOn]).
+// Excluded, neither is offered and a call is answered "does not exist". ON,
+// THEIR AGENTS ARE THE RUN'S (measured on 1.0.114 through the runner's own
+// launch; TestACopilotWorkflowRunIsChargedItsAgentsAndHeldByTheEnginesCap): the
+// run's records charge and count them, a stop ends them, and the engine's watch
+// holds them to the turn cap, which Crewlet's extension, stopping the main
+// session at it and refusing the prompt a settling workflow wakes it with
+// (copilot_steer.js, STOPPED IS STOPPED), does not.
 var copilotWorkflowTools = []string{"dynamic_workflows_manage", "run_dynamic_workflow"}
 
 // copilotScript is a Copilot run's script, giving its harness stop to go once
@@ -172,14 +178,19 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	if req.Effort != "" {
 		parts = append(parts, "--reasoning-effort", q(req.Effort))
 	}
+	// ITS WORKFLOWS OFF unless they are on ([sandbox.RunRequest.WorkflowsOn]).
 	// THE ENTRY'S WEB TOOLS OFF where it denies them ([sandbox.RunRequest.WebDenied]),
 	// and GitHub's code search, the one other tool that reached the network:
 	// excluded, they are offered to no agent of the run. Measured on 1.0.114
 	// under --yolo: a call was answered "does not exist" in the run, in its
-	// general-purpose and research subagents and in a repository's own agent
-	// listing them. --deny-tool would not do: --yolo allows every URL, and a
-	// denied web_fetch still fetched. Each value after a flag of its own.
-	excluded := slices.Clone(copilotWorkflowTools)
+	// general-purpose and research subagents, in a repository's own agent
+	// listing them and in a workflow's agents. --deny-tool would not do: --yolo
+	// allows every URL, and a denied web_fetch still fetched. Each value after a
+	// flag of its own.
+	var excluded []string
+	if !req.WorkflowsOn() {
+		excluded = slices.Clone(copilotWorkflowTools)
+	}
 	if req.WebDenied {
 		excluded = append(excluded, "web_fetch", "web_search", "semantic_code_search")
 	}
@@ -196,7 +207,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// once per run, whatever its attempts.
 	line(`cput() { %s; %s; }; trap cput EXIT`, Copilot{}.checkoutHome(paths).saySkipped(), Copilot{}.homeRestore(paths))
 	b.WriteString(endPrologue(paths, stop))
-	b.WriteString(endHarness(""))
+	b.WriteString(copilotEndHarness(paths))
 	b.WriteString(copilotRelease)
 	line(`if ! at %s; then printf 'crewlet: this box runs GitHub Copilot CLI %%s, older than %s, the oldest a run is started on\n' "$n" >&2; exit 1; fi`,
 		floorArgs(copilotFloor()), copilotFloor())
@@ -785,7 +796,8 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		// THIS LAUNCH'S OWN KEY, never the session's: a continued session keeps
 		// its id across runs, and a state an earlier run left must count nothing.
 		settings := copilotExtensionSettings{Cap: req.Limits.MaxTurns, Bridges: bridges,
-			State: paths.CopilotNotesState(), Run: uuid.NewString(), Attempt: paths.CopilotAttempt()}
+			State: paths.CopilotNotesState(), Run: uuid.NewString(), Attempt: paths.CopilotAttempt(),
+			Ending: paths.CopilotEnding(), GraceMs: sandbox.JobStopGrace.Milliseconds()}
 		if extended {
 			settings.Helper, settings.Nested = paths.CopilotNoteHelper(), paths.CopilotRepo()+"/nested.json"
 			settings.Kept = paths.CopilotRepo() + "/kept"
@@ -915,7 +927,17 @@ func (Copilot) exportsTelemetry() bool { return true }
 func (Copilot) artifactFiles(p Paths) []string {
 	return []string{p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp",
 		p.CopilotGuardSettings(), p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
-		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed()}
+		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
+		p.CopilotEnding()}
+}
+
+// copilotEndHarness is the script's `endharness` ([endHarness]) with the
+// engine's end marked before Copilot is signalled: Copilot sends its
+// extension SIGTERM as it is ended, and the mark is how the extension tells
+// that end from a reload's and stays to refuse the main agent's prompts
+// (copilot_steer.js, STOPPED IS STOPPED).
+func copilotEndHarness(paths Paths) string {
+	return endHarness("{ : > " + shellword.Quote(paths.CopilotEnding()) + "; } 2> /dev/null")
 }
 
 var _ homeKeeper = Copilot{}
