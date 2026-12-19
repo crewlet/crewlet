@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"reflect"
 	"strings"
@@ -12,11 +13,11 @@ import (
 
 // EACH HARNESS IS HANDED THE NOTE AS IT READS A STOP HOOK'S ANSWER: Antigravity
 // CLI's agent goes on at `{"decision":"continue"}`, Muse Code's at a block cut
-// to the 16,384 bytes it reads of a hook; the note's number is kept and the
-// turn beaten, and the next Stop ends that beat before it asks again.
+// to the 16,384 bytes it reads of a hook, saying so; the note's number is kept
+// and the turn beaten, and the next Stop ends that beat before it asks again.
 //
-// Mutations: agy handed a block; Muse's block written whole; a Stop that ends
-// no beat.
+// Mutations: agy handed a block; Muse's block written whole, or cut unsaid; a
+// Stop that ends no beat.
 func TestEachHarnessIsHandedTheNoteAsItReadsAStopHooksAnswer(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("é", 20000)
@@ -39,10 +40,12 @@ func TestEachHarnessIsHandedTheNoteAsItReadsAStopHooksAnswer(t *testing.T) {
 			box: func(t *testing.T) (flags, string) { return museStopBox(t), museStop },
 			want: func(t *testing.T, out string) {
 				var block map[string]string
+				cut := fmt.Sprintf(noteCut, museAnswerBytes)
 				if err := json.Unmarshal([]byte(out), &block); err != nil || len(out) > museAnswerBytes ||
-					block["decision"] != "block" || !strings.HasPrefix(long, block["reason"]) ||
+					block["decision"] != "block" || !strings.HasSuffix(block["reason"], cut) ||
+					!strings.HasPrefix(long, strings.TrimSuffix(block["reason"], cut)) ||
 					len(block["reason"]) < museAnswerBytes/2 {
-					t.Errorf("Muse was answered %d bytes (%v), want a block of the note's head within %d",
+					t.Errorf("Muse was answered %d bytes (%v), want a block of the note's head within %d, saying so",
 						len(out), err, museAnswerBytes)
 				}
 			}},

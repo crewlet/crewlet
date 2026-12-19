@@ -528,13 +528,15 @@ func beatTurn(ctx context.Context, h *holder, said int, beat string, pid int) {
 
 // writeBlock writes the harness's answer that makes its agent go on with text,
 // `{"decision":decision,"reason":text}`, within most bytes where most is not
-// 0, text cut short to fit; false where nothing was written.
+// 0, text cut short to fit and ended with [noteCut], so the agent knows it
+// has a part; false where nothing was written.
 func writeBlock(stdout io.Writer, decision, text string, most int) bool {
+	cut := ""
 	for {
 		var b strings.Builder
 		enc := json.NewEncoder(&b)
 		enc.SetEscapeHTML(false)
-		if enc.Encode(map[string]string{"decision": decision, "reason": text}) != nil {
+		if enc.Encode(map[string]string{"decision": decision, "reason": text + cut}) != nil {
 			return false
 		}
 		answer := strings.TrimSuffix(b.String(), "\n")
@@ -546,6 +548,10 @@ func writeBlock(stdout io.Writer, decision, text string, most int) bool {
 		if len(runes) == 0 {
 			return false
 		}
+		cut = fmt.Sprintf(noteCut, most)
 		text = string(runes[:len(runes)*most/len(answer)])
 	}
 }
+
+// noteCut ends a note [writeBlock] cut, naming the harness's bound.
+const noteCut = "\n\n(The rest of this note passes the %d bytes the harness takes from its hook and is not shown.)"

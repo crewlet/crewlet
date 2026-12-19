@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -495,20 +496,39 @@ func TestACommandsCredentialNeverLeavesInAName(t *testing.T) {
 	}
 }
 
-// A NOTE TOO LONG FOR THE HARNESS'S STDOUT IS CUT TO FIT, never dropped: Muse
-// Code reads nothing of a hook past 16,384 bytes.
+// A NOTE TOO LONG FOR THE HARNESS'S STDOUT IS CUT TO FIT, never dropped, and
+// says it was cut, so the agent knows it has a part: Muse Code reads nothing of
+// a hook past 16,384 bytes. A note that fits is whole, with no such word.
 //
-// Mutation: write the block whole whatever its size.
+// Mutations: write the block whole whatever its size; cut it unsaid.
 func TestANoteIsCutToTheHarnesssCeiling(t *testing.T) {
 	t.Parallel()
-	var out bytes.Buffer
-	if !writeBlock(&out, "block", strings.Repeat("é", 20000), museAnswerBytes) {
-		t.Fatal("nothing was written")
-	}
-	var block map[string]string
-	if err := json.Unmarshal(out.Bytes(), &block); err != nil || out.Len() > museAnswerBytes ||
-		block["decision"] != "block" || len(block["reason"]) < museAnswerBytes/2 {
-		t.Errorf("the block is %d bytes (%v), reason %d bytes: want a whole block within %d", out.Len(), err,
-			len(block["reason"]), museAnswerBytes)
+	said := fmt.Sprintf(noteCut, museAnswerBytes)
+	for name, c := range map[string]struct {
+		note string
+		cut  bool
+	}{
+		"too long": {note: strings.Repeat("é", 20000), cut: true},
+		"fitting":  {note: strings.Repeat("é", 5000)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			if !writeBlock(&out, "block", c.note, museAnswerBytes) {
+				t.Fatal("nothing was written")
+			}
+			var block map[string]string
+			if err := json.Unmarshal(out.Bytes(), &block); err != nil || out.Len() > museAnswerBytes ||
+				block["decision"] != "block" || len(block["reason"]) < museAnswerBytes/2 {
+				t.Errorf("the block is %d bytes (%v), reason %d bytes: want a whole block within %d", out.Len(), err,
+					len(block["reason"]), museAnswerBytes)
+			}
+			reason := block["reason"]
+			if got := strings.HasSuffix(reason, said); got != c.cut || (!c.cut && reason != c.note) ||
+				!strings.HasPrefix(c.note, strings.TrimSuffix(reason, said)) {
+				t.Errorf("the note reads as cut %v (%d bytes), want %v, the rest the note's own start", got,
+					len(reason), c.cut)
+			}
+		})
 	}
 }
