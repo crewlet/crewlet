@@ -364,7 +364,7 @@ func TestATurnsBeatNeverSaysTheAgentRested(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		ended := make(chan struct{})
-		go func() { beatTurn(ctx, hb, 1, b.f.beat, mark); close(ended) }()
+		go func() { beatTurn(ctx, hb, 1, b.f.beat, mark, strings.NewReader("")); close(ended) }()
 		time.Sleep(650 * time.Second)
 		cancel()
 		<-ended
@@ -384,6 +384,70 @@ func TestATurnsBeatNeverSaysTheAgentRested(t *testing.T) {
 		}
 		if _, err := os.Stat(b.f.beat); !os.IsNotExist(err) {
 			t.Errorf("the beat left the file naming it: %v", err)
+		}
+	})
+}
+
+// A TURN'S BEAT GOES ON ONLY WHILE ITS FILE NAMES IT: it waits for its stdin's
+// end, which its starter closes once -beat names it ([startBeat]), so a mark
+// not yet written is never taken for one gone. Once the next job's clear
+// removed the mark or that job's beat wrote its own, a try under way keeps
+// nothing in that job's record (its note given would take that job's answer
+// for one already given), and the beat tries no more, says why and stops,
+// leaving the next job's mark.
+//
+// Mutations: a beat that goes on before its stdin ends; one that checks no
+// mark; a record written whoever's run it is.
+func TestATurnsBeatGoesOnOnlyWhileItsFileNamesIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newGrokBox(t)
+		const nextTries = "5.00 - 200 5.00 0\n"
+		write(t, b.f.tries, "100.00 - 200 100.00 1\n")
+		mark, next := procMark(4242, "0a1b"), procMark(4343, "2c3d")
+		// The engine forgets the run after the first try, so a beat that goes on
+		// ends at its second.
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":60}`),
+			{status: http.StatusNotFound, engine: true}}}
+		var warned bytes.Buffer
+		hb, err := (&stopRig{}).ask(e).holder(holdConfig{route: hookRoute, tries: b.f.tries, said: 1,
+			name: "hook-beat"}, &warned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hb.to.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			// The next job's clear and its own beat, under the first try; the
+			// client's goroutine, so no Fatal.
+			for path, text := range map[string]string{b.f.beat: string(next), b.f.tries: nextTries} {
+				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+			return e.RoundTrip(r)
+		})}
+		stdin, marked := io.Pipe()
+		ended := make(chan struct{})
+		go func() { beatTurn(t.Context(), hb, 1, b.f.beat, mark, stdin); close(ended) }()
+		synctest.Wait()
+		select {
+		case <-ended:
+			t.Fatal("the beat stopped before its starter marked it")
+		default:
+		}
+		write(t, b.f.beat, string(mark))
+		_ = marked.Close()
+		<-ended
+		if got := len(e.all()); got != 1 {
+			t.Errorf("the beat tried %d times, want 1: none once the next job took -beat", got)
+		}
+		if raw, err := os.ReadFile(b.f.tries); err != nil || string(raw) != nextTries {
+			t.Errorf("the next job's record reads %q (%v), want %q: the beat kept its try there", raw, err, nextTries)
+		}
+		if raw, err := os.ReadFile(b.f.beat); err != nil || string(raw) != string(next) {
+			t.Errorf("the next job's beat's mark reads %q (%v), want it standing", raw, err)
+		}
+		if !strings.Contains(warned.String(), errBeatOutlived.Error()) {
+			t.Errorf("the beat said %q, want why it stopped: %v", warned.String(), errBeatOutlived)
 		}
 	})
 }

@@ -139,8 +139,8 @@ func TestATurnsBeatIsAProcessOfItsOwnUntilTheNextStopOrTheRunsEnd(t *testing.T) 
 
 // A BEAT IS TOLD BY ITS COMMAND LINE WITH /proc OR WITHOUT: /proc's names it
 // by its file and nonce, both exact, where the box keeps one; where its table
-// has no such process (a darwin box) ps's whole line (-ww: darwin's is cut to
-// 79 columns without) does by the nonce, listed as written where a path is
+// has no such process (a darwin box) ps's whole line (-ww, for a ps that cuts
+// at the terminal's width) does by the nonce, listed as written where a path is
 // escaped (strvis); a process of its id that is no beat, an earlier one's id
 // taken again, another box's beat (a Direct box shares its host's ids), or a
 // ps that takes no -p (busybox's), is never this box's beat. A process is
@@ -193,6 +193,8 @@ func TestABeatIsToldByItsCommandLineWithProcOrWithout(t *testing.T) {
 	if strings.Index(long, nonce) < 79 {
 		t.Fatalf("the long command line's nonce starts at column %d, want past 79", strings.Index(long, nonce)+1)
 	}
+	// A stand-in for a ps that cuts at the terminal's width, 79 columns, unless
+	// asked with -ww.
 	stub := filepath.Join(t.TempDir(), "ps")
 	write(t, stub, "case \"$*\" in\n'-ww -o args= -p 21') printf '%s\\n' '"+long+"' ;;\n"+
 		"'-o args= -p 21') printf '%s\\n' '"+long+"' | cut -c 1-79 ;;\n"+

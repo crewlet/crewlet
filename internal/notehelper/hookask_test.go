@@ -80,11 +80,12 @@ func TestAStopHookRemovesItsAsksMarkOnlyWhileItIsItsOwn(t *testing.T) {
 // job's own hook marked it), the hook would write the next job's tries, and an
 // `end` (its token one the engine no longer knows) would end that job's
 // harness, and a `say` would write the next job's note, tries and beat. So it
-// stops before its next try, and a word answered under a try the clear
-// overtook is heeded not at all.
+// stops before its next try, a try the clear overtook keeps nothing in the
+// next job's record (its note given would take that job's answer for one
+// already given), and a word answered under it is heeded not at all.
 //
-// Mutations: no check before a try; none after the engine's word, or one for
-// an end alone.
+// Mutations: no check before a try; none as the record is written; none after
+// the engine's word, or one for an end alone.
 func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
 	t.Parallel()
 	hold, end := told(`{"do":"hold","wait_seconds":60}`), told(`{"do":"end","why":"chosen"}`)
@@ -105,6 +106,16 @@ func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
 				b := newGrokBox(t)
 				b.f.asking, b.f.askingNonce = filepath.Join(t.TempDir(), "hold-asking"), "0a1b2c3d"
 				next := string(procMark(os.Getpid()+1, b.f.askingNonce))
+				// The next job's clear and its own hook's first try; run on the
+				// client's goroutine too, so no Fatal.
+				const nextTries = "5.00 - 200 5.00 0\n"
+				take := func() {
+					for path, text := range map[string]string{b.f.asking: next, b.f.tries: nextTries} {
+						if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+							t.Error(err)
+						}
+					}
+				}
 				e := &bubbleEngine{answers: c.answers}
 				rig := &stopRig{}
 				ask := rig.ask(e)
@@ -115,13 +126,11 @@ func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
 						return nil, err
 					}
 					if c.at == 0 {
-						write(t, b.f.asking, next)
+						take()
 					}
 					h.to.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 						if len(e.all())+1 == c.at {
-							if err := os.WriteFile(b.f.asking, []byte(next), 0o600); err != nil {
-								t.Error(err) // the client's goroutine: no Fatal
-							}
+							take()
 						}
 						return e.RoundTrip(r)
 					})}
@@ -143,9 +152,12 @@ func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
 				if raw, err := os.ReadFile(b.f.say); !os.IsNotExist(err) {
 					t.Errorf("an outlived hook kept the next job's note number: %q (%v)", raw, err)
 				}
-				if _, _, _, _, given := lastTries(b.f.tries); given != 0 || len(rig.beats) != 0 {
-					t.Errorf("an outlived hook recorded note %d given and started %d beats, want none", given,
-						len(rig.beats))
+				if raw, err := os.ReadFile(b.f.tries); err != nil || string(raw) != nextTries {
+					t.Errorf("the next job's record reads %q (%v), want %q: an outlived hook kept a try or a note "+
+						"given there", raw, err, nextTries)
+				}
+				if len(rig.beats) != 0 {
+					t.Errorf("an outlived hook started %d beats, want none", len(rig.beats))
 				}
 			})
 		})

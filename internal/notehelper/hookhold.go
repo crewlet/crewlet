@@ -173,6 +173,21 @@ func holds(path string, mark []byte) bool {
 // mark: the next job's clear removed it, or that job's hook wrote its own.
 var errHookOutlived = errors.New("-asking no longer names this hook: its run is over")
 
+// errBeatOutlived is a turn's beat whose -beat no longer holds its mark, as
+// errHookOutlived is a hook's.
+var errBeatOutlived = errors.New("-beat no longer names this beat: its run is over")
+
+// owned is a holder's mine ([holder.mine]) for a process path names by mark:
+// nil while path holds it ([holds]), else outlived.
+func owned(path string, mark []byte, outlived error) func() error {
+	return func() error {
+		if holds(path, mark) {
+			return nil
+		}
+		return outlived
+	}
+}
+
 // ask reports the run's work, read by look, and the requests the run has left
 // where left reads them (nil for a run with no cap), until the engine's word,
 // and is that word with the note last heard: `say`, `end` (marked in -ended)
@@ -206,8 +221,7 @@ func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string
 	src := newHoldSource()
 	h.requests = counted(src, left)
 	if f.asking != "" {
-		mark := procMark(os.Getpid(), f.askingNonce)
-		h.mine = func() bool { return holds(f.asking, mark) }
+		h.mine = owned(f.asking, procMark(os.Getpid(), f.askingNonce), errHookOutlived)
 	}
 	go watchHook(ctx, look, said, src, h.pace)
 	word, err := h.hold(ctx, src, true, nil)
@@ -219,7 +233,7 @@ func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string
 	case err != nil:
 		logger.Printf("%s: the finish goes on unasked: %v", name, err)
 		return none, said
-	case h.mine != nil && !h.mine():
+	case h.outlived() != nil:
 		logger.Printf("%s: the engine's %q goes unheeded: %v", name, word.Do, errHookOutlived)
 		return none, said
 	case word.Do == "end" && f.ended != "":
@@ -508,8 +522,9 @@ func selfCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
 
 // startBeat starts the turn's beat (hook-beat) by self, apart from the hook so
 // it outlives it, and marks it in -beat ([procMark]), where the next Stop
-// finds it. THE BEAT OUTLIVES THE FIRING BY DESIGN, so the firing's end
-// cancels nothing.
+// finds it, then closes the beat's stdin, whose end it waits for: it goes on
+// only while -beat names it ([beatTurn]). THE BEAT OUTLIVES THE FIRING BY
+// DESIGN, so the firing's end cancels nothing.
 func startBeat(self func(context.Context, ...string) (*exec.Cmd, error)) func(context.Context, flags, int) error {
 	return func(ctx context.Context, f flags, said int) error {
 		nonce := newNonce()
@@ -519,7 +534,15 @@ func startBeat(self func(context.Context, ...string) (*exec.Cmd, error)) func(co
 			return err
 		}
 		cmd.SysProcAttr = detached()
-		if err = cmd.Start(); err != nil {
+		stdin, marked, err := os.Pipe()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = marked.Close() }()
+		cmd.Stdin = stdin
+		err = cmd.Start()
+		_ = stdin.Close()
+		if err != nil {
 			return err
 		}
 		pid := cmd.Process.Pid
@@ -564,8 +587,10 @@ func stopBeat(path string) {
 func isBeat(pid int, path, nonce string) bool { return beatIn("/proc", pid, path, nonce, psArgs) }
 
 // psArgs is the command line ps lists for process pid, within the wait a
-// beat's end is given ([hookBeatGone]), whole: without -ww, darwin's ps cuts
-// it to the window, 79 columns with no terminal, and the nonce comes last.
+// beat's end is given ([hookBeatGone]), whole: darwin's ps cuts nothing when
+// its output is no terminal, as here, and -ww keeps it whole on a ps that may
+// cut at the terminal's width (another BSD's), which would lose the nonce,
+// last on the line.
 func psArgs(pid int) ([]byte, error) { return psArgsBy([]string{"ps"}, pid) }
 
 // psArgsBy is [psArgs] run by ps, a program and the words it takes first.
@@ -594,10 +619,11 @@ func beatIn(proc string, pid int, path, nonce string, ps func(int) ([]byte, erro
 }
 
 // runHookBeat is -adapter hook-beat: a turn's beat for a run whose agent rests
-// in its Stop hook ([stopAsk]), saying within every beat that the agent has a
-// turn, until it is told to stop (SIGTERM) or the engine ends the run; then it
-// removes -beat, which names it, after its last try.
-func runHookBeat(ctx context.Context, f flags, _ io.Reader, _, stderr io.Writer, _ func(string) string) int {
+// in its Stop hook ([stopAsk]), going on once its stdin ends and saying within
+// every beat that the agent has a turn, until it is told to stop (SIGTERM),
+// the engine ends the run or -beat names it no more ([beatTurn]); then it
+// removes -beat, where it names it, after its last try.
+func runHookBeat(ctx context.Context, f flags, stdin io.Reader, _, stderr io.Writer, _ func(string) string) int {
 	if f.holdFile == "" || f.tries == "" || f.beat == "" || !isNonce(f.beatNonce) {
 		fmt.Fprintln(stderr, "notehelper: hook-beat takes -hold-file, the file holding the hold route, -tries, "+
 			"the file keeping its tries, -beat, the file naming it, and -beat-nonce, the lowercase hex it is named by")
@@ -609,16 +635,23 @@ func runHookBeat(ctx context.Context, f flags, _ io.Reader, _, stderr io.Writer,
 		fmt.Fprintf(stderr, "notehelper: hook-beat: %v\n", err)
 		return exitUsage
 	}
-	beatTurn(ctx, h, f.said, f.beat, procMark(os.Getpid(), f.beatNonce))
+	beatTurn(ctx, h, f.said, f.beat, procMark(os.Getpid(), f.beatNonce), stdin)
 	return exitDone
 }
 
-// beatTurn beats on h until ctx ends or the engine ends the run, then removes
-// beat where it still holds mark, the beat's own.
-func beatTurn(ctx context.Context, h *holder, said int, beat string, mark []byte) {
+// beatTurn beats on h, once marked has ended ([startBeat]: beat then names this
+// process, or never will), until ctx ends, the engine ends the run, or beat no
+// longer holds mark, the beat's own, which the next job's clear removes and
+// that job's beat replaces: so outlived, the beat writes nothing more, says
+// so, and stops. Then it removes beat where it still holds mark.
+func beatTurn(ctx context.Context, h *holder, said int, beat string, mark []byte, marked io.Reader) {
+	_, _ = io.Copy(io.Discard, marked)
+	h.mine = owned(beat, mark, errBeatOutlived)
 	src := newHoldSource()
 	src.set(&holdReport{Work: []heldWork{}, Said: said, Working: true})
-	_, _ = h.hold(ctx, src, false, nil)
+	if _, err := h.hold(ctx, src, false, nil); errors.Is(err, errBeatOutlived) {
+		fmt.Fprintf(h.warn, "notehelper: hook-beat: %v\n", err)
+	}
 	removeOwn(beat, mark)
 }
 

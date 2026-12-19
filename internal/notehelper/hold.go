@@ -171,9 +171,19 @@ type holder struct {
 	requests func(context.Context) (*int, error)
 	// unkept is whether a try that could not be kept was said.
 	unkept bool
-	// mine, where set, is whether the run is still this process's: checked
-	// before each try, and false ends the hold ([errHookOutlived]).
-	mine func() bool
+	// mine, where set, is nil while the run is still this process's, else why
+	// not ([owned]): checked before each try, an error ending the hold, and
+	// before the record is written, which it then is not ([holder.write]).
+	mine func() error
+}
+
+// outlived is why the run is no longer this process's ([holder.mine]), nil
+// while it is.
+func (h *holder) outlived() error {
+	if h.mine == nil {
+		return nil
+	}
+	return h.mine()
 }
 
 // hold reports what src says until the engine's word ends it, and is that word:
@@ -182,9 +192,9 @@ type holder struct {
 // `say` above the last note heard, and `none` where nothing runs and nothing
 // holds the run; one that lives as long as its run hands a note to give, false
 // where it could not be given, and goes on. Nothing else ends it but a source
-// gone ([errHoldSourceGone]) or a run no longer this process's (mine,
-// [errHookOutlived]): what cannot be reached is asked again, and a cap's
-// requests that cannot be read are a try that failed.
+// gone ([errHoldSourceGone]) or a run no longer this process's ([holder.mine]):
+// what cannot be reached is asked again, and a cap's requests that cannot be
+// read are a try that failed.
 func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func(holdWord) bool) (holdWord, error) {
 	var failed time.Duration
 	for {
@@ -192,8 +202,8 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 		case <-src.changed:
 		default:
 		}
-		if h.mine != nil && !h.mine() {
-			return holdWord{}, errHookOutlived
+		if err := h.outlived(); err != nil {
+			return holdWord{}, err
 		}
 		r, put, err := src.now()
 		switch {
@@ -354,8 +364,14 @@ func (h *holder) delivered(n int) {
 	}
 }
 
-// write writes the record whole beside it and moves it over it, h.mu held.
+// write writes the record whole beside it and moves it over it, h.mu held,
+// while the run is this process's ([holder.mine]): a try the next job's clear
+// overtook would write that job's record with this run's note given, which
+// would take that job's next answer for one already given.
 func (h *holder) write() {
+	if h.outlived() != nil {
+		return
+	}
 	line := fmt.Appendf(nil, "%s %s %d %s %d\n", h.last, h.away, h.status, h.rested, h.given)
 	err := os.WriteFile(h.c.tries+".next", line, 0o600)
 	if err == nil {
