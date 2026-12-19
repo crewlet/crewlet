@@ -116,3 +116,8 @@ func (p Paths) CopilotMemoryOff() string { return p.WorkDir() + "/copilot-memory
 // removed before every attempt: its absence says the extension never ran
 // ([copilotAttempts]).
 func (p Paths) CopilotArmed() string { return p.WorkDir() + "/copilot-armed" }
+
+// CopilotEnding is the mark the run's script writes as the engine ends the
+// run, before it signals Copilot ([copilotEndHarness]): the extension stays
+// past Copilot's SIGTERM to refuse the main agent's every prompt.
+func (p Paths) CopilotEnding() string { return p.WorkDir() + "/copilot-ending" }

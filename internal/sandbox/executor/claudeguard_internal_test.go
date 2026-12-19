@@ -101,6 +101,45 @@ func TestOnlyTheBridgeItselfServesACallNamedInsideItsNames(t *testing.T) {
 	}
 }
 
+// THE GUARD JUDGES A WORKFLOW AGENT'S CREWLET CALL. Claude Code 2.1.330 runs a
+// run's PreToolUse hooks inside a workflow's agents too, and hands them the
+// call's server: the recorded input of a workflow agent's call to the bridge
+// (its agent and type, `mcp_server` the run's own `crewlet`, source `dynamic`)
+// is let through, and the same input naming another `crewlet`'s source, as a
+// server of the agent's definition would, is refused and marked.
+//
+// Mutation: let any `crewlet` through, and the second case goes red.
+func TestTheGuardJudgesAWorkflowAgentsCrewletCall(t *testing.T) {
+	t.Parallel()
+	recorded := strings.TrimRight(string(threadsFixture(t, "subagents/claude-code-2.1.330", "wfrefused.hook.json")), "\n")
+	const bridge = `"mcp_server":{"name":"crewlet","source":"dynamic"}`
+	if !strings.HasSuffix(recorded, bridge+"}") || !strings.Contains(recorded, `"agent_type":"probe"`) ||
+		!strings.Contains(recorded, `"tool_name":"mcp__crewlet__submit_work"`) {
+		t.Fatalf("the premise: the recorded input is a workflow agent's call to the bridge: %s", recorded)
+	}
+	for _, tc := range []struct{ name, input, marked string }{
+		{"as recorded", recorded, ""},
+		{"from another crewlet", strings.Replace(recorded, bridge, `"mcp_server":{"name":"crewlet","source":"agent"}`, 1),
+			"agent probe"},
+	} {
+		dir := t.TempDir()
+		marker := filepath.Join(dir, "claude-unbridged")
+		script, err := claudeGuardScript([]string{"crewlet"}, marker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := runGuardSh(t, script, tc.input)
+		if err != nil {
+			t.Fatalf("%s: the guard: %v", tc.name, err)
+		}
+		wrote, _ := os.ReadFile(marker)
+		denied := strings.Contains(out, `"permissionDecision":"deny"`)
+		if got := strings.TrimSuffix(string(wrote), "\n"); denied != (tc.marked != "") || got != tc.marked {
+			t.Errorf("%s: the guard answered %q and marked %q, want marked %q", tc.name, out, got, tc.marked)
+		}
+	}
+}
+
 // A GUARDED RUN IS HANDED THE GUARD ON EVERY RELEASE. The run's script swaps
 // whichever settings file the gates chose for its guarded copy, whatever
 // release the box runs (a run is started on the newest Claude Code alone, and

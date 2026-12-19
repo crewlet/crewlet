@@ -4291,6 +4291,8 @@ type executorRun struct {
 	// webDenied is the entry's `web_tools: denied`, which its executor honours
 	// as its runs on the engine host do ([sandbox.RunRequest.WebDenied]).
 	webDenied bool
+	// workflows is the entry's `workflows` ([sandbox.RunRequest.Workflows]).
+	workflows bool
 	env       map[string]string
 
 	// logins is, by its path under the box's home, each login file the box is
@@ -4346,6 +4348,7 @@ func newExecutorRun(agent *harness.Provider, seat runEnv) executorRun {
 		model:     agent.ModelArgument(),
 		effort:    agent.Effort(),
 		webDenied: profile.EffectiveWebTools() == harnessprofile.WebToolsDenied,
+		workflows: agent.Workflows(),
 		env:       env,
 		homePaths: integrationsOwn(agent, seat.homePaths),
 	}
