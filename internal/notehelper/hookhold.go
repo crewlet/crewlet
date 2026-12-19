@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -374,14 +375,15 @@ func lastLine(path string) string {
 	return text[strings.LastIndexByte(text, '\n')+1:]
 }
 
-// processGone reports whether no process pid runs, where the box keeps /proc:
-// a box without one is taken to run it.
+// processGone reports whether no process pid runs, by signal 0 (`kill -0`),
+// which a box without /proc answers too.
 func processGone(pid int) bool {
-	if _, err := os.Stat("/proc/self"); err != nil {
-		return false
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return true
 	}
-	_, err := os.Stat("/proc/" + strconv.Itoa(pid))
-	return errors.Is(err, os.ErrNotExist)
+	defer func() { _ = p.Release() }()
+	return errors.Is(p.Signal(syscall.Signal(0)), os.ErrProcessDone)
 }
 
 // selfCommand is this program run again with args.
@@ -432,6 +434,7 @@ func stopBeat(path string) {
 		_ = os.Remove(path)
 		return
 	}
+	defer func() { _ = p.Release() }()
 	_ = p.Signal(syscall.SIGTERM)
 	for waited := time.Duration(0); waited < hookBeatGone; waited += 50 * time.Millisecond {
 		if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) || processGone(pid) {
@@ -444,14 +447,29 @@ func stopBeat(path string) {
 	_ = os.Remove(path)
 }
 
-// isBeat reports whether process pid runs hook-beat, by its command line where
-// the box keeps /proc.
-func isBeat(pid int) bool {
-	if _, err := os.Stat("/proc/self"); err != nil {
-		return true
+// isBeat reports whether process pid runs hook-beat, by its command line:
+// /proc's, else ps's (`ps -o args= -p`, a darwin box's). A ps without -p
+// (busybox's) answers nothing, so an earlier one's id taken again is never
+// taken for a beat.
+func isBeat(pid int) bool { return beatIn("/proc", pid, psArgs) }
+
+// psArgs is the command line ps lists for process pid, within the wait a
+// beat's end is given ([hookBeatGone]).
+func psArgs(pid int) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), hookBeatGone)
+	defer cancel()
+	return exec.CommandContext(ctx, "ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output() //nolint:gosec // a pid
+}
+
+// beatIn is [isBeat] with proc the kernel's process table and ps the command
+// line ps lists for a pid.
+func beatIn(proc string, pid int, ps func(int) ([]byte, error)) bool {
+	raw, err := os.ReadFile(filepath.Join(proc, strconv.Itoa(pid), "cmdline")) //nolint:gosec // a pid's own record
+	if err == nil {
+		return strings.Contains(string(raw), "\x00hook-beat\x00")
 	}
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
-	return err == nil && strings.Contains(string(raw), "\x00hook-beat\x00")
+	out, err := ps(pid)
+	return err == nil && slices.Contains(strings.Fields(string(out)), "hook-beat")
 }
 
 // runHookBeat is -adapter hook-beat: a turn's beat for a run whose agent rests
