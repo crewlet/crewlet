@@ -53,3 +53,7 @@ This amends ADR-0065's statement, carried in `.claude/rules/architecture.md`, th
 ## Amendment: a seat's runs see and message each other
 
 A run launched beside the seat's other runs is told of them and may message one of the same requester or wait for one to leave its slot ([ADR-0176](0176-a-seats-runs-see-and-message-each-other.md)). A run parked so keeps its keys and no slot: its mail waits aside behind it until it resumes or ends.
+
+## Amendment: a finishing run holds no slot and keeps its keys
+
+A run whose turn ended while its harness runs its own passes after it waits in `finishing` ([ADR-0214](0214-a-runs-harness-finishes-its-own-passes-after-the-turn.md)): it holds no slot, and keeps its keys as a run parked on another does, so its conversation's mail waits aside until its passes end and its record goes.

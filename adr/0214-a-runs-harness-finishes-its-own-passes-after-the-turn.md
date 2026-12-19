@@ -1,0 +1,79 @@
+# ADR-0214: A run's harness finishes its own passes after the turn
+
+- **Status:** accepted
+- **Authority:** `internal/sandbox`
+- **Enforced-by:**
+  - `internal/sandbox.TestPendingStoreContract`
+  - `internal/sandbox.TestAnEndingWaitsInFinishingForItsPassesAndGoesOnAtTheirEnd`
+  - `internal/sandbox.TestTheCollectionAtOverChargesOnlyPastTheAnswer`
+  - `internal/sandbox.TestARelaunchWaitsForItsTurnsPassesAndCollectsThem`
+  - `internal/sandbox.TestAnAnnouncingEndingCutsThePassesInItsOwnRead`
+  - `internal/sandbox.TestPassesLostWithTheirHostPublishTheAnswersSpend`
+  - `internal/sandbox.TestAFinishingRunKeepsItsKeysAcrossItsMoveUntilItEnds`
+  - `internal/sandbox.TestAStopLeavesEveryRunItDoesNotEndAsItWas`
+  - `internal/sandbox.TestTheWatchReadsOnlyCappedRunsItsNodeDrives`
+  - `internal/sandbox.TestTheFilerAndTheBoxsTakesShareOnePredicate`
+  - `internal/api/livestate.TestAFinishingRunStaysUntilItsPassesEnd`
+  - `internal/engine.TestASecondTurnNeverStartsInAFinishingRunsConversation`
+  - `internal/engine.TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves`
+- **Tag-status:** unreleased
+
+## The decision
+
+**A harness that runs passes of its own after a turn (saving its memory,
+reviewing its skills) runs them, and the turn does not wait.** Its runner
+writes a marker as its turn's answer is ready, naming the passes and their
+bound. The node that launched the box records them on the run's row once
+(`RunPasses`), its bound counted on the store's clock, and announces the
+turn's answer at once; the claim reads only the answer (`BoxReadAnswer`),
+charges it, records that charge in a write of its own, and resumes the turn.
+
+**The row's verdict is the authority; the announcement is a nudge.** The
+launching node's poll writes how the passes ended (done, cut at their bound or
+the turn's cap, lost with their box), and a stop or another ending writes its
+own; the first end stands. Their end is announced as `executor_passes_over`,
+and whoever acts reads the row.
+
+**A turn that ends while its passes run waits for them in `finishing`.** Only
+an ending that announces nothing (the turn came back) moves there: its record
+holds no slot of the seat and keeps its keys, so its conversation's mail waits
+aside as behind a run parked on another (ADR-0176), the box is kept from every
+sweep and counted in the kept-box budget, and the ending goes on at their end:
+the box read whole (`BoxReadPasses`), what the passes spent charged past what
+the answer charged, the launch's one record published with the whole job's
+spend, then kept or reclaimed. Every other ending (a stop, a loss, the cap, the
+deadline) ends the passes with its own verdict and reads them in its own read.
+
+**A relaunch of the same turn waits in its frame.** The store refuses a launch
+over a job whose passes run; the frame settles its reservation, reads the row
+on the capture tick until it holds their verdict, collects them, and opens
+again. It occupies the seat's control loop as a resumed turn's run does,
+bounded by their bound, the job-end budget and the host grace, and by the
+turn's cap.
+
+**How a pause and its kin end them.** A pause that stops running work stops
+them; a pause that does not lets them run to their bound. Retiring the seat,
+the turn's cap and its deadline cut them. A seat moving to another node goes
+on: the next holder counts the run finishing. A restart of the box's node goes
+on for a box that outlives it and loses the passes of one that does not.
+
+## Why not the obvious alternatives
+
+**Wait for the passes before answering.** A memory pass can take minutes, and
+the person waits on work that is not theirs.
+
+**Answer and kill the box.** The passes are the harness's own memory of the
+turn; killed, the seat forgets what it learned.
+
+**Hold the slot until they end.** The seat could start no other conversation
+while a box saves notes, and the cap would count work nobody asked for.
+
+## Consequences
+
+- A launch's record is published once, at their end, and counts in the windows
+  of its first charge, so a launch's spend is one day on both counters.
+- A message, a wake or a late call filed while the passes run would wait on a
+  job that never reads it, so none is filed: the filer and the box's takes
+  read one predicate (`PendingRun.TakesItems`). One filed between the marker
+  and its record is carried by a relaunch or reported by the ending.
+- The dashboard and the live state show the run as `finishing` until their end.

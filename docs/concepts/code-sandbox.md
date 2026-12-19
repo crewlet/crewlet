@@ -270,7 +270,7 @@ providers:
     default_run_in: direct        # direct | container — no implied answer
 ```
 
-**`state_dir` is the box root** of both cells: a seat's box is made under its `boxes/`. Give it an encrypted volume sized for boxes, the kept ones included, never the one holding the store and the stream ([Where a box writes](../guides/deployment.md#where-a-box-writes)). `kept_boxes_max_bytes` bounds the boxes kept for their conversations' next turns together with the boxes of runs parked on a question (32 GiB unless set, at least 5 GiB; [below](#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
+**`state_dir` is the box root** of both cells: a seat's box is made under its `boxes/`. Give it an encrypted volume sized for boxes, the kept ones included, never the one holding the store and the stream ([Where a box writes](../guides/deployment.md#where-a-box-writes)). `kept_boxes_max_bytes` bounds the boxes kept for their conversations' next turns together with the boxes of runs parked on a question or finishing (32 GiB unless set, at least 5 GiB; [below](#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
 
 The shipped example, [`examples/nimbus.company.yaml`](../../examples/nimbus.company.yaml), pairs a `local:` catalogue with `run_in: direct` and runs every seat's executor as its entry's [own run in a box](llm-backends.md#the-executors-run-in-a-box) on the engine host, on the Claude Code entry's plan login: a first run on your own machine while its seats take work from you alone. It names the `container` block to move to before a seat takes work from anyone else. Its code is on [Gitlet](gitlet.md), so a run checks a repository out with `code_checkout` and proposes its branch as a change; the catalogue needs no git recipe, since the engine gives the box its git ([Repositories on Gitlet](#repositories-on-gitlet)) once the node is given `CREWLET_BOX_GIT_URL`.
 
@@ -1658,6 +1658,25 @@ An agent that wants to be woken later ends its run: a message, a colleague's ans
 - **The seat is busy while its run is held.** A message to the same conversation reaches the run as a note, or waits for it. A reply that answers the question the run put is that answer, never a message.
 
 The choice, what the run is held for, since when and when its agent is next asked are on the run's record, so any node answers its box. The dashboard shows them on the run's page and its rail in Live › Executors, and a held run's status reads *held open* there, on Live › Now running and on Home, and the Executors board counts it apart from running runs (a held run that parks on a question reads as parked): each piece of work by kind and name (five, and how many more), whose choice the hold is, and the two times as the engine stamped them. A reader not shown the run's work sees each piece's kind alone. [ADR-0213](../../adr/0213-an-agent-decides-whether-its-run-stays-open-for-work-still-running.md) has the reasons. OpenCode and Codex ask. On every other runner no agent is given the tool yet: each run ends when its runner ends it, its shells stopped and its sub-agents waited for only as far as that harness waits for them.
+
+### A harness's own passes after the turn
+
+Some harnesses run passes of their own once a turn's answer is ready, such as saving what they learned to their memory or reviewing their skills. The turn does not wait for them: its answer is read and its turn resumes while they run in the box, each held to the bound its harness gives them ([ADR-0214](../../adr/0214-a-runs-harness-finishes-its-own-passes-after-the-turn.md)).
+
+- **A turn that ends while they run waits in `finishing`.** The run holds no slot of the seat, so the seat takes other conversations; mail to its own conversation waits aside until they end. Its box is kept from every sweep and counted against `kept_boxes_max_bytes`.
+- **Their end goes on with the turn's ending.** The box is read whole, what the passes spent is charged past what the answer charged, and the launch's one `executor_collected` record is published with the whole job's spend, counted in the day its answer was charged. Then the box is kept for the conversation's next turn, or reclaimed. Their end is announced as `executor_passes_over`.
+- **A next launch of the same turn waits for them** (a follow-up, a sign-in carried on), bounded by their bound and the host grace.
+- **A message, a wake or a late call is not handed to them.** A run in its passes reads no item, so a message to it is refused, saying it is finishing.
+
+| What happens | Their passes |
+|---|---|
+| A [pause with `stop_running`](agent-runtime.md#pausing-a-seat) | stopped, then read |
+| A pause without it | run on to their bound |
+| The seat retired, the turn's cap or its deadline | cut |
+| The seat moving to another node | go on; the next holder counts the run finishing |
+| A restart of the box's node | go on in a box that outlives it; lost with a `direct` box |
+
+Live › Executors shows the run as *finishing* until they end.
 
 ### Each runner's cap
 
@@ -4051,7 +4070,7 @@ A seat runs up to its cap of runs at once (`sandbox.max_concurrent_runs`, two by
 - **`message_run`** files a message on another run's record, read at its next step.
 - **`wait_for_run`** parks the run until another leaves its seat's slots. A run parks the same way, without a tool, on a call of its own its harness would give up before it returns ([The tool bridge](#the-tool-bridge--a-seats-own-tools-from-inside-a-box)).
 
-**What a run is shown follows whom each run works for.** Every line names the run's turn, its seat, how another seat's run relates to the caller's work (`same_item`, `same_conversation`, `linked_item`, `on_what_you_wrote` for a run on what the caller filed or wrote, `wrote_what_you_are_on` for a run that filed or wrote the caller's work), its stage (`launching`, `running`, `parked_on_question`, `parked_on_held_call`, `waiting_for_run`, `answered`; a run parked on its own calls alone, which the engine carries straight on, reads `running`) and its work item. Only a run working for the same requester also shows its conversation's kind and whether it is the caller's, the branch it named, when it started and its task's title, fenced as what its turn was asked; another requester's run reads "a run for another requester", since its task's words carry their data. Two runs share a requester when their ceilings name one principal under one pin, the grants each run's hand-on carried for them ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)), a run's own work as its seat's; a stranger is nobody's requester. A run for the same person under other permissions is another requester's: no message passes between the two, and another seat's such run is not waited on, each refusal saying why.
+**What a run is shown follows whom each run works for.** Every line names the run's turn, its seat, how another seat's run relates to the caller's work (`same_item`, `same_conversation`, `linked_item`, `on_what_you_wrote` for a run on what the caller filed or wrote, `wrote_what_you_are_on` for a run that filed or wrote the caller's work), its stage (`launching`, `running`, `parked_on_question`, `parked_on_held_call`, `waiting_for_run`, `answered`, `finishing` for a run whose harness runs its own passes after its turn; a run parked on its own calls alone, which the engine carries straight on, reads `running`) and its work item. Only a run working for the same requester also shows its conversation's kind and whether it is the caller's, the branch it named, when it started and its task's title, fenced as what its turn was asked; another requester's run reads "a run for another requester", since its task's words carry their data. Two runs share a requester when their ceilings name one principal under one pin, the grants each run's hand-on carried for them ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)), a run's own work as its seat's; a stranger is nobody's requester. A run for the same person under other permissions is another requester's: no message passes between the two, and another seat's such run is not waited on, each refusal saying why.
 
 **A message is information, never a request.** It is filed as a [wake item](#notes-to-a-running-run) of its own, sealed in a key domain of its own and naming its sending run, so it is served, confirmed and told again to a continued session as a wake is, and kept as the turn's once read. The receiving run reads it under a wake's heading naming the sending run and whom it works for, the words inside the sending executor's fence, told that its own task and requester are unchanged. It is refused, naming why and never cut:
 
