@@ -19,22 +19,39 @@ type Entry struct {
 	Text string `json:"text" untrusted:"fence"`
 }
 
-// Format is how a harness's file is split into entries and joined back, and
-// how its index stays whole when a file it indexes goes. Each runner's
-// formats are registered in [BuiltinFormats] beside [WholeFile].
+// Format is how a harness's file is split into entries and joined back. Each
+// runner's formats are registered in [BuiltinFormats] beside [WholeFile].
 //
 // Split answers a file's entries in file order, each key once and of
 // [ValidEntryKey]'s alphabet, so that Join(Split(c)) is c; what of a file no
-// entry holds is an entry of its own (a header, a frame). Refers names the
-// path, in the same set, of the file an entry of the file at path indexes:
-// when that file goes, the entry goes with it, so a harness never loads an
-// index naming a file that is gone (Claude Code's MEMORY.md line for a
-// removed memory file).
+// entry holds is an entry of its own (a header, a frame).
 type Format interface {
 	Name() string
 	Split(content string) ([]Entry, error)
 	Join(entries []Entry) string
+}
+
+// Index is a format whose entries name other files of its set, and so stays
+// whole when one goes. Refers names the path, in the same set, of the file an
+// entry of the file at path indexes: when that file goes, the entry goes with
+// it, so a harness never loads an index naming a file that is gone (Claude
+// Code's MEMORY.md line for a removed memory file). A format no entry of which
+// names a file is no Index, and a change never reads its files to unlink.
+type Index interface {
+	Format
 	Refers(path string, e Entry) (target string, ok bool)
+}
+
+// SkillRecords is a format whose entries each record one skill of its set,
+// keyed by the skill's name: a person's delete of a skill its harness loads
+// takes that skill's entry with it, as the harness's own delete does.
+// SkillName is the key of the record of the skill at dir whose skill file
+// holds skill; Loads reports whether the harness loads the skill at dir as
+// one of those the file at records keeps the records of, isSkill saying
+// whether a directory of the set holds a skill file.
+type SkillRecords interface {
+	SkillName(dir, skill string) string
+	Loads(records, dir string, isSkill func(dir string) bool) bool
 }
 
 // Formats is a set of formats by name.
@@ -57,14 +74,13 @@ func (wholeFile) Join(entries []Entry) string {
 	return entries[0].Text
 }
 
-func (wholeFile) Refers(string, Entry) (string, bool) { return "", false }
-
 // BuiltinFormats is every format this build keeps a seat's harness files in,
 // by name: the whole file, and each runner's own (internal/sandbox/executor's
 // memory table names which file of which runner is in which).
 func BuiltinFormats() Formats {
 	return Formats{WholeFile.Name(): WholeFile, ClaudeMemoryIndex.Name(): ClaudeMemoryIndex,
-		HermesMemoryEntries.Name(): HermesMemoryEntries, MuseMemoryIndex.Name(): MuseMemoryIndex,
+		HermesMemoryEntries.Name(): HermesMemoryEntries, HermesSkillUsage.Name(): HermesSkillUsage,
+		MuseMemoryIndex.Name(): MuseMemoryIndex,
 		QwenMemoryIndex.Name(): QwenMemoryIndex}
 }
 
@@ -283,8 +299,8 @@ func placeNew(out, captured []Entry, wrote map[string]bool) []Entry {
 }
 
 // Unlink is the file at path, kept as stored in format f, with every entry
-// that refers to a file gone reports taken out ([Format.Refers]).
-func Unlink(f Format, path string, stored string, gone func(target string) bool) (Merged, error) {
+// that refers to a file gone reports taken out ([Index.Refers]).
+func Unlink(f Index, path string, stored string, gone func(target string) bool) (Merged, error) {
 	s, err := split(f, &stored)
 	if err != nil {
 		return Merged{}, err

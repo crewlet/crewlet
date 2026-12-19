@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -126,13 +127,15 @@ func TestTheLastFinishIsSaidBeforeTheRunEnds(t *testing.T) {
 }
 
 // AN END IS TOLD AGAIN TO A BOX THAT LOST IT, whatever it reports, and no later
-// choice opens the hold anew: the agent it would ask is being stopped.
+// choice opens the hold anew: the agent it would ask is being stopped. A run's
+// `finished` is recorded once something held it; with nothing held it is never
+// recorded ([TestARestWithNothingRunningIsAnsweredFromTheHold]).
 func TestAnEndIsToldAgain(t *testing.T) {
 	for why, start := range map[HoldWhy]RunHold{
 		WhyCheck:    {Said: 1, Open: true, Why: WhyCheck},
 		WhyChosen:   RunHold{}.Choose(HoldEnd, nil, 0, holdAt(0)),
 		WhyDefault:  {Unanswered: holdAsks},
-		WhyFinished: {},
+		WhyFinished: RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(0)),
 	} {
 		report := atRest(1, shellWork)
 		if why == WhyFinished {
@@ -316,6 +319,29 @@ func TestAWorkIDIsPlainAndBounded(t *testing.T) {
 		if got := ValidWorkID(id); got != want {
 			t.Errorf("ValidWorkID(%q) = %v", id, got)
 		}
+	}
+}
+
+// A REST WITH NOTHING RUNNING OF A RUN NOTHING HELD IS ANSWERED AND LEFT: told it
+// is over, or to end for a person's question, but recorded only for the question,
+// so work a later turn of the job starts is judged afresh, not ended at once.
+//
+// Mutations: record the end; answer a run that asked a person as finished; leave
+// a run once held open unjudged.
+func TestARestWithNothingRunningIsAnsweredFromTheHold(t *testing.T) {
+	t.Parallel()
+	idle, _ := wantHold(t, RunHold{}, atRest(0), 0, HoldStop, WhyFinished)
+	if !reflect.DeepEqual(idle, RunHold{}) {
+		t.Fatalf("a rest with nothing running left the hold %+v, want it as it was", idle)
+	}
+	wantHold(t, idle, atRest(0, subWork), time.Minute, HoldSay, WhyUnchosen)
+	asked := PendingRun{LaunchID: "job", Hold: &RunHold{Launch: "job"}, Question: "which branch?"}.JobHold()
+	if ended, _ := wantHold(t, asked, atRest(0), 0, HoldStop, WhyAsked); ended.Ended != WhyAsked {
+		t.Errorf("a run that asked a person is left %+v, want its end recorded", ended)
+	}
+	kept := RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(0))
+	if ended, _ := wantHold(t, kept, atRest(0), time.Minute, HoldStop, WhyFinished); ended.Ended != WhyFinished {
+		t.Errorf("a run held open is left %+v at its end, want the end recorded", ended)
 	}
 }
 

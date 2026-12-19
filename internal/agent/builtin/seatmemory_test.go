@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,9 +24,10 @@ import (
 )
 
 // remover is a [builtin.SeatMemoryRemover] answering err, or else a delete
-// applied; asked records each delete it was asked for, and by whom.
+// applied, naming kept as the records it left; asked records each delete it was asked for, and by whom.
 type remover struct {
 	err   error
+	kept  []string
 	asked []builtin.SeatMemoryTarget
 	by    []iam.Actor
 }
@@ -36,7 +38,7 @@ func (r *remover) RemoveSeatMemory(_ context.Context, by iam.Actor,
 	if r.err != nil {
 		return builtin.SeatMemoryRemoved{}, r.err
 	}
-	return builtin.SeatMemoryRemoved{Outcome: statelog.OutcomeApplied, Recorded: true}, nil
+	return builtin.SeatMemoryRemoved{Outcome: statelog.OutcomeApplied, Recorded: true, RecordsKept: r.kept}, nil
 }
 
 // memoryTool is the operator catalogue's delete_seat_memory over r, called as
@@ -270,6 +272,34 @@ func TestADeleteTheEngineRefusesSaysWhatToCheck(t *testing.T) {
 		if !res.Failed || tools.RefusalOf(res) != tools.RefusalInvalid || !strings.Contains(res.Output,
 			fmt.Sprintf("needs a `%s`", field)) {
 			t.Errorf("a %s of %q was answered %+v, want it refused naming the field", field, bad, res)
+		}
+	}
+}
+
+// A SKILL'S DELETE THAT LEFT A RECORD SAYS SO: the files still holding the
+// deleted skill's record, which the delete could not read, are in the answer
+// with why, and an answer leaving none names none. Mutation: drop the field
+// from the answer.
+func TestADeleteNamesTheRecordsItCouldNotTake(t *testing.T) {
+	t.Parallel()
+	for _, kept := range [][]string{nil, {"skills/.usage.json"}} {
+		r := &remover{kept: kept}
+		tool, ctx := memoryTool(t, r, boundTo("jane"))
+		res, err := tool.Call(ctx, map[string]any{"handle": "@agent-cto", "harness": "hermes",
+			"path": "skills/deploy"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		deleted(t, res, "the seat's lead")
+		var out struct {
+			Kept []string `json:"records_kept"`
+			Why  string   `json:"records_kept_why"`
+		}
+		if err := json.Unmarshal([]byte(res.Output), &out); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(out.Kept, kept) || (out.Why != "") != (len(kept) > 0) {
+			t.Errorf("a delete leaving %q answered records_kept %q, why %q", kept, out.Kept, out.Why)
 		}
 	}
 }

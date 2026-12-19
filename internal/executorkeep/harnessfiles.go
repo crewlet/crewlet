@@ -203,7 +203,9 @@ func FileDigest(content string) string {
 // took it; neither where the turn removed the file. Format names the
 // [Format] its entries are merged by. Executable is whether the turn left it
 // with its owner's executable bit, the one part of a file's mode a set keeps:
-// a skill's script the harness runs by its path runs only with it.
+// a skill's script the harness runs by its path runs only with it. Unloaded
+// is a file its harness keeps and never loads (Hermes's archived skills): the
+// writer gives the set's room to every loaded file of the turn first.
 type FileChange struct {
 	Path       string
 	Kind       FileKind
@@ -214,6 +216,7 @@ type FileChange struct {
 	Executable bool
 	Captured   *string
 	Object     *SealedObject
+	Unloaded   bool
 }
 
 // Removed reports a change that removed its file.
