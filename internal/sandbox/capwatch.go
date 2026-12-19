@@ -145,10 +145,12 @@ type capWatch struct {
 
 // watchable reports whether run is one the watch counts: a running job of this
 // node's with a turn cap, its end decided by nothing yet and its resume held
-// back by nothing on fleet, the pass's one reading.
+// back by nothing on fleet, the pass's one reading. NOT ONE IN ITS HARNESS'S
+// PASSES after the turn: its turn's requests are over, and what its passes
+// make is held to their own bound ([RunPasses.Until]), never read as turns.
 func (w *Waiter) watchable(run PendingRun, fleet fleettime.Clock) bool {
 	return w.drivesRun(run) && run.Status == StatusRunning && run.SandboxID != "" && run.Ending == nil &&
-		run.Launch.TurnCap > 0 && !run.Launch.beingEnded() && !run.Held(fleet)
+		run.JobPasses() == nil && run.Launch.TurnCap > 0 && !run.Launch.beingEnded() && !run.Held(fleet)
 }
 
 // listing begins a listing of the runs and answers its number, which

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 )
@@ -132,11 +133,12 @@ func TestWhatOneReadLeftUnreadIsNotHeldPastIt(t *testing.T) {
 
 // THE WATCH READS ONLY WHAT IS ITS OWN TO END: a capped running run this node
 // launched and is not ending already. An uncapped run, a run another node
-// drives and one the poll ended past its harness are never read, whatever their
-// streams show.
+// drives, one the poll ended past its harness and one whose harness runs its
+// passes after the turn (held to their own bound, ADR-0214) are never read,
+// whatever their streams show.
 //
 // Mutation: watch every running run, every capped one whichever node drives it,
-// or one already ended, and a count is read.
+// one already ended or one in its passes, and a count is read.
 func TestTheWatchReadsOnlyCappedRunsItsNodeDrives(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
@@ -148,11 +150,16 @@ func TestTheWatchReadsOnlyCappedRunsItsNodeDrives(t *testing.T) {
 	if ok, err := rig.pending.MarkEndedPastHarness(t.Context(), "ending", ending.LaunchID); err != nil || !ok {
 		t.Fatalf("MarkEndedPastHarness = %v, %v", ok, err)
 	}
+	passing := rig.launchCapped("passing", 3)
+	if _, ok, err := rig.pending.MarkFinishing(t.Context(), "passing", passing.LaunchID,
+		[]HarnessPass{PassMemory}, time.Hour); err != nil || !ok {
+		t.Fatalf("MarkFinishing = %v, %v", ok, err)
+	}
 	rig.tick()
 	rig.runner.Show(RequestCount{Requests: 50})
 	if fired := rig.waiter.WatchTick(t.Context()); fired != 0 || len(rig.runner.Counted()) != 0 {
 		t.Fatalf("the watch read %d counts and ended %d runs; want none of an uncapped run's, "+
-			"another node's or one already ended", len(rig.runner.Counted()), fired)
+			"another node's, one already ended or one in its passes", len(rig.runner.Counted()), fired)
 	}
 }
 
