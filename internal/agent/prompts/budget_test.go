@@ -36,11 +36,10 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // (referenceExecutor), measured with EVERY section a tool on it turns on
 // (escalation, every turn's for a lead on the default tracker, and the code
 // guidance, only a company hosting code's) and no tool catalogue, which the
-// harness delivers. Measured at ~1,490, with `## Your memory` at its longest
-// (~190, ADR-0211 and ADR-0073: five keepers, an unkept harness and a vendor's,
-// whom its past spans), the work left running (~73, ADR-0213: chosen before
-// the turn ends, so no tool's answer can teach it) and both notes' room
-// (MemoryNoteTokens, 285): ~2.4%.
+// harness delivers. Measured at ~1,490 with `## Your memory` at its longest
+// (~190, ADR-0211, ADR-0073: five keepers, an unkept harness, a vendor's, whom
+// its past spans), the work left running (~73, ADR-0213: chosen before the
+// turn ends) and both notes' room (MemoryNoteTokens, 285): ~2.4%.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,
