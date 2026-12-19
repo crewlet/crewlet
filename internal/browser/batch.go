@@ -46,7 +46,8 @@ const (
 	// FaultBody is a body that is no JSON object of a batch's members.
 	FaultBody BatchFault = "body"
 	// FaultKeys is a member this build does not declare, one its event's
-	// kind or action does not take, or a key and a code both.
+	// kind or action does not take, modifiers on a text but one space typed,
+	// or a key and a code both.
 	FaultKeys BatchFault = "keys"
 	// FaultCount is a batch of no event or of more than MaxBatchEvents.
 	FaultCount BatchFault = "count"
@@ -56,8 +57,8 @@ const (
 	// boot, or one its event's kind requires.
 	FaultMissing BatchFault = "missing"
 	// FaultValue is a value off its closed list, a modifier named twice, a
-	// code without Alt, Control or Meta, or text not UTF-8 or holding a
-	// control but the line feed and the tab.
+	// code without Alt, Control or Meta, a text's modifiers but Shift alone,
+	// or text not UTF-8 or holding a control but the line feed and the tab.
 	FaultValue BatchFault = "value"
 	// FaultBounds is a number or a text past its bound.
 	FaultBounds BatchFault = "bounds"
@@ -100,7 +101,7 @@ var eventMembers = map[EventKind][2][]string{
 	EventMouse:        {{"action", "x", "y", "frame"}, {"button", "clicks", "modifiers"}},
 	EventWheel:        {{"x", "y", "dx", "dy", "frame"}, {"modifiers"}},
 	EventKey:          {{"action"}, {"key", "code", "modifiers"}},
-	EventText:         {{"text", "source"}, nil},
+	EventText:         {{"text", "source"}, {"modifiers"}},
 	EventTab:          {{"tab"}, nil},
 	EventNav:          {{"action"}, nil},
 	EventDialog:       {{"dialog", "action"}, {"text"}},
@@ -194,6 +195,7 @@ func checkEvent(e Event, boot string) BatchFault {
 		if !e.Source.Valid() {
 			return FaultValue
 		}
+		return shiftFault(e)
 	case EventTab:
 		if !numbered(e.Tab, 't') {
 			return FaultID
@@ -301,6 +303,21 @@ func modifiersFault(m []Modifier) BatchFault {
 		if !mod.Valid() || slices.Contains(m[:i], mod) {
 			return FaultValue
 		}
+	}
+	return ""
+}
+
+// shiftFault is the fault of a text event's modifiers, "" for none: only one
+// space typed names any, and Shift alone ([Event]'s Text), since under Alt,
+// Control or Meta a key types nothing.
+func shiftFault(e Event) BatchFault {
+	switch {
+	case e.Modifiers == nil:
+		return ""
+	case e.Text != " " || e.Source != SourceTyped:
+		return FaultKeys
+	case !slices.Equal(e.Modifiers, []Modifier{ModifierShift}):
+		return FaultValue
 	}
 	return ""
 }

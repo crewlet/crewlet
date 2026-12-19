@@ -9854,10 +9854,10 @@ other:
 
 | `kind` | Members | Plays |
 |---|---|---|
-| `mouse` | `action` (`move`, `down`, `up` or `click`), `x`, `y` and `frame`; `button` (`left`, `middle` or `right`), on all but a `move`; `clicks`, 1 to 3, on a `down` or a `click`; `modifiers` | a pointer at `x`, `y`, in CSS pixels of the viewport from 0 to 8,192, as the frame `{"boot", "seq"}` named showed it |
+| `mouse` | `action` (`move`, `down`, `up` or `click`), `x`, `y` and `frame`; `button` (`left`, `middle` or `right`), on all but a `move`; `clicks`, 1 to 3, on a `down` or a `click`; `modifiers` | a pointer at `x`, `y`, in CSS pixels of the viewport from 0 to 8,192, as the frame `{"boot", "seq"}` named showed it; a `middle` button's release pastes nothing of the box's own selection |
 | `wheel` | `x`, `y`, `dx`, `dy` (each within ±10,000) and `frame`; `modifiers` | a scroll at that point |
 | `key` | `action` (`down`, `up` or `press`); `key`, a key that types nothing (`Enter`, `Tab`, `Backspace`, `Delete`, `Escape`, the arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1` to `F12`, `Shift`, `Control`, `Alt`, `Meta`, `ContextMenu`), or `code` (`KeyA` to `KeyZ`, `Digit0` to `Digit9`) only with `Alt`, `Control` or `Meta` held, never both; `modifiers` | a key in the page in view, a shortcut by `code` |
-| `text` | `text`, 1 to 2,000 characters, its only controls the line feed and the tab; `source`, `typed`, `paste` or `ime` | the text committed into the field in focus, inserted whole into a text field and, once a `confirm_field` names it, into an editable element or a page or frame the box could not read; elsewhere a key for each character, printable ASCII alone: in a date or time field, in a field the box cannot read that takes no inserted text (a canvas) once a `confirm_field` names it, and where the focus takes keys alone (a page, a button, a link) once one names its document |
+| `text` | `text`, 1 to 2,000 characters, its only controls the line feed and the tab; `source`, `typed`, `paste` or `ime`; `modifiers`, only `Shift` alone on one space typed | the text committed into the field in focus, inserted whole into a text field and, once a `confirm_field` names it, into an editable element or a page or frame the box could not read; elsewhere a key for each character, printable ASCII alone: in a date or time field, in a field the box cannot read that takes no inserted text (a canvas) once a `confirm_field` names it, and where the focus takes keys alone (a page, a button, a link) once one names its document. A space under `Shift` is a space where it is inserted, and pressed with `Shift` held where it goes as a key, which a page reads as Shift+Space (scrolling up) |
 | `tab` | `tab`, a tab's id | puts that tab in view |
 | `nav` | `action`: `back`, `forward` or `reload` | the tab in view |
 | `dialog` | `dialog`, a dialog's id, and `action`, `accept` or `dismiss`; `text`, a prompt's answer, only accepting | answers that dialog |
@@ -9876,16 +9876,17 @@ field's `f`, a document's `p`, or a prompt's dialog's `d`.
 declared JSON, `413 body_too_large` past 16 KiB, and `400 invalid_body` with
 `why`, and `index` where the fault is in an event, never what the body carried:
 `body`, no JSON object of these members; `keys`, a member this build does not
-declare, one its kind or action does not take, or both `key` and `code`;
-`count`, no event or more than 64; `kind`; `missing`, a member left out that is
-required, `launch_id`, `take`, `seq` and `boot` among them, a `seq` of 0 read as
-left out; `value`, a value off its list, a modifier named twice, a `code`
-without `Alt`, `Control` or `Meta`, or text holding another control; `bounds`, a
-number or a text past its bound, an `epoch` left out or below 1 and a `seq`
-negative or past 2^53 − 1 among them; `id`, an id off its grammar or a `frame`
-of another `boot`; and `latency`, more than 16 samples, or one of no earlier
-batch of the hold or outside 0 to 60,000 ms. A `turn_id` that is not a UUID is
-`400 bad_params`.
+declare, one its kind or action does not take, `modifiers` on a `text` but one
+space typed, or both `key` and `code`; `count`, no event or more than 64;
+`kind`; `missing`, a member left out that is required, `launch_id`, `take`,
+`seq` and `boot` among them, a `seq` of 0 read as left out; `value`, a value off
+its list, a modifier named twice, a `code` without `Alt`, `Control` or `Meta`, a
+`text`'s `modifiers` but `Shift` alone, or text holding another control;
+`bounds`, a number or a text past its bound, an `epoch` left out or below 1 and
+a `seq` negative or past 2^53 − 1 among them; `id`, an id off its grammar or a
+`frame` of another `boot`; and `latency`, more than 16 samples, or one of no
+earlier batch of the hold or outside 0 to 60,000 ms. A `turn_id` that is not a
+UUID is `400 bad_params`.
 
 **It answers** what the node holding the seat said of the batch:
 

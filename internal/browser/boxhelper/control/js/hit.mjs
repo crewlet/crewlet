@@ -3,9 +3,11 @@
 // the node at the point, found as the browser's mouse finds it, entering each
 // out-of-process frame by its owner's content box and that frame's own
 // session; a select that draws its options as a popup, read and later set in
-// a world of the helper's own, which no script of the page reaches; and a
-// date, time or colour input's picker. internal/browser/boxhelper/control's
-// package doc carries the argument.
+// a world of the helper's own, which no script of the page reaches; a date,
+// time or colour input's picker; and a middle press's frame, armed in that
+// world to cancel its release, where the browser would paste its own
+// selection. internal/browser/boxhelper/control's package doc carries the
+// argument.
 
 import { send } from "./cdp.mjs"
 import { describe } from "./common.mjs"
@@ -123,6 +125,45 @@ const CHOOSE = `function (value) {
   this.dispatchEvent(new Event("change", { bubbles: true }))
   return ""
 }`
+
+// UNPASTE has the window of the node it is called on cancel the next trusted
+// middle release there, from the helper's world: at such a release in the
+// frame holding the focus Chromium on Linux pastes the box's own primary
+// selection, whatever its browser last selected, which a person never meant
+// to paste (both pins). The page's own listeners still hear the release, a
+// link under it still opens a tab, and its auxclick still fires (both pins).
+const UNPASTE = `function () {
+  const view = (this instanceof Node ? this : this.element).ownerDocument.defaultView
+  const unpaste = (e) => {
+    if (!e.isTrusted || e.button !== 1) return
+    e.preventDefault()
+    view.removeEventListener("mouseup", unpaste, true)
+  }
+  view.addEventListener("mouseup", unpaste, true)
+}`
+
+// unpaste arms the frame a middle press at x, y on record's page lands in
+// (UNPASTE), where the browser sends its release, let go anywhere, as the
+// frame the press made the focus's; armed for a press never sent, it waits
+// for the next middle release there. A point that cannot be read is logged,
+// its press sent as any other, as popup reads one.
+export async function unpaste(record, x, y, log) {
+  if (record.session === undefined) return
+  const opened = []
+  try {
+    const hit = await locate(record, record.session, x, y, opened, 0)
+    if (hit === undefined) return
+    const { executionContextId } = await send(hit.session, "Page.createIsolatedWorld", {
+      frameId: hit.frameId,
+      worldName: WORLD,
+    })
+    await call(hit.session, hit.node, executionContextId, UNPASTE, [])
+  } catch (err) {
+    log("hit_failed", { error: describe(err) })
+  } finally {
+    for (const session of opened) session.detach().catch(() => {})
+  }
+}
 
 // popup is the popup a left press at x, y on record's page opens that no
 // frame of the page shows: a select's, read whole for its offer, {session,
