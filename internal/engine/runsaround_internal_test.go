@@ -387,9 +387,9 @@ func (w *waitsRig) answers() []wokenRun {
 // recorded on its job as a question put to nobody, and nothing answers it while
 // the run it waits for holds its slot; once that run parks on a person, ends
 // with its end owed (the first lines of its reviewer's account told only to a
-// run of the same requester), finishes (its turn over, its harness's passes
-// after it running), or is gone with nothing on record, the wait's own
-// job is woken once, its holder reading how.
+// run of the same requester), finishes (its turn over and its end owed, its
+// harness's passes after it running), or is gone with nothing on record, the
+// wait's own job is woken once, its holder reading how.
 //
 // Mutation: answer a wait while its run still holds a slot (answer-early), or
 // tell another requester's report, and this goes red.
@@ -429,12 +429,14 @@ func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 					return true
 				}
 			}},
-		"finishes": {requester: "ana", left: types.RunLeftEnded,
+		"finishes": {requester: "ana", left: types.RunLeftEnded, outcome: "completed",
+			report: "landed the logout button\non branch logout",
 			leave: func(_ *testing.T, w *waitsRig, _ string) {
 				w.mu.Lock()
 				defer w.mu.Unlock()
 				w.edit["run-t"] = func(run *sandbox.PendingRun) bool {
 					run.Ending, run.Status = &sandbox.RecordedEnding{ID: "e-1"}, sandbox.StatusFinishing
+					run.OwedEnd = owed
 					return true
 				}
 			}},
