@@ -1,6 +1,7 @@
 // The Grok Build run's helper (grok.go), run on the node Grok Build's own
 // runtime ships (`<runtime>/<build>/node/bin/node`). Every command fails
-// closed: a store it cannot read is refused with a reason on stderr, exit 3.
+// closed: a store it cannot read is refused with a reason on stderr, exit 3,
+// as is any error it did not foresee, so no failure reads as an exit 1 answer.
 //
 //   export <session.sqlite> <out.jsonl>
 //       the session's conversation, one message a line in Cursor's own
@@ -467,35 +468,41 @@ const dreamed = async (dir) => (await held(dir, 'consolidation_operations', '1',
 const capturing = async (dir) => (await held(dir, 'capture_jobs', "status IN ('pending', 'running')", 'job_id')).sort()
 
 const [cmd, ...args] = process.argv.slice(2)
-switch (cmd) {
-  case 'export':
-    if (args.length !== 2) refuse('export takes <session.sqlite> <out.jsonl>')
-    await exportSession(args[0], args[1])
-    break
-  case 'over':
-    if (args.length !== 3) refuse("over takes <session.sqlite> <summary's opening> <stop feedback's opening>")
-    process.exit((await over(...args)) ? 0 : 1)
-    break
-  case 'snapshot':
-    if (args.length !== 2) refuse('snapshot takes <session.sqlite> <out.sqlite>')
-    await snapshot(args[0], args[1])
-    break
-  case 'cut':
-    if (args.length !== 1) refuse('cut takes <copy.sqlite>')
-    await cut(args[0])
-    break
-  case 'dreamed':
-    if (args.length !== 1) refuse('dreamed takes <memory-v2 dir>')
-    process.exit((await dreamed(args[0])) ? 0 : 1)
-    break
-  case 'capturing':
-    if (args.length !== 1) refuse('capturing takes <memory-v2 dir>')
-    {
-      const jobs = await capturing(args[0])
-      if (jobs.length > 0) process.stdout.write(jobs.join(' ') + '\n')
-      process.exit(jobs.length > 0 ? 0 : 1)
-    }
-    break
-  default:
-    refuse(`unknown command ${JSON.stringify(cmd)}`)
+try {
+  switch (cmd) {
+    case 'export':
+      if (args.length !== 2) refuse('export takes <session.sqlite> <out.jsonl>')
+      await exportSession(args[0], args[1])
+      break
+    case 'over':
+      if (args.length !== 3) refuse("over takes <session.sqlite> <summary's opening> <stop feedback's opening>")
+      process.exit((await over(...args)) ? 0 : 1)
+      break
+    case 'snapshot':
+      if (args.length !== 2) refuse('snapshot takes <session.sqlite> <out.sqlite>')
+      await snapshot(args[0], args[1])
+      break
+    case 'cut':
+      if (args.length !== 1) refuse('cut takes <copy.sqlite>')
+      await cut(args[0])
+      break
+    case 'dreamed':
+      if (args.length !== 1) refuse('dreamed takes <memory-v2 dir>')
+      process.exit((await dreamed(args[0])) ? 0 : 1)
+      break
+    case 'capturing':
+      if (args.length !== 1) refuse('capturing takes <memory-v2 dir>')
+      {
+        // EXIT BY CODE, not process.exit: a pipe's write may still be out
+        // (asynchronous off Linux), and the ids are the answer.
+        const jobs = await capturing(args[0])
+        if (jobs.length > 0) process.stdout.write(jobs.join(' ') + '\n')
+        process.exitCode = jobs.length > 0 ? 0 : 1
+      }
+      break
+    default:
+      refuse(`unknown command ${JSON.stringify(cmd)}`)
+  }
+} catch (e) {
+  refuse(`the helper failed: ${e && e.message ? e.message : e}`)
 }
