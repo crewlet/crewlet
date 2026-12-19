@@ -819,18 +819,12 @@ func claudeSelectorRun(t *testing.T, sh selectorShell, release string, before, w
 	return string(out)
 }
 
-// A LOOK AT A CLAUDE CODE RECORD WHOSE FILE AND SIZE ARE UNCHANGED READS
-// NOTHING OF IT: the watcher looks at the session's record every second, and a
-// re-read would cost a box's CPU for nothing (claudeMemorySelected). A grown
-// record is read again, and a launch on a fresh session writes nothing to the
-// script's errors; under every sh and tools a box may run, its readers counted
-// by functions, which a shell runs ahead of applets and PATH alike.
+// THE WATCHER JUDGES THE DIRECTORY THE STREAM'S INIT LINE NAMES ONLY ONCE THE
+// LINE IS WHOLE: a look that finds it half written reads it again at the
+// next, under every sh a box may run.
 //
-// Mutation: drop the early return and the unchanged look runs a reader; key it
-// on the file alone, or drop the ls's block size, and the grown one reads
-// nothing; open the record before its error stream is sent away and the fresh
-// launch writes one.
-func TestALookAtAnUnchangedClaudeRecordReadsNothing(t *testing.T) {
+// Mutation, red: judge a line still being written.
+func TestTheWatcherReadsTheInitLineOnceItIsWhole(t *testing.T) {
 	t.Parallel()
 	for _, sh := range selectorShells(t) {
 		t.Run(sh.name, func(t *testing.T) {
@@ -839,44 +833,96 @@ func TestALookAtAnUnchangedClaudeRecordReadsNothing(t *testing.T) {
 			if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
 				t.Fatal(err)
 			}
+			head, rest := `{"type":"system","subtype":"init","cwd":"/w",`, `"memory_paths":{"auto":"`+p.Home+`/notes/"}}`
+			if err := os.WriteFile(p.Stream(), []byte(head), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			q := shellword.Quote
-			ran := filepath.Join(t.TempDir(), "ran")
-			var counted strings.Builder
-			for _, name := range []string{"awk", "grep", "head", "mktemp", "tail", "tr", "wc"} {
-				counted.WriteString(name + "() { echo " + name + " >> " + q(ran) + "; command " + name + ` "$@"; }` + "\n")
-			}
 			launch, _ := executor.RecordParts(t, harnessOf(t, executor.ClaudeCodeName), p, fixtureSession)
-			main := endedRows[executor.ClaudeCodeName].in(p)[0]
-			line := `{"type":"attachment","attachment":{"type":"relevant_memories","memories":[]},"timestamp":"2999-01-01T00:00:00.000Z"}`
-			looked := func(label string) string {
-				return "rm -f " + q(ran) + "; cmmain; echo " + label + ":$(command tr -d '\\n' 2> /dev/null < " + q(ran) + ")\n"
-			}
-			script := selectorEnv + "cd " + q(p.Home) + "\ncrrelease=2.1.330\n" + launch + "{ " + appendTo(main) + "; } <<'L'\n" +
-				line + "\nL\n" + counted.String() + looked("first") + looked("unchanged") +
-				"echo " + q(line) + " >> " + q(main) + "\n" + looked("grown") + "touch " + q(main) + "\n" + looked("touched")
-			var stderr strings.Builder
-			cmd := sh.command(t, script)
-			cmd.Stderr = &stderr
-			out, err := cmd.Output()
+			script := selectorEnv + "cd " + q(p.Home) + "\ncrrelease=2.1.330\n" + launch + "cmmain\nprintf '%s\\n' " +
+				q(rest) + " >> " + q(p.Stream()) + "\ncmmain\necho \"at:$cmdir\"\n"
+			out, err := sh.command(t, script).Output()
 			if err != nil {
-				t.Fatalf("the script failed: %v\n%s", err, stderr.String())
+				t.Fatalf("the script failed: %v", err)
 			}
-			if stderr.Len() > 0 {
-				t.Errorf("the script wrote errors:\n%s", stderr.String())
-			}
-			got := map[string]string{}
-			for l := range strings.Lines(string(out)) {
-				if label, readers, ok := strings.Cut(strings.TrimSpace(l), ":"); ok {
-					got[label] = readers
-				}
-			}
-			if got["first"] == "" || got["grown"] == "" {
-				t.Errorf("a first look or one at a grown record read nothing: %q", out)
-			}
-			if got["unchanged"] != "" || got["touched"] != "" {
-				t.Errorf("a look at an unchanged record ran %q (a touched one %q), want nothing", got["unchanged"], got["touched"])
+			if want := "at:" + p.Home + "/notes"; !strings.Contains(string(out), want+"\n") {
+				t.Errorf("the watcher judged %q, want %q", out, want)
 			}
 		})
+	}
+}
+
+// A LOOK AT A CLAUDE CODE RECORD WHOSE FILE AND SIZE ARE UNCHANGED READS
+// NOTHING OF IT: the watcher looks at the session's record every second, and a
+// re-read would cost a box's CPU for nothing (claudeMemorySelected). A grown
+// record is read again, and a launch on a fresh session writes nothing to the
+// script's errors; under every sh and tools a box may run, its readers counted
+// by functions, which a shell runs ahead of applets and PATH alike. So is the
+// run's stream: none, or one whose init line was read once.
+//
+// Mutation: drop the early return and the unchanged look runs a reader; key it
+// on the file alone, or drop the ls's block size, and the grown one reads
+// nothing; open the record before its error stream is sent away and the fresh
+// launch writes one; read the init line on every look, or a missing stream.
+func TestALookAtAnUnchangedClaudeRecordReadsNothing(t *testing.T) {
+	t.Parallel()
+	for _, sh := range selectorShells(t) {
+		for _, stream := range []bool{false, true} {
+			name := sh.name
+			if stream {
+				name += " with a stream"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				p := executor.Paths{Home: t.TempDir()}
+				if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if stream {
+					init := `{"type":"system","subtype":"init","cwd":"/w","memory_paths":{"auto":"~/notes"}}` + "\n"
+					if err := os.WriteFile(p.Stream(), []byte(init), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				q := shellword.Quote
+				ran := filepath.Join(t.TempDir(), "ran")
+				var counted strings.Builder
+				for _, name := range []string{"awk", "grep", "head", "mktemp", "tail", "tr", "wc"} {
+					counted.WriteString(name + "() { echo " + name + " >> " + q(ran) + "; command " + name + ` "$@"; }` + "\n")
+				}
+				launch, _ := executor.RecordParts(t, harnessOf(t, executor.ClaudeCodeName), p, fixtureSession)
+				main := endedRows[executor.ClaudeCodeName].in(p)[0]
+				line := `{"type":"attachment","attachment":{"type":"relevant_memories","memories":[]},"timestamp":"2999-01-01T00:00:00.000Z"}`
+				looked := func(label string) string {
+					return "rm -f " + q(ran) + "; cmmain; echo " + label + ":$(command tr -d '\\n' 2> /dev/null < " + q(ran) + ")\n"
+				}
+				script := selectorEnv + "cd " + q(p.Home) + "\ncrrelease=2.1.330\n" + launch + "{ " + appendTo(main) + "; } <<'L'\n" +
+					line + "\nL\n" + counted.String() + looked("first") + looked("unchanged") +
+					"echo " + q(line) + " >> " + q(main) + "\n" + looked("grown") + "touch " + q(main) + "\n" + looked("touched")
+				var stderr strings.Builder
+				cmd := sh.command(t, script)
+				cmd.Stderr = &stderr
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("the script failed: %v\n%s", err, stderr.String())
+				}
+				if stderr.Len() > 0 {
+					t.Errorf("the script wrote errors:\n%s", stderr.String())
+				}
+				got := map[string]string{}
+				for l := range strings.Lines(string(out)) {
+					if label, readers, ok := strings.Cut(strings.TrimSpace(l), ":"); ok {
+						got[label] = readers
+					}
+				}
+				if got["first"] == "" || got["grown"] == "" {
+					t.Errorf("a first look or one at a grown record read nothing: %q", out)
+				}
+				if got["unchanged"] != "" || got["touched"] != "" {
+					t.Errorf("a look at an unchanged record ran %q (a touched one %q), want nothing", got["unchanged"], got["touched"])
+				}
+			})
+		}
 	}
 }
 
