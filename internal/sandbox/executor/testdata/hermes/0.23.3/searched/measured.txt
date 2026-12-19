@@ -61,3 +61,71 @@ bound: 16 archives, 256 MiB of dumps, 5 MiB gzipped
   continued, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
   continued, next, one changed: search crewlet-carry ok 16 in 11.0 s, store 735 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
   restore of one session of 256 MiB: crewlet-carry ok local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b400016 in 105.1 s, store 702 MiB
+# What a fresh run writes into its store, on real Hermes 0.23.3: two fresh launches in one direct box, each handed
+# the compacted and the failed sessions, the stand-in model calling session_search. Each table's rows the first run
+# added to the store the carry script built from the two archives alone, each row named by the columns naming the
+# run's session (run0) or its admission (adm0), or a searched one; state_meta by key. Then the second launch's
+# store against the first's, and every row of the second's still naming the first run's session or admission.
+run sessions: ['local-507622ddddb2c39ce812607c805bd1918ae8872430e3375127e0859947f65f65'] admissions: ['b6eb400d731743c9b1f5de59b0ab42e1'] workers: []
+  gateway_heartbeats                 +1 -0  names none x1
+  gateway_routing                    +2 -0  entry_jsoninrun0, session_keyinrun0 x2
+  messages                           +6 -0  session_id=run0 x4; platform_message_id=adm0, session_id=run0 x1; contentincompacted, session_id=run0 x1
+  messages_fts                       +6 -0  names none x5; contentincompacted x1
+  messages_fts_data                  +5 -14  names none x5
+  messages_fts_docsize               +6 -0  names none x6
+  messages_fts_idx                   +1 -10  names none x1
+  messages_fts_trigram               +4 -0  names none x4
+  messages_fts_trigram_data          +4 -2  names none x4
+  messages_fts_trigram_docsize       +4 -0  names none x4
+  messages_fts_trigram_idx           +2 -0  names none x2
+  runtime_epoch                      +1 -0  names none x1
+  schema_version                     +1 -0  names none x1
+  session_admissions                 +1 -0  admission_id=adm0, lineage_jsoninrun0, target_session_id=run0 x1
+  session_model_usage                +1 -0  session_id=run0 x1
+  sessions                           +1 -0  chat_id=run0, id=run0, origin_jsoninrun0, session_keyinrun0 x1
+  sqlite_sequence                    +2 -1  names none x2
+  state_meta                         +8 -0  names none x6; keyinrun0, valueinrun0 x1; keyinadm0, valueincompacted, valueinrun0 x1
+      state_meta key store_instance_id -> 
+      state_meta key store_created_at_utc -> 
+      state_meta key message_uid_backfill -> 
+      state_meta key legacy_refusal_repair -> 
+      state_meta key fts_storage_version -> 
+      state_meta key db_file_generation -> 
+      state_meta key gateway.local_policy.v1:local-507622ddddb2c39ce812607c805bd1918ae8872430e3375127e0859947f6 -> names run0
+      state_meta key gateway.admission.result.v1.b6eb400d731743c9b1f5de59b0ab42e1 -> names run0,compacted
+  system_prompts                     +2 -0  names none x2
+second launch: carry search kept both (no rebuild); its store against the first's:
+run sessions: ['local-8bbb88a4f012da3a997274b7c10a7ee391d3c85312cbf8e95a254d8409455cf2'] admissions: ['b0d1c9929a5944a1921db08f93d3f333'] workers: []
+  gateway_heartbeats                 +1 -0  names none x1
+  gateway_routing                    +2 -2  entry_jsoninrun0, session_keyinrun0 x2
+  messages                           +4 -6  session_id=run0 x2; platform_message_id=adm0, session_id=run0 x1; contentinfailed, session_id=run0 x1
+  messages_fts                       +3 -5  names none x2; contentinfailed x1
+  messages_fts_data                  +7 -2  names none x7
+  messages_fts_docsize               +4 -6  names none x4
+  messages_fts_idx                   +5 -0  names none x5
+  messages_fts_trigram               +1 -2  names none x1
+  messages_fts_trigram_data          +5 -2  names none x5
+  messages_fts_trigram_docsize       +3 -4  names none x3
+  messages_fts_trigram_idx           +3 -0  names none x3
+  runtime_epoch                      +1 -1  names none x1
+  session_admissions                 +1 -1  admission_id=adm0, lineage_jsoninrun0, target_session_id=run0 x1
+  session_model_usage                +1 -1  session_id=run0 x1
+  sessions                           +1 -1  chat_id=run0, id=run0, origin_jsoninrun0, session_keyinrun0 x1
+  sqlite_sequence                    +2 -2  names none x2
+  state_meta                         +2 -2  keyinrun0, valueinrun0 x1; keyinadm0, valueinfailed, valueinrun0 x1
+      state_meta key gateway.local_policy.v1:local-8bbb88a4f012da3a997274b7c10a7ee391d3c85312cbf8e95a254d840945 -> names run0
+      state_meta key gateway.admission.result.v1.b0d1c9929a5944a1921db08f93d3f333 -> names run0,failed
+residue of the earlier run's ['b6eb400d731743c9b1f5de59b0ab42e1', 'local-507622ddddb2c39ce812607c805bd1918ae8872430e3375127e0859947f65f65'] -> none
+# At the bound, on two VM cores of their own, two runs: a fresh run in a box that ran before. The store holds the
+# sixteen archives above, taken in, beside the earlier run's own session, live with its admission, keys and a
+# route: the steered fixture's, then one of SessionPlainMaxBytes. The fresh run's search, handed the sixteen
+# unchanged, then (from the same store) one of them changed; then the earlier session's rows left by id. The
+# store's file keeps its size, SQLite reusing the pages the delete freed.
+  fresh after a run (steered), unchanged: search crewlet-carry ok 16 in 0.3 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (steered), one changed: search crewlet-carry ok 16 in 10.4 s, store 735 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (at the bound), unchanged: search crewlet-carry ok 16 in 39.1 s, store 1401 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (at the bound), one changed: search crewlet-carry ok 16 in 70.0 s, store 1401 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (steered), unchanged: search crewlet-carry ok 16 in 0.3 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (steered), one changed: search crewlet-carry ok 16 in 11.3 s, store 735 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (at the bound), unchanged: search crewlet-carry ok 16 in 35.9 s, store 1401 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (at the bound), one changed: search crewlet-carry ok 16 in 66.7 s, store 1401 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved), earlier rows left 0

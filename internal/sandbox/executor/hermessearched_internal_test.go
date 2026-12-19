@@ -124,14 +124,14 @@ func hermesRestored(t *testing.T) (db string) {
 // AND NO OTHER: a searched session is taken in beside the continued one, its
 // messages numbered past the store's, so both full-text indexes find its
 // words; one already there is named in_store; one an earlier run took in that
-// this launch does not hand is gone; a session no record names is built away;
+// this launch does not hand is gone; a session no record names is deleted;
 // a fresh session's store holds the searched ones alone, or none; and the
 // run's pack carries nothing of another's, not even a key.
 //
-// Mutation: skip the rebuild of a store holding a session nothing names,
-// number the messages from their archive's ids, keep the store of a fresh
-// run, take or misname a member a session of which is there, or drop the
-// dump's filter on keys naming another session, and a row goes red.
+// Mutation: keep a session nothing names, or delete one of the run's tree
+// beside it, number the messages from their archive's ids, keep the store of
+// a fresh run, take or misname a member a session of which is there, or drop
+// the dump's filter on keys naming another session, and a row goes red.
 func TestAHermesStoreHoldsItsSessionAndTheSessionsItWasHandedAlone(t *testing.T) {
 	t.Parallel()
 	db := hermesRestored(t)
@@ -169,7 +169,7 @@ db.commit()`
 	if !strings.Contains(dump, "steer me") {
 		t.Error("the pack of the run's session lost its own rows")
 	}
-	// A SESSION NO RECORD NAMES, such as one an older run left: built away.
+	// A SESSION NO RECORD NAMES, such as one an older run left: deleted, and the run's own kept.
 	if err := os.Remove(hermesHeld(db)); err != nil {
 		t.Fatal(err)
 	}
@@ -195,26 +195,17 @@ db.commit()`
 	})
 }
 
-// hermesDelegation is a row of the store's async_delegations, which no pack
-// carries: one the store holds after a search is the store as the run left
-// it, never one a search built again.
+// hermesDelegation is a row of the store's async_delegations naming the
+// session argv[3], which no pack carries and no delete clears: one the store
+// holds after a search is the store as the run left it, never one a search
+// built again, and one naming a session to delete refuses its delete.
 const hermesDelegation = `import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
 if sys.argv[2] == "add":
     db.execute("insert into async_delegations (delegation_id, origin_session, state, dispatched_at, updated_at) "
-               "values ('d-1', ?, 'done', 1, 1)", (sys.argv[3],))
+               "values (?, ?, 'done', 1, 1)", ("d-" + sys.argv[3][-12:], sys.argv[3]))
     db.commit()
 print(db.execute("select count(*) from async_delegations").fetchone()[0])`
-
-// hermesAdmission adds a row of the store's session_admissions naming the
-// session argv[2], which Hermes's runtime ledger guard holds a session to:
-// one named so is never deleted.
-const hermesAdmission = `import sqlite3, sys
-db = sqlite3.connect(sys.argv[1])
-db.execute("insert into session_admissions (admission_id, request_id, principal_id, target_session_id, "
-           "lineage_json, payload_json, payload_digest, intent, status) "
-           "values ('a-1', 'r-1', 'p-1', ?, '[]', '{}', 'd', 'queue', 'queued')", (sys.argv[2],))
-db.commit()`
 
 // A HERMES STORE KEEPS THE SESSIONS IT TOOK IN, RECONCILED IN PLACE: a launch
 // handing the same archive keeps its session unread, one handing it changed
@@ -294,13 +285,103 @@ print(db.execute("select count(*) from system_prompts").fetchone()[0])`
 		db := hermesRestored(t)
 		py(t, hermesDelegation, db, "add", hermesContinuedID)
 		hermesSearch(t, db, hermesFixtureTitle, hermesSearchDir(t, "session-compacted.jsonl"))
-		py(t, hermesAdmission, db, hermesSearchedID)
+		py(t, hermesDelegation, db, "add", hermesSearchedID)
 		got, out := hermesSearch(t, db, hermesFixtureTitle, t.TempDir())
-		if got != "crewlet-carry ok 0\n" || !strings.HasPrefix(out, "removed a0\nunremoved Refused to delete a session") {
+		if got != "crewlet-carry ok 0\n" ||
+			!strings.HasPrefix(out, "removed a0\nunremoved async_delegations.origin_session still names "+hermesSearchedID) {
 			t.Errorf("search answered %q and wrote %q, want the refused delete said", got, out)
 		}
 		if ids := hermesStoreIDs(t, db); ids != hermesContinuedID || py(t, hermesDelegation, db, "count") != "0" {
 			t.Errorf("the store holds %q, want it built again from the run's session alone", ids)
+		}
+	})
+}
+
+// hermesLiveRows adds to the store at argv[1] the rows a run writes beside
+// what its pack carries (measured.txt): a route and, delegating, a worker with
+// its receipt and key, each naming the session argv[2]; and prints its
+// admissions, which name it.
+const hermesLiveRows = `import json, sqlite3, sys
+db, sid = sqlite3.connect(sys.argv[1]), sys.argv[2]
+db.execute("insert into gateway_routing (scope, session_key, entry_json, updated_at) values ('', ?, ?, 1)",
+           ("agent:main:local:dm:" + sid, json.dumps({"session_id": sid})))
+db.execute("insert into worker_executions values ('x-5ce85016f900', ?, 'child', 1, 1, 'terminal', 'd', 1)", (sid,))
+db.execute("insert into worker_receipts values ('x-5ce85016f900', 1, 'd', '{}')")
+db.execute("insert into state_meta (key, value) values ('gateway.worker.v1.x-5ce85016f900', '{}')")
+db.commit()
+print(" ".join(r[0] for r in db.execute("select admission_id from session_admissions where target_session_id = ?", (sid,))))`
+
+// hermesNaming answers the tables of the store at argv[1] a row of which
+// holds any of argv[2:] in any column.
+const hermesNaming = `import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+left = set()
+for (table,) in db.execute("select name from sqlite_master where type = 'table'").fetchall():
+    try:
+        rows = db.execute('select * from "%s"' % table).fetchall()
+    except sqlite3.Error:
+        continue
+    left.update(table for r in rows for v in r if isinstance(v, str) and any(i in v for i in sys.argv[2:]))
+print(" ".join(sorted(left)))`
+
+// A FRESH RUN IN A BOX THAT RAN BEFORE PAYS ONLY THE DELTA, AND NOTHING OF
+// THE EARLIER RUN STAYS: the earlier run's session, live in the store with
+// its admission, route, worker and keys, is deleted in place by its id with
+// every row naming it, and the searched session held unchanged is kept,
+// unread. A row the delete does not clear refuses it, and the store is built
+// again, so none is left either way.
+//
+// Mutation: build the store again instead, or leave any of the earlier run's
+// admissions, workers, receipts, keys or routes, or the check of what is left
+// naming it, and a row goes red.
+func TestAFreshRunInABoxThatRanBeforePaysOnlyTheDelta(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case reads the store", "install python3")
+	py := func(t *testing.T, script string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command(python, append([]string{"-I", "-c", script}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	compacted := hermesFixture(t, "0.23.3", "session-compacted.jsonl")
+	// The store the earlier run left: its own session, live, and the session it was handed.
+	ran := func(t *testing.T) (db string, earlier []string) {
+		db = hermesRestored(t)
+		got, out := hermesSearch(t, db, hermesFixtureTitle, hermesArchiveDir(t, compacted))
+		if out != "taken a0 "+hermesSearchedID+"\n" {
+			t.Fatalf("the earlier run's search answered %q and wrote %q, want the searched session taken", got, out)
+		}
+		admissions := strings.Fields(py(t, hermesLiveRows, db, hermesContinuedID))
+		if len(admissions) == 0 {
+			t.Fatal("the earlier run's session holds no admission, want the live session a run leaves")
+		}
+		return db, append([]string{hermesContinuedID, "x-5ce85016f900"}, admissions...)
+	}
+	db, earlier := ran(t)
+	if got, out := hermesSearch(t, db, "", hermesArchiveDir(t, compacted)); got != "crewlet-carry ok 1\n" ||
+		out != "kept a0 "+hermesSearchedID+"\n" {
+		t.Fatalf("the fresh run's search answered %q and wrote %q, want the searched session kept as it is", got, out)
+	}
+	if left := py(t, hermesNaming, append([]string{db}, earlier...)...); left != "" {
+		t.Errorf("the earlier run's session is still named in %s, want no row of it", left)
+	}
+	if held := strings.Fields(hermesStoreHolds(t, db)); len(held) != 4 || held[0] != hermesSearchedID || held[1] == "0" {
+		t.Errorf("the fresh run's store holds %q, want the searched session alone, found", held)
+	}
+
+	t.Run("a row the delete does not clear", func(t *testing.T) {
+		db, earlier := ran(t)
+		py(t, hermesDelegation, db, "add", hermesContinuedID)
+		got, out := hermesSearch(t, db, "", hermesArchiveDir(t, compacted))
+		want := "unremoved async_delegations.origin_session still names " + hermesContinuedID
+		if got != "crewlet-carry ok 1\n" || !strings.HasPrefix(out, want) ||
+			!strings.HasSuffix(out, "\ntaken a0 "+hermesSearchedID+"\n") {
+			t.Fatalf("search answered %q and wrote %q, want the refused delete said and the store built again", got, out)
+		}
+		if left := py(t, hermesNaming, append([]string{db}, earlier...)...); left != "" {
+			t.Errorf("the earlier run's session is still named in %s, want no row of it", left)
 		}
 	})
 }

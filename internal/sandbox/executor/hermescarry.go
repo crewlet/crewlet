@@ -386,7 +386,8 @@ func (Hermes) searchesSessions() bool { return true }
 // script's `search`, under [hermesFloor]'s schema alone. The store keeps what
 // it took in between runs, named with each archive's digest at
 // [Paths.HermesSearchedHeld], so a run takes in only what is new or changed
-// and deletes only what is no longer handed. Each one not taken, with why, is
+// and deletes only what is no longer handed and an earlier run's own
+// sessions, with every row naming them. Each one not taken, with why, is
 // in srch for the run's record, and a delete the store refused in srchun. A
 // store it cannot make so is said, and left as the gate made it. Why:
 // code-sandbox.md, "Hermes searches the seat's other sessions".
@@ -412,7 +413,7 @@ func hermesSearched(paths Paths, searched []sandbox.SearchedSession) string {
 	line(`  fi`)
 	line(`  [ ! -f %s ] || srch=$(sed -n 's/^skipped \([A-Za-z0-9_-]*\) \([a-z_]*\)$/\1:\2/p' %s | tr '\n' ' ')`, out, out)
 	line(`  [ ! -f %s ] || srchun=$(sed -n 's/^unremoved //p' %s | head -n 1 | cut -c1-%d)`, out, out, searchUnremovedMax)
-	line(`  [ -z "$srchun" ] || echo "crewlet: the seat's other sessions this run was not handed could not be deleted from the Hermes store, so it was built again from this run's session: $srchun" >&2`)
+	line(`  [ -z "$srchun" ] || echo "crewlet: the sessions of the Hermes store this run neither continues nor was handed could not be deleted, so it was built again from this run's session: $srchun" >&2`)
 	line(`  for f in %s/*; do [ ! -e "$f" ] || srch="$srch ${f##*/}:%s"; done`, in, executorkeep.SearchedNotTaken)
 	index := q(paths.HermesSessions())
 	line(`  { [ "$k" != yes ] || grep "^$sid " %[1]s 2> /dev/null; } > %[1]s.next; mv -f %[1]s.next %[1]s`, index)

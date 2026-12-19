@@ -228,12 +228,13 @@ def search(db_path, title, archives, held_path, out_path):
     reconciled in place against what held_path says earlier runs took in ([held]): an archive held under the same
     name and digest is kept as it is, unread; one no longer handed, or changed, has its sessions deleted
     ([forget]); and only the rest are read and taken in ([adopt]), each read and removed before the next. No id of
-    the tree is ever deleted, so a session an earlier run took in and this run continues stays. A store holding a
-    session neither the tree nor held_path names is built again from the tree's dump as a restore builds one, or
-    removed where there is no tree, so every fresh run starts from a store of its own; so is one whose deletes
-    are refused, said as `unremoved WHY`; and a fresh run's store left holding none is removed. A rebuild an
-    earlier run left half done is removed first. out_path gets `taken NAME ID...`, `kept NAME ID...`, `removed
-    NAME` and `skipped NAME WHY`, each written as it is decided. Answers `ok N`, N the archives taken in or kept."""
+    the tree is ever deleted, so a session an earlier run took in and this run continues stays. A session neither
+    the tree nor held_path names, an earlier run's own, is deleted in the same transaction, so every fresh run
+    starts from a store of its own. A store whose deletes are refused, said as `unremoved WHY`, is built again
+    from the tree's dump as a restore builds one, or removed where there is no tree; and a fresh run's store left
+    holding none is removed. A rebuild an earlier run left half done is removed first. out_path gets `taken NAME
+    ID...`, `kept NAME ID...`, `removed NAME` and `skipped NAME WHY`, each written as it is decided. Answers `ok
+    N`, N the archives taken in or kept."""
     rebuilt, staged, policy = db_path + ".searched", db_path + ".searched.jsonl", db_path + ".searched.policy"
     for path in (rebuilt, staged, policy):
         if os.path.lexists(path):
@@ -256,20 +257,19 @@ def search(db_path, title, archives, held_path, out_path):
             out.flush()
         # Every id the tree holds is the run's own, whoever took it in first.
         was = {name: (digest, [i for i in ids if i not in own]) for name, (digest, ids) in was.items()}
-        if present - own - {i for _, ids in was.values() for i in ids}:
-            was = alone(db_path, title, held_path, rebuilt, staged, policy)
-        keep, drop = {}, []
+        # A session neither the tree nor the record names is an earlier run's own: deleted with the rest.
+        keep, drop = {}, sorted(present - own - {i for _, ids in was.values() for i in ids})
         for name, (digest, ids) in was.items():
             if ids and digests.get(name) == digest and set(ids) <= present:
                 keep[name] = (digest, ids)
             else:
-                gone = [(name, i) for i in ids if i in present]
+                gone = [i for i in ids if i in present]
                 drop.extend(gone)
                 if gone and (name not in handed or digests.get(name) != digest):
                     say("removed %s" % name)
         if drop:
             try:
-                forget(db_path, [i for _, i in drop])
+                forget(db_path, drop)
             except sqlite3.Error as err:
                 say("unremoved %s" % " ".join(str(err).split()))
                 keep = alone(db_path, title, held_path, rebuilt, staged, policy)
@@ -455,11 +455,13 @@ def adopt(archive, db_path, before_commit):
 
 
 def forget(db_path, ids):
-    """The sessions ids deleted from the store at db_path, with their messages, their usage and the system prompts
-    no session left names, in one transaction, foreign keys held: Hermes's own triggers take each message out of
-    the full-text indexes as it goes (before its session, which the trigram index's trigger reads), and its
-    runtime ledger's guard refuses a session an admission or a worker names, which a taken one never is. Where
-    any delete is refused none is made, and the error is raised. Answers how many sessions were deleted."""
+    """The sessions ids deleted from the store at db_path with every row 0.23.3 keys by one (measured: the rows a
+    run writes, testdata/hermes/0.23.3/searched/measured.txt), in one transaction, foreign keys held: their
+    admissions and workers first, which its runtime ledger's guard refuses a session's delete beside; state_meta's
+    keys naming one, an admission or a worker; their routes; their messages, which Hermes's own triggers take out
+    of the full-text indexes, before their sessions, which the trigram index's trigger reads; their usage; and the
+    system prompts no session left names. A row left naming one ([naming]) refuses them all, as any refused
+    delete does: none is made, and the error is raised. Answers how many sessions were deleted."""
     marks = ",".join("?" * len(ids))
     db = sqlite3.connect(db_path, isolation_level=None)
     try:
@@ -467,12 +469,27 @@ def forget(db_path, ids):
         db.execute("begin immediate")
         hashes = [r[0] for r in db.execute("select distinct system_prompt_hash from sessions where id in (%s) and "
                                             "system_prompt_hash is not null" % marks, ids)]
+        admitted = [r[0] for r in db.execute("select admission_id from session_admissions where target_session_id "
+                                             "in (%s)" % marks, ids)]
+        workers = [r[0] for r in db.execute("select execution_id from worker_executions where session_id in (%s)"
+                                            % marks, ids)]
+        named = list(ids) + admitted + workers
+        db.executemany("delete from worker_receipts where execution_id = ?", [(w,) for w in workers])
+        db.execute("delete from worker_executions where session_id in (%s)" % marks, ids)
+        db.execute("delete from session_admissions where target_session_id in (%s)" % marks, ids)
+        db.executemany("delete from state_meta where instr(key, ?) > 0", [(n,) for n in named])
+        # Routed by the session its entry names, as 0.23.3's retire_routes reads it; malformed, it names none.
+        db.execute("delete from gateway_routing where case when json_valid(entry_json) then "
+                   "json_extract(entry_json, '$.session_id') end in (%s)" % marks, ids)
         db.execute("delete from messages where session_id in (%s)" % marks, ids)
         db.execute("delete from session_model_usage where session_id in (%s)" % marks, ids)
         deleted = db.execute("delete from sessions where id in (%s)" % marks, ids).rowcount
         if hashes:
             db.execute("delete from system_prompts where hash in (%s) and hash not in (select system_prompt_hash "
                        "from sessions where system_prompt_hash is not null)" % ",".join("?" * len(hashes)), hashes)
+        left = naming(db, ids)
+        if left:
+            raise sqlite3.IntegrityError("%s.%s still names %s after its delete" % left)
         db.execute("commit")
     except sqlite3.Error:
         if db.in_transaction:
@@ -481,6 +498,28 @@ def forget(db_path, ids):
     finally:
         db.close()
     return deleted
+
+
+# A column holding a session's id or key by its name: what a row naming a session is told by, wherever no foreign
+# key on the column already refuses a deleted session.
+SESSION_COLUMN = re.compile(r"session|chat_id|conversation_id")
+
+
+def naming(db, ids):
+    """The first (table, column, id) of the store's tables whose row still names one of ids in a column
+    [SESSION_COLUMN] tells; None where none does. A table a run writes that [forget] does not clear (an async
+    delegation's) so refuses its delete, and the store is built again rather than keep the row."""
+    tables = [r[0] for r in db.execute("select name from sqlite_master where type = 'table' and name not like "
+                                       "'sqlite_%' and sql not like 'CREATE VIRTUAL TABLE%'")]
+    for table in tables:
+        keyed = {r[3] for r in db.execute('pragma foreign_key_list("%s")' % table)}
+        for column in (r[1] for r in db.execute('pragma table_info("%s")' % table)):
+            if not SESSION_COLUMN.search(column) or column in keyed:
+                continue
+            for i in ids:
+                if db.execute('select 1 from "%s" where instr("%s", ?) > 0 limit 1' % (table, column), (i,)).fetchone():
+                    return table, column, i
+    return None
 
 
 # What 0.23.3's own retirement drops of a settled admission's stored result, its copies of the turn's
