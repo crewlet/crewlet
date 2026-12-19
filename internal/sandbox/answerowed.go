@@ -463,18 +463,18 @@ func (a RecordedAnswer) decodedEvents() []*events.Event {
 	return out
 }
 
-// declinedTo is the status a declined answer puts its run back to: the one the
-// record took it out of — awaiting, or reseed when the pause reaper had
-// already reclaimed the box. A record this build did not write names no
-// status a question can wait in, and awaiting is the one every reader takes a
-// parked run in; the box record beside it still says whether there is a
-// checkout to continue in.
 // parked reports whether the answer was recorded on a run parked on its
 // question, so a claim of it is a resume's; one recorded while the run was
 // held reaches the agent as a note, and a claim on that run is a collection's,
 // which dying never revives (ADR-0213).
 func (a RecordedAnswer) parked() bool { return slices.Contains(Awaiting, a.From) }
 
+// declinedTo is the status a declined answer puts its run back to: the one the
+// record took it out of — awaiting, or reseed when the pause reaper had
+// already reclaimed the box. A record this build did not write names no
+// status a question can wait in, and awaiting is the one every reader takes a
+// parked run in; the box record beside it still says whether there is a
+// checkout to continue in.
 func (a RecordedAnswer) declinedTo() string {
 	if slices.Contains(Awaiting, a.From) {
 		return a.From

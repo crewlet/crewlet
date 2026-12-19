@@ -75,7 +75,7 @@ func TestAPutQuestionPacesOnlyABoxAtRest(t *testing.T) {
 }
 
 // A HELD RUN'S QUESTION IS PUT ONCE, ACROSS A FAILED PUBLISH: the claim outlives
-// the failure, the next report's put finishes it under the job's own event id,
+// the failure, the next report's put finishes it under the question's event id,
 // which the broker collapses with any earlier copy, and every put after finds
 // it put. The run is announced held, not paused, and goes on running.
 //

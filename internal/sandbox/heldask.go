@@ -257,8 +257,9 @@ func heldPutEventID(turnID, launch string, asked coord.Stored[coord.InRuns]) uui
 
 // PutHeld puts the question job launch of run turnID asked a person to its
 // audience while the run is held ([RunHold.ToPut]): claimed, announced under
-// the job's own event id, and marked put with whom it is put to. Nothing to put
-// is no error; a failure leaves the claim for the next report to finish.
+// the question's own event id ([heldPutEventID]), and marked put with whom it
+// is put to. Nothing to put is no error; a failure leaves the claim for the
+// next report to finish.
 func (c *Coordinator) PutHeld(ctx context.Context, turnID, launch string) error {
 	found, err := c.pending.ClaimPut(ctx, turnID, launch)
 	if err != nil || found != HeldPutClaimed {
