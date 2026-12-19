@@ -1626,7 +1626,7 @@ const noSeatInbox queue.Attachment = 0
 // Mutation, each red: answer from the first member alone (the mixed chains
 // lose a keeper or their note); drop Unkept; drop Elsewhere; tell it of a
 // provider entry or model, or judge the entry's env alone; count a reference
-// that resolves to nothing.
+// that resolves to nothing; read a human seat's chain for a person.
 func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	t.Parallel()
 	agyNote := executor.MemoryNotes([]string{executor.AntigravityCLIName})
@@ -1715,12 +1715,13 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 			}
 			// AND A PERSON READING ITS HARNESS MEMORY IS TOLD THE SAME, of
 			// the same members, by the vendor's words for a person, and
-			// nothing of a human seat or a handle no seat holds.
+			// nothing of a handle no seat holds or of a human seat, though
+			// it names the same chain.
 			var kept []string
 			if tc.want.Elsewhere != "" {
 				kept = executor.VendorMemoryKept([]string{executor.CopilotName})
 			}
-			human := &org.Role{Name: "Ana", Kind: org.KindHuman}
+			human := &org.Role{Name: "Ana", Kind: org.KindHuman, LLM: seat.LLM, Sandbox: seat.Sandbox}
 			c.Org.Roles = append(c.Org.Roles, human)
 			e.epoch.current.Store(c)
 			reads := SeatHarnessMemory{engine: e}
