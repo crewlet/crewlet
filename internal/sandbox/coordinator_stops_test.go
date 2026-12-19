@@ -52,6 +52,46 @@ type entryDrive struct {
 	call func(t *testing.T, rig *coordRig)
 }
 
+// heldAsked has t1's job ask a person, as one held open does.
+func heldAsked(t *testing.T, rig *coordRig) {
+	run, _, _ := rig.pending.Get(t.Context(), "t1")
+	if _, err := rig.pending.RecordAsk(t.Context(), "t1", run.LaunchID, whichBranch()); err != nil {
+		t.Logf("RecordAsk: %v", err)
+	}
+}
+
+// heldPut is [heldAsked] with the question put to its audience.
+func heldPut(t *testing.T, rig *coordRig) {
+	heldAsked(t, rig)
+	run, _, _ := rig.pending.Get(t.Context(), "t1")
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", run.LaunchID); err != nil {
+		t.Logf("PutHeld: %v", err)
+	}
+}
+
+// answersHeld is a reply to t1 read off its seat's held inbox.
+func answersHeld(t *testing.T, rig *coordRig) {
+	if _, err := rig.coordinator.AnswerHeldReply(t.Context(), "swe",
+		chatReply(answerOnTheDM, "the release branch", nil)); err != nil {
+		t.Logf("AnswerHeldReply: %v", err)
+	}
+}
+
+// putsHeld puts t1's question while it is held, and holds a put that did not
+// land to being put again: its hold still owes it ([RunHold.ToPut]).
+func putsHeld(t *testing.T, rig *coordRig) {
+	run, _, _ := rig.pending.Get(t.Context(), "t1")
+	err := rig.coordinator.PutHeld(t.Context(), "t1", run.LaunchID)
+	if err == nil {
+		return
+	}
+	t.Logf("PutHeld: %v", err)
+	after, found, readErr := rig.pending.Get(t.Context(), "t1")
+	if h := after.JobHold(); readErr == nil && found && h.Asked() && h.Ended == "" && !h.Put && !h.ToPut() {
+		t.Errorf("a put that did not land left %+v, want the question owed to the next report", h)
+	}
+}
+
 // coordinatorEntries is EVERY exported [Coordinator] method, with the drives
 // that put a run in front of it.
 //
@@ -132,34 +172,44 @@ var coordinatorEntries = map[string][]entryDrive{
 			}
 		},
 	}},
-	"AnswerHeldReply": {{
-		// A HELD RUN'S PUT QUESTION alone takes it: any other run reads the
-		// reply as no answer, and a refused write leaves it to the next read.
-		name: "a reply on the run's own conversation, read off a busy seat's held inbox",
-		call: func(t *testing.T, rig *coordRig) {
-			if _, err := rig.coordinator.AnswerHeldReply(t.Context(), "swe",
-				chatReply(answerOnTheDM, "the release branch", nil)); err != nil {
-				t.Logf("AnswerHeldReply: %v", err)
-			}
+	"AnswerHeldReply": {
+		{
+			// A HELD RUN'S PUT QUESTION alone takes it: any other run reads the
+			// reply as no answer, and a refused write leaves it to the next read.
+			name: "a reply on the run's own conversation, read off a busy seat's held inbox",
+			call: answersHeld,
 		},
-	}},
-	"PutHeld": {{
-		// THE QUESTION A HELD RUN ASKED, put to its audience: the claim and the
-		// mark are the run's only writes, and a run not held answers nothing to put.
-		name: "a question asked while the run is held",
-		arrange: func(t *testing.T, rig *coordRig) {
-			run, _, _ := rig.pending.Get(t.Context(), "t1")
-			if _, err := rig.pending.RecordAsk(t.Context(), "t1", run.LaunchID, whichBranch()); err != nil {
-				t.Logf("RecordAsk: %v", err)
-			}
+		{
+			// THE QUESTION PUT while the run is held, so the record is the held
+			// answer's own: recorded on the running job, or left to the next read.
+			name:    "a reply to a held run's put question",
+			arrange: heldPut,
+			call:    answersHeld,
 		},
-		call: func(t *testing.T, rig *coordRig) {
-			run, _, _ := rig.pending.Get(t.Context(), "t1")
-			if err := rig.coordinator.PutHeld(t.Context(), "t1", run.LaunchID); err != nil {
-				t.Logf("PutHeld: %v", err)
-			}
+	},
+	"PutHeld": {
+		{
+			// THE QUESTION A HELD RUN ASKED, put to its audience: the claim and
+			// the mark are the run's only writes, and a refused one leaves the
+			// question to put at the next report.
+			name:    "a question asked while the run is held",
+			arrange: heldAsked,
+			call:    putsHeld,
 		},
-	}},
+		{
+			// CLAIMED BY AN ENGINE THAT STOPPED before its mark: finished here, or
+			// left to put again.
+			name: "a question whose put another engine claimed",
+			arrange: func(t *testing.T, rig *coordRig) {
+				heldAsked(t, rig)
+				run, _, _ := rig.pending.Get(t.Context(), "t1")
+				if _, err := rig.pending.ClaimPut(t.Context(), "t1", run.LaunchID); err != nil {
+					t.Logf("ClaimPut: %v", err)
+				}
+			},
+			call: putsHeld,
+		},
+	},
 	"HeldAnswer": {{
 		// A READ OF THE ROW IT IS HANDED, writing nothing: it cannot move a run.
 		name: "the answer a held run was given, opened for its hold to say",
