@@ -267,8 +267,9 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 		}
 	}
 	body, size, err := box.OpenRange(ctx, c.path, c.lines.taken, c.readBytes)
-	if err == nil && size < c.lines.taken {
-		// SHRUNK: the record was written anew, and is read again from its start.
+	if err == nil && size < max(c.lines.taken, c.rewoundFrom) {
+		// SHRUNK below what it held, a line read again included: the record was
+		// written anew, and is read again from its start.
 		_ = body.Close()
 		if err = c.restart(ctx, box, paths); err == nil {
 			body, size, err = box.OpenRange(ctx, c.path, 0, c.readBytes)
