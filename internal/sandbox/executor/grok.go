@@ -184,16 +184,17 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		floorArgs(grokSupported()), grokSupported(), grokSupported())
 	line(`p=%s`, q(paths.Brief()))
 	b.WriteString(grokSessionGate(session, paths, freshSessionWiring(req, session) != nil))
+	b.WriteString(hookHoldGate(req, session, paths))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$v" > %s`,
 		q(paths.SessionRecord()))
 	// THE MAIN SESSION NAMED for the note hooks, which fire in a subagent's
 	// session too and take or report only in this one ([Paths.GrokThread]).
-	if req.Steer.Set() || req.SkillLoads.Set() {
-		line(`printf '%%s\n' "$s" > %s || echo 'crewlet: the session could not be named to the note hooks, so the run takes no notes and reports no skill load' >&2`,
+	if req.Steer.Set() || req.SkillLoads.Set() || req.Hold != "" {
+		line(`printf '%%s\n' "$s" > %s || echo 'crewlet: the session could not be named to the note hooks, so the run takes no notes, reports no skill load and asks nothing at its finish' >&2`,
 			q(paths.GrokThread()))
 		// THE NOTE HELPER EXECUTABLE, which every hook runs by its path: the
 		// box writes it as a plain file ([writeNoteHelper]).
-		line(`chmod 0755 %s || echo 'crewlet: the note helper could not be made executable, so the run takes no notes and reports no skill load' >&2`,
+		line(`chmod 0755 %s || echo 'crewlet: the note helper could not be made executable, so the run takes no notes, reports no skill load and asks nothing at its finish' >&2`,
 			q(paths.GrokNoteHelper()))
 	}
 	// IN THE BOX HOME, the run's working directory.
@@ -225,6 +226,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	watch, unwatch := overWatch(paths, grokOver(paths), overInterrupt)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	b.WriteString(unwatch)
+	b.WriteString(holdStops(paths))
 	line(`grokput; trap - EXIT TERM INT HUP`)
 	// BEFORE THE DAEMON LINES' MARK, after which every line is a log's.
 	b.WriteString(grokMemoryWritten(paths))
@@ -1099,7 +1101,8 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	// with the nested hook; a box with none starts without them, its gate
 	// saying so, unless notes or loads need it.
 	nested := true
-	if err = writeNoteHelper(ctx, box, paths.GrokNoteHelper()); errors.Is(err, errNoHelperBuild) && !notes && !loads {
+	if err = writeNoteHelper(ctx, box, paths.GrokNoteHelper()); errors.Is(err, errNoHelperBuild) && !notes && !loads &&
+		req.Hold == "" {
 		nested = false
 	} else if err != nil {
 		return "", err
@@ -1108,7 +1111,8 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err = box.WriteFile(ctx, paths.GrokCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
-	contract := grokHooks(paths, notes, loads, req.Skills)
+	hold := req.Hold != ""
+	contract := grokHooks(paths, notes, loads, hold, req.Limits.MaxTurns, req.Skills)
 	own, err := grokConfig(req.MCPServers, nonce, paths.GrokRules(), contract+grokNestedHook(paths, nested))
 	if err != nil {
 		return "", err
@@ -1134,7 +1138,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err = writeGrokSkills(ctx, box, req.Skills, paths); err != nil {
 		return "", err
 	}
-	if notes || loads {
+	if notes || loads || hold {
 		take, terr := hookTakeConfig(req.MCPServers, req.Steer, req.SkillLoads, paths.GrokSkills())
 		if terr != nil {
 			return "", terr
@@ -1161,7 +1165,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		// THE FRESH SESSION'S SETTINGS NAME THE RULES DIRECTORY ITS FILE IS
 		// MOVED INTO ([grokSessionGate]), the run's own.
 		freshOwn, ferr := grokConfig(f.MCPServers, freshNonce, paths.GrokRules(),
-			grokHooks(paths, notes, loads, req.Skills)+grokNestedHook(paths, nested))
+			grokHooks(paths, notes, loads, hold, req.Limits.MaxTurns, req.Skills)+grokNestedHook(paths, nested))
 		if ferr != nil {
 			return "", ferr
 		}
@@ -1172,7 +1176,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		if err = box.WriteFile(ctx, paths.GrokConfigFresh(), fresh); err != nil {
 			return "", fmt.Errorf("executor: writing Grok Build's settings for a new session: %w", err)
 		}
-		if notes || loads {
+		if notes || loads || hold {
 			take, terr := hookTakeConfig(f.MCPServers, f.Steer, f.SkillLoads, paths.GrokSkills())
 			if terr != nil {
 				return "", terr
@@ -1183,6 +1187,9 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		}
 	}
 	if err = grokServersHeld(ctx, box, req, paths, grokNames(req.MCPServers, nonce), freshNames); err != nil {
+		return "", err
+	}
+	if err = writeHookHold(ctx, box, req, session, paths); err != nil {
 		return "", err
 	}
 	if err = box.WriteFile(ctx, paths.Brief(), []byte(briefNotACommand(req.Brief))); err != nil {

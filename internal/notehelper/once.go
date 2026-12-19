@@ -49,6 +49,7 @@ var oneShots = map[string]oneShot{
 	"codex-hold":        {run: runCodexHold},
 	"codex-alive":       {run: runCodexAlive},
 	"hold-stdio":        {run: runHoldStdio},
+	"hook-beat":         {run: runHookBeat},
 	"agy-save":          {run: runAgySave},
 	"copilot-launch":    {run: runCopilotLaunch, config: true},
 	"copilot-nested":    {run: runCopilotNested, config: true},
@@ -85,6 +86,7 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.IntVar(&f.after, "after", -1, "")
 	set.StringVar(&f.undelivered, "undelivered", "", "")
 	set.StringVar(&f.holdEnv, "hold-env", "", "")
+	set.StringVar(&f.holdFile, "hold-file", "", "")
 	set.StringVar(&f.tries, "tries", "", "")
 	set.StringVar(&f.say, "say", "", "")
 	set.IntVar(&f.said, "said", 0, "")
@@ -93,6 +95,19 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.BoolVar(&f.working, "working", false, "")
 	set.BoolVar(&f.tells, "tells", false, "")
 	set.BoolVar(&f.deaf, "deaf", false, "")
+	set.IntVar(&f.hookSeconds, "hook-seconds", 0, "")
+	set.StringVar(&f.beat, "beat", "", "")
+	set.StringVar(&f.beatNonce, "beat-nonce", "", "")
+	set.StringVar(&f.ended, "ended", "", "")
+	set.StringVar(&f.report, "report", "", "")
+	set.StringVar(&f.pointer, "pointer", "", "")
+	set.StringVar(&f.asking, "asking", "", "")
+	set.StringVar(&f.askingNonce, "asking-nonce", "", "")
+	set.StringVar(&f.stream, "stream", "", "")
+	set.StringVar(&f.fired, "fired", "", "")
+	set.StringVar(&f.children, "children", "", "")
+	set.StringVar(&f.daemonStart, "daemon-start", "", "")
+	set.StringVar(&f.daemonLogs, "daemon-logs", "", "")
 	f.digests = digestFlag{}
 	set.Var(f.digests, "skill-digest", "")
 	set.StringVar(&f.rollout, "rollout", "", "")
