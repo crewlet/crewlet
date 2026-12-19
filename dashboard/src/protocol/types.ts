@@ -5789,8 +5789,8 @@ export interface ExecutorBrowserAnswer {
 /**
  * A frame's metadata as a box's browser sent it (`browser.FrameMeta`): the
  * boot and number it was made under, the tab it shows, how and when it was
- * taken, its JPEG's size, the page's layout it maps a point through, and its
- * bytes.
+ * taken, its JPEG's size, the page's layout it maps a point through, its
+ * bytes, and the batches of a person's input it is the first to show, if any.
  */
 export interface BrowserFrameMeta {
   v: number;
@@ -5808,6 +5808,19 @@ export interface BrowserFrameMeta {
   offset_top: number;
   page_scale: number;
   bytes: number;
+  batch?: BrowserBatchTag;
+}
+
+/**
+ * The batches of a person's input a frame is the first to show
+ * (`browser.BatchTag`): the `seqs` of `epoch`'s, rising, and `box_ms` from the
+ * box's relay handing the last of them over to the frame, by the box's clock,
+ * never compared with another.
+ */
+export interface BrowserBatchTag {
+  epoch: number;
+  seqs: number[];
+  box_ms: number;
 }
 
 /**
@@ -5929,7 +5942,8 @@ export interface BrowserHandedBack {
 /**
  * A batch of a person's input (`POST /executors/{turn_id}/browser/input`):
  * the hold as a renewal names it, the batch's number in the hold, the boot its
- * points and ids were read from, and its events, played in order.
+ * points and ids were read from, its events, played in order, and how fast
+ * earlier batches of the hold showed, if any wait to be said.
  */
 export interface BrowserInputBody {
   launch_id: string;
@@ -5938,6 +5952,19 @@ export interface BrowserInputBody {
   seq: number;
   boot: string;
   events: BrowserInputEvent[];
+  latency?: BrowserLatencySample[];
+}
+
+/**
+ * How fast an earlier batch of the hold showed on this screen
+ * (`browser.LatencySample`): whole milliseconds from the first thing the person
+ * did of it, or their word where it waited on one, to the first paint showing
+ * it, of the frame whose tag lists it or, where this screen never painted that
+ * one, of the next it painted. Numbers alone, never a word of what it carried.
+ */
+export interface BrowserLatencySample {
+  seq: number;
+  key_to_paint_ms: number;
 }
 
 /** The frame a point was read from (`browser.FrameRef`): its boot and number. */

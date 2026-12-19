@@ -288,13 +288,14 @@
 // poll's answer, which [Job.Checkin] returns to its hub rather than waking it.
 //
 // A tenure keeps two measures of its newest [MaxHoldSamples] batches, on two
-// clocks never compared: key_to_paint, the panel's, from a batch's first event
-// to its paint of the frame tagged with it, which the panel hands on beside a
-// later batch and the job takes once the owner step passes; and box, the
-// box's, from its relay handing a batch over to that frame, handed on by the
-// hub from a frame it took as the newest ([Job.Frame]). Each is taken once a
-// batch and only for one the tenure queued, so a repeat, or a figure of no
-// batch of its own, is dropped: a retry answered from the record, or a copy
+// clocks never compared: key_to_paint, the panel's, from the first thing the
+// person did of a batch, or their word where it waited on one, to the first
+// paint showing it, which the panel hands on beside a later batch
+// and the job takes once the owner step passes; and box, the box's, from its
+// relay handing over the newest batch a tag lists to the frame it tags, handed
+// on by the hub from a frame it took as the newest ([Job.Frame]). Each is taken
+// once a batch and only for one the tenure queued, so a repeat, or a figure of
+// no batch of its own, is dropped: a retry answered from the record, or a copy
 // withdrawn, adds none, and the box tags only the first frame showing a batch
 // it applied, so one it gave up at its gap has neither. The trace carries each
 // as its count, p50 and p95 by nearest rank, each a sample, never an average a

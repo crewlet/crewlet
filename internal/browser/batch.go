@@ -29,11 +29,16 @@ const (
 	// BatchRate carries one or two, and sixteen leave room for a panel that
 	// held them through 800 ms of batches.
 	MaxLatencySamples = 16
+	// MaxTagBatches is the most batches one tag lists: the most samples a
+	// panel hands back at once.
+	MaxTagBatches = MaxLatencySamples
 	// MaxLatencyMS bounds a sample and a tag's box_ms: a minute, past the
-	// five seconds a box waits to tag a batch's frame
-	// (internal/browser/boxhelper/live's TagDropMS), so a larger figure is a
-	// clock that jumped, refused rather than averaged. The largest measured
-	// (ADR-0191), a 64-event batch's, was 305 ms, under a hundredth of it.
+	// five seconds a box's frame is posted for while the next waits
+	// (internal/browser/boxhelper/live's FrameGiveUpMS) and the lease a
+	// panel waits at most to send a person's input (internal/coord's
+	// BrowserControlTTL), so a larger figure is a clock that jumped, refused
+	// rather than averaged. The largest measured (ADR-0191), a 64-event
+	// batch's, was 305 ms, under a hundredth of it.
 	MaxLatencyMS = 60_000
 )
 
@@ -345,9 +350,11 @@ func within(v, least, most float64) bool {
 }
 
 // LatencySample is how fast one earlier batch of a person's showed, as their
-// panel measured it and hands it on beside a later batch of the epoch: the
-// Seq it measured, and KeyToPaintMS from its first event to the paint of the
-// frame tagged with it ([BatchTag]), on the panel's clock at both ends.
+// panel measured it and hands it on beside a later batch of the epoch: the Seq
+// it measured, and KeyToPaintMS from the first thing they did of it, or their
+// word where it waited on one, to the first paint showing it, of the frame
+// whose tag ([BatchTag]) lists it or, where the panel never painted that one,
+// of the next it painted, on the panel's clock at both ends.
 type LatencySample struct {
 	Seq          int64 `json:"seq"`
 	KeyToPaintMS int64 `json:"key_to_paint_ms"`

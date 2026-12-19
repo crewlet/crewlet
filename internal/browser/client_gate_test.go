@@ -201,10 +201,12 @@ func TestTheDashboardMapsAPointWithinTheEnginesBound(t *testing.T) {
 // a batch past a bound is refused whole, the person's events with it, and
 // one past the job's bucket is refused too_fast, so the outbox builds and
 // paces every batch at its copies. A copy above the engine's sends batches
-// that sink; one below splits or slows input the engine would take.
+// that sink; one below splits or slows input the engine would take, or drops
+// a measure of how fast it showed.
 //
-// Mutation: put 25 in contract/browser.ts's BROWSER_BATCH_RATE, or 32_768 in
-// BROWSER_BATCH_MAX_BYTES, and this names it.
+// Mutation: put 25 in contract/browser.ts's BROWSER_BATCH_RATE, 32_768 in
+// BROWSER_BATCH_MAX_BYTES or 17 in BROWSER_LATENCY_MAX_SAMPLES, and this
+// names it.
 func TestTheDashboardBatchesInputWithinTheEnginesBounds(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -217,6 +219,8 @@ func TestTheDashboardBatchesInputWithinTheEnginesBounds(t *testing.T) {
 		{"BROWSER_BATCH_MAX_BYTES", browser.MaxBatchBytes},
 		{"BROWSER_TEXT_MAX_CHARS", browser.MaxTextChars},
 		{"BROWSER_WHEEL_MAX", browser.MaxWheelDelta},
+		{"BROWSER_LATENCY_MAX_SAMPLES", browser.MaxLatencySamples},
+		{"BROWSER_LATENCY_MAX_MS", browser.MaxLatencyMS},
 	} {
 		if client := clientNumber(t, c.name); client != c.engine {
 			t.Errorf("contract/browser.ts's %s is %d and the engine's %d: change it to the engine's", c.name,

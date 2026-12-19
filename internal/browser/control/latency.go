@@ -28,9 +28,10 @@ type holdLatency struct {
 // measures is the measures one batch gave a sample of.
 type measures uint8
 
-// The measures: the panel's, from the batch's first event to the paint of the
-// frame showing it on the panel's clock, and the box's, from the relay's
-// handover to that frame on the box's clock.
+// The measures: the panel's, from the first thing the person did of the batch,
+// or their word where it waited on one, to the first paint showing it, on the
+// panel's clock, and the box's, from the relay's handover of the newest batch a
+// tag lists to the frame it tags, on the box's clock.
 const (
 	measureKeyToPaint measures = 1 << iota
 	measureBox
@@ -124,13 +125,13 @@ func (l *holdLatency) latency() *types.HoldLatency {
 }
 
 // Frame takes the tag of a frame its hub took as the newest (internal/browser's
-// BatchTag): the box's figure for the batch it names, kept for that tenure's
-// trace. It never wakes the hub, whose call it is.
+// BatchTag): the box's figure for the newest batch it lists, kept for that
+// tenure's trace. It never wakes the hub, whose call it is.
 func (j *Job) Frame(tag *browser.BatchTag) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed || tag == nil {
 		return
 	}
-	j.latency[tag.Epoch].take(tag.Seq, measureBox, tag.BoxMS)
+	j.latency[tag.Epoch].take(tag.Newest(), measureBox, tag.BoxMS)
 }

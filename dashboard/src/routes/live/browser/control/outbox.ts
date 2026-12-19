@@ -146,6 +146,33 @@
  * to a boot it left, so a view naming one, from a stream behind another, is
  * not a new boot.
  *
+ * # How fast the input shows
+ *
+ * Each batch is stamped with the instant of the first thing the person did of
+ * it, as the DOM event the panel read it from says ([actedAt]), so the wait of
+ * a page too busy to read the event at once counts; what waited on their word,
+ * no earlier than the word, the time they took to give it being theirs. What
+ * goes ahead of a word ([Group.ahead]) waited on none, and keeps its own. A
+ * release made as their hands leave, or in place of what was dropped, is
+ * nothing they did on the page ([Group.theirs]) and dates no batch; one for a
+ * button they let go off the page goes with their let go. The panel says which
+ * batches a frame it painted shows, and when ([Outbox.painted]), as the frame's
+ * tag lists them: those it is the first to show the change of, which only the
+ * box knows. From stamp to paint is the batch's sample, in whole milliseconds,
+ * taken once: numbers alone, never a word of what it carried. It rides the next
+ * batch made, and one is made only once the batch before it is answered or
+ * given up, so a sample goes once both its batch's answer and its paint are
+ * known, in either order; it goes once, whatever becomes of the batch carrying
+ * it. At most `BROWSER_LATENCY_MAX_SAMPLES` ride one batch, the oldest dropped
+ * past that, and only where they fit beside the person's events, else they wait
+ * for the next. The engine refuses a batch whole for one sample it does not
+ * take, the person's events with it, so a sample past `BROWSER_LATENCY_MAX_MS`,
+ * or of another hold, is never sent. A batch no tag lists gives none: it
+ * changed nothing on screen, or was refused. Nor does one holding nothing the
+ * person did, one done before the stream showing it opened (the person had
+ * looked away, and that wait is no screen's), nor a hold's last, which no batch
+ * follows.
+ *
  * Nothing a person types, pastes or copies is logged here.
  */
 
@@ -157,11 +184,19 @@ import {
   BROWSER_BATCH_RATE,
   BROWSER_BATCH_RESULTS,
   BROWSER_INPUT_REFUSALS,
+  BROWSER_LATENCY_MAX_MS,
+  BROWSER_LATENCY_MAX_SAMPLES,
   BROWSER_TEXT_MAX_CHARS,
   BROWSER_WHEEL_MAX,
 } from "~/contract/browser.ts";
+import type { BrowserPaint } from "~/lib/useBrowserStream.ts";
 import { pathSegment, rest, RestError } from "~/protocol/rest.ts";
-import type { BrowserInputBody, BrowserInputEvent, BrowserInputPlayed } from "~/protocol/types.ts";
+import type {
+  BrowserInputBody,
+  BrowserInputEvent,
+  BrowserInputPlayed,
+  BrowserLatencySample,
+} from "~/protocol/types.ts";
 import { namedWaitMs, type ControlState, type ControlStore } from "./store.ts";
 
 /** Why a box refused an event, as its answer names it. */
@@ -446,6 +481,22 @@ interface Group {
    * among what goes ahead of it ([Outbox.ahead]).
    */
   readonly ahead: boolean;
+  /**
+   * The person did it on the page, or gave the word for it: all but a release
+   * made as their hands leave or in place of what was dropped, which stamps no
+   * batch, its instant only when it was made ([Outbox.build]).
+   */
+  readonly theirs: boolean;
+}
+
+/**
+ * When the person did what a DOM event stamped at (its `timeStamp`), on this
+ * page's clock: at, unless the browser gave none or stamps events on another
+ * clock, as one counting from 1970 does, which puts it past now; then now.
+ */
+function actedAt(at: number | undefined): number {
+  const now = performance.now();
+  return at !== undefined && at >= 0 && at <= now ? at : now;
 }
 
 /** events as a group, done now and no act of the person's unless more says. */
@@ -453,9 +504,10 @@ function groupOf(
   events: readonly BrowserInputEvent[],
   more: Partial<Omit<Group, "events" | "bytes">> = {},
 ): Group {
-  const { settle = null, at = performance.now(), act = 0, typed = 0, ahead = false } = more;
+  const { settle = null, at = performance.now(), act = 0, typed = 0 } = more;
+  const { ahead = false, theirs = true } = more;
   const bytes = events.reduce((n, e) => n + jsonBytes(e), 0) + events.length - 1;
-  return { events, bytes, settle, at, act, typed, ahead };
+  return { events, bytes, settle, at, act, typed, ahead, theirs };
 }
 
 /** groups' events, in order. */
@@ -565,6 +617,16 @@ export class Outbox {
    * text typed whole.
    */
   private asked: { ask: InputAsk; groups: readonly Group[] } | null = null;
+  /** Each batch's stamp, by `seq`, where it has one, until a paint measures it ([build]). */
+  private readonly stamps = new Map<number, number>();
+  /** What the hold's batches measured and none has carried yet, the oldest first. */
+  private samples: BrowserLatencySample[] = [];
+  /**
+   * When the person last gave their word ([confirmAsk]), 0 before: what waited
+   * on it is stamped no earlier. A word of an earlier hold floors nothing of a
+   * later one, every act of which comes after it.
+   */
+  private worded = 0;
   private wake: ReturnType<typeof setTimeout> | undefined;
   /** The most a group's events may take in a body: the bound less the largest head a batch has. */
   private readonly room: number;
@@ -608,42 +670,46 @@ export class Outbox {
   }
 
   /**
-   * Queues events to go in one batch, in order; false, queuing none, where
-   * input is not taken ([accepting]), a point was read from another boot's
-   * frame, a text holds more than `BROWSER_TEXT_MAX_CHARS` characters (said),
-   * or they could not fit one batch. A copy goes through [copy].
+   * Queues events to go in one batch, in order, the person having done them at
+   * at, the `timeStamp` of the DOM event they were read from ([actedAt]);
+   * false, queuing none, where input is not taken ([accepting]), a point was
+   * read from another boot's frame, a text holds more than
+   * `BROWSER_TEXT_MAX_CHARS` characters (said), or they could not fit one
+   * batch. A copy goes through [copy].
    */
-  push(events: BrowserInputEvent[]): boolean {
+  push(events: BrowserInputEvent[], at?: number): boolean {
     if (!this.accepting() || events.length === 0 || events.some((e) => e.kind === "copy")) {
       return false;
     }
-    return this.enqueue(events, null);
+    return this.enqueue(events, null, actedAt(at));
   }
 
   /**
    * Queues a copy of the page's selection, then after (a cut's key) in the
-   * same batch; its answer once it plays or is dropped, after the person's word
-   * where it waits on one, and `lost` where it is not queued or not played.
+   * same batch, asked at at as [push] takes it; its answer once it plays or is
+   * dropped, after the person's word where it waits on one, and `lost` where
+   * it is not queued or not played.
    */
-  copy(after: BrowserInputEvent[] = []): Promise<CopyAnswer> {
+  copy(after: BrowserInputEvent[] = [], at?: number): Promise<CopyAnswer> {
     return new Promise((settle) => {
       const queued =
         this.accepting() &&
         !after.some((e) => e.kind === "copy") &&
-        this.enqueue([{ kind: "copy" }, ...after], settle);
+        this.enqueue([{ kind: "copy" }, ...after], settle, actedAt(at));
       if (!queued) settle({ kind: "lost" });
     });
   }
 
   /**
    * Lets go of everything the box may hold down, as the person's hands leave
-   * the browser while the hold goes on: queued last, and only where something,
-   * a modifier an event played with included, would still be held once what is
+   * the browser while the hold goes on, or as they let go of a button off the
+   * page, at at as [push] takes it: queued last, and only where something, a
+   * modifier an event played with included, would still be held once what is
    * in flight, what goes ahead of a word, what waits on it and the rest of the
    * queue have played in turn. Any of that dropped instead is made good
    * ([makeGood]).
    */
-  release(): void {
+  release(at?: number): void {
     if (this.hold === null || !this.playing()) return;
     const ahead = this.ahead();
     const before = [
@@ -655,25 +721,31 @@ export class Outbox {
     if (this.pressedAfter(before).size === 0) return;
     // Never ahead of a word, as one in place of what was dropped may go: what
     // waits on it may press what this lets go of.
-    this.queue.push(groupOf([{ kind: "release" }]));
+    const theirs = at !== undefined;
+    this.queue.push(groupOf([{ kind: "release" }], { at: actedAt(at), theirs }));
     this.pump();
   }
 
   /**
-   * The person gives their word to ask: its id goes, then what waited on it,
-   * ahead of what they did meanwhile. What it asked about and the typing that
-   * runs on from it go within a lease from now; what they did from their first
-   * other act on, within a lease of when they did it. Nothing where ask is no
-   * longer the one asked: a word given to one ask never answers the next.
+   * The person gives their word to ask, at at as [push] takes it: its id goes,
+   * then what waited on it, ahead of what they did meanwhile. What it asked
+   * about and the typing that runs on from it go within a lease of the word;
+   * what they did from their first other act on, within a lease of when they
+   * did it. Nothing where ask is no longer the one asked: a word given to one
+   * ask never answers the next.
    */
-  confirmAsk(ask: InputAsk): void {
+  confirmAsk(ask: InputAsk, at?: number): void {
     const asked = this.asked;
     if (asked?.ask !== ask) return;
     this.asked = null;
-    const at = performance.now();
+    const worded = actedAt(at);
+    this.worded = worded;
     // The box keeps the word past its batch, as long as the module doc says,
     // so what waited may go in a later one.
-    const word = groupOf([{ kind: "confirm_field", field: asked.ask.id }], { act: ++this.acts });
+    const word = groupOf([{ kind: "confirm_field", field: asked.ask.id }], {
+      act: ++this.acts,
+      at: worded,
+    });
     // Behind what goes ahead of a word ([Group.ahead]), which waits on none.
     const ahead = this.queue.slice(0, this.ahead());
     // The word vouches for no click, which played late could act on a page
@@ -681,7 +753,7 @@ export class Outbox {
     const held = [...asked.groups, ...this.queue.slice(ahead.length)];
     const other = held.findIndex((g, i) => i > 0 && g.act > 0 && !g.events.every(typing));
     const vouched = other < 0 ? held.length : other;
-    this.queue = [...ahead, word, ...held.map((g, i) => (i < vouched ? { ...g, at } : g))];
+    this.queue = [...ahead, word, ...held.map((g, i) => (i < vouched ? { ...g, at: worded } : g))];
     this.publish();
     this.pump();
   }
@@ -704,8 +776,25 @@ export class Outbox {
     this.pump();
   }
 
-  /** Queues events as one group, coalesced with the last where it may be; false where they cannot go. */
-  private enqueue(events: BrowserInputEvent[], settle: Settle | null): boolean {
+  /**
+   * A frame is painted on the person's screen (`lib/useBrowserStream.ts`'s
+   * `onPaint`): each batch its tag lists, of the hold, done since that screen's
+   * stream opened and not measured yet, gives its sample.
+   */
+  readonly painted = ({ tag, at, since }: BrowserPaint): void => {
+    if (tag.epoch !== this.hold?.epoch) return;
+    for (const seq of tag.seqs) {
+      const from = this.stamps.get(seq);
+      if (from === undefined || from < since) continue;
+      this.stamps.delete(seq);
+      const ms = Math.round(at - from);
+      if (ms <= BROWSER_LATENCY_MAX_MS) this.samples.push({ seq, key_to_paint_ms: ms });
+    }
+    this.samples = this.samples.slice(-BROWSER_LATENCY_MAX_SAMPLES);
+  };
+
+  /** Queues events done at at as one group, coalesced with the last where it may be; false where they cannot go. */
+  private enqueue(events: BrowserInputEvent[], settle: Settle | null, at: number): boolean {
     for (const e of events) {
       if ((e.kind === "mouse" || e.kind === "wheel") && e.frame.boot !== this.boot) return false;
       if (e.kind === "text" && chars(e.text) > BROWSER_TEXT_MAX_CHARS) {
@@ -716,9 +805,9 @@ export class Outbox {
     const act = events.some(acted) ? ++this.acts : 0;
     // An answer to a page's dialog goes ahead of what waits on a word.
     const ahead = this.asked !== null && answersDialog(events);
-    const group = groupOf(events, { settle, act, ahead });
+    const group = groupOf(events, { settle, act, at, ahead });
     if (events.length > BROWSER_BATCH_MAX_EVENTS || group.bytes > this.room) return false;
-    const coalesced = settle === null && events.length === 1 && this.coalesce(events[0]!, act);
+    const coalesced = settle === null && events.length === 1 && this.coalesce(events[0]!, act, at);
     if (!coalesced) this.queue.splice(ahead ? this.ahead() : this.queue.length, 0, group);
     this.pump();
     return true;
@@ -739,14 +828,18 @@ export class Outbox {
     return ahead > 0 || this.asked ? ahead : this.queue.length;
   }
 
-  /** Runs e, the person's act-th act, into the last group queued where both are one event alike; whether it did. */
-  private coalesce(e: BrowserInputEvent, act: number): boolean {
+  /**
+   * Runs e, the person's act-th act, done at at, into the last group queued
+   * where both are one event alike; whether it did. The group keeps its first
+   * event's instant, but a move, which replaces the one before it.
+   */
+  private coalesce(e: BrowserInputEvent, act: number, at: number): boolean {
     const last = this.queue.at(-1);
     const prev = last?.events.length === 1 && last.settle === null ? last.events[0]! : null;
     if (!last || !prev || prev.kind !== e.kind || heldKeys(prev) !== heldKeys(e)) return false;
     if (prev.kind === "mouse" && e.kind === "mouse") {
       if (prev.action !== "move" || e.action !== "move") return false;
-      this.queue[this.queue.length - 1] = groupOf([e]);
+      this.queue[this.queue.length - 1] = groupOf([e], { at });
       return true;
     }
     if (prev.kind === "wheel" && e.kind === "wheel") {
@@ -766,7 +859,7 @@ export class Outbox {
       const [head, rest] = [added.slice(0, room).join(""), added.slice(room).join("")];
       const joined = { ...prev, text: prev.text + head };
       this.queue[this.queue.length - 1] = groupOf([joined], { ...last, act });
-      if (rest !== "") this.queue.push(groupOf([{ ...e, text: rest }], { act }));
+      if (rest !== "") this.queue.push(groupOf([{ ...e, text: rest }], { act, at }));
       return true;
     }
     return false;
@@ -799,6 +892,8 @@ export class Outbox {
     this.pressed.clear();
     this.unavailable = false;
     this.notice = null;
+    this.stamps.clear();
+    this.samples = [];
   }
 
   /** The browser left its boot: what was queued and asked against it is dropped, and said. */
@@ -936,7 +1031,11 @@ export class Outbox {
     this.wake = setTimeout(() => this.pump(), Math.max(0, Math.ceil(at - performance.now())));
   }
 
-  /** The next batch: whole groups off the queue's head that may go now, within the bounds, one copy at most. */
+  /**
+   * The next batch: whole groups off the queue's head that may go now, within
+   * the bounds, one copy at most, and the samples that wait, where they fit
+   * beside them.
+   */
   private build(): Batch {
     const hold = this.hold!;
     const head = {
@@ -965,9 +1064,20 @@ export class Outbox {
     }
     this.queue = this.queue.slice(groups.length);
     const events = eventsOf(groups);
-    const body: BrowserInputBody = { ...head, events };
+    // `,"latency":[…]` is the object's bytes less its braces, and a comma.
+    const fit = bytes + jsonBytes({ latency: this.samples }) - 1 <= BROWSER_BATCH_MAX_BYTES;
+    const latency = fit ? this.samples.splice(0) : [];
+    const body: BrowserInputBody = { ...head, events, ...(latency.length > 0 && { latency }) };
     Object.freeze(events);
+    Object.freeze(latency);
     Object.freeze(body);
+    // From the first thing the person did of it, never from a release made
+    // for nothing they did ([Group.theirs]), which would date what they did
+    // early. The word floors only what waited on it, never what goes ahead.
+    const did = groups.filter((g) => g.theirs).map((g) => g.at);
+    const first = did.length > 0 ? Math.min(...did) : null;
+    const floored = first === null || groups[0]!.ahead ? first : Math.max(this.worded, first);
+    this.stamp(head.seq, floored);
     const staleAt = Math.min(...groups.filter((g) => g.act > 0).map((g) => g.at)) + hold.lease;
     const batch: Batch = {
       body,
@@ -982,6 +1092,20 @@ export class Outbox {
     };
     this.inflight = batch;
     return batch;
+  }
+
+  /**
+   * Stamps the batch numbered seq at at, or not at all for null, in place of
+   * one that number was freed from, and forgets every stamp too old to give a
+   * sample the engine takes.
+   */
+  private stamp(seq: number, at: number | null): void {
+    this.stamps.delete(seq);
+    if (at !== null) this.stamps.set(seq, at);
+    const oldest = performance.now() - BROWSER_LATENCY_MAX_MS;
+    for (const [s, from] of this.stamps) {
+      if (from < oldest) this.stamps.delete(s);
+    }
   }
 
   private async send(batch: Batch): Promise<void> {
@@ -1155,7 +1279,7 @@ export class Outbox {
   private releaseAt(at: number): void {
     const ahead = this.ahead();
     const first = at < ahead || (this.asked !== null && at <= ahead);
-    this.queue.splice(at, 0, groupOf([{ kind: "release" }], { ahead: first }));
+    this.queue.splice(at, 0, groupOf([{ kind: "release" }], { ahead: first, theirs: false }));
   }
 
   /** The box queued batch, or may have: the idle clock starts again, once a `seq`. */

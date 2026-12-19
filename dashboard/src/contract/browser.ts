@@ -307,6 +307,15 @@ export const BROWSER_TEXT_MAX_CHARS = 2_000;
 export const BROWSER_WHEEL_MAX = 10_000;
 
 /**
+ * The most latency samples one batch carries — `browser.MaxLatencySamples`: a
+ * batch of more, or holding one past the bound below, is refused whole.
+ */
+export const BROWSER_LATENCY_MAX_SAMPLES = 16;
+
+/** The longest a sample says a batch took to show, in ms — `browser.MaxLatencyMS`. */
+export const BROWSER_LATENCY_MAX_MS = 60_000;
+
+/**
  * Why a box refuses one event of a batch, as its `200` names it —
  * `browser.RefusalReasons()`. HELD BY
  * `internal/browser.TestTheDashboardReadsEveryAnswerToABatch`, as are the

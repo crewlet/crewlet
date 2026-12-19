@@ -9,11 +9,18 @@ import {
   BROWSER_BATCH_MAX_BYTES,
   BROWSER_BATCH_MAX_EVENTS,
   BROWSER_BATCH_RATE,
+  BROWSER_LATENCY_MAX_MS,
+  BROWSER_LATENCY_MAX_SAMPLES,
   BROWSER_TEXT_MAX_CHARS,
   BROWSER_WHEEL_MAX,
 } from "~/contract/browser.ts";
 import { sessionRestored } from "~/protocol/signin.ts";
-import type { BrowserControl, BrowserControlTaken, BrowserInputEvent } from "~/protocol/types.ts";
+import type {
+  BrowserControl,
+  BrowserControlTaken,
+  BrowserInputEvent,
+  BrowserLatencySample,
+} from "~/protocol/types.ts";
 import { ENGINE_HEADERS, engineJson } from "~/test/engineAnswer.ts";
 import { outboxOf, type CopyAnswer, type Outbox } from "./outbox.ts";
 import { controlOf, type ControlStore } from "./store.ts";
@@ -43,6 +50,7 @@ interface Body {
   seq: number;
   boot: string;
   events: Record<string, unknown>[];
+  latency?: BrowserLatencySample[];
 }
 
 /** One request the stub heard, its body as sent, and when. */
@@ -2303,5 +2311,475 @@ describe("input waits a lease at most", () => {
     expect(batches().filter((b) => b.seq === 3)).toHaveLength(21);
     expect(batches().at(-1)).toMatchObject({ seq: 3, events: [{ kind: "release" }, move(2)] });
     expect(outbox.state().notice).toBeNull();
+  });
+});
+
+describe("how fast the input shows", () => {
+  /** The panel paints a frame listing the hold's batches of seqs, at at, on a stream open since since. */
+  const paint = (
+    outbox: Outbox,
+    seqs: number[],
+    at: number,
+    { epoch = EPOCH, since = 0 }: { epoch?: number; since?: number } = {},
+  ) => outbox.painted({ tag: { epoch, seqs, box_ms: 90 }, at, since });
+  /** What each batch sent carried of the ones before it. */
+  const carried = () => batches().map((b) => b.latency);
+  /** A key pressed and its batch answered, the bucket full again after. */
+  async function pressed(outbox: Outbox, name: Of<"key">["key"] = "Tab") {
+    outbox.push([key(name)]);
+    await wait(50);
+  }
+
+  // A SAMPLE RUNS FROM THE FIRST THING THE PERSON DID OF A BATCH, not from its
+  // send, and rides the next batch whichever came last, the batch's answer or
+  // its paint: a batch still out carries none, its own least of all. Mutations:
+  // stamp a batch as it is sent, or with its last event; measure a batch only
+  // once it is answered, or only before.
+  test("a sample rides the batch after the one it measured, its answer and its paint in either order", async () => {
+    const { outbox } = await holding();
+    const first = deferred();
+    answer("input", first.promise);
+    outbox.push([button("down")]);
+    await wait(30);
+    outbox.push([key("Enter")]);
+    await wait(40);
+    outbox.push([key("Tab")]);
+    paint(outbox, [1], 45);
+    await wait(10);
+    expect(batches(), "the first still out").toHaveLength(1);
+    first.give(applied(batches()[0]!));
+    await flush();
+    expect(batches()[1]).toMatchObject({ seq: 2, events: [key("Enter"), key("Tab")] });
+    expect(carried()[1], "painted before its answer").toEqual([{ seq: 1, key_to_paint_ms: 45 }]);
+    await pressed(outbox);
+    expect(carried()[2], "answered and not painted").toBeUndefined();
+    paint(outbox, [2], 230);
+    await pressed(outbox);
+    expect(carried()[3], "painted after its answer").toEqual([{ seq: 2, key_to_paint_ms: 200 }]);
+  });
+
+  // ONLY WHAT A TAG LISTS IS MEASURED, ONCE: a batch between two listed drew
+  // nothing or was refused, as the box alone knows, and a frame sent again, or
+  // a second panel's paint of it, measures nothing more. Mutations: measure
+  // every batch at or below the newest listed; measure a batch at each paint.
+  test("only the batches a tag lists are measured, each at its first paint", async () => {
+    const { outbox } = await holding();
+    answer("input", applied, refusedAt(0, "out_of_view"));
+    for (let i = 0; i < 3; i++) await pressed(outbox);
+    paint(outbox, [1, 3], 180);
+    paint(outbox, [1, 3], 400);
+    await pressed(outbox);
+    expect(carried()[3]).toEqual([
+      { seq: 1, key_to_paint_ms: 180 },
+      { seq: 3, key_to_paint_ms: 80 },
+    ]);
+    await pressed(outbox);
+    expect(carried()[4], "sent once").toBeUndefined();
+  });
+
+  // THE TIME A PERSON LOOKED AWAY IS NO SCREEN'S: a batch done before the
+  // stream showing it opened is not measured by it, though a panel watching
+  // all along still measures it. Mutations: measure whatever a tag lists;
+  // forget a batch such a stream shows.
+  test("a batch done before the stream showing it opened is not measured by it", async () => {
+    const { outbox } = await holding();
+    await pressed(outbox);
+    await pressed(outbox);
+    paint(outbox, [1, 2], 8_200, { since: 50 });
+    await pressed(outbox);
+    expect(carried()[2]).toEqual([{ seq: 2, key_to_paint_ms: 8_150 }]);
+    paint(outbox, [1, 2], 240);
+    await pressed(outbox);
+    expect(carried()[3], "by a stream open before it").toEqual([{ seq: 1, key_to_paint_ms: 240 }]);
+  });
+
+  // ONE SAMPLE THE ENGINE DOES NOT TAKE REFUSES THE WHOLE BATCH, the person's
+  // events with it: whole milliseconds, none past the bound (dropped, since a
+  // figure clamped to it would be one nobody measured), and at most as many as
+  // a batch takes, the newest. Mutations: clamp a sample past the bound; send
+  // a fraction; send every sample, or the oldest.
+  test("samples stay within the engine's bounds, the oldest dropped past them", async () => {
+    const { outbox } = await holding();
+    await pressed(outbox);
+    await pressed(outbox);
+    paint(outbox, [1], BROWSER_LATENCY_MAX_MS + 1);
+    paint(outbox, [2], 50 + BROWSER_LATENCY_MAX_MS - 0.4);
+    await pressed(outbox);
+    expect(carried()[2]).toEqual([{ seq: 2, key_to_paint_ms: BROWSER_LATENCY_MAX_MS }]);
+    for (let seq = 4; seq < 4 + BROWSER_LATENCY_MAX_SAMPLES; seq++) await pressed(outbox);
+    const last = 3 + BROWSER_LATENCY_MAX_SAMPLES;
+    const all = Array.from({ length: BROWSER_LATENCY_MAX_SAMPLES + 1 }, (_, i) => i + 3);
+    paint(outbox, all.slice(0, 2), performance.now());
+    paint(outbox, all.slice(2), performance.now());
+    await pressed(outbox);
+    expect(carried()[last]?.map((s) => s.seq)).toEqual(all.slice(1));
+  });
+
+  // THE PERSON'S EVENTS GO FIRST: samples ride only in the room those leave of
+  // the body's bytes, else with the next batch. Mutation: send them whatever
+  // the bytes, and the body passes the bound.
+  test("samples never take a batch past the bound on its bytes", async () => {
+    const { outbox } = await holding();
+    for (let i = 0; i < 5; i++) await pressed(outbox);
+    const out = deferred();
+    answer("input", out.promise);
+    outbox.push([key("Enter")]);
+    await flush();
+    const wide = "\u{1F600}".repeat(BROWSER_TEXT_MAX_CHARS);
+    outbox.push([typed(wide)]);
+    outbox.push([typed(wide, "paste")]);
+    paint(outbox, [1, 2, 3, 4, 5], 300);
+    out.give(applied(batches()[5]!));
+    await wait(50);
+    expect(batches()[6]?.events).toHaveLength(2);
+    expect(carried()[6]).toBeUndefined();
+    await pressed(outbox);
+    expect(carried()[7]?.map((s) => s.seq)).toEqual([1, 2, 3, 4, 5]);
+    const full = bytesOf(of("input")[6]!);
+    const samples = new TextEncoder().encode(JSON.stringify({ latency: carried()[7] })).length;
+    expect(full).toBeLessThanOrEqual(BROWSER_BATCH_MAX_BYTES);
+    expect(full + samples - 1, "with the samples it would pass").toBeGreaterThan(
+      BROWSER_BATCH_MAX_BYTES,
+    );
+  });
+
+  // ANOTHER HOLD'S NUMBERS ARE ITS OWN: its tags and samples name batches this
+  // one never sent. Mutations: read a tag whatever hold it names; keep the
+  // samples, or the stamps, of the hold before.
+  test("a hold sends and reads nothing of another's", async () => {
+    const { store, outbox } = await holding();
+    // A panel shows the launch, so its store and outbox are the next hold's too.
+    store.retain();
+    await pressed(outbox);
+    paint(outbox, [1], 10, { epoch: EPOCH - 1 });
+    await pressed(outbox);
+    expect(carried()[1]).toBeUndefined();
+    const out = deferred();
+    answer("input", out.promise);
+    await pressed(outbox);
+    paint(outbox, [1], 160);
+    answer("take", engineJson({ ...TAKEN, epoch: EPOCH + 1 }, 202));
+    out.give(refusal(409, "control_not_held", { ended_by: "idle" }));
+    await flush();
+    expect(store.state()).toMatchObject({ phase: "ended" });
+    store.ask();
+    store.confirm();
+    await flush();
+    store.viewed({ ...view("held"), epoch: EPOCH + 1 }, BOOT);
+    sent = [];
+    paint(outbox, [2], 170, { epoch: EPOCH + 1 });
+    await pressed(outbox);
+    await pressed(outbox);
+    expect(batches().map((b) => [b.epoch, b.seq, b.latency])).toEqual([
+      [EPOCH + 1, 1, undefined],
+      [EPOCH + 1, 2, undefined],
+    ]);
+  });
+
+  // A NUMBER FREED IS THE NEXT BATCH'S, its stamp with it: the one refused
+  // before the box heard of it showed nothing. Mutation: keep the first stamp
+  // a number was given.
+  test("a batch numbered as one refused before it is measured from its own first event", async () => {
+    const { outbox } = await holding();
+    answer("input", refusal(403, "forbidden"));
+    await pressed(outbox);
+    await wait(950);
+    await pressed(outbox);
+    expect(seqs()).toEqual([1, 1]);
+    paint(outbox, [1], 1_110);
+    await pressed(outbox);
+    expect(carried()[2]).toEqual([{ seq: 1, key_to_paint_ms: 110 }]);
+  });
+
+  // A HOLD MAY LAST HOURS, and much of its input changes nothing on screen: a
+  // stamp too old to give a sample goes as the next is made. Mutation: keep
+  // every stamp no paint measured.
+  test("a stamp no paint can measure any more is forgotten", async () => {
+    const { outbox } = await holding();
+    await pressed(outbox);
+    await wait(BROWSER_LATENCY_MAX_MS);
+    await pressed(outbox);
+    await pressed(outbox);
+    expect([...outbox["stamps"].keys()]).toEqual([2, 3]);
+  });
+
+  // A BATCH SENT AGAIN IS THE SAME BODY, its samples among it. Mutation: take
+  // the samples at each send.
+  test("a batch sent again carries the samples it did", async () => {
+    const { outbox } = await holding();
+    await pressed(outbox);
+    paint(outbox, [1], 75);
+    answer("input", unknownOutcome());
+    outbox.push([key("Enter")]);
+    await wait(1_000);
+    const [, tried, again] = of("input");
+    expect(again?.raw).toBe(tried?.raw);
+    expect(carried()[2]).toEqual([{ seq: 1, key_to_paint_ms: 75 }]);
+  });
+
+  // A SAMPLE COUNTS THE WAIT BEFORE THE PANEL READ THE EVENT: a batch is
+  // stamped as its first event's DOM event says the person did it, a busy
+  // page's wait to read it included, and as it is queued where that says a
+  // time to come, as a browser stamping events from 1970 does. Mutations:
+  // stamp a batch as it is queued; take any instant given.
+  test("a batch is measured from when its event says the person did it", async () => {
+    const { outbox } = await holding();
+    await wait(100);
+    outbox.push([key("Tab")], 70);
+    await wait(50);
+    outbox.push([key("Enter")], Date.now());
+    await wait(50);
+    paint(outbox, [1, 2], 230);
+    await pressed(outbox);
+    expect(carried()[2]).toEqual([
+      { seq: 1, key_to_paint_ms: 160 },
+      { seq: 2, key_to_paint_ms: 80 },
+    ]);
+  });
+
+  // THE TIME A PERSON TAKES TO GIVE THEIR WORD IS THEIRS: what waited on it is
+  // measured from the word, a click done while it was asked, which keeps its
+  // own age for its lease, among it. Mutation: stamp a batch with its first
+  // event whatever waited.
+  test("what waited on the person's word is measured from the word", async () => {
+    const { outbox } = await holding();
+    answer("input", asking(0, "f1"));
+    outbox.push([typed("hello")]);
+    await wait(100);
+    expect(outbox.state().ask).toEqual({ what: "field", id: "f1", typed: 0 });
+    outbox.push([button("down")]);
+    await wait(4_900);
+    outbox.confirmAsk(outbox.state().ask!, 4_990);
+    await flush();
+    expect(batches()[1]?.events).toEqual([word("f1"), typed("hello"), button("down")]);
+    paint(outbox, [2], 5_050);
+    await pressed(outbox);
+    expect(carried()[2]).toEqual([{ seq: 2, key_to_paint_ms: 60 }]);
+  });
+
+  // A WORD GIVEN TO AN ASK NO LONGER ASKED IS NO WORD: it answers nothing, so
+  // nothing done before it waited on it. Mutation: take the word's instant
+  // before asking whether its ask stands.
+  test("a word given to an ask no longer asked floors nothing", async () => {
+    const { outbox } = await holding();
+    const out = deferred();
+    answer("input", asking(0, "f1"), applied, out.promise);
+    outbox.push([typed("a")]);
+    await flush();
+    const asked = outbox.state().ask!;
+    outbox.confirmAsk(asked, 0);
+    await flush();
+    outbox.push([key("Tab")]);
+    await wait(100);
+    outbox.push([key("Enter")], 100);
+    await wait(100);
+    outbox.confirmAsk(asked, 150);
+    out.give(applied(batches()[2]!));
+    await wait(100);
+    expect(batches()[3]?.events).toEqual([key("Enter")]);
+    paint(outbox, [4], 400);
+    await pressed(outbox);
+    expect(carried()[4]).toEqual([{ seq: 4, key_to_paint_ms: 300 }]);
+  });
+
+  // WHAT GOES AHEAD OF A WORD WAITED ON NONE: a dialog's answer still queued
+  // behind the batch in flight as the word comes goes first, and is measured
+  // from when the person answered, its wait for that batch counted; what
+  // waited on the word, from the word. Mutation: stamp every batch no earlier
+  // than the last word given.
+  test("a dialog's answer that goes ahead of a word is measured from the answer", async () => {
+    const dismissed = (id: string): BrowserInputEvent => ({
+      kind: "dialog",
+      dialog: id,
+      action: "dismiss",
+    });
+    const { outbox } = await holding();
+    const out = deferred();
+    answer("input", asking(0, "f3"), out.promise);
+    outbox.push([typed("abc")]);
+    await flush();
+    outbox.push([dismissed("d1")]);
+    await wait(100);
+    outbox.push([dismissed("d2")], 100);
+    await wait(200);
+    outbox.confirmAsk(outbox.state().ask!, 290);
+    out.give(applied(batches()[1]!));
+    await wait(100);
+    expect(batches().map((b) => b.events)).toEqual([
+      [typed("abc")],
+      [dismissed("d1")],
+      [dismissed("d2")],
+      [word("f3"), typed("abc")],
+    ]);
+    paint(outbox, [3, 4], 450);
+    await pressed(outbox);
+    expect(carried()[4]).toEqual([
+      { seq: 3, key_to_paint_ms: 350 },
+      { seq: 4, key_to_paint_ms: 160 },
+    ]);
+  });
+
+  // A RELEASE PUT BEFORE WHAT WAITED IS NO EARLIER THAN IT: a batch behind
+  // the release the box asked for, once it gave a batch up, is measured from
+  // the first thing the person did of it, done before the release was made.
+  // Mutation: stamp a batch with its first group.
+  test("a batch led by a release made since is measured from the first thing the person did of it", async () => {
+    const { outbox } = await holding();
+    const first = deferred();
+    answer("input", first.promise);
+    outbox.push([key("Tab")]);
+    await wait(40);
+    outbox.push([key("Enter")]);
+    await wait(60);
+    first.give(refusal(409, "out_of_order", { expected: 5 }));
+    await flush();
+    expect(batches()[1]).toMatchObject({ seq: 5, events: [{ kind: "release" }, key("Enter")] });
+    paint(outbox, [5], 150);
+    await pressed(outbox);
+    expect(carried()[2]).toEqual([{ seq: 5, key_to_paint_ms: 110 }]);
+  });
+
+  // A RELEASE MADE FOR NOTHING THE PERSON DID IS NO PART OF A MEASURE: one
+  // made as their hands left, while a batch was out, goes with what they did
+  // on coming back, which is measured from when they did it, and a batch of
+  // such releases alone gives none. Mutations: stamp a batch with its oldest
+  // group, a release among them; stamp a batch of releases alone as made.
+  test("a release made as the hands leave is no part of a batch's measure, and alone gives none", async () => {
+    const { outbox } = await holding();
+    const first = deferred();
+    answer("input", first.promise);
+    outbox.push([shifted]);
+    await wait(100);
+    outbox.release();
+    await wait(400);
+    outbox.push([button("down")]);
+    first.give(applied(batches()[0]!));
+    await flush();
+    expect(batches()[1]).toMatchObject({ seq: 2, events: [{ kind: "release" }, button("down")] });
+    paint(outbox, [2], 600);
+    await wait(200);
+    outbox.release();
+    await flush();
+    expect(batches()[2]).toMatchObject({ seq: 3, events: [{ kind: "release" }] });
+    paint(outbox, [3], 760);
+    await pressed(outbox);
+    expect(carried().slice(2)).toEqual([[{ seq: 2, key_to_paint_ms: 100 }], undefined]);
+  });
+
+  // A BUTTON LET GO OFF THE PAGE IS THE PERSON'S: the release in its place
+  // goes with when they let go, a busy page's wait to read it counted, and a
+  // batch it leads is measured from it. Mutations: take that release as made
+  // for nothing they did, or at when the outbox is told of it.
+  test("a release for a button let go off the page is measured from the let go", async () => {
+    const { outbox } = await holding();
+    const first = deferred();
+    answer("input", first.promise);
+    outbox.push([button("down")]);
+    await wait(100);
+    outbox.release(80);
+    await wait(100);
+    outbox.push([key("Tab")]);
+    first.give(applied(batches()[0]!));
+    await flush();
+    expect(batches()[1]).toMatchObject({ seq: 2, events: [{ kind: "release" }, key("Tab")] });
+    paint(outbox, [2], 300);
+    await pressed(outbox);
+    expect(carried()[2]).toEqual([{ seq: 2, key_to_paint_ms: 220 }]);
+  });
+
+  // A NUMBER FREED TAKES ITS STAMP AWAY: the release made in place of a let go
+  // the engine refused before the box heard of it holds nothing the person
+  // did, so a paint listing that number measures nothing, the let go's stamp
+  // gone. Mutation: keep the stamp a number had where its next batch has none.
+  test("a batch of releases alone numbered as one refused before it is not measured", async () => {
+    const { outbox } = await holding();
+    outbox.push([button("down")]);
+    await wait(50);
+    answer("input", refusal(413, "body_too_large"));
+    outbox.push([button("up")]);
+    await flush();
+    expect(batches().map((b) => [b.seq, b.events])).toEqual([
+      [1, [button("down")]],
+      [2, [button("up")]],
+      [2, [{ kind: "release" }]],
+    ]);
+    paint(outbox, [2], 120);
+    await pressed(outbox);
+    expect(carried()[3]).toBeUndefined();
+  });
+
+  // AHEAD OF A WORD TOO: a release put first as the box gives up a batch of
+  // the dialog's answers, the bucket spent, goes with an answer the person
+  // gave before it could go, which is measured from their answer. Mutation:
+  // stamp what goes ahead of a word with its oldest group, a release among
+  // them.
+  test("a release put first ahead of a word is no part of the measure of an answer behind it", async () => {
+    const dismissed = (id: string): BrowserInputEvent => ({
+      kind: "dialog",
+      dialog: id,
+      action: "dismiss",
+    });
+    const { outbox } = await holding();
+    const gaveUp = refusal(409, "out_of_order", { expected: 5 });
+    answer("input", asking(0, "f3"), applied, applied, gaveUp);
+    outbox.push([typed("x")]);
+    await flush();
+    for (const id of ["d0", "d1", "d2"]) {
+      outbox.push([dismissed(id)]);
+      await flush();
+    }
+    await wait(30);
+    outbox.push([dismissed("d3")]);
+    await wait(20);
+    expect(batches()[4]).toMatchObject({ seq: 5, events: [{ kind: "release" }, dismissed("d3")] });
+    paint(outbox, [5], 100);
+    outbox.confirmAsk(outbox.state().ask!);
+    await wait(50);
+    expect(batches()[5]).toMatchObject({ seq: 6, events: [word("f3"), typed("x")] });
+    expect(carried()[5]).toEqual([{ seq: 5, key_to_paint_ms: 70 }]);
+  });
+
+  // SAMPLES FIT TO THE BYTE: they ride a batch they bring exactly to the bound
+  // on its bytes, and not one they would take a byte past it, which goes with
+  // the person's events alone and leaves them to the next. Mutation: count the
+  // samples a byte longer, or one shorter.
+  test("samples ride a batch they bring exactly to the bound, and no fuller one", async () => {
+    const wide = "\u{1F600}".repeat(BROWSER_TEXT_MAX_CHARS);
+    for (const past of [0, 1]) {
+      sent = [];
+      const { outbox } = await holding();
+      const from = performance.now();
+      for (let i = 0; i < 3; i++) await pressed(outbox);
+      const out = deferred();
+      answer("input", out.promise);
+      outbox.push([key("Enter")]);
+      await flush();
+      paint(outbox, [1, 2, 3], from + 400);
+      const samples = [1, 2, 3].map((seq) => ({ seq, key_to_paint_ms: 450 - 50 * seq }));
+      // The person's texts: one wide, then a paste and an input method's words
+      // of the bytes left, which emoji fill four at a time and letters to the byte.
+      const events = (pasted: string, ime: string) => [
+        typed(wide),
+        typed(pasted, "paste"),
+        typed(ime, "ime"),
+      ];
+      const utf8 = (body: object) => new TextEncoder().encode(JSON.stringify(body)).length;
+      const empty = utf8({ ...batches()[0]!, seq: 5, events: events("", ""), latency: samples });
+      const room = BROWSER_BATCH_MAX_BYTES + past - empty;
+      const ime = "a".repeat(8 + (room % 4));
+      const fill = events("\u{1F600}".repeat((room - ime.length) / 4), ime);
+      for (const e of fill) outbox.push([e]);
+      out.give(applied(batches()[3]!));
+      await wait(50);
+      const at = past === 0 ? "exactly to the bound" : "a byte past it";
+      expect(batches()[4], at).toMatchObject({ seq: 5, events: fill });
+      const member = JSON.stringify({ latency: samples }).length - 1;
+      expect(bytesOf(of("input")[4]!) + (past === 0 ? 0 : member), at).toBe(
+        BROWSER_BATCH_MAX_BYTES + past,
+      );
+      expect(carried()[4], at).toEqual(past === 0 ? samples : undefined);
+      await pressed(outbox);
+      expect(carried()[5], at).toEqual(past === 0 ? undefined : samples);
+    }
   });
 });
