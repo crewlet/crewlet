@@ -47,6 +47,9 @@ let accepting: boolean;
 const answer: Promise<CopyAnswer> = Promise.resolve({ kind: "copied", text: "a", cut: false });
 const onCopy = vi.fn<(answer: Promise<CopyAnswer>) => void>();
 const onLeave = vi.fn<() => void>();
+/** Whether the page asks something that holds its input up, which the panel draws as the case's ask. */
+let asking: boolean;
+const asked = () => (asking ? document.querySelector<HTMLElement>("[data-ask]") : null);
 
 const outbox: CaptureOutbox = {
   accepting: () => accepting,
@@ -69,7 +72,7 @@ const outbox: CaptureOutbox = {
 
 /** A held browser's picture, its sink and the text-input mode's field, as a panel lays them out. */
 function Held() {
-  const capture = useCapture({ outbox, frame: () => FRAME, onCopy, onLeave });
+  const capture = useCapture({ outbox, frame: () => FRAME, onCopy, onLeave, asked });
   return (
     <>
       <img alt="the page" {...capture.picture} />
@@ -78,6 +81,11 @@ function Held() {
       <button type="button" onClick={capture.leave}>
         Leave
       </button>
+      <div data-ask tabIndex={-1} role="group" aria-label="the page's question">
+        <button type="button" onClick={capture.focus}>
+          Answer
+        </button>
+      </div>
     </>
   );
 }
@@ -155,6 +163,7 @@ beforeEach(() => {
   instants = [];
   releases = 0;
   accepting = true;
+  asking = false;
 });
 
 afterEach(() => {
@@ -877,6 +886,33 @@ test("a key held since before the sink had it repeats nowhere", () => {
   edit(sink, "insertText", " ");
   const shiftSpace = { kind: "text", text: " ", source: "typed", modifiers: ["Shift"] };
   expect(pushed).toEqual([[shiftSpace], [shiftSpace]]);
+});
+
+// WHAT THE PAGE ASKS IS REACHED FROM THE PICTURE BY TAB while it holds the
+// page's input up: the sink gives every other Tab to the page, so the keyboard
+// would have no way to it but the leave hold. An answer hands focus back.
+//
+// Mutation: give Tab to the page whatever is asked, or leave focus on the
+// answer once it is given.
+test("Tab goes to what the page asks while it holds input up, and an answer comes back", () => {
+  const { sink } = mount();
+  expect(press(sink, { key: "Tab", code: "Tab" })).toBe(true);
+  expect(pushed).toEqual([[key("Tab")]]);
+
+  asking = true;
+  const ask = screen.getByRole("group", { name: "the page's question" });
+  expect(press(sink, { key: "Tab", code: "Tab" })).toBe(true);
+  expect(document.activeElement).toBe(ask);
+  act(() => sink.focus());
+  expect(press(sink, { key: "Tab", code: "Tab", shiftKey: true })).toBe(true);
+  expect(document.activeElement).toBe(ask);
+  expect(pushed).toEqual([[key("Tab")]]);
+
+  act(() => screen.getByRole("button", { name: "Answer" }).click());
+  expect(document.activeElement).toBe(sink);
+  // A chord with Tab is the page's still.
+  press(sink, { key: "Tab", code: "Tab", ctrlKey: true });
+  expect(pushed).toEqual([[key("Tab")], [key("Tab", ["Control"])]]);
 });
 
 // A PRESS IS READ ON THE PICTURE, with its button and its clicks, the third

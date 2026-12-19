@@ -104,12 +104,16 @@
  * # Leaving
  *
  * Escape held 2 s leaves capture, the browser's own way out of keyboard lock;
- * let go sooner, or cut short by another key, it reaches the page. As the
- * person's hands leave the browser (the sink losing focus, the leave hold,
- * the panel leaving view, [Capture.leave]), what the box holds down, a button
- * or a modifier an event played with, is let go ([CaptureOutbox.release]).
- * The panel coming down sends nothing: the person's own end of the hold takes
- * it down, and the box lets go of everything at every end.
+ * let go sooner, or cut short by another key, it reaches the page. While the
+ * page asks something that holds its input up (a dialog, the ask before
+ * typing), Tab and Shift+Tab go to the ask instead ([CaptureOptions.asked]),
+ * the keyboard's one way from the picture to it, and an answer hands focus
+ * back ([Capture.focus]). As the person's hands leave the browser (the sink
+ * losing focus, the leave hold, the panel leaving view, [Capture.leave]),
+ * what the box holds down, a button or a modifier an event played with, is
+ * let go ([CaptureOutbox.release]). The panel coming down sends nothing: the
+ * person's own end of the hold takes it down, and the box lets go of
+ * everything at every end.
  *
  * Nothing a person types, pastes or copies is logged here.
  */
@@ -170,6 +174,8 @@ export interface CaptureOptions {
   onCopy: (answer: Promise<CopyAnswer>) => void;
   /** The leave hold ended capture: the panel takes focus. */
   onLeave: () => void;
+  /** What the page asks that holds its input up, where Tab goes from the sink; null with none. */
+  asked: () => HTMLElement | null;
 }
 
 /**
@@ -404,7 +410,7 @@ function codeOf(e: { key: string; code: string }): KeyCode | null {
 }
 
 /** text as the box takes it: its line ends as line feeds, and no control but those and the tab. */
-function committed(text: string): string {
+export function committed(text: string): string {
   return text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
 }
 
@@ -447,6 +453,11 @@ class Capturer {
     const p = frame && pagePoint(frame, contentBox(el), clientX, clientY);
     return p ? { x: p.x, y: p.y, frame: { boot: frame.boot, seq: frame.seq } } : null;
   }
+
+  /** Focuses the sink, where keys go to the page. */
+  readonly focus = (): void => {
+    this.sinkEl?.focus({ preventScroll: true });
+  };
 
   /** Lets go of what the box holds down, as the person's hands leave the browser. */
   private letGo(): void {
@@ -641,6 +652,12 @@ class Capturer {
         this.escape.sent = true;
         this.sendEscape(this.escape.modifiers, e.timeStamp);
       }
+      const ask = e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey && this.options.asked();
+      if (ask) {
+        e.preventDefault();
+        ask.focus();
+        return;
+      }
       if (BARE.has(e.key)) {
         e.preventDefault();
         return;
@@ -761,10 +778,12 @@ export interface Capture {
     onChange: (e: ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) => void;
     onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => void;
   };
-  /** Sends the field's words, at at, the `timeStamp` of the event that sent them; now where omitted. */
-  send: (at?: number) => void;
+  /** Sends the field's words, at at, the `timeStamp` of the event that sent them. */
+  send: (at: number) => void;
   /** Capture ends while the hold goes on, as the panel leaves view: what is held is let go. */
   leave: () => void;
+  /** Focuses the sink, where keys go to the page, as an answer to what the page asked hands it back. */
+  focus: () => void;
 }
 
 /** A held browser's capture of a person's input: made once a panel, and reading its newest options. */
@@ -774,10 +793,10 @@ export function useCapture(options: CaptureOptions): Capture {
   const [draft, setDraft] = useState<Draft>({ words: "", pasted: false, pastedBefore: false });
   // Coming down ends a leave hold, and sends nothing.
   useEffect(() => capturer.stop, [capturer]);
-  const send = (at?: number): void => {
+  const send = (at: number): void => {
     const text = committed(draft.words);
     const source = draft.pasted ? "paste" : "typed";
-    if (text && options.outbox.push([{ kind: "text", text, source }], at ?? performance.now())) {
+    if (text && options.outbox.push([{ kind: "text", text, source }], at)) {
       setDraft({ ...draft, words: "", pasted: false });
     }
   };
@@ -799,5 +818,6 @@ export function useCapture(options: CaptureOptions): Capture {
     },
     send,
     leave: capturer.leave,
+    focus: capturer.focus,
   };
 }
