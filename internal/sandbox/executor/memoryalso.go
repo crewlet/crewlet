@@ -175,9 +175,10 @@ const (
 // keepStated keeps stated, a directory a run's init line named, as the box's
 // last for harness, and answers it; where the line named none (memory off) it
 // forgets the place, and where there was no line it answers what the box kept.
-// The file is the run's to break: one that will not read is none kept, and
-// one that will not clear or write keeps nothing, never failing a launch or a
-// take ([clearLaunchFiles]).
+// The file is the run's to break: one the box refuses to read is none kept
+// ([setupRecordRefused]; a box it cannot reach fails), and one that will not
+// clear or write keeps nothing, never failing a launch or a take
+// ([clearLaunchFiles]).
 func keepStated(ctx context.Context, box sandbox.Sandbox, paths Paths, harness, stated string,
 	read statedRead) (string, error) {
 	at := paths.memoryStated(harness)
@@ -191,10 +192,14 @@ func keepStated(ctx context.Context, box sandbox.Sandbox, paths Paths, harness, 
 		}
 		return stated, nil
 	}
-	if raw, err := box.ReadFile(ctx, at); err == nil {
-		return string(raw), nil
+	raw, err := box.ReadFile(ctx, at)
+	switch {
+	case err != nil && setupRecordRefused(err):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("executor: reading where the seat's harness last kept its memory: %w", err)
 	}
-	return "", nil // a kept place that will not read is none kept
+	return string(raw), nil
 }
 
 // placeAlso decides where this launch also restores row's stated scope
@@ -299,11 +304,14 @@ const firstTakeUntimed = "untimed\n"
 // every file below dir whose status changed no earlier than record's second
 // (none where record is gone): `stat -c %Z`, which coreutils and busybox
 // share, over find's batches, so no number of files makes one argument too
-// long. A box with no stat answers [firstTakeUntimed].
+// long. A box with no stat, or one that will not time the record, answers
+// [firstTakeUntimed].
 func firstTakeCommand(record, dir string) string {
 	q := shellword.Quote
 	return `command -v stat >/dev/null 2>&1 || { printf '%s' ` + q(firstTakeUntimed) + `; exit 0; }
-r=$(stat -c %Z -- ` + q(record) + `) || exit 0
+[ -e ` + q(record) + ` ] || [ -L ` + q(record) + ` ] || exit 0
+r=$(stat -c %Z -- ` + q(record) + ` 2>/dev/null) || r=
+case $r in '' | *[!0-9]*) printf '%s' ` + q(firstTakeUntimed) + `; exit 0 ;; esac
 cd -- ` + q(dir) + ` 2>/dev/null || exit 0
 find . ! -type d -exec sh -c 'r=$1; shift; for f; do c=$(stat -c %Z -- "$f" 2>/dev/null) && [ "$c" -ge "$r" ] && printf "%s\0" "$f"; done' _ "$r" {} +
 exit 0`

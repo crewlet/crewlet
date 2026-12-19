@@ -3,7 +3,9 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -542,31 +544,47 @@ func TestAFirstTakeReadsAnyNumberOfTheRunsFiles(t *testing.T) {
 	}
 }
 
-// A FIRST TAKE IN A BOX WITH NO STAT NAMES ITS SCOPE, never dropping the run's
-// notes unsaid: it cannot tell them from the box's own, so it takes none.
+// A FIRST TAKE IN A BOX THAT CANNOT TIME THE RUN NAMES ITS SCOPE, never
+// dropping the run's notes unsaid: with no stat, or one that will not time the
+// launch's record (no `-c`), it cannot tell them from the box's own, so it
+// takes none.
 //
-// Mutation, red: take the scope as if nothing were new.
+// Mutations, each red: take the scope as if nothing were new; read a record
+// stat will not time as no record.
 func TestAFirstTakeInABoxWithNoStatNamesItsScope(t *testing.T) {
 	t.Parallel()
-	r, box, _ := memoryBox(t)
-	home := PathsFor(box).Home
-	launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"}))
-	saidAt(t, box, home+"/moved/")
-	put(t, home, "moved/n.md", "new\n")
-	bin := t.TempDir()
-	for _, p := range []string{"sh", "find"} {
-		if err := os.Symlink(prereqtest.OnPath(t, p, "every box runs it", "install "+p), filepath.Join(bin, p)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	untimed := noStat{Sandbox: box, path: bin}
-	take, err := r.TakeMemory(t.Context(), untimed, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := leftByPath(take)[claudeAutoMemoryStored]; got != executorkeep.LeftPlaceUntimed || len(take.Changes) != 0 {
-		t.Errorf("the take named the scope %q and carried %v; want %q and nothing", got, takenPaths(take),
-			executorkeep.LeftPlaceUntimed)
+	for _, c := range []struct{ name, stat string }{
+		{"no stat", ""},
+		{"a stat with no -c", "echo 'stat: unknown option -- c' >&2; exit 1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r, box, _ := memoryBox(t)
+			home := PathsFor(box).Home
+			launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"}))
+			saidAt(t, box, home+"/moved/")
+			put(t, home, "moved/n.md", "new\n")
+			bin := t.TempDir()
+			sh := prereqtest.OnPath(t, "sh", "every box runs it", "install sh")
+			for _, p := range []string{"sh", "find"} {
+				if err := os.Symlink(prereqtest.OnPath(t, p, "every box runs it", "install "+p), filepath.Join(bin, p)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.stat != "" {
+				if err := os.WriteFile(filepath.Join(bin, "stat"), []byte("#!"+sh+"\n"+c.stat+"\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			take, err := r.TakeMemory(t.Context(), noStat{Sandbox: box, path: bin}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := leftByPath(take)[claudeAutoMemoryStored]; got != executorkeep.LeftPlaceUntimed || len(take.Changes) != 0 {
+				t.Errorf("the take named the scope %q and carried %v; want %q and nothing", got, takenPaths(take),
+					executorkeep.LeftPlaceUntimed)
+			}
+		})
 	}
 }
 
@@ -821,5 +839,40 @@ func link(t *testing.T, to, at string) {
 	}
 	if err := os.Symlink(to, at); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A KEPT PLACE THE BOX REFUSES TO READ IS NONE KEPT; ONE IT CANNOT REACH FAILS:
+// what stands at the file is the run's to break (keepStated), but a box that
+// does not answer has not kept nothing, as a launch's prior record tells them
+// ([Runner.priorPlaces]).
+//
+// Mutation: read every failed read as none kept.
+func TestAKeptPlaceTheBoxCannotReachIsNotNoneKept(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		err   error
+		fails bool
+	}{
+		{"refused", fs.ErrPermission, false},
+		{"not a regular file", sandbox.ErrNotRegularFile, false},
+		{"unreachable", errors.New("box unreachable"), true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			box := sandbox.NewFakeSandbox("box-1")
+			paths := PathsFor(box)
+			box.ReadErr = func(p string) error {
+				if p == paths.memoryStated(ClaudeCodeName) {
+					return c.err
+				}
+				return nil
+			}
+			got, err := keepStated(t.Context(), box, paths, ClaudeCodeName, "", statedUnread)
+			if (err != nil) != c.fails || got != "" {
+				t.Errorf("keepStated = %q, %v; want none kept, failing %v", got, err, c.fails)
+			}
+		})
 	}
 }
