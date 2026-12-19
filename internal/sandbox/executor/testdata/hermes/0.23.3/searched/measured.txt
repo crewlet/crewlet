@@ -146,14 +146,30 @@ residue of the earlier run's ['b6eb400d731743c9b1f5de59b0ab42e1', 'local-507622d
 # Hermes frees, or a cell it moves, keeps its bytes until reused; so a delete merges each index into its live
 # rows and copies the store into a new file (hermes_carry.py's fts_merged and scrubbed).
   sqlite 3.53.1, secure_delete default 0, fts5 secure-delete accepted
-# FTS5's 'secure-delete' instead of the merge, SQLite 3.46.1 on one laptop core, two indexes as Hermes's (one
-# unicode61, one trigram) over messages of 4 KiB, deleting one session's N beside another's N: its cost grows
+# FTS5's 'secure-delete' instead of the merge, SQLite 3.46.1 (the host's Python) on one laptop core: a table of
+# messages of 4 KiB with two external-content indexes as Hermes's (one unicode61, one trigram) and its delete
+# triggers, one session's N rows deleted beside another's N with the option set on both indexes first, against
+# the same delete followed by 'optimize' on both. The option's cost grows
 # faster than N, hours at SessionPlainMaxBytes (65,536 such messages); a plain delete and 'optimize' grows with
 # the index, 1.1 s beside 16,000 rows.
   N=500: secure-delete 6.19 s, delete and optimize 0.14 s
   N=1000: secure-delete 8.87 s, delete and optimize 0.32 s
   N=2000: secure-delete 34.84 s, delete and optimize 0.69 s
   N=500 beside 16,000: delete and optimize 1.13 s
+# Each step of a delete at the bound, on two VM cores, under the box's default (secure_delete off on every
+# connection but where a step sets it): a fresh run in a box whose store holds the sixteen above beside an earlier
+# run's session of SessionPlainMaxBytes, its search handed the sixteen unchanged, the carry script cut to each
+# step. The merge costs most; the copy of the 695 MiB left takes 2.2 s, and a merge without it, its pages written
+# into the old file through the log, costs more. Without the copy, a word Hermes's own merges or rewrites freed
+# stays (TestASessionDeletedFromAHermesStoreLeavesNoByteOfItsWords: on freelist pages freed before the carry ran,
+# which secure_delete on the carry's connection does not reach); with it, secure_delete and a checkpoint add none.
+  store before: 1401 MiB
+  delete alone: 33.2 s, store 1401 MiB
+  delete, secure_delete on: 34.4 s, store 1401 MiB
+  delete, secure_delete on, merge, wal_checkpoint(TRUNCATE): 66.2 s, store 1401 MiB
+  delete, merge, copy (as built): 56.1 s, store 695 MiB
+  delete, secure_delete on, merge, checkpoint, copy: 70.0 s, store 695 MiB
+  VACUUM INTO alone, of the 695 MiB store: 2.2 s
 # Each launch kind on real Hermes 0.23.3, four launches in one direct box, each handed the compacted and the
 # failed sessions, the stand-in model calling session_search: conversation A fresh; B fresh (fresh after a run);
 # A continued from the archive its first launch captured (another conversation: the session gate's reseat); A
