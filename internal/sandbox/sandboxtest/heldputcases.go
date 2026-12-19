@@ -140,7 +140,8 @@ func testAHeldJobsAnswerIsItsOwnAndTheRunGoesOn(t *testing.T, s sandbox.PendingS
 // so the run finishes instead of resuming with it again. Never one not yet said,
 // never on a row no claim collects, never twice.
 //
-// Mutations: take one never said; take it on the running row; take it again.
+// Mutations: take one never said; take it on the running row; take it again;
+// hand it back with a released collection.
 func testAHeldAnswerGivenIsTakenUnderItsCollectionsClaim(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	launch := mustLaunched(t, s, run("t1"))
@@ -183,7 +184,7 @@ func testAHeldAnswerGivenIsTakenUnderItsCollectionsClaim(t *testing.T, s sandbox
 	if take() {
 		t.Error("an answer was taken on a row no claim collects")
 	}
-	mustClaim(t, s, "t1")
+	collecting := mustClaim(t, s, "t1")
 	if !take() {
 		t.Fatal("the answer said was not taken under the claim that collects it")
 	}
@@ -194,5 +195,14 @@ func testAHeldAnswerGivenIsTakenUnderItsCollectionsClaim(t *testing.T, s sandbox
 	}
 	if take() {
 		t.Error("the answer was taken twice")
+	}
+	// A RETRIED COLLECTION never hands it back: its agent took it in the box,
+	// which no claim gave it.
+	if ok, err := s.ReleaseClaim(ctx, "t1", sandbox.Release{Launch: launch, To: collecting.ClaimedFrom,
+		Fence: sandbox.Fence{Owner: collecting.Owner, Epoch: collecting.OwnerEpoch}}); err != nil || !ok {
+		t.Fatalf("ReleaseClaim = %v, %v", ok, err)
+	}
+	if row := mustGet(t, s, "t1"); row.Answer == nil || !row.Answer.Taken() {
+		t.Errorf("a released collection left the answer %+v; want it still taken", row.Answer)
 	}
 }

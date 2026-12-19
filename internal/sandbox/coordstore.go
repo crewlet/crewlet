@@ -1079,9 +1079,10 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		if len(run.ChargedIn) == 0 {
 			run.ChargedIn = release.ChargedIn
 		}
-		if run.Answer != nil && run.Answer.Taken() {
+		if run.Answer != nil && run.Answer.Taken() && !run.JobHold().AnswerTaken {
 			// A retry gave the claim back, so the answer is the run's again
-			// ([RecordedAnswer.TakenAt]).
+			// ([RecordedAnswer.TakenAt]); never one its agent took while held,
+			// which no claim gave it and none takes back (ADR-0213).
 			answer := *run.Answer
 			answer.TakenAt = time.Time{}
 			run.Answer = &answer

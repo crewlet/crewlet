@@ -2303,17 +2303,16 @@ type PendingStore interface {
 	// lifted or expired hold ([PendingStore.LiftHold]) leaves the row claimable.
 	ClaimForResume(ctx context.Context, turnID string, tail Tail, fence Fence) (PendingRun, bool, error)
 
-	// ReleaseClaim hands a claimed run back to the status it was claimed from,
-	// reporting whether this call did; only while the claim still stands
-	// ([Release]). Recorded in the same write: the claim's charge, which no
-	// release clears ([PendingRun.Charged]), and the harness's end
-	// ([Release.HarnessEnd]), a recorded cut-off standing as
-	// [PendingStore.MarkHarnessEnd] keeps it. A recorded answer the claim's turn
-	// took is the run's again ([RecordedAnswer.TakenAt] cleared); a claim whose
-	// answer an ending let go is not released to [StatusAnswered]. A release
-	// holding the resume ([Release.Hold]) records the completion as owed in the
-	// same write ([LaunchRecord.RefusalOwed]). False is not an error; a release to
-	// a status outside [Claimable], or a hold whose condition exceeds
+	// ReleaseClaim hands a claimed run back to the status it was claimed from, reporting
+	// whether this call did; only while the claim still stands ([Release]). Recorded in
+	// the same write: the claim's charge, which no release clears ([PendingRun.Charged]),
+	// and the harness's end ([Release.HarnessEnd]), a recorded cut-off standing as
+	// [PendingStore.MarkHarnessEnd] keeps it. A recorded answer the claim's turn took is
+	// the run's again ([RecordedAnswer.TakenAt] cleared), never one its agent took while
+	// held ([RunHold.AnswerTaken]); a claim whose answer an ending let go is not released
+	// to [StatusAnswered]. A release holding the resume ([Release.Hold]) records the
+	// completion as owed in the same write ([LaunchRecord.RefusalOwed]). False is not an
+	// error; a release to a status outside [Claimable], or a hold whose condition exceeds
 	// [MaxOwedConditionBytes], is. See the package doc, "Releasing a claim".
 	ReleaseClaim(ctx context.Context, turnID string, release Release) (bool, error)
 
