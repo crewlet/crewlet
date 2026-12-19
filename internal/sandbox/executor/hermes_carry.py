@@ -289,11 +289,12 @@ def adopt(archive, db_path):
     """(why, ids): the sessions of the archive at archive taken into the store at db_path beside those it holds,
     one line at a time, under 0.23.3's schema ([SEARCHED_SCHEMA]), the store built from it where there is none.
     Only the archive's own rows: a session whose parent is none or one of its own taken before it (a dump lists
-    a lineage oldest first), those sessions' messages and the system prompts they name ([SEARCHED_ROWS]), never
-    its bookkeeping. Its messages are numbered on past every id the store has used, their display order with
-    them, so the full-text index's triggers file each under its new id. why is None and ids the sessions taken
-    where it was; else IN_STORE where a session of it, by id or title, is there already, OTHER_SCHEMA, or
-    NOT_TAKEN where it cannot be read or the store refuses a row, the store as it was (a new one removed)."""
+    a lineage oldest first), those sessions' messages and the system prompts they name ([SEARCHED_ROWS]), each
+    naming only its table's columns, never its bookkeeping. Its messages are numbered on past every id the store
+    has used, their display order with them, so the full-text index's triggers file each under its new id. why is
+    None and ids the sessions taken where it was; else IN_STORE where a session of it, by id or title, is there
+    already, OTHER_SCHEMA, or NOT_TAKEN where it cannot be read or the store refuses a row, the store as it was
+    (a new one removed)."""
     db = sqlite3.connect(db_path)
     fresh = db.execute("select 1 from sqlite_master where name = 'sessions'").fetchone() is None
     ddl, ids, hashes, shift, why = [], [], set(), None, None
@@ -315,9 +316,13 @@ def adopt(archive, db_path):
                         db.execute(statement)
                 seq = db.execute("select seq from sqlite_sequence where name = 'messages'").fetchone()
                 shift = max(seq[0] if seq else 0, db.execute("select coalesce(max(id), 0) from messages").fetchone()[0])
+                # A row's keys are written into its insert as column names, so each must be one of its table's.
+                columns = {t: {c[1] for c in db.execute('pragma table_info("%s")' % t)} for t in SEARCHED_ROWS}
             table = line["t"]
             if table not in SEARCHED_ROWS:
                 continue
+            if not set(line["r"]) <= columns[table]:
+                raise ValueError("a column outside %s" % table)
             row = {k: dec(v) for k, v in line["r"].items()}
             if table == "sessions":
                 if row.get("parent_session_id") is not None and row["parent_session_id"] not in ids:

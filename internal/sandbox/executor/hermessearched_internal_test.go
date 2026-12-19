@@ -275,15 +275,15 @@ print(carry["ARCHIVE_MEMBER"])`
 // A SEARCHED SESSION IS TAKEN IN ONLY UNDER THE PINNED RELEASE'S SCHEMA, AND
 // ONLY ITS OWN ROWS: every 0.23.3 dump recorded lists the statements the
 // carry script names, and its archives are read from the member a run packs;
-// an archive whose statements differ in any way is named other_schema and
-// none of them runs, a new store included; a session whose parent the archive
-// does not hold, and its messages, are not taken; and a store built for
-// searched sessions holds no bookkeeping row, so Hermes stamps it as its own
-// new store.
+// an archive whose statements differ is named other_schema and none of them
+// runs; a session whose parent the archive does not hold is not taken, nor a
+// row whose key is no column of its table (a key that reads as SQL); and a
+// store built for searched sessions holds no bookkeeping row.
 //
 // Mutation: run an archive's statements whatever they are, take a session
-// whose parent is elsewhere or the messages of one not taken, copy any table
-// past SEARCHED_ROWS, or name another schema or member, and a row goes red.
+// whose parent is elsewhere or the messages of one not taken, insert a row's
+// keys unchecked, copy any table past SEARCHED_ROWS, or name another schema
+// or member, and a row goes red.
 func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case reads the carry script", "install python3")
@@ -304,22 +304,37 @@ func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *t
 
 	compacted := hermesFixture(t, "0.23.3", "session-compacted.jsonl")
 	other := slices.Concat([]byte(`{"ddl": "CREATE TABLE crewlet_other (x TEXT)", "kind": "table"}`+"\n"), compacted)
-	var orphan []byte
-	for line := range bytes.Lines(compacted) {
-		var row struct {
-			T string                     `json:"t"`
-			R map[string]json.RawMessage `json:"r"`
-		}
-		if json.Unmarshal(line, &row) == nil && row.T == "sessions" {
-			row.R["parent_session_id"] = json.RawMessage(strconv.Quote(hermesForeignID))
-			raw, err := json.Marshal(row)
-			if err != nil {
-				t.Fatal(err)
+	// sessionsAs is compacted with its sessions' rows edited by edit.
+	sessionsAs := func(edit func(map[string]json.RawMessage)) (member []byte) {
+		for line := range bytes.Lines(compacted) {
+			var row struct {
+				T string                     `json:"t"`
+				R map[string]json.RawMessage `json:"r"`
 			}
-			line = append(raw, '\n')
+			if json.Unmarshal(line, &row) == nil && row.T == "sessions" {
+				edit(row.R)
+				raw, err := json.Marshal(row)
+				if err != nil {
+					t.Fatal(err)
+				}
+				line = append(raw, '\n')
+			}
+			member = append(member, line...)
 		}
-		orphan = append(orphan, line...)
+		return member
 	}
+	orphan := sessionsAs(func(r map[string]json.RawMessage) {
+		r["parent_session_id"] = json.RawMessage(strconv.Quote(hermesForeignID))
+	})
+	// A key that closes its quoted name and selects the row's own values: an
+	// insert naming it compiles and takes the row. user_id sorts last, so the
+	// key ends the encoded row's column list.
+	asSQL := sessionsAs(func(r map[string]json.RawMessage) {
+		value := r["user_id"]
+		delete(r, "user_id")
+		key := `user_id") select ` + strings.Repeat("?,", len(r)) + "? --"
+		r[key] = value
+	})
 
 	for name, tc := range map[string]struct {
 		member []byte
@@ -327,6 +342,7 @@ func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *t
 	}{
 		"another schema":          {other, "other_schema"},
 		"a parent held elsewhere": {orphan, "not_taken"},
+		"a key that is no column": {asSQL, "not_taken"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
