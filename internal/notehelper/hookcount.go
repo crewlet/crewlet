@@ -9,7 +9,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -136,31 +135,33 @@ func agyFired(path string) error {
 	return errors.Join(err, f.Close())
 }
 
-// grokUsagePrefix opens a Grok Build daemon log's line for one model request
-// (internal/sandbox/executor's grokUsagePrefix), and grokInvocation names the
-// request in it, the same however often the line is written.
-const grokUsagePrefix = "xai-grok-agent-host usage "
-
-var grokInvocation = regexp.MustCompile(`"invocationId":"[^"]*"`)
+// grokStepPrefix and grokCompactionPrefix open the Grok Build daemon log lines
+// the run's turn cap counts, one as each agent's step starts its request and
+// one as each attempt at a compaction does (internal/sandbox/executor's, by
+// its grokCapLines): never the title's or a memory capture's.
+const (
+	grokStepPrefix       = "@anysphere/agent: Running step "
+	grokCompactionPrefix = "summarization-handler: [summarization-handler] Attempt started "
+)
 
 // grokDaemonCount is a Grok Build run's requests off its daemon logs, by
 // internal/sandbox/executor's storeRequests: each log in logs read from its
 // size at the launch (start, `<size> <name>` a line), whole where it was not
-// listed, every request line counted once by its invocation.
+// listed, every line opening with a prefix above counted.
 type grokDaemonCount struct {
 	start, logs string
 	from        map[string]int64
 	tails       map[string]*recordTail
-	seen        map[string]bool
+	made        int
 }
 
 func newGrokDaemonCount(start, logs string) *grokDaemonCount {
-	return &grokDaemonCount{start: start, logs: logs, tails: map[string]*recordTail{}, seen: map[string]bool{}}
+	return &grokDaemonCount{start: start, logs: logs, tails: map[string]*recordTail{}}
 }
 
-// made is [hookLeft]'s count: an error where the launch measured no logs, as
+// count is [hookLeft]'s count: an error where the launch measured no logs, as
 // the run's own count then has none either.
-func (g *grokDaemonCount) made() (int, error) {
+func (g *grokDaemonCount) count() (int, error) {
 	if g.from == nil {
 		from, err := readDaemonStart(g.start)
 		if err != nil {
@@ -181,16 +182,14 @@ func (g *grokDaemonCount) made() (int, error) {
 		// A LOG GONE since the glob is passed over, as the run's count passes over
 		// one it cannot read.
 		if err = t.read(func(line []byte) {
-			if strings.HasPrefix(string(line), grokUsagePrefix) {
-				if id := grokInvocation.Find(line); id != nil {
-					g.seen[string(id)] = true
-				}
+			if bytes.HasPrefix(line, []byte(grokStepPrefix)) || bytes.HasPrefix(line, []byte(grokCompactionPrefix)) {
+				g.made++
 			}
 		}); err != nil && !os.IsNotExist(err) {
 			return 0, err
 		}
 	}
-	return len(g.seen), nil
+	return g.made, nil
 }
 
 // readDaemonStart is each log's size at the launch, by name.

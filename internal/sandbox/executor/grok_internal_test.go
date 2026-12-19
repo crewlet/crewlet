@@ -596,18 +596,18 @@ const grokStream = `{"type":"usage","usage":{"input_tokens":601,"output_tokens":
 {"type":"end","stopReason":"end_turn","sessionId":"0b5e0000-0000-4000-8000-0000000000a9","modelUsage":{"stub-model":{"modelCalls":1}}}
 `
 
-// A GROK RUN IS CHARGED AND COUNTED EVERY REQUEST ITS DAEMON LOGS GAINED, once
-// each: a new session's ten, its title's and three compactions' among them;
-// a resume's four in the new log its process wrote, its subagent's (under its
-// own conversation) included and the earlier run's log left out; a log grown
-// since the launch from where it stood; a line written twice once. The prompt
-// is charged whole with its cached share apart, and the reply as stated, its
-// reasoning in it. The fixtures are 2.0.15's logs of those two runs against a
-// stand-in stating distinct prompts, 400 cached and 3 reasoning each.
+// A GROK RUN IS CHARGED EVERY REQUEST ITS DAEMON LOGS GAINED, once each, AND
+// ITS CAP COUNTS ITS AGENTS' STEPS AND COMPACTIONS ([grokCapLines]): a new
+// session's ten charged, its title's and three compactions' among them, nine
+// counted; a resume's four in its new log, its subagent's (under its own
+// conversation) included, the earlier run's log left out; a log grown since
+// the launch from where it stood; a line written twice charged once; a
+// capture's two attempts charged, not counted. The prompt is charged whole,
+// its cached share apart, the reply as stated, its reasoning in it (2.0.15).
 //
 // Mutation: read every log whole, skip a log the launch did not list, add the
-// cached tokens to the prompt, add the reasoning to the reply, or count a line
-// written twice twice, and a case goes red.
+// cached tokens to the prompt, add the reasoning to the reply, charge a line
+// written twice twice, or count a compaction's start not, and a case goes red.
 func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 	a, b := grokFixture(t, "compacted-cached.daemon-log.txt"), grokFixture(t, "resumed-subagent.daemon-log.txt")
 	const aName, bName = "daemon-105-df10d70ef90aff7a.log", "daemon-257-effcc2d8460e694c.log"
@@ -634,16 +634,16 @@ func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 	}
 	twice := append(slices.Clone(b), first...)
 	for _, tc := range []struct {
-		name                     string
-		launch, after            map[string][]byte
-		requests, in, cache, out int
+		name                             string
+		launch, after                    map[string][]byte
+		requests, in, cache, out, capped int
 	}{
-		{"a new session", nil, map[string][]byte{aName: a}, 10, 13303045, 4000, 115},
-		{"a resume with a subagent", map[string][]byte{aName: a}, map[string][]byte{bName: b}, 4, 4006, 1600, 34},
+		{"a new session", nil, map[string][]byte{aName: a}, 10, 13303045, 4000, 115, 9},
+		{"a resume with a subagent", map[string][]byte{aName: a}, map[string][]byte{bName: b}, 4, 4006, 1600, 34, 4},
 		{"a log grown since the launch", map[string][]byte{aName: a[:third]}, map[string][]byte{aName: a},
-			7, 7 * 1900006, 7 * 400, 10 + 11 + 12 + 13 + 14 + 15 + 16},
-		{"a line written twice", map[string][]byte{aName: a}, map[string][]byte{bName: twice}, 4, 4006, 1600, 34},
-		{"a capture and its retry", nil, map[string][]byte{retriedName: retried}, 4, 40, 0, 20},
+			7, 7 * 1900006, 7 * 400, 10 + 11 + 12 + 13 + 14 + 15 + 16, 7},
+		{"a line written twice", map[string][]byte{aName: a}, map[string][]byte{bName: twice}, 4, 4006, 1600, 34, 4},
+		{"a capture and its retry", nil, map[string][]byte{retriedName: retried}, 4, 40, 0, 20, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, added := grokDaemonRun(t, tc.launch, tc.after)
@@ -658,8 +658,42 @@ func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 				return sandbox.ExecResult{Stdout: string(runSh(t, cmd))}, nil
 			}
-			if n, ok, err := (Grok{}).storeRequests(t.Context(), box, p); n != tc.requests || !ok || err != nil {
-				t.Errorf("the live count read %d (%v, %v), want %d", n, ok, err, tc.requests)
+			if n, ok, err := (Grok{}).storeRequests(t.Context(), box, p); n != tc.capped || !ok || err != nil {
+				t.Errorf("the cap's count read %d (%v, %v), want %d", n, ok, err, tc.capped)
+			}
+		})
+	}
+}
+
+// A GROK RUN THAT USES ITS LAST TURN IS WITHIN ITS CAP: at a cap of 3, a run
+// whose main agent made its 3 requests is never past it, live or at its
+// collection, for the session's title, which no step of an agent's asks and
+// --max-turns does not bound; it is still charged all 4. The fixture is
+// 2.0.15's log of that run at --max-turns 3 against a stand-in, memory off
+// (testdata/grok/2.0.15/turn-cap.measured.txt).
+//
+// Mutation: count the daemon logs' usage lines, as the charge does, and it is
+// past its cap.
+func TestAGrokRunThatUsesItsLastTurnIsWithinItsCap(t *testing.T) {
+	for _, tc := range []struct {
+		name, fixture string
+		charged       int
+	}{
+		{"its title", "turn-cap-title.daemon-log.txt", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, added := grokDaemonRun(t, nil, map[string][]byte{"daemon-1-aa.log": grokFixture(t, tc.fixture)})
+			if res, requests := grokDaemonCharged(t, grokStream, added); requests != tc.charged || res.Turns != tc.charged {
+				t.Errorf("charged %d requests (turns %d), want %d", requests, res.Turns, tc.charged)
+			}
+			box := sandbox.NewFakeSandbox("b")
+			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+				return sandbox.ExecResult{Stdout: string(runSh(t, cmd))}, nil
+			}
+			n, ok, err := (Grok{}).storeRequests(t.Context(), box, p)
+			count := sandbox.RequestCount{Requests: n, InFlight: (&grokEvents{}).InFlight()}
+			if !ok || err != nil || n != 3 || count.PastCap(3) {
+				t.Errorf("the cap's count read %d (%v, %v), past a cap of 3: %v; want 3, within it", n, ok, err, count.PastCap(3))
 			}
 		})
 	}

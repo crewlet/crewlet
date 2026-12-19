@@ -15,22 +15,31 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// A GROK BUILD RUN'S REQUESTS ARE ITS AGENT HOST'S DAEMON LOG LINES
-// ([grokUsagePrefix]), its spend and its count alike: 2.0.15 writes one a
-// request as it is answered, a subagent's (under its own conversation), the
-// title's, a compaction's and a memory capture's included, none for a request
-// a 429 refused (its retry writes one). Measured against a stand-in: 8 for 8,
-// 10 for 10, 5 for 5 with a capture, the 6 answered before a SIGKILL all there
-// after it. Every grok process writes a log, `daemon-<pid>-<hex>.log`, under
-// [Paths.GrokDaemonLogs], which no setting moves but GROK_HOME (unset for a
-// run), and exits with grok. A box runs one job at a time
+// A GROK BUILD RUN'S REQUESTS ARE ITS AGENT HOST'S DAEMON LOG LINES: 2.0.15
+// writes a usage line ([grokUsagePrefix]) as each request is answered, a
+// subagent's (under its own conversation), the title's, a compaction's and a
+// capture's included, none for one a 429 refused, whose retry writes one
+// (measured: 8 for 8, 10 for 10, 5 for 5 with a capture, the 6 answered before
+// a SIGKILL all there): its spend. Each grok process writes a log,
+// `daemon-<pid>-<hex>.log`, under [Paths.GrokDaemonLogs], which only GROK_HOME
+// (unset for a run) moves. A box runs one job at a time
 // ([sandbox.PriorBox.ContinuesIn]), so every line past the launch's sizes is
 // the run's ([grokDaemonPast]). The stream's `usage` lines miss the title's, a
-// compaction's and a capture's, and usage.json is written once a turn ends.
+// compaction's and a capture's, and usage.json is written once a turn ends. The
+// cap counts other lines ([grokCapLines]).
 
 // grokUsagePrefix opens a daemon log's line for one answered request, a JSON
 // object after it ([grokDaemonLine]).
 const grokUsagePrefix = "xai-grok-agent-host usage "
+
+// grokStepPrefix and grokCompactionPrefix open the daemon log lines the
+// turn cap counts ([grokCapLines]): one as each agent's step, main or
+// subagent, starts its request, and one as each attempt at a compaction does
+// (measured on 2.0.15).
+const (
+	grokStepPrefix       = "@anysphere/agent: Running step "
+	grokCompactionPrefix = "summarization-handler: [summarization-handler] Attempt started "
+)
 
 // grokLostLine and grokLostCall match a daemon log's line for a request that
 // Grok sends again with no status refusing it, its main agent's or a
@@ -89,8 +98,44 @@ func grokRunStart(paths Paths) string {
 // may pass a 32-bit shell's integers.
 func grokDaemonPast(paths Paths) string {
 	q := shellword.Quote
-	return grokDaemonLogs(paths, `grokpast | sed -n -e `+q("/^"+grokUsagePrefix+"/p")+` -e `+q("/^"+unreadRecordMark+"$/p")+` -e `+
+	return grokDaemonLines(paths, `-e `+q("/^"+grokUsagePrefix+"/p")+` -e `+
 		q("s/"+grokLostLine+".*/"+lostRequestMark+"/p")+` -e `+q("s/"+grokLostCall+".*/"+lostRequestMark+"/p"))
+}
+
+// grokDaemonLines is the shell that prints what the sed expressions exprs
+// print of the daemon logs' lines written since the launch ([grokDaemonPast]),
+// and [unreadRecordMark] for each that could not be read.
+func grokDaemonLines(paths Paths, exprs string) string {
+	return grokDaemonLogs(paths, `grokpast | sed -n `+exprs+` -e `+shellword.Quote("/^"+unreadRecordMark+"$/p"))
+}
+
+// grokCapLines is the shell that prints the daemon logs' lines the turn cap
+// counts, written since the launch: a step's or a compaction's start
+// ([grokStepPrefix]). NOT THE TITLE'S OR A CAPTURE'S, which no agent's step
+// makes and --max-turns does not bound: 2.0.15 asks a title once a session and
+// captures after a turn that settled, each attempt within 120 s and the run's
+// end within [grokCaptureWait] of it, so the cap never cuts a capture and a
+// run that used its last turn is not failed for them (measured: at a cap of 3,
+// 3 steps, the title and a capture, 5 requests). Counted as it starts, so a
+// request cut off unanswered counts; a step's line names no request, so a line
+// written twice would count twice, which no run showed.
+func grokCapLines(paths Paths) string {
+	q := shellword.Quote
+	return grokDaemonLines(paths, `-e `+q("/^"+sedLiteral(grokStepPrefix)+"/p")+` -e `+
+		q("/^"+sedLiteral(grokCompactionPrefix)+"/p"))
+}
+
+// sedLiteral is s as a basic regular expression that matches it alone, with
+// sed's address delimiter escaped.
+func sedLiteral(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune(`\/[].*^$`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // grokDaemonLogs is the shell that runs each, a command, for every daemon log
@@ -117,8 +162,8 @@ func grokDaemonUsage(paths Paths) string {
 		`; else crunread; fi; fi` + "\n" + recordsRead()
 }
 
-// storeRequests implements [storeCounted]: the requests the daemon logs gained
-// since the launch, one an invocation however often written; ok is false
+// storeRequests implements [storeCounted]: the requests the turn cap counts
+// in what the daemon logs gained since the launch ([grokCapLines]); ok is false
 // until the script has recorded the logs' sizes. A log, or the sizes, the box
 // cannot read, or not within [storeCountWait], is [errStoreAnswer], never a
 // lower count. ONE EXEC A READ, as a box lists no directory.
@@ -126,8 +171,8 @@ func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths)
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
 	res, err := box.Exec(ctx, storeCountBounded(unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then `+
-		grokDaemonPast(paths)+`; else crunread; fi`+
-		` | awk -v unread=`+q(unreadRecordMark)+` '$0 == unread { u = 1 } match($0, /"invocationId":"[^"]*"/) { k = substr($0, RSTART, RLENGTH); if (!(k in s)) { s[k] = 1; n++ } } END { if (u) print "unread"; else print "requests " n + 0 }'`,
+		grokCapLines(paths)+`; else crunread; fi`+
+		` | awk -v unread=`+q(unreadRecordMark)+` '$0 == unread { u = 1; next } $0 != "" { n++ } END { if (u) print "unread"; else print "requests " n + 0 }'`,
 		storeCountWait), sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {
 		return 0, false, fmt.Errorf("executor: counting the run's requests in its Grok Build daemon logs: %w", err)
