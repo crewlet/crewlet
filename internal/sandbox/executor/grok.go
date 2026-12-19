@@ -1025,14 +1025,15 @@ func grokMergeConfig(boxOwn []byte, own string) ([]byte, []string, error) {
 // (harnessMemory's Grok row). The remote managed setting is below the file.
 func grokMemoryUnset(ctx context.Context, box sandbox.Sandbox, paths Paths, boxOwn []byte) (bool, error) {
 	managed := []string{paths.GrokHome() + "/managed_config.toml", grokSystemManaged}
-	res, err := box.Exec(ctx, boxFilesCommand(managed), sandbox.ExecOptions{TimeoutSec: grokManagedWait.Seconds()})
+	nonce := boxFilesNonce()
+	res, err := box.Exec(ctx, boxFilesCommand(managed, nonce), sandbox.ExecOptions{TimeoutSec: grokManagedWait.Seconds()})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
 		return false, fmt.Errorf("executor: reading the box's managed Grok Build settings: %w", err)
 	}
-	managedFiles, whole := boxFilesParse(res.Stdout)
+	managedFiles, whole := boxFilesParse(res.Stdout, nonce)
 	if !whole {
 		return false, nil // CUT SHORT, it may set memory: the run leaves it to the box
 	}

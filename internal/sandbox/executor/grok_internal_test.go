@@ -890,10 +890,13 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 			}
 		}
 		// THE BOX'S OWN VIEW OF ITS MANAGED FILES, as its user reads them.
-		read := boxFilesCommand([]string{managedHome, grokSystemManaged})
 		box.ExecFunc = func(_ context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			var out strings.Builder
-			if cmd != read {
+			if !strings.Contains(cmd, "printf '"+boxFilesEnd) {
+				return sandbox.ExecResult{}, nil
+			}
+			nonce := boxNonceOf(t, cmd)
+			if cmd != boxFilesCommand([]string{managedHome, grokSystemManaged}, nonce) {
 				return sandbox.ExecResult{}, nil
 			}
 			if opts.TimeoutSec <= 0 {
@@ -901,13 +904,13 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 			}
 			for _, f := range []string{managedHome, grokSystemManaged} {
 				if content, held := c.files[f]; held {
-					fmt.Fprintf(&out, "%s%d %s\n%s", boxFilesMark, len(content), f, content)
+					fmt.Fprintf(&out, "%s%s %d %s\n%s", boxFilesMark, nonce, len(content), f, content)
 				}
 			}
 			if c.cut {
 				out.WriteString("\n(1 more bytes of output not kept: past the 256 KiB a control command's output may hold)")
 			} else {
-				out.WriteString(boxFilesEnd)
+				out.WriteString(boxFilesEnd + nonce + "\n")
 			}
 			return sandbox.ExecResult{Stdout: out.String()}, nil
 		}
