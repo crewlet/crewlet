@@ -56,6 +56,7 @@ func runSurface() []tools.Callable {
 		builtin.NewFinishRun(deadDesk{}),
 		builtin.NewCodeCheckout(&checkoutDesk{}),
 		builtin.NewWaitForBrowser(sweepBrowserWaits{}),
+		builtin.NewTrustRepositoryConfig(&trustDesk{}),
 	}
 	for _, tool := range builtin.NewRunTools(sweepRuns{}) {
 		out = append(out, tool)

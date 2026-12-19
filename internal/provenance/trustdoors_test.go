@@ -182,6 +182,10 @@ var trustDoors = map[string]trustDoor{
 	"internal/agent/builtin/fence.go:fenceRepository": {vendor, []string{
 		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",
 	}},
+	// The repository's names a seat's trust of its config echoes.
+	"internal/agent/builtin/repoconfigtrust.go:repositoryAnswer": {vendor, []string{
+		"internal/agent/builtin.TestATrustsAnswerNamesTheRepositoryAsItsOwnersWords",
+	}},
 	"internal/gitlet/query/page.go:init": {vendor, []string{
 		"internal/agent/builtin.TestAGitAnswerFitsOneToolAnswer",
 		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",
