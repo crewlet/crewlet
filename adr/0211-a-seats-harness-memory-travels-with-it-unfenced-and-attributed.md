@@ -17,6 +17,11 @@
   - `internal/sandbox/executor.TestABoxsHermesMemorySettingsStand`
   - `internal/sandbox/executor.TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins`
   - `internal/sandbox/executor.TestNothingAgyLoadsAgentsOrPluginsFromIsCarried`
+  - `internal/sandbox/executor.TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure`
+  - `internal/sandbox/executor.TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory`
+  - `internal/sandbox/executor.TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen`
+  - `internal/agent/prompts.TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch`
+  - `internal/engine.TestASeatIsToldWhereItsChainsHarnessesKeepMemory`
   - `internal/sandbox.TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch`
   - `internal/sandbox.TestAnApplyNoDataNodeTookIsNamedOnTheRun`
   - `internal/sandbox.TestARunsMemoryFieldsFitTheirFigure`
@@ -35,6 +40,7 @@
   - `internal/engine.TestTheHarnessGateTellsBelowFromUnknown`
   - `internal/api/queries.TestADeliveredRefusalIsShownAfterItsRunIsGone`
   - `internal/executordomain.TestAnApplyOfNoFileRecordsWhatItLeftOut`
+  - `internal/api/queries.TestASeatsHolderIsToldWhereAVendorKeepsItsHarnessMemory`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -79,6 +85,24 @@ record, a harness still running at its stop, or an apply no data node took or
 whose readers could not be told leaves out is named on the run's record; what
 an apply a node took left out also rides that apply onto the log beside the
 set, so a person sees it after the run is gone.
+
+## Amendment: a store its vendor keeps off the box is on, never carried, and told
+
+A harness whose vendor keeps its memory off the box (GitHub Copilot CLI's, on
+GitHub) runs with it on, as a person's session has it: nothing of it rests on
+the box, so the rule that such a store stays off does not reach it, and
+switching it off would lose what the seat is given its harness for. It is
+never carried (a `vendor` row: no root, scope or format), and no Crewlet
+surface lists or deletes it. The seat is told instead: the row's note says
+where the store lives, who reads, deletes and administers what is saved
+there, and who wrote what it recalls, so the seat judges what to save. It is
+named last in `## Your memory`, keepers or none, for a member whose run is
+offered it, judged on its model and on the env the run gets (`OffWhen`,
+`OffModel`), and a person reading the seat's memory is told where it lives
+(`Kept`) for the same members. The prompt's save rule holds there as in a
+carried store, so a chain whose only memory is a vendor's is told it too. A
+person's setting that turns the store off wins where the run's switch would
+outrank it.
 
 ## Why the obvious alternative is wrong
 

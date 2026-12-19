@@ -31,6 +31,14 @@
  *
  * The seat's TRAIL (`audit.seat.read`), as its sessions are, so it lives in
  * the same tab and asks nothing more of its reader.
+ *
+ * # A memory its vendor keeps is not here
+ *
+ * GitHub Copilot CLI keeps its memory on GitHub, never in the box, so nothing
+ * of it is listed. The answer says where, in the engine's words, for each
+ * harness of the seat's chain whose run is offered one (`vendor_kept`), so an
+ * empty panel is not read as none: judged by the engine on the env the seat's
+ * runs get, and sent to whoever may read the panel.
  */
 
 import { useId, useState } from "react";
@@ -105,7 +113,9 @@ export function HarnessMemory({ seat, now }: { seat: Seat; now: number }) {
         <Skeleton variant="text" rows={3} label="Loading this seat's harness memory" />
       )}
       <QueryState error={sets.error} refusal={sets.refusal} loading={sets.loading && !first}>
-        {first && <HarnessSets handle={handle} sets={sets.items} now={now} />}
+        {first && (
+          <HarnessSets handle={handle} sets={sets.items} now={now} vendorKept={first.vendor_kept} />
+        )}
         {(sets.more || sets.paging || sets.pageError) && (
           <footer className="panel-foot">
             {sets.pageError ? (
@@ -122,28 +132,39 @@ export function HarnessMemory({ seat, now }: { seat: Seat; now: number }) {
   );
 }
 
-/** Every harness's files, or why there are none. */
+/** Every harness's files, or why there are none, and where a vendor keeps its own. */
 export function HarnessSets({
   handle,
   sets,
   now,
+  vendorKept,
 }: {
   handle: string;
   sets: readonly HarnessMemorySet[];
   now: number;
+  /** Where a vendor keeps a memory of the seat's this panel never lists, in the engine's words
+   *  (`vendor_kept`). */
+  vendorKept: readonly string[];
 }) {
   if (!sets.length) {
+    const files =
+      "A harness's memory, skills and instructions appear here once a run of this seat writes them.";
     return (
       <EmptyState
         size="compact"
         icon={<BrainGlyph size={32} />}
         title="No harness has kept memory yet"
-        description="A harness's memory, skills and instructions appear here once a run of this seat writes them."
+        description={[files, ...vendorKept].join(" ")}
       />
     );
   }
   return (
     <div className="col gap-2">
+      {vendorKept.map((said) => (
+        <p key={said} className="t-caption">
+          {said}
+        </p>
+      ))}
       {sets.map((set) => (
         <section key={set.harness} className="prof-section" aria-label={`${set.harness}'s files`}>
           <div className="row gap-1">
