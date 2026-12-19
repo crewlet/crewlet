@@ -540,6 +540,7 @@ var runKeys = map[string]runShown{
 	"answer_ids":          runStatus, // the recorded answer's delivery ids, not its text
 	"answered_by":         runStatus,
 	"answered_at":         runStatus,
+	"answer_taken":        runStatus,
 	"answer_refused":      runStatus, // a refused reply's figures and message count, never its words
 	"ending":              runStatus, // that the run is over and when, never what its turn did
 	"reply":               runBody,
@@ -782,6 +783,9 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		"answer_ids":  answerIDs(run.Answer),
 		"answered_by": answeredBy,
 		"answered_at": answeredAt(run.Answer),
+		// WHETHER ITS AGENT HAS IT: a held run's answer is recorded while the run
+		// still works, and reaches the agent later (ADR-0213).
+		"answer_taken": run.Answer != nil && (run.Answer.Taken() || run.JobHold().AnswerTaken),
 		// AND WHETHER THAT ANSWER IS A REFUSAL (ADR-0114): a reply too large
 		// for the run to take, recorded as the question's outcome in the
 		// answer's place, with what it came to and what an answer may and

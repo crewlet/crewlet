@@ -1099,6 +1099,10 @@ export interface ExecutorRow {
   answer_ids?: string[];
   answered_by?: string;
   answered_at?: string;
+  /** Whether the executor's agent has the recorded answer: a run held open
+   *  for work records its answer while it still runs, and is given it at its
+   *  box's next report (ADR-0213). */
+  answer_taken?: boolean;
   /**
    * Set where the reply recorded on the run was REFUSED as too large for the
    * executor to take (ADR-0114): it closed the question, the executor is

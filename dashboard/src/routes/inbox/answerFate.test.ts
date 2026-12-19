@@ -9,7 +9,8 @@ import { answerFate, closedAt, type GivenAnswer } from "./answerFate.ts";
  * run was told it had, and the question kept coming back.
  *
  * Mutation: answer `taken` for a run still waiting, and the first case fails;
- * ignore `declined_answers`, and the person is never told to answer again.
+ * ignore `declined_answers`, and the person is never told to answer again;
+ * read a held run's answer as taken before its agent has it.
  */
 test("an answer's fate is the run record's, not the press's", () => {
   const given: GivenAnswer = {
@@ -40,9 +41,12 @@ test("an answer's fate is the run record's, not the press's", () => {
   expect(answerFate(given, past({ status: "running" }), true)).toBe("taken");
   // A HELD RUN'S QUESTION PUT while it still works (ADR-0213) is waiting, its
   // status running throughout; once its answer is recorded the hold hands it
-  // to the run.
+  // to the run, recorded until its agent has it.
   expect(answerFate(given, run({ status: "running" }), true)).toBe("sent");
-  expect(answerFate(given, past({ status: "running", answer_ids: ["a1"] }), true)).toBe("taken");
+  expect(answerFate(given, past({ status: "running", answer_ids: ["a1"] }), true)).toBe("recorded");
+  expect(
+    answerFate(given, past({ status: "running", answer_ids: ["a1"], answer_taken: true }), true),
+  ).toBe("taken");
   // GONE, never seen holding the answer: the run ended, and the record cannot
   // say whether it took the answer first.
   expect(answerFate(given, undefined, true)).toBe("ended");

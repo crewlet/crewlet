@@ -9330,7 +9330,9 @@ again rather than left looking at a question that never moves.
 
 `answer_ids`, `answered_by` and `answered_at` name the answer recorded on the
 run, by the deliveries it arrived in, who gave it (as its seal opens on this
-node) and when — never what it said. `answer_refused` is set where that record
+node) and when — never what it said; `answer_taken` is whether the run's agent
+has it, which a run held open for work is given at its box's next report after
+the answer is recorded. `answer_refused` is set where that record
 is a **refusal** ([ADR-0114](../../adr/0114-a-reply-too-large-for-its-run-is-its-questions-refusal.md)):
 a reply in the conversation too large for the run to take as its answer, which
 closed the question with none of it reaching the run: the run is owed a resume

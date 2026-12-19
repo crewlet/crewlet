@@ -30,7 +30,7 @@ export interface GivenAnswer {
  * So "sent" is all the press itself can say, and the RECORD says the rest:
  *
  *  - `recorded`: the executor is answered with this answer, and its resume
- *    waits for the seat;
+ *    waits for the seat, or, held open for work, its agent is yet to be given it;
  *  - `taken`: the executor was launched again with it, or it ended — its
  *    record gone, or its ending decided — after it was seen recorded or taken
  *    (it took the answer and finished);
@@ -71,6 +71,7 @@ export function answerFate(
         | "declined_answers"
         | "answer_ids"
         | "answer_refused"
+        | "answer_taken"
         | "ending"
         | "question_waits"
       >
@@ -98,6 +99,10 @@ export function answerFate(
   }
   if (run.launch_id && given.launchId && run.launch_id !== given.launchId) return "overtaken";
   if (run.status === "answered") return "recorded";
+  // RECORDED ON A RUN HELD OPEN, which goes on running with it: its agent is
+  // given it at its box's next report (ADR-0213).
+  if (ours && (run.status === "running" || run.status === "launching") && !run.answer_taken)
+    return "recorded";
   // STILL WAITING, parked or held with its question put (ADR-0213): the
   // engine's word, since a held run's status reads running throughout.
   if (run.question_waits) return "sent";
