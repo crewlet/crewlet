@@ -37,6 +37,7 @@
   - `internal/sandbox/executor.TestEveryMemoryBackgroundNamesItsReader`
   - `internal/sandbox/executor.TestEveryMemoryTheLaunchKeepsOffSaysWhy`
   - `internal/sandbox/executor.TestEveryGrokLaunchKeepsMemoryOnAndCaptured`
+  - `internal/sandbox.TestAGapItsRunsOwnEndMakesIsExpected`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -106,7 +107,9 @@ requests, the row names that reader (`counted`, `CountedBy`); where nothing
 the run reads counts some of them, the row names the reader that marks the
 run's figure `cut` (`types.SpendWhyMemoryUncounted`) wherever they may have run
 (`uncounted`, `MarkedBy`), and the harness's docs say which calls the figure
-leaves out. The run is charged a lower bound that says it is one. The count
+leaves out. The run is charged a lower bound that says it is one, and since
+that is the harness as documented, not a fault, it raises no `spend_unread`
+(`SpendGapWhy.Expected`), and never hides a gap that does. The count
 already works this way for what reaches the model outside the harness's
 stream: it does not bound it, and the run is told so rather than the feature
 taken away ([What the count holds against](../docs/concepts/code-sandbox.md#each-runners-cap)).

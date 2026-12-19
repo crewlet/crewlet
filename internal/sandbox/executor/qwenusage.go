@@ -252,7 +252,7 @@ func markTotal(spent *runSpend, requests int, total usageTotal, gap types.SpendG
 // reasons: a total never written says the run did not exit cleanly; one that
 // does not read, that what only the total counts may be left out.
 func totalUnread(spent *runSpend, total usageTotal) (types.SpendGap, types.SpendGapWhy) {
-	why := types.SpendWhyMemoryUncounted
+	why := types.SpendWhyUsageTotalUnread
 	if total.unwritten {
 		why = types.SpendWhyUsageLineMissing
 	}

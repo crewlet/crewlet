@@ -1191,12 +1191,14 @@ d.close()`, filepath.Join(scope, "memory_state.sqlite"), schema)
 // afresh, so any claim is the run's: one cancelled at the exit, one that folded
 // only restored notes, one that failed. No claim is no Dream, an archived note
 // beside it too; where the helper cannot say (an unreadable database, a link,
-// no node) the figure is said short. The decoder marks the spend cut, or
-// unknown where nothing stated spend.
+// no node) the figure is said short. The decoder marks a whole daemon figure
+// cut for memory, which raises nothing, and never names it over the daemon
+// logs unread, which raises.
 //
 // Mutation, red: mark on an archived note's time or any memory file, read the
 // global scope alone, leave the mark out where the helper cannot say, print it
-// after the daemon lines' or let a whole daemon figure clear it.
+// after the daemon lines', let a whole daemon figure clear it, or name memory
+// first.
 func TestARunWhoseGrokDreamRanMarksItsSpendShort(t *testing.T) {
 	t.Parallel()
 	mark := `{"type":"` + grokMemoryMark + `"}`
@@ -1291,15 +1293,15 @@ func TestARunWhoseGrokDreamRanMarksItsSpendShort(t *testing.T) {
 	for name, c := range map[string]struct {
 		stream string
 		gap    types.SpendGap
+		why    types.SpendGapWhy
 	}{
-		"daemon logs whole": {mark + "\n" + whole, types.SpendCut},
-		"spend stated":      {`{"type":"usage","usage":{"input_tokens":10,"output_tokens":2}}` + "\n" + mark + "\n", types.SpendCut},
-		"none stated":       {mark + "\n", types.SpendUnknown},
+		"daemon logs whole": {mark + "\n" + whole, types.SpendCut, types.SpendWhyMemoryUncounted},
+		"spend stated": {`{"type":"usage","usage":{"input_tokens":10,"output_tokens":2}}` + "\n" + mark + "\n",
+			types.SpendCut, types.SpendWhyRequestLogsUnread},
+		"none stated": {mark + "\n", types.SpendUnknown, types.SpendWhyRequestLogsUnread},
 	} {
-		gap, why := gapOf(&grokEvents{}, c.stream)
-		if gap != c.gap || why != types.SpendWhyMemoryUncounted {
-			t.Errorf("%s: a run whose Dream ran marks (%q, %q), want (%q, %q)", name, gap, why, c.gap,
-				types.SpendWhyMemoryUncounted)
+		if gap, why := gapOf(&grokEvents{}, c.stream); gap != c.gap || why != c.why {
+			t.Errorf("%s: a run whose Dream ran marks (%q, %q), want (%q, %q)", name, gap, why, c.gap, c.why)
 		}
 	}
 	if gap, _ := gapOf(&grokEvents{}, whole); gap != "" {
