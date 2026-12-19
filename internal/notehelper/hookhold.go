@@ -168,24 +168,36 @@ func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string
 // harness starts of its own after it (Muse, on a sub-agent's result) is one
 // the end never chose, and its own Stop's end would move the size past the
 // ended run's report (measured on Muse Code 1.4.25).
-func markEnded(f flags, why string) error {
+func markEnded(f flags, why string) error { return markEndedBy(f, why, os.Link) }
+
+// markEndedBy is [markEnded] with link the hard link it marks by: written
+// whole beside the mark, then linked, never renamed, as a link fails on a
+// standing mark, which it keeps. Where the directory takes no link, the mark
+// is created only where none stands and written in one write: a reader takes
+// an empty mark for none yet (internal/sandbox/executor's grokOver and
+// museHeldOpen).
+func markEndedBy(f flags, why string, link func(oldname, newname string) error) error {
 	size := "-"
 	if info, err := os.Stat(f.report); err == nil {
 		size = strconv.FormatInt(info.Size(), 10)
 	}
+	mark := []byte(size + "\n" + why + "\n")
 	tmp, err := os.CreateTemp(filepath.Dir(f.ended), ".hold-ended-*")
 	if err != nil {
 		return fmt.Errorf("writing %s: %w", f.ended, err)
 	}
 	name := tmp.Name()
 	defer func() { _ = os.Remove(name) }()
-	_, err = tmp.WriteString(size + "\n" + why + "\n")
+	_, err = tmp.Write(mark)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
 	if err == nil {
-		// A LINK, NEVER A RENAME: it fails on a standing mark, which it keeps.
-		if err = os.Link(name, f.ended); errors.Is(err, fs.ErrExist) {
+		err = link(name, f.ended)
+		if err != nil && !errors.Is(err, fs.ErrExist) {
+			err = createOnce(f.ended, mark)
+		}
+		if errors.Is(err, fs.ErrExist) {
 			err = nil
 		}
 	}
@@ -193,6 +205,17 @@ func markEnded(f flags, why string) error {
 		return fmt.Errorf("writing %s: %w", f.ended, err)
 	}
 	return nil
+}
+
+// createOnce creates path, failing with [fs.ErrExist] where it stands, and
+// writes b in one write.
+func createOnce(path string, b []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // the run's own record
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	return errors.Join(err, f.Close())
 }
 
 // handed is a `say` whose block was written whole: its number kept in -say,

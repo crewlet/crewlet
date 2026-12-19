@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -218,6 +219,33 @@ func TestOnlyARunsFirstEndMarksItWithItsStdoutSize(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(unread.ended); string(raw) != "-\nchosen\n" {
 		t.Errorf("an end beside no stdout marked %q, want no size", raw)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".hold-ended-*")); len(left) != 0 {
+		t.Errorf("the marks left %v behind", left)
+	}
+}
+
+// A RUN'S END IS MARKED WHERE ITS DIRECTORY TAKES NO HARD LINK: the mark is
+// then created only where none stands and written whole in one write, so the
+// first end still marks and a later end keeps it, and no file is left beside.
+//
+// Mutations: no fallback, so the end goes unmarked; a fallback that writes
+// over a standing mark.
+func TestARunsEndIsMarkedWhereItsDirectoryTakesNoLink(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	f := flags{ended: filepath.Join(dir, "hold-ended"), report: filepath.Join(dir, "result.json")}
+	write(t, f.report, "{}\n")
+	noLink := func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.EPERM} }
+	if err := markEndedBy(f, "chosen", noLink); err != nil {
+		t.Fatal(err)
+	}
+	write(t, f.report, "{}\n{}\n")
+	if err := markEndedBy(f, "again", noLink); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(f.ended); string(raw) != "3\nchosen\n" {
+		t.Errorf("two ends with no link marked %q, want the first's: the stdout's 3 bytes then, and its why", raw)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".hold-ended-*")); len(left) != 0 {
 		t.Errorf("the marks left %v behind", left)
