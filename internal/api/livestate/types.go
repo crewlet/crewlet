@@ -554,6 +554,12 @@ type ExecutorEntry struct {
 	Decision        *decision.Decision `json:"decision,omitempty"`
 	Audience        string             `json:"audience,omitempty"`
 
+	// QuestionWaits is whether the run's question waits on a person
+	// ([sandbox.PendingRun.QuestionWaits]): parked on it, or held with it put
+	// while the run still works (ADR-0213), which Status alone does not say.
+	// A status, not the body: never withheld.
+	QuestionWaits bool `json:"question_waits"`
+
 	// AudienceHandles are the seats the parked question may be answered by
 	// ([sandbox.PendingRun.AudienceHandles]), which is who is shown the
 	// question whatever their reach to the seat that asked it

@@ -93,6 +93,28 @@ func TestASeatWithdrawsItsOwnHeldCallAsDeny(t *testing.T) {
 	}
 }
 
+// A RUN HELD OPEN IS TOLD OF ITS WITHDRAWN QUESTION AS IT WORKS ON: its put
+// question's withdrawal reaches it at its box's next report, so the seat is
+// never told to wait for itself to be free (ADR-0213).
+//
+// Mutation: tell a held run's seat it carries on once the seat is free.
+func TestAHeldRunsWithdrawalSaysItReachesTheRunAsItWorks(t *testing.T) {
+	t.Parallel()
+	tool, _, _, desk := withdrawRig(t, map[string]sandbox.PendingRun{"t-2": {
+		TurnID: "t-2", AgentID: "a-cto", AgentHandle: "agent-cto", LaunchID: "l-2",
+		Status: sandbox.StatusRunning, Question: "Which branch?", Audience: sandbox.AskToRequester,
+		Hold: &sandbox.RunHold{Launch: "l-2", Put: true},
+	}})
+	got := callFor(t, tool, turnFor(t, "agent-cto"), map[string]any{"run": "t-2",
+		"reason": "I found the branch named in the work item."})
+	if got.Failed || len(desk.delivered) != 1 {
+		t.Fatalf("the withdrawal answered %s with %d deliveries", got.Output, len(desk.delivered))
+	}
+	if !strings.Contains(got.Output, "within about half a minute") || strings.Contains(got.Output, "seat is free") {
+		t.Errorf("the withdrawal said %s; want the held run told as it works on", got.Output)
+	}
+}
+
 // A SEAT CANNOT WITHDRAW ANOTHER SEAT'S RUN, nor one that waits on nobody: the
 // run reads as none, and nothing is delivered.
 //

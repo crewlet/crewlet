@@ -26,8 +26,12 @@ type holdPlay struct {
 	reported []map[string]any
 	given    []bool
 	givenTo  []int
-	prompted []map[string]any
-	word     string
+	// delivered is each note number the helpers were told is in front of the
+	// agent, and deliveredTo the helper told.
+	delivered   []int
+	deliveredTo []int
+	prompted    []map[string]any
+	word        string
 }
 
 // playHold plays steps, each a JSON object, with more set over the options a run
@@ -51,8 +55,9 @@ func playHold(t *testing.T, more map[string]any, steps ...string) holdPlay {
 		Did []struct {
 			Started, Prompted map[string]any
 			Line              *struct {
-				Report *map[string]any `json:"report"`
-				Given  *bool           `json:"given"`
+				Report    *map[string]any `json:"report"`
+				Given     *bool           `json:"given"`
+				Delivered *int            `json:"delivered"`
 			}
 			Helper int
 			Word   *string
@@ -66,6 +71,9 @@ func playHold(t *testing.T, more map[string]any, steps ...string) holdPlay {
 		switch {
 		case did.Started != nil:
 			play.started = append(play.started, did.Started)
+		case did.Line != nil && did.Line.Delivered != nil:
+			play.delivered = append(play.delivered, *did.Line.Delivered)
+			play.deliveredTo = append(play.deliveredTo, did.Helper)
 		case did.Line != nil && did.Line.Given != nil:
 			play.given = append(play.given, *did.Line.Given)
 			play.givenTo = append(play.givenTo, did.Helper)
@@ -258,6 +266,32 @@ func TestAnEnginesNoteOpensOneTurnOfAnOpenCodeRun(t *testing.T) {
 				t.Errorf("%s: it reported %v, want no note heard", name, r)
 			}
 		}
+	}
+}
+
+// A NOTE IN FRONT OF THE AGENT IS TOLD TO THE HELPER AS OPENCODE DELIVERS IT,
+// never as the session takes it: a note taken and never delivered is said again,
+// and one told as given would close the question its answer carried (ADR-0213).
+// A helper started again is told the newest at once, since the one that exited
+// may not have kept it; a delivery of no note of the hold's is nothing.
+//
+// Mutations: tell it at the prompt; tell a delivery of another id; tell the
+// new helper nothing.
+func TestAnOpenCodeNoteIsToldDeliveredAsItReachesTheAgent(t *testing.T) {
+	t.Parallel()
+	const id = "msg_0123456789abcdef0123456700000001"
+	var h holdEvents
+	resting := h.emit(h.shell("sh_1"), h.turn("ses_main", "msg_1"))
+	delivered := h.emit(h.event("session.inbox.delivered", `"sessionID":"ses_main","inboxID":"`+id+`"`))
+	other := h.emit(h.event("session.inbox.delivered", `"sessionID":"ses_main","inboxID":"msg_somebodys"`))
+	play := playHold(t, nil, resting, sayWord)
+	if len(play.delivered) != 0 {
+		t.Errorf("a note only taken was told delivered: %v", play.delivered)
+	}
+	play = playHold(t, nil, resting, sayWord, other, delivered, `{"exit":1}`, `{"tick":1000}`)
+	if !reflect.DeepEqual(play.delivered, []int{1, 1}) || !reflect.DeepEqual(play.deliveredTo, []int{0, 1}) {
+		t.Errorf("it told helpers %v of deliveries %v, want note 1 to the first and again to the second",
+			play.deliveredTo, play.delivered)
 	}
 }
 
