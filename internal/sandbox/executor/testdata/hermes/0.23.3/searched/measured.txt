@@ -129,3 +129,16 @@ residue of the earlier run's ['b6eb400d731743c9b1f5de59b0ab42e1', 'local-507622d
   fresh after a run (steered), one changed: search crewlet-carry ok 16 in 11.3 s, store 735 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved), earlier rows left 0
   fresh after a run (at the bound), unchanged: search crewlet-carry ok 16 in 35.9 s, store 1401 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved), earlier rows left 0
   fresh after a run (at the bound), one changed: search crewlet-carry ok 16 in 66.7 s, store 1401 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved), earlier rows left 0
+# The box's SQLite, read through `hermes --run-module` as the carry script runs: Hermes 0.23.3's Python (uv's
+# CPython 3.14) links SQLite 3.53.1, `pragma secure_delete` 0 by default, FTS5 taking 'secure-delete'. A page
+# Hermes frees, or a cell it moves, keeps its bytes until reused; so a delete merges each index into its live
+# rows and copies the store into a new file (hermes_carry.py's fts_merged and scrubbed).
+  sqlite 3.53.1, secure_delete default 0, fts5 secure-delete accepted
+# FTS5's 'secure-delete' instead of the merge, SQLite 3.46.1 on one laptop core, two indexes as Hermes's (one
+# unicode61, one trigram) over messages of 4 KiB, deleting one session's N beside another's N: its cost grows
+# faster than N, hours at SessionPlainMaxBytes (65,536 such messages); a plain delete and 'optimize' grows with
+# the index, 1.1 s beside 16,000 rows.
+  N=500: secure-delete 6.19 s, delete and optimize 0.14 s
+  N=1000: secure-delete 8.87 s, delete and optimize 0.32 s
+  N=2000: secure-delete 34.84 s, delete and optimize 0.69 s
+  N=500 beside 16,000: delete and optimize 1.13 s

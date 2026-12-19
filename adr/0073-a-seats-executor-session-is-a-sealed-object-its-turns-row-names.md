@@ -1178,6 +1178,7 @@
   - `internal/sandbox/executor.TestAHermesStoreHoldsItsSessionAndTheSessionsItWasHandedAlone`
   - `internal/sandbox/executor.TestAHermesStoreKeepsTheSessionsItTookInReconciledInPlace`
   - `internal/sandbox/executor.TestAFreshRunInABoxThatRanBeforePaysOnlyTheDelta`
+  - `internal/sandbox/executor.TestASessionDeletedFromAHermesStoreLeavesNoByteOfItsWords`
   - `internal/sandbox.TestALaunchTellsItsDecisionBeforeItReadsTheSearchedSessions`
   - `internal/sandbox/executor.TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows`
   - `internal/sandbox/executor.TestAHermesRunsScriptTakesItsSearchedSessionsIn`
@@ -7141,7 +7142,12 @@ the same transaction with every row the pinned release keys by it (its
 admissions, workers and their receipts, the state keys naming it or them, its
 routes, messages and usage; measured, below), so a fresh run in a box that
 ran before pays only for what changed. The store's own bookkeeping, which
-names no session, stays, as across any restart of the harness. A delete the
+names no session, stays, as across any restart of the harness. A delete leaves
+none of a deleted session's words in the store's file: each full-text index is
+merged into one segment of its live rows (FTS5's `optimize`), and the store is
+then copied into a new file holding only its live rows, because the pinned
+release's SQLite frees pages without overwriting them (measured,
+below). A delete the
 store refuses, or one after which a column naming a session by its name
 still names one deleted, makes none: the store is built again from the run's
 session, and why is named on `executor_collected`

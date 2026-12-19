@@ -386,6 +386,70 @@ func TestAFreshRunInABoxThatRanBeforePaysOnlyTheDelta(t *testing.T) {
 	})
 }
 
+// hermesMergedUnscrubbed merges each full-text index of the store at argv[1]
+// into one segment, as Hermes's own merges do, under the default of the SQLite
+// the box's Hermes runs (secure_delete off, measured.txt): the pages it frees
+// keep the words they held.
+const hermesMergedUnscrubbed = `import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("pragma secure_delete = off")
+db.execute("pragma journal_mode = wal")
+for index in ("messages_fts", "messages_fts_trigram"):
+    db.execute("insert into %s(%s) values ('optimize')" % (index, index))
+db.commit()`
+
+// hermesStoreBytes counts word in the bytes of the store at db and of its
+// write-ahead log.
+func hermesStoreBytes(t *testing.T, db, word string) int {
+	t.Helper()
+	n := 0
+	for _, path := range []string{db, db + "-wal"} {
+		raw, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		n += bytes.Count(raw, []byte(word))
+	}
+	return n
+}
+
+// A SESSION DELETED FROM A HERMES STORE LEAVES NO BYTE OF ITS WORDS IN IT:
+// not in a full-text segment that holds them beside a tombstone, nor in a page
+// Hermes freed without overwriting, nor in the write-ahead log, so a run's box
+// cannot read a session it is no longer handed from the store's file.
+//
+// Mutation: delete without merging the indexes, or keep the store's file
+// instead of its copy, and the word is found.
+func TestASessionDeletedFromAHermesStoreLeavesNoByteOfItsWords(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case writes the store", "install python3")
+	db := hermesRestored(t)
+	if _, out := hermesSearch(t, db, hermesFixtureTitle, hermesSearchDir(t, "session-compacted.jsonl")); out != "taken a0 "+hermesSearchedID+"\n" {
+		t.Fatalf("the earlier search wrote %q, want the searched session taken", out)
+	}
+	if out, err := exec.Command(python, "-I", "-c", hermesMergedUnscrubbed, db).CombinedOutput(); err != nil {
+		t.Fatalf("merging the indexes: %v: %s", err, out)
+	}
+	if n := hermesStoreBytes(t, db, "lorem3"); n == 0 {
+		t.Fatal("the store holds no byte of the searched session's words before its delete, so the case shows nothing")
+	}
+	if got, out := hermesSearch(t, db, hermesFixtureTitle, hermesArchiveDir(t)); got != "crewlet-carry ok 0\n" || out != "removed a0\n" {
+		t.Fatalf("search answered %q and wrote %q, want the session no longer handed removed", got, out)
+	}
+	if n := hermesStoreBytes(t, db, "lorem3"); n != 0 {
+		t.Errorf("the store's file and log hold the deleted session's word %d times, want none", n)
+	}
+	if ids := hermesStoreIDs(t, db); ids != hermesContinuedID {
+		t.Errorf("the store holds %q, want the run's own session alone", ids)
+	}
+	if _, err := os.Lstat(db + ".scrubbed"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the store's copy is still beside it (%v), want it in the store's place", err)
+	}
+}
+
 // hermesSchemaProbe answers, for the carry script at argv[1], whether each
 // dump at argv[2:] lists the statements SEARCHED_SCHEMA names, and the
 // member its archive is read from.

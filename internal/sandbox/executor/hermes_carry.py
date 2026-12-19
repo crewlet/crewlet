@@ -232,11 +232,11 @@ def search(db_path, title, archives, held_path, out_path):
     the tree nor held_path names, an earlier run's own, is deleted in the same transaction, so every fresh run
     starts from a store of its own. A store whose deletes are refused, said as `unremoved WHY`, is built again
     from the tree's dump as a restore builds one, or removed where there is no tree; and a fresh run's store left
-    holding none is removed. A rebuild an earlier run left half done is removed first. out_path gets `taken NAME
+    holding none is removed. A rebuild or a copy an earlier run left half done is removed first. out_path gets `taken NAME
     ID...`, `kept NAME ID...`, `removed NAME` and `skipped NAME WHY`, each written as it is decided. Answers `ok
     N`, N the archives taken in or kept."""
     rebuilt, staged, policy = db_path + ".searched", db_path + ".searched.jsonl", db_path + ".searched.policy"
-    for path in (rebuilt, staged, policy):
+    for path in (rebuilt, staged, policy, db_path + ".scrubbed"):
         if os.path.lexists(path):
             os.remove(path)
     handed = {name: os.path.join(archives, name) for name in sorted(os.listdir(archives))}
@@ -459,9 +459,10 @@ def forget(db_path, ids):
     run writes, testdata/hermes/0.23.3/searched/measured.txt), in one transaction, foreign keys held: their
     admissions and workers first, which its runtime ledger's guard refuses a session's delete beside; state_meta's
     keys naming one, an admission or a worker; their routes; their messages, which Hermes's own triggers take out
-    of the full-text indexes, before their sessions, which the trigram index's trigger reads; their usage; and the
-    system prompts no session left names. A row left naming one ([naming]) refuses them all, as any refused
-    delete does: none is made, and the error is raised. Answers how many sessions were deleted."""
+    of the full-text indexes ([FTS_INDEXES], each then merged to its live rows), before their sessions, which the trigram
+    index's trigger reads; their usage; and the system prompts no session left names. A row left naming one
+    ([naming]) refuses them all, as any refused delete does: none is made, and the error is raised. Then the store
+    is copied into a new file in its place ([scrubbed]). Answers how many sessions were deleted."""
     marks = ",".join("?" * len(ids))
     db = sqlite3.connect(db_path, isolation_level=None)
     try:
@@ -490,6 +491,7 @@ def forget(db_path, ids):
         left = naming(db, ids)
         if left:
             raise sqlite3.IntegrityError("%s.%s still names %s after its delete" % left)
+        fts_merged(db)
         db.execute("commit")
     except sqlite3.Error:
         if db.in_transaction:
@@ -497,7 +499,40 @@ def forget(db_path, ids):
         raise
     finally:
         db.close()
+    scrubbed(db_path)
     return deleted
+
+
+# Hermes's two full-text indexes over messages. FTS5 deletes a row by adding a tombstone beside the segment that
+# holds its words, which keeps them until a merge; 'optimize' merges an index into one segment of its live rows.
+# Its 'secure-delete' would take them out row by row instead, at a cost growing faster than the rows deleted:
+# hours for a session at SessionPlainMaxBytes, where optimize's grows with the index once (measured.txt).
+FTS_INDEXES = ("messages_fts", "messages_fts_trigram")
+
+
+def fts_merged(db):
+    for index in FTS_INDEXES:
+        db.execute("insert into %s(%s) values ('optimize')" % (index, index))
+
+
+def scrubbed(db_path):
+    """The store at db_path copied into a new file in its place, holding only its live rows: a page or a cell's
+    space freed and not overwritten keeps the bytes it held, and Hermes's own SQLite frees without overwriting
+    (secure_delete off, measured: searched/measured.txt), so its merges of the full-text indexes and its rewrites
+    of a row leave copies of words no row holds. The old write-ahead log goes before the copy takes the store's
+    name, so none of its frames is ever read against the copy."""
+    fresh = db_path + ".scrubbed"
+    if os.path.lexists(fresh):
+        os.remove(fresh)
+    db = sqlite3.connect(db_path)
+    try:
+        db.execute("vacuum into ?", (fresh,))
+    finally:
+        db.close()
+    for path in (db_path + "-wal", db_path + "-shm"):
+        if os.path.lexists(path):
+            os.remove(path)
+    os.replace(fresh, db_path)
 
 
 # A column holding a session's id or key by its name: what a row naming a session is told by, wherever no foreign
