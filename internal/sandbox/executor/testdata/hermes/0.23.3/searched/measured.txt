@@ -1,0 +1,63 @@
+# hermes 0.23.3: its own session_search (tools/session_search_tool.session_search, reading through
+# persistence_assembly.open_persistence_reader) over stores hermes_carry.py's search built from this directory's
+# parent's fixtures, run under Python 3.13.5 against the release's own source, its persistence package whole;
+# ruamel.yaml, python-dotenv and httpx, which no step measured calls, stood in by empty modules.
+# Searched: session-compacted.jsonl as recorded, and session-failed.jsonl with user_id, session_key and chat_id
+# set to another person's (uid:20000, agent:main:slack:dm:U0OTHER), each packed as a run's archive.
+# "continued": the store holds session-steered.jsonl's session (restored, title 11111111-...0001) beside them;
+# "fresh": a store built for them alone, no bookkeeping row in it. Each read before and after a writer open of
+# the store, as the gateway's. Queries: lorem3 (compacted's words), processed (failed's), steer (steered's), ""
+# (browse). Session ids: 5ce8... steered, ea1f... compacted, 7872... failed.
+# Answer: session_search filters on no column that names whom a session worked for (user_id, session_key,
+# chat_id): the failed session under another person's ids is found. It filters on source (kanban, subagent and
+# tool hidden): a session taken in keeps its own row's source, so it is hidden only where Hermes hides its own.
+python 3.13.5
+case continued
+  search: crewlet-carry ok 2 taken a0 local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb; taken a1 local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29;
+  reader alone: Hermes's reader opens the store
+  reader alone: query 'lorem3': ok True, sessions ['local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.085 s)
+  reader alone: query 'processed': ok True, sessions ['local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29'] (0.020 s)
+  reader alone: query 'steer': ok True, sessions ['local-5ce85016f900d581d907a3b31188a495db138d524f1f8fe72a0a6b1324fa4b55'] (0.020 s)
+  reader alone: query '': ok True, sessions ['local-5ce85016f900d581d907a3b31188a495db138d524f1f8fe72a0a6b1324fa4b55', 'local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29', 'local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.019 s)
+  after the gateway's writer opened it: Hermes's reader opens the store
+  after the gateway's writer opened it: query 'lorem3': ok True, sessions ['local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.014 s)
+  after the gateway's writer opened it: query 'processed': ok True, sessions ['local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29'] (0.014 s)
+  after the gateway's writer opened it: query 'steer': ok True, sessions ['local-5ce85016f900d581d907a3b31188a495db138d524f1f8fe72a0a6b1324fa4b55'] (0.013 s)
+  after the gateway's writer opened it: query '': ok True, sessions ['local-5ce85016f900d581d907a3b31188a495db138d524f1f8fe72a0a6b1324fa4b55', 'local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29', 'local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.012 s)
+case fresh
+  search: crewlet-carry ok 2 taken a0 local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb; taken a1 local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29;
+  reader alone: Hermes's reader opens the store
+  reader alone: query 'lorem3': ok True, sessions ['local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.032 s)
+  reader alone: query 'processed': ok True, sessions ['local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29'] (0.018 s)
+  reader alone: query 'steer': ok True, sessions [] (0.012 s)
+  reader alone: query '': ok True, sessions ['local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29', 'local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.013 s)
+  after the gateway's writer opened it: Hermes's reader opens the store
+  after the gateway's writer opened it: query 'lorem3': ok True, sessions ['local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.019 s)
+  after the gateway's writer opened it: query 'processed': ok True, sessions ['local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29'] (0.018 s)
+  after the gateway's writer opened it: query 'steer': ok True, sessions [] (0.016 s)
+  after the gateway's writer opened it: query '': ok True, sessions ['local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29', 'local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.019 s)
+case hidden source
+  search: crewlet-carry ok 1 taken a0 local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb;
+  query 'lorem3' over a session of source subagent: sessions []
+# At the bound, on two VM cores of their own, two runs: sixteen archives of session-compacted.jsonl under ids of
+# their own, each grown with user messages of 4 KiB of words (each its own display identity and uid) to 16 MiB,
+# 256 MiB of dumps in all (SearchedMaxSessions, SearchedPlainMaxBytes). Each store, fresh and continued, is
+# searched three times, its record of what it holds kept between them as a box keeps it: a first launch's; the
+# next launch's, handed the same sixteen; and the next, with one of them grown by 4 KiB, so its digest changed.
+# Then one such session of 256 MiB restored as a continued session is (SessionPlainMaxBytes).
+bound: 16 archives, 256 MiB of dumps, 5 MiB gzipped
+  fresh, first launch: search crewlet-carry ok 16 in 146.2 s, store 699 MiB (16 taken, 0 kept, 0 removed, 0 skipped, 0 unremoved)
+  fresh, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  fresh, next, one changed: search crewlet-carry ok 16 in 11.5 s, store 735 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  continued, first launch: search crewlet-carry ok 16 in 157.9 s, store 699 MiB (16 taken, 0 kept, 0 removed, 0 skipped, 0 unremoved)
+  continued, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  continued, next, one changed: search crewlet-carry ok 16 in 20.9 s, store 735 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  restore of one session of 256 MiB: crewlet-carry ok local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b400016 in 157.4 s, store 702 MiB
+bound: 16 archives, 256 MiB of dumps, 5 MiB gzipped
+  fresh, first launch: search crewlet-carry ok 16 in 163.6 s, store 699 MiB (16 taken, 0 kept, 0 removed, 0 skipped, 0 unremoved)
+  fresh, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  fresh, next, one changed: search crewlet-carry ok 16 in 14.4 s, store 735 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  continued, first launch: search crewlet-carry ok 16 in 115.8 s, store 699 MiB (16 taken, 0 kept, 0 removed, 0 skipped, 0 unremoved)
+  continued, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  continued, next, one changed: search crewlet-carry ok 16 in 11.0 s, store 735 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  restore of one session of 256 MiB: crewlet-carry ok local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b400016 in 105.1 s, store 702 MiB

@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/envfile"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -630,6 +631,9 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 		p.Err()}
 	files = append(files, packFiles(p.SessionCapture())...)
 	files = append(files, p.holdFiles()...)
+	for i := range executorkeep.SearchedMaxSessions {
+		files = append(files, p.SessionSearched(i))
+	}
 	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging()}
 	// EVERY HARNESS'S, not this run's alone: the box may last have run another.
 	// A home file a killed run left holding its settings, the bridge's token
@@ -754,6 +758,9 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err := r.refuseCarried(req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
+	if err := r.refuseSearched(req); err != nil {
+		return sandbox.RunHandle{}, err
+	}
 	if err := r.refuseSkills(req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
@@ -800,6 +807,10 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 				"into the box: %w", err)
 		}
 	}
+	// AND THE SEAT'S OTHER SESSIONS ITS HARNESS SEARCHES, each opened as it is
+	// written: one that cannot be is dropped, and the run starts without it.
+	var notWritten []executorkeep.SearchedLeftOut
+	req.Searched, notWritten = writeSearched(ctx, box, paths, req.Searched)
 	// The session the run works in, named before the harness starts
 	// ([Harness.Session]).
 	session := r.harness.Session(req)
@@ -918,7 +929,36 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	log.InfoContext(ctx, "harness_started", "harness", r.harness.Name(), "pid", pid,
 		"session", session.ID, "continues", session.Continues, "carried", req.Carried != nil)
 	return sandbox.RunHandle{CommandID: pid, SessionID: session.ID, FreshSessionID: session.Fresh,
-		MemoryLaunch: memoryLaunch}, nil
+		MemoryLaunch: memoryLaunch, SearchedNotWritten: notWritten}, nil
+}
+
+// writeSearched writes each of searched into box, the i-th written at
+// [Paths.SessionSearched](i), each opened only as it is written and streamed
+// as the carried session is, and answers those written and those not. One
+// whose open or write fails is dropped, whatever it left at its path removed,
+// and named with why, so its run searches the rest.
+func writeSearched(ctx context.Context, box sandbox.Sandbox, paths Paths,
+	searched []sandbox.SearchedSession) ([]sandbox.SearchedSession, []executorkeep.SearchedLeftOut) {
+
+	var written []sandbox.SearchedSession
+	var dropped []executorkeep.SearchedLeftOut
+	for _, s := range searched {
+		at := paths.SessionSearched(len(written))
+		body, err := s.Open(ctx)
+		if err == nil {
+			err = errors.Join(box.WriteStream(ctx, at, body), body.Close())
+		}
+		if err == nil {
+			written = append(written, s)
+			continue
+		}
+		_, rmErr := box.Exec(context.WithoutCancel(ctx), "rm -f "+shellword.Quote(at), sandbox.ExecOptions{})
+		log.WarnContext(ctx, "executor_searched_session_unwritten", "session", s.Archive.SessionID,
+			"turn", s.Turn, "error", redact.Secrets(errors.Join(err, rmErr).Error()))
+		dropped = append(dropped, executorkeep.SearchedLeftOut{Turn: s.Turn, Session: s.Archive.SessionID,
+			Why: executorkeep.SearchedNotWritten})
+	}
+	return written, dropped
 }
 
 // writeRelayWirings writes where the run's browser relay posts, as
@@ -978,6 +1018,38 @@ func (r *Runner) refuseCarried(req sandbox.RunRequest) error {
 	case c.Body == nil:
 		return fmt.Errorf("executor: the carried session %q has no archive to restore",
 			c.Archive.SessionID)
+	}
+	return nil
+}
+
+// refuseSearched refuses a run handed the seat's other sessions
+// ([sandbox.RunRequest.Searched]) that its harness does not search, more than
+// [executorkeep.SearchedMaxSessions], or one another harness or format wrote:
+// each is taken into the store as its harness writes one.
+func (r *Runner) refuseSearched(req sandbox.RunRequest) error {
+	if len(req.Searched) == 0 {
+		return nil
+	}
+	carries, ok := r.harness.(carrier)
+	switch {
+	case !r.SearchesSessions() || !ok:
+		return fmt.Errorf("executor: %s searches no other session, and this run was handed some", r.harness.Name())
+	case len(req.Searched) > executorkeep.SearchedMaxSessions:
+		return fmt.Errorf("executor: this run was handed %d other sessions to search, past the %d one is handed",
+			len(req.Searched), executorkeep.SearchedMaxSessions)
+	}
+	for _, s := range req.Searched {
+		switch {
+		case s.Archive.Harness != r.harness.Name() || s.Archive.Format != carries.ArchiveFormat():
+			return fmt.Errorf("executor: the searched session %q is %q's format %d, and this run takes %s's "+
+				"format %d alone", s.Archive.SessionID, s.Archive.Harness, s.Archive.Format, r.harness.Name(),
+				carries.ArchiveFormat())
+		case !sandbox.ValidSessionID(s.Archive.SessionID):
+			return fmt.Errorf("executor: the searched session %q is not a session id a harness names",
+				s.Archive.SessionID)
+		case s.Open == nil:
+			return fmt.Errorf("executor: the searched session %q has no archive to take in", s.Archive.SessionID)
+		}
 	}
 	return nil
 }
@@ -1478,6 +1550,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	result.Continued, result.HarnessVersion = rec.continued, releaseOf(rec.release)
 	result.FellBack = sandbox.BoundFellBack(rec.why)
 	result.FellBackRefused = result.FellBack != "" && rec.refused
+	result.SearchSkipped = rec.searchSkipped()
+	result.SearchUnremoved = rec.unremoved
 	if result.Captured, err = r.captured(ctx, box, paths, rec); err != nil {
 		return sandbox.Result{}, fmt.Errorf("executor: reading the session the box packed: %w", err)
 	}

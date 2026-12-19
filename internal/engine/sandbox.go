@@ -3061,6 +3061,8 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		Restore: executorRestore{engine: e},
 		// AND WHETHER A MINTED SESSION'S ID IS ANY TURN'S, through the same reads.
 		Holders: executorRestore{engine: e},
+		// AND THE SEAT'S OTHER SESSIONS A HARNESS SEARCHING ITS STORE IS HANDED.
+		Searches: executorRestore{engine: e},
 		// A seat's inbox is held while one of its runs holds it or an
 		// answer's resume is owed, and a retried resume asks the seat's
 		// conditions first — see [seatHold] and [Engine.mayResumeAnswer].
