@@ -10,6 +10,15 @@
 #                                                   titled TITLE, in place of the ones Hermes froze with it
 #   hermes_carry.py restore MEMBER DB POLICY TITLE  a new session store at DB from MEMBER, the launch kept at
 #                                                   POLICY
+#   hermes_carry.py reseat MEMBER DB POLICY TITLE HELD
+#                                                   the store at DB made to hold MEMBER's session as restore
+#                                                   makes one, keeping in place the searched sessions HELD names
+#   hermes_carry.py search DB TITLE ARCHIVES HELD OUT
+#                                                   the store at DB made to hold the session titled TITLE
+#                                                   (none where empty) and the sessions of the archives in
+#                                                   the directory ARCHIVES, no other, reconciled in place
+#                                                   against what HELD says earlier runs took in, each
+#                                                   archive's outcome written to OUT
 #   hermes_carry.py overlay STAGED MANAGED HOSTS    the run's managed scope at MANAGED: the box's own with
 #                                                   STAGED's keys over it, and HOSTS (comma-separated) direct
 #   hermes_carry.py top DB                          the store's newest message id (0 for none), where a
@@ -30,7 +39,7 @@
 #
 # Run under Hermes's own interpreter through its launcher (`hermes --run-module cProfile -o /dev/null`),
 # which keeps no exit status, so every command ends on one line of its own on stdout: `crewlet-carry ok`
-# (with the restored session's stored id after a restore, the id after top), or `crewlet-carry none` where
+# (with the restored session's stored id after a restore or a reseat, the id after top), or `crewlet-carry none` where
 # the store holds no session of that title (or, for renew, no launch Hermes froze with it; for route, no
 # route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, live
 # `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers
@@ -46,12 +55,14 @@
 import base64
 import fnmatch
 import copy
+import hashlib
 import json
 import os
 import re
 import sqlite3
 import stat
 import sys
+import tarfile
 from pathlib import Path
 
 # The store's own bookkeeping, whole but for state_meta's keys of one session or one admission, carried
@@ -112,6 +123,17 @@ def lineage(db, title):
     return ids
 
 
+def schema(db):
+    """The store's statements as a dump lists them, (kind, sql) each: tables first, then indexes, then the rest, each
+    in the order the store made them, never sqlite_sequence or a full-text index's own tables, which its triggers
+    fill again."""
+    virtual = {r[0] for r in db.execute("select name from sqlite_master where type = 'table' and sql like 'CREATE VIRTUAL TABLE%'")}
+    return [(kind, sql) for kind, name, sql in db.execute(
+        "select type, name, sql from sqlite_master where sql is not null order by "
+        "case type when 'table' then 0 when 'index' then 1 else 2 end, rowid")
+        if not (name == "sqlite_sequence" or (kind == "table" and any(name == v + s for v in virtual for s in INDEX_SUFFIXES)))]
+
+
 def dump(db_path, title, policy_path, out_path):
     db = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
     db.row_factory = sqlite3.Row
@@ -122,21 +144,23 @@ def dump(db_path, title, policy_path, out_path):
         return "none"
     out = open(out_path, "w", encoding="utf-8")
     put = lambda o: out.write(json.dumps(o, ensure_ascii=False) + "\n")
-    virtual = {r[0] for r in db.execute("select name from sqlite_master where type = 'table' and sql like 'CREATE VIRTUAL TABLE%'")}
-    for kind, name, sql in db.execute("select type, name, sql from sqlite_master where sql is not null order by "
-                                      "case type when 'table' then 0 when 'index' then 1 else 2 end, rowid"):
-        if name == "sqlite_sequence" or (kind == "table" and any(name == v + s for v in virtual for s in INDEX_SUFFIXES)):
-            continue
+    for kind, sql in schema(db):
         put({"ddl": sql, "kind": kind})
     rows = lambda q, a=(): [dict(r) for r in db.execute(q, a)]
     marks = ["?"] * len(ids)
     admitted = [r[0] for r in db.execute('select admission_id from session_admissions where target_session_id in (%s)'
                                          % ",".join(marks), ids)]
     own = {POLICY_KEY % sid for sid in ids} | {ADMISSION_KEY % a for a in admitted}
+    # NOR A KEY NAMING A SESSION OUTSIDE THE RUN'S TREE, whatever wrote it, judged by its key as PER_SESSION's
+    # are: a store holds sessions searched beside the run's own ([search]), and nothing of theirs leaves in its
+    # pack, while the run's own delegated sessions are its tree's ([tree]).
+    inside = set(tree(db, title))
+    others = [r[0] for r in db.execute("select id from sessions") if r[0] not in inside]
     for table in WHOLE:
         for r in rows('select * from "%s"' % table):
-            if table != "state_meta" or not r["key"].startswith(PER_SESSION) or r["key"] in own:
-                put({"t": table, "r": {k: enc(v) for k, v in r.items()}})
+            if table == "state_meta" and not carried_key(r["key"], own, others):
+                continue
+            put({"t": table, "r": {k: enc(v) for k, v in r.items()}})
     for sid in ids:
         for r in rows("select * from sessions where id = ?", (sid,)):
             put({"t": "sessions", "r": {k: enc(v) for k, v in r.items()}})
@@ -158,11 +182,9 @@ def restore(member, db_path, policy_path, title):
     if os.path.exists(db_path):
         os.remove(db_path)
     db = sqlite3.connect(db_path)
+    # In the order the dump lists them, the order its store made them ([schema]), so this one is made as that was.
     for line in lines:
-        if "ddl" in line and line.get("kind") != "trigger":
-            db.execute(line["ddl"])
-    for line in lines:
-        if line.get("kind") == "trigger":
+        if "ddl" in line:
             db.execute(line["ddl"])
     policy, stored = None, None
     for line in lines:
@@ -175,6 +197,7 @@ def restore(member, db_path, policy_path, title):
                 [dec(line["r"][c]) for c in cols])
         elif "crewlet_policy" in line:
             policy = line["crewlet_policy"]
+    stop_after("restoring")
     db.commit()
     db.close()
     if policy is not None:
@@ -183,6 +206,708 @@ def restore(member, db_path, policy_path, title):
     if not stored:
         return "none"
     return "ok " + stored
+
+
+def reseat(member, db_path, policy_path, title, held_path):
+    """The session titled title that the dump at member holds made the store's at db_path, as [restore] makes one,
+    keeping the searched sessions held_path names ([held]) that the store holds and the dump does not: in place
+    where the store is of the dump's schema ([schema]) and holds one, so none is taken in again ([reseated]);
+    otherwise, or where that fails, a new store built from the dump beside it and moved over it ([swapped]), nothing
+    of the old file kept. Answers as restore does, the store untouched where there is no such session."""
+    with open(member, encoding="utf-8") as f:
+        lines = [json.loads(line) for line in f if line.strip()]
+    stored = next((line["r"].get("id") for line in lines
+                   if line.get("t") == "sessions" and line["r"].get("title") == title), None)
+    if not stored:
+        return "none"
+    if reseated(db_path, lines, held_path):
+        policy = next((line["crewlet_policy"] for line in lines if "crewlet_policy" in line), None)
+        if policy is not None:
+            with open(policy_path, "w", encoding="utf-8") as f:
+                f.write(policy)
+        return "ok " + stored
+    answer = []
+
+    def restored(built):
+        answer.append(restore(member, built, policy_path, title))
+        return answer[0].startswith("ok")
+    swapped(db_path, db_path + ".restored", restored, discards=True)
+    return answer[0]
+
+
+def reseated(db_path, lines, held_path):
+    """Whether the store at db_path, of the schema the dump's lines list, was made to hold their sessions and the
+    searched sessions held_path names that it holds and they do not (kept), in one transaction: every other session
+    deleted with its rows and the store's bookkeeping, as for a fresh run ([settled]); each kept one holding a
+    message whose id the dump's take moved past them ([moved]); the dump's rows inserted; and the store checked to
+    hold those sessions alone, its foreign keys held at the commit. Then copied ([scrubbed]). False, the store as it
+    was, where it is not of that schema, keeps none, or any of that fails; and where the copy is refused (a reader
+    keeps the store's log), the store committed but not copied, so [reseat] builds it again."""
+    was = held(held_path)
+    if not was or not there(db_path):
+        return False
+    ids = [line["r"]["id"] for line in lines if line.get("t") == "sessions"]
+    db = sqlite3.connect(db_path, isolation_level=None)
+    try:
+        if not store_has(db, "sessions") or set(schema(db)) != {(line.get("kind"), line["ddl"]) for line in lines if "ddl" in line}:
+            return False
+        present = {r[0] for r in db.execute("select id from sessions")}
+        kept = {i for _, held_ids in was.values() for i in held_ids if i in present} - set(ids)
+        if not kept:
+            return False
+        db.execute("pragma foreign_keys = on")
+        db.execute("begin immediate")
+        db.execute("pragma defer_foreign_keys = on")
+        settled(db, set(), kept, sorted(present - kept))
+        moved(db, kept, [line["r"]["id"] for line in lines if line.get("t") == "messages"])
+        fts_merged(db)
+        for line in lines:
+            if "t" in line:
+                cols = list(line["r"])
+                db.execute('insert or %s into "%s" (%s) values (%s)' % (
+                    "ignore" if line["t"] == "system_prompts" else "abort", line["t"], ",".join('"%s"' % c for c in cols),
+                    ",".join("?" * len(cols))), [dec(line["r"][c]) for c in cols])
+        holds = {r[0] for r in db.execute("select id from sessions")}
+        if holds != set(ids) | kept:
+            raise sqlite3.IntegrityError("the store holds %s once reseated" % " ".join(sorted(holds ^ (set(ids) | kept))))
+        db.execute("commit")
+    except sqlite3.Error:
+        if db.in_transaction:
+            db.execute("rollback")
+        return False
+    finally:
+        db.close()
+    try:
+        scrubbed(db_path)
+    except sqlite3.OperationalError:
+        return False
+    return True
+
+
+def moved(db, kept, taken):
+    """Each session of kept holding a message whose id is in taken has its messages numbered on past every id the
+    store and taken have used ([numbered]), as [adopt] numbers a session's: deleted and inserted again, so Hermes's
+    own triggers move their full-text entries. A carried session's ids stay as its dump has them, which its
+    admissions' stored results and its own rows name. Answers how many messages moved."""
+    db.execute("create temp table if not exists reseat_taken (id integer primary key)")
+    db.execute("delete from reseat_taken")
+    db.executemany("insert or ignore into reseat_taken (id) values (?)", [(i,) for i in taken])
+    marks = ",".join("?" * len(kept))
+    clashing = [r[0] for r in db.execute("select distinct m.session_id from reseat_taken t join messages m on m.id = "
+                                         "t.id where m.session_id in (%s)" % marks, sorted(kept))]
+    base = max(last_message(db), db.execute("select coalesce(max(id), 0) from reseat_taken").fetchone()[0])
+    numbers, n = {}, 0
+    for sid in clashing:
+        cursor = db.execute("select * from messages where session_id = ? order by id", (sid,))
+        names, rows = [d[0] for d in cursor.description], cursor.fetchall()
+        db.execute("delete from messages where session_id = ?", (sid,))
+        rows = [dict(zip(names, row)) for row in rows]
+        orders = [row.get("display_order") for row in rows]
+        for row in rows:
+            numbered(row, numbers, base)
+        for row, order in zip(rows, orders):
+            if order is not None:
+                row["display_order"] = shown_with(order, numbers, row["id"])
+            db.execute('insert into messages (%s) values (%s)' % (",".join('"%s"' % c for c in names),
+                                                                 ",".join("?" * len(names))), [row[c] for c in names])
+        n += len(rows)
+    db.execute("drop table reseat_taken")
+    return n
+
+
+def last_message(db):
+    """The highest message id the store at db has used: its sequence's, or its highest message's where the sequence
+    was never kept."""
+    seq = db.execute("select seq from sqlite_sequence where name = 'messages'").fetchone()
+    return max(seq[0] if seq else 0, db.execute("select coalesce(max(id), 0) from messages").fetchone()[0])
+
+
+def numbered(row, numbers, base):
+    """The message row given the next id past base and past every one numbers (each id it had: the id it took) has
+    numbered, so a store grows by the messages taken in, never by the ids they had: numbered on by those, two
+    conversations searching each other compound theirs about ×1.6 a launch, past 64 bits in about 86. Messages are
+    numbered as they come, session by session and in id order within each (a dump's lineage, [moved]'s sessions),
+    so each session's keep their order; nothing reads a message across sessions by its id. A row holding no
+    message_uid is given one on its insert by 0.23.3's own trigger, as Hermes gives every row."""
+    old = row["id"]
+    if type(old) is not int or old in numbers:
+        raise ValueError("a message id that is no integer, or one held twice")
+    row["id"] = numbers[old] = base + len(numbers) + 1
+
+
+def shown_with(order, numbers, own):
+    """A message's display order, the id of the earliest message it is shown with (Hermes's
+    messages_display_order_insert), as numbers numbered that message ([numbered]), read once the message it names
+    is numbered: one naming no message numbered there names the message itself, own, as that trigger does one with
+    no earlier peer."""
+    return numbers.get(order, own)
+
+
+# What another session's archive brings a store for Hermes's session_search to find: its sessions, their
+# messages and the system prompts they name. Never its usage, admissions or bookkeeping: the gateway acts on
+# a pending admission, and the run's own pack carries none of it ([dump]).
+SEARCHED_ROWS = ("sessions", "messages", "system_prompts")
+
+# The schema a searched session is taken in under: 0.23.3's, its statements as a dump lists them, named by
+# digest ([schema_digest]). Every recorded 0.23.3 dump carries it (testdata/hermes/0.23.3); an archive carrying
+# any other is never taken in, and its statements run only where they are these and the store is new.
+SEARCHED_SCHEMA = "df504c408d1cda8460d694657864c2427e87be37441655a02f69f38587429412"
+
+# The member a run's archive holds its dump under (internal/sandbox/executor's hermesArchiveMember).
+ARCHIVE_MEMBER = "session.jsonl"
+
+# Why an archive handed to be searched is not taken in, as the run's record names it
+# (internal/executorkeep's SearchedWhy).
+IN_STORE, OTHER_SCHEMA, NOT_TAKEN = "in_store", "other_schema", "not_taken"
+
+
+def schema_digest(ddl):
+    """The digest of a dump's statements, (kind, sql) each: its triggers in the order the dump lists them, every
+    other statement in any. A dump lists them in the order its store made them ([schema]), and a store's copy
+    ([scrubbed]) makes its full-text tables after every other, as VACUUM does, so the same tables arrive in more
+    than one order. Its triggers it copies in theirs, and their order is the order they fire in (SQLite fires a
+    table's newest first): two of 0.23.3's on messages both fire on one UPDATE and set display_order differently,
+    so triggers in another order are another schema."""
+    ddl = [list(statement) for statement in ddl]
+    ordered = sorted(s for s in ddl if s[0] != "trigger") + [s for s in ddl if s[0] == "trigger"]
+    return hashlib.sha256(json.dumps(ordered, ensure_ascii=False).encode()).hexdigest()
+
+
+def search(db_path, title, archives, held_path, out_path):
+    """The store at db_path made to hold the session titled title's tree ([tree]; none where title is empty, a run
+    starting a session of its own) and the sessions of each archive in the directory archives, AND NO OTHER,
+    reconciled in place against what held_path says earlier runs took in ([held]): an archive held under the same
+    name and digest is kept as it is, unread; one no longer handed, or changed, has its sessions deleted
+    ([reconcile]); and only the rest are read and taken in ([adopt]), each read and removed before the next. No id of
+    the tree is ever deleted, so a session an earlier run took in and this run continues stays. A session neither
+    the tree nor held_path names, an earlier run's own, is deleted in the same transaction, so every fresh run
+    starts from a store of its own. A store whose deletes are refused, or whose record this build cannot verify
+    ([held]), said as `unremoved WHY`, is built again from the tree's dump as a restore builds one, or removed
+    where there is no tree; and a fresh run's store left holding none is removed. A rebuild or a copy an earlier
+    run left half done is removed first. out_path gets `taken NAME ID...`, `kept NAME ID...`, `removed NAME` and
+    `skipped NAME WHY`, each written as it is decided. Answers `ok N`, N the archives taken in or kept."""
+    rebuilt, staged, policy = db_path + ".searched", db_path + ".searched.jsonl", db_path + ".searched.policy"
+    for path in (staged, policy):
+        if os.path.lexists(path):
+            os.remove(path)
+    for path in (rebuilt, db_path + ".scrubbed"):
+        unbuilt(path)
+    handed = {name: os.path.join(archives, name) for name in sorted(os.listdir(archives))}
+    digests = {name: file_digest(path) for name, path in handed.items()}
+    was = held(held_path)
+    own, present = sessions_of(db_path, title)
+    if title and not own:
+        return "none"
+    with open(out_path, "w", encoding="utf-8") as out:
+        def say(line):
+            out.write(line + "\n")
+            out.flush()
+        if was is None:
+            say("unremoved the record of what the store took in is not one this build reads")
+            was = alone(db_path, title, held_path, rebuilt, staged, policy)
+            own, present = sessions_of(db_path, title)
+        # Every id the tree holds is the run's own, whoever took it in first.
+        was = {name: (digest, [i for i in ids if i not in own]) for name, (digest, ids) in was.items()}
+        # A session neither the tree nor the record names is an earlier run's own: deleted with the rest.
+        keep, drop = {}, sorted(present - own - {i for _, ids in was.values() for i in ids})
+        for name, (digest, ids) in was.items():
+            if ids and digests.get(name) == digest and set(ids) <= present:
+                keep[name] = (digest, ids)
+            else:
+                gone = [i for i in ids if i in present]
+                drop.extend(gone)
+                if gone and (name not in handed or digests.get(name) != digest):
+                    say("removed %s" % name)
+        if present and not title and not keep:
+            # A fresh run keeping none of them starts with no store: nothing to delete in place.
+            keep = alone(db_path, title, held_path, rebuilt, staged, policy)
+        elif present:
+            try:
+                reconcile(db_path, own, {i for _, ids in keep.values() for i in ids}, sorted(drop))
+            except sqlite3.Error as err:
+                say("unremoved %s" % " ".join(str(err).split()))
+                keep = alone(db_path, title, held_path, rebuilt, staged, policy)
+        put_held(held_path, keep)
+        taken = 0
+        for name, path in handed.items():
+            try:
+                if name in keep:
+                    say("kept %s %s" % (name, " ".join(keep[name][1])))
+                    taken += 1
+                    continue
+                why, ids = adopt(path, db_path, lambda ids, name=name: put_held(
+                    held_path, dict(keep, **{name: (digests.get(name), ids)})))
+            finally:
+                if os.path.lexists(path):
+                    os.remove(path)
+            if why is None:
+                keep[name] = (digests.get(name), ids)
+            say(("skipped %s %s" % (name, why)) if why else ("taken %s %s" % (name, " ".join(ids))))
+            taken += why is None
+        put_held(held_path, keep)
+    if not title and not keep:
+        # A fresh run's store holding none of the seat's sessions holds nothing: it starts with none.
+        alone(db_path, title, held_path, rebuilt, staged, policy)
+    return "ok %d" % taken
+
+
+def alone(db_path, title, held_path, rebuilt, staged, policy):
+    """The store at db_path made to hold title's tree alone, built again from its dump as a restore builds one, or
+    removed where there is no tree, held_path then naming nothing: no session of it is left to keep, so nothing of
+    the old file is, even where a reader keeps its log ([swapped]'s discards)."""
+    put_held(held_path, {})
+    if title:
+        if not swapped(db_path, rebuilt, lambda built: dump(db_path, title, policy, staged) == "ok" and
+                       restore(staged, built, policy, title).startswith("ok"), discards=True):
+            raise RuntimeError("the session %s could not be kept alone in its store" % title)
+        for path in (staged, policy):
+            if os.path.exists(path):
+                os.remove(path)
+    else:
+        for path in (db_path, db_path + "-wal", db_path + "-shm", db_path + "-journal"):
+            if os.path.lexists(path):
+                os.remove(path)
+    return {}
+
+
+def sessions_of(db_path, title):
+    """(own, present): the ids of the session titled title's tree ([tree]; none where title is empty) and of every
+    session the store at db_path holds; none where there is no store."""
+    own, present = set(), set()
+    if there(db_path):
+        with sqlite3.connect(db_path) as db:
+            if store_has(db, "sessions"):
+                own = set(tree(db, title)) if title else set()
+                present = {r[0] for r in db.execute("select id from sessions")}
+        db.close()
+    return own, present
+
+
+def store_has(db, table):
+    return db.execute("select 1 from sqlite_master where type = 'table' and name = ?", (table,)).fetchone() is not None
+
+
+def file_digest(path):
+    """The SHA-256 of the regular file at path, None where it is not one or cannot be read: [adopt] then names
+    it not taken."""
+    digest = hashlib.sha256()
+    try:
+        if not there(path):
+            return None
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
+    except (Unread, OSError):
+        return None
+    return digest.hexdigest()
+
+
+# The version of the record [held] reads and [put_held] writes: a build that changes what it holds moves it, and
+# a record of any other, or of none, is one this build cannot verify, so the store is built again ([search]).
+HELD_VERSION = 1
+
+
+def held(held_path):
+    """What earlier runs in this box took into its store ([search]): each archive's name, the digest of the archive
+    it was taken from, and the ids of the sessions it brought. Nothing where there is no record; None where there is
+    one this build cannot verify: unreadable, of another version than [HELD_VERSION], or an entry malformed."""
+    try:
+        if not there(held_path):
+            return {}
+        with open(held_path, encoding="utf-8") as f:
+            record = json.load(f)
+        if not isinstance(record, dict) or record.get("version") != HELD_VERSION:
+            return None
+        entries = {}
+        for e in record["archives"]:
+            if not (isinstance(e["name"], str) and isinstance(e["digest"], str) and isinstance(e["ids"], list) and
+                    all(isinstance(i, str) for i in e["ids"])):
+                return None
+            entries[e["name"]] = (e["digest"], e["ids"])
+        return entries
+    except (Unread, OSError, ValueError, AttributeError, TypeError, KeyError):
+        return None
+
+
+def put_held(held_path, entries):
+    """held_path written whole, in place of what it held, so a run killed while writing it leaves the old one."""
+    put(held_path, json.dumps({"version": HELD_VERSION, "archives": [
+        {"name": n, "digest": d, "ids": ids} for n, (d, ids) in sorted(entries.items())]}).encode())
+
+
+def archived_lines(archive):
+    """The lines of the dump the gzipped tar at archive holds as ARCHIVE_MEMBER, read as they are needed, never
+    unpacked: a regular file of that name alone, so no link or other entry is followed. Each is a JSON object, or
+    the read fails (ValueError)."""
+    if not there(archive):
+        raise Unread("%s is not there" % archive)
+    with tarfile.open(archive, "r|gz") as tar:
+        for entry in tar:
+            if entry.name != ARCHIVE_MEMBER:
+                continue
+            if not entry.isreg():
+                raise Unread("%s's %s is not a regular file" % (archive, ARCHIVE_MEMBER))
+            for line in tar.extractfile(entry):
+                if line.strip():
+                    row = json.loads(line.decode("utf-8"))
+                    if not isinstance(row, dict) or ("r" in row and not isinstance(row["r"], dict)):
+                        raise ValueError("a line that is no object")
+                    yield row
+            return
+    raise Unread("%s holds no %s" % (archive, ARCHIVE_MEMBER))
+
+
+def adopt(archive, db_path, before_commit):
+    """(why, ids): the sessions of the archive at archive taken into the store at db_path beside those it holds,
+    one line at a time, under 0.23.3's schema ([SEARCHED_SCHEMA]), the store built from it where there is none.
+    Only the archive's own rows: a session whose parent is none or one of its own taken before it (a dump lists
+    a lineage oldest first), those sessions' messages and the system prompts they name ([SEARCHED_ROWS]), each
+    naming only its table's columns, never its bookkeeping. Its messages are numbered on past every id the store
+    has used ([numbered]), so the full-text index's triggers file each under its new id. why is
+    None and ids the sessions taken where it was, before_commit(ids) called first, so what [held] says never
+    misses a session the store holds; else IN_STORE where a session of it, by id or title, is there already,
+    OTHER_SCHEMA, or NOT_TAKEN where it cannot be read or the store refuses a row, the store as it was (a new
+    one removed)."""
+    db = sqlite3.connect(db_path)
+    fresh = db.execute("select 1 from sqlite_master where name = 'sessions'").fetchone() is None
+    ddl, ids, hashes, numbers, later, base, why = [], [], set(), {}, [], None, None
+    try:
+        for line in archived_lines(archive):
+            if "ddl" in line:
+                if base is not None:
+                    raise ValueError("a statement after the rows")
+                ddl.append([line.get("kind"), line["ddl"]])
+                continue
+            if "t" not in line:
+                continue
+            if base is None:
+                if schema_digest(ddl) != SEARCHED_SCHEMA:
+                    why = OTHER_SCHEMA
+                    break
+                if fresh:
+                    # In their order, as [restore] runs them.
+                    for kind, statement in ddl:
+                        db.execute(statement)
+                base = last_message(db)
+                # A row's keys are written into its insert as column names, so each must be one of its table's.
+                columns = {t: {c[1] for c in db.execute('pragma table_info("%s")' % t)} for t in SEARCHED_ROWS}
+            table = line["t"]
+            if table not in SEARCHED_ROWS:
+                continue
+            if not set(line["r"]) <= columns[table]:
+                raise ValueError("a column outside %s" % table)
+            row = {k: dec(v) for k, v in line["r"].items()}
+            if table == "sessions":
+                if row.get("parent_session_id") is not None and row["parent_session_id"] not in ids:
+                    continue
+                if db.execute("select 1 from sessions where id = ? or title = ?", (row["id"], row.get("title"))).fetchone():
+                    why = IN_STORE
+                    break
+                ids.append(row["id"])
+                hashes.add(row.get("system_prompt_hash"))
+            elif table == "messages":
+                if row.get("session_id") not in ids:
+                    continue
+                order = row.get("display_order")
+                numbered(row, numbers, base)
+                if order is not None:
+                    # One naming a later message, which 0.23.3's triggers never write, is read again once all are.
+                    row["display_order"] = shown_with(order, numbers, row["id"])
+                    if order not in numbers:
+                        later.append((row["id"], order))
+            elif row.get("hash") not in hashes:
+                continue
+            cols = list(row)
+            db.execute('insert or %s into "%s" (%s) values (%s)' % (
+                "ignore" if table == "system_prompts" else "abort", table, ",".join('"%s"' % c for c in cols),
+                ",".join("?" * len(cols))), [row[c] for c in cols])
+        for new, order in later if why is None else ():
+            if order in numbers:
+                db.execute("update messages set display_order = ? where id = ?", (numbers[order], new))
+        if why is None and not ids:
+            why = NOT_TAKEN
+    except (Unread, OSError, tarfile.TarError, EOFError, ValueError, sqlite3.Error, KeyError, TypeError):
+        why = NOT_TAKEN
+    if why is None:
+        before_commit(ids)
+        db.commit()
+        db.close()
+        return None, ids
+    db.rollback()
+    db.close()
+    # A store this archive was to make leaves nothing half built: its schema is not rolled back.
+    for path in (db_path, db_path + "-wal", db_path + "-shm", db_path + "-journal") if fresh else ():
+        if os.path.lexists(path):
+            os.remove(path)
+    return why, []
+
+
+def reconcile(db_path, own, kept, drop):
+    """The store at db_path left holding the sessions own and kept alone, as a store built again from own's dump and
+    kept's archives holds them ([alone], [adopt]), in one transaction, foreign keys held ([settled]); then, where a
+    session was deleted, copied into a new file in its place ([scrubbed]). A refused delete, or a store found
+    otherwise after it, makes none, and the error is raised."""
+    db = sqlite3.connect(db_path, isolation_level=None)
+    try:
+        db.execute("pragma foreign_keys = on")
+        db.execute("begin immediate")
+        settled(db, own, kept, drop)
+        if drop:
+            fts_merged(db)
+        db.execute("commit")
+    except sqlite3.Error:
+        if db.in_transaction:
+            db.execute("rollback")
+        raise
+    finally:
+        db.close()
+    if drop:
+        scrubbed(db_path)
+
+
+def settled(db, own, kept, drop):
+    """In db's open transaction: the sessions drop deleted with every row naming one ([forgotten]); of every table a
+    dump carries no row of ([bookkept]), the rows naming no session of own, its whole bookkeeping where own is empty;
+    and of state_meta, the usage and the admissions, what a dump of own leaves out ([carried_key]). Then checked by
+    counts: the store holds the sessions own and kept alone, no table holds a row those deletes leave out, no
+    column a session is named in names one of drop ([naming]), and no foreign key is broken; otherwise
+    IntegrityError, naming what was found."""
+    own, kept = set(own), set(kept)
+    others = {r[0] for r in db.execute("select id from sessions")} - own
+    forgotten(db, drop)
+    marks = ",".join("?" * len(own))
+    admitted = [r[0] for r in db.execute("select admission_id from session_admissions where target_session_id in "
+                                         "(%s)" % marks, sorted(own))]
+    own_keys = {POLICY_KEY % i for i in own} | {ADMISSION_KEY % a for a in admitted}
+    tables = bookkept(db, own)
+    for table, keep, args in tables:
+        db.execute('delete from "%s" where not %s' % (table, keep), args)
+    for table, column in SESSION_ROWS[1:]:
+        db.execute('delete from "%s" where "%s" not in (%s)' % (table, column, marks), sorted(own))
+    if own:
+        db.executemany("delete from state_meta where key = ?", [(k,) for (k,) in db.execute(
+            "select key from state_meta").fetchall() if not carried_key(k, own_keys, others)])
+    else:
+        for table in WHOLE:
+            db.execute('delete from "%s"' % table)
+    left = naming(db, drop)
+    if left:
+        raise sqlite3.IntegrityError("%s.%s still names %s after its delete" % left)
+    holds = {r[0] for r in db.execute("select id from sessions")}
+    if holds != own | kept:
+        raise sqlite3.IntegrityError("the store holds the sessions %s and lacks %s" % (
+            " ".join(sorted(holds - own - kept)) or "it should", " ".join(sorted(own | kept - holds)) or "none"))
+    counts = [(t, db.execute('select count(*) from "%s" where not %s' % (t, keep), args).fetchone()[0])
+              for t, keep, args in tables]
+    counts += [(t, db.execute('select count(*) from "%s" where "%s" not in (%s)' % (t, c, marks), sorted(own)).fetchone()[0])
+               for t, c in SESSION_ROWS[1:]]
+    counts += [("state_meta", sum(not carried_key(k, own_keys, others) for (k,) in db.execute("select key from state_meta")))]
+    counts += [(t, db.execute('select count(*) from "%s"' % t).fetchone()[0]) for t in WHOLE if not own]
+    for table, n in counts:
+        if n:
+            raise sqlite3.IntegrityError("%s keeps %d rows a store built again holds none of" % (table, n))
+    for table in [t for t, _, _ in tables] + list(WHOLE) + ["sessions", "system_prompts"] + [t for t, _ in SESSION_ROWS[1:]]:
+        broken = db.execute('pragma foreign_key_check("%s")' % table).fetchone()
+        if broken:
+            raise sqlite3.IntegrityError("%s rowid %s names a %s row the store does not hold" % broken[:3])
+
+
+def forgotten(db, ids):
+    """In db's open transaction: the sessions ids deleted with every row 0.23.3 keys by one (measured: the rows a run
+    writes, testdata/hermes/0.23.3/searched/measured.txt): their admissions and workers first, which its runtime
+    ledger's guard refuses a session's delete beside; state_meta's keys naming one, an admission or a worker; their
+    routes; their messages, which Hermes's own triggers take out of the full-text indexes ([FTS_INDEXES], each
+    merged to its live rows after, [fts_merged]), before their sessions, which the trigram index's trigger reads;
+    their usage; and the system prompts no session left names."""
+    marks = ",".join("?" * len(ids))
+    hashes = [r[0] for r in db.execute("select distinct system_prompt_hash from sessions where id in (%s) and "
+                                        "system_prompt_hash is not null" % marks, ids)]
+    admitted = [r[0] for r in db.execute("select admission_id from session_admissions where target_session_id "
+                                         "in (%s)" % marks, ids)]
+    workers = [r[0] for r in db.execute("select execution_id from worker_executions where session_id in (%s)"
+                                        % marks, ids)]
+    named = list(ids) + admitted + workers
+    db.executemany("delete from worker_receipts where execution_id = ?", [(w,) for w in workers])
+    db.execute("delete from worker_executions where session_id in (%s)" % marks, ids)
+    db.execute("delete from session_admissions where target_session_id in (%s)" % marks, ids)
+    db.executemany("delete from state_meta where instr(key, ?) > 0", [(n,) for n in named])
+    # Routed by the session its entry names, as 0.23.3's retire_routes reads it; malformed, it names none.
+    db.execute("delete from gateway_routing where case when json_valid(entry_json) then "
+               "json_extract(entry_json, '$.session_id') end in (%s)" % marks, ids)
+    db.execute("delete from messages where session_id in (%s)" % marks, ids)
+    db.execute("delete from session_model_usage where session_id in (%s)" % marks, ids)
+    db.execute("delete from sessions where id in (%s)" % marks, ids)
+    db.execute("delete from system_prompts where hash not in (select system_prompt_hash from sessions where "
+               "system_prompt_hash is not null)")
+
+
+def carried_key(key, own_keys, others):
+    """Whether a dump of the tree whose own per-session keys are own_keys carries state_meta's key: not one of
+    PER_SESSION's of another session or admission, nor one naming a session of others, whatever wrote it ([dump])."""
+    return not ((key.startswith(PER_SESSION) and key not in own_keys) or any(o in key for o in others))
+
+
+def bookkept(db, own):
+    """(table, condition, args) for each table of the store a dump carries no row of ([dump]; never a full-text
+    index's own), a table referencing another such first: the condition a row meets where a column [SESSION_COLUMN]
+    tells names a session of own, or a foreign key names a row of such a table that meets it. None does where own is
+    empty."""
+    virtual = {r[0] for r in db.execute("select name from sqlite_master where type = 'table' and sql like "
+                                        "'CREATE VIRTUAL TABLE%'")}
+    carried = set(WHOLE) | {"sessions", "system_prompts"} | {t for t, _ in SESSION_ROWS}
+    tables = [r[0] for r in db.execute("select name from sqlite_master where type = 'table' and name not like "
+                                       "'sqlite_%' order by rowid")
+              if r[0] not in carried and r[0] not in virtual and
+              not any(r[0] == v + suffix for v in virtual for suffix in INDEX_SUFFIXES)]
+    keys = {t: [(f[2], f[3], f[4]) for f in db.execute('pragma foreign_key_list("%s")' % t) if f[2] in tables]
+            for t in tables}
+
+    def condition(table, seen):
+        if table in seen:
+            raise sqlite3.IntegrityError("%s's foreign keys name it again" % table)
+        conds, args = [], []
+        for column in (c[1] for c in db.execute('pragma table_info("%s")' % table)):
+            if SESSION_COLUMN.search(column):
+                conds.extend('coalesce(instr("%s", ?) > 0, 0)' % column for _ in own)
+                args.extend(sorted(own))
+        for parent, column, to in keys[table]:
+            to = to or next(c[1] for c in db.execute('pragma table_info("%s")' % parent) if c[5])
+            sub, sub_args = condition(parent, seen | {table})
+            conds.append('coalesce("%s" in (select "%s" from "%s" where %s), 0)' % (column, to, parent, sub))
+            args.extend(sub_args)
+        return "(%s)" % (" or ".join(conds) or "0"), args
+
+    ordered = []
+    while len(ordered) < len(tables):
+        ready = [t for t in tables if t not in ordered and
+                 all(c in ordered for c in tables if c != t and any(p == t for p, _, _ in keys[c]))]
+        if not ready:
+            raise sqlite3.IntegrityError("the store's foreign keys among %s go round" % " ".join(sorted(set(tables) - set(ordered))))
+        ordered.extend(ready)
+    return [(t,) + condition(t, frozenset()) for t in ordered]
+
+
+# Hermes's two full-text indexes over messages. FTS5 deletes a row by adding a tombstone beside the segment that
+# holds its words, which keeps them until a merge; 'optimize' merges an index into one segment of its live rows.
+# Its 'secure-delete' would take them out row by row instead, at a cost growing faster than the rows deleted:
+# hours for a session at SessionPlainMaxBytes, where optimize's grows with the index once (measured.txt).
+FTS_INDEXES = ("messages_fts", "messages_fts_trigram")
+
+
+def fts_merged(db):
+    for index in FTS_INDEXES:
+        db.execute("insert into %s(%s) values ('optimize')" % (index, index))
+
+
+def scrubbed(db_path):
+    """The store at db_path copied into a new file in its place, holding only its live rows ([swapped]): a page or a
+    cell's space freed and not overwritten keeps the bytes it held, and Hermes's own SQLite frees without
+    overwriting (secure_delete off, measured: searched/measured.txt), so its merges of the full-text indexes and its
+    rewrites of a row leave copies of words no row holds."""
+    def copied(built):
+        db = sqlite3.connect(db_path)
+        try:
+            db.execute("vacuum into ?", (built,))
+        finally:
+            db.close()
+        return True
+    swapped(db_path, db_path + ".scrubbed", copied)
+
+
+def swapped(db_path, built, build, discards=False):
+    """Whether build(built) made a new store that then took the store's place at db_path, in an order a stop at any
+    step leaves one whole store there, the old or the new: the old one's write-ahead log checkpointed into its file
+    and emptied, or the swap refused ([checkpointed]), as a log removed while it holds a commit loses it; the new
+    one built and synced; the emptied log and its index removed, so none is read against the new file; the new one
+    renamed over the old, and the directory synced so the rename outlives a power cut. A build answering false
+    leaves the store as it was. discards: the old store's rows are not wanted (a store built again), so a log a
+    reader keeps does not refuse the swap, and a stop before the rename may leave the old store short of that log's
+    commits, a store the next launch reconciles as any. No other process writes the store meanwhile: the launch
+    runs the carry before Hermes starts, its gateway stopped (endgw), as a commit made past the checkpoint would go
+    to the file the rename unlinks."""
+    unbuilt(built)
+    if os.path.lexists(db_path):
+        try:
+            checkpointed(db_path)
+        except sqlite3.OperationalError:
+            if not discards:
+                raise
+    stop_after("checkpointed")
+    if not build(built):
+        unbuilt(built)
+        return False
+    synced(built)
+    stop_after("built")
+    for path in (db_path + "-wal", db_path + "-shm"):
+        if os.path.lexists(path):
+            os.remove(path)
+    stop_after("unlogged")
+    os.replace(built, db_path)
+    synced(os.path.dirname(os.path.abspath(db_path)))
+    stop_after("renamed")
+    return True
+
+
+def unbuilt(built):
+    """The file of a store begun at built, a build stopped or refused, removed."""
+    # Its file alone: SQLite deletes a journal it finds beside a file of no pages rather than play it back.
+    if os.path.lexists(built):
+        os.remove(built)
+
+
+def checkpointed(db_path):
+    """The store at db_path's write-ahead log copied into its file and truncated; OperationalError where a reader
+    keeps any of its frames, the store as it was."""
+    db = sqlite3.connect(db_path)
+    try:
+        busy, logged, moved = db.execute("pragma wal_checkpoint(TRUNCATE)").fetchone()
+    finally:
+        db.close()
+    if busy or logged != moved:
+        raise sqlite3.OperationalError("the store's write-ahead log could not be emptied into it (%d of %d frames, "
+                                       "busy %d): another process reads it" % (moved, logged, busy))
+
+
+def synced(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+# Exit status of a stop a test asks for (stop_after).
+STOPPED = 86
+
+
+def stop_after(step):
+    # A test's stand-in for a crash once a swap's step is done, or inside a restore's build before its commit
+    # (TestAStopAtAnyStepOfAHermesStoreSwapLeavesOneWholeStore).
+    if os.environ.get("HCARRY_STOP_AFTER") == step:
+        os._exit(STOPPED)
+
+
+# A column holding a session's id or key by its name: what a row naming a session is told by, wherever no foreign
+# key on the column already refuses a deleted session.
+SESSION_COLUMN = re.compile(r"session|chat_id|conversation_id")
+
+
+def naming(db, ids):
+    """The first (table, column, id) of the store's tables whose row still names one of ids in a column
+    [SESSION_COLUMN] tells; None where none does. A row [settled] keeps for naming a session of the tree that also
+    names a deleted one (a delegation of the run's from a searched session) so refuses the delete, and the store is
+    built again rather than keep it."""
+    tables = [r[0] for r in db.execute("select name from sqlite_master where type = 'table' and name not like "
+                                       "'sqlite_%' and sql not like 'CREATE VIRTUAL TABLE%'")]
+    for table in tables:
+        keyed = {r[3] for r in db.execute('pragma foreign_key_list("%s")' % table)}
+        for column in (r[1] for r in db.execute('pragma table_info("%s")' % table)):
+            if not SESSION_COLUMN.search(column) or column in keyed:
+                continue
+            for i in ids:
+                if db.execute('select 1 from "%s" where instr("%s", ?) > 0 limit 1' % (table, column), (i,)).fetchone():
+                    return table, column, i
+    return None
 
 
 # What 0.23.3's own retirement drops of a settled admission's stored result, its copies of the turn's
@@ -1185,7 +1910,8 @@ def guard(plugin, servers, skills):
     return "ok" if not found else "refused " + " | ".join(found).replace("\n", " ")
 
 
-COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "overlay": (overlay, 3),
+COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "reseat": (reseat, 5),
+            "search": (search, 5), "overlay": (overlay, 3),
             "top": (top, 1), "requests": (requests, 4), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
             "guard": (guard, 3), "plugoff": (plugoff, 1), "gate": (gate, 4)}
 
@@ -1193,7 +1919,7 @@ if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command is None or len(sys.argv) != command[1] + 2:
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
-                         "restore MEMBER DB POLICY TITLE | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER RECORD | "
+                         "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER RECORD | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
                          "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | "
                          "gate PEEK OUT MODEL BOUND\n")

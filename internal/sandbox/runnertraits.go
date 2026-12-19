@@ -128,6 +128,19 @@ func notesOffWhy(runner Runner) string {
 // continues what a launch hands it.
 type freshStarter interface{ StartsFresh() bool }
 
+// SessionSearcher is a [Runner] whose harness searches the sessions its own
+// store holds beside the one it runs in (Hermes Agent's session_search), so a
+// launch hands it the seat's other sessions ([RunRequest.Searched]). Optional,
+// and EXPORTED so a runner asserts it implements it: a renamed method would
+// hand no runner any.
+type SessionSearcher interface{ SearchesSessions() bool }
+
+// searchesSessions reports whether runner's harness searches its store.
+func searchesSessions(runner Runner) bool {
+	searcher, ok := runner.(SessionSearcher)
+	return ok && searcher.SearchesSessions()
+}
+
 // launchRouter is a [Runner] whose harness was measured to send a resumed
 // session's calls on the route its launch hands it ([EntryContinues]).
 // Optional: a runner that is none continues a session only under the entry it

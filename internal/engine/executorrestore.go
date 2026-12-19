@@ -58,6 +58,29 @@ func (r executorRestore) Session(ctx context.Context, handle, turn string) (exec
 	return restoreRow(read.Session, err)
 }
 
+var _ sandbox.SessionSearches = executorRestore{}
+
+// Searched reads the seat's other sessions a harness searching its own store
+// is handed through the estate router's reads, at
+// [executordomain.SearchedRead]'s level, each the sandbox's view of its row,
+// with the heads the read's bound cut.
+func (r executorRestore) Searched(ctx context.Context, handle, conversationKey,
+	harness string) (sandbox.SearchedRows, error) {
+	if r.engine.router == nil {
+		return sandbox.SearchedRows{}, errors.New("this node has no estate router to read the executor log through")
+	}
+	read, err := r.engine.router.ExecutorReads().Searched(ctx, handle, conversationKey, harness,
+		executordomain.SearchedRead())
+	if err != nil {
+		return sandbox.SearchedRows{}, err
+	}
+	rows := make([]executorkeep.TurnRow, 0, len(read.Sessions))
+	for _, s := range read.Sessions {
+		rows = append(rows, s.Kept())
+	}
+	return sandbox.SearchedRows{Rows: rows, Cut: read.Cut, CutUnread: read.CutUnread}, nil
+}
+
 var _ sandbox.SessionHolders = executorRestore{}
 
 // SessionHeld reads whether any turn's row names the session id through the

@@ -273,19 +273,18 @@ func TestABoxThatPrintsItsTokensPersistsNone(t *testing.T) {
 	}
 }
 
-// THE RECORD'S TWO REASONS ARE REDACTED AS IT IS PUBLISHED. Why a run started
-// a session of its own quotes what OpenCode answered in the box, and why its
+// THE RECORD'S REASONS ARE REDACTED AS IT IS PUBLISHED. Why a run started a
+// session of its own quotes what OpenCode answered in the box, why its
 // session was not kept quotes the refusal the take met, which can quote what
-// the box's archive holds — and the box's environment holds the seat's
-// credentials. The runner holds the first where it builds the run's result,
-// and the take the second where it meets it, but the record trusts neither,
-// nor a host of another build, as it trusts no runner with the report: each
-// reason is redacted again as the record is published, whole, and then cut
-// ([boundReason]).
+// the box's archive holds, and why the box's store kept a searched session
+// quotes the store's refusal — and the box's environment holds the seat's
+// credentials. The record trusts no runner, take or host of another build
+// with them, as it trusts none with the report: each reason is redacted again
+// as the record is published, whole, and then cut ([boundReason]).
 //
-// Mutation: carry either reason as it was handed over, or cut it without
+// Mutation: carry any reason as it was handed over, or cut it without
 // redacting it, and the case goes red.
-func TestTheRecordsTwoReasonsAreRedactedAsItIsPublished(t *testing.T) {
+func TestTheRecordsReasonsAreRedactedAsItIsPublished(t *testing.T) {
 	t.Parallel()
 	const body = "Q7wErTy9UiOp3AsDfGh5JkLzXcVbNm1PqRsT"
 	rec := collectedRecord(PendingRun{}, LaunchRecord{}, Result{
@@ -293,10 +292,13 @@ func TestTheRecordsTwoReasonsAreRedactedAsItIsPublished(t *testing.T) {
 		Text:     "done",
 		FellBack: "OpenCode did not import it: Error: ghp_" + body,
 		Kept:     &SessionKept{NotKept: "the box's session could not be taken: ghp_" + body},
+		// The store's refusal, as the box's script read it.
+		SearchUnremoved: "the store refused the delete: ghp_" + body,
 	}, 0, time.Now())
 	for field, said := range map[string]string{
-		"session_not_continued": rec.SessionNotContinued.Detail,
-		"session_not_kept":      rec.SessionNotKept,
+		"session_not_continued":     rec.SessionNotContinued.Detail,
+		"session_not_kept":          rec.SessionNotKept,
+		"sessions_search_unremoved": rec.SessionsSearchUnremoved,
 	} {
 		if strings.Contains(said, body) || !strings.Contains(said, redact.Marker) {
 			t.Errorf("the record's %s is %q; want the credential it quoted redacted", field, said)

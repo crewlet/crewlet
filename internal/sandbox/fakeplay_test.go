@@ -71,7 +71,11 @@ func TestEachPlayedJobIsPlayedFromItsOwnRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	for handle, want := range map[RunHandle]string{first: "first", second: "second"} {
+	for _, job := range []struct {
+		handle RunHandle
+		want   string
+	}{{first, "first"}, {second, "second"}} {
+		handle, want := job.handle, job.want
 		result, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
 		if err != nil || result.Text != want {
 			t.Errorf("job %s collected %q (%v), want %q", handle.CommandID, result.Text, err, want)
