@@ -250,7 +250,7 @@ func (c *Coordinator) OnPassesOver(ctx context.Context, over types.ExecutorPasse
 // or past their bound ([Coordinator.framePasses]), or by an ending decided
 // since, whose own step they are. It occupies the seat's control loop as a
 // resumed turn's run does; a read that fails is the next tick's to retry, and
-// only the turn's cap fails the relaunch, with [ErrPassesRunning], as any
+// only the turn's deadline fails the relaunch, with [ErrPassesRunning], as any
 // launch fails.
 func (c *Coordinator) awaitPasses(ctx context.Context, m *Manager, turnID string) error {
 	for {
@@ -262,7 +262,7 @@ func (c *Coordinator) awaitPasses(ctx context.Context, m *Manager, turnID string
 			return nil
 		case run.PastDeadline(c.fleet()):
 			return fmt.Errorf("sandbox: relaunching run %s: its harness's passes after the turn did "+
-				"not end within the turn's cap: %w", turnID, ErrPassesRunning)
+				"not end by the turn's deadline: %w", turnID, ErrPassesRunning)
 		case run.Ending == nil:
 			c.framePasses(ctx, m, run)
 		}
@@ -285,6 +285,7 @@ func (c *Coordinator) framePasses(ctx context.Context, m *Manager, run PendingRu
 	p := run.JobPasses()
 	now, err := c.pending.RunsNow(ctx)
 	if err != nil {
+		log.WarnContext(ctx, "sandbox_passes_unread", "turn_id", run.TurnID, "error", err.Error())
 		return
 	}
 	at := passesAt{pastBound: p.Until.StoodFor(now, 0), giveUp: p.Until.StoodFor(now, JobEndBudget+m.HostGrace())}
