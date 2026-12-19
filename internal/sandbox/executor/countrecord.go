@@ -237,7 +237,9 @@ type recordCount struct {
 	// no room to read again whole and whose ends showed nothing: each undecided.
 	lost int
 	// rewoundFrom is where the record's place stood when a re-read that failed
-	// rewound it ([streamLines.rewind]), 0 once a read has passed it.
+	// rewound it ([streamLines.rewind]), 0 once a read that did not fail has
+	// passed it ([recordCount.readPast]) or the record is read again from its
+	// start ([recordCount.restart]); a read past it that failed leaves it.
 	rewoundFrom int64
 	// measured is what the count keeps besides its reader's buffers, as a
 	// live count last measured it ([heldBytes]), and rereadRoom the bytes its
