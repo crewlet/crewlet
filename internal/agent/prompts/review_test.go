@@ -182,7 +182,7 @@ func TestTheReviewNamesThePeopleWhoUsedTheAgentsBrowserOnlyWhenSomebodyDid(t *te
 			"account of its browser with that in mind.",
 		"- jane had control from 14:05 to 14:09 UTC, and let it go.",
 		"- kim had control from 14:20 to 14:26 UTC, until it went without their input past the hold's idle limit.",
-		"- mo had control from 14:40 to 14:47 UTC, until Crewlet stopped hearing from them.",
+		"- mo had control from 14:40 to 14:47 UTC, until their control timed out.",
 		"- ana had control from 15:00 to 15:01 UTC, and handed it back, saying they could not do what they "+
 			"took it for.",
 		"- kai had control from 15:10 to 15:12 UTC, and handed it back.",

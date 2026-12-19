@@ -119,7 +119,7 @@ func TestEveryWayAHoldEndsIsSaid(t *testing.T) {
 	held := AgentTurnBrowserHeld{AgentHandle: "swe", Person: "jane", EndedBy: coord.ControlLapsed,
 		From: time.Date(2026, 12, 5, 14, 5, 0, 0, time.UTC), To: time.Date(2026, 12, 5, 14, 12, 0, 0, time.UTC)}
 	for by, want := range map[coord.BrowserControlEnd]string{
-		coord.ControlLapsed: "swe had its browser held by jane from 14:05 to 14:12 UTC: Crewlet stopped hearing from them",
+		coord.ControlLapsed: "swe had its browser held by jane from 14:05 to 14:12 UTC: their control timed out",
 		"withdrawn":         "swe had its browser held by jane from 14:05 to 14:12 UTC: it ended",
 	} {
 		held.EndedBy = by

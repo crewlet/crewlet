@@ -10,18 +10,27 @@
  * anything else imported it, which is what `app/lazy.test.tsx` refuses.
  */
 
-import { useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { PRIVATE_ATTRIBUTE } from "~/app/assistant/fields.ts";
 import { BROWSER_NOTE_MAX_CHARS } from "~/contract/browser.ts";
+import type { BrowserPicture } from "~/lib/useBrowserStream.ts";
 import type { BrowserStreamStop } from "~/protocol/browserStream.ts";
-import type { BrowserView } from "~/protocol/types.ts";
-import { TAKEN, controlView, refusal, type controlEngine } from "~/test/browserControl.ts";
+import type { BrowserDialog, BrowserSelect, BrowserTab, BrowserView } from "~/protocol/types.ts";
+import {
+  TAKEN,
+  controlView,
+  refusal,
+  refusedAt,
+  type controlEngine,
+} from "~/test/browserControl.ts";
 import { browserView } from "~/test/browserStream.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import type { BrowserWatch } from "../watch.ts";
 import { PANEL_ACTIONS } from "../words.ts";
 import { ControlLayer } from "./ControlLayer.tsx";
+import type { PictureProps } from "./Holding.tsx";
+import { REFUSED_WORDS, TYPING_ANSWERS, UNAVAILABLE_WORDS } from "./pageWords.ts";
 import { endedWords, type ControlEnd, type NoteFate } from "./words.ts";
 
 /** The chart the controls name people from: the reader, three colleagues, and the seat. */
@@ -62,6 +71,8 @@ export interface Shown {
   /** Its answer is the status read's, beside the stream's last view: no page, and no boot. */
   read?: boolean;
   view?: Partial<BrowserView>;
+  /** The newest frame decoded, which the picture's points are read on: none unless given. */
+  frame?: BrowserPicture | null;
   stop?: BrowserStreamStop | null;
   /** The panel's press that shows a stopped picture again, by its name. */
   again?: string | null;
@@ -74,7 +85,7 @@ export interface Shown {
 function watchOf(
   turnId: string,
   launchId: string,
-  { answered = true, read = false, view: extra, stop = null }: Shown,
+  { answered = true, read = false, view: extra, frame = null, stop = null }: Shown,
 ): Pick<BrowserWatch, "answer" | "screen"> {
   const view = browserView(turnId, launchId, {
     control: controlView("free"),
@@ -93,7 +104,7 @@ function watchOf(
   return {
     answer: answered ? { kind: "answer", answer: read ? status : view } : null,
     screen: {
-      frame: null,
+      frame,
       view,
       viewRefused: false,
       received: view,
@@ -107,14 +118,20 @@ function watchOf(
   };
 }
 
-/** The panel's markup round its controls, in `BrowserPanel.tsx`'s order. */
+/**
+ * The panel's markup round its controls, in `BrowserPanel.tsx`'s order, the
+ * picture taking the props the controls hand it while the pointer acts on the
+ * page.
+ */
 function StandInPanel({
   picture,
+  acting,
   notice = "A notice of the panel's own.",
   again = null,
   children,
 }: {
   picture: string;
+  acting: PictureProps | null;
   notice?: string | undefined;
   again?: string | null | undefined;
   children: ReactNode;
@@ -131,7 +148,7 @@ function StandInPanel({
         <button type="button">Stop watching</button>
       </div>
       <div className="browser-frame" style={{ aspectRatio: "1280 / 800" }}>
-        {picture && <img src={picture} alt="" draggable={false} />}
+        {picture && <img src={picture} alt="" draggable={false} {...acting} />}
       </div>
       {children}
       <div className="browser-notice">
@@ -151,6 +168,8 @@ function StandInPanel({
 /** The controls of a job's browser in their panel, and what changes what it shows them. */
 export function controlPage(turnId: string, job: string, first: Shown = {}) {
   let shown = first;
+  /** The picture's props the panel holds, as the controls last handed them. */
+  let held: PictureProps | null = null;
   const listeners = new Set<() => void>();
   const subscribe = (listener: () => void) => {
     listeners.add(listener);
@@ -162,12 +181,19 @@ export function controlPage(turnId: string, job: string, first: Shown = {}) {
       shown = { ...shown, ...next };
       for (const listener of listeners) listener();
     },
+    /** The picture's props the panel holds now: null while the pointer acts on nothing. */
+    acting: () => held,
     Page: ({ picture = "" }: { picture?: string }) => {
       const now = useSyncExternalStore(subscribe, read);
       const launchId = now.launchId ?? job;
       const watch = useMemo(() => watchOf(turnId, launchId, now), [launchId, now]);
+      const [acting, setActing] = useState<PictureProps | null>(null);
+      const onPicture = useCallback((props: PictureProps | null) => {
+        held = props;
+        setActing(props);
+      }, []);
       return (
-        <StandInPanel picture={picture} notice={now.notice} again={now.again}>
+        <StandInPanel picture={picture} acting={acting} notice={now.notice} again={now.again}>
           <ControlLayer
             turnId={turnId}
             launchId={launchId}
@@ -175,6 +201,7 @@ export function controlPage(turnId: string, job: string, first: Shown = {}) {
             watch={watch}
             live={now.live ?? true}
             again={now.again ?? null}
+            onPicture={onPicture}
           />
         </StandInPanel>
       );
@@ -227,14 +254,20 @@ export function driven(
     press: (name) => pressed(named("button", name)),
     choose: (answer) => pressed(named("label", answer).querySelector("input")!),
     write: (note) => {
-      const field = host.querySelector("textarea")!;
+      // A field the person writes in: never the sink, where keys go to the page.
+      const field = host.querySelector<HTMLTextAreaElement>(
+        "textarea:not(.browser-control-sink, [readonly])",
+      )!;
       sync(() => {
         field.focus();
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
           field,
           note,
         );
-        field.dispatchEvent(new Event("input", { bubbles: true }));
+        // Typed over what it held, as the edit says: the text field sends no
+        // other words as typed (`capture.ts`).
+        const typed = { bubbles: true, inputType: "insertText", data: note };
+        field.dispatchEvent(new InputEvent("input", typed));
       });
     },
     pass: (ms = 0) => pass(ms),
@@ -279,6 +312,86 @@ async function form(at: Driven) {
   await hold(at);
   at.press("Hand back");
 }
+
+/** A tab of the page, in front unless said otherwise. */
+export function pageTab(id: string, title: string, extra: Partial<BrowserTab> = {}): BrowserTab {
+  return {
+    id,
+    title,
+    title_cut: false,
+    url: `https://${id}.example.com/`,
+    url_cut: false,
+    front: false,
+    loading: false,
+    crashed: false,
+    ...extra,
+  };
+}
+
+/** A dialog open on a tab. */
+export function pageDialog(
+  id: string,
+  type: BrowserDialog["type"],
+  message: string,
+  extra: Partial<BrowserDialog> = {},
+): BrowserDialog {
+  return { id, tab: "t1", type, message, cut: false, default: "", ...extra };
+}
+
+/** The tabs of a page the cases hold: Example Domain in front, and an invoice in the second. */
+export const PAGE_TABS = [
+  pageTab("t1", "Example Domain", { front: true, url: "https://example.com/" }),
+  pageTab("t2", "Invoices · Acme Billing", { url: "https://billing.example.com/invoices" }),
+];
+
+/** A select of n options, the third chosen, every seventh unavailable, cut as the box cut it. */
+export function pageSelect(n: number, cut = false): BrowserSelect {
+  return {
+    id: "s4",
+    tab: "t1",
+    cut,
+    options: Array.from({ length: n }, (_, i) => ({
+      value: i === 0 ? "" : `v${i}`,
+      label: i === 0 ? "" : `Option ${i}`,
+      selected: i === 2,
+      disabled: i % 7 === 6,
+    })),
+  };
+}
+
+/** Holds, the page showing what extra says. */
+async function holdShowing(at: Driven, extra: Partial<BrowserView>) {
+  await hold(at);
+  at.show({ view: held(undefined, { tabs: PAGE_TABS, ...extra }) });
+  await at.pass();
+}
+
+/**
+ * Holds, and sends text from the text field, the box answering it as given,
+ * until the controls show words that say what the answer did.
+ */
+export async function typeAnswered(
+  at: Driven,
+  answer: ReturnType<typeof refusedAt>,
+  shows: string,
+) {
+  await hold(at);
+  at.engine.answer("input", answer);
+  at.write("hello world");
+  at.press("Send");
+  await at.until(shows, (host) => (host.textContent ?? "").includes(shows));
+}
+
+/** Holds, and sends text the box answers that it takes no input from the dashboard. */
+const boxTakingNoInput = (at: Driven) =>
+  typeAnswered(
+    at,
+    () => refusal(409, "control_unavailable", { why: "box", play: "batch" }),
+    UNAVAILABLE_WORDS,
+  );
+
+/** A page's words from right to left, longer than any line holds. */
+const RTL = "يرجى تأكيد أنك تريد حذف جميع الفواتير المؤرشفة لهذا الحساب_والتي_لا_يمكن_استعادتها";
 
 const free = { view: { control: controlView("free") } };
 const NOTE = "Signed in with the test account.\nThe invoice page is open in the second tab.";
@@ -443,6 +556,63 @@ export const CONTROL_STATES: Record<string, (at: Driven) => void | Promise<void>
   "somebody's the chart has not": (at) => at.show({ view: held("former-lead") }),
   "theirs in another tab": (at) =>
     at.show({ view: { control: controlView("held", { holder: "jane", epoch: 9 }) } }),
+  "held, a page's message": (at) =>
+    holdShowing(at, {
+      dialogs: [pageDialog("d1", "alert", "Your session ends in 5 minutes.\nSave your work.")],
+    }),
+  "held, a page asks to confirm": (at) =>
+    holdShowing(at, {
+      dialogs: [pageDialog("d1", "confirm", "Delete 3 invoices? This cannot be undone.")],
+    }),
+  "held, a page's prompt": (at) =>
+    holdShowing(at, {
+      dialogs: [
+        pageDialog("d1", "prompt", "What should the folder be called?", {
+          default: "Untitled folder",
+        }),
+      ],
+    }),
+  "held, leaving a page": (at) =>
+    holdShowing(at, { dialogs: [pageDialog("d1", "beforeunload", "")] }),
+  "held, a dialog on another tab": (at) =>
+    holdShowing(at, {
+      dialogs: [pageDialog("d2", "confirm", "Send the invoice now?", { tab: "t2" })],
+    }),
+  "held, three dialogs on two tabs": (at) =>
+    holdShowing(at, {
+      dialogs: [
+        pageDialog("d1", "alert", "Saved."),
+        pageDialog("d2", "confirm", "Send the invoice now?", { tab: "t2" }),
+        pageDialog("d3", "prompt", "Who should it go to?", { tab: "t2" }),
+      ],
+    }),
+  "held, a page's list": (at) => holdShowing(at, { select: pageSelect(200, true) }),
+  "held, a file asked for": (at) =>
+    holdShowing(at, { file_chooser: { tab: "t2", multiple: true } }),
+  "held, typing waits on a word": (at) =>
+    typeAnswered(
+      at,
+      refusedAt("text", "unknown_field", { field: "p3", typed: 4 }),
+      TYPING_ANSWERS.through,
+    ),
+  "held, typing refused": (at) =>
+    typeAnswered(at, refusedAt("text", "keys_only", { typed: 2 }), REFUSED_WORDS.keys_only),
+  "held, the browser restarted": async (at) => {
+    await hold(at);
+    at.show({ view: held(undefined, { boot: "fedcba9876543210" }) });
+    await at.pass();
+  },
+  "held, its box taking no input": boxTakingNoInput,
+  "held, its box taking no input, unused": async (at) => {
+    await boxTakingNoInput(at);
+    await at.pass(TAKEN.idle_warn_ms);
+  },
+  // A page's words from right to left, and a word no line holds, on every part.
+  "held, a page's words long and right to left": (at) =>
+    holdShowing(at, {
+      tabs: [pageTab("t1", RTL, { front: true, title_cut: true }), pageTab("t2", "w".repeat(200))],
+      dialogs: [pageDialog("d1", "confirm", `${RTL}\n${"w".repeat(400)}`, { cut: true })],
+    }),
   // A name from right to left, and one word no line holds.
   "long names": async (at) => {
     at.show({

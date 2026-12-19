@@ -53,6 +53,14 @@ const (
 	// conversation's next turn reads its own head as before.
 	MaxServed = 8
 
+	// SessionRowMaxBytes bounds one [Session] as a read answers it, JSON
+	// encoded, with one cut head's turn beside it ([SearchedHeads]): 256 KiB,
+	// [statelog.AnswerBytes]' share for each of the
+	// executorkeep.SearchedMaxSessions rows [Reader.Searched] answers. A row
+	// at every cap encodes well within it
+	// (TestASessionRowAtEveryCapFitsItsBound).
+	SessionRowMaxBytes = 256 << 10
+
 	// MaxPageSize is the most rows [Reader.Sessions] returns at once, and
 	// DefaultPageSize what a page that names none takes.
 	MaxPageSize     = 100

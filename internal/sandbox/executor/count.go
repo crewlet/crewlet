@@ -22,8 +22,10 @@ const recordReadBytes = 8 << 20
 // ([threadsCounted], beside its stream for a [threadsBesideStream]); one whose
 // stream misses some of its sub-agents' alone, off the stream and theirs
 // ([childrenBesideStream]); and one counted several ways, the largest of its records and counters beside its stream ([recordsCounted],
-// [countersKept]), or its session store ([storeCounted]).
-func (r *Runner) Count(sandbox.RunHandle) sandbox.Counter {
+// [countersKept]), or its session store ([storeCounted]); one whose capped
+// run records each request as it is sent, off that beside its stream
+// ([agyFiredCount]).
+func (r *Runner) Count(handle sandbox.RunHandle) sandbox.Counter {
 	if sc, ok := r.harness.(storeCounted); ok {
 		return boxOnly{&storeCount{harness: sc, inFlight: r.harness.Events().InFlight()}}
 	}
@@ -55,6 +57,9 @@ func (r *Runner) Count(sandbox.RunHandle) sandbox.Counter {
 			}
 		}
 		return m
+	}
+	if fb, ok := r.harness.(firingsBeside); ok && handle.TurnCap > 0 {
+		return &agyFiredCount{harness: fb}
 	}
 	return streamOnly{}
 }

@@ -490,6 +490,7 @@ func (l *EventLog) Append(ctx context.Context, rec EventRecord) error {
 	}); err != nil {
 		return fmt.Errorf("store: append event %s: %w", rec.ID, err)
 	}
+	l.db.recorded(ctx, []EventRecord{rec})
 	return nil
 }
 
@@ -741,6 +742,41 @@ func (d *DB) eventSeatsNow() SeatResolver {
 		return *held
 	}
 	return nil
+}
+
+// RecordedFunc is told the rows a write of the event log committed, on the
+// writer's goroutine once they can be read: the event [EventLog.Append] wrote,
+// or the batch [EventLog.WriteCustody] wrote. A repeat is told as its first
+// write was, though its insert adds nothing: an event published again, or a
+// batch delivered again before it was settled, so a teller that lost its
+// first word speaks again. A batch settled already is not written, and not
+// told. The rows are written whatever it does.
+type RecordedFunc func(ctx context.Context, recs []EventRecord)
+
+// SetEventsRecorded installs who is told each write of the event log, nil for
+// nobody: internal/observe's Announcer, on a node whose store outlives it. The
+// log tells rather than announces, since it alone knows when a row can be read
+// and it reaches no broker; both writers of a row, a node's own publish
+// listener and a custody keeper, write through it.
+func (d *DB) SetEventsRecorded(fn RecordedFunc) {
+	if d == nil {
+		return
+	}
+	if fn == nil {
+		d.eventsRecorded.Store(nil)
+		return
+	}
+	d.eventsRecorded.Store(&fn)
+}
+
+// recorded tells the installed [RecordedFunc] the rows a write committed.
+func (d *DB) recorded(ctx context.Context, recs []EventRecord) {
+	if d == nil {
+		return
+	}
+	if held := d.eventsRecorded.Load(); held != nil {
+		(*held)(ctx, recs)
+	}
 }
 
 // partiesOf names every agent an event involves, by AGENT ID, deduplicated.

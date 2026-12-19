@@ -80,9 +80,10 @@
  * on. A notice stands until another replaces it, or an act the person did
  * since is applied or asked about: what they had done before it says nothing
  * of it. A copy refused `no_selection` drops nothing, its answer saying it:
- * with nothing selected it copied nothing and changed nothing, so what
- * followed it in its batch, a cut's keys among them, goes next, as the
- * person's own browser would go on, ahead of what they did since.
+ * with nothing selected it copied nothing and changed nothing, so it clears a
+ * notice as an act applied does, and what followed it in its batch, a cut's
+ * keys among them, goes next, as the person's own browser would go on, ahead
+ * of what they did since.
  *
  * # What needs the person's word waits for it
  *
@@ -233,9 +234,9 @@ export interface InputAsk {
 
 /**
  * What the panel says of the person's input, until another replaces it, or an
- * act of theirs ([acted]) done since is applied or asked about. `typed` is how
- * many characters of the text dropped went first, as [InputAsk] counts them, 0
- * for none.
+ * act of theirs ([acted]) done since is applied, asked about, or a copy of
+ * nothing. `typed` is how many characters of the text dropped went first, as
+ * [InputAsk] counts them, 0 for none.
  */
 export type InputNotice =
   /**
@@ -264,6 +265,12 @@ export type InputNotice =
 export interface OutboxState {
   /** The box plays no input for this hold (`control_unavailable`): Hand back is left. */
   unavailable: boolean;
+  /**
+   * The boot input goes under: the newest view's, never one the browser has
+   * left, and "" before any and once it has left that. A dialog's or a
+   * select's id names another in another boot.
+   */
+  boot: string;
   /** What waits on the person's word, the rest of their input behind it; null with nothing asked. */
   ask: InputAsk | null;
   notice: InputNotice | null;
@@ -494,7 +501,7 @@ interface Group {
  * page's clock: at, unless the browser gave none or stamps events on another
  * clock, as one counting from 1970 does, which puts it past now; then now.
  */
-function actedAt(at: number | undefined): number {
+export function actedAt(at: number | undefined): number {
   const now = performance.now();
   return at !== undefined && at >= 0 && at <= now ? at : now;
 }
@@ -587,7 +594,7 @@ function holdOf(s: ControlState): Hold | null {
 
 /** A launch's input to its browser ([outboxOf]); the module doc says how it is sent. */
 export class Outbox {
-  private snapshot: OutboxState = { unavailable: false, ask: null, notice: null };
+  private snapshot: OutboxState = { unavailable: false, boot: "", ask: null, notice: null };
   private readonly listeners = new Set<() => void>();
   /** The hold input goes under, null with none. */
   private hold: Hold | null = null;
@@ -936,11 +943,12 @@ export class Outbox {
   private publish(): void {
     const next: OutboxState = {
       unavailable: this.unavailable,
+      boot: this.retired.has(this.boot) ? "" : this.boot,
       ask: this.asked?.ask ?? null,
       notice: this.notice,
     };
     const s = this.snapshot;
-    const same = s.unavailable === next.unavailable && s.ask === next.ask;
+    const same = s.unavailable === next.unavailable && s.boot === next.boot && s.ask === next.ask;
     if (same && s.notice === next.notice) return;
     this.snapshot = next;
     for (const listener of [...this.listeners]) listener();
@@ -1168,7 +1176,7 @@ export class Outbox {
       this.dropped(batch, true);
       this.tell(batch, { kind: "lost" });
     } else if (!refused) {
-      this.cleared(batch);
+      this.cleared(batch.act);
     } else if (current && refused.reason === "boot_changed") {
       this.restarted();
     } else if (current) {
@@ -1181,9 +1189,12 @@ export class Outbox {
     this.pump();
   }
 
-  /** batch was applied, or waits on the person's word: a notice said before its newest act is past. */
-  private cleared(batch: Batch): void {
-    if (batch.act > this.noticeAfter) this.notice = null;
+  /**
+   * The person's act-th act ([Group.act]) was applied, was a copy of nothing,
+   * or waits on their word: a notice said before it is past.
+   */
+  private cleared(act: number): void {
+    if (act > this.noticeAfter) this.notice = null;
   }
 
   /**
@@ -1209,9 +1220,12 @@ export class Outbox {
     const left = group.events.slice(from);
     if (refused.reason === "no_selection" && left[0]?.kind === "copy") {
       // A copy begins its group, and its answer is given: the rest goes next.
+      // What played ahead of it, and the copy, clear a notice as acts applied
+      // do; what goes next has not played.
       const after = left.slice(1);
       const rest = after.length > 0 ? [groupOf(after, { ...group, settle: null, typed: 0 })] : [];
       this.queue.unshift(...rest, ...batch.groups.slice(i + 1));
+      this.cleared(Math.max(...batch.groups.slice(0, i + 1).map((g) => g.act)));
       return;
     }
     // Its rest is as old an act, its copy's answer still to come where that is
@@ -1240,7 +1254,9 @@ export class Outbox {
     };
     const ahead = after.filter((g) => !waits(g)).map((g) => ({ ...g, ahead: true }));
     this.queue = [...ahead, ...this.queue.filter(waits)];
-    this.cleared(batch);
+    // What played, and what waits on the word, clear a notice; what goes ahead
+    // of the word has not played.
+    this.cleared(Math.max(...batch.groups.filter((g, k) => k <= i || waits(g)).map((g) => g.act)));
   }
 
   /**

@@ -1285,6 +1285,10 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		}
 		req.Decided(decided)
 	}
+	// AND, FOR A HARNESS THAT SEARCHES ITS OWN STORE, THE SEAT'S OTHER
+	// SESSIONS, whichever session the run continues or starts (searched.go),
+	// listed after the decision is told, which never waits on the log's read.
+	searched := c.searchedSessions(ctx, req, runner, continued.session)
 	// THE ENVIRONMENT THE JOB IS STARTED WITH, the launch's own with the
 	// run's telemetry and the paths it is handed in this box, read once: it
 	// is what the job is handed, and what its session's capture scrubs out
@@ -1316,6 +1320,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		FreshWiring:  freshWiring,
 		Resume:       continued.session,
 		Carried:      continued.carried,
+		Searched:     searched.sessions,
 		PlansReset:   continued.plansReset,
 		Env:          jobEnv,
 		// FROM THE SPEC, which is where the provider default and the
@@ -1361,6 +1366,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		c.abandon(ctx, m, req, fence, box.ID())
 		return LaunchResult{}, fmt.Errorf("sandbox: starting the harness: %w", err)
 	}
+	sessionsSearched := searched.started(handle)
 
 	// The command id is written SECOND, once the job exists: a row naming a
 	// command that was never started would have the waiter poll for a
@@ -1451,6 +1457,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// AND THE SESSION IT DID NOT CONTINUE, as the launch decided it, for
 		// the live turn's screens.
 		SessionNotContinued: continued.notContinued,
+		// AND THE SEAT'S OTHER SESSIONS IT HANDED A HARNESS THAT SEARCHES ITS
+		// STORE, each it left out named with why (searched.go).
+		SessionsSearched: sessionsSearched,
 	}
 	ev := events.New(started, events.TraceContext{
 		TraceID: req.Turn.TraceID, ParentSpanID: req.Turn.SpanID,
@@ -1483,6 +1492,12 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		"reused", reused, "continues_session", continued.session != "",
 		"restores_session", continued.carried != nil, "brief", string(continued.kind),
 		"browser", string(browserOut.state()))
+	if sessionsSearched != nil {
+		log.InfoContext(ctx, "executor_sessions_searched", "turn_id", req.Turn.TurnID,
+			"agent", req.Turn.AgentHandle, "handed", sessionsSearched.Handed,
+			"left_out", searchedLine(sessionsSearched.LeftOut), "cut_unread", sessionsSearched.CutUnread,
+			"unsearched", sessionsSearched.Unsearched)
+	}
 
 	return LaunchResult{
 		LaunchID: opened.LaunchID, SandboxID: box.ID(), CommandID: handle.CommandID,

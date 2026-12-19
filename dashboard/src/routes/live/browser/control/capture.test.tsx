@@ -47,6 +47,9 @@ let accepting: boolean;
 const answer: Promise<CopyAnswer> = Promise.resolve({ kind: "copied", text: "a", cut: false });
 const onCopy = vi.fn<(answer: Promise<CopyAnswer>) => void>();
 const onLeave = vi.fn<() => void>();
+/** Whether the page asks something that holds its input up, which the panel draws as the case's ask. */
+let asking: boolean;
+const asked = () => (asking ? document.querySelector<HTMLElement>("[data-ask]") : null);
 
 const outbox: CaptureOutbox = {
   accepting: () => accepting,
@@ -69,7 +72,7 @@ const outbox: CaptureOutbox = {
 
 /** A held browser's picture, its sink and the text-input mode's field, as a panel lays them out. */
 function Held() {
-  const capture = useCapture({ outbox, frame: () => FRAME, onCopy, onLeave });
+  const capture = useCapture({ outbox, frame: () => FRAME, onCopy, onLeave, asked });
   return (
     <>
       <img alt="the page" {...capture.picture} />
@@ -78,6 +81,11 @@ function Held() {
       <button type="button" onClick={capture.leave}>
         Leave
       </button>
+      <div data-ask tabIndex={-1} role="group" aria-label="the page's question">
+        <button type="button" onClick={capture.focus}>
+          Answer
+        </button>
+      </div>
     </>
   );
 }
@@ -130,6 +138,12 @@ function edit(sink: Element, inputType: string, data: string | null = null, isCo
   return !sink.dispatchEvent(e);
 }
 
+/** e, as a browser stamps it at ms. */
+function at<E extends Event>(e: E, ms: number): E {
+  Object.defineProperty(e, "timeStamp", { value: ms });
+  return e;
+}
+
 const key = (name: string, modifiers?: BrowserModifier[]) => ({
   kind: "key",
   action: "press",
@@ -155,6 +169,7 @@ beforeEach(() => {
   instants = [];
   releases = 0;
   accepting = true;
+  asking = false;
 });
 
 afterEach(() => {
@@ -179,6 +194,7 @@ test("every captured key is claimed, and no page chord acts on it", () => {
     press(sink, { key: "k", code: "KeyK", ctrlKey: true }),
     press(sink, { key: ".", code: "Period", ctrlKey: true }),
     press(sink, { key: "\\", code: "Backslash", ctrlKey: true }),
+    press(sink, { key: "§", code: "IntlBackslash", ctrlKey: true }),
     press(sink, { key: "Escape", code: "Escape" }),
     !fireEvent.keyUp(sink, { key: "Escape", code: "Escape" }),
     press(sink, { key: "Tab", code: "Tab", shiftKey: true }),
@@ -190,6 +206,8 @@ test("every captured key is claimed, and no page chord acts on it", () => {
   for (const chord of Object.values(chords)) expect(chord).not.toHaveBeenCalled();
   expect(pushed).toEqual([
     [code("KeyK", ["Control"])],
+    [code("Period", ["Control"])],
+    [code("Backslash", ["Control"])],
     [key("Escape")],
     [key("Tab", ["Shift"])],
     [key("ArrowDown")],
@@ -293,6 +311,86 @@ test("a Mac's caret and deletion chords go as Linux's that do the same", () => {
   expect(press(sink, { key: "ArrowLeft", code: "ArrowLeft", altKey: true })).toBe(true);
   expect(press(sink, { key: "Backspace", code: "Backspace", metaKey: true })).toBe(true);
   expect(pushed).toEqual([[key("ArrowLeft", ["Alt"])], [key("Backspace", ["Meta"])]]);
+});
+
+// A MAC'S OTHER BINDINGS WHOSE SHIFT FORM IS THEIR OWN do on the box what they
+// do on the Mac: Shift+Home and End select to the text's ends (Linux's
+// Control+Shift+Home and End), Home and End alone, which scroll a Mac's field
+// leaving its caret, going as themselves; Option+Page Up and Down move the
+// caret a page, Shift or not (Linux's Page Up and Down); and Shift+Option+Up
+// and Down go by the paragraph (Linux's Control+Shift+Up and Down), Option+Up
+// and Down alone going as themselves, which the box scrolls a page for and
+// pages bind. Page Up and Down go as themselves, and off a Mac each as pressed.
+//
+// Mutation: read a binding's Shift form as its own with Shift added, and
+// Shift+Home selects to the line's start; drop Option+Page Up's binding; or
+// play Option+Up alone as a move, and a page jumps to its top.
+test("a Mac's other bindings go as Linux's chords doing the same, their Shift form their own", () => {
+  onAMac();
+  const { sink } = mount();
+  const bindings: [string, KeyboardEventInit, ReturnType<typeof key>][] = [
+    ["Home", {}, key("Home")],
+    ["Home", { shiftKey: true }, key("Home", ["Control", "Shift"])],
+    ["End", {}, key("End")],
+    ["End", { shiftKey: true }, key("End", ["Control", "Shift"])],
+    ["PageUp", { altKey: true }, key("PageUp")],
+    ["PageUp", { altKey: true, shiftKey: true }, key("PageUp")],
+    ["PageDown", { altKey: true }, key("PageDown")],
+    ["PageDown", { altKey: true, shiftKey: true }, key("PageDown")],
+    ["ArrowUp", { altKey: true }, key("ArrowUp", ["Alt"])],
+    ["ArrowUp", { altKey: true, shiftKey: true }, key("ArrowUp", ["Control", "Shift"])],
+    ["ArrowDown", { altKey: true }, key("ArrowDown", ["Alt"])],
+    ["ArrowDown", { altKey: true, shiftKey: true }, key("ArrowDown", ["Control", "Shift"])],
+    ["PageUp", {}, key("PageUp")],
+    ["PageDown", { shiftKey: true }, key("PageDown", ["Shift"])],
+  ];
+  for (const [name, held, sent] of bindings) {
+    pushed = [];
+    const claimed = press(sink, { key: name, code: name, ...held });
+    expect({ name, held, claimed, pushed }).toEqual({
+      name,
+      held,
+      claimed: true,
+      pushed: [[sent]],
+    });
+  }
+  expect(copies).toEqual([]);
+
+  delete (navigator as { platform?: string }).platform;
+  pushed = [];
+  press(sink, { key: "Home", code: "Home", shiftKey: true });
+  press(sink, { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true });
+  press(sink, { key: "PageUp", code: "PageUp", altKey: true, shiftKey: true });
+  expect(pushed).toEqual([
+    [key("Home", ["Shift"])],
+    [key("ArrowUp", ["Alt", "Shift"])],
+    [key("PageUp", ["Alt", "Shift"])],
+  ]);
+});
+
+// A MAC'S BINDING GOES WITH WHEN ITS KEY WENT DOWN, as its DOM event says,
+// whatever Linux chord it goes as, a named key's (Shift+Home, Option+Page Up,
+// Shift+Option+Up) as a letter's (Control+A): the outbox counts a busy page's
+// wait to read it from there.
+//
+// Mutation: push a binding's chord with no instant, or with the one its
+// handler runs at, and its batch dates from nothing the person did.
+test("a Mac's binding goes with when its key went down", () => {
+  onAMac();
+  const { sink } = mount();
+  const bindings: [number, KeyboardEventInit, ReturnType<typeof key>][] = [
+    [5, { key: "Home", code: "Home", shiftKey: true }, key("Home", ["Control", "Shift"])],
+    [9, { key: "PageUp", code: "PageUp", altKey: true }, key("PageUp")],
+    [
+      14,
+      { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true },
+      key("ArrowUp", ["Control", "Shift"]),
+    ],
+    [20, { key: "a", code: "KeyA", ctrlKey: true }, key("Home")],
+  ];
+  for (const [ms, held] of bindings) fireEvent(sink, at(createEvent.keyDown(sink, held), ms));
+  expect(pushed).toEqual(bindings.map(([, , sent]) => [sent]));
+  expect(instants).toEqual([5, 9, 14, 20]);
 });
 
 // A MAC'S CONTROL BINDINGS, after Emacs's, do on the box what they do on the
@@ -512,6 +610,120 @@ test("a Mac's Option is no AltGr, though Firefox there reports it as one", () =>
   ]);
 });
 
+// A SHORTCUT GOES BY THE BOX'S KEY TYPING WHAT THE PERSON'S TYPED UNDER THE
+// SHIFT HELD, the box's keyboard being a US layout: a US keyboard's each by its
+// own place, Shift kept; another layout's by the US key typing its character, a
+// German Control+- as Control+-, the keypad's where only it does; a keypad
+// digit by its digit; the digit row by its place on every layout, whatever it
+// types; another key by its place, and one with none nowhere. A Mac's Control+'
+// goes as Quote's, Chrome there typing nothing for it; punctuation typed, text.
+//
+// Mutation: read punctuation by its place alone, and a German Control+- goes as
+// Control+/; the digit row by its character, and AZERTY's Control+3 and 4 both
+// go as Control+'; skip the own key, and the keypad's minus goes as the main
+// one; or match either Shift, and a French Control+: goes as Control+;.
+test("a shortcut goes by the box's key typing what the person's key typed", () => {
+  const { sink } = mount();
+  const shortcuts: [KeyboardEventInit & { code: string }, ReturnType<typeof code> | null][] = [
+    // A US keyboard's.
+    [{ key: "/", code: "Slash", ctrlKey: true }, code("Slash", ["Control"])],
+    [
+      { key: "?", code: "Slash", ctrlKey: true, shiftKey: true },
+      code("Slash", ["Control", "Shift"]),
+    ],
+    [{ key: "[", code: "BracketLeft", ctrlKey: true }, code("BracketLeft", ["Control"])],
+    [{ key: "\\", code: "Backslash", ctrlKey: true }, code("Backslash", ["Control"])],
+    [{ key: "'", code: "Quote", ctrlKey: true }, code("Quote", ["Control"])],
+    [{ key: "`", code: "Backquote", ctrlKey: true }, code("Backquote", ["Control"])],
+    [{ key: "=", code: "Equal", ctrlKey: true }, code("Equal", ["Control"])],
+    [{ key: " ", code: "Space", ctrlKey: true }, code("Space", ["Control"])],
+    [{ key: ".", code: "Period", altKey: true }, code("Period", ["Alt"])],
+    [{ key: ",", code: "Comma", metaKey: true }, code("Comma", ["Meta"])],
+    [
+      { key: "*", code: "Digit8", ctrlKey: true, shiftKey: true },
+      code("Digit8", ["Control", "Shift"]),
+    ],
+    [{ key: "+", code: "NumpadAdd", ctrlKey: true }, code("NumpadAdd", ["Control"])],
+    [{ key: "-", code: "NumpadSubtract", ctrlKey: true }, code("NumpadSubtract", ["Control"])],
+    [{ key: "/", code: "NumpadDivide", ctrlKey: true }, code("NumpadDivide", ["Control"])],
+    [{ key: "7", code: "Numpad7", ctrlKey: true }, code("Digit7", ["Control"])],
+    [{ key: ".", code: "NumpadDecimal", ctrlKey: true }, code("Period", ["Control"])],
+    // A German keyboard's - and +, and its ü, which no US key types; its digit row's " and /.
+    [{ key: "-", code: "Slash", ctrlKey: true }, code("Minus", ["Control"])],
+    [{ key: "+", code: "BracketRight", ctrlKey: true }, code("NumpadAdd", ["Control"])],
+    [{ key: "ü", code: "BracketLeft", ctrlKey: true }, code("BracketLeft", ["Control"])],
+    [
+      { key: '"', code: "Digit2", ctrlKey: true, shiftKey: true },
+      code("Digit2", ["Control", "Shift"]),
+    ],
+    [
+      { key: "/", code: "Digit7", ctrlKey: true, shiftKey: true },
+      code("Digit7", ["Control", "Shift"]),
+    ],
+    // A French keyboard's comma where US has M; its digit row's ", ' and _; its colon where US
+    // has a period, which US types only under Shift.
+    [{ key: ",", code: "KeyM", ctrlKey: true }, code("Comma", ["Control"])],
+    [{ key: '"', code: "Digit3", ctrlKey: true }, code("Digit3", ["Control"])],
+    [{ key: "'", code: "Digit4", ctrlKey: true }, code("Digit4", ["Control"])],
+    [{ key: "_", code: "Digit8", ctrlKey: true }, code("Digit8", ["Control"])],
+    [{ key: ":", code: "Period", ctrlKey: true }, code("Period", ["Control"])],
+    // A British backslash.
+    [{ key: "\\", code: "IntlBackslash", ctrlKey: true }, code("Backslash", ["Control"])],
+    // A key typing nothing a US key types under the Shift held, with no place there.
+    [{ key: "§", code: "IntlBackslash", ctrlKey: true }, null],
+    [{ key: "<", code: "IntlBackslash", ctrlKey: true }, null],
+  ];
+  for (const [held, sent] of shortcuts) {
+    pushed = [];
+    const claimed = press(sink, held);
+    expect({ held, claimed, pushed }).toEqual({
+      held,
+      claimed: true,
+      pushed: sent ? [[sent]] : [],
+    });
+  }
+
+  pushed = [];
+  expect(press(sink, { key: "/", code: "Slash" })).toBe(false);
+  expect(edit(sink, "insertText", "/")).toBe(true);
+  expect(press(sink, { key: "?", code: "Slash", shiftKey: true })).toBe(false);
+  expect(edit(sink, "insertText", "?")).toBe(true);
+  expect(pushed).toEqual([[text("/", "typed")], [text("?", "typed")]]);
+
+  onAMac();
+  pushed = [];
+  expect(press(sink, { key: "'", code: "Quote", ctrlKey: true })).toBe(true);
+  expect(press(sink, { key: "/", code: "Slash", metaKey: true })).toBe(true);
+  expect(press(sink, { key: "÷", code: "Slash", metaKey: true, altKey: true })).toBe(true);
+  expect(press(sink, { key: "*", code: "Digit8", metaKey: true, shiftKey: true })).toBe(true);
+  expect(pushed).toEqual([
+    [code("Quote", ["Control"])],
+    [code("Slash", ["Control"])],
+    [code("Slash", ["Alt", "Control"])],
+    [code("Digit8", ["Control", "Shift"])],
+  ]);
+});
+
+// A SHORTCUT ON PUNCTUATION, SPACE OR THE KEYPAD GOES WITH WHEN ITS KEY WENT
+// DOWN, as its DOM event says, as a letter's does, whichever key of the box's
+// it goes as: the outbox counts a busy page's wait to read it from there.
+//
+// Mutation: push a shortcut with no instant, or with the one its handler runs
+// at, and its batch dates from nothing the person did.
+test("a shortcut on punctuation, Space or the keypad goes with when its key went down", () => {
+  const { sink } = mount();
+  const shortcuts: [number, KeyboardEventInit, ReturnType<typeof code>][] = [
+    [5, { key: "/", code: "Slash", ctrlKey: true }, code("Slash", ["Control"])],
+    [9, { key: " ", code: "Space", ctrlKey: true }, code("Space", ["Control"])],
+    [14, { key: "+", code: "NumpadAdd", ctrlKey: true }, code("NumpadAdd", ["Control"])],
+    // A German keyboard's minus, on the key US has its slash on.
+    [20, { key: "-", code: "Slash", ctrlKey: true }, code("Minus", ["Control"])],
+  ];
+  for (const [ms, held] of shortcuts) fireEvent(sink, at(createEvent.keyDown(sink, held), ms));
+  expect(pushed).toEqual(shortcuts.map(([, , sent]) => [sent]));
+  expect(instants).toEqual([5, 9, 14, 20]);
+});
+
 // SPACE IS A CHARACTER, typed as one: its key is left to the sink, which
 // commits it as text, as every other character the person types. The box
 // presses each as its key where the focus takes keys alone, so it scrolls a
@@ -534,8 +746,8 @@ test("Space goes as text", () => {
 // it: a letter under Shift goes as the text Shift made of it, a plain space
 // as itself, an edit that commits more than the space as its text, and a
 // space an edit commits with no key gone down for it (a phone's) is plain, as
-// is one after a Shift+Space the capture claims (Control held), and a plain
-// Space's after one an input method took, committing nothing.
+// is one after a Shift+Space the capture sends as a shortcut (Control held),
+// and a plain Space's after one an input method took, committing nothing.
 //
 // Mutation: send a space under Shift as a plain one; say Shift on whatever
 // its key commits; mark a key the capture claims; keep the mark past the
@@ -567,6 +779,7 @@ test("a space typed under Shift says Shift, and no other text does", () => {
     [text(". ", "typed")],
     [shiftSpace],
     [text(" ", "typed")],
+    [code("Space", ["Control", "Shift"])],
     [text(" ", "typed")],
     [text(" ", "typed")],
   ]);
@@ -671,18 +884,58 @@ test("the box's other clipboard chords go as their Mod forms do, and a Mac's as 
   }
 });
 
-// THE BROWSER'S OWN COPY AND CUT go as Mod+C and Mod+X do, its menu's or a
-// keyboard's Copy key, since the sink holds nothing for them to copy.
+// THE BROWSER'S OWN COPY AND CUT go as Mod+C and Mod+X do, its Edit menu's or
+// a keyboard's Copy and Cut keys, offered over the sink's caret: the sink
+// cancels beforecopy and beforecut, by which Safari's menu enables them where
+// nothing is selected, and claims each copy and cut, so no browser copies or
+// takes out the sink's own words, nor Safari beeps for its caret.
 //
-// Mutation: drop either listener, and the menu's Copy copies nothing; or cut
-// with no keys after the copy, and the page keeps what the person cut.
-test("the browser's own Copy and Cut go as Mod+C and Mod+X do", () => {
+// Mutation: drop either listener, and the menu's Copy copies nothing; leave
+// beforecopy uncancelled, and Safari greys Copy out; leave a copy unclaimed;
+// or cut with no keys after the copy, and the page keeps what the person cut.
+test("the browser's own Copy and Cut go as Mod+C and Mod+X do, offered over the sink's caret", () => {
   const { sink } = mount();
-  fireEvent.copy(sink);
-  fireEvent.cut(sink);
+  const before = (type: string) =>
+    !sink.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+  expect([before("beforecopy"), before("beforecut")]).toEqual([true, true]);
+  expect([fireEvent.copy(sink), fireEvent.cut(sink)]).toEqual([false, false]);
   expect(copies).toEqual([[], [code("KeyX", ["Control"])]]);
   expect(onCopy).toHaveBeenCalledTimes(2);
   expect(pushed).toEqual([]);
+});
+
+// A COPY OR A CUT GOES WITH WHEN THE PERSON ASKED FOR IT: Mod+C's and Mod+X's
+// with their key's press; the browser's own, each claimed, with the press of
+// the Copy or Cut key it was made on, since a browser stamps the copy only as
+// it makes it, after any wait to read the key; and the Edit menu's, made on no
+// key, with its own.
+//
+// Mutation: copy with no instant, or with the one the handler runs at; or take
+// a Copy or Cut key's by the event it made, and the wait to read it goes
+// uncounted.
+test("a copy or a cut goes with when the person asked for it", () => {
+  const { sink } = mount();
+  const down = (ms: number, init: KeyboardEventInit) =>
+    !fireEvent(sink, at(createEvent.keyDown(sink, init), ms));
+  const up = (ms: number, init: KeyboardEventInit) =>
+    fireEvent(sink, at(createEvent.keyUp(sink, init), ms));
+  const copy = (ms: number) => !fireEvent(sink, at(createEvent.copy(sink), ms));
+  const cut = (ms: number) => !fireEvent(sink, at(createEvent.cut(sink), ms));
+  const copyKey = { key: "Copy", code: "Copy" };
+  const cutKey = { key: "Cut", code: "Cut" };
+
+  expect([
+    down(5, { key: "c", code: "KeyC", ctrlKey: true }),
+    down(8, { key: "x", code: "KeyX", ctrlKey: true }),
+  ]).toEqual([true, true]);
+  expect([down(10, copyKey), copy(16)]).toEqual([false, true]);
+  up(17, copyKey);
+  expect([down(20, cutKey), cut(27)]).toEqual([false, true]);
+  up(28, cutKey);
+  expect([copy(30), cut(35)]).toEqual([true, true]);
+  const x = code("KeyX", ["Control"]);
+  expect(copies).toEqual([[], [x], [], [x], [], [x]]);
+  expect(instants).toEqual([5, 8, 10, 20, 30, 35]);
 });
 
 // AN INPUT METHOD'S WORDS GO ONCE, AT ITS COMMIT, never a keystroke of the
@@ -877,6 +1130,33 @@ test("a key held since before the sink had it repeats nowhere", () => {
   edit(sink, "insertText", " ");
   const shiftSpace = { kind: "text", text: " ", source: "typed", modifiers: ["Shift"] };
   expect(pushed).toEqual([[shiftSpace], [shiftSpace]]);
+});
+
+// WHAT THE PAGE ASKS IS REACHED FROM THE PICTURE BY TAB while it holds the
+// page's input up: the sink gives every other Tab to the page, so the keyboard
+// would have no way to it but the leave hold. An answer hands focus back.
+//
+// Mutation: give Tab to the page whatever is asked, or leave focus on the
+// answer once it is given.
+test("Tab goes to what the page asks while it holds input up, and an answer comes back", () => {
+  const { sink } = mount();
+  expect(press(sink, { key: "Tab", code: "Tab" })).toBe(true);
+  expect(pushed).toEqual([[key("Tab")]]);
+
+  asking = true;
+  const ask = screen.getByRole("group", { name: "the page's question" });
+  expect(press(sink, { key: "Tab", code: "Tab" })).toBe(true);
+  expect(document.activeElement).toBe(ask);
+  act(() => sink.focus());
+  expect(press(sink, { key: "Tab", code: "Tab", shiftKey: true })).toBe(true);
+  expect(document.activeElement).toBe(ask);
+  expect(pushed).toEqual([[key("Tab")]]);
+
+  act(() => screen.getByRole("button", { name: "Answer" }).click());
+  expect(document.activeElement).toBe(sink);
+  // A chord with Tab is the page's still.
+  press(sink, { key: "Tab", code: "Tab", ctrlKey: true });
+  expect(pushed).toEqual([[key("Tab")], [key("Tab", ["Control"])]]);
 });
 
 // A PRESS IS READ ON THE PICTURE, with its button and its clicks, the third
@@ -1176,11 +1456,6 @@ test("capture never opens a layer", () => {
 test("each event goes with when its DOM event says the person did it", () => {
   const { sink, picture } = mount();
   const field = screen.getByLabelText<HTMLTextAreaElement>("words");
-  /** e, as a browser stamps it at ms. */
-  const at = <E extends Event>(e: E, ms: number): E => {
-    Object.defineProperty(e, "timeStamp", { value: ms });
-    return e;
-  };
   const down = (ms: number, init: KeyboardEventInit & { keyCode?: number }, on: Element = sink) =>
     fireEvent(on, at(createEvent.keyDown(on, init), ms));
   const up = (ms: number, init: KeyboardEventInit & { keyCode?: number }) =>

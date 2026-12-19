@@ -248,7 +248,8 @@ func TestARunItsWatchEndedIsCollectedAsPastItsTurnCap(t *testing.T) {
 			}
 			answer := calls[0].Answer
 			if calls[0].Success || !strings.Contains(answer, "turn cap of 3") ||
-				!strings.Contains(answer, "or lines too long to read that could hide them") ||
+				!strings.Contains(answer, "while it worked, the engine's count of its record showed more requests "+
+					"than the cap allows, or the record held lines too long to read that could hide them") ||
 				strings.Contains(answer, "wall-clock") || !strings.Contains(answer, "It had asked: which branch?") {
 				t.Errorf("the resume reads success %v and %q; want the turn cap's ending for either cause, the "+
 					"question it had asked said, and no wall-clock cap", calls[0].Success, answer)

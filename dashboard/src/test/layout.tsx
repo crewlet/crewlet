@@ -98,6 +98,26 @@ export function overflowing(box: Element): string[] {
   return found;
 }
 
+/**
+ * True when an ellipsis cuts `el`'s one line, or the line of what in it draws
+ * one: words that run past a box clipping them with an ellipsis, by more than
+ * the 1/64px a browser lays out in. Words that spill from a box that does not
+ * clip them are not cut, they are `overflowing`. `scrollWidth` is a whole
+ * number, which reads a name one letter short as a name that fits.
+ */
+export function ellipsed(el: Element): boolean {
+  return [el, ...el.querySelectorAll("*")].some((cutter) => {
+    const style = getComputedStyle(cutter);
+    if (style.textOverflow !== "ellipsis" || !["hidden", "clip"].includes(style.overflowX))
+      return false;
+    const words = document.createRange();
+    words.selectNodeContents(cutter);
+    const inset = parseFloat(style.paddingInlineStart) + parseFloat(style.paddingInlineEnd);
+    const room = cutter.getBoundingClientRect().width - inset;
+    return words.getBoundingClientRect().width - room > 1 / 64;
+  });
+}
+
 const scrolls = (el: Element) => ["auto", "scroll"].includes(getComputedStyle(el).overflowX);
 
 /**

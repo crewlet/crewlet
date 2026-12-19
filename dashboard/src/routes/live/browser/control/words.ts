@@ -361,7 +361,8 @@ export const ARMING_WORDS =
 /**
  * The idle warning: its first figure the take's answer's, and how long is
  * left, `leftMs`, said down to the minute, which a deadline is safest said
- * short of; with the hand-back's form open, `handing`, what to do before then.
+ * short of; where handing it back is all that is left to do, `handing` (its
+ * form open, or a box that plays no input), to do so before then.
  * Not `lib/ago.ts`' words, which round and call an instant past "just now":
  * the end is heard up to a renewal after it, so the warning can stand past it.
  */

@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -23,11 +24,12 @@ import (
 
 // The capabilities the carry gives [Hermes], held at compile time.
 var (
-	_ carrier       = Hermes{}
-	_ saver         = Hermes{}
-	_ resumer       = Hermes{}
-	_ inPlaceGate   = Hermes{}
-	_ recordTrimmer = Hermes{}
+	_ carrier         = Hermes{}
+	_ saver           = Hermes{}
+	_ resumer         = Hermes{}
+	_ inPlaceGate     = Hermes{}
+	_ recordTrimmer   = Hermes{}
+	_ sessionSearcher = Hermes{}
 )
 
 //go:embed hermes_carry.py
@@ -345,14 +347,15 @@ func hermesInstallOverlay(paths Paths, overlay string, hosts, guarded []string) 
 
 // hermesRestore is the restore of a carried archive of session sid: unpacked in
 // staging, its one member required to be a plain file, the box's gateway
-// stopped, and a NEW store built from it beside the old ([hermesCarryScript])
-// and moved over it LAST, with the old store's write-ahead log removed, so a
-// box that holds it holds it whole; the restored session indexed.
+// stopped, and the store made to hold it by the carry script's `reseat`: in
+// place, in one transaction, where the store holds searched sessions to keep
+// ([Paths.HermesSearchedHeld]), else a NEW store built beside the old and moved
+// over it LAST, in the script's crash-safe order (swapped), so a box that holds
+// it holds it whole; the restored session indexed.
 func hermesRestore(paths Paths) string {
 	q := shellword.Quote
 	in := paths.SessionStaging() + "/in"
 	from := in + "/" + hermesArchiveMember
-	next := paths.HermesStateDB() + ".restored"
 	return strings.Join([]string{
 		"rm -rf " + q(paths.SessionStaging()),
 		"mkdir -p " + q(in) + " " + q(paths.HermesHome()),
@@ -360,10 +363,9 @@ func hermesRestore(paths Paths) string {
 		"[ -f " + q(from) + " ]",
 		"[ ! -L " + q(from) + " ]",
 		"endgw",
-		"rs=$(hcarry restore " + q(from) + " " + q(next) + " " + q(paths.WorkDir()+"/hermes-policy") + "-\"$sid\" \"$sid\")",
+		"rs=$(hcarry reseat " + q(from) + " " + q(paths.HermesStateDB()) + " " + q(paths.WorkDir()+"/hermes-policy") +
+			"-\"$sid\" \"$sid\" " + q(paths.HermesSearchedHeld()) + ")",
 		"case \"$rs\" in 'crewlet-carry ok '?*) rs=${rs#crewlet-carry ok };; *) false;; esac",
-		"rm -f " + q(paths.HermesStateDB()+"-wal") + " " + q(paths.HermesStateDB()+"-shm"),
-		"mv -f " + q(next) + " " + q(paths.HermesStateDB()),
 		// The store is the archive's alone now: no other session's index line or launch stays.
 		"printf '%s %s\\n' \"$sid\" \"$rs\" > " + q(paths.HermesSessions()+".next"),
 		"for f in " + q(paths.WorkDir()+"/hermes-policy") + "-*; do [ \"$f\" = " + q(paths.WorkDir()+"/hermes-policy") +
@@ -371,6 +373,61 @@ func hermesRestore(paths Paths) string {
 		"mv -f " + q(paths.HermesSessions()+".next") + " " + q(paths.HermesSessions()),
 	}, " && ")
 }
+
+// searchesSessions is true: Hermes's session_search reads every session of
+// its store, so a run's store holds the seat's other sessions beside its own
+// ([hermesSearched]).
+func (Hermes) searchesSessions() bool { return true }
+
+// hermesSearched is the part of a run's script, once the session gate has
+// settled sid and k, that leaves the store holding sid's tree where k is yes
+// (none where no) and the sessions of each archive handed
+// ([Paths.SessionSearched]), named by its session id, AND NO OTHER: the carry
+// script's `search`, under [hermesFloor]'s schema alone. The store keeps what
+// it took in between runs, named with each archive's digest at
+// [Paths.HermesSearchedHeld], so a run takes in only what is new or changed
+// and deletes only what is no longer handed and an earlier run's own
+// sessions, with every row naming them. Each one not taken, with why, is
+// in srch for the run's record, and a delete the store refused in srchun. A
+// store it cannot make so is said, and left as the gate made it. Why:
+// code-sandbox.md, "Hermes searches the seat's other sessions".
+func hermesSearched(paths Paths, searched []sandbox.SearchedSession) string {
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	q := shellword.Quote
+	in, out, floor := q(paths.SessionStaging()+"/searched"), q(paths.HermesSearched()), hermesFloor()
+	line(`srch= srchun=; rm -rf %[1]s %[2]s; mkdir -p %[1]s`, in, out)
+	for i, s := range searched {
+		at := q(paths.SessionSearched(i))
+		line(`[ ! -f %[1]s ] || mv -f %[1]s %[2]s`, at, q(paths.SessionStaging()+"/searched/"+s.Archive.SessionID))
+	}
+	line(`if [ "$n" != %s ]; then`, q(floor))
+	line(`  for f in %s/*; do [ ! -e "$f" ] || srch="$srch ${f##*/}:%s"; done`, in, executorkeep.SearchedBoxRelease)
+	line(`  [ -z "$srch" ] || echo "crewlet: this box runs Hermes Agent $n, and the seat's other sessions are taken into its store under %s's schema alone, so this run's session_search finds none of them" >&2`, floor)
+	line(`else`)
+	line(`  t=; [ "$k" != yes ] || t=$sid`)
+	// Nothing handed and no store: nothing to add or drop, so no interpreter starts.
+	line(`  if [ -e %s ] || [ -n "$(ls -A %s)" ]; then`, q(paths.HermesStateDB()), in)
+	line(`    case "$(hcarry search %s "$t" %s %s %s)" in 'crewlet-carry ok '[0-9]*) ;; *) echo "crewlet: the seat's other sessions could not all be added to the Hermes store, so this run's session_search finds only what the store holds: $(tail -n 1 %s 2> /dev/null)" >&2;; esac`,
+		q(paths.HermesStateDB()), in, q(paths.HermesSearchedHeld()), out, q(paths.HermesCarryErrors()))
+	line(`  fi`)
+	line(`  [ ! -f %s ] || srch=$(sed -n 's/^skipped \([A-Za-z0-9_-]*\) \([a-z_]*\)$/\1:\2/p' %s | tr '\n' ' ')`, out, out)
+	line(`  [ ! -f %s ] || srchun=$(sed -n 's/^unremoved //p' %s | head -n 1 | cut -c1-%d)`, out, out, searchUnremovedMax)
+	line(`  [ -z "$srchun" ] || echo "crewlet: the sessions of the Hermes store this run neither continues nor was handed could not be deleted, so it was built again from this run's session: $srchun" >&2`)
+	line(`  for f in %s/*; do [ ! -e "$f" ] || srch="$srch ${f##*/}:%s"; done`, in, executorkeep.SearchedNotTaken)
+	index := q(paths.HermesSessions())
+	line(`  { [ "$k" != yes ] || grep "^$sid " %[1]s 2> /dev/null; } > %[1]s.next; mv -f %[1]s.next %[1]s`, index)
+	policy := q(paths.WorkDir() + "/hermes-policy")
+	line(`  for f in %[1]s-*; do [ "$f" = %[1]s-"$sid" ] || rm -f "$f"; done`, policy)
+	line(`fi`)
+	line(`rm -rf %s`, in)
+	return b.String()
+}
+
+// searchUnremovedMax bounds the reason a run's record gives for a delete its
+// store refused ([hermesSearched]): a KiB, executorkeep.UnkeptReasonMaxBytes,
+// which the collected record holds it to again.
+const searchUnremovedMax = executorkeep.UnkeptReasonMaxBytes
 
 // hermesCarryRun defines the script's `hcarry`: the carry script run under
 // Hermes's own interpreter, through its launcher's --run-module, since it

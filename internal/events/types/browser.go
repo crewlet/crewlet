@@ -335,7 +335,7 @@ func (e AgentTurnBrowserHeld) SummaryFor(actor string) string {
 var heldEndWords = map[coord.BrowserControlEnd]string{
 	coord.ControlReleased:   "they let it go",
 	coord.ControlHandedBack: "they handed it back",
-	coord.ControlLapsed:     "Crewlet stopped hearing from them",
+	coord.ControlLapsed:     "their control timed out",
 	coord.ControlIdle:       "it sat idle past the limit",
 	coord.ControlJobEnded:   "the job ended under it",
 	coord.ControlRevoked:    "they lost the right to control it",
