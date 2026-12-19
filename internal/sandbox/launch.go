@@ -841,15 +841,6 @@ type LaunchResult struct {
 	Brief     BriefKind
 }
 
-// Launch provisions a box, starts the harness detached, and persists the row
-// that outlives the turn, holding the seat from the moment that row is written.
-// The order is the contract: the row is created and the box attached before the
-// job starts, so a crash leaves a row naming an unused box, never a box nothing
-// names; after any failure past the box's creation it is reclaimed. The seat is
-// counted holding and its inbox held in the step that takes the row's write's
-// answer, through countwrite.go. m is the manager the request's [Spec] was
-// built with ([Manager.BuildSpec]), since an apply between could swap the
-// coordinator's. See the package doc, "Launching a run".
 // openLaunch writes a launch's row ([PendingStore.BeginLaunch]) with the seat's
 // slot reserved in the same step, or nothing is written: a seat at its cap, or
 // with the conversation worked by another of its runs, starts no run
@@ -873,6 +864,15 @@ func (c *Coordinator) openLaunch(ctx context.Context, row PendingRun, from strin
 	return opened, err
 }
 
+// Launch provisions a box, starts the harness detached, and persists the row
+// that outlives the turn, holding the seat from the moment that row is written.
+// The order is the contract: the row is created and the box attached before the
+// job starts, so a crash leaves a row naming an unused box, never a box nothing
+// names; after any failure past the box's creation it is reclaimed. The seat is
+// counted holding and its inbox held in the step that takes the row's write's
+// answer, through countwrite.go. m is the manager the request's [Spec] was
+// built with ([Manager.BuildSpec]), since an apply between could swap the
+// coordinator's. See the package doc, "Launching a run".
 func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest) (_ LaunchResult, err error) {
 	defer origin.Stamp(&err)
 	store, q := c.pending, c.queue

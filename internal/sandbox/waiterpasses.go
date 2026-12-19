@@ -86,8 +86,8 @@ func (w *Waiter) passesState(ctx context.Context, manager *Manager, run PendingR
 		return "", ""
 	}
 	w.succeed(run.TurnID)
-	if err := box.Touch(ctx); err != nil {
-		log.DebugContext(ctx, "sandbox_keepalive_failed", "turn_id", run.TurnID, "error", err.Error())
+	if touchErr := box.Touch(ctx); touchErr != nil {
+		log.DebugContext(ctx, "sandbox_keepalive_failed", "turn_id", run.TurnID, "error", touchErr.Error())
 	}
 	runner, err := manager.RunnerFor(run.Harness)
 	if err != nil {

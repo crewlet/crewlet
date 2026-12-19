@@ -169,13 +169,19 @@ func (r *Runner) exitStatus(ctx context.Context, box sandbox.Sandbox, pieces *co
 	if !handle.Finishing {
 		return pieces.exitCode.text()
 	}
+	text, refusal := r.markedExit(ctx, box)
+	return text, refusal, nil
+}
+
+// markedExit is the exit status the job's finishing marker states, or why it
+// cannot be read: a refusal of the piece, never an error of the collection.
+func (r *Runner) markedExit(ctx context.Context, box sandbox.Sandbox) (text, refusal string) {
 	raw, err := readMarker(ctx, box, PathsFor(box).Finishing())
-	if err != nil {
-		return "", err.Error(), nil
+	if err == nil {
+		var mark sandbox.PassMark
+		if mark, err = parseFinishingMarker(raw, r.PassBound()); err == nil {
+			return strconv.Itoa(mark.Code), ""
+		}
 	}
-	mark, err := parseFinishingMarker(raw, r.PassBound())
-	if err != nil {
-		return "", err.Error(), nil
-	}
-	return strconv.Itoa(mark.Code), "", nil
+	return "", err.Error()
 }
