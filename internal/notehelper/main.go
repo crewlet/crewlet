@@ -40,12 +40,11 @@
 //
 // # The routes are secrets
 //
-// The notes, skill and hold routes carry the run's bridge token in their
-// paths (mcpbridge.SteerURL, mcpbridge.SkillURL, mcpbridge.HoldURL), so each
-// is read from the environment variable -notes-env, -skills-env or -hold-env
-// names, never from the command line, which every process in the box can
-// read, and never printed: an error names the route ("the hold route"),
-// never its address ([route.scrub]).
+// The notes, skill and hold routes carry the run's bridge token in their paths
+// (mcpbridge.SteerURL, mcpbridge.SkillURL, mcpbridge.HoldURL), so each is read
+// from the variable -notes-env, -skills-env or -hold-env or the file -hold-file
+// names, never from the command line, which any process in the box reads, and
+// never printed: an error names the route, never its address ([route.scrub]).
 //
 // # When it polls
 //
@@ -103,39 +102,37 @@
 // once its clone has finished (checkoutclone.go; checkout.go) and its skills
 // and the names of its files left out fit what the firing has left, else at a
 // later firing. Its logic names no harness; a runner gives it a spec:
-//   - `instructions`: slots, in order, within `limit`, the harness's own
-//     bound in bytes on what a session started in the checkout reads of them
-//     (Codex: project_doc_max_bytes), omitted for a harness with none, a file
-//     the limit cuts spending all of it; `firingLimit`, a nested firing's
-//     bound on its checkouts' files, each framed, those that fit handed
-//     whole, the rest left out whole and named for the model (Grok and Pi
-//     set none). A list of file names
-//     relative to a checkout's root hands its first regular file (Codex:
-//     [["AGENTS.override.md","AGENTS.md"]]). A tree, {"tree": <dir>,
-//     "suffix": <s>, "form": <harness>, "scoped": {"keys": [...], "whole":
-//     [...]}}, hands each file below dir whose name ends in s, whole, apart by
-//     a blank line, walked depth first, a directory's entries by name in byte
-//     order, a file link followed while it stays in the checkout, and
-//     `scoped` leaving out a file its harness loads only lazily, on a path
-//     its frontmatter names: frontmatter is a line `---` first, after an
-//     optional BOM, to the next `---` line, and the first of keys present in
-//     it holds an entry outside whole. Each form is its harness's walk of
-//     .claude/rules (measured). `copilot` (1.0.114): s in any case, dot
-//     entries skipped, a directory link never followed; keys read as its line
-//     reader reads them, a case-exact `<key>:` line, indentation trimmed,
-//     whose value, split on `,` or read as `[a, b]`, quotes trimmed, is the
-//     entries. `claude` (2.1.310): s in its own case, dot entries walked, a
-//     directory link, dir itself included, followed while it stays in the
-//     checkout, each directory once, an empty file skipped; frontmatter read
-//     as YAML, a file whose frontmatter is not valid YAML left out (it never
-//     loads), a key's value a string or a list's strings, split on `,`,
-//     trimmed, its other entries and another kind holding none. `qwen`
-//     (0.28.4, .qwen/rules): as `claude`, but no link followed at all, each
-//     file's body without frontmatter or HTML comments, none if empty, and
-//     `paths` read as Qwen Code reads them (qwenrule.go). `grok` (1.0):
-//     files directly in dir, dot files too, s in any case, a file link
-//     inside followed, none scoped. `agy` (1.5.30): as `grok`, s case-exact,
-//     no link, a file only if always_on (agyrule.go).
+//   - `instructions`: slots, in order, within `limit`, the harness's own bound
+//     in bytes on what a session started in the checkout reads of them (Codex:
+//     project_doc_max_bytes), omitted for a harness with none, a file the limit
+//     cuts spending all of it; `firingLimit`, a nested firing's bound on its
+//     checkouts' files, each framed, those that fit handed whole, the rest left
+//     out whole and named for the model (Grok and Pi set none). A list of file
+//     names relative to a checkout's root hands its first regular file (Codex:
+//     [["AGENTS.override.md","AGENTS.md"]]). A tree, {"tree": <dir>, "suffix":
+//     <s>, "form": <harness>, "scoped": {"keys": [...], "whole": [...]}}, hands
+//     each file below dir whose name ends in s, whole, apart by a blank line,
+//     walked depth first, a directory's entries by name in byte order, a file
+//     link followed while it stays in the checkout, and `scoped` leaving out a
+//     file its harness loads only lazily, on a path its frontmatter names:
+//     frontmatter is a line `---` first, after an optional BOM, to the next
+//     `---` line, and the first of keys present in it holds an entry outside
+//     whole. Each form is its harness's walk of .claude/rules (measured).
+//     `copilot` (1.0.114): s in any case, dot entries skipped, a directory link
+//     never followed; keys read as its line reader reads them, a case-exact
+//     `<key>:` line, indentation trimmed, whose value, split on `,` or read as
+//     `[a, b]`, quotes trimmed, is the entries. `claude` (2.1.310): s in its
+//     own case, dot entries walked, a directory link, dir itself included,
+//     followed while it stays in the checkout, each directory once, an empty
+//     file skipped; frontmatter read as YAML, a file whose frontmatter is not
+//     valid YAML left out (it never loads), a key's value a string or a list's
+//     strings, split on `,`, trimmed, its other entries and another kind
+//     holding none. `qwen` (0.28.4, .qwen/rules): as `claude`, but no link
+//     followed at all, each file's body without frontmatter or HTML comments,
+//     none if empty, and `paths` read as Qwen Code reads them (qwenrule.go).
+//     `grok` (1.0): files directly in dir, dot files too, s in any case, a file
+//     link inside followed, none scoped. `agy` (1.5.30): as `grok`, s
+//     case-exact, no link, a file only if always_on (agyrule.go).
 //     A tree past 8 directories deep, 1,024 entries or 32 MiB is left out
 //     whole, said: Copilot walks 9 levels and Claude Code 10 at least
 //     (measured), so a deeper tree is the gap. Names as {"names": [...],
@@ -413,6 +410,21 @@ type flags struct {
 	holdEnv, tries, say  string
 	said, limit, turns   int
 	working, tells, deaf bool
+	// A Stop hook's ask's and hook-beat's ([stopAsk]): the file holding the hold
+	// route; the hook's limit in its harness, in seconds; the file naming the
+	// turn's beat; the file marked as the engine ends the run, and the
+	// harness's stdout, whose size the mark records ([markEnded]); the file
+	// naming the main record and its lines at the launch; the file marked
+	// while a Stop is in flight; the nonces the beat and the hook are named by
+	// ([procMark]); and where the run's requests are counted ([hookLeft]),
+	// agy's PreInvocation firings among them ([agyFired]).
+	holdFile                string
+	hookSeconds             int
+	beat, ended, report     string
+	pointer, asking         string
+	beatNonce, askingNonce  string
+	stream, children, fired string
+	daemonStart, daemonLogs string
 }
 
 // run is the whole program: the exit status for args, the environment

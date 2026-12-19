@@ -243,15 +243,16 @@ func TestStartClearsThePriorRunsArtefacts(t *testing.T) {
 			t.Fatalf("the directory %q was not removed whole: %s", dir, cleared)
 		}
 	}
-	// AND EVERY SAVE'S FILES AND EVERY PACK ON DEMAND'S, each by its pattern
-	// in a statement of its own (joined by `&&`, one removal that failed would
-	// keep them all), under the work directory quoted, so a home path holding a
-	// space is never split into words.
+	// AND EVERY SAVE'S FILES, EVERY PACK ON DEMAND'S AND EVERY END MARK'S
+	// LEFTOVER, each by its pattern in a statement of its own (joined by `&&`,
+	// one removal that failed would keep them all), under the work directory
+	// quoted, so a home path holding a space is never split into words.
 	saves := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/session-save*"
 	packs := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/session-pack-staging.*"
-	if !strings.HasSuffix(cleared, saves+packs) {
-		t.Fatalf("the clear does not end with %q, every save's files and every pack's removed: %s", saves+packs,
-			cleared)
+	marks := "; rm -f " + shellword.Quote(p.WorkDir()) + "/.hold-ended-*"
+	if !strings.HasSuffix(cleared, saves+packs+marks) {
+		t.Fatalf("the clear does not end with %q, every save's files, every pack's and every end mark's leftover "+
+			"removed: %s", saves+packs+marks, cleared)
 	}
 	// The CHECKOUT is left alone (that disk state is why a box is reused), and
 	// so are the harness's own session store, which a run here continues (the

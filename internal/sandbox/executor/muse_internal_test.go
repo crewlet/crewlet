@@ -8,12 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -137,6 +141,114 @@ func TestAMuseRunItsCapStoppedReadsAsCapped(t *testing.T) {
 		if res.Success || !res.StoppedAtCap || !strings.HasPrefix(res.Error, museCapped) {
 			t.Errorf("%s: result %+v, want the round capped", name, res)
 		}
+	}
+}
+
+// A MUSE RUN STARTED AFTER AN EARLIER ONE REPORTED ENDS ON ITS OWN REPORT:
+// one exec may hold several runs, so a later run that never reports reads as
+// a run that stopped before it said how it ended, never as the earlier run's
+// answer; and one that reports reads as its own.
+//
+// Mutation: keep the earlier run's ending past a run's start, and the later
+// run reads as a success with the earlier run's answer.
+func TestAMuseRunStartedAfterAnEarlierOneEndsOnItsOwnReport(t *testing.T) {
+	first := museFixture(t, "plain.stream.jsonl")
+	earlier := (Muse{}).Parse(first)
+	if !earlier.Success || earlier.Text == "" {
+		t.Fatalf("the earlier run reads as %+v, want its answer", earlier)
+	}
+	// THE WOKEN RUN ALONE: every line past the capped run's terminal.
+	woken := museFixture(t, "capped-then-woken.result.jsonl")
+	later := woken[bytes.Index(woken, []byte(`"payload_type":"run.terminal.failed"`)):]
+	later = later[bytes.IndexByte(later, '\n')+1:]
+	if !bytes.Contains(later, []byte(`"payload_type":"run.lifecycle.started"`)) {
+		t.Fatal("capped-then-woken.result.jsonl holds no second run's start")
+	}
+	cut := bytes.Index(later, []byte(`"payload_type":"run.output.delta"`))
+	unreported := bytes.Join([][]byte{first, later[:bytes.LastIndexByte(later[:cut], '\n')+1]}, nil)
+	dec := museDecoded(t, unreported)
+	if res := dec.Result(); dec.Ended() || res.Success || res.Text != "" {
+		t.Errorf("a later run that never reported reads as ended %v, %+v; want unended, no answer", dec.Ended(), res)
+	}
+	if res := (Muse{}).Parse(append(slices.Clone(first), later...)); !res.Success || res.Text == earlier.Text {
+		t.Errorf("a later run that reported reads as %+v, want its own answer, not %q", res, earlier.Text)
+	}
+}
+
+// AN EXEC THE ENGINE ENDED ENDS ON THE ENDED RUN'S REPORT: the Stop hook is
+// handed Muse's stdout, whose size its end's mark records, and the script adds
+// the first report past that size to the stream, so a run Muse started of its
+// own after the ended run reported, reported or not, never replaces the ended
+// run's answer, while an earlier run's report, before the size, is never read
+// as the ended run's, nor a later run's answer beside the ended run's failure.
+//
+// Mutations: the report read from the stream's start (the earlier run's answer
+// read as the ended run's); the last report past the size (the later run's
+// answer); the script's line ignored (the ended run's answer dropped); the
+// later run's answer kept on the ended run's failure.
+func TestAMuseExecTheEngineEndedEndsOnTheEndedRunsReport(t *testing.T) {
+	t.Parallel()
+	asks := museAsks(sandbox.RunRequest{Hold: "https://engine.example.com/hold"}, Paths{Home: "/box"})
+	if i := slices.Index(asks, "-report"); i < 0 || i+1 == len(asks) || asks[i+1] != (Paths{Home: "/box"}).Result() {
+		t.Fatalf("the Stop hook's flags %q hand it no -report of Muse's stdout", asks)
+	}
+	first := museFixture(t, "plain.stream.jsonl")
+	ended := (Muse{}).Parse(first)
+	woken := museFixture(t, "capped-then-woken.result.jsonl")
+	later := woken[bytes.Index(woken, []byte(`"payload_type":"run.terminal.failed"`)):]
+	later = later[bytes.IndexByte(later, '\n')+1 : bytes.Index(later, []byte(`{"payload_type":"`+museChildMark))]
+	own := (Muse{}).Parse(append(slices.Clone(first), later...))
+	if ended.Text == "" || own.Text == "" || ended.Text == own.Text {
+		t.Fatalf("the two runs answer %q and %q, want two answers apart", ended.Text, own.Text)
+	}
+	// A failure that is no cap's, so that only the ended run's ending is read.
+	failed := woken[:bytes.Index(woken, []byte(`"payload_type":"run.terminal.failed"`))]
+	failed = woken[:len(failed)+bytes.IndexByte(woken[len(failed):], '\n')+1]
+	failed = bytes.Replace(failed, []byte(museCapped+"2 step(s)"), []byte("the provider closed the stream"), 1)
+	if bytes.Contains(failed, []byte(museCapped)) {
+		t.Fatal("the ended run's failure still reads as its cap's")
+	}
+	cut := bytes.Index(later, []byte(`"payload_type":"run.output.delta"`))
+	unreported := later[:bytes.LastIndexByte(later[:cut], '\n')+1]
+	// THE MARK AS THE HOOK WRITES IT, its agent resting: past the run's start,
+	// before its usage and report.
+	before := func(stream []byte, from int) int {
+		at := from + bytes.Index(stream[from:], []byte(`"payload_type":"run.usage"`))
+		return bytes.LastIndexByte(stream[:at], '\n') + 1
+	}
+	for name, c := range map[string]struct {
+		stream []byte
+		mark   int
+		want   string
+		fails  bool
+	}{
+		"a later run that never reported": {stream: append(slices.Clone(first), unreported...), mark: before(first, 0),
+			want: ended.Text},
+		"a later run that reported": {stream: append(slices.Clone(first), later...), mark: before(first, 0),
+			want: ended.Text},
+		"the ended run after an earlier one": {stream: append(slices.Clone(first), later...),
+			mark: before(append(slices.Clone(first), later...), len(first)), want: own.Text},
+		"an ended run that failed before a later one completed": {stream: append(slices.Clone(failed), later...),
+			mark: before(failed, 0), fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := museScriptHome(t, nil)
+			if err := os.WriteFile(p.Result(), c.stream, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p.HoldEnded(), []byte(fmt.Sprintf("%d\nchosen\n", c.mark)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			added := runSh(t, museHeldOpen(p)+museEndedReport())
+			res := (Muse{}).Parse(append(slices.Clone(c.stream), added...))
+			if c.fails && (res.Success || res.Text != "") {
+				t.Errorf("the exec reads as %+v, want the ended run's failure with no answer", res)
+			}
+			if !c.fails && (!res.Success || res.Text != c.want) {
+				t.Errorf("the exec reads as %+v, want a success with the ended run's answer %q", res, c.want)
+			}
+		})
 	}
 }
 
@@ -1042,5 +1154,45 @@ func TestAMuseCompactionWithNoMetricsMarksItsRun(t *testing.T) {
 	if gap, why := dec.spendGap(); gap != types.SpendUnknown || why != types.SpendWhyCompactionUnread {
 		t.Errorf("a run with an unread compaction and no spend marks (%q, %q), want unknown (%q)", gap, why,
 			types.SpendWhyCompactionUnread)
+	}
+}
+
+// A STOP HOOK COUNTS MUSE'S TRACES BY THIS COUNT'S NEEDLE: the note helper's
+// count of a record line past its bound reads the same words off its ends
+// (internal/notehelper's museTraceNeedle) as this package's count does, so a
+// run's hook and its collection never disagree on what was a request.
+//
+// Mutation: the helper's needle another event kind's.
+func TestAStopHookCountsMusesTracesByThisCountsNeedle(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join("..", "..", "notehelper", "hookcount.go")
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		spec, ok := n.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		for i, name := range spec.Names {
+			if name.Name != "museTraceNeedle" || i >= len(spec.Values) {
+				continue
+			}
+			lit, ok := spec.Values[i].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				t.Fatalf("%s's museTraceNeedle is no string literal, so this test cannot read it", path)
+			}
+			needle, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found = append(found, needle)
+		}
+		return true
+	})
+	if len(found) != 1 || found[0] != museTraceNeedle {
+		t.Errorf("%s counts Muse's traces by %q, this package by %q", path, found, museTraceNeedle)
 	}
 }

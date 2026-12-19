@@ -250,32 +250,49 @@ grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | gre
 
 // grokOver is [overWatch]'s condition for a Grok Build run, whose stream tags
 // no line with its agent: a background shell was started, since Grok leaves by
-// itself where none runs; every sub-agent left in the background has ended;
-// the main agent has answered the last one, by its session's record, read by
-// the run's helper on the node Grok unpacks as it first starts, or its latest
-// turn failed or met the run's turn cap, by Grok's log: GROK WAITS ON A SHELL
-// AFTER EITHER as after any other, and opens a turn on a sub-agent's end at once
-// (measured on 2.0.15); and no capture job is still to settle, or the same jobs
-// (gwj, by job_id) have been for [grokCaptureWait] since a look found none or
-// others (gw), so a later turn's capture waits its own, a look whose store does
-// not read (exit 3) changing neither: the interrupt ends a capture still out,
-// unsaved (measured: SIGINT 2 s after the turn under --memory-flush).
+// itself where none runs; its Stop hook does not ask, while the process its
+// mark names runs ([markGone]); every background sub-agent has ended; and the
+// main agent's latest turn failed or met the turn cap, by Grok's log, or, with
+// no note's beat standing, it answered the last message, by its session's
+// record: GROK WAITS ON A SHELL after either. A block opens no turn, which
+// settles only after its last Stop, so one failed under a beat is the note's
+// own (measured on 2.0.15; unheld, the watch interrupted Grok 2.2 s after the
+// answer, its hook mid-ask). Or the engine told the run it is over
+// ([Paths.HoldEnded]). Then, either way, no capture is still to settle, or the
+// same jobs have been for [grokCaptureWait] (gw, gwj).
 func grokOver(paths Paths) string {
+	// THE ENGINE'S END WAITS ON NO REPORT, unlike Muse's ([museEndGrace]):
+	// Grok writes the turn's answer to its stream before the Stop hook asks,
+	// and nothing more until the interrupt, whose `cancelled` end the stream
+	// takes as the over-marked end; 5 of 5 runs ended so kept their answer
+	// (measured on 2.0.15).
 	q := shellword.Quote
-	return fmt.Sprintf(`{ grep -qF '"type":"BackgroundTaskStarted"' %[1]s && ! grokagents | grep -q ' working$' && {
-    grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || {
-    %[2]s    [ -n "$gn" ] && "$gn" --no-warnings %[3]s over %[4]s/"$s"/session.sqlite %[5]s %[6]s 2> /dev/null; }; } && {
-    %[2]s    [ -z "$gn" ] || { gwn=$("$gn" --no-warnings %[3]s capturing %[7]s 2> /dev/null); gwc=$?; [ $gwc = 1 ] && gw=; } || { [ $gwc = 3 ] || { [ "$gwn" = "$gwj" ] || gw=; gwj=$gwn; }; gw=${gw:-$(%[9]s)}; crewlet_since gw; [ "$ce" -ge %[8]d ]; }; }; }`,
-		q(Grok{}.Output(paths).Stdout), grokNode(paths), q(paths.GrokHelper()), q(paths.GrokSessions()),
-		q(grokSummaryOpen), q(grokFeedbackOpen), q(paths.GrokHome()+"/memory-v2"), int(grokCaptureWait/time.Second),
-		openCodeClock)
+	return fmt.Sprintf(`{ [ -s %[1]s ] || { grep -qF '"type":"BackgroundTaskStarted"' %[2]s && %[3]s && ! grokagents | grep -q ' working$' && {
+    grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || { %[4]s && {
+    %[5]s    [ -n "$gn" ] && "$gn" --no-warnings %[6]s over %[7]s/"$s"/session.sqlite %[8]s %[9]s 2> /dev/null; }; }; }; }; } && {
+    %[5]s    [ -z "$gn" ] || { gwn=$("$gn" --no-warnings %[6]s capturing %[10]s 2> /dev/null); gwc=$?; [ $gwc = 1 ] && gw=; } || { [ $gwc = 3 ] || { [ "$gwn" = "$gwj" ] || gw=; gwj=$gwn; }; gw=${gw:-$(%[12]s)}; crewlet_since gw; [ "$ce" -ge %[11]d ]; }; }`,
+		q(paths.HoldEnded()), q(Grok{}.Output(paths).Stdout), markGone(paths.HoldAsking()), markGone(paths.HoldBeat()),
+		grokNode(paths), q(paths.GrokHelper()), q(paths.GrokSessions()), q(grokSummaryOpen), q(grokFeedbackOpen),
+		q(paths.GrokHome()+"/memory-v2"), int(grokCaptureWait/time.Second), openCodeClock)
+}
+
+// markGone is the shell test that the mark at path no longer stands: no file,
+// or one naming a process that no longer runs, by its first word, the id
+// ([holdStops]), which a hook killed before its own end leaves.
+func markGone(path string) string {
+	q := shellword.Quote(path)
+	return `{ [ ! -e ` + q + ` ] || { mg=; read -r mg mgn < ` + q + `; ! kill -0 "$mg"; } 2> /dev/null; }`
 }
 
 // grokCaptureWait is the longest a run's end waits on a capture job still to
 // settle once its main agent is done: 2.0.15 tries a capture twice, each
 // attempt held to 120 s, then leaves the job to a later retry (measured: two
 // timeouts, --memory-flush giving up at 243 s, 3 s of it the turn), so a job
-// unsettled past it is one no wait of the run's saves.
+// unsettled past it is one no wait of the run's saves. A look restarts it
+// where it finds no capture or other jobs (gwj, by job_id), so a later turn's
+// capture waits its own; one whose store does not read (exit 3) changes
+// neither. The interrupt ends a capture still out, unsaved (measured: SIGINT
+// 2 s after the turn under --memory-flush).
 const grokCaptureWait = 2 * 120 * time.Second
 
 // grokAgentsEnded is the part of a run's script that adds the [grokAgentMark]
