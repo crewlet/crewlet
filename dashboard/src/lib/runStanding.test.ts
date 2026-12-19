@@ -22,6 +22,7 @@ function run(over: Partial<ExecutorRow>): ExecutorRow {
     role: "Product Manager",
     status: "awaiting_clarification",
     question_waits: true,
+    answer_taken: false,
     harness: "claude-code",
     placement: "direct",
     question_context: "",

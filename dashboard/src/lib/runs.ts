@@ -79,6 +79,8 @@ function fromLiveBox(box: ExecutorEntry): ExecutorRow {
     // THE ENGINE'S WORD on whether a person is waited on, which a held run's
     // running status does not say (ADR-0213).
     question_waits: box.question_waits,
+    // NOT HELD BY THE PROJECTION: no answer read as taken until the row says so.
+    answer_taken: false,
     harness: box.harness,
     ...(box.provider_key ? { provider_key: box.provider_key } : {}),
     ...(box.model ? { model: box.model } : {}),

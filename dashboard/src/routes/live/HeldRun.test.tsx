@@ -20,6 +20,7 @@ afterEach(cleanup);
 function run(extra: Partial<ExecutorRow> = {}): ExecutorRow {
   return {
     question_waits: false,
+    answer_taken: false,
     turn_id: "turn-1",
     agent_handle: "ada",
     role: "SWE",

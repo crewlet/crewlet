@@ -54,6 +54,7 @@ function row(turn: string, launch: string, status: ExecutorStatus, question = ""
     role: "SWE",
     status,
     question_waits: status === "awaiting_clarification" || status === "reseed",
+    answer_taken: false,
     harness: "claude",
     placement: "direct",
     task_description: "Ship it",
