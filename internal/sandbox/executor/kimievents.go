@@ -61,6 +61,8 @@ type kimiFrame struct {
 		AgentID    string `json:"agentId"`
 		Status     string `json:"status"`
 		StopReason string `json:"stopReason"`
+		// Description is a sub-agent's, as its caller gave it.
+		Description string `json:"description"`
 	} `json:"info"`
 }
 
@@ -214,6 +216,12 @@ type kimiEvents struct {
 	// backgroundShells holds each shell the run's end killed: one no agent
 	// stopped itself.
 	backgroundShells
+	// scheduled is each cron job the run added and did not delete, in the
+	// order added ([kimiEvents.cron]); timedOut the first tasks Kimi's own
+	// time limit stopped, named, and timedOutMore how many more.
+	scheduled    []kimiCronJob
+	timedOut     []string
+	timedOutMore int
 
 	transcript transcriptLines
 	following  bool
@@ -322,6 +330,10 @@ func (d *kimiEvents) Line(line []byte) {
 		if d.marked {
 			d.subagent(f)
 		}
+	case "cron.add", "cron.delete":
+		if d.marked {
+			d.cron(line)
+		}
 	case kimiTaskCall:
 		switch {
 		case f.Tool == "TaskStop":
@@ -425,6 +437,13 @@ func (d *kimiEvents) subagent(f kimiFrame) {
 		d.subagentEnds(f.SubagentID, true)
 	case "task.terminated":
 		t := f.Info
+		switch {
+		case t.Status != kimiTimedOut:
+		case len(d.timedOut) < sandbox.MaxShellsNamed:
+			d.timedOut = append(d.timedOut, kimiTaskName(t.Kind, t.Description, t.Command, t.TaskID))
+		default:
+			d.timedOutMore++
+		}
 		if t.Status != "killed" {
 			return
 		}
@@ -438,6 +457,55 @@ func (d *kimiEvents) subagent(f kimiFrame) {
 			d.shellStopped(t.TaskID, t.Command)
 		}
 	}
+}
+
+// kimiTimedOut is the status of a task Kimi's own time limit stopped: a
+// sub-agent's (KIMI_SUBAGENT_TIMEOUT_MS, two hours) or a background shell's
+// (600 seconds unless its call set another); read from 2.7.2's bundle.
+const kimiTimedOut = "timed_out"
+
+// kimiTaskName is how a run's report names a task: a sub-agent by its
+// description, a shell by its command, either by its id where it has none.
+func kimiTaskName(kind, description, command, id string) string {
+	if kind == "process" {
+		return "shell: " + firstNonBlank(command, id)
+	}
+	return "sub-agent: " + firstNonBlank(description, id)
+}
+
+// kimiCronJob is a cron job a run added: its id, and how its report names it.
+type kimiCronJob struct{ id, name string }
+
+// cron reads one of the run's own `cron.add` or `cron.delete` lines: a job is
+// pending from its add until a delete names it, which Kimi writes as the model
+// deletes it and as a job that fires once has fired. KAP lists no job, so the
+// main agent's record is the one place a job shows (measured on 2.7.2).
+func (d *kimiEvents) cron(line []byte) {
+	var c struct {
+		Type string `json:"type"`
+		Task struct {
+			ID        string `json:"id"`
+			Cron      string `json:"cron"`
+			Prompt    string `json:"prompt"`
+			Recurring bool   `json:"recurring"`
+		} `json:"task"`
+		IDs []string `json:"ids"`
+	}
+	if json.Unmarshal(line, &c) != nil {
+		return
+	}
+	if c.Type == "cron.delete" {
+		d.scheduled = slices.DeleteFunc(d.scheduled, func(j kimiCronJob) bool { return slices.Contains(c.IDs, j.id) })
+		return
+	}
+	if c.Task.ID == "" || len(d.scheduled) >= maxPendingCalls {
+		return
+	}
+	when := "once"
+	if c.Task.Recurring {
+		when = "recurring"
+	}
+	d.scheduled = append(d.scheduled, kimiCronJob{id: c.Task.ID, name: c.Task.Cron + " (" + when + "): " + c.Task.Prompt})
 }
 
 // returned says a call of the main agent's came back: it hands over every ended
@@ -696,5 +764,12 @@ func (d *kimiEvents) Result() sandbox.Result {
 		res.Success = true
 	}
 	res.Limits = d.limit
+	jobs := make([]string, len(d.scheduled))
+	for i, j := range d.scheduled {
+		jobs[i] = j.name
+	}
+	res.Scheduled, res.ScheduledMore = sandbox.BoundShells(jobs)
+	res.TimedOut, res.TimedOutMore = sandbox.BoundShells(d.timedOut)
+	res.TimedOutMore += d.timedOutMore
 	return res
 }

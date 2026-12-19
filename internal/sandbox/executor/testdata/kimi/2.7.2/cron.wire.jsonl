@@ -1,0 +1,4 @@
+{"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"MAINBRIEF do the work"}],"origin":{"kind":"user"},"promptId":"crewlet-brief-1","turnId":0,"trigger":"normal","time":1797718117808}
+{"type":"cron.add","task":{"cron":"* * * * *","prompt":"CRONMARK tick","recurring":true,"id":"01MA85K3J00B18D0SR3EAZKMN5","createdAt":1797718117952},"time":1797718117952}
+{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed","durationMs":268,"time":1797718118083}
+{"type":"cron.cursor","id":"01MA85K3J00B18D0SR3EAZKMN5","lastFiredAt":1797718140000,"time":1797718143718}

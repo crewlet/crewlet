@@ -196,7 +196,8 @@ const kimiRecordLines = `function val(s, k,  i) { i = index(s, "\"" k "\":\""); 
 function opens(s) { return index($0, "{\"type\":\"" s) == 1 }
 NR <= n { next }
 opens("subagent.spawned\"") { call[val($0, "parentToolCallId")] = 1; task[val($0, "taskId")] = 1 }
-opens("usage.record\"") || opens("turn.ended\"") || opens("subagent.") || opens("task.terminated\"") { print; next }
+opens("usage.record\"") || opens("turn.ended\"") || opens("subagent.") || opens("task.terminated\"") ||
+  opens("cron.add\"") || opens("cron.delete\"") { print; next }
 !opens("context.append_loop_event\"") { next }
 index($0, "\"event\":{\"type\":\"step.begin\"") { print; next }
 index($0, "\"event\":{\"type\":\"tool.call\"") {
@@ -213,8 +214,8 @@ index($0, "\"event\":{\"type\":\"tool.result\"") && (id = val($0, "toolCallId"))
 // kimiUsage is the part of a run's script that adds to its stream the run's own
 // record of its spend, its requests and its turns' ends, once its driver has
 // exited: the mark ([kimiUsageMark]), then every `usage.record`, `turn.ended`,
-// step's beginning ([kimiStepNeedle]) and line of a sub-agent's or a task's life
-// ([kimiRecordLines]) of every agent's wire.jsonl in the
+// step's beginning ([kimiStepNeedle]), line of a sub-agent's or a task's life
+// and cron job's add or delete ([kimiRecordLines]) of every agent's wire.jsonl in the
 // run's session ([kimiSessionOf]) past the lines it held before the run
 // ([kimiLinesBefore]) — the main agent's, its compactions' and each subagent's,
 // which KAP's turns leave out (measured on 2.7.2). One that is there and cannot
