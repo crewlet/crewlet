@@ -147,6 +147,7 @@
 | `hostbox/hostboxtest` | The kill matrix every writer of a shared login passes: it SIGKILLs the re-executed writer at each named step of its journaled writes and judges what the kill left. |
 | `shellword` | The one quoting of a value as a word of a POSIX shell, for every command the engine writes for a shell to read. |
 | `skillname` | The one rewrite of a skill's name as a harness lists it (Grok Build's), for the engine and the note helper alike. |
+| `repoconfig` | The one reading of a checkout's own harness config a seat may trust: which files count, their digest and a remote's key, for the engine and the note helper alike. |
 | `flock` | The one exclusive cross-process file lock (`store`, `queue/jetstream`, `hostbox`, `gitlet/cache`), plus a pin: a lock on a file description a child inherits, held while any process holds it. |
 | `nativelib` | The native-library cache a library the binary embeds is unpacked into (Turso's, the speech recognizer's), its cross-process lock and the verified archive extraction. |
 | `sockcount` | What a TCP socket's kernel holds unacknowledged and has had acknowledged, read from the connection's own descriptor (Linux and darwin). |
