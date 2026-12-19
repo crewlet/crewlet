@@ -5924,7 +5924,7 @@ func (c *Coordinator) reapTail(ctx context.Context, run PendingRun, owner string
 	if moved, did, handled := c.reviveWaitOver(ctx, run, fence); handled {
 		return moved, did
 	}
-	if run.Status == StatusResumed && run.Answer != nil && !run.Answer.Taken() {
+	if run.Status == StatusResumed && run.Answer != nil && !run.Answer.Taken() && run.Answer.parked() {
 		why := c.revivable(run)
 		if why == "" {
 			answered, took, err := c.reviveAnswer(ctx, run, fence)

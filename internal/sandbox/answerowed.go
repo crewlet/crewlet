@@ -469,6 +469,12 @@ func (a RecordedAnswer) decodedEvents() []*events.Event {
 // status a question can wait in, and awaiting is the one every reader takes a
 // parked run in; the box record beside it still says whether there is a
 // checkout to continue in.
+// parked reports whether the answer was recorded on a run parked on its
+// question, so a claim of it is a resume's; one recorded while the run was
+// held reaches the agent as a note, and a claim on that run is a collection's,
+// which dying never revives (ADR-0213).
+func (a RecordedAnswer) parked() bool { return slices.Contains(Awaiting, a.From) }
+
 func (a RecordedAnswer) declinedTo() string {
 	if slices.Contains(Awaiting, a.From) {
 		return a.From

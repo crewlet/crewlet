@@ -219,3 +219,36 @@ func TestAHeldRunWhoseQuestionWasPutIsNotEndedForIt(t *testing.T) {
 			rig.get("t1").Launch.EndedHeld, reads.Load())
 	}
 }
+
+// A HELD RUN'S DEAD COLLECTION IS NOT REVIVED AS A RESUME: its answer was
+// recorded while it ran and said to the agent as a note, so the claim that died
+// was the job's collection, never a resume that owed the answer. Reaped as an
+// abandoned tail, the run is never resumed with the answer again.
+//
+// Mutation: revive any claimed row with an untaken answer.
+func TestAHeldRunsDeadCollectionIsNotRevivedAsAResume(t *testing.T) {
+	t.Parallel()
+	rig := heldAsking(t)
+	launch := rig.get("t1").LaunchID
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+		t.Fatalf("PutHeld: %v", err)
+	}
+	if d, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe",
+		chatReply(answerOnTheDM, "use main", nil)); err != nil || d != AnswerConsumed {
+		t.Fatalf("the reply = %q, %v", d, err)
+	}
+	rig.stepped(atRest(1, subWork))
+	_, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(launch), rigLease)
+	if err != nil || !won {
+		t.Fatalf("the dying node's collection claim = %v, %v", won, err)
+	}
+	rig.coordinator.Stop()
+	next := reaper(t.Context(), t, rig, rig.pending, 2, nil)
+	next.fireRetries()
+	if got, found, err := rig.pending.Get(t.Context(), "t1"); err != nil || (found && got.Status == StatusAnswered) {
+		t.Errorf("the dead collection was revived as answered (%v): %+v", err, got.Answer)
+	}
+	if calls := next.resumer.calls(); len(calls) != 0 {
+		t.Errorf("the reaped run was resumed %+v", calls)
+	}
+}
