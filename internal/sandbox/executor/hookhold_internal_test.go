@@ -469,11 +469,13 @@ func TestWithNoProcATurnsBeatIsFoundByPs(t *testing.T) {
 				}
 				return
 			}
+			// The script's end waits for a told beat's file to go, so one
+			// standing here is a beat left running, whose exit never comes.
+			if _, err := os.Stat(p.HoldBeat()); !os.IsNotExist(err) {
+				t.Fatalf("the beat's file stands once the script ended it: %v", err)
+			}
 			if err := <-exited; err != nil {
 				t.Errorf("the beat ended %v, want an exit of its own on being told", err)
-			}
-			if _, err := os.Stat(p.HoldBeat()); !os.IsNotExist(err) {
-				t.Errorf("the beat's file stands once the script ended it: %v", err)
 			}
 		})
 	}
