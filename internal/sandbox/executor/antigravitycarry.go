@@ -17,9 +17,9 @@ import (
 // `brain/<id>/.system_generated/logs/transcript.jsonl`, the conversation's
 // record, which a resume appends to where it finds it and starts afresh where
 // it does not (measured on 1.5.30), and which the engine reads
-// ([agyTranscriptMember]); then its plan files ([sessionPlans]). The store
-// passes the scrub at its own length ([rewriteStore]). A layout an older
-// reader cannot read is a new format.
+// ([agyTranscriptMember]); then its plan files ([sessionPlans]). The scrub
+// rebuilds the store ([storeAside]). A layout an older reader cannot read is
+// a new format.
 const agyArchiveFormat = 1
 
 // ArchiveFormat is the layout a run packs its conversation in ([carrier]).

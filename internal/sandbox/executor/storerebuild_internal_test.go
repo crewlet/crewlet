@@ -1,0 +1,669 @@
+package executor
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// The engine values and the shape the rebuild's fixtures plant
+// (testdata/storerebuild/gen.py).
+const (
+	storeValue  = "plantedvalue-0123456789abcdef-zz"
+	storeValue2 = "plantedvalue-fedcba9876543210-zz"
+)
+
+var storeShape = "sk-ant-api03-" + strings.Repeat("Q", 40)
+
+// storeFixture is testdata/storerebuild/<name>.
+func storeFixture(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "storerebuild", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// errRoomFull is a case's room refusing what it was asked.
+var errRoomFull = errors.New("the test's room is full")
+
+// storeRoom is a case's two rooms: the take's spool room, which its spool and
+// its stores set aside take from, and the rebuild room each rebuild reserves
+// of; each refused past its bound (0, none), with what it holds now and the
+// most it held, and every reservation asked of the rebuild room.
+type storeRoom struct {
+	mu                                       sync.Mutex
+	spool, rebuild                           int64
+	spoolUsed, spoolPeak, rebuilt, rebuiltAt int64
+	asked                                    []int64
+}
+
+// place is a spool in dir in r's rooms.
+func (r *storeRoom) place(dir string) spoolPlace {
+	return spoolPlace{dir: dir,
+		take: func(n int64) error {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.spool > 0 && r.spoolUsed+n > r.spool {
+				return fmt.Errorf("spool: %w", errRoomFull)
+			}
+			r.spoolUsed += n
+			r.spoolPeak = max(r.spoolPeak, r.spoolUsed)
+			return nil
+		},
+		give: func(n int64) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.spoolUsed -= n
+		},
+		rebuild: func(_ context.Context, n int64) (func(), error) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.asked = append(r.asked, n)
+			if r.rebuild > 0 && r.rebuilt+n > r.rebuild {
+				return nil, fmt.Errorf("rebuild: %w", errRoomFull)
+			}
+			r.rebuilt += n
+			r.rebuiltAt = max(r.rebuiltAt, r.rebuilt)
+			return sync.OnceFunc(func() {
+				r.mu.Lock()
+				defer r.mu.Unlock()
+				r.rebuilt -= n
+			}), nil
+		}}
+}
+
+// held is what r's rooms hold now.
+func (r *storeRoom) held() (spool, rebuilt int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.spoolUsed, r.rebuilt
+}
+
+// rebuildAnywhere is a rebuild room that is never full.
+func rebuildAnywhere(context.Context, int64) (func(), error) { return func() {}, nil }
+
+// storeFile is a regular member named name holding body.
+func storeFile(name, body string) tarMember {
+	return tarMember{h: tar.Header{Name: name, Mode: 0o600, Typeflag: tar.TypeReg}, body: body}
+}
+
+// scrubbedStores is members scrubbed as a take's tar is, the values taken out,
+// spooled in a directory of its own in room: the kept archive's members by
+// name and in order. It holds that the scrub left nothing in its directory and
+// nothing of the room taken, however it ended.
+func scrubbedStores(t *testing.T, members []tarMember, values []string, room *storeRoom,
+	ended func(dir string) error) (map[string][]byte, []string, error) {
+	t.Helper()
+	dir := t.TempDir()
+	archive := tarOfMembers(t, members)
+	b := testBounds.spooling(room.place(dir))
+	if ended != nil {
+		b.ended = func() error { return ended(dir) }
+	}
+	var out bytes.Buffer
+	err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out, newScrubber(values), b)
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("the scrub left %d files in its directory: %v", len(left), left)
+	}
+	if spool, rebuilt := room.held(); spool != 0 || rebuilt != 0 {
+		t.Errorf("the scrub left %d bytes of its spool room and %d of its rebuild room taken", spool, rebuilt)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	zr, err := gzip.NewReader(&out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(zr)
+	kept := map[string][]byte{}
+	var order []string
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return kept, order, nil
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(tr)
+		kept[h.Name], order = body, append(order, h.Name)
+	}
+}
+
+// openStore is body written to a file and opened through the driver.
+func openStore(t *testing.T, body []byte) *sql.DB {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "s")
+	if err := os.WriteFile(p, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.OpenForeign(t.Context(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// rowsOf is every row of table, its rowid first, in rowid order.
+func rowsOf(t *testing.T, db *sql.DB, table string) [][]any {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), "SELECT rowid, * FROM "+quoteIdent(table)+" ORDER BY rowid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	cols, _ := rows.Columns()
+	var all [][]any
+	for rows.Next() {
+		row, ptrs := make([]any, len(cols)), make([]any, len(cols))
+		for i := range row {
+			ptrs[i] = &row[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, row)
+	}
+	return all
+}
+
+// pragma is the store's answer to `PRAGMA name`.
+func pragma(t *testing.T, db *sql.DB, name string) int64 {
+	t.Helper()
+	var v int64
+	if err := db.QueryRowContext(t.Context(), "PRAGMA "+name).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// noValueIn reports, as errors of t, every engine value, stretch of one of
+// [windowBytes] and shape what holds.
+func noValueIn(t *testing.T, what string, body []byte, values ...string) {
+	t.Helper()
+	for _, v := range values {
+		for i := 0; i+windowBytes <= len(v); i++ {
+			if bytes.Contains(body, []byte(v[i:i+windowBytes])) {
+				t.Errorf("%s holds %q of an engine value", what, v[i:i+windowBytes])
+			}
+		}
+	}
+	if bytes.Contains(body, []byte(storeShape)) {
+		t.Errorf("%s holds the planted shape of a secret", what)
+	}
+}
+
+// AN ANTIGRAVITY CONVERSATION IS KEPT WITH NO VALUE ANYWHERE IN ITS FILE, ITS
+// ROWS WHOLE: the store, on 1.5.30's recorded schema, holds the value in blobs
+// that straddle overflow pages and in a deleted row's freed pages, and the
+// rebuilt file holds none of it, nor any twelve bytes of it, nor the shape;
+// every row is kept at its rowid with every value at its own length and kind,
+// the value's place holding its marker; the page size and user_version carry;
+// it is kept after the archive's other members, set aside gzipped and rebuilt
+// in a reservation of twice its size and the copy's log.
+//
+// Mutations, each red: copy the store as it came; scrub no blob; drop the
+// shape pass; fit the marker to another length; keep no rowid; set it aside
+// raw; reserve another size.
+func TestARebuiltStoreHoldsNoValueTheScrubTakesOut(t *testing.T) {
+	t.Parallel()
+	src := storeFixture(t, "agy-1.5.30.store")
+	if !strings.Contains(src, storeValue) || !strings.Contains(src, storeShape) {
+		t.Fatal("the fixture plants no value or shape")
+	}
+	room := &storeRoom{}
+	kept, order, err := scrubbedStores(t, []tarMember{storeFile("conversations/c1.db", src),
+		storeFile("notes.txt", "a note")}, []string{storeValue}, room, nil)
+	if err != nil {
+		t.Fatalf("the scrub: %v", err)
+	}
+	if strings.Join(order, " ") != "notes.txt conversations/c1.db" {
+		t.Errorf("the kept archive holds %v, want the note, then the store", order)
+	}
+	if want := executorkeep.StoreRebuildBytes(int64(len(src))); !slices.Equal(room.asked, []int64{want}) {
+		t.Errorf("the rebuild reserved %v bytes, want %d: twice the store and its copy's log", room.asked, want)
+	}
+	if room.spoolPeak == 0 || room.spoolPeak >= int64(len(src)) {
+		t.Errorf("the spool's room held %d bytes at most, want the store set aside gzipped, under its %d",
+			room.spoolPeak, len(src))
+	}
+	rebuilt := kept["conversations/c1.db"]
+	noValueIn(t, "the rebuilt store", rebuilt, storeValue)
+	from, to := openStore(t, []byte(src)), openStore(t, rebuilt)
+	if got := pragma(t, to, "page_size"); got != 32768 {
+		t.Errorf("page_size %d, want the store's 32768", got)
+	}
+	if got := pragma(t, to, "user_version"); got != 1 {
+		t.Errorf("user_version %d, want the store's 1", got)
+	}
+	marker := []byte("[r1]" + strings.Repeat("*", len(storeValue)-4))
+	for _, table := range []string{"trajectory_meta", "steps", "gen_metadata", "executor_metadata",
+		"parent_references", "trajectory_metadata_blob", "battle_mode_infos"} {
+		want, got := rowsOf(t, from, table), rowsOf(t, to, table)
+		if len(got) != len(want) {
+			t.Errorf("%s holds %d rows, want the store's %d", table, len(got), len(want))
+			continue
+		}
+		for i := range want {
+			for j := range want[i] {
+				w, g := want[i][j], got[i][j]
+				wb, wok := w.([]byte)
+				gb, gok := g.([]byte)
+				ws, wsok := w.(string)
+				gs, gsok := g.(string)
+				switch {
+				case wok && gok:
+					sameBytesButValue(t, table, wb, gb, marker)
+				case wsok && gsok:
+					sameBytesButValue(t, table, []byte(ws), []byte(gs), marker)
+				case w != g:
+					t.Errorf("%s row %d column %d is %v (%T), want the store's %v (%T)", table, i, j, g, g, w, w)
+				}
+			}
+		}
+	}
+}
+
+// sameBytesButValue reports where got is not want with each engine value
+// replaced by marker, and the shape by a marker of the store's own.
+func sameBytesButValue(t *testing.T, table string, want, got, marker []byte) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Errorf("%s holds a value of %d bytes, want the store's %d", table, len(got), len(want))
+		return
+	}
+	expect := bytes.ReplaceAll(want, []byte(storeValue), marker)
+	if at := bytes.Index(expect, []byte(storeShape)); at >= 0 {
+		if !ownMarker(got[at : at+len(storeShape)]) {
+			t.Errorf("%s holds %q where the shape was, not a marker", table, got[at:at+len(storeShape)])
+		}
+		copy(expect[at:], got[at:at+len(storeShape)])
+	}
+	if !bytes.Equal(got, expect) {
+		t.Errorf("%s holds a value changed past the value and the shape:\n%q\nwant\n%q", table, got, expect)
+	}
+}
+
+// A STORE'S WRITE-AHEAD LOG IS REPLAYED INTO ITS REBUILD, NEVER KEPT APART:
+// every row of a store only in its log comes back, all three hundred, scrubbed,
+// whether the archive holds the log before or after the store, and the kept
+// archive holds no log; its rebuild reserves room for the store and the log.
+//
+// Mutations, each red: set the log aside under any other name than the
+// store's, and the rows come back none; reserve for the store alone.
+func TestAStoresWriteAheadLogIsReplayedIntoItsRebuild(t *testing.T) {
+	t.Parallel()
+	db, log := storeFixture(t, "wal-only.store"), storeFixture(t, "wal-only.wal")
+	for name, members := range map[string][]tarMember{
+		"log after": {storeFile("s/session.sqlite", db), storeFile("s/session.sqlite-wal", log)},
+		"log first": {storeFile("s/session.sqlite-wal", log), storeFile("s/session.sqlite", db)},
+	} {
+		room := &storeRoom{}
+		kept, order, err := scrubbedStores(t, members, []string{storeValue}, room, nil)
+		if err != nil {
+			t.Fatalf("%s: the scrub: %v", name, err)
+		}
+		if want := executorkeep.StoreRebuildBytes(int64(len(db) + len(log))); !slices.Equal(room.asked,
+			[]int64{want}) {
+			t.Errorf("%s: the rebuild reserved %v bytes, want %d for the store and its log", name, room.asked,
+				want)
+		}
+		if strings.Join(order, " ") != "s/session.sqlite" {
+			t.Errorf("%s: the kept archive holds %v, want the store alone", name, order)
+		}
+		rows := rowsOf(t, openStore(t, kept["s/session.sqlite"]), "t")
+		if len(rows) != 300 {
+			t.Errorf("%s: the rebuilt store holds %d rows, want the log's 300", name, len(rows))
+		}
+		noValueIn(t, name, kept["s/session.sqlite"], storeValue)
+	}
+}
+
+// DISTINCT VALUES KEEP DISTINCT MARKERS IN A UNIQUE, INDEXED COLUMN: two
+// engine values of one length, each in a unique column's row, are each kept,
+// as `[r1]` and `[r2]`, so the column's index holds both and the store is
+// kept.
+//
+// Mutation: number every marker 1, and the store is refused as colliding.
+func TestDistinctValuesKeepDistinctMarkersInAUniqueColumn(t *testing.T) {
+	t.Parallel()
+	kept, _, err := scrubbedStores(t, []tarMember{storeFile("u.db", storeFixture(t, "unique.store"))},
+		[]string{storeValue, storeValue2}, &storeRoom{}, nil)
+	if err != nil {
+		t.Fatalf("the scrub: %v", err)
+	}
+	rows := rowsOf(t, openStore(t, kept["u.db"]), "k")
+	fill := strings.Repeat("*", len(storeValue)-4)
+	if len(rows) != 2 || rows[0][1] != "note [r1]"+fill || rows[1][1] != "note [r2]"+fill {
+		t.Errorf("the unique column holds %v, want each value its own marker", rows)
+	}
+}
+
+// A REBUILD CARRIES WHAT A STORE HOLDS BESIDE ITS ROWS: user_version,
+// application_id, its page size, and its index, view and trigger, and no
+// object of the driver's own; and each row keeps its rowid where no column
+// names it, past a gap a deleted row left.
+//
+// Mutations, each red: leave out the header's pragmas or the schema's later
+// objects; let the copy number its rows.
+func TestARebuildCarriesTheStoresHeaderAndSchema(t *testing.T) {
+	t.Parallel()
+	kept, _, err := scrubbedStores(t, []tarMember{storeFile("h.db", storeFixture(t, "header.store"))},
+		[]string{storeValue}, &storeRoom{}, nil)
+	if err != nil {
+		t.Fatalf("the scrub: %v", err)
+	}
+	db := openStore(t, kept["h.db"])
+	for name, want := range map[string]int64{"user_version": 7, "application_id": 305419896, "page_size": 8192} {
+		if got := pragma(t, db, name); got != want {
+			t.Errorf("%s %d, want the store's %d", name, got, want)
+		}
+	}
+	var names []string
+	rows, err := db.QueryContext(t.Context(), "SELECT name FROM sqlite_schema ORDER BY name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var n string
+		_ = rows.Scan(&n)
+		names = append(names, n)
+	}
+	if got := strings.Join(names, " "); got != "a a_v at av b" {
+		t.Errorf("the rebuilt store's schema names %s, want the store's", got)
+	}
+	if got := len(rowsOf(t, db, "a")); got != 5 {
+		t.Errorf("the rebuilt store holds %d rows, want the store's 5", got)
+	}
+	var rowids []string
+	for _, row := range rowsOf(t, db, "b") {
+		rowids = append(rowids, fmt.Sprint(row[0]))
+	}
+	if got := strings.Join(rowids, " "); got != "1 3 4 5" {
+		t.Errorf("the rebuilt table without a rowid column holds rowids %s, want the store's 1 3 4 5", got)
+	}
+}
+
+// A STORE THE REBUILD CANNOT KEEP REFUSES THE TAKE, NAMED, AND LEAVES NOTHING
+// BEHIND: no SQLite file, UTF-16 text, a virtual table, a table WITHOUT ROWID,
+// an AUTOINCREMENT table's sqlite_sequence, two values the scrub made one in
+// a unique column (under UNIQUE and under REPLACE), a log without its store, a
+// store's rollback journal, a store twice, no spool room to set it aside, no
+// rebuild room, and a take ended mid-rebuild; each a refusal saying why, its
+// files removed and both rooms given back.
+//
+// Mutations, each red: insert under the table's own conflict clause; let a
+// journal through; drop the header's checks; leave a store's directory.
+func TestAStoreTheRebuildCannotKeepIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	agy := storeFixture(t, "agy-1.5.30.store")
+	for name, c := range map[string]struct {
+		members        []tarMember
+		spool, rebuild int64
+		ended          func(dir string) error
+		says           string
+	}{
+		"no SQLite file": {members: []tarMember{storeFile("x.db", "just some text, no database")}, says: "no SQLite file"},
+		"UTF-16": {members: []tarMember{storeFile("x.db", storeFixture(t, "utf16.store"))},
+			says: "its text is UTF-16"},
+		"a virtual table": {members: []tarMember{storeFile("x.db", storeFixture(t, "virtual.store"))}, says: "virtual table"},
+		"WITHOUT ROWID": {members: []tarMember{storeFile("x.db", storeFixture(t, "without-rowid.store"))},
+			says: "WITHOUT ROWID"},
+		"AUTOINCREMENT": {members: []tarMember{storeFile("x.db", storeFixture(t, "autoincrement.store"))},
+			says: "sqlite_sequence"},
+		"a collision under UNIQUE": {members: []tarMember{storeFile("x.db", storeFixture(t, "collide-unique.store"))},
+			says: "collide"},
+		"a collision under REPLACE": {members: []tarMember{storeFile("x.db",
+			storeFixture(t, "collide-replace.store"))}, says: "collide"},
+		"a log without its store": {members: []tarMember{storeFile("x.db-wal", "frames")},
+			says: "write-ahead log without the store"},
+		"a rollback journal": {members: []tarMember{storeFile("x.db", agy), storeFile("x.db-journal", "pages")},
+			says: "rollback journal"},
+		"a store twice": {members: []tarMember{storeFile("x.db", agy), storeFile("x.db", agy)}, says: "twice"},
+		"no rebuild room": {members: []tarMember{storeFile("x.db", agy)}, rebuild: 600 << 10,
+			says: "rebuild: the test's room is full"},
+		"no spool room to set it aside": {members: []tarMember{storeFile("x.db", agy)}, spool: 1,
+			says: "spool: the test's room is full"},
+		"an ended take": {members: []tarMember{storeFile("x.db", agy)}, says: context.Canceled.Error(),
+			ended: func(dir string) error {
+				if copies, _ := filepath.Glob(filepath.Join(dir, storeDirPrefix+"*", "copy")); len(copies) > 0 {
+					return context.Canceled
+				}
+				return nil
+			}},
+	} {
+		_, _, err := scrubbedStores(t, c.members, []string{storeValue},
+			&storeRoom{spool: c.spool, rebuild: c.rebuild}, c.ended)
+		if err == nil || !errors.Is(err, errRedaction) && !errors.Is(err, context.Canceled) &&
+			!errors.Is(err, errRoomFull) || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: the scrub ended %v, want a refusal saying %q", name, err, c.says)
+		}
+	}
+}
+
+// THE CHECK OF A REBUILT FILE REFUSES WHAT THE SCRUB TAKES OUT, ANYWHERE IN
+// IT: an engine value, twelve bytes of one (a value cut across a page's end),
+// and a shape of a secret; never the store's own markers, which the
+// redaction reads a key's value in again, nor text that holds none.
+//
+// Mutation: drop any of the three passes, and its file is kept.
+func TestTheCheckOfARebuiltFileRefusesWhatTheScrubTakesOut(t *testing.T) {
+	t.Parallel()
+	s := newScrubber([]string{storeValue})
+	for body, refused := range map[string]bool{
+		"\x00\x05" + storeValue + "\x00":                         true,
+		"\x00page end " + storeValue[7:19] + "\x00":              true,
+		"\x00" + storeShape + "\x00":                             true,
+		"\x00password=[r1]" + strings.Repeat("*", 20) + "\x00\n": false,
+		"\x00plain words of a step, no secret in them\x00":       false,
+	} {
+		p := filepath.Join(t.TempDir(), "copy")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkRebuilt("x.db", p, s); (err != nil) != refused {
+			t.Errorf("the check of %q answered %v, want refused %v", body, err, refused)
+		}
+	}
+}
+
+// A STORE'S MARKER IS ITS VALUE'S OWN LENGTH AND NUMBER: `[r<N>]` filled with
+// `*`, `*` alone where the tag does not fit, the same text the same marker,
+// and each marker is read back as the store's own, never anything else.
+//
+// Mutation: number by a hash, cut the tag, or pad to another length.
+func TestAStoresMarkerIsItsValuesLengthAndNumber(t *testing.T) {
+	t.Parallel()
+	m := &storeMarkers{of: map[string]int{}}
+	for _, c := range []struct{ secret, want string }{
+		{"abcdefgh", "[r1]****"}, {"zyxwvuts", "[r2]****"}, {"abcdefgh", "[r1]****"}, {"abc", "***"},
+	} {
+		got := m.fit([]byte(c.secret))
+		if string(got) != c.want || !ownMarker(got) {
+			t.Errorf("the marker of %q is %q, want %q", c.secret, got, c.want)
+		}
+	}
+	for _, b := range []string{"[r1]x", "[r]**", "[s1]**", "ab"} {
+		if ownMarker([]byte(b)) {
+			t.Errorf("%q read as a store's marker", b)
+		}
+	}
+}
+
+// A GROK BUILD SESSION'S STORES, REBUILT, EXPORT ITS RECORD: each real 2.0.15
+// archive taken whole (its subagent's store beside its own), its user's words
+// taken out as engine values, and each rebuilt store, exported by the
+// session-store helper, is the record the session's store exports with each
+// value's place holding a marker of its length. Grok Build's blob keys stay
+// what they were: 2.0.15 does not check a blob against its key on resume
+// (testdata/grok/2.0.15/store-rebuild/measured.txt).
+//
+// Mutation: drop a row's column, or rebuild a blob at another length, and the
+// export goes red.
+func TestARebuiltGrokStoreExportsItsRecord(t *testing.T) {
+	t.Parallel()
+	rt := grokNodeRuntime(t)
+	node := filepath.Join(rt, "build", "node", "bin", "node")
+	values := []string{"Do the task.", "Plain answer."}
+	markers := regexp.MustCompile(`\[r[0-9]+\]\*+`)
+	for _, fixture := range []string{"plain", "notes", "compacted", "subagent-fg"} {
+		archive := grokFixture(t, fixture+".session.tgz")
+		src, rebuilt := t.TempDir(), t.TempDir()
+		untar(t, archive, src)
+		var out bytes.Buffer
+		if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out, newScrubber(values),
+			testBounds.spooling(spoolPlace{dir: t.TempDir()})); err != nil {
+			t.Fatalf("%s: the scrub: %v", fixture, err)
+		}
+		untar(t, out.Bytes(), rebuilt)
+		stores, _ := filepath.Glob(filepath.Join(src, "*", "session.sqlite"))
+		if len(stores) == 0 {
+			t.Fatalf("%s holds no store", fixture)
+		}
+		for _, from := range stores {
+			rel, _ := filepath.Rel(src, from)
+			export := func(store string) string {
+				dest := filepath.Join(t.TempDir(), "out.jsonl")
+				cmd := exec.Command(node, "--no-warnings", "grok_helper.mjs", "export", store, dest) //nolint:gosec // the suite's own helper
+				if msg, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("%s: export of %s: %v %s", fixture, store, err, msg)
+				}
+				got, _ := os.ReadFile(dest)
+				return string(got)
+			}
+			want := export(from)
+			for _, v := range values {
+				want = strings.ReplaceAll(want, v, strings.Repeat("#", len(v)))
+			}
+			got := markers.ReplaceAllStringFunc(export(filepath.Join(rebuilt, rel)), func(m string) string {
+				return strings.Repeat("#", len(m))
+			})
+			if got != want || len(want) == 0 {
+				t.Errorf("%s: %s exports\n%s\nwant\n%s", fixture, rel, got, want)
+			}
+		}
+	}
+}
+
+// A REBUILT COPY IS HELD TO ITS SHARE OF ITS REBUILD'S ROOM: as much as the
+// store and log it reads, and the copy's log. A store of six mebibytes
+// rebuilds where its reservation counts it, and is refused by name, its copy
+// removed, where the reservation counts it at nothing.
+//
+// Mutation: count the copy against nothing, and the second rebuild is kept.
+func TestARebuiltCopyIsHeldToItsRebuildsRoom(t *testing.T) {
+	t.Parallel()
+	built := filepath.Join(t.TempDir(), "s")
+	db, err := store.CreateForeign(t.Context(), built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(t.Context(), "CREATE TABLE t (v BLOB)"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 6 {
+		if _, err = db.ExecContext(t.Context(), "INSERT INTO t VALUES (?)", bytes.Repeat([]byte{byte(i)}, 1<<20)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, _ := os.ReadFile(built + storeLogSuffix)
+	for _, c := range []struct {
+		counted int64
+		refused bool
+	}{{counted: int64(len(body) + len(log))}, {counted: 0, refused: true}} {
+		e := &asideStore{name: "big.db", dir: t.TempDir(), storeN: c.counted}
+		if err := os.WriteFile(e.storePath(), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if len(log) > 0 {
+			if err := os.WriteFile(e.logPath(), log, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := rebuildStore(t.Context(), e, io.Discard, newScrubber([]string{storeValue}), nil)
+		switch {
+		case c.refused && (err == nil || !strings.Contains(err.Error(), "past the")):
+			t.Errorf("a store counted at %d bytes rebuilt with %v, want its copy refused past its room",
+				c.counted, err)
+		case !c.refused && err != nil:
+			t.Errorf("a store counted at its %d bytes: %v", c.counted, err)
+		}
+		if _, statErr := os.Stat(e.copyPath()); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("a store counted at %d bytes left its copy: %v", c.counted, statErr)
+		}
+	}
+}
+
+// A GROK BUILD SESSION KEEPS NO VALUE IN ITS STORE NOR ITS META: the real
+// 2.0.15 archive holds the user's words in its `session.sqlite` and in its
+// `meta.json` title, from which Grok writes its listing back into the store on
+// resume (testdata/grok/2.0.15/store-rebuild/measured.txt); taken out as
+// engine values, the kept archive holds them in no member, its `meta.json`
+// still JSON and its store rebuilt.
+//
+// Mutations, each red: keep the store as it came; leave `meta.json` unscrubbed.
+func TestAGrokSessionKeepsNoValueInItsStoreNorItsMeta(t *testing.T) {
+	t.Parallel()
+	archive := grokFixture(t, "plain.session.tgz")
+	const meta = "11111111-2222-4333-8444-00000000a001/meta.json"
+	const store = "11111111-2222-4333-8444-00000000a001/session.sqlite"
+	value := "Do the task."
+	for _, name := range []string{meta, store} {
+		if !strings.Contains(untarOf(t, archive)[name], value) {
+			t.Fatalf("the fixture's %s holds no value", name)
+		}
+	}
+	room := &storeRoom{}
+	var out bytes.Buffer
+	if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out, newScrubber([]string{value}),
+		testBounds.spooling(room.place(t.TempDir()))); err != nil {
+		t.Fatalf("the scrub: %v", err)
+	}
+	kept := untarOf(t, out.Bytes())
+	if !json.Valid([]byte(kept[meta])) {
+		t.Errorf("the kept meta.json is no JSON: %q", kept[meta])
+	}
+	if len(room.asked) != 1 {
+		t.Errorf("the scrub rebuilt %d stores, want the session's one", len(room.asked))
+	}
+	for name, body := range kept {
+		if strings.Contains(body, value) {
+			t.Errorf("the kept %s holds the value", name)
+		}
+	}
+	if !strings.Contains(kept[meta], scrubMarker) {
+		t.Errorf("the kept meta.json holds no %s where the value was", scrubMarker)
+	}
+	if mark := "[r1]********"; !strings.Contains(kept[store], mark) {
+		t.Errorf("the kept session.sqlite holds no %s where the value was", mark)
+	}
+}

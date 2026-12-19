@@ -528,9 +528,6 @@ type valueStream struct {
 	// edits, where set, is told of each value as it is taken out, before
 	// its marker is written ([valueEdits]).
 	edits valueEdits
-	// fitted writes each marker at its value's own length ([fitMarker]), for
-	// a store's member, whose length is its layout ([rewriteStore]).
-	fitted bool
 }
 
 // valueEdits is told, by a [valueStream], of each value it takes out: n bytes
@@ -690,11 +687,7 @@ func (v *valueStream) step(text []byte, stop int, ended bool) (int, error) {
 		if v.edits != nil {
 			v.edits.took(int64(matched))
 		}
-		marker := []byte(scrubMarker)
-		if v.fitted {
-			marker = fitMarker(marker, matched)
-		}
-		if _, err := v.to().Write(marker); err != nil {
+		if _, err := v.to().Write([]byte(scrubMarker)); err != nil {
 			return at, err
 		}
 		at += matched
@@ -1036,12 +1029,12 @@ func lastRunes(b []byte, n int) []byte {
 // apart ([scrubBounds.splitting]). reopen opens the same archive again from its start, for the
 // second of the two readings every layout is read in. It closes nothing it was
 // handed; the caller owns every reader.
-func scrubArchive(layout archiveLayout, first io.Reader, reopen func() (io.ReadCloser, error),
-	dst io.Writer, s scrubber, b scrubBounds) error {
+func scrubArchive(ctx context.Context, layout archiveLayout, first io.Reader,
+	reopen func() (io.ReadCloser, error), dst io.Writer, s scrubber, b scrubBounds) error {
 
 	switch layout {
 	case archiveTar:
-		return scrubTar(first, reopen, dst, s, b)
+		return scrubTar(ctx, first, reopen, dst, s, b)
 	case archiveDocument:
 		return scrubDocument(first, reopen, dst, s, b)
 	}
@@ -1119,15 +1112,15 @@ func rewriteExport(src io.Reader, dst io.Writer, s scrubber, b scrubBounds) erro
 // gives the size of the bytes it copies after it, which the first reading
 // counted as it spooled them, so no header can lie however the box's archive
 // changes while it is taken.
-func scrubTar(first io.Reader, reopen func() (io.ReadCloser, error), dst io.Writer, s scrubber,
-	b scrubBounds) error {
+func scrubTar(ctx context.Context, first io.Reader, reopen func() (io.ReadCloser, error), dst io.Writer,
+	s scrubber, b scrubBounds) error {
 
 	spool, err := newUnitSpool(b.spool)
 	if err != nil {
 		return err
 	}
 	defer spool.remove()
-	plan, err := firstTarReadings(first, reopen, s, b, spool)
+	plan, err := firstTarReadings(ctx, first, reopen, s, b, spool)
 	defer plan.letGo()
 	if err != nil {
 		return err
@@ -1185,11 +1178,11 @@ func scrubTar(first io.Reader, reopen func() (io.ReadCloser, error), dst io.Writ
 
 // firstTarReadings is a tar's first readings into spool, and the plan the
 // second reads it back by ([firstReadings]).
-func firstTarReadings(first io.Reader, reopen func() (io.ReadCloser, error), s scrubber, b scrubBounds,
-	spool *unitSpool) (*tarPlan, error) {
+func firstTarReadings(ctx context.Context, first io.Reader, reopen func() (io.ReadCloser, error), s scrubber,
+	b scrubBounds, spool *unitSpool) (*tarPlan, error) {
 	return firstReadings(first, reopen, s, b, spool, func(src io.Reader, s scrubber, plan *tarPlan) error {
 		member := -1
-		return eachMember(src, b, func(h *tar.Header, body io.Reader) error {
+		err := eachMember(src, b, func(h *tar.Header, body io.Reader) error {
 			member++
 			body = b.prefix.member(member, h, body)
 			resumed, memberErr := plan.memberAt(member, h, body)
@@ -1197,6 +1190,13 @@ func firstTarReadings(first io.Reader, reopen func() (io.ReadCloser, error), s s
 				return memberErr
 			}
 			membersBits := plan.members.count()
+			if _, _, _, store := storeMember(h.Name); store && h.Typeflag == tar.TypeReg {
+				plan.members.putByte(memberAside)
+				if memberErr = plan.stores.setAside(member, h, memberName(s, h.Name), body); memberErr != nil {
+					return memberErr
+				}
+				return plan.holdPast()
+			}
 			plan.members.putByte(h.Typeflag)
 			if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir {
 				return plan.holdPast()
@@ -1218,6 +1218,10 @@ func firstTarReadings(first io.Reader, reopen func() (io.ReadCloser, error), s s
 			plan.members.putNumber(uint64(size))
 			return plan.holdPast()
 		})
+		if err != nil {
+			return err
+		}
+		return plan.stores.rebuildInto(ctx, plan, s, b.ended)
 	})
 }
 
@@ -1234,7 +1238,7 @@ func firstReadings(first io.Reader, reopen func() (io.ReadCloser, error), s scru
 	spool *unitSpool, read func(io.Reader, scrubber, *tarPlan) error) (*tarPlan, error) {
 
 	pieces := newFirstPieces(b.memo)
-	plan := &tarPlan{gate: b.gate, spool: spool,
+	plan := &tarPlan{gate: b.gate, spool: spool, stores: &storeAside{place: b.spool},
 		media: mediaPlan{on: b.split.body != nil, allowance: b.split.allowance, pace: b.split.pace,
 			textMax: b.split.textMax}}
 	for src, diverged := first, 0; ; {
@@ -1254,8 +1258,8 @@ func firstReadings(first io.Reader, reopen func() (io.ReadCloser, error), s scru
 			if err = spool.empty(); err != nil {
 				return plan, err
 			}
-			plan = &tarPlan{gate: b.gate, spool: spool, bothFrom: plan.bothFrom, textUnit: plan.textUnit,
-				media: plan.media.restarted()}
+			plan = &tarPlan{gate: b.gate, spool: spool, stores: &storeAside{place: b.spool},
+				bothFrom: plan.bothFrom, textUnit: plan.textUnit, media: plan.media.restarted()}
 		default:
 			// THE WAYS' ROOM IS THE FIRST READING'S ALONE: the second holds
 			// none of it.
@@ -1394,10 +1398,6 @@ func measureFile(name string, body io.Reader, s scrubber, plan *tarPlan) (size i
 	case extLines:
 		return measureLines(body, s, plan)
 	case extDocument:
-	case extStore, extSQLite:
-		n := &counted{w: plan.spool}
-		err = rewriteStore(n, body, s, plan.gate)
-		return n.n, err
 	default:
 		n := &counted{w: plan.spool}
 		err = rewriteText(n, body, s, plan.gate)
@@ -1551,6 +1551,9 @@ type tarPlan struct {
 	held bool
 	// media is the payloads the take keeps apart ([mediaPlan]).
 	media mediaPlan
+	// stores is the session stores the first reading set aside, rebuilt
+	// once it has read every member ([storeAside]).
+	stores *storeAside
 }
 
 // holdPast holds the large slot once the plan is past [scrubPieceBaseBytes]
@@ -1729,8 +1732,10 @@ func errMemberChanged(name string) error {
 // that is no JSON, the next to read on from it ([firstReadings]).
 var errReadBothWays = errors.New("executor: a line or a `.json` file is no JSON, read again both ways")
 
-// letGo drops the slot the plan holds, once the take is done with it.
+// letGo drops the slot the plan holds and removes the stores it set aside,
+// once the take is done with it.
 func (p *tarPlan) letGo() {
+	p.stores.remove()
 	if p.held {
 		p.gate.drop()
 		p.held = false

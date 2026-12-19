@@ -1185,7 +1185,7 @@ func benchMeterAndScrub(b *testing.B, body []byte) {
 	b.Run("scrub", func(b *testing.B) {
 		for b.Loop() {
 			reopen := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(archive)), nil }
-			if err := scrubArchive(archiveTar, bytes.NewReader(archive), reopen, io.Discard,
+			if err := scrubArchive(b.Context(), archiveTar, bytes.NewReader(archive), reopen, io.Discard,
 				newScrubber([]string{"sk-ant-not-real-secret"}), plainBounds(scrubPlainMax)); err != nil {
 				b.Fatalf("scrubArchive: %v", err)
 			}

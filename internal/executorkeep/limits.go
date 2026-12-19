@@ -195,6 +195,29 @@ const SpoolMembersMostBytes = (256<<20/(64<<10) + 1) * GzipMemberBytes
 // cost nothing a disk notices, and a smaller file only opens more.
 const SpoolSegmentBytes = objstore.MiB
 
+// StoreMaxBytes bounds a take's session stores and their write-ahead logs
+// together (internal/sandbox/executor's storerebuild.go), and the copy of one
+// it rebuilds, whose page count the driver holds to it. [SessionKeptMaxBytes],
+// so a session at the kept bound whose store is all of it still rebuilds.
+const StoreMaxBytes = SessionKeptMaxBytes
+
+// StoreLogMaxBytes is the most a rebuilt copy's write-ahead log holds before
+// it is checkpointed into the copy: FOUR MEBIBYTES, four of the spool's files,
+// so the log adds a sliver beside the copy and the checkpoints that empty it
+// stay few.
+const StoreLogMaxBytes = 4 << 20
+
+// StoreRebuildBytes is the disk a store and its log of n bytes take to
+// rebuild: the two written out for the driver to read, the copy, held to as
+// much, and the copy's log ([StoreLogMaxBytes]), which a page of slack keeps
+// past one statement's pages.
+func StoreRebuildBytes(n int64) int64 { return 2*n + StoreLogMaxBytes }
+
+// StoreRoomBytes is what a store at [StoreMaxBytes] takes to rebuild, the
+// room every rebuild on a node shares (internal/sandbox's rebuildRoomBytes):
+// 192 MiB.
+var StoreRoomBytes = StoreRebuildBytes(StoreMaxBytes)
+
 // ErrSessionTooLarge reports a session past a bound it is kept within: an
 // archive past its take's ([SessionKeptMaxBytes] at most), a text past
 // [SessionMaxBytes] sealed, or an object past the store's. Nothing is

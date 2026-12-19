@@ -79,7 +79,7 @@ func TestAValuePastEightMebibytesIsKeptAndScrubbedThroughout(t *testing.T) {
 		}
 		archive := tarOf(t, map[string]string{"projects/p/s.jsonl": line(data) + "\n"})
 		var out bytes.Buffer
-		if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds); err != nil {
+		if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds); err != nil {
 			t.Fatalf("the session was refused: %v", err)
 		}
 		got := untarOf(t, out.Bytes())["projects/p/s.jsonl"]
@@ -260,14 +260,14 @@ func TestTheScrubWritesTheSameHoweverItsInputIsCut(t *testing.T) {
 		"projects/p/s/out/out.txt": "a key " + shapedKey + "\n" + long,
 	})
 	var whole bytes.Buffer
-	if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), &whole, s, testBounds); err != nil {
+	if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &whole, s, testBounds); err != nil {
 		t.Fatalf("the archive read whole was refused: %v", err)
 	}
 	for range 3 {
 		cut := func() (io.ReadCloser, error) { return io.NopCloser(&cutReader{r: r, b: archive}), nil }
 		first, _ := cut()
 		var got bytes.Buffer
-		if err := scrubTar(first, cut, &got, s, testBounds); err != nil {
+		if err := scrubTar(t.Context(), first, cut, &got, s, testBounds); err != nil {
 			t.Fatalf("the archive read in pieces was refused: %v", err)
 		}
 		if !bytes.Equal(got.Bytes(), whole.Bytes()) {
@@ -566,13 +566,13 @@ func TestATextTheRedactionDecidedTooEarlyRefusesTheSessionNamingWhy(t *testing.T
 			line := `{"type":"user","message":{"role":"user","content":` + string(encoded) + `}}` + "\n"
 			archive := tarOf(t, map[string]string{"projects/p/s.jsonl": line})
 			var out bytes.Buffer
-			refused(t, scrubTar(bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds), &out)
+			refused(t, scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds), &out)
 		})
 		t.Run("a tool's output kept as text, "+when, func(t *testing.T) {
 			t.Parallel()
 			archive := tarOf(t, map[string]string{"projects/p/s/tool-results/out.txt": text})
 			var out bytes.Buffer
-			refused(t, scrubTar(bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds), &out)
+			refused(t, scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds), &out)
 		})
 		t.Run("an OpenCode export, "+when, func(t *testing.T) {
 			t.Parallel()
@@ -610,7 +610,7 @@ func TestTheScrubHoldsNoMoreThanItsStatedFigure(t *testing.T) {
 		input: func(t *testing.T) func() {
 			archive := tarOf(t, map[string]string{benchTranscript: denseText(t)})
 			return func() {
-				if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), io.Discard,
+				if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), io.Discard,
 					newScrubber([]string{longValue}), scrubBounds{plain: liveBytesPlain}); err != nil {
 					t.Fatalf("the scrub refused the session: %v", err)
 				}
@@ -840,7 +840,7 @@ func TestAKeptLineIsJSONWhereItWasAndItsTextWhereItWasNot(t *testing.T) {
 	}
 	archive := tarOf(t, map[string]string{"projects/p/s.jsonl": strings.Join(lines, "\n") + "\n"})
 	var out bytes.Buffer
-	if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds); err != nil {
+	if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds); err != nil {
 		t.Fatal(err)
 	}
 	kept := untarLines(t, out.Bytes(), "projects/p/s.jsonl")
@@ -911,7 +911,7 @@ func planHeld(t *testing.T, archive []byte, s scrubber) int64 {
 		t.Fatal(err)
 	}
 	defer spool.remove()
-	plan, err := firstTarReadings(bytes.NewReader(archive), reopenOf(archive), s, testBounds, spool)
+	plan, err := firstTarReadings(t.Context(), bytes.NewReader(archive), reopenOf(archive), s, testBounds, spool)
 	defer plan.letGo()
 	if err != nil {
 		t.Fatalf("the session was refused: %v", err)
@@ -984,7 +984,7 @@ func TestADocumentOfBlanksAloneIsKeptEmpty(t *testing.T) {
 	for _, blanks := range []string{"", " ", "  \n\t\r\n"} {
 		archive := tarOf(t, map[string]string{"tasks/s/1.json": blanks, "projects/p/s.jsonl": "{}\n" + blanks + "\n"})
 		var out bytes.Buffer
-		if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds); err != nil {
+		if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds); err != nil {
 			t.Fatalf("%q: %v", blanks, err)
 		}
 		kept := untarOf(t, out.Bytes())
@@ -1086,7 +1086,10 @@ func TestTheScrubWritesASessionsMediaNoLargerThanItsBoxPackedIt(t *testing.T) {
 		scrub func(first io.Reader, reopen func() (io.ReadCloser, error), dst io.Writer, s scrubber,
 			b scrubBounds) error
 	}{
-		{"a Claude Code transcript", len(line), boxTarOf(t, "projects/p/s.jsonl", line), scrubTar},
+		{"a Claude Code transcript", len(line), boxTarOf(t, "projects/p/s.jsonl", line),
+			func(first io.Reader, reopen func() (io.ReadCloser, error), dst io.Writer, s scrubber, b scrubBounds) error {
+				return scrubTar(t.Context(), first, reopen, dst, s, b)
+			}},
 		{"an OpenCode export", len(doc), boxGzipOf(t, doc), scrubDocument},
 	}
 	for _, c := range cases {
@@ -1221,7 +1224,7 @@ func TestAUnitThatIsNoJSONEndsTheFirstReadingAndTheNextReadsItBothWays(t *testin
 			return io.NopCloser(bytes.NewReader(archive)), nil
 		}
 		var out bytes.Buffer
-		if err := scrubTar(bytes.NewReader(archive), reopen, &out, s, testBounds); err != nil {
+		if err := scrubTar(t.Context(), bytes.NewReader(archive), reopen, &out, s, testBounds); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if read := opened + 1; read != tc.readings {
@@ -1275,7 +1278,7 @@ func TestAReadingGoesOnFromWhereTheFirstEnded(t *testing.T) {
 	} {
 		archive := tarOf(t, tc.files)
 		use := &memoUse{memo: newScrubMemo(), scope: "agent-a"}
-		kept, opened, err := scrubTake(archiveTar, archive, s, use)
+		kept, opened, err := scrubTake(t.Context(), archiveTar, archive, s, use)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -1347,7 +1350,8 @@ func TestAJSONFileItsArchiveFailsInRefusesTheTakeAtOnce(t *testing.T) {
 		opened++
 		return io.NopCloser(bytes.NewReader(archive)), nil
 	}
-	err := scrubTar(bytes.NewReader(archive), reopen, io.Discard, newScrubber(nil), scrubBounds{plain: 1 << 20})
+	err := scrubTar(t.Context(), bytes.NewReader(archive), reopen, io.Discard, newScrubber(nil),
+		scrubBounds{plain: 1 << 20})
 	if !errors.Is(err, errScrubBound) || opened != 0 {
 		t.Errorf("the take ended %v having opened the archive again %d times; want errScrubBound at once", err,
 			opened)

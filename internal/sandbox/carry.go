@@ -524,13 +524,17 @@ type SessionTake struct {
 // take's room before the spool writes them and refuses past it, and Give,
 // which gives them back as they leave the disk, to the TAKE's room, never the
 // node's, so the take's sealed spools write into what its second reading
-// drained; and Spooled, told once the first reading has written all it keeps
-// (again for a take that falls back to a trimmed archive, [CarryFellBack]).
-// Every byte is given back before the take's body ends.
+// drained; Rebuild, which reserves n bytes of the node's rebuild room for one
+// session store the first reading sets aside and rebuilds in the directory,
+// waiting for them within ctx, and returns what gives them back; and Spooled,
+// told once the first reading has written all it keeps (again for a take that
+// falls back to a trimmed archive, [CarryFellBack]). Every byte is given back
+// before the take's body ends.
 type SessionSpool struct {
 	Dir     string
 	Take    func(n int64) error
 	Give    func(n int64)
+	Rebuild func(ctx context.Context, n int64) (release func(), err error)
 	Spooled func()
 }
 
