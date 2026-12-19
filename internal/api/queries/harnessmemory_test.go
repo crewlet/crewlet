@@ -41,6 +41,9 @@ type harnessLog struct {
 
 	asked  bool
 	handle string
+
+	// kept is what VendorKept answers.
+	kept []string
 }
 
 func (h *harnessLog) HarnessSets(ctx context.Context, handle, after string,
@@ -59,6 +62,8 @@ func (h *harnessLog) OpenHarnessFile(ctx context.Context, f executordomain.Harne
 	return h.store.OpenHarnessFile(ctx, f)
 }
 
+func (h *harnessLog) VendorKept(string) []string { return h.kept }
+
 // emptyHarness is a node whose seats keep no harness file.
 type emptyHarness struct{}
 
@@ -76,6 +81,8 @@ func (emptyHarness) HarnessFile(_ context.Context, handle, harness, path string,
 func (emptyHarness) OpenHarnessFile(context.Context, executordomain.HarnessFile) (string, error) {
 	return "", nil
 }
+
+func (emptyHarness) VendorKept(string) []string { return nil }
 
 // newHarnessLog is an empty log and the store its objects are sealed in.
 func newHarnessLog(t *testing.T) *harnessLog {
@@ -152,6 +159,37 @@ func harnessFile(t *testing.T, h *harnessLog, harness, path string, more ...any)
 		t.Fatalf("read ana's %s file %s: %v", harness, path, err)
 	}
 	return got.(queries.HarnessFileAnswer)
+}
+
+// A SEAT'S HOLDER IS TOLD WHERE A VENDOR KEEPS ITS HARNESS MEMORY, with no
+// admin grant: the answer carries the engine's words for the seat, empty and
+// never null where no vendor keeps any, so a screen reads them off the answer
+// rather than off the seat's model entries, which only an admin is sent.
+//
+// Mutation: leave VendorKept off the answer, or send null for none, and a
+// check goes red.
+func TestASeatsHolderIsToldWhereAVendorKeepsItsHarnessMemory(t *testing.T) {
+	t.Parallel()
+	for _, kept := range [][]string{{"A vendor keeps it elsewhere."}, nil} {
+		h := newHarnessLog(t)
+		h.kept = kept
+		got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
+		if err != nil {
+			t.Fatalf("list ana's harness memory as ana: %v", err)
+		}
+		page := got.(queries.HarnessMemoryAnswer)
+		raw, err := json.Marshal(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `"vendor_kept":[]`
+		if kept != nil {
+			want = `"vendor_kept":["A vendor keeps it elsewhere."]`
+		}
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("ana's harness memory, the engine saying %q, sends %s, want %s", kept, raw, want)
+		}
+	}
 }
 
 // A PERSON SEES EVERY FILE A SEAT'S HARNESSES KEEP, AND EACH FILE'S ENTRIES:
@@ -714,6 +752,10 @@ func (c *contractHarness) HarnessSets(context.Context, string, string,
 func (c *contractHarness) HarnessFile(_ context.Context, _, _, path string,
 	_ statelog.Freshness) (executordomain.HarnessFile, error) {
 	return c.files[path], nil
+}
+
+func (c *contractHarness) VendorKept(string) []string {
+	return []string{"A vendor keeps this harness's memory, not here."}
 }
 
 func (c *contractHarness) OpenHarnessFile(_ context.Context, f executordomain.HarnessFile) (string, error) {

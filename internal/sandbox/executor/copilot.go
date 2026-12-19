@@ -225,6 +225,10 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 		line(`printf '%%s\n' %s`, q(`{"type":"`+copilotBridgeGuardMark+`"}`))
 	}
 	line(`set --`)
+	// COPILOT MEMORY ON, as in a person's session: prompt mode starts it off.
+	// Not where the person's settings turn it off ([copilotMemoryOff]), which
+	// the flag would outrank. GitHub keeps it, so nothing is carried.
+	line(`[ -e %s ] || set -- "$@" --enable-memory`, q(paths.CopilotMemoryOff()))
 	b.WriteString(copilotSessionGate(session, paths, req.FreshWiring != nil && configPath != ""))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$v" > %s`,
 		q(paths.SessionRecord()))
@@ -744,9 +748,15 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		return "", helperErr
 	}
 	// THE GUARD BEFORE ANY WRITE: a refused run leaves the home as it found it.
-	off, err := copilotGuard(ctx, box, req, paths, c.policy, settings)
+	off, memoryOff, err := copilotGuard(ctx, box, req, paths, c.policy, settings)
 	if err != nil {
 		return "", err
+	}
+	if memoryOff != "" {
+		why := memoryOff + " sets memory to false, so the run starts without --enable-memory\n"
+		if err = box.WriteFile(ctx, paths.CopilotMemoryOff(), []byte(why)); err != nil {
+			return "", fmt.Errorf("executor: writing that the person's settings turn Copilot Memory off: %w", err)
+		}
 	}
 	// THE EXTENSION'S CHECKOUT WORK ONLY WHERE IT LOADS: switched off for a run
 	// that needs it for nothing else, the run goes on and says so
@@ -928,7 +938,7 @@ func (Copilot) artifactFiles(p Paths) []string {
 	return []string{p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp",
 		p.CopilotGuardSettings(), p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
 		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
-		p.CopilotEnding()}
+		p.CopilotMemoryOff(), p.CopilotEnding()}
 }
 
 // copilotEndHarness is the script's `endharness` ([endHarness]) with the

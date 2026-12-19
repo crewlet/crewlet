@@ -1318,13 +1318,47 @@ func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,
 var _ runner.MemoryTeller = (*agentLauncher)(nil)
 
 // SeatMemory is [runner.MemoryTeller]: which harnesses of the seat's executor
-// chain keep its memory ([executor.MemoryKeepers]) and their notes
-// ([executor.MemoryNotes]), whichever a launch picks. None where the chain
-// cannot be walked, which the launch then refuses with its own reason.
+// chain keep its memory ([executor.MemoryKeepers]), their notes
+// ([executor.MemoryNotes]) and the notes of those whose vendor keeps theirs
+// where the member's run is offered it ([Engine.vendorMemory]), whichever a
+// launch picks. None where the chain cannot be walked, which the launch then
+// refuses with its own reason.
 func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
-	runners := l.chainHarnesses()
+	agents := l.chainAgents()
+	runners := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		runners = append(runners, agent.Harness())
+	}
 	keepers, unkept := executor.MemoryKeepers(runners)
-	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners)}
+	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners),
+		Elsewhere: executor.MemoryElsewhere(l.engine.vendorMemory(l.company, l.seat, agents))}
+}
+
+// vendorMemory is the harness of each of agents, members of seat's executor
+// chain, whose run is offered a memory its vendor keeps
+// ([executor.OffersVendorMemory]), judged on the model and the env that run
+// gets: the seat's own layers as the launch merges them ([declaredEnv]), laid
+// over the entry's by the launch's own composition ([newExecutorRun]), so
+// whatever role.sandbox.env or a setup step sets counts. Each is resolved as
+// the launch resolves it ([resolvedValues]), on the base resolver, which
+// issues nothing: a name that resolves to nothing is not in the box, so it
+// leaves the run offered the memory, and what only an integration mints is
+// never a provider's URL or model. The integrations' box settings and
+// credentials are left out: they set no harness's provider.
+func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Provider) []string {
+	if c == nil || c.catalogue == nil || len(agents) == 0 {
+		return nil
+	}
+	declared := runEnv{env: resolvedValues(e.resolver(), declaredEnv(seat, seat.Sandbox, c.catalogue.DefaultSetup(),
+		e.boxDefaults(c.Config, seat.Handle())))}
+	var vendor []string
+	for _, agent := range agents {
+		run := newExecutorRun(agent, declared)
+		if executor.OffersVendorMemory(agent.Harness(), run.env, run.model) {
+			vendor = append(vendor, agent.Harness())
+		}
+	}
+	return vendor
 }
 
 var _ runner.HoldAsker = (*agentLauncher)(nil)
@@ -1342,21 +1376,38 @@ func (l *agentLauncher) AsksHold(context.Context) bool {
 // chainHarnesses is the harness of each member of the seat's executor chain, in
 // order; none where the chain cannot be walked.
 func (l *agentLauncher) chainHarnesses() []string {
-	manager := l.company.catalogue
+	agents := l.chainAgents()
+	runners := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		runners = append(runners, agent.Harness())
+	}
+	return runners
+}
+
+// chainAgents is [agentLauncher.chainHarnesses]'s members themselves, each
+// with its entry.
+func (l *agentLauncher) chainAgents() []*harness.Provider {
+	return chainAgents(l.company, l.seat)
+}
+
+// chainAgents is each member of seat's executor chain a launch can take
+// ([executorRunners]), in order; none where the chain cannot be walked.
+func chainAgents(c *Company, seat *org.Role) []*harness.Provider {
+	manager := c.catalogue
 	if manager == nil {
 		return nil
 	}
-	members, err := executorRunners(l.company, l.seat, manager)
+	members, err := executorRunners(c, seat, manager)
 	if err != nil {
 		return nil
 	}
-	runners := make([]string, 0, len(members))
+	agents := make([]*harness.Provider, 0, len(members))
 	for _, m := range members {
 		if agent, ok := m.Provider.(*harness.Provider); ok {
-			runners = append(runners, agent.Harness())
+			agents = append(agents, agent)
 		}
 	}
-	return runners
+	return agents
 }
 
 // executorRunners is seat's executor chain as a launch can take it: every
