@@ -39,6 +39,11 @@
   - `internal/sandbox/executor.TestEveryMemoryTheLaunchKeepsOffSaysWhy`
   - `internal/sandbox/executor.TestEveryGrokLaunchKeepsMemoryOnAndCaptured`
   - `internal/sandbox.TestAGapItsRunsOwnEndMakesIsExpected`
+  - `internal/sandbox/executor.TestClaudesAutoMemoryIsWhereEveryMeasuredCaseSaidItWas`
+  - `internal/sandbox/executor.TestAClaudeMemoryDirectoryAroundTheHarnessesOwnFilesIsNeverCarried`
+  - `internal/sandbox/executor.TestASeatsClaudeMemoryFollowsItWhereTheBoxsSettingKeepsIt`
+  - `internal/sandbox/executor.TestAClaudeMemoryMovedBetweenLaunchesIsEmptiedWhereItWas`
+  - `internal/sandbox/executor.TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt`
 - **Tag-status:** unreleased
 
 ## The decision

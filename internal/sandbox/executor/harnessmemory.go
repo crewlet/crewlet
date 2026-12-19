@@ -170,9 +170,25 @@ type memoryStore struct {
 	HomeOff func(home string) bool
 
 	// StartsIn, where set, is the directory the harness starts in, whose
-	// realpath a keyed scope's key is named from; the box's workspace where
-	// nil ([memoryKeys]).
+	// realpath a placed scope is placed by; the box's workspace where nil
+	// ([readMemoryFacts]).
 	StartsIn func(Paths) string
+
+	// Reads, where set, is what a launch reads beside that realpath to place
+	// the row's placed scopes ([memoryFacts]).
+	Reads *memoryReads
+
+	// Stated, where set, reads where the run's harness said it kept the scope
+	// StatedScope (a stored Dir) names: an absolute path, or one under the
+	// home it ran with as `~/`, "" where it kept none; checked false where it
+	// said nothing a take can read. A take holds the launch's place to it.
+	Stated      func(ctx context.Context, box sandbox.Sandbox, paths Paths) (dir string, checked bool, err error)
+	StatedScope string
+
+	// Announces, where set, is the stored Dir of the scope whose directory
+	// the launch writes, absolute, to [Paths.memoryAnnounced], for the run's
+	// script to find the harness's memory by ([claudeMemorySelected]).
+	Announces string
 
 	// Installs, where set, is what the run's script writes into a scope
 	// after the restore, from its request: each file by stored path, with
@@ -238,25 +254,77 @@ type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, re
 
 // memoryScope is one carried directory of a runner's memory.
 type memoryScope struct {
+	// Dir is where the set keeps the scope under Root ([memoryScope.stored]),
+	// and where a box holds it unless the scope is placed.
 	Dir  string
 	Kind executorkeep.FileKind
 
 	// Key, on a keyed scope, is the directory under Dir its harness keeps
-	// the box's memory in, named from the realpath of the box's workspace,
-	// and false where the harness's rule is not measured for that path
-	// ([executorkeep.LeftUnkeyed]). The set holds the directory as
-	// [memoryKeyToken], so the seat's memory follows it into any box.
+	// the box's memory in, named from the realpath of the harness's start
+	// directory, and false where the harness's rule is not measured for that
+	// path ([executorkeep.LeftUnkeyed]). The set holds the directory as
+	// [memoryKeyToken], and a take names each one beside it.
 	Key func(realpath string) (string, bool)
+
+	// Place, on a placed scope, is where its harness keeps it in a box, from
+	// the launch's facts ([memoryFacts]): a directory under Root, or why the
+	// launch neither restores nor takes it. The set holds it at Dir whatever
+	// the box's directory, so the seat's memory follows it into any box.
+	Place func(memoryFacts) memoryPlace
+
+	// Refuses, on a placed scope, is why a directory under Root may not hold
+	// it, "" where one may. A launch's own place and a recorded one are held
+	// to it alike: the record is the box's to rewrite.
+	Refuses func(dir string) executorkeep.LeftOutReason
 
 	// Shared is a scope the harness, the box's setup and the run's script
 	// put files in beside the seat. A launch's clear keeps in it only what
 	// one of them is shown to own ([Runner.clearShared]) and removes the
-	// rest, where it empties an unshared scope whole. Never keyed.
+	// rest, where it empties an unshared scope whole. Never placed.
 	Shared bool
+}
+
+// memoryPlace is where a placed scope lies in a box, a directory under its
+// row's root, or why a launch neither restores nor takes it; Abs is the
+// directory as its harness names it, absolute, where known.
+type memoryPlace struct {
+	Dir  string
+	Left executorkeep.LeftOutReason
+	Abs  string
 }
 
 // memoryKeyToken is what a stored set names a keyed scope's directory.
 const memoryKeyToken = "crewlet-workspace"
+
+// placed reports whether a launch finds s's directory in each box.
+func (s memoryScope) placed() bool { return s.Key != nil || s.Place != nil }
+
+// place is where s lies in a box whose launch read facts.
+func (s memoryScope) place(f memoryFacts) memoryPlace {
+	if s.Key == nil {
+		return s.Place(f)
+	}
+	if k, ok := s.Key(f.Realpath); ok {
+		return memoryPlace{Dir: path.Join(s.Dir, k)}
+	}
+	return memoryPlace{Left: executorkeep.LeftUnkeyed}
+}
+
+// refuses is why dir may not hold s, "" where it may: a keyed scope's is one
+// path element under Dir, a placed one's what its Refuses says.
+func (s memoryScope) refuses(dir string) executorkeep.LeftOutReason {
+	switch {
+	case dir == "" || !executorkeep.ValidHarnessPath(dir):
+		return executorkeep.LeftBadPath
+	case s.Key != nil:
+		if k := path.Base(dir); path.Dir(dir) != s.Dir || k == "." || k == ".." {
+			return executorkeep.LeftBadPath
+		}
+	case s.Refuses != nil:
+		return s.Refuses(dir)
+	}
+	return ""
+}
 
 // stored is where the set keeps s's files, under Root.
 func (s memoryScope) stored() string {
@@ -266,21 +334,21 @@ func (s memoryScope) stored() string {
 	return s.Dir
 }
 
-// inBox is where s's files lie in a box whose keyed scopes keys names, by
-// Dir, and false for a keyed scope keys names no directory for.
-func (s memoryScope) inBox(keys map[string]string) (string, bool) {
-	if s.Key == nil {
+// inBox is where s's files lie in a box whose placed scopes places names, by
+// Dir, and false for a placed scope places names no directory for.
+func (s memoryScope) inBox(places map[string]string) (string, bool) {
+	if !s.placed() {
 		return s.Dir, true
 	}
-	k, ok := keys[s.Dir]
-	return path.Join(s.Dir, k), ok && k != ""
+	d, ok := places[s.Dir]
+	return d, ok && d != ""
 }
 
-// toStored is the stored path of rel, a path in the box: a keyed scope's
-// key directory named by its token.
-func (row memoryStore) toStored(rel string, keys map[string]string) string {
+// toStored is the stored path of rel, a path in the box: a placed scope's
+// directory named by its stored one.
+func (row memoryStore) toStored(rel string, places map[string]string) string {
 	for _, s := range row.Scopes {
-		if box, ok := s.inBox(keys); ok && s.Key != nil && within(rel, box) {
+		if box, ok := s.inBox(places); ok && s.placed() && within(rel, box) {
 			return s.stored() + strings.TrimPrefix(rel, box)
 		}
 	}
@@ -288,11 +356,11 @@ func (row memoryStore) toStored(rel string, keys map[string]string) string {
 }
 
 // toBox is where the stored path rel lies in the box, and false for one in
-// a keyed scope keys names no directory for.
-func (row memoryStore) toBox(rel string, keys map[string]string) (string, bool) {
+// a placed scope places names no directory for.
+func (row memoryStore) toBox(rel string, places map[string]string) (string, bool) {
 	for _, s := range row.Scopes {
-		if s.Key != nil && within(rel, s.stored()) {
-			box, ok := s.inBox(keys)
+		if s.placed() && within(rel, s.stored()) {
+			box, ok := s.inBox(places)
 			return box + strings.TrimPrefix(rel, s.stored()), ok
 		}
 	}
@@ -355,9 +423,16 @@ var harnessMemory = map[string]memoryStore{
 			"~/.gemini/skills, which it loads but never writes its own skills to; ~/.gemini/AGENTS.md, " +
 			"GEMINI.md and the home's own, which the runner neither holds nor restores around a run; and the " +
 			"home's agent-definition places"},
-	ClaudeCodeName: {State: memoryOn, Name: "Claude Code", Root: Paths.claudeMemoryDir,
-		Scopes:  []memoryScope{{Dir: "", Kind: executorkeep.FileMemory}},
-		Formats: map[string]string{claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name()},
+	ClaudeCodeName: {State: memoryOn, Name: "Claude Code", Root: func(p Paths) string { return p.Home },
+		Scopes: claudeMemoryScopes,
+		Formats: map[string]string{claudeAutoMemoryStored + "/" + claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name(),
+			claudeUserAgentStored + "/*/" + claudeMemoryIndex:    executorkeep.ClaudeMemoryIndex.Name(),
+			claudeProjectAgentStored + "/*/" + claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name(),
+			claudeLocalAgentStored + "/*/" + claudeMemoryIndex:   executorkeep.ClaudeMemoryIndex.Name()},
+		Reads:       &claudeMemoryReads,
+		Stated:      claudeStatedMemory,
+		StatedScope: claudeAutoMemoryStored,
+		Announces:   claudeAutoMemoryStored,
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -367,11 +442,15 @@ var harnessMemory = map[string]memoryStore{
 		Background: backgroundUncounted,
 		MarkedBy: "claudeEvents.spendGap: a run whose script found, in its session's record, a file the " +
 			"selector picked reach the model or the selector's gate keep the index out (claudeMemorySelected)",
-		Loader:   "MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand",
+		Loader: "the auto memory's MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand; " +
+			"a subagent with a memory scope, its own directory's MEMORY.md (read)",
 		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
-		Why: "read from the 2.1.330 linux-x64 binary and measured against a stand-in: the directory " +
-			"(<config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME, " +
-			"one per seat since a fresh launch holds no repository until " + toolname.CodeCheckout + ", ADR-0093), the " +
+		Why: "read from the 2.1.330 linux-x64 binary and measured against a stand-in: the directories (the " +
+			"auto memory at <config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and " +
+			"CLAUDE_CODE_PROJECT_DIR_NAME, one per seat since a fresh launch holds no repository until " +
+			toolname.CodeCheckout + ", ADR-0093, moved by autoMemoryDirectory, CLAUDE_COWORK_MEMORY_PATH_OVERRIDE " +
+			"and CLAUDE_CODE_REMOTE_MEMORY_DIR as testdata/claudememorydir/measured.jsonl records; the agent " +
+			"memories under the configuration and start directories, read), the " +
 			"index's `- [Title](file.md)` lines and the loader's 200 lines and 25,000 characters. Three " +
 			"passes of its own: the selector (selectRelevantMemories), which runs where Anthropic's flag " +
 			"tengu_moth_copse or CLAUDE_MEMORY_STORES is set, a request no result, per-model usage, cost " +
@@ -699,10 +778,17 @@ func CarriesMemory(runner string) bool {
 }
 
 // formatOf is the format a file of row is merged by, the whole file where
-// the row names none.
+// the row names none: a path of Formats, or one its names match as
+// [path.Match] has them, name by name.
 func (row memoryStore) formatOf(rel string) string {
 	if f, ok := row.Formats[rel]; ok {
 		return f
+	}
+	names := strings.Split(rel, "/")
+	for glob, f := range row.Formats {
+		if g := strings.Split(glob, "/"); len(g) == len(names) && globMatch(g, names) {
+			return f
+		}
 	}
 	return executorkeep.WholeFile.Name()
 }

@@ -639,6 +639,10 @@ const ClaudeMemoryEvent = claudeMemoryEvent
 // ClaudeMemoryIndex is where Claude Code keeps the seat's memory index.
 func (p Paths) ClaudeMemoryIndex() string { return p.claudeMemoryDir() + "/" + claudeMemoryIndex }
 
+// MemoryAnnounced is where a launch names its harness's memory directory for
+// the run's script ([Paths.memoryAnnounced]).
+func (p Paths) MemoryAnnounced() string { return p.memoryAnnounced() }
+
 // UnansweredMark is the line that says a request had no answer when its run ended.
 const UnansweredMark = unansweredMark
 

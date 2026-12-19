@@ -882,16 +882,15 @@ func TestALookAtAnUnchangedClaudeRecordReadsNothing(t *testing.T) {
 
 // A CLAUDE CODE RUN WHOSE MEMORY SELECTOR RAN IS MARKED, off its session's own
 // records, each told the run's by its time: where a file the selector picked
-// reached its model or a subagent's, or, from 2.1.330 on, where the index held
-// notes beside a topic file and the instructions, folded to the run's end, left
-// it out. Never off an earlier run's records, another file's AutoMem entry or
-// change, an index with no topic, or a harness that wrote nothing; a trace a
-// trim dropped counts, the watcher having noted it, and the end reads every
-// record whole, under every sh and tools a box may run (claudeMemorySelected).
+// reached its model or a subagent's, or, from 2.1.330 on, where the index its
+// launch named held notes beside a topic and the instructions, folded to the
+// run's end, left it out. Never off an earlier run's records, another AutoMem
+// entry or change, a lone index or a silent harness; a trace a trim dropped
+// counts, and the end reads every record whole, under every sh a box may run.
 //
-// Mutation: read an earlier subagent pick, a change as out, a half line or
-// only what is newer than a stamp; drop the fold's removal, the index, topic or
-// written check, AutoMem path, notes, re-reads, ls block size, whole end, gate.
+// Mutation: read an earlier subagent pick, a change as out, a half line or only
+// what is newer than a stamp; drop the fold's removal, the index, topic, written
+// check, AutoMem path, notes, re-reads, block size, whole end, gate or dir.
 func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 	t.Parallel()
 	const earlier, now = "2000-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z"
@@ -917,6 +916,13 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 		}
 	}
 	in := loaded("")
+	// Where a launch moved the memory, by a setting it named the script.
+	moved := func(p executor.Paths) string { return p.Home + "/notes/MEMORY.md" }
+	inMoved := func(ts string) func(p executor.Paths) string {
+		return func(p executor.Paths) string {
+			return attachment(ts, `{"type":"instructions","files":[{"path":"`+moved(p)+`","type":"AutoMem","content":"- [A](a.md)"}]}`)
+		}
+	}
 	out := func(ts string) func(p executor.Paths) string {
 		return func(p executor.Paths) string {
 			return attachment(ts, `{"type":"instructions","files":[],"removed":["`+p.ClaudeMemoryIndex()+
@@ -947,6 +953,7 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 	rows := map[string]struct {
 		release          string
 		index, topic     bool
+		moved            bool
 		before, run, sub func(p executor.Paths) string
 		later            func(p executor.Paths) string
 		how              string
@@ -995,6 +1002,10 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 			later: lines(in(now), strings.Repeat(asked, 15))},
 		"the index left out below the floor": {release: "2.1.322", index: true, topic: true, run: lines(asked)},
 		"a file picked below the floor":      {release: "2.1.322", run: lines(asked, picked(now)), want: true},
+		"the index left out where the launch moved it": {moved: true, index: true, topic: true, run: lines(asked),
+			want: true},
+		"the index loaded where the launch moved it": {moved: true, index: true, topic: true,
+			run: lines(inMoved(now), asked)},
 	}
 	for _, sh := range selectorShells(t) {
 		t.Run(sh.name, func(t *testing.T) {
@@ -1009,11 +1020,16 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 					if c.before != nil {
 						got[endedRows[executor.ClaudeCodeName].in(p)[0]] = c.before(p)
 					}
+					index := p.ClaudeMemoryIndex()
+					if c.moved {
+						index = moved(p)
+						got[p.MemoryAnnounced()] = filepath.Dir(index)
+					}
 					if c.index {
-						got[p.ClaudeMemoryIndex()] = "- [A](topic-a.md) — notes\n"
+						got[index] = "- [A](topic-a.md) — notes\n"
 					}
 					if c.topic {
-						got[filepath.Dir(p.ClaudeMemoryIndex())+"/topic-a.md"] = "---\nname: a\n---\n\nnotes\n"
+						got[filepath.Dir(index)+"/topic-a.md"] = "---\nname: a\n---\n\nnotes\n"
 					}
 					return got
 				}

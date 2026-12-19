@@ -61,9 +61,8 @@ func claudeMemorySelected(paths Paths) string {
 	seen := q(paths.claudeMemorySeen())
 	looks := q(paths.claudeMemoryLooks())
 	agents := q(paths.ClaudeConfigDir()+"/projects/"+claudeProjectDir) + `/"$s"/subagents`
-	ix := q(`"` + paths.claudeMemoryDir() + "/" + claudeMemoryIndex + `"`)
 	picks, instructions := q(`"attachment":{"type":"relevant_memories"`), q(`"attachment":{"type":"instructions"`)
-	return `cmtrace() { awk -v since="$1" -v picks="$2" -v ix=` + ix + ` '` + claudeMemoryTraces + `'; }
+	return `cmtrace() { awk -v since="$1" -v picks="$2" -v ix="\"$cmdir/` + claudeMemoryIndex + `\"" '` + claudeMemoryTraces + `'; }
 cmlook() { cmf=$1 cmo=$2; shift 2; crplain "$cmf" && cmi=$(LS_BLOCK_SIZE=1 ls -iln -- "$cmf" 2> /dev/null) || return 0
 read -r cmi _ _ _ _ cmz _ <<CMLS
 $cmi
@@ -91,7 +90,8 @@ cms=$(grep -E '^[0-9][^ ]* (in|out)$' ` + seen + ` | sort | tail -n 1); cms=${cm
 }
 
 // claudeMemoryBefore is the part of a run's script that keeps, just before its
-// harness starts, what its selector mark starts from: as cp, the index's state
+// harness starts, what its selector mark starts from: as cmdir, the memory's
+// directory its launch named ([Paths.memoryAnnounced]); as cp, the index's state
 // the session's instructions records leave; as ck, the second the run's records
 // begin at, BY TIME, NEVER BY LINE, since a compaction trims the transcript to
 // the history from it on and renames that over it ([claudeLocalGCFloor]); as cw,
@@ -101,11 +101,13 @@ cms=$(grep -E '^[0-9][^ ]* (in|out)$' ` + seen + ` | sort | tail -n 1); cms=${cm
 func claudeMemoryBefore(paths Paths) string {
 	q := shellword.Quote
 	main := claudeSessionFile(paths)
-	return `cp=; ! crplain ` + main + ` || cp=$(grep -a -F '"attachment":{"type":"instructions"' ` + main + ` 2> /dev/null |
+	return `cmdir=$(cat ` + q(paths.memoryAnnounced()) + ` 2> /dev/null) || cmdir=; [ -n "$cmdir" ] || cmdir=` +
+		q(paths.claudeMemoryDir()) + `
+cp=; ! crplain ` + main + ` || cp=$(grep -a -F '"attachment":{"type":"instructions"' ` + main + ` 2> /dev/null |
   cmtrace '' '' | grep -v ' -$' | tail -n 1); cp=${cp##* }
 ck=$(date -u +%Y-%m-%dT%H:%M:%S); cw=$(cmwrote); : > ` + q(paths.claudeMemorySeen()) + `; rm -rf ` + q(paths.claudeMemoryLooks()) + `
-cm=; if at ` + floorArgs(claudeSelectorFloor) + `; then [ ! -s ` + q(paths.claudeMemoryDir()+"/"+claudeMemoryIndex) +
-		` ] || ! find ` + q(paths.claudeMemoryDir()) + ` -type f -name '*.md' ! -name ` + q(claudeMemoryIndex) +
+cm=; if at ` + floorArgs(claudeSelectorFloor) + `; then [ ! -s "$cmdir"/` + q(claudeMemoryIndex) +
+		` ] || ! find "$cmdir" -type f -name '*.md' ! -name ` + q(claudeMemoryIndex) +
 		` 2> /dev/null | grep -q . || cm=1; fi`
 }
 
