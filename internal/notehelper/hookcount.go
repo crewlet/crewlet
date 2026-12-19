@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -68,7 +69,7 @@ func (a *agyStreamCount) made() (int, error) {
 	fired, err := os.Stat(a.fired)
 	switch {
 	case err == nil:
-		return max(n, int(fired.Size())+a.checkpoints), nil
+		return max(n, int(min(fired.Size(), math.MaxInt32))+a.checkpoints), nil
 	case os.IsNotExist(err):
 		return n, nil
 	}
