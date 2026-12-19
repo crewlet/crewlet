@@ -1619,12 +1619,13 @@ const noSeatInbox queue.Attachment = 0
 // rather than the member a launch picks: which keep it, once each in chain
 // order and in their cells; whether another keeps none; the keepers' notes;
 // and where a vendor keeps its own (Copilot's) for a member whose run is
-// offered it, judged on its model and on its entry's env with the seat's own
-// env and setup steps over it, as the run lays and resolves them. Mutations,
-// each red: answer from the first member alone; drop Unkept or Elsewhere; tell
-// it of a provider entry or model, or judge the entry's env alone; count a
+// offered it. Each is judged on the run's model and env as the launch lays and
+// resolves them, the seat's env and setup steps over the entry's: a provider
+// or TMPDIR named by a reference to nothing is not in the box. Mutations, each
+// red: answer from the first member alone; drop Unkept or Elsewhere; tell it
+// of a provider entry or model, or judge the entry's env alone; count a
 // reference that resolves to nothing; read a human seat's chain for a person;
-// judge Grok by its runner alone, or pass over the role's TMPDIR.
+// judge Grok by its runner alone, or pass over a TMPDIR a setup step sets.
 func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	t.Parallel()
 	agyNote := executor.MemoryNotes([]executor.MemoryMember{{Runner: executor.AntigravityCLIName}})
@@ -1648,13 +1649,17 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	unsetURL := &org.RoleSandbox{Setup: []org.SandboxSetupStep{{Name: "byok",
 		Env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "${NO_BYOK_URL}"}}}}
 	grok := chainMember{key: "grok", agent: executor.GrokName, model: "grok-code"}
+	srvTmp := &org.RoleSandbox{Env: map[string]string{"TMPDIR": "/srv"}}
+	stepTmp := &org.RoleSandbox{Setup: []org.SandboxSetupStep{{Name: "scratch", Env: map[string]string{"TMPDIR": "/srv"}}}}
+	refTmp := &org.RoleSandbox{Env: map[string]string{"TMPDIR": "${SCRATCH}"}}
+	unsetTmp := &org.RoleSandbox{Setup: []org.SandboxSetupStep{{Name: "scratch",
+		Env: map[string]string{"TMPDIR": "${NO_SCRATCH}"}}}}
 	for name, tc := range map[string]struct {
 		members []chainMember
 		sandbox *org.RoleSandbox
 		want    prompts.SeatMemory
 		asks    bool
 		home    string
-		tmpdir  string // the role's sandbox TMPDIR
 	}{
 		"copilot on github, the seat's env naming a provider": {members: []chainMember{cop}, sandbox: ownURL,
 			want: prompts.SeatMemory{Unkept: true}},
@@ -1688,21 +1693,25 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		"copilot on a provider of its own": {members: []chainMember{byok}, want: prompts.SeatMemory{Unkept: true}},
 		"copilot on a provider, then on github": {members: []chainMember{byok, cop},
 			want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
-		// A CELL WHOSE BOX HOMES ARE TEMPORARY keeps no Grok memory.
+		// A CELL WHOSE BOX HOMES ARE TEMPORARY keeps no Grok memory, by the
+		// TMPDIR the run gets, whichever layer sets it.
 		"grok in a container's home": {members: []chainMember{grok},
 			want: prompts.SeatMemory{Keepers: []string{"Grok Build"}}},
 		"grok, its boxes under /tmp": {members: []chainMember{grok, claude}, home: "/tmp/crewlet/sandboxes/boxes",
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
-		"grok, its runs' TMPDIR over the homes": {members: []chainMember{grok, claude}, home: "/srv/boxes",
-			tmpdir: "/srv", want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+		"grok, its role's TMPDIR over the homes": {members: []chainMember{grok, claude}, home: "/srv/boxes",
+			sandbox: srvTmp, want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+		"grok, a setup step's TMPDIR over the homes": {members: []chainMember{grok, claude}, home: "/srv/boxes",
+			sandbox: stepTmp, want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+		"grok, a TMPDIR by a reference": {members: []chainMember{grok, claude}, home: "/srv/boxes",
+			sandbox: refTmp, want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+		"grok, a TMPDIR naming nothing": {members: []chainMember{grok}, home: "/srv/boxes",
+			sandbox: unsetTmp, want: prompts.SeatMemory{Keepers: []string{"Grok Build"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
 			seat.Sandbox = tc.sandbox
-			if tc.tmpdir != "" {
-				seat.Sandbox = &org.RoleSandbox{Env: map[string]string{"TMPDIR": tc.tmpdir}}
-			}
 			asks := sandbox.NewFakeRunner(executor.AntigravityCLIName)
 			asks.HoldAsks = true
 			provider := sandbox.NewFakeProvider()
@@ -1722,7 +1731,7 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 				t.Fatalf("NewManager: %v", err)
 			}
 			c.catalogue = manager
-			e := &Engine{environ: config.MapSource{"BYOK_URL": "http://127.0.0.1:1/v1"}}
+			e := &Engine{environ: config.MapSource{"BYOK_URL": "http://127.0.0.1:1/v1", "SCRATCH": "/srv"}}
 			l := &agentLauncher{engine: e, company: c, seat: seat}
 			if got := l.SeatMemory(context.Background()); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("the seat is told %+v, want %+v", got, tc.want)
