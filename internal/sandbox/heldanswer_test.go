@@ -642,26 +642,29 @@ func TestASecondHeldQuestionIsPutUnderItsOwnID(t *testing.T) {
 // identity and names it in the run's report; one whose write did not land
 // announces nothing, so nobody is told a question still waiting is withdrawn.
 // A deadline's end whose own record did not land is written with the mark, or a
-// retry finding the job over would read no end to withdraw at.
+// retry finding the job over would read no end; a retry reading none (the job
+// recorded since as finished by itself) still announces the mark.
 //
 // Mutations: announce before the write; drop a failed publish; leave the retry
 // nothing to announce or name once the mark is down; write no deadline's end
-// with the mark.
+// with the mark; announce a mark only at an end.
 func TestAWithdrawalIsAnnouncedOnceItIsDecided(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name     string
 		write    bool // the withdrawal's write fails, not its publish
 		deadline bool // the deadline ended it, its record refused
+		finished bool // at its deadline, the retry finds the job finished by itself
 	}{
 		{name: "the publish"},
 		{name: "the write", write: true},
 		{name: "the publish, at a deadline whose record did not land", deadline: true},
+		{name: "the publish at a deadline, its retry finding a job that finished itself", finished: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			edit := func(*PendingRun) {}
-			if c.deadline {
+			if c.deadline || c.finished {
 				edit = func(r *PendingRun) {
 					r.Deadline = fleettime.StoredDeadline(time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC))
 				}
@@ -672,7 +675,7 @@ func TestAWithdrawalIsAnnouncedOnceItIsDecided(t *testing.T) {
 				t.Fatalf("PutHeld: %v", err)
 			}
 			put := rig.get("t1")
-			if !c.deadline {
+			if !c.deadline && !c.finished {
 				if ok, err := rig.pending.MarkEndedAtTurnCap(t.Context(), "t1", launch); err != nil || !ok {
 					t.Fatalf("MarkEndedAtTurnCap = %v, %v", ok, err)
 				}
@@ -697,13 +700,19 @@ func TestAWithdrawalIsAnnouncedOnceItIsDecided(t *testing.T) {
 			row := rig.get("t1")
 			if gone := rig.withdrawals(); len(gone) != 0 || row.Status != StatusRunning ||
 				row.Launch.CollectFailures != 0 || (row.JobHold().Withdrawn != "") == c.write ||
-				row.Launch.EndedAtDeadline != c.deadline {
+				row.Launch.EndedAtDeadline != (c.deadline || c.finished) {
 				t.Fatalf("announced %d withdrawals, the run %q with hold %+v after %d counted failures, deadline "+
 					"end %v; want none out, the claim handed back uncounted, and the question marked withdrawn, "+
 					"with a deadline's end, only where the write landed", len(gone), row.Status, row.JobHold(),
 					row.Launch.CollectFailures, row.Launch.EndedAtDeadline)
 			}
 			rig.runner.PollFunc = nil
+			if c.finished {
+				if ok, err := rig.pending.MarkEndedPastHarness(t.Context(), "t1", launch); err != nil || !ok {
+					t.Fatalf("MarkEndedPastHarness = %v, %v", ok, err)
+				}
+				rig.runner.Finish(Result{Text: "halfway through", ScriptFinished: true})
+			}
 			rig.failPublishes(nil)
 			store.mu.Lock()
 			store.refuse = nil
@@ -716,7 +725,7 @@ func TestAWithdrawalIsAnnouncedOnceItIsDecided(t *testing.T) {
 			if gone := rig.withdrawals(); len(gone) != 1 || gone[0].ID != want.id || !gone[0].Timestamp.Equal(want.at) {
 				t.Errorf("announced %d withdrawals (%v); want one, as %v at %v", len(gone), gone, want.id, want.at)
 			}
-			if calls := rig.resumer.calls(); len(calls) != 1 || !strings.Contains(calls[0].Answer,
+			if calls := rig.resumer.calls(); len(calls) != 1 || !c.finished && !strings.Contains(calls[0].Answer,
 				"It had asked: which branch? (put to a person while the run was held, and withdrawn as it ended)") {
 				t.Errorf("resumed %+v; want the turn back once, the put question said withdrawn", calls)
 			}
@@ -882,6 +891,47 @@ func TestAHeldAnswerIsAnnouncedWhereItsRunEndsAtItsDeadline(t *testing.T) {
 	}
 	if got := rig.answeredEvents(); len(got) != 1 || got[0].ID != want.id || !got[0].Timestamp.Equal(want.at) {
 		t.Errorf("announced %d answers (%v); want the one its agent took, as %v at %v", len(got), got,
+			want.id, want.at)
+	}
+}
+
+// A WITHDRAWAL IS ANNOUNCED AS ITS ROW ENDS, whatever ends it: a question a
+// collection marked withdrawn, whose announcement the queue did not take, is
+// said withdrawn by the stop that takes the row before any collection retries,
+// so the person's history holds the decided fact.
+//
+// Mutation: announce a marked withdrawal only from a collection.
+func TestAWithdrawalIsAnnouncedAsItsRowEnds(t *testing.T) {
+	t.Parallel()
+	rig := heldAsking(t)
+	launch := rig.get("t1").LaunchID
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+		t.Fatalf("PutHeld: %v", err)
+	}
+	put := rig.get("t1")
+	if ok, err := rig.pending.MarkEndedAtTurnCap(t.Context(), "t1", launch); err != nil || !ok {
+		t.Fatalf("MarkEndedAtTurnCap = %v, %v", ok, err)
+	}
+	rig.runner.PollFunc = nil
+	rig.runner.Finish(Result{Text: "halfway through"})
+	rig.failPublishes(errors.New("the stream did not answer"))
+	payload, ev := rig.completion("t1")
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+		t.Logf("OnCompleted: %v", err)
+	}
+	if row := rig.get("t1"); row.JobHold().Withdrawn == "" || len(rig.withdrawals()) != 0 {
+		t.Fatalf("the premise: hold %+v, %d withdrawals out; want the question marked withdrawn, unannounced",
+			row.JobHold(), len(rig.withdrawals()))
+	}
+	rig.failPublishes(nil)
+	rig.stop(t)
+	rig.fireRetries()
+	if _, found, _ := rig.pending.Get(t.Context(), "t1"); found {
+		t.Fatal("the stopped run's row is still there")
+	}
+	want := withdrawnRecord(put)
+	if gone := rig.withdrawals(); len(gone) != 1 || gone[0].ID != want.id || !gone[0].Timestamp.Equal(want.at) {
+		t.Errorf("announced %d withdrawals (%v); want the question withdrawn once, as %v at %v", len(gone), gone,
 			want.id, want.at)
 	}
 }

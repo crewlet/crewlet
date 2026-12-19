@@ -202,9 +202,9 @@ func (r *PendingRun) withdrawQuestion(atDeadline bool) {
 // collection retried after a publish that failed says it once, and none says it
 // of a question a write never withdrew. A claim that no longer stands, and a
 // publish that failed ([errAnnounceUnsent]), are the error: the completion is
-// retried.
+// retried. At no end (a job that finished itself) only a mark is announced.
 func (c *Coordinator) withdrawAsked(ctx context.Context, run PendingRun, end engineEnd) (PendingRun, error) {
-	if run.asksAnything() {
+	if run.asksAnything() && end != endNone {
 		atDeadline := end == endDeadline
 		won, err := c.pending.WithdrawQuestion(ctx, run.TurnID, run.LaunchID, fenceOf(run), atDeadline)
 		switch {
@@ -217,17 +217,26 @@ func (c *Coordinator) withdrawAsked(ctx context.Context, run PendingRun, end eng
 		}
 		run.withdrawQuestion(atDeadline)
 	}
+	return run, c.announceWithdrawn(ctx, run)
+}
+
+// announceWithdrawn tells the person a question run's collection withdrew
+// ([RunHold.Withdrawn]) is withdrawn, under the withdrawal's one identity
+// ([withdrawnRecord]): every collection that finds the mark, and the ending
+// that takes the row, publishes it, and each publish is the same record. A
+// publish the queue did not take is [errAnnounceUnsent].
+func (c *Coordinator) announceWithdrawn(ctx context.Context, run PendingRun) error {
 	h := run.JobHold()
 	if h.Withdrawn == "" || !h.putClaimed() || h.Answered {
-		return run, nil
+		return nil
 	}
 	asked := run
 	asked.Question = h.Withdrawn
 	if err := c.publishAnswered(ctx, asked, "", types.AnswerWithdrawn, answerer{}, withdrawnRecord(run)); err != nil {
-		return run, fmt.Errorf("sandbox: telling the person run %s's question is withdrawn as it ended: %w: %w",
+		return fmt.Errorf("sandbox: telling the person run %s's question is withdrawn as it ended: %w: %w",
 			run.TurnID, errAnnounceUnsent, err)
 	}
-	return run, nil
+	return nil
 }
 
 // withdrawnNamespace derives the id a put question's withdrawal is announced

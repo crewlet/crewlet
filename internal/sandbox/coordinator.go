@@ -2009,11 +2009,12 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	if err = c.drainCalls(ctx, run); err != nil {
 		return run, Result{}, false, c.collectFailed(ctx, run, err)
 	}
-	if end != endNone && !keepsQuestion(run, end) {
+	if end != endNone && !keepsQuestion(run, end) || run.JobHold().Withdrawn != "" {
 		// NO QUESTION, whatever it asked on its way: a run being stopped is not
 		// one a person's answer could continue ([endedAtDeadline]), so it is
 		// collected and resumed like any ending, nothing parked, and its row
-		// cleared of it ([Coordinator.withdrawAsked]).
+		// cleared of it ([Coordinator.withdrawAsked]). One already marked
+		// withdrawn is announced again at whatever end this read finds.
 		if run, err = c.withdrawAsked(ctx, run, end); err != nil {
 			return run, Result{}, false, c.collectFailed(ctx, run, err)
 		}
@@ -4985,7 +4986,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 		run, rowRead = current, true
 	}
 	var handed []string
-	reclaimed, announced, ended, named := false, false, false, false
+	reclaimed, announced, withdrawn, ended, named := false, false, false, false, false
 	for range endingRounds {
 		if run.answerOwed() {
 			owing, err := c.letGoAnswer(ctx, run)
@@ -5086,6 +5087,17 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 				return err
 			}
 			announced = true
+		}
+		// A QUESTION A COLLECTION WITHDREW is said withdrawn as a loss or a stop
+		// takes the row ([Coordinator.announceWithdrawn]), never lost with a
+		// collection that stopped between the mark and its publish: one record
+		// with any a collection published. A turn that came back was collected,
+		// and every collection that finds the mark announces it.
+		if run.announces() && !withdrawn {
+			if err := c.announceWithdrawn(ctx, run); err != nil {
+				return fmt.Errorf("sandbox: ending run %s: %w", run.TurnID, err)
+			}
+			withdrawn = true
 		}
 		if len(run.OwedEnd) == 0 && !run.EndRecorded {
 			// AFTER THE ANNOUNCEMENT, the record of the loss or stop the end and the

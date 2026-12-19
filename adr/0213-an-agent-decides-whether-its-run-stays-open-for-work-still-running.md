@@ -18,6 +18,7 @@
   - `internal/sandbox.TestAHeldRunsAnswerIsResumedOnlyWhereItsAgentNeverHadIt`
   - `internal/sandbox.TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt`
   - `internal/sandbox.TestAWithdrawalIsAnnouncedOnceItIsDecided`
+  - `internal/sandbox.TestAWithdrawalIsAnnouncedAsItsRowEnds`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -65,8 +66,9 @@ there the question is withdrawn: cleared from the record in the collection that
 ends the run, in the same write that marks it withdrawn and records a deadline's
 end, so a retried collection decides as that one did; said in the run's report;
 and then announced to the person, as an answer recorded `withdrawn` that closes
-it, by every collection that finds the mark until the queue takes it, under one
-identity, so it is one record and never one for a question still waiting.
+it: every collection that finds the mark publishes it, and so does the ending
+that takes the row, each publish under one identity collapsing into one record,
+never one for a question still waiting.
 
 **A question only the run's end puts ends the hold**: a held call, or a
 person's question no landed report put. A report the engine turns away holds
