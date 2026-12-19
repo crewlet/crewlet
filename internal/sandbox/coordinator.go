@@ -317,15 +317,16 @@ type RunEnding struct {
 // The charge comes AFTER the spend, so it stops nothing, and is RECORDED
 // whatever the caps say: a dropped spend would under-state the company when its
 // cap bound. The boolean says the run took a counter PAST its cap; both counters
-// hold it either way. companyIn names the windows an earlier attempt charged the
-// COMPANY's counter in before failing on the seat's, so this records the seat's
-// share alone, in them; none for a first charge. A [coord.SeatUncountedError] is
-// that partial, reached now. Any other error records nothing the caller can
-// count on. The windows answered are the ones the charge counted in, an
-// error's included ([PendingRun.ChargedIn]).
+// hold it either way. in names the windows a charge counts in; none for a first
+// charge, which counts in the windows of now. seatOnly charges the SEAT's
+// counter alone, in them: the share a charge that reached the company failed
+// to put on the seat. A [coord.SeatUncountedError] is that partial, reached
+// now. Any other error records nothing the caller can count on. The windows
+// answered are the ones the charge counted in, an error's included
+// ([PendingRun.ChargedIn]).
 type Accountant interface {
-	Charge(ctx context.Context, agentID, handle string, tokens int,
-		companyIn []BudgetWindow) (in []BudgetWindow, refused bool, err error)
+	Charge(ctx context.Context, agentID, handle string, tokens int, in []BudgetWindow,
+		seatOnly bool) (counted []BudgetWindow, refused bool, err error)
 
 	// Day is the label of the day a charge of agentID's made now would count
 	// in, asking the counter nothing: the day a launch no charge carried
@@ -2781,7 +2782,8 @@ func (c *Coordinator) charge(ctx context.Context, run PendingRun, result Result)
 	if run.CompanyCharged {
 		companyIn = run.ChargedIn
 	}
-	in, over, err := c.account.Charge(ctx, run.AgentID, run.AgentHandle, tokens, companyIn)
+	in, over, err := c.account.Charge(ctx, run.AgentID, run.AgentHandle, tokens, companyIn,
+		run.CompanyCharged)
 	var partial *coord.SeatUncountedError
 	switch {
 	case errors.As(err, &partial):

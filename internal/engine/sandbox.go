@@ -809,41 +809,44 @@ type postCharger interface {
 	PostChargeSeat(ctx context.Context, seat string, tokens int, windows coord.Windows) (coord.Usage, error)
 }
 
-// Charge post-charges a collected run, and reports whether it took a counter
-// past a ceiling. The error is the counter's own, a [coord.SeatUncountedError]
-// included, for the coordinator to record.
+// Charge post-charges a collected run's share, and reports whether it took a
+// counter past a ceiling. The error is the counter's own, a
+// [coord.SeatUncountedError] included, for the coordinator to record.
 //
-// A run whose company share an earlier attempt already recorded is charged to
-// the seat alone, IN THE WINDOWS THE COMPANY WAS CHARGED IN (companyIn), so a
-// retry past midnight counts in yesterday on both counters, never in today's
-// seat; and only the seat's ceilings can then say it went over: the company's
-// counter was not read, and reading it to answer a log line would be a second
-// round trip for a figure nothing acts on.
+// A later share of a launch counts IN THE WINDOWS ITS FIRST CHARGE COUNTED IN
+// (in), so a share charged past midnight counts in yesterday on both counters.
+// A share the company already holds is charged to the seat alone (seatOnly), and
+// only the seat's ceilings can then say it went over: the company's counter was
+// not read, and reading it to answer a log line would be a second round trip for
+// a figure nothing acts on.
 func (a sandboxAccountant) Charge(ctx context.Context, agentID, _ string, tokens int,
-	companyIn []sandbox.BudgetWindow) ([]sandbox.BudgetWindow, bool, error) {
+	in []sandbox.BudgetWindow, seatOnly bool) ([]sandbox.BudgetWindow, bool, error) {
 	if a.budgets == nil || tokens <= 0 {
-		return nil, false, nil
+		return in, false, nil
 	}
 	basis := a.basis(agentID)
 	scope := coord.AgentScope(agentID)
-	if len(companyIn) > 0 {
-		windows, err := windowsNamed(companyIn, basis.zone)
+	windows := coord.WindowsAt(a.clock(), basis.zone)
+	if len(in) > 0 {
+		named, err := windowsNamed(in, basis.zone)
 		if err != nil {
-			return companyIn, false, err
+			return in, false, err
 		}
+		windows = named
+	}
+	counted := budgetWindows(windows)
+	if seatOnly {
 		seat, err := a.budgets.PostChargeSeat(ctx, scope, tokens, windows)
 		if err != nil {
-			return companyIn, false, err
+			return counted, false, err
 		}
-		return companyIn, overAnyCap(seat, basis.seat), nil
+		return counted, overAnyCap(seat, basis.seat), nil
 	}
-	windows := coord.WindowsAt(a.clock(), basis.zone)
-	in := budgetWindows(windows)
 	spend, err := a.budgets.PostCharge(ctx, scope, tokens, windows)
 	if err != nil {
-		return in, false, err
+		return counted, false, err
 	}
-	return in, overAnyCap(spend.Org, basis.org) || overAnyCap(spend.Agent, basis.seat), nil
+	return counted, overAnyCap(spend.Org, basis.org) || overAnyCap(spend.Agent, basis.seat), nil
 }
 
 // Day is the label of the day agentID's charge made now counts in, by the cut

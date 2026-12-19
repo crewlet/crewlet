@@ -269,20 +269,21 @@ func spyWindows(day string) []BudgetWindow {
 }
 
 func (l *ledgerSpy) Charge(_ context.Context, agentID, _ string, tokens int,
-	companyIn []BudgetWindow) ([]BudgetWindow, bool, error) {
+	named []BudgetWindow, seatOnly bool) ([]BudgetWindow, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.calls++
-	companyCharged := len(companyIn) > 0
-	l.handed = append(l.handed, companyCharged)
-	l.ins = append(l.ins, companyIn)
+	l.handed = append(l.handed, seatOnly)
+	l.ins = append(l.ins, named)
 	if l.err != nil {
 		return nil, false, l.err
 	}
-	in := companyIn
-	if !companyCharged {
-		l.charged += tokens
+	in := named
+	if len(in) == 0 {
 		in = spyWindows(l.dayLocked())
+	}
+	if !seatOnly {
+		l.charged += tokens
 	}
 	if l.partial {
 		l.partial = false
