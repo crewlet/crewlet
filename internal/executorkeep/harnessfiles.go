@@ -204,8 +204,10 @@ func FileDigest(content string) string {
 // [Format] its entries are merged by. Executable is whether the turn left it
 // with its owner's executable bit, the one part of a file's mode a set keeps:
 // a skill's script the harness runs by its path runs only with it. Unloaded
-// is a file its harness keeps and never loads (Hermes's archived skills): the
-// writer gives the set's room to every loaded file of the turn first.
+// is a file its harness keeps and never loads (Hermes's archived skills,
+// Grok's observations): the writer gives the set's room to every loaded file
+// of the turn first, and a full set's to a newer file over the oldest stored
+// unloaded one ([LeftEvicted]).
 type FileChange struct {
 	Path       string
 	Kind       FileKind
@@ -344,8 +346,15 @@ const (
 	LeftOverSet LeftOutReason = "over_set"
 
 	// LeftNoRoom is a change the record had no room for with every file's
-	// content in an object: its entries and paths alone filled it.
+	// content in an object: its entries and paths alone filled it. The file
+	// stays as stored, less any entry naming a file the change made gone; where
+	// that copy has no room either, it stays whole, and each file it names
+	// stays too, its removal left out for the same reason.
 	LeftNoRoom LeftOutReason = "no_room"
+
+	// LeftEvicted is a stored file its harness never loads, the oldest
+	// written, taken out of a full set for a newer file of the turn.
+	LeftEvicted LeftOutReason = "evicted"
 
 	// LeftDelivered is a file the harness wrote at a path its launch
 	// delivered (a tool skill, a setup file, a file the engine keeps in
@@ -376,8 +385,8 @@ const (
 	LeftStillRunning LeftOutReason = "still_running"
 
 	// LeftUnkeyed is a memory directory its harness names after the box's
-	// working directory, by a rule measured for characters that directory's
-	// path does not hold all of: the directory the harness used is not
+	// working directory, by a rule measured for characters or a length that
+	// directory's path does not keep to: the directory the harness used is not
 	// known, so it is neither restored nor taken, and the stored copy stands.
 	LeftUnkeyed LeftOutReason = "unkeyed"
 
@@ -410,7 +419,7 @@ const (
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted}
+	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

@@ -205,7 +205,8 @@ func claudeManagedFile(file string) bool {
 func claudeHooksOff(ctx context.Context, box sandbox.Sandbox, paths Paths, ridden bool,
 	skills []sandbox.Skill) (string, []string, error) {
 	start := path.Join(box.Home(), sandbox.WorkspaceSubdir)
-	res, err := box.Exec(ctx, boxFilesCommand(claudeHooksOffFiles(paths, start)),
+	nonce := boxFilesNonce()
+	res, err := box.Exec(ctx, boxFilesCommand(claudeHooksOffFiles(paths, start), nonce),
 		sandbox.ExecOptions{TimeoutSec: claudeHooksOffWait.Seconds()})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
@@ -213,9 +214,22 @@ func claudeHooksOff(ctx context.Context, box sandbox.Sandbox, paths Paths, ridde
 	if err != nil {
 		return "", nil, fmt.Errorf("executor: reading the Claude Code settings that can switch the run's hooks off: %w", err)
 	}
-	files := boxFilesParse(res.Stdout)
+	files, whole := boxFilesParse(res.Stdout, nonce)
+	if !whole {
+		// READ AS SWITCHED OFF, as a file saying so is: the gates refuse a run
+		// for it, or start it without the checkouts' hook, and a release with
+		// none of the engine's hooks starts. Never a launch error, which would
+		// stop every run of a box whose drop-ins are past the bound, nor read
+		// as on, which would hand a run hooks a file it never read turned off.
+		return claudeHooksCut + ". Keep those files smaller", []string{claudeHooksCut}, nil
+	}
 	return claudeHooksOffVerdict(files, ridden, skills), claudeHooksSwitchedOff(files, false), nil
 }
+
+// claudeHooksCut is why a run's hooks count as switched off where the box's
+// answer naming its settings files was cut at the box's output bound.
+const claudeHooksCut = "the box's Claude Code settings files run past what one read of them may hold, " +
+	"so any of them may switch the run's hooks off"
 
 // claudeHooksOffGate is the part of a run's script that, once its gates have
 // started a hook of the engine's (hk), refuses the run where its settings

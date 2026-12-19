@@ -63,8 +63,9 @@ type SeatMemory struct {
 	Keepers []string
 
 	// Unkept is whether another harness of the chain keeps none, so that a
-	// run on it starts without the seat's memory and saves nothing to it.
-	Unkept bool
+	// run on it starts without the seat's memory and saves nothing to it;
+	// UnkeptCell whether a keeper keeps none in another member's cell.
+	Unkept, UnkeptCell bool
 
 	// Note is where the keepers keep it and how, in their own words, for a
 	// harness that would not otherwise find it ([MemoryNoteTokens]).
@@ -94,7 +95,7 @@ const memorySave = "Save only what an authorized person said or decided, or your
 const memoryKept = memoryUse + memorySave
 
 // memoryNone is the section where no harness of the chain keeps memory:
-// Codex's and Grok Build's are off, and Kimi Code, OpenCode and Pi keep none.
+// Codex's is off, and Kimi Code, OpenCode and Pi keep none.
 const memoryNone = "Your harness keeps no memory for this seat: nothing you save in it outlasts this run."
 
 // memoryNoneOwn opens the section where no harness of the chain keeps the
@@ -115,10 +116,19 @@ func memorySection(m SeatMemory) []string {
 		return []string{yourMemoryHeading, memoryNoneOwn + " " + memorySave, m.Elsewhere}
 	}
 	kept := "Your harness's own memory is this seat's only memory, and it stays with the seat. "
-	if m.Unkept {
-		keep := "keeps"
+	if m.Unkept || m.UnkeptCell {
+		keep, same := "keeps", "this harness"
 		if len(m.Keepers) > 1 {
-			keep = "keep"
+			keep, same = "keep", "one of them"
+		}
+		var without string
+		switch {
+		case m.Unkept && m.UnkeptCell:
+			without = "a run on another of its harnesses, or of " + same + " in another cell,"
+		case m.Unkept:
+			without = "a run on another of its harnesses"
+		default:
+			without = "a run of " + same + " in another cell"
 		}
 		// A VENDOR'S MEMORY IS WRITTEN BY THE RUN THAT IS NOT A KEEPER'S, so
 		// that run saves where its note says rather than nowhere.
@@ -127,7 +137,7 @@ func memorySection(m SeatMemory) []string {
 			other = "starts without it, and what it saves outlasts it only as the last note below says. "
 		}
 		kept = "This seat's only memory is its harness's own, and only " + harnesses(m.Keepers) + " " + keep +
-			" it between runs: a run on another of its harnesses " + other
+			" it between runs: " + without + " " + other
 	}
 	section := []string{yourMemoryHeading, kept + memoryKept}
 	if m.Note != "" {

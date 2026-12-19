@@ -152,12 +152,14 @@ func TestACopilotRunIsNotOverWithWorkJustGiven(t *testing.T) {
 // runs left and the lines of its stream, its sub-agent's transcript and its log:
 // never with no shell, which Grok leaves on by itself, nor with a sub-agent at
 // work, nor with one ended that the main agent is yet to answer; and once its
-// latest turn failed or met the run's turn cap, as no answer is to come of that
-// one.
-//
-// Mutations, each red: judge by the transcripts alone, or by the store alone;
-// take any failed turn for the latest; pass over a failed one, or one at its cap;
-// end one no shell holds.
+// latest turn failed or met the run's turn cap, as no answer is to come of it;
+// never while a capture job is out (the interrupt would end it unsaved), unless
+// for its whole bound since a look last found none or others (one whose store
+// does not read changes nothing). Mutations, each red: judge by the transcripts
+// or the store alone; take any failed turn for the latest; pass over a failed
+// one, or one at its cap; end one no shell holds; end it over a capture still
+// out; wait past the bound; keep an earlier capture's wait through a look
+// finding none or another job; restart it on a store that does not read.
 func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 	t.Parallel()
 	const (
@@ -180,25 +182,57 @@ func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 	for name, tc := range map[string]struct {
 		store, stream, transcript, log string
 		over                           bool
+		capture                        string
+		// wait is a capture's wait before the look: none, past its bound for
+		// this job (long) or for another (other), long and then cleared by a
+		// look that found none (then), or long, a scope not reading (unread).
+		wait string
 	}{
-		"a shell left":                 {"heard", spawned + shell, ended, began + answered, true},
-		"no shell":                     {"heard", spawned, ended, began + answered, false},
-		"a sub-agent at work":          {"heard", spawned + shell, said, began + answered, false},
-		"one with no transcript yet":   {"heard", spawned + shell, "", began + answered, false},
-		"an end yet to be answered":    {"owed", spawned + shell, ended, began + answered, false},
-		"a failed turn":                {"owed", spawned + shell, ended, began + failed, true},
-		"a turn at its cap":            {"owed", shell, "", began + capped, true},
-		"one at its cap, one at work":  {"owed", spawned + shell, said, began + capped, false},
-		"a failed one, then another":   {"owed", spawned + shell, ended, began + failed + began, false},
-		"a failed one, one at work":    {"owed", spawned + shell, said, began + failed, false},
-		"another session's failed one": {"owed", spawned + shell, ended, began + turn(agent, "failed", `,"outcome":"Failed"`), false},
-		"an earlier run's failed one":  {"owed", spawned + shell, ended, "", false},
+		"a shell left":                 {"heard", spawned + shell, ended, began + answered, true, "", ""},
+		"a capture to settle":          {"heard", spawned + shell, ended, began + answered, false, "pending", ""},
+		"a capture running":            {"heard", spawned + shell, ended, began + answered, false, "running", ""},
+		"a capture settled":            {"heard", spawned + shell, ended, began + answered, true, "completed", ""},
+		"a capture failed for good":    {"heard", spawned + shell, ended, began + answered, true, "failed", ""},
+		"a capture waited for long":    {"heard", spawned + shell, ended, began + answered, true, "pending", "long"},
+		"a later capture":              {"heard", spawned + shell, ended, began + answered, false, "pending", "then"},
+		"another capture":              {"heard", spawned + shell, ended, began + answered, false, "pending", "other"},
+		"a capture, a store unread":    {"heard", spawned + shell, ended, began + answered, true, "pending", "unread"},
+		"a failed turn, its capture":   {"owed", spawned + shell, ended, began + failed, false, "running", ""},
+		"no shell":                     {"heard", spawned, ended, began + answered, false, "", ""},
+		"a sub-agent at work":          {"heard", spawned + shell, said, began + answered, false, "", ""},
+		"one with no transcript yet":   {"heard", spawned + shell, "", began + answered, false, "", ""},
+		"an end yet to be answered":    {"owed", spawned + shell, ended, began + answered, false, "", ""},
+		"a failed turn":                {"owed", spawned + shell, ended, began + failed, true, "", ""},
+		"a turn at its cap":            {"owed", shell, "", began + capped, true, "", ""},
+		"one at its cap, one at work":  {"owed", spawned + shell, said, began + capped, false, "", ""},
+		"a failed one, then another":   {"owed", spawned + shell, ended, began + failed + began, false, "", ""},
+		"a failed one, one at work":    {"owed", spawned + shell, said, began + failed, false, "", ""},
+		"another session's failed one": {"owed", spawned + shell, ended, began + turn(agent, "failed", `,"outcome":"Failed"`), false, "", ""},
+		"an earlier run's failed one":  {"owed", spawned + shell, ended, "", false, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			forEachShell(t, func(t *testing.T, sh boxShell) {
 				p, dir := boxPaths(t), t.TempDir()
 				runtime := executor.GrokOverStores(t, p, dir)
+				if tc.capture != "" {
+					executor.GrokCaptureJob(t, p, runtime, tc.capture)
+				}
+				scope, held := p.GrokHome()+"/memory-v2/workspaces/box-0a1b2c3d", p.Home+"/later"
+				if tc.wait == "then" {
+					if err := os.Rename(scope, held); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if tc.wait == "unread" { // A DATABASE THAT IS NO FILE: the helper refuses it, exit 3
+					if err := os.MkdirAll(filepath.Dir(scope)+"/zz-unread/memory_state.sqlite", 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				waited := ""
+				if tc.wait != "" {
+					waited = "gw=$(( $(date +%s) - 241 )); gwj=" + map[bool]string{true: "cap_0", false: "cap_1"}[tc.wait == "other"] + "; "
+				}
 				store, err := os.ReadFile(filepath.Join(dir, tc.store+".sqlite"))
 				if err != nil {
 					t.Fatal(err)
@@ -220,9 +254,14 @@ func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				got := shellRun(t, sh, "GROK_AGENT_HOST_RUNTIME_DIR="+runtime+"; s="+session+"\n"+
-					strings.Replace(executor.OverConditions(p)["grok"], "{ grep", "cat '"+p.GrokLog()+".run' >> '"+p.GrokLog()+"'\nif { grep", 1)+"; then echo over; else echo on; fi")
-				if want := map[bool]string{true: "over\n", false: "on\n"}[tc.over]; got != want {
+				look := strings.Replace(executor.OverConditions(p)["grok"], "{ grep", "cat '"+p.GrokLog()+
+					".run' >> '"+p.GrokLog()+"'\nif { grep", 1) + "; then echo over; else echo on; fi\n"
+				script, want := look, map[bool]string{true: "over\n", false: "on\n"}[tc.over]
+				if tc.wait == "then" {
+					script, want = look+"mv '"+held+"' '"+scope+"'\n"+look, "over\n"+want
+				}
+				if got := shellRun(t, sh, waited+"GROK_AGENT_HOST_RUNTIME_DIR="+runtime+"; s="+session+"\n"+
+					script); got != want {
 					t.Errorf("the run is %q, want %q", got, want)
 				}
 			})
