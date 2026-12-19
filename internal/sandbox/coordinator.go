@@ -3012,8 +3012,11 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 // parks straight into reseed (the answer resumes either way).
 func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) error {
 	// ANSWERED WHILE HELD, its box never took the answer: parked answered and
-	// resumed on it at once, its question announced long since (ADR-0213).
+	// resumed on it at once. A QUESTION PUT WHILE HELD was announced then, once
+	// across engines: the park moves the run to awaiting on its row alone,
+	// which every live view reads back (ADR-0213).
 	heldAnswered := run.HeldAnswerUntaken()
+	announced := heldAnswered || run.JobHold().Put
 	// THE ANCHOR, taken BEFORE the announcement: nobody can answer before this
 	// instant, so an earlier reply is not its answer ([PendingRun.AskedAt]). A
 	// question put while held keeps the instant it was put at.
@@ -3026,7 +3029,7 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 		TraceID: run.TraceID, ParentSpanID: run.SpanID,
 	})
 	ev.Source = run.Role
-	if err := c.announceUnlessAnswered(ctx, heldAnswered, announcement, ev); err != nil {
+	if err := c.announceUnlessAnnounced(ctx, announced, announcement, ev); err != nil {
 		if unclaimErr := c.unclaim(ctx, run, parkUnannouncedDetail); unclaimErr != nil {
 			//nolint:nilerr // Deliberate, as at the record below: the
 			// claim did not go back, so the run has been ended and a
@@ -4567,11 +4570,11 @@ func (c *Coordinator) announceEnding(ctx context.Context, run PendingRun) error 
 	return nil
 }
 
-// announceUnlessAnswered publishes a park's announcement, unless the run parks
-// on an answer it was given while held, whose question was announced then.
-func (c *Coordinator) announceUnlessAnswered(ctx context.Context, answered bool,
+// announceUnlessAnnounced publishes a park's announcement, unless its question
+// was put while the run was held, and announced then.
+func (c *Coordinator) announceUnlessAnnounced(ctx context.Context, announced bool,
 	announcement types.ExecutorAsked, ev *events.Event) error {
-	if answered {
+	if announced {
 		return nil
 	}
 	return c.queue.Publish(ctx, topics.Event(announcement.EventType()), ev)

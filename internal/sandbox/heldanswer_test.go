@@ -297,7 +297,7 @@ func TestAReplyBeforeAHeldRunParksIsItsAnswer(t *testing.T) {
 // question still open as one answered ([PendingRun.AnsweredJob]).
 //
 // Mutations: drop a put question at every engine ending; park one at the cap;
-// leave the withdrawal out of the report.
+// leave the withdrawal out of the report; announce it again at the park.
 func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -335,6 +335,9 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 				if got := rig.get("t1"); len(calls) != 0 || got.Status != StatusAwaiting || got.Question == "" {
 					t.Errorf("resumed %d times, the run %q asking %q; want it parked on its put question",
 						len(calls), got.Status, got.Question)
+				}
+				if asked := rig.questions(); len(asked) != 1 || !asked[0].Held {
+					t.Errorf("announced %+v; want the question once, as it was put", asked)
 				}
 				return
 			}
