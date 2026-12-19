@@ -85,7 +85,7 @@ func TestAStopHookRemovesItsAsksMarkOnlyWhileItIsItsOwn(t *testing.T) {
 // already given), and a word answered under it is heeded not at all.
 //
 // Mutations: no check before a try; none as the record is written; none after
-// the engine's word, or one for an end alone.
+// the engine's word, or one for an end alone; none as the note is handed.
 func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
 	t.Parallel()
 	hold, end := told(`{"do":"hold","wait_seconds":60}`), told(`{"do":"end","why":"chosen"}`)
@@ -94,11 +94,13 @@ func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
 		answers []engineAnswer
 		at      int // the try under which the next job takes -asking, 0 for before the first
 		tries   int
+		hand    bool // taken instead as the note is handed, past the engine's word: its block is out
 	}{
 		"taken before it asks":             {answers: []engineAnswer{end}, at: 0, tries: 0},
 		"taken while the engine holds it":  {answers: []engineAnswer{hold, end}, at: 1, tries: 1},
 		"taken under the try that ends it": {answers: []engineAnswer{end}, at: 1, tries: 1},
 		"taken under the try that says":    {answers: []engineAnswer{say}, at: 1, tries: 1},
+		"taken as the note is handed":      {answers: []engineAnswer{say}, at: -1, tries: 1, hand: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -120,12 +122,13 @@ func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
 				rig := &stopRig{}
 				ask := rig.ask(e)
 				made := ask.holder
+				holders := 0
 				ask.holder = func(hc holdConfig, w io.Writer) (*holder, error) {
 					h, err := made(hc, w)
 					if err != nil {
 						return nil, err
 					}
-					if c.at == 0 {
+					if holders++; c.at == 0 || c.hand && holders == 2 {
 						take()
 					}
 					h.to.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -136,8 +139,9 @@ func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
 					})}
 					return h, nil
 				}
-				if out := b.fire(t.Context(), ask, b.stop); out != "" {
-					t.Errorf("an outlived hook answered %q, want nothing", out)
+				if out := b.fire(t.Context(), ask, b.stop); (out != "") != c.hand {
+					t.Errorf("an outlived hook answered %q; want its block only where it was out before the take",
+						out)
 				}
 				if got := len(e.all()); got != c.tries {
 					t.Errorf("an outlived hook tried %d times, want %d: none after the next job took -asking", got,

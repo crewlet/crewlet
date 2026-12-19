@@ -316,15 +316,27 @@ func createOnce(path string, b []byte) error {
 // once ([holder.delivered]), so a run that ends before its next report is
 // never resumed with an answer the note carried; and the agent's turn after it
 // beaten. A block that was not written leaves all three, so the note is said
-// again.
+// again; so does a hook its run outlived since the engine's word, as in
+// [stopAsk.ask], whose -say, tries and beat are the next job's.
 func (a stopAsk) handed(ctx context.Context, f flags, word holdWord, said int, stderr io.Writer) {
+	var mine func() error
+	if f.asking != "" {
+		mine = owned(f.asking, procMark(os.Getpid(), f.askingNonce), errHookOutlived)
+	}
+	h, made := a.holder(holdConfig{route: readHoldRoute(f.holdFile), tries: f.tries, said: said, name: "hook"}, stderr)
+	if mine != nil {
+		if out := mine(); out != nil {
+			fmt.Fprintf(stderr, "notehelper: the note handed goes unrecorded: %v\n", out)
+			return
+		}
+	}
 	if err := writeAtomic(f.say, []byte(strconv.Itoa(word.Said)+"\n")); err != nil {
 		fmt.Fprintf(stderr, "notehelper: the note's number could not be kept: %v\n", err)
 	}
-	h, err := a.holder(holdConfig{route: readHoldRoute(f.holdFile), tries: f.tries, said: said, name: "hook"}, stderr)
-	if err != nil {
-		fmt.Fprintf(stderr, "notehelper: the note given could not be recorded: %v\n", err)
+	if made != nil {
+		fmt.Fprintf(stderr, "notehelper: the note given could not be recorded: %v\n", made)
 	} else {
+		h.mine = mine
 		h.delivered(word.Said)
 	}
 	a.given(ctx, f, said, stderr)
