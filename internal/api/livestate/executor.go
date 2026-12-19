@@ -47,7 +47,7 @@ func runKey(turnID, launch string) string { return turnID + "|" + launch }
 // runEnding reports whether an event of this type ends a run's launch.
 func runEnding(eventType string) bool {
 	switch eventType {
-	case "executor_finished", "executor_failed", "executor_stopped":
+	case "executor_finished", "executor_failed", "executor_stopped", "executor_passes_over":
 		return true
 	}
 	return false
@@ -74,7 +74,16 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 		return endUnheld
 	}
 	switch env.Type {
-	case "executor_finished", "executor_failed", "executor_stopped":
+	case "executor_finished", "executor_failed", "executor_stopped", "executor_passes_over":
+		// A TURN THAT ENDED WHILE ITS HARNESS RUNS ITS PASSES after it keeps
+		// its entry, finishing, until their end is announced (ADR-0214).
+		if env.Type == "executor_finished" && flag(payload, "finishing") {
+			if held := s.executors[turnID]; held != nil && held.entry.LaunchID == str(payload, "launch_id") {
+				held.entry.Status, held.seen = ExecutorFinishing, s.clock()
+				held.entry.QuestionWaits = false
+			}
+			return endUnheld
+		}
 		// A FAILED OR STOPPED RUN LEAVES THE SET AS A FINISHED ONE DOES, at
 		// once, or a lost run reads as running until an age-out and a stop
 		// until the next reconcile. ONLY THE LAUNCH IT NAMES: a turn

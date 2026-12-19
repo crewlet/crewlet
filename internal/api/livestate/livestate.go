@@ -206,6 +206,8 @@ var executorEvents = map[string]struct{}{
 	"executor_finished": {},
 	"executor_failed":   {},
 	"executor_stopped":  {},
+
+	"executor_passes_over": {},
 }
 
 // agentLive is the incrementally-maintained state of one seat.
