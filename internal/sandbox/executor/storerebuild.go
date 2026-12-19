@@ -994,8 +994,10 @@ func (p *storePieces) WritePiece(text []byte, from, to int, marker bool) error {
 
 // windowBytes is the length of the stretches of each engine value the check
 // of a rebuilt store looks for ([checkRebuilt]): twelve, half again the
-// shortest value the scrub takes out ([minScrubBytes]), so a value cut
-// across a page's end is found by either part of twelve bytes or more.
+// shortest value the scrub takes out ([minScrubBytes]). A value cut across a
+// page's end is found by a part of twelve bytes or more, which one under 24
+// bytes may not leave: the check is a backstop behind the rebuild, which
+// writes no value unscrubbed, never its proof.
 const windowBytes = 12
 
 // checkRebuilt checks a rebuilt store's file byte by byte, its free space and
