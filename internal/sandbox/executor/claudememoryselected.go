@@ -20,8 +20,9 @@ const claudeMemoryEvent = "crewlet.claude_memory_selected"
 // an instructions record left (`in`, `out`, or `-` for no change).
 func (p Paths) claudeMemorySeen() string { return p.WorkDir() + "/claude-memory-seen" }
 
-// claudeMemoryStop is what tells a run's memory watcher to stop.
-func (p Paths) claudeMemoryStop() string { return p.WorkDir() + "/claude-memory-stop" }
+// claudeMemoryLooks is where a run's script keeps, for each record it reads
+// for its selector's traces, the inode and the bytes it has read of it.
+func (p Paths) claudeMemoryLooks() string { return p.WorkDir() + "/claude-memory-looks" }
 
 // claudeMemoryTraces is awk reading the selector's traces in a session's
 // record, its lines filtered to them first: a file it picked reaching a model
@@ -31,8 +32,9 @@ func (p Paths) claudeMemoryStop() string { return p.WorkDir() + "/claude-memory-
 // entry at the index's path puts it in, a `changed` record's `removed` naming
 // it takes it out, a whole one (a session's first, the first after a
 // compaction) without it leaves it out (measured on 2.1.330). A line before
-// since is not the run's; its time is its last `timestamp`, the record's own.
-// A string's quotes are escaped, so no tool's output holds a key these match.
+// since is not the run's; its time is its last `timestamp`, the record's own,
+// written after the attachment (the line's only one on 2.1.330, measured). A
+// string's quotes are escaped, so no tool's output holds a key these match.
 const claudeMemoryTraces = `{ t = $0; ts = ""; while ((i = index(t, "\"timestamp\":\"")) > 0) { t = substr(t, i + 13); ts = substr(t, 1, 24) }
   if (since != "" && ts < since) next }
 index($0, "\"attachment\":{\"type\":\"relevant_memories\"") { if (picks != "") print "pick"; next }
@@ -42,32 +44,44 @@ index($0, "\"attachment\":{\"type\":\"relevant_memories\"") { if (picks != "") p
   print ts " " st }`
 
 // claudeMemorySelected defines, for a run's script, what reads its memory
-// selector's traces off its session's record (s): cmtrace; cmscan, which notes
-// the run's own ([Paths.claudeMemorySeen]) from the records changed since its
-// last look, or all with an argument; and cmselected, which stops the
-// watcher ([claudeMemoryWatch]) and says whether the selector ran: a file
-// picked, or an index that held notes beside a topic file as the run began
-// (cm) left out at its end. Needless where a person's setting switches memory
-// off with such an index; it misses topic files with no index, or an empty
-// one, and a pick a trim dropped within a poll of its writing.
+// selector's traces off its session's record (s): cmtrace; cmlook, which notes
+// the run's own ([Paths.claudeMemorySeen]) from the whole lines a record gained
+// since its last look, from its start where it shrank or another file took its
+// name, as a trim's rename does, and whole where it is past [countHeld]; cmscan,
+// a look at each; and cmselected, which stops the watcher ([claudeMemoryWatch])
+// and says whether the selector ran: a file picked, or an index that held notes
+// beside a topic file as the run began (cm) left out at its end. A first look
+// reads a record whole, the time bounding it, so no write is lost to a clock's
+// tick. Needless where a person's setting switches memory off with such an
+// index; it misses topic files with no index, or an empty one, and a pick a
+// trim dropped within a poll of its writing.
 func claudeMemorySelected(paths Paths) string {
 	q := shellword.Quote
 	main := claudeSessionFile(paths)
 	seen := q(paths.claudeMemorySeen())
+	looks := q(paths.claudeMemoryLooks())
 	agents := q(paths.ClaudeConfigDir()+"/projects/"+claudeProjectDir) + `/"$s"/subagents`
 	ix := q(`"` + paths.claudeMemoryDir() + "/" + claudeMemoryIndex + `"`)
-	stamp := q(paths.claudeMemorySeen() + ".at")
+	picks, instructions := q(`"attachment":{"type":"relevant_memories"`), q(`"attachment":{"type":"instructions"`)
 	return `cmtrace() { awk -v since="$1" -v picks="$2" -v ix=` + ix + ` '` + claudeMemoryTraces + `'; }
-cmscan() { if [ -n "${1-}" ]; then set --; else set -- -newer ` + stamp + `; fi; : > ` + stamp + `.next
-{ if [ -n "$(find ` + main + ` -prune -type f "$@" 2> /dev/null)" ] && crplain ` + main + `; then
-grep -a -F -e '"attachment":{"type":"relevant_memories"' -e '"attachment":{"type":"instructions"' ` + main +
-		` 2> /dev/null | cmtrace "$ck" 1; fi
-find ` + agents + ` -name '*.jsonl' -type f "$@" -exec grep -a -h -F '"attachment":{"type":"relevant_memories"' {} + 2> /dev/null |
-  cmtrace "$ck" 1
-} >> ` + seen + `; mv -f ` + stamp + `.next ` + stamp + `; }
-cmselected() { [ -z "${cmw-}" ] || { : > ` + q(paths.claudeMemoryStop()) + `; wait "$cmw" 2> /dev/null; cmw=; }
-cmscan all; ! grep -q '^pick$' ` + seen + ` || return 0
-[ -n "${cm-}" ] && [ ` + main + ` -nt ` + q(paths.SessionRecord()) + ` ] || return 1
+cmlook() { cmf=$1 cmo=$2; shift 2; crplain "$cmf" || return 0
+cmi=$(ls -i "$cmf" 2> /dev/null) && cmz=$(wc -c < "$cmf" | tr -d ' ') || return 0
+cmi=${cmi#"${cmi%%[! ]*}"}; cmi=${cmi%% *}; cmj=; cmq=0; [ ! -f "$cmo" ] || read -r cmj cmq < "$cmo" || :
+` + countHeld("cmz") + ` || { grep -a -F "$@" "$cmf" | cmtrace "$ck" 1 >> ` + seen + `; return 0; }
+{ [ "$cmj" = "$cmi" ] && ` + countHeld("cmq") + ` && [ "$cmq" -le "$cmz" ]; } || cmq=0
+cmc=$(mktemp "$cmo.XXXXXX") || return 0
+tail -c +$((cmq + 1)) "$cmf" 2> /dev/null | head -c $((cmz - cmq)) > "$cmc"; cmn=$(wc -c < "$cmc" | tr -d ' '); cml=0
+[ "$(tail -c 1 "$cmc" | wc -l | tr -d ' ')" = 1 ] || cml=$(tail -n 1 "$cmc" | wc -c | tr -d ' ')
+` + countHeld("cmn") + ` && ` + countHeld("cml") + ` && cmr=$((cmn - cml)) &&
+head -c "$cmr" "$cmc" | grep -a -F "$@" | cmtrace "$ck" 1 >> ` + seen + ` && printf '%s %s\n' "$cmi" $((cmq + cmr)) > "$cmo"
+rm -f "$cmc"; }
+cmscan() { mkdir -p ` + looks + ` || return 0; cmlook ` + main + ` ` + looks + `/main -e ` + picks + ` -e ` + instructions + `
+find ` + agents + ` -name '*.jsonl' -type f 2> /dev/null | while IFS= read -r cf; do
+  cmlook "$cf" ` + looks + `/"a-${cf##*/}" -e ` + picks + `; done; }
+cmwrote() { ls -i ` + main + ` 2> /dev/null; wc -c < ` + main + ` 2> /dev/null; }
+cmselected() { [ -z "${cmw-}" ] || { kill "$cmw" 2> /dev/null; cmw=; }
+cmscan; ! grep -q '^pick$' ` + seen + ` || return 0
+[ -n "${cm-}" ] && [ "$(cmwrote)" != "$cw" ] || return 1
 cms=$(grep -E '^[0-9][^ ]* (in|out)$' ` + seen + ` | sort | tail -n 1); cms=${cms##* }; [ "${cms:-$cp}" != in ]; }
 `
 }
@@ -76,7 +90,8 @@ cms=$(grep -E '^[0-9][^ ]* (in|out)$' ` + seen + ` | sort | tail -n 1); cms=${cm
 // harness starts, what its selector mark starts from: as cp, the index's state
 // the session's instructions records leave; as ck, the second the run's records
 // begin at, BY TIME, NEVER BY LINE, since a compaction trims the transcript to
-// the history from it on and renames that over it ([claudeLocalGCFloor]); and
+// the history from it on and renames that over it ([claudeLocalGCFloor]); as cw,
+// the record's inode and size, which a harness that wrote nothing leaves; and
 // as cm, from [claudeSelectorFloor] on, whether the index held notes beside a
 // topic file, without which the selector asks nothing (measured).
 func claudeMemoryBefore(paths Paths) string {
@@ -84,8 +99,7 @@ func claudeMemoryBefore(paths Paths) string {
 	main := claudeSessionFile(paths)
 	return `cp=; ! crplain ` + main + ` || cp=$(grep -a -F '"attachment":{"type":"instructions"' ` + main + ` 2> /dev/null |
   cmtrace '' '' | grep -v ' -$' | tail -n 1); cp=${cp##* }
-ck=$(date -u +%Y-%m-%dT%H:%M:%S); : > ` + q(paths.claudeMemorySeen()) + `; : > ` + q(paths.claudeMemorySeen()+".at") +
-		`; rm -f ` + q(paths.claudeMemoryStop()) + `
+ck=$(date -u +%Y-%m-%dT%H:%M:%S); cw=$(cmwrote); : > ` + q(paths.claudeMemorySeen()) + `; rm -rf ` + q(paths.claudeMemoryLooks()) + `
 cm=; if at ` + floorArgs(claudeSelectorFloor) + `; then [ ! -s ` + q(paths.claudeMemoryDir()+"/"+claudeMemoryIndex) +
 		` ] || ! find ` + q(paths.claudeMemoryDir()) + ` -type f -name '*.md' ! -name ` + q(claudeMemoryIndex) +
 		` 2> /dev/null | grep -q . || cm=1; fi`
@@ -94,9 +108,9 @@ cm=; if at ` + floorArgs(claudeSelectorFloor) + `; then [ ! -s ` + q(paths.claud
 // claudeMemoryWatch is the watcher beside a run's harness that notes its
 // selector's traces as they appear, each [spawnedRecordsPoll], until
 // cmselected stops it: a trim drops only what was written within a poll of it.
-func claudeMemoryWatch(paths Paths) string {
-	return `( while [ ! -e ` + shellword.Quote(paths.claudeMemoryStop()) + ` ] && kill -0 $$ 2> /dev/null; do cmscan; sleep ` +
-		spawnedRecordsPoll + `; done ) &
-cmw=$!
+// Only from [claudeLocalGCFloor] on, where a run's transcript is trimmed.
+func claudeMemoryWatch() string {
+	return `cmw=; if at ` + floorArgs(claudeLocalGCFloor) + `; then ( while kill -0 $$ 2> /dev/null; do cmscan; sleep ` +
+		spawnedRecordsPoll + `; done ) & cmw=$!; fi
 `
 }

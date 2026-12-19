@@ -280,7 +280,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// EVERY SUB-AGENT'S TRANSCRIPT NAMED for the count ([claudeThreads]) as
 	// the run goes, and once more when its harness is gone, for its collection.
 	watched, unwatched := threadsWatch()
-	b.WriteString(claudeThreads(paths) + watched + claudeMemoryWatch(paths))
+	b.WriteString(claudeThreads(paths) + watched + claudeMemoryWatch())
 	b.WriteString(guardBefore)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	b.WriteString(unwatched + "crthreads .last\n" + unwatch + claudeOverLine(paths))

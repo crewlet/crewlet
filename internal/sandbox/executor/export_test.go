@@ -649,7 +649,10 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	s := "s=" + q(session) + "\n"
 	switch h.Name() {
 	case ClaudeCodeName:
-		return s + claudeRelease + "printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead +
+		// The release as `claude --version` prints it, the newest read or
+		// crrelease's where a case sets one, so no case runs the machine's claude.
+		return s + "claude() { echo \"${crrelease:-2.1.330} (Claude Code)\"; }\n" + claudeRelease +
+				"printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead +
 				claudeMemorySelected(p) + claudeTotalsBefore(p),
 			"claudeended() {\n" + claudeEndedRead(p) + "\n}\nclaudeended\n"
 	case CodexName:
