@@ -36,8 +36,9 @@ export const KINDS = Object.freeze({
 })
 
 // The closed lists an event's members are read against: a key event names a
-// key that types no text, or, under Alt, Control or Meta (SHORTCUT), a
-// letter's or digit's key by its place, whatever the person's layout.
+// key that types no text, or, under Alt, Control or Meta (SHORTCUT), a key
+// that types a character, by its place on Playwright's US layout, whatever the
+// person's layout (internal/browser's KeyCode).
 export const MOUSE_ACTIONS = Object.freeze(["move", "down", "up", "click"])
 export const BUTTONS = Object.freeze(["left", "middle", "right"])
 export const MODIFIERS = Object.freeze(["Alt", "Control", "Meta", "Shift"])
@@ -53,6 +54,8 @@ export const NAMED_KEYS = Object.freeze([
 export const KEY_CODES = Object.freeze([
   ...Array.from({ length: 26 }, (_, i) => `Key${String.fromCharCode(65 + i)}`),
   ...Array.from({ length: 10 }, (_, i) => `Digit${i}`),
+  ...["Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Comma", "Period"],
+  ...["Slash", "Backquote", "Space", "NumpadDivide", "NumpadMultiply", "NumpadSubtract", "NumpadAdd"],
 ])
 export const TEXT_SOURCES = Object.freeze(["typed", "paste", "ime"])
 const SHORTCUT = Object.freeze(["Alt", "Control", "Meta"])
@@ -968,15 +971,15 @@ function untyped(found, chars, source) {
 
 // OPENING is the keys that open each picker the guard names from its field,
 // focused, as measured on both pins: on a date or time input's segments,
-// ArrowDown under Alt and F4 under any modifiers; on its indicator, which a
-// Tab reaches, Enter but under Alt, Control or Meta; on a colour input, that
-// Enter; on a popup select, ArrowDown or ArrowUp under Alt, F4 but under Alt
-// or Control, and that Enter. A key let go opens none, nor do the others
-// there; a space opens each (untyped).
+// ArrowDown under Alt, and F4 and Space under any modifiers; on its indicator,
+// which a Tab reaches, Enter but under Alt, Control or Meta; on a colour
+// input, that Enter and Space under any; on a popup select, ArrowDown or
+// ArrowUp under Alt, F4 but under Alt or Control, and that Enter. A key let go
+// opens none, nor do the others there; a space typed opens each (untyped).
 const OPENING = Object.freeze({
-  calendar: Object.freeze([{ key: "ArrowDown", needs: "Alt" }, { key: "F4" }]),
+  calendar: Object.freeze([{ key: "ArrowDown", needs: "Alt" }, { key: "F4" }, { key: "Space" }]),
   indicator: Object.freeze([{ key: "Enter", unless: SHORTCUT }]),
-  colour: Object.freeze([{ key: "Enter", unless: SHORTCUT }]),
+  colour: Object.freeze([{ key: "Enter", unless: SHORTCUT }, { key: "Space" }]),
   menu: Object.freeze([
     { key: "ArrowDown", needs: "Alt" },
     { key: "ArrowUp", needs: "Alt" },
@@ -986,14 +989,14 @@ const OPENING = Object.freeze({
 })
 
 // opens is whether e, a key event on a field whose picker the guard named,
-// opens it (OPENING).
+// opens it (OPENING), its key named or by its place.
 function opens(picker, e) {
   const keys = OPENING[picker]
   if (keys === undefined || e.action === "up") return false
   const held = e.modifiers ?? []
   return keys.some(
     (k) =>
-      k.key === e.key &&
+      k.key === (e.key ?? e.code) &&
       (k.needs === undefined || held.includes(k.needs)) &&
       !(k.unless ?? []).some((m) => held.includes(m)),
   )

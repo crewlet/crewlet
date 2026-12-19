@@ -138,6 +138,12 @@ function edit(sink: Element, inputType: string, data: string | null = null, isCo
   return !sink.dispatchEvent(e);
 }
 
+/** e, as a browser stamps it at ms. */
+function at<E extends Event>(e: E, ms: number): E {
+  Object.defineProperty(e, "timeStamp", { value: ms });
+  return e;
+}
+
 const key = (name: string, modifiers?: BrowserModifier[]) => ({
   kind: "key",
   action: "press",
@@ -188,6 +194,7 @@ test("every captured key is claimed, and no page chord acts on it", () => {
     press(sink, { key: "k", code: "KeyK", ctrlKey: true }),
     press(sink, { key: ".", code: "Period", ctrlKey: true }),
     press(sink, { key: "\\", code: "Backslash", ctrlKey: true }),
+    press(sink, { key: "§", code: "IntlBackslash", ctrlKey: true }),
     press(sink, { key: "Escape", code: "Escape" }),
     !fireEvent.keyUp(sink, { key: "Escape", code: "Escape" }),
     press(sink, { key: "Tab", code: "Tab", shiftKey: true }),
@@ -199,6 +206,8 @@ test("every captured key is claimed, and no page chord acts on it", () => {
   for (const chord of Object.values(chords)) expect(chord).not.toHaveBeenCalled();
   expect(pushed).toEqual([
     [code("KeyK", ["Control"])],
+    [code("Period", ["Control"])],
+    [code("Backslash", ["Control"])],
     [key("Escape")],
     [key("Tab", ["Shift"])],
     [key("ArrowDown")],
@@ -521,6 +530,120 @@ test("a Mac's Option is no AltGr, though Firefox there reports it as one", () =>
   ]);
 });
 
+// A SHORTCUT GOES BY THE BOX'S KEY TYPING WHAT THE PERSON'S TYPED UNDER THE
+// SHIFT HELD, the box's keyboard being a US layout: a US keyboard's each by its
+// own place, Shift kept; another layout's by the US key typing its character, a
+// German Control+- as Control+-, the keypad's where only it does; a keypad
+// digit by its digit; the digit row by its place on every layout, whatever it
+// types; another key by its place, and one with none nowhere. A Mac's Control+'
+// goes as Quote's, Chrome there typing nothing for it; punctuation typed, text.
+//
+// Mutation: read punctuation by its place alone, and a German Control+- goes as
+// Control+/; the digit row by its character, and AZERTY's Control+3 and 4 both
+// go as Control+'; skip the own key, and the keypad's minus goes as the main
+// one; or match either Shift, and a French Control+: goes as Control+;.
+test("a shortcut goes by the box's key typing what the person's key typed", () => {
+  const { sink } = mount();
+  const shortcuts: [KeyboardEventInit & { code: string }, ReturnType<typeof code> | null][] = [
+    // A US keyboard's.
+    [{ key: "/", code: "Slash", ctrlKey: true }, code("Slash", ["Control"])],
+    [
+      { key: "?", code: "Slash", ctrlKey: true, shiftKey: true },
+      code("Slash", ["Control", "Shift"]),
+    ],
+    [{ key: "[", code: "BracketLeft", ctrlKey: true }, code("BracketLeft", ["Control"])],
+    [{ key: "\\", code: "Backslash", ctrlKey: true }, code("Backslash", ["Control"])],
+    [{ key: "'", code: "Quote", ctrlKey: true }, code("Quote", ["Control"])],
+    [{ key: "`", code: "Backquote", ctrlKey: true }, code("Backquote", ["Control"])],
+    [{ key: "=", code: "Equal", ctrlKey: true }, code("Equal", ["Control"])],
+    [{ key: " ", code: "Space", ctrlKey: true }, code("Space", ["Control"])],
+    [{ key: ".", code: "Period", altKey: true }, code("Period", ["Alt"])],
+    [{ key: ",", code: "Comma", metaKey: true }, code("Comma", ["Meta"])],
+    [
+      { key: "*", code: "Digit8", ctrlKey: true, shiftKey: true },
+      code("Digit8", ["Control", "Shift"]),
+    ],
+    [{ key: "+", code: "NumpadAdd", ctrlKey: true }, code("NumpadAdd", ["Control"])],
+    [{ key: "-", code: "NumpadSubtract", ctrlKey: true }, code("NumpadSubtract", ["Control"])],
+    [{ key: "/", code: "NumpadDivide", ctrlKey: true }, code("NumpadDivide", ["Control"])],
+    [{ key: "7", code: "Numpad7", ctrlKey: true }, code("Digit7", ["Control"])],
+    [{ key: ".", code: "NumpadDecimal", ctrlKey: true }, code("Period", ["Control"])],
+    // A German keyboard's - and +, and its ü, which no US key types; its digit row's " and /.
+    [{ key: "-", code: "Slash", ctrlKey: true }, code("Minus", ["Control"])],
+    [{ key: "+", code: "BracketRight", ctrlKey: true }, code("NumpadAdd", ["Control"])],
+    [{ key: "ü", code: "BracketLeft", ctrlKey: true }, code("BracketLeft", ["Control"])],
+    [
+      { key: '"', code: "Digit2", ctrlKey: true, shiftKey: true },
+      code("Digit2", ["Control", "Shift"]),
+    ],
+    [
+      { key: "/", code: "Digit7", ctrlKey: true, shiftKey: true },
+      code("Digit7", ["Control", "Shift"]),
+    ],
+    // A French keyboard's comma where US has M; its digit row's ", ' and _; its colon where US
+    // has a period, which US types only under Shift.
+    [{ key: ",", code: "KeyM", ctrlKey: true }, code("Comma", ["Control"])],
+    [{ key: '"', code: "Digit3", ctrlKey: true }, code("Digit3", ["Control"])],
+    [{ key: "'", code: "Digit4", ctrlKey: true }, code("Digit4", ["Control"])],
+    [{ key: "_", code: "Digit8", ctrlKey: true }, code("Digit8", ["Control"])],
+    [{ key: ":", code: "Period", ctrlKey: true }, code("Period", ["Control"])],
+    // A British backslash.
+    [{ key: "\\", code: "IntlBackslash", ctrlKey: true }, code("Backslash", ["Control"])],
+    // A key typing nothing a US key types under the Shift held, with no place there.
+    [{ key: "§", code: "IntlBackslash", ctrlKey: true }, null],
+    [{ key: "<", code: "IntlBackslash", ctrlKey: true }, null],
+  ];
+  for (const [held, sent] of shortcuts) {
+    pushed = [];
+    const claimed = press(sink, held);
+    expect({ held, claimed, pushed }).toEqual({
+      held,
+      claimed: true,
+      pushed: sent ? [[sent]] : [],
+    });
+  }
+
+  pushed = [];
+  expect(press(sink, { key: "/", code: "Slash" })).toBe(false);
+  expect(edit(sink, "insertText", "/")).toBe(true);
+  expect(press(sink, { key: "?", code: "Slash", shiftKey: true })).toBe(false);
+  expect(edit(sink, "insertText", "?")).toBe(true);
+  expect(pushed).toEqual([[text("/", "typed")], [text("?", "typed")]]);
+
+  onAMac();
+  pushed = [];
+  expect(press(sink, { key: "'", code: "Quote", ctrlKey: true })).toBe(true);
+  expect(press(sink, { key: "/", code: "Slash", metaKey: true })).toBe(true);
+  expect(press(sink, { key: "÷", code: "Slash", metaKey: true, altKey: true })).toBe(true);
+  expect(press(sink, { key: "*", code: "Digit8", metaKey: true, shiftKey: true })).toBe(true);
+  expect(pushed).toEqual([
+    [code("Quote", ["Control"])],
+    [code("Slash", ["Control"])],
+    [code("Slash", ["Alt", "Control"])],
+    [code("Digit8", ["Control", "Shift"])],
+  ]);
+});
+
+// A SHORTCUT ON PUNCTUATION, SPACE OR THE KEYPAD GOES WITH WHEN ITS KEY WENT
+// DOWN, as its DOM event says, as a letter's does, whichever key of the box's
+// it goes as: the outbox counts a busy page's wait to read it from there.
+//
+// Mutation: push a shortcut with no instant, or with the one its handler runs
+// at, and its batch dates from nothing the person did.
+test("a shortcut on punctuation, Space or the keypad goes with when its key went down", () => {
+  const { sink } = mount();
+  const shortcuts: [number, KeyboardEventInit, ReturnType<typeof code>][] = [
+    [5, { key: "/", code: "Slash", ctrlKey: true }, code("Slash", ["Control"])],
+    [9, { key: " ", code: "Space", ctrlKey: true }, code("Space", ["Control"])],
+    [14, { key: "+", code: "NumpadAdd", ctrlKey: true }, code("NumpadAdd", ["Control"])],
+    // A German keyboard's minus, on the key US has its slash on.
+    [20, { key: "-", code: "Slash", ctrlKey: true }, code("Minus", ["Control"])],
+  ];
+  for (const [ms, held] of shortcuts) fireEvent(sink, at(createEvent.keyDown(sink, held), ms));
+  expect(pushed).toEqual(shortcuts.map(([, , sent]) => [sent]));
+  expect(instants).toEqual([5, 9, 14, 20]);
+});
+
 // SPACE IS A CHARACTER, typed as one: its key is left to the sink, which
 // commits it as text, as every other character the person types. The box
 // presses each as its key where the focus takes keys alone, so it scrolls a
@@ -543,8 +666,8 @@ test("Space goes as text", () => {
 // it: a letter under Shift goes as the text Shift made of it, a plain space
 // as itself, an edit that commits more than the space as its text, and a
 // space an edit commits with no key gone down for it (a phone's) is plain, as
-// is one after a Shift+Space the capture claims (Control held), and a plain
-// Space's after one an input method took, committing nothing.
+// is one after a Shift+Space the capture sends as a shortcut (Control held),
+// and a plain Space's after one an input method took, committing nothing.
 //
 // Mutation: send a space under Shift as a plain one; say Shift on whatever
 // its key commits; mark a key the capture claims; keep the mark past the
@@ -576,6 +699,7 @@ test("a space typed under Shift says Shift, and no other text does", () => {
     [text(". ", "typed")],
     [shiftSpace],
     [text(" ", "typed")],
+    [code("Space", ["Control", "Shift"])],
     [text(" ", "typed")],
     [text(" ", "typed")],
   ]);
@@ -1212,11 +1336,6 @@ test("capture never opens a layer", () => {
 test("each event goes with when its DOM event says the person did it", () => {
   const { sink, picture } = mount();
   const field = screen.getByLabelText<HTMLTextAreaElement>("words");
-  /** e, as a browser stamps it at ms. */
-  const at = <E extends Event>(e: E, ms: number): E => {
-    Object.defineProperty(e, "timeStamp", { value: ms });
-    return e;
-  };
   const down = (ms: number, init: KeyboardEventInit & { keyCode?: number }, on: Element = sink) =>
     fireEvent(on, at(createEvent.keyDown(on, init), ms));
   const up = (ms: number, init: KeyboardEventInit & { keyCode?: number }) =>

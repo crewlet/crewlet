@@ -774,6 +774,8 @@ var contract = []Entry{
 		"internal/browser.TestTheDashboardBuildsEveryEventAsTheBoxReadsIt"},
 	{"BROWSER_KEY_CODES", ReadLiteral,
 		"internal/browser.TestTheDashboardBuildsEveryEventAsTheBoxReadsIt"},
+	{"BROWSER_KEY_CHARACTERS", ReadLiteral,
+		"internal/browser/boxhelper/control.TestEachKeyAShortcutNamesReachesThePageBearingItsCharacters"},
 	{"BROWSER_TEXT_SOURCES", ReadLiteral,
 		"internal/browser.TestTheDashboardBuildsEveryEventAsTheBoxReadsIt"},
 	{"BROWSER_MODIFIERS", ReadLiteral,

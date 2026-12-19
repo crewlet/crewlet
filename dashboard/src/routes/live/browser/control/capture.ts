@@ -44,13 +44,21 @@
  * key whose press went elsewhere (to the button that brought focus here, to an
  * input method) repeats nowhere, since the page was never given its press. A
  * bare modifier never goes alone, but rides the events it is held through,
- * and the box keeps it down until a later event names others. A letter or
- * digit held with Control or Meta, or with Alt off an Apple platform, goes by
- * its place (`code`), a shortcut, AltGr's characters and a Mac's Option ones
- * going as the text they type (a Mac has no AltGr, though Firefox there
- * reports Option as one); a shortcut on a key the route names no code for
- * (punctuation, Space) goes nowhere. A key an input method reports as 229
- * goes by what it does to the text.
+ * and the box keeps it down until a later event names others. A key held with
+ * Control or Meta, or with Alt off an Apple platform, a shortcut, goes by its
+ * place (`code`) on the box's keyboard, a US layout: the key typing there what
+ * the person's typed under the Shift they hold (a letter, a digit,
+ * punctuation, Space or a keypad operator), so a German Control+- reaches the
+ * page as Control+-, never as the US key in its place, Control+/ ([codeOf]).
+ * The digit row goes by its place on every layout, its digits being there
+ * (AZERTY's under Shift), where a page reads a shortcut by its digit: AZERTY's
+ * Control+3 reaches the page so, though its key types a quote, and so does a
+ * German Control+Shift+7, never as its slash, which only the keypad's slash
+ * key sends. A key typing none of those goes by its own place, a Cyrillic
+ * letter's by the Latin one there, and one with none (an ISO keyboard's extra
+ * key) goes nowhere. AltGr's characters and a Mac's Option ones go as the
+ * text they type (a Mac has no AltGr, though Firefox there reports Option as
+ * one). A key an input method reports as 229 goes by what it does to the text.
  *
  * Command goes as Control, the box being Chromium on Linux, whose shortcuts
  * are Control's. Of a Mac's key bindings, which that Chromium binds otherwise
@@ -88,9 +96,9 @@
  * selection out as the page expects, and what it holds was the page's.
  *
  * Space and every other character go as the text the sink commits, an input
- * method's once, at its commit, since the engine's keys name no Space, and a
- * letter only as a shortcut. The box puts text into the field in focus; where
- * the focus takes keys alone (a page, a button, a video) it presses each
+ * method's once, at its commit, since the engine names a key typing a
+ * character only as a shortcut's. The box puts text into the field in focus;
+ * where the focus takes keys alone (a page, a button, a video) it presses each
  * character as its key, once the outbox has the person's word for that page,
  * so Space scrolls and a page's own `/` or `j` works. It presses no paste
  * there, whose characters would be keys the person never pressed, so each text
@@ -131,6 +139,7 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  BROWSER_KEY_CHARACTERS,
   BROWSER_KEY_CODES,
   BROWSER_MAX_CLICKS,
   BROWSER_MODIFIERS,
@@ -309,8 +318,8 @@ const MAC_CHORDS: Partial<Record<string, MacChord>> = {
   // line (O), an Enter pressed for it being the field's own, which may submit a form or send a
   // message; or centres the selection (L), which Chrome and Firefox on a Mac do not do either.
   // Each goes as its keys, which the page hears, as a terminal binding them would; of them
-  // Linux binds only Y in a field, to redo. A quote under Control, typed straight on a Mac but
-  // by no Chromium, goes nowhere, as does any shortcut on a key the route names no code for.
+  // Linux binds only Y in a field, to redo. So does a quote under Control, typed straight on a
+  // Mac but by no Chromium, which types nothing on the box either.
 };
 
 /** The Linux chord a Mac's binding of the key named goes as ([MAC_CHORDS]); null for any other. */
@@ -348,9 +357,9 @@ function namedKey(key: NamedKey, e: Held): Chord {
 }
 
 /**
- * A letter's or digit's event as the box takes it: a Mac's binding
- * ([MAC_CHORDS]) as Linux's chord, and any other as a shortcut by its place,
- * with the modifiers e holds.
+ * A shortcut's event as the box takes it: a Mac's binding ([MAC_CHORDS]) as
+ * Linux's chord, and any other by its key's place ([codeOf]), with the
+ * modifiers e holds.
  */
 function shortcutKey(
   code: KeyCode,
@@ -400,13 +409,36 @@ function clipboardOf(key: Kind<"key">, e: Held): "copy" | "cut" | "paste" | unde
   return MAC_PASTES.has(chord) ? "paste" : CLIPBOARD[chord];
 }
 
-/** The key a shortcut names by its place: the letter or digit typed, else the key's own place. */
-function codeOf(e: { key: string; code: string }): KeyCode | null {
+/** The box's keys typing a character but a letter or a digit, each with what it types, then under Shift. */
+const CHARACTER_KEYS = Object.entries(BROWSER_KEY_CHARACTERS) as [KeyCode, string][];
+
+/** Whether chars, a key's, holds char: as typed under shift, or either way where shift is left out. */
+function types(chars: string, char: string, shift?: boolean): boolean {
+  const [plain, shifted = plain] = [...chars];
+  return shift === undefined
+    ? char === plain || char === shifted
+    : char === (shift ? shifted : plain);
+}
+
+/**
+ * The key a shortcut names by its place on the box's US layout: the letter or
+ * digit typed; else a digit row's key by its own place, whatever it types;
+ * else the key typing the character typed, the person's own where it does
+ * (the keypad's staying the keypad's), else one typing it under the Shift
+ * they hold; else the key's own place, as where only the other Shift types
+ * it, the key bearing it typing another character there. Shift stays as
+ * held: the box presses no modifier the person did not.
+ */
+function codeOf(e: { key: string; code: string; shiftKey: boolean }): KeyCode | null {
   const typed = e.key.length === 1 ? e.key.toUpperCase() : "";
-  let code = e.code;
-  if (/^[A-Z]$/.test(typed)) code = `Key${typed}`;
-  else if (/^\d$/.test(typed)) code = `Digit${typed}`;
-  return CODES.has(code) ? (code as KeyCode) : null;
+  if (/^[A-Z]$/.test(typed)) return `Key${typed}` as KeyCode;
+  if (/^\d$/.test(typed)) return `Digit${typed}` as KeyCode;
+  const own = CODES.has(e.code) ? (e.code as KeyCode) : null;
+  if (/^Digit\d$/.test(e.code)) return own;
+  const typing =
+    CHARACTER_KEYS.find(([code, chars]) => code === e.code && types(chars, e.key)) ??
+    CHARACTER_KEYS.find(([, chars]) => types(chars, e.key, e.shiftKey));
+  return typing ? typing[0] : own;
 }
 
 /** text as the box takes it: its line ends as line feeds, and no control but those and the tab. */
