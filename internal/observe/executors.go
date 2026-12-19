@@ -133,6 +133,14 @@ func SandboxRecords(runs []sandbox.PendingRun) []livestate.ExecutorRecord {
 			LaunchID:        run.LaunchID,
 			HeldCall:        heldCallOf(run.HeldCall),
 		}
+		// A RUNNING RUN'S QUESTION is a person's to answer only once it is put
+		// and while it is unanswered (ADR-0213): one recorded on its way to a
+		// park, or answered and not yet taken, waits on nobody.
+		entry.QuestionWaits = run.QuestionWaits()
+		if status == livestate.ExecutorRunning && !run.AwaitsHeldAnswer(run.LaunchID) {
+			entry.Question, entry.QuestionContext, entry.Decision, entry.Audience = "", "", nil, ""
+			entry.AudienceHandles = nil
+		}
 		// HELD, NOT STAMPED — the reading the pause reaper acts on and the
 		// `executors` board draws, so a parked run whose pause instant
 		// never reached its row still reads as held.

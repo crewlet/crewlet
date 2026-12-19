@@ -127,6 +127,9 @@ type Config struct {
 	// Effort is the reasoning effort passed through the profile's effort args.
 	// Empty passes none, and the harness runs at its own default.
 	Effort string
+	// Workflows is the entry's `workflows`: its executor runs may start the
+	// harness's own multi-agent workflows ([Provider.Workflows]).
+	Workflows bool
 	// Harness names the built-in profile.
 	Harness string
 	// StateDir is the resolved state directory. The harness keeps its login and
@@ -171,15 +174,17 @@ type Config struct {
 
 // Provider is a harness behind the language-model contract.
 type Provider struct {
-	key     string
-	model   string
-	effort  string
-	harness string
-	profile harnessprofile.Profile
-	ws      *Workspace
-	env     map[string]string
-	auth    Auth
-	timeout time.Duration
+	key    string
+	model  string
+	effort string
+	// workflows is [Config.Workflows].
+	workflows bool
+	harness   string
+	profile   harnessprofile.Profile
+	ws        *Workspace
+	env       map[string]string
+	auth      Auth
+	timeout   time.Duration
 
 	// routes is the env's routes, read once by [New] ([readRoutes]): what
 	// [Provider.EntryID] is built from.
@@ -289,6 +294,7 @@ func New(cfg Config) (*Provider, error) {
 		bundleConfigured: cfg.CredentialBundleConfigured,
 		model:            cfg.Model,
 		effort:           cfg.Effort,
+		workflows:        cfg.Workflows,
 		harness:          cfg.Harness,
 		profile:          profile,
 		ws:               ws,
@@ -332,6 +338,11 @@ func (p *Provider) ModelArgument() string { return p.profile.ModelArgument(p.mod
 // Effort is the entry's reasoning effort, empty for the harness's default. An
 // executor run of the same harness in a box is handed it too.
 func (p *Provider) Effort() string { return p.effort }
+
+// Workflows is whether the entry turns on its harness's own multi-agent
+// workflows, for the executor runs launched on it alone; a call on this host
+// never starts one.
+func (p *Provider) Workflows() bool { return p.workflows }
 
 // Profile is the resolved profile, for `crewlet llm doctor`.
 func (p *Provider) Profile() harnessprofile.Profile { return p.profile }

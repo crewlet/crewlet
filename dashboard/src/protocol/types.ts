@@ -313,6 +313,9 @@ export interface EventRecord {
  */
 export interface ExecutorAnswerPayload {
   delegated_rule?: number;
+  /** What the answer became; `withdrawn` is no answer, but a question the
+   *  engine withdrew as it ended its run at the turn's cap (ADR-0213). */
+  outcome?: string;
 }
 
 export interface EventsPage {
@@ -948,6 +951,10 @@ export interface ExecutorEntry {
    *  never null, on an open question. */
   decision?: WorkDecision;
   audience?: string;
+  /** Whether the question waits on a person: the run is parked on it, or held
+   *  with it put while it still works (ADR-0213), which `status` alone does not
+   *  say. */
+  question_waits: boolean;
   /** The item the launching turn is charged to, when it is on one. */
   work_item?: WorkItemRef | null;
   /** The node driving the run. */
@@ -1093,21 +1100,24 @@ export interface ExecutorRow {
   /**
    * The answers the run's question let go of, by the id of the delivery each
    * arrived in (`answer_executor` answers it as `answer_id`): an answer here was
-   * not used, and the run waits on its question again. Absent on a row from an
-   * engine that does not say.
+   * not used, and the run waits on its question again. Always sent.
    */
-  declined_answers?: string[];
+  declined_answers: string[];
   /**
    * The answer recorded on the run, by the deliveries it arrived in, who gave
    * it and when. The first recorded answer wins: an answer whose id is not
    * here was not used. Empty on a run with no recorded answer. Where
    * `answer_refused` is set, what these name is a reply too large for the
    * executor to take, which closed the question with none of it reaching the
-   * executor: no answer at all.
+   * executor: no answer at all. Always sent, empty strings for no answer.
    */
-  answer_ids?: string[];
-  answered_by?: string;
-  answered_at?: string;
+  answer_ids: string[];
+  answered_by: string;
+  answered_at: string;
+  /** Whether the executor's agent has the recorded answer: a run held open
+   *  for work records its answer while it still runs, and is given it at its
+   *  box's next report (ADR-0213). Always sent. */
+  answer_taken: boolean;
   /**
    * Set where the reply recorded on the run was REFUSED as too large for the
    * executor to take (ADR-0114): it closed the question, the executor is
@@ -1157,6 +1167,13 @@ export interface ExecutorRow {
   put_to_you?: boolean;
   may_answer?: boolean;
   needs_you?: boolean;
+  /** Whether the question waits on a person: parked on it, or held with it put
+   *  while the run still works (ADR-0213). The engine's word; `status` alone
+   *  no longer says it. */
+  question_waits: boolean;
+  /** Since when a person is waited on: the pause, or a held run's put. Empty
+   *  where nobody is. */
+  waiting_since?: string;
 
   /**
    * What this run called through the MCP bridge, in order.

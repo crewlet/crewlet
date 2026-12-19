@@ -52,8 +52,9 @@ const (
 	// HeldUnchecked: its box tried, and for a whole check interval no report
 	// landed and the engine turned none away, so its agent was not asked again.
 	HeldUnchecked HeldEnd = "unchecked"
-	// HeldAsked: its agent asked a person, who is asked only once the run ends,
-	// and its box tried to report at rest since: the run parks on its question
+	// HeldAsked: its agent asked a person what is put to them only once the run
+	// ends (a held call, or a question no landed report put while it held), and
+	// its box tried to report at rest since: the run parks on its question
 	// though no report landed ([PendingStore.MarkEndedAsked]).
 	HeldAsked HeldEnd = "asked"
 )
@@ -135,12 +136,14 @@ func (w *Waiter) heldOver(ctx context.Context, run PendingRun, box Sandbox, runn
 }
 
 // endedForQuestion ends run's job once its box has tried to report at rest since
-// its agent asked a person, whether or not the report landed: only the run's end
-// puts the question to them, and a report the engine turned away would hold it.
-// The store judges the order on its own clock ([PendingStore.MarkEndedAsked]).
+// its agent asked, whether or not the report landed, where only the run's end
+// puts the question: a report the engine turned away would hold it. A question
+// put while the run held waits for its answer as the run goes on, and the hold
+// parks the run once nothing runs (ADR-0213). The store judges the order on its
+// own clock ([PendingStore.MarkEndedAsked]).
 func (w *Waiter) endedForQuestion(ctx context.Context, run PendingRun, box Sandbox, asker HoldAsker) bool {
 	hold := run.JobHold()
-	if asker == nil || !hold.Asked() || run.EngineAnswers() || hold.AskedAt.IsZero() || hold.Ended != "" {
+	if asker == nil || !hold.Asked() || hold.Put || run.EngineAnswers() || hold.AskedAt.IsZero() || hold.Ended != "" {
 		return false
 	}
 	read := time.Now()
@@ -306,7 +309,7 @@ func (e HeldEnd) said() string {
 		return "the run was held open for work still running, and no report of its box had reached the engine for a whole " +
 			"check interval, so its agent could not be asked again"
 	case HeldAsked:
-		return "the run was held open for work still running, and its agent asked a person, who is asked once it ends"
+		return "the run was held open for work still running, and its agent asked a person what is put to them once it ends"
 	}
 	// A later build's reason, which this one cannot say.
 	return "the run was held open for work still running, and the node that launched it could not go on holding it"

@@ -244,7 +244,7 @@ func outlineOf(d Data) (any, []advisor.Record) {
 		if chain := c.ExecutorChain(role); len(chain) > 0 {
 			seat.Executor = chain[0]
 		}
-		seat.RoundCap = roundCap(c, role)
+		seat.RoundCap = c.RoundCap(role)
 		seat.Budget = budgetOf(role.TokenBudget)
 		for _, s := range role.Schedules {
 			fires, _ := config.ScheduleFiresPerDay(s)
@@ -277,13 +277,6 @@ func outlineOf(d Data) (any, []advisor.Record) {
 		rules = append(rules, out)
 	}
 	return map[string]any{"seats": seats, "model_entries": entries, "delegation_rules": rules}, nil
-}
-
-func roundCap(c *config.Company, r *config.Role) int {
-	if r.Sandbox != nil && r.Sandbox.MaxTurns != nil {
-		return *r.Sandbox.MaxTurns
-	}
-	return c.Providers.Sandbox.MaxTurns()
 }
 
 func budgetOf(b config.TokenBudget) map[string]int {

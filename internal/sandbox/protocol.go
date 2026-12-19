@@ -571,6 +571,21 @@ type Result struct {
 	// to the node that collects, which could not tell it from a cap's.
 	AskedPastHarness bool
 
+	// EndedAtDeadline says the read judged the job it ended ended at its turn's
+	// deadline: recorded so, or past it on the fleet's clock as the read began.
+	// Set by the read of the box, never by a runner, and carried to the node
+	// that collects: ONE JUDGMENT of the end ([engineEndOf]), never made again at
+	// a later clock reading, where a deadline passing mid-collection would turn
+	// an end the read kept a question for into one that withdraws it.
+	EndedAtDeadline bool
+
+	// Withdrawn is the question a collection withdrew ([RunHold.Withdrawn]) from
+	// a run read at no engine's end, a job that finished by itself: said in the
+	// run's report ([runReport]), as an ending's note says it at every other end
+	// ([cutShort]), so the seat is told whatever the person was. Set by the
+	// collection, never by a runner.
+	Withdrawn string `json:"withdrawn,omitempty"`
+
 	// Kept is what the read that collected this result kept of the job's
 	// session ([Coordinator.takeCapture]), made on the node whose host the
 	// box is on and carried back with the result to whichever node collects,
@@ -586,6 +601,14 @@ type Result struct {
 	// coordinator, never by a runner; empty from a host of an older build,
 	// which is never read as an own run.
 	HarnessEnd HarnessEnd
+
+	// HoldSaid is the newest note of the hold its agent was given, by its number:
+	// the run's own stream where its harness says it there, and its record of
+	// tries ([HoldTries.Given]), read only for a run whose answer was said while
+	// it was held and not yet reported taken: what tells an answer the agent had
+	// from one it never saw, so a run is never both told and resumed with it
+	// (ADR-0213). Zero, from a host of an older build too, is no note given.
+	HoldSaid int `json:"hold_said,omitempty"`
 
 	// LastRequest is what the newest request of the session the job's box ran
 	// carried, as the run's own account measured it once the job was over
@@ -1273,6 +1296,10 @@ type HoldTries struct {
 	// Rested is the last try made with the main agent at rest, a turn's beat
 	// never: what says a run that asked a person may end ([HeldAsked]).
 	Rested *time.Duration
+	// Given is the number of the newest note the box's agent was given, written
+	// as its harness puts the note in the session, before the agent acts on
+	// it; zero for none.
+	Given int
 }
 
 // HoldAsker is the optional word of a runner whose box asks the engine what to
@@ -1419,6 +1446,13 @@ type RunRequest struct {
 	// entry and it never reaches Muse Code's runner.
 	WebDenied bool
 
+	// Workflows is the entry's `workflows`: the run may start its harness's own
+	// multi-agent workflows where [RunRequest.WorkflowsOn] says. Only a harness
+	// whose workflows this build holds to the run's charge and cap is handed
+	// it; config refuses it on any other (docs/concepts/llm-backends.md,
+	// "Workflows").
+	Workflows bool
+
 	// MCPServers are the MCP servers the engine hands the run, keyed by
 	// server name: its tool bridge, and the seat's servers that run in its
 	// box. SERVER-LEVEL ONLY — there is no per-tool allowlist, because the
@@ -1485,6 +1519,15 @@ type RunRequest struct {
 	// is left exactly as the box and the repository configure it.
 	Attribution *CommitAttribution
 }
+
+// WorkflowsOn reports whether the run is offered its harness's own workflows:
+// its entry turns them on ([RunRequest.Workflows]) and it has a turn cap. The
+// cap is the only bound on any harness's workflow agents, which its own turn
+// limit does not stop and whose spend is charged only once the run ends.
+// Config refuses an uncapped seat on such an entry; a revision applied past
+// that rule (a newer peer's) still runs none uncapped. The one rule every
+// runner reads.
+func (r RunRequest) WorkflowsOn() bool { return r.Workflows && r.Limits.MaxTurns > 0 }
 
 // SkillNamespace is what a run's harness lists every skill of
 // [RunRequest.Skills] under: `crewlet:<name>` ([Skill.Listed]).
