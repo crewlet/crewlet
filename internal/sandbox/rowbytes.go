@@ -74,9 +74,8 @@ const (
 	// out of the room a later build adds keys in: three lists of [MaxHeldWork]
 	// ids, [MaxShellsNamed] pieces of work shown with their names at
 	// [MaxShellNameRunes], a withdrawn question at [decision.MaxQuestion]
-	// ([RunHold.Withdrawn]), and the hold's own fields. 26 KiB for a worst hold
-	// of 25,076 bytes, the headroom the figure kept before the question
-	// (TestTheWholeRowFitsItsBudget weighs them).
+	// ([RunHold.Withdrawn]), and the hold's own fields. 26 KiB for the worst
+	// hold ([measuredHold]), the headroom the figure kept before the question.
 	holdRowBytes = 26 << 10
 
 	// memoryRowBytes is the figure of the turn's harness memory fields
@@ -282,19 +281,21 @@ const (
 	MaxAudienceHandles = 256
 )
 
-// The two figures the table above measures rather than shares out: what every
-// other field of the row weighs at its worst, and what the rest's share leaves
-// to spare beside it and the room a later build adds fields in, each as
-// TestTheWholeRowFitsItsBudget measures its model of the worst row.
+// The figures the table above measures rather than shares out: what every
+// other field of the row weighs at its worst, what the rest's share leaves to
+// spare beside it and the room a later build adds fields in, and what the
+// worst job's hold weighs, each as TestTheWholeRowFitsItsBudget measures its
+// model of the worst row.
 //
-// PINNED, so they cannot go stale: that test compares both with what the model
-// weighs, exactly, and fails until a change that moves either (a field the row
-// gains, above all) restates both here and in the table. The figure the table
+// PINNED, so they cannot go stale: that test compares each with what the model
+// weighs, exactly, and fails until a change that moves one (a field the row
+// gains, above all) restates it here and in the table. The figure the table
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
 	measuredOtherFields = 2_479_477
 	measuredSpare       = 348_171
+	measuredHold        = 25_076
 )
 
 // The per-call bounds of the bridged call log. See [MaxBridgeCallBytes].

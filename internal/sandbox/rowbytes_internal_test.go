@@ -1316,8 +1316,9 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	}
 	withoutHold := run
 	withoutHold.Hold = nil
-	if held := whole - encoded(t, withoutHold); held > holdRowBytes {
-		t.Errorf("the job's hold weighs %d, past its figure %d", held, holdRowBytes)
+	if held := whole - encoded(t, withoutHold); held > holdRowBytes || held != measuredHold {
+		t.Errorf("the job's hold weighs %d against its figure %d, and rowbytes.go states %d: restate "+
+			"measuredHold, and keep it within holdRowBytes", held, holdRowBytes, measuredHold)
 	}
 	withoutMedia := run
 	for _, section := range []**SessionCapture{&withoutMedia.Capture, &withoutMedia.Kept, &withoutMedia.Saving} {
