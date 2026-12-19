@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/vaultkeyring"
@@ -43,6 +44,9 @@ type SecretsVault struct {
 
 	// WrappedDir holds one file per key id, its ciphertext.
 	WrappedDir string `yaml:"wrapped_dir" json:"wrapped_dir" js:"required" desc:"A directory holding one file per keyring entry, named by its key id and holding its transit ciphertext (vault:v1:...), as a mounted Kubernetes Secret lays it out."`
+
+	// HandoffFile is where a Vault token is handed over for one start.
+	HandoffFile string `yaml:"handoff_file,omitempty" json:"handoff_file,omitempty" desc:"Set, the engine does not log in itself: it takes the Vault token crewlet secrets vault-login left in this file (an init container holding token_file), removes the file before asking Vault anything, and fails a start that finds none. Its directory must be writable by the engine. Empty, the engine logs in with token_file."`
 }
 
 // defaultTransitMount is Vault's own default path for the transit engine.
@@ -131,8 +135,9 @@ func vaultAddressProblem(address string) string {
 }
 
 // OpenFromVault opens a keyring kept in Vault (secrets.vault): it reads the wrapped
-// entries, logs in, decrypts each and puts them in Keys, leaving the keyring in
-// the shape a file-held one has. A keyring held in the file is left alone.
+// entries, logs in (or takes the token handed over in handoff_file), decrypts
+// each and puts them in Keys, leaving the keyring in the shape a file-held one
+// has. A keyring held in the file is left alone.
 //
 // Once per process: a command that loads Tier A again for the same entries
 // (`crewlet run` reads its store before the engine starts) takes the keys this
@@ -159,10 +164,7 @@ func (s *Secrets) OpenFromVault(ctx context.Context) error {
 		s.Keys, s.Vault = keys, nil
 		return s.validate(field("secrets"))
 	}
-	plain, err := vaultkeyring.Unwrap(ctx, vaultkeyring.Source{
-		Address: v.Address, CAFile: v.CAFile, AuthMount: v.AuthMount, Role: v.Role, TokenFile: v.TokenFile,
-		TransitMount: v.TransitMountOrDefault(), TransitKey: v.TransitKey,
-	}, wrapped)
+	plain, err := vaultkeyring.Unwrap(ctx, v.source(), wrapped)
 	if err != nil {
 		return fmt.Errorf("secrets.vault: %w", err)
 	}
@@ -179,6 +181,32 @@ func (s *Secrets) OpenFromVault(ctx context.Context) error {
 	unwrapped.put(source, keys)
 	s.Keys, s.Vault = slices.Clone(keys), nil
 	return s.validate(field("secrets"))
+}
+
+// HandOffVaultToken logs in as the keyring's role with token_file and leaves
+// the token in handoff_file for the engine's next start (`crewlet secrets
+// vault-login`), returning its lease; it needs a Vault keyring with that file.
+func (s *Secrets) HandOffVaultToken(ctx context.Context) (time.Duration, error) {
+	switch {
+	case s.Vault == nil:
+		return 0, fault(field("secrets.vault"), ErrMissing, "the keyring is not kept in Vault, so there is no token to hand over")
+	case s.Vault.HandoffFile == "":
+		return 0, fault(field("secrets.vault.handoff_file"), ErrMissing,
+			"required to hand a token over: the engine logs in with token_file itself without one")
+	}
+	lease, err := vaultkeyring.Handoff(ctx, s.Vault.source())
+	if err != nil {
+		return 0, fmt.Errorf("secrets.vault: %w", err)
+	}
+	return lease, nil
+}
+
+// source is where the keyring opens, for internal/vaultkeyring.
+func (v *SecretsVault) source() vaultkeyring.Source {
+	return vaultkeyring.Source{
+		Address: v.Address, CAFile: v.CAFile, AuthMount: v.AuthMount, Role: v.Role, TokenFile: v.TokenFile,
+		TransitMount: v.TransitMountOrDefault(), TransitKey: v.TransitKey, HandoffFile: v.HandoffFile,
+	}
 }
 
 // unwrapped is every keyring this process opened from Vault, by

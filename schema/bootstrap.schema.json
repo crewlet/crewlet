@@ -1541,6 +1541,15 @@
             "null"
           ]
         },
+        "handoff_file": {
+          "description": "Set, the engine does not log in itself: it takes the Vault token crewlet secrets vault-login left in this file (an init container holding token_file), removes the file before asking Vault anything, and fails a start that finds none. Its directory must be writable by the engine. Empty, the engine logs in with token_file.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "role": {
           "anyOf": [
             {
