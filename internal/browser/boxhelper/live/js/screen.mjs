@@ -7,9 +7,10 @@
 // stops it, and the captures take over, the first sent whatever it shows. A
 // capture never runs beside its page's screencast, and a new document starts
 // the screen again. The first frame asked after a batch of a person's input
-// drew goes at once, tagged with it, unless a dialog opened on the page in
-// view first. internal/browser/boxhelper/live's package doc carries the
-// argument.
+// drew goes at once, its tag listing the batches it is the first to show: a
+// batch a still page drew nothing for within frames.tag_drop_ms is on none,
+// nor one waiting as a dialog opened on the page in view.
+// internal/browser/boxhelper/live's package doc carries the argument.
 
 import { on, send } from "./cdp.mjs"
 import { describe } from "./common.mjs"
@@ -42,9 +43,10 @@ export class Screen {
     // point was mapped on (sent).
     this.kept = []
     // waiting is each batch of a person's input that drew and no frame sent
-    // yet shows, the oldest first, {epoch, seq, dispatched_ms, applied_ms}:
-    // at most records, none frames.tag_drop_ms old. unasked is whether one
-    // was told since the newest capture was asked.
+    // yet shows, the oldest first, {epoch, seq, dispatched_ms, applied_ms}, at
+    // most records. unasked is whether one was told since the newest capture
+    // was asked, or waits past a screencast's first frame, the two captures
+    // before it bracketing it (frame).
     this.waiting = []
     this.unasked = false
   }
@@ -52,7 +54,7 @@ export class Screen {
   // batched is a batch of a person's input, an event of which drew, applied
   // at applied_ms after the relay handed it over at dispatched_ms: the first
   // frame asked at or after applied_ms shows it, and goes at once (rushed),
-  // tagged with it (shown).
+  // its tag listing it (shown).
   batched({ epoch, seq, dispatched_ms, applied_ms }) {
     this.waiting.push({ epoch, seq, dispatched_ms, applied_ms })
     if (this.waiting.length > this.records) this.waiting.shift()
@@ -115,8 +117,9 @@ export class Screen {
     if (this.run !== undefined) this.stop(this.run)
     if (record === undefined) return
     const run = { record, session: record.session, stops: [], last: undefined, held: undefined, failed: false,
-      capturing: false, casting: false, fresh: false, opened: undefined }
+      capturing: false, casting: false, fresh: false, opened: undefined, still: undefined }
     this.run = run
+    this.letGo(this.clock.now())
     run.stops.push(on(run.session, "Page.screencastFrame", guarded(this.log, "screen_failed", (f) => this.frame(run, f))))
     run.stops.push(on(run.session, "Page.frameResized", guarded(this.log, "screen_failed", () => this.resized(run))))
     run.stops.push(on(run.session, "Page.frameNavigated", guarded(this.log, "screen_failed", (e) => this.navigated(run, e))))
@@ -175,20 +178,21 @@ export class Screen {
   // rushed is whether a batch waiting opens the slot at once: a frame held
   // goes where it was asked at or after the oldest applied, and one asked
   // before every one waits its slot, since it may show the page before them;
-  // with none held, a capture is taken where none was asked since a batch was
-  // told, so one that fails or never fits is taken again no sooner.
+  // with none held, a capture is taken where one waits unasked, so one that
+  // fails or never fits is taken again no sooner.
   rushed(run) {
-    this.prune()
     if (this.waiting.length === 0) return false
     if (run?.held !== undefined) return run.held.asked >= this.waiting[0].applied_ms
     return this.unasked
   }
 
-  // prune drops each batch frames.tag_drop_ms after it applied: a frame that
-  // late tells nothing of how fast the batch showed.
-  prune() {
-    const now = this.clock.now()
-    while (this.waiting.length > 0 && now - this.waiting[0].applied_ms >= this.frames.tag_drop_ms) this.waiting.shift()
+  // letGo drops each batch waiting that applied frames.tag_drop_ms or more
+  // before at, when a page lying still changed or another came into view: the
+  // change is taken as none of its doing, so a frame showing it tells nothing
+  // of how fast the batch showed, and one whose own change a slow page drew
+  // that late goes unmeasured.
+  letGo(at) {
+    while (this.waiting.length > 0 && at - this.waiting[0].applied_ms >= this.frames.tag_drop_ms) this.waiting.shift()
   }
 
   // shoot takes run's capture for its slot once its page's screencast,
@@ -218,12 +222,12 @@ export class Screen {
 
   // capture is one capture of run's page, of its visual viewport fitted to
   // the frame's bound and scaled by scale, at quality, its metadata from the
-  // same layout metrics: {jpeg, meta, page, quality, size, asked}, size the
-  // width and height it was asked for, meta undefined where it is not to be
-  // sent, asked when it was asked; or undefined where a call failed, logged
-  // once until a capture succeeds. One past the byte bound is taken again at
-  // the oversize quality and scale. It is scaled, by a clip, only where it
-  // must be: a scaled capture runs through device emulation.
+  // same layout metrics: {jpeg, meta, page, quality, size, asked, answered},
+  // size the width and height it was asked for, meta undefined where it is not
+  // to be sent, asked and answered when it was; or undefined where a call
+  // failed, logged once until a capture succeeds. One past the byte bound is
+  // taken again at the oversize quality and scale. It is scaled, by a clip,
+  // only where it must be: a scaled capture runs through device emulation.
   async capture(run, quality, scale) {
     const asked = this.clock.now()
     this.unasked = false
@@ -249,6 +253,7 @@ export class Screen {
     }
     run.failed = false
     if (this.run !== run) return undefined
+    const answered = this.clock.now()
     const jpeg = Buffer.from(String(shot?.data ?? ""), "base64")
     const page = {
       device_width: Math.round(metrics.cssLayoutViewport?.clientWidth),
@@ -260,10 +265,10 @@ export class Screen {
       if (quality !== this.frames.oversize_quality || scale !== this.frames.oversize_scale) {
         return this.capture(run, this.frames.oversize_quality, this.frames.oversize_scale)
       }
-      return { jpeg, meta: undefined, page, quality, size, asked }
+      return { jpeg, meta: undefined, page, quality, size, asked, answered }
     }
-    const meta = this.within(jpeg, { at_ms: this.clock.now(), ...page, offset_top: 0 })
-    return { jpeg, meta, page, quality, size, asked }
+    const meta = this.within(jpeg, { at_ms: answered, ...page, offset_top: 0 })
+    return { jpeg, meta, page, quality, size, asked, answered }
   }
 
   // cast starts run's screencast over its still page at the quality and
@@ -275,6 +280,7 @@ export class Screen {
   async cast(run, shot) {
     run.casting = true
     run.fresh = true
+    run.still = shot.asked
     const params = {
       format: "jpeg",
       quality: shot.quality,
@@ -291,24 +297,24 @@ export class Screen {
   }
 
   // frame is one screencast frame of run, acknowledged to Chromium as it
-  // comes. A start's first is the page as it is, asked when it was drawn,
-  // held for its slot once its bytes are a JPEG the hub takes and its
-  // metadata within the wire's bounds; past the byte bound it is dropped,
-  // since its replacement would be a capture beside the screencast. A later
-  // frame is a change unless it is alike the first: a scaled capture's
-  // emulation, undone after it answers, can draw the still page again once
-  // the screencast runs. One that comes once the screencast is stopping
-  // starts nothing.
+  // comes. A start's first is the page as it is, held for its slot once its
+  // bytes are a JPEG the hub takes and its metadata within the wire's bounds;
+  // past the byte bound it is dropped, since its replacement would be a
+  // capture beside the screencast. It lists only the batches it may be the
+  // first to show (below). A later one is a change, made when it was drawn,
+  // unless it is alike the first: a scaled capture's emulation, undone after
+  // it answers, can draw the still page again once the screencast runs. One
+  // that comes once the screencast is stopping starts nothing.
   frame(run, f) {
     this.chromiumAck(run.session, f?.sessionId)
     if (this.run !== run || !run.casting) return
     const jpeg = Buffer.from(String(f?.data ?? ""), "base64")
     const m = f?.metadata
-    if (!run.fresh) return alikeFrame(jpeg, m, run.opened) ? undefined : this.changed(run)
+    const at = typeof m?.timestamp === "number" && m.timestamp > 0 ? Math.round(m.timestamp * 1000) : this.clock.now()
+    if (!run.fresh) return alikeFrame(jpeg, m, run.opened) ? undefined : this.changed(run, at)
     run.fresh = false
     run.opened = { jpeg, metadata: m }
     if (jpeg.length > this.frames.max_bytes) return this.log("frame_oversize", { bytes: jpeg.length })
-    const at = typeof m?.timestamp === "number" && m.timestamp > 0 ? Math.round(m.timestamp * 1000) : this.clock.now()
     const meta = this.within(jpeg, {
       at_ms: at,
       device_width: Math.round(m?.deviceWidth),
@@ -316,19 +322,32 @@ export class Screen {
       offset_top: Math.round(m?.offsetTop),
       page_scale: m?.pageScaleFactor,
     })
-    if (meta !== undefined) this.hold(run, { capture: "screencast", record: run.record, jpeg, meta, asked: at })
+    if (meta === undefined) return
+    // Two captures that agree, the still one and the one before it, bracket a
+    // batch handed over once the one was answered and applied by the other's
+    // asking: it drew nothing, so the first frame lists only the others applied
+    // by its drawing, asked as the newest of them applied. A bracketed batch
+    // after that waits for a change, unasked; one before it is let go, as a tag
+    // lists batches in order. With none, the frame is asked as that capture
+    // was, listing nothing and waiting its slot.
+    const between = (b) => b.dispatched_ms >= run.last.answered && b.applied_ms <= run.still
+    const newest = this.waiting.findLast((b) => b.applied_ms <= at && !between(b))
+    this.waiting = this.waiting.filter((b) => !between(b) || b.applied_ms > (newest?.applied_ms ?? -Infinity))
+    if (this.waiting.some(between)) this.unasked = true
+    this.hold(run, { capture: "screencast", record: run.record, jpeg, meta, asked: newest?.applied_ms ?? run.last.asked })
   }
 
   // resized is run's page resized: a change while it is cast; every capture
   // reads the page's size afresh.
   resized(run) {
-    if (this.run === run && run.casting) this.changed(run)
+    if (this.run === run && run.casting) this.changed(run, this.clock.now())
   }
 
-  // changed is run's page changed while cast: its screencast is stopped at
-  // once, a first frame not yet sent dropped, and the captures take over at
+  // changed is run's page changed at at while cast: its screencast is stopped
+  // at once, a first frame not yet sent dropped, and the captures take over at
   // the next slot, the first sent whatever it shows.
-  changed(run) {
+  changed(run, at) {
+    this.letGo(at)
     run.held = undefined
     run.last = undefined
     this.uncast(run)
@@ -373,7 +392,7 @@ export class Screen {
   }
 
   // forward sends frame to the relay, numbered in its boot, tagged with the
-  // batch it is the first to show.
+  // batches it is the first to show.
   forward(frame) {
     const boot = this.boot()
     if (boot !== this.seqBoot) {
@@ -393,22 +412,25 @@ export class Screen {
     this.emit(header, frame.jpeg)
   }
 
-  // shown is the tag of the batch frame is the first to show: the newest
-  // waiting that applied by when frame was asked, the older dropped with it,
-  // their first frame this one too, so a later one never overstates theirs;
-  // undefined for none, or where box_ms, frame's at_ms less the batch's
-  // handover, falls outside 0 to frames.box_ms_max, logged.
+  // shown is the tag of the batches frame is the first to show, each waiting
+  // that applied by when frame was asked: the newest's epoch; the seqs of that
+  // epoch's, rising, the newest frames.tag_batches_max where more wait, an
+  // older epoch's dropped with them, their hold over; and box_ms, frame's
+  // at_ms less the newest's handover. undefined for none, or where box_ms
+  // falls outside 0 to frames.box_ms_max, logged.
   shown(frame) {
-    this.prune()
-    let shown
-    while (this.waiting.length > 0 && this.waiting[0].applied_ms <= frame.asked) shown = this.waiting.shift()
-    if (shown === undefined) return undefined
-    const box_ms = frame.meta.at_ms - shown.dispatched_ms
+    const shows = []
+    while (this.waiting.length > 0 && this.waiting[0].applied_ms <= frame.asked) shows.push(this.waiting.shift())
+    const newest = shows.at(-1)
+    if (newest === undefined) return undefined
+    const { epoch, seq, dispatched_ms } = newest
+    const box_ms = frame.meta.at_ms - dispatched_ms
     if (!(box_ms >= 0 && box_ms <= this.frames.box_ms_max)) {
-      this.log("tag_dropped", { epoch: shown.epoch, seq: shown.seq, box_ms })
+      this.log("tag_dropped", { epoch, seq, box_ms })
       return undefined
     }
-    return { epoch: shown.epoch, seq: shown.seq, box_ms }
+    const seqs = shows.filter((b) => b.epoch === epoch).map((b) => b.seq)
+    return { epoch, seqs: seqs.slice(-this.frames.tag_batches_max), box_ms }
   }
 
   // background runs promise unawaited, what it rejects with logged: a

@@ -421,7 +421,8 @@ func (s *Stream) Close() {
 }
 
 // hand gives the stream a view, a frame or both, each replacing one not yet
-// taken, and signals its reader; nothing once it ended.
+// taken, a frame's batches going with it ([frame.after]), and signals its
+// reader; nothing once it ended.
 func (s *Stream) hand(v *StreamView, f *frame) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -432,7 +433,7 @@ func (s *Stream) hand(v *StreamView, f *frame) {
 		s.view = v
 	}
 	if f != nil {
-		s.frame = f
+		s.frame = f.after(s.frame)
 	}
 	s.signal()
 }
@@ -952,6 +953,13 @@ func (j *follower) tookLocked(h heard) bool {
 				j.takeLocked(*m)
 			}
 		}
+		// AN OLDER FRAME HEARD BEFORE THE REPLY was never handed, so the
+		// reply's own, newer and not handed yet, is the first to show its
+		// batches.
+		if older := w.frame; older != nil && older.Frame != nil && older.N <= j.frameN && j.frame != nil &&
+			j.frame != j.handed {
+			j.frame = j.frame.after(older.Frame)
+		}
 	default:
 		// ANOTHER HUB, which the reply did not name, is dropped: one heard
 		// before the ask is not the holder's now, and one heard while it was
@@ -965,10 +973,11 @@ func (j *follower) tookLocked(h heard) bool {
 
 // hear is the job's live subject's listener: a message the fleet sealed for
 // this job, of the hub the newest reply named, is taken where newer than what
-// was taken of its kind; another hub's is kept until a reply names it, and
-// brings the next renewal forward unless an ask is out, whose reply may name
-// it, as a hub's `closed` and a gap in the numbers do. Every message refused
-// is logged and shows nothing.
+// was taken of its kind; another hub's is kept until a reply names it, a newer
+// frame listing the batches of the one it replaced, and brings the next
+// renewal forward unless an ask is out, whose reply may name it, as a hub's
+// `closed` and a gap in the numbers do. Every message refused is logged and
+// shows nothing.
 func (j *follower) hear(_ string, payload []byte) {
 	m, disposition, err := j.f.wires.frames.Open(payload, time.Now())
 	switch {
@@ -1011,6 +1020,9 @@ func (j *follower) hear(_ string, payload []byte) {
 		case m.Kind == liveView && (j.waiting.view == nil || m.N > j.waiting.view.N):
 			j.waiting.view = &m
 		case m.Kind == liveFrame && (j.waiting.frame == nil || m.N > j.waiting.frame.N):
+			if j.waiting.frame != nil && m.Frame != nil {
+				m.Frame = m.Frame.after(j.waiting.frame.Frame)
+			}
 			j.waiting.frame = &m
 		}
 		if !j.asking {
@@ -1039,11 +1051,16 @@ func (j *follower) takeLocked(m liveMessage) {
 }
 
 // takeFrameLocked takes f, numbered n, for [follower.pushLocked] to hand every
-// stream, unless it is the frame already taken, sent again; under j.mu.
+// stream, unless it is the frame already taken, sent again; where it replaces
+// one not handed, as a reply's own replaced by a newer one heard before the
+// reply, it lists that one's batches too ([frame.after]); under j.mu.
 func (j *follower) takeFrameLocked(f *frame, n int64) {
 	j.frameN = n
 	if j.frame != nil && j.frame.Meta.Boot == f.Meta.Boot && j.frame.Meta.Seq == f.Meta.Seq {
 		return
+	}
+	if j.frame != j.handed {
+		f = f.after(j.frame)
 	}
 	j.frame = f
 }

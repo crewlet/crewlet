@@ -271,3 +271,224 @@ export const BROWSER_FRAME_MAX_WIDTH = 1280;
 
 /** That viewport's height — `browser.MaxFrameHeight`. */
 export const BROWSER_FRAME_MAX_HEIGHT = 800;
+
+/**
+ * The most a point an event names may be, in CSS pixels, as a frame's device
+ * size and top offset are bounded — `browser.MaxDeviceSize`: a batch holding a
+ * point past it is refused whole. HELD BY
+ * `internal/browser.TestTheDashboardMapsAPointWithinTheEnginesBound`.
+ */
+export const BROWSER_MAX_DEVICE_SIZE = 8_192;
+
+/**
+ * How many batches of a person's input one job's browser takes a second, and
+ * how many beside them at once — `browser.BatchRate`, `browser.BatchBurst`:
+ * the outbox paces every try of a batch to them, so the job's bucket never
+ * refuses it `too_fast`. HELD BY
+ * `internal/browser.TestTheDashboardBatchesInputWithinTheEnginesBounds`, as
+ * are the bounds below.
+ */
+export const BROWSER_BATCH_RATE = 20;
+export const BROWSER_BATCH_BURST = 4;
+
+/** The most events one batch holds — `browser.MaxBatchEvents`. */
+export const BROWSER_BATCH_MAX_EVENTS = 64;
+
+/** The most a batch's body holds, in bytes of its UTF-8 — `browser.MaxBatchBytes`. */
+export const BROWSER_BATCH_MAX_BYTES = 16_384;
+
+/**
+ * The most one text event holds, in characters counted as code points —
+ * `browser.MaxTextChars`: the most a person pastes at once.
+ */
+export const BROWSER_TEXT_MAX_CHARS = 2_000;
+
+/** The most a wheel event scrolls each way, in CSS pixels — `browser.MaxWheelDelta`. */
+export const BROWSER_WHEEL_MAX = 10_000;
+
+/**
+ * The most latency samples one batch carries — `browser.MaxLatencySamples`: a
+ * batch of more, or holding one past the bound below, is refused whole.
+ */
+export const BROWSER_LATENCY_MAX_SAMPLES = 16;
+
+/** The longest a sample says a batch took to show, in ms — `browser.MaxLatencyMS`. */
+export const BROWSER_LATENCY_MAX_MS = 60_000;
+
+/**
+ * Why a box refuses one event of a batch, as its `200` names it —
+ * `browser.RefusalReasons()`. HELD BY
+ * `internal/browser.TestTheDashboardReadsEveryAnswerToABatch`, as are the
+ * letters and the results below.
+ */
+export const BROWSER_INPUT_REFUSALS = [
+  "dialog_open",
+  "tab_changed",
+  "frame_unknown",
+  "out_of_view",
+  "sensitive_field",
+  "unknown_field",
+  "keys_only",
+  "no_selection",
+  "picker_hidden",
+  "no_dialog",
+  "no_select",
+  "option_unknown",
+  "no_tab",
+  "nav_failed",
+  "page_crashed",
+  "boot_changed",
+  "not_held",
+  "page_unresponsive",
+  "undeclared",
+] as const;
+
+/**
+ * The letters an `unknown_field` refusal's id begins with, digits after it, by
+ * what the person's word on it lets their text into: `f`, a field the box could
+ * not read; `p`, a document, whose own key listeners get it as keys; `d`, a
+ * prompt, as its answer — the ids `browser.CheckBatch` takes of a
+ * `confirm_field`.
+ */
+export const BROWSER_ASK_LETTERS = ["f", "p", "d"] as const;
+
+/**
+ * What became of a batch the box read — `browser.BatchResults()`: applied
+ * whole, or refused at one event, which a `200` says; or given up, which is
+ * answered `409 out_of_order`.
+ */
+export const BROWSER_BATCH_RESULTS = ["applied", "refused", "out_of_order"] as const;
+
+/**
+ * What each event of a batch is — `browser.EventKinds()`: the union a batch's
+ * events are typed by (`protocol/types.ts`) has a kind for each and no other.
+ * HELD BY `internal/browser.TestTheDashboardBuildsEveryEventAsTheBoxReadsIt`,
+ * as are the lists and the bound below.
+ */
+export const BROWSER_INPUT_EVENT_KINDS = [
+  "mouse",
+  "wheel",
+  "key",
+  "text",
+  "tab",
+  "nav",
+  "dialog",
+  "select",
+  "confirm_field",
+  "copy",
+  "release",
+] as const;
+
+/** What a mouse event does — `browser.MouseActions()`. */
+export const BROWSER_MOUSE_ACTIONS = ["move", "down", "up", "click"] as const;
+
+/** The button a mouse event presses or lets go — `browser.MouseButtons()`. */
+export const BROWSER_MOUSE_BUTTONS = ["left", "middle", "right"] as const;
+
+/** The most clicks one press counts, a triple click's — `browser.MaxClicks`. */
+export const BROWSER_MAX_CLICKS = 3;
+
+/** What a key event does with its key — `browser.KeyActions()`. */
+export const BROWSER_KEY_ACTIONS = ["down", "up", "press"] as const;
+
+/**
+ * The keys a key event names, those that type no text — `browser.NamedKeys()`:
+ * the capture sends a key the person presses by its name only where it is one
+ * of these.
+ */
+export const BROWSER_NAMED_KEYS = [
+  "Enter",
+  "Tab",
+  "Backspace",
+  "Delete",
+  "Escape",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+  "Insert",
+  "F1",
+  "F2",
+  "F3",
+  "F4",
+  "F5",
+  "F6",
+  "F7",
+  "F8",
+  "F9",
+  "F10",
+  "F11",
+  "F12",
+  "Shift",
+  "Control",
+  "Alt",
+  "Meta",
+  "ContextMenu",
+] as const;
+
+/**
+ * A letter's or digit's key by its place, which a key event names only under
+ * Alt, Control or Meta — `browser.KeyCodes()`: a shortcut's key.
+ */
+export const BROWSER_KEY_CODES = [
+  "KeyA",
+  "KeyB",
+  "KeyC",
+  "KeyD",
+  "KeyE",
+  "KeyF",
+  "KeyG",
+  "KeyH",
+  "KeyI",
+  "KeyJ",
+  "KeyK",
+  "KeyL",
+  "KeyM",
+  "KeyN",
+  "KeyO",
+  "KeyP",
+  "KeyQ",
+  "KeyR",
+  "KeyS",
+  "KeyT",
+  "KeyU",
+  "KeyV",
+  "KeyW",
+  "KeyX",
+  "KeyY",
+  "KeyZ",
+  "Digit0",
+  "Digit1",
+  "Digit2",
+  "Digit3",
+  "Digit4",
+  "Digit5",
+  "Digit6",
+  "Digit7",
+  "Digit8",
+  "Digit9",
+] as const;
+
+/** How a person's committed text came — `browser.TextSources()`. */
+export const BROWSER_TEXT_SOURCES = ["typed", "paste", "ime"] as const;
+
+/** The keys held through a pointer, key or text event — `browser.Modifiers()`. */
+export const BROWSER_MODIFIERS = ["Alt", "Control", "Meta", "Shift"] as const;
+
+/**
+ * The one text a person's typing names a modifier on, and that modifier —
+ * `browser.Event`'s Text: a space typed under Shift, which changes no space's
+ * text but what a page reads of its key (Shift+Space scrolls up). HELD BY
+ * `internal/browser.TestTheDashboardNamesShiftOnTheOneTextTheEngineTakesItOn`.
+ */
+export const BROWSER_SHIFT_SPACE = { text: " ", source: "typed", modifiers: ["Shift"] } as const;
+
+/** Where a nav event takes the tab in view — `browser.NavActions()`. */
+export const BROWSER_NAV_ACTIONS = ["back", "forward", "reload"] as const;
+
+/** How a dialog event answers a page's dialog — `browser.DialogActions()`. */
+export const BROWSER_DIALOG_ACTIONS = ["accept", "dismiss"] as const;

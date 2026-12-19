@@ -574,8 +574,11 @@ function offline(err: unknown): RestError {
  * nothing to finish it with. Shorter where waiting longer would outlive what
  * the request keeps: a seat's browser's take waits a third of the hold it may
  * begin, and its renewal and release the hold's `renew_every_ms`, since one
- * stuck for thirty seconds would outlive the hold, and a try of its hand-back
- * what is left of one lease from the press.
+ * stuck for thirty seconds would outlive the hold, a try of its hand-back what
+ * is left of one lease from the press, and a batch of a person's input to it a
+ * little past the seat's holder's own budget for answering one
+ * (`routes/live/browser/control/outbox.ts`), since every batch after it waits
+ * on its answer.
  */
 export const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -642,7 +645,9 @@ export interface RequestOptions {
    * rather than by anything a screen decides, and the node gate
    * (`contract/gate.ts`). Shorter where waiting longer would outlive what the
    * request keeps: a seat's browser's take, renewal, release and hand-back
-   * (`routes/live/browser/control/store.ts`), within the hold's lease.
+   * (`routes/live/browser/control/store.ts`), within the hold's lease, and a
+   * batch of a person's input to it (`routes/live/browser/control/outbox.ts`),
+   * which every later batch waits on.
    */
   timeoutMs?: number;
   /**

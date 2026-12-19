@@ -57,16 +57,29 @@ import type { OBJECT_FINDINGS, OBJECTS_STATES } from "../contract/fleet.ts";
 import type { BudgetState, GROUPS } from "../contract/spend.ts";
 import type { EXECUTOR_TAIL_OUTCOMES } from "../contract/executor.ts";
 import type {
+  BROWSER_BATCH_RESULTS,
   BROWSER_CHROMIUM_BUILDS,
   BROWSER_CHROMIUM_SANDBOXES,
   BROWSER_CONTROL_PHASES,
+  BROWSER_DIALOG_ACTIONS,
   BROWSER_DIALOG_TYPES,
   BROWSER_ENSURE_VERDICTS,
   BROWSER_HAND_BACK_RESULTS,
+  BROWSER_INPUT_EVENT_KINDS,
+  BROWSER_INPUT_REFUSALS,
+  BROWSER_KEY_ACTIONS,
+  BROWSER_KEY_CODES,
+  BROWSER_MODIFIERS,
+  BROWSER_MOUSE_ACTIONS,
+  BROWSER_MOUSE_BUTTONS,
+  BROWSER_NAMED_KEYS,
+  BROWSER_NAV_ACTIONS,
   BROWSER_NOTE_DELIVERIES,
   BROWSER_RUN_STATES,
+  BROWSER_SHIFT_SPACE,
   BROWSER_STREAM_ENDS,
   BROWSER_SUPERVISOR_PRESENCES,
+  BROWSER_TEXT_SOURCES,
   BROWSER_VIEW_OUTCOMES,
   BROWSER_WITHHELD_CAUSES,
   BROWSER_WITHHELD_REASONS,
@@ -5782,8 +5795,8 @@ export interface ExecutorBrowserAnswer {
 /**
  * A frame's metadata as a box's browser sent it (`browser.FrameMeta`): the
  * boot and number it was made under, the tab it shows, how and when it was
- * taken, its JPEG's size, the page's layout it maps a point through, and its
- * bytes.
+ * taken, its JPEG's size, the page's layout it maps a point through, its
+ * bytes, and the batches of a person's input it is the first to show, if any.
  */
 export interface BrowserFrameMeta {
   v: number;
@@ -5801,6 +5814,19 @@ export interface BrowserFrameMeta {
   offset_top: number;
   page_scale: number;
   bytes: number;
+  batch?: BrowserBatchTag;
+}
+
+/**
+ * The batches of a person's input a frame is the first to show
+ * (`browser.BatchTag`): the `seqs` of `epoch`'s, rising, and `box_ms` from the
+ * box's relay handing the last of them over to the frame, by the box's clock,
+ * never compared with another.
+ */
+export interface BrowserBatchTag {
+  epoch: number;
+  seqs: number[];
+  box_ms: number;
 }
 
 /**
@@ -5917,6 +5943,119 @@ export interface BrowserHandBack {
 /** A hand-back's `200`: what became of its note. */
 export interface BrowserHandedBack {
   note: (typeof BROWSER_NOTE_DELIVERIES)[number];
+}
+
+/**
+ * A batch of a person's input (`POST /executors/{turn_id}/browser/input`):
+ * the hold as a renewal names it, the batch's number in the hold, the boot its
+ * points and ids were read from, its events, played in order, and how fast
+ * earlier batches of the hold showed, if any wait to be said.
+ */
+export interface BrowserInputBody {
+  launch_id: string;
+  take: string;
+  epoch: number;
+  seq: number;
+  boot: string;
+  events: BrowserInputEvent[];
+  latency?: BrowserLatencySample[];
+}
+
+/**
+ * How fast an earlier batch of the hold showed on this screen
+ * (`browser.LatencySample`): whole milliseconds from the first thing the person
+ * did of it, or their word where it waited on one, to the first paint showing
+ * it, of the frame whose tag lists it or, where this screen never painted that
+ * one, of the next it painted. Numbers alone, never a word of what it carried.
+ */
+export interface BrowserLatencySample {
+  seq: number;
+  key_to_paint_ms: number;
+}
+
+/** The frame a point was read from (`browser.FrameRef`): its boot and number. */
+export interface BrowserFrameRef {
+  boot: string;
+  seq: number;
+}
+
+/** A key held through a pointer, key or text event (`browser.Modifier`). */
+export type BrowserModifier = (typeof BROWSER_MODIFIERS)[number];
+
+/**
+ * The members each kind of event takes besides its kind (`browser.Event`), as
+ * the route's reference lists them: a member left out is one the kind does not
+ * take, or whose absence the reference names (a prompt's own default, an
+ * option's empty value). A text is the person's words.
+ */
+interface BrowserInputEventMembers {
+  mouse: {
+    action: (typeof BROWSER_MOUSE_ACTIONS)[number];
+    x: number;
+    y: number;
+    button?: (typeof BROWSER_MOUSE_BUTTONS)[number];
+    clicks?: number;
+    modifiers?: BrowserModifier[];
+    frame: BrowserFrameRef;
+  };
+  wheel: {
+    x: number;
+    y: number;
+    dx: number;
+    dy: number;
+    modifiers?: BrowserModifier[];
+    frame: BrowserFrameRef;
+  };
+  key: {
+    action: (typeof BROWSER_KEY_ACTIONS)[number];
+    key?: (typeof BROWSER_NAMED_KEYS)[number];
+    code?: (typeof BROWSER_KEY_CODES)[number];
+    modifiers?: BrowserModifier[];
+  };
+  // Only one space typed names a modifier, Shift alone, which a page reads
+  // as Shift+Space (`BROWSER_SHIFT_SPACE`).
+  text:
+    | { text: string; source: (typeof BROWSER_TEXT_SOURCES)[number]; modifiers?: never }
+    | {
+        text: (typeof BROWSER_SHIFT_SPACE)["text"];
+        source: (typeof BROWSER_SHIFT_SPACE)["source"];
+        modifiers: [...(typeof BROWSER_SHIFT_SPACE)["modifiers"]];
+      };
+  tab: { tab: string };
+  nav: { action: (typeof BROWSER_NAV_ACTIONS)[number] };
+  dialog: { dialog: string; action: (typeof BROWSER_DIALOG_ACTIONS)[number]; text?: string };
+  select: { select: string; value?: string };
+  confirm_field: { field: string };
+  copy: object;
+  release: object;
+}
+
+/**
+ * One event of a batch: a kind of the engine's (`BROWSER_INPUT_EVENT_KINDS`)
+ * and that kind's members, so a kind the engine adds fails to typecheck here
+ * until its members are declared.
+ */
+export type BrowserInputEvent = {
+  [K in (typeof BROWSER_INPUT_EVENT_KINDS)[number]]: { kind: K } & BrowserInputEventMembers[K];
+}[(typeof BROWSER_INPUT_EVENT_KINDS)[number]];
+
+/**
+ * A batch's `200` (`browserapi.played`): whether the box applied it whole or
+ * refused one event, how many it applied, where it stopped and why, the id of
+ * what it asks the person's word on (`field`), how many characters of the text
+ * refused went first (`typed`, in code points, left out at none), and the text
+ * a copy read, `copied_cut` where the box cut it to fit. The copy is the page's
+ * words.
+ */
+export interface BrowserInputPlayed {
+  result: (typeof BROWSER_BATCH_RESULTS)[number];
+  applied: number;
+  index?: number;
+  reason?: (typeof BROWSER_INPUT_REFUSALS)[number];
+  field?: string;
+  typed?: number;
+  copied?: string;
+  copied_cut: boolean;
 }
 
 /** How a seat's browser's stream says it ended. */

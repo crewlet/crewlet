@@ -291,12 +291,15 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
   const said = answer?.kind === "answer" ? answer.answer : null;
   const control = said?.control ?? null;
   const mayControl = said?.may_control === true;
+  // The stream's view where the answer is it, which names its boot.
+  const view = said !== null && said === watch.screen.view ? watch.screen.view : null;
 
   useEffect(() => store.retain(), [store]);
   // BEFORE THE PAINT, so no frame draws a view beside a state it has ended.
+  // A status answer names no boot, and leaves the last a view named.
   useLayoutEffect(() => {
-    if (answer !== null) store.viewed(control);
-  }, [store, answer, control]);
+    if (answer !== null) store.viewed(control, view?.boot ?? store.boot());
+  }, [store, answer, control, view]);
 
   // THE HAND-BACK'S FORM, kept through an interruption and a refusal, and the
   // notes an end leaves the agent without, kept from the render that draws it.
