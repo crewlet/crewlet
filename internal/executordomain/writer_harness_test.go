@@ -957,6 +957,89 @@ func TestACrowdedIndexStillLosesTheLineOfAFileItsTurnRemoved(t *testing.T) {
 	}
 }
 
+// AN INDEX LEFT AS STORED FOR WANT OF ROOM KEEPS EVERY FILE IT NAMES: its
+// change crowds the record, and so does its stored copy unlinked of the file
+// the turn removed, so the copy stays as stored, and that file's removal is
+// left out too (no_room), so no entry names a file the set no longer keeps;
+// the planning ends, by its marks.
+//
+// Mutation: forget the stored copy was crowded, and the planning is refused;
+// remove a file such an index names, and it dangles.
+func TestAnIndexLeftAsStoredKeepsEveryFileItNames(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	var lines strings.Builder
+	for i := range executorkeep.HarnessSetMaxEntries - 1 {
+		fmt.Fprintf(&lines, "- t/%058d.md %s\n", i, strings.Repeat("n", 120))
+	}
+	captured := lines.String()
+	stored := captured + "- memory/a.md about a\n"
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some(stored)), memory("memory/a.md", nil, some("A"))))
+	files := []executorkeep.FileChange{index(some(stored), some(captured)), memory("memory/a.md", some("A"), nil)}
+	for i := range 60 {
+		files = append(files, memory(fmt.Sprintf("memory/%s%03d.md", strings.Repeat("&", 240), i), nil, some("x")))
+	}
+	res := applyTurn(t, w, turnOf(newTurnID(), files...))
+	for _, want := range []string{"MEMORY.md", "memory/a.md"} {
+		if !slices.Contains(res.LeftOut.Files, executorkeep.LeftOut{Path: want, Why: executorkeep.LeftNoRoom}) {
+			t.Errorf("the apply left out %+v; want %s, for the record's room", res.LeftOut.Files, want)
+		}
+	}
+	set := harnessSet(t, n)
+	if f, _ := fileIn(set, "MEMORY.md"); f.Content != stored {
+		t.Errorf("the index is not as stored: %d bytes, want %d", len(f.Content), len(stored))
+	}
+	if f, ok := fileIn(set, "memory/a.md"); !ok || f.Content != "A" {
+		t.Errorf("the file the stored index names is gone (%v, %q)", ok, f.Content)
+	}
+	if _, ok := fileIn(set, files[61].Path); !ok {
+		t.Errorf("the set holds no %s, which had room", files[61].Path)
+	}
+}
+
+// AN INDEX LEFT AS STORED KEEPS AN UNLOADED FILE IT NAMES FROM EVICTION: a
+// newer file takes the room of an unloaded one only where no index left as
+// stored for want of room names it, so the newer file is left out for the set
+// (over_set) and the index names no file the set no longer keeps. The state is
+// built here as no runner's today would: Claude Code's index naming a file
+// its harness never loads.
+//
+// Mutation: evict a file such an index names, and it dangles.
+func TestAnIndexLeftAsStoredKeepsAnUnloadedFileItNamesFromEviction(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	var lines strings.Builder
+	for i := range executorkeep.HarnessSetMaxEntries - 1 {
+		fmt.Fprintf(&lines, "- t/%058d.md %s\n", i, strings.Repeat("n", 120))
+	}
+	captured := lines.String()
+	stored := captured + "- memory/old.md about it\n"
+	big := strings.Repeat("p", 1000<<10)
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some(stored)), unloadedOf(memory("memory/old.md", nil, some(big)))))
+	files := []executorkeep.FileChange{index(some(stored), some(captured)), memory("memory/new.md", nil, some(big))}
+	for i := range 60 {
+		files = append(files, memory(fmt.Sprintf("memory/%s%03d.md", strings.Repeat("&", 240), i), nil, some("x")))
+	}
+	res := applyTurn(t, w, turnOf(newTurnID(), files...))
+	for _, want := range []executorkeep.LeftOut{{Path: "MEMORY.md", Why: executorkeep.LeftNoRoom},
+		{Path: "memory/new.md", Why: executorkeep.LeftOverSet}} {
+		if !slices.Contains(res.LeftOut.Files, want) {
+			t.Errorf("the apply left out %+v; want %+v", res.LeftOut.Files, want)
+		}
+	}
+	set := harnessSet(t, n)
+	if f, _ := fileIn(set, "MEMORY.md"); f.Content != stored {
+		t.Errorf("the index is not as stored: %d bytes, want %d", len(f.Content), len(stored))
+	}
+	if _, ok := fileIn(set, "memory/old.md"); !ok {
+		t.Error("the unloaded file the stored index names was evicted")
+	}
+}
+
 // usageOf is Hermes's skill usage record naming each of names, as Hermes
 // writes it, each member padded by pad bytes.
 func usageOf(pad int, names ...string) string {

@@ -222,15 +222,19 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		}
 		// A CROWDED CHANGE IS PLANNED AGAIN WITHOUT IT, from the snapshot,
 		// so nothing the plan did for it stays: a file it evicted or an
-		// index entry it unlinked. Each round names a file no earlier one
+		// index entry it unlinked. Each round marks a file no earlier one
 		// did ([harnessPlanner.noRoom]), or one whose stored copy, unlinked,
-		// was crowded too and is then left as stored, so the rounds end.
+		// was crowded too and is then left as stored (storedStays): a round
+		// marking nothing new is refused, so the rounds end by construction.
 		var planner *harnessPlanner
 		var record HarnessFiles
 		noRoom, storedStays := map[string]bool{}, map[string]bool{}
 		for {
 			planner = &harnessPlanner{ctx: ctx, objects: objects, formats: w.formats, snap: snap,
 				turn: turn, op: op, contents: map[string]string{}, noRoom: noRoom, storedStays: storedStays}
+			if err = planner.pinStayed(); err != nil {
+				return HarnessResult{}, err
+			}
 			if err = edit(planner); err != nil {
 				return HarnessResult{}, err
 			}
@@ -244,10 +248,15 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 			if crowded == "" {
 				break
 			}
+			marks := len(noRoom) + len(storedStays)
 			if noRoom[crowded] {
 				storedStays[crowded] = true
 			}
 			noRoom[crowded] = true
+			if len(noRoom)+len(storedStays) == marks {
+				return HarnessResult{}, fmt.Errorf("executordomain: planning %s's %s files: %q crowds the "+
+					"record again with nothing newly left out, so planning again would loop", handle, harness, crowded)
+			}
 		}
 		out := HarnessResult{LeftOut: record.LeftOut, RecordsKept: planner.recordsKept}
 		if len(record.Put)+len(record.Remove) == 0 && (op != OpHarnessApply ||
@@ -529,6 +538,13 @@ type harnessPlanner struct {
 	// that copy was crowded too (storedStays); unlinking marks it in
 	// fromStored, the one write of a noRoom path.
 	noRoom, saidNoRoom, storedStays, fromStored map[string]bool
+
+	// pins is every file an entry of a storedStays index names: a turn's
+	// removal of it, or its eviction, is kept out of the plan too, named
+	// [executorkeep.LeftNoRoom], so that index, left as stored, names no file
+	// the set no longer keeps. A person's delete never crowds a record, so
+	// it meets no pin.
+	pins map[string]bool
 }
 
 // plannedPut is one file the plan writes whole.
@@ -540,6 +556,44 @@ type plannedPut struct {
 	unloaded   bool
 	content    string
 	entries    []HarnessEntries
+}
+
+// pinStayed fills pins from each storedStays index's stored copy.
+func (p *harnessPlanner) pinStayed() error {
+	p.pins = map[string]bool{}
+	for path := range p.storedStays {
+		f := p.stored(path)
+		if f == nil {
+			continue
+		}
+		index, ok := p.format(f.Format).(executorkeep.Index)
+		if !ok {
+			continue
+		}
+		content, err := p.content(f)
+		if err != nil {
+			return err
+		}
+		_, err = executorkeep.Unlink(index, path, *content, func(target string) bool {
+			p.pins[target] = true
+			return false
+		})
+		if err != nil && !errors.Is(err, executorkeep.ErrUnsplit) {
+			return err
+		}
+	}
+	return nil
+}
+
+// keep names a stored file pins keeps no_room in place of its removal,
+// dropping any plan of it, and reports whether it did.
+func (p *harnessPlanner) keep(path string) bool {
+	if !p.pins[path] || p.stored(path) == nil {
+		return false
+	}
+	p.puts = slices.DeleteFunc(p.puts, func(put plannedPut) bool { return put.path == path })
+	p.leave(path, executorkeep.LeftNoRoom)
+	return true
 }
 
 // stored is the file the snapshot holds at path, nil where none.
@@ -628,6 +682,9 @@ func (p *harnessPlanner) write(file plannedPut, m executorkeep.Merged, wroteBy s
 		return
 	}
 	if m.Content == nil {
+		if p.keep(path) {
+			return
+		}
 		if at >= 0 {
 			p.puts = slices.Delete(p.puts, at, at+1)
 		}
@@ -759,7 +816,8 @@ func (p *harnessPlanner) captured(t HarnessTurn, f executorkeep.FileChange) (*st
 
 // removeFile plans one file's removal, or a skill directory's: every file
 // under it, in the one record ([executorkeep.SkillDir]). A file of a skill
-// alone is refused ([PartOfSkillError]).
+// alone is refused ([PartOfSkillError]). It meets no pins: a delete never
+// crowds a record, so no index is left as stored ([harnessPlanner.pins]).
 func (p *harnessPlanner) removeFile(path string) error {
 	f := p.stored(path)
 	if f == nil {
@@ -925,7 +983,7 @@ func (p *harnessPlanner) bound() {
 			continue
 		}
 		kept, files, keyed = kept+f.KeptBytes, files+1, keyed+keyedOf(f.Entries)
-		if f.Unloaded {
+		if f.Unloaded && !p.pins[f.Path] {
 			evictable = append(evictable, f)
 		}
 	}
@@ -1010,8 +1068,14 @@ func keyedOf(entries []HarnessEntry) int {
 // loses each entry that names a path the change made gone, until no file
 // changes, since a file the rule empties goes too.
 func (p *harnessPlanner) finish() error {
+	// A PASS CHANGES A FILE ONLY FOR A PATH NEWLY GONE since the last pass
+	// began: unlinking twice by the same marks changes nothing, so one that
+	// does is refused rather than looped on.
+	seen := -1
 	for changed := len(p.gone) > 0; changed; {
 		changed = false
+		grew := len(p.gone) != seen
+		seen = len(p.gone)
 		for _, path := range p.keptPaths() {
 			if p.noRoom[path] && (p.storedStays[path] || p.stored(path) == nil) {
 				continue // NEVER WRITTEN: a stored copy stays as it was
@@ -1033,6 +1097,10 @@ func (p *harnessPlanner) finish() error {
 				return err
 			}
 			if m.Changed {
+				if !grew {
+					return fmt.Errorf("executordomain: unlinking %s's %s file %q changed it again with no file newly "+
+						"gone, so another pass would loop", p.snap.set.Handle, p.snap.set.Harness, path)
+				}
 				if p.noRoom[path] {
 					// THE STORED COPY, unlinked: the change's own is left out,
 					// and an entry naming a file it removed must not stay.

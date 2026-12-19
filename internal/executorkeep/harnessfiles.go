@@ -347,7 +347,9 @@ const (
 
 	// LeftNoRoom is a change the record had no room for with every file's
 	// content in an object: its entries and paths alone filled it. The file
-	// stays as stored, less any entry naming a file the change made gone.
+	// stays as stored, less any entry naming a file the change made gone; where
+	// that copy has no room either, it stays whole, and each file it names
+	// stays too, its removal left out for the same reason.
 	LeftNoRoom LeftOutReason = "no_room"
 
 	// LeftEvicted is a stored file its harness never loads, the oldest
