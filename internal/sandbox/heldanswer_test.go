@@ -640,31 +640,54 @@ func TestASecondHeldQuestionIsPutUnderItsOwnID(t *testing.T) {
 // finding the question marked withdrawn, announces it once under the same
 // identity and names it in the run's report; one whose write did not land
 // announces nothing, so nobody is told a question still waiting is withdrawn.
+// A deadline's end whose own record did not land is written with the mark, or a
+// retry finding the job over would read no end to withdraw at.
 //
 // Mutations: announce before the write; drop a failed publish; leave the retry
-// nothing to announce, or to name, once the mark is down.
+// nothing to announce or name once the mark is down; write no deadline's end
+// with the mark.
 func TestAWithdrawalIsAnnouncedOnceItIsDecided(t *testing.T) {
 	t.Parallel()
-	for _, failing := range []string{"the publish", "the write"} {
-		t.Run(failing, func(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		write    bool // the withdrawal's write fails, not its publish
+		deadline bool // the deadline ended it, its record refused
+	}{
+		{name: "the publish"},
+		{name: "the write", write: true},
+		{name: "the publish, at a deadline whose record did not land", deadline: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			rig := heldAsking(t)
+			edit := func(*PendingRun) {}
+			if c.deadline {
+				edit = func(r *PendingRun) {
+					r.Deadline = fleettime.StoredDeadline(time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC))
+				}
+			}
+			rig := heldAskingWith(t, edit)
 			launch := rig.get("t1").LaunchID
 			if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
 				t.Fatalf("PutHeld: %v", err)
 			}
 			put := rig.get("t1")
-			if ok, err := rig.pending.MarkEndedAtTurnCap(t.Context(), "t1", launch); err != nil || !ok {
-				t.Fatalf("MarkEndedAtTurnCap = %v, %v", ok, err)
+			if !c.deadline {
+				if ok, err := rig.pending.MarkEndedAtTurnCap(t.Context(), "t1", launch); err != nil || !ok {
+					t.Fatalf("MarkEndedAtTurnCap = %v, %v", ok, err)
+				}
+				rig.runner.PollFunc = nil
 			}
-			rig.runner.PollFunc = nil
 			rig.runner.Finish(Result{Text: "halfway through"})
 			store := &refusingStore{inner: rig.coordinator.pending}
 			rig.coordinator.pending = store
-			if failing == "the publish" {
-				rig.failPublishes(errors.New("the stream did not answer"))
-			} else {
+			switch {
+			case c.write:
 				store.refuse = []string{"WithdrawQuestion"}
+			case c.deadline:
+				store.refuse = []string{"MarkEndedAtDeadline"}
+				rig.failPublishes(errors.New("the stream did not answer"))
+			default:
+				rig.failPublishes(errors.New("the stream did not answer"))
 			}
 			payload, ev := rig.completion("t1")
 			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
@@ -672,11 +695,14 @@ func TestAWithdrawalIsAnnouncedOnceItIsDecided(t *testing.T) {
 			}
 			row := rig.get("t1")
 			if gone := rig.withdrawals(); len(gone) != 0 || row.Status != StatusRunning ||
-				row.Launch.CollectFailures != 0 || (row.JobHold().Withdrawn != "") != (failing == "the publish") {
-				t.Fatalf("announced %d withdrawals, the run %q with hold %+v after %d counted failures; want none "+
-					"out, the claim handed back uncounted, and the question marked withdrawn only where the "+
-					"write landed", len(gone), row.Status, row.JobHold(), row.Launch.CollectFailures)
+				row.Launch.CollectFailures != 0 || (row.JobHold().Withdrawn != "") == c.write ||
+				row.Launch.EndedAtDeadline != c.deadline {
+				t.Fatalf("announced %d withdrawals, the run %q with hold %+v after %d counted failures, deadline "+
+					"end %v; want none out, the claim handed back uncounted, and the question marked withdrawn, "+
+					"with a deadline's end, only where the write landed", len(gone), row.Status, row.JobHold(),
+					row.Launch.CollectFailures, row.Launch.EndedAtDeadline)
 			}
+			rig.runner.PollFunc = nil
 			rig.failPublishes(nil)
 			store.mu.Lock()
 			store.refuse = nil
