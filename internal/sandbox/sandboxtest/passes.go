@@ -23,6 +23,17 @@ func mustFinishing(t *testing.T, s sandbox.PendingStore, turnID, launch string) 
 	return marked
 }
 
+// collector is the claim a case's collections are made under, with no lease.
+const collector = "collector-1"
+
+// mustClaimPasses takes collector's claim on job launch's passes.
+func mustClaimPasses(t *testing.T, s sandbox.PendingStore, turnID, launch string) {
+	t.Helper()
+	if _, won, err := s.ClaimPasses(t.Context(), turnID, launch, sandbox.PassCollector{ID: collector}); err != nil || !won {
+		t.Fatalf("ClaimPasses %s = %v, %v, want the claim taken", turnID, won, err)
+	}
+}
+
 // A JOB IS MARKED FINISHING ONCE, its bound counted on the store's clock from
 // that write: a second mark (a host that restarted, the seat's next holder)
 // keeps the first's times, or a box could run its passes as long as it was
@@ -78,7 +89,9 @@ func testARelaunchAndADeleteWaitForThePassesCollected(t *testing.T, s sandbox.Pe
 	if _, err := s.BeginLaunch(ctx, run("t1"), sandbox.Fence{}); !errors.Is(err, sandbox.ErrPassesRunning) {
 		t.Fatalf("a relaunch before the collection = %v, want ErrPassesRunning", err)
 	}
-	if _, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch}); err != nil || !won {
+	mustClaimPasses(t, s, "t1", launch)
+	if _, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch,
+		Collector: collector}); err != nil || !won {
 		t.Fatalf("CollectPasses = %v, %v", won, err)
 	}
 	relaunched, err := s.BeginLaunch(ctx, run("t1"), sandbox.Fence{})
@@ -95,7 +108,9 @@ func testARelaunchAndADeleteWaitForThePassesCollected(t *testing.T, s sandbox.Pe
 	if _, _, err := s.Finish(ctx, "t2", ending); !errors.Is(err, sandbox.ErrPassesRunning) {
 		t.Fatalf("a delete while the passes run = %v, want ErrPassesRunning", err)
 	}
-	if _, won, err := s.CollectPasses(ctx, "t2", sandbox.PassCollection{Launch: launch, Ending: ending}); err != nil || !won {
+	mustClaimPasses(t, s, "t2", launch)
+	if _, won, err := s.CollectPasses(ctx, "t2", sandbox.PassCollection{Launch: launch, Ending: ending,
+		Collector: collector}); err != nil || !won {
 		t.Fatalf("CollectPasses = %v, %v", won, err)
 	}
 	if _, won, err := s.Finish(ctx, "t2", ending); err != nil || !won {
@@ -129,21 +144,24 @@ func testAnEndingWaitsForItsPassesInFinishing(t *testing.T, s sandbox.PendingSto
 	if won, err := s.EndPasses(ctx, "t1", launch, sandbox.PassStopped, "stopped"); err != nil || won {
 		t.Fatalf("a second end = %v, %v, want refused", won, err)
 	}
-	if _, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch}); err != nil || won {
-		t.Fatalf("a collection naming no ending of an ending run = %v, %v, want refused", won, err)
+	if _, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch, Ending: ending,
+		Collector: collector}); err != nil || won {
+		t.Fatalf("a collection under no claim = %v, %v, want refused", won, err)
 	}
 	// A FRAME'S COLLECTION UNDER AN ENDING DECIDED SINCE: its charge and record
-	// land, and the passes stay the ending's to collect.
+	// land, its claim is dropped, and the passes stay the ending's to collect.
+	mustClaimPasses(t, s, "t1", launch)
 	raised, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch,
-		Charge: sandbox.ChargedMark{Seat: 200, Company: 200}, Published: true})
+		Charge: sandbox.ChargedMark{Seat: 200, Company: 200}, Published: true, Collector: collector})
 	if err != nil || !won || raised.Charge.Seat != 200 || !raised.Launch.Published ||
-		raised.JobPasses() == nil || raised.JobPasses().Collected {
+		raised.JobPasses() == nil || raised.JobPasses().Collected || raised.JobPasses().Collector != nil {
 		t.Fatalf("a charged collection naming no ending of an ending run = %+v, %v, %v; want its charge "+
-			"and record landed and the passes uncollected", raised, won, err)
+			"and record landed, its claim dropped and the passes uncollected", raised, won, err)
 	}
+	mustClaimPasses(t, s, "t1", launch)
 	collected, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{
 		Launch: launch, Ending: ending, Over: sandbox.PassDone,
-		Charge: sandbox.ChargedMark{Seat: 300, Company: 300}, Published: true,
+		Charge: sandbox.ChargedMark{Seat: 300, Company: 300}, Published: true, Collector: collector,
 	})
 	if err != nil || !won {
 		t.Fatalf("CollectPasses = %v, %v", won, err)
@@ -155,11 +173,62 @@ func testAnEndingWaitsForItsPassesInFinishing(t *testing.T, s sandbox.PendingSto
 		t.Fatalf("the collection recorded charge %+v published %v, want both", collected.Charge,
 			collected.Launch.Published)
 	}
-	if _, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch, Ending: ending}); err != nil || won {
-		t.Fatalf("a second collection = %v, %v, want refused", won, err)
+	if _, won, err := s.ClaimPasses(ctx, "t1", launch, sandbox.PassCollector{ID: collector}); err != nil || won {
+		t.Fatalf("a claim after the collection = %v, %v, want refused", won, err)
 	}
 	if won, err := s.MoveToFinishing(ctx, "t1", ending); err != nil || won {
 		t.Fatalf("a move after the collection = %v, %v, want refused", won, err)
+	}
+}
+
+// ONE COLLECTION CLAIMS A JOB'S PASSES AT A TIME, before it reads the box, so
+// nothing is charged or published twice: another's claim is refused, its
+// collection writes nothing, and its own is taken again. A newer lease takes a
+// claim over, as it takes a claimed run; an older one does not.
+func testOneCollectionClaimsAJobsPassesAtATime(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	launch := mustLaunched(t, s, run("t1"))
+	mustFinishing(t, s, "t1", launch)
+	claim := func(c sandbox.PassCollector) bool {
+		t.Helper()
+		_, won, err := s.ClaimPasses(ctx, "t1", launch, c)
+		if err != nil {
+			t.Fatalf("ClaimPasses %+v: %v", c, err)
+		}
+		return won
+	}
+	if _, won, err := s.ClaimPasses(ctx, "t1", "another-job", sandbox.PassCollector{ID: "a"}); err != nil || won {
+		t.Fatalf("a claim on another job's passes = %v, %v, want refused", won, err)
+	}
+	if !claim(sandbox.PassCollector{ID: "a"}) || claim(sandbox.PassCollector{ID: "b"}) ||
+		!claim(sandbox.PassCollector{ID: "a"}) {
+		t.Fatal("want the first claim taken, another refused, and the first's own taken again")
+	}
+	if _, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch, Collector: "b",
+		Charge: sandbox.ChargedMark{Seat: 9, Company: 9}}); err != nil || won {
+		t.Fatalf("a collection under another's claim = %v, %v, want refused", won, err)
+	}
+	if won, err := s.ReleasePasses(ctx, "t1", launch, "b"); err != nil || won {
+		t.Fatalf("a release of another's claim = %v, %v, want refused", won, err)
+	}
+	if won, err := s.ReleasePasses(ctx, "t1", launch, "a"); err != nil || !won {
+		t.Fatalf("ReleasePasses = %v, %v", won, err)
+	}
+	if !claim(sandbox.PassCollector{ID: "b"}) {
+		t.Fatal("a claim on released passes was refused")
+	}
+	if !claim(sandbox.PassCollector{ID: "c", Owner: "node-2", Epoch: 2}) ||
+		claim(sandbox.PassCollector{ID: "d", Owner: "node-1", Epoch: 1}) {
+		t.Fatal("want a newer lease's claim taken over another's, and an older one's refused")
+	}
+	if _, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch, Collector: "b",
+		Charge: sandbox.ChargedMark{Seat: 9, Company: 9}}); err != nil || won {
+		t.Fatalf("a collection whose claim was taken over = %v, %v, want refused", won, err)
+	}
+	if got := mustGet(t, s, "t1"); got.Charge.Seat != 0 || got.JobPasses().Collector == nil ||
+		got.JobPasses().Collector.ID != "c" {
+		t.Fatalf("the row reads charge %+v, claim %+v; want nothing charged and the newer lease's claim",
+			got.Charge, got.JobPasses().Collector)
 	}
 }
 

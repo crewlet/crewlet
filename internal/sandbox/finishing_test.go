@@ -440,6 +440,70 @@ func (s *endingRace) CollectPasses(ctx context.Context, turnID string, c PassCol
 	return s.PendingStore.CollectPasses(ctx, turnID, c)
 }
 
+// TWO NODES COLLECTING ONE JOB'S PASSES CHARGE AND PUBLISH THEM ONCE
+// (ADR-0214): a frame reading the box with no ending named, and an ending
+// another node decided and finishes meanwhile, which reads the row before the
+// frame's write lands. One collects at a time, recorded on the row; the other
+// is busy, and its retry finds the job charged and published.
+//
+// Mutation: take the box read without the row's collection claim, and the
+// job is charged and published twice.
+func TestTwoNodesCollectingOneJobsPassesChargeAndPublishThemOnce(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	run := inItsPasses(t, rig)
+	if _, won, err := rig.pending.ClaimForResume(ctx, "t1", CompletionTail(run.LaunchID), rigLease); err != nil || !won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	if won, err := rig.pending.EndPasses(ctx, "t1", run.LaunchID, PassDone, ""); err != nil || !won {
+		t.Fatalf("EndPasses = %v, %v", won, err)
+	}
+	rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2})
+	peer := rig.peer(t)
+	rig.coordinator.pending = &peerEnding{PendingStore: rig.pending, t: t, peer: peer}
+
+	if _, err := rig.coordinator.collectPasses(ctx, rig.get("t1"), passesAt{}); err != nil {
+		t.Fatalf("the frame's collection: %v", err)
+	}
+	rig.fireRetries()
+	if got := rig.accountant.total(); got != 42 {
+		t.Fatalf("the job's charges came to %d, want its 42 tokens once", got)
+	}
+	if recs := rig.collected(); len(recs) != 1 || recs[0].LaunchID != run.LaunchID {
+		t.Fatalf("published %+v, want the job's record once", recs)
+	}
+	if _, found, err := rig.pending.Get(ctx, "t1"); err != nil || found {
+		t.Fatalf("the ended run's record is found %v (%v), want it gone", found, err)
+	}
+}
+
+// peerEnding is a store whose first collection naming no ending has another
+// node decide and finish t1's ending before it lands, as a person stopping
+// the run there would.
+type peerEnding struct {
+	PendingStore
+	t    *testing.T
+	peer *Coordinator
+	once sync.Once
+}
+
+func (s *peerEnding) CollectPasses(ctx context.Context, turnID string, c PassCollection) (PendingRun, bool, error) {
+	if c.Ending == "" {
+		s.once.Do(func() {
+			run, found, err := s.PendingStore.Get(ctx, turnID)
+			if err != nil || !found {
+				s.t.Errorf("reading the run for the other node's ending = %v, %v", found, err)
+				return
+			}
+			// KEPT OR FINISHED: either way the other node's to finish.
+			_, _ = s.peer.endRun(ctx, run, ending{fence: rigLease, whileIn: Active, launch: EveryLaunch,
+				note: &failureNote{reason: types.ExecutorFailureSeatRemoved, detail: "the seat left the company"}}, true)
+		})
+	}
+	return s.PendingStore.CollectPasses(ctx, turnID, c)
+}
+
 // A BOX ITS HARNESS'S PASSES RUN IN IS NOT ITS HOST'S TO RECLAIM (ADR-0214),
 // even under an ending decided to reclaim it, until their collection reads it.
 //

@@ -360,9 +360,12 @@ func (s *resumeSpy) failWith(err error) {
 type coordRig struct {
 	*waiterRig
 	coordinator *Coordinator
-	resumer     *resumeSpy
-	accountant  *ledgerSpy
-	audience    *audienceSpy
+	// opts is what the coordinator was built with, for a peer on the same
+	// store ([coordRig.peer]).
+	opts       CoordinatorOptions
+	resumer    *resumeSpy
+	accountant *ledgerSpy
+	audience   *audienceSpy
 	// pushes is what the coordinator reads a collected run's pushes from.
 	pushes *pushSpy
 
@@ -468,8 +471,21 @@ func newCoordRigWith(t *testing.T, with func(*CoordinatorOptions)) *coordRig {
 	// would otherwise wait the real two and a quarter minutes for it. A case
 	// about the wait sets its own.
 	coordinator.endWait, coordinator.endPoll = time.Second, 10*time.Millisecond
-	rig.coordinator = coordinator
+	rig.coordinator, rig.opts = coordinator, opts
 	return rig
+}
+
+// peer is another node's coordinator on the rig's store, queue, boxes and
+// counters, as a second node of the fleet is.
+func (r *coordRig) peer(t *testing.T) *Coordinator {
+	t.Helper()
+	peer, err := NewCoordinator(r.opts)
+	if err != nil {
+		t.Fatalf("NewCoordinator: %v", err)
+	}
+	t.Cleanup(peer.Stop)
+	peer.endWait, peer.endPoll = r.coordinator.endWait, r.coordinator.endPoll
+	return peer
 }
 
 // recoverSeat takes the seat for this rig's coordinator under owner and epoch,

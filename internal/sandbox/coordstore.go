@@ -1889,22 +1889,58 @@ func (s *CoordStore) CollectPasses(ctx context.Context, turnID string, c PassCol
 		if run.Ending != nil {
 			ending = run.Ending.ID
 		}
-		if run.LaunchID != c.Launch || p == nil {
+		if run.LaunchID != c.Launch || p == nil || p.Collector == nil || p.Collector.ID != c.Collector {
 			return false
 		}
-		before := *run
 		run.Charge = run.Charge.raised(c.Charge)
 		run.Launch.Published = run.Launch.Published || c.Published
+		next := *p
+		next.Collector = nil
 		if ending == c.Ending && !p.Collected {
-			next := *p
 			next.Collected = true
 			if next.Over == "" {
 				next.Over, next.Why = c.Over, textcut.Within(c.Why, PassWhyMax)
 			}
-			run.Passes = &next
 		}
-		return !reflect.DeepEqual(before, *run)
+		run.Passes = &next
+		return true
 	})
+}
+
+// ClaimPasses records a collection's claim on a job's passes. See the contract
+// on [PendingStore].
+func (s *CoordStore) ClaimPasses(ctx context.Context, turnID, launch string, collector PassCollector,
+) (PendingRun, bool, error) {
+	fence := Fence{Owner: collector.Owner, Epoch: collector.Epoch}
+	return s.write(ctx, turnID, false, fence, func(run *PendingRun) bool {
+		p := run.JobPasses()
+		if run.LaunchID != launch || p == nil || p.Collected {
+			return false
+		}
+		if held := p.Collector; held != nil && held.ID != collector.ID && held.Epoch >= collector.Epoch {
+			return false
+		}
+		next := *p
+		next.Collector = &collector
+		run.Passes = &next
+		return true
+	})
+}
+
+// ReleasePasses drops a collection's claim on a job's passes. See the contract
+// on [PendingStore].
+func (s *CoordStore) ReleasePasses(ctx context.Context, turnID, launch, collector string) (bool, error) {
+	_, won, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		p := run.JobPasses()
+		if run.LaunchID != launch || p == nil || p.Collector == nil || p.Collector.ID != collector {
+			return false
+		}
+		next := *p
+		next.Collector = nil
+		run.Passes = &next
+		return true
+	})
+	return won, err
 }
 
 // ClearHandBack removes published copies from a run's hand-back. See the

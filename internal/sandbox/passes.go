@@ -163,8 +163,21 @@ type RunPasses struct {
 	// the run's mark ([PendingRun.Charge]).
 	Collected bool `json:"collected,omitempty"`
 
+	// Collector is the collection under way, which alone reads the box,
+	// charges and publishes ([PendingStore.ClaimPasses]); nil when none is.
+	Collector *PassCollector `json:"collector,omitempty"`
+
 	// Extra is every key of the passes this build does not know (wirekeys.go).
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// PassCollector is a collection's claim on a job's passes: the coordinator
+// making it (its incarnation) and the seat's lease it holds, which a newer
+// lease outranks as it outranks a claim of the run ([PendingStore.ClaimForResume]).
+type PassCollector struct {
+	ID    string `json:"id"`
+	Owner string `json:"owner,omitempty"`
+	Epoch int64  `json:"epoch,omitempty"`
 }
 
 // MarshalJSON writes the passes with the keys a later build added.

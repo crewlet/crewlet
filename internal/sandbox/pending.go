@@ -536,6 +536,9 @@ type PassCollection struct {
 	// and Published [LaunchRecord.Published], both made before the write.
 	Charge    ChargedMark
 	Published bool
+	// Collector is the claim the collection was made under
+	// ([PendingStore.ClaimPasses]).
+	Collector string
 }
 
 // announces reports whether a run's decided ending makes an announcement: a
@@ -2446,15 +2449,32 @@ type PendingStore interface {
 	// ended already, collected, or another job's.
 	EndPasses(ctx context.Context, turnID, launch string, outcome PassOutcome, why string) (bool, error)
 
+	// ClaimPasses records collector as the one collection of job launch's
+	// passes ([RunPasses.Collector]), made before its box read, so ONE COLLECTS
+	// AT A TIME across the fleet and nothing is charged or published twice,
+	// returning the row IFF THIS CALL WON. It wins where no collection holds
+	// them, where collector's own does (an attempt of this coordinator's that
+	// left it), or where the one that does holds an older lease than
+	// collector's, whose holder has moved on as a claimed run's does. UNDER
+	// THE CLAIMANT'S LEASE: a newer lease refuses it with [ErrSeatNotHeld].
+	// FALSE IS NOT AN ERROR: another's collection, collected, or another job's.
+	ClaimPasses(ctx context.Context, turnID, launch string, collector PassCollector) (PendingRun, bool, error)
+
+	// ReleasePasses drops collector's claim on job launch's passes, made by a
+	// collection that wrote nothing ([PendingStore.ClaimPasses]). FALSE IS NOT
+	// AN ERROR: no such claim.
+	ReleasePasses(ctx context.Context, turnID, launch, collector string) (bool, error)
+
 	// CollectPasses records that the collection at OVER read job c.Launch's box
 	// ([RunPasses.Collected]) and what its passes' spend left charged and whether
 	// the launch's record is published, in ONE WRITE as [PendingStore.CollectStop]
-	// does, returning the row IFF THIS CALL WROTE IT. The collection is a STEP of
-	// the decided ending named, or, named none, of a run with none decided (its
-	// turn resumed while its box ran on). THE CHARGE AND THE RECORD LAND ON ANY
-	// ROW OF THE JOB, whatever its ending: they were made, and an ending decided
-	// since must not make them again. FALSE IS NOT AN ERROR: nothing new, or
-	// another job's.
+	// does, its claim dropped ([PendingStore.ClaimPasses]), returning the row IFF
+	// THIS CALL WROTE IT. ONLY UNDER THE CLAIM IT NAMES: a collection that lost
+	// its claim writes nothing. The collection is a STEP of the decided ending
+	// named, or, named none, of a run with none decided (its turn resumed while
+	// its box ran on). THE CHARGE AND THE RECORD LAND ON ANY ROW OF THE JOB,
+	// whatever its ending: they were made, and an ending decided since must not
+	// make them again. FALSE IS NOT AN ERROR: another's claim, or another job's.
 	CollectPasses(ctx context.Context, turnID string, c PassCollection) (PendingRun, bool, error)
 
 	// Finish deletes the record of a run whose ending is decided (the ending named,

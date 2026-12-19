@@ -19,6 +19,7 @@
   - `internal/sandbox.TestAJobItsBoxSaysIsFinishingIsRecordedInItsPassesThenAnswered`
   - `internal/sandbox.TestAFrameAndAnEndingDecidedUnderItChargeAndPublishOnce`
   - `internal/sandbox.TestAJobInItsPassesIsHeldToItsTurnCap`
+  - `internal/sandbox.TestTwoNodesCollectingOneJobsPassesChargeAndPublishThemOnce`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -55,6 +56,12 @@ that bound, the job-end budget and the host grace, and opens again. It occupies
 the seat's control loop as a resumed turn's run does; only the turn's deadline
 fails it. A charge or record the frame made lands whatever ending was decided
 under it, so nothing is charged or published twice.
+
+**One collection at a time.** Every collection of the passes claims them on
+the row before it reads the box, under the seat's lease, and writes its charge
+and record only under that claim. Another collection, on this node or another,
+finds them busy and is retried; the seat's next holder takes a claim over as it
+takes a claimed run.
 
 **The cap holds the passes.** Their requests are the job's, so the turn cap's
 watch counts a job in its passes as it counts a working one, and cuts them past

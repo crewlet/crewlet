@@ -1867,6 +1867,21 @@ func (s *refusingStore) EndPasses(ctx context.Context, turnID, launch string, ou
 	return s.inner.EndPasses(ctx, turnID, launch, outcome, why)
 }
 
+func (s *refusingStore) ClaimPasses(ctx context.Context, turnID, launch string, collector PassCollector,
+) (PendingRun, bool, error) {
+	if s.called("ClaimPasses") {
+		return PendingRun{}, false, errRefusedCall
+	}
+	return s.inner.ClaimPasses(ctx, turnID, launch, collector)
+}
+
+func (s *refusingStore) ReleasePasses(ctx context.Context, turnID, launch, collector string) (bool, error) {
+	if s.called("ReleasePasses") {
+		return false, errRefusedCall
+	}
+	return s.inner.ReleasePasses(ctx, turnID, launch, collector)
+}
+
 func (s *refusingStore) CollectPasses(ctx context.Context, turnID string, c PassCollection) (PendingRun, bool, error) {
 	if s.called("CollectPasses") {
 		return PendingRun{}, false, errRefusedCall

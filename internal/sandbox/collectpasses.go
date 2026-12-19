@@ -15,9 +15,9 @@ import (
 // it, since the passes' end is announced ([Coordinator.OnPassesOver]).
 var errPassesRunning = errors.New("sandbox: the run's ending waits for its harness's passes after the turn")
 
-// errPassesBusy is a collection of a job's passes another attempt on this node
-// is making ([Coordinator.collectPasses]).
-var errPassesBusy = errors.New("sandbox: another attempt on this node is collecting the run's passes")
+// errPassesBusy is a collection of a job's passes another attempt is making,
+// on this node or under the claim another holds ([Coordinator.collectPasses]).
+var errPassesBusy = errors.New("sandbox: another attempt is collecting the run's passes")
 
 // passesEndOf is how an announcing ending ends its job's passes: a stop's are
 // stopped, every other ending's cut, said with its reason.
@@ -105,7 +105,10 @@ type passesAt struct{ pastBound, giveUp bool }
 // ROW'S VERDICT FIRST: passes recorded lost are not read, and their record says
 // the turn's answer's spend, a lower bound; at says what a frame found of
 // passes with none. It returns the row as left, read again where the write
-// found it moved; ONE ATTEMPT ON THIS NODE AT A TIME ([errPassesBusy]).
+// found it moved. ONE ATTEMPT AT A TIME, on this node and across the fleet: the
+// row's claim is taken before the box is read ([PendingStore.ClaimPasses]),
+// under the seat's lease, and an attempt that cannot take it is
+// [errPassesBusy].
 func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at passesAt) (PendingRun, error) {
 	c.mu.Lock()
 	if c.passesCollecting[run.TurnID] {
@@ -132,9 +135,29 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 	case !found || current.LaunchID != run.LaunchID || !current.passesRunning():
 		return current, nil
 	}
-	run = current
+	fence, held := c.leaseOf(current.AgentHandle)
+	if !held {
+		return current, notHeld(ctx, current.AgentHandle, current.TurnID, "collecting the run's passes")
+	}
+	collector := PassCollector{ID: c.incarnation, Owner: fence.Owner, Epoch: fence.Epoch}
+	claimCtx, claimDone := c.endingCall(ctx)
+	claimed, won, err := c.pending.ClaimPasses(claimCtx, run.TurnID, current.LaunchID, collector)
+	claimDone()
+	switch {
+	case err != nil:
+		return current, fmt.Errorf("sandbox: claiming run %s's harness's passes to collect them: %w", run.TurnID, err)
+	case !won:
+		return current, errPassesBusy
+	}
+	wrote := false
+	defer func() {
+		if !wrote {
+			c.releasePasses(ctx, claimed, collector.ID)
+		}
+	}()
+	run = claimed
 	p := *run.JobPasses()
-	collection := PassCollection{Launch: run.LaunchID, Over: p.Over, Why: p.Why}
+	collection := PassCollection{Launch: run.LaunchID, Over: p.Over, Why: p.Why, Collector: collector.ID}
 	if run.Ending != nil {
 		collection.Ending = run.Ending.ID
 	}
@@ -180,6 +203,7 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 		return run, fmt.Errorf("sandbox: recording run %s's harness's passes collected: %w", run.TurnID, err)
 	}
 	if won {
+		wrote = true
 		return written, nil
 	}
 	// MOVED SINCE THE READ (an ending decided, another collection): what the
@@ -197,6 +221,19 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 		return run, nil
 	}
 	return current, nil
+}
+
+// releasePasses drops this coordinator's claim on run's passes, taken by a
+// collection that wrote nothing, past its context's end: a claim left stands
+// until this coordinator's next attempt, or the seat's next holder, takes it.
+func (c *Coordinator) releasePasses(ctx context.Context, run PendingRun, collector string) {
+	callCtx, callDone := c.endingCall(context.WithoutCancel(ctx))
+	defer callDone()
+	if _, err := c.pending.ReleasePasses(callCtx, run.TurnID, run.LaunchID, collector); err != nil {
+		log.WarnContext(ctx, "sandbox_passes_claim_kept", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+			"error", err.Error(), "detail", "the claim on the passes' collection stands until this node's "+
+				"next attempt or the seat's next holder takes it")
+	}
 }
 
 // answerOnly is the spend of a job whose passes' box was never read: what the
