@@ -399,7 +399,7 @@ function answersDialog(events: readonly BrowserInputEvent[]): boolean {
 }
 
 /** Whether e is an act of the person's: anything but a move, which hovering makes, and a release. */
-function acted(e: BrowserInputEvent): boolean {
+export function acted(e: BrowserInputEvent): boolean {
   return e.kind !== "release" && !(e.kind === "mouse" && e.action === "move");
 }
 

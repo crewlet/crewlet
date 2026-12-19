@@ -68,6 +68,7 @@ import type { BrowserInputEvent } from "~/protocol/types.ts";
 import { useCapture, type Capture, type CaptureOutbox } from "./capture.ts";
 import { ByHand, useCopying } from "./Copying.tsx";
 import {
+  acted,
   outboxOf,
   type CopyAnswer,
   type InputAsk,
@@ -177,11 +178,6 @@ interface Sender extends Pick<
   confirmAsk(ask: InputAsk, at: number): void;
 }
 
-/** Whether events hold an act of the person's: a move or a release is none (`outbox.ts`). */
-function acts(events: readonly BrowserInputEvent[]): boolean {
-  return events.some((e) => e.kind !== "release" && !(e.kind === "mouse" && e.action === "move"));
-}
-
 export function Holding({
   store,
   phase,
@@ -216,7 +212,7 @@ export function Holding({
       accepting: () => outbox.accepting(),
       push: (events, at) => {
         const queued = outbox.push(events, at);
-        if (queued && acts(events)) wentOn();
+        if (queued && events.some(acted)) wentOn();
         return queued;
       },
       copy: (after, at) => outbox.copy(after, at),
