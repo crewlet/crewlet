@@ -478,6 +478,48 @@ func TestACopilotRunWhoseSeatToolAHookRefusedFails(t *testing.T) {
 	}
 }
 
+// A SEAT TOOL THE CAP REFUSED IS NO HOOK'S REFUSAL: past its stop the run's
+// extension refuses the main agent's tools (copilotSpentMessage), and a run so
+// stopped reads as capped, never as a hook keeping it from its seat. A
+// repository's hook refusing the same call still fails the run.
+//
+// Mutation: read every refused seat tool as a hook's — the first half fails;
+// read every refusal past the stop as the cap's — the second does.
+func TestACopilotSeatToolRefusedPastTheStopReadsAsTheCap(t *testing.T) {
+	var start, complete []byte
+	for l := range bytes.Lines(copilotFixture(t, "hook-denied.stream.jsonl")) {
+		switch {
+		case bytes.Contains(l, []byte(`"type":"tool.execution_start"`)) && bytes.Contains(l, []byte(`"crewlet-echo"`)):
+			start = l
+		case bytes.Contains(l, []byte(`"type":"tool.execution_complete"`)) && bytes.Contains(l, []byte(`"code":"denied"`)):
+			complete = l
+		}
+	}
+	if start == nil || complete == nil {
+		t.Fatal("hook-denied holds no refused seat call to stand in")
+	}
+	read := func(reason string) sandbox.Result {
+		t.Helper()
+		refused := bytes.Replace(complete, []byte("no crewlet here"), []byte(reason), 1)
+		var stream []byte
+		for l := range bytes.Lines(copilotFixture(t, "capped.result.jsonl")) {
+			stream = append(stream, l...)
+			if bytes.Contains(l, []byte(`"type":"abort"`)) {
+				stream = append(append(stream, start...), refused...)
+			}
+		}
+		dec := &copilotEvents{}
+		_ = eachLine(bytes.NewReader(stream), dec, maxLineBytes)
+		return dec.Result()
+	}
+	if res := read(copilotSpentMessage); res.Success || !res.StoppedAtCap {
+		t.Errorf("the cap's refusal: result = %+v, want a run capped at 3", res)
+	}
+	if res := read("no crewlet here"); res.Success || res.StoppedAtCap || !strings.Contains(res.Error, "a hook refused") {
+		t.Errorf("a hook's refusal past the stop: result = %+v, want the hook's", res)
+	}
+}
+
 // A conversation past its model's prompt reads as context exhausted: the
 // provider's own refusal (refused-note, errorType context_limit), and
 // Copilot's refusal before it sends the request (budget-refused, errorType

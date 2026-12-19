@@ -662,7 +662,10 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 	_ = json.Unmarshal(data.Error, &failed)
 	why := firstNonBlank(failed.Message, errorText(data.Error), "failed")
 	d.transcript.add(activityline.Failed(call.seq, why, activityline.Took{}))
-	if call.seat && d.denied == "" && failed.Code == copilotDenied && strings.HasPrefix(failed.Message, copilotDeniedBy) {
+	// THE CAP'S REFUSAL is no hook's: the extension refuses the main agent's
+	// tools past its stop, and the run reads as capped.
+	if call.seat && d.denied == "" && failed.Code == copilotDenied && strings.HasPrefix(failed.Message, copilotDeniedBy) &&
+		!strings.HasSuffix(failed.Message, ": "+copilotSpentMessage) {
 		d.denied = fmt.Sprintf("a hook refused the seat's tool %s, so the run could not do its work through it: %s",
 			call.tool, failed.Message)
 	}
