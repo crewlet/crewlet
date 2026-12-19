@@ -1283,15 +1283,15 @@ func withBoxBin(cmd string, paths Paths) string {
 // Poll reports what is known of the detached job ([sandbox.JobState]) from two
 // signals, since there is no run-time TTL and a finished or dead job must never
 // wedge the run: the done marker, which the wrapper writes however the harness
-// exits (ENDED); and, with no marker, the box's account of the wrapper
-// ([sandbox.Sandbox.Job]), which only the backend can give — whether its handle
-// is a pid in the box's namespace or a reusable host pid, and whether the job
-// went while an engine watched it (ENDED) or with the engine that last saw it
-// (LOST); the marker is read again before a job is answered lost. A failed read
-// never skips the liveness probe, or a dead job would poll as running for good.
-// A live wrapper is RUNNING, FINISHING once its harness says only its own
-// passes run ([finisher]), or CLOSING once its harness is over ([harnessOver]):
-// the engine times a script, never a harness.
+// exits (ENDED); and, with none, the backend's account of the wrapper
+// ([sandbox.Sandbox.Job]): a pid in the box's namespace or a reusable host pid,
+// gone while an engine watched it (ENDED) or with the engine that last saw it
+// (LOST), the marker read again before a job is answered lost. A failed read
+// never skips the liveness probe, or a dead job would poll as running for good;
+// its error is reported beside "running". A live wrapper is RUNNING, FINISHING
+// once its harness says only its own passes run ([finisher]), or CLOSING once
+// its harness is over ([harnessOver]): the engine times a script, never a
+// harness.
 func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle) (sandbox.JobState, error) {
 	paths := PathsFor(box)
 	marker, readErr := box.ReadFile(ctx, paths.Done())

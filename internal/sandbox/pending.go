@@ -1628,7 +1628,8 @@ type PendingRun struct {
 	// collects the finished job again and would charge it again. WRITTEN BY THE
 	// CLAIM'S OWN WRITE where its turn resumes while the box runs on
 	// ([PendingStore.RecordAnswerRead]), BY A RELEASE ([Release], [PassRelease])
-	// and by each later collection's record in the same write. Launch-scoped:
+	// and by each later collection's record in the same write: recorded apart, a
+	// refused write then an accepted release charged twice. Launch-scoped:
 	// [PendingStore.BeginLaunch] clears it, nothing else.
 	Charge ChargedMark `json:"charge,omitzero"`
 

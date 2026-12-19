@@ -2821,8 +2821,9 @@ func withUnopened(run PendingRun, result Result, finished bool) Result {
 // next one reach this charge ([ChargedMark]). A CHARGE THE COUNTER NEVER ANSWERED
 // IS NOT RECORDED (re-offering can only trip a cap early). One that reached the
 // COMPANY and failed on the seat is recorded as that, the next settling the seat's
-// share first. One OVER A CAP is recorded like any other ([Accountant]). A read
-// that found less than is counted charges nothing, logged.
+// share first. One OVER A CAP is recorded like any other ([Accountant]): unrecorded,
+// an over-cap run would be charged once per retry. A read that found less than is
+// counted charges nothing, logged.
 func (c *Coordinator) charge(ctx context.Context, run PendingRun, result Result) ChargedMark {
 	mark := run.Charge
 	total := int64(result.InputTokens + result.OutputTokens)

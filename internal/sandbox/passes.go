@@ -10,7 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// # A harness's own passes after its turn
+// # A harness's passes after the turn
 //
 // Some harnesses work on after their agent's turn ends (a memory pass, a skill
 // review): the harness's work, never the agent's, which the turn's answer does
