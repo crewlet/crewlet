@@ -518,14 +518,16 @@ func TestAChainsElsewhereNoteNamesEachVendorHarnessOnceInOrder(t *testing.T) {
 }
 
 // COPILOT'S MEMORY IS GITHUB'S, AND ITS NOTE LETS THE SEAT JUDGE EXPOSURE: a
-// run started above its checkouts is offered store_memory's "user" scope only
-// (measured, measured.txt), so the note says what is offered and why, that a
-// preference is the sign-in's account, which other seats share, who recalls,
-// deletes and administers it, and that its recall was written by others too.
+// run started above its checkouts is offered store_memory's "user" scope only,
+// one started inside a github.com checkout "repository" too (measured,
+// measured.txt), and the prompt is written before the box exists, so the note
+// says both and where each is kept, that a preference is the sign-in's
+// account, which other seats share, who recalls, deletes and administers it,
+// and that its recall was written by others too.
 //
-// Mutation, each red: drop the condition, the scope or why it is the only one,
-// the shared account, an audience, the deleter, the recall's writers or the
-// choice; offer the repository scope; make the row on.
+// Mutation, each red: drop the condition, either scope or where "repository"
+// is offered, the shared account, an audience, the deleter, the recall's
+// writers or the choice; say "repository" is never offered; make the row on.
 func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T) {
 	t.Parallel()
 	row := harnessMemory[CopilotName]
@@ -537,8 +539,8 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 		{"Where GitHub Copilot CLI offers you store_memory", "that the note holds only where the tool is offered"},
 		{"outside the company", "that the memory leaves the company"},
 		{`as a "user" preference`, "the one scope a run is offered, by its name in the tool"},
-		{"a run starts above its checkouts", "why that scope is the only one"},
-		{`"repository" scope is never offered`, "that no repository fact is written from a run"},
+		{`"repository", offered only to a run started inside a github.com checkout`, "where the other scope is offered"},
+		{"kept for everyone in that repository", "who a repository fact reaches"},
 		{"GitHub account this run signs in as", "whose a preference is"},
 		{"shared with other seats", "that seats signed in as one account share it"},
 		{"every seat and person on that account recalls it", "who recalls a preference"},
@@ -552,9 +554,9 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 			t.Errorf("Copilot's memory note lacks %q (%s): %q", c.want, c.why, row.Told)
 		}
 	}
-	for _, never := range []string{"collaborators", "write access", "public repository"} {
+	for _, never := range []string{"never offered", "collaborators", "write access"} {
 		if strings.Contains(row.Told, never) {
-			t.Errorf("Copilot's memory note speaks of a repository fact (%q), which no run can write: %q", never, row.Told)
+			t.Errorf("Copilot's memory note says %q, which neither measured case bears out: %q", never, row.Told)
 		}
 	}
 	if got := MemoryElsewhere([]string{ClaudeCodeName, CopilotName}); got != row.Told {
@@ -564,12 +566,14 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 
 // A COPILOT ENTRY ON A PROVIDER OF ITS OWN IS OFFERED NO MEMORY, so its seat is
 // told none: a run with COPILOT_PROVIDER_BASE_URL had no memory tool, signed in
-// to GitHub or not, nor had one on a providers file's model (`<provider>/<id>`),
-// while COPILOT_PROVIDERS_CONFIG beside a GitHub-hosted model kept it
-// (measured, measured.txt); a GitHub-signed entry keeps the note.
+// to GitHub or not, nor had one on a providers file's model (`<provider>/<id>`
+// by --model or COPILOT_MODEL, or none named beside COPILOT_PROVIDERS_CONFIG),
+// while that file beside a GitHub-hosted model kept it and --model outranked
+// COPILOT_MODEL (measured, measured.txt); a GitHub-signed entry keeps the note.
 //
 // Mutation, each red: drop OffWhen or OffModel; refuse on the providers file's
-// variable; offer a row that is not the vendor's.
+// variable beside a model; read COPILOT_MODEL over the model handed; offer a
+// row that is not the vendor's.
 func TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -583,6 +587,12 @@ func TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory(t *testing.T) {
 		{CopilotName, "claude-sonnet-4.5", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json", "GH_TOKEN": "x"}, true},
 		{CopilotName, "standin/gpt-4.1", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json", "GH_TOKEN": "x"}, false},
 		{CopilotName, "standin/gpt-4.1", map[string]string{"GH_TOKEN": "x"}, false},
+		{CopilotName, "", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json", "COPILOT_MODEL": "standin/gpt-4.1"}, false},
+		{CopilotName, "claude-sonnet-4.5", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json",
+			"COPILOT_MODEL": "standin/gpt-4.1"}, true},
+		{CopilotName, "", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json", "COPILOT_MODEL": "claude-sonnet-4.5"}, true},
+		{CopilotName, "", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json"}, false},
+		{CopilotName, "", map[string]string{"GH_TOKEN": "x"}, true},
 		{ClaudeCodeName, "opus", nil, false},
 		{"no such runner", "m", nil, false},
 	} {
@@ -599,8 +609,8 @@ func TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory(t *testing.T) {
 // rather than past the executor prompt's budget, which is measured with that
 // room and no more. Antigravity CLI's is ~101: its two places, their
 // frontmatter and the 20,000-token rules budget it measured
-// (testdata/agy/1.5.30/memory); GitHub Copilot CLI's ~171: the one scope it
-// is offered and why, whose account that is, who reads it and wrote its recall.
+// (testdata/agy/1.5.30/memory); GitHub Copilot CLI's ~181: the scopes it may
+// be offered and where, whose account that is, who reads it and wrote its recall.
 func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 	t.Parallel()
 	all := memoryNotes(harnessMemory, Names()) + "\n" + memoryElsewhere(harnessMemory, Names())

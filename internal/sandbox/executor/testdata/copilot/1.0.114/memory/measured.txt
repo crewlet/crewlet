@@ -23,6 +23,11 @@ checkout, origin https://github.com/O/R: enum repository,user; repository -> PUT
 checkout, origin git@github.com:O/R: the same, O/R from the ssh remote
 checkout, only remote "upstream" https://github.com/U/R: the same, U/R
 a subdirectory of the checkout: the same, the enclosing repository's remote
+no commit (git init, then the origin), or origin/main and origin/HEAD present as after a fetch: the same;
+  the remote URL in .git/config is all it reads
+origin https://github.com/missing-org/gone, which the stand-in API answers 404: the same; no GET /repos/<owner>/<repo>
+  is made at the start (only .../copilot_internal/embeddings_index), so nothing checks the repository exists
+origin on gitlet.example.com, "upstream" on github.com: enum user only; the origin decides where there is one
 git repo with an origin off github.com (gitlab.example.com, gitlet.example.com), git repo with no remote, no git:
   enum user only; enabled/memories GETs carry no repo=; repository is refused before any request
   ("Memory scope 'repository' is not available in the current context. Supported values are 'user'.");
@@ -76,3 +81,13 @@ customAgents.defaultLocalOnly in any tier: the remote custom-agents request is m
 --model standin/gpt-4.1 (the file's provider "standin"): the chat goes to the provider, 19 offered, no memory tool,
   no memory request; with the file's "model" key set to it the same
 --model gpt-4.1 (the bare id): exit 1, resolved in GitHub's catalog alone, which does not serve it
+no --model, COPILOT_MODEL=standin/gpt-4.1: the provider, 19 offered, no memory tool
+--model claude-sonnet-4.5 beside COPILOT_MODEL=standin/gpt-4.1: GitHub, 21 offered, store_memory: the flag wins
+no --model, COPILOT_MODEL=claude-sonnet-4.5: GitHub, 21 offered, store_memory
+no --model, no COPILOT_MODEL, the file without a "model" key: the provider (its model), 19 offered, no memory tool
+# the home's providers.json ($COPILOT_HOME/providers.json, the default file), no COPILOT_PROVIDERS_CONFIG
+--model standin/gpt-4.1: the provider, 19 offered, no memory tool; --model claude-sonnet-4.5: GitHub, 21, store_memory
+no --model, the home's settings.json "model": "standin/gpt-4.1": the provider, 19, no memory tool
+no --model and no "model" anywhere: the provider, 19, no memory tool
+no --model, no providers file, no model anywhere: "No supported model available" (the rig serves none of the
+  default's candidates), so GitHub's default model is not measured here

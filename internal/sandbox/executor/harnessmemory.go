@@ -206,10 +206,10 @@ type memoryStore struct {
 	OffWhen []string
 
 	// OffModel, for a memoryVendor row alone, reports whether a run handed
-	// model (its entry's, as the harness is handed it) is offered no memory
-	// tool whatever its env ([OffersVendorMemory]); measured as Why says. Nil
-	// where the model decides nothing.
-	OffModel func(model string) bool
+	// model (its entry's, as the harness is handed it, "" for none) under env
+	// runs a model that is offered no memory tool ([OffersVendorMemory]);
+	// measured as Why says. Nil where the model decides nothing.
+	OffModel func(model string, env map[string]string) bool
 
 	// Kept is, for a memoryVendor row alone, where its vendor keeps what a
 	// run saves and who reads and deletes it, said to a person reading the
@@ -317,21 +317,36 @@ const claudeFlagAbove = "the run's --settings (flagSettings), after the user's, 
 const qwenSystemAbove = "the run's settings are the system tier, read after the home's and the workspace's and " +
 	"overriding them key by key; no tier is above it (0.28.4, read)"
 
-// copilotProviderModel reports whether model names a providers file's model,
-// `<provider>/<id>` (COPILOT_PROVIDERS_CONFIG's file or the home's
-// providers.json), which 1.0.114 runs on that provider with no memory tool;
-// a bare id resolves in GitHub's catalog alone, which names none with a slash
-// (measured, testdata/copilot/1.0.114/memory/measured.txt).
-func copilotProviderModel(model string) bool { return strings.Contains(model, "/") }
+// copilotProviderModel reports whether a run handed model under env runs on a
+// providers file's model, which 1.0.114 offers no memory tool: one written
+// `<provider>/<id>`, as --model or, without it, COPILOT_MODEL names it; or none
+// named beside COPILOT_PROVIDERS_CONFIG, whose provider then runs. A bare id is
+// GitHub's, a providers file's or not (all measured, measured.txt). With
+// neither, the run's home decides (its settings.json's model, its
+// providers.json), which the engine does not see: judged offered, as the
+// seat's note says only "where" it is.
+func copilotProviderModel(model string, env map[string]string) bool {
+	if model == "" {
+		model = env["COPILOT_MODEL"]
+	}
+	if model == "" {
+		_, file := env["COPILOT_PROVIDERS_CONFIG"]
+		return file
+	}
+	return strings.Contains(model, "/")
+}
 
 // copilotMemoryTold is who reads and deletes what a Copilot run stores and
-// who wrote what it recalls, so the seat can judge exposure: only "user", since
-// a run starts above its checkouts; the account is the run's sign-in, its
-// entry's unless the seat's env signs in (entryEnv). Measured,
-// testdata/copilot/1.0.114/memory/measured.txt; read, GitHub's copilot-memory.
+// who wrote what it recalls, so the seat can judge exposure. "user" is what a
+// run started above its checkouts is offered; "repository" only one whose
+// workspace itself lies in a github.com checkout (a direct box's under one),
+// which the prompt, written before the box exists, cannot know, so it says
+// both. The account is the run's sign-in, its entry's unless the seat's env
+// signs in (entryEnv). Measured, testdata/copilot/1.0.114/memory/measured.txt;
+// read, GitHub's copilot-memory and `copilot help config`.
 const copilotMemoryTold = "Where GitHub Copilot CLI offers you store_memory, what you save is kept on GitHub, " +
-	"outside the company, as a \"user\" preference: a run starts above its checkouts, so the \"repository\" " +
-	"scope is never offered. A preference sits on the GitHub account this run signs in as, usually its model " +
+	"outside the company, as a \"user\" preference (\"repository\", offered only to a run started inside a " +
+	"github.com checkout, is kept for everyone in that repository). A preference sits on the GitHub account this run signs in as, usually its model " +
 	"entry's and so shared with other seats: every seat and person on that account recalls it, the account " +
 	"deletes it at github.com/settings/copilot/memory, and on Copilot Business or Enterprise its organization's " +
 	"or enterprise's admins can see, export and delete it. What Copilot recalls under <memories> was written by " +
@@ -441,11 +456,13 @@ var harnessMemory = map[string]memoryStore{
 		Why: "--enable-memory offers store_memory and vote_memory, which call GitHub's Copilot API " +
 			"(api.githubcopilot.com/agents/swe/internal/memory/v0) with the run's GitHub token itself; the model " +
 			"picks each memory's scope, and \"repository\" is offered only in a session started inside a " +
-			"github.com checkout, never above one as a run starts, its shell in a clone or not; a later " +
-			"session's prompt carries what GitHub served; no model call of its own; an entry setting " +
-			"COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not, nor is a run on a " +
-			"providers file's model, `<provider>/<id>`, while COPILOT_PROVIDERS_CONFIG alone leaves a " +
-			"GitHub-hosted model's on (measured, " +
+			"github.com checkout (its origin's, else its only remote's), never above one as a run starts, its " +
+			"shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
+			"own; `memory` is a user setting alone, refused at `config --repo` and `--local` and ignored there; " +
+			"an entry setting COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not, " +
+			"nor is a run on a providers file's model, `<provider>/<id>` by --model or COPILOT_MODEL or none " +
+			"named beside COPILOT_PROVIDERS_CONFIG, while that file beside a GitHub-hosted model leaves it on " +
+			"(measured, " +
 			"testdata/copilot/1.0.114/memory/measured.txt); who sees and deletes a memory and its expiry " +
 			"(read, docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
 	GrokName: {State: memoryOff,
@@ -624,7 +641,7 @@ func MemoryElsewhere(runners []string) string {
 // engine hands [MemoryElsewhere] are those it reports true for.
 func OffersVendorMemory(runner string, env map[string]string, model string) bool {
 	row, ok := harnessMemory[runner]
-	if !ok || row.State != memoryVendor || (row.OffModel != nil && row.OffModel(model)) {
+	if !ok || row.State != memoryVendor || (row.OffModel != nil && row.OffModel(model, env)) {
 		return false
 	}
 	return !slices.ContainsFunc(row.OffWhen, func(name string) bool { _, set := env[name]; return set })
