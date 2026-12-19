@@ -255,3 +255,52 @@ func TestALaunchSaysWhichSearchedSessionsItsRunnerCouldNotWrite(t *testing.T) {
 		t.Error("a runner that searches no store says something of it")
 	}
 }
+
+// decidedSearches is a log of searched sessions that says, on its read,
+// whether the launch reading it had told its decision yet.
+type decidedSearches struct {
+	decided    *[]LaunchDecision
+	readsAfter []int
+}
+
+func (d *decidedSearches) Searched(context.Context, string, string, string) (SearchedRows, error) {
+	d.readsAfter = append(d.readsAfter, len(*d.decided))
+	return SearchedRows{}, nil
+}
+
+// A LAUNCH TELLS HOW IT TAKES UP ITS SESSION BEFORE IT READS THE SEAT'S OTHER
+// SESSIONS: the read of the executor log, bounded but not instant, never
+// holds back what its caller arms and states for the session it runs in.
+//
+// Mutation: list the searched sessions before req.Decided, and this goes red.
+func TestALaunchTellsItsDecisionBeforeItReadsTheSearchedSessions(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, restore, kept := keptTurn(t)
+		rig.runner.Searches = true
+		var decided []LaunchDecision
+		reads := &decidedSearches{decided: &decided}
+		req := continuingKept(kept)
+		req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
+		c, err := NewCoordinator(CoordinatorOptions{
+			Fleet:   fleetOf(nil),
+			Answers: rigAnswers(), Leads: rigLeads(),
+			Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,
+			Resume: &resumeSpy{}, Audience: &audienceSpy{}, Pushes: &pushSpy{},
+			Lease:    leased(rigLease),
+			Restore:  restore,
+			Searches: reads,
+			SpoolDir: rig.coordinator.spoolDirectory(),
+		})
+		if err != nil {
+			t.Fatalf("NewCoordinator: %v", err)
+		}
+		t.Cleanup(c.Stop)
+		if _, err := c.Launch(t.Context(), rig.manager, req); err != nil {
+			t.Fatalf("relaunch: %v", err)
+		}
+		if !slices.Equal(reads.readsAfter, []int{1}) {
+			t.Errorf("the log was read after %v decisions told, want once, after the one", reads.readsAfter)
+		}
+	})
+}

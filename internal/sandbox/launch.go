@@ -1259,9 +1259,6 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// its restore's outcome chose.
 	continued := c.continueSession(ctx, req, opened, box, runner, reused, begun)
 	defer continued.release()
-	// AND, FOR A HARNESS THAT SEARCHES ITS OWN STORE, THE SEAT'S OTHER
-	// SESSIONS, whichever session the run continues or starts (searched.go).
-	searched := c.searchedSessions(ctx, req, runner, continued.session)
 	if req.Decided != nil {
 		decided := continued.decision()
 		if continued.refused != "" {
@@ -1269,6 +1266,10 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		}
 		req.Decided(decided)
 	}
+	// AND, FOR A HARNESS THAT SEARCHES ITS OWN STORE, THE SEAT'S OTHER
+	// SESSIONS, whichever session the run continues or starts (searched.go),
+	// listed after the decision is told, which never waits on the log's read.
+	searched := c.searchedSessions(ctx, req, runner, continued.session)
 	// THE ENVIRONMENT THE JOB IS STARTED WITH, the launch's own with the
 	// run's telemetry and the paths it is handed in this box, read once: it
 	// is what the job is handed, and what its session's capture scrubs out
