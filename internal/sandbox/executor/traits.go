@@ -315,6 +315,20 @@ func (r *Runner) ReadBoxPoint(ctx context.Context, box sandbox.Sandbox,
 	return point, err
 }
 
+// sessionSearcher is a harness that searches the sessions its own store holds
+// beside the one it runs in, which its script takes [sandbox.RunRequest.Searched]
+// into. Optional: a harness that is none is handed none.
+type sessionSearcher interface{ searchesSessions() bool }
+
+// SearchesSessions reports whether the runner's harness searches its store
+// ([sandbox.SessionSearcher]).
+func (r *Runner) SearchesSessions() bool {
+	s, ok := r.harness.(sessionSearcher)
+	return ok && s.searchesSessions()
+}
+
+var _ sandbox.SessionSearcher = (*Runner)(nil)
+
 // StartsFresh reports whether the runner's harness continues no earlier
 // session ([resumer]), so every launch on it starts one of its own.
 func (r *Runner) StartsFresh() bool {

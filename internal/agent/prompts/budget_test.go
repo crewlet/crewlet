@@ -37,10 +37,11 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // (referenceExecutor), measured with EVERY section a tool on it turns on
 // (escalation, every turn's for a lead on the default tracker, and the code
 // guidance, only a company hosting code's) and no tool catalogue, which the
-// harness delivers. Measured at ~1,471, with `## Your memory` at its longest
-// (~171, ADR-0211: six keepers, an unkept harness and cell, a vendor's), the
-// work left running (~73, ADR-0213: chosen before the turn ends, so no tool's
-// answer can teach it) and both notes' room (MemoryNoteTokens, 285): ~1.7%.
+// harness delivers. Measured at ~1,502 with `## Your memory` at its longest
+// (~203, ADR-0211, ADR-0073: six keepers, an unkept harness and cell, a
+// vendor's, whom its past spans), the work left running (~73, ADR-0213:
+// chosen before the turn ends) and both notes' room (MemoryNoteTokens, 285):
+// ~1.6%.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,
@@ -48,7 +49,7 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t)).Text
-	withinBudget(t, "executor", p, 1497)
+	withinBudget(t, "executor", p, 1527)
 }
 
 // THE REFERENCE RENDERS EVERY GATED SECTION: a budget measured on an input
@@ -140,13 +141,13 @@ func TestTheBudgetReferencesKeepersFillTheirRoom(t *testing.T) {
 // IT IS MEASURED ON A LEAD OF 500, because the roster is the one section that
 // grows with the company rather than with the diff.
 //
-// Measured at ~3,048 (the prose of both prompts with every gated section, the
+// Measured at ~3,078 (the prose of both prompts with every gated section, the
 // ~1,000-token roster allowance, the `## Human colleagues` note this fixture
-// triggers and the notes' MemoryNoteTokens), ~0.4% under wholeTurnBudget: the
-// next thing that wants room takes it out of the allowance, or raises the
-// budget with its reason recorded here. The code sections are the exception,
-// charged here rather than to the allowance: they render only for a seat of a
-// company hosting code, while the allowance is every lead's in every company.
+// triggers, the notes' MemoryNoteTokens and ~30 for whom a seat's past
+// spans), ~0.3% under wholeTurnBudget: the next thing that wants room takes
+// it out of the allowance, or raises the budget with its reason here. The
+// code sections are charged here, not to the allowance: they render only for
+// a seat of a company hosting code, while the allowance is every lead's.
 func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	seat := bigLead(500)
@@ -169,7 +170,7 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // wholeTurnBudget is the budget TestTheWholeTurnStaysUnderBudget holds the
 // turn to, and the size its control has to exceed: one number, so the control
 // cannot go on proving the allowance against a budget the assertion left.
-const wholeTurnBudget = 3059
+const wholeTurnBudget = 3088
 
 // THE LADDER, and it is an order rather than a set: a lead reads profiles,
 // then names, then one line telling it where the rest of its team went. A

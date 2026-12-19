@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -414,6 +415,10 @@ type RunHandle struct {
 	// answers, says nothing either way.
 	BridgeUnconnected bool
 
+	// SearchedNotWritten is each of [RunRequest.Searched] the runner could not
+	// write into the box, and why, which its run does not search.
+	SearchedNotWritten []executorkeep.SearchedLeftOut
+
 	// BridgeHolderChanged says the job is collected for another node than the
 	// one that launched it: its seat moved since the launch, so a connection
 	// the node serving its bridge saw may have been lost with that node before
@@ -518,6 +523,19 @@ type Result struct {
 	// client's frame): [executorkeep.LossResumeRefused] rather than
 	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). The box's word.
 	FellBackRefused bool
+
+	// SearchSkipped is each of [RunRequest.Searched] the run's script did not
+	// take into its harness's store, by session id, and why: the box's word,
+	// read off its record, each id one a harness mints and each why one this
+	// build names, at most [executorkeep.SearchedMaxSessions].
+	SearchSkipped []executorkeep.SearchedLeftOut
+
+	// SearchUnremoved is why the run's script could not delete from its
+	// harness's store the sessions an earlier run in the box took in that this
+	// run was not handed, or holds changed, so it built the store again from
+	// the run's own session: the box's word, unbounded here and held to its
+	// bound where the record is published. "" where it deleted them, or none.
+	SearchUnremoved string
 
 	// HarnessVersion is the release of the harness that ran, as its `--version` gave
 	// it ("2.1.310"), read by the run's script in the box; "" where it
@@ -1383,6 +1401,17 @@ type RunRequest struct {
 	// already holds, or none. Its session must be Resume's, and its harness and
 	// format the runner's, or the run is refused.
 	Carried *CarriedSession
+
+	// Searched is the seat's other sessions ([Coordinator.searchedSessions]),
+	// for a runner whose harness searches the sessions of its own store
+	// ([SessionSearcher]): each opened as it is written into the box, one
+	// that cannot be dropped and named ([RunHandle.SearchedNotWritten]), and
+	// taken into the store by the run's script beside the session it runs in,
+	// a run starting one of its own included. At most
+	// [executorkeep.SearchedMaxSessions], each of the runner's harness and
+	// format; any for another runner, or past those, refuses the run
+	// (internal/sandbox/executor's Runner.refuseSearched).
+	Searched []SearchedSession
 
 	// PlansReset says a person reset the plans of the session Resume names
 	// since its turn read the conversation ([executorkeep.TurnRow.PlansReset]):
