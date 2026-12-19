@@ -848,3 +848,40 @@ func TestAHeldAnswerByTurnNamesItsAuthorWhereItsSealDoesNotOpen(t *testing.T) {
 			given.AnsweredByKind, given.OperatorID)
 	}
 }
+
+// A HELD ANSWER IS ANNOUNCED WHERE ITS RUN ENDS AT ITS DEADLINE: no resume
+// follows that completion, so an answer its agent took, whose announcement at
+// its record was lost, is announced there, under its record's identity.
+//
+// Mutation: take a held answer at the deadline's completion without announcing
+// it, or take nothing there.
+func TestAHeldAnswerIsAnnouncedWhereItsRunEndsAtItsDeadline(t *testing.T) {
+	t.Parallel()
+	rig := heldAsking(t)
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", rig.get("t1").LaunchID); err != nil {
+		t.Fatalf("PutHeld: %v", err)
+	}
+	rig.failPublishes(errors.New("the broker is away"))
+	if d, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe",
+		chatReply(answerOnTheDM, "use main", nil)); err != nil || d != AnswerConsumed {
+		t.Fatalf("the reply = %q, %v", d, err)
+	}
+	rig.failPublishes(nil)
+	want := heldAnswerRecord(rig.get("t1"))
+	said := rig.stepped(atRest(1, subWork)).Said
+	rig.runner.Tries = func() (HoldTries, error) { return HoldTries{Given: said}, nil }
+	rig.runner.PollFunc = nil
+	rig.runner.Finish(Result{Text: "surveyed", Success: true})
+	payload, _ := rig.completion("t1")
+	if err := rig.coordinator.completeAtDeadline(t.Context(), payload, rigLease,
+		"the seat's model is at its usage limit"); err != nil {
+		t.Fatalf("the completion at the deadline = %v", err)
+	}
+	if failed := rig.failures(); len(failed) != 1 || failed[0].Reason != types.ExecutorFailureDeadline {
+		t.Fatalf("announced %+v; want the run ended once at its deadline", failed)
+	}
+	if got := rig.answeredEvents(); len(got) != 1 || got[0].ID != want.id || !got[0].Timestamp.Equal(want.at) {
+		t.Errorf("announced %d answers (%v); want the one its agent took, as %v at %v", len(got), got,
+			want.id, want.at)
+	}
+}

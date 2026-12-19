@@ -1479,6 +1479,40 @@ func (c *Coordinator) collectionSlot(ctx context.Context, turnID string) (func()
 // keeps its ending for the retry.
 var errReadUnstarted = errors.New("sandbox: the read of the run's box did not start")
 
+// takeSaidAnswer records the answer run's agent was given while held as taken
+// ([Coordinator.heldAnswerTaken]) where the collection's result says it was
+// given, at every completion that collects the job. One that fails is HANDED
+// BACK, as a park's announcement that did not land is: a claim kept would leave
+// the retried completion nothing to claim. stop says the completion ends here,
+// with err.
+func (c *Coordinator) takeSaidAnswer(ctx context.Context, run PendingRun, result Result, fence Fence,
+) (_ PendingRun, stop bool, err error) {
+	if !run.heldAnswerSaid() || result.HoldSaid < run.JobHold().AnswerSaid {
+		return run, false, nil
+	}
+	if run, err = c.heldAnswerTaken(ctx, run, fence); err == nil {
+		return run, false, nil
+	}
+	if errors.Is(err, errAnnounceUnsent) {
+		logUnannounced(ctx, run, err)
+	}
+	if unclaimErr := c.unclaim(ctx, run, collectUnrevertedDetail); unclaimErr != nil {
+		//nolint:nilerr // Deliberate, as at the park: the claim did not go
+		// back, so the run has been ended.
+		return run, true, nil
+	}
+	return run, true, err
+}
+
+// logUnannounced says a collection of run handed its claim back for a record
+// the queue did not take ([errAnnounceUnsent]).
+func logUnannounced(ctx context.Context, run PendingRun, cause error) {
+	log.WarnContext(ctx, "sandbox_collect_unannounced", "turn_id", run.TurnID,
+		"error", cause.Error(),
+		"detail", "the queue did not take a record the collection owes a person; the claim is "+
+			"handed back uncounted and the collection is asked again until it does")
+}
+
 // errAnnounceUnsent is a record a collection owes a person that the queue did
 // not take: a put question withdrawn as its run ended ([Coordinator.withdrawAsked])
 // or a held answer its agent took ([Coordinator.heldAnswerTaken]). Decided on the
@@ -1883,17 +1917,9 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 
 	// AN ANSWER ITS AGENT WAS GIVEN WHILE HELD is the run's, never resumed with
 	// again: the run finishes as any other (ADR-0213).
-	if run.heldAnswerSaid() && result.HoldSaid >= run.JobHold().AnswerSaid {
-		if run, err = c.heldAnswerTaken(ctx, run, fence); err != nil {
-			// HANDED BACK, as a park's announcement that did not land is: a claim
-			// kept would leave the retried completion nothing to claim.
-			if unclaimErr := c.unclaim(ctx, run, collectUnrevertedDetail); unclaimErr != nil {
-				//nolint:nilerr // Deliberate, as at the park: the claim did not go
-				// back, so the run has been ended.
-				return nil
-			}
-			return err
-		}
+	var stop bool
+	if run, stop, err = c.takeSaidAnswer(ctx, run, result, fence); stop {
+		return err
 	}
 	if run.asked() {
 		return c.park(ctx, run, result)
@@ -2100,10 +2126,7 @@ func (c *Coordinator) collectFailedAt(ctx context.Context, run PendingRun, cause
 	}
 	now := verdict.at
 	if errors.Is(cause, errAnnounceUnsent) {
-		log.WarnContext(ctx, "sandbox_collect_unannounced", "turn_id", run.TurnID,
-			"error", cause.Error(),
-			"detail", "the queue did not take a record the collection owes a person; the claim is "+
-				"handed back uncounted and the collection is asked again until it does")
+		logUnannounced(ctx, run, cause)
 		if err := c.unclaimAt(ctx, run, collectUnrevertedDetail, failure{}, nil,
 			BudgetWindow{}); err != nil {
 			//nolint:nilerr // As below: the run has been ended and announced.
