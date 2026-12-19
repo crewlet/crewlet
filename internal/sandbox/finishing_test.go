@@ -439,3 +439,179 @@ func (s *endingRace) CollectPasses(ctx context.Context, turnID string, c PassCol
 	}
 	return s.PendingStore.CollectPasses(ctx, turnID, c)
 }
+
+// A BOX ITS HARNESS'S PASSES RUN IN IS NOT ITS HOST'S TO RECLAIM (ADR-0214),
+// even under an ending decided to reclaim it, until their collection reads it.
+//
+// Mutation: drop the passes from the host's sweep, and the box is killed
+// mid-pass.
+func TestABoxItsPassesRunInIsKeptFromItsHostsSweep(t *testing.T) {
+	t.Parallel()
+	box := HostBox{SandboxID: "box-1", TurnID: "t1", Placement: Direct}
+	run := PendingRun{TurnID: "t1", LaunchID: "l1", SandboxID: "box-1", Status: StatusFinishing,
+		Ending: &RecordedEnding{ID: "e1", Reclaim: true},
+		Passes: &RunPasses{Launch: "l1", Passes: []HarnessPass{PassMemory}}}
+	if hostBoxFree(run, box) {
+		t.Fatal("a box its passes run in is free for its host to reclaim, want it kept")
+	}
+	collected := *run.Passes
+	collected.Collected = true
+	run.Passes = &collected
+	if !hostBoxFree(run, box) {
+		t.Fatal("a box whose passes were collected under a reclaiming ending is kept, want it free")
+	}
+}
+
+// finishingOn has t1, launched on rig, in its passes with an ending that waits
+// for them in finishing, bound by bound.
+func finishingOn(t *testing.T, pending PendingStore, launch string, bound time.Duration) {
+	t.Helper()
+	ctx := t.Context()
+	if _, won, err := pending.MarkFinishing(ctx, "t1", launch, []HarnessPass{PassMemory}, bound); err != nil || !won {
+		t.Fatalf("MarkFinishing = %v, %v", won, err)
+	}
+	decided, ok, err := pending.DecideEnding(ctx, "t1", Decision{License: License{WhileIn: Active, Launch: EveryLaunch}})
+	if err != nil || !ok || decided.Ending == nil {
+		t.Fatalf("DecideEnding = %+v, %v, %v", decided.Ending, ok, err)
+	}
+	if moved, err := pending.MoveToFinishing(ctx, "t1", decided.Ending.ID); err != nil || !moved {
+		t.Fatalf("MoveToFinishing = %v, %v", moved, err)
+	}
+}
+
+// passesOverPublished is how many ends of passes went out on rig's queue.
+func passesOverPublished(r *recorder) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, p := range r.published {
+		if _, ok := p.event.Data.(*types.ExecutorPassesOver); ok {
+			n++
+		}
+	}
+	return n
+}
+
+// PASSES WHOSE HOST IS GONE ARE RECORDED LOST AND THEIR END ANNOUNCED
+// (ADR-0214): a finishing run whose launch node stays away for the host grace
+// has its passes' verdict written lost, and their end goes out so the ending
+// waiting on them goes on; never before the grace.
+//
+// Mutation: leave passes out of the launch-node watch, or announce no end, and
+// it goes red.
+func TestPassesWhoseHostIsGoneAreRecordedLostAndAnnounced(t *testing.T) {
+	t.Parallel()
+	rig := newHostRig(t)
+	run := rig.launchIn("t1", Direct, "node-a")
+	finishingOn(t, rig.pending, run.LaunchID, time.Hour)
+	fleet := &roster{}
+	fleet.set("node-a", false)
+	w := rig.waiter("node-b", fleet)
+
+	tickOnce(t, w)
+	rig.now = rig.now.Add(DefaultHostGrace - time.Second)
+	tickOnce(t, w)
+	if p := rig.get("t1").JobPasses(); p == nil || p.Over != "" || passesOverPublished(rig.queue) != 0 {
+		t.Fatalf("within the host grace the passes read %+v with %d ends out, want them running",
+			p, passesOverPublished(rig.queue))
+	}
+	rig.now = rig.now.Add(time.Second)
+	tickOnce(t, w)
+	if p := rig.get("t1").JobPasses(); p == nil || p.Over != PassLost {
+		t.Fatalf("past the host grace the passes read %+v, want them lost", p)
+	}
+	if n := passesOverPublished(rig.queue); n == 0 {
+		t.Fatal("the lost passes' end was never announced")
+	}
+}
+
+// THE PASSES' POLL WRITES THEIR VERDICT, THEN ANNOUNCES THEIR END (ADR-0214):
+// done once the job ends, cut at their bound or the turn's deadline, each on
+// the row before executor_passes_over goes out; passes still within both are
+// left running and nothing is announced.
+//
+// Mutation: announce before the verdict lands, time the bound off anything
+// but the row, or skip the deadline, and a case goes red.
+func TestThePassesPollWritesTheirVerdictThenAnnouncesIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		state JobState
+		after time.Duration
+		over  PassOutcome
+		why   string
+	}{
+		{name: "running within both", state: JobRunning, after: 30 * time.Second},
+		{name: "ended", state: JobEnded, over: PassDone},
+		{name: "past their bound", state: JobRunning, after: 2 * time.Minute, over: PassCut, why: passesPastBound},
+		{name: "past the turn's deadline", state: JobRunning, after: 3 * time.Hour, over: PassCut,
+			why: "past the turn's wall-clock cap"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newWaiterRig(t)
+			bound := time.Minute
+			if tc.why != passesPastBound {
+				bound = 24 * time.Hour
+			}
+			run := rig.launchWith("t1", func(run *PendingRun) {
+				run.Deadline = fleettime.StoredDeadline(rig.now.Add(2 * time.Hour))
+			})
+			finishingOn(t, rig.pending, run.LaunchID, bound)
+			state := tc.state
+			rig.polls(&state)
+			rig.now = rig.now.Add(tc.after)
+			fired := rig.tick()
+			p := rig.get("t1").JobPasses()
+			if p == nil || p.Over != tc.over || p.Why != tc.why {
+				t.Fatalf("the passes read %+v, want over %q (%q)", p, tc.over, tc.why)
+			}
+			if out := passesOverPublished(rig.queue); (out > 0) != (tc.over != "") || (fired > 0) != (tc.over != "") {
+				t.Fatalf("%d ends announced, %d fired; want them only with a verdict", out, fired)
+			}
+		})
+	}
+}
+
+// AN ANSWER READ WHOSE RECORD FAILS HANDS ITS CHARGE BACK WITH THE CLAIM
+// (ADR-0214): the read charged the answer, and the claim's release carries that
+// charge, so the next claim charges nothing again.
+//
+// Mutation: release the claim without its charge, and the answer is charged
+// twice.
+func TestAnAnswerReadWhoseRecordFailsHandsItsChargeBack(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	inItsPasses(t, rig)
+	rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 100, OutputTokens: 10})
+	failing := &answerReadFails{PendingStore: rig.pending}
+	failing.fails.Store(true)
+	rig.coordinator.pending = failing
+	_ = rig.complete("t1")
+	if got := rig.get("t1"); got.Charge.Company != 110 || len(rig.resumer.calls()) != 0 {
+		t.Fatalf("the failed record left charge %+v and %d resumes, want the answer's 110 carried back "+
+			"and no resume", got.Charge, len(rig.resumer.calls()))
+	}
+	failing.fails.Store(false)
+	if err := rig.complete("t1"); err != nil {
+		t.Fatalf("the next claim: %v", err)
+	}
+	if got := rig.accountant.total(); got != 110 {
+		t.Fatalf("the answer was charged %d in all, want its 110 once", got)
+	}
+}
+
+// answerReadFails is a store whose record of an answer read fails while fails
+// holds.
+type answerReadFails struct {
+	PendingStore
+	fails atomic.Bool
+}
+
+func (s *answerReadFails) RecordAnswerRead(ctx context.Context, turnID, launch string, fence Fence,
+	read AnswerRead) (bool, error) {
+	if s.fails.Load() {
+		return false, errors.New("the store did not answer")
+	}
+	return s.PendingStore.RecordAnswerRead(ctx, turnID, launch, fence, read)
+}
