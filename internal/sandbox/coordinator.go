@@ -3096,6 +3096,12 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		HarnessSessionContinued: result.Continued,
 		SessionNotContinued:     finalNotContinued(run, facts, result),
 	}
+	if p := result.Passes; p != nil {
+		for _, end := range p.Passes {
+			rec.Passes = append(rec.Passes, types.ExecutorPass{Pass: string(end.Pass), Outcome: string(end.Outcome)})
+		}
+		rec.PassesUnread = p.Unread
+	}
 	// The window the run was pinned to, as its runner pins the model its launch
 	// recorded ([windowPinner]), none for a runner that pins none.
 	rec.ContextWindowTokens = pinned

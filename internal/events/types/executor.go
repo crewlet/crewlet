@@ -255,6 +255,11 @@ type ExecutorCollected struct {
 	// its main agent, or that its records could not say ([SubagentGap]); absent
 	// where every answer reached it or it started none.
 	SubagentGap SubagentGap `json:"subagent_gap,omitempty"`
+	// Passes is how each of the job's harness's own passes after its turn
+	// ended, as its box recorded them (ADR-0214), and PassesUnread why that
+	// record could not be read; both absent for a job that ran none.
+	Passes       []ExecutorPass `json:"passes,omitempty"`
+	PassesUnread string         `json:"passes_unread,omitempty"`
 	// HarnessTurns is how many model turns the launch's harness says its own loop
 	// took: the launch's provider calls, which the engine neither made nor
 	// timed. Absent where the harness reported none (OpenCode reports none) —
@@ -793,6 +798,13 @@ type ExecutorAnswerGiven struct {
 	// names that call, and records none that names one for a question that
 	// is not.
 	Approval string `json:"approval,omitempty"`
+}
+
+// ExecutorPass is how one of a job's harness's passes after its turn ended
+// ([ExecutorCollected.Passes]): named values, the pass and its outcome.
+type ExecutorPass struct {
+	Pass    string `json:"pass"`
+	Outcome string `json:"outcome"`
 }
 
 // ExecutorWaitOver is the WAKE the engine puts on a seat's control topic once

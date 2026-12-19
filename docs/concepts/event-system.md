@@ -851,7 +851,11 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # reaching its main agent, but one the
                            # main agent stopped itself (`cut`), or
                            # whose records could not say (`unknown`):
-                           # its answer is not the whole of its work
+                           # its answer is not the whole of its work.
+                           # `passes` is how each of its harness's own
+                           # passes after the turn ended, as its box
+                           # recorded them, and `passes_unread` why that
+                           # record could not be read (ADR-0214)
 auxiliary_spend            # what auxiliary calls cost for one key —
                            # stage (turn, background, operator),
                            # purpose, seat or person, turn, model, provider
