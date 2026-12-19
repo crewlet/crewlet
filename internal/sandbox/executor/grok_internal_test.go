@@ -1186,14 +1186,12 @@ d.close()`, filepath.Join(scope, "memory_state.sqlite"), schema)
 }
 
 // A RUN WHOSE GROK DREAM STARTED MARKS ITS STREAM, and only one whose did: a
-// Dream claims its notes in a scope's database before any request
-// (testdata/grok/2.0.15/memory/schema.sql), and a launch starts every database
-// afresh, so any claim is the run's: one cancelled at the exit, one that folded
-// only restored notes, one that failed. No claim is no Dream, an archived note
-// beside it too; where the helper cannot say (an unreadable database, a link,
-// no node) the figure is said short. The decoder marks a whole daemon figure
-// cut for memory, which raises nothing, and never names it over the daemon
-// logs unread, which raises.
+// Dream claims its notes in a scope's database before any request (schema.sql),
+// and a launch starts every database afresh, so any claim is the run's, ended
+// or not. No claim is no Dream, an archived note beside it too; where the
+// helper cannot say (an unreadable database, a link, no node) it is said short.
+// A whole daemon figure is marked cut for memory, which raises nothing, never
+// named over daemon logs unread, which raise.
 //
 // Mutation, red: mark on an archived note's time or any memory file, read the
 // global scope alone, leave the mark out where the helper cannot say, print it
