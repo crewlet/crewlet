@@ -563,3 +563,42 @@ func TestAHeldAnswerTakenIsAnnouncedAgainAtItsCollection(t *testing.T) {
 			})
 	}
 }
+
+// A QUESTION ASKED IN THE TURN A HELD ANSWER GAVE IS PUT AS A QUESTION OF ITS
+// OWN: put, answered, said, then asked again and put again, the person is
+// announced two questions under two ids, so the second is never collapsed into
+// the first.
+//
+// Mutations: key the put's id by the job alone; refuse the second question;
+// leave the second unput.
+func TestASecondHeldQuestionIsPutUnderItsOwnID(t *testing.T) {
+	t.Parallel()
+	rig := heldAsking(t)
+	launch := rig.get("t1").LaunchID
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+		t.Fatalf("PutHeld: %v", err)
+	}
+	if d, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe",
+		chatReply(answerOnTheDM, "use main", nil)); err != nil || d != AnswerConsumed {
+		t.Fatalf("the reply = %q, %v", d, err)
+	}
+	if said := rig.stepped(atRest(1, subWork)); said.Do != HoldSay {
+		t.Fatalf("the answer was not said: %+v", said)
+	}
+	rig.now = rig.now.Add(time.Minute)
+	rig.ask("t1", whichBranch())
+	if h := rig.get("t1").JobHold(); !h.ToPut() {
+		t.Fatalf("the second question is not to put: %+v", h)
+	}
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+		t.Fatalf("PutHeld: %v", err)
+	}
+	held := rig.heldQuestions()
+	if len(held) != 2 || held[0].ID == held[1].ID {
+		ids := make([]string, len(held))
+		for i, e := range held {
+			ids[i] = e.ID.String()
+		}
+		t.Errorf("announced held questions %v, want two under ids of their own", ids)
+	}
+}
