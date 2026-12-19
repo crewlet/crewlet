@@ -346,7 +346,8 @@ const (
 	LeftOverSet LeftOutReason = "over_set"
 
 	// LeftNoRoom is a change the record had no room for with every file's
-	// content in an object: its entries and paths alone filled it.
+	// content in an object: its entries and paths alone filled it. The file
+	// stays as stored, less any entry naming a file the change made gone.
 	LeftNoRoom LeftOutReason = "no_room"
 
 	// LeftEvicted is a stored file its harness never loads, the oldest

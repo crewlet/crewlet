@@ -223,13 +223,14 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		// A CROWDED CHANGE IS PLANNED AGAIN WITHOUT IT, from the snapshot,
 		// so nothing the plan did for it stays: a file it evicted or an
 		// index entry it unlinked. Each round names a file no earlier one
-		// did ([harnessPlanner.noRoom]), so the rounds end.
+		// did ([harnessPlanner.noRoom]), or one whose stored copy, unlinked,
+		// was crowded too and is then left as stored, so the rounds end.
 		var planner *harnessPlanner
 		var record HarnessFiles
-		noRoom := map[string]bool{}
+		noRoom, storedStays := map[string]bool{}, map[string]bool{}
 		for {
 			planner = &harnessPlanner{ctx: ctx, objects: objects, formats: w.formats, snap: snap,
-				turn: turn, op: op, contents: map[string]string{}, noRoom: noRoom}
+				turn: turn, op: op, contents: map[string]string{}, noRoom: noRoom, storedStays: storedStays}
 			if err = edit(planner); err != nil {
 				return HarnessResult{}, err
 			}
@@ -242,6 +243,9 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 			}
 			if crowded == "" {
 				break
+			}
+			if noRoom[crowded] {
+				storedStays[crowded] = true
 			}
 			noRoom[crowded] = true
 		}
@@ -518,10 +522,13 @@ type harnessPlanner struct {
 	gone map[string]bool
 
 	// noRoom is every path an earlier plan of the change could not fit in one
-	// record ([executorkeep.LeftNoRoom]): this plan never writes it, so it
-	// takes no room of the set's ([harnessPlanner.write]), and saidNoRoom is
-	// each of them it has named.
-	noRoom, saidNoRoom map[string]bool
+	// record ([executorkeep.LeftNoRoom]): this plan never writes the change's
+	// copy, so it takes no room of the set's ([harnessPlanner.write]), and
+	// saidNoRoom is each of them it has named. Its stored copy is still
+	// unlinked of what the change removed ([harnessPlanner.finish]), unless
+	// that copy was crowded too (storedStays); unlinking marks it in
+	// fromStored, the one write of a noRoom path.
+	noRoom, saidNoRoom, storedStays, fromStored map[string]bool
 }
 
 // plannedPut is one file the plan writes whole.
@@ -610,7 +617,7 @@ func (p *harnessPlanner) write(file plannedPut, m executorkeep.Merged, wroteBy s
 			turns[e.Key] = e.Turn
 		}
 	}
-	if m.Content != nil && p.noRoom[path] {
+	if m.Content != nil && p.noRoom[path] && !p.fromStored[path] {
 		if !p.saidNoRoom[path] {
 			if p.saidNoRoom == nil {
 				p.saidNoRoom = map[string]bool{}
@@ -1006,7 +1013,7 @@ func (p *harnessPlanner) finish() error {
 	for changed := len(p.gone) > 0; changed; {
 		changed = false
 		for _, path := range p.keptPaths() {
-			if p.noRoom[path] {
+			if p.noRoom[path] && (p.storedStays[path] || p.stored(path) == nil) {
 				continue // NEVER WRITTEN: a stored copy stays as it was
 			}
 			index, ok := p.format(p.formatAt(path)).(executorkeep.Index)
@@ -1026,6 +1033,14 @@ func (p *harnessPlanner) finish() error {
 				return err
 			}
 			if m.Changed {
+				if p.noRoom[path] {
+					// THE STORED COPY, unlinked: the change's own is left out,
+					// and an entry naming a file it removed must not stay.
+					if p.fromStored == nil {
+						p.fromStored = map[string]bool{}
+					}
+					p.fromStored[path] = true
+				}
 				p.write(file, m, "")
 				changed = true
 			}

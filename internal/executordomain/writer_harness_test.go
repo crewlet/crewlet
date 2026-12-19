@@ -918,6 +918,45 @@ func TestAFileLeftOutForTheRecordsRoomEvictsNothing(t *testing.T) {
 	}
 }
 
+// A CROWDED INDEX STILL LOSES THE LINE OF A FILE ITS TURN REMOVED: the turn's
+// own copy of the index is left out (no_room), and the stored copy is written
+// without the removed file's line, so no entry names a file the set no longer
+// keeps, while the rest of the stored copy stays.
+//
+// Mutation: skip a crowded path in the unlink, and the stored index keeps the
+// removed file's line.
+func TestACrowdedIndexStillLosesTheLineOfAFileItsTurnRemoved(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	const stored = "- memory/a.md about a\n- memory/b.md about b\n"
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some(stored)), memory("memory/a.md", nil, some("A")),
+		memory("memory/b.md", nil, some("B"))))
+	// As in the record-room case: 511 keys and b's crowd the index's record.
+	var lines strings.Builder
+	for i := range executorkeep.HarnessSetMaxEntries - 1 {
+		fmt.Fprintf(&lines, "- t/%058d.md %s\n", i, strings.Repeat("n", 120))
+	}
+	lines.WriteString("- memory/b.md about b\n")
+	files := []executorkeep.FileChange{index(some(stored), some(lines.String())),
+		memory("memory/a.md", some("A"), nil)}
+	for i := range 60 {
+		files = append(files, memory(fmt.Sprintf("memory/%s%03d.md", strings.Repeat("&", 240), i), nil, some("x")))
+	}
+	res := applyTurn(t, w, turnOf(newTurnID(), files...))
+	if !slices.Contains(res.LeftOut.Files, executorkeep.LeftOut{Path: "MEMORY.md", Why: executorkeep.LeftNoRoom}) {
+		t.Fatalf("the apply left out %+v; want MEMORY.md, for the record's room", res.LeftOut.Files)
+	}
+	set := harnessSet(t, n)
+	if f, _ := fileIn(set, "MEMORY.md"); f.Content != "- memory/b.md about b\n" {
+		t.Errorf("the stored index is %q after its turn removed memory/a.md; want only b's line", f.Content)
+	}
+	if _, ok := fileIn(set, "memory/a.md"); ok {
+		t.Error("the file the turn removed is still kept")
+	}
+}
+
 // usageOf is Hermes's skill usage record naming each of names, as Hermes
 // writes it, each member padded by pad bytes.
 func usageOf(pad int, names ...string) string {
