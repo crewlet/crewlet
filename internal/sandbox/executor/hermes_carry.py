@@ -198,6 +198,7 @@ def restore(member, db_path, policy_path, title):
                 [dec(line["r"][c]) for c in cols])
         elif "crewlet_policy" in line:
             policy = line["crewlet_policy"]
+    stop_after("restoring")
     db.commit()
     db.close()
     if policy is not None:
@@ -369,9 +370,11 @@ def search(db_path, title, archives, held_path, out_path):
     run left half done is removed first. out_path gets `taken NAME ID...`, `kept NAME ID...`, `removed NAME` and
     `skipped NAME WHY`, each written as it is decided. Answers `ok N`, N the archives taken in or kept."""
     rebuilt, staged, policy = db_path + ".searched", db_path + ".searched.jsonl", db_path + ".searched.policy"
-    for path in (rebuilt, staged, policy, db_path + ".scrubbed"):
+    for path in (staged, policy):
         if os.path.lexists(path):
             os.remove(path)
+    for path in (rebuilt, db_path + ".scrubbed"):
+        unbuilt(path)
     handed = {name: os.path.join(archives, name) for name in sorted(os.listdir(archives))}
     digests = {name: file_digest(path) for name, path in handed.items()}
     was = held(held_path)
@@ -796,8 +799,7 @@ def swapped(db_path, built, build, discards=False):
     commits, a store the next launch reconciles as any. No other process writes the store meanwhile: the launch
     runs the carry before Hermes starts, its gateway stopped (endgw), as a commit made past the checkpoint would go
     to the file the rename unlinks."""
-    if os.path.lexists(built):
-        os.remove(built)
+    unbuilt(built)
     if os.path.lexists(db_path):
         try:
             checkpointed(db_path)
@@ -806,8 +808,7 @@ def swapped(db_path, built, build, discards=False):
                 raise
     stop_after("checkpointed")
     if not build(built):
-        if os.path.lexists(built):
-            os.remove(built)
+        unbuilt(built)
         return False
     synced(built)
     stop_after("built")
@@ -819,6 +820,14 @@ def swapped(db_path, built, build, discards=False):
     synced(os.path.dirname(os.path.abspath(db_path)))
     stop_after("renamed")
     return True
+
+
+def unbuilt(built):
+    """Nothing left of a store begun at built, a build stopped or refused: its file and its journal and log, which
+    no later build under that name reads."""
+    for path in (built, built + "-journal", built + "-wal", built + "-shm"):
+        if os.path.lexists(path):
+            os.remove(path)
 
 
 def checkpointed(db_path):
@@ -847,7 +856,8 @@ STOPPED = 86
 
 
 def stop_after(step):
-    # A test's stand-in for a crash once a swap's step is done (TestAStopAtAnyStepOfAHermesStoreSwapLeavesOneWholeStore).
+    # A test's stand-in for a crash once a swap's step is done, or inside a restore's build before its commit
+    # (TestAStopAtAnyStepOfAHermesStoreSwapLeavesOneWholeStore).
     if os.environ.get("HCARRY_STOP_AFTER") == step:
         os._exit(STOPPED)
 

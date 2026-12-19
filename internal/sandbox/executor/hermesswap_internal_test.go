@@ -47,14 +47,15 @@ print(sqlite3.connect(sys.argv[1]).execute("pragma integrity_check").fetchone()[
 // A STOP AT ANY STEP OF A HERMES STORE SWAP LEAVES ONE WHOLE STORE: a store
 // copied after a delete, and one built anew for a carried session, take the
 // store's place in the order swapped names, so a run stopped after any step,
-// with another process holding the store and its log a commit, leaves a store
-// that passes its integrity check and holds the old rows or the new, never a
-// mix nor the old short of a commit. A store whose log a reader keeps is never
-// copied, and is built again on every path.
+// or inside a build, with another process holding the store and its log a
+// commit, leaves a store that passes its integrity check and holds the old
+// rows or the new, never a mix nor the old short of a commit. A store whose
+// log a reader keeps is never copied, and is built again on every path.
 //
 // Mutation: remove the log before it is checkpointed, skip the checkpoint,
-// copy where it reports frames it could not move, refuse a rebuild there, or
-// let reseat's refused copy escape, and a row goes red.
+// copy where it reports frames it could not move, refuse a rebuild there, let
+// reseat's refused copy escape, or build over a stopped build's file, and a
+// row goes red.
 func TestAStopAtAnyStepOfAHermesStoreSwapLeavesOneWholeStore(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs the carry script", "install python3")
@@ -242,6 +243,30 @@ func TestAStopAtAnyStepOfAHermesStoreSwapLeavesOneWholeStore(t *testing.T) {
 					t.Errorf("the store holds %q, want %q", got, c.ids)
 				}
 			})
+		}
+	})
+	t.Run("a store whose build was stopped inside", func(t *testing.T) {
+		t.Parallel()
+		db := ran(t)
+		if code, answer := reseat(t, db, "restoring"); code != hermesCarryStopped {
+			t.Fatalf("the reseat exited %d answering %q, want it stopped inside its build", code, answer)
+		}
+		if _, err := os.Stat(db + ".restored-journal"); err != nil {
+			t.Fatalf("the stopped build left no journal (%v), so the case shows nothing", err)
+		}
+		policy := filepath.Join(filepath.Dir(db), "policy-other")
+		if code, answer := run(t, "", "reseat", member, db, policy, hermesOtherTitle, hermesHeld(db)); code != 0 ||
+			answer != "crewlet-carry ok "+hermesOtherID+"\n" {
+			t.Fatalf("the next reseat exited %d answering %q, want the carried session stored", code, answer)
+		}
+		if got := py(t, hermesIntact, db); got != "ok" {
+			t.Errorf("the store fails its integrity check: %s", got)
+		}
+		if got, want := py(t, hermesCensus, db), restored(t); got != want {
+			t.Errorf("the store holds\n%s\nwant, as one built anew from the carried session,\n%s", got, want)
+		}
+		if left, err := filepath.Glob(db + ".restored*"); err != nil || len(left) != 0 {
+			t.Errorf("the build left %v (%v) beside the store, want nothing", left, err)
 		}
 	})
 }
