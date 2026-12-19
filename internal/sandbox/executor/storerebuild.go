@@ -519,7 +519,13 @@ type rebuild struct {
 	// beside the store and log it reads: as much as those, and the log's
 	// ([executorkeep.StoreRebuildBytes]).
 	room int64
+	// sequenced says the store holds sqlite_sequence.
+	sequenced bool
 }
+
+// driverTablePrefix begins the name of every table the driver keeps of its
+// own, an AUTOINCREMENT table's sequence among them.
+const driverTablePrefix = "__turso_internal_"
 
 // run writes the copy.
 func (r *rebuild) run(ctx context.Context, pageSize int) error {
@@ -556,6 +562,9 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 			}
 		}
 	}
+	if err = r.carrySequences(ctx); err != nil {
+		return err
+	}
 	for _, kind := range []string{"index", "view", "trigger"} {
 		for _, o := range objects {
 			if o.kind == kind && o.sql.Valid {
@@ -579,12 +588,13 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 }
 
 // schema reads the store's schema, in the order it was written, refusing a
-// virtual table, a table WITHOUT ROWID and sqlite_sequence, none of which the
-// rebuild writes as SQLite does: the driver keeps an AUTOINCREMENT table's
-// sequence in a table of its own it cannot drop, which neither harness's
-// store holds. SQLite's other objects are left out: its automatic indexes,
-// which their tables' constraints make again, and ANALYZE's statistics,
-// which hold copies of indexed values and which no harness needs to resume.
+// virtual table and a table WITHOUT ROWID, neither of which the rebuild writes
+// as SQLite does. SQLite's own objects are left out: its automatic indexes,
+// which their tables' constraints make again, ANALYZE's statistics, which hold
+// copies of indexed values and which no harness needs to resume, and
+// sqlite_sequence, which the copy's AUTOINCREMENT tables make again and
+// [rebuild.carrySequences] fills. So are the driver's own tables, which a
+// store rebuilt before holds and which those tables make again too.
 func (r *rebuild) schema(ctx context.Context) ([]storeObject, error) {
 	rows, err := r.from.QueryContext(ctx, "SELECT type, name, sql FROM sqlite_schema ORDER BY rowid")
 	if err != nil {
@@ -600,9 +610,9 @@ func (r *rebuild) schema(ctx context.Context) ([]storeObject, error) {
 		lower := strings.ToLower(o.name)
 		switch {
 		case lower == "sqlite_sequence":
-			return nil, errStoreRefused(r.e.name, "it keeps sqlite_sequence, an AUTOINCREMENT table's, which "+
-				"the driver writes beside a table of its own")
-		case strings.HasPrefix(lower, "sqlite_"):
+			r.sequenced = true
+			continue
+		case strings.HasPrefix(lower, "sqlite_") || strings.HasPrefix(lower, driverTablePrefix):
 			continue
 		case o.kind == "table" && virtualTable(o.sql.String):
 			return nil, errStoreRefused(r.e.name, "its table %s is a virtual table, which the rebuild does not write",
@@ -617,6 +627,66 @@ func (r *rebuild) schema(ctx context.Context) ([]storeObject, error) {
 		return nil, refusedRead(r.e, err)
 	}
 	return objects, nil
+}
+
+// carrySequences sets each AUTOINCREMENT table's sequence in the copy to the
+// store's where that is past the copy's own: the copy's rows set it only to
+// their largest id, and a harness's next row must take an id past every one
+// the store gave, a deleted row's included. A row is kept under the table's
+// name as the copy holds it, which the driver may have lowercased. A store
+// whose every AUTOINCREMENT table is dropped keeps sqlite_sequence empty, and
+// carries nothing.
+func (r *rebuild) carrySequences(ctx context.Context) error {
+	if !r.sequenced {
+		return nil
+	}
+	rows, err := r.from.QueryContext(ctx, "SELECT name, seq FROM sqlite_sequence")
+	if err != nil {
+		return refusedRead(r.e, err)
+	}
+	type sequence struct {
+		name string
+		seq  int64
+	}
+	var seqs []sequence
+	for rows.Next() {
+		var s sequence
+		if err = rows.Scan(&s.name, &s.seq); err != nil {
+			_ = rows.Close()
+			return refusedRead(r.e, err)
+		}
+		seqs = append(seqs, s)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return refusedRead(r.e, err)
+	}
+	for _, s := range seqs {
+		name, err := r.scrubbedName(s.name)
+		if err != nil {
+			return err
+		}
+		var table string
+		err = r.to.QueryRowContext(ctx, "SELECT name FROM sqlite_schema WHERE type = 'table' AND lower(name) = "+
+			"lower(?)", name).Scan(&table)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // a row naming no table the store holds, which nothing reads
+		}
+		if err != nil {
+			return r.refused(err)
+		}
+		var have sql.NullInt64
+		err = r.to.QueryRowContext(ctx, "SELECT seq FROM sqlite_sequence WHERE name = ?", table).Scan(&have)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			_, err = r.to.ExecContext(ctx, "INSERT INTO sqlite_sequence(name, seq) VALUES (?, ?)", table, s.seq)
+		case err == nil && have.Int64 < s.seq:
+			_, err = r.to.ExecContext(ctx, "UPDATE sqlite_sequence SET seq = ? WHERE name = ?", s.seq, table)
+		}
+		if err != nil {
+			return r.refused(err)
+		}
+	}
+	return r.account(ctx)
 }
 
 // virtualTable says whether a table's CREATE text declares a virtual table.

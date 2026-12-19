@@ -125,7 +125,7 @@ for name, column in (("collide-unique", "UNIQUE"), ("collide-replace", "UNIQUE O
     done(p, c, name)
 
 # What the rebuild refuses: UTF-16 text, a virtual table, a table WITHOUT
-# ROWID, an AUTOINCREMENT table's sqlite_sequence.
+# ROWID.
 p, c = fresh("utf16.db")
 c.execute("PRAGMA encoding = 'UTF-16le'")
 c.execute("CREATE TABLE t(v TEXT)")
@@ -139,7 +139,25 @@ p, c = fresh("without-rowid.db")
 c.execute("CREATE TABLE w(k TEXT PRIMARY KEY, v) WITHOUT ROWID")
 c.execute("INSERT INTO w VALUES ('a', 1)")
 done(p, c, "without-rowid")
+
+# What the rebuild carries: AUTOINCREMENT sequences past the rows a copy
+# holds. s gave ids 1-5 and lost 5; Emptied, named in mixed case, gave 1-3
+# and lost them all. sequence-empty is Codex 0.171's state_5 shape: an
+# AUTOINCREMENT table dropped, leaving sqlite_sequence empty.
 p, c = fresh("autoincrement.db")
 c.execute("CREATE TABLE s(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)")
-c.execute("INSERT INTO s(v) VALUES ('x')")
+for i in range(5):
+    c.execute("INSERT INTO s(v) VALUES (?)", ("x%d" % i,))
+c.execute("DELETE FROM s WHERE id = 5")
+c.execute("CREATE TABLE Emptied(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)")
+for i in range(3):
+    c.execute("INSERT INTO Emptied(v) VALUES ('y')")
+c.execute("DELETE FROM Emptied")
 done(p, c, "autoincrement")
+p, c = fresh("sequence-empty.db")
+c.execute("CREATE TABLE logs(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)")
+c.execute("INSERT INTO logs(v) VALUES ('a')")
+c.execute("DROP TABLE logs")
+c.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)")
+c.execute("INSERT INTO t(v) VALUES ('b')")
+done(p, c, "sequence-empty")

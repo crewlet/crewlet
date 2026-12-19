@@ -408,11 +408,11 @@ func TestARebuildCarriesTheStoresHeaderAndSchema(t *testing.T) {
 
 // A STORE THE REBUILD CANNOT KEEP REFUSES THE TAKE, NAMED, AND LEAVES NOTHING
 // BEHIND: no SQLite file, UTF-16 text, a virtual table, a table WITHOUT ROWID,
-// an AUTOINCREMENT table's sqlite_sequence, two values the scrub made one in
-// a unique column (under UNIQUE and under REPLACE), a log without its store, a
-// store's rollback journal, a store twice, no spool room to set it aside, no
-// rebuild room, and a take ended mid-rebuild; each a refusal saying why, its
-// files removed and both rooms given back.
+// two values the scrub made one in a unique column (under UNIQUE and under
+// REPLACE), a log without its store, a store's rollback journal, a store
+// twice, no spool room to set it aside, no rebuild room, and a take ended
+// mid-rebuild; each a refusal saying why, its files removed and both rooms
+// given back.
 //
 // Mutations, each red: insert under the table's own conflict clause; let a
 // journal through; drop the header's checks; leave a store's directory.
@@ -431,8 +431,6 @@ func TestAStoreTheRebuildCannotKeepIsRefusedByName(t *testing.T) {
 		"a virtual table": {members: []tarMember{storeFile("x.db", storeFixture(t, "virtual.store"))}, says: "virtual table"},
 		"WITHOUT ROWID": {members: []tarMember{storeFile("x.db", storeFixture(t, "without-rowid.store"))},
 			says: "WITHOUT ROWID"},
-		"AUTOINCREMENT": {members: []tarMember{storeFile("x.db", storeFixture(t, "autoincrement.store"))},
-			says: "sqlite_sequence"},
 		"a collision under UNIQUE": {members: []tarMember{storeFile("x.db", storeFixture(t, "collide-unique.store"))},
 			says: "collide"},
 		"a collision under REPLACE": {members: []tarMember{storeFile("x.db",
@@ -460,6 +458,70 @@ func TestAStoreTheRebuildCannotKeepIsRefusedByName(t *testing.T) {
 			!errors.Is(err, errRoomFull) || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: the scrub ended %v, want a refusal saying %q", name, err, c.says)
 		}
+	}
+}
+
+// rebuiltOnce is body rebuilt as a store of one take, refused by nothing.
+func rebuiltOnce(t *testing.T, body []byte) []byte {
+	t.Helper()
+	e := &asideStore{name: "s.db", dir: t.TempDir(), storeN: int64(len(body))}
+	if err := os.WriteFile(e.storePath(), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := rebuildStore(t.Context(), e, &out, newScrubber([]string{storeValue}), nil); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// AN AUTOINCREMENT TABLE'S SEQUENCE IS CARRIED, so a harness's next row in a
+// restored store takes an id no row of the store ever had: s gave 1-5 and lost
+// 5 and Emptied gave 1-3 and lost them all, where the copy's own rows would
+// say 4 and nothing. Each is kept under its table's name as the copy holds it.
+// A store whose AUTOINCREMENT tables are all dropped (Codex 0.171's state_5)
+// keeps an empty sqlite_sequence and is kept. A rebuilt store rebuilt again,
+// as a restored one is at its next take, comes back the same bytes.
+//
+// Mutations, each red: carry nothing; keep the copy's value over the store's;
+// refuse sqlite_sequence; copy the driver's own tables.
+func TestAnAutoincrementSequenceIsCarriedPastEveryIdTheStoreGave(t *testing.T) {
+	t.Parallel()
+	once := rebuiltOnce(t, []byte(storeFixture(t, "autoincrement.store")))
+	db := openStore(t, once)
+	got, tables := map[string]int64{}, map[string]string{}
+	for q, into := range map[string]func(name string, seq int64){
+		"SELECT name, seq FROM sqlite_sequence": func(name string, seq int64) { got[name] = seq },
+		"SELECT name, 0 FROM sqlite_schema WHERE type = 'table'": func(name string, _ int64) {
+			tables[strings.ToLower(name)] = name
+		},
+	} {
+		rows, err := db.QueryContext(t.Context(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var name string
+			var seq int64
+			if err := rows.Scan(&name, &seq); err != nil {
+				t.Fatal(err)
+			}
+			into(name, seq)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string]int64{tables["s"]: 5, tables["emptied"]: 3}
+	if len(got) != len(want) || got[tables["s"]] != 5 || got[tables["emptied"]] != 3 {
+		t.Errorf("the rebuilt store's sequences are %v, want %v under the names its tables hold", got, want)
+	}
+	if twice := rebuiltOnce(t, once); !bytes.Equal(once, twice) {
+		t.Errorf("a rebuilt store rebuilt again came back %d bytes unlike its %d", len(twice), len(once))
+	}
+	empty := openStore(t, rebuiltOnce(t, []byte(storeFixture(t, "sequence-empty.store"))))
+	if rows := rowsOf(t, empty, "t"); len(rows) != 1 {
+		t.Errorf("a store with an empty sqlite_sequence rebuilt to rows %v, want its one row", rows)
 	}
 }
 
