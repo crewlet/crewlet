@@ -301,9 +301,13 @@ def moved(db, kept, taken):
         cursor = db.execute("select * from messages where session_id = ? order by id", (sid,))
         names, rows = [d[0] for d in cursor.description], cursor.fetchall()
         db.execute("delete from messages where session_id = ?", (sid,))
+        rows = [dict(zip(names, row)) for row in rows]
+        orders = [row.get("display_order") for row in rows]
         for row in rows:
-            row = dict(zip(names, row))
             numbered(row, numbers, base)
+        for row, order in zip(rows, orders):
+            if order is not None:
+                row["display_order"] = shown_with(order, numbers, row["id"])
             db.execute('insert into messages (%s) values (%s)' % (",".join('"%s"' % c for c in names),
                                                                  ",".join("?" * len(names))), [row[c] for c in names])
         n += len(rows)
@@ -319,18 +323,24 @@ def last_message(db):
 
 
 def numbered(row, numbers, base):
-    """The message row numbered on past base, past every one numbers (each id it had: the id it took) already
-    numbered, so a store grows by the messages taken in, never by the ids they had: numbered on by those ids
-    instead, two conversations searching each other compound theirs about ×1.6 a launch, past 64 bits in about 86. Its display
-    order, the id of the earliest message it is shown with (Hermes's messages_display_order_insert), is numbered
-    with it; one naming no message numbered here names the row, as that trigger does a message with none. A row
-    holding no message_uid is given one on its insert by the same release's trigger, as Hermes gives every row."""
+    """The message row given the next id past base and past every one numbers (each id it had: the id it took) has
+    numbered, so a store grows by the messages taken in, never by the ids they had: numbered on by those, two
+    conversations searching each other compound theirs about ×1.6 a launch, past 64 bits in about 86. Messages are
+    numbered as they come, session by session and in id order within each (a dump's lineage, [moved]'s sessions),
+    so each session's keep their order; nothing reads a message across sessions by its id. A row holding no
+    message_uid is given one on its insert by 0.23.3's own trigger, as Hermes gives every row."""
     old = row["id"]
     if type(old) is not int or old in numbers:
         raise ValueError("a message id that is no integer, or one held twice")
     row["id"] = numbers[old] = base + len(numbers) + 1
-    if row.get("display_order") is not None:
-        row["display_order"] = numbers.get(row["display_order"], row["id"])
+
+
+def shown_with(order, numbers, own):
+    """A message's display order, the id of the earliest message it is shown with (Hermes's
+    messages_display_order_insert), as numbers numbered that message ([numbered]), read once the message it names
+    is numbered: one naming no message numbered there names the message itself, own, as that trigger does one with
+    no earlier peer."""
+    return numbers.get(order, own)
 
 
 # What another session's archive brings a store for Hermes's session_search to find: its sessions, their
@@ -555,7 +565,7 @@ def adopt(archive, db_path, before_commit):
     one removed)."""
     db = sqlite3.connect(db_path)
     fresh = db.execute("select 1 from sqlite_master where name = 'sessions'").fetchone() is None
-    ddl, ids, hashes, numbers, base, why = [], [], set(), {}, None, None
+    ddl, ids, hashes, numbers, later, base, why = [], [], set(), {}, [], None, None
     try:
         for line in archived_lines(archive):
             if "ddl" in line:
@@ -593,13 +603,22 @@ def adopt(archive, db_path, before_commit):
             elif table == "messages":
                 if row.get("session_id") not in ids:
                     continue
+                order = row.get("display_order")
                 numbered(row, numbers, base)
+                if order is not None:
+                    # One naming a later message, which 0.23.3's triggers never write, is read again once all are.
+                    row["display_order"] = shown_with(order, numbers, row["id"])
+                    if order not in numbers:
+                        later.append((row["id"], order))
             elif row.get("hash") not in hashes:
                 continue
             cols = list(row)
             db.execute('insert or %s into "%s" (%s) values (%s)' % (
                 "ignore" if table == "system_prompts" else "abort", table, ",".join('"%s"' % c for c in cols),
                 ",".join("?" * len(cols))), [row[c] for c in cols])
+        for new, order in later if why is None else ():
+            if order in numbers:
+                db.execute("update messages set display_order = ? where id = ?", (numbers[order], new))
         if why is None and not ids:
             why = NOT_TAKEN
     except (Unread, OSError, tarfile.TarError, EOFError, ValueError, sqlite3.Error, KeyError, TypeError):

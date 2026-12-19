@@ -45,30 +45,48 @@ for sid, rows in sorted(dumped.items()):
 
 // hermesGrouped is dump with every third message of each session shown with
 // the one before it, as Hermes shows a message with its earliest peer
-// (messages_display_order_insert), which no recorded dump does.
+// (messages_display_order_insert), and each session's second with its third,
+// a later message, as no recorded dump shows any.
 func hermesGrouped(t *testing.T, dump []byte) []byte {
 	t.Helper()
+	type line struct {
+		T string                     `json:"t"`
+		R map[string]json.RawMessage `json:"r"`
+	}
+	var lines []*line
+	var raws [][]byte
+	sessions := map[string][]*line{}
+	for raw := range bytes.Lines(dump) {
+		var l line
+		if json.Unmarshal(raw, &l) != nil || l.T != "messages" {
+			lines, raws = append(lines, nil), append(raws, raw)
+			continue
+		}
+		sid := string(l.R["session_id"])
+		sessions[sid] = append(sessions[sid], &l)
+		lines, raws = append(lines, &l), append(raws, nil)
+	}
+	for _, messages := range sessions {
+		for i, m := range messages {
+			switch {
+			case i == 1 && len(messages) > 2:
+				m.R["display_order"] = messages[2].R["id"]
+			case i%3 == 2:
+				m.R["display_order"] = messages[i-1].R["display_order"]
+			}
+		}
+	}
 	var grouped []byte
-	seen, last := map[string]int{}, map[string]json.RawMessage{}
-	for line := range bytes.Lines(dump) {
-		var row struct {
-			T string                     `json:"t"`
-			R map[string]json.RawMessage `json:"r"`
+	for i, l := range lines {
+		if l == nil {
+			grouped = append(grouped, raws[i]...)
+			continue
 		}
-		if json.Unmarshal(line, &row) == nil && row.T == "messages" {
-			sid := string(row.R["session_id"])
-			if seen[sid]%3 == 2 {
-				row.R["display_order"] = last[sid]
-			}
-			seen[sid]++
-			last[sid] = row.R["display_order"]
-			raw, err := json.Marshal(row)
-			if err != nil {
-				t.Fatal(err)
-			}
-			line = append(raw, '\n')
+		raw, err := json.Marshal(l)
+		if err != nil {
+			t.Fatal(err)
 		}
-		grouped = append(grouped, line...)
+		grouped = append(append(grouped, raw...), '\n')
 	}
 	return grouped
 }
@@ -109,8 +127,9 @@ func hermesDumpMessages(t *testing.T, dump string) (n, high int) {
 // moved session shows its messages in the groups its dump does, in its order.
 //
 // Mutation: number a taken or moved session's messages on by the ids they had
-// (each id plus the highest used), leave their display order, or show each
-// message alone, and a launch goes red.
+// (each id plus the highest used), leave their display order, show each
+// message alone, or read one naming a later message before that is numbered,
+// and a launch goes red.
 func TestAHermesStoresMessageIdsGrowByTheMessagesTakenIn(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case reads the store", "install python3")
