@@ -56,6 +56,13 @@
   - `internal/sandbox/executor.TestAForgedRecordOfAStatedPlaceIsNeitherEmptiedNorRead`
   - `internal/sandbox/executor.TestALaunchsOwnPlaceItCannotEmptyLeavesItsScopeOut`
   - `internal/sandbox/executor.TestAFirstTakeChecksThePlaceInTheBox`
+  - `internal/sandbox/executor.TestAFirstTakeReadsAnyNumberOfTheRunsFiles`
+  - `internal/sandbox/executor.TestAFirstTakeInABoxWithNoStatNamesItsScope`
+  - `internal/sandbox/executor.TestARunCannotBreakALaunchByWhatItLeavesAtTheKeptPlace`
+  - `internal/sandbox/executor.TestAScopeTheTakeCannotListIsUnlisted`
+  - `internal/sandbox/executor.TestATakeKeepsOnlyItsOwnHarnesssPlace`
+  - `internal/sandbox/executor.TestAPriorPlaceThatWillNotEmptyLeavesNoScopeOut`
+  - `internal/sandbox/executor.TestAPlaceIsForgottenOnceTheHarnessKeepsNoMemory`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -165,7 +172,9 @@ its init line names whose status changed no earlier than the launch's record
 seat already held are not kept, and the seat's version stands
 (`held_by_seat`). A note the launch left out of its restore that the run
 writes again can overwrite the seat's, as two boxes adding one path can; a
-place on a mount whose times come from another clock may be judged wrongly.
+place on a mount whose times come from another clock may be judged wrongly;
+a file the box's setup writes there in the launch's own second is taken as
+the run's; and a box with no `stat` takes none (`place_untimed`).
 
 Defence in depth, not a gap: a harness or a box image that loads a markdown
 file from a home directory no runner declares (a shell's `~/.bashrc.d/`, an

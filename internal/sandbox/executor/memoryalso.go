@@ -150,37 +150,51 @@ func (p Paths) memoryStated(harness string) string {
 // lastStated is where this box's own harness last said it kept its stated
 // memory: its last run's stream's init line ([memoryStore.Stated]), read
 // before the launch clears the stream and kept ([Paths.memoryStated]), else
-// what was kept; "" where none ever said. A line naming no directory (memory
-// off) keeps what was kept.
+// what was kept; "" where none ever said or the last line named none.
 func (r *Runner) lastStated(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
 	row, on := memoryOf(r.harness.Name())
 	if !on || row.Stated == nil {
 		return "", nil
 	}
-	stated, checked, err := row.Stated(ctx, box, paths)
+	stated, read, err := row.Stated(ctx, box, paths)
 	if err != nil {
 		return "", err
 	}
-	return keepStated(ctx, box, paths, r.harness.Name(), stated, checked)
+	return keepStated(ctx, box, paths, r.harness.Name(), stated, read)
 }
 
+// statedRead is what a run left of where its harness kept its memory.
+type statedRead string
+
+const (
+	statedUnread statedRead = "unread" // a record that does not read whole
+	statedSilent statedRead = "silent" // none: the run wrote nothing
+	statedSaid   statedRead = "said"   // a whole record, naming a place or none (memory off)
+)
+
 // keepStated keeps stated, a directory a run's init line named, as the box's
-// last for harness, and answers it; where the line named none (or there was no
-// line), it answers what the box kept.
+// last for harness, and answers it; where the line named none (memory off) it
+// forgets the place, and where there was no line it answers what the box kept.
+// The file is the run's to break: one that will not read is none kept, and
+// one that will not clear or write keeps nothing, never failing a launch or a
+// take ([clearLaunchFiles]).
 func keepStated(ctx context.Context, box sandbox.Sandbox, paths Paths, harness, stated string,
-	checked bool) (string, error) {
+	read statedRead) (string, error) {
 	at := paths.memoryStated(harness)
-	if checked && stated != "" {
-		if err := box.WriteFile(ctx, at, []byte(stated)); err != nil {
+	if read == statedSaid {
+		res, err := box.Exec(ctx, clearLaunchFiles(at), sandbox.ExecOptions{})
+		switch {
+		case err != nil:
 			return "", fmt.Errorf("executor: keeping where the seat's harness kept its memory: %w", err)
+		case res.ExitCode == 0 && stated != "":
+			_ = box.WriteFile(ctx, at, []byte(stated)) // unwritten, the next launch reads none
 		}
 		return stated, nil
 	}
-	raw, err := box.ReadFile(ctx, at)
-	if err != nil {
-		return "", fmt.Errorf("executor: reading where the seat's harness kept its memory: %w", err)
+	if raw, err := box.ReadFile(ctx, at); err == nil {
+		return string(raw), nil
 	}
-	return string(raw), nil
+	return "", nil // a kept place that will not read is none kept
 }
 
 // placeAlso decides where this launch also restores row's stated scope
@@ -240,61 +254,59 @@ func (row memoryStore) recordedAlso(paths Paths, recorded, places map[string]str
 	return out
 }
 
-// firstAtStated is which of files, each stored, a first take at a stated place
+// firstAtStated is which files, each stored, a first take at a stated place
 // ([statedAt]) carries by time: those whose status last changed no earlier
 // than the launch record's second, so a note written in that second is not
 // missed. A run cannot set a file's ctime, so a file the box held before the
 // launch (an image's, one whose mtime is from the future) is never taken, and
 // one the run moved in, copied with its times or unpacked is. A place on a
-// mount whose times come from another clock may differ (ADR-0211). A record
-// the run removed leaves nothing taken by time.
+// mount whose times come from another clock may differ (ADR-0211). It answers
+// too each such scope, stored, the box cannot time, having no `stat`.
 func (row memoryStore) firstAtStated(ctx context.Context, box sandbox.Sandbox, paths Paths,
-	places map[string]string, at map[string]statedAt, files []string) (map[string]bool, error) {
-	var ask []string
-	for _, p := range files {
-		if scope, in := row.scopeOf(paths, p); in && at[scope.Dir].first {
-			ask = append(ask, p)
+	at map[string]statedAt) (map[string]bool, []string, error) {
+	fresh := map[string]bool{}
+	var untimed []string
+	for _, sc := range row.Scopes {
+		st, ok := at[sc.Dir]
+		if !ok || !st.first {
+			continue
+		}
+		res, err := box.Exec(ctx, firstTakeCommand(paths.memoryLaunchRecord(), path.Join(row.Root(paths), st.place)),
+			sandbox.ExecOptions{})
+		if err == nil && res.ExitCode != 0 {
+			err = fmt.Errorf("exit %d", res.ExitCode)
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("executor: reading when the run wrote the seat's memory: %w", err)
+		}
+		if res.Stdout == firstTakeUntimed {
+			untimed = append(untimed, sc.stored())
+			continue
+		}
+		for f := range strings.SplitSeq(res.Stdout, "\x00") {
+			if rel, ok := strings.CutPrefix(f, "./"); ok {
+				fresh[sc.stored()+"/"+rel] = true
+			}
 		}
 	}
-	if len(ask) == 0 {
-		return nil, nil
-	}
-	slices.Sort(ask)
-	var boxPaths []string
-	for _, p := range ask {
-		b, _ := row.toBox(p, places)
-		boxPaths = append(boxPaths, path.Join(row.Root(paths), b))
-	}
-	res, err := box.Exec(ctx, firstTakeCommand(paths.memoryLaunchRecord(), boxPaths), sandbox.ExecOptions{})
-	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d", res.ExitCode)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("executor: reading when the run wrote the seat's memory: %w", err)
-	}
-	said := strings.Split(strings.TrimSuffix(res.Stdout, "\n"), "\n")
-	if len(said) != len(ask) {
-		return nil, fmt.Errorf("executor: reading when the run wrote the seat's memory: %d answers for %d files",
-			len(said), len(ask))
-	}
-	out := map[string]bool{}
-	for i, p := range ask {
-		out[p] = said[i] == "1"
-	}
-	return out, nil
+	return fresh, untimed, nil
 }
 
-// firstTakeCommand prints, for each of files in turn, 1 where its status
-// changed no earlier than record's second, else 0 (a file gone included; every
-// file where record is gone): `stat -c %Z`, which coreutils and busybox share.
-func firstTakeCommand(record string, files []string) string {
+// firstTakeUntimed is what [firstTakeCommand] answers in a box with no `stat`.
+const firstTakeUntimed = "untimed\n"
+
+// firstTakeCommand names, each as `./` and its path under dir and NUL-ended,
+// every file below dir whose status changed no earlier than record's second
+// (none where record is gone): `stat -c %Z`, which coreutils and busybox
+// share, over find's batches, so no number of files makes one argument too
+// long. A box with no stat answers [firstTakeUntimed].
+func firstTakeCommand(record, dir string) string {
 	q := shellword.Quote
-	args := ""
-	for _, f := range files {
-		args += " " + q(f)
-	}
-	return "set --" + args + "\nr=$(stat -c %Z -- " + q(record) + ") || r=9999999999999\n" +
-		`for f; do c=$(stat -c %Z -- "$f" 2>/dev/null) && [ "$c" -ge "$r" ] && echo 1 || echo 0; done`
+	return `command -v stat >/dev/null 2>&1 || { printf '%s' ` + q(firstTakeUntimed) + `; exit 0; }
+r=$(stat -c %Z -- ` + q(record) + `) || exit 0
+cd -- ` + q(dir) + ` 2>/dev/null || exit 0
+find . ! -type d -exec sh -c 'r=$1; shift; for f; do c=$(stat -c %Z -- "$f" 2>/dev/null) && [ "$c" -ge "$r" ] && printf "%s\0" "$f"; done' _ "$r" {} +
+exit 0`
 }
 
 // heldOnly is what a first take at a stated place carries of content, a file

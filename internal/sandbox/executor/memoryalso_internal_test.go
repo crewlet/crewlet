@@ -1,14 +1,15 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -295,20 +296,6 @@ func TestALaunchsOwnPlaceItCannotEmptyLeavesItsScopeOut(t *testing.T) {
 	}
 }
 
-// fileCtime is the second the file at p last changed status.
-func fileCtime(t *testing.T, p string) int64 {
-	t.Helper()
-	out, err := exec.CommandContext(t.Context(), "stat", "-c", "%Z", "--", p).Output()
-	if err != nil {
-		t.Fatalf("stat %s: %v", p, err)
-	}
-	n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
-
 // pastSecond returns once a file written in dir is stamped after second, by
 // the file system's own clock, which may lag the wall clock by a tick: what
 // is written next lies in a later second than a file stamped in that one.
@@ -432,13 +419,29 @@ func TestABoxsFirstRunAtAStatedPlaceAddsAndLosesNothing(t *testing.T) {
 
 // A FIRST TAKE TELLS THE RUN'S FILES BY THEIR STATUS CHANGE UNDER EVERY STAT A
 // BOX MAY RUN (coreutils', busybox's): a file changed before the launch
-// record's second is not the run's, one changed since is, as is one in that
-// second (the record itself); a file gone is not, and with no record none is.
+// record's second is not the run's, one changed since is, at any depth, as is
+// one in that second (the record itself); with no record none is; and a box
+// with no stat says so rather than answer none.
 //
 // Mutations, each red: compare strictly; read the modification time; answer
-// nothing for a file gone.
+// none without stat.
 func TestAFirstTakeTellsTheRunsFilesByStatusChangeUnderEveryStat(t *testing.T) {
 	t.Parallel()
+	run := func(t *testing.T, path, record, dir string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", firstTakeCommand(record, dir))
+		cmd.Env = append(os.Environ(), "PATH="+path)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("the command failed: %v", err)
+		}
+		if string(out) == firstTakeUntimed {
+			return string(out)
+		}
+		got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+		slices.Sort(got)
+		return strings.Join(got, " ")
+	}
 	for _, name := range []string{"stat", "busybox"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -452,29 +455,40 @@ func TestAFirstTakeTellsTheRunsFilesByStatusChangeUnderEveryStat(t *testing.T) {
 			put(t, dir, "before.md", "b\n")
 			pastSecond(t, dir, fileCtime(t, at("before.md")))
 			put(t, dir, "record", "{}")
-			put(t, dir, "same.md", "s\n")
-			put(t, dir, "elsewhere/moved.md", "m\n")
+			put(t, dir, "deep/same.md", "s\n")
+			outside := t.TempDir()
+			put(t, outside, "moved.md", "m\n")
 			long := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
-			if err := os.Chtimes(at("elsewhere/moved.md"), long, long); err != nil {
+			if err := os.Chtimes(filepath.Join(outside, "moved.md"), long, long); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Rename(at("elsewhere/moved.md"), at("moved.md")); err != nil {
+			if err := os.Rename(filepath.Join(outside, "moved.md"), at("moved.md")); err != nil {
 				t.Fatal(err)
 			}
-			for _, c := range []struct {
-				record string
-				want   string
-			}{{at("record"), "0\n1\n1\n1\n0\n"}, {at("none"), "0\n0\n0\n0\n0\n"}} {
-				files := []string{at("before.md"), at("record"), at("same.md"), at("moved.md"), at("gone.md")}
-				cmd := exec.CommandContext(t.Context(), "sh", "-c", firstTakeCommand(c.record, files))
-				cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
-				out, err := cmd.Output()
-				if err != nil || string(out) != c.want {
-					t.Errorf("with record %s: %q, %v; want %q", c.record, out, err, c.want)
-				}
+			path := bin + ":" + os.Getenv("PATH")
+			if got, want := run(t, path, at("record"), dir), "./deep/same.md ./moved.md ./record"; got != want {
+				t.Errorf("the run's files read as %q, want %q", got, want)
+			}
+			if got := run(t, path, at("none"), dir); got != "" {
+				t.Errorf("with no record the run's files read as %q, want none", got)
 			}
 		})
 	}
+	t.Run("no stat", func(t *testing.T) {
+		t.Parallel()
+		bin := t.TempDir()
+		for _, p := range []string{"sh", "find"} {
+			if err := os.Symlink(prereqtest.OnPath(t, p, "every box runs it", "install "+p),
+				filepath.Join(bin, p)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dir := t.TempDir()
+		put(t, dir, "record", "{}")
+		if got := run(t, bin, filepath.Join(dir, "record"), dir); got != firstTakeUntimed {
+			t.Errorf("a box with no stat answered %q, want %q", got, firstTakeUntimed)
+		}
+	})
 }
 
 // A FIRST TAKE CHECKS THE PLACE IN THE BOX AS A LAUNCH DOES, CHANGING
@@ -515,6 +529,173 @@ func TestAFirstTakeChecksThePlaceInTheBox(t *testing.T) {
 	}
 }
 
+// A FIRST TAKE READS ANY NUMBER OF THE RUN'S FILES: more notes at the place
+// than one shell argument of 128 KiB holds the names of are each carried, and
+// the take does not fail.
+//
+// Mutation, red: name every file in one command.
+func TestAFirstTakeReadsAnyNumberOfTheRunsFiles(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	home := PathsFor(box).Home
+	launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"}))
+	saidAt(t, box, home+"/moved/")
+	const n = 1500
+	name := strings.Repeat("n", 120)
+	for i := range n {
+		put(t, home, fmt.Sprintf("moved/%s-%d.md", name, i), "x\n")
+	}
+	take, err := r.TakeMemory(t.Context(), box, nil)
+	if err != nil {
+		t.Fatalf("the take failed: %v", err)
+	}
+	if got := len(take.Changes); got != n {
+		t.Errorf("the take carried %d notes, want %d", got, n)
+	}
+}
+
+// A FIRST TAKE IN A BOX WITH NO STAT NAMES ITS SCOPE, never dropping the run's
+// notes unsaid: it cannot tell them from the box's own, so it takes none.
+//
+// Mutation, red: take the scope as if nothing were new.
+func TestAFirstTakeInABoxWithNoStatNamesItsScope(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	home := PathsFor(box).Home
+	launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"}))
+	saidAt(t, box, home+"/moved/")
+	put(t, home, "moved/n.md", "new\n")
+	bin := t.TempDir()
+	for _, p := range []string{"sh", "find"} {
+		if err := os.Symlink(prereqtest.OnPath(t, p, "every box runs it", "install "+p), filepath.Join(bin, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	untimed := noStat{Sandbox: box, path: bin}
+	take, err := r.TakeMemory(t.Context(), untimed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := leftByPath(take)[claudeAutoMemoryStored]; got != executorkeep.LeftPlaceUntimed || len(take.Changes) != 0 {
+		t.Errorf("the take named the scope %q and carried %v; want %q and nothing", got, takenPaths(take),
+			executorkeep.LeftPlaceUntimed)
+	}
+}
+
+// noStat is a box whose first-take command runs with only path on its PATH.
+type noStat struct {
+	sandbox.Sandbox
+	path string
+}
+
+func (b noStat) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	if strings.HasPrefix(cmd, "command -v stat") {
+		cmd = "PATH=" + b.path + "; " + cmd
+	}
+	return b.Sandbox.Exec(ctx, cmd, opts)
+}
+
+// A RUN CANNOT BREAK A LAUNCH OR A TAKE BY WHAT IT LEAVES WHERE THE BOX KEEPS
+// THE PLACE ITS HARNESS LAST NAMED: a directory there, with one inside it the
+// box cannot enter, reads as none kept and is removed by the next launch,
+// which goes on, as does the take after it, whether the run said a place or
+// not; a place said is kept there again.
+//
+// Mutations, each red: remove it plainly; fail on a kept place that will not
+// read.
+func TestARunCannotBreakALaunchByWhatItLeavesAtTheKeptPlace(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		at   func(p Paths) string
+		said bool
+	}{
+		{name: "said again", at: func(p Paths) string { return p.memoryStated(ClaudeCodeName) }, said: true},
+		{name: "unsaid", at: func(p Paths) string { return p.memoryStated(ClaudeCodeName) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r, box, dir := memoryBox(t)
+			paths := PathsFor(box)
+			mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"})
+			launchClaudeMemory(t, r, box, mem)
+			rel, err := filepath.Rel(paths.Home, c.at(paths))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(c.at(paths)); err != nil {
+				t.Fatal(err)
+			}
+			lockedDir(t, paths.Home, rel+"/locked")
+			if c.said {
+				saidAt(t, box, "~/notes/")
+			}
+			launchClaudeMemory(t, r, box, mem)
+			if readBoxFile(dir, "a.md") != "a\n" {
+				t.Errorf("the launch did not restore the seat's memory")
+			}
+			if _, err := r.TakeMemory(t.Context(), box, nil); err != nil {
+				t.Errorf("the take failed: %v", err)
+			}
+			if got := readBoxFile("/", c.at(paths)); c.said && got != "~/notes/" {
+				t.Errorf("the box keeps %q as the place the run named, want ~/notes/", got)
+			}
+		})
+	}
+}
+
+// A SCOPE THE TAKE CANNOT LIST WHOLE IS UNLISTED, NEVER THE TAKE'S FAILURE: a
+// run that left a directory it cannot enter in one scope has that scope named
+// [executorkeep.LeftUnlisted] and the others taken as ever.
+//
+// Mutation, red: fail the listing on find's failure.
+func TestAScopeTheTakeCannotListIsUnlisted(t *testing.T) {
+	t.Parallel()
+	r, box, dir := memoryBox(t)
+	paths := PathsFor(box)
+	launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"},
+		sandbox.HarnessMemoryFile{Path: claudeUserAgentStored + "/r/MEMORY.md", Content: "r\n"}))
+	rel, err := filepath.Rel(paths.Home, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockedDir(t, paths.Home, rel+"/locked")
+	put(t, paths.Home, ".claude/agent-memory/r/MEMORY.md", "r, changed\n")
+	take, err := r.TakeMemory(t.Context(), box, nil)
+	if err != nil {
+		t.Fatalf("the take failed: %v", err)
+	}
+	switch got := takenPaths(take); {
+	case leftByPath(take)[claudeAutoMemoryStored] != executorkeep.LeftUnlisted:
+		t.Errorf("the scope is named %v, want %q", take.LeftOut, executorkeep.LeftUnlisted)
+	case !slices.Contains(got, claudeUserAgentStored+"/r/MEMORY.md"):
+		t.Errorf("the other scope was not taken: %v", got)
+	}
+}
+
+// A TAKE KEEPS ITS OWN HARNESS'S PLACE, NEVER ONE A RECORD NAMES: the record
+// is the run's to rewrite, so one naming another harness keeps no place for
+// either.
+//
+// Mutation, red: key the kept place by the record's harness.
+func TestATakeKeepsOnlyItsOwnHarnesssPlace(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	if _, err := writeMemoryLaunch(t.Context(), box, paths, memoryLaunch{Harness: CodexName}); err != nil {
+		t.Fatal(err)
+	}
+	saidAt(t, box, "~/elsewhere/")
+	if _, err := r.TakeMemory(t.Context(), box, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{CodexName, ClaudeCodeName} {
+		if got := readBoxFile("/", paths.memoryStated(h)); got != "" {
+			t.Errorf("the take kept %q as %s's place", got, h)
+		}
+	}
+}
+
 // A LAUNCH READS WHERE THE BOX'S HARNESS LAST KEPT ITS MEMORY BEFORE IT CLEARS
 // THE LAST RUN'S ARTEFACTS: a fresh box whose stream alone names the place has
 // that place emptied and the seat's memory restored there by Start.
@@ -536,6 +717,55 @@ func TestStartReadsTheStatedPlaceBeforeItClearsTheStream(t *testing.T) {
 	}
 	if readBoxFile(paths.Home, "notes/stray.bin") != "" || readBoxFile(paths.Home, "notes/a.md") != "a\n" {
 		t.Errorf("Start did not empty and restore the place the stream named")
+	}
+}
+
+// A PLACE THE MEMORY MOVED FROM THAT WILL NOT EMPTY IS LEFT, NEVER THE
+// SCOPE: only the launch's current place, unemptied, leaves its scope out.
+//
+// Mutation, red: mark the scope uncleared for its prior place.
+func TestAPriorPlaceThatWillNotEmptyLeavesNoScopeOut(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"})
+	put(t, paths.ClaudeConfigDir(), "settings.json", `{"autoMemoryDirectory":"~/notes"}`)
+	launchClaudeMemory(t, r, box, mem)
+	lockedDir(t, paths.Home, "notes/locked")
+	put(t, paths.ClaudeConfigDir(), "settings.json", `{"autoMemoryDirectory":"~/elsewhere"}`)
+	launchClaudeMemory(t, r, box, mem)
+	if readBoxFile(paths.Home, "elsewhere/a.md") != "a\n" {
+		t.Errorf("the memory was not restored where it moved")
+	}
+	if rec := readLaunchRecord(t, box); len(rec.Uncleared) != 0 {
+		t.Errorf("the launch named %v uncleared, want none", rec.Uncleared)
+	}
+}
+
+// A PLACE IS FORGOTTEN ONCE THE HARNESS SAYS IT KEEPS NO MEMORY: a run whose
+// init line names no directory (memory off) has the next launch restore where
+// it places the memory alone, and keep no place for a later one.
+//
+// Mutation, red: keep the place through a line that names none.
+func TestAPlaceIsForgottenOnceTheHarnessKeepsNoMemory(t *testing.T) {
+	t.Parallel()
+	r, box, dir := memoryBox(t)
+	paths := PathsFor(box)
+	mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"})
+	saidAt(t, box, "~/notes/")
+	launchClaudeMemory(t, r, box, mem)
+	off := claudeInitLine + `"cwd":"/w"}` + "\n"
+	if err := box.WriteFile(t.Context(), paths.Stream(), []byte(off)); err != nil {
+		t.Fatal(err)
+	}
+	launchClaudeMemory(t, r, box, mem)
+	switch {
+	case readBoxFile(dir, "a.md") != "a\n":
+		t.Errorf("the launch did not restore where it places the memory")
+	case readBoxFile(paths.Home, "notes/a.md") != "":
+		t.Errorf("the launch restored at a place the harness no longer keeps")
+	case readBoxFile("/", paths.memoryStated(ClaudeCodeName)) != "":
+		t.Errorf("the box still keeps the place")
 	}
 }
 

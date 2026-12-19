@@ -442,13 +442,19 @@ const (
 	// run never saw the seat's copy, so its change is not taken and the
 	// seat's version stands. What the run added is taken.
 	LeftHeldBySeat LeftOutReason = "held_by_seat"
+
+	// LeftPlaceUntimed is a memory directory a box's first run wrote where
+	// its harness kept it, in a box with no `stat`: the run's notes there
+	// cannot be told from the box's own by when they changed, so none is
+	// taken.
+	LeftPlaceUntimed LeftOutReason = "place_untimed"
 )
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
-	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat}
+	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

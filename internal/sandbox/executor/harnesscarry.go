@@ -335,7 +335,7 @@ type memoryListScope struct {
 // be the whole home. A scope in a checkout is `C` and its stored path alone;
 // each entry beside a keyed scope's key directory is `S` and its path. `E` and
 // its stored path end a scope's records, so a reader of a cut listing knows
-// which scopes it has whole. Paths are NUL-ended; a missing scope is an empty
+// which scopes it has whole; a scope find could not walk whole has none. Paths are NUL-ended; a missing scope is an empty
 // one, and so is every scope of a missing root.
 func memoryListCommand(root, out string, scopes []memoryListScope, each string) string {
 	q := shellword.Quote
@@ -346,14 +346,16 @@ func memoryListCommand(root, out string, scopes []memoryListScope, each string) 
 	cmd := `LC_ALL=C; export LC_ALL; mkdir -p -- ` + q(path.Dir(out)) + ` && : > ` + q(out) + ` || exit 1; cd -- ` +
 		q(root) + ` 2>/dev/null || { printf 'E%s\0'` + ends + ` >> ` + q(out) + `; exit; }`
 	for _, s := range scopes {
-		list := `if [ -d ` + q(s.dir) + ` ]; then find ` + q(s.dir) + ` ! -type d -exec sh -c ` +
-			q(each) + ` _ {} + >> ` + q(out) + ` || exit 1; fi`
+		// A SCOPE A FIND CANNOT WALK (a directory the run left unenterable) gets
+		// no end mark: it reads as unlisted, never failing the listing.
+		list := `ok=1; if [ -d ` + q(s.dir) + ` ]; then find ` + q(s.dir) + ` ! -type d -exec sh -c ` +
+			q(each) + ` _ {} + >> ` + q(out) + ` || ok=; fi`
 		if s.key != "" {
 			parent := path.Dir(s.dir)
 			list += `; if [ -d ` + q(parent) + ` ]; then find ` + q(parent) + ` -mindepth 1 -maxdepth 1 ! -name ` +
-				q(s.key) + ` -exec printf 'S%s\0' {} + >> ` + q(out) + ` || exit 1; fi`
+				q(s.key) + ` -exec printf 'S%s\0' {} + >> ` + q(out) + ` || ok=; fi`
 		}
-		list += `; printf 'E%s\0' ` + q(s.stored) + ` >> ` + q(out) + ` || exit 1`
+		list += `; [ -z "$ok" ] || printf 'E%s\0' ` + q(s.stored) + ` >> ` + q(out) + ` || exit 1`
 		if s.checkout != "" {
 			list = `if ` + s.checkout + `; then printf 'C%s\0' ` + q(s.stored) + ` >> ` + q(out) + `; else ` + list + `; fi`
 		}
@@ -587,8 +589,8 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 		}
 	}
 	q := shellword.Quote
-	cmd := "rm -f -- " + q(paths.memoryLaunchRecord()) + " " + q(paths.memoryListing()) + " " +
-		q(paths.memoryOwnerRead()) + " " + q(paths.memorySetupRead()) + " " + q(paths.memoryAnnounced()) + " || exit 1"
+	cmd := clearLaunchFiles(paths.memoryLaunchRecord(), paths.memoryListing(), paths.memoryOwnerRead(),
+		paths.memorySetupRead(), paths.memoryAnnounced())
 	if on {
 		for _, s := range row.Scopes {
 			dirs := []string{s.Dir}
@@ -611,7 +613,12 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 				}
 				// A DIRECTORY THE CLEAR CANNOT EMPTY leaves its scope out, never the
 				// launch: it is the run's to break, and the rest of the memory stands.
-				cmd += "\n" + rm + " || printf '%s\\n' " + q(s.stored())
+				// A place no longer used that will not empty is merely left.
+				if s.Place != nil && d != setup.placing.places[s.Dir] {
+					cmd += "\n" + rm + " || :"
+				} else {
+					cmd += "\n" + rm + " || printf '%s\\n' " + q(s.stored())
+				}
 			}
 		}
 	}
@@ -651,6 +658,19 @@ type memoryCleared struct {
 	// empty (a subdirectory it cannot enter): neither restored nor taken
 	// ([memoryLaunch.Uncleared]).
 	uncleared []string
+}
+
+// clearLaunchFiles removes files, the launch's own in the box's work directory,
+// whatever a run left there: a directory, a subdirectory it cannot enter
+// (made enterable first, the run's own files being the box user's), never
+// following a link. It exits 1 only where the box cannot remove them at all.
+func clearLaunchFiles(files ...string) string {
+	quoted := make([]string, len(files))
+	for i, f := range files {
+		quoted[i] = shellword.Quote(f)
+	}
+	return "for f in " + strings.Join(quoted, " ") + `; do if [ -d "$f" ] && [ ! -L "$f" ]; then ` +
+		`chmod -R u+rwx -- "$f" 2>/dev/null; fi; rm -rf -- "$f" || exit 1; done`
 }
 
 // priorMemory is where the box's last launch placed row's placed scopes, and
@@ -1267,7 +1287,11 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	}
 	places, left := row.recordedPlaces(rec.Places, rec.Left)
 	also := row.recordedAlso(paths, rec.Also, places)
-	atAlso, err := row.heldToStated(ctx, box, paths, rec, places, left, also, &take)
+	atAlso, err := row.heldToStated(ctx, box, paths, r.harness.Name(), rec, places, left, also, &take)
+	if err != nil {
+		return sandbox.MemoryTake{}, err
+	}
+	fresh, untimed, err := row.firstAtStated(ctx, box, paths, atAlso)
 	if err != nil {
 		return sandbox.MemoryTake{}, err
 	}
@@ -1279,6 +1303,10 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	skipped := setup.passedOver(row)
 	for _, s := range slices.Sorted(maps.Keys(skipped)) {
 		take.LeftOut.Add(s, executorkeep.LeftSetupUnknown)
+	}
+	for _, s := range untimed {
+		skipped[s] = true
+		take.LeftOut.Add(s, executorkeep.LeftPlaceUntimed)
 	}
 	for _, s := range row.Scopes {
 		p := s.stored()
@@ -1334,10 +1362,6 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	}
 	maps.Copy(launched, rec.Installed)
 	shadowing := row.shadowing(paths, read, launched)
-	fresh, err := row.firstAtStated(ctx, box, paths, places, atAlso, slices.Collect(maps.Keys(read.files)))
-	if err != nil {
-		return sandbox.MemoryTake{}, err
-	}
 	formats := executorkeep.BuiltinFormats()
 	scrubber := newScrubber(scrub)
 	for _, p := range slices.Sorted(maps.Keys(read.files)) {
@@ -1467,22 +1491,25 @@ type statedAt struct {
 // seat's own notes stand ([firstAtStated]). Else the scope is left out, its
 // stored copy standing, named why. Where the harness said nothing a take
 // reads, it is taken where the launch placed it, [executorkeep.LeftPlaceUnchecked].
-func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch,
-	places map[string]string, left map[string]executorkeep.LeftOutReason, also map[string]string,
-	take *sandbox.MemoryTake) (map[string]statedAt, error) {
+func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, paths Paths, harness string,
+	rec memoryLaunch, places map[string]string, left map[string]executorkeep.LeftOutReason,
+	also map[string]string, take *sandbox.MemoryTake) (map[string]statedAt, error) {
 	at := slices.IndexFunc(row.Scopes, func(s memoryScope) bool { return s.Dir == row.StatedScope })
 	if row.Stated == nil || at < 0 {
 		return nil, nil
 	}
+	if rec.Harness != harness {
+		return nil, nil // another harness's record, or a forged one: no place of this one's
+	}
 	sc := row.Scopes[at]
-	stated, checked, err := row.Stated(ctx, box, paths)
+	stated, read, err := row.Stated(ctx, box, paths)
 	if err == nil {
-		_, err = keepStated(ctx, box, paths, rec.Harness, stated, checked)
+		_, err = keepStated(ctx, box, paths, harness, stated, read)
 	}
 	switch {
 	case err != nil:
 		return nil, err
-	case !checked:
+	case read == statedUnread:
 		if _, ok := places[sc.Dir]; ok {
 			take.LeftOut.Add(sc.stored(), executorkeep.LeftPlaceUnchecked)
 		}

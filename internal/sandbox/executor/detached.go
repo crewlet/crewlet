@@ -780,8 +780,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		return sandbox.RunHandle{}, err
 	}
 	// Where the last run's harness said it kept its memory, read before the
-	// clear removes its stream: a place only it named is cleared by its shape
-	// alone ([Runner.placeAlso]).
+	// clear removes its stream, and kept for the next launch ([Runner.lastStated]).
 	stated, err := r.lastStated(ctx, box, paths)
 	if err != nil {
 		return sandbox.RunHandle{}, err
