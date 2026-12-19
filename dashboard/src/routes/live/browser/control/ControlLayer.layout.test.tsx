@@ -93,6 +93,24 @@ const box = (selector: string) => host.querySelector(selector)!.getBoundingClien
 const button = (name: string) =>
   [...host.querySelectorAll("button")].find((el) => el.textContent === name)!;
 
+/**
+ * Waits until the web browser has painted what is committed now: its next
+ * frame, then a task after it, as `presses.ts` knows a paint. A press counts
+ * its wait from that paint by the suite's faked clock, so a case awaits it
+ * before passing the clock on.
+ */
+const painted = () =>
+  new Promise<void>((resolve) =>
+    requestAnimationFrame(() => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        port1.close();
+        resolve();
+      };
+      port2.postMessage(null);
+    }),
+  );
+
 /** What stands over the picture: the first thing found at points across it that is not its own. */
 function overThePicture(): Element | null {
   const frame = host.querySelector<HTMLElement>(".browser-frame")!;
@@ -370,6 +388,7 @@ test.each([1100, 390])(
     );
     const lines = 1 + Math.round((down("Let it through") - first) / line);
     at.show(behind(lines));
+    await painted();
     await at.pass(SEEN_MS);
     const { left, top, width: wide, height } = button("Let it through").getBoundingClientRect();
     engine.forget();
@@ -399,6 +418,7 @@ test("an ask that moves takes a press only once it has stood where it is", async
   const at = await mounted(1100);
   await hold(at);
   at.show(showing({ dialogs: [pageDialog("d1", "confirm", "Go on?")] }));
+  await painted();
   await at.pass(SEEN_MS);
   const before = button("OK").getBoundingClientRect().top;
   at.show({ live: false });
@@ -408,6 +428,28 @@ test("an ask that moves takes a press only once it has stood where it is", async
   await userEvent.click(button("OK"));
   await at.pass();
   expect(engine.batches()).toEqual([]);
+  await painted();
+  await at.pass(SEEN_MS);
+  await userEvent.click(button("OK"));
+  await at.pass();
+  expect(engine.batches()).toEqual([[{ kind: "dialog", dialog: "d1", action: "accept" }]]);
+});
+
+// AN ASK STANDS FROM THE FRAME THAT SHOWS IT, not its commit: a press made in
+// the task that drew it, the clock SEEN_MS on, comes before any frame could
+// paint it, as one made while a busy page has yet to paint it does.
+// Mutation: count from the commit.
+test("a press made before the frame that shows an ask was painted answers nothing", async () => {
+  const at = await mounted(1100);
+  await hold(at);
+  engine.forget();
+  at.show(showing({ dialogs: [pageDialog("d1", "confirm", "Go on?")] }));
+  vi.advanceTimersByTime(SEEN_MS);
+  button("OK").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  button("OK").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+  await at.pass();
+  expect(engine.batches()).toEqual([]);
+  await painted();
   await at.pass(SEEN_MS);
   await userEvent.click(button("OK"));
   await at.pass();
@@ -422,6 +464,7 @@ test.each(["{Enter}", "{Space}"])("%s answers an ask", async (key) => {
   const at = await mounted(1100);
   await hold(at);
   at.show(showing({ dialogs: [pageDialog("d1", "confirm", "Go on?")] }));
+  await painted();
   await at.pass(SEEN_MS);
   engine.forget();
   button("Cancel").focus();
@@ -440,6 +483,7 @@ test.each(["Send", "a tab"])(
     const at = await mounted(1100);
     await hold(at);
     at.show(showing({}));
+    await painted();
     await at.pass(SEEN_MS);
     at.write("hello");
     const target = () =>
@@ -457,6 +501,7 @@ test.each(["Send", "a tab"])(
     await userEvent.click(target());
     await at.pass();
     expect(engine.batches()).toEqual([]);
+    await painted();
     await at.pass(SEEN_MS);
     await userEvent.click(target());
     await at.pass();

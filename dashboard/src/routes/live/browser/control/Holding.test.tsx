@@ -16,6 +16,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Announcer } from "@crewlethq/ui";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { buildPageView } from "~/app/assistant/view.ts";
@@ -110,10 +111,79 @@ class Item {
   constructor(readonly parts: Record<string, Promise<Blob>>) {}
 }
 
+/** The animation frames asked for and neither drawn nor called off, by handle. */
+const frames = new Map<number, FrameRequestCallback>();
+/** The tasks posted on a message channel and not yet run, as the case lets them come. */
+let posted: (() => void)[];
+/** Every message port made, open or closed. */
+let ports: Port[];
+
+/** A message port as a web browser's: once closed, it hears nothing. */
+class Port {
+  onmessage: (() => void) | null = null;
+  open = true;
+  close() {
+    this.open = false;
+  }
+}
+
+/** A message channel as a web browser's: a message posted to port2 reaches port1 in a task. */
+class Channel {
+  readonly port1 = new Port();
+  readonly port2 = {
+    postMessage: () => {
+      posted.push(() => {
+        if (this.port1.open) this.port1.onmessage?.();
+      });
+    },
+  };
+  constructor() {
+    ports.push(this.port1);
+  }
+}
+
+/** The web browser runs its next frame's animation callbacks, and paints it. */
+function animationFrame() {
+  const due = [...frames.values()];
+  frames.clear();
+  act(() => {
+    for (const draw of due) draw(performance.now());
+  });
+}
+
+/** The web browser runs the tasks posted, in order. */
+function tasks() {
+  act(() => {
+    for (const run of posted.splice(0)) run();
+  });
+}
+
+/** The web browser shows what is committed: its next frame, painted, then the tasks after it. */
+function paint() {
+  animationFrame();
+  tasks();
+}
+
+/** The message ports still open. */
+const open = () => ports.filter((port) => port.open);
+
 beforeEach(() => {
   vi.useFakeTimers({
     toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "Date"],
   });
+  // A FRAME COMES ONLY WHERE A CASE PAINTS ONE, as a page in view draws one
+  // and a hidden one none: a press is taken only once what it lands on is
+  // shown (`presses.ts`).
+  frames.clear();
+  posted = [];
+  ports = [];
+  let asked = 0;
+  vi.stubGlobal("requestAnimationFrame", (draw: FrameRequestCallback) => {
+    frames.set(++asked, draw);
+    return asked;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (handle: number) => void frames.delete(handle));
+  vi.stubGlobal("MessageChannel", Channel);
   vi.spyOn(Math, "random").mockReturnValue(1);
   engine.forget();
   engine.settle();
@@ -150,9 +220,10 @@ afterEach(async () => {
 /**
  * A panel of a job of its own, its reader known, held by them and showing the
  * page extra says, every request before forgotten; its picture drawn where
- * shown names a frame.
+ * shown names a frame, and under StrictMode where strict says, as the
+ * dashboard draws it in development.
  */
-async function holding(extra: Partial<BrowserView> = {}, shown: Shown = {}) {
+async function holding(extra: Partial<BrowserView> = {}, shown: Shown = {}, strict = false) {
   const client = new Store();
   client.applyOrg(withDerived(CONTROL_ORG) as never);
   const socket = new LiveSocket(client);
@@ -160,14 +231,15 @@ async function holding(extra: Partial<BrowserView> = {}, shown: Shown = {}) {
     what === "viewer" ? Promise.resolve(CONTROL_READER) : new Promise(() => {})) as never;
   const launch = nextLaunch();
   const { Page, show, acting } = controlPage(TURN, launch, shown);
-  const { container, unmount } = render(
+  const panel = (
     <ClientContext.Provider value={{ store: client, socket }}>
       <Announcer label="Announcements" />
       <ViewerProvider>
         <Page picture={shown.frame?.url ?? ""} />
       </ViewerProvider>
-    </ClientContext.Provider>,
+    </ClientContext.Provider>
   );
+  const { container, unmount } = render(strict ? <StrictMode>{panel}</StrictMode> : panel);
   const at = driven(
     container,
     show,
@@ -214,9 +286,15 @@ const promptField = () => screen.getByRole<HTMLInputElement>("textbox", { name: 
 
 type At = Awaited<ReturnType<typeof holding>>;
 
+/** Shows what is drawn now, and waits until it has stood: a press of it is taken from then. */
+async function stood(at: At) {
+  paint();
+  await at.pass(SEEN_MS);
+}
+
 /** Waits until an ask drawn now takes a press, then presses its answer so named. */
 async function answer(at: At, name: string) {
-  await at.pass(SEEN_MS);
+  await stood(at);
   at.press(name);
   await at.pass();
 }
@@ -259,6 +337,9 @@ function readerClick(el: HTMLElement) {
 
 /** How long a busy page takes, in these cases, to read what the person did. */
 const BUSY_MS = 40;
+
+/** How long a frame lasts, at about sixty frames a second. */
+const FRAME_MS = 16;
 
 /**
  * Fires on el the event made for it, as a web browser stamps it (`timeStamp`)
@@ -349,7 +430,7 @@ describe("a page's dialogs", () => {
     expect(asked()!.textContent).not.toContain(PROMPT_SUGGESTED);
     const field = screen.getByRole<HTMLInputElement>("textbox", { name: PROMPT_LABEL });
     fireEvent.change(field, { target: { value: "quarterly reports" } });
-    await at.pass(SEEN_MS);
+    await stood(at);
     fireEvent.keyDown(field, { key: "Enter" });
     await at.pass();
     expect(batches()).toEqual([
@@ -403,7 +484,7 @@ describe("a page's dialogs", () => {
     const at = await holding({ dialogs: [pageDialog("d1", "prompt", "Paste it")] });
     const field = promptField();
     fireEvent.change(field, { target: { value: "x".repeat(BROWSER_TEXT_MAX_CHARS + 1) } });
-    await at.pass(SEEN_MS);
+    await stood(at);
     expect(screen.getByRole("button", { name: "OK", description: PROMPT_LONG })).toBeTruthy();
     const shown = within(asked()!)
       .getAllByText(PROMPT_LONG)
@@ -542,7 +623,7 @@ describe("a press answers only what was seen", () => {
     fireEvent.pointerDown(button("OK"));
     act(() => button("Cancel").focus());
     fireEvent.keyDown(button("Cancel"), { key: " " });
-    await at.pass(SEEN_MS);
+    await stood(at);
     fireEvent.click(button("OK"), { detail: 1 });
     fireEvent.pointerDown(button("OK"));
     fireEvent.click(button("OK"), { detail: 2 });
@@ -631,13 +712,157 @@ describe("a press answers only what was seen", () => {
     "%s made too soon does nothing, however late the page reads it",
     async (_what, view, press) => {
       const at = await holding(view);
-      // Read BUSY_MS after it may be taken, and made BUSY_MS before.
+      // Shown, then read BUSY_MS after it may be taken, and made BUSY_MS before.
+      paint();
       await at.pass(SEEN_MS + BUSY_MS);
       press(at, 2 * BUSY_MS);
       await at.pass();
       expect(batches()).toEqual([]);
     },
   );
+
+  // NOTHING HAS STOOD BEFORE THE FRAME THAT SHOWS IT IS PAINTED: a page busy
+  // past the commit paints it late, and a slow device paints a frame well
+  // after its animation callbacks, so a press made meanwhile, aimed at what
+  // the screen still showed, lands on it by the new layout however long after
+  // the commit, or the callbacks, it was made. It does nothing, and one made
+  // SEEN_MS after the task that follows the paint is taken: an ask's, and
+  // below what comes by itself, the tabs' and Send's alike.
+  //
+  // Mutations: count from the commit, or from the frame's callbacks.
+  test.each<[string, Partial<BrowserView>, (at: At, ago: number) => void, unknown[]]>([
+    [
+      "an answer",
+      { dialogs: [pageDialog("d1", "confirm", "Go on?")] },
+      (_, ago) => void pointed(button("OK"), ago),
+      [{ kind: "dialog", dialog: "d1", action: "accept" }],
+    ],
+    ["a tab", {}, (_, ago) => void pointed(tabs()[1]!, ago), [{ kind: "tab", tab: "t2" }]],
+    [
+      "Send",
+      {},
+      (at, ago) => {
+        at.write("hello");
+        pointed(button(TEXT_SEND), ago);
+      },
+      [{ kind: "text", text: "hello", source: "typed" }],
+    ],
+  ])(
+    "%s pressed before the frame that shows it was painted does nothing",
+    async (_what, view, press, events) => {
+      const at = await holding(view);
+      // The page busy, no frame: the press begun SEEN_MS after the commit, and read after.
+      await at.pass(SEEN_MS + 2 * BUSY_MS);
+      press(at, 2 * BUSY_MS);
+      await at.pass();
+      expect(batches()).toEqual([]);
+      // Its frame slow to paint: the press begun SEEN_MS after its callbacks, read after the task.
+      animationFrame();
+      await at.pass(SEEN_MS + 2 * BUSY_MS);
+      tasks();
+      press(at, 2 * BUSY_MS);
+      await at.pass();
+      expect(batches()).toEqual([]);
+      await at.pass(SEEN_MS);
+      press(at, 0);
+      await at.pass();
+      expect(batches()).toEqual([events]);
+    },
+  );
+
+  // A PAGE THAT DRAWS NO FRAME, as a hidden tab, shows nothing: however long
+  // it waits, no press is taken, and the wait runs from the first frame it
+  // paints.
+  //
+  // Mutation: count from the commit.
+  test("a page that draws no frame takes no press, and the wait runs from its first", async () => {
+    const at = await holding({ dialogs: [pageDialog("d1", "confirm", "Go on?")] });
+    await at.pass(10 * SEEN_MS);
+    at.press("OK");
+    await at.pass();
+    expect(batches()).toEqual([]);
+    paint();
+    await at.pass(SEEN_MS - 1);
+    at.press("OK");
+    await at.pass();
+    expect(batches()).toEqual([]);
+    await at.pass(1);
+    at.press("OK");
+    await at.pass();
+    expect(batches()).toEqual([[{ kind: "dialog", dialog: "d1", action: "accept" }]]);
+  });
+
+  // WHAT MOVES BEFORE THE FRAME THAT SHOWS IT IS PAINTED waits for the next,
+  // since that frame may show it where it stood before: a commit that moves
+  // it calls the wait off, and a paint that finds it moved by what no commit
+  // here drew counts nothing.
+  //
+  // Mutations: keep the wait through a commit that moves it, or count from a
+  // paint wherever it finds it.
+  test.each<[string, (at: At) => void]>([
+    ["a commit", (at) => at.page({ dialogs: [pageDialog("d1", "confirm", "Go on?")] })],
+    ["what no commit here drew", () => {}],
+  ])("an ask moved by %s before its frame is painted waits for the next", async (_by, moved) => {
+    const at = await holding({ dialogs: [pageDialog("d1", "confirm", "Go on?")] });
+    let top = 0;
+    Object.defineProperty(asked()!, "offsetTop", { configurable: true, get: () => top });
+    animationFrame();
+    top = 40;
+    moved(at);
+    tasks();
+    await at.pass(SEEN_MS);
+    at.press("OK");
+    await at.pass();
+    expect(batches()).toEqual([]);
+    await answer(at, "OK");
+    expect(batches()).toEqual([[{ kind: "dialog", dialog: "d1", action: "accept" }]]);
+  });
+
+  // A WAIT OUTLASTS EVERY COMMIT THAT LEAVES ITS ELEMENT READY WHERE IT STOOD:
+  // a panel drawn again in every frame commits between each frame and the
+  // task after it, and what it shows stands from the first frame painted.
+  //
+  // Mutation: call a pending wait off at every commit.
+  test("an ask drawn again between each frame and the task after it stands from the first", async () => {
+    const at = await holding({ dialogs: [pageDialog("d1", "confirm", "Go on?")] });
+    for (let frame = 0; frame < 3; frame++) {
+      animationFrame();
+      at.page({ dialogs: [pageDialog("d1", "confirm", "Go on?")] });
+      tasks();
+      await at.pass(FRAME_MS);
+    }
+    await at.pass(SEEN_MS - 3 * FRAME_MS);
+    pointed(button("OK"), 0);
+    await at.pass();
+    expect(batches()).toEqual([[{ kind: "dialog", dialog: "d1", action: "accept" }]]);
+  });
+
+  // NOTHING WAITS ON A FRAME FOR A PANEL GONE: none is left asked for and no
+  // message port open, whether it goes before its frame or between the frame
+  // and the task after it, and nothing runs for it after.
+  //
+  // Mutation: leave a wait pending as its panel goes.
+  test.each<[string, () => void]>([
+    ["before its frame", () => {}],
+    ["between its frame and the task after it", animationFrame],
+  ])("a panel gone %s leaves nothing waiting on a frame", async (_when, then) => {
+    const at = await holding({ dialogs: [pageDialog("d1", "confirm", "Go on?")] });
+    then();
+    expect(frames.size + open().length).toBeGreaterThan(0);
+    at.leave();
+    tasks();
+    expect([frames.size, open().length]).toEqual([0, 0]);
+  });
+
+  // A MOUNT WAITS AFRESH, StrictMode's second too, after an unmount that
+  // called the first mount's wait off.
+  //
+  // Mutation: call the wait off as the ask unmounts, but leave it pending.
+  test("an ask drawn under StrictMode takes a press once shown", async () => {
+    const at = await holding({ dialogs: [pageDialog("d1", "confirm", "Go on?")] }, {}, true);
+    await answer(at, "OK");
+    expect(batches()).toEqual([[{ kind: "dialog", dialog: "d1", action: "accept" }]]);
+  });
 
   // NOTHING OF AN ANSWER'S PRESS OUTLIVES IT: its key let go where focus went,
   // on the picture, an answer refused takes a key and a screen reader's click
@@ -648,16 +873,17 @@ describe("a press answers only what was seen", () => {
   test("an answer refused is answered again by a key or a screen reader's click", async () => {
     const at = await holding({ dialogs: [pageDialog("d1", "confirm", "Go on?")] });
     keysToPage();
-    await at.pass(SEEN_MS);
+    await stood(at);
     const refused = refusedAt("dialog", "page_unresponsive");
     engine.answer("input", refused, refused);
     pressKey(button("OK"), "Enter");
     await at.pass();
     expect(focused()).toBe(sink());
     expect(layer().textContent).toContain(REFUSED_WORDS.page_unresponsive);
-    await at.pass(SEEN_MS);
+    await stood(at);
     pressKey(button("OK"), " ");
-    await at.pass(SEEN_MS);
+    await at.pass();
+    await stood(at);
     readerClick(button("OK"));
     await at.pass();
     const accept = [{ kind: "dialog", dialog: "d1", action: "accept" }];
@@ -676,7 +902,8 @@ describe("a press answers only what was seen", () => {
     expect(button("OK").getAttribute("aria-disabled")).toBe("true");
     pressKey(button("OK"), " ");
     renewed.give(engineJson({ epoch: TAKEN.epoch }, 200));
-    await at.pass(SEEN_MS);
+    await at.pass();
+    await stood(at);
     engine.forget();
     readerClick(button("OK"));
     await at.pass();
@@ -689,7 +916,7 @@ describe("a press answers only what was seen", () => {
   // Mutation: keep a Space down while focus leaves its answer.
   test("a Space whose focus left its answer and came back presses nothing", async () => {
     const at = await holding({ dialogs: [pageDialog("d1", "confirm", "Go on?")] });
-    await at.pass(SEEN_MS);
+    await stood(at);
     act(() => button("OK").focus());
     fireEvent.keyDown(button("OK"), { key: " " });
     act(() => button("Cancel").focus());
@@ -700,29 +927,38 @@ describe("a press answers only what was seen", () => {
   });
 
   // AN ASK HELD WHILE THE HOLD IS CHECKED stays drawn, and is answered only
-  // once its answers have been live a while: a press aimed at what stood there
-  // before answers nothing.
+  // once its answers have been shown live a while: a press aimed at what
+  // stood there before answers nothing, and a frame asked for before they
+  // were held, which shows them held, counts nothing.
   //
-  // Mutation: count from when the ask was first drawn.
-  test("an ask whose answers come back takes a press only once they have stood", async () => {
-    const at = await holding({ dialogs: [pageDialog("d1", "confirm", "Go on?")] });
-    await at.pass(SEEN_MS);
-    const renewed = deferred();
-    engine.answer("renew", renewed.promise);
-    await at.send("hello", () => refusal(403, "unauthorized"));
-    const ask = asked();
-    expect(button("OK").getAttribute("aria-disabled")).toBe("true");
-    await at.pass(SEEN_MS);
-    renewed.give(engineJson({ epoch: TAKEN.epoch }, 200));
-    await at.pass();
-    expect([asked(), button("OK").getAttribute("aria-disabled")]).toEqual([ask, null]);
-    engine.forget();
-    at.press("OK");
-    await at.pass();
-    expect(batches()).toEqual([]);
-    await answer(at, "OK");
-    expect(batches()).toEqual([[{ kind: "dialog", dialog: "d1", action: "accept" }]]);
-  });
+  // Mutations: count from when the ask was first drawn, or keep a wait for a
+  // frame through the commit that holds the answers.
+  test.each<[string, (at: At) => Promise<void>]>([
+    ["after it stood", stood],
+    ["before a frame showed it", async () => {}],
+  ])(
+    "an ask whose answers come back, held %s, takes a press only once they have stood",
+    async (_when, before) => {
+      const at = await holding({ dialogs: [pageDialog("d1", "confirm", "Go on?")] });
+      await before(at);
+      const renewed = deferred();
+      engine.answer("renew", renewed.promise);
+      await at.send("hello", () => refusal(403, "unauthorized"));
+      const ask = asked();
+      expect(button("OK").getAttribute("aria-disabled")).toBe("true");
+      paint();
+      await at.pass(SEEN_MS);
+      renewed.give(engineJson({ epoch: TAKEN.epoch }, 200));
+      await at.pass();
+      expect([asked(), button("OK").getAttribute("aria-disabled")]).toEqual([ask, null]);
+      engine.forget();
+      at.press("OK");
+      await at.pass();
+      expect(batches()).toEqual([]);
+      await answer(at, "OK");
+      expect(batches()).toEqual([[{ kind: "dialog", dialog: "d1", action: "accept" }]]);
+    },
+  );
 
   // THE WORD GIVEN TO ONE ASK NEVER ANSWERS THE NEXT, though the next is drawn
   // in its place within the round trip, the same field's again included. (The
@@ -766,6 +1002,7 @@ describe("a press answers only what was seen", () => {
     engine.answer("input", () => refusal(403, "unauthorized"));
     await answer(at, "OK");
     at.page({ dialogs: [] });
+    paint();
     await at.pass(SEEN_MS);
     expect(button(TYPING_ANSWERS.through).getAttribute("aria-disabled")).toBe("true");
     renewed.give(engineJson({ epoch: TAKEN.epoch }, 200));
@@ -780,6 +1017,7 @@ describe("a press answers only what was seen", () => {
     const out = deferred();
     engine.answer("input", out.promise);
     await answer(at, "OK");
+    paint();
     await at.pass(SEEN_MS);
     out.give(refusedAt("dialog", "page_unresponsive")(engine.of("input").at(-1)!.body!));
     await at.pass();
@@ -790,11 +1028,12 @@ describe("a press answers only what was seen", () => {
     expect(batches()).toEqual([]);
 
     at.page({ dialogs: [], select: pageSelect(5) });
-    await at.pass(SEEN_MS);
+    await stood(at);
     const chosen = deferred();
     engine.answer("input", chosen.promise);
     const options = () => within(asked()!).getAllByRole("option");
     fireEvent.mouseDown(options()[1]!, { detail: 1 });
+    paint();
     await at.pass(SEEN_MS);
     fireEvent.mouseDown(options()[3]!, { detail: 1 });
     chosen.give(refusedAt("select", "option_unknown")(engine.of("input").at(-1)!.body!));
@@ -812,7 +1051,7 @@ describe("a press answers only what was seen", () => {
     const at = await holding({ dialogs: [pageDialog("d1", "prompt", "Name?")] });
     fireEvent.change(promptField(), { target: { value: "notes" } });
     fireEvent.keyDown(promptField(), { key: "Enter" });
-    await at.pass(SEEN_MS);
+    await stood(at);
     fireEvent.keyDown(promptField(), { key: "Enter", repeat: true });
     await at.pass();
     expect(batches()).toEqual([]);
@@ -821,7 +1060,7 @@ describe("a press answers only what was seen", () => {
     await at.pass();
     const list = screen.getByRole("listbox", { name: SELECT_LIST });
     fireEvent.keyDown(list, { key: "Enter" });
-    await at.pass(SEEN_MS);
+    await stood(at);
     fireEvent.keyDown(list, { key: "Enter", repeat: true });
     await at.pass();
     expect(batches()).toEqual([]);
@@ -996,7 +1235,7 @@ describe("a page's select", () => {
     expect(options[6]!.getAttribute("aria-disabled")).toBe("true");
     expect(options[6]!.textContent).toContain(OPTION_UNAVAILABLE);
 
-    await at.pass(SEEN_MS);
+    await stood(at);
     fireEvent.mouseDown(options[6]!, { detail: 1 });
     fireEvent.mouseDown(options[1]!, { detail: 2 });
     await at.pass();
@@ -1007,7 +1246,7 @@ describe("a page's select", () => {
 
     engine.forget();
     at.page({ select: { ...pageSelect(10), id: "s5" } });
-    await at.pass(SEEN_MS);
+    await stood(at);
     const list = screen.getByRole("listbox", { name: SELECT_LIST });
     fireEvent.keyDown(list, { key: "ArrowDown" });
     fireEvent.keyDown(list, { key: "Enter" });
@@ -1048,7 +1287,7 @@ describe("a page's select", () => {
     const at = await holding();
     keysToPage();
     at.page({ select: pageSelect(5) });
-    await at.pass(SEEN_MS);
+    await stood(at);
     fireEvent.mouseDown(within(asked()!).getAllByRole("option")[3]!, { detail: 1 });
     await at.pass();
     expect(batches()).toEqual([[{ kind: "select", select: "s4", value: "v3" }]]);
@@ -1712,6 +1951,7 @@ describe("when the person did it", () => {
       {},
       async (at) => {
         await at.send("hello", refusedAt("text", "unknown_field", { field: "f1" }));
+        paint();
         await at.pass(STOOD_MS);
         return pointed(button(TYPING_ANSWERS.through));
       },
@@ -1722,6 +1962,7 @@ describe("when the person did it", () => {
     ],
   ])("%s goes at the instant of its press", async (_what, view, pressed, events) => {
     const at = await holding(view);
+    paint();
     await at.pass(STOOD_MS);
     const instant = await pressed(at);
     await at.pass();
