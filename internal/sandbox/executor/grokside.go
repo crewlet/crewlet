@@ -339,7 +339,10 @@ var grokTempDirs = []string{"/tmp", "/var/tmp"}
 
 // grokTempCell reports whether m's boxes keep their homes in a temporary
 // directory: Grok starts in the home, so it keeps its memory off there
-// ([grokTempStart]).
+// ([grokTempStart]). Links resolve on the engine host, the view of a direct
+// cell's boxes; a container's or a kubernetes cell's may differ, so for them
+// the prompt's word is the engine's guess and the launch's own reading
+// ([Paths.GrokMemoryTemp]) is what tells the run.
 func grokTempCell(m MemoryMember) bool { return grokTempCellIn(m.Home, m.TempDir, grokTempDirs) }
 
 // grokTempCellIn reports whether home is, or is under, one of dirs or tmpdir,
