@@ -1,9 +1,12 @@
 package executor
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A MACHINE'S POLICY CANNOT SWITCH A CLAUDE CODE RUN'S HOOKS OFF UNSEEN
@@ -57,7 +60,11 @@ func TestAManagedPolicySwitchingClaudeCodesHooksOffRefusesTheRun(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got := claudeHooksOffVerdict(boxFilesParse(answer(tc.files...)), tc.notes, nil)
+			files, whole := boxFilesParse(answer(tc.files...))
+			if !whole {
+				t.Fatal("a whole answer reads as cut")
+			}
+			got := claudeHooksOffVerdict(files, tc.notes, nil)
 			if tc.names == "" && got != "" {
 				t.Fatalf("a run nothing switches off is refused: %s", got)
 			}
@@ -65,5 +72,52 @@ func TestAManagedPolicySwitchingClaudeCodesHooksOffRefusesTheRun(t *testing.T) {
 				t.Fatalf("the refusal does not say %q: %q", tc.names, got)
 			}
 		})
+	}
+}
+
+// A BOX'S ANSWER NAMING ITS FILES READS AS CUT WHEREVER ITS OUTPUT BOUND CUT IT:
+// inside a file, inside a mark's line, or between two files, the bound's note
+// following what it kept (and read into a cut section), or the note alone; an
+// answer of sections alone, none included, is whole. So a reader never takes a
+// cut answer for all the box holds.
+//
+// Mutation: skip what is no section, or read a section past its end as whole,
+// and a row goes red.
+func TestABoxFilesAnswerCutAnywhereReadsCut(t *testing.T) {
+	t.Parallel()
+	const note = "\n(9 more bytes of output not kept: past the 256 KiB a control command's output may hold)"
+	one := boxFilesMark + "2 /a\nab"
+	for name, c := range map[string]struct {
+		out   string
+		files int // of a whole answer
+	}{
+		"whole":                 {one + boxFilesMark + "3 /b\ncde", 2},
+		"none":                  {"", 0},
+		"cut between two files": {one + note, -1},
+		"cut inside a file":     {one + boxFilesMark + "3 /b\ncd" + note, -1},
+		"cut in a mark's line":  {one + boxFilesMark + "3 /" + note, -1},
+		"the note alone":        {note[1:], -1},
+	} {
+		files, whole := boxFilesParse(c.out)
+		if whole != (c.files >= 0) || whole && len(files) != c.files {
+			t.Errorf("%s: read %d files, whole %v; want %d (-1: cut)", name, len(files), whole, c.files)
+		}
+	}
+}
+
+// A CUT ANSWER NEVER READS AS NOTHING SWITCHING CLAUDE CODE'S HOOKS OFF: a file
+// past the box's output bound may hold the switch, so the read fails and the
+// launch with it, rather than run hooks a policy left unread switched off.
+//
+// Mutation: read the cut answer's files as all there are, and this goes red.
+func TestACutAnswerOfClaudeCodesSettingsFailsTheirRead(t *testing.T) {
+	t.Parallel()
+	box := sandbox.NewFakeSandbox("b")
+	box.ExecFunc = func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		return sandbox.ExecResult{Stdout: boxFilesMark + "2 /etc/claude-code/managed-settings.json\n{}" +
+			"\n(9 more bytes of output not kept: past the 256 KiB a control command's output may hold)"}, nil
+	}
+	if why, _, err := claudeHooksOff(t.Context(), box, PathsFor(box), true, nil); err == nil {
+		t.Fatalf("a cut answer read as whole: switched off %q", why)
 	}
 }

@@ -1018,21 +1018,26 @@ func grokMergeConfig(boxOwn []byte, own string) ([]byte, []string, error) {
 // settings file turns Grok Build's memory either way: neither its own
 // config.toml (boxOwn) nor a managed_config.toml, ~/.grok's or /etc/grok's,
 // sets a memory key ([grokMemorySet]), each read as the box's user reads it
-// ([boxFilesCommand], which reaches /etc on every box). Only then does the run turn memory-v2
-// on ([grokConfig]), so a person's or an organization's setting either way
+// ([boxFilesCommand], which reaches /etc on every box); an answer cut short
+// may set one, so it reads as set. Only then does the run turn memory-v2 on
+// ([grokConfig]), so a person's or an organization's setting either way
 // stands, as does every layer above the file, GROK_MEMORY among them
 // (harnessMemory's Grok row). The remote managed setting is below the file.
 func grokMemoryUnset(ctx context.Context, box sandbox.Sandbox, paths Paths, boxOwn []byte) (bool, error) {
 	managed := []string{paths.GrokHome() + "/managed_config.toml", grokSystemManaged}
-	res, err := box.Exec(ctx, boxFilesCommand(managed), sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, boxFilesCommand(managed), sandbox.ExecOptions{TimeoutSec: grokManagedWait.Seconds()})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
 		return false, fmt.Errorf("executor: reading the box's managed Grok Build settings: %w", err)
 	}
+	managedFiles, whole := boxFilesParse(res.Stdout)
+	if !whole {
+		return false, nil // CUT SHORT, it may set memory: the run leaves it to the box
+	}
 	files := []boxFileRead{{path: "~/.grok/config.toml", raw: boxOwn}}
-	for _, f := range append(files, boxFilesParse(res.Stdout)...) {
+	for _, f := range append(files, managedFiles...) {
 		settings := map[string]any{}
 		if _, err := toml.Decode(string(f.raw), &settings); err != nil {
 			return false, fmt.Errorf("executor: the box's Grok Build settings %s do not read as TOML, so "+
@@ -1045,6 +1050,11 @@ func grokMemoryUnset(ctx context.Context, box sandbox.Sandbox, paths Paths, boxO
 	}
 	return true, nil
 }
+
+// grokManagedWait bounds the one exec reading the managed settings files, as
+// [claudeHooksOffWait] does Claude Code's: a few small files, read as the run
+// starts.
+const grokManagedWait = 30 * time.Second
 
 // grokSystemManaged is the machine's managed Grok Build settings, which 2.0.15
 // reads below ~/.grok's own (its user guide).

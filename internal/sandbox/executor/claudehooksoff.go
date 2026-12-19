@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -213,7 +214,12 @@ func claudeHooksOff(ctx context.Context, box sandbox.Sandbox, paths Paths, ridde
 	if err != nil {
 		return "", nil, fmt.Errorf("executor: reading the Claude Code settings that can switch the run's hooks off: %w", err)
 	}
-	files := boxFilesParse(res.Stdout)
+	files, whole := boxFilesParse(res.Stdout)
+	if !whole {
+		return "", nil, errors.New("executor: the box's answer naming the Claude Code settings that can " +
+			"switch the run's hooks off was cut short, so what they switch is not known: keep those files " +
+			"in the box's image smaller")
+	}
 	return claudeHooksOffVerdict(files, ridden, skills), claudeHooksSwitchedOff(files, false), nil
 }
 

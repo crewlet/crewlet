@@ -809,17 +809,16 @@ func TestEveryGrokLaunchIsEndedByItsScriptAlone(t *testing.T) {
 }
 
 // EVERY GROK LAUNCH WAITS FOR ITS CAPTURE AND TURNS MEMORY-V2 ON BELOW THE
-// PERSON'S OWN SETTINGS: every launch passes --memory-flush, without which
-// 2.0.15 cancels a capture still out as it exits (measured), never --no-memory,
-// and neither pins nor unsets GROK_MEMORY, which outranks every settings file
-// (measured: a box's 0 over a file's true). Its settings file turns
+// PERSON'S OWN SETTINGS: --memory-flush, without which 2.0.15 cancels a capture
+// still out as it exits, never --no-memory, and no pin or unset of GROK_MEMORY,
+// which outranks every file (measured). Its settings file turns
 // memory_v2.enabled on only where neither the box's config.toml nor a
-// managed_config.toml sets memory_v2.enabled or memory.enabled (measured: a
-// file's false keeps memory off); every other memory key stays the box's.
+// managed_config.toml sets a memory key (measured: a file's false keeps memory
+// off), a cut answer read as setting one; every other key stays the box's.
 //
 // Mutation, red: drop --memory-flush, put --no-memory or the GROK_MEMORY pin
-// back, unset GROK_MEMORY, write the switch over the box's own, or read neither
-// managed file.
+// back, unset GROK_MEMORY, write the switch over the box's own, read neither
+// managed file, read a cut answer as whole, or wait on it unbounded.
 func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
@@ -864,19 +863,21 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 		files   map[string]string
 		enabled string
 		kept    map[string]string
+		cut     bool // the box's answer ends in its output bound's note
 	}{
-		{"nothing set", nil, "true", nil},
-		{"the box's memory_v2 false", map[string]string{"": "[memory_v2]\nenabled = false\n"}, "false", nil},
-		{"the box's memory_v2 true", map[string]string{"": "[memory_v2]\nenabled = true\n"}, "true", nil},
+		{"nothing set", nil, "true", nil, false},
+		{"the box's memory_v2 false", map[string]string{"": "[memory_v2]\nenabled = false\n"}, "false", nil, false},
+		{"the box's memory_v2 true", map[string]string{"": "[memory_v2]\nenabled = true\n"}, "true", nil, false},
 		{"the box's memory false", map[string]string{"": "[memory]\nenabled = false\n"}, "",
-			map[string]string{"memory.enabled": "false"}},
+			map[string]string{"memory.enabled": "false"}, false},
 		{"another memory_v2 key", map[string]string{"": "[memory_v2]\nbatch_dream_enabled = true\n"}, "true",
-			map[string]string{"memory_v2.batch_dream_enabled": "true"}},
-		{"~/.grok's managed false", map[string]string{managedHome: "[memory]\nenabled = false\n"}, "", nil},
+			map[string]string{"memory_v2.batch_dream_enabled": "true"}, false},
+		{"~/.grok's managed false", map[string]string{managedHome: "[memory]\nenabled = false\n"}, "", nil, false},
 		{"the machine's managed false", map[string]string{grokSystemManaged: "[memory_v2]\nenabled = false\n"}, "",
-			nil},
+			nil, false},
 		{"a managed file setting nothing of memory", map[string]string{grokSystemManaged: "[models]\ndefault = \"x\"\n"},
-			"true", nil},
+			"true", nil, false},
+		{"an answer cut short", map[string]string{grokSystemManaged: "[models]\ndefault = \"x\"\n"}, "", nil, true},
 	} {
 		box := sandbox.NewFakeSandbox("b")
 		p := PathsFor(box)
@@ -890,12 +891,21 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 		}
 		// THE BOX'S OWN VIEW OF ITS MANAGED FILES, as its user reads them.
 		read := boxFilesCommand([]string{managedHome, grokSystemManaged})
-		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		box.ExecFunc = func(_ context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			var out strings.Builder
+			if cmd != read {
+				return sandbox.ExecResult{}, nil
+			}
+			if opts.TimeoutSec <= 0 {
+				t.Errorf("%s: the managed files' read has no timeout", c.name)
+			}
 			for _, f := range []string{managedHome, grokSystemManaged} {
-				if content, held := c.files[f]; held && cmd == read {
+				if content, held := c.files[f]; held {
 					fmt.Fprintf(&out, "%s%d %s\n%s", boxFilesMark, len(content), f, content)
 				}
+			}
+			if c.cut {
+				out.WriteString("\n(1 more bytes of output not kept: past the 256 KiB a control command's output may hold)")
 			}
 			return sandbox.ExecResult{Stdout: out.String()}, nil
 		}

@@ -38,26 +38,29 @@ type boxFileRead struct {
 	raw  []byte
 }
 
-// boxFilesParse parses out, the answer of [boxFilesCommand], into
-// its files in order. A section cut short ends the answer there.
-func boxFilesParse(out string) []boxFileRead {
+// boxFilesParse parses out, the answer of [boxFilesCommand], into its files
+// in order, and whether it is whole: sections alone, back to back. An answer
+// the box's output bound cut, inside a section or between two, ends in what
+// the bound says of it, so anything but a section reads as cut, and the
+// answer ends there.
+func boxFilesParse(out string) ([]boxFileRead, bool) {
 	var files []boxFileRead
-	for {
-		at := strings.Index(out, boxFilesMark)
-		if at < 0 {
-			return files
+	for out != "" {
+		if !strings.HasPrefix(out, boxFilesMark) {
+			return files, false
 		}
-		out = out[at+len(boxFilesMark):]
+		out = out[len(boxFilesMark):]
 		head, rest, ok := strings.Cut(out, "\n")
 		if !ok {
-			return files
+			return files, false
 		}
 		size, name, ok := strings.Cut(head, " ")
 		n, err := strconv.Atoi(size)
 		if !ok || err != nil || n < 0 || n > len(rest) {
-			return files
+			return files, false
 		}
 		files = append(files, boxFileRead{path: name, raw: []byte(rest[:n])})
 		out = rest[n:]
 	}
+	return files, true
 }
