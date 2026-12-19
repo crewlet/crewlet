@@ -166,3 +166,30 @@ func (r *coordRig) complete(turnID string) error {
 	payload, ev := r.completion(turnID)
 	return r.coordinator.OnCompleted(r.t.Context(), payload, ev)
 }
+
+// A RUN'S REPORT NAMES THE JOBS ITS HARNESS STILL HOLDS AND THE WORK ITS
+// HARNESS'S OWN LIMIT CUT, whatever ended the run: a pending job fires in a
+// later run of the session, and a timed-out task's result is not in the
+// answer. Nothing is said of a run that left neither.
+//
+// Mutation: drop either line, or say one for a run with none, and a case
+// reads it.
+func TestARunsReportNamesItsPendingJobsAndWhatItsHarnessesLimitCut(t *testing.T) {
+	t.Parallel()
+	text := runReport(PendingRun{}, Result{Success: true, Text: "done",
+		Scheduled: []string{"*/5 * * * *: check the deploy"}, ScheduledMore: 1,
+		TimedOut: []string{"sub-agent: research the flake"}})
+	for _, want := range []string{
+		`Jobs it scheduled with its harness were still pending as it ended, and a later run that continues its ` +
+			`session may fire them: "*/5 * * * *: check the deploy" (and 1 more).`,
+		`Its harness's own time limit stopped work it had started before that work finished: ` +
+			`"sub-agent: research the flake".`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the report lacks %q:\n%s", want, text)
+		}
+	}
+	if text := runReport(PendingRun{}, Result{Success: true, Text: "done"}); strings.Contains(text, "harness") {
+		t.Errorf("a run that left nothing says:\n%s", text)
+	}
+}

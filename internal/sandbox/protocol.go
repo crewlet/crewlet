@@ -490,6 +490,19 @@ type Result struct {
 	ShellsStopped     []string
 	ShellsStoppedMore int
 
+	// Scheduled names the jobs the run scheduled in its harness's own
+	// scheduler that were still pending as it ended, by schedule and prompt,
+	// which a later run of its session may fire; TimedOut names the work its
+	// harness's own time limit stopped before it finished. Each bounded as
+	// [BoundShells] bounds a shell's name, its More counting the rest, and set
+	// by a runner's collection off its harness's records; the run's report
+	// says both ([harnessLeftText]). No mark: neither is missing from the
+	// answer unsaid, its agent was told of a stop, and a job is the run's own.
+	Scheduled     []string
+	ScheduledMore int
+	TimedOut      []string
+	TimedOutMore  int
+
 	// SessionID is the harness session the run worked in, as its harness reported it
 	// or, where it reported nothing — or nothing shaped as a harness's session
 	// id — as the run's script recorded it before the harness started.

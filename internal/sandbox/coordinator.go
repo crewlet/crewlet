@@ -6426,6 +6426,7 @@ func runReport(run PendingRun, result Result) string {
 	if len(result.ShellsStopped) > 0 {
 		lines = append(lines, shellsStoppedText(result))
 	}
+	lines = append(lines, harnessLeftText(result)...)
 	switch {
 	case len(result.DeliveredRefs) > 0:
 		delivered := "Delivered: " + strings.Join(result.DeliveredRefs, ", ")

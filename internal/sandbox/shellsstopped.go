@@ -23,7 +23,9 @@ const (
 // run's report is ([redact.Secrets]), then its first non-empty line cut to
 // [MaxShellNameRunes] (an ellipsis ending one cut), and how many more there
 // were: a command may hold a credential, and half of one cut first no longer
-// reads as one. A runner's collection sets [Result.ShellsStopped] with it.
+// reads as one. A runner's collection sets [Result.ShellsStopped] with it, and
+// [Result.Scheduled] and [Result.TimedOut], whose names are a job's prompt or
+// a sub-agent's description, the agent's own words as a command is.
 func BoundShells(names []string) (kept []string, more int) {
 	for _, name := range names {
 		if len(kept) == MaxShellsNamed {
@@ -61,14 +63,34 @@ func withoutShells(result Result) Result {
 // shellsStoppedText is a run's report line for the shells that ended with it
 // ([Result.ShellsStopped]).
 func shellsStoppedText(result Result) string {
-	quoted := make([]string, len(result.ShellsStopped))
-	for i, name := range result.ShellsStopped {
+	return "Shells it left running in the background were stopped with the run before they finished, " +
+		"so their results are not in its answer: " + quotedNames(result.ShellsStopped, result.ShellsStoppedMore) + "."
+}
+
+// harnessLeftText is a run's report lines for what its harness keeps or cut
+// past its answer ([Result.Scheduled], [Result.TimedOut]), none for neither.
+func harnessLeftText(result Result) []string {
+	var lines []string
+	if len(result.Scheduled) > 0 {
+		lines = append(lines, "Jobs it scheduled with its harness were still pending as it ended, and a later run "+
+			"that continues its session may fire them: "+quotedNames(result.Scheduled, result.ScheduledMore)+".")
+	}
+	if len(result.TimedOut) > 0 {
+		lines = append(lines, "Its harness's own time limit stopped work it had started before that work finished: "+
+			quotedNames(result.TimedOut, result.TimedOutMore)+".")
+	}
+	return lines
+}
+
+// quotedNames is names quoted and listed, and how many more there were.
+func quotedNames(names []string, more int) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
 		quoted[i] = strconv.Quote(name)
 	}
-	more := ""
-	if result.ShellsStoppedMore > 0 {
-		more = fmt.Sprintf(" (and %d more)", result.ShellsStoppedMore)
+	text := strings.Join(quoted, ", ")
+	if more > 0 {
+		text += fmt.Sprintf(" (and %d more)", more)
 	}
-	return fmt.Sprintf("Shells it left running in the background were stopped with the run before they finished, "+
-		"so their results are not in its answer: %s%s.", strings.Join(quoted, ", "), more)
+	return text
 }
