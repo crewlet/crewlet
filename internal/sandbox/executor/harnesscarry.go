@@ -322,25 +322,28 @@ type memoryListScope struct {
 // be the whole home. A scope in a checkout is `C` and its stored path alone;
 // each entry beside a keyed scope's key directory is `S` and its path. `E` and
 // its stored path end a scope's records, so a reader of a cut listing knows
-// which scopes it has whole. Paths are NUL-ended; a missing scope is an empty
-// one, and so is every scope of a missing root.
+// which scopes it has whole; a scope find could not walk whole has none.
+// Paths are NUL-ended; a missing scope is an empty one, and so is every scope
+// of a missing root. Whatever a run left at out is removed first.
 func memoryListCommand(root, out string, scopes []memoryListScope, each string) string {
 	q := shellword.Quote
 	ends := ""
 	for _, s := range scopes {
 		ends += ` ` + q(s.stored)
 	}
-	cmd := `LC_ALL=C; export LC_ALL; mkdir -p -- ` + q(path.Dir(out)) + ` && : > ` + q(out) + ` || exit 1; cd -- ` +
+	cmd := `LC_ALL=C; export LC_ALL; ` + clearLaunchFiles(out) + `; mkdir -p -- ` + q(path.Dir(out)) + ` && : > ` + q(out) + ` || exit 1; cd -- ` +
 		q(root) + ` 2>/dev/null || { printf 'E%s\0'` + ends + ` >> ` + q(out) + `; exit; }`
 	for _, s := range scopes {
-		list := `if [ -d ` + q(s.dir) + ` ]; then find ` + q(s.dir) + ` ! -type d -exec sh -c ` +
-			q(each) + ` _ {} + >> ` + q(out) + ` || exit 1; fi`
+		// A SCOPE A FIND CANNOT WALK (a directory the run left unenterable) gets
+		// no end mark: it reads as unlisted, never failing the listing.
+		list := `ok=1; if [ -d ` + q(s.dir) + ` ]; then find ` + q(s.dir) + ` ! -type d -exec sh -c ` +
+			q(each) + ` _ {} + >> ` + q(out) + ` || ok=; fi`
 		if s.key != "" {
 			parent := path.Dir(s.dir)
 			list += `; if [ -d ` + q(parent) + ` ]; then find ` + q(parent) + ` -mindepth 1 -maxdepth 1 ! -name ` +
-				q(s.key) + ` -exec printf 'S%s\0' {} + >> ` + q(out) + ` || exit 1; fi`
+				q(s.key) + ` -exec printf 'S%s\0' {} + >> ` + q(out) + ` || ok=; fi`
 		}
-		list += `; printf 'E%s\0' ` + q(s.stored) + ` >> ` + q(out) + ` || exit 1`
+		list += `; [ -z "$ok" ] || printf 'E%s\0' ` + q(s.stored) + ` >> ` + q(out) + ` || exit 1`
 		if s.checkout != "" {
 			list = `if ` + s.checkout + `; then printf 'C%s\0' ` + q(s.stored) + ` >> ` + q(out) + `; else ` + list + `; fi`
 		}
@@ -574,8 +577,8 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 		}
 	}
 	q := shellword.Quote
-	cmd := "rm -f -- " + q(paths.memoryLaunchRecord()) + " " + q(paths.memoryListing()) + " " +
-		q(paths.memoryOwnerRead()) + " " + q(paths.memorySetupRead()) + " " + q(paths.memoryAnnounced())
+	cmd := clearLaunchFiles(paths.memoryLaunchRecord(), paths.memoryListing(), paths.memoryOwnerRead(),
+		paths.memorySetupRead(), paths.memoryAnnounced())
 	if on {
 		for _, s := range row.Scopes {
 			dirs := []string{s.Dir}
@@ -615,13 +618,30 @@ type memoryCleared struct {
 	placing memoryPlacing
 }
 
+// clearLaunchFiles removes files the engine keeps or stages in the box's work
+// directory, whatever a run left at one: a directory, a subdirectory it cannot
+// enter (made enterable first, the run's files being the box user's), never
+// following a link. It exits 1 only where the box cannot remove them at all.
+func clearLaunchFiles(files ...string) string {
+	quoted := make([]string, len(files))
+	for i, f := range files {
+		quoted[i] = shellword.Quote(f)
+	}
+	return "for f in " + strings.Join(quoted, " ") + `; do if [ -d "$f" ] && [ ! -L "$f" ]; then ` +
+		`chmod -R u+rwx -- "$f" 2>/dev/null; fi; rm -rf -- "$f" || exit 1; done`
+}
+
 // priorPlaces is where the box's record of its last launch placed row's
 // placed scopes, held as a take holds them ([memoryStore.recordedPlaces]);
-// none where there is no record of this harness's.
+// none where there is no record of this harness's, or what a run left in its
+// place ([setupRecordRefused]).
 func (r *Runner) priorPlaces(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	row memoryStore) (map[string]string, error) {
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
-	if err != nil {
+	switch {
+	case err != nil && setupRecordRefused(err):
+		return nil, nil
+	case err != nil:
 		return nil, fmt.Errorf("executor: reading the box's record of its last memory restore: %w", err)
 	}
 	var rec memoryLaunch
@@ -847,7 +867,7 @@ const memorySetupReadMaxBytes = 2 * memoryListingMaxBytes
 func readSetupFiles(ctx context.Context, box sandbox.Sandbox, paths Paths, dir string,
 	files []string) (map[string]setupFile, error) {
 	q, out, each := shellword.Quote, paths.memorySetupRead(), memoryListEach()
-	cmds := []string{"mkdir -p -- " + q(path.Dir(out)) + " && : > " + q(out)}
+	cmds := []string{clearLaunchFiles(out) + "; mkdir -p -- " + q(path.Dir(out)) + " && : > " + q(out)}
 	for len(files) > 0 {
 		n, size := 0, 0
 		for ; n < len(files) && (n == 0 || size+len(files[n]) < memoryCommandBytes); n++ {
@@ -1023,7 +1043,8 @@ func installedIn(installed map[string]string, p string) bool {
 // once it has something to record.
 func readIfAny(ctx context.Context, box sandbox.Sandbox, paths Paths, p string) ([]byte, error) {
 	q := shellword.Quote
-	if err := execOK(ctx, box, `mkdir -p -- `+q(path.Dir(paths.memoryOwnerRead()))+` && { if [ -f `+q(p)+` ] && [ ! -L `+
+	if err := execOK(ctx, box, clearLaunchFiles(paths.memoryOwnerRead())+`; mkdir -p -- `+
+		q(path.Dir(paths.memoryOwnerRead()))+` && { if [ -f `+q(p)+` ] && [ ! -L `+
 		q(p)+` ]; then head -c `+strconv.Itoa(executorkeep.HarnessFileMaxBytes)+` -- `+q(p)+`; fi; } > `+
 		q(paths.memoryOwnerRead()), "reading "+path.Base(p)); err != nil {
 		return nil, err
@@ -1178,10 +1199,13 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	}
 	paths := PathsFor(box)
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
+	// WHAT A RUN LEFT IN THE RECORD'S PLACE reads as a record that does not
+	// read ([setupRecordRefused]), never the take's failure.
+	refused := err != nil && setupRecordRefused(err)
 	switch {
-	case err != nil:
+	case err != nil && !refused:
 		return sandbox.MemoryTake{}, fmt.Errorf("executor: reading the box's record of its memory restore: %w", err)
-	case len(raw) == 0:
+	case len(raw) == 0 && !refused:
 		return sandbox.MemoryTake{}, nil
 	}
 	take := sandbox.MemoryTake{Harness: r.harness.Name(), Launch: memoryLaunchDigest(raw)}
