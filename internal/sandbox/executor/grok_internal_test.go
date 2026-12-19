@@ -813,6 +813,33 @@ func TestEveryGrokLaunchIsEndedByItsScriptAlone(t *testing.T) {
 	}
 }
 
+// A GROK RUN'S CAPTURE WAIT RUNS WHILE GROK DOES, so no bound of the engine's
+// cuts a natural end's capture: the engine times a script only once it says its
+// harness is over ([sayHarnessOver], [sandbox.JobEndWait], 135 s against the
+// wait's 240), and a hold told to end not at all. So the wait is the
+// over-watch's, which looks only while the harness runs and interrupts it once
+// done; in the script's way out it would outlast that bound, and the run would
+// be ended as one past its harness, its capture cut.
+//
+// Mutation: the wait moved past the harness's end, or a copy of it there.
+func TestAGrokCaptureWaitRunsWhileGrokDoes(t *testing.T) {
+	t.Parallel()
+	paths := PathsFor(sandbox.NewFakeSandbox("b"))
+	script := grokScript(sandbox.RunRequest{Brief: "Do it.", Hold: "https://engine.example.com/hold"},
+		Session{ID: "s"}, paths, sandbox.JobStopGrace)
+	watch, _ := overWatch(paths, grokOver(paths), overInterrupt)
+	wait := fmt.Sprintf(`[ "$ce" -ge %d ]`, int(grokCaptureWait/time.Second))
+	at, over := strings.Index(script, watch), strings.Index(script, sayHarnessOver(paths))
+	switch {
+	case !strings.Contains(watch, wait) || !strings.Contains(watch, `while kill -0 "$harness"`):
+		t.Errorf("Grok's over-watch holds no capture wait, or looks with no harness running:\n%s", watch)
+	case at < 0 || over < 0 || at > over:
+		t.Errorf("the script says its harness is over (at %d) before its watch waits on the capture (at %d)", over, at)
+	case strings.Count(script, wait) != 1:
+		t.Errorf("the script waits on a capture %d times, want once, in its watch", strings.Count(script, wait))
+	}
+}
+
 // EVERY GROK LAUNCH WAITS FOR ITS CAPTURE AND TURNS MEMORY-V2 ON BELOW THE
 // PERSON'S OWN SETTINGS: --memory-flush, without which 2.0.15 cancels a capture
 // still out as it exits, never --no-memory, and no pin or unset of GROK_MEMORY,
