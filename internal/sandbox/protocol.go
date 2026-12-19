@@ -579,6 +579,13 @@ type Result struct {
 	// an end the read kept a question for into one that withdraws it.
 	EndedAtDeadline bool
 
+	// Withdrawn is the question a collection withdrew ([RunHold.Withdrawn]) from
+	// a run read at no engine's end, a job that finished by itself: said in the
+	// run's report ([runReport]), as an ending's note says it at every other end
+	// ([cutShort]), so the seat is told whatever the person was. Set by the
+	// collection, never by a runner.
+	Withdrawn string `json:"withdrawn,omitempty"`
+
 	// Kept is what the read that collected this result kept of the job's
 	// session ([Coordinator.takeCapture]), made on the node whose host the
 	// box is on and carried back with the result to whichever node collects,

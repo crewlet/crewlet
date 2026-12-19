@@ -2248,6 +2248,9 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	asked := askedSaid(run, end)
 	switch end {
 	case endNone:
+		if run.JobHold().Withdrawn != "" {
+			result.Withdrawn = asked
+		}
 	case endTurnCap:
 		result = endedAtTurnCap(result, run.Launch.TurnCap, asked)
 	case endHeld:
@@ -6431,6 +6434,9 @@ func runReport(run PendingRun, result Result) string {
 	}
 	if opened := openedText(result); opened != "" {
 		lines = append(lines, opened)
+	}
+	if result.Withdrawn != "" {
+		lines = append(lines, "It had asked: "+result.Withdrawn+".")
 	}
 	switch {
 	case result.Text != "":

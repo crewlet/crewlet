@@ -731,7 +731,7 @@ func TestAWithdrawalIsAnnouncedOnceItIsDecided(t *testing.T) {
 			if gone := rig.withdrawals(); len(gone) != 1 || gone[0].ID != want.id || !gone[0].Timestamp.Equal(want.at) {
 				t.Errorf("announced %d withdrawals (%v); want one, as %v at %v", len(gone), gone, want.id, want.at)
 			}
-			if calls := rig.resumer.calls(); len(calls) != 1 || !c.finished && !strings.Contains(calls[0].Answer,
+			if calls := rig.resumer.calls(); len(calls) != 1 || !strings.Contains(calls[0].Answer,
 				"It had asked: which branch? (put to a person while the run was held, and withdrawn as it ended)") {
 				t.Errorf("resumed %+v; want the turn back once, the put question said withdrawn", calls)
 			}
