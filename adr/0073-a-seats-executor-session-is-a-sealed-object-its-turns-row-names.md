@@ -1181,6 +1181,7 @@
   - `internal/sandbox/executor.TestASessionDeletedFromAHermesStoreLeavesNoByteOfItsWords`
   - `internal/sandbox/executor.TestAHermesBoxContinuingAnotherConversationKeepsItsSearchedSessionsInPlace`
   - `internal/sandbox/executor.TestAStopAtAnyStepOfAHermesStoreSwapLeavesOneWholeStore`
+  - `internal/sandbox/executor.TestAHermesStoresMessageIdsGrowByTheMessagesTakenIn`
   - `internal/sandbox.TestALaunchTellsItsDecisionBeforeItReadsTheSearchedSessions`
   - `internal/sandbox/executor.TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows`
   - `internal/sandbox/executor.TestAHermesRunsScriptTakesItsSearchedSessionsIn`
@@ -7152,10 +7153,13 @@ keeps for the run's own conversation. A run continuing a conversation its box
 did not run last is restored into the same store in one transaction: the old
 conversation deleted so, the searched sessions kept, their messages renumbered
 past the carried session's where the two meet (the carried session's ids are
-named by its own stored results), and the carried rows inserted. So a launch
-in a box that ran before pays only for what changed, whichever conversation it
-continues. A delete leaves none of a deleted session's words in the store's
-file: each full-text index is merged into one segment of its live rows (FTS5's
+named by its own stored results), and the carried rows inserted. A taken or
+renumbered session's messages are numbered one after another past the highest
+id the store has used, so ids grow by the messages taken in, never by the ids
+they had, which compound launch over launch. So a launch in a box that ran
+before pays only for what changed, whichever conversation it continues. A
+delete leaves none of a deleted session's words in the store's file: each
+full-text index is merged into one segment of its live rows (FTS5's
 `optimize`), and the store is then copied into a new file holding only its
 live rows, because the pinned release's SQLite frees pages without overwriting
 them (measured, below). The copy, like a store built again, takes the

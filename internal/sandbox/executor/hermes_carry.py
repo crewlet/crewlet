@@ -282,33 +282,51 @@ def reseated(db_path, lines, held_path):
 
 def moved(db, kept, taken):
     """Each session of kept holding a message whose id is in taken has its messages numbered on past every id the
-    store and taken have used, their display order with them, as [adopt] numbers a session's: deleted and inserted
-    again, so Hermes's own triggers move their full-text entries. A carried session's ids stay as its dump has
-    them, which its admissions' stored results and its own rows name. Answers how many messages moved."""
+    store and taken have used ([numbered]), as [adopt] numbers a session's: deleted and inserted again, so Hermes's
+    own triggers move their full-text entries. A carried session's ids stay as its dump has them, which its
+    admissions' stored results and its own rows name. Answers how many messages moved."""
     db.execute("create temp table if not exists reseat_taken (id integer primary key)")
     db.execute("delete from reseat_taken")
     db.executemany("insert or ignore into reseat_taken (id) values (?)", [(i,) for i in taken])
     marks = ",".join("?" * len(kept))
     clashing = [r[0] for r in db.execute("select distinct m.session_id from reseat_taken t join messages m on m.id = "
                                          "t.id where m.session_id in (%s)" % marks, sorted(kept))]
-    seq = db.execute("select seq from sqlite_sequence where name = 'messages'").fetchone()
-    shift = max(seq[0] if seq else 0, db.execute("select coalesce(max(id), 0) from messages").fetchone()[0],
-                db.execute("select coalesce(max(id), 0) from reseat_taken").fetchone()[0])
-    n = 0
+    base = max(last_message(db), db.execute("select coalesce(max(id), 0) from reseat_taken").fetchone()[0])
+    numbers, n = {}, 0
     for sid in clashing:
         cursor = db.execute("select * from messages where session_id = ? order by id", (sid,))
         names, rows = [d[0] for d in cursor.description], cursor.fetchall()
         db.execute("delete from messages where session_id = ?", (sid,))
         for row in rows:
             row = dict(zip(names, row))
-            row["id"] += shift
-            if row.get("display_order") is not None:
-                row["display_order"] += shift
+            numbered(row, numbers, base)
             db.execute('insert into messages (%s) values (%s)' % (",".join('"%s"' % c for c in names),
                                                                  ",".join("?" * len(names))), [row[c] for c in names])
         n += len(rows)
     db.execute("drop table reseat_taken")
     return n
+
+
+def last_message(db):
+    """The highest message id the store at db has used: its sequence's, or its highest message's where the sequence
+    was never kept."""
+    seq = db.execute("select seq from sqlite_sequence where name = 'messages'").fetchone()
+    return max(seq[0] if seq else 0, db.execute("select coalesce(max(id), 0) from messages").fetchone()[0])
+
+
+def numbered(row, numbers, base):
+    """The message row numbered on past base, past every one numbers (each id it had: the id it took) already
+    numbered, so a store grows by the messages taken in, never by the ids they had: numbered on by those ids
+    instead, two conversations searching each other compound theirs about ×1.6 a launch, past 64 bits in about 86. Its display
+    order, the id of the earliest message it is shown with (Hermes's messages_display_order_insert), is numbered
+    with it; one naming no message numbered here names the row, as that trigger does a message with none. A row
+    holding no message_uid is given one on its insert by the same release's trigger, as Hermes gives every row."""
+    old = row["id"]
+    if type(old) is not int or old in numbers:
+        raise ValueError("a message id that is no integer, or one held twice")
+    row["id"] = numbers[old] = base + len(numbers) + 1
+    if row.get("display_order") is not None:
+        row["display_order"] = numbers.get(row["display_order"], row["id"])
 
 
 # What another session's archive brings a store for Hermes's session_search to find: its sessions, their
@@ -520,24 +538,24 @@ def adopt(archive, db_path, before_commit):
     Only the archive's own rows: a session whose parent is none or one of its own taken before it (a dump lists
     a lineage oldest first), those sessions' messages and the system prompts they name ([SEARCHED_ROWS]), each
     naming only its table's columns, never its bookkeeping. Its messages are numbered on past every id the store
-    has used, their display order with them, so the full-text index's triggers file each under its new id. why is
+    has used ([numbered]), so the full-text index's triggers file each under its new id. why is
     None and ids the sessions taken where it was, before_commit(ids) called first, so what [held] says never
     misses a session the store holds; else IN_STORE where a session of it, by id or title, is there already,
     OTHER_SCHEMA, or NOT_TAKEN where it cannot be read or the store refuses a row, the store as it was (a new
     one removed)."""
     db = sqlite3.connect(db_path)
     fresh = db.execute("select 1 from sqlite_master where name = 'sessions'").fetchone() is None
-    ddl, ids, hashes, shift, why = [], [], set(), None, None
+    ddl, ids, hashes, numbers, base, why = [], [], set(), {}, None, None
     try:
         for line in archived_lines(archive):
             if "ddl" in line:
-                if shift is not None:
+                if base is not None:
                     raise ValueError("a statement after the rows")
                 ddl.append([line.get("kind"), line["ddl"]])
                 continue
             if "t" not in line:
                 continue
-            if shift is None:
+            if base is None:
                 if schema_digest(ddl) != SEARCHED_SCHEMA:
                     why = OTHER_SCHEMA
                     break
@@ -545,8 +563,7 @@ def adopt(archive, db_path, before_commit):
                     # In their order, as [restore] runs them.
                     for kind, statement in ddl:
                         db.execute(statement)
-                seq = db.execute("select seq from sqlite_sequence where name = 'messages'").fetchone()
-                shift = max(seq[0] if seq else 0, db.execute("select coalesce(max(id), 0) from messages").fetchone()[0])
+                base = last_message(db)
                 # A row's keys are written into its insert as column names, so each must be one of its table's.
                 columns = {t: {c[1] for c in db.execute('pragma table_info("%s")' % t)} for t in SEARCHED_ROWS}
             table = line["t"]
@@ -566,9 +583,7 @@ def adopt(archive, db_path, before_commit):
             elif table == "messages":
                 if row.get("session_id") not in ids:
                     continue
-                row["id"] += shift
-                if row.get("display_order") is not None:
-                    row["display_order"] += shift
+                numbered(row, numbers, base)
             elif row.get("hash") not in hashes:
                 continue
             cols = list(row)
