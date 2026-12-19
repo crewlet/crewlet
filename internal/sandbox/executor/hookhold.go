@@ -135,14 +135,14 @@ func freshRoute(url, fresh string) string {
 // mark names its process by id and nonce (internal/notehelper's procMark), and
 // a process is ended only where /proc's command line has the mark's flag and
 // this box's file and its nonce, as a Direct box shares its host's ids, or,
-// where /proc has no such process (a darwin box), where ps's has the nonce,
-// listed as written where a path may be escaped; a ps without -p (busybox's)
-// says nothing. /proc's line is read whole, its NULs made line breaks: no grep,
-// busybox's stopping at a NUL. Each is told, then killed once its file stood
-// five seconds more.
+// where /proc has no such process (a darwin box), where ps's whole line (-ww,
+// darwin's cut to 79 columns without) has the nonce, listed as written where a
+// path may be escaped; a ps without -p or -ww (busybox's) says nothing. /proc's
+// line is read whole, its NULs made line breaks: no grep, busybox's stopping at
+// a NUL. Each is told, then killed once its file stood five seconds more.
 func holdStops(paths Paths) string {
 	q := shellword.Quote
-	return `holdis() { if [ -r "/proc/$hkp/cmdline" ]; then hkn=$(printf '\nx') && hkn=${hkn%x} && hkc=$(tr '\000' '\n' < "/proc/$hkp/cmdline") && case "$hkn$hkc$hkn" in *"$hkn$2$hkn$1$hkn"*) ;; *) false;; esac && case "$hkn$hkc$hkn" in *"$hkn$3$hkn$hkx$hkn"*) ;; *) false;; esac; else hkc=$(ps -o args= -p "$hkp" 2> /dev/null) && case " $hkc " in *" $3 $hkx "*) ;; *) false;; esac; fi; }
+	return `holdis() { if [ -r "/proc/$hkp/cmdline" ]; then hkn=$(printf '\nx') && hkn=${hkn%x} && hkc=$(tr '\000' '\n' < "/proc/$hkp/cmdline") && case "$hkn$hkc$hkn" in *"$hkn$2$hkn$1$hkn"*) ;; *) false;; esac && case "$hkn$hkc$hkn" in *"$hkn$3$hkn$hkx$hkn"*) ;; *) false;; esac; else hkc=$(ps -ww -o args= -p "$hkp" 2> /dev/null) && case " $hkc " in *" $3 $hkx "*) ;; *) false;; esac; fi; }
 holdstop() { hkm=$(cat "$1" 2> /dev/null) && hkp=${hkm%% *} && hkx=${hkm#* } && [ "$hkp $hkx" = "$hkm" ] && case "$hkp" in ''|*[!0123456789]*) false;; esac && case "$hkx" in ''|*[!0123456789abcdef]*) false;; esac && holdis "$@" && kill "$hkp" 2> /dev/null || return 0; for hkw in 1 2 3 4 5; do [ -e "$1" ] && kill -0 "$hkp" 2> /dev/null || return 0; sleep 1; done; ! holdis "$@" || kill -9 "$hkp" 2> /dev/null; }
 holdstop ` + q(paths.HoldAsking()) + ` -asking -asking-nonce
 holdstop ` + q(paths.HoldBeat()) + ` -beat -beat-nonce

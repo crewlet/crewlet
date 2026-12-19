@@ -409,16 +409,17 @@ func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
 }
 
 // WITH NO /proc, A STOP HOOK OR A TURN'S BEAT IS FOUND BY PS: a box whose /proc
-// has no such process (a darwin box) reads the pid's command line off `ps -o
-// args= -p`, by the nonce its mark names, which ps lists as written where it
-// escapes a path (darwin's strvis), so the process is ended; and a process of
-// its id that is no such, an earlier one's id taken again, another box's (a
-// Direct box shares its host's ids), or a ps that takes no -p (busybox's) is
-// left alone. One deaf to being told is killed once its file stood past the
-// wait.
+// has no such process (a darwin box) reads the pid's command line off `ps -ww
+// -o args= -p`, whole, as darwin's cuts it to 79 columns without -ww, by the
+// nonce its mark names, which ps lists as written where it escapes a path
+// (darwin's strvis), so the process is ended; and a process of its id that is
+// no such, an earlier one's id taken again, another box's (a Direct box shares
+// its host's ids), or a ps that takes no -p or -ww (busybox's) is left alone.
+// One deaf to being told is killed once its file stood past the wait.
 //
 // Mutations: no ps read, so the process runs on; any process taken for one;
-// ps read by the path, or for any nonce; no kill after the wait.
+// ps read by the path, or for any nonce; ps asked without -ww; no kill after
+// the wait.
 func TestWithNoProcAStopHookOrATurnsBeatIsFoundByPs(t *testing.T) {
 	t.Parallel()
 	const probe = `[ -r "/proc/$hkp/cmdline" ]`
@@ -438,11 +439,14 @@ func TestWithNoProcAStopHookOrATurnsBeatIsFoundByPs(t *testing.T) {
 			"its own, deaf to being told": {args: "/home/user/.crewlet/notehelper -beat MARK FLAG NONCE", ended: true,
 				deaf: true},
 			"its own, its path escaped": {args: "/home/user/.crewlet/notehelper -beat /w/a\\tb FLAG NONCE", ended: true},
-			"its id taken again":        {args: "sleep 300"},
-			"a ps that takes no -p":     {noP: true},
-			"a word holding its nonce":  {args: "/usr/bin/grep FLAG NONCE0"},
-			"another box's":             {args: "/home/other/.crewlet/notehelper -beat /home/other/w/hold-beat FLAG " + other},
-			"another flag's":            {args: "/home/user/.crewlet/notehelper -nonce NONCE"},
+			"its own, its line past 79 columns": {args: "/Users/someone/Library/Application Support/crewlet/b1/notehelper " +
+				"-adapter hook-beat -hold-file /Users/someone/Library/Application Support/crewlet/b1/w/hold-url " +
+				"-beat MARK FLAG NONCE", ended: true},
+			"its id taken again":           {args: "sleep 300"},
+			"a ps that takes no -p or -ww": {noP: true},
+			"a word holding its nonce":     {args: "/usr/bin/grep FLAG NONCE0"},
+			"another box's":                {args: "/home/other/.crewlet/notehelper -beat /home/other/w/hold-beat FLAG " + other},
+			"another flag's":               {args: "/home/user/.crewlet/notehelper -nonce NONCE"},
 		} {
 			t.Run(mark.name+", "+name, func(t *testing.T) {
 				t.Parallel()
@@ -465,10 +469,14 @@ func TestWithNoProcAStopHookOrATurnsBeatIsFoundByPs(t *testing.T) {
 				}
 				args := strings.NewReplacer("MARK", file, "FLAG", mark.flag, "NONCE", nonce).Replace(c.args)
 				bin := t.TempDir()
-				ps := "#!/bin/sh\n[ \"$*\" = " + shellword.Quote("-o args= -p "+pid) + " ] || { echo \"ps asked $*\" >&2; exit 2; }\n" +
-					"printf '%s\\n' " + shellword.Quote(args) + "\n"
+				// Darwin's ps with no terminal: the line cut to 79 columns but
+				// with -ww.
+				ps := "#!/bin/sh\ncase \"$*\" in\n" +
+					shellword.Quote("-ww -o args= -p "+pid) + ") printf '%s\\n' " + shellword.Quote(args) + " ;;\n" +
+					shellword.Quote("-o args= -p "+pid) + ") printf '%s\\n' " + shellword.Quote(args) + " | cut -c 1-79 ;;\n" +
+					"*) echo \"ps asked $*\" >&2; exit 2 ;;\nesac\n"
 				if c.noP {
-					ps = "#!/bin/sh\necho 'ps: invalid option -- p' >&2; exit 1\n"
+					ps = "#!/bin/sh\necho \"ps: invalid option -- 'w'\" >&2; exit 1\n"
 				}
 				writeHostProgram(t, filepath.Join(bin, "ps"), []byte(ps), 0o700)
 				stop := holdStops(p)
