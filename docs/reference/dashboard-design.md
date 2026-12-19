@@ -5039,23 +5039,24 @@ running node whatever became of it, meaning each operator tool call that is not 
 proven read (through the act route, an assistant over `/operator/mcp` or the
 human write surface, whose chat erase, prune and horizon are rows named by their
 verbs: `chat.erase`, `chat.prune`, `chat.channel.retention`), every backup, and
-every watch of an agent's browser, as it started and as it ended, and every take
-of one, its release, its revocation and its hand-back.
+every watch of an agent's browser, as it started and as it ended, every take
+of one, its release, its revocation and its hand-back, and every trust a seat
+made in a repository's harness config and every revoke of one.
 **Chatlet is not a source of its own**: the other four are change records and a
 transcript is content (a private room's is not an administrator's to read),
 while what a person *did* in chat is already here, every chat write being a call
 this source records.
-- A runtime row names the tool (or "backup" and its directory, or "browser
+- A runtime row names the tool (or "backup" and its directory, "browser
   watch" or "browser control" and the agent whose browser was watched or
-  taken), who made the call
+  taken, or "repository config trust" or "revoke" and the repository), who made the call
   as the engine recorded it (`actor` and `actor_kind`: the seat a bound person
   acted as, or a credential's own login) with the credential it came through
   (`operator_id`) beside it, and the node that served it in its detail's title.
   Arguments are never recorded and the cell says so.
 - **Where is where the call was made**: the tool's app in the act contract
   (Chatlet, Gitlet, Worklet, Atlas) or the screen a gesture belongs to (Models,
-  MCP & tools, Backups, Ask Crewlet, and Live for a browser watch or take, whose
-  agent links to Live's executors), else "Other tool calls"; the filter offers each.
+  MCP & tools, Access for a repository config trust, Backups, Ask Crewlet, and Live
+  for a browser watch or take, whose agent links to Live's executors), else "Other tool calls"; the filter offers each.
 - **Detail is the outcome** ("Applied.", "Refused (conflict)."): the engine's
   summary less the author and tool the other cells say.
 - **The credential is said in words** ("Personal access token", "Signed-in

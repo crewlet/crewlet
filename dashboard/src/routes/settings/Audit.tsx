@@ -62,8 +62,9 @@
  * `own_record_marked` for a call that kept the caller's own bookkeeping,
  * `backup_requested`, `model_acted`, `mcp_server_acted`, the Dashboard Assistant's `assistant_turn_completed`
  * and `assistant_conversation_read`, `executor_browser_watched` for a watch of an agent's browser, and
- * `executor_browser_controlled` for a take of one and its end, a hand-back among them, each
- * with the envelope source `operator`), and it is read
+ * `executor_browser_controlled` for a take of one and its end, a hand-back among them, and
+ * `repo_config_trust_acted` for a seat's trust in a repository's harness config and its
+ * revoke, each with the envelope source `operator`), and it is read
  * here as `Runtime`: every call, whatever became of it, under the author and
  * kind the engine recorded (`actor`, and the `actor_kind` and `operator_id`
  * tags) and the node that served it. The arguments are never in it — they are
@@ -259,6 +260,7 @@ const WHERE_LABEL = {
   identity: "Identity",
   models: "Models",
   mcp: "MCP & tools",
+  access: "Access",
   backups: "Backups",
   assistant: "Ask Crewlet",
   live: "Live",
@@ -281,6 +283,8 @@ export function runtimeWhere(row: Pick<FeedRow, "type" | "tags">): Where {
     case "executor_browser_watched":
     case "executor_browser_controlled":
       return "live";
+    case "repo_config_trust_acted":
+      return "access";
   }
   const tool = row.tags?.tool ?? "";
   const app = (ACTIONS as Readonly<Record<string, { apps: readonly string[] }>>)[tool]?.apps[0];
@@ -400,6 +404,13 @@ const RUNTIME_ROW: Record<
     subject: seatNamed(row),
     path: ["live", "executors"],
     noSubject: "No agent recorded",
+  }),
+  // A REPOSITORY CONFIG TRUST NAMES THE REPOSITORY AND WHAT WAS DONE (a trust
+  // or a revoke); the seat, the harness and the digest are in its summary.
+  repo_config_trust_acted: (row) => ({
+    kind: row.tags?.action ? `repository config ${row.tags.action}` : "repository config",
+    subject: row.tags?.repo ?? "",
+    noSubject: "No repository recorded",
   }),
 };
 

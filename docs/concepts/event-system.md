@@ -511,6 +511,12 @@ executor_browser_controlled # a person took a seat's browser (taken), let
                            # agent_id, agent_handle, run_turn_id,
                            # launch_id and the hold's epoch; never
                            # anything done in the browser, nor the note
+repo_config_trust_acted    # a seat trusted a digest of a repository's
+                           # harness config in its run (trust), or a seat
+                           # or person removed one (revoke): agent_id,
+                           # agent_handle, repo_key, repo, harness,
+                           # digest, commit, the seat's reason, the older
+                           # digests a trust dropped past the cap, outcome
 seat_paused                # a person, or the engine for a failure a
                            # retry cannot cure, paused a seat (paused_by,
                            # paused_by_kind and operator_id from

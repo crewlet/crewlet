@@ -86,6 +86,8 @@ func catalogue() []events.Payload {
 		OperatorToolsChanged{},
 		// mcpservers.go
 		MCPServerActed{},
+		// repoconfig.go
+		RepoConfigTrustActed{},
 		// assistant_read.go
 		AssistantConversationRead{},
 		// assistant.go
@@ -175,6 +177,7 @@ var wireTypes = []string{
 	"prompt.size",
 	"provider_fallback",
 	"raw_webhook",
+	"repo_config_trust_acted",
 	"review_submitted",
 	"executor_answer_given",
 	"executor_asked",
@@ -370,6 +373,8 @@ var wireTags = map[string][]string{
 		"operator_id", "outcome", "provider_key", "refusal", "revision_id", "status"},
 	"mcp_server_acted": {"accepted", "action", "actor", "actor_kind", "address", "answer", "approval", "blocked", "changes", "draft",
 		"dry_run", "failed", "key", "mcp_server", "operator_id", "outcome", "refusal", "seat", "tool", "variable"},
+	"repo_config_trust_acted": {"action", "actor", "actor_kind", "agent_handle", "agent_id", "commit", "digest", "dropped",
+		"failed", "harness", "operator_id", "outcome", "reason", "refusal", "repo", "repo_key"},
 	"config_revision_applied":       {"applied_subsystems", "error", "revision_id", "status"},
 	"task_assigned":                 {"agent_id", "description", "followup", "missed", "requested_by", "role", "schedule", "scheduled_at", "scope_id", "scope_type", "task_id", "timeout_seconds"},
 	"work_pickup":                   {"agent_id", "check_back", "dead_waits", "item", "key", "moved", "progressed", "quiet", "ready", "ready_capped", "role", "status", "submitted_by", "wait_by", "wait_reason", "waited", "waits_on", "why", "working_for"},

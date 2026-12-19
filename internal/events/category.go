@@ -187,6 +187,9 @@ var categories = map[string]placement{
 	// A person's gesture on an MCP server (Settings › MCP & tools): a
 	// restart, on every node or one seat's instance.
 	"mcp_server_acted": {"lifecycle", RateAuthenticated},
+	// A seat trusting a repository's harness config in its run, or a seat or
+	// person revoking it: FED, since a lead acts on what a seat now loads.
+	"repo_config_trust_acted": {"lifecycle", RateAuthenticated},
 	// An administrator's compliance read of a person's assistant
 	// conversation (D06), with the reason they gave.
 	"assistant_conversation_read": {"lifecycle", RateAuthenticated},

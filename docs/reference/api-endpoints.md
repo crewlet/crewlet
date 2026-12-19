@@ -3775,13 +3775,14 @@ or not it went through:
 | `assistant_turn_completed` | Every segment of a person's Ask Crewlet turn: answered, stopped, failed, out of budget, or parked on a proposal. It names the conversation, the turn (`assistant_turn_id`, never a seat's `turn_id`), how it ended and every step's tool, route pattern, outcome, HTTP status and bytes read; never an argument, an answer or the person's question |
 | `executor_browser_watched` | Every [watch of a seat's browser](#get-executorsturn_idbrowserframes), twice: `phase` `started`, before the seat's holder is asked, and `ended`. Both name the watch's `session`, the seat (`agent_id`, `agent_handle`), the run as `run_turn_id` (never `turn_id`: a watch is no row of the run's turn) and its `launch_id`; the end adds `ended_by` (`closed`, `not_running`, `no_browser`, `refused`, `draining`, `too_slow`, `failed` or `superseded`) and `duration_ms`, which a start sends as `""` and `0`. Never anything the box showed |
 | `executor_browser_controlled` | Every [hold of a seat's browser](#put-executorsturn_idbrowsercontrol) a person took and how it ended at their hand: `phase` `taken` (published before the take is answered, one row however often it is asked), `released` (let go by their `DELETE`, or let go for them, after its `taken`, where their take failed unanswered), `revoked` (a renewal, a hand-back or a batch of input the verb refused) or `handed_back` ([handed back](#post-executorsturn_idbrowsercontrolhand-back), whichever node ended it), which adds `result` (`done` or `couldnt`) and `noted`, whether they left a note. Each names the seat (`agent_id`, `agent_handle`), the run as `run_turn_id`, its `launch_id` and the hold's `epoch`. Never anything done in the browser, and never the note |
+| `repo_config_trust_acted` | Every trust of a digest of a repository's harness config a seat made in its run (`action` `trust`, actor kind `agent`), and every revoke of one, by the seat or a person (`revoke`), refused ones included: the seat (`agent_id`, `agent_handle`), the repository (`repo_key`, `repo`), `harness`, `digest`, `commit`, the seat's `reason`, the older digests a trust removed past the cap (`dropped`) and the outcome |
 
 Each carries `source: "operator"` on the envelope, so
 `GET /events?source=operator` is the runtime audit alone. It stays readable
 while the company's plan [withholds the audit log](../guides/operate.md#withholding-features),
 which is the identity trail and the company trail of every artifact. Who acted is
 [the one attribution](#who-a-write-is-attributed-to): `actor` (the seat's handle for a person, or for a token or
-service account bound to one, and the login otherwise), `actor_kind` (`human`, `operator` or `system`) and
+service account bound to one, and the login otherwise), `actor_kind` (`human`, `operator` or `system`, or `agent` for a seat's own repository config trust) and
 `operator_id` (the credential: `session:<lineage>`, `pat:<id>`, or a Tier A
 token's login), resolved once for the call so a directory rebind landing
 meanwhile never makes the record name a different person. All are filed
