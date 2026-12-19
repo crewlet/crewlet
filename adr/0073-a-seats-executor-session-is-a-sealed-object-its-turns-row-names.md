@@ -7165,7 +7165,8 @@ live rows, because the pinned release's SQLite frees pages without overwriting
 them (measured, below). The copy, like a store built again, takes the
 store's place in an order a stop at any step survives: the old store's
 write-ahead log checkpointed into it and emptied (where a reader keeps its
-frames, no swap: the store is built again), the new file written and synced,
+frames, no copy: the store is built again, keeping nothing of the old file or
+its log), the new file written and synced,
 the emptied log removed, the new file renamed over the old and the directory
 synced; so a stopped box holds the old store or the new, whole, never one
 missing a commit or a stale log read against the new. A delete the store

@@ -47,13 +47,14 @@ print(sqlite3.connect(sys.argv[1]).execute("pragma integrity_check").fetchone()[
 // A STOP AT ANY STEP OF A HERMES STORE SWAP LEAVES ONE WHOLE STORE: a store
 // copied after a delete, and one built anew for a carried session, take the
 // store's place in the order swapped names, so a run stopped after any step,
-// with another process holding the store and the log holding a commit, leaves
-// a store that passes its integrity check and holds the old store's rows or
-// the new one's, never a mix and never the old one short of a commit. A store
-// whose log a reader keeps is not swapped at all.
+// with another process holding the store and its log a commit, leaves a store
+// that passes its integrity check and holds the old rows or the new, never a
+// mix nor the old short of a commit. A store whose log a reader keeps is never
+// copied, and is built again on every path.
 //
-// Mutation: remove the log before it is checkpointed, skip the checkpoint, or
-// swap where it reports frames it could not move, and a row goes red.
+// Mutation: remove the log before it is checkpointed, skip the checkpoint,
+// copy where it reports frames it could not move, refuse a rebuild there, or
+// let reseat's refused copy escape, and a row goes red.
 func TestAStopAtAnyStepOfAHermesStoreSwapLeavesOneWholeStore(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs the carry script", "install python3")
@@ -188,26 +189,59 @@ func TestAStopAtAnyStepOfAHermesStoreSwapLeavesOneWholeStore(t *testing.T) {
 			}
 		})
 	}
+	// restored is what a store built anew from the carried session holds.
+	restored := func(t *testing.T) string {
+		t.Helper()
+		db := filepath.Join(t.TempDir(), "state.db")
+		hermesCarry(t, "restore", member, db, filepath.Join(filepath.Dir(db), "policy"), hermesOtherTitle)
+		return py(t, hermesCensus, db)
+	}
 	t.Run("a store whose log a reader keeps", func(t *testing.T) {
 		t.Parallel()
-		db := ran(t)
-		hold(t, db, "reads")
-		code, answer := fresh(t, db, "unlogged")
-		if code != 0 || !strings.HasPrefix(answer, "crewlet-carry ok") {
-			t.Fatalf("the search exited %d answering %q, want it to finish without the swap", code, answer)
-		}
-		out, err := os.ReadFile(filepath.Join(filepath.Dir(db), "searched"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.HasPrefix(string(out), "unremoved the store's write-ahead log could not be emptied into it") {
-			t.Errorf("the search wrote %q, want the swap refused said", out)
-		}
-		if got := py(t, hermesIntact, db); got != "ok" {
-			t.Errorf("the store fails its integrity check: %s", got)
-		}
-		if got := hermesStoreIDs(t, db); got != hermesSearchedID {
-			t.Errorf("the store holds %q, want the searched session alone", got)
+		for _, c := range []struct {
+			name string
+			swap func(t *testing.T, db string) (int, string)
+			said string // what the search wrote, where it searched
+			ids  string // the sessions the store holds once built again, else none
+		}{
+			{"a fresh run's search, which removes it", func(t *testing.T, db string) (int, string) {
+				return fresh(t, db, "unlogged")
+			}, "unremoved the store's write-ahead log could not be emptied into it", hermesSearchedID},
+			{"a continued run's search, which builds it again", func(t *testing.T, db string) (int, string) {
+				out := filepath.Join(filepath.Dir(db), "searched")
+				return run(t, "", "search", db, hermesFixtureTitle, hermesArchiveDir(t), hermesHeld(db), out)
+			}, "removed a0\nunremoved the store's write-ahead log could not be emptied into it", hermesContinuedID},
+			{"a reseat, which builds it again", func(t *testing.T, db string) (int, string) {
+				return run(t, "", "reseat", member, db, filepath.Join(filepath.Dir(db), "policy-other"), hermesOtherTitle, hermesHeld(db))
+			}, "", ""},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				db := ran(t)
+				hold(t, db, "reads")
+				if code, answer := c.swap(t, db); code != 0 || !strings.HasPrefix(answer, "crewlet-carry ok") {
+					t.Fatalf("the carry exited %d answering %q, want ok", code, answer)
+				}
+				if got := py(t, hermesIntact, db); got != "ok" {
+					t.Errorf("the store fails its integrity check: %s", got)
+				}
+				if c.said == "" {
+					if got, want := py(t, hermesCensus, db), restored(t); got != want {
+						t.Errorf("the store holds\n%s\nwant, as one built anew from the carried session,\n%s", got, want)
+					}
+					return
+				}
+				out, err := os.ReadFile(filepath.Join(filepath.Dir(db), "searched"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.HasPrefix(string(out), c.said) {
+					t.Errorf("the search wrote %q, want it to start %q", out, c.said)
+				}
+				if got := hermesStoreIDs(t, db); got != c.ids {
+					t.Errorf("the store holds %q, want %q", got, c.ids)
+				}
+			})
 		}
 	})
 }

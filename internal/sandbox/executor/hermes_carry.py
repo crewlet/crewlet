@@ -212,8 +212,8 @@ def reseat(member, db_path, policy_path, title, held_path):
     """The session titled title that the dump at member holds made the store's at db_path, as [restore] makes one,
     keeping the searched sessions held_path names ([held]) that the store holds and the dump does not: in place
     where the store is of the dump's schema ([schema]) and holds one, so none is taken in again ([reseated]);
-    otherwise, or where that fails, a new store built from the dump beside it and moved over it ([swapped]). Answers
-    as restore does, the store untouched where there is no such session."""
+    otherwise, or where that fails, a new store built from the dump beside it and moved over it ([swapped]), nothing
+    of the old file kept. Answers as restore does, the store untouched where there is no such session."""
     with open(member, encoding="utf-8") as f:
         lines = [json.loads(line) for line in f if line.strip()]
     stored = next((line["r"].get("id") for line in lines
@@ -231,7 +231,7 @@ def reseat(member, db_path, policy_path, title, held_path):
     def restored(built):
         answer.append(restore(member, built, policy_path, title))
         return answer[0].startswith("ok")
-    swapped(db_path, db_path + ".restored", restored)
+    swapped(db_path, db_path + ".restored", restored, discards=True)
     return answer[0]
 
 
@@ -241,7 +241,8 @@ def reseated(db_path, lines, held_path):
     deleted with its rows and the store's bookkeeping, as for a fresh run ([settled]); each kept one holding a
     message whose id the dump's take moved past them ([moved]); the dump's rows inserted; and the store checked to
     hold those sessions alone, its foreign keys held at the commit. Then copied ([scrubbed]). False, the store as it
-    was, where it is not of that schema, keeps none, or any of that fails."""
+    was, where it is not of that schema, keeps none, or any of that fails; and where the copy is refused (a reader
+    keeps the store's log), the store committed but not copied, so [reseat] builds it again."""
     was = held(held_path)
     if not was or not there(db_path):
         return False
@@ -276,7 +277,10 @@ def reseated(db_path, lines, held_path):
         return False
     finally:
         db.close()
-    scrubbed(db_path)
+    try:
+        scrubbed(db_path)
+    except sqlite3.OperationalError:
+        return False
     return True
 
 
@@ -429,11 +433,12 @@ def search(db_path, title, archives, held_path, out_path):
 
 def alone(db_path, title, held_path, rebuilt, staged, policy):
     """The store at db_path made to hold title's tree alone, built again from its dump as a restore builds one, or
-    removed where there is no tree, held_path then naming nothing: no session of it is left to keep."""
+    removed where there is no tree, held_path then naming nothing: no session of it is left to keep, so nothing of
+    the old file is, even where a reader keeps its log ([swapped]'s discards)."""
     put_held(held_path, {})
     if title:
         if not swapped(db_path, rebuilt, lambda built: dump(db_path, title, policy, staged) == "ok" and
-                       restore(staged, built, policy, title).startswith("ok")):
+                       restore(staged, built, policy, title).startswith("ok"), discards=True):
             raise RuntimeError("the session %s could not be kept alone in its store" % title)
         for path in (staged, policy):
             if os.path.exists(path):
@@ -780,17 +785,25 @@ def scrubbed(db_path):
     swapped(db_path, db_path + ".scrubbed", copied)
 
 
-def swapped(db_path, built, build):
+def swapped(db_path, built, build, discards=False):
     """Whether build(built) made a new store that then took the store's place at db_path, in an order a stop at any
     step leaves one whole store there, the old or the new: the old one's write-ahead log checkpointed into its file
     and emptied, or the swap refused ([checkpointed]), as a log removed while it holds a commit loses it; the new
     one built and synced; the emptied log and its index removed, so none is read against the new file; the new one
     renamed over the old, and the directory synced so the rename outlives a power cut. A build answering false
-    leaves the store as it was."""
+    leaves the store as it was. discards: the old store's rows are not wanted (a store built again), so a log a
+    reader keeps does not refuse the swap, and a stop before the rename may leave the old store short of that log's
+    commits, a store the next launch reconciles as any. No other process writes the store meanwhile: the launch
+    runs the carry before Hermes starts, its gateway stopped (endgw), as a commit made past the checkpoint would go
+    to the file the rename unlinks."""
     if os.path.lexists(built):
         os.remove(built)
     if os.path.lexists(db_path):
-        checkpointed(db_path)
+        try:
+            checkpointed(db_path)
+        except sqlite3.OperationalError:
+            if not discards:
+                raise
     stop_after("checkpointed")
     if not build(built):
         if os.path.lexists(built):
