@@ -1,0 +1,248 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+)
+
+// rebuildOf is what a store of n bytes reserves to rebuild.
+func rebuildOf(n int64) int64 { return executorkeep.StoreRebuildBytes(n) }
+
+// awaitReserve starts a reservation of n in its own goroutine, its outcome
+// sent on the channel it returns.
+func awaitReserve(ctx context.Context, r *rebuildRoom, n int64) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		release, err := r.reserve(ctx, n)
+		if err == nil {
+			defer release()
+		}
+		done <- err
+	}()
+	return done
+}
+
+// still says whether a reservation started by [awaitReserve] is still waiting,
+// once every goroutine of the bubble has done all it can; its outcome stays
+// on the channel.
+func still(done <-chan error) bool {
+	synctest.Wait()
+	return len(done) == 0
+}
+
+// THE ROOM IS SHARED BY THE BYTE: stores of a few hundred KiB, as a session's
+// usually are, rebuild side by side beside a large one holding most of the
+// room, at once; a large one that does not fit waits for room and is served
+// once it is given back; and a small one asked while it waits is served at
+// once, never queued behind it. The kept bound's store fits the empty room.
+//
+// Mutations, each red: a first-come room (semaphore.Weighted); a give that
+// wakes no waiter; a store at the bound refused.
+func TestTheRebuildRoomIsSharedByTheByte(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		r := newRebuildRoom()
+		whole, err := r.reserve(t.Context(), rebuildOf(executorkeep.StoreMaxBytes))
+		if err != nil {
+			t.Fatalf("a store at the kept bound in the empty room: %v", err)
+		}
+		whole()
+		began := time.Now()
+		large, err := r.reserve(t.Context(), rebuildOf(80<<20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var small []func()
+		for range 4 {
+			release, err := r.reserve(t.Context(), rebuildOf(460<<10))
+			if err != nil {
+				t.Fatalf("a small store beside a large one: %v", err)
+			}
+			small = append(small, release)
+		}
+		if waited := time.Since(began); waited != 0 {
+			t.Errorf("the small stores waited %s beside the large one, want none", waited)
+		}
+		second := awaitReserve(t.Context(), r, rebuildOf(80<<20))
+		if !still(second) {
+			t.Fatal("a second large store was served with the room full, want it waiting")
+		}
+		release, err := r.reserve(t.Context(), rebuildOf(460<<10))
+		if err != nil || time.Since(began) != 0 {
+			t.Fatalf("a small store asked while a large one waited came to %v after %s, want served at once",
+				err, time.Since(began))
+		}
+		release()
+		large()
+		if still(second) {
+			t.Fatal("the waiting large store was not served once the room came back")
+		}
+		if err := <-second; err != nil {
+			t.Errorf("the waiting large store: %v", err)
+		}
+		for _, release := range small {
+			release()
+		}
+		if free := r.freeBytes(); free != rebuildRoomBytes {
+			t.Errorf("the room holds %d bytes free once all are given back, want its %d", free, rebuildRoomBytes)
+		}
+	})
+}
+
+// A STORE PAST THE ROOM IS REFUSED AT ONCE, by name, as too large: it could
+// never fit, so it never waits, even with the room empty.
+//
+// Mutation: drop the check, and the store waits out the minute instead.
+func TestAStorePastTheRebuildRoomIsRefusedAtOnce(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		r := newRebuildRoom()
+		began := time.Now()
+		release, err := r.reserve(t.Context(), rebuildRoomBytes+1)
+		if err == nil {
+			release()
+		}
+		if !errors.Is(err, errRebuildPastRoom) || !errors.Is(err, executorkeep.ErrSessionTooLarge) ||
+			time.Since(began) != 0 {
+			t.Errorf("a store past the room came to %v after %s, want refused at once as too large", err,
+				time.Since(began))
+		}
+		if loss, _ := takeRefusal(t.Context(), err, atTextBound); loss != executorkeep.LossTooLarge {
+			t.Errorf("the refusal is the loss %q, want %q", loss, executorkeep.LossTooLarge)
+		}
+	})
+}
+
+// A CANCELLED WAIT HOLDS NOTHING: a store waiting for room whose take ends is
+// refused naming its take's end, and the room holds what it held before; a
+// reservation given back twice is given back once.
+//
+// Mutations, each red: wait past the take's context; give a reservation back
+// on each call.
+func TestACancelledRebuildWaitHoldsNothing(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		r := newRebuildRoom()
+		held, err := r.reserve(t.Context(), rebuildRoomBytes-(1<<20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		waiting := awaitReserve(ctx, r, rebuildOf(1<<20))
+		if !still(waiting) {
+			t.Fatal("a store was served with the room full, want it waiting")
+		}
+		cancel()
+		if still(waiting) {
+			t.Fatal("a store whose take ended still waits")
+		}
+		if err := <-waiting; !errors.Is(err, context.Canceled) {
+			t.Errorf("a store whose take ended came to %v, want its take's end named", err)
+		}
+		if free := r.freeBytes(); free != 1<<20 {
+			t.Errorf("the room holds %d bytes free after the cancelled wait, want the %d it held before",
+				free, 1<<20)
+		}
+		held()
+		held()
+		if free := r.freeBytes(); free != rebuildRoomBytes {
+			t.Errorf("the room holds %d bytes free once given back twice, want its %d", free, rebuildRoomBytes)
+		}
+	})
+}
+
+// A WAIT PAST THE MINUTE IS REFUSED BY NAME, as a take refused spool room is:
+// the store is not kept, the loss `no_spool_room`.
+//
+// Mutation: classify the refusal as any other loss.
+func TestARebuildWaitPastTheMinuteIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		r := newRebuildRoom()
+		held, err := r.reserve(t.Context(), rebuildRoomBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer held()
+		began := time.Now()
+		release, err := r.reserve(t.Context(), rebuildOf(1<<20))
+		if err == nil {
+			release()
+		}
+		if !errors.Is(err, errRebuildRoomHeld) || time.Since(began) != spoolRoomWait {
+			t.Errorf("a store the room stayed full for came to %v after %s, want refused after %s", err,
+				time.Since(began), spoolRoomWait)
+		}
+		if loss, _ := takeRefusal(t.Context(), err, atTextBound); loss != executorkeep.LossNoSpoolRoom {
+			t.Errorf("the refusal is the loss %q, want %q", loss, executorkeep.LossNoSpoolRoom)
+		}
+	})
+}
+
+// TWO TAKES REBUILDING AT ONCE NEITHER BLOCK THE OTHER: spool room first, then
+// rebuild room. A take holding its spool room and waiting for the rebuild room
+// leaves the take that holds the rebuild room spooling from its own room
+// without a wait, and is served once that take gives its rebuild room back.
+//
+// Mutation: a spool take that waits for the node's room, and the holder of
+// the rebuild room waits on the take waiting for it.
+func TestTwoTakesRebuildingAtOnceNeitherBlocksTheOther(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		room := newSpoolRoom(nil)
+		holds := make([]*spoolHold, 0, maxConcurrentSaves+1)
+		for range maxConcurrentSaves + 1 {
+			if !room.sem.TryAcquire(takeRoomBytes) {
+				t.Fatal("the spool room holds fewer takes than its count")
+			}
+			holds = append(holds, newSpoolHold(room, takeRoomBytes))
+		}
+		defer func() {
+			for _, h := range holds {
+				h.release()
+			}
+		}()
+		first, second := holds[0].scrubbing(t.TempDir()), holds[1].scrubbing(t.TempDir())
+		rebuilding, err := first.Rebuild(t.Context(), rebuildRoomBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waiting := make(chan error, 1)
+		go func() {
+			release, err := second.Rebuild(t.Context(), rebuildOf(1<<20))
+			if err == nil {
+				release()
+			}
+			waiting <- err
+		}()
+		if !still(waiting) {
+			t.Fatal("the second take was served its rebuild room while the first held it all")
+		}
+		began := time.Now()
+		for range 8 {
+			if err := first.Take(1 << 20); err != nil {
+				t.Fatalf("the take holding the rebuild room spooling from its own room: %v", err)
+			}
+		}
+		first.Give(8 << 20)
+		if time.Since(began) != 0 {
+			t.Errorf("the take holding the rebuild room waited %s to spool", time.Since(began))
+		}
+		rebuilding()
+		if still(waiting) {
+			t.Fatal("the second take was not served once the first gave its rebuild room back")
+		}
+		if err := <-waiting; err != nil {
+			t.Errorf("the second take's rebuild: %v", err)
+		}
+		if free := room.rebuild.freeBytes(); free != rebuildRoomBytes {
+			t.Errorf("the rebuild room holds %d bytes free once both are done, want its %d", free,
+				rebuildRoomBytes)
+		}
+	})
+}
