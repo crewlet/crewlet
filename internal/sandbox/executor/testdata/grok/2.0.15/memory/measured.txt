@@ -56,8 +56,9 @@
 #   [memory] enabled = true                                        on
 #   [memory_v2] enabled = false, GROK_MEMORY=1                     on
 #   [memory] enabled = false                                       off
-# (Read in the binary, its layers in order: requirement env system_managed_config managed_config user_config
-# env_overlay remote default.)
+# (Read in the binary, its list of layers: requirement env system_managed_config managed_config user_config
+# env_overlay remote default. A list, not the precedence order: the bundled guide's configuration page merges
+# env_overlay above user_config.)
 #
 # The main request names the memory: both scopes' topics/ and observations/_inbox/ by their full paths, with
 # what to save in each.
