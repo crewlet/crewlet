@@ -351,7 +351,7 @@ SEARCHED_ROWS = ("sessions", "messages", "system_prompts")
 # The schema a searched session is taken in under: 0.23.3's, its statements as a dump lists them, named by
 # digest ([schema_digest]). Every recorded 0.23.3 dump carries it (testdata/hermes/0.23.3); an archive carrying
 # any other is never taken in, and its statements run only where they are these and the store is new.
-SEARCHED_SCHEMA = "4324fdbac47647a3e19bc9ae96509afccce6d319880da19a8f636233007f3256"
+SEARCHED_SCHEMA = "df504c408d1cda8460d694657864c2427e87be37441655a02f69f38587429412"
 
 # The member a run's archive holds its dump under (internal/sandbox/executor's hermesArchiveMember).
 ARCHIVE_MEMBER = "session.jsonl"
@@ -362,10 +362,15 @@ IN_STORE, OTHER_SCHEMA, NOT_TAKEN = "in_store", "other_schema", "not_taken"
 
 
 def schema_digest(ddl):
-    """The digest of a dump's statements, (kind, sql) each, in any order: a dump lists them in the order its store
-    made them ([schema]), and a store's copy ([scrubbed]) makes its full-text tables after every other, as
-    VACUUM does, so the same schema arrives in more than one order."""
-    return hashlib.sha256(json.dumps(sorted(map(list, ddl)), ensure_ascii=False).encode()).hexdigest()
+    """The digest of a dump's statements, (kind, sql) each: its triggers in the order the dump lists them, every
+    other statement in any. A dump lists them in the order its store made them ([schema]), and a store's copy
+    ([scrubbed]) makes its full-text tables after every other, as VACUUM does, so the same tables arrive in more
+    than one order. Its triggers it copies in theirs, and their order is the order they fire in (SQLite fires a
+    table's newest first): two of 0.23.3's on messages both fire on one UPDATE and set display_order differently,
+    so triggers in another order are another schema."""
+    ddl = [list(statement) for statement in ddl]
+    ordered = sorted(s for s in ddl if s[0] != "trigger") + [s for s in ddl if s[0] == "trigger"]
+    return hashlib.sha256(json.dumps(ordered, ensure_ascii=False).encode()).hexdigest()
 
 
 def search(db_path, title, archives, held_path, out_path):

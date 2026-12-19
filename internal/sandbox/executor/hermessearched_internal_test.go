@@ -653,15 +653,15 @@ for n, (member, archive) in enumerate(zip(sys.argv[3::2], sys.argv[4::2])):
 // A SEARCHED SESSION IS TAKEN IN ONLY UNDER THE PINNED RELEASE'S SCHEMA, AND
 // ONLY ITS OWN ROWS: every 0.23.3 dump, and a dump of a store the carry script
 // built from one, lists the statements it names, read from the member a run
-// packs; one whose statements differ is other_schema, none of them run; not
-// taken are a session whose parent is elsewhere, a row of any taken table
-// with a key that is no column of it, a line or row that is no JSON object,
-// and any bookkeeping row.
+// packs; one whose statements differ or whose triggers fire in another order
+// is other_schema, none of them run; not taken are a session whose parent is
+// elsewhere, a row with a key that is no column, a line or row that is no
+// JSON object, and any bookkeeping row.
 //
-// Mutation: run an archive's statements whatever they are, take a session
-// whose parent is elsewhere or the messages of one not taken, insert a row's
-// keys unchecked, read a line that is no object, copy past SEARCHED_ROWS, or
-// name another schema or member, and a row goes red.
+// Mutation: run an archive's statements whatever they are, digest triggers in
+// any order, take a session whose parent is elsewhere or the messages of one
+// not taken, insert a row's keys unchecked, read a line that is no object,
+// copy past SEARCHED_ROWS, or name another schema or member: a row goes red.
 func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case reads the carry script", "install python3")
@@ -694,6 +694,21 @@ func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *t
 
 	compacted := hermesFixture(t, "0.23.3", "session-compacted.jsonl")
 	other := slices.Concat([]byte(`{"ddl": "CREATE TABLE crewlet_other (x TEXT)", "kind": "table"}`+"\n"), compacted)
+	// swapped is compacted with two triggers that both fire on one UPDATE of a
+	// message, and set its display_order differently, made the other way round.
+	swapped := slices.Clone(compacted)
+	{
+		visibility := []byte(`"CREATE TRIGGER messages_display_visibility_update\n`)
+		identity := []byte(`"CREATE TRIGGER messages_display_identity_update\n`)
+		lines := bytes.SplitAfter(swapped, []byte("\n"))
+		i := slices.IndexFunc(lines, func(l []byte) bool { return bytes.Contains(l, visibility) })
+		j := slices.IndexFunc(lines, func(l []byte) bool { return bytes.Contains(l, identity) })
+		if i < 0 || j < 0 {
+			t.Fatal("the compacted dump lists no display triggers to swap, so the case shows nothing")
+		}
+		lines[i], lines[j] = lines[j], lines[i]
+		swapped = bytes.Join(lines, nil)
+	}
 	// rowsAs is compacted with its rows of table edited by edit.
 	rowsAs := func(table string, edit func(map[string]json.RawMessage)) (member []byte) {
 		for line := range bytes.Lines(compacted) {
@@ -747,6 +762,7 @@ func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *t
 		why    string
 	}{
 		"another schema":                          {other, "other_schema"},
+		"its triggers in another order":           {swapped, "other_schema"},
 		"a parent held elsewhere":                 {orphan, "not_taken"},
 		"a key that is no column":                 {asSQL, "not_taken"},
 		"a message's key that is no column":       {asSQLIn("messages"), "not_taken"},
@@ -915,9 +931,9 @@ func TestAHermesRunsScriptTakesItsSearchedSessionsIn(t *testing.T) {
 // A DUMP OF A COPIED HERMES STORE IS TAKEN IN: a search that deletes a session
 // copies the store, and the copy lists its full-text tables after every other
 // table, yet a dump of the run's session from it is taken into a new store as
-// one of 0.23.3's, as any dump of that schema is, whatever its order.
+// one of 0.23.3's: its tables in another order, its triggers in theirs.
 //
-// Mutation: digest the statements in the order a dump lists them, and the
+// Mutation: digest every statement in the order a dump lists them, and the
 // copied store's dump is other_schema.
 func TestADumpOfACopiedHermesStoreIsTakenIn(t *testing.T) {
 	t.Parallel()
