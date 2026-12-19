@@ -14,8 +14,6 @@ import {
   HarnessFileView,
   HarnessSets,
   TurnReadMarks,
-  VENDOR_KEPT_WORDS,
-  vendorKeeps,
 } from "./HarnessMemory.tsx";
 import { Router } from "~/app/router.tsx";
 import type { HarnessFileAnswer, HarnessMemoryFile } from "~/contract/harnessMemory.ts";
@@ -38,6 +36,7 @@ vi.mock("./HarnessMemoryDelete.tsx", () => ({
 afterEach(cleanup);
 
 const NOW = Date.parse("2026-12-14T10:00:00Z");
+const KEPT = "GitHub Copilot CLI keeps its memory on GitHub, not here.";
 const TURN = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c11";
 
 function file(over: Partial<HarnessMemoryFile> = {}): HarnessMemoryFile {
@@ -88,18 +87,18 @@ test("a seat whose harnesses kept nothing says no harness has kept memory yet", 
     </Router>,
   );
   expect(screen.getByText("No harness has kept memory yet")).toBeTruthy();
-  expect(screen.queryByText(VENDOR_KEPT_WORDS, { exact: false })).toBeNull();
+  expect(screen.queryByText(KEPT, { exact: false })).toBeNull();
 });
 
-// A COPILOT SEAT SAYS WHERE ITS MEMORY LIVES: GitHub keeps it, so the panel
-// lists none of it, empty or beside another harness's files.
-test("a seat whose chain runs Copilot says GitHub keeps that memory, empty or not", () => {
+// A SEAT WHOSE MEMORY A VENDOR KEEPS SAYS WHERE, in the engine's words: the
+// panel lists none of it, empty or beside another harness's files.
+test("a seat whose memory a vendor keeps says where, empty or not", () => {
   render(
     <Router>
-      <HarnessSets handle="ana" sets={[]} now={NOW} vendorKept />
+      <HarnessSets handle="ana" sets={[]} now={NOW} vendorKept={[KEPT]} />
     </Router>,
   );
-  expect(screen.getByText(VENDOR_KEPT_WORDS, { exact: false })).toBeTruthy();
+  expect(screen.getByText(KEPT, { exact: false })).toBeTruthy();
   cleanup();
   render(
     <Router>
@@ -107,18 +106,11 @@ test("a seat whose chain runs Copilot says GitHub keeps that memory, empty or no
         handle="ana"
         sets={[{ harness: "claude-code", files: [], left_out: null }]}
         now={NOW}
-        vendorKept
+        vendorKept={[KEPT]}
       />
     </Router>,
   );
-  expect(screen.getByText(VENDOR_KEPT_WORDS)).toBeTruthy();
-  const entries = [
-    { key: "gh", harness: "copilot" },
-    { key: "cc", harness: "claude-code" },
-  ];
-  expect(vendorKeeps(["cc", "gh"], entries)).toBe(true);
-  expect(vendorKeeps(["cc"], entries)).toBe(false);
-  expect(vendorKeeps(["unknown"], entries)).toBe(false);
+  expect(screen.getByText(KEPT)).toBeTruthy();
 });
 
 // EACH HARNESS ITS OWN PANEL, each file named with its kind and size, and no
