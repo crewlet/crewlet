@@ -35,6 +35,26 @@ func (l LaunchRecord) beingEnded() bool {
 // asked ([HeldAsked]): its question is kept, so it parks on it.
 func (l LaunchRecord) endedToAsk() bool { return l.EndedHeld == HeldAsked }
 
+// keepsQuestion reports whether run's job, ended by the engine, parks on its
+// question: one it ended to ask, or one already put to a person while held,
+// which a box that went silent or a script past its harness never withdraws.
+// A cap or the turn's deadline parks nothing ([endedAtDeadline]); a put
+// question is then said withdrawn in the run's report ([askedSaid]).
+func keepsQuestion(run PendingRun, result Result) bool {
+	l := run.Launch
+	return l.endedToAsk() || run.JobHold().Put &&
+		(l.EndedHeld != "" || l.EndedPastHarness || result.AskedPastHarness) && !l.EndedAtTurnCap
+}
+
+// askedSaid is the question run's report names as asked when the engine ended
+// it ([cutShort]), saying a question put to a person is withdrawn with the run.
+func askedSaid(run PendingRun, result Result) string {
+	if run.Question == "" || !run.JobHold().Put || keepsQuestion(run, result) {
+		return run.Question
+	}
+	return run.Question + " (put to a person while the run was held, and withdrawn as it ended)"
+}
+
 // closing is the poll's answer for run's job in box, found closing: running
 // until [JobEndWait] has passed since this waiter first found it so, then
 // asked to end through runner, and running until JobEndWait more has passed,

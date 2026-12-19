@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -285,5 +286,63 @@ func TestAReplyBeforeAHeldRunParksIsItsAnswer(t *testing.T) {
 	rig.fireRetries()
 	if calls := rig.resumer.calls(); len(calls) != 1 || askedOf(calls[0]).Answer != "use main" {
 		t.Fatalf("resumed %+v, want once with the answer", calls)
+	}
+}
+
+// A QUESTION PUT WHILE HELD OUTLIVES AN ENDING THAT CAN PARK ON IT: a box gone
+// silent, or a script past its harness, ends the job and the run parks on the
+// question the person already has, as a job that finishes does. A cap parks
+// nothing, so the run's report says the put question is withdrawn with it,
+// and the turn resumes carrying no question. So no relaunch ever reads a put
+// question still open as one answered ([PendingRun.AnsweredJob]).
+//
+// Mutations: drop a put question at every engine ending; park one at the cap;
+// leave the withdrawal out of the report.
+func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		end   func(rig *coordRig, launch string) (bool, error)
+		parks bool
+	}{
+		{"its job finishing", func(*coordRig, string) (bool, error) { return true, nil }, true},
+		{"a box gone silent", func(rig *coordRig, launch string) (bool, error) {
+			return rig.pending.MarkEndedHeld(rig.t.Context(), "t1", launch, HeldSilent, 0)
+		}, true},
+		{"its turn cap", func(rig *coordRig, launch string) (bool, error) {
+			return rig.pending.MarkEndedAtTurnCap(rig.t.Context(), "t1", launch)
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rig := heldAsking(t)
+			launch := rig.get("t1").LaunchID
+			if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+				t.Fatalf("PutHeld: %v", err)
+			}
+			if ok, err := c.end(rig, launch); err != nil || !ok {
+				t.Fatalf("ending the job = %v, %v", ok, err)
+			}
+			rig.runner.PollFunc = nil
+			rig.runner.Finish(Result{Text: "halfway through"})
+			payload, ev := rig.completion("t1")
+			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+				t.Fatalf("OnCompleted: %v", err)
+			}
+			rig.fireRetries()
+			calls := rig.resumer.calls()
+			if c.parks {
+				if got := rig.get("t1"); len(calls) != 0 || got.Status != StatusAwaiting || got.Question == "" {
+					t.Errorf("resumed %d times, the run %q asking %q; want it parked on its put question",
+						len(calls), got.Status, got.Question)
+				}
+				return
+			}
+			if len(calls) != 1 || calls[0].Run.Question != "" ||
+				!strings.Contains(calls[0].Answer, "It had asked: which branch? (put to a person while the run "+
+					"was held, and withdrawn as it ended)") {
+				t.Fatalf("resumed %+v; want the turn back once, the put question said withdrawn", calls)
+			}
+		})
 	}
 }

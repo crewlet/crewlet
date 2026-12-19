@@ -1969,7 +1969,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	if err = c.drainCalls(ctx, run); err != nil {
 		return run, Result{}, false, c.collectFailed(ctx, run, err)
 	}
-	if ended && !run.Launch.endedToAsk() {
+	if ended && !keepsQuestion(run, result) {
 		// NO QUESTION, whatever it asked on its way: a run being stopped is not
 		// one a person's answer could continue ([endedAtDeadline]), so it is
 		// collected and resumed like any ending, nothing parked.
@@ -2190,18 +2190,19 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	// it reads no row for what the host's store says (renew.go).
 	run.BoxAnswered, run.BoxHarnessEnd = true, result.HarnessEnd
 	readTheBox(ctx)
+	asked := askedSaid(run, result)
 	switch {
 	case !ended:
 	case run.Launch.EndedAtTurnCap:
-		result = endedAtTurnCap(result, run.Launch.TurnCap, run.Question)
+		result = endedAtTurnCap(result, run.Launch.TurnCap, asked)
 	case run.Launch.EndedHeld != "":
-		result = endedHeld(result, run.Launch, run.Question)
+		result = endedHeld(result, run.Launch, asked)
 	case run.Launch.EndedPastHarness || result.AskedPastHarness:
-		result = endedPastHarness(result, run.Question)
+		result = endedPastHarness(result, asked)
 	case run.Deadline.IsZero():
-		result = endedByEngine(result, run.Question)
+		result = endedByEngine(result, asked)
 	default:
-		result = endedAtDeadline(result, run.Deadline.Shown(), run.Question)
+		result = endedAtDeadline(result, run.Deadline.Shown(), asked)
 	}
 	if ended {
 		result = withoutShells(result)
