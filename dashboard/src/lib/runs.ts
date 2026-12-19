@@ -76,6 +76,9 @@ function fromLiveBox(box: ExecutorEntry): ExecutorRow {
     // The live projection types its status as a plain string because it
     // mirrors whatever the executor reported; it is the same vocabulary.
     status: box.status as ExecutorStatus,
+    // THE ENGINE'S WORD on whether a person is waited on, which a held run's
+    // running status does not say (ADR-0213).
+    ...(box.question_waits ? { question_waits: true } : {}),
     harness: box.harness,
     ...(box.provider_key ? { provider_key: box.provider_key } : {}),
     ...(box.model ? { model: box.model } : {}),
@@ -135,7 +138,9 @@ function mergeRuns(durable: ExecutorRow[], live: ExecutorEntry[]): ExecutorRow[]
 
 /**
  * What the live push says of every run, as a value that changes exactly when
- * one MOVES: its launch or its status changes, or it comes or goes.
+ * one MOVES: its launch, its status or whether its question waits on a person
+ * changes (a held run's question is put while it still runs, ADR-0213), or it
+ * comes or goes.
  *
  * NOTHING ELSE IS A MOVE: the push's other fields (a question's words, when a
  * box paused) are the record's to say, and a push saying what the last one
@@ -144,7 +149,9 @@ function mergeRuns(durable: ExecutorRow[], live: ExecutorEntry[]): ExecutorRow[]
  */
 function runMoves(live: readonly ExecutorEntry[]): string {
   return live
-    .map((run) => JSON.stringify([run.turn_id, run.launch_id ?? "", run.status]))
+    .map((run) =>
+      JSON.stringify([run.turn_id, run.launch_id ?? "", run.status, run.question_waits === true]),
+    )
     .sort()
     .join("\n");
 }

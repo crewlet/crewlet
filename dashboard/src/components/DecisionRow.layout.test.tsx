@@ -79,6 +79,7 @@ const RUN = {
     launch_id: "l-1",
     agent_handle: "qa",
     status: "awaiting_clarification",
+    question_waits: true,
     question: WORDS,
     question_context: "",
     paused_at: new Date().toISOString(),

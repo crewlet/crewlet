@@ -21,18 +21,28 @@ test("an answer's fate is the run record's, not the press's", () => {
     status: "awaiting_clarification" as const,
     launch_id: "q1",
     declined_answers: [] as string[],
+    question_waits: true,
     ...over,
   });
+  // WAITING IS THE ENGINE'S WORD: a run past its question waits on nobody.
+  const past = (over: Record<string, unknown>) => run({ question_waits: false, ...over });
   expect(answerFate(given, run({}), true)).toBe("sent");
   expect(answerFate(given, run({ status: "reseed" }), true)).toBe("sent");
-  expect(answerFate(given, run({ status: "answered", answer_ids: ["a1"] }), true)).toBe("recorded");
-  expect(answerFate(given, run({ status: "answered" }), true)).toBe("recorded");
+  expect(answerFate(given, past({ status: "answered", answer_ids: ["a1"] }), true)).toBe(
+    "recorded",
+  );
+  expect(answerFate(given, past({ status: "answered" }), true)).toBe("recorded");
   // THE FIRST RECORDED ANSWER WINS: another one on the same question was used.
-  expect(answerFate(given, run({ status: "answered", answer_ids: ["a9"] }), true)).toBe(
+  expect(answerFate(given, past({ status: "answered", answer_ids: ["a9"] }), true)).toBe(
     "superseded",
   );
-  expect(answerFate(given, run({ status: "resumed" }), true)).toBe("taken");
-  expect(answerFate(given, run({ status: "running" }), true)).toBe("taken");
+  expect(answerFate(given, past({ status: "resumed" }), true)).toBe("taken");
+  expect(answerFate(given, past({ status: "running" }), true)).toBe("taken");
+  // A HELD RUN'S QUESTION PUT while it still works (ADR-0213) is waiting, its
+  // status running throughout; once its answer is recorded the hold hands it
+  // to the run.
+  expect(answerFate(given, run({ status: "running" }), true)).toBe("sent");
+  expect(answerFate(given, past({ status: "running", answer_ids: ["a1"] }), true)).toBe("taken");
   // GONE, never seen holding the answer: the run ended, and the record cannot
   // say whether it took the answer first.
   expect(answerFate(given, undefined, true)).toBe("ended");

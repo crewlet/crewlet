@@ -66,7 +66,13 @@ export function answerFate(
   run:
     | Pick<
         ExecutorRow,
-        "status" | "launch_id" | "declined_answers" | "answer_ids" | "answer_refused" | "ending"
+        | "status"
+        | "launch_id"
+        | "declined_answers"
+        | "answer_ids"
+        | "answer_refused"
+        | "ending"
+        | "question_waits"
       >
     | undefined,
   loaded: boolean,
@@ -92,7 +98,9 @@ export function answerFate(
   }
   if (run.launch_id && given.launchId && run.launch_id !== given.launchId) return "overtaken";
   if (run.status === "answered") return "recorded";
-  if (run.status === "awaiting_clarification" || run.status === "reseed") return "sent";
+  // STILL WAITING, parked or held with its question put (ADR-0213): the
+  // engine's word, since a held run's status reads running throughout.
+  if (run.question_waits) return "sent";
   // RESUMED, OR LAUNCHING OR RUNNING on the same question: it was resumed
   // with the answer, and its turn may have launched it again since.
   return "taken";

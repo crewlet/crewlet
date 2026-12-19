@@ -72,7 +72,14 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { WITHHELD_WHY, WITHHELD_WORDS, questionWithheld } from "~/lib/access.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { useViewer } from "~/lib/viewer.ts";
-import { indexOrg, nameOfIn, useSeatBadgeOf, type NameOf } from "~/lib/seats.ts";
+import {
+  indexOrg,
+  nameOfIn,
+  parked,
+  questionWaits,
+  useSeatBadgeOf,
+  type NameOf,
+} from "~/lib/seats.ts";
 import { useRuns } from "~/lib/runs.ts";
 import { leftOutWords } from "~/lib/memoryLeftOut.ts";
 import { RunQuestionLine } from "~/components/RunQuestion.tsx";
@@ -121,19 +128,22 @@ import { DelegateWaitNote, DelegatedMark } from "~/components/Delegation.tsx";
 import { delegatedRuleOf, delegationWaiting, withDelegateWords } from "~/lib/delegation.ts";
 import type { HeldDelegation } from "~/contract/delegated.ts";
 
-/** The statuses that mean a person is being waited on — `sandbox.Awaiting`. */
-const AWAITING: ExecutorStatus[] = ["awaiting_clarification", "reseed"];
-
 /**
- * Whether a person is being waited on by this executor: parked on a question,
- * and not over.
+ * Whether a person is being waited on by this executor: its question waits on
+ * them (`question_waits`, the engine's word: parked on it, or held with it put
+ * while the run still works, ADR-0213), and no delegate stands first.
  *
- * A RUN WHOSE ENDING IS DECIDED IS OVER (`ending`), whatever status it was
- * ended in: its record waits only for the ending's last steps, and an answer
- * to its question has nowhere to go.
+ * A RUN WHOSE ENDING IS DECIDED IS OVER, whatever status it was ended in: the
+ * engine says no question of it waits, since an answer has nowhere to go.
  */
 function waitsOnAPerson(run: ExecutorRow): boolean {
-  return !run.ending && AWAITING.includes(run.status) && !delegationWaiting(run.held_call);
+  return questionWaits(run) && !delegationWaiting(run.held_call);
+}
+
+/** Whether a run waiting on a person has stopped to wait: parked, so nothing
+ *  of it is doing anything now. A held run still works beside its question. */
+function stoppedToWait(run: ExecutorRow): boolean {
+  return waitsOnAPerson(run) && parked(run.status);
 }
 
 /**
@@ -142,7 +152,7 @@ function waitsOnAPerson(run: ExecutorRow): boolean {
  * person who may answer it still can, so its answer stays on the banner.
  */
 function withDelegate(run: ExecutorRow): HeldDelegation | null {
-  return run.ending || !AWAITING.includes(run.status) ? null : delegationWaiting(run.held_call);
+  return run.ending || !parked(run.status) ? null : delegationWaiting(run.held_call);
 }
 
 /**
@@ -508,7 +518,10 @@ export function RunPeek({ turnId }: { turnId: string }) {
                       : "Doing now"}
                 </div>
                 {waitsOnAPerson(run) ? (
-                  <AwaitingBanner run={run} now={now} nameOf={nameOf} />
+                  <>
+                    <AwaitingBanner run={run} now={now} nameOf={nameOf} />
+                    {!stoppedToWait(run) && <p className="t-body">{doingLine(run)}</p>}
+                  </>
                 ) : withDelegate(run) ? (
                   <DelegateBanner run={run} delegation={withDelegate(run)!} nameOf={nameOf} />
                 ) : (
@@ -1019,9 +1032,9 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
         {run && withDelegate(run) && (
           <DelegateBanner run={run} delegation={withDelegate(run)!} nameOf={nameOf} />
         )}
-        {/* WHAT IT IS DOING, for an executor nobody is being waited on by: a
+        {/* WHAT IT IS DOING, for an executor that has not stopped to wait: a
             parked executor's banner above already says what it is waiting for. */}
-        {run && !waitsOnAPerson(run) && !withDelegate(run) && (
+        {run && !stoppedToWait(run) && !withDelegate(run) && (
           <Card>
             <Card.Header icon={<SquareTerminalGlyph size="sm" />}>
               <Card.Title>Doing now</Card.Title>

@@ -625,6 +625,7 @@ describe("the list", () => {
       launch_id: "q11",
       agent_handle: "cto",
       status: "awaiting_clarification",
+      question_waits: true,
       question: "May I rotate the staging keys?",
       question_context: "",
       audience_handles: ["ops"],
@@ -1969,6 +1970,7 @@ describe("the pane", () => {
       launch_id: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
+      question_waits: true,
       question: "May I delete the fixtures directory?",
       question_context: "",
       audience_handles: ["jane"],
@@ -1990,7 +1992,7 @@ describe("the pane", () => {
           Promise.resolve({
             runs: [
               posted.some((p) => p.tool === "answer_executor")
-                ? { ...run, status: "answered", answer_ids: ["a1"] }
+                ? { ...run, status: "answered", question_waits: false, answer_ids: ["a1"] }
                 : run,
             ],
           }),
@@ -2024,6 +2026,7 @@ describe("the pane", () => {
       launch_id: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
+      question_waits: true,
       question: "May I delete the fixtures directory?",
       question_context: "",
       audience_handles: ["jane"],
@@ -2687,6 +2690,7 @@ describe("the pane", () => {
         launch_id: "q9",
         agent_handle: "cto",
         status: "awaiting_clarification",
+        question_waits: true,
         question: WHOLE.question,
         question_context: "Allow once runs exactly this command, once.",
         decision: {
@@ -3207,6 +3211,7 @@ describe("the pane", () => {
         launch_id: "q1",
         agent_handle: "cto",
         status: "awaiting_clarification",
+        question_waits: true,
         question_context: "",
         paused_at: new Date(Date.now() - 5 * 60_000).toISOString(),
         updated_at: new Date(Date.now() - 5 * 60_000).toISOString(),
@@ -3245,7 +3250,7 @@ describe("the pane", () => {
             Promise.resolve({
               runs: [
                 posted.some((p) => p.tool === "answer_executor")
-                  ? { ...run.run, status: "resumed", answer_ids: ["a1"] }
+                  ? { ...run.run, status: "resumed", question_waits: false, answer_ids: ["a1"] }
                   : run.run,
               ],
             }),
@@ -3537,6 +3542,7 @@ describe("the pane", () => {
       launch_id: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
+      question_waits: true,
       question: "May I delete the fixtures directory?",
       question_context: "",
       paused_at: new Date(Date.now() - 5 * 60_000).toISOString(),
@@ -3608,7 +3614,7 @@ describe("the pane", () => {
     });
 
     test("is answered once the run was resumed with it", async () => {
-      await answerRun({ status: "resumed", answer_ids: ["a1"] });
+      await answerRun({ status: "resumed", question_waits: false, answer_ids: ["a1"] });
       expect(
         document.querySelector(".crewlet-reading-pane__outcome")?.getAttribute("data-tone"),
       ).toBe("done");
@@ -3624,7 +3630,7 @@ describe("the pane", () => {
         role: "Senior Backend Engineer",
         work_item: { backend: "native", id: "t-4", key: "GP-4", project: "GP" },
       };
-      await answerRun({ status: "answered", answer_ids: ["a1"] }, [busy]);
+      await answerRun({ status: "answered", question_waits: false, answer_ids: ["a1"] }, [busy]);
       expect(
         document.querySelector(".crewlet-reading-pane__outcome")?.getAttribute("data-tone"),
       ).toBe("pending");
@@ -3648,7 +3654,7 @@ describe("the pane", () => {
         work_item: { backend: "native", id: "t-4", key: "GP-4", project: "GP" },
         ending: { at: "2026-06-15T12:06:00Z", reason: "", stopped_by: "" },
       };
-      await answerRun({ status: "answered", answer_ids: ["a1"] }, [ending]);
+      await answerRun({ status: "answered", question_waits: false, answer_ids: ["a1"] }, [ending]);
       expect(outcome()).toBe(
         "Answer recorded. The Senior Backend Engineer is finishing its turn on GP-4 and picks this up next.",
       );
@@ -3719,6 +3725,7 @@ describe("the pane", () => {
     test("is refused, naming whose answer was used, when another was recorded first", async () => {
       await answerRun({
         status: "answered",
+        question_waits: false,
         answer_ids: ["a0"],
         answered_by: "jane",
         answered_at: "2026-09-30T11:35:00Z",
@@ -4483,6 +4490,7 @@ describe("what was answered", () => {
           launch_id: "q1",
           agent_handle: "cto",
           status: "awaiting_clarification",
+          question_waits: true,
           question: "Which branch should the fix target?",
           question_context: "",
           paused_at: new Date(Date.now() - 70 * 60_000).toISOString(),
@@ -4528,6 +4536,7 @@ describe("what was answered", () => {
         run: {
           ...answeredRun().run,
           status: "awaiting_clarification",
+          question_waits: true,
           paused_at: new Date(Date.now() - 5 * 60_000).toISOString(),
           updated_at: new Date(Date.now() - 5 * 60_000).toISOString(),
           pause_ttl_seconds: 3_600,
@@ -4547,7 +4556,9 @@ describe("what was answered", () => {
           executors: () =>
             Promise.resolve({
               runs: [
-                sent() ? { ...parked.run, status: "resumed", answer_ids: ["a1"] } : parked.run,
+                sent()
+                  ? { ...parked.run, status: "resumed", question_waits: false, answer_ids: ["a1"] }
+                  : parked.run,
               ],
             }),
         },
@@ -4770,6 +4781,7 @@ describe("every item has its own address", () => {
       launch_id: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
+      question_waits: true,
       question: "May I delete the fixtures directory?",
       question_context: "",
       paused_at: new Date(Date.now() - 5 * 60_000).toISOString(),

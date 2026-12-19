@@ -935,6 +935,10 @@ export interface ExecutorEntry {
    *  never null, on an open question. */
   decision?: WorkDecision;
   audience?: string;
+  /** Whether the question waits on a person: the run is parked on it, or held
+   *  with it put while it still works (ADR-0213), which `status` alone does not
+   *  say. Absent where nothing waits. */
+  question_waits?: boolean;
   /** The item the launching turn is charged to, when it is on one. */
   work_item?: WorkItemRef | null;
   /** The node driving the run. */
@@ -1144,6 +1148,13 @@ export interface ExecutorRow {
   put_to_you?: boolean;
   may_answer?: boolean;
   needs_you?: boolean;
+  /** Whether the question waits on a person: parked on it, or held with it put
+   *  while the run still works (ADR-0213). The engine's word; `status` alone
+   *  no longer says it. */
+  question_waits?: boolean;
+  /** Since when a person is waited on: the pause, or a held run's put. Empty
+   *  where nobody is. */
+  waiting_since?: string;
 
   /**
    * What this run called through the MCP bridge, in order.

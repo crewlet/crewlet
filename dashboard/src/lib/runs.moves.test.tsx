@@ -3,8 +3,9 @@
  * frame's one read of the board (`RunsBoardProvider`).
  *
  * The durable row wins the fold, so a screen shows what the push moved only
- * once the board is read again: on each move of a run on the push, its launch
- * or its status changing or the run coming or going, once a move. Moves that
+ * once the board is read again: on each move of a run on the push, its launch,
+ * its status or whether its question waits changing, or the run coming or
+ * going, once a move. Moves that
  * come while a read is out cost one read after it, and the board is one read
  * for the tab however many screens draw it. The poll never comes round here:
  * the clock is faked and never moved, so every read is a move's. Each case
@@ -19,6 +20,7 @@ import type { ReactNode } from "react";
 
 import { ClientContext } from "./store-hooks.ts";
 import { RunsBoardProvider, useRuns, useRunsBoard } from "./runs.ts";
+import { questionWaits } from "./seats.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type { ExecutorEntry, ExecutorRow, ExecutorStatus } from "~/protocol/index.ts";
 import { readBound } from "~/test/readBound.tsx";
@@ -51,6 +53,7 @@ function row(turn: string, launch: string, status: ExecutorStatus, question = ""
     agent_handle: "ada",
     role: "SWE",
     status,
+    question_waits: status === "awaiting_clarification" || status === "reseed",
     harness: "claude",
     placement: "direct",
     task_description: "Ship it",
@@ -81,6 +84,7 @@ function pushed(turn: string, launch: string, status: string, owner = "node-0"):
     harness: "claude",
     sandbox_id: "box-1",
     status,
+    question_waits: status === "awaiting_clarification" || status === "reseed",
     started_at: "2026-06-15T12:00:00Z",
     question_context: "",
     launch_id: launch,
@@ -107,6 +111,19 @@ function Waiting() {
   const { data } = useRunsBoard();
   const waiting = (data?.runs ?? []).filter((run) => run.status === "awaiting_clarification");
   return <p aria-label="waiting">{waiting.map((run) => run.turn_id).join(" ")}</p>;
+}
+
+/** A screen that says whose question waits on a person, as a seat's notice does. */
+function Asking() {
+  const { runs } = useRuns();
+  return (
+    <p aria-label="asking">
+      {runs
+        .filter(questionWaits)
+        .map((run) => run.turn_id)
+        .join(" ")}
+    </p>
+  );
 }
 
 const drawn = (name: string) =>
@@ -296,4 +313,30 @@ test("a push the row still disagrees with after its read asks nothing more", asy
   page.rerender(<Runs name="runs again" />);
   await page.push(pushed("turn-1", "job-1", "awaiting_clarification"));
   expect(page.reads(), "one read at mount and one for the move").toBe(2);
+});
+
+// A HELD RUN'S QUESTION PUT IS A MOVE, though its status stays running
+// (ADR-0213): the board is read again at once and the run says it asks. A run
+// the record has not caught up with asks off the push alone.
+//
+// Mutations: key a move on the launch and status alone, and the put asks
+// nothing; drop question_waits from a pushed run's row, and the new one does
+// not ask.
+test("a held run's question put is a move, and a pushed run asks before its row does", async () => {
+  const held = (turn: string, launch: string): ExecutorEntry => ({
+    ...pushed(turn, launch, "running"),
+    question_waits: true,
+  });
+  const page = await mount(3, <Asking />, {
+    rows: [row("turn-1", "job-1", "running")],
+    live: [pushed("turn-1", "job-1", "running")],
+  });
+  expect(screen.getByLabelText("asking").textContent).toBe("");
+  page.engine.rows = [{ ...row("turn-1", "job-1", "running"), question_waits: true }];
+  await page.push(held("turn-1", "job-1"));
+  expect(screen.getByLabelText("asking").textContent).toBe("turn-1");
+  expect(page.reads(), "one read at mount and one for the put").toBe(2);
+  await page.push(held("turn-1", "job-1"), held("turn-2", "job-2"));
+  expect(screen.getByLabelText("asking").textContent).toBe("turn-1 turn-2");
+  expect(page.reads(), "a run coming").toBe(3);
 });
