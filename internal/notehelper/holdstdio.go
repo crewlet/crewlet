@@ -13,8 +13,10 @@ import (
 // run whose plugin lives as long as its harness's server (OpenCode's
 // opencode_over.js), one JSON object a line. In, from the plugin:
 // {"report": R}, what the run does now (the hold route's report, its `tells`
-// and `deaf` the flags'), R null for nothing to ask; and {"given": B}, whether
-// the last note was put in front of the agent (false: it is asked again). Out:
+// and `deaf` the flags'), R null for nothing to ask; {"given": B}, whether the
+// last note was handed to the session (false: it is asked again); and
+// {"delivered": N}, note N put in front of the agent, kept in the record of
+// tries at once ([holder.delivered]). Out:
 // {"do":"say","say":S,"said":N}, answered with one `given`, and
 // {"do":"end","why":W} (W empty for a token the engine no longer knows), after
 // which it exits 0, as it does once its input ends. A line it cannot read is
@@ -43,7 +45,7 @@ func holdStdio(ctx context.Context, h *holder, stdin io.Reader, stdout, stderr i
 	// answers that nobody awaits is dropped ([readHoldLines]), not left blocking.
 	src, given := newHoldSource(), make(chan bool, 1)
 	go func() {
-		readHoldLines(stdin, src, given, stderr)
+		readHoldLines(stdin, src, given, h.delivered, stderr)
 		cancel()
 	}()
 	out := json.NewEncoder(stdout)
@@ -81,7 +83,7 @@ const holdLineBytes = holdAnswerBytes + 1024
 // readHoldLines reads the plugin's lines ([runHoldStdio]) until its input ends,
 // its one way to stop: no context unblocks a read, and hold-stdio's return ends
 // the helper's process, its input with it.
-func readHoldLines(in io.Reader, src *holdSource, given chan<- bool, stderr io.Writer) {
+func readHoldLines(in io.Reader, src *holdSource, given chan<- bool, delivered func(int), stderr io.Writer) {
 	lines := bufio.NewScanner(in)
 	lines.Buffer(make([]byte, 0, 64<<10), holdLineBytes)
 	for lines.Scan() {
@@ -92,8 +94,16 @@ func readHoldLines(in io.Reader, src *holdSource, given chan<- bool, stderr io.W
 		}
 		report, reported := line["report"]
 		ack, acked := line["given"]
+		note, noted := line["delivered"]
 		switch {
-		case reported && !acked:
+		case noted && len(line) == 1:
+			var n int
+			if err := json.Unmarshal(note, &n); err != nil || n < 1 {
+				fmt.Fprintf(stderr, "notehelper: hold-stdio: a `delivered` that is no note's number, left: %s\n", note)
+				continue
+			}
+			delivered(n)
+		case reported && !acked && !noted:
 			var r *holdReport
 			if err := json.Unmarshal(report, &r); err != nil {
 				fmt.Fprintf(stderr, "notehelper: hold-stdio: a report it cannot read, left: %v\n", err)
@@ -108,7 +118,7 @@ func readHoldLines(in io.Reader, src *holdSource, given chan<- bool, stderr io.W
 				}
 			}
 			src.set(r)
-		case acked && !reported:
+		case acked && !reported && !noted:
 			var ok bool
 			if err := json.Unmarshal(ack, &ok); err != nil {
 				fmt.Fprintf(stderr, "notehelper: hold-stdio: a `given` that is no boolean, left: %v\n", err)
@@ -120,7 +130,7 @@ func readHoldLines(in io.Reader, src *holdSource, given chan<- bool, stderr io.W
 				fmt.Fprintln(stderr, "notehelper: hold-stdio: a `given` no note awaits, left")
 			}
 		default:
-			fmt.Fprintln(stderr, "notehelper: hold-stdio: a line holding neither `report` nor `given` alone, left")
+			fmt.Fprintln(stderr, "notehelper: hold-stdio: a line holding none of `report`, `given` and `delivered` alone, left")
 		}
 	}
 	if err := lines.Err(); err != nil && !errors.Is(err, io.EOF) {

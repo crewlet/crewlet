@@ -59,6 +59,8 @@ type codexEvent struct {
 	Item     *codexItem      `json:"item"`
 	Line     json.RawMessage `json:"line"`
 	Rounds   int             `json:"rounds"`
+	// Said is a [codexNoteEvent]'s note number, 0 on any other.
+	Said int `json:"said"`
 	// Spawned, Active and Undelivered are a [codexSubagentsEvent]'s.
 	Spawned     *int `json:"spawned"`
 	Active      int  `json:"active"`
@@ -131,6 +133,10 @@ type codexEvents struct {
 	furtherFailed bool
 	noteFailed    bool
 	holdLost      bool
+	// noteOwed is the number of the note whose turn the script started and
+	// Codex has not yet taken, and holdSaid the newest one whose turn it took
+	// (turn.started): the note then in front of the agent ([sandbox.Result.HoldSaid]).
+	noteOwed, holdSaid int
 	// shells is the shells that ended with the run ([codexShellsEvent]).
 	shells shellsSeen
 	// resent says a request was lost and sent again ([codexResentNotice]).
@@ -201,6 +207,10 @@ func (d *codexEvents) Line(line []byte) {
 		d.started(ev.Item)
 	case "item.completed":
 		d.itemCompleted(ev.Item)
+	case "turn.started":
+		if d.noteOwed > 0 {
+			d.holdSaid, d.noteOwed = max(d.holdSaid, d.noteOwed), 0
+		}
 	case "turn.completed":
 		d.completed = true
 	case "turn.failed":
@@ -224,8 +234,10 @@ func (d *codexEvents) Line(line []byte) {
 		d.keepRollout(ev.Line)
 	case codexCappedEvent:
 		d.capped = max(ev.Rounds, 1)
-	case codexFurtherEvent, codexNoteEvent:
-		d.beforeFurther = d.ending()
+	case codexFurtherEvent:
+		d.beforeFurther, d.noteOwed = d.ending(), 0
+	case codexNoteEvent:
+		d.beforeFurther, d.noteOwed = d.ending(), max(ev.Said, 0)
 	case codexFurtherFailedEvent:
 		d.restore(d.beforeFurther)
 		d.furtherFailed = true
@@ -737,7 +749,7 @@ func (d *codexEvents) Result() sandbox.Result {
 		return sandbox.Result{Error: "the harness produced no output"}
 	}
 	res := sandbox.Result{Text: d.answer, SessionID: d.threadID, DeliveredRefs: deliveredRefs(d.answer),
-		SubagentGap: d.subagentGap()}
+		SubagentGap: d.subagentGap(), HoldSaid: d.holdSaid}
 	res = d.shells.on(res)
 	if d.furtherFailed {
 		res.Text = withNote(res.Text, codexDeliveryFailedWords)
