@@ -302,6 +302,11 @@ func (h RunHold) Asked() bool { return h.asked }
 // yet put, which any engine finishes, the publish keyed so a repeat is one.
 func (h RunHold) ToPut() bool { return h.personAsked() && h.Ended == "" && !h.Put }
 
+// putClaimed reports whether an engine claimed putting the question to its
+// audience ([RunHold.PutAt]): its announcement may be out, whether or not the
+// put was marked, so the person may have it.
+func (h RunHold) putClaimed() bool { return h.Put || !h.PutAt.IsZero() }
+
 // HoldReport is what a box says as its main agent rests with work running.
 type HoldReport struct {
 	// Work is what still runs.

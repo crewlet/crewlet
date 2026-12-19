@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -159,6 +160,74 @@ func (s *CoordStore) TakeHeldAnswer(ctx context.Context, turnID, launch string, 
 	return won, err
 }
 
+// WithdrawQuestion clears what job launch asked that its ending withdrew. See
+// the contract on [PendingStore].
+func (s *CoordStore) WithdrawQuestion(ctx context.Context, turnID, launch string, fence Fence) (bool, error) {
+	_, won, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		if run.Status != StatusResumed || run.LaunchID != launch || superseded(*run, fence) ||
+			!run.asksAnything() {
+			return false
+		}
+		run.withdrawQuestion()
+		return true
+	})
+	return won, err
+}
+
+// asksAnything reports whether the run holds anything a park would wait on.
+func (r PendingRun) asksAnything() bool {
+	return r.asked() || r.HeldCall != nil || r.WaitsFor != nil || len(r.ParkedCalls) > 0
+}
+
+// withdrawQuestion clears what the run asks ([withoutQuestion]) and the put of
+// a question it asked while held.
+func (r *PendingRun) withdrawQuestion() {
+	*r = withoutQuestion(*r)
+	if h := r.JobHold(); h.putClaimed() {
+		h.Put, h.PutAt = false, coord.Stored[coord.InRuns]{}
+		r.Hold = &h
+	}
+}
+
+// withdrawAsked records, under run's collecting claim, that the engine's ending
+// withdrew what its job asked ([keepsQuestion]), on the row and on run. A
+// question put to a person while held and never answered is announced withdrawn
+// first ([types.AnswerWithdrawn]), under an identity every retry repeats, so a
+// collection retried after a write that did not land says it once. A claim
+// that no longer stands is the error: the completion is retried.
+func (c *Coordinator) withdrawAsked(ctx context.Context, run PendingRun) (PendingRun, error) {
+	if !run.asksAnything() {
+		return run, nil
+	}
+	if h := run.JobHold(); h.putClaimed() && !h.Answered {
+		c.announceAnsweredAs(ctx, run, "", types.AnswerWithdrawn, answerer{}, withdrawnRecord(run))
+	}
+	won, err := c.pending.WithdrawQuestion(ctx, run.TurnID, run.LaunchID, fenceOf(run))
+	switch {
+	case err != nil:
+		return run, fmt.Errorf("sandbox: withdrawing what run %s asked as it ended: %w", run.TurnID,
+			storeSilent(ctx, err))
+	case !won:
+		return run, fmt.Errorf("sandbox: withdrawing what run %s asked as it ended: the claim collecting "+
+			"it no longer holds the run", run.TurnID)
+	}
+	run.withdrawQuestion()
+	return run, nil
+}
+
+// withdrawnNamespace derives the id a put question's withdrawal is announced
+// under ([withdrawnRecord]).
+var withdrawnNamespace = uuid.MustParse("4f8a1c63-9e2d-5b70-8c14-d3a6e95b0f21")
+
+// withdrawnRecord is the identity run's put question's withdrawal is published
+// under: its id derived from the put's ([heldPutEventID]) and its instant the
+// put's claim, both off the row, so every collection that withdraws it agrees.
+func withdrawnRecord(run PendingRun) recordIdentity {
+	h := run.JobHold()
+	put := heldPutEventID(run.TurnID, run.LaunchID, h.AskedAt)
+	return recordIdentity{id: uuid.NewSHA1(withdrawnNamespace, put[:]), at: h.PutAt.Shown().UTC()}
+}
+
 // takeGivenAnswer marks run's held answer taken by its agent, and closes the
 // question it answered.
 func (r *PendingRun) takeGivenAnswer(at time.Time) {
@@ -273,10 +342,7 @@ func (c *Coordinator) PutHeld(ctx context.Context, turnID, launch string) error 
 	// once, so an engine finishing another's put never moves it past the first
 	// publish: nobody can answer before it ([PendingRun.AskedAt]).
 	asked := run.JobHold().PutAt.Shown()
-	announcement := askedAnnouncement(run)
-	announcement.Held = true
-	ev := events.New(announcement, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
-	ev.Source, ev.ID = run.Role, heldPutEventID(turnID, launch, run.JobHold().AskedAt)
+	announcement, ev := heldPutEvent(run)
 	if err := c.queue.Publish(ctx, topics.Event(announcement.EventType()), ev); err != nil {
 		return fmt.Errorf("sandbox: announcing the question held run %s asked: %w", turnID, err)
 	}
@@ -284,6 +350,17 @@ func (c *Coordinator) PutHeld(ctx context.Context, turnID, launch string) error 
 		return fmt.Errorf("sandbox: recording the question held run %s asked as put: %w", turnID, err)
 	}
 	return nil
+}
+
+// heldPutEvent is the announcement of the question run's job puts while held,
+// under the question's own id ([heldPutEventID]): every engine that publishes
+// it, a put finished or a park after a claim, publishes the same event.
+func heldPutEvent(run PendingRun) (types.ExecutorAsked, *events.Event) {
+	announcement := askedAnnouncement(run)
+	announcement.Held = true
+	ev := events.New(announcement, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
+	ev.Source, ev.ID = run.Role, heldPutEventID(run.TurnID, run.LaunchID, run.JobHold().AskedAt)
+	return announcement, ev
 }
 
 // HeldAnswer is the answer given to run while it was held, opened from its

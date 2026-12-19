@@ -35,21 +35,63 @@ func (l LaunchRecord) beingEnded() bool {
 // asked ([HeldAsked]): its question is kept, so it parks on it.
 func (l LaunchRecord) endedToAsk() bool { return l.EndedHeld == HeldAsked }
 
-// keepsQuestion reports whether run's job, ended by the engine, parks on its
-// question: one it ended to ask, or one already put to a person while held,
-// which a box that went silent or a script past its harness never withdraws.
-// A cap or the turn's deadline parks nothing ([endedAtDeadline]); a put
-// question is then said withdrawn in the run's report ([askedSaid]).
-func keepsQuestion(run PendingRun, result Result) bool {
+// engineEnd is why the engine ended a collected job, as its collection reads
+// it, in the order the reasons are judged ([Coordinator.collect]).
+type engineEnd string
+
+const (
+	// endNone is a job the engine did not end.
+	endNone engineEnd = ""
+	// endTurnCap is a job its stream took past its turn cap ([endedAtTurnCap]).
+	endTurnCap engineEnd = "turn_cap"
+	// endHeld is a held job the launching node ended ([endedHeld]).
+	endHeld engineEnd = "held"
+	// endPastHarness is a script still running past its harness ([endedPastHarness]).
+	endPastHarness engineEnd = "past_harness"
+	// endUnexplained is an end no record this node read explains ([endedByEngine]).
+	endUnexplained engineEnd = "unexplained"
+	// endDeadline is a job its turn's wall-clock cap ended ([endedAtDeadline]).
+	endDeadline engineEnd = "deadline"
+)
+
+// engineEndOf is why the engine ended run's job, read with result, if ended.
+func engineEndOf(run PendingRun, result Result, ended bool) engineEnd {
 	l := run.Launch
-	return l.endedToAsk() || run.JobHold().Put &&
-		(l.EndedHeld != "" || l.EndedPastHarness || result.AskedPastHarness) && !l.EndedAtTurnCap
+	switch {
+	case !ended:
+		return endNone
+	case l.EndedAtTurnCap:
+		return endTurnCap
+	case l.EndedHeld != "":
+		return endHeld
+	case l.EndedPastHarness || result.AskedPastHarness:
+		return endPastHarness
+	case run.Deadline.IsZero():
+		return endUnexplained
+	default:
+		return endDeadline
+	}
+}
+
+// spendsTurn reports whether the end spent what the run's turn may do, its cap
+// or its deadline: no resume could act on a person's answer, so a question put
+// to one is withdrawn rather than parked on (ADR-0213).
+func (e engineEnd) spendsTurn() bool { return e == endTurnCap || e == endDeadline }
+
+// keepsQuestion reports whether run's job, ended by the engine (end), parks on
+// its question: one it ended to ask, or one put to a person while held (claimed,
+// so its announcement may be out), at every end but one that spent the turn.
+// Any other question parks nothing ([withoutQuestion]); a put one is said
+// withdrawn in the run's report ([askedSaid]) and to the person
+// ([Coordinator.withdrawPut]).
+func keepsQuestion(run PendingRun, end engineEnd) bool {
+	return run.Launch.endedToAsk() || run.JobHold().putClaimed() && !end.spendsTurn()
 }
 
 // askedSaid is the question run's report names as asked when the engine ended
-// it ([cutShort]), saying a question put to a person is withdrawn with the run.
-func askedSaid(run PendingRun, result Result) string {
-	if run.Question == "" || !run.JobHold().Put || keepsQuestion(run, result) {
+// it (end, [cutShort]), saying a question put to a person is withdrawn.
+func askedSaid(run PendingRun, end engineEnd) string {
+	if run.Question == "" || !run.JobHold().putClaimed() || keepsQuestion(run, end) {
 		return run.Question
 	}
 	return run.Question + " (put to a person while the run was held, and withdrawn as it ended)"
@@ -158,7 +200,12 @@ func endedPastHarness(result Result, asked string) Result {
 }
 
 // endedByEngine is what a run ended for a reason this build does not know
-// reports: no cap is named, since none is known to have ended it.
+// reports: no cap is named, since none is known to have ended it. Reached only
+// where the box's host says it ended the job and no record this node read says
+// why: a newer build's reason, or a cap or held end recorded after this node
+// read the row. A person's stop never reaches it, since a stopped run's box is
+// read for its spend and never collected ([BoxReadStop]). An engine-side end,
+// so a question put to a person is kept, as a silent box keeps it.
 func endedByEngine(result Result, asked string) Result {
 	return cutShort(result, "the engine ended the run before it finished; what it had done by then is collected",
 		asked)

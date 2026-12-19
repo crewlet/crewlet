@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // heldAsking is a rig whose run t1 is held for a sub-agent and has asked a
@@ -17,8 +19,14 @@ import (
 // note 1, not yet taken.
 func heldAsking(t *testing.T) *coordRig {
 	t.Helper()
+	return heldAskingWith(t, func(*PendingRun) {})
+}
+
+// heldAskingWith is [heldAsking] of a run the case shapes before it is written.
+func heldAskingWith(t *testing.T, edit func(*PendingRun)) *coordRig {
+	t.Helper()
 	rig := newCoordRig(t)
-	rig.launch("t1")
+	rig.launchWith("t1", edit)
 	rig.coordinator.countRun("swe", StatusRunning)
 	state := JobRunning
 	rig.polls(&state)
@@ -308,41 +316,78 @@ func TestAReplyBeforeAHeldRunParksIsItsAnswer(t *testing.T) {
 	}
 }
 
-// A QUESTION PUT WHILE HELD OUTLIVES AN ENDING THAT CAN PARK ON IT: a box gone
-// silent, or a script past its harness, ends the job and the run parks on the
-// question the person already has, as a job that finishes does. A cap parks
-// nothing, so the run's report says the put question is withdrawn with it,
-// and the turn resumes carrying no question. So no relaunch ever reads a put
-// question still open as one answered ([PendingRun.AnsweredJob]).
+// A QUESTION PUT WHILE HELD OUTLIVES EVERY ENDING BUT ONE THAT SPENDS THE TURN:
+// a box gone silent, a script past its harness, or an end no record explains
+// ends the job and the run parks on the question the person already has, as a
+// job that finishes does; a put only claimed is finished under its own id, as
+// its announcement may be out. The turn cap and the wall-clock deadline spend
+// what the turn may do, so the run's report says the put question is withdrawn
+// and the turn resumes carrying none.
 //
-// Mutations: drop a put question at every engine ending; park one at the cap;
-// leave the withdrawal out of the report; announce it again at the park.
+// Mutations: drop a put question at every engine ending; park one at the cap or
+// the deadline; drop one an unexplained end ended; keep only a put marked; leave
+// the withdrawal out of the report; announce it again, or afresh, at the park.
 func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 	t.Parallel()
+	past := func(r *PendingRun) {
+		r.Deadline = fleettime.StoredDeadline(time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC))
+	}
+	elsewhere := func(r *PendingRun) { r.LaunchNode = "node-b" }
+	silent := func(rig *coordRig, launch string) (bool, error) {
+		return rig.pending.MarkEndedHeld(rig.t.Context(), "t1", launch, HeldSilent, 0)
+	}
+	capped := func(rig *coordRig, launch string) (bool, error) {
+		return rig.pending.MarkEndedAtTurnCap(rig.t.Context(), "t1", launch)
+	}
+	finished := func(*coordRig, string) (bool, error) { return true, nil }
 	for _, c := range []struct {
-		name  string
-		end   func(rig *coordRig, launch string) (bool, error)
-		parks bool
+		name      string
+		edit      func(*PendingRun)
+		end       func(rig *coordRig, launch string) (bool, error)
+		claimOnly bool // the put claimed, its mark never landed
+		working   bool // the job still works when it is collected
+		host      bool // the box's host says it ended the job
+		parks     bool
 	}{
-		{"its job finishing", func(*coordRig, string) (bool, error) { return true, nil }, true},
-		{"a box gone silent", func(rig *coordRig, launch string) (bool, error) {
-			return rig.pending.MarkEndedHeld(rig.t.Context(), "t1", launch, HeldSilent, 0)
-		}, true},
-		{"its turn cap", func(rig *coordRig, launch string) (bool, error) {
-			return rig.pending.MarkEndedAtTurnCap(rig.t.Context(), "t1", launch)
-		}, false},
+		{name: "its job finishing", end: finished, parks: true},
+		{name: "a box gone silent", end: silent, parks: true},
+		{name: "a box gone silent, its put only claimed", end: silent, claimOnly: true, parks: true},
+		{name: "an end no record explains", edit: elsewhere, end: finished, host: true, parks: true},
+		{name: "its turn cap", end: capped},
+		{name: "its turn cap, its put only claimed", end: capped, claimOnly: true},
+		{name: "its turn's deadline", edit: past, end: finished, working: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			rig := heldAsking(t)
+			edit := c.edit
+			if edit == nil {
+				edit = func(*PendingRun) {}
+			}
+			rig := heldAskingWith(t, edit)
+			if c.host {
+				rig.onNode(t, "node-a", endedElsewhere{Result{Text: "halfway through"}}, nil)
+			}
 			launch := rig.get("t1").LaunchID
-			if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+			if c.claimOnly {
+				if found, err := rig.pending.ClaimPut(t.Context(), "t1", launch); err != nil || found != HeldPutClaimed {
+					t.Fatalf("ClaimPut = %v, %v", found, err)
+				}
+			} else if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
 				t.Fatalf("PutHeld: %v", err)
 			}
+			put := rig.get("t1")
 			if ok, err := c.end(rig, launch); err != nil || !ok {
 				t.Fatalf("ending the job = %v, %v", ok, err)
 			}
-			rig.runner.PollFunc = nil
+			if !c.working {
+				rig.runner.PollFunc = nil
+			}
+			// THE ROW AS THE RESUMED TURN FINDS IT, before the turn's end takes it.
+			var stored atomic.Pointer[PendingRun]
+			rig.resumer.during = func(ctx context.Context, _ PendingRun) {
+				row := rig.getIn(ctx, "t1")
+				stored.Store(&row)
+			}
 			rig.runner.Finish(Result{Text: "halfway through"})
 			payload, ev := rig.completion("t1")
 			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
@@ -355,8 +400,10 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 					t.Errorf("resumed %d times, the run %q asking %q; want it parked on its put question",
 						len(calls), got.Status, got.Question)
 				}
-				if asked := rig.questions(); len(asked) != 1 || !asked[0].Held {
-					t.Errorf("announced %+v; want the question once, as it was put", asked)
+				want := heldPutEventID("t1", launch, rig.get("t1").JobHold().AskedAt)
+				if asked := rig.heldQuestions(); len(asked) != 1 || asked[0].ID != want || len(rig.questions()) != 1 {
+					t.Errorf("announced %d held (%v), %d in all; want the question once, under its put's id %v",
+						len(asked), asked, len(rig.questions()), want)
 				}
 				return
 			}
@@ -365,8 +412,34 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 					"was held, and withdrawn as it ended)") {
 				t.Fatalf("resumed %+v; want the turn back once, the put question said withdrawn", calls)
 			}
+			// THE STORED ROW, never the copy the resume was handed: a relaunch
+			// reads it, and one still asking reads the withdrawn job as answered.
+			if got := stored.Load(); got == nil {
+				t.Error("the resumed turn never read its row")
+			} else if got.Question != "" || got.JobHold().putClaimed() || got.QuestionWaits() {
+				t.Errorf("the row kept question %q, put %+v; want it cleared by the collection that withdrew it",
+					got.Question, got.JobHold())
+			}
+			want := withdrawnRecord(put)
+			if gone := rig.withdrawals(); len(gone) != 1 || gone[0].ID != want.id || !gone[0].Timestamp.Equal(want.at) {
+				t.Errorf("announced %d withdrawals (%v); want the question withdrawn once to the person, as %v at %v",
+					len(gone), gone, want.id, want.at)
+			}
 		})
 	}
+}
+
+// withdrawals is every `executor_answered` the rig published as withdrawn.
+func (r *coordRig) withdrawals() []*events.Event {
+	r.queue.mu.Lock()
+	defer r.queue.mu.Unlock()
+	var out []*events.Event
+	for _, p := range r.queue.published {
+		if a, ok := p.event.Data.(*types.ExecutorAnswered); ok && a.Outcome == types.AnswerWithdrawn {
+			out = append(out, p.event)
+		}
+	}
+	return out
 }
 
 // answeredEvents is every `executor_answered` the rig published as resumed.

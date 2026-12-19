@@ -16,6 +16,7 @@
   - `internal/config.TestAHeldRunIsAlwaysChecked`
   - `internal/sandbox.TestAHeldRunsQuestionIsPutOnceAcrossAFailedPublish`
   - `internal/sandbox.TestAHeldRunsAnswerIsResumedOnlyWhereItsAgentNeverHadIt`
+  - `internal/sandbox.TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -53,6 +54,15 @@ parked, is the agent's next note. A run that ends before its box records that
 note given is resumed with the answer instead, so the agent has it once, never
 twice. The question stays on the record until the box takes the answer, so a
 run that parks first still waits on it.
+
+**An end only the engine made keeps a question put; one that spends the turn
+withdraws it.** A box gone silent, a script past its harness, or an end no
+record explains parks the run on a question the person already has, even one
+whose put was claimed and never marked, since its announcement may be out. The
+turn cap and the wall-clock deadline leave no turn to act on an answer, so
+there the question is withdrawn: cleared from the record in the collection that
+ends the run, said in the run's report, and announced to the person once, as an
+answer recorded `withdrawn` that closes it.
 
 **A question only the run's end puts ends the hold**: a held call, or a
 person's question no landed report put. A report the engine turns away holds

@@ -2751,6 +2751,15 @@ type PendingStore interface {
 	// FALSE IS NOT AN ERROR: nothing was written.
 	TakeHeldAnswer(ctx context.Context, turnID, launch string, fence Fence) (bool, error)
 
+	// WithdrawQuestion clears, under the claim that collects job `launch`, what
+	// the job asked that the engine's ending withdrew ([keepsQuestion]): the
+	// question, held call and waits a park would read ([withoutQuestion]) and a
+	// held question's put, so the turn's next job is never taken for one whose
+	// question was answered ([PendingRun.AnsweredJob]). Only while the run is
+	// [StatusResumed] on that launch and the fence is the row's own lease or
+	// newer. FALSE IS NOT AN ERROR: nothing was written.
+	WithdrawQuestion(ctx context.Context, turnID, launch string, fence Fence) (bool, error)
+
 	// ClaimWaitOver claims a run waiting on what the engine answers
 	// ([PendingRun.EngineAnswers]) on that launch, with no answer and its resume
 	// not held, straight to [StatusResumed], recording the claim ([WaitOver],

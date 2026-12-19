@@ -1969,11 +1969,14 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	if err = c.drainCalls(ctx, run); err != nil {
 		return run, Result{}, false, c.collectFailed(ctx, run, err)
 	}
-	if ended && !keepsQuestion(run, result) {
+	if ended && !keepsQuestion(run, engineEndOf(run, result, ended)) {
 		// NO QUESTION, whatever it asked on its way: a run being stopped is not
 		// one a person's answer could continue ([endedAtDeadline]), so it is
-		// collected and resumed like any ending, nothing parked.
-		run = withoutQuestion(run)
+		// collected and resumed like any ending, nothing parked, and its row
+		// cleared of it ([Coordinator.withdrawAsked]).
+		if run, err = c.withdrawAsked(ctx, run); err != nil {
+			return run, Result{}, false, c.collectFailed(ctx, run, err)
+		}
 	}
 
 	// WRITTEN BEFORE THE TURN RESUMES, since its reviewer's send-back relaunches
@@ -2190,18 +2193,19 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	// it reads no row for what the host's store says (renew.go).
 	run.BoxAnswered, run.BoxHarnessEnd = true, result.HarnessEnd
 	readTheBox(ctx)
-	asked := askedSaid(run, result)
-	switch {
-	case !ended:
-	case run.Launch.EndedAtTurnCap:
+	end := engineEndOf(run, result, ended)
+	asked := askedSaid(run, end)
+	switch end {
+	case endNone:
+	case endTurnCap:
 		result = endedAtTurnCap(result, run.Launch.TurnCap, asked)
-	case run.Launch.EndedHeld != "":
+	case endHeld:
 		result = endedHeld(result, run.Launch, asked)
-	case run.Launch.EndedPastHarness || result.AskedPastHarness:
+	case endPastHarness:
 		result = endedPastHarness(result, asked)
-	case run.Deadline.IsZero():
+	case endUnexplained:
 		result = endedByEngine(result, asked)
-	default:
+	case endDeadline:
 		result = endedAtDeadline(result, run.Deadline.Shown(), asked)
 	}
 	if ended {
@@ -3016,12 +3020,13 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 	// across engines: the park moves the run to awaiting on its row alone,
 	// which every live view reads back (ADR-0213).
 	heldAnswered := run.HeldAnswerUntaken()
-	announced := heldAnswered || run.JobHold().Put
+	h := run.JobHold()
+	announced := heldAnswered || h.Put
 	// THE ANCHOR, taken BEFORE the announcement: nobody can answer before this
 	// instant, so an earlier reply is not its answer ([PendingRun.AskedAt]). A
 	// question put while held keeps the instant it was put at.
 	asked := c.now()
-	if run.JobHold().Put && !run.AskedAt.IsZero() {
+	if h.Put && !run.AskedAt.IsZero() {
 		asked = run.AskedAt
 	}
 	announcement := askedAnnouncement(run)
@@ -3029,6 +3034,13 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 		TraceID: run.TraceID, ParentSpanID: run.SpanID,
 	})
 	ev.Source = run.Role
+	if !announced && h.putClaimed() {
+		// A PUT CLAIMED AND NEVER MARKED, its announcement perhaps out: finished
+		// here under the put's own id, which collapses with any copy, and
+		// anchored at its claim ([Coordinator.PutHeld]).
+		announcement, ev = heldPutEvent(run)
+		asked = h.PutAt.Shown()
+	}
 	if err := c.announceUnlessAnnounced(ctx, announced, announcement, ev); err != nil {
 		if unclaimErr := c.unclaim(ctx, run, parkUnannouncedDetail); unclaimErr != nil {
 			//nolint:nilerr // Deliberate, as at the record below: the

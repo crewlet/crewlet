@@ -1486,6 +1486,13 @@ func (s *refusingStore) TakeHeldAnswer(ctx context.Context, turnID, launch strin
 	return s.inner.TakeHeldAnswer(ctx, turnID, launch, fence)
 }
 
+func (s *refusingStore) WithdrawQuestion(ctx context.Context, turnID, launch string, fence Fence) (bool, error) {
+	if s.called("WithdrawQuestion") {
+		return false, errRefusedCall
+	}
+	return s.inner.WithdrawQuestion(ctx, turnID, launch, fence)
+}
+
 func (s *refusingStore) ClaimWaitOver(ctx context.Context, turnID, launch string, fence Fence,
 ) (PendingRun, bool, error) {
 	if s.called("ClaimWaitOver") {

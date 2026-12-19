@@ -274,3 +274,53 @@ func testAQuestionInAHeldAnswersTurnIsPutAndAnsweredAfresh(t *testing.T, s sandb
 			row.ParkedCalls, row.JobHold())
 	}
 }
+
+// WHAT A JOB ASKED THAT ITS ENDING WITHDREW IS CLEARED UNDER THE CLAIM THAT
+// COLLECTS IT, and nowhere else: the question, its put and every wait a park
+// would read, so the turn's next job is never taken for one whose question was
+// answered ([sandbox.PendingRun.AnsweredJob]). Never on a row no claim collects,
+// never another job's, never twice.
+//
+// Mutations: clear it on the running row; clear another job's; keep the put;
+// answer true with nothing to clear.
+func testAWithdrawnQuestionIsClearedUnderItsCollectionsClaim(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	launch := mustLaunched(t, s, run("t1"))
+	if got, err := s.RecordAsk(ctx, "t1", launch, branchAsk()); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %q, %v", got, err)
+	}
+	if got, err := s.ClaimPut(ctx, "t1", launch); err != nil || got != sandbox.HeldPutClaimed {
+		t.Fatalf("ClaimPut = %q, %v", got, err)
+	}
+	if ok, err := s.MarkPut(ctx, "t1", launch, sandbox.Audience{Handles: []string{"cto"}}, base); err != nil || !ok {
+		t.Fatalf("MarkPut = %v, %v", ok, err)
+	}
+	withdraw := func(job string) bool {
+		t.Helper()
+		row := mustGetIn(ctx, t, s, "t1")
+		ok, err := s.WithdrawQuestion(ctx, "t1", job, sandbox.Fence{Owner: row.Owner, Epoch: row.OwnerEpoch})
+		if err != nil {
+			t.Fatalf("WithdrawQuestion: %v", err)
+		}
+		return ok
+	}
+	if withdraw(launch) {
+		t.Error("a question was withdrawn on a row no claim collects")
+	}
+	mustClaim(t, s, "t1")
+	if withdraw("another-job") {
+		t.Error("another job's question was withdrawn")
+	}
+	if !withdraw(launch) {
+		t.Fatal("the question was not withdrawn under the claim that collects it")
+	}
+	row := mustGet(t, s, "t1")
+	if h := row.JobHold(); row.Question != "" || row.Decision != nil || h.Put || !h.PutAt.IsZero() ||
+		row.QuestionWaits() {
+		t.Errorf("the withdrawal left question %q, decision %v, put %v at %v; want nothing asked",
+			row.Question, row.Decision, h.Put, h.PutAt)
+	}
+	if withdraw(launch) {
+		t.Error("a question was withdrawn twice")
+	}
+}
