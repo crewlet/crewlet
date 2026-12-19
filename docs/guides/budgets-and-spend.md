@@ -191,6 +191,8 @@ Every figure that sums runs carries how many of them were not read whole (`gappe
 - `reply dropped for a newer message`;
 - `sub-agent cut while working`, where a person or a limit stopped the run.
 
+Nor does `memory requests uncounted`, the requests of a harness's own memory pass that no run's record counts: the harness's documented behaviour, not a fault, and stated on its section of the [code sandbox page](../concepts/code-sandbox.md). Its figure still reads "at least" it.
+
 A run its harness's own cap, or its runner's, stopped there was stopped, even where its collection then counts it past that cap ([What ends a run](../concepts/code-sandbox.md#what-ends-a-run-each-launch-is-published-as-its-own-record)).
 
 Every other gap raises it, a lost request of a stopped run included, and so does the same cut made by a crash or by the kernel ending the run for its memory. So does any gap of a run Crewlet had to kill with its script, stopped or not: even the requests it finished may be uncounted.
@@ -267,7 +269,7 @@ Every other harness lets the reply end, and both are charged (measured on the re
 
 **Known limit:** a message that reaches Codex while it waits to retry a request the vendor kept refusing (a 500, past its HTTP client's own retries) marks the run as well, though nothing was billed: its figure then reads "at least" where it was exact. This is read in Codex's source, not measured.
 
-**A run is marked once, for one reason, and a reason that raises nothing never hides one that raises `spend_unread`.** Where several hold, it names one that always raises first: a request lost and sent again, lost requests not read on this release, a recall log missing, or a record refused. Then, in this order: `sub-agent cut while working`, where a request was still unanswered as the run ended with a subagent at work; a request still unanswered with none at work; a side request given up; and a reply dropped.
+**A run is marked once, for one reason, and a reason that raises nothing never hides one that raises `spend_unread`.** Where several hold, it names one that always raises first: a request lost and sent again, lost requests not read on this release, a recall log missing, or a record refused. Then, in this order: `sub-agent cut while working`, where a request was still unanswered as the run ended with a subagent at work; a request still unanswered with none at work; a side request given up; and a reply dropped. Memory uncounted is named only where no other gap holds.
 
 **A run killed outright**, its script with it, leaves only what its stream and its harness had written, and is marked unknown, or cut where its stream states part of what it spent: by the same reading where the stream carries it, else `request record not read before its script ended`, `result line missing` (Claude Code) or `closing report missing` (OpenCode). Where Crewlet killed it, because its script outlived a stop, a cap or a deadline, those read `closing record lost when its job was killed`, and the node logs the kill (`sandbox_job_killed`).
 

@@ -9,15 +9,16 @@ import (
 
 // A GAP THE RUN'S OWN END MAKES IS EXPECTED, AND NO OTHER: on the record of a
 // launch a person stopped, in its first request or after an answer, one its own
-// cap's enforcer stopped, past its cap too, and one a message reached as the
-// model answered. A lost request is not, nor is the same
+// cap's enforcer stopped, past its cap too, one a message reached as the model
+// answered, and one its harness's memory pass spent uncounted (ADR-0211). A lost
+// request is not, nor is an unread usage total, nor the same
 // cut made by the kernel's kill or a crash, even where the stop came after, nor
 // any gap of a job killed with its script, whose finished requests may be unread:
 // that reads as the kill.
 //
 // Mutation: expect every interruption, every gap of a stopped run or a killed
-// script's; name a kill as its runner does; judge a cap's stop by the verdict
-// on the count; or leave the verdict off the record, and a row goes red.
+// script's, or no memory gap; name a kill as its runner does; judge a cap's stop
+// by the verdict on the count; or leave the verdict off the record: a row is red.
 func TestAGapItsRunsOwnEndMakesIsExpected(t *testing.T) {
 	t.Parallel()
 	cut := func(why types.SpendGapWhy) Result {
@@ -55,6 +56,10 @@ func TestAGapItsRunsOwnEndMakesIsExpected(t *testing.T) {
 		"finished, a recall's log gone": {false, cut(types.SpendWhyRecallLogMissing), "", false},
 		"killed, a side request out":    {true, with(cut(types.SpendWhySideUnanswered), noScript), "", false},
 		"a message mid-reply":           {false, cut(types.SpendWhyReplyDropped), "", true},
+		"memory uncounted":              {false, cut(types.SpendWhyMemoryUncounted), "", true},
+		"stopped, memory uncounted":     {true, with(cut(types.SpendWhyMemoryUncounted), asked), "", true},
+		"killed, memory uncounted":      {true, with(cut(types.SpendWhyMemoryUncounted), noScript), "", false},
+		"a usage total unread":          {false, cut(types.SpendWhyUsageTotalUnread), "", false},
 		"a request lost":                {false, cut(types.SpendWhyRequestLost), "", false},
 		"a release not read":            {false, cut(types.SpendWhyLostUnread), "", false},
 		"finished, a sub-agent cut":     {false, cut(types.SpendWhySubagentCut), "", false},
