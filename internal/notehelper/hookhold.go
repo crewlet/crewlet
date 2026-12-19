@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -441,14 +440,14 @@ func startBeat(self func(context.Context, ...string) (*exec.Cmd, error)) func(co
 
 // stopBeat ends the beat path names, waiting [hookBeatGone] for it to say so by
 // removing path after its last try, then killing it. A process of that id that
-// is no beat, an earlier one's id taken again, is left alone.
+// is no beat of path's, an earlier one's id taken again, is left alone.
 func stopBeat(path string) {
 	raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
 	if err != nil {
 		return
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil || pid <= 0 || !isBeat(pid) {
+	if err != nil || pid <= 0 || !isBeat(pid, path) {
 		_ = os.Remove(path)
 		return
 	}
@@ -470,11 +469,12 @@ func stopBeat(path string) {
 	_ = os.Remove(path)
 }
 
-// isBeat reports whether process pid runs hook-beat, by its command line:
-// /proc's, else ps's (`ps -o args= -p`, a darwin box's). A ps without -p
-// (busybox's) answers nothing, so an earlier one's id taken again is never
-// taken for a beat.
-func isBeat(pid int) bool { return beatIn("/proc", pid, psArgs) }
+// isBeat reports whether process pid runs hook-beat named by path (-beat), by
+// its command line: /proc's, else ps's (`ps -o args= -p`, a darwin box's). A
+// ps without -p (busybox's) answers nothing, so an earlier one's id taken
+// again is never taken for a beat, nor is another box's beat, which a Direct
+// box on the same host may run under that id.
+func isBeat(pid int, path string) bool { return beatIn("/proc", pid, path, psArgs) }
 
 // psArgs is the command line ps lists for process pid, within the wait a
 // beat's end is given ([hookBeatGone]).
@@ -486,13 +486,15 @@ func psArgs(pid int) ([]byte, error) {
 
 // beatIn is [isBeat] with proc the kernel's process table and ps the command
 // line ps lists for a pid.
-func beatIn(proc string, pid int, ps func(int) ([]byte, error)) bool {
+func beatIn(proc string, pid int, path string, ps func(int) ([]byte, error)) bool {
 	raw, err := os.ReadFile(filepath.Join(proc, strconv.Itoa(pid), "cmdline")) //nolint:gosec // a pid's own record
 	if err == nil {
-		return strings.Contains(string(raw), "\x00hook-beat\x00")
+		line := "\x00" + string(raw)
+		return strings.Contains(line, "\x00hook-beat\x00") && strings.Contains(line, "\x00-beat\x00"+path+"\x00")
 	}
 	out, err := ps(pid)
-	return err == nil && slices.Contains(strings.Fields(string(out)), "hook-beat")
+	line := " " + strings.TrimSpace(string(out)) + " "
+	return err == nil && strings.Contains(line, " hook-beat ") && strings.Contains(line, " -beat "+path+" ")
 }
 
 // runHookBeat is -adapter hook-beat: a turn's beat for a run whose agent rests
