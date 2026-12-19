@@ -454,12 +454,71 @@ type runEnv struct {
 	facted []string
 }
 
+// declaredLayer is one name a launch's own layers set: its declared value,
+// unresolved, and what declared it.
+type declaredLayer struct {
+	value, path, where string
+	optional, fact     bool
+}
+
+// declaredEnv is every name a launch's own layers set, each with the value and
+// the layer that win it, later winning: identity, setup steps, the seat's env,
+// less the names an integration's credential takes. THE ONE MERGE:
+// [Engine.runEnvironment] resolves on top of it, and a judgment of what a run
+// gets ([Engine.vendorMemory]) reads it, so neither keeps an order of its own.
+// It mints and resolves nothing.
+func declaredEnv(seat *org.Role, settings *org.RoleSandbox, defaults []sandbox.SetupStep,
+	boxDefaults []seataccess.BoxDefault) map[string]declaredLayer {
+	merged := map[string]declaredLayer{}
+	if handle := seat.Handle(); handle != "" {
+		merged["CREWLET_AGENT_HANDLE"] = declaredLayer{value: handle, path: "role.handle", fact: true}
+	}
+	if email := seat.Email; email != "" {
+		merged["CREWLET_AGENT_EMAIL"] = declaredLayer{value: email, path: "role.email", fact: true}
+	}
+	for i, step := range boxSetup(defaults, settings) {
+		where := stepOptionalKeys(step.Name, i < len(defaults))
+		for key, value := range step.Env {
+			merged[key] = declaredLayer{value: value, path: step.Name + ".env." + key, where: where,
+				optional: slices.Contains(step.OptionalKeys, key)}
+		}
+	}
+	if settings != nil {
+		for key, value := range settings.Env {
+			merged[key] = declaredLayer{value: value, path: "role.sandbox.env." + key,
+				where: "role.sandbox.optional_keys", optional: slices.Contains(settings.OptionalKeys, key)}
+		}
+	}
+	// THE INTEGRATIONS' CREDENTIALS TAKE THEIR NAMES from every layer above.
+	for _, d := range boxDefaults {
+		if d.Credential {
+			delete(merged, d.Env)
+		}
+	}
+	return merged
+}
+
+// resolvedValues is each name of a [declaredEnv] whose references all resolve
+// on resolver, with its value resolved: the names a launch resolving on it
+// puts in the box, and their values ([Engine.runEnvironment]). A name that
+// resolves to nothing is left out, as the launch leaves it out (its gap, or
+// quietly under optional_keys).
+func resolvedValues(resolver *config.Resolver, merged map[string]declaredLayer) map[string]string {
+	out := make(map[string]string, len(merged))
+	for key, l := range merged {
+		if len(resolver.Missing(l.value)) == 0 {
+			out[key] = resolver.Value(l.value)
+		}
+	}
+	return out
+}
+
 // runEnvironment is one launch's environment and provisioning: the setup steps
 // and the run environment. Nil-safe on the seat's settings and on c.
 //
 // The engine adds no credential but the integrations' ([seataccess.BoxSet.Credentials]),
-// which win a name over any layer ([BoxCredentialWarnings]). Precedence, later
-// winning: identity, setup steps, the seat's env. Gitlet access (ADR-0093) joins
+// which win a name over any layer ([BoxCredentialWarnings]). The layers'
+// precedence is [declaredEnv]'s, resolved here. Gitlet access (ADR-0093) joins
 // the LAUNCH's environment once the store names the job.
 //
 // RESOLVED EXACTLY ONCE, here: Tier B keeps references verbatim, and resolving
@@ -475,40 +534,12 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 	resolver, token := e.seatResolver(ctx, c, seat, runTokenLife)
 	setup := boxSetup(defaults, settings)
 
-	// THE LAYERS, each value with what declared it.
-	type layered struct {
-		value, path, where string
-		optional, fact     bool
-	}
-	merged := map[string]layered{}
-	if handle := seat.Handle(); handle != "" {
-		merged["CREWLET_AGENT_HANDLE"] = layered{value: handle, path: "role.handle", fact: true}
-	}
-	if email := seat.Email; email != "" {
-		merged["CREWLET_AGENT_EMAIL"] = layered{value: email, path: "role.email", fact: true}
-	}
-	for i, step := range setup {
-		where := stepOptionalKeys(step.Name, i < len(defaults))
-		for key, value := range step.Env {
-			merged[key] = layered{value: value, path: step.Name + ".env." + key, where: where,
-				optional: slices.Contains(step.OptionalKeys, key)}
-		}
-	}
-	if settings != nil {
-		for key, value := range settings.Env {
-			merged[key] = layered{value: value, path: "role.sandbox.env." + key,
-				where: "role.sandbox.optional_keys", optional: slices.Contains(settings.OptionalKeys, key)}
-		}
-	}
-
-	// THE INTEGRATIONS' CREDENTIALS TAKE THEIR NAMES from every layer above,
-	// and their files their paths from every step.
+	// THE LAYERS, each value with what declared it, and the integrations'
+	// credential files their paths from every step.
+	merged := declaredEnv(seat, settings, defaults, boxDefaults)
 	owned := map[string]bool{}
 	for _, d := range boxDefaults {
-		switch {
-		case d.Credential:
-			delete(merged, d.Env)
-		case d.File != nil && d.File.Credential():
+		if d.File != nil && d.File.Credential() {
 			owned[boxPath(d.File.Path)] = true
 		}
 	}
