@@ -20,7 +20,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
-	"github.com/crewlet/crewlet/internal/store"
 )
 
 // A SESSION STORE IS REBUILT THROUGH THE DRIVER, never rewritten in place
@@ -80,9 +79,18 @@ func storeExt(name string) bool {
 // the redaction's refusal ([errRedaction]), so the session is stamped with
 // the reason and not kept.
 func errStoreRefused(name, why string, args ...any) error {
-	return fmt.Errorf("%w: the session store %s is not kept: %s", errRedaction, memberNamed(name),
-		fmt.Sprintf(why, args...))
+	return &storeRefusal{name: name, why: fmt.Sprintf(why, args...)}
 }
+
+// storeRefusal is [errStoreRefused]'s error: the store's name and why, which
+// a rebuild's child answers with ([storeRebuildAnswer]).
+type storeRefusal struct{ name, why string }
+
+func (r *storeRefusal) Error() string {
+	return fmt.Sprintf("%v: the session store %s is not kept: %s", errRedaction, memberNamed(r.name), r.why)
+}
+
+func (r *storeRefusal) Unwrap() error { return errRedaction }
 
 // storeAside is a take's stores and their logs, each set aside gzipped as the
 // spool writes, in a directory of its own in the take's spool directory and
@@ -427,43 +435,24 @@ type storeObject struct {
 }
 
 // rebuildStore rebuilds the store e holds, its log replayed, into a fresh file
-// through the driver, and writes that file to dst: its page size, every table
-// with every row at its own rowid and each value scrubbed at its own length
-// ([scrubStoreValue]), every index, view and trigger, its
-// user_version and application_id; then the file is checked
-// ([checkRebuilt]). Every refusal names why ([errStoreRefused]).
+// through the driver, in a process of its own ([rebuildInChild]), and writes
+// that file to dst: its page size, every table with every row at its own
+// rowid and each value scrubbed at its own length ([scrubStoreValue]), every
+// index, view and trigger, its user_version and application_id; then the
+// engine checks the file ([checkRebuilt]). Every refusal names why
+// ([errStoreRefused]).
 func rebuildStore(ctx context.Context, e *asideStore, dst io.Writer, s scrubber, ended func() error) error {
-	pageSize, err := readStoreHeader(e.name, e.storePath())
-	if err != nil {
-		return err
-	}
-	from, err := store.OpenForeign(ctx, e.storePath())
-	if err != nil {
-		return refusedRead(e, err)
-	}
-	defer func() { _ = from.Close() }()
-	copied, err := store.CreateForeign(ctx, e.copyPath())
-	if err != nil {
-		return err
-	}
-	r := &rebuild{e: e, from: from, to: copied, s: s, ended: ended, room: e.storeN + e.logN +
-		executorkeep.StoreLogMaxBytes, marks: &storeMarkers{of: map[string]int{}}}
+	copyLog := e.copyPath() + storeLogSuffix
 	defer func() {
-		for _, p := range []string{e.copyPath(), e.copyPath() + storeLogSuffix} {
+		for _, p := range []string{e.copyPath(), copyLog} {
 			_ = os.Remove(p)
 		}
 	}()
-	err = r.run(ctx, pageSize)
-	if cerr := copied.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = r.account(ctx)
-	}
-	if err != nil {
+	room := e.storeN + e.logN + executorkeep.StoreLogMaxBytes
+	if err := rebuildInChild(ctx, e, storeRebuildLimitsOf(room), s); err != nil {
 		return err
 	}
-	if err = checkRebuilt(e.name, e.copyPath(), s); err != nil {
+	if err := checkRebuilt(e.name, e.copyPath(), s); err != nil {
 		return err
 	}
 	f, err := os.Open(e.copyPath())
@@ -554,7 +543,7 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 	}
 	for _, o := range objects {
 		if o.kind == "table" {
-			if err = r.exec(ctx, o.sql.String); err != nil {
+			if err = r.exec(ctx, o); err != nil {
 				return err
 			}
 		}
@@ -572,7 +561,7 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 	for _, kind := range []string{"index", "view", "trigger"} {
 		for _, o := range objects {
 			if o.kind == kind && o.sql.Valid {
-				if err = r.exec(ctx, o.sql.String); err != nil {
+				if err = r.exec(ctx, o); err != nil {
 					return err
 				}
 			}
@@ -652,55 +641,21 @@ func (r *rebuild) schema(ctx context.Context) ([]storeObject, error) {
 }
 
 // autoincrementTable says whether a table's CREATE text declares an
-// AUTOINCREMENT column: the keyword as a word of the text, never within a
-// string, a quoted name or a comment, where the text may spell it as anything.
+// AUTOINCREMENT column: the keyword as a word of the text ([sqlToken]), never
+// within a string, a quoted name or a comment, where the text may spell it as
+// anything.
 func autoincrementTable(create string) bool {
 	for i := 0; i < len(create); {
-		c, rest := create[i], create[i:]
-		switch {
-		case c == '\'' || c == '"' || c == '`':
-			i = quotedEnd(create, i)
-		case c == '[':
-			i = closedAt(create, i+1, "]")
-		case strings.HasPrefix(rest, "--"):
-			i = closedAt(create, i+2, "\n")
-		case strings.HasPrefix(rest, "/*"):
-			i = closedAt(create, i+2, "*/")
-		case sqlWordByte(c):
-			j := i
-			for j < len(create) && sqlWordByte(create[j]) {
-				j++
-			}
-			if strings.EqualFold(create[i:j], "AUTOINCREMENT") {
-				return true
-			}
-			i = j
-		default:
-			i++
+		_, word, next, ok := sqlToken(create, i)
+		if !ok {
+			return false
 		}
+		if strings.EqualFold(word, "AUTOINCREMENT") {
+			return true
+		}
+		i = next
 	}
 	return false
-}
-
-// quotedEnd is where the text quoted at i ends, past its closing quote. A
-// quote doubled within it reads as the text closed and opened again, which
-// leaves the same words outside it.
-func quotedEnd(text string, i int) int {
-	return closedAt(text, i+1, text[i:i+1])
-}
-
-// closedAt is where text from i ends, past the first end after it, or the
-// text's end.
-func closedAt(text string, i int, end string) int {
-	if j := strings.Index(text[i:], end); j >= 0 {
-		return i + j + len(end)
-	}
-	return len(text)
-}
-
-// sqlWordByte says whether c is part of a bare word of SQL text.
-func sqlWordByte(c byte) bool {
-	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
 }
 
 // carrySequences sets each AUTOINCREMENT table's sequence in the copy to the
@@ -775,12 +730,17 @@ func withoutRowid(create string) bool {
 	return strings.Contains(strings.ToUpper(strings.Join(strings.Fields(opts), " ")), "WITHOUT ROWID")
 }
 
-// exec runs a schema statement of the store's on the copy, its text scrubbed
-// as a value is.
-func (r *rebuild) exec(ctx context.Context, text string) error {
-	scrubbed, err := scrubStoreValue([]byte(text), r.s, r.marks)
+// exec runs a schema row of the store's on the copy, its text scrubbed as a
+// value is and refused unless it is one statement making an object of its
+// row's kind ([oneStatementOf]).
+func (r *rebuild) exec(ctx context.Context, o storeObject) error {
+	scrubbed, err := scrubStoreValue([]byte(o.sql.String), r.s, r.marks)
 	if err != nil {
 		return err
+	}
+	if !oneStatementOf(o.kind, string(scrubbed)) {
+		return errStoreRefused(r.e.name, "its %s %s is not one statement making a %s", keptString(r.s, o.kind),
+			keptString(r.s, o.name), keptString(r.s, o.kind))
 	}
 	if _, err = r.to.ExecContext(ctx, string(scrubbed)); err != nil {
 		return r.refused(err)
@@ -789,7 +749,8 @@ func (r *rebuild) exec(ctx context.Context, text string) error {
 }
 
 // refused is a statement on the copy the copy refused: two values the scrub
-// made equal colliding in a unique column, or else what the driver said.
+// made equal colliding in a unique column, a copy past its pages or a file
+// past its room (the child's file-size limit), or else what the driver said.
 func (r *rebuild) refused(err error) error {
 	if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return errStoreRefused(r.e.name, "two of its values the scrub made equal collide in a unique column: %v", err)
@@ -797,6 +758,10 @@ func (r *rebuild) refused(err error) error {
 	if strings.Contains(err.Error(), "database or disk is full") {
 		return errStoreRefused(r.e.name, "its copy would pass the %d bytes a store is rebuilt within",
 			executorkeep.StoreMaxBytes)
+	}
+	if strings.Contains(err.Error(), "file too large") {
+		return errStoreRefused(r.e.name, "its copy or the copy's log would pass the %d bytes its rebuild holds "+
+			"for them", r.room)
 	}
 	return errStoreRefused(r.e.name, "its copy refused %v", err)
 }

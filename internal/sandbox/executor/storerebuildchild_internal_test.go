@@ -1,0 +1,170 @@
+package executor
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/nativelib"
+)
+
+// A SCHEMA ROW RUNS ONLY AS ONE STATEMENT MAKING AN OBJECT OF ITS KIND, read
+// as SQLite reads where a statement ends: a `;` in a string, a quoted name, a
+// comment or a trigger's body ends none, and anything past the statement, a
+// statement of another kind, a TEMP object, an unclosed quote or comment and
+// a trigger left open are refused.
+//
+// Mutations, each red: let a statement end mid-text; skip the check that the
+// text is whole; skip the kind; read through brackets, quotes or comments as
+// bare text; take an unclosed one as closed.
+func TestASchemaRowRunsOnlyAsOneStatementOfItsKind(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		kind, text string
+		want       bool
+	}{
+		{"table", "CREATE TABLE t(a)", true},
+		{"table", "create table \"x;y\"(a DEFAULT ';', `b;` /* ; */ -- ;\n)", true},
+		{"table", "CREATE TABLE [a;b](c)", true},
+		{"table", "CREATE TABLE t(a) -- the end", true},
+		{"index", "CREATE INDEX i ON t(a)", true},
+		{"index", "CREATE UNIQUE INDEX i ON t(a)", true},
+		{"view", "CREATE VIEW v AS SELECT ';' FROM t", true},
+		{"trigger", "CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; DELETE FROM t; END", true},
+		{"table", "CREATE TABLE t(a); VACUUM INTO '/elsewhere'", false},
+		{"table", "CREATE TABLE t(a);", false},
+		{"table", ";CREATE TABLE t(a)", false},
+		{"trigger", "CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT 1; END; ATTACH '/elsewhere' AS y", false},
+		{"trigger", "CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT 1;", false},
+		{"table", "VACUUM INTO '/elsewhere'", false},
+		{"table", "CREATE INDEX i ON t(a)", false},
+		{"index", "CREATE TABLE t(a)", false},
+		{"table", "CREATE TEMP TABLE t(a)", false},
+		{"table", "EXPLAIN CREATE TABLE t(a)", false},
+		{"view", "CREATE VIEW v AS SELECT 'a", false},
+		{"table", "CREATE TABLE t(a) /* ;", false},
+		{"table", "CREATE TABLE [t(a)", false},
+		{"sequence", "CREATE TABLE t(a)", false},
+	} {
+		if got := oneStatementOf(c.kind, c.text); got != c.want {
+			t.Errorf("%q as a %s: one statement of its kind %v, want %v", c.text, c.kind, got, c.want)
+		}
+	}
+}
+
+// forgedStore is the fixture name with its placeholder path (gen.py's PATH)
+// put to out, at the same length, so its record still reads.
+func forgedStore(t *testing.T, name, out string) string {
+	t.Helper()
+	const placeholder = 200
+	if len(out) > placeholder {
+		t.Fatalf("a path of %d bytes does not fit the fixture's %d", len(out), placeholder)
+	}
+	padded := strings.Repeat("/", placeholder-len(out)) + out
+	return strings.ReplaceAll(storeFixture(t, name), strings.Repeat("P", placeholder), padded)
+}
+
+// A STORE'S SCHEMA REACHES NO OTHER FILE: a row carrying a second statement
+// (a VACUUM INTO, an ATTACH), a row that is no CREATE, and a CHECK loading an
+// extension each refuse the store, and nothing is written where they name.
+//
+// Mutation, red: run a schema row without its one-statement check.
+func TestAStoreWhoseSchemaReachesAnotherFileIsRefused(t *testing.T) {
+	t.Parallel()
+	for fixture, says := range map[string]string{
+		"tail-vacuum.store":     "is not one statement making a table",
+		"tail-attach.store":     "is not one statement making a table",
+		"kind-vacuum.store":     "is not kept",
+		"check-extension.store": "extension",
+	} {
+		out := filepath.Join(t.TempDir(), "elsewhere.db")
+		_, _, err := scrubbedStores(t, []tarMember{storeFile("x.db", forgedStore(t, fixture, out))},
+			[]string{storeValue}, &storeRoom{}, nil)
+		if err == nil || !errors.Is(err, errRedaction) || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: the scrub ended %v, want a refusal saying %q", fixture, err, says)
+		}
+		if _, statErr := os.Stat(out); statErr == nil {
+			t.Errorf("%s: its schema wrote %s", fixture, out)
+		}
+	}
+}
+
+// childRebuilt is the fixture name rebuilt by the child under l, and the
+// largest file it left.
+func childRebuilt(t *testing.T, name string, l storeRebuildLimits) (largest int64, err error) {
+	t.Helper()
+	e := &asideStore{name: "x.db", dir: t.TempDir()}
+	if err := os.WriteFile(e.storePath(), []byte(storeFixture(t, name)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = rebuildInChild(t.Context(), e, l, newScrubber([]string{storeValue}))
+	return max(fileBytes(e.copyPath()), fileBytes(e.copyPath()+storeLogSuffix)), err
+}
+
+// A BOMB IN A STORE'S SCHEMA ENDS THE CHILD, NEVER THE ENGINE: a CHECK taking
+// half a gigabyte is refused once it passes the child's address space, and
+// kept where that space holds it; a CHECK taking CPU time row by row is
+// refused at the child's CPU time, and at its life where its CPU time is
+// longer; a copy past its room is refused, no file of it written past it.
+//
+// Mutations, each red: set no address-space limit; set no CPU limit; give the
+// child no life; set no file-size limit.
+func TestABombInAStoresSchemaEndsTheChildNotTheEngine(t *testing.T) {
+	t.Parallel()
+	limits := func(room int64, address uint64, cpu, life time.Duration) storeRebuildLimits {
+		return storeRebuildLimits{room: room, addressBytes: address, cpu: cpu, life: life}
+	}
+	for _, c := range []struct {
+		name, fixture string
+		l             storeRebuildLimits
+		says          string
+	}{
+		{"half a gigabyte past the address space", "check-memory.store",
+			limits(8<<20, 256<<20, time.Minute, time.Minute), "ended without an answer"},
+		{"rows past the CPU time", "check-cpu.store", limits(8<<20, 1<<30, 2*time.Second, time.Hour),
+			"ran past the 2s of CPU time"},
+		{"rows past its life", "check-cpu.store", limits(8<<20, 1<<30, time.Hour, 2*time.Second),
+			"ran past the 2s"},
+		{"a copy past its room", "agy-1.5.30.store", limits(16<<10, 1<<30, time.Minute, time.Minute),
+			"its rebuild holds for them"},
+	} {
+		largest, err := childRebuilt(t, c.fixture, c.l)
+		if err == nil || !errors.Is(err, errRedaction) || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: the child ended %v, want a refusal saying %q", c.name, err, c.says)
+		}
+		if largest > c.l.room {
+			t.Errorf("%s: the child wrote a file of %d bytes, past its room of %d", c.name, largest, c.l.room)
+		}
+	}
+	if _, err := childRebuilt(t, "check-memory.store", limits(8<<20, 1<<30, time.Minute, time.Minute)); err != nil {
+		t.Errorf("half a gigabyte within the address space: %v, want the store kept", err)
+	}
+}
+
+// THE CHILD IS HANDED NOTHING OF THE ENGINE'S ENVIRONMENT but where the
+// driver's library is cached, and runs in the store's own directory: a value
+// the scrub takes out rides only its request, never its environment or
+// arguments.
+func TestAStoresRebuildIsHandedNoEnvironmentOfTheEngines(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cmd, err := storeRebuildCmd(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{nativelib.CacheEnv + "=" + nativelib.CacheRoot()}; !slices.Equal(cmd.Env, want) {
+		t.Errorf("the child's environment is %q, want %q", cmd.Env, want)
+	}
+	if cmd.Dir != dir || !slices.Equal(cmd.Args[1:], []string{StoreRebuildCommand}) {
+		t.Errorf("the child runs %q in %s, want %q in %s", cmd.Args[1:], cmd.Dir, StoreRebuildCommand, dir)
+	}
+	var out bytes.Buffer
+	if err := RunStoreRebuild([]string{"x"}, strings.NewReader("{}"), &out); err == nil || out.Len() != 0 {
+		t.Errorf("a child given an argument ran: %v, %q", err, out.String())
+	}
+}

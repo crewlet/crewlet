@@ -486,10 +486,17 @@ func newScrubber(values []string) scrubber {
 			}
 		}
 	}
+	slices.SortStableFunc(olds, func(a, b string) int { return len(b) - len(a) })
+	return scrubberOf(olds)
+}
+
+// scrubberOf is the scrubber taking out olds, the values as [newScrubber]
+// gathers them, longest first: so a store's rebuild, in a process of its own,
+// takes out exactly the values its take does ([valueTable.olds]).
+func scrubberOf(olds []string) scrubber {
 	if len(olds) == 0 {
 		return scrubber{}
 	}
-	slices.SortStableFunc(olds, func(a, b string) int { return len(b) - len(a) })
 	pairs := make([]string, 0, 2*len(olds))
 	for _, old := range olds {
 		pairs = append(pairs, old, scrubMarker)
@@ -561,11 +568,13 @@ func (v *valueStream) to() io.Writer {
 type valueTable struct {
 	byFirst [256][][]byte
 	longest int
+	// olds is the values, in the order the table was made of them.
+	olds []string
 }
 
 // newValueTable is the table of olds, ordered longest first.
 func newValueTable(olds []string) *valueTable {
-	t := &valueTable{}
+	t := &valueTable{olds: olds}
 	for _, old := range olds {
 		t.byFirst[old[0]] = append(t.byFirst[old[0]], []byte(old))
 		t.longest = max(t.longest, len(old))

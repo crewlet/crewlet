@@ -762,7 +762,7 @@ func TestARebuiltCopyIsHeldToItsRebuildsRoom(t *testing.T) {
 		}
 		err := rebuildStore(t.Context(), e, io.Discard, newScrubber([]string{storeValue}), nil)
 		switch {
-		case c.refused && (err == nil || !strings.Contains(err.Error(), "past the")):
+		case c.refused && (err == nil || !strings.Contains(err.Error(), "its rebuild holds for them")):
 			t.Errorf("a store counted at %d bytes rebuilt with %v, want its copy refused past its room",
 				c.counted, err)
 		case !c.refused && err != nil:

@@ -711,7 +711,8 @@
 //     torn line is; an export read on internal/jsonscan holds none of its
 //     strings.
 //   - A STORE (`.db`, `.sqlite`), with its `-wal`: rebuilt through the
-//     driver, each value scrubbed at its length ([storeAside]).
+//     driver in a child process, each value scrubbed at its length
+//     ([storeAside], [rebuildInChild]).
 //   - ANYTHING ELSE, as text, scrubbed and redacted as it streams, so a rule
 //     that reads across lines sees them all.
 //

@@ -7095,8 +7095,10 @@ changed malformed, and a scrubbed write-ahead log's frames dropped by
 SQLite, with every row they held. A take now sets each store and its log
 aside on the node's disk, reads it through the engine's own driver
 (`store.OpenForeign`, read-only) and writes its rows again into a fresh
-file, every value scrubbed at its own length, then reads the file's bytes
-for anything the scrub takes out before it keeps it; a store it cannot
+file, every value scrubbed at its own length, in a child process held to
+limits of its own, since the store's schema is the box's text, which the
+driver evaluates (`crewlet store-rebuild`); the engine then reads the
+file's bytes for anything the scrub takes out before it keeps it; a store it cannot
 rebuild so refuses the take, naming why (`docs/concepts/code-sandbox.md`,
 "Each launch's session, kept"). Both harnesses resume the rebuild as their
 own store (`internal/sandbox/executor/testdata/agy/1.5.30/store-rebuild/`

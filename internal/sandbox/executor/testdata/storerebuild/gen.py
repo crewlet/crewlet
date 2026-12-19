@@ -177,3 +177,29 @@ c.execute("CREATE TABLE __turso_internal_seq___turso_internal_autoincrement_plai
 c.execute("INSERT INTO __turso_internal_seq___turso_internal_autoincrement_plain VALUES (1, 1, 1, 1, 1, "
           "9223372036854775807, 0)")
 done(p, c, "driver-sequence-orphan")
+
+# Stores whose schema the box wrote itself (writable_schema), which only the
+# rebuild's child runs: a table row carrying a second statement reaching
+# another file (PATH, which a test replaces with a path of its own at the same
+# length), a table row that is no CREATE, a CHECK loading an extension, one
+# taking half a gigabyte of memory, and one taking CPU time, row by row.
+PATH = "P" * 200
+
+
+def forged(name, sql, rows=1):
+    p, c = fresh(name + ".db")
+    c.execute("CREATE TABLE t(a)")
+    for i in range(rows):
+        c.execute("INSERT INTO t VALUES (?)", ("row %d" % i,))
+    c.execute("PRAGMA writable_schema = ON")
+    c.execute("UPDATE sqlite_schema SET sql = ? WHERE name = 't'", (sql,))
+    c.execute("PRAGMA writable_schema = OFF")
+    done(p, c, name)
+
+
+forged("tail-vacuum", "CREATE TABLE t(a); VACUUM INTO '%s'" % PATH)
+forged("tail-attach", "CREATE TABLE t(a); ATTACH '%s' AS x" % PATH)
+forged("kind-vacuum", "VACUUM INTO '%s'" % PATH)
+forged("check-extension", "CREATE TABLE t(a CHECK (load_extension('%s') IS NULL))" % PATH)
+forged("check-memory", "CREATE TABLE t(a CHECK (length(zeroblob(536870912)) > 0))")
+forged("check-cpu", "CREATE TABLE t(a CHECK (length(randomblob(50000000)) > 0))", rows=400)

@@ -1,0 +1,273 @@
+package executor
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/nativelib"
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// A STORE IS REBUILT IN A CHILD PROCESS. The store is the box's own file: the
+// rebuild runs its schema's text through the driver and so evaluates what the
+// box chose (a CHECK, a DEFAULT, an expression index) in the driver's native
+// code, where a bomb or a crash would end the engine. So the rebuild is this
+// binary run again (`crewlet store-rebuild`, [StoreRebuildCommand]) with no
+// environment but the driver's library cache, in the store's own directory,
+// its address space, CPU time and file size held to limits it sets itself
+// before it opens anything ([limitStoreRebuild]), and the take's time and
+// [storeRebuildTimeout] to live. Its request and answer are JSON; a child that
+// ends without an answer refuses the store. The engine checks the copy itself
+// ([checkRebuilt]); docs/concepts/code-sandbox.md has the whole account.
+
+// StoreRebuildCommand is the subcommand a store is rebuilt under: `crewlet
+// store-rebuild`, the binary's own dispatch [RunStoreRebuild].
+const StoreRebuildCommand = "store-rebuild"
+
+// The child's limits: its address space past what it holds once the driver
+// is loaded, its CPU time and its life. A session's store of a few hundred
+// KiB rebuilds in about a second within 200 MiB, race-built; these hold a
+// store at the bound, which holds one row as large as itself at most, and
+// end a bomb within the take's scrub's own minutes.
+const (
+	storeRebuildAddressBytes = 4 << 30
+	storeRebuildCPU          = 10 * time.Minute
+	storeRebuildTimeout      = 10 * time.Minute
+)
+
+// storeRebuildWaitDelay bounds the wait for the child's output once it has
+// been killed: it starts no process of its own, so its pipes close with it.
+const storeRebuildWaitDelay = time.Second
+
+// storeRebuildAnswerBytes bounds what is read of the child's answer and of
+// its error stream: a refusal is a sentence the stamp holds to a KiB
+// (executorkeep.UnkeptReasonMaxBytes), and a crash's message is read for its
+// first lines.
+const storeRebuildAnswerBytes = 16 << 10
+
+// storeRebuildLimits is what a store's rebuild is held to: the most its copy
+// and the copy's log may hold ([rebuild.room]), which bounds any file it
+// writes; the address space it may take past what it holds once its driver is
+// loaded; its CPU time; and its life, which the engine holds it to.
+type storeRebuildLimits struct {
+	room         int64
+	addressBytes uint64
+	cpu, life    time.Duration
+}
+
+// storeRebuildLimitsOf is the limits of a rebuild in room.
+func storeRebuildLimitsOf(room int64) storeRebuildLimits {
+	return storeRebuildLimits{room: room, addressBytes: storeRebuildAddressBytes, cpu: storeRebuildCPU,
+		life: storeRebuildTimeout}
+}
+
+// storeRebuildRequest is what the engine hands its child on stdin: the
+// store's directory, holding the store, its log and nothing else, where the
+// copy is written; the store's name, for a refusal; the limits the child sets
+// itself ([storeRebuildLimits]); and the values the scrub takes out
+// ([valueTable.olds]), which never ride an argument or the environment.
+type storeRebuildRequest struct {
+	Dir          string   `json:"dir"`
+	Name         string   `json:"name"`
+	Room         int64    `json:"room"`
+	AddressBytes uint64   `json:"address_bytes"`
+	CPUSeconds   uint64   `json:"cpu_seconds"`
+	Values       []string `json:"values"`
+}
+
+// storeRebuildAnswer is the child's answer: why the store is refused, as the
+// child's refusal says it ([storeRefusal]'s why), or why its rebuild failed
+// otherwise, or neither, for a copy written.
+type storeRebuildAnswer struct {
+	Refused string `json:"refused,omitempty"`
+	Failed  string `json:"failed,omitempty"`
+}
+
+// storeRebuildCmd is the child's command for the store in dir: this binary,
+// in dir, with no environment but where the driver's library is cached.
+func storeRebuildCmd(ctx context.Context, dir string) (*exec.Cmd, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("executor: a store is rebuilt by this binary, and os.Executable could not name it: %w",
+			err)
+	}
+	cmd := exec.CommandContext(ctx, exe, StoreRebuildCommand) //nolint:gosec // this binary
+	cmd.Env = []string{nativelib.CacheEnv + "=" + nativelib.CacheRoot()}
+	cmd.Dir, cmd.WaitDelay = dir, storeRebuildWaitDelay
+	return cmd, nil
+}
+
+// rebuildInChild rebuilds e's store into its copy in a child process: nil
+// once the child answers it rebuilt it, else the store refused, the child's
+// words scrubbed and redacted ([keptString]); a take that ended meanwhile is
+// that end.
+func rebuildInChild(ctx context.Context, e *asideStore, l storeRebuildLimits, s scrubber) error {
+	var values []string
+	if s.values != nil {
+		values = s.values.olds
+	}
+	req, err := json.Marshal(storeRebuildRequest{Dir: e.dir, Name: e.name, Room: l.room,
+		AddressBytes: l.addressBytes, CPUSeconds: uint64(l.cpu / time.Second), Values: values})
+	if err != nil {
+		return err
+	}
+	child, cancel := context.WithTimeout(ctx, l.life)
+	defer cancel()
+	cmd, err := storeRebuildCmd(child, e.dir)
+	if err != nil {
+		return err
+	}
+	out, errOut := &boundedBuffer{max: storeRebuildAnswerBytes}, &boundedBuffer{max: storeRebuildAnswerBytes}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(req), out, errOut
+	runErr := cmd.Run()
+	if ctx.Err() != nil {
+		return readEnded(ctx.Err)
+	}
+	var answer storeRebuildAnswer
+	answered := runErr == nil && json.Unmarshal(out.Bytes(), &answer) == nil
+	switch {
+	case answered && answer.Refused != "":
+		return errStoreRefused(e.name, "%s", keptString(s, answer.Refused))
+	case answered && answer.Failed != "":
+		return errStoreRefused(e.name, "its rebuild failed: %s", keptString(s, answer.Failed))
+	case answered:
+		return nil
+	case errors.Is(child.Err(), context.DeadlineExceeded):
+		return errStoreRefused(e.name, "its rebuild ran past the %s it is held to", l.life)
+	case cmd.ProcessState != nil && cmd.ProcessState.UserTime()+cmd.ProcessState.SystemTime() >= l.cpu:
+		return errStoreRefused(e.name, "its rebuild ran past the %s of CPU time it is held to", l.cpu)
+	}
+	return errStoreRefused(e.name, "its rebuild ended without an answer (%v): %s", runErr,
+		keptString(s, strings.TrimSpace(errOut.String())))
+}
+
+// boundedBuffer holds the first max bytes written to it and drops the rest.
+type boundedBuffer struct {
+	bytes.Buffer
+	max int
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if room := b.max - b.Len(); room > 0 {
+		b.Buffer.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+// DispatchIfStoreRebuild runs this process as a store's rebuild when it was
+// started as one, and exits; otherwise it returns at once. For the test
+// binaries whose takes rebuild a store, which re-run themselves as the child
+// ([storeRebuildCmd]); the binary's own dispatch is [RunStoreRebuild] in its
+// command switch.
+func DispatchIfStoreRebuild() {
+	if len(os.Args) < 2 || os.Args[1] != StoreRebuildCommand {
+		return
+	}
+	code := 0
+	if err := RunStoreRebuild(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		code = 1
+	}
+	// NOT os.Exit: a race-built binary that exits 0 sleeps a second in the
+	// race runtime's finaliser, a second every store of the suite would wait.
+	syscall.Exit(code)
+}
+
+// RunStoreRebuild is `crewlet store-rebuild`: the store [rebuildInChild] asks
+// for, read from stdin, rebuilt under the child's limits, its answer one JSON
+// line on stdout. An error is the child failing, which refuses the store.
+func RunStoreRebuild(args []string, stdin io.Reader, stdout io.Writer) error {
+	if len(args) != 0 {
+		return fmt.Errorf("usage: crewlet %s (it reads its request on stdin, from the engine)", StoreRebuildCommand)
+	}
+	var req storeRebuildRequest
+	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
+		return fmt.Errorf("%s: reading the request: %w", StoreRebuildCommand, err)
+	}
+	if err := limitStoreRebuild(req); err != nil {
+		return fmt.Errorf("%s: %w", StoreRebuildCommand, err)
+	}
+	e := &asideStore{name: req.Name, dir: filepath.Clean(req.Dir)}
+	var answer storeRebuildAnswer
+	if err := rebuildCopy(context.Background(), e, req.Room, scrubberOf(req.Values)); err != nil {
+		answer.Failed = err.Error()
+		if refused := (*storeRefusal)(nil); errors.As(err, &refused) {
+			answer.Refused, answer.Failed = refused.why, ""
+		}
+	}
+	return json.NewEncoder(stdout).Encode(answer)
+}
+
+// limitStoreRebuild holds this process to the child's limits: no file it
+// writes past room, which its copy and the copy's log share; its CPU time, at
+// whose end the kernel kills it; and, where the kernel enforces one, its
+// address space ([addressSpaceLimit]). The driver's library is loaded first:
+// it is the engine's own, read from the engine's cache, and a cache to heal
+// is written past any store's room.
+func limitStoreRebuild(req storeRebuildRequest) error {
+	if err := store.PrepareForeign(); err != nil {
+		return err
+	}
+	limits := []struct {
+		name     string
+		resource int
+		max      uint64
+	}{
+		{"file size", syscall.RLIMIT_FSIZE, uint64(max(req.Room, 0))},
+		{"CPU time", syscall.RLIMIT_CPU, req.CPUSeconds},
+	}
+	space, held, err := addressSpaceLimit(req.AddressBytes)
+	if err != nil {
+		return err
+	}
+	if held {
+		limits = append(limits, struct {
+			name     string
+			resource int
+			max      uint64
+		}{"address space", syscall.RLIMIT_AS, space})
+	}
+	for _, l := range limits {
+		if err := syscall.Setrlimit(l.resource, &syscall.Rlimit{Cur: l.max, Max: l.max}); err != nil {
+			return fmt.Errorf("holding the rebuild's %s to %d: %w", l.name, l.max, err)
+		}
+	}
+	return nil
+}
+
+// rebuildCopy rebuilds the store e holds, its log replayed, into its copy
+// through the driver: the child's work ([rebuild.run]), in room.
+func rebuildCopy(ctx context.Context, e *asideStore, room int64, s scrubber) error {
+	pageSize, err := readStoreHeader(e.name, e.storePath())
+	if err != nil {
+		return err
+	}
+	from, err := store.OpenForeign(ctx, e.storePath())
+	if err != nil {
+		return refusedRead(e, err)
+	}
+	defer func() { _ = from.Close() }()
+	copied, err := store.CreateForeign(ctx, e.copyPath())
+	if err != nil {
+		return err
+	}
+	r := &rebuild{e: e, from: from, to: copied, s: s, room: room, marks: &storeMarkers{of: map[string]int{}}}
+	err = r.run(ctx, pageSize)
+	if cerr := copied.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = r.account(ctx)
+	}
+	return err
+}
