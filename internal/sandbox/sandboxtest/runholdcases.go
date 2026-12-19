@@ -110,13 +110,14 @@ func testTheNextJobOpensWithNoHold(t *testing.T, s sandbox.PendingStore) {
 }
 
 func testAQuestionIsItsJobsAlone(t *testing.T, s sandbox.PendingStore) {
-	// THE JOB THAT ASKED ENDS, and the one its answer starts holds its run open as
-	// any other does.
+	// THE JOB THAT ASKED A PERSON holds on for the work it keeps (ADR-0213), its
+	// question with it; the one a later launch starts carries neither the
+	// question nor the choice, and holds its run open as any other does.
 	first := mustLaunched(t, s, run("t1"))
 	Ask(t, s, "t1", Question("which branch?", sandbox.AskToRequester))
-	if h, ok, err := s.StepHold(t.Context(), "t1", first, keepOpen); !ok || err != nil || h.Choice != "" ||
-		h.Ended != sandbox.WhyAsked {
-		t.Errorf("the job that asked is held as %+v (%v, %v), want it told to end", h, ok, err)
+	if h, ok, err := s.StepHold(t.Context(), "t1", first, keepOpen); !ok || err != nil || !h.Asked() ||
+		h.Choice != sandbox.HoldKeepOpen || h.Ended != "" {
+		t.Errorf("the job that asked is held as %+v (%v, %v), want it held on, asking", h, ok, err)
 	}
 	second := mustBeginLaunch(t, s, run("t1"))
 	if h, ok, err := s.StepHold(t.Context(), "t1", second, keepOpen); !ok || err != nil || h.Asked() ||

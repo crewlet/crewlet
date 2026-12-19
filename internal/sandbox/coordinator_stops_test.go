@@ -132,6 +132,44 @@ var coordinatorEntries = map[string][]entryDrive{
 			}
 		},
 	}},
+	"AnswerHeldReply": {{
+		// A HELD RUN'S PUT QUESTION alone takes it: any other run reads the
+		// reply as no answer, and a refused write leaves it to the next read.
+		name: "a reply on the run's own conversation, read off a busy seat's held inbox",
+		call: func(t *testing.T, rig *coordRig) {
+			if _, err := rig.coordinator.AnswerHeldReply(t.Context(), "swe",
+				chatReply(answerOnTheDM, "the release branch", nil)); err != nil {
+				t.Logf("AnswerHeldReply: %v", err)
+			}
+		},
+	}},
+	"PutHeld": {{
+		// THE QUESTION A HELD RUN ASKED, put to its audience: the claim and the
+		// mark are the run's only writes, and a run not held answers nothing to put.
+		name: "a question asked while the run is held",
+		arrange: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			if _, err := rig.pending.RecordAsk(t.Context(), "t1", run.LaunchID, whichBranch()); err != nil {
+				t.Logf("RecordAsk: %v", err)
+			}
+		},
+		call: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			if err := rig.coordinator.PutHeld(t.Context(), "t1", run.LaunchID); err != nil {
+				t.Logf("PutHeld: %v", err)
+			}
+		},
+	}},
+	"HeldAnswer": {{
+		// A READ OF THE ROW IT IS HANDED, writing nothing: it cannot move a run.
+		name: "the answer a held run was given, opened for its hold to say",
+		call: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			if _, err := rig.coordinator.HeldAnswer(run); err != nil {
+				t.Logf("HeldAnswer: %v", err)
+			}
+		},
+	}},
 	"AnswerByTurn": {
 		{
 			name: "a person's answer naming the run by its turn",
