@@ -257,15 +257,15 @@ grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | gre
 // AFTER EITHER as after any other, and opens a turn on a sub-agent's end at once
 // (measured on 2.0.15); and no capture job is still to settle, or the same jobs
 // (gwj, by job_id) have been for [grokCaptureWait] since a look found none or
-// others (gw), so a later turn's capture waits its own: the interrupt ends a
-// capture still out, unsaved (measured: SIGINT 2 s after the turn under
-// --memory-flush).
+// others (gw), so a later turn's capture waits its own, a look whose store does
+// not read (exit 3) changing neither: the interrupt ends a capture still out,
+// unsaved (measured: SIGINT 2 s after the turn under --memory-flush).
 func grokOver(paths Paths) string {
 	q := shellword.Quote
 	return fmt.Sprintf(`{ grep -qF '"type":"BackgroundTaskStarted"' %[1]s && ! grokagents | grep -q ' working$' && {
     grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || {
     %[2]s    [ -n "$gn" ] && "$gn" --no-warnings %[3]s over %[4]s/"$s"/session.sqlite %[5]s %[6]s 2> /dev/null; }; } && {
-    %[2]s    [ -z "$gn" ] || { gwn=$("$gn" --no-warnings %[3]s capturing %[7]s 2> /dev/null); [ $? = 1 ] && gw=; } || { [ "$gwn" = "$gwj" ] || gw=; gwj=$gwn; gw=${gw:-$(%[9]s)}; crewlet_since gw; [ "$ce" -ge %[8]d ]; }; }; }`,
+    %[2]s    [ -z "$gn" ] || { gwn=$("$gn" --no-warnings %[3]s capturing %[7]s 2> /dev/null); gwc=$?; [ $gwc = 1 ] && gw=; } || { [ $gwc = 3 ] || { [ "$gwn" = "$gwj" ] || gw=; gwj=$gwn; }; gw=${gw:-$(%[9]s)}; crewlet_since gw; [ "$ce" -ge %[8]d ]; }; }; }`,
 		q(Grok{}.Output(paths).Stdout), grokNode(paths), q(paths.GrokHelper()), q(paths.GrokSessions()),
 		q(grokSummaryOpen), q(grokFeedbackOpen), q(paths.GrokHome()+"/memory-v2"), int(grokCaptureWait/time.Second),
 		openCodeClock)
