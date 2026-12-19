@@ -136,7 +136,9 @@ type codexEvents struct {
 	// noteOwed is the number of the note whose turn the script started and
 	// Codex has not yet taken, and holdSaid the newest one whose turn it took
 	// (turn.started): the note then in front of the agent ([sandbox.Result.HoldSaid]).
-	noteOwed, holdSaid int
+	// saidBefore is holdSaid as the latest note's turn found it, restored when
+	// that turn fails: a note Codex dropped was never in front of the agent.
+	noteOwed, holdSaid, saidBefore int
 	// shells is the shells that ended with the run ([codexShellsEvent]).
 	shells shellsSeen
 	// resent says a request was lost and sent again ([codexResentNotice]).
@@ -237,13 +239,13 @@ func (d *codexEvents) Line(line []byte) {
 	case codexFurtherEvent:
 		d.beforeFurther, d.noteOwed = d.ending(), 0
 	case codexNoteEvent:
-		d.beforeFurther, d.noteOwed = d.ending(), max(ev.Said, 0)
+		d.beforeFurther, d.noteOwed, d.saidBefore = d.ending(), max(ev.Said, 0), d.holdSaid
 	case codexFurtherFailedEvent:
 		d.restore(d.beforeFurther)
 		d.furtherFailed = true
 	case codexNoteFailedEvent:
 		d.restore(d.beforeFurther)
-		d.noteFailed = true
+		d.noteFailed, d.holdSaid, d.noteOwed = true, d.saidBefore, 0
 	case codexServerUnknownEvent:
 		d.transcript.add(activityline.Words(activityline.TagNote, codexServerUnknownWords+ev.Message))
 	case codexHoldLostEvent:
@@ -540,8 +542,8 @@ const codexDeliveryFailedWords = "(the turn that was to hand the main agent its 
 	"so this answer is the one it gave before them)"
 
 // codexNoteFailedWords is what a run whose note turn failed adds to its answer.
-const codexNoteFailedWords = "(the turn that was to give the main agent the engine's note about the work it " +
-	"left running failed, so this answer is the one it gave before it)"
+const codexNoteFailedWords = "(the turn that was to give the main agent the engine's note failed, so this " +
+	"answer is the one it gave before it)"
 
 // codexServerUnknownWords begins what a held run's record says where a turn
 // failed and codex-alive could not tell ([codexServerUnknownEvent]).

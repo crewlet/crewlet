@@ -70,8 +70,8 @@ const (
 )
 
 // codexNoteEvent and codexNoteFailedEvent are the same lines for a turn that
-// gives the main agent the engine's note about the work it left running
-// ([codexRun]): one that fails leaves the run as it stood before, marked as a
+// gives the main agent the engine's note, on the work it left running or a
+// person's answer ([codexRun]): one that fails leaves the run as it stood before, marked as a
 // note that did not reach the agent, not a delivery ([codexEvents.noteFailed]).
 const (
 	codexNoteEvent       = "crewlet.note_turn"
