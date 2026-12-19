@@ -39,9 +39,8 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // guidance, only a company hosting code's) and no tool catalogue, which the
 // harness delivers. Measured at ~1,502 with `## Your memory` at its longest
 // (~203, ADR-0211, ADR-0073: six keepers, an unkept harness and cell, a
-// vendor's, whom its past spans), the work left running (~73, ADR-0213:
-// chosen before the turn ends) and both notes' room (MemoryNoteTokens, 285):
-// ~1.6%.
+// vendor's, whom its past spans), the work left running (~73, ADR-0213: chosen
+// before the turn ends) and both notes' room (MemoryNoteTokens, 285): ~1.6%.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,
