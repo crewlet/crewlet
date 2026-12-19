@@ -252,6 +252,31 @@ func TestAClarificationFlipsARunToAwaitingAPerson(t *testing.T) {
 	}
 }
 
+// A QUESTION PUT WHILE THE RUN IS HELD LEAVES IT RUNNING, waiting on a person
+// all the same: the run is not paused until the park that follows announces the
+// question again, unheld (ADR-0213).
+//
+// Mutation: flip a held put to awaiting, or leave its question not waiting.
+func TestAQuestionPutWhileHeldLeavesTheRunRunning(t *testing.T) {
+	t.Parallel()
+	s := sandboxState(t)
+	s.Apply(env("executor_launched", sandboxPayload("tn-1")))
+	s.Apply(env("executor_asked", map[string]any{
+		"turn_id": "tn-1", "question": "which branch?", "audience": "author", "held": true,
+	}))
+	runs := s.ActiveExecutors()
+	if len(runs) != 1 || runs[0].Status != livestate.ExecutorRunning || runs[0].PausedAt != "" ||
+		!runs[0].QuestionWaits || runs[0].Question != "which branch?" {
+		t.Fatalf("runs = %+v, want it running with its question waiting", runs)
+	}
+	s.Apply(env("executor_asked", map[string]any{
+		"turn_id": "tn-1", "question": "which branch?", "audience": "author",
+	}))
+	if runs := s.ActiveExecutors(); runs[0].Status != livestate.ExecutorAwaiting || !runs[0].QuestionWaits {
+		t.Errorf("parked: %+v, want it awaiting its question", runs[0])
+	}
+}
+
 // A PARKED RUN CARRIES THE QUESTION'S JOB AND THE CALL IT HOLDS, from the
 // announcement and from the record alike, so a live surface offers the answer
 // the engine takes: `answer_executor` names the launch, and a held call is

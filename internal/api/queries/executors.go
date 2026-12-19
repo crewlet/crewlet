@@ -343,8 +343,9 @@ func (s Sources) runReach(ctx context.Context) func(sandbox.PendingRun) livestat
 // putTo reports whether a run's question is put to this record and is still
 // waiting for it.
 //
-// STILL WAITING, because "what is waiting on me" is the question: an answered
-// ([sandbox.StatusAnswered]) or resuming run keeps its audience, and an
+// STILL WAITING ([sandbox.PendingRun.QuestionWaits]), because "what is waiting
+// on me" is the question: an answered ([sandbox.StatusAnswered]) or resuming
+// run, or a held one whose answer came, keeps its audience, and an
 // answered question must not be shown again; a run whose ending is decided
 // takes no answer. The home screen's decisions ask the same, through this.
 //
@@ -352,7 +353,7 @@ func (s Sources) runReach(ctx context.Context) func(sandbox.PendingRun) livestat
 // caller's name is resolved to one record first ([Sources.audienceOf],
 // [iam.OwnerOf]). An empty record is put nothing.
 func putTo(run sandbox.PendingRun, record string, delegating func(sandbox.PendingRun) bool) bool {
-	return record != "" && run.Ending == nil && slices.Contains(sandbox.Awaiting, run.Status) &&
+	return record != "" && run.QuestionWaits() &&
 		slices.Contains(run.AudienceHandles, record) && !delegating(run)
 }
 
@@ -367,7 +368,7 @@ func putTo(run sandbox.PendingRun, record string, delegating func(sandbox.Pendin
 // say whether a lead may answer, and drawing their run as one they may not
 // would hide exactly what they came to unblock.
 func (s Sources) waiting(ctx context.Context, run sandbox.PendingRun, record string) (runanswer.Waiting, error) {
-	if run.Ending != nil || !slices.Contains(sandbox.Awaiting, run.Status) {
+	if !run.QuestionWaits() {
 		return runanswer.Waiting{}, nil
 	}
 	now := s.clock()
@@ -554,6 +555,8 @@ var runKeys = map[string]runShown{
 	"put_to_you":          runStatus, // whether [putTo] puts it to the reader
 	"may_answer":          runStatus, // whether the reader may answer it: [runanswer.May]
 	"needs_you":           runStatus, // whether it waits on the reader: [runanswer.Waiting.NeedsYou]
+	"question_waits":      runStatus, // whether its question waits on a person: [sandbox.PendingRun.QuestionWaits]
+	"waiting_since":       runStatus,
 }
 
 // serialiseRun is one executor's row as reader r receives it: [runRow], with
@@ -733,9 +736,15 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		// question.
 		"audience_handles":  nonNil(run.AudienceHandles),
 		"audience_fallback": run.AudienceFallback,
-		"branch":            run.Branch,
-		"trace_id":          run.TraceID,
-		"owner":             run.Owner,
+		// WHETHER A PERSON IS WAITED ON, which the status alone no longer says:
+		// a held run's question is put while it still works (ADR-0213).
+		"question_waits": run.QuestionWaits(),
+		// SINCE WHEN A PERSON IS WAITED ON ([waitingSince]): the pause, or a held
+		// run's put; empty where nobody is.
+		"waiting_since": waitingSinceOf(run),
+		"branch":        run.Branch,
+		"trace_id":      run.TraceID,
+		"owner":         run.Owner,
 		// The two facts the board draws, rather than the ids themselves: a
 		// non-empty sandbox id means a box exists, and a set paused_at
 		// means it is currently paused, holding its node's disk and

@@ -125,6 +125,7 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 				AgentID:     str(payload, "agent_id"),
 				Harness:     str(payload, "harness"),
 				SandboxID:   str(payload, "sandbox_id"),
+				Status:      ExecutorRunning,
 				StartedAt:   env.Timestamp,
 				WorkItem:    workItemOf(payload),
 				Owner:       str(payload, "node"),
@@ -132,7 +133,13 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 			s.executors[turnID] = held
 		}
 		held.seen = s.clock()
-		held.entry.Status = ExecutorAwaiting
+		// A QUESTION PUT WHILE THE RUN IS HELD OPEN leaves it running, its box
+		// working: a person is still asked, and nothing is paused (ADR-0213).
+		putHeld := flag(payload, "held")
+		if !putHeld {
+			held.entry.Status = ExecutorAwaiting
+		}
+		held.entry.QuestionWaits = true
 		held.entry.Question = str(payload, "question")
 		held.entry.QuestionContext = str(payload, "question_context")
 		held.entry.Decision = decisionOf(payload)
@@ -143,10 +150,12 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 			held.entry.LaunchID = launch
 		}
 		held.entry.HeldCall = heldCallOf(payload)
-		// The run collected its question and paused its box to wait: the
+		// A parked run collected its question and paused its box to wait: the
 		// question is published once the box is held, so its instant is
 		// the pause's until the record's own reading replaces it.
-		held.entry.PausedAt = env.Timestamp
+		if !putHeld {
+			held.entry.PausedAt = env.Timestamp
+		}
 	}
 	return endUnheld
 }
