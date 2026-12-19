@@ -1695,13 +1695,13 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result.RoundCapped = !verdict.exceeded
 		sentences = append(sentences, verdict.sentence)
 	}
-	// AND A CAPPED RUN WHOSE STREAM MAY HIDE REQUESTS in lines past the bound
-	// ([Decoder.Undecided]) that could take it past its cap: each such line
-	// hides one request at most, so a run within its cap with all of them
-	// counted is judged within it. ONE PREDICATE with the launching node's
-	// watch, which ends a run as soon as this would fail it ([sandbox.RequestCount]).
-	// A COUNTER'S DOUBT is said as its own: requests it was sent but could not
-	// count, at most as many as it holds ([keptCount]).
+	// AND A CAPPED RUN WHOSE COUNT MAY MISS REQUESTS in lines past the bound
+	// ([Decoder.Undecided], or its record's) that could take it past its cap:
+	// each such line hides one request at most, so a run within its cap with
+	// all of them counted is judged within it. ONE PREDICATE with the
+	// launching node's watch, which ends a run as soon as this would fail it
+	// ([sandbox.RequestCount]). A COUNTER'S DOUBT is said as its own: requests
+	// it was sent but could not count, at most as many as it holds ([keptCount]).
 	switch {
 	case count.Unjudged(handle.TurnCap) && doubted > 0:
 		result.Success = false
@@ -1710,9 +1710,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			requests, doubted))
 	case count.Unjudged(handle.TurnCap):
 		result.Success = false
-		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: %d line(s) of its "+
-			"stream, past the %s a line is read within, may hold a model request whose marker neither end of the "+
-			"line showed", handle.TurnCap, undecided, humanSize(int64(r.lineBound))))
+		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: %d line(s) of what "+
+			"it was counted off, past the %s a line is read within, may hold a model request whose marker neither "+
+			"end of the line showed", handle.TurnCap, undecided, humanSize(int64(r.lineBound))))
 	}
 	// AND A RUN WHOSE CAP'S ENFORCER NEVER RAN, which a report made a success
 	// above: a failure its decoder said is already among its sentences.
@@ -1745,13 +1745,14 @@ type capJudgment struct {
 	sentence string
 }
 
-// capVerdict is the one verdict on a run whose stream shows more model
+// capVerdict is the one verdict on a run whose count shows more model
 // requests than the cap its launch handed it ([sandbox.RunHandle.TurnCap]),
 // past false for a run within it or with none. THE ENGINE'S CAP over THE
-// STREAM'S COUNT ([Decoder.Requests]), never what the box says of either: the
-// stream bounds a harness whose own enforcer died or ignored its cap, never a
-// shell that rewrites the stream (docs/concepts/code-sandbox.md, "What ends a
-// run"). A run past it is NEVER A SUCCESS: past by no more than its runner's
+// ENGINE'S COUNT, off the stream ([Decoder.Requests]) or the record, store or
+// firings that replace it, never what the box says of either: the count bounds
+// a harness whose own enforcer died or ignored its cap, never a shell that
+// rewrites what it counts (docs/concepts/code-sandbox.md, "What ends a run").
+// A run past it is NEVER A SUCCESS: past by no more than its runner's
 // in-flight requests ([Decoder.InFlight]), with its enforcer's stop in its
 // stream (stopped), it collects as stopped at its cap; else as past it
 // ([sandbox.RequestCount.Exceeds], the launching node's watch's predicate too).
