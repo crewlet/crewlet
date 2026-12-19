@@ -205,8 +205,7 @@ func claudeManagedFile(file string) bool {
 func claudeHooksOff(ctx context.Context, box sandbox.Sandbox, paths Paths, ridden bool,
 	skills []sandbox.Skill) (string, []string, error) {
 	start := path.Join(box.Home(), sandbox.WorkspaceSubdir)
-	nonce := boxFilesNonce()
-	res, err := box.Exec(ctx, boxFilesCommand(claudeHooksOffFiles(paths, start), nonce),
+	res, err := box.Exec(ctx, boxFilesCommand(claudeHooksOffFiles(paths, start)),
 		sandbox.ExecOptions{TimeoutSec: claudeHooksOffWait.Seconds()})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
@@ -214,7 +213,7 @@ func claudeHooksOff(ctx context.Context, box sandbox.Sandbox, paths Paths, ridde
 	if err != nil {
 		return "", nil, fmt.Errorf("executor: reading the Claude Code settings that can switch the run's hooks off: %w", err)
 	}
-	files, whole := boxFilesParse(res.Stdout, nonce)
+	files, whole := boxFilesParse(res.Stdout)
 	if !whole {
 		// READ AS SWITCHED OFF, as a file saying so is: the gates refuse a run
 		// for it, or start it without the checkouts' hook, and a release with
