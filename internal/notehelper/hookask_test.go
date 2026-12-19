@@ -13,9 +13,11 @@ import (
 
 // A STOP HOOK'S ASK IS MARKED WHILE IN FLIGHT: the run's script never ends
 // its harness under an ask the engine has not answered (internal/sandbox/
-// executor's grokOver), and the mark goes as the firing returns.
+// executor's grokOver), and the mark goes as the firing returns. A hook that
+// still holds its mark at the engine's end marks -ended.
 //
-// Mutations: no mark; the mark left behind; no nonce beside the id.
+// Mutations: no mark; the mark left behind; no nonce beside the id; a hook
+// holding its mark taken for one its run outlived.
 func TestAStopHooksAskIsMarkedWhileInFlight(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -33,6 +35,9 @@ func TestAStopHooksAskIsMarkedWhileInFlight(t *testing.T) {
 		<-done
 		if _, err := os.Stat(b.f.asking); !os.IsNotExist(err) {
 			t.Errorf("the firing returned leaving its mark: %v", err)
+		}
+		if raw, err := os.ReadFile(b.f.ended); err != nil || string(raw) != "-\nchosen\n" {
+			t.Errorf("a hook holding its mark marked the end %q (%v), want no report's size and the why", raw, err)
 		}
 	})
 }
@@ -74,13 +79,16 @@ func TestAStopHookRemovesItsAsksMarkOnlyWhileItIsItsOwn(t *testing.T) {
 // longer holds the firing's mark (the next job's clear removed it, or that
 // job's own hook marked it), the hook would write the next job's tries, and an
 // `end` (its token one the engine no longer knows) would end that job's
-// harness. So it stops before its next try, and an end answered under a try
-// the clear overtook marks nothing.
+// harness, and a `say` would write the next job's note, tries and beat. So it
+// stops before its next try, and a word answered under a try the clear
+// overtook is heeded not at all.
 //
-// Mutations: no check before a try; none before the end is marked.
+// Mutations: no check before a try; none after the engine's word, or one for
+// an end alone.
 func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
 	t.Parallel()
 	hold, end := told(`{"do":"hold","wait_seconds":60}`), told(`{"do":"end","why":"chosen"}`)
+	say := told(`{"do":"say","say":"Your sub-agent finished.","said":1,"wait_seconds":60}`)
 	for name, c := range map[string]struct {
 		answers []engineAnswer
 		at      int // the try under which the next job takes -asking, 0 for before the first
@@ -89,6 +97,7 @@ func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
 		"taken before it asks":             {answers: []engineAnswer{end}, at: 0, tries: 0},
 		"taken while the engine holds it":  {answers: []engineAnswer{hold, end}, at: 1, tries: 1},
 		"taken under the try that ends it": {answers: []engineAnswer{end}, at: 1, tries: 1},
+		"taken under the try that says":    {answers: []engineAnswer{say}, at: 1, tries: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -97,7 +106,8 @@ func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
 				b.f.asking, b.f.askingNonce = filepath.Join(t.TempDir(), "hold-asking"), "0a1b2c3d"
 				next := string(procMark(os.Getpid()+1, b.f.askingNonce))
 				e := &bubbleEngine{answers: c.answers}
-				ask := (&stopRig{}).ask(e)
+				rig := &stopRig{}
+				ask := rig.ask(e)
 				made := ask.holder
 				ask.holder = func(hc holdConfig, w io.Writer) (*holder, error) {
 					h, err := made(hc, w)
@@ -129,6 +139,13 @@ func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
 				}
 				if raw, err := os.ReadFile(b.f.asking); err != nil || string(raw) != next {
 					t.Errorf("the next job's mark reads %q (%v), want it standing", raw, err)
+				}
+				if raw, err := os.ReadFile(b.f.say); !os.IsNotExist(err) {
+					t.Errorf("an outlived hook kept the next job's note number: %q (%v)", raw, err)
+				}
+				if _, _, _, _, given := lastTries(b.f.tries); given != 0 || len(rig.beats) != 0 {
+					t.Errorf("an outlived hook recorded note %d given and started %d beats, want none", given,
+						len(rig.beats))
 				}
 			})
 		})

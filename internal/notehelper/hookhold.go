@@ -177,9 +177,9 @@ var errHookOutlived = errors.New("-asking no longer names this hook: its run is 
 // where left reads them (nil for a run with no cap), until the engine's word,
 // and is that word with the note last heard: `say`, `end` (marked in -ended)
 // or `none`, the last also for every failure, so the finish goes on as one
-// that asks nothing. A hook given -asking asks, and marks, only while it holds
-// this firing's mark ([stopAsk.rest]): one its run outlived would write the
-// next job's tries and end that job's harness.
+// that asks nothing. A hook given -asking asks, marks and hands on a note only
+// while it holds this firing's mark ([stopAsk.rest]): one its run outlived
+// would write the next job's tries, note and beat, and end that job's harness.
 func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string, look hookLook,
 	left func(context.Context) (*int, error)) (holdWord, int) {
 	logger := log.New(stderr, "notehelper: ", 0)
@@ -219,8 +219,8 @@ func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string
 	case err != nil:
 		logger.Printf("%s: the finish goes on unasked: %v", name, err)
 		return none, said
-	case word.Do == "end" && f.ended != "" && h.mine != nil && !h.mine():
-		logger.Printf("%s: the end marks nothing: %v", name, errHookOutlived)
+	case h.mine != nil && !h.mine():
+		logger.Printf("%s: the engine's %q goes unheeded: %v", name, word.Do, errHookOutlived)
 		return none, said
 	case word.Do == "end" && f.ended != "":
 		if err = markEnded(f, word.Why); err != nil {
