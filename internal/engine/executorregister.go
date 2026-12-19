@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -189,7 +190,8 @@ func ExecutorSessionReads(e *Engine) (estate.ExecutorReads, bool) {
 // an object opened through this node's session store. Reads only, for
 // [ExecutorSessionReads]' reason.
 type SeatHarnessMemory struct {
-	reads estate.ExecutorReads
+	engine *Engine
+	reads  estate.ExecutorReads
 	// store opens a file kept in an object; nil, with storeErr saying why
 	// where its keyring cannot open a sealed stream, on a node that opens
 	// none.
@@ -204,7 +206,24 @@ func SeatHarnessMemoryReads(e *Engine) (SeatHarnessMemory, bool) {
 		return SeatHarnessMemory{}, false
 	}
 	store, err := e.ExecutorSessions()
-	return SeatHarnessMemory{reads: e.router.ExecutorReads(), store: store, storeErr: err}, true
+	return SeatHarnessMemory{engine: e, reads: e.router.ExecutorReads(), store: store, storeErr: err}, true
+}
+
+// VendorKept is where the vendor of each harness of handle's executor chain
+// keeps the memory a run of it is offered, which no harness set lists
+// ([executor.VendorMemoryKept]): the members the seat's prompt is told of
+// ([Engine.vendorMemory]), on this node's company. None for a seat it does not
+// hold as an agent, or whose chain cannot be walked.
+func (m SeatHarnessMemory) VendorKept(handle string) []string {
+	c := m.engine.Company()
+	if c == nil || c.Org == nil {
+		return nil
+	}
+	seat := c.Org.AgentSeatByHandle(handle)
+	if seat == nil {
+		return nil
+	}
+	return executor.VendorMemoryKept(m.engine.vendorMemory(c, seat, chainAgents(c, seat)))
 }
 
 // HarnessSets answers a page of a seat's harness sets, contents left out.
