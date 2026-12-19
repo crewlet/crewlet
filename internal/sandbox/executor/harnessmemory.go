@@ -426,9 +426,9 @@ var harnessMemory = map[string]memoryStore{
 		Pins: []memoryPin{{Setting: "--enable-memory", Value: "", Layer: layerCLIFlag,
 			Above: "the flag the run's script adds to its command line (copilotScript), which outranks a saved " +
 				"\"memory\": false (measured, testdata/copilot/1.0.114/memory/measured.txt), so it is left off " +
-				"where the most specific of the start directory's repository settings and the user's " +
-				"settings.json to set memory sets it false (copilotMemoryOff); above it only GitHub's own, the account's choice and its enterprise's, " +
-				"organization's and repository's policies (read, GitHub's manage-for-yourself page)"}},
+				"where the user's settings.json sets memory false (copilotMemoryOff), the one tier that sets it; " +
+				"above it only GitHub's own, the account's choice and its enterprise's, organization's and " +
+				"repository's policies (read, GitHub's manage-for-yourself page)"}},
 		Background: backgroundNone,
 		OffWhen:    []string{"COPILOT_PROVIDER_BASE_URL"},
 		OffModel:   copilotProviderModel,

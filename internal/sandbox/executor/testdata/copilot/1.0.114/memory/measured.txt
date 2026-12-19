@@ -52,7 +52,20 @@ workspace $HOME/ws, not a git repository, holding ./app (origin https://gitlet.e
   `config memory --repo` prints false, `config --list --json` prints {}; each start 0.59 to 0.60 s on the build VM
 --repo finds the repository by a .git of any kind above the start directory: from a subdirectory, with git off PATH,
   through a .git file (a worktree), and in a directory holding an empty .git and nothing else
-# the merge order, by `model`, the one key with a measurable effect here (the rig serves claude-sonnet-4.5 alone)
+# memory is a user setting alone: a repository's files cannot set it, and a session ignores it there
+`copilot config memory false`: set in settings.json; `copilot config --repo memory false` and `--local`: exit 1,
+  'Setting "memory" cannot be set in .github/copilot/settings.json.' then the list of "Settings a repository can
+  override" (agentDirectories, ..., disabledMcpServers, ..., includeCoAuthoredBy, ..., model among them, memory not)
+control: `config --repo model claude-sonnet-4.5` and `--local`: set; `--repo includeCoAuthoredBy false`: set;
+  `--repo footer.showQuota false`: refused as memory is
+"memory": false written by hand in .github/copilot/settings.json: `config --list --repo` and `config --repo memory`
+  print it (the file read as it is), `config --list` (the user's) prints nothing, `--list --json` prints {}
+interactive under a pty (`copilot -i`, the same rig), the first chat request's tools:
+  no setting: 22 offered, store_memory among them; user true: the same; user false: 20, no memory tool
+  user false, repository true: 20, none; user false, local true: 20, none
+  user true, repository false: 22, store_memory; repository false alone: 22; local false alone: 22;
+  repository true, local false: 22
+# `model`, which a repository may set, against the rig's one served model (claude-sonnet-4.5)
 model only in a repository's or a local file, unserved: "Error: No supported model available"
 user claude-sonnet-4.5, repository unserved: the run asks claude-sonnet-4.5; user unserved, repository
   claude-sonnet-4.5: it asks the unserved model; so the user's model outranks a repository's
