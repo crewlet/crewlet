@@ -26,6 +26,8 @@ var subagentRuns = []struct {
 	{ClaudeCode{}, "2.1.310", "default", "", false, "a background sub-agent's answer reached the main agent"},
 	{ClaudeCode{}, "2.1.310", "fg", "", false, "a foreground one's did"},
 	{ClaudeCode{}, "2.1.310", "wf", "", false, "a workflow's did"},
+	{ClaudeCode{}, "2.1.330", "wftwo", "", false, "a workflow's two agents' did, its entry turning workflows on"},
+	{ClaudeCode{}, "2.1.330", "wfcut", types.SubagentCut, true, "the engine ended the run at its cap with a workflow's agents at work"},
 	{ClaudeCode{}, "2.1.310", "ceiling", types.SubagentCut, true, "Claude Code's own wait ran out, its result a success"},
 	{ClaudeCode{}, "2.1.310", "cut", types.SubagentCut, true, "the run was ended with one at work"},
 	{ClaudeCode{}, "2.1.310", "kill", types.SubagentCut, true, "Claude Code was killed with one at work, its result a success"},

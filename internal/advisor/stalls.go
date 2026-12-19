@@ -175,14 +175,6 @@ func roleOf(c *config.Company, handle string) (*config.Role, config.Path) {
 	return nil, nil
 }
 
-// roundCapOf is the round cap a seat's runs take now, zero for uncapped.
-func roundCapOf(c *config.Company, r *config.Role) int {
-	if r.Sandbox != nil && r.Sandbox.MaxTurns != nil {
-		return *r.Sandbox.MaxTurns
-	}
-	return c.Providers.Sandbox.MaxTurns()
-}
-
 // roundCap is one finding per agent seat whose runs ended on their round cap
 // [minCappedRuns] times, or at [minSeatTokens], while a cap at or under the
 // rounds they reached still holds: a seat whose cap was raised since is fixed.
@@ -205,7 +197,7 @@ func roundCap(c *config.Company, ev Evidence) []Finding {
 			tokens += r.Tokens
 			reached = max(reached, r.Rounds)
 		}
-		limit := roundCapOf(c, role)
+		limit := c.RoundCap(role)
 		if (len(runs) < minCappedRuns && tokens < minSeatTokens) || limit == 0 || (reached > 0 && int64(limit) > reached) {
 			continue
 		}
