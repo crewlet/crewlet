@@ -528,6 +528,9 @@ type round struct {
 type task struct {
 	run  PendingRun
 	reap bool
+	// passes is a task for a job in its harness's passes after its turn
+	// ([Waiter.pollPasses]).
+	passes bool
 	// listed is when the pass asked the store for the listing run was read
 	// from, which an announcement its poll makes says ([rowAskedField]).
 	listed time.Time
@@ -671,6 +674,12 @@ func (w *Waiter) walkTasks(ctx, walkCtx context.Context, manager *Manager, work 
 				w.reapOne(taskCtx, manager, t.run)
 				return
 			}
+			if t.passes {
+				if w.pollPasses(ctx, taskCtx, manager, t.run, t.listed) {
+					r.fired.Add(1)
+				}
+				return
+			}
 			if w.pollBounded(ctx, taskCtx, manager, t.run, t.listed) {
 				r.fired.Add(1)
 			}
@@ -701,10 +710,11 @@ func (w *Waiter) acquireSlot(walkCtx context.Context) bool {
 }
 
 // polls reports whether run's job is one this waiter asks after: running, in a box
-// its node launched, its ending undecided and its resume not held.
+// its node launched, its ending undecided, its resume not held, and not yet in
+// its harness's passes after the turn, which [Waiter.pollsPasses] takes.
 func (w *Waiter) polls(run PendingRun) bool {
 	return w.drivesRun(run) && run.Ending == nil && run.Status == StatusRunning && run.SandboxID != "" &&
-		!run.Held(w.fleet())
+		!run.Held(w.fleet()) && run.JobPasses() == nil
 }
 
 // order is the runs needing a task, the one whose last task ended longest ago
@@ -718,6 +728,10 @@ func (w *Waiter) order(runs []PendingRun, listed time.Time) []task {
 		case !w.drivesRun(run):
 			// ANOTHER NODE'S: its box is on the host of the node that
 			// launched it, whose own waiter drives it.
+		case w.pollsPasses(run):
+			// ITS HARNESS'S PASSES AFTER THE TURN, driven to OVER whatever
+			// its turn does, an ending waiting on them included.
+			work = append(work, task{run: run, listed: listed, passes: true})
 		case run.Ending != nil:
 			// A RUN WHOSE ENDING IS DECIDED is that ending's to finish —
 			// its decider's retry, or the seat's next holder — and nothing
@@ -831,7 +845,11 @@ func (w *Waiter) announce(ctx context.Context, run PendingRun, read time.Time) b
 	if !due {
 		return false
 	}
-	if err := w.publishCompletion(ctx, run, first, read); err != nil {
+	publish := w.publishCompletion
+	if run.announcesOver() {
+		publish = w.publishOver
+	}
+	if err := publish(ctx, run, first, read); err != nil {
 		w.unannounce(run.TurnID)
 		log.WarnContext(ctx, "sandbox_completion_publish_failed",
 			"turn_id", run.TurnID, "error", err.Error())
@@ -1333,6 +1351,7 @@ func announcementOf(run PendingRun, at time.Time) (types.ExecutorFinished, *even
 		LaunchID:  run.LaunchID,
 		SandboxID: run.SandboxID,
 		Harness:   run.Harness,
+		Finishing: run.JobPasses() != nil,
 	}
 	// Carry the original trace so the completion turn nests under the turn
 	// that started the job rather than opening a root of its own.

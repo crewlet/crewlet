@@ -704,9 +704,9 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 
 // parkedBytes is what the boxes of this node's runs at rest hold on its box disk
 // ([keptState.parked]): each measured once while its row is parked (or answered,
-// its resume waiting) here with its box, or settled with a box its ending has
-// yet to keep ([Coordinator.heldToKeep]), and let go once the row no longer says
-// so. A box that cannot be measured counts nothing this time and is measured
+// its resume waiting) or finishing (its harness's passes running in it) here with
+// its box, or settled with a box its ending has yet to keep
+// ([Coordinator.heldToKeep]), and let go once the row no longer says so. A box that cannot be measured counts nothing this time and is measured
 // again next time. records are the kept boxes, counted by their own figures.
 func (c *Coordinator) parkedBytes(ctx context.Context, records []KeptBox) (int64, error) {
 	runs, err := c.pending.ListActive(ctx)
@@ -730,7 +730,7 @@ func (c *Coordinator) parkedBytes(ctx context.Context, records []KeptBox) (int64
 		if keeper == nil || run.LaunchNode != c.node || !run.HasBox() {
 			continue
 		}
-		if run.Status != StatusAwaiting && run.Status != StatusAnswered {
+		if run.Status != StatusAwaiting && run.Status != StatusAnswered && run.Status != StatusFinishing {
 			if !c.heldToKeep(run, records) {
 				continue
 			}
@@ -1153,7 +1153,8 @@ func recordOf(ctx context.Context, store KeptBoxes, turn string) (KeptBox, bool,
 // KeepsBox reports whether box is kept for its turn's conversation's next turn,
 // or may still be, so no sweep reclaims it ([KeptHost]): a record of it for the
 // turn its run record still names, waiting or being taken, or run, that turn's
-// row as read before this call and zero for none, settled and its box to keep.
+// row as read before this call and zero for none, settled and its box to keep,
+// or running its harness's passes in the box (held until they are collected).
 // SUCH A BOX IS ITS ENDING'S until the row says it is done with, or goes: the
 // ending may be between its decision and the keep, or be finished by this
 // process's successor. Asked of m, the manager that listed the box: after an
@@ -1167,7 +1168,7 @@ func (c *Coordinator) KeepsBox(ctx context.Context, m *Manager, box HostBox, run
 	c.kept.mu.Lock()
 	keeping := c.kept.keeping[box.SandboxID]
 	c.kept.mu.Unlock()
-	if keeping {
+	if keeping || run.SandboxID == box.SandboxID && run.passesRunning() {
 		return true, nil
 	}
 	if run.SandboxID == box.SandboxID && run.Ending != nil && !run.BoxDone {

@@ -1,0 +1,140 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/queue/topics"
+)
+
+// pollsPasses reports whether run's job is one whose harness's own passes after
+// its turn this waiter drives to OVER ([RunPasses]): in a box its node launched,
+// not yet collected, and either no ending decided or its ending waiting on them
+// in [StatusFinishing]. Any other ending's own read cuts them (ADR-0214).
+func (w *Waiter) pollsPasses(run PendingRun) bool {
+	return w.drivesRun(run) && run.passesRunning() && run.SandboxID != "" &&
+		(run.Ending == nil || run.Status == StatusFinishing)
+}
+
+// announcesOver reports whether run's announcement is its passes' end rather
+// than its turn's answer: its ending waits on them, and the row records them
+// over.
+func (r PendingRun) announcesOver() bool {
+	p := r.JobPasses()
+	return r.Status == StatusFinishing && p != nil && p.Over != ""
+}
+
+// pollPasses is one task for a job in its passes: it records their end on the
+// row where this poll finds it (THE ROW'S VERDICT IS THE AUTHORITY; an
+// announcement only routes it), then announces what is due. The turn's answer
+// while the job's row still runs, unclaimed; OVER while its ending waits on
+// them; nothing for a turn that resumed, whose frame reads the row
+// ([Coordinator.awaitPasses]). Reports whether it announced.
+func (w *Waiter) pollPasses(ctx, taskCtx context.Context, manager *Manager, run PendingRun, read time.Time) bool {
+	if p := run.JobPasses(); p.Over == "" {
+		outcome, why := w.passesState(taskCtx, manager, run, *p)
+		if outcome != "" {
+			won, err := w.pending.EndPasses(ctx, run.TurnID, run.LaunchID, outcome, why)
+			if err != nil || !won {
+				// Unwritten or written by another (a stop, a loss): the
+				// next pass reads the row as it stands.
+				if err != nil {
+					log.WarnContext(ctx, "sandbox_passes_end_unrecorded", "turn_id", run.TurnID,
+						"launch_id", run.LaunchID, "over", string(outcome), "error", err.Error())
+				}
+				return false
+			}
+			log.InfoContext(ctx, "sandbox_passes_over", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+				"over", string(outcome), "why", why)
+			ended := *p
+			ended.Over, ended.Why = outcome, why
+			run.Passes = &ended
+		}
+	}
+	switch {
+	case run.Status == StatusRunning && run.Ending == nil:
+		return w.announce(ctx, run, read)
+	case run.announcesOver():
+		return w.announce(ctx, run, read)
+	}
+	return false
+}
+
+// passesState is how this poll finds a job's passes: over (done, lost, or cut at
+// their bound or the turn's cap) with why, or "" while they run. A box this node
+// cannot reach for the give-up window has lost them, as a running job's poll
+// gives it up.
+func (w *Waiter) passesState(ctx context.Context, manager *Manager, run PendingRun, p RunPasses) (PassOutcome, string) {
+	provider, err := manager.Provider(Placement(run.Placement))
+	if err != nil {
+		return PassLost, "no box backend serves the run's placement " + run.Placement
+	}
+	box, _, err := w.reach(ctx, provider, run)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return "", ""
+		}
+		if _, giveUp := w.fail(run.TurnID, err); giveUp {
+			return PassLost, "its box could not be reached: " + err.Error()
+		}
+		return "", ""
+	}
+	if box == nil {
+		return "", ""
+	}
+	w.succeed(run.TurnID)
+	if err := box.Touch(ctx); err != nil {
+		log.DebugContext(ctx, "sandbox_keepalive_failed", "turn_id", run.TurnID, "error", err.Error())
+	}
+	runner, err := manager.RunnerFor(run.Harness)
+	if err != nil {
+		return PassLost, "no runner serves its harness " + run.Harness
+	}
+	state, err := runner.Poll(ctx, box, run.Handle())
+	switch {
+	case err == nil && state == JobEnded:
+		return PassDone, ""
+	case err == nil && state == JobLost:
+		return PassLost, "its job was killed with its engine"
+	}
+	// RUNNING, CLOSING OR UNANSWERED: timed by the row, on the store's clock,
+	// so a restarted node or another times them as the first did.
+	now, nowErr := w.pending.RunsNow(ctx)
+	switch {
+	case nowErr != nil:
+		return "", ""
+	case p.Until.StoodFor(now, 0):
+		return PassCut, "past the bound its harness gave them"
+	case run.PastDeadline(w.fleet()):
+		return PassCut, "past the turn's wall-clock cap"
+	}
+	return "", ""
+}
+
+// publishOver announces the end of a job's passes ([types.ExecutorPassesOver]):
+// once to the event store, as [Waiter.publishCompletion] announces a turn's
+// answer, and every time to the seat's control topic.
+func (w *Waiter) publishOver(ctx context.Context, run PendingRun, public bool, read time.Time) error {
+	over := types.ExecutorPassesOver{
+		Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role, TurnID: run.TurnID,
+		LaunchID: run.LaunchID, WorkKey: run.WorkKey, SandboxID: run.SandboxID, Harness: run.Harness,
+		Over: string(run.JobPasses().Over),
+	}
+	announcement := events.New(over, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
+	announcement.Source, announcement.Timestamp = run.Role, instant(w.mint)
+	askedRow(announcement, read)
+	if public {
+		if err := w.queue.Publish(ctx, topics.Event(over.EventType()), announcement); err != nil {
+			return err
+		}
+	}
+	control := controlSubject(run.AgentID)
+	if control == "" {
+		log.WarnContext(ctx, "sandbox_completion_unroutable", "turn_id", run.TurnID, "agent", run.AgentHandle)
+		return nil
+	}
+	return w.queue.Publish(ctx, control, announcement)
+}

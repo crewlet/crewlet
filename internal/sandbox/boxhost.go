@@ -47,10 +47,34 @@ const (
 	// attached, never woken, its job ended where it still works, and nothing
 	// else of it read — what a lost job spent is no question a loss asks.
 	BoxReadLoss BoxRead = "loss"
+	// BoxReadAnswer is a claimed turn's answer read while its job's harness
+	// runs its own passes after the turn ([RunPasses]): its result alone, with
+	// the status the harness will end with ([RunHandle.Finishing]), and
+	// nothing of the box ended, taken or paused, since the passes still write
+	// its session and memory.
+	BoxReadAnswer BoxRead = "answer"
+	// BoxReadPasses is the collection at OVER of a job's passes: the job asked
+	// to end where they were cut and still run ([Coordinator.endJob]), its
+	// whole result read back with what the passes recorded ([Result.Passes]),
+	// its session and memory taken, and nothing paused: the ending keeps or
+	// reclaims the box, or the turn's next launch continues in it.
+	BoxReadPasses BoxRead = "passes"
 )
 
 // BoxReads are the reads this build makes.
-var BoxReads = []BoxRead{BoxReadCollect, BoxReadStop, BoxReadLoss}
+var BoxReads = []BoxRead{BoxReadCollect, BoxReadStop, BoxReadLoss, BoxReadAnswer, BoxReadPasses}
+
+// readsResult reports whether the read reads a claimed job's result for its
+// turn or its ending: a collection's, an answer's while the passes run, or the
+// passes' at OVER.
+func (r BoxRead) readsResult() bool {
+	return r == BoxReadCollect || r == BoxReadAnswer || r == BoxReadPasses
+}
+
+// collects reports whether the read reads the job OVER, its session final where
+// it ended by itself: a collection's or the passes' at OVER, never the answer
+// read while they run.
+func (r BoxRead) collects() bool { return r == BoxReadCollect || r == BoxReadPasses }
 
 // Valid reports whether this build knows the read.
 func (r BoxRead) Valid() bool { return slices.Contains(BoxReads, r) }
@@ -254,10 +278,10 @@ func (r BoxRead) recordsTheCap(run PendingRun) bool {
 // ([LaunchRecord.beingEnded]).
 func (r BoxRead) mayEnd(run PendingRun) bool {
 	switch r {
-	case BoxReadStop, BoxReadLoss:
+	case BoxReadStop, BoxReadLoss, BoxReadPasses:
 		return true
 	case BoxReadCollect:
-		return !run.Deadline.IsZero() || run.Launch.beingEnded()
+		return !run.Deadline.IsZero() || run.Launch.beingEnded() || run.JobPasses() != nil
 	}
 	return false
 }
@@ -606,7 +630,7 @@ func (c *Coordinator) boxResult(ctx context.Context, run PendingRun, read BoxRea
 			c.mgr().CellOf(run), run.LaunchNode)
 	}
 	result, ended, err := c.boxes.ReadBox(ctx, run, read)
-	if read == BoxReadCollect {
+	if read.readsResult() {
 		c.noteHostStore(ctx, run, err)
 	}
 	return result, ended, err
@@ -765,9 +789,15 @@ func (c *Coordinator) ReadHostedBox(ctx context.Context, turnID, launchID, sandb
 	case run.LaunchNode != c.node:
 		return Result{}, false, fmt.Errorf("%w: run %s's box is not on this node's host",
 			ErrBoxNotHosted, turnID)
-	case read == BoxReadCollect && run.Status != StatusResumed:
+	case (read == BoxReadCollect || read == BoxReadAnswer) && run.Status != StatusResumed:
 		return Result{}, false, fmt.Errorf("%w: run %s is %s, and a collection reads the box of "+
 			"a run whose completion is claimed", ErrBoxNotHosted, turnID, run.Status)
+	case read == BoxReadAnswer && !run.passesRunning():
+		return Result{}, false, fmt.Errorf("%w: run %s's job runs no passes after its turn, so its "+
+			"answer is read with its job", ErrBoxNotHosted, turnID)
+	case read == BoxReadPasses && !run.passesRunning():
+		return Result{}, false, fmt.Errorf("%w: run %s has no passes waiting to be collected",
+			ErrBoxNotHosted, turnID)
 	case read == BoxReadStop && (run.Stop == nil || run.Stop.Collected):
 		return Result{}, false, fmt.Errorf("%w: run %s has no stop waiting to read its box",
 			ErrBoxNotHosted, turnID)

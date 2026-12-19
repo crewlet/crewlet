@@ -1,0 +1,254 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
+)
+
+// errPassesRunning is a decided ending that waits in [StatusFinishing] for its
+// job's passes ([Coordinator.passesStep]): no failure, and no retry kept for
+// it, since the passes' end is announced ([Coordinator.OnPassesOver]).
+var errPassesRunning = errors.New("sandbox: the run's ending waits for its harness's passes after the turn")
+
+// errPassesBusy is a collection of a job's passes another attempt on this node
+// is making ([Coordinator.collectPasses]).
+var errPassesBusy = errors.New("sandbox: another attempt on this node is collecting the run's passes")
+
+// passesEndOf is how an announcing ending ends its job's passes: a stop's are
+// stopped, every other ending's cut, said with its reason.
+func passesEndOf(run PendingRun) (PassOutcome, string) {
+	if run.Stop != nil {
+		return PassStopped, "its seat's work was stopped"
+	}
+	return PassCut, "its turn ended: " + run.Ending.Reason
+}
+
+// passesStep is a decided ending's step for a job whose harness still runs its
+// passes after the turn, before the ending keeps or reclaims the box. An ending
+// that announces nothing (its turn came back) moves the run to FINISHING and
+// waits there, holding no slot ([PendingStore.MoveToFinishing], a counted write):
+// [errPassesRunning]. Every other ending ends the passes with its own verdict
+// ([passesEndOf]); then, or once the row holds one, the passes are collected
+// ([Coordinator.collectPasses]), a box read made only off the frame (mayAsk).
+// THE ROW'S VERDICT FIRST: a verdict recorded is taken as it stands.
+func (c *Coordinator) passesStep(ctx context.Context, run PendingRun, mayAsk bool) (PendingRun, error) {
+	p := run.JobPasses()
+	if p.Over == "" && !run.announces() {
+		if run.Status != StatusFinishing {
+			if err := c.moveToFinishing(ctx, run); err != nil {
+				return run, err
+			}
+		}
+		return run, errPassesRunning
+	}
+	if p.Over == "" {
+		outcome, why := passesEndOf(run)
+		callCtx, callDone := c.endingCall(ctx)
+		_, err := c.pending.EndPasses(callCtx, run.TurnID, run.LaunchID, outcome, why)
+		callDone()
+		if err != nil {
+			return run, fmt.Errorf("sandbox: ending run %s, whose harness's passes could not be "+
+				"recorded ended: %w", run.TurnID, err)
+		}
+	}
+	if !mayAsk {
+		return run, errAskAway
+	}
+	return c.collectPasses(ctx, run)
+}
+
+// moveToFinishing is [PendingStore.MoveToFinishing] as a counted write: the
+// move puts the run among the seat's waiting runs, which hold no slot
+// (countwrite.go).
+func (c *Coordinator) moveToFinishing(ctx context.Context, run PendingRun) error {
+	write := c.writingCount(run, run.Status, StatusFinishing)
+	defer c.settleWrite(write)
+	callCtx, callDone := c.endingCall(ctx)
+	moved, err := c.pending.MoveToFinishing(callCtx, run.TurnID, run.Ending.ID)
+	callDone()
+	c.mu.Lock()
+	settle := c.wroteCountLocked(write, err == nil && moved)
+	c.mu.Unlock()
+	settle()
+	if err != nil {
+		return fmt.Errorf("sandbox: ending run %s, which could not be moved to wait for its "+
+			"harness's passes: %w", run.TurnID, err)
+	}
+	if moved {
+		log.InfoContext(ctx, "sandbox_run_finishing", "turn_id", run.TurnID, "agent", run.AgentHandle,
+			"launch_id", run.LaunchID, "detail", "the run's turn is over and its harness runs its own "+
+				"passes after it in the box; the run holds no slot, and its box is kept or reclaimed "+
+				"when they end")
+	}
+	return nil
+}
+
+// collectPasses is the collection at OVER of the passes of run's job: the box
+// read whole ([BoxReadPasses], which ends a job still running gracefully), the
+// spend charged past what the launch's charges counted ([Coordinator.charge]),
+// the launch's record published with the job's whole spend, and all of it
+// recorded in one write ([PendingStore.CollectPasses]), a step of run's decided
+// ending or, with none, of a run whose turn resumed while its box ran on. THE
+// ROW'S VERDICT FIRST: passes recorded lost are not read, and their record says
+// the turn's answer's spend, a lower bound. It returns the row as left; ONE
+// ATTEMPT ON THIS NODE AT A TIME ([errPassesBusy]).
+func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun) (PendingRun, error) {
+	c.mu.Lock()
+	if c.passesCollecting[run.TurnID] {
+		c.mu.Unlock()
+		return run, errPassesBusy
+	}
+	if c.passesCollecting == nil {
+		c.passesCollecting = map[string]bool{}
+	}
+	c.passesCollecting[run.TurnID] = true
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.passesCollecting, run.TurnID)
+		c.mu.Unlock()
+	}()
+
+	readCtx, readDone := c.endingRead(ctx)
+	current, found, err := c.pending.Get(readCtx, run.TurnID)
+	readDone()
+	switch {
+	case err != nil:
+		return run, fmt.Errorf("sandbox: reading run %s to collect its harness's passes: %w", run.TurnID, err)
+	case !found || current.LaunchID != run.LaunchID || !current.passesRunning():
+		return current, nil
+	}
+	run = current
+	p := *run.JobPasses()
+	collection := PassCollection{Launch: run.LaunchID, Over: p.Over, Why: p.Why}
+	if run.Ending != nil {
+		collection.Ending = run.Ending.ID
+	}
+	var result Result
+	read := p.Over != PassLost
+	if read {
+		result, _, err = c.boxResult(ctx, run, BoxReadPasses)
+		switch {
+		case errors.Is(err, ErrBoxGone):
+			read = false
+			if collection.Over == "" {
+				collection.Over, collection.Why = PassLost, "its box was gone when they were collected"
+			}
+		case err != nil:
+			return run, fmt.Errorf("sandbox: collecting run %s's harness's passes: %w", run.TurnID, err)
+		}
+	}
+	if read {
+		if collection.Over == "" {
+			collection.Over = PassDone
+		}
+		collection.Charge = c.charge(ctx, run, result)
+		charged := run
+		charged.Charge = collection.Charge
+		collection.Published = c.publishCollected(ctx, charged, result).Published
+	} else {
+		collection.Charge = run.Charge
+		collection.Published = c.publishUnread(ctx, run, answerOnly(p)).Published
+	}
+	writeCtx, writeDone := c.endingCall(ctx)
+	written, won, err := c.pending.CollectPasses(writeCtx, run.TurnID, collection)
+	writeDone()
+	if err != nil {
+		return run, fmt.Errorf("sandbox: recording run %s's harness's passes collected: %w", run.TurnID, err)
+	}
+	if won {
+		return written, nil
+	}
+	collected := p
+	collected.Collected = true
+	run.Passes = &collected
+	return run, nil
+}
+
+// answerOnly is the spend of a job whose passes' box was never read: what the
+// read of its turn's answer found ([RunPasses.Answer]), a lower bound.
+func answerOnly(p RunPasses) Result {
+	var result Result
+	if a := p.Answer; a != nil {
+		result.InputTokens, result.OutputTokens = a.InputTokens, a.OutputTokens
+		result.CacheReadTokens, result.CacheWriteTokens = a.CacheReadTokens, a.CacheWriteTokens
+		result.Turns = a.Turns
+	}
+	result.SpendGap, result.SpendGapWhy = types.SpendCut, types.SpendWhyBoxLost
+	return result
+}
+
+// OnPassesOver handles the announcement that a job's passes ended
+// ([types.ExecutorPassesOver]), on the node that holds the seat: the ending
+// waiting on them in [StatusFinishing] goes on, its passes collected as its own
+// step ([Coordinator.passesStep]). A turn that resumed while its box ran on is
+// announced nothing: its frame reads the row ([Coordinator.awaitPasses]). The
+// ROW'S VERDICT is the authority and the announcement only a nudge: a row gone,
+// of another job, collected or not waiting spends it.
+func (c *Coordinator) OnPassesOver(ctx context.Context, over types.ExecutorPassesOver, _ *events.Event) error {
+	run, found, err := c.pending.Get(ctx, over.TurnID)
+	switch {
+	case err != nil:
+		return fmt.Errorf("sandbox: reading run %s whose harness's passes ended: %w", over.TurnID, err)
+	case !found || run.AgentID != over.Agent || run.LaunchID != over.LaunchID || !run.passesRunning() ||
+		run.Status != StatusFinishing || run.Ending == nil:
+		return nil
+	}
+	if _, held := c.leaseOf(run.AgentHandle); !held {
+		return notHeld(ctx, run.AgentHandle, run.TurnID, "finishing the run once its passes ended")
+	}
+	finished, err := c.finishOnce(ctx, run, true, true)
+	switch {
+	case !finished:
+		// ANOTHER ATTEMPT HERE IS FINISHING IT, and may have read the row
+		// before the verdict: handed back, so the announcement comes again.
+		return errEndingBusy
+	case err != nil && !errors.Is(err, errPassesRunning):
+		return fmt.Errorf("sandbox: finishing run %s once its harness's passes ended: %w", run.TurnID, err)
+	}
+	return nil
+}
+
+// awaitPasses is a relaunch's wait, on its turn's frame, for the harness's
+// passes of the turn's previous job, which still run in the box the relaunch
+// would take ([ErrPassesRunning]). THE FRAME WAITS ON THE ROW: read on the
+// capture tick until it holds their verdict, which the waiter records
+// ([Waiter.pollPasses]), then collected here ([Coordinator.collectPasses]). It
+// occupies the seat's control loop as a resumed turn's run does, bounded as
+// one: by the passes' own bound plus [JobEndBudget] and the host grace, on the
+// store's clock, and by the turn's cap. Past either it fails the relaunch with
+// [ErrPassesRunning], as any launch fails.
+func (c *Coordinator) awaitPasses(ctx context.Context, m *Manager, turnID string) error {
+	for {
+		run, found, err := c.pending.Get(ctx, turnID)
+		switch {
+		case err != nil:
+			return fmt.Errorf("sandbox: reading run %s while its harness's passes run: %w", turnID, err)
+		case !found || !run.passesRunning():
+			return nil
+		}
+		if p := run.JobPasses(); p.Over != "" {
+			if _, err := c.collectPasses(ctx, run); !errors.Is(err, errPassesBusy) {
+				return err
+			}
+		} else {
+			now, err := c.pending.RunsNow(ctx)
+			if err == nil && p.Until.StoodFor(now, JobEndBudget+m.HostGrace()) || run.PastDeadline(c.fleet()) {
+				return fmt.Errorf("sandbox: relaunching run %s: its harness's passes after the turn did "+
+					"not end within their bound: %w", turnID, ErrPassesRunning)
+			}
+		}
+		tick := time.NewTimer(c.captureTick)
+		select {
+		case <-ctx.Done():
+			tick.Stop()
+			return fmt.Errorf("sandbox: waiting for run %s's harness's passes: %w", turnID, ctx.Err())
+		case <-tick.C:
+		}
+	}
+}

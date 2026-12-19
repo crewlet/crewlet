@@ -232,7 +232,7 @@ func (c *Coordinator) readMainThread(ctx context.Context, run PendingRun, box Sa
 	if !asksMainThread(run, read, traits) {
 		return MainThreadReading{}
 	}
-	counts, uncounted := read == BoxReadCollect && traits.Reads, !traits.CountsCutOff
+	counts, uncounted := read.collects() && traits.Reads, !traits.CountsCutOff
 	counted := counts && at.final && (!uncounted || !at.cutOff)
 	ask := MainThreadAsk{Session: run.SessionRan(), Release: result.HarnessVersion, Count: counted,
 		Next: counted, Ended: !at.cutOff, Summary: summary}
@@ -313,7 +313,7 @@ func unboundedBecause(mark CountMark) string {
 // summaries ([ThreadTraits.Summaries]). [BoxReadBudget] holds the read's wait
 // for exactly these.
 func asksMainThread(run PendingRun, read BoxRead, traits ThreadTraits) bool {
-	collects := read == BoxReadCollect && traits.Reads
+	collects := read.collects() && traits.Reads
 	return collects || traits.Summaries || asksTakeReceipts(run, traits)
 }
 

@@ -54,6 +54,11 @@ func (c *Coordinator) StopSeat(ctx context.Context, handle string, by RunStop) e
 	movedOn := false
 	for _, run := range runs {
 		if run.Ending != nil || !slices.Contains(Stoppable, run.Status) {
+			// A TURN OVER, OR RESUMED, WHOSE HARNESS STILL RUNS ITS PASSES in
+			// the box: they are stopped, the turn left to its own ending.
+			if run.passesRunning() {
+				c.stopPasses(ctx, handle, by, run)
+			}
 			continue
 		}
 		if c.stopRun(ctx, handle, fence, by, run) {
@@ -124,6 +129,31 @@ func (c *Coordinator) stopRun(ctx context.Context, handle string, fence Fence, b
 			"by_kind", by.ByKind, "operator_id", by.OperatorID)
 	}
 	return false
+}
+
+// stopPasses records a person's stop of the passes run's job's harness runs
+// after the turn ([PendingStore.EndPasses]): the first end stands, and their
+// collection reads the box, ending the job gracefully ([BoxReadPasses]), as
+// the run's ending, or its frame, goes on. Under a context of its own, as
+// [Coordinator.stopRun]'s.
+func (c *Coordinator) stopPasses(ctx context.Context, handle string, by RunStop, run PendingRun) {
+	endCtx, done := detachedEnding(ctx)
+	defer done()
+	callCtx, callDone := c.endingCall(endCtx)
+	won, err := c.pending.EndPasses(callCtx, run.TurnID, run.LaunchID, PassStopped, "its seat's work was stopped")
+	callDone()
+	switch {
+	case err != nil:
+		log.WarnContext(ctx, "sandbox_passes_stop_unrecorded", "turn_id", run.TurnID, "seat", handle,
+			"launch_id", run.LaunchID, "error", err.Error(),
+			"detail", "the stop of the run's harness's passes after its turn could not be recorded; "+
+				"they run on to their own bound, and its box is kept until then")
+	case won:
+		log.InfoContext(ctx, "executor_passes_stopped", "turn_id", run.TurnID, "seat", handle,
+			"launch_id", run.LaunchID, "by", by.By, "by_kind", by.ByKind, "operator_id", by.OperatorID,
+			"detail", "the run's turn was over and its harness's passes after it were stopped; "+
+				"their collection ends its job and reads what they spent")
+	}
 }
 
 // endCollectedWait ends whatever the resume of run's collected job waits on,
