@@ -254,8 +254,9 @@ func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				look := strings.Replace(executor.OverConditions(p)["grok"], "{ grep", "cat '"+p.GrokLog()+
-					".run' >> '"+p.GrokLog()+"'\nif { grep", 1) + "; then echo over; else echo on; fi\n"
+				defs, cond := executor.GrokWatch(p)
+				look := defs + "cat '" + p.GrokLog() + ".run' >> '" + p.GrokLog() + "'\nif " + cond +
+					"; then echo over; else echo on; fi\n"
 				script, want := look, map[bool]string{true: "over\n", false: "on\n"}[tc.over]
 				if tc.wait == "then" {
 					script, want = look+"mv '"+held+"' '"+scope+"'\n"+look, "over\n"+want
