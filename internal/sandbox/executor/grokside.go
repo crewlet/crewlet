@@ -252,15 +252,17 @@ grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | gre
 // no line with its agent: a background shell was started, since Grok leaves by
 // itself where none runs; its Stop hook does not ask, while the process its
 // mark names runs ([markGone]); every background sub-agent has ended; and the
-// main agent's latest turn failed or met the turn cap, by Grok's log, or, with
-// no note's beat standing, it answered the last message, by its session's
-// record: GROK WAITS ON A SHELL after either. A block opens no turn, which
-// settles only after its last Stop, so one failed under a beat is the note's
-// own (measured on 2.0.15; unheld, the watch interrupted Grok 2.2 s after the
-// answer, its hook mid-ask). Or the engine told the run it is over
-// ([Paths.HoldEnded]). Then, either way, no capture is still to settle, or the
-// same jobs have been for [grokCaptureWait] (gw, gwj).
+// main agent's latest turn failed or met its own turn cap, by Grok's log, or,
+// with no note's beat standing, it answered the last message, by its session's
+// record: GROK WAITS ON A SHELL after either. Or the engine's hold told the run
+// it is over ([Paths.HoldEnded]). A NATURAL END WAITS ON THE CAPTURE UP TO ITS
+// BOUND; AN ORDERED END CUTS IT: either end above then waits for no capture
+// still to settle ([grokCaptureWait]), and a stop, the engine's cap, the
+// deadline or a retire is the script's end request, which no watch holds.
 func grokOver(paths Paths) string {
+	// A block opens no turn, which settles only after its last Stop, so one
+	// failed under a beat is the note's own (measured on 2.0.15; unheld, the
+	// watch interrupted Grok 2.2 s after the answer, its hook mid-ask).
 	// THE ENGINE'S END WAITS ON NO REPORT, unlike Muse's ([museEndGrace]):
 	// Grok writes the turn's answer to its stream before the Stop hook asks,
 	// and nothing more until the interrupt, whose `cancelled` end the stream
@@ -292,7 +294,9 @@ func markGone(path string) string {
 // where it finds no capture or other jobs (gwj, by job_id), so a later turn's
 // capture waits its own; one whose store does not read (exit 3) changes
 // neither. The interrupt ends a capture still out, unsaved (measured: SIGINT
-// 2 s after the turn under --memory-flush).
+// 2 s after the turn under --memory-flush). The wait runs while Grok does, so
+// no bound of the engine's times it: it times a script past its harness
+// ([sandbox.JobEndWait], short of this) and a hold told to end not at all.
 const grokCaptureWait = 2 * 120 * time.Second
 
 // grokAgentsEnded is the part of a run's script that adds the [grokAgentMark]
