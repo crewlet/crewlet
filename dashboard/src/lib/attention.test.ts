@@ -198,6 +198,10 @@ describe("what it surfaces", () => {
       role: "Dev A",
       agent_handle: "dev-a",
       status,
+      question_waits: status === "awaiting_clarification" || status === "reseed",
+      // THE ENGINE'S DATE of the wait, which for a parked run is its pause.
+      waiting_since:
+        status === "awaiting_clarification" || status === "reseed" ? "2026-01-01T11:00:00Z" : "",
       harness: "claude-code",
       placement: "direct",
       task_description: "",
@@ -230,11 +234,13 @@ describe("what it surfaces", () => {
   // record, and the status it was ended in, until the ending is finished; it
   // is over, and no answer reaches it, so it is never somebody's to answer.
   //
-  // Mutation: queue a parked run off its status alone, and the ended run is
-  // listed as waiting on an answer.
+  // The engine says so (`question_waits`). Mutation: queue a parked run off
+  // its status alone, and the ended run is listed as waiting on an answer.
   test("a parked run whose ending is decided is not waiting on anybody", () => {
     const ending = { at: "2026-01-01T11:30:00Z", reason: "seat_removed", stopped_by: "" };
-    const items = attentionQueue(input({ runs: [parked("awaiting_clarification", { ending })] }));
+    const items = attentionQueue(
+      input({ runs: [parked("awaiting_clarification", { ending, question_waits: false })] }),
+    );
     expect(items.some((item) => item.subject === "run")).toBe(false);
   });
 
@@ -244,6 +250,22 @@ describe("what it surfaces", () => {
   test("it is ordered by when it parked, not when it started", () => {
     const items = attentionQueue(input({ runs: [parked("awaiting_clarification")] }));
     expect(items[0]?.at).toBe("2026-01-01T11:00:00Z");
+  });
+
+  // A HELD RUN'S QUESTION IS PUT WHILE IT STILL WORKS (ADR-0213): its status
+  // reads running throughout, so only the engine's word lists it, dated from
+  // the put. A question recorded on its way to a park is put to nobody yet.
+  //
+  // Mutation: queue runs off their status, and the held run's question is
+  // missing; date it from the pause, and it reads as waited on since it began.
+  test("a held run's put question waits on a person, since its put", () => {
+    const held = { question_waits: true, paused_at: "", waiting_since: "2026-01-01T10:30:00Z" };
+    const items = attentionQueue(input({ runs: [parked("running", held)] }));
+    const run = items.find((item) => item.subject === "run");
+    expect(run?.detail).toBe("Which branch should I target?");
+    expect(run?.at).toBe("2026-01-01T10:30:00Z");
+    const unput = attentionQueue(input({ runs: [parked("running", { paused_at: "" })] }));
+    expect(unput.some((item) => item.subject === "run")).toBe(false);
   });
 
   // THE DEADLINE IS THE COST OF IGNORING IT: the box is reclaimed at the

@@ -116,7 +116,6 @@ import {
 import type { HumanSeat } from "~/contract/identity.ts";
 import {
   activityOf,
-  awaitingPerson,
   failureWords,
   handleLabel,
   heldBy,
@@ -124,6 +123,7 @@ import {
   liveRowFor,
   nameOfIn,
   NO_MANAGER,
+  questionWaits,
   resolvedAbsence,
   resolvedWithheld,
   roundOf,
@@ -389,7 +389,7 @@ function SeatPeekBody({
       {agent?.last_error && (
         <Callout variant="danger">{failureWords(agent.last_error.kind).sentence}</Callout>
       )}
-      {sandbox && standing && awaitingPerson(sandbox.status) && (
+      {sandbox && standing && questionWaits(sandbox) && (
         // THE ONE THING A READER CAN ACT ON from here: an executor parked on
         // a question holds the seat until somebody answers it, so the answer
         // is beside the question (a held call's Allow and Deny included) for

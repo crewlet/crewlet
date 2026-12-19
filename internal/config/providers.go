@@ -230,9 +230,9 @@ type LLMProvider struct {
 	// Workflows turns on the harness's own multi-agent workflows, a script that
 	// starts many agents at once, for the runs launched on this entry. OFF UNLESS
 	// SET: one call can spend what many runs do. Refused on every harness but
-	// claude-code ([LLMProvider.validateWorkflows]), and with any seat that can
-	// launch on it uncapped ([Company.validateWorkflowCaps]).
-	Workflows bool `yaml:"workflows,omitempty" json:"workflows,omitempty" desc:"Turn on the harness's own multi-agent workflows in executor runs on this entry (default off). claude-code only: refused on every other harness, and on a seat that can launch on it with no turn cap."`
+	// claude-code and copilot ([LLMProvider.validateWorkflows]), and with any
+	// seat that can launch on it uncapped ([Company.validateWorkflowCaps]).
+	Workflows bool `yaml:"workflows,omitempty" json:"workflows,omitempty" desc:"Turn on the harness's own multi-agent workflows in executor runs on this entry (default off). claude-code and copilot only: refused on every other harness, and on a seat that can launch on it with no turn cap."`
 
 	// RunIn is WHERE a run launched on this entry happens, naming a cell of
 	// providers.sandbox. Empty takes the catalogue's default.
@@ -844,16 +844,16 @@ func (l *LLMProvider) validateEffort(path Path) error {
 
 // workflowsHeld is the harnesses whose multi-agent workflows this build turns on
 // for an entry that asks: a run of each is shown to charge their agents, count
-// them toward its turn cap, end them with itself and wait for them (Claude Code:
-// measured on 2.1.310, 2.1.322 and 2.1.330 through the runner's own launch, the
-// evidence at internal/sandbox/executor's claudeWorkflowTools).
-var workflowsHeld = []Harness{HarnessClaudeCode}
+// them toward its turn cap, end them with itself and wait for them (Claude Code
+// on 2.1.310, 2.1.322 and 2.1.330, the evidence at internal/sandbox/executor's
+// claudeWorkflowTools; Copilot on 1.0.114, at its copilotWorkflowTools; each
+// measured through the runner's own launch).
+var workflowsHeld = []Harness{HarnessClaudeCode, HarnessCopilot}
 
 // workflowsUnheld is the harnesses with multi-agent workflows of their own this
 // build turns on for no run: one is admitted once a run is shown to charge its
 // agents, hold them to its turn cap and wait for them.
-var workflowsUnheld = []Harness{HarnessAntigravityCLI, HarnessCopilot, HarnessGrok, HarnessMuseCode,
-	HarnessKimiCode}
+var workflowsUnheld = []Harness{HarnessAntigravityCLI, HarnessGrok, HarnessMuseCode, HarnessKimiCode}
 
 // validateWorkflows refuses an entry that turns on workflows its harness has not,
 // or ones this build does not turn on ([workflowsUnheld]), and admits those it

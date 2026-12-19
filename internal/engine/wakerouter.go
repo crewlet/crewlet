@@ -555,6 +555,54 @@ func (e *Engine) workedOf(ctx context.Context, handle string, mail []*events.Eve
 	return e.runSteers.completions.Worked(ctx, handle, keys)
 }
 
+// answeredHeld offers ev, a delivery of the seat's held inbox, as the answer to
+// the question a run of the seat asked and put while held (ADR-0213), before
+// any routing: filed as a wake, the run would read the reply while its question
+// stayed open. Recorded, the delivery is the run's, recorded worked under its
+// turn so it runs no turn of its own once the seat is free. Any other outcome
+// leaves it to routing, as before.
+func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event) bool {
+	var held []sandbox.PendingRun
+	for _, run := range runs {
+		if run.AwaitsHeldAnswer(run.LaunchID) {
+			held = append(held, run)
+		}
+	}
+	rt := e.sandbox.Load()
+	if len(held) == 0 || rt == nil || e.runSteers.completions == nil {
+		return false
+	}
+	evs := []*events.Event{ev}
+	conv := sandbox.ConversationRef{Identity: conversationIdentityOf(evs), Partition: partitionKeyOf(evs)}
+	if !notify.Derived(conv.Identity) {
+		return false
+	}
+	reply := replyOf(e.notifyPrompts(), e.liveParties(), handle, conv, evs)
+	run, ok := reply.Best(held)
+	if !ok {
+		return false
+	}
+	disposition, err := rt.coordinator.AnswerHeldReply(ctx, handle, reply)
+	if err != nil || disposition != sandbox.AnswerConsumed {
+		if err != nil {
+			log.WarnContext(ctx, "seat_held_answer_unrecorded", "seat", handle, "turn_id", run.TurnID,
+				"error", err.Error(), "detail", "the reply to the question a held run asked was not "+
+					"recorded; the next read of the seat's inbox offers it again")
+		}
+		return false
+	}
+	at := e.runSteers.now().UTC()
+	for _, key := range deliveryKeys(ev) {
+		if err := e.runSteers.completions.Record(ctx, handle, key, run.TurnID, at); err != nil {
+			log.WarnContext(ctx, "seat_held_answer_unclaimed", "seat", handle, "turn_id", run.TurnID,
+				"error", err.Error(), "detail", "the answer was recorded and its delivery was not "+
+					"recorded worked: once the seat is free it is spent as the answer it is")
+			break
+		}
+	}
+	return true
+}
+
 // routeWake decides ev for the first of runs whose rule it matches, filing it
 // there, or triages it for the first it is a [candidate] of
 // ([Engine.triageRun]), and records the decision for every run it was weighed
@@ -562,6 +610,9 @@ func (e *Engine) workedOf(ctx context.Context, handle string, mail []*events.Eve
 func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
 	worked map[string]bool, memo *routeMemo, read *routeRead) {
 
+	if e.answeredHeld(ctx, handle, runs, ev) {
+		return
+	}
 	id := ev.ID.String()
 	mark := func(job string) { memo.mark(job, id) }
 	o := e.originOf(handle, ev)

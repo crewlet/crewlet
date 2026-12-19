@@ -56,12 +56,15 @@ const AGAIN_MOST_MS = 30_000
 const states = (globalThis[Symbol.for("crewlet.over")] ??= new Map())
 
 // holdThrough runs the helper's hold client for as long as the run goes on, and
-// returns what to call when what is reported changes. report is what to send,
-// or null with nothing to ask; say puts a note in front of the main agent, false
-// where it could not; end is told why once, and nothing is asked after.
+// returns what to call when what is reported changes (changed) and when a note
+// is in front of the main agent (delivered, its number), which the helper keeps
+// at once. report is what to send, or null with nothing to ask; say hands a note
+// to the session, false where it could not; end is told why once, and nothing
+// is asked after.
 const holdThrough = ({ helper, url, tries, report, say, end }) => {
   let child
   let sent
+  let given = 0
   let over = false
   let again = AGAIN_MS
   // write sends to one helper: an answer goes to the helper that asked, never its
@@ -103,6 +106,9 @@ const holdThrough = ({ helper, url, tries, report, say, end }) => {
     // before exiting is heard rather than raced by a replacement.
     mine.on("close", (code, signal) => lost(`exited (${signal ?? code})`))
     mine.stdin.on("error", () => {})
+    // A HELPER STARTED AGAIN is told the newest note delivered, which one that
+    // exited may not have kept.
+    if (given > 0) write(mine, { delivered: given })
     createInterface({ input: mine.stdout }).on("line", async (line) => {
       let word
       try {
@@ -121,7 +127,12 @@ const holdThrough = ({ helper, url, tries, report, say, end }) => {
     changed()
   }
   start()
-  return changed
+  const delivered = (number) => {
+    if (number <= given) return
+    given = number
+    if (child !== undefined) write(child, { delivered: number })
+  }
+  return { changed, delivered }
 }
 
 const stateFor = (file, main, hold, prompt) => {
@@ -145,6 +156,8 @@ const stateFor = (file, main, hold, prompt) => {
   let note
   let heard = 0
   let tell = () => {}
+  // deliver keeps a note in front of the agent in the record of tries.
+  let deliver = () => {}
   const busy = () => !begun || working.has(main) || untold.size > 0
   const say = () => {
     const over = hold ? told : !busy() && working.size === 0 && shells.size > 0
@@ -195,7 +208,9 @@ const stateFor = (file, main, hold, prompt) => {
       if (d.sessionID === main) step = d.assistantMessageID
     },
     "session.inbox.delivered": (d) => {
-      if (given.has(d.inboxID)) note = { said: given.get(d.inboxID), delivered: true }
+      if (!given.has(d.inboxID)) return
+      note = { said: given.get(d.inboxID), delivered: true }
+      deliver(note.said)
     },
     "shell.created": (d) => shells.set(d.info?.id, { command: d.info?.command, owner: d.info?.metadata?.sessionID }),
     "shell.exited": (d) => shells.delete(d.id),
@@ -221,7 +236,7 @@ const stateFor = (file, main, hold, prompt) => {
       const requests = hold.requests()
       return { work: left, said: heard, ...(requests === undefined ? {} : { requests_left: requests }) }
     }
-    const changed = holdThrough({
+    const { changed, delivered } = holdThrough({
       helper: hold.helper,
       url: hold.url,
       tries: hold.tries,
@@ -257,6 +272,7 @@ const stateFor = (file, main, hold, prompt) => {
         say()
       },
     })
+    deliver = delivered
     const key = () => (!busy() && note === undefined ? JSON.stringify(work().map((w) => w.id)) : "")
     let last = ""
     tell = () => {

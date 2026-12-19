@@ -66,8 +66,8 @@ const (
 )
 
 // codexNoteEvent and codexNoteFailedEvent are the same lines for a turn that
-// gives the main agent the engine's note about the work it left running
-// ([codexRun]): one that fails leaves the run as it stood before, marked as a
+// gives the main agent the engine's note, on the work it left running or a
+// person's answer ([codexRun]): one that fails leaves the run as it stood before, marked as a
 // note that did not reach the agent, not a delivery ([codexEvents.noteFailed]).
 const (
 	codexNoteEvent       = "crewlet.note_turn"
@@ -113,9 +113,13 @@ func codexRun(paths Paths, limit int, hold bool) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	trap, brief, beat, beaten, given, lost := "", follow, "", "", "", ""
-	turn, failed := fmt.Sprintf("'%s'", codexFurtherEvent), fmt.Sprintf("'%s'", codexFurtherFailedEvent)
+	turn := fmt.Sprintf(`printf '{"type":"%s"}\n'`, codexFurtherEvent)
+	failed := fmt.Sprintf("'%s'", codexFurtherFailedEvent)
 	if hold {
-		trap, brief, turn, failed = `end "$bp"; `, `"$bf"`, `"$te"`, `"$tf"`
+		trap, brief, failed = `end "$bp"; `, `"$bf"`, `"$tf"`
+		// A NOTE'S TURN NAMES ITS NOTE, which Codex taking the turn puts in front
+		// of the agent ([codexRead.holdSaid]); a further turn's names none.
+		turn = `printf '{"type":"%s","said":%s}\n' "$te" "${ts:-0}"`
 		beat = fmt.Sprintf(`%s -said "$sn" -working & bp=$!; `, codexAsks(paths))
 		beaten, given = `; end "$bp"; bp=`, "\n[ \"$hw\" != say ] || sn=$hn"
 		lost = codexTurnLost(paths)
@@ -142,7 +146,7 @@ func codexRun(paths Paths, limit int, hold bool) string {
 		line(`wait "$cp"; hc=$?; if [ "$hc" = %d ]; then printf '{"type":"%s"}\n'; break; fi`,
 			codexHoldLost, codexHoldLostEvent)
 		line(`[ "$hc" = 0 ] && mv -f %[1]s.next %[1]s && read -r hw hn hk < %[1]s && [ "$hw" != end ] || break`, held)
-		line(`bf=%s; te=%s; tf=%s; tk=${hk:-0}`, q(paths.CodexNote()), codexNoteEvent, codexNoteFailedEvent)
+		line(`bf=%s; te=%s; tf=%s; tk=${hk:-0}; ts=$hn`, q(paths.CodexNote()), codexNoteEvent, codexNoteFailedEvent)
 		line(`if [ "$hw" != say ]; then`)
 	}
 	line(`%s -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)" -undelivered %[3]s > %[4]s.next & cp=$!`,
@@ -154,9 +158,9 @@ func codexRun(paths Paths, limit int, hold bool) string {
 	line(`{ printf '%%s' %s; tr '\n' ' ' < %s | sed 's/ *$//'; printf '%%s\n' %s; } > %s || break`,
 		q(codexFollowUpHead), owed, q(codexFollowUpTail), follow)
 	if hold {
-		line(`bf=%s; te=%s; tf=%s; tk=0; fi`, follow, codexFurtherEvent, codexFurtherFailedEvent)
+		line(`bf=%s; te=%s; tf=%s; tk=0; ts=0; fi`, follow, codexFurtherEvent, codexFurtherFailedEvent)
 	}
-	line(`printf '{"type":"%%s"}\n' %s; %scodex exec --json --remote %s resume "$tid" - < %s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))%s`,
+	line(`%s; %scodex exec --json --remote %s resume "$tid" - < %s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))%s`,
 		turn, beat, sock, brief, beaten)
 	line(`[ "$fc" = 0 ] || { %sprintf '{"type":"%%s"}\n' %s; break; }%s`, lost, failed, given)
 	line(`done`)

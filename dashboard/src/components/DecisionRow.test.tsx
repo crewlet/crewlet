@@ -36,6 +36,7 @@ function heldRun(over: Partial<ExecutorRow> = {}): ExecutorRow {
     agent_handle: "swe",
     role: "Software Engineer",
     status: "awaiting_clarification",
+    question_waits: true,
     harness: "claude-code",
     placement: "direct",
     question: "Call tr_close_issue on tracker?",

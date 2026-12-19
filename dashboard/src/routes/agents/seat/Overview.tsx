@@ -65,9 +65,9 @@ import {
   plural,
 } from "~/lib/format.ts";
 import {
-  awaitingPerson,
   heldBy,
   isOwnSeat,
+  questionWaits,
   reportsCaption,
   resolvedAbsence,
   resolvedWithheld,
@@ -468,7 +468,7 @@ function CurrentTurn({
   // onto a line of its own behind a dangling connector.
   const { steps, current, detail } = turnSteps(agent, { inLabel: !phone });
   const sandbox = executors.find((s) => s.turn_id === turnId) ?? null;
-  const asking = !!sandbox && awaitingPerson(sandbox.status);
+  const asking = !!sandbox && questionWaits(sandbox);
   const started = Date.parse(turn?.started_at ?? call?.started_at ?? "");
   const tokens = turnTokens(turnId, newest.data?.turns, !!newest.data, agent);
   const rows = feedRows(agent);

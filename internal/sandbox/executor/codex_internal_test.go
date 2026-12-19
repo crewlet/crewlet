@@ -317,6 +317,41 @@ func TestAHeldCodexRunsLostServerIsWhatItFailedOf(t *testing.T) {
 	}
 }
 
+// A NOTE IS IN FRONT OF THE AGENT ONCE CODEX TAKES ITS TURN (turn.started),
+// never as the script starts it: the run's result names the newest such note,
+// which the engine reads to tell an answer the agent had from one it never saw
+// (ADR-0213). A further turn names none, and a note turn Codex never took, or
+// took and then failed, gave nothing.
+//
+// Mutations: count a note at its event; let a further turn's start count the
+// note before it; keep an older number over a newer; keep a failed turn's note.
+func TestACodexNoteIsGivenOnceItsTurnStarts(t *testing.T) {
+	t.Parallel()
+	started := `{"type":"thread.started","thread_id":"x"}` + "\n"
+	note := func(n int) string { return fmt.Sprintf(`{"type":"%s","said":%d}`, codexNoteEvent, n) + "\n" }
+	further := `{"type":"` + codexFurtherEvent + `"}` + "\n"
+	failed := `{"type":"` + codexNoteFailedEvent + `"}` + "\n"
+	turn := `{"type":"turn.started"}` + "\n"
+	done := `{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}` + "\n"
+	for name, c := range map[string]struct {
+		stream string
+		want   int
+	}{
+		"no note":                      {started + turn + done, 0},
+		"a note whose turn started":    {started + turn + done + note(3) + turn + done, 3},
+		"a note whose turn never came": {started + turn + done + note(3), 0},
+		"a further turn after a note":  {started + turn + done + note(2) + turn + done + further + turn + done, 2},
+		"a further turn in its place":  {started + turn + done + note(2) + further + turn + done, 0},
+		"two notes":                    {started + turn + done + note(2) + turn + done + note(4) + turn + done, 4},
+		"a note whose turn started, then failed": {started + turn + done + note(2) + turn + done + note(4) + turn +
+			failed, 2},
+	} {
+		if got := (Codex{}).Parse([]byte(c.stream)).HoldSaid; got != c.want {
+			t.Errorf("%s: the result names note %d as given, want %d", name, got, c.want)
+		}
+	}
+}
+
 // A HELD RUN'S FAILED NOTE TURN IS READ BY WHAT CODEX-ALIVE SAYS OF ITS
 // SERVER, under every shell a box's image runs: a dial refused is the work the
 // note was said over lost, a dial taken the turn's own failure, and one it
