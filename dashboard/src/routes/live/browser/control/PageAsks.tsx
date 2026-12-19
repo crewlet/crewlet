@@ -26,12 +26,12 @@
  *
  * # Answered by the person's own press
  *
- * An ask takes only a press begun after it could be answered where it stands
- * (`presses.ts`), and its answer goes at the instant of the press that gave it
- * (`Holding.tsx`'s "When the person did it"). Every ask is drawn by an element
- * of its own, keyed by what it asks, so the next is drawn afresh in the last
- * one's place. An answer sent is drawn at work, and holds the ask's others,
- * until the page drops the ask or the answer is refused.
+ * An ask takes only a press begun after it was shown where it stands, its
+ * answers live (`presses.ts`), and its answer goes at the instant of the press
+ * that gave it (`Holding.tsx`'s "When the person did it"). Every ask is drawn
+ * by an element of its own, keyed by what it asks, so the next is drawn afresh
+ * in the last one's place. An answer sent is drawn at work, and holds the
+ * ask's others, until the page drops the ask or the answer is refused.
  *
  * # Focus
  *
