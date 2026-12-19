@@ -651,18 +651,17 @@ for n, (member, archive) in enumerate(zip(sys.argv[3::2], sys.argv[4::2])):
         print(how, carry["schema_digest"](ddl) == carry["SEARCHED_SCHEMA"])`
 
 // A SEARCHED SESSION IS TAKEN IN ONLY UNDER THE PINNED RELEASE'S SCHEMA, AND
-// ONLY ITS OWN ROWS: every 0.23.3 dump lists the statements the carry script
-// names, read from the member a run packs, and so does a dump of a store the
-// script built from one, restored or taken in; one whose statements differ is
-// other_schema, none of them run; not taken are a session whose parent is
-// elsewhere, a row of any taken table with a key that is no column of it, and
-// a line or row that is no JSON object; nor is any bookkeeping row.
+// ONLY ITS OWN ROWS: every 0.23.3 dump, and a dump of a store the carry script
+// built from one, lists the statements it names, read from the member a run
+// packs; one whose statements differ is other_schema, none of them run; not
+// taken are a session whose parent is elsewhere, a row of any taken table
+// with a key that is no column of it, a line or row that is no JSON object,
+// and any bookkeeping row.
 //
-// Mutation: run an archive's statements whatever they are, or out of their
-// order when building a store, take a session
-// whose parent is elsewhere or the messages of one not taken, insert a row's
-// keys unchecked, read a line that is no object, copy any table past
-// SEARCHED_ROWS, or name another schema or member, and a row goes red.
+// Mutation: build a store's statements out of order, run an archive's
+// whatever they are, take a session whose parent is elsewhere or the messages
+// of one not taken, insert a row's keys unchecked, read a line that is no
+// object, copy past SEARCHED_ROWS, or name another schema or member: red.
 func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case reads the carry script", "install python3")
