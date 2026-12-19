@@ -844,11 +844,10 @@ def swapped(db_path, built, build, discards=False):
 
 
 def unbuilt(built):
-    """Nothing left of a store begun at built, a build stopped or refused: its file and its journal and log, which
-    no later build under that name reads."""
-    for path in (built, built + "-journal", built + "-wal", built + "-shm"):
-        if os.path.lexists(path):
-            os.remove(path)
+    """The file of a store begun at built, a build stopped or refused, removed."""
+    # Its file alone: SQLite deletes a journal it finds beside a file of no pages rather than play it back.
+    if os.path.lexists(built):
+        os.remove(built)
 
 
 def checkpointed(db_path):
