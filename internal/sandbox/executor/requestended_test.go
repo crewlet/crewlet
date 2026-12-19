@@ -858,19 +858,19 @@ func TestTheWatcherReadsTheInitLineOnceItIsWhole(t *testing.T) {
 // record is read again, and a launch on a fresh session writes nothing to the
 // script's errors; under every sh and tools a box may run, its readers counted
 // by functions, which a shell runs ahead of applets and PATH alike. So is the
-// run's stream: none, or one whose init line was read once.
+// run's stream: none, an empty one, or one whose init line was read once.
 //
 // Mutation: drop the early return and the unchanged look runs a reader; key it
 // on the file alone, or drop the ls's block size, and the grown one reads
 // nothing; open the record before its error stream is sent away and the fresh
-// launch writes one; read the init line on every look, or a missing stream.
+// launch writes one; read the init line on every look, or an empty stream.
 func TestALookAtAnUnchangedClaudeRecordReadsNothing(t *testing.T) {
 	t.Parallel()
 	for _, sh := range selectorShells(t) {
-		for _, stream := range []bool{false, true} {
+		for _, stream := range []string{"", "an empty", "a"} {
 			name := sh.name
-			if stream {
-				name += " with a stream"
+			if stream != "" {
+				name += " with " + stream + " stream"
 			}
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -878,8 +878,11 @@ func TestALookAtAnUnchangedClaudeRecordReadsNothing(t *testing.T) {
 				if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if stream {
+				if stream != "" {
 					init := `{"type":"system","subtype":"init","cwd":"/w","memory_paths":{"auto":"~/notes"}}` + "\n"
+					if stream == "an empty" {
+						init = ""
+					}
 					if err := os.WriteFile(p.Stream(), []byte(init), 0o600); err != nil {
 						t.Fatal(err)
 					}

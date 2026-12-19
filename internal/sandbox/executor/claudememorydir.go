@@ -319,9 +319,10 @@ const (
 // claudeStatedMemory reads where the run's Claude Code said it kept its auto
 // memory: the `memory_paths.auto` of its stream's init line, as written (an
 // absolute path, or `~/` and one under its home). Unread where the stream
-// holds no init line, or one that does not read whole within a file's bound;
-// "" where the line names no such path, which is memory off, or where the
-// stream is empty or absent (silent): a harness that wrote nothing kept nothing.
+// holds no init line, will not read (grep's failure is the pipe's, so not the
+// read's), or holds one that does not read whole within a file's bound; ""
+// where the line names no such path, which is memory off, or where the stream
+// is empty or absent (silent): a harness that wrote nothing kept nothing.
 func claudeStatedMemory(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, statedRead, error) {
 	stream := shellword.Quote(paths.Stream())
 	res, err := box.Exec(ctx, `if [ ! -s `+stream+` ]; then echo `+claudeNoStream+`; else grep -a -m 1 -F -- `+

@@ -21,6 +21,18 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
+// ClearedPaths is the quoted paths the artefact clear removes, each whatever a
+// run left there ([Runner.ClearArtifacts], [clearLaunchFiles]); false where cmd
+// is not that clear.
+func ClearedPaths(cmd string) ([]string, bool) {
+	list, ok := strings.CutPrefix(cmd, "(cl=0; for f in ")
+	if !ok {
+		return nil, false
+	}
+	list, _, ok = strings.Cut(list, "; do ")
+	return strings.Fields(list), ok
+}
+
 // GoneFunction is the script text defining `gone` ([goneFunction]).
 const GoneFunction = goneFunction
 

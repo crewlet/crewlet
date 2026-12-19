@@ -667,17 +667,17 @@ type priorMemory struct {
 	places, also map[string]string
 }
 
-// clearLaunchFiles removes files the engine keeps or stages in the box's work
-// directory, whatever a run left at one: a directory, a subdirectory it cannot
+// clearLaunchFiles removes files the engine keeps, stages or leaves in the
+// box, whatever a run left at one: a directory, a subdirectory it cannot
 // enter (made enterable first, the run's files being the box user's), never
-// following a link. It exits 1 only where the box cannot remove them at all.
+// following a link. It removes every one it can, then exits 1 where one stayed.
 func clearLaunchFiles(files ...string) string {
 	quoted := make([]string, len(files))
 	for i, f := range files {
 		quoted[i] = shellword.Quote(f)
 	}
-	return "for f in " + strings.Join(quoted, " ") + `; do if [ -d "$f" ] && [ ! -L "$f" ]; then ` +
-		`chmod -R u+rwx -- "$f" 2>/dev/null; fi; rm -rf -- "$f" || exit 1; done`
+	return "cl=0; for f in " + strings.Join(quoted, " ") + `; do if [ -d "$f" ] && [ ! -L "$f" ]; then ` +
+		`chmod -R u+rwx -- "$f" 2>/dev/null; fi; rm -rf -- "$f" || cl=1; done; [ "$cl" = 0 ] || exit 1`
 }
 
 // priorPlaces is where the box's record of its last launch placed row's
@@ -1113,13 +1113,13 @@ func installedIn(installed map[string]string, p string) bool {
 }
 
 // readIfAny is the regular file at p in box, at most a file's bound of it,
-// and empty where there is none: an owner's record the harness writes only
-// once it has something to record.
+// and empty where there is none or it will not read: an owner's record the
+// harness writes only once it has something to record.
 func readIfAny(ctx context.Context, box sandbox.Sandbox, paths Paths, p string) ([]byte, error) {
 	q := shellword.Quote
 	if err := execOK(ctx, box, clearLaunchFiles(paths.memoryOwnerRead())+`; mkdir -p -- `+
 		q(path.Dir(paths.memoryOwnerRead()))+` && { if [ -f `+q(p)+` ] && [ ! -L `+
-		q(p)+` ]; then head -c `+strconv.Itoa(executorkeep.HarnessFileMaxBytes)+` -- `+q(p)+`; fi; } > `+
+		q(p)+` ] && [ -r `+q(p)+` ]; then head -c `+strconv.Itoa(executorkeep.HarnessFileMaxBytes)+` -- `+q(p)+`; fi; } > `+
 		q(paths.memoryOwnerRead()), "reading "+path.Base(p)); err != nil {
 		return nil, err
 	}
@@ -1587,12 +1587,15 @@ func streamShows(ctx context.Context, box sandbox.Sandbox, stream string, marks 
 	if len(marks) == 0 {
 		return false, nil
 	}
-	// A RUN WITH NO STREAM SHOWS NOTHING (exit 1); grep's own failure is 2.
-	cmd := "[ -f " + shellword.Quote(stream) + " ] || exit 1; grep -q -F"
+	// A RUN WITH NO STREAM SHOWS NOTHING (exit 1); one whose stream will not
+	// read may have hidden its web use, so it shows it (exit 0). grep's own
+	// failure is 2.
+	q := shellword.Quote
+	cmd := "[ -f " + q(stream) + " ] || exit 1; [ -r " + q(stream) + " ] || exit 0; grep -q -F"
 	for _, m := range marks {
-		cmd += " -e " + shellword.Quote(m)
+		cmd += " -e " + q(m)
 	}
-	res, err := box.Exec(ctx, cmd+" -- "+shellword.Quote(stream), sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, cmd+" -- "+q(stream), sandbox.ExecOptions{})
 	switch {
 	case err != nil:
 		return false, fmt.Errorf("executor: reading whether the run used its web tools: %w", err)
