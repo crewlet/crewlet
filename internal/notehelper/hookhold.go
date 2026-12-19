@@ -572,8 +572,9 @@ func psArgs(pid int) ([]byte, error) { return psArgsBy([]string{"ps"}, pid) }
 func psArgsBy(ps []string, pid int) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), hookBeatGone)
 	defer cancel()
-	args := append(ps[1:len(ps):len(ps)], "-ww", "-o", "args=", "-p", strconv.Itoa(pid))
-	return exec.CommandContext(ctx, ps[0], args...).Output() //nolint:gosec // ps and a pid
+	cmd := exec.CommandContext(ctx, ps[0], ps[1:]...) //nolint:gosec // ps
+	cmd.Args = append(cmd.Args, "-ww", "-o", "args=", "-p", strconv.Itoa(pid))
+	return cmd.Output()
 }
 
 // beatIn is [isBeat] with proc the kernel's process table and ps the command
