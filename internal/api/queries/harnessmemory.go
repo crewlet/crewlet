@@ -65,13 +65,16 @@ const SeatHarnessFileViewMaxBytes = queue.MaxPayloadBytes - 1<<20
 // page of its sets without contents and one file whole through the estate
 // router (estate.ExecutorReads), and a file's content out of the sealed
 // object its row names where the row does not hold it
-// (executordomain.SessionStore). Reads only.
+// (executordomain.SessionStore); and where a vendor keeps the memory of a
+// harness the seat runs, which no set lists (engine.SeatHarnessMemory's
+// VendorKept). Reads only.
 type SeatHarnessMemory interface {
 	HarnessSets(ctx context.Context, handle, after string,
 		fresh statelog.Freshness) (executordomain.HarnessPage, error)
 	HarnessFile(ctx context.Context, handle, harness, path string,
 		fresh statelog.Freshness) (executordomain.HarnessFile, error)
 	OpenHarnessFile(ctx context.Context, f executordomain.HarnessFile) (string, error)
+	VendorKept(handle string) []string
 }
 
 // HarnessMemoryAnswer is a page of a seat's harness memory, a harness at a
@@ -79,6 +82,14 @@ type SeatHarnessMemory interface {
 type HarnessMemoryAnswer struct {
 	Handle    string             `json:"handle"`
 	Harnesses []HarnessMemorySet `json:"harnesses"`
+
+	// VendorKept says, in the engine's constant words, where the vendor of
+	// each harness of the seat's executor chain keeps the memory a run of it
+	// is offered, and who reads and deletes it: nothing a set lists, so an
+	// empty page is not read as none. Judged as the seat's prompt is, on the
+	// env its runs get; on every page, empty for none.
+	VendorKept []string `json:"vendor_kept"`
+
 	Next      string             `json:"next_cursor,omitempty"`
 	ReadLevel statelog.ReadLevel `json:"read_level"`
 }
@@ -260,7 +271,11 @@ func (s Sources) seatHarnessMemory(ctx context.Context, p Params) (any, error) {
 		}
 		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files, LeftOut: leftOutRow(set.LeftOut)})
 	}
-	return HarnessMemoryAnswer{Handle: seat.Handle, Harnesses: sets, Next: page.Next,
+	kept := s.HarnessMemory.VendorKept(seat.Handle)
+	if kept == nil {
+		kept = []string{}
+	}
+	return HarnessMemoryAnswer{Handle: seat.Handle, Harnesses: sets, VendorKept: kept, Next: page.Next,
 		ReadLevel: fresh.Level}, nil
 }
 

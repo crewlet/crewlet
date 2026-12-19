@@ -20,15 +20,15 @@ import (
 // EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE ([harnessMemory]): what
 // was measured or read; an on row's root, scopes and a kept format
 // ([executorkeep.BuiltinFormats]), no other row any; an on or vendor row's pins
-// or why it has none (Unswitched), an off row's pins; a vendor row's Told, and
-// only a vendor row OffWhen; its memory's own calls (a counted one its reader);
-// each pin's layer and what is above it; a carried path a Never glob names; an
-// on row's web marks, or why none (NoWebMarks).
+// or why none (Unswitched), an off row's pins; a vendor row's Told, and only a
+// vendor row OffWhen and Kept; its memory's own calls (a counted one its
+// reader); each pin's layer and what is above it; a carried path a Never glob
+// names; an on row's web marks, or why none (NoWebMarks).
 //
 // Mutations, each red: drop a row; empty a Why or an on row's Name; name an
 // unkept format; scope a none or vendor row; leave a background unsaid; give an
 // on or vendor row neither pins nor Unswitched, or both, or an off row one;
-// drop WebMarks; empty a vendor row's Told; carry a path no glob names.
+// drop WebMarks, a vendor row's Told or Kept; carry a path no glob names.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
@@ -65,6 +65,14 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 		if (vendor && row.Told == "") || (!on && !vendor && row.Told != "") {
 			t.Errorf("%s's %s row tells the seat %q: a vendor row says where its vendor keeps the memory "+
 				"and who can see and delete it, and only an on or vendor row tells", name, row.State, row.Told)
+		}
+		if vendor != (row.Kept != "") {
+			t.Errorf("%s's %s row says %q to a reader of the seat's memory: a vendor row says where its vendor "+
+				"keeps it, since the screen lists none of it, and no other row does", name, row.State, row.Kept)
+		}
+		if !vendor && row.OffModel != nil {
+			t.Errorf("%s's %s row judges a run's model for its vendor's memory: only a vendor row may", name,
+				row.State)
 		}
 		if !vendor && len(row.OffWhen) > 0 {
 			t.Errorf("%s's %s row names %v as leaving its vendor's memory off: only a vendor row may", name,
@@ -556,25 +564,31 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 
 // A COPILOT ENTRY ON A PROVIDER OF ITS OWN IS OFFERED NO MEMORY, so its seat is
 // told none: a run with COPILOT_PROVIDER_BASE_URL had no memory tool, signed in
-// to GitHub or not (measured, measured.txt), and a GitHub-signed entry keeps
-// the note.
+// to GitHub or not, nor had one on a providers file's model (`<provider>/<id>`),
+// while COPILOT_PROVIDERS_CONFIG beside a GitHub-hosted model kept it
+// (measured, measured.txt); a GitHub-signed entry keeps the note.
 //
-// Mutation, each red: drop OffWhen; offer a row that is not the vendor's.
+// Mutation, each red: drop OffWhen or OffModel; refuse on the providers file's
+// variable; offer a row that is not the vendor's.
 func TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		runner string
-		env    map[string]string
-		want   bool
+		runner, model string
+		env           map[string]string
+		want          bool
 	}{
-		{CopilotName, map[string]string{"COPILOT_GITHUB_TOKEN": "x"}, true},
-		{CopilotName, nil, true},
-		{CopilotName, map[string]string{"COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:1/v1", "GH_TOKEN": "x"}, false},
-		{ClaudeCodeName, nil, false},
-		{"no such runner", nil, false},
+		{CopilotName, "gpt-5.2", map[string]string{"COPILOT_GITHUB_TOKEN": "x"}, true},
+		{CopilotName, "gpt-5.2", nil, true},
+		{CopilotName, "gpt-5.2", map[string]string{"COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:1/v1", "GH_TOKEN": "x"}, false},
+		{CopilotName, "claude-sonnet-4.5", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json", "GH_TOKEN": "x"}, true},
+		{CopilotName, "standin/gpt-4.1", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json", "GH_TOKEN": "x"}, false},
+		{CopilotName, "standin/gpt-4.1", map[string]string{"GH_TOKEN": "x"}, false},
+		{ClaudeCodeName, "opus", nil, false},
+		{"no such runner", "m", nil, false},
 	} {
-		if got := OffersVendorMemory(tc.runner, tc.env); got != tc.want {
-			t.Errorf("%s on %v: offered vendor memory %v, want %v", tc.runner, tc.env, got, tc.want)
+		if got := OffersVendorMemory(tc.runner, tc.env, tc.model); got != tc.want {
+			t.Errorf("%s on %v with model %q: offered vendor memory %v, want %v", tc.runner, tc.env, tc.model,
+				got, tc.want)
 		}
 	}
 }

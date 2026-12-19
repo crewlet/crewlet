@@ -454,6 +454,28 @@ type runEnv struct {
 	facted []string
 }
 
+// seatEnvNames is every name a launch's own layers set, setup steps and the
+// seat's env ([Engine.runEnvironment]), less the names an integration's
+// credential takes, each with its declared value unresolved. Which layer wins
+// a name decides its value, never whether the run sets it, so a judgment of
+// the latter ([Engine.vendorMemory]) reads this and mints and resolves nothing.
+func seatEnvNames(settings *org.RoleSandbox, defaults []sandbox.SetupStep,
+	boxDefaults []seataccess.BoxDefault) map[string]string {
+	names := map[string]string{}
+	for _, step := range boxSetup(defaults, settings) {
+		maps.Copy(names, step.Env)
+	}
+	if settings != nil {
+		maps.Copy(names, settings.Env)
+	}
+	for _, d := range boxDefaults {
+		if d.Credential {
+			delete(names, d.Env)
+		}
+	}
+	return names
+}
+
 // runEnvironment is one launch's environment and provisioning: the setup steps
 // and the run environment. Nil-safe on the seat's settings and on c.
 //

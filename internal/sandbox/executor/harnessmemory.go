@@ -199,10 +199,23 @@ type memoryStore struct {
 	// this, never both, so a take that cannot see its run's web says so.
 	NoWebMarks string
 
-	// OffWhen names, for a memoryVendor row, the entry variables any one of
-	// which, set, leaves the run offered no memory tool, so the seat is told
-	// nothing of it ([OffersVendorMemory]); measured or read as Why says.
+	// OffWhen names, for a memoryVendor row, the variables any one of which,
+	// set in the run's env (its entry's, with the seat's own layers over it),
+	// leaves the run offered no memory tool, so the seat is told nothing of it
+	// ([OffersVendorMemory]); measured or read as Why says.
 	OffWhen []string
+
+	// OffModel, for a memoryVendor row alone, reports whether a run handed
+	// model (its entry's, as the harness is handed it) is offered no memory
+	// tool whatever its env ([OffersVendorMemory]); measured as Why says. Nil
+	// where the model decides nothing.
+	OffModel func(model string) bool
+
+	// Kept is, for a memoryVendor row alone, where its vendor keeps what a
+	// run saves and who reads and deletes it, said to a person reading the
+	// seat's harness memory, which never lists it ([VendorMemoryKept]).
+	// Constant, as Told is.
+	Kept string
 
 	// Why is what was measured or read, and where: the source of each fact.
 	Why string
@@ -303,6 +316,13 @@ const claudeFlagAbove = "the run's --settings (flagSettings), after the user's, 
 // are Qwen Code's system tier (QWEN_CODE_SYSTEM_SETTINGS_PATH, [Paths.QwenSettings]).
 const qwenSystemAbove = "the run's settings are the system tier, read after the home's and the workspace's and " +
 	"overriding them key by key; no tier is above it (0.28.4, read)"
+
+// copilotProviderModel reports whether model names a providers file's model,
+// `<provider>/<id>` (COPILOT_PROVIDERS_CONFIG's file or the home's
+// providers.json), which 1.0.114 runs on that provider with no memory tool;
+// a bare id resolves in GitHub's catalog alone, which names none with a slash
+// (measured, testdata/copilot/1.0.114/memory/measured.txt).
+func copilotProviderModel(model string) bool { return strings.Contains(model, "/") }
 
 // copilotMemoryTold is who reads and deletes what a Copilot run stores and
 // who wrote what it recalls, so the seat can judge exposure: only "user", since
@@ -411,16 +431,21 @@ var harnessMemory = map[string]memoryStore{
 				"organization's and repository's policies (read, GitHub's manage-for-yourself page)"}},
 		Background: backgroundNone,
 		OffWhen:    []string{"COPILOT_PROVIDER_BASE_URL"},
+		OffModel:   copilotProviderModel,
 		Loader: "the preferences GitHub serves for the signed-in account at the session's start, in its " +
 			"system prompt under <memories> beside store_memory's and vote_memory's instructions; GitHub " +
 			"decides which and how many",
 		Told: copilotMemoryTold,
+		Kept: "GitHub Copilot CLI keeps its memory on GitHub, not here: the account its run signs in as " +
+			"reads and deletes it at github.com/settings/copilot/memory.",
 		Why: "--enable-memory offers store_memory and vote_memory, which call GitHub's Copilot API " +
 			"(api.githubcopilot.com/agents/swe/internal/memory/v0) with the run's GitHub token itself; the model " +
 			"picks each memory's scope, and \"repository\" is offered only in a session started inside a " +
 			"github.com checkout, never above one as a run starts, its shell in a clone or not; a later " +
 			"session's prompt carries what GitHub served; no model call of its own; an entry setting " +
-			"COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not (measured, " +
+			"COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not, nor is a run on a " +
+			"providers file's model, `<provider>/<id>`, while COPILOT_PROVIDERS_CONFIG alone leaves a " +
+			"GitHub-hosted model's on (measured, " +
 			"testdata/copilot/1.0.114/memory/measured.txt); who sees and deletes a memory and its expiry " +
 			"(read, docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
 	GrokName: {State: memoryOff,
@@ -592,16 +617,31 @@ func MemoryElsewhere(runners []string) string {
 	return memoryElsewhere(harnessMemory, runners)
 }
 
-// OffersVendorMemory reports whether a run of runner on an entry whose
-// environment is env is offered the memory its vendor keeps: a memoryVendor
-// row none of whose OffWhen variables env sets. The chain's runners the
+// OffersVendorMemory reports whether a run of runner whose environment is env,
+// handed model, is offered the memory its vendor keeps: a memoryVendor row
+// none of whose OffWhen variables env sets and whose OffModel, if any, does
+// not refuse model. The chain's runners the
 // engine hands [MemoryElsewhere] are those it reports true for.
-func OffersVendorMemory(runner string, env map[string]string) bool {
+func OffersVendorMemory(runner string, env map[string]string, model string) bool {
 	row, ok := harnessMemory[runner]
-	if !ok || row.State != memoryVendor {
+	if !ok || row.State != memoryVendor || (row.OffModel != nil && row.OffModel(model)) {
 		return false
 	}
 	return !slices.ContainsFunc(row.OffWhen, func(name string) bool { _, set := env[name]; return set })
+}
+
+// VendorMemoryKept is each of runners' Kept, in order and once each: where
+// the vendor of each whose memory is its vendor's keeps it, for a person
+// reading the seat's harness memory. The runners the engine hands it are
+// those [OffersVendorMemory] reports true for, as [MemoryElsewhere]'s are.
+func VendorMemoryKept(runners []string) []string {
+	var kept []string
+	for _, runner := range runners {
+		if said := harnessMemory[runner].Kept; said != "" && !slices.Contains(kept, said) {
+			kept = append(kept, said)
+		}
+	}
+	return kept
 }
 
 // memoryElsewhere is [MemoryElsewhere] over rows.

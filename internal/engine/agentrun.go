@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -1319,22 +1320,40 @@ var _ runner.MemoryTeller = (*agentLauncher)(nil)
 // SeatMemory is [runner.MemoryTeller]: which harnesses of the seat's executor
 // chain keep its memory ([executor.MemoryKeepers]), their notes
 // ([executor.MemoryNotes]) and the notes of those whose vendor keeps theirs
-// ([executor.MemoryElsewhere]) where the member's entry is offered it
-// ([executor.OffersVendorMemory]), whichever a launch picks. None where the
-// chain cannot be walked, which the launch then refuses with its own reason.
+// where the member's run is offered it ([Engine.vendorMemory]), whichever a
+// launch picks. None where the chain cannot be walked, which the launch then
+// refuses with its own reason.
 func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
 	agents := l.chainAgents()
 	runners := make([]string, 0, len(agents))
-	var vendor []string
 	for _, agent := range agents {
 		runners = append(runners, agent.Harness())
-		if executor.OffersVendorMemory(agent.Harness(), agent.SandboxEnv()) {
-			vendor = append(vendor, agent.Harness())
-		}
 	}
 	keepers, unkept := executor.MemoryKeepers(runners)
 	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners),
-		Elsewhere: executor.MemoryElsewhere(vendor)}
+		Elsewhere: executor.MemoryElsewhere(l.engine.vendorMemory(l.company, l.seat, agents))}
+}
+
+// vendorMemory is the harness of each of agents, members of seat's executor
+// chain, whose run is offered a memory its vendor keeps
+// ([executor.OffersVendorMemory]), judged on its model and on the names that
+// run sets: the seat's own layers ([seatEnvNames]) over its entry's env, as
+// [Engine.newExecutorRun] lays them, and so whatever the seat's
+// role.sandbox.env sets. A name whose reference resolves to nothing at launch
+// still counts, as the launch's gap line says it ([runEnv.logGap]).
+func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Provider) []string {
+	if c == nil || c.catalogue == nil || len(agents) == 0 {
+		return nil
+	}
+	declared := seatEnvNames(seat.Sandbox, c.catalogue.DefaultSetup(), e.boxDefaults(c.Config, seat.Handle()))
+	var vendor []string
+	for _, agent := range agents {
+		env := underlay(maps.Clone(declared), entryEnv(agent, declared))
+		if executor.OffersVendorMemory(agent.Harness(), env, agent.ModelArgument()) {
+			vendor = append(vendor, agent.Harness())
+		}
+	}
+	return vendor
 }
 
 var _ runner.HoldAsker = (*agentLauncher)(nil)
@@ -1363,11 +1382,17 @@ func (l *agentLauncher) chainHarnesses() []string {
 // chainAgents is [agentLauncher.chainHarnesses]'s members themselves, each
 // with its entry.
 func (l *agentLauncher) chainAgents() []*harness.Provider {
-	manager := l.company.catalogue
+	return chainAgents(l.company, l.seat)
+}
+
+// chainAgents is each member of seat's executor chain a launch can take
+// ([executorRunners]), in order; none where the chain cannot be walked.
+func chainAgents(c *Company, seat *org.Role) []*harness.Provider {
+	manager := c.catalogue
 	if manager == nil {
 		return nil
 	}
-	members, err := executorRunners(l.company, l.seat, manager)
+	members, err := executorRunners(c, seat, manager)
 	if err != nil {
 		return nil
 	}

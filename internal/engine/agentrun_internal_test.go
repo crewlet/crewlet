@@ -1588,12 +1588,12 @@ const noSeatInbox queue.Attachment = 0
 // rather than the member a launch picks: which harnesses keep it, once each
 // in chain order; whether another keeps none; the notes of those that need
 // one; and where a harness's vendor keeps its own (Copilot's, GitHub's) for a
-// member whose entry is offered it, so either member's run is told the truth.
+// member whose run is offered it, judged on its model and on its entry's env
+// with the seat's own env and setup steps over it, as the run lays them.
 //
 // Mutation, each red: answer from the first member alone (the mixed chains
-// lose a keeper or their note); drop Unkept (the OpenCode chain is told its
-// memory stays); drop Elsewhere (the Copilot chains are told nothing of it);
-// tell it of a provider entry (offered no memory tool).
+// lose a keeper or their note); drop Unkept; drop Elsewhere; tell it of a
+// provider entry or model, or judge the entry's env alone.
 func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	t.Parallel()
 	agyNote := executor.MemoryNotes([]string{executor.AntigravityCLIName})
@@ -1611,11 +1611,21 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	cop := chainMember{key: "cop", agent: executor.CopilotName, model: "gpt-5.2"}
 	byok := chainMember{key: "byok", agent: executor.CopilotName, model: "gpt-4.1",
 		env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:1/v1", "COPILOT_PROVIDER_API_KEY": "k"}}
+	ownURL := &org.RoleSandbox{Env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:1/v1"}}
+	stepURL := &org.RoleSandbox{Setup: []org.SandboxSetupStep{{Name: "byok",
+		Env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "${BYOK_URL}"}}}}
 	for name, tc := range map[string]struct {
 		members []chainMember
+		sandbox *org.RoleSandbox
 		want    prompts.SeatMemory
 		asks    bool
 	}{
+		"copilot on github, the seat's env naming a provider": {members: []chainMember{cop}, sandbox: ownURL,
+			want: prompts.SeatMemory{Unkept: true}},
+		"copilot on github, a seat step naming a provider": {members: []chainMember{cop}, sandbox: stepURL,
+			want: prompts.SeatMemory{Unkept: true}},
+		"copilot on a providers file's model": {members: []chainMember{{key: "file", agent: executor.CopilotName,
+			model: "standin/gpt-4.1"}}, want: prompts.SeatMemory{Unkept: true}},
 		"antigravity alone": {members: []chainMember{agy},
 			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}, asks: true},
 		"antigravity twice": {members: []chainMember{agy, agyAgain},
@@ -1638,6 +1648,7 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
+			seat.Sandbox = tc.sandbox
 			asks := sandbox.NewFakeRunner(executor.AntigravityCLIName)
 			asks.HoldAsks = true
 			manager, err := sandbox.NewManager(sandbox.ManagerOptions{
@@ -1654,9 +1665,19 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 				t.Fatalf("NewManager: %v", err)
 			}
 			c.catalogue = manager
-			l := &agentLauncher{company: c, seat: seat}
+			e := &Engine{}
+			l := &agentLauncher{engine: e, company: c, seat: seat}
 			if got := l.SeatMemory(context.Background()); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("the seat is told %+v, want %+v", got, tc.want)
+			}
+			// AND A PERSON READING ITS HARNESS MEMORY IS TOLD THE SAME, of
+			// the same members, by the vendor's words for a person.
+			var kept []string
+			if tc.want.Elsewhere != "" {
+				kept = executor.VendorMemoryKept([]string{executor.CopilotName})
+			}
+			if got := executor.VendorMemoryKept(e.vendorMemory(c, seat, chainAgents(c, seat))); !reflect.DeepEqual(got, kept) {
+				t.Errorf("a reader of the seat's harness memory is told %q, want %q", got, kept)
 			}
 			// AND WHETHER IT IS TOLD OF THE CHOICE, which counts only where a
 			// harness of its chain asks.

@@ -40,6 +40,7 @@
   - `internal/engine.TestTheHarnessGateTellsBelowFromUnknown`
   - `internal/api/queries.TestADeliveredRefusalIsShownAfterItsRunIsGone`
   - `internal/executordomain.TestAnApplyOfNoFileRecordsWhatItLeftOut`
+  - `internal/api/queries.TestASeatsHolderIsToldWhereAVendorKeepsItsHarnessMemory`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -95,11 +96,13 @@ never carried (a `vendor` row: no root, scope or format), and no Crewlet
 surface lists or deletes it. The seat is told instead: the row's note says
 where the store lives, who reads, deletes and administers what is saved
 there, and who wrote what it recalls, so the seat judges what to save. It is
-named last in `## Your memory`, keepers or none, for a member whose entry is
-offered it (`OffWhen`). The prompt's save rule holds there as in a carried
-store, so a chain whose only memory is a vendor's is told it too. A person's
-setting that turns the store off wins where the run's switch would outrank
-it.
+named last in `## Your memory`, keepers or none, for a member whose run is
+offered it, judged on its model and on the env the run gets (`OffWhen`,
+`OffModel`), and a person reading the seat's memory is told where it lives
+(`Kept`) for the same members. The prompt's save rule holds there as in a
+carried store, so a chain whose only memory is a vendor's is told it too. A
+person's setting that turns the store off wins where the run's switch would
+outrank it.
 
 ## Why the obvious alternative is wrong
 
