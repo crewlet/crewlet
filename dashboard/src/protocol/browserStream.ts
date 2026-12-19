@@ -13,8 +13,9 @@
  * the chunk views that hold it, and a kind this build does not name is
  * counted off as it arrives. The `hello` comes first, once, for the job
  * asked, and bounds every frame after it; a frame is held to that bound, to
- * its metadata and to the box's viewport; a view this build cannot read
- * ([readableView]) is handed on refused, for its reader to keep the last.
+ * its metadata and to the box's viewport, and handed on without a batch tag
+ * this build cannot read; a view this build cannot read ([readableView]) is
+ * handed on refused, for its reader to keep the last.
  * Nothing here relies on the order of views and frames. A stream this build
  * cannot read is final ([BrowserStreamFault]): a redial meets the same bytes,
  * and every redial is a watch the engine audits.
@@ -58,6 +59,7 @@ import { isAbort, openStream, pathSegment, RestError, streamRefusal } from "./re
 import { retryAfterMs, throttledWaitMs } from "./retry.ts";
 import { readerHeaders } from "./signin.ts";
 import type {
+  BrowserBatchTag,
   BrowserStreamEnd,
   BrowserStreamEndHead,
   BrowserStreamFrameHead,
@@ -158,6 +160,20 @@ export function readableView(view: unknown): view is BrowserView {
     view.dialogs.every((d) => isObject(d) && listed(BROWSER_DIALOG_TYPES, d.type)) &&
     (view.file_chooser === null || isObject(view.file_chooser)) &&
     (view.select === null || isObject(view.select))
+  );
+}
+
+/**
+ * Whether tag, a frame's batch tag, can be read: an epoch, the batches it
+ * lists and the box's milliseconds, each a whole number.
+ */
+function readableTag(tag: unknown): tag is BrowserBatchTag {
+  return (
+    isObject(tag) &&
+    whole(tag.epoch, 1) &&
+    Array.isArray(tag.seqs) &&
+    tag.seqs.every((seq) => whole(seq, 1)) &&
+    whole(tag.box_ms, 0)
   );
 }
 
@@ -296,6 +312,9 @@ export class BrowserRecords {
     ) {
       throw malformed("a frame larger than the box's viewport");
     }
+    // THE PICTURE STANDS WITHOUT ITS TAG, which only measures how fast a
+    // person's input shows: one this build cannot read measures nothing.
+    if (meta.batch !== undefined && !readableTag(meta.batch)) delete meta.batch;
     return head as unknown as BrowserStreamFrameHead;
   }
 

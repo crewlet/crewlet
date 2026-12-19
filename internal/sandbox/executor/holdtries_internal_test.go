@@ -58,9 +58,10 @@ func TestABoxesTriesAreReadAsAges(t *testing.T) {
 
 // THE RECORD IS ASKED OF THE BOX ITSELF: a job that has made none has made no try,
 // one just made is moments old on the box's own clock, and the next job's clear
-// leaves none of it, nor a route.
+// leaves none of it, nor a route, nor what an end's mark left beside it.
 //
-// Mutation: clear no hold file, and an earlier job's tries are the next one's.
+// Mutation: clear no hold file, and an earlier job's tries are the next one's;
+// clear no end mark's leftover.
 func TestTheBoxIsAskedWhenItLastReported(t *testing.T) {
 	t.Parallel()
 	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
@@ -89,7 +90,9 @@ func TestTheBoxIsAskedWhenItLastReported(t *testing.T) {
 	if err := os.WriteFile(paths.HoldTries()+".next", []byte("480 - 200 - 0\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{paths.HoldURL(), paths.HoldURLFresh()} {
+	// A Stop hook killed as it marked the run's end leaves its whole mark beside.
+	leftover := filepath.Join(paths.WorkDir(), ".hold-ended-2718281828")
+	for _, file := range []string{paths.HoldURL(), paths.HoldURLFresh(), leftover} {
 		if err := os.WriteFile(file, []byte("https://engine.example.com/hold"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +100,8 @@ func TestTheBoxIsAskedWhenItLastReported(t *testing.T) {
 	if err := r.ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
-	for _, file := range []string{paths.HoldURL(), paths.HoldURLFresh(), paths.HoldTries(), paths.HoldTries() + ".next"} {
+	for _, file := range []string{paths.HoldURL(), paths.HoldURLFresh(), paths.HoldTries(), paths.HoldTries() + ".next",
+		leftover} {
 		if _, err := os.Stat(file); !os.IsNotExist(err) {
 			t.Errorf("%s outlived its job: %v", file, err)
 		}

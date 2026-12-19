@@ -5,7 +5,7 @@
 // up with every seq before it; each event, and each Playwright call it makes,
 // applied only under a held hold of its epoch, on the page in view, a call
 // done once it returns, a dialog its page opens or control.event_ms passes;
-// the modifiers a pointer or key event names held through it, everything
+// the modifiers a pointer, key or text event names held through it, everything
 // pressed let go at every end; a key, text or copy only where the guard
 // (guard.mjs) lets it, text a focus takes no inserted text in as keys. Each
 // answer goes to the batch's relay, an epoch's last control.records kept for a
@@ -13,7 +13,7 @@
 // the argument.
 
 import { describe } from "./common.mjs"
-import { PICKER, drop, lands, popup } from "./hit.mjs"
+import { PICKER, drop, lands, popup, unpaste } from "./hit.mjs"
 import { LINE_CONTROLS } from "./state.mjs"
 
 // KINDS is every kind of event this build reads, each with the members it
@@ -25,7 +25,7 @@ export const KINDS = Object.freeze({
   ],
   wheel: [["x", "y", "dx", "dy", "frame"], ["modifiers"]],
   key: [["action"], ["key", "code", "modifiers"]],
-  text: [["text", "source"], []],
+  text: [["text", "source"], ["modifiers"]],
   tab: [["tab"], []],
   nav: [["action"], []],
   dialog: [["dialog", "action"], ["text"]],
@@ -305,7 +305,8 @@ export class Input {
   // applies, keeps the guard's finding read at its first key, text or copy
   // (found), for the page it was read on (on), until an event that may move
   // the page's focus or a key text pressed: one check a batch for a person's
-  // keys. Text reads it again where the page heard an event since (fresh).
+  // keys. Text reads it again where the page heard anything since: an event
+  // (fresh), or a modifier the text pressed or let go of.
   async play(job, b, told) {
     const events = this.read(b)
     if (events === undefined) return refused(0, "undeclared")
@@ -403,7 +404,7 @@ export class Input {
         if (e.key !== undefined) return e.code === undefined && NAMED_KEYS.includes(e.key)
         return KEY_CODES.includes(e.code) && (e.modifiers ?? []).some((m) => SHORTCUT.includes(m))
       case "text":
-        return committed(e.text, 1, b.text_chars) && TEXT_SOURCES.includes(e.source)
+        return committed(e.text, 1, b.text_chars) && TEXT_SOURCES.includes(e.source) && shiftable(e)
       case "tab":
         return typeof e.tab === "string" && TAB.test(e.tab)
       case "nav":
@@ -497,7 +498,9 @@ export class Input {
   // instead of dispatched, its release with it, one that would open a date,
   // time or colour input's picker refused, and one on interactive content
   // inside a colour input's label held back until its release (pressBack);
-  // and otherwise the modifiers it names held, as Playwright's mouse sends it.
+  // a middle press's frame armed first to paste nothing at its release
+  // (unpaste); and otherwise the modifiers it names held, as Playwright's
+  // mouse sends it.
   async pointer(e) {
     const record = this.pages.view
     if (record === undefined || record.closed) return "no_tab"
@@ -546,6 +549,10 @@ export class Input {
         if (e.action === "down") this.offered = record
         return void this.prompts.offer(record, read.value)
       }
+    }
+    if (e.kind === "mouse" && e.button === "middle" && press) {
+      const armed = await this.within(unpaste(record, x, y, this.log))
+      if (armed === LATE || !this.holds()) return armed === LATE ? "page_unresponsive" : "not_held"
     }
     let why = await this.modifiers(record, e.modifiers ?? [])
     why ??= await this.call(record, () => page.mouse.move(x, y))
@@ -614,17 +621,18 @@ export class Input {
     return this.call(record, () => keyboard.press(key))
   }
 
-  // text applies e's committed text on the page in view, none of the
-  // modifiers held, by the focus the guard finds, read again where the page
-  // heard an event since (fresh), whose own listeners may have moved it:
+  // text applies e's committed text on the page in view, the modifiers it names
+  // held and no other (Shift alone, on one space typed), by the focus the guard
+  // finds, read again where the page heard an event since (fresh) or a modifier
+  // the text pressed or let go of, whose own listeners may have moved it:
   // inserted whole, as an input method commits it, whatever the layout, where
-  // the focus takes inserted text, since the browser commits it elsewhere at
-  // a selection the focus may have left in another field; elsewhere typed a
-  // key a character (PRESSABLE), the guard read again before each, the rest
-  // going by the new focus's rules. A focus the guard names by an id takes it
-  // once the person's word names that id. Refused part way, the answer says
-  // how many characters went first (typed), none of a call left to run
-  // (LATE). The package doc's "The guard" carries the argument.
+  // the focus takes inserted text, since the browser commits it elsewhere at a
+  // selection the focus may have left in another field; elsewhere typed a key a
+  // character (PRESSABLE), the guard read again before each, the rest going by
+  // the new focus's rules. A focus the guard names by an id takes it once the
+  // person's word names that id. Refused part way, the answer says how many
+  // characters went first (typed), none of a call left to run (LATE). The
+  // package doc's "The guard" carries the argument.
   async text(turn, e) {
     const chars = [...e.text]
     let typed = 0
@@ -643,8 +651,15 @@ export class Input {
       const why = untyped(found, rest, e.source) ?? this.asked(turn, found.field)
       if (why !== undefined) return stop(why)
       this.prompts.touched(record.page)
-      const held = await this.modifiers(record, [])
+      const was = this.modifiersOn(record)
+      const held = await this.modifiers(record, e.modifiers ?? [])
       if (held !== undefined) return stop(held)
+      if (this.modifiersOn(record) !== was) {
+        // The page heard a key go down or up, which its listeners may answer
+        // by moving the focus or opening a dialog: all is read again first.
+        turn.found = undefined
+        continue
+      }
       const keyboard = record.page.keyboard
       if (found.inserts) return stop(await this.call(record, () => keyboard.insertText(rest.join(""))))
       const stopped = await this.call(record, () => keyboard.type(rest[0]))
@@ -758,6 +773,13 @@ export class Input {
       this.held = { record, pressed: [] }
     }
     return this.held.pressed
+  }
+
+  // modifiersOn is which of MODIFIERS record's page holds down, as one string
+  // to compare.
+  modifiersOn(record) {
+    const pressed = this.held?.record === record ? this.held.pressed : []
+    return MODIFIERS.filter((m) => pressed.some((h) => h.key === m)).join(" ")
   }
 
   // letGo forgets one press on record's page.
@@ -1020,6 +1042,15 @@ function heard(e) {
 // most once, where it names any.
 function oneEach(m) {
   return m === undefined || (Array.isArray(m) && m.every((k) => MODIFIERS.includes(k)) && new Set(m).size === m.length)
+}
+
+// shiftable is whether e, a text, names modifiers only as internal/browser's
+// Event takes them: none, or Shift alone on one space typed, which a page
+// reads as Shift+Space where the space goes as its key.
+function shiftable(e) {
+  if (e.modifiers === undefined) return true
+  const m = e.modifiers
+  return e.text === " " && e.source === "typed" && Array.isArray(m) && m.length === 1 && m[0] === "Shift"
 }
 
 // committed is whether v is text a person may commit: well formed, least to

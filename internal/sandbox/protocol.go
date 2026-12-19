@@ -759,8 +759,9 @@ type Result struct {
 	// past its cap too.
 	StoppedAtCap bool
 
-	// TurnCapExceeded says the run's stream shows more model requests than
-	// the round cap its launch handed it ([RunHandle.TurnCap],
+	// TurnCapExceeded says the engine's count of the run, off its stream or
+	// the record that replaces it, shows more model requests than the round
+	// cap its launch handed it ([RunHandle.TurnCap],
 	// types.ExecutorErrorTurnCapExceeded): whatever held the cap in its box
 	// did not, so the run fails whatever it reported. Set by the runner's
 	// collection, never a decoder, from the engine's own cap; and by the

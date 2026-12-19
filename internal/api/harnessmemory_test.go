@@ -55,6 +55,8 @@ func (o *oneHarnessFile) OpenHarnessFile(_ context.Context, f executordomain.Har
 	return f.Content, nil
 }
 
+func (o *oneHarnessFile) VendorKept(string) []string { return nil }
+
 // THE HARNESS MEMORY ROUTES ASK THEIR QUESTIONS: the listing under the seat's
 // memory, and one file by its harness's segment and its path in `?path=`,
 // slashes and all, since no segment may hold them.

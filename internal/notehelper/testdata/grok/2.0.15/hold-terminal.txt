@@ -1,0 +1,9 @@
+---
+pid: @PID@
+cwd: "@HOME@"
+command: "while :; do date +%s >> $HOME/beat; sleep 1; done"
+title: "long sleep"
+status: running  
+started_at: 2026-12-18T05:34:09.591Z
+running_for_ms: 19       
+---
