@@ -43,7 +43,7 @@ func (c *agyFiredCount) Read(ctx context.Context, box sandbox.Sandbox,
 	if err != nil {
 		err = fmt.Errorf("executor: reading the run's record of the requests it sent: %w", err)
 	} else {
-		c.fired = max(c.fired, int(min(tail.Size, int64(math.MaxInt))))
+		c.fired = max(c.fired, int(min(tail.Size, math.MaxInt32)))
 	}
 	return reachOf(stream, sandbox.RequestCount{Requests: c.fired + stream.Requests - stream.Main,
 		InFlight: stream.InFlight}), err
