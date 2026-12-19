@@ -920,7 +920,8 @@ func (v AnswerVia) Valid() bool { return v == AnswerViaChat || v == AnswerViaOpe
 type AnswerOutcome string
 
 const (
-	// AnswerResumed — the answer resumed the suspended turn.
+	// AnswerResumed — the answer resumed the suspended turn, or reached a run
+	// held open for work, which carries on with it (ADR-0213).
 	AnswerResumed AnswerOutcome = "resumed"
 
 	// AnswerNotAwaiting — the run exists and was not waiting for an answer

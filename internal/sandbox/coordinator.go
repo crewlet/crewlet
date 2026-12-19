@@ -3265,7 +3265,10 @@ func (c *Coordinator) TryResumeFromAnswer(ctx context.Context, handle string, re
 		}
 		if won {
 			c.clearAnswerAttempts(recorded.AgentHandle, recorded.TurnID)
-			if !recorded.AnsweredHeld() {
+			if recorded.AnsweredHeld() {
+				// THE HOLD HANDS IT TO THE RUN, which resumes nothing (ADR-0213).
+				c.announceHeldAnswer(ctx, recorded, chatAnswerer(trigger))
+			} else {
 				c.resumeOwed(ctx, recorded)
 			}
 			return AnswerConsumed, nil
@@ -3478,7 +3481,9 @@ func (c *Coordinator) AnswerByTurn(ctx context.Context, given types.ExecutorAnsw
 			"answered_by", given.AnsweredBy, "answered_by_kind", given.AnsweredByKind,
 			"operator_id", given.OperatorID)
 		c.clearAnswerAttempts(recorded.AgentHandle, recorded.TurnID)
-		if !recorded.AnsweredHeld() {
+		if recorded.AnsweredHeld() {
+			c.announceHeldAnswer(ctx, recorded, words.answerer())
+		} else {
 			c.queueOwed(ctx, recorded)
 		}
 		return AnswerConsumed, nil

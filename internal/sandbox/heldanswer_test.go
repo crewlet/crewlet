@@ -349,3 +349,72 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 		})
 	}
 }
+
+// answeredEvents is every `executor_answered` the rig published as resumed.
+func (r *coordRig) answeredEvents() []*events.Event {
+	r.queue.mu.Lock()
+	defer r.queue.mu.Unlock()
+	var out []*events.Event
+	for _, p := range r.queue.published {
+		if a, ok := p.event.Data.(*types.ExecutorAnswered); ok && a.Outcome == types.AnswerResumed {
+			out = append(out, p.event)
+		}
+	}
+	return out
+}
+
+// A HELD RUN'S ANSWER IS ANNOUNCED AT ITS RECORD AND OWES NO RESUME, by chat
+// and by turn alike: the hold hands it to the agent, so no resume of the run
+// is queued, and the person's answered decision is on the record at once. A run
+// that then parks on it before its agent had it is resumed with it, under the
+// same record.
+//
+// Mutations: queue a resume for a held answer, by either route; announce it
+// only when a resume takes it; announce its resume as a second record.
+func TestAHeldAnswerIsAnnouncedAtItsRecordAndOwesNoResume(t *testing.T) {
+	t.Parallel()
+	for _, route := range []string{"chat", "turn"} {
+		t.Run(route, func(t *testing.T) {
+			t.Parallel()
+			rig := heldAsking(t)
+			launch := rig.get("t1").LaunchID
+			if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+				t.Fatalf("PutHeld: %v", err)
+			}
+			var d AnswerDisposition
+			var err error
+			if route == "chat" {
+				d, err = rig.coordinator.TryResumeFromAnswer(t.Context(), "swe", chatReply(answerOnTheDM, "use main", nil))
+			} else {
+				given, ev := givenAgainst(t, rig, "t1")
+				d, err = rig.coordinator.AnswerByTurn(t.Context(), given, ev)
+			}
+			if err != nil || d != AnswerConsumed {
+				t.Fatalf("the answer = %q, %v", d, err)
+			}
+			if rig.coordinator.owes("t1") {
+				t.Error("a held answer queued a resume of a run that is still running")
+			}
+			if got := rig.answeredEvents(); len(got) != 1 {
+				t.Fatalf("announced %d answers, want the held answer once at its record", len(got))
+			}
+			rig.runner.PollFunc = nil
+			rig.runner.Finish(Result{Text: "surveyed", Success: true})
+			payload, ev := rig.completion("t1")
+			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+				t.Fatalf("OnCompleted: %v", err)
+			}
+			rig.fireRetries()
+			if calls := rig.resumer.calls(); len(calls) != 1 {
+				t.Fatalf("resumed %d times, want once with the answer its agent never had", len(calls))
+			}
+			got := rig.answeredEvents()
+			for _, e := range got[1:] {
+				if e.ID != got[0].ID || !e.Timestamp.Equal(got[0].Timestamp) {
+					t.Errorf("the resume announced %v at %v beside the record's %v at %v, want one record",
+						e.ID, e.Timestamp, got[0].ID, got[0].Timestamp)
+				}
+			}
+		})
+	}
+}
