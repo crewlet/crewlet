@@ -1153,13 +1153,13 @@ boxes are files beside them (`<box root>/kept/`), so the next engine on that
 volume keeps them, on a node without `data` too. It also decides what becomes
 of a working tree mid-run ([below](#a-restart-and-the-executors-on-its-host)).
 
-**Give each engine process 673.17 MiB free in its temporary directory.** A
+**Give each engine process 1257.17 MiB free in its temporary directory.** A
 node that runs seats spools each executor session it keeps or saves, sealed,
 beside its scrub's spool, until its upload ends, and rebuilds each session
 store it keeps, in a directory of each engine process's own under the
 process's temporary directory (`$TMPDIR`, else `/tmp`). Every spool of one
 process shares one fixed room of 481.17 MiB and every rebuild another of
-192 MiB, so two engines on one host need it twice, beside what their runs and
+776 MiB, so two engines on one host need it twice, beside what their runs and
 tool servers write there. Nothing checks the room at boot: a take whose spool finds the disk
 full keeps nothing, and the turn's next launch continues the newest kept
 session ([A session's spools on its

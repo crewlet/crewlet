@@ -61,11 +61,11 @@ var scrubSpoolMaxBytes = executorkeep.GzipMostBytes(executorkeep.SessionKeptMaxB
 var spoolRoomBytes = int64(maxConcurrentSaves+1) * takeRoomBytes
 
 // rebuildRoomBytes is the room every rebuild of a kept session store on one
-// process shares ([rebuildRoom]): a store at the kept bound's, the most one
-// take's stores come to (executorkeep.StoreRoomBytes, 192 MiB), so such a
-// store always rebuilds, alone. Beside spoolRoomBytes it makes the node's
-// bound, 673.17 MiB, which docs/guides/deployment.md asks of each engine
-// process's temporary directory.
+// process shares ([rebuildRoom]): a store at the bound's, the most one take's
+// stores come to (executorkeep.StoreRoomBytes, 776 MiB), so such a store
+// always rebuilds, alone. Beside spoolRoomBytes it makes the node's bound,
+// 1257.17 MiB, which docs/guides/deployment.md asks of each engine process's
+// temporary directory.
 var rebuildRoomBytes = executorkeep.StoreRoomBytes
 
 // spoolRoomWait is the longest a take waits for room in its spool before it

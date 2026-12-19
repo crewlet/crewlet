@@ -448,7 +448,7 @@ func rebuildStore(ctx context.Context, e *asideStore, dst io.Writer, s scrubber,
 			_ = os.Remove(p)
 		}
 	}()
-	room := e.storeN + e.logN + executorkeep.StoreLogMaxBytes
+	room := executorkeep.StoreCopyBytes(e.storeN + e.logN)
 	if err := rebuildInChild(ctx, e, storeRebuildLimitsOf(room), s); err != nil {
 		return err
 	}
@@ -505,8 +505,7 @@ type rebuild struct {
 	marks    *storeMarkers
 	ended    func() error
 	// room is what the copy and its log may hold of the store's rebuild room,
-	// beside the store and log it reads: as much as those, and the log's
-	// ([executorkeep.StoreRebuildBytes]).
+	// beside the store and log it reads ([executorkeep.StoreCopyBytes]).
 	room int64
 	// sequenced says the store holds sqlite_sequence.
 	sequenced bool

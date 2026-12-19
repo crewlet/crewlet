@@ -53,7 +53,7 @@ func TestTheRebuildRoomIsSharedByTheByte(t *testing.T) {
 		}
 		whole()
 		began := time.Now()
-		large, err := r.reserve(t.Context(), rebuildOf(80<<20))
+		large, err := r.reserve(t.Context(), rebuildOf(200<<20))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,7 +68,7 @@ func TestTheRebuildRoomIsSharedByTheByte(t *testing.T) {
 		if waited := time.Since(began); waited != 0 {
 			t.Errorf("the small stores waited %s beside the large one, want none", waited)
 		}
-		second := awaitReserve(t.Context(), r, rebuildOf(80<<20))
+		second := awaitReserve(t.Context(), r, rebuildOf(200<<20))
 		if !still(second) {
 			t.Fatal("a second large store was served with the room full, want it waiting")
 		}

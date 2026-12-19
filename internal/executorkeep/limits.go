@@ -196,10 +196,12 @@ const SpoolMembersMostBytes = (256<<20/(64<<10) + 1) * GzipMemberBytes
 const SpoolSegmentBytes = objstore.MiB
 
 // StoreMaxBytes bounds a take's session stores and their write-ahead logs
-// together (internal/sandbox/executor's storerebuild.go), and the copy of one
-// it rebuilds, whose page count the driver holds to it. [SessionKeptMaxBytes],
-// so a session at the kept bound whose store is all of it still rebuilds.
-const StoreMaxBytes = SessionKeptMaxBytes
+// together as the archive holds them (internal/sandbox/executor's
+// storerebuild.go), and the copy of one it rebuilds, whose page count the
+// driver holds to it. [SessionPlainMaxBytes]: a store is plaintext the take
+// reads, whatever it packs to, so a session whose store is all the take reads
+// still rebuilds, and its copy is kept within [SessionKeptMaxBytes] packed.
+const StoreMaxBytes = SessionPlainMaxBytes
 
 // StoreLogMaxBytes is the most a rebuilt copy's write-ahead log holds before
 // it is checkpointed into the copy: FOUR MEBIBYTES, four of the spool's files,
@@ -207,15 +209,23 @@ const StoreMaxBytes = SessionKeptMaxBytes
 // stay few.
 const StoreLogMaxBytes = 4 << 20
 
+// StoreCopyBytes is the most a store and its log of n bytes rebuild into: the
+// copy and the copy's log together, between rows, and each file alone, at
+// any instant (the rebuild's file-size limit): as much as the store and the
+// copy's log's slack ([StoreLogMaxBytes]).
+func StoreCopyBytes(n int64) int64 { return n + StoreLogMaxBytes }
+
 // StoreRebuildBytes is the disk a store and its log of n bytes take to
-// rebuild: the two written out for the driver to read, the copy, held to as
-// much, and the copy's log ([StoreLogMaxBytes]), which a page of slack keeps
-// past one statement's pages.
-func StoreRebuildBytes(n int64) int64 { return 2*n + StoreLogMaxBytes }
+// rebuild: the two written out for the driver to read, and the copy and the
+// copy's log, each up to [StoreCopyBytes]. Both may near it at once: a
+// checkpoint writes the log's pages, a row's past the slack among them, into
+// the copy while the log still holds them, so one row as large as the store
+// takes three times it.
+func StoreRebuildBytes(n int64) int64 { return n + 2*StoreCopyBytes(n) }
 
 // StoreRoomBytes is what a store at [StoreMaxBytes] takes to rebuild, the
 // room every rebuild on a node shares (internal/sandbox's rebuildRoomBytes):
-// 192 MiB.
+// 776 MiB.
 var StoreRoomBytes = StoreRebuildBytes(StoreMaxBytes)
 
 // ErrSessionTooLarge reports a session past a bound it is kept within: an

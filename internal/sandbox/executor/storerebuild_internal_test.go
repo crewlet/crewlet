@@ -718,58 +718,101 @@ func TestARebuiltGrokStoreExportsItsRecord(t *testing.T) {
 	}
 }
 
+// zeroReader reads zeros without end.
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+// A TAKE'S STORES ARE BOUND BY THE PLAINTEXT IT READS, NEVER BY WHAT THEY PACK
+// TO: a store past the kept bound as the archive holds it is set aside, as is
+// one at the plaintext bound, and one past that is refused by name before a
+// byte of it is read.
+//
+// Mutation, red: bound the stores by the kept bound.
+func TestATakesStoresAreBoundByThePlaintextItReads(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		size    int64
+		refused bool
+	}{
+		{size: executorkeep.SessionKeptMaxBytes + 1},
+		{size: executorkeep.SessionPlainMaxBytes},
+		{size: executorkeep.SessionPlainMaxBytes + 1, refused: true},
+	} {
+		a := &storeAside{place: spoolPlace{dir: t.TempDir()}}
+		h := &tar.Header{Name: "x.db", Size: c.size, Mode: 0o600, Typeflag: tar.TypeReg}
+		err := a.setAside(0, h, "x.db", io.LimitReader(zeroReader{}, c.size))
+		switch {
+		case c.refused && (!errors.Is(err, errRedaction) || !strings.Contains(err.Error(), "x.db")):
+			t.Errorf("stores of %d bytes: %v, want them refused by name", c.size, err)
+		case !c.refused && err != nil:
+			t.Errorf("stores of %d bytes: %v, want them set aside", c.size, err)
+		}
+		a.remove()
+	}
+}
+
 // A REBUILT COPY IS HELD TO ITS SHARE OF ITS REBUILD'S ROOM: as much as the
-// store and log it reads, and the copy's log. A store of six mebibytes
+// store and log it reads, and the copy's log's slack, its copy and log each
+// within it. A store of six mebibytes, in six rows or in one row as large as
+// itself, whose checkpoint holds the row in the log and the copy at once,
 // rebuilds where its reservation counts it, and is refused by name, its copy
 // removed, where the reservation counts it at nothing.
 //
-// Mutation: count the copy against nothing, and the second rebuild is kept.
+// Mutations, each red: count the copy against nothing; give the copy's files
+// no slack past the store.
 func TestARebuiltCopyIsHeldToItsRebuildsRoom(t *testing.T) {
 	t.Parallel()
-	built := filepath.Join(t.TempDir(), "s")
-	db, err := store.CreateForeign(t.Context(), built)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.ExecContext(t.Context(), "CREATE TABLE t (v BLOB)"); err != nil {
-		t.Fatal(err)
-	}
-	for i := range 6 {
-		if _, err = db.ExecContext(t.Context(), "INSERT INTO t VALUES (?)", bytes.Repeat([]byte{byte(i)}, 1<<20)); err != nil {
+	for _, rows := range []int{6, 1} {
+		built := filepath.Join(t.TempDir(), "s")
+		db, err := store.CreateForeign(t.Context(), built)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	body, err := os.ReadFile(built)
-	if err != nil {
-		t.Fatal(err)
-	}
-	log, _ := os.ReadFile(built + storeLogSuffix)
-	for _, c := range []struct {
-		counted int64
-		refused bool
-	}{{counted: int64(len(body) + len(log))}, {counted: 0, refused: true}} {
-		e := &asideStore{name: "big.db", dir: t.TempDir(), storeN: c.counted}
-		if err := os.WriteFile(e.storePath(), body, 0o600); err != nil {
+		if _, err = db.ExecContext(t.Context(), "CREATE TABLE t (v BLOB)"); err != nil {
 			t.Fatal(err)
 		}
-		if len(log) > 0 {
-			if err := os.WriteFile(e.logPath(), log, 0o600); err != nil {
+		for i := range rows {
+			row := bytes.Repeat([]byte{byte(i)}, 6<<20/rows)
+			if _, err = db.ExecContext(t.Context(), "INSERT INTO t VALUES (?)", row); err != nil {
 				t.Fatal(err)
 			}
 		}
-		err := rebuildStore(t.Context(), e, io.Discard, newScrubber([]string{storeValue}), nil)
-		switch {
-		case c.refused && (err == nil || !strings.Contains(err.Error(), "its rebuild holds for them")):
-			t.Errorf("a store counted at %d bytes rebuilt with %v, want its copy refused past its room",
-				c.counted, err)
-		case !c.refused && err != nil:
-			t.Errorf("a store counted at its %d bytes: %v", c.counted, err)
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
 		}
-		if _, statErr := os.Stat(e.copyPath()); !errors.Is(statErr, os.ErrNotExist) {
-			t.Errorf("a store counted at %d bytes left its copy: %v", c.counted, statErr)
+		body, err := os.ReadFile(built)
+		if err != nil {
+			t.Fatal(err)
+		}
+		log, _ := os.ReadFile(built + storeLogSuffix)
+		for _, c := range []struct {
+			counted int64
+			refused bool
+		}{{counted: int64(len(body) + len(log))}, {counted: 0, refused: true}} {
+			e := &asideStore{name: "big.db", dir: t.TempDir(), storeN: c.counted}
+			if err := os.WriteFile(e.storePath(), body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if len(log) > 0 {
+				if err := os.WriteFile(e.logPath(), log, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := rebuildStore(t.Context(), e, io.Discard, newScrubber([]string{storeValue}), nil)
+			switch {
+			case c.refused && (err == nil || !strings.Contains(err.Error(), "its rebuild holds for them")):
+				t.Errorf("%d rows counted at %d bytes rebuilt with %v, want the copy refused past its room",
+					rows, c.counted, err)
+			case !c.refused && err != nil:
+				t.Errorf("%d rows counted at their %d bytes: %v", rows, c.counted, err)
+			}
+			if _, statErr := os.Stat(e.copyPath()); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("%d rows counted at %d bytes left their copy: %v", rows, c.counted, statErr)
+			}
 		}
 	}
 }
